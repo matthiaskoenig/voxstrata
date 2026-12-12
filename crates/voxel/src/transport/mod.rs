@@ -49,6 +49,7 @@
 //! the sweep steps on.
 
 pub mod batch;
+pub(crate) mod batch_diffusion;
 pub(crate) mod device_plan;
 pub mod diffusion;
 pub(crate) mod diffusion_gpu;
@@ -78,6 +79,7 @@ use crate::partition::Partition;
 use crate::store::multiscale;
 use crate::{PerfusionProblem, VoxelError};
 
+pub use batch_diffusion::{DIFFUSION_TILE, DiffusionMethod, TileStats};
 pub use device_plan::{DeviceFlows, FlowsView, Upwind, check_sizes};
 pub use diffusion::{
     DIFFUSION_MAX_ITERATIONS, DIFFUSION_RESIDUAL_FLOOR, DiffusedStep, Diffusion, DiffusionStats,
@@ -87,8 +89,8 @@ pub use order::{OrderTimes, SweepOrder, TreesApart};
 pub use plan::{Boundary, InflowTable, PhasePlan, PlanSizes, TransportPlan};
 
 use batch::{Lane, Lanes};
+use batch_diffusion::{BatchSteps, TestDiffusion};
 use device_plan::FlowsIn;
-use diffusion::DiffusionSteps;
 use plan::{NONE, TissueCoefficients};
 
 /// The amounts of the field in the two compartments its phase carries it in, in mM um^3.
@@ -273,15 +275,13 @@ impl CpuState {
     }
 
     /// One step of the batch of `plan` and `lanes` of `h` s from `t` on the threads of `pool`:
-    /// the sweep, then the diffusion of each lane that diffuses (`diffusion`, of the lane's view
-    /// in `views`) on the whole grid, the balls' sums of the sweep's values of each lane written
-    /// to `ball_chunks` between them where it is some ([`Transport::keep_ball_chunk_sums`]). A
-    /// partitioned sweep runs its ranks on threads of their own, which install their sweeps into
-    /// `pool`; it runs on the caller's thread, since a worker of `pool` waiting for the ranks
-    /// would leave them one thread fewer, none on a pool of one.
-    ///
-    /// Until the diffusion takes a batch's rows, each diffusing lane is solved alone by its
-    /// field's [`Diffusion`] on a copy of its values.
+    /// the sweep, then the diffusion of the batch's diffusion set (`diffusion`, `None` where no
+    /// lane diffuses) on the whole grid, the balls' sums of the sweep's values of each lane
+    /// written to `ball_chunks` between them where it is some
+    /// ([`Transport::keep_ball_chunk_sums`]). A partitioned sweep runs its ranks on threads of
+    /// their own, which install their sweeps into `pool`; it runs on the caller's thread, since a
+    /// worker of `pool` waiting for the ranks would leave them one thread fewer, none on a pool of
+    /// one.
     ///
     /// Errors: those of a partitioned step ([`pass_loop::step_on_rank`]) and of the diffusion
     /// ([`Diffusion::step`]).
@@ -291,8 +291,7 @@ impl CpuState {
         pool: &ThreadPool,
         plan: &PhasePlan,
         lanes: &[Lane],
-        views: &[Arc<TransportPlan>],
-        diffusion: &mut [Option<Box<DiffusionSteps>>],
+        diffusion: Option<&mut BatchSteps>,
         ball_chunks: Option<&mut Vec<BallChunkSums>>,
         t: f64,
         h: f64,
@@ -309,20 +308,9 @@ impl CpuState {
                     .collect()
             });
         }
-        let lanes = self.lanes();
-        for (k, diffusion) in diffusion.iter_mut().enumerate() {
-            let Some(diffusion) = diffusion else {
-                continue;
-            };
-            if lanes == 1 {
-                // The rows of one lane are its values.
-                let u = self.rows_mut();
-                pool.install(|| diffusion.step(&views[k], u, t, h))?;
-            } else {
-                let mut u = pool.install(|| self.lane(k));
-                pool.install(|| diffusion.step(&views[k], &mut u, t, h))?;
-                pool.install(|| self.set_lane(k, &u));
-            }
+        if let Some(diffusion) = diffusion {
+            let rows = self.rows_mut();
+            pool.install(|| diffusion.step(rows, lanes, t, h))?;
         }
         Ok(())
     }
@@ -380,13 +368,13 @@ enum Backend {
         /// The plan of the batch's phase: its finite volumes, every lane's.
         plan: Arc<PhasePlan>,
         /// Each lane's view of the plan with its storages and the step
-        /// ([`TransportPlan::of_lane`]): the plan per field the implicit diffusion, the cells
-        /// coupled to the transport ([`crate::cells::Cells`]) and the observation read until the
-        /// run steps batches.
+        /// ([`TransportPlan::of_lane`]): the plan per field the operators of the implicit
+        /// diffusion are built from, the cells coupled to the transport
+        /// ([`crate::cells::Cells`]) and the observation read until the run steps batches.
         views: Vec<Arc<TransportPlan>>,
-        /// The implicit diffusion after each sweep of each lane, `None` where its field does not
-        /// diffuse.
-        diffusion: Vec<Option<Box<DiffusionSteps>>>,
+        /// The implicit diffusion of the batch's diffusion set after each sweep, `None` where no
+        /// lane diffuses.
+        diffusion: Option<Box<BatchSteps>>,
         /// The balls' sums of each lane of the last step's sweep, before its diffusion, for the
         /// tests: kept from the call of [`Transport::keep_ball_chunk_sums`] on, `None` before it.
         ball_chunks: Option<Vec<BallChunkSums>>,
@@ -616,9 +604,10 @@ impl Transport {
     /// The transport of the batch of `lanes` over `plan`, the plan of their phase, on the CPU at
     /// time 0 on a rayon pool of `threads` threads, every cell of each lane at its field's
     /// initial concentration, in double precision: the reference. Each step sweeps every lane,
-    /// its values `[cell][K]` side by side, and then diffuses each lane that diffuses
-    /// ([`Diffusion`] at the lanes' step, built here). Each lane's results are its field's
-    /// alone ([`TransportPlan::new`] and [`TransportPlan::with_step`]) bit for bit.
+    /// its values `[cell][K]` side by side, and then diffuses the batch's diffusion set
+    /// ([`batch::diffusion_set`]) class by class, each lane by its class's conjugate gradient
+    /// ([`Diffusion`] at the lanes' step). Each lane's results are its field's alone
+    /// ([`TransportPlan::new`] and [`TransportPlan::with_step`]) bit for bit.
     ///
     /// Errors: [`VoxelError::Contract`] for no lane, lanes of another phase or advection than
     /// `plan`'s (`lanes.advection != plan.advection()`), a lane of another problem, a step that
@@ -637,7 +626,7 @@ impl Transport {
         };
         let views = views_of(&plan, &lanes, &pool);
         let state = CpuState::Whole(Box::new(sweep));
-        Transport::on_cpu_with(plan, lanes, views, pool, state)
+        Ok(Transport::on_cpu_with(plan, lanes, views, pool, state))
     }
 
     /// [`Transport::new`] with the trees in one chain with the tissue ([`PhasePlan::order`],
@@ -653,7 +642,7 @@ impl Transport {
         let pool = cpu_pool(&plan, &lanes, threads)?;
         let views = views_of(&plan, &lanes, &pool);
         let state = CpuState::Whole(Box::new(sweep::Sweep::new(&plan, &lanes.lanes)));
-        Transport::on_cpu_with(plan, lanes, views, pool, state)
+        Ok(Transport::on_cpu_with(plan, lanes, views, pool, state))
     }
 
     /// The transport of the batch of `lanes` over `plan` on the CPU at time 0 as
@@ -695,29 +684,22 @@ impl Transport {
         let views = views_of(&plan, &lanes, &pool);
         let parts = pool.install(|| parts::Parts::new(&views[0], partition, &pool));
         let state = CpuState::Parts(Box::new(parts));
-        Transport::on_cpu_with(plan, lanes, views, pool, state)
+        Ok(Transport::on_cpu_with(plan, lanes, views, pool, state))
     }
 
     /// The transport of the batch of `lanes` over `plan` on the CPU at time 0 with the lanes'
     /// views `views` ([`views_of`]), the pool `pool` and the state `state`, and the diffusion of
-    /// each of its lanes in double precision.
-    ///
-    /// Errors: those of [`Diffusion::new`].
+    /// its diffusion set in double precision.
     fn on_cpu_with(
         plan: Arc<PhasePlan>,
         lanes: Lanes,
         views: Vec<Arc<TransportPlan>>,
         pool: impl Into<Arc<ThreadPool>>,
         state: CpuState,
-    ) -> Result<Transport, VoxelError> {
+    ) -> Transport {
         let pool = pool.into();
-        let diffusion = (views.iter())
-            .map(|view| {
-                let diffusion = pool.install(|| DiffusionSteps::new(view, Precision::Double))?;
-                Ok(diffusion.map(Box::new))
-            })
-            .collect::<Result<Vec<_>, VoxelError>>()?;
-        Ok(Transport {
+        let diffusion = pool.install(|| BatchSteps::new(&plan, &lanes, &views).map(Box::new));
+        Transport {
             dt: lanes.dt,
             depth: match state.is_apart() {
                 true => plan.trees_apart().map_or(0, |a| a.order().depth()),
@@ -739,7 +721,7 @@ impl Transport {
             steps: 0,
             longest: 0.0,
             checked: 0.0,
-        })
+        }
     }
 
     /// The transport of `field` through `problem` with `options` on the flows `flows` built on a
@@ -894,12 +876,13 @@ impl Transport {
                 pool,
                 state,
                 plan,
-                views,
                 diffusion,
                 ball_chunks,
+                ..
             } => steps_to(start, t_end, dt, |t, h| {
                 let chunks = ball_chunks.as_mut();
-                state.step(pool, plan, lanes, views, diffusion, chunks, t, h)?;
+                let diffusion = diffusion.as_deref_mut();
+                state.step(pool, plan, lanes, diffusion, chunks, t, h)?;
                 count(t, h, &|| Ok(()))
             })?,
             Backend::Cuda { state, .. } => {
@@ -1059,9 +1042,10 @@ impl Transport {
         self.dt
     }
 
-    /// The implicit diffusion of lane `k` in the steps so far ([`DiffusionTally`]): its
-    /// diffusion number, its preconditioner, its iterations and its floor; `None` where its
-    /// field does not diffuse.
+    /// The implicit diffusion of lane `k` in the steps so far ([`DiffusionTally`]): its class,
+    /// the method, its diffusion number, its preconditioner, its iterations and its floor; `None`
+    /// where its field does not diffuse (outside the batch's diffusion set,
+    /// [`batch::diffusion_set`]).
     ///
     /// Errors: [`VoxelError::Cuda`] where a copy from the device fails.
     ///
@@ -1071,7 +1055,7 @@ impl Transport {
     pub fn diffusion(&self, k: usize) -> Result<Option<DiffusionTally>, VoxelError> {
         self.lane(k);
         match &self.backend {
-            Backend::Cpu { diffusion, .. } => Ok(diffusion[k].as_ref().map(|d| d.tally())),
+            Backend::Cpu { diffusion, .. } => Ok(diffusion.as_ref().and_then(|d| d.tally(k))),
             Backend::Cuda { state, .. } => state.diffusion(),
         }
     }
@@ -1344,13 +1328,31 @@ impl Transport {
         }
     }
 
+    /// Solves the diffusion of the steps from the next on by the test's method `method` in place
+    /// of the engine's, for the tests ([`crate::testing::with_diffusion_method`]); nothing where
+    /// nothing diffuses. The tally still names the engine's method and preconditioner.
+    ///
+    /// # Panics
+    ///
+    /// For a transport on a CUDA device, whose diffusion takes no other method.
+    pub(crate) fn set_diffusion_method(&mut self, method: TestDiffusion) {
+        match &mut self.backend {
+            Backend::Cpu { diffusion, .. } => {
+                if let Some(diffusion) = diffusion {
+                    diffusion.set_test_method(method);
+                }
+            }
+            Backend::Cuda { .. } => panic!("a test's diffusion method on a CUDA device"),
+        }
+    }
+
     /// Makes each step's diffusion in double restart its conjugate gradient once, at its first
     /// convergence, on the CPU and on a CUDA device alike, for the tests
     /// ([`crate::testing::restart_the_diffusion_once_a_step`]); nothing where nothing diffuses.
     pub(crate) fn restart_the_diffusion_once_a_step(&mut self) {
         match &mut self.backend {
             Backend::Cpu { diffusion, .. } => {
-                for diffusion in diffusion.iter_mut().flatten() {
+                if let Some(diffusion) = diffusion {
                     diffusion.restart_once_a_step();
                 }
             }
@@ -1568,8 +1570,8 @@ impl Transport {
                 ..
             } => {
                 let (mut inflow, mut outflow) = state.totals(plan, k);
-                if let Some(diffusion) = &diffusion[k] {
-                    diffusion.add_totals(&mut inflow, &mut outflow);
+                if let Some(diffusion) = diffusion {
+                    diffusion.add_totals(k, &mut inflow, &mut outflow);
                 }
                 (
                     inflow,

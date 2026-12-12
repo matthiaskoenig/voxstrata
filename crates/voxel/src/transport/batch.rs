@@ -11,13 +11,18 @@
 //! by the lane's id, never by its position.
 //!
 //! The batch's operator is the plan of its phase ([`super::PhasePlan`]), shared by every batch
-//! of the phase; its lanes' constants are [`Lanes`].
+//! of the phase; its lanes' constants are [`Lanes`]. The lanes that diffuse form the batch's
+//! diffusion set, grouped into classes of one operator ([`diffusion_set`]), each solved in tiles
+//! of its lanes ([`tiles`]).
 
+use std::ops::Range;
 use std::sync::{PoisonError, RwLock};
 
 use contracts::{Coefficient, ContractError, FieldSpec, Phase, VoxelOptions};
+use rayon::prelude::*;
 
-use super::plan::{Boundary, boundaries_of, check_dt, field_coefficients};
+use super::PhasePlan;
+use super::plan::{Boundary, TissueCoefficients, boundaries_of, check_dt, field_coefficients};
 use crate::{PerfusionProblem, VoxelError};
 
 /// How the fields of a batch are stepped beside the cells.
@@ -214,6 +219,101 @@ impl Lanes {
             phase: first.phase,
         })
     }
+}
+
+/// A class of a batch's diffusion set ([`diffusion_set`]): its lanes of one porosity and one
+/// diffusion coefficient (to the bit), which share one operator of the implicit diffusion, `S /
+/// dt + sum D` (the faces' conductances, the storages over the step and whatever a method
+/// precomputes of them).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiffusionClass {
+    /// The porosity of its lanes.
+    pub porosity: f64,
+    /// The diffusion coefficient of its lanes in um^2/s.
+    pub diffusion: f64,
+    /// Its lanes, by their positions in the batch: consecutive lanes of the batch's order.
+    pub lanes: Range<usize>,
+}
+
+/// The lanes of a batch that diffuse and their classes ([`diffusion_set`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiffusionSet {
+    /// The lanes that diffuse, by their positions in the batch, in its order: those of a
+    /// diffusion coefficient above 0 where a cell has a diffusive face. A lane outside the set
+    /// skips the diffusion and keeps the sweep's values.
+    pub lanes: Vec<usize>,
+    /// The classes of the set's lanes, in the order of their lanes; a class's range holds only
+    /// lanes of the set.
+    pub classes: Vec<DiffusionClass>,
+}
+
+/// The diffusion set of the batch of `lanes` over `plan`, the plan of their phase: the lanes of
+/// a diffusion coefficient above 0 where a tissue face or a held link of `plan` has a diffusive
+/// conductance above 0 (a lane's `open` times the face's weight,
+/// `TissueCoefficients::of_lane`), grouped into classes of the bits of their porosity and
+/// diffusion coefficient: each class the longest run of consecutive lanes of the set of one
+/// porosity and diffusion, so that a batch in the order of [`batches`] holds one class per
+/// porosity and diffusion. Built on the threads of the rayon pool it is called in.
+pub fn diffusion_set(plan: &PhasePlan, lanes: &Lanes) -> DiffusionSet {
+    let tissue_faces = &plan.faces[..plan.tissue_faces];
+    let diffuses = |lane: &Lane| {
+        let open = TissueCoefficients::of_lane(&plan.grid, lane.porosity, lane.diffusion).open;
+        lane.diffusion > 0.0
+            && (tissue_faces.par_iter().any(|f| open * f.weight > 0.0)
+                || plan.boundary_faces.iter().any(|f| open * f.weight > 0.0))
+    };
+    let set: Vec<usize> = (lanes.lanes.iter().enumerate())
+        .filter(|(_, lane)| diffuses(lane))
+        .map(|(k, _)| k)
+        .collect();
+    let bits = |k: usize| {
+        let lane = &lanes.lanes[k];
+        (lane.porosity.to_bits(), lane.diffusion.to_bits())
+    };
+    let mut classes: Vec<DiffusionClass> = Vec::new();
+    for &k in &set {
+        match classes.last_mut() {
+            Some(class) if class.lanes.end == k && bits(class.lanes.start) == bits(k) => {
+                class.lanes.end = k + 1;
+            }
+            _ => classes.push(DiffusionClass {
+                porosity: lanes.lanes[k].porosity,
+                diffusion: lanes.lanes[k].diffusion,
+                lanes: k..k + 1,
+            }),
+        }
+    }
+    DiffusionSet {
+        lanes: set,
+        classes,
+    }
+}
+
+/// A tile of a batch's diffusion: consecutive lanes of one class ([`tiles`]), solved together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tile {
+    /// The class, by its index in [`DiffusionSet::classes`].
+    pub class: usize,
+    /// Its lanes, by their positions in the batch.
+    pub lanes: Range<usize>,
+}
+
+/// The tiles of the diffusion set `set` of at most `kd` lanes: each class's lanes in order, cut
+/// into tiles of `kd` lanes and the rest; a class's tiles share its operator.
+///
+/// # Panics
+///
+/// Where `kd` is 0.
+pub fn tiles(set: &DiffusionSet, kd: usize) -> Vec<Tile> {
+    assert!(kd > 0, "a tile of the diffusion holds at least one lane");
+    (set.classes.iter().enumerate())
+        .flat_map(|(class, c)| {
+            (c.lanes.clone().step_by(kd)).map(move |start| Tile {
+                class,
+                lanes: start..(start + kd).min(c.lanes.end),
+            })
+        })
+        .collect()
 }
 
 /// A [`VoxelError::Contract`] error with `message`.

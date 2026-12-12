@@ -295,6 +295,30 @@ booked into its boundary's totals, so the balance closes ([Conservation](#conser
 below 0 that the solve's tolerance leaves (at most \(2 \Delta t \|r\| / S_{\min}\) below) is set to
 0 and counted. A field of diffusion 0 skips the solve and keeps the sweep's bits.
 
+**The diffusion of a batch.** A transport steps a batch of fields, its lanes ([In a
+run](#in-a-run)), and diffuses them behind one interface (`transport/batch_diffusion.rs`). The
+batch's **diffusion set** is its lanes of a diffusion coefficient above 0 where a tissue face or a
+held link has a diffusive conductance (`batch::diffusion_set`); a lane outside it skips the
+diffusion and keeps the sweep's bits beside lanes that diffuse. The set's lanes fall into
+**classes** of the bits of their porosity and diffusion coefficient: the lanes of a class have one
+operator \(S/\Delta t + \sum D\) to the bit, built once from the class's first lane, and, the
+batch's lanes being ordered by class, each class is a range of consecutive lanes. A class is solved
+in **tiles** of at most KD of its lanes (`batch::tiles`; 16, or the batch limits' `diffusion_tile`
+of the tests). A method of the diffusion (`BatchDiffusion`) takes three calls: `prepare`, once per
+class and step length (the storages over the step, the diagonal, whatever it precomputes), `solve`,
+which takes a tile's lanes of the iterate (the rows `[voxel][K]`, a copy of the sweep's values at
+the tissue cells' voxels) from the sweep's values to the solution at the step's end in place, with
+the inflow of each boundary and lane at the step's end (`[boundary][K]`), and
+`scratch_bytes_per_voxel_and_lane`, its scratch for the memory rule. No method writes an amount: the
+step applies each lane's solution in flux form as above (`apply_flux_form`), the same for every
+method, which keeps the balance whatever solved the system. The interface asks for no global
+reduction; the engine's method is still the conjugate gradient, each lane of a tile solved in turn
+by its class's single-field solve on its column of the iterate, so each lane keeps the bits and the
+iterations of its field alone, with tiles of any width
+(`the_batched_cg_equals_each_lane_alone_with_its_iterations`). A lane's tally names its class and
+the method. The tests put a method of fixed Jacobi sweeps, without a reduction, in its place
+(`testing::with_diffusion_method`), whose balance closes to rounding through the same application.
+
 In a full voxel \(\sum_f D_f / S_c = 6\, d / h^2\), and in the partial voxels at a vessel's wall
 the harmonic means of the tissue fractions let it reach twice that. The shipped vessel studies at
 0.25 s run at small diffusion numbers (0.088 for set 1000 at 100 um, 0.022 for set 10 at 200 um,
@@ -1491,7 +1515,8 @@ cell's row once for up to 8 lanes (once per 8 lanes beyond) and computes the new
 lane, the lanes' values side by side (`[cell][K]` for `K` lanes, in the batch's order); the
 boundary faces, the compensation and the amounts are summed per lane, each in the shape of its
 field alone, so every lane has the bits of its field transported alone on any number of threads.
-Each lane that diffuses then takes its implicit diffusion. The run makes a batch of each field
+The lanes that diffuse then take the batch's implicit diffusion, class by class ([Time step and
+the implicit diffusion](#time-step-and-the-implicit-diffusion)). The run makes a batch of each field
 alone, on the CPU as on a GPU, whose transport takes one lane.
 
 The transport stops at every output time and every curve time (every `voxel.curve_dt` from 0, and

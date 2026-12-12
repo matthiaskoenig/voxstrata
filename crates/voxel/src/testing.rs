@@ -9,6 +9,7 @@ use crate::cuda::memory::Buffer;
 pub use crate::cuda::wells::WellLinks;
 use crate::partition::Partition;
 use crate::perfusion::{PerfusionSolution, Tolerances, cpu, cuda};
+pub use crate::transport::batch_diffusion::TestDiffusion;
 use crate::transport::device_plan::address;
 use crate::transport::plan::NONE;
 use crate::transport::pyramid::Pyramid;
@@ -650,6 +651,19 @@ pub fn fixed_range_checks(
 /// cells has none: each step then launches nothing, as there; nothing on the CPU.
 pub fn drop_step_graph(transport: &mut Transport) {
     transport.drop_step_graph();
+}
+
+/// Solves the implicit diffusion of `transport`'s steps from the next on by the test's method
+/// `method` in place of the engine's conjugate gradient, through the batch's diffusion interface:
+/// each class's tiles by the method, the solution applied in flux form as the engine's. Nothing
+/// where no lane diffuses; the tally ([`Transport::diffusion`]) still names the engine's method.
+///
+/// # Panics
+///
+/// For a transport on a CUDA device.
+#[doc(hidden)]
+pub fn with_diffusion_method(transport: &mut Transport, method: TestDiffusion) {
+    transport.set_diffusion_method(method);
 }
 
 /// Makes each step's implicit diffusion of `transport` in double restart its conjugate gradient

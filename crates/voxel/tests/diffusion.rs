@@ -3,21 +3,28 @@
 //! where the step couples the cells and by Jacobi where it hardly does.
 
 use contracts::{
-    Coefficient, DIFFUSION_RTOL_DOUBLE, DIFFUSION_RTOL_SINGLE, Precision, VoxelOptions,
+    Coefficient, DIFFUSION_RTOL_DOUBLE, DIFFUSION_RTOL_SINGLE, FieldSpec, Precision, VoxelOptions,
+};
+use voxel::perfusion::PerfusionSolution;
+use voxel::testing::{TestDiffusion, with_diffusion_method};
+use voxel::transport::batch::{
+    BatchLimits, DiffusionClass, Tile, batches, diffusion_set, set_batch_limits, tiles,
 };
 use voxel::transport::{
-    BoundaryTotals, DIFFUSION_MAX_ITERATIONS, DIFFUSION_RESIDUAL_FLOOR, Diffusion, KAPPA_VCYCLE,
-    Preconditioner, Transport, TransportPlan,
+    BoundaryTotals, DIFFUSION_MAX_ITERATIONS, DIFFUSION_RESIDUAL_FLOOR, Diffusion, DiffusionMethod,
+    DiffusionTally, KAPPA_VCYCLE, Preconditioner, Transport, TransportPlan,
 };
 use voxel::{PerfusionProblem, VoxelError};
 
 mod common;
 
 use common::box_with_bead_faces;
+use common::fields::{pin_hash, six_fields, six_fields_still, six_options};
 use common::reference::{Case, DEFAULT_DT};
 use common::sweep::{channel_field, random_state, source_channel};
 use common::transport::{
-    D_SPT, balance, block, cpu_transport, no_flow, on_one_thread, plan_at, set_10_flow, still_field,
+    D_SPT, balance, batch_at, block, cpu_transport, no_flow, on_one_thread, plan_at, set_10_flow,
+    set_10_flow_at, set_10_flow_on, still_field,
 };
 
 /// The plan of the block of [`block`] of 32^3 voxels of 5 um for the SPT diffusion at the step
@@ -698,4 +705,301 @@ fn a_rest_step_diffuses_as_a_diffusion_built_at_its_step() {
         bits(&transport.state(0).unwrap()) == bits(&by_hand),
         "not the bits of the diffusions built at each step"
     );
+}
+
+/// The step of the batched diffusion's tests on set 10 in s.
+const SIX_DT: f64 = 0.25;
+
+/// The threads of the batched diffusion's tests.
+const SIX_THREADS: usize = 4;
+
+/// A case of the batched diffusion: a problem and its flow with [`six_fields`] in the order of
+/// their batch's lanes, their options and the step.
+struct SixCase {
+    /// The case's name.
+    name: &'static str,
+    /// The problem.
+    problem: PerfusionProblem,
+    /// Its flow.
+    flow: PerfusionSolution,
+    /// The six fields in the order of their batch's lanes ([`batches`]).
+    fields: Vec<FieldSpec>,
+    /// The options with their inflows.
+    options: VoxelOptions,
+    /// The step in s.
+    dt: f64,
+}
+
+impl SixCase {
+    /// Set 10 beads at 400 um with the six fields' boluses at the A and P terminals, at 0.25 s:
+    /// their diffusion numbers far below [`KAPPA_VCYCLE`] (Jacobi).
+    fn beads_400() -> SixCase {
+        let (problem, flow, _) = set_10_flow_on("beads", 400.0, SIX_THREADS);
+        let fields = six_fields();
+        let options = six_options(&fields, ["A_terminal", "P_terminal"]);
+        SixCase::of(
+            "set 10 beads at 400 um",
+            problem,
+            flow,
+            fields,
+            options,
+            SIX_DT,
+        )
+    }
+
+    /// The block of 32^3 voxels of 5 um without flow at 10 s: diffusion numbers of about 700 and
+    /// 1700 (the V-cycle).
+    fn block() -> SixCase {
+        let problem = block(32, 5.0);
+        let flow = no_flow(&problem);
+        let options = VoxelOptions::default();
+        SixCase::of("the block", problem, flow, six_fields(), options, 10.0)
+    }
+
+    /// The case of `fields`, ordered as their batch's lanes.
+    fn of(
+        name: &'static str,
+        problem: PerfusionProblem,
+        flow: PerfusionSolution,
+        fields: Vec<FieldSpec>,
+        options: VoxelOptions,
+        dt: f64,
+    ) -> SixCase {
+        let batch = batches(&fields, &[], usize::MAX);
+        assert_eq!(batch.len(), 1, "the six fields form one batch");
+        let fields = batch[0].fields.iter().map(|&i| fields[i].clone()).collect();
+        SixCase {
+            name,
+            problem,
+            flow,
+            fields,
+            options,
+            dt,
+        }
+    }
+
+    /// The transport on the CPU of the batch of `fields`, each cell of a field `f<i>` at the
+    /// values of [`random_state`] of seed `i`, on [`SIX_THREADS`] threads.
+    fn transport(&self, fields: &[&FieldSpec]) -> Transport {
+        let (phase, lanes) = batch_at(&self.problem, &self.flow, fields, &self.options, self.dt);
+        let mut transport = Transport::new(phase, lanes, SIX_THREADS).unwrap();
+        for k in 0..transport.lanes() {
+            let seed: u64 = transport.field(k)[1..].parse().unwrap();
+            let values = random_state(transport.cells(), seed);
+            transport.set_state(k, &values).unwrap();
+        }
+        transport
+    }
+
+    /// The transport of the six fields, batched.
+    fn batched(&self) -> Transport {
+        let fields: Vec<&FieldSpec> = self.fields.iter().collect();
+        self.transport(&fields)
+    }
+}
+
+/// The hash of lane `k`'s results ([`pin_hash`]).
+fn lane_hash(transport: &Transport, k: usize) -> u64 {
+    pin_hash(
+        &transport.state(k).unwrap(),
+        None,
+        &transport.boundary(k).unwrap(),
+    )
+}
+
+/// What a lane's tally says of its solves, without its class: the diffusion number's bits, the
+/// preconditioner, the steps, the most and the mean iterations, the restarts and the floor.
+fn solves_of(tally: Option<DiffusionTally>) -> Option<(u64, Preconditioner, [u64; 4], u64, u64)> {
+    tally.map(|t| {
+        (
+            t.kappa.to_bits(),
+            t.preconditioner,
+            [
+                t.steps,
+                u64::from(t.max_iterations),
+                t.mean_iterations.to_bits(),
+                t.restarts,
+            ],
+            t.floored,
+            t.floored_amount.to_bits(),
+        )
+    })
+}
+
+#[test]
+fn the_batched_cg_equals_each_lane_alone_with_its_iterations() {
+    // The six fields on set 10 beads at 400 um at 0.25 s (Jacobi) and on the block of 32^3 voxels
+    // of 5 um at 10 s (the V-cycle), each lane from a state of its own: after every step each
+    // lane's hash and its tally (its iterations, restarts and floor) equal its field's alone (a
+    // batch of that one field), with tiles of the diffusion of 1, 2 and 6 lanes. The tally names
+    // the lane's class and the method.
+    let steps: u32 = 4;
+    for (case, preconditioner) in [
+        (SixCase::beads_400(), Preconditioner::Jacobi),
+        (SixCase::block(), Preconditioner::VCycle),
+    ] {
+        let name = case.name;
+        // Each field alone: its hash and its tally after each step.
+        let alone: Vec<Vec<(u64, _)>> = (case.fields.iter())
+            .map(|field| {
+                let mut transport = case.transport(&[field]);
+                (1..=steps)
+                    .map(|n| {
+                        transport.advance(f64::from(n) * case.dt).unwrap();
+                        (lane_hash(&transport, 0), transport.diffusion(0).unwrap())
+                    })
+                    .collect()
+            })
+            .collect();
+        let (phase, lanes) = batch_at(
+            &case.problem,
+            &case.flow,
+            &case.fields.iter().collect::<Vec<_>>(),
+            &case.options,
+            case.dt,
+        );
+        let set = diffusion_set(&phase, &lanes);
+        for tile in [1, 2, 6] {
+            let _limits = set_batch_limits(BatchLimits {
+                diffusion_tile: Some(tile),
+                ..BatchLimits::default()
+            });
+            let mut transport = case.batched();
+            for n in 1..=steps {
+                transport.advance(f64::from(n) * case.dt).unwrap();
+                for (k, alone) in alone.iter().enumerate() {
+                    let field = transport.field(k).to_string();
+                    let (hash, tally) = alone[n as usize - 1];
+                    let batched = transport.diffusion(k).unwrap();
+                    let at = format!("{name}: {field} as lane {k}, tiles of {tile}, step {n}");
+                    assert_eq!(lane_hash(&transport, k), hash, "{at}");
+                    assert_eq!(solves_of(batched), solves_of(tally), "{at}");
+                    let class = set.classes.iter().position(|c| c.lanes.contains(&k));
+                    match (batched, class) {
+                        (None, None) => assert_eq!(field, "f4", "{at}"),
+                        (Some(batched), Some(class)) => {
+                            assert_eq!(batched.class, class, "{at}");
+                            assert_eq!(batched.method, DiffusionMethod::Cg, "{at}");
+                            assert_eq!(batched.preconditioner, preconditioner, "{at}");
+                        }
+                        other => panic!("{at}: a tally and a class of {other:?}"),
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_lane_of_diffusion_zero_keeps_the_sweeps_bits_beside_diffusing_lanes() {
+    // Review Focus 2: f4 (diffusion 0) batched with the five fields that diffuse ends every step
+    // with the bits of the same batch in which no lane diffuses, its sweep's.
+    let case = SixCase::beads_400();
+    let still = six_fields_still();
+    let mut diffusing_t = case.batched();
+    let mut still_t = case.transport(&still.iter().collect::<Vec<_>>());
+    // The still batch takes the six in the study's order: each maps f4 to its lane by its id.
+    let (f4, f4_still) = (
+        diffusing_t.lane_of("f4").unwrap(),
+        still_t.lane_of("f4").unwrap(),
+    );
+    assert!(diffusing_t.diffusion(f4).unwrap().is_none());
+    for n in 1..=8 {
+        let t = f64::from(n) * SIX_DT;
+        diffusing_t.advance(t).unwrap();
+        still_t.advance(t).unwrap();
+        assert_eq!(
+            lane_hash(&diffusing_t, f4),
+            lane_hash(&still_t, f4_still),
+            "f4 after {n} steps"
+        );
+    }
+}
+
+#[test]
+fn lanes_of_one_porosity_and_diffusion_share_a_class() {
+    // The lanes f0, f2, f1, f3, f4, f5 (their batch's order): f4 (diffusion 0) outside the set,
+    // the others in four classes of their porosity and diffusion, each a range of the lanes; the
+    // tiles cut each class into at most `kd` lanes.
+    let (problem, flow, _) = set_10_flow_at("beads", 1000.0);
+    let fields = six_fields();
+    let ordered: Vec<&FieldSpec> = (["f0", "f2", "f1", "f3", "f4", "f5"].iter())
+        .map(|id| fields.iter().find(|f| f.id == *id).unwrap())
+        .collect();
+    let options = six_options(&fields, ["A_terminal", "P_terminal"]);
+    let (phase, lanes) = batch_at(&problem, &flow, &ordered, &options, SIX_DT);
+    let set = diffusion_set(&phase, &lanes);
+    assert_eq!(set.lanes, vec![0, 1, 2, 3, 5]);
+    let class = |porosity, diffusion, lanes| DiffusionClass {
+        porosity,
+        diffusion,
+        lanes,
+    };
+    assert_eq!(
+        set.classes,
+        vec![
+            class(0.15, 300.0, 0..2),
+            class(0.15, 700.0, 2..3),
+            class(0.1, 700.0, 3..4),
+            class(0.1, 300.0, 5..6),
+        ]
+    );
+    let tile = |class, lanes| Tile { class, lanes };
+    assert_eq!(
+        tiles(&set, 1),
+        vec![
+            tile(0, 0..1),
+            tile(0, 1..2),
+            tile(1, 2..3),
+            tile(2, 3..4),
+            tile(3, 5..6)
+        ]
+    );
+    let in_twos = vec![tile(0, 0..2), tile(1, 2..3), tile(2, 3..4), tile(3, 5..6)];
+    assert_eq!(tiles(&set, 2), in_twos);
+    assert_eq!(tiles(&set, 16), in_twos);
+}
+
+/// `amount(t) - amount(0) - inflow + outflow - continuity` over `amount(0) + inflow` of lane `k`
+/// of `transport`, its amount at time 0 `start`.
+fn lane_balance(transport: &Transport, k: usize, start: f64) -> f64 {
+    let amounts = transport.amounts(k).unwrap();
+    let totals = transport.boundary(k).unwrap();
+    let inflow: f64 = totals.inflow.iter().sum();
+    let outflow: f64 = totals.outflow.iter().sum();
+    let amount = amounts.tissue + amounts.lumen;
+    (amount - start - inflow + outflow - totals.continuity) / (start + inflow)
+}
+
+#[test]
+fn a_method_without_reductions_closes_the_balance_through_the_interface() {
+    // Three fixed Jacobi sweeps in place of the conjugate gradient, through the interface: the
+    // six fields on set 10 beads at 400 um, 20 steps; the flux form keeps every lane's balance
+    // within 1e-12 and every value at least 0. Each diffusing lane's tally counts the method's
+    // three sweeps a step (the method is the one taken); f4 takes none.
+    let case = SixCase::beads_400();
+    let mut transport = case.batched();
+    with_diffusion_method(&mut transport, TestDiffusion::FixedJacobi { sweeps: 3 });
+    let start: Vec<f64> = (0..transport.lanes())
+        .map(|k| {
+            let amounts = transport.amounts(k).unwrap();
+            amounts.tissue + amounts.lumen
+        })
+        .collect();
+    transport.advance(20.0 * SIX_DT).unwrap();
+    for (k, &start) in start.iter().enumerate() {
+        let field = transport.field(k);
+        let balance = lane_balance(&transport, k, start);
+        assert!(balance.abs() <= 1e-12, "{field}: the balance {balance:e}");
+        let state = transport.state(k).unwrap();
+        assert!(state.iter().all(|&u| u >= 0.0), "{field}: a value below 0");
+        match transport.diffusion(k).unwrap() {
+            None => assert_eq!(field, "f4"),
+            Some(tally) => {
+                assert_eq!(tally.steps, 20, "{field}: {tally:?}");
+                assert_eq!(tally.max_iterations, 3, "{field}: {tally:?}");
+                assert_eq!(tally.mean_iterations, 3.0, "{field}: {tally:?}");
+            }
+        }
+    }
 }

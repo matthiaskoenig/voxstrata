@@ -970,6 +970,8 @@ impl<R: Real> DeviceDiffusion<R> {
     pub(crate) fn tally(&self) -> Result<DiffusionTally, VoxelError> {
         let floored = download(&self.device, &self.floored_total, 0..2, "the floor's tally")?;
         Ok(DiffusionTally {
+            class: 0,
+            method: super::DiffusionMethod::Cg,
             kappa: self.kappa_at_dt,
             preconditioner: self.preconditioner_at_dt,
             steps: self.steps,
