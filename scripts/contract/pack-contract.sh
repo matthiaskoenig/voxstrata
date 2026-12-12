@@ -11,12 +11,15 @@
 # 2. builds dist/ (`node build.mjs schemas dist`);
 # 3. checks with Node that every format of the manifest is one of the package's FORMATS, and that
 #    the manifest's voxstrata version is the package's (exit 1 naming what differs);
-# 4. writes test/golden.generated.ts, the root attributes of golden/voxel-vessels as an object
-#    literal typed VoxelResultMeta, and compiles the type test test/types.test-d.ts, which
-#    imports it, against the staged package (`tsc --noEmit`);
+# 4. writes test/golden.generated.ts, the attributes of golden stores as object literals typed
+#    VoxelResultMeta (voxel-vessels), ResultMeta and RunInfo (fem-2d-lobule's root and run
+#    record), and compiles the type test test/types.test-d.ts, which imports it, against the
+#    staged package (`tsc --noEmit`);
 # 5. packs it (`npm pack --pack-destination <out dir>`) and fails if the tarball is over
 #    20,000,000 bytes (it is then removed).
 # It prints the tarball's path last. Usage errors exit 2, a failed check (3 to 5) exits 1.
+# The temporary copy is made under TMPDIR (default /tmp): on a machine whose /tmp is small, set it
+# elsewhere (on the workstation of this project, under /datam2/tmp).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -76,28 +79,41 @@ JS
 
 echo "==> type test"
 # TypeScript widens the strings of an imported JSON file and checks excess keys only on an object
-# literal, so the type test also gets the golden voxel store's attributes as a literal.
+# literal, so the type test also gets the golden stores' attributes as literals: the voxel
+# store's root (VoxelResultMeta), and the root (ResultMeta) and the run record (RunInfo) of a
+# store of the finite elements.
 node --input-type=module - "$PKG" <<'JS'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const pkg = process.argv[2];
-const rel = 'golden/voxel-vessels/result.zarr/zarr.json';
-if (!existsSync(path.join(pkg, rel))) {
-  console.error(`${rel}: missing (the case voxel-vessels of testdata/golden/cases.json)`);
-  process.exit(1);
+// [the exported name, its type, the group's zarr.json under golden/, the key of its attributes]
+const literals = [
+  ['voxelVesselsMeta', 'VoxelResultMeta', 'voxel-vessels/result.zarr/zarr.json', 'voxstrata'],
+  ['fem2dLobuleMeta', 'ResultMeta', 'fem-2d-lobule/result.zarr/zarr.json', null],
+  ['fem2dLobuleRun', 'RunInfo', 'fem-2d-lobule/result.zarr/run/zarr.json', null],
+];
+const types = [...new Set(literals.map((l) => l[1]))].sort().join(', ');
+const lines = [
+  '// written by scripts/contract/pack-contract.sh from the golden stores',
+  `import type { ${types} } from '@voxstrata/contract';`,
+];
+for (const [name, type, rel, key] of literals) {
+  const file = path.join(pkg, 'golden', rel);
+  if (!existsSync(file)) {
+    console.error(`golden/${rel}: missing (a case of testdata/golden/cases.json)`);
+    process.exit(1);
+  }
+  const attributes = JSON.parse(readFileSync(file, 'utf8')).attributes;
+  const value = key === null ? attributes : attributes?.[key];
+  if (value === undefined) {
+    console.error(`golden/${rel}: no attributes${key === null ? '' : `.${key}`}`);
+    process.exit(1);
+  }
+  lines.push('', `// golden/${rel}, attributes${key === null ? '' : `.${key}`}`);
+  lines.push(`export const ${name}: ${type} = ${JSON.stringify(value, null, 2)};`);
 }
-const meta = JSON.parse(readFileSync(path.join(pkg, rel), 'utf8')).attributes?.voxstrata;
-if (meta === undefined) {
-  console.error(`${rel}: no attributes.voxstrata`);
-  process.exit(1);
-}
-writeFileSync(
-  path.join(pkg, 'test', 'golden.generated.ts'),
-  `// written by scripts/contract/pack-contract.sh from ${rel} (attributes.voxstrata)\n` +
-    `import type { VoxelResultMeta } from '@voxstrata/contract';\n\n` +
-    `export const voxelVesselsMeta: VoxelResultMeta = ${JSON.stringify(meta, null, 2)};\n`,
-);
+writeFileSync(path.join(pkg, 'test', 'golden.generated.ts'), `${lines.join('\n')}\n`);
 JS
 (cd "$PKG" && node_modules/.bin/tsc --noEmit -p tsconfig.json) ||
   { echo "the type test failed (test/types.test-d.ts)" >&2; exit 1; }

@@ -24,10 +24,15 @@ import {
 import voxelVessels from '@voxstrata/contract/golden/voxel-vessels/result.zarr/zarr.json' with {
   type: 'json',
 };
-// The same attributes as an object literal typed VoxelResultMeta, written by pack-contract.sh:
-// its literal types (the contract, the devices) and no key the type does not name are checked
-// there.
-import { voxelVesselsMeta } from './golden.generated.js';
+import fem2dLobule from '@voxstrata/contract/golden/fem-2d-lobule/result.zarr/zarr.json' with {
+  type: 'json',
+};
+import fem2dLobuleRunJson from
+  '@voxstrata/contract/golden/fem-2d-lobule/result.zarr/run/zarr.json' with { type: 'json' };
+// The same attributes as object literals typed VoxelResultMeta, ResultMeta and RunInfo, written
+// by pack-contract.sh: their literal types (the formats, the devices, the solvers) and no key the
+// types do not name are checked there.
+import { fem2dLobuleMeta, fem2dLobuleRun, voxelVesselsMeta } from './golden.generated.js';
 
 /** A type with every string literal widened to string, as TypeScript types an imported JSON. */
 type Widened<T> = T extends string
@@ -42,6 +47,11 @@ type Widened<T> = T extends string
 // export golden/*, has the type's keys and value types, and its literal is the type.
 const json: Widened<VoxelResultMeta> = voxelVessels.attributes.voxstrata;
 const meta: VoxelResultMeta = voxelVesselsMeta;
+// So are the root (ResultMeta) and the run record (RunInfo) of a store of the finite elements.
+const femJson: Widened<ResultMeta> = fem2dLobule.attributes;
+const femRunJson: Widened<RunInfo> = fem2dLobuleRunJson.attributes;
+const femMeta: ResultMeta = fem2dLobuleMeta;
+const femRun: RunInfo = fem2dLobuleRun;
 
 // The format constants are their literal strings, not any string.
 const voxel: typeof RESULT_VOXEL = 'result/5';
@@ -73,4 +83,16 @@ type Roots = [
 ];
 
 export type { Roots };
-export { fem, femOld, formats, json, meta, voxel, voxelOld };
+export {
+  fem,
+  femJson,
+  femMeta,
+  femOld,
+  femRun,
+  femRunJson,
+  formats,
+  json,
+  meta,
+  voxel,
+  voxelOld,
+};

@@ -58,4 +58,18 @@ wrote the golden stores. It generates the types with `build.mjs` (json-schema-to
 checks the golden stores' formats against `FORMATS`, compiles `test/types.test-d.ts` against the
 staged package, and packs it within 20 MB.
 
-License: MIT.
+## License
+
+`golden/` is licensed under CC BY-SA 4.0
+([Creative Commons Attribution-ShareAlike 4.0](https://creativecommons.org/licenses/by-sa/4.0/));
+the rest of the package is MIT (`LICENSE`), hence `MIT AND CC-BY-SA-4.0`. The golden stores are
+simulations of two CC BY-SA 4.0 models of
+[pkdb_models](https://github.com/matthiaskoenig/pkdb_models), and the voxel stores hold a copy of
+their model:
+
+- `spt_liver_cell.xml` (`fem-2d-lobule`, `fem-3d-lobule`, `voxel-lobule`), by Matthias König;
+- `gdeobdtpa_liver_bile.xml` (`voxel-vessels`), by Nurudeen Sojimade, Mariia Myshkina and
+  Matthias König.
+
+`LICENSE-DATA` gives the full attribution. Material derived from the golden stores is shared
+under CC BY-SA 4.0 with it.

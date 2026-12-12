@@ -2,7 +2,7 @@
   "name": "@voxstrata/contract",
   "version": "0.1.1",
   "description": "The contract of voxstrata's stores: TypeScript types and JSON schemas of every format, the format constants, and golden stores written by the release",
-  "license": "MIT",
+  "license": "MIT AND CC-BY-SA-4.0",
   "type": "module",
   "exports": {
     ".": {
@@ -11,14 +11,19 @@
     },
     "./schemas/*": "./schemas/*",
     "./golden/*": "./golden/*",
-    "./manifest.json": "./golden/manifest.json"
+    "./manifest.json": "./golden/manifest.json",
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
     "schemas",
-    "golden"
+    "golden",
+    "LICENSE-DATA"
   ],
   "repository": "github:matthiaskoenig/voxstrata",
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=22"
   },

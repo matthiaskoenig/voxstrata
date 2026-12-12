@@ -86,10 +86,16 @@ def test_the_golden_stores_pack_within_the_budget(tmp_path):
     assert tarball.stat().st_size <= MAX_BYTES
     with tarfile.open(tarball) as tar:
         names = {m.name for m in tar.getmembers() if m.isfile()}
+        package = json.load(tar.extractfile("package/package.json"))
+        notice = tar.extractfile("package/LICENSE-DATA").read().decode()
+    # golden/ is CC BY-SA 4.0 (its models'), the rest MIT; the notice names both models.
+    assert package["license"] == "MIT AND CC-BY-SA-4.0"
+    for words in ["CC BY-SA 4.0", "spt_liver_cell.xml", "gdeobdtpa_liver_bile.xml"]:
+        assert words in notice, words
     manifest = json.loads((Path(GOLDEN) / "manifest.json").read_text())
     expected = {"package/package.json", "package/README.md", "package/LICENSE"}
     expected |= {"package/dist/index.js", "package/dist/index.d.ts"}
-    expected |= {"package/golden/manifest.json"}
+    expected |= {"package/golden/manifest.json", "package/LICENSE-DATA"}
     for schema in (ROOT / "schemas").glob("*.schema.json"):
         expected.add(f"package/schemas/{schema.name}")
         expected.add(
