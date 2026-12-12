@@ -71,6 +71,7 @@ filter = """
 | (binary_id(voxel::sweep_cuda) & (test(=gpu_double_sweep_equals_the_cpu_bit_for_bit) \
                                   | test(=gpu_double_sweep_parts_are_the_cpus_bricks_and_chunks_bit_for_bit) \
                                   | test(=the_sweep_reads_back_the_state_in_voxel_order) \
+                                  | test(=a_transport_on_the_device_refuses_a_batch_of_two_lanes) \
                                   | test(=gpu_single_sweep_within_1e_5_of_double) \
                                   | test(=gpu_single_balance_closes_exactly) \
                                   | test(=gpu_single_keeps_a_constant_field_and_the_range) \
@@ -158,7 +159,6 @@ filter = """
                                      | test(=the_table_in_single_keeps_the_bits_of_the_bins_and_peaks_at_its_estimate)))\
 | (binary_id(voxel::batch_pins) & (test(=capture_today_s_pins) \
                                   | test(=today_s_bits_per_field_are_pinned) \
-                                  | test(=batched_runs_keep_the_pins) \
                                   | test(=cuda_today_s_bits_per_field_are_pinned) \
                                   | test(=batched_lanes_equal_their_pins_on_the_cpu) \
                                   | test(=batches_of_any_width_and_of_several_chunks_equal_their_pins_on_the_cpu)))\
@@ -410,13 +410,11 @@ slow-timeout = { period = "120s", terminate-after = 10 }
 # six fields alone after 3, 20 and 80 steps each, and the four runs of the shipped studies, 493 s
 # on 8 threads of hu-gpu, which its users share; the six fields and the still ones batched as six
 # and as two lanes against those pins, 413 s there beside other tests, and as three, nine and twelve
-# lanes (chunks of 4 and 8) after 20 steps; the four runs again for their batches. Reported as slow
-# after two minutes, ended after twenty.
+# lanes (chunks of 4 and 8) after 20 steps. Reported as slow after two minutes, ended after twenty.
 # The profile ci inherits this entry.
 [[profile.default.overrides]]
 filter = """
 binary_id(voxel::batch_pins) & (test(=today_s_bits_per_field_are_pinned) \
-                                | test(=batched_runs_keep_the_pins) \
                                 | test(=batched_lanes_equal_their_pins_on_the_cpu) \
                                 | test(=batches_of_any_width_and_of_several_chunks_equal_their_pins_on_the_cpu))\
 """
@@ -622,6 +620,7 @@ filter = """
    | (binary_id(voxel::sweep_cuda) & (test(=gpu_double_sweep_equals_the_cpu_bit_for_bit) \
                                      | test(=gpu_double_sweep_parts_are_the_cpus_bricks_and_chunks_bit_for_bit) \
                                      | test(=the_sweep_reads_back_the_state_in_voxel_order) \
+                                     | test(=a_transport_on_the_device_refuses_a_batch_of_two_lanes) \
                                      | test(=gpu_single_sweep_within_1e_5_of_double) \
                                      | test(=gpu_single_balance_closes_exactly) \
                                      | test(=gpu_single_keeps_a_constant_field_and_the_range) \
@@ -709,7 +708,6 @@ filter = """
                                         | test(=the_table_in_single_keeps_the_bits_of_the_bins_and_peaks_at_its_estimate))) \
       | (binary_id(voxel::batch_pins) & (test(=capture_today_s_pins) \
                                         | test(=today_s_bits_per_field_are_pinned) \
-                                        | test(=batched_runs_keep_the_pins) \
                                         | test(=cuda_today_s_bits_per_field_are_pinned) \
                                         | test(=batched_lanes_equal_their_pins_on_the_cpu) \
                                         | test(=batches_of_any_width_and_of_several_chunks_equal_their_pins_on_the_cpu)))) \

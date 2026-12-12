@@ -186,15 +186,13 @@ fn precision_name(precision: Precision) -> &'static str {
     }
 }
 
-/// The CPU's cases and runs, and the hash of the storage.
-fn cpu_pins(sink: Sink) -> u64 {
+/// The CPU's cases and runs: the hash of the storage, and each run's summary by its name.
+fn cpu_pins(sink: Sink) -> (u64, Vec<(&'static str, Value)>) {
     for case in cases() {
         cpu_case(&case, sink);
     }
-    for run in RUNS {
-        run_case("cpu", run, sink);
-    }
-    storage_hash()
+    let summaries = RUNS.map(|run| (run, run_case("cpu", run, sink))).to_vec();
+    (storage_hash(), summaries)
 }
 
 /// The hash of every cell's storage of set 10 trees at 400 um, porosity 0.15.
@@ -351,7 +349,7 @@ fn capture_today_s_pins() {
     let print = &mut |case: &str, field: &str, steps: u32, hash: u64| {
         println!("(\"{case}\", \"{field}\", {steps}, {hash:#018x}),");
     };
-    let storage = cpu_pins(print);
+    let (storage, _) = cpu_pins(print);
     println!("STORAGE_PIN {storage:#018x}");
     let Some(dev) = cuda_or_skip() else { return };
     let _shared = voxel::testing::device_shared();
@@ -363,41 +361,34 @@ fn capture_today_s_pins() {
 #[test]
 fn today_s_bits_per_field_are_pinned() {
     assert!(!PINS.is_empty(), "the table of pins is empty");
-    let storage = cpu_pins(&mut check);
+    let (storage, summaries) = cpu_pins(&mut check);
     assert_eq!(
         storage, STORAGE_PIN,
         "the storage of set 10 trees at 400 um"
     );
-}
-
-#[test]
-fn batched_runs_keep_the_pins() {
-    // The runs of the shipped studies on the CPU step their fields in batches: every field's
-    // level 0 at the last output is its pin. The linked six fields fall in two batches, the
-    // cells' field and the five free ones, the free ones by their diffusion classes.
-    for run in RUNS {
-        let summary = run_case("cpu", run, &mut check);
-        if run != "linked-six-1000" {
-            continue;
-        }
-        let batches: Vec<(Vec<&str>, &str)> = (summary["transport_batches"].as_array())
-            .unwrap_or_else(|| panic!("{summary}"))
-            .iter()
-            .map(|b| {
-                let fields = b["fields"].as_array().unwrap().iter();
-                let fields = fields.map(|f| f.as_str().unwrap()).collect();
-                (fields, b["coupling"].as_str().unwrap())
-            })
-            .collect();
-        assert_eq!(
-            batches,
-            [
-                (vec!["ged"], "cells"),
-                (vec!["f1", "f2", "f3", "f4", "f5"], "free")
-            ],
-            "{summary}"
-        );
-    }
+    // The runs step their fields in batches, every field's level 0 its pin (above). The linked six
+    // fields fall in two batches, the cells' field and the five free ones, the free ones by their
+    // diffusion classes.
+    let (_, summary) = (summaries.iter())
+        .find(|(run, _)| *run == "linked-six-1000")
+        .expect("the run of the linked six fields");
+    let batches: Vec<(Vec<&str>, &str)> = (summary["transport_batches"].as_array())
+        .unwrap_or_else(|| panic!("{summary}"))
+        .iter()
+        .map(|b| {
+            let fields = b["fields"].as_array().unwrap().iter();
+            let fields = fields.map(|f| f.as_str().unwrap()).collect();
+            (fields, b["coupling"].as_str().unwrap())
+        })
+        .collect();
+    assert_eq!(
+        batches,
+        [
+            (vec!["ged"], "cells"),
+            (vec!["f1", "f2", "f3", "f4", "f5"], "free")
+        ],
+        "{summary}"
+    );
 }
 
 #[test]
