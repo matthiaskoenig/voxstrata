@@ -446,29 +446,35 @@ fn with_clones(case: &Case) -> (Vec<FieldSpec>, VoxelOptions) {
     (fields, options)
 }
 
-#[test]
-fn batches_of_any_width_and_of_several_chunks_equal_their_pins_on_the_cpu() {
-    // The sweep takes a batch's lanes in chunks of 1, 2, 4 or 8: three lanes (a chunk of 4 with a
-    // lane of padding), nine (a chunk of 8 and one of 1) and twelve (8 and 4), the clones `g<k>`
-    // of the six fields beside them, in both modes and on the draining chain, each lane its
-    // field's pin (a clone's its original's) after 3 and 20 steps.
-    let widths: [&[&str]; 3] = [
-        &["f0", "f1", "f3"],
-        &["f0", "f1", "f2", "f3", "f4", "f5", "g0", "g1", "g2"],
-        &[
-            "f0", "f1", "f2", "f3", "f4", "f5", "g0", "g1", "g2", "g3", "g4", "g5",
-        ],
-    ];
-    for case in cases().into_iter().filter(|case| case.fields.is_some()) {
-        let (problem, flow, _) = flow_of(&case);
-        let (fields, options) = with_clones(&case);
+/// The widths of the batches of [`assert_widths_keep_their_pins`]: three lanes (a chunk of 4
+/// with a lane of padding), nine (a chunk of 8 and one of 1) and twelve (8 and 4), the clones
+/// `g<k>` of the six fields beside them. Their ids are in their batch's lane order whether the
+/// fields diffuse or not, and the busy class of `f0` and `f2` (the bolus from time 0 and the
+/// initial 0.1 mM) comes last: it fills the second chunk of twelve and the lane of nine's second
+/// chunk, so a sweep that skipped a later chunk would leave the pinned values of a busy field.
+const WIDTHS: [&[&str]; 3] = [
+    &["f0", "f1", "f3"],
+    &["f3", "g3", "f5", "g5", "f4", "g4", "f1", "g1", "f0"],
+    &[
+        "f3", "g3", "f5", "g5", "f4", "g4", "f1", "g1", "f0", "f2", "g0", "g2",
+    ],
+];
+
+/// Every batch of [`WIDTHS`] of each of `cases` (cases of the six fields) on the CPU after each of
+/// `steps` steps: each lane its field's pin, a clone's its original's.
+fn assert_widths_keep_their_pins(cases: &[Case], steps: &[u32]) {
+    for case in cases {
+        let (problem, flow, _) = flow_of(case);
+        let (fields, options) = with_clones(case);
         let name = format!("cpu-{}", case.tail);
-        for ids in widths {
+        for ids in WIDTHS {
             let specs = batch_order(&fields, ids);
+            let ordered: Vec<&str> = specs.iter().map(|f| f.id.as_str()).collect();
+            assert_eq!(ordered, ids, "{name}: the ids in their lane order");
             let (phase, lanes) = batch_at(&problem, &flow, &specs, &options, DT);
             let mut transport = Transport::new(phase, lanes, THREADS).unwrap();
             assert_eq!(transport.lanes(), ids.len());
-            for n in [3, 20] {
+            for &n in steps {
                 transport.advance(f64::from(n) * DT).unwrap();
                 for k in 0..transport.lanes() {
                     let hash = pin_hash(
@@ -488,6 +494,27 @@ fn batches_of_any_width_and_of_several_chunks_equal_their_pins_on_the_cpu() {
             }
         }
     }
+}
+
+#[test]
+fn batches_of_any_width_and_of_several_chunks_equal_their_pins_on_the_cpu() {
+    // The sweep takes a batch's lanes in chunks of 1, 2, 4 or 8: the widths of WIDTHS in both
+    // modes and on the draining chain, after 3, 20 and 80 steps (by 80 steps every field's bolus
+    // has entered).
+    let cases: Vec<Case> = (cases().into_iter())
+        .filter(|case| case.fields.is_some())
+        .collect();
+    assert_widths_keep_their_pins(&cases, &STEPS);
+}
+
+#[test]
+fn batches_of_any_width_on_one_mode_equal_their_pins_on_the_cpu() {
+    // The fast tier's twin of the test above: the six fields of the trees at 400 um, after 3 and
+    // 20 steps.
+    let case = (cases().into_iter())
+        .find(|case| case.tail == "six-trees-400")
+        .expect("the six fields of the trees");
+    assert_widths_keep_their_pins(&[case], &[3, 20]);
 }
 
 #[test]
