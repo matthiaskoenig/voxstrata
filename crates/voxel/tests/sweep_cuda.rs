@@ -2431,6 +2431,40 @@ fn a_grid_of_more_than_2_to_the_21_voxels_along_an_axis_is_refused() {
 }
 
 #[test]
+fn a_transport_on_the_device_refuses_a_batch_of_two_lanes() {
+    // Until the device's sweep takes lanes (DEVICE_RUN_LANES), a transport on a CUDA device takes
+    // a batch of one lane: one of two lanes is refused naming its fields, the same field alone is
+    // taken on the same flows.
+    let Some(dev) = cuda_or_skip() else { return };
+    let _shared = voxel::testing::device_shared();
+    let p = Perfused::on(&dev, &Case::named("set10_beads_1000um_bolus"));
+    let flows = on_threads(THREADS, || {
+        let perfusion = DevicePerfusion::upload(&p.problem, &p.flow, &dev)
+            .unwrap()
+            .with_precision(Precision::Single);
+        DeviceFlows::build(&p.problem, perfusion, &dev, VoxelWellLinks::Table).unwrap()
+    });
+    let twin = FieldSpec {
+        id: "twin".into(),
+        ..p.field.clone()
+    };
+    let two = Lanes::of(&p.problem, &[&p.field, &twin], &p.options, DEFAULT_DT).unwrap();
+    let error = Transport::on_device(&flows, &p.problem, two, Precision::Single)
+        .expect_err("a batch of two lanes on the device");
+    assert!(matches!(error, VoxelError::Contract(_)), "{error}");
+    assert!(
+        error.to_string().contains(&format!(
+            "a transport on a CUDA device takes a batch of one lane, got the batch of [\"{}\", \
+             \"twin\"]",
+            p.field.id
+        )),
+        "{error}"
+    );
+    let one = Lanes::of(&p.problem, &[&p.field], &p.options, DEFAULT_DT).unwrap();
+    assert!(Transport::on_device(&flows, &p.problem, one, Precision::Single).is_ok());
+}
+
+#[test]
 fn the_flows_hold_the_cpu_source_by_its_bits() {
     // A channel of 100 voxels (two words of bits) whose flows carry a secretion of 2 % of a
     // voxel's volume per s, the source on its even voxels: the flows on the device find the CPU

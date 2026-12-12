@@ -1478,7 +1478,7 @@ fn links(cells: usize, faces: &[Face], boundary_faces: &[BoundaryFace]) -> (Vec<
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use contracts::{FieldSpec, Phase, VoxelOptions};
+    use contracts::{FieldSpec, Phase};
 
     use super::*;
     use std::sync::Arc;
@@ -1632,7 +1632,6 @@ pub(crate) mod tests {
             r#"{"id": "u", "diffusion": 0.0, "porosity": 0.5, "advection": true}"#,
         )
         .unwrap();
-        assert!(Lane::of(&problem, &field, &VoxelOptions::default()).is_ok());
         PhasePlan::new(&problem, &flow, field.advection).unwrap()
     }
 
@@ -1712,7 +1711,6 @@ pub(crate) mod tests {
             r#"{"id": "u", "diffusion": 0.0, "porosity": 0.5, "advection": false}"#,
         )
         .unwrap();
-        assert!(Lane::of(&problem, &field, &VoxelOptions::default()).is_ok());
         let plan = PhasePlan::new(&problem, &flow, field.advection).unwrap();
         let faces = &plan.boundary_faces;
         assert_eq!(faces.len(), 9);

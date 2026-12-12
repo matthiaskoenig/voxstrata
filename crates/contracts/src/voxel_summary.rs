@@ -60,7 +60,11 @@ pub struct VoxelSummary {
     /// The steady perfusion.
     pub perfusion: VoxelPerfusionSummary,
     /// The batches of the study's fields, each the fields that step together in one sweep: those
-    /// of one phase, advection and coupling to the cells, in the order of their first field.
+    /// of one phase, advection and coupling to the cells, the groups in the order of their first
+    /// field. A group's fields are ordered by their diffusion class (in the order of each class's
+    /// first field, the study's order within a class) and cut in that order into batches of at
+    /// most a device's lanes (on the CPU one batch a group; on a CUDA device a batch a field), so
+    /// a group's batches follow its fields' classes, not the study's order.
     pub transport_batches: Vec<VoxelTransportBatch>,
     /// The transport of each field, in the order of the study's fields: what is the field's own
     /// beside its batch's.

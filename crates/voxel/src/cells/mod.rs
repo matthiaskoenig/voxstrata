@@ -269,11 +269,11 @@ impl Cells {
     }
 
     /// The split step of every cell from `t0` s to `t1` s, exchanging with the fields of
-    /// `transports`, the batches the cells were made for, each link's field at its place of
-    /// `links` (as [`Cells::new`] takes them; [`coupling::couple`] per tissue voxel); on the CPU
-    /// each linked lane's tissue cells read into a column and written back after the cells'
-    /// step, the same bits; on a CUDA device after the steps of the transports queued, its counts
-    /// read back.
+    /// `transports`, the batches the cells were made for, each link's field at its place of `links`
+    /// (as [`Cells::new`] takes them; [`coupling::couple`] per tissue voxel); on the CPU in place
+    /// where each link's field is a batch of one lane of its own, else each linked lane's tissue
+    /// cells read into a column and written back after the cells' step, the same bits; on a CUDA
+    /// device after the steps of the transports queued, its counts read back.
     ///
     /// Errors: [`VoxelError::Contract`] for transports other than the cells' (a field at a place
     /// of `links` other than its link's, or another transport of a linked field), an
@@ -308,8 +308,28 @@ impl Cells {
                         return Err(other_transport());
                     }
                 }
-                // Each linked lane's tissue cells as a column of its own, written back after the
-                // step (copies, the same bits).
+                // Each link's field a batch of its own, of one lane: its tissue cells' rows are the
+                // field's values, which the cells step in place.
+                let mut batches: Vec<usize> = links.iter().map(|r| r.batch).collect();
+                batches.sort_unstable();
+                batches.dedup();
+                let alone = batches.len() == links.len()
+                    && links.iter().all(|r| transports[r.batch].lanes() == 1);
+                if alone {
+                    let mut fields: Vec<Option<&mut [f64]>> = Vec::new();
+                    fields.resize_with(links.len(), || None);
+                    for (b, transport) in transports.iter_mut().enumerate() {
+                        if let Some(l) = links.iter().position(|r| r.batch == b) {
+                            let (rows, _) =
+                                transport.tissue_rows_mut().ok_or_else(other_transport)?;
+                            fields[l] = Some(rows);
+                        }
+                    }
+                    let fields = fields.into_iter().map(|f| f.expect("a batch per link"));
+                    return cells.step(fields.collect(), t0, t1);
+                }
+                // Else each linked lane's tissue cells as a column of its own, written back after
+                // the step (copies, the same bits).
                 let mut columns = Vec::with_capacity(links.len());
                 for r in links {
                     let (rows, lanes) =

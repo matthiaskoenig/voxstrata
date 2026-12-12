@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use common::cells::{
     BILE, BILE_SHARES, CUBIC_FAILING, POROSITY, SHARES, VOXEL_UM, bile_cells, bile_of, cells_of,
-    cubic_model, engine_states, fields, gadoxetate, inline_model, inner, size, spt_model_with,
-    step_cells, still_bile, still_field, tissue_box, tissue_fractions, two_links,
+    cubic_model, engine_states, fields, gadoxetate, inline_model, inner, links_of, size,
+    spt_model_with, step_cells, still_bile, still_field, tissue_box, tissue_fractions, two_links,
 };
 use common::reference::Case;
 use common::sweep::random_state;
@@ -30,7 +30,7 @@ use voxel::cells::{
 };
 use voxel::lobule::LobuleVoxels;
 use voxel::perfusion::{self, PerfusionSolution};
-use voxel::transport::Transport;
+use voxel::transport::{FieldRef, Transport};
 use voxel::{Device, PerfusionProblem, VoxelError};
 
 /// The split step in s of the shipped studies.
@@ -1645,4 +1645,63 @@ fn the_cells_on_the_cpu_refuse_a_mapped_model_without_a_map() {
     let short = &voxels.zonation[1..];
     let error = voxel::testing::cpu_cells_of(model, &linked, Some(short)).unwrap_err();
     assert!(error.to_string().contains("values for"), "{error}");
+}
+
+#[test]
+fn the_cells_refuse_places_other_than_their_links_fields() {
+    // The SPT model's links S and P, each a batch of one lane: places of another count, of no
+    // batch or no lane, or swapped (S at P's place) are refused by Cells::new naming the link's
+    // field; a step with places other than the cells' is refused too.
+    let (voxels, model, mut transports) = closed_spt_lobule(|_| {});
+    let map = Some(voxels.zonation.as_slice());
+    let mut linked: Vec<&mut Transport> = transports.iter_mut().collect();
+    let links = links_of(&model, &linked);
+    assert_eq!(
+        links,
+        [
+            FieldRef { batch: 0, lane: 0 },
+            FieldRef { batch: 1, lane: 0 }
+        ]
+    );
+    let double = Precision::Double;
+    let mut new = |places: &[FieldRef]| {
+        Cells::new(Arc::clone(&model), &mut linked, places, 0.0, 1, double, map)
+            .map(|_| ())
+            .unwrap_err()
+            .to_string()
+    };
+    let count = new(&links[..1]);
+    assert!(
+        count.contains("the cell model links the fields [S, P], got 1 places of fields"),
+        "{count}"
+    );
+    for (place, what) in [
+        (FieldRef { batch: 2, lane: 0 }, "no batch"),
+        (FieldRef { batch: 1, lane: 1 }, "no lane"),
+    ] {
+        let error = new(&[links[0], place]);
+        assert!(
+            error.contains(&format!(
+                "the cell model links the field 'P': the cells need its transport, got the place \
+                 {place:?} of no batch's lane"
+            )),
+            "{what}: {error}"
+        );
+    }
+    let swapped = [links[1], links[0]];
+    let error = new(&swapped);
+    assert!(
+        error.contains(&format!(
+            "the cell model links the field 'S' at {:?}, the place of the field 'P'",
+            links[1]
+        )),
+        "{error}"
+    );
+    let mut cells = Cells::new(Arc::clone(&model), &mut linked, &links, 0.0, 1, double, map)
+        .expect("the cells of their links' places");
+    let error = cells.step(&mut linked, &swapped, 0.0, SPLIT).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the cells step with the fields of the transports they were made for"
+    );
 }
