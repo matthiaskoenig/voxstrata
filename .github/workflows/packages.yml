@@ -29,6 +29,9 @@ jobs:
       # golden.sh and pack-wasm.sh refuse a build which records no git commit: every package CI
       # makes names the commit it was built from.
       VOXSTRATA_REQUIRE_COMMIT: 1
+      # build.sh fails instead of skipping @voxstrata/wasm, and the tests of pack-wasm.sh which
+      # need the browser build fail instead of skipping when it is not whole.
+      VOXSTRATA_REQUIRE_WASM_BUILD: 1
     steps:
       - uses: actions/checkout@v7
         with:

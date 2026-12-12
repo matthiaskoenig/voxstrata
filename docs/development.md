@@ -654,8 +654,10 @@ builds the release `voxstrata` and the browser build (the caches of the job `was
 stores against the schemas, both [packages](contracts.md#the-packages) packed and tested (the type
 test, the packed `@voxstrata/wasm` in Node, `scripts/tests/test_pack_contract.py` and
 `test_pack_wasm.py` on these stores), with `VOXSTRATA_REQUIRE_COMMIT=1` (a build without its git
-commit is refused), and uploads the two tarballs as the artifact `packages`; its `npm ci` runs
-read npm's cache first (`--prefer-offline`, the cache of `setup-node`).
+commit is refused) and `VOXSTRATA_REQUIRE_WASM_BUILD=1` (a missing browser build fails instead of
+skipping `@voxstrata/wasm` and its tests), and uploads the two tarballs as the artifact
+`packages`; its npm installs read npm's cache first (`--prefer-offline`, the cache of
+`setup-node`).
 The Cargo caches (rust-cache of both jobs, and the whole `target` of the job `wasm` under the
 exact key of its dependencies, locks, toolchain, Cargo configuration, `build.sh` and the
 workflow) are saved by runs on `main` only, when their key is new; pull requests restore

@@ -8,6 +8,7 @@ the real package needs the build of scripts/wasm/build.sh (target/wasm/artifacts
 skips). wasm/js/test/packed.test.mjs runs the packed package.
 """
 
+import functools
 import json
 import os
 import re
@@ -95,10 +96,27 @@ BUILD = [
     "wasm/js/sbmlsim-core/compile.mjs",
     "wasm/js/sbmlsim-core/kernel.mjs",
 ]
-needs_build = pytest.mark.skipif(
-    not all((ROOT / rel).is_file() for rel in BUILD),
-    reason="no build (scripts/wasm/build.sh)",
-)
+# VOXSTRATA_REQUIRE_WASM_BUILD=1 (scripts/contract/build.sh when the build is there, and CI) makes a
+# test which needs the build fail without it instead of skipping.
+REQUIRE_BUILD = os.environ.get("VOXSTRATA_REQUIRE_WASM_BUILD") == "1"
+
+
+def needs_build(test):
+    """Skips the test without the whole build, or fails it under VOXSTRATA_REQUIRE_WASM_BUILD=1."""
+
+    @functools.wraps(test)
+    def wrapper(*args, **kwargs):
+        missing = [rel for rel in BUILD if not (ROOT / rel).is_file()]
+        if missing:
+            message = f"no build (scripts/wasm/build.sh): {', '.join(missing)} missing"
+            if REQUIRE_BUILD:
+                pytest.fail(
+                    f"{message}, and VOXSTRATA_REQUIRE_WASM_BUILD=1 requires it"
+                )
+            pytest.skip(message)
+        return test(*args, **kwargs)
+
+    return wrapper
 
 
 def pack(

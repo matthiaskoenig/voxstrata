@@ -14,17 +14,20 @@
 #    build with --browser writes none): @voxstrata/wasm (scripts/contract/pack-wasm.sh) into
 #    <out dir>/packages and the packed package in Node, installed as a consumer installs it
 #    (wasm/js/test/packed.test.mjs, about a minute, up to 4 GiB of wasm memory); else it says it
-#    skipped them (CI always has the build);
+#    skipped them, or with VOXSTRATA_REQUIRE_WASM_BUILD=1 (CI, packages.yml) it fails (exit 1);
 # 6. the tests of the packing scripts on these golden stores and this build
-#    (scripts/tests/test_pack_contract.py and test_pack_wasm.py with VOXSTRATA_GOLDEN_DIR; their
-#    tests of a whole package skip without it).
+#    (scripts/tests/test_pack_contract.py and test_pack_wasm.py with VOXSTRATA_GOLDEN_DIR, and
+#    with VOXSTRATA_REQUIRE_WASM_BUILD=1 when the browser build is there: their tests of a whole
+#    package then fail instead of skipping when what they need is missing).
 #
 # Usage: scripts/contract/build.sh <voxstrata binary> <out dir>
 #
 # <out dir>/packages holds the tarballs afterwards, voxstrata-contract-<version>.tgz and (with the
 # browser build) voxstrata-wasm-<version>.tgz, and nothing else: a tarball of an earlier run is
 # removed first. VOXSTRATA_REQUIRE_COMMIT=1 (CI and the release) makes golden.sh and pack-wasm.sh
-# refuse a build without its git commit. Needs cargo, git, Node and npm, and uvx (step 6).
+# refuse a build without its git commit. Needs cargo, git, Node and npm, and uvx (step 6). The
+# steps run the repository's scripts relative to this one's directory (scripts/tests/
+# test_contract_build.py runs a copy with stand-ins).
 # Usage errors exit 2; a failed step exits with its status, after the name of the step.
 set -euo pipefail
 
@@ -73,18 +76,25 @@ step "golden stores against the schemas" env VOXSTRATA_GOLDEN_DIR="$OUT/golden" 
   cargo test --quiet --locked -p contracts --test golden
 step "pack @voxstrata/contract (with the type test)" bash scripts/contract/pack-contract.sh \
   "$OUT/golden" "$OUT/packages"
+wasm_build=0
 if [[ -f target/wasm/artifacts.env ]]; then
+  wasm_build=1
   step "pack @voxstrata/wasm" bash scripts/contract/pack-wasm.sh "$OUT/packages"
   wasm_tgz=("$OUT"/packages/voxstrata-wasm-*.tgz)
   step "packed @voxstrata/wasm in Node" env VOXSTRATA_WASM_TGZ="${wasm_tgz[0]}" \
     HWLOC_COMPONENTS=-gl node --test wasm/js/test/packed.test.mjs
+elif [[ "${VOXSTRATA_REQUIRE_WASM_BUILD:-}" == 1 ]]; then
+  echo "contract: no browser build (target/wasm/artifacts.env), and" \
+    "VOXSTRATA_REQUIRE_WASM_BUILD=1 requires @voxstrata/wasm: run scripts/wasm/build.sh" \
+    "without --browser" >&2
+  exit 1
 else
   echo "==> contract: @voxstrata/wasm skipped: no browser build (target/wasm/artifacts.env;" \
     "run scripts/wasm/build.sh without --browser)"
 fi
 step "tests of the packing scripts" env VOXSTRATA_GOLDEN_DIR="$OUT/golden" \
-  uvx pytest -q -p no:cacheprovider scripts/tests/test_pack_contract.py \
-  scripts/tests/test_pack_wasm.py
+  VOXSTRATA_REQUIRE_WASM_BUILD="$wasm_build" uvx pytest -q -p no:cacheprovider \
+  scripts/tests/test_pack_contract.py scripts/tests/test_pack_wasm.py
 
 echo "==> contract: $((SECONDS - STARTED)) s; the packages:"
 ls -l "$OUT"/packages/*.tgz
