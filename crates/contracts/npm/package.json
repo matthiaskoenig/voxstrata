@@ -20,7 +20,11 @@
     "golden",
     "LICENSE-DATA"
   ],
-  "repository": "github:matthiaskoenig/voxstrata",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/matthiaskoenig/voxstrata.git",
+    "directory": "crates/contracts/npm"
+  },
   "publishConfig": {
     "access": "public"
   },

@@ -23,6 +23,14 @@ VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package
     "version"
 ]
 MAX_BYTES = 20_000_000
+# package.json's repository: the object form npm's publish keeps as it is (it rewrites the
+# shorthand "github:owner/repo", with a warning), which provenance compares with the workflow's
+# repository, its directory the package's source.
+REPOSITORY = {
+    "type": "git",
+    "url": "git+https://github.com/matthiaskoenig/voxstrata.git",
+    "directory": "crates/contracts/npm",
+}
 
 needs_node = pytest.mark.skipif(
     shutil.which("node") is None or shutil.which("npm") is None, reason="no Node or npm"
@@ -60,6 +68,11 @@ def test_usage_errors_exit_2(tmp_path):
     assert "no manifest.json" in result.stderr
 
 
+def test_the_repository_is_in_its_object_form():
+    package = json.loads((ROOT / "crates/contracts/npm/package.json").read_text())
+    assert package["repository"] == REPOSITORY
+
+
 @needs_node
 def test_a_format_outside_formats_and_another_version_are_named(tmp_path):
     golden = tmp_path / "golden"
@@ -90,6 +103,7 @@ def test_the_golden_stores_pack_within_the_budget(tmp_path):
         notice = tar.extractfile("package/LICENSE-DATA").read().decode()
     # golden/ is CC BY-SA 4.0 (its models'), the rest MIT; the notice names both models.
     assert package["license"] == "MIT AND CC-BY-SA-4.0"
+    assert package["repository"] == REPOSITORY
     for words in ["CC BY-SA 4.0", "spt_liver_cell.xml", "gdeobdtpa_liver_bile.xml"]:
         assert words in notice, words
     manifest = json.loads((Path(GOLDEN) / "manifest.json").read_text())

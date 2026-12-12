@@ -39,6 +39,12 @@ GIT_ENV = {
     "GIT_CONFIG_GLOBAL": os.devnull,
     "GIT_CONFIG_NOSYSTEM": "1",
 }
+# package.json's repository: the object form, its directory the package's source.
+REPOSITORY = {
+    "type": "git",
+    "url": "git+https://github.com/matthiaskoenig/voxstrata.git",
+    "directory": "wasm/js",
+}
 # The package's files, below package/ in the tarball.
 FILES = {
     "package.json",
@@ -193,6 +199,10 @@ def test_the_package_holds_the_build_and_the_live_inputs(tmp_path):
     assert package["version"] == VERSION
     assert "private" not in package
     assert package["publishConfig"] == {"access": "public"}
+    # The object form npm's publish keeps as it is (it rewrites the shorthand
+    # "github:owner/repo", with a warning), which provenance compares with the workflow's
+    # repository.
+    assert package["repository"] == REPOSITORY
     # The modules link libraries under their own licenses, and the cell model is CC BY-SA 4.0.
     assert package["license"] == (
         "MIT AND BSD-2-Clause AND BSD-3-Clause AND LGPL-3.0-or-later AND Apache-2.0 AND Zlib"

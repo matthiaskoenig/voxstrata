@@ -28,7 +28,11 @@
     "live",
     "LICENSE-THIRD-PARTY"
   ],
-  "repository": "github:matthiaskoenig/voxstrata",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/matthiaskoenig/voxstrata.git",
+    "directory": "wasm/js"
+  },
   "publishConfig": {
     "access": "public"
   },
