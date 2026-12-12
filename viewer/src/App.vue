@@ -20,6 +20,7 @@ import { openResult } from './source/open'
 import type { ResultSource, StoreLocation } from './source/types'
 import LiveViewer from './ui/LiveViewer.vue'
 import ResultViewer from './ui/ResultViewer.vue'
+import ViewerMark from './ui/ViewerMark.vue'
 import { createSession, SESSION } from './ui/session'
 import type { ViewerStatus } from './ui/types'
 
@@ -473,7 +474,10 @@ const state = computed(() => (isLive ? 'live' : phase.value))
       @error="fail"
     />
     <div v-else class="empty">
-      <h1>voxstrata viewer</h1>
+      <div class="brand">
+        <ViewerMark />
+        <h1>voxstrata viewer</h1>
+      </div>
       <p v-if="phase === 'opening'" class="soft">Opening {{ folder?.name ?? url }}…</p>
       <p v-else-if="phase === 'error'" class="message" role="alert">{{ error }}</p>
       <p v-else class="soft">
@@ -487,6 +491,7 @@ const state = computed(() => (isLive ? 'live' : phase.value))
           class="input"
           type="url"
           placeholder="https://…/result.zarr"
+          name="result"
           aria-label="Result URL"
         />
         <button type="submit" class="button">Open</button>
@@ -522,6 +527,13 @@ const state = computed(() => (isLive ? 'live' : phase.value))
   max-width: 560px;
   margin: 0 auto;
   padding: 48px 16px;
+}
+
+/* the mark and the name, their centres on one line */
+.brand {
+  display: flex;
+  gap: 10px;
+  align-items: center;
 }
 
 .empty h1 {

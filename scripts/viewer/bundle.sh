@@ -11,7 +11,10 @@
 # - for the page voxel, any further stores given as <name>=<result.zarr>, each copied to
 #   <page>/<name>/result.zarr (the runs its page offers, `?store=<name>/result.zarr`);
 # - the colour scheme and styles every page loads from the folder above it, docs/viewer/page.js
-#   and docs/viewer/page.css, as the site's build puts them there.
+#   and docs/viewer/page.css, as the site's build puts them there;
+# - the viewer's icons (favicons, touch icon, web manifest), docs/assets/brand/voxstrata-viewer, in
+#   the site's assets/brand/voxstrata-viewer beside the viewer's folder, where the site's build
+#   puts them and every page links them.
 #
 # Usage: scripts/viewer/bundle.sh <viewer dir> <page> <result.zarr> [<name>=<result.zarr> ...]
 # Needs: the viewer's packages (npm ci --prefix viewer). The docs workflow bundles the store of
@@ -83,6 +86,9 @@ rm -rf "$OUT/viewer" "$OUT/example/result.zarr"
 cp -R "$ROOT/viewer/dist" "$OUT/viewer"
 cp "$ROOT/docs/viewer/$PAGE/index.html" "$OUT/"
 cp "$ROOT/docs/viewer/page.js" "$ROOT/docs/viewer/page.css" "$DIR/"
+mkdir -p "$DIR/../assets/brand"
+rm -rf "$DIR/../assets/brand/voxstrata-viewer"
+cp -R "$ROOT/docs/assets/brand/voxstrata-viewer" "$DIR/../assets/brand/"
 cp -R "$STORE" "$OUT/example/result.zarr"
 for run in "${RUNS[@]}"; do
   name="${run%%=*}"

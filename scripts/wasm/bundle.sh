@@ -12,8 +12,9 @@
 # - the SBML of the SPT cell model (testdata/models/spt_liver_cell.xml);
 #
 # and the colour scheme and styles the page loads from the viewer's folder of the site,
-# docs/viewer/page.js and docs/viewer/page.css, in <site>/viewer/, as the site's build puts them
-# there.
+# docs/viewer/page.js and docs/viewer/page.css, in <site>/viewer/, and the viewer's icons,
+# docs/assets/brand/voxstrata-viewer, in <site>/assets/brand/voxstrata-viewer/, as the site's
+# build puts them there.
 #
 # Usage: scripts/wasm/bundle.sh <site dir>
 # Needs: scripts/wasm/build.sh (or build.sh --browser) first, and the viewer's packages
@@ -55,4 +56,7 @@ cp "$ROOT/wasm/js/sbmlsim-core/compile.mjs" "$ROOT/wasm/js/sbmlsim-core/kernel.m
 cp "$ROOT/target/wasm/voxstrata.wasm" "$JS/compiler.wasm" "$JS/mathlib.wasm" "$OUT/"
 cp "$ROOT/testdata/models/spt_liver_cell.xml" "$OUT/"
 cp "$ROOT/docs/viewer/page.js" "$ROOT/docs/viewer/page.css" "$SITE/viewer/"
+mkdir -p "$SITE/assets/brand"
+rm -rf "$SITE/assets/brand/voxstrata-viewer"
+cp -R "$ROOT/docs/assets/brand/voxstrata-viewer" "$SITE/assets/brand/"
 echo "the lobule demo in $OUT ($(du -sh "$OUT" | cut -f1))"
