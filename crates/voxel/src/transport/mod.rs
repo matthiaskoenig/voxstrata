@@ -272,8 +272,7 @@ impl CpuState {
             CpuState::Whole(sweep) => sweep.set_lane(k, values),
             CpuState::Parts(parts) => {
                 let lanes = parts.lanes();
-                let rows = parts.values_mut().chunks_mut(lanes);
-                rows.zip(values).for_each(|(row, &value)| row[k] = value);
+                sweep::set_column(parts.values_mut(), lanes, k, values);
             }
         }
     }
@@ -532,15 +531,16 @@ pub(crate) fn refuse_trees_apart(partition: &Partition) -> Result<(), VoxelError
     Ok(())
 }
 
-/// Checks the batch of `lanes` over `plan` for a transport on the CPU, and the rayon pool of
-/// `threads` threads it runs on.
+/// Checks the batch of `lanes` over `plan`: what every CPU transport of it takes
+/// ([`Transport::new`], [`Transport::on_parts`]) and its emulation on partitions
+/// ([`crate::partition::emulate::PartedSweep::new`]); the sinks on the threads of the rayon pool
+/// it is called in.
 ///
 /// Errors: [`VoxelError::Contract`] for no lane, lanes of another phase or advection than
 /// `plan`'s, a lane with boundaries other than `plan`'s, a step that is not finite and positive
-/// (as of lanes built without one), a step at which a tissue cell's sink exceeds what its
-/// in-flow carries for a lane's storages (each naming the field, [`TransportPlan::with_step`])
-/// and 0 threads; [`VoxelError::Solver`] where the pool cannot be built.
-fn cpu_pool(plan: &PhasePlan, lanes: &Lanes, threads: usize) -> Result<ThreadPool, VoxelError> {
+/// (as of lanes built without one), and a step at which a tissue cell's sink exceeds what its
+/// in-flow carries for a lane's storages (each naming the field, [`TransportPlan::with_step`]).
+pub(crate) fn check_batch(plan: &PhasePlan, lanes: &Lanes) -> Result<(), VoxelError> {
     let Some(first) = lanes.lanes.first() else {
         return Err(invalid(
             "a transport of a batch of no lane: a batch holds at least one".into(),
@@ -573,6 +573,21 @@ fn cpu_pool(plan: &PhasePlan, lanes: &Lanes, threads: usize) -> Result<ThreadPoo
             )));
         }
     }
+    // Without a volume source no cell has a sink, and no lane's storages are needed.
+    if !plan.source().is_empty() {
+        (lanes.lanes.iter()).try_for_each(|lane| {
+            plan.sinks_within(&lane.field, &plan.storages(lane.porosity), lanes.dt)
+        })?;
+    }
+    Ok(())
+}
+
+/// Checks the batch of `lanes` over `plan` for a transport on the CPU ([`check_batch`]), and the
+/// rayon pool of `threads` threads it runs on, which checks the sinks.
+///
+/// Errors: those of [`check_batch`]; [`VoxelError::Contract`] for 0 threads;
+/// [`VoxelError::Solver`] where the pool cannot be built.
+fn cpu_pool(plan: &PhasePlan, lanes: &Lanes, threads: usize) -> Result<ThreadPool, VoxelError> {
     if threads == 0 {
         return Err(invalid(
             "a CPU device needs at least 1 thread, got 0 threads".into(),
@@ -580,14 +595,7 @@ fn cpu_pool(plan: &PhasePlan, lanes: &Lanes, threads: usize) -> Result<ThreadPoo
     }
     let pool = (rayon::ThreadPoolBuilder::new().num_threads(threads).build())
         .map_err(|e| VoxelError::Solver(format!("a pool of {threads} threads: {e}")))?;
-    // Without a volume source no cell has a sink, and no lane's storages are needed.
-    if !plan.source().is_empty() {
-        pool.install(|| {
-            (lanes.lanes.iter()).try_for_each(|lane| {
-                plan.sinks_within(&lane.field, &plan.storages(lane.porosity), lanes.dt)
-            })
-        })?;
-    }
+    pool.install(|| check_batch(plan, lanes))?;
     Ok(pool)
 }
 

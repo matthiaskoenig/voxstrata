@@ -201,7 +201,8 @@ filter = """
                              | test(=a_parts_order_from_the_pressures_is_that_of_the_plans_order) \
                              | test(=the_parts_apart_equal_the_chain_bit_for_bit) \
                              | test(=the_batched_parts_equal_the_whole_sweep_per_lane) \
-                             | test(=the_batched_parts_equal_the_whole_sweep_per_lane_in_its_first_steps) \
+                             | test(=the_batched_parts_from_distinct_states_equal_the_whole_and_take_their_lanes_most_passes) \
+                             | test(=the_batched_parts_apart_from_distinct_states_equal_the_whole_and_take_their_lanes_most_passes) \
                              | test(=a_batchs_passes_are_the_most_of_its_lanes))) \
 | (binary_id(voxel::bile) & test(=the_partitioned_cpu_sweep_of_a_bile_field_equals_the_whole_bit_for_bit))
 """
@@ -259,7 +260,9 @@ filter = """
                                | test(=the_parted_sweep_settles_on_the_one_card_bits_in_single_in_its_first_steps) \
                                | test(=the_passes_counted_where_values_differ_are_those_of_the_full_passes) \
                                | test(=the_batched_emulation_in_single_equals_each_lane_alone) \
-                               | test(=the_batched_emulation_in_single_equals_each_lane_alone_in_its_first_steps))) \
+                               | test(=the_batched_emulation_in_single_equals_each_lane_alone_in_its_first_steps) \
+                               | test(=the_batched_emulation_with_the_trees_apart_in_single_equals_each_lane_alone) \
+                               | test(=the_batched_emulation_with_the_trees_apart_in_double_equals_each_lane_alone))) \
 | (binary_id(voxel::tree_split) & (test(=the_emulated_trees_apart_step_equals_the_chain_bit_for_bit) \
                                   | test(=the_emulated_trees_apart_on_three_slabs_equals_the_chain_bit_for_bit) \
                                   | test(=the_trees_apart_with_the_links_in_passes_equal_the_links_first_chain_bit_for_bit) \
@@ -435,9 +438,9 @@ binary_id(voxel::parts) & test(=the_partitioned_cpu_sweep_equals_the_whole_bit_f
 slow-timeout = { period = "120s", terminate-after = 8 }
 
 # A batch's lanes cut into parts and emulated, set 10 trees at 400 um, six fields, 20 steps: the
-# parts against the whole sweep 90 s and the batch's passes against its six lanes alone 168 s, the
-# emulation in single on 5 slabs against each lane alone 363 s, on hu-gpu beside the rest of the
-# partition's tests. Reported as slow after two minutes, ended after sixteen.
+# parts against the whole sweep 90 s and the batch's passes against its six lanes alone from their
+# own states, the emulation in single on 5 slabs against each lane alone 363 s, on hu-gpu beside
+# the rest of the partition's tests. Reported as slow after two minutes, ended after sixteen.
 [[profile.default.overrides]]
 filter = """
 (binary_id(voxel::parts) & (test(=the_batched_parts_equal_the_whole_sweep_per_lane) \
@@ -491,7 +494,8 @@ slow-timeout = { period = "120s", terminate-after = 8 }
 #   of 2 cuts and 3 steps, 10 s, stays), and with volume sources cut 2 ways (29 s locally; its
 #   twin on the box with a part without tissue stays); a batch of six fields cut into parts and
 #   emulated in single, 20 steps, and its passes against its lanes alone (90 to 363 s on hu-gpu;
-#   the parts' and the emulation's twins of 3 steps stay).
+#   the parts and the emulations from the lanes' own states, 3 steps, in the chain and with the
+#   trees apart, stay).
 # - the run of the SPT model's two fields on set 10 at 1000 um over 600 s on the CPU (173 s
 #   locally on 4 threads; its twin of 120 s at a step of 1 s stays, and the coupling of its two
 #   links in one voxel, the closing link at 0 among them, in voxel's cells tests).
@@ -726,7 +730,8 @@ filter = """
                                 | test(=a_parts_order_from_the_pressures_is_that_of_the_plans_order) \
                                 | test(=the_parts_apart_equal_the_chain_bit_for_bit) \
                                 | test(=the_batched_parts_equal_the_whole_sweep_per_lane) \
-                                | test(=the_batched_parts_equal_the_whole_sweep_per_lane_in_its_first_steps) \
+                                | test(=the_batched_parts_from_distinct_states_equal_the_whole_and_take_their_lanes_most_passes) \
+                                | test(=the_batched_parts_apart_from_distinct_states_equal_the_whole_and_take_their_lanes_most_passes) \
                                 | test(=a_batchs_passes_are_the_most_of_its_lanes))) \
    | (binary_id(voxel::bile) & test(=the_partitioned_cpu_sweep_of_a_bile_field_equals_the_whole_bit_for_bit))) \
 | ((binary_id(voxstrata::driven) & (test(=runs_on_four_processes_are_reproducible) \
@@ -777,7 +782,9 @@ filter = """
                                   | test(=the_parted_sweep_settles_on_the_one_card_bits_in_single_in_its_first_steps) \
                                   | test(=the_passes_counted_where_values_differ_are_those_of_the_full_passes) \
                                   | test(=the_batched_emulation_in_single_equals_each_lane_alone) \
-                                  | test(=the_batched_emulation_in_single_equals_each_lane_alone_in_its_first_steps))) \
+                                  | test(=the_batched_emulation_in_single_equals_each_lane_alone_in_its_first_steps) \
+                                  | test(=the_batched_emulation_with_the_trees_apart_in_single_equals_each_lane_alone) \
+                                  | test(=the_batched_emulation_with_the_trees_apart_in_double_equals_each_lane_alone))) \
    | (binary_id(voxel::tree_split) & (test(=the_emulated_trees_apart_step_equals_the_chain_bit_for_bit) \
                                      | test(=the_emulated_trees_apart_on_three_slabs_equals_the_chain_bit_for_bit) \
                                      | test(=the_trees_apart_with_the_links_in_passes_equal_the_links_first_chain_bit_for_bit) \

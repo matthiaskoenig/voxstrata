@@ -4,6 +4,7 @@
 mod common;
 
 use common::fields::{batch_order, six_fields, six_options, tags};
+use common::sweep::{channel_field, random_state, source_channel};
 use common::transport::{
     batch_at, cpu_transport, parted_sweep, plan_at, set_10_flow_at, set_10_flow_on,
 };
@@ -12,6 +13,7 @@ use rayon::ThreadPoolBuilder;
 use std::sync::Arc;
 use voxel::partition::emulate::{Change, EmulatedState, PartedSweep, PassScratch, StepPasses};
 use voxel::partition::{Axis, Partition, layer_weights};
+use voxel::perfusion::VolumeSource;
 use voxel::transport::batch::Lanes;
 
 /// The steps of 0.25 s each test takes: the first 2 s, while the bolus enters.
@@ -215,11 +217,19 @@ fn an_emulated_step_returns_its_diffusion_and_books_it_nowhere() {
 /// The steps of the batched emulation's test.
 const BATCH_STEPS: usize = 20;
 
-/// The six fields of set 10 trees at 400 um batched as six lanes, emulated in single on 5 slabs
-/// along x, `steps` steps with their diffusion: every lane's float values, fixed-point amounts
-/// and units booked are its field's emulated alone, its scale its own, and each step takes the
-/// most passes of its lanes' steps alone.
-fn batched_emulation_in_single_equals_each_lane_alone(steps: usize) {
+/// The six fields of set 10 trees at 400 um batched as six lanes in their batch's order, every
+/// lane from a state of its own (each cell from 0 to 1 mM, [`random_state`]), emulated on
+/// `cards` slabs along x (the trees apart where `apart`) in `precision`, `steps` steps with their
+/// diffusion: every lane's values, fixed-point amounts, units booked, diffusion and scale are its
+/// field's emulated alone from the same state; each step takes the most passes of its lanes'
+/// steps alone, every lane crossing the cuts; and the passes counted where the values differ
+/// ([`PartedSweep::passes`], over the batch's rows) are the full passes.
+fn batched_emulation_equals_each_lane_alone(
+    cards: usize,
+    apart: bool,
+    precision: Precision,
+    steps: usize,
+) {
     let pool = ThreadPoolBuilder::new().num_threads(4).build().unwrap();
     let (problem, flow, _) = set_10_flow_on("trees", 400.0, 4);
     let fields = six_fields();
@@ -227,73 +237,153 @@ fn batched_emulation_in_single_equals_each_lane_alone(steps: usize) {
     let specs = batch_order(&fields, &["f0", "f1", "f2", "f3", "f4", "f5"]);
     let (phase, lanes) = batch_at(&problem, &flow, &specs, &options, DT);
     let weights = pool.install(|| layer_weights(&problem, Axis::X));
-    let partition = Partition::new(problem.grid.dims, Axis::X, 5, 1, &weights).unwrap();
+    let dims = problem.grid.dims;
+    let partition = Partition::new(dims, Axis::X, cards, 1, &weights).unwrap();
+    let partition = if apart {
+        partition.trees_apart()
+    } else {
+        partition
+    };
+    let what = format!("{precision:?}, {cards} slabs, apart {apart}");
     pool.install(|| {
-        let single = Precision::Single;
-        let batch = PartedSweep::new(Arc::clone(&phase), lanes.clone(), &partition, single);
-        let batch = batch.unwrap();
+        let emulated = |lanes: Lanes, partition: &Partition| {
+            PartedSweep::new(Arc::clone(&phase), lanes, partition, precision).unwrap()
+        };
+        let batch = emulated(lanes.clone(), &partition);
+        let whole = emulated(lanes.clone(), &Partition::whole(dims));
         let alone: Vec<PartedSweep> = (0..lanes.lanes.len())
             .map(|k| {
                 let one = Lanes {
                     lanes: vec![lanes.lanes[k].clone()],
                     ..lanes.clone()
                 };
-                PartedSweep::new(Arc::clone(&phase), one, &partition, single).unwrap()
+                emulated(one, &partition)
             })
             .collect();
-        let mut state = batch.initial();
-        let mut states: Vec<EmulatedState> = alone.iter().map(PartedSweep::initial).collect();
-        let (mut crossed, mut fewer) = (false, false);
+        let k_lanes = lanes.lanes.len();
+        let cells = phase.cells();
+        let columns: Vec<Vec<f64>> = (0..k_lanes)
+            .map(|k| random_state(cells, 0x5eed + k as u64))
+            .collect();
+        let rows: Vec<f64> = (0..cells)
+            .flat_map(|c| columns.iter().map(move |column| column[c]))
+            .collect();
+        let mut state = batch.with_values(rows);
+        let mut states: Vec<EmulatedState> = (alone.iter().zip(&columns))
+            .map(|(sweep, column)| sweep.with_values(column.clone()))
+            .collect();
+        let mut scratch = PassScratch::new(batch.slots(), k_lanes, phase.order().depth());
+        let mut lane_passes = vec![Vec::new(); k_lanes];
         for step in 0..steps {
             let t = step as f64 * DT;
             let (next, passes, diffused) = batch.step(&state, t, DT).unwrap();
-            let mut most = 0;
+            let (swept, _) = whole.sweep(&state, t, DT).unwrap();
+            let counted = batch.passes(&mut scratch, &state, &swept, t, DT).unwrap();
+            assert_eq!(counted, passes, "{what}, step {step}: the passes counted");
             for (k, sweep) in alone.iter().enumerate() {
                 let field = &lanes.lanes[k].field;
                 assert_eq!(batch.scale(k), sweep.scale(0), "{field}: its scale");
-                let (one, lane_passes, lane_diffused) = sweep.step(&states[k], t, DT).unwrap();
+                let (one, one_passes, one_diffused) = sweep.step(&states[k], t, DT).unwrap();
                 let bits = |u: &[f64]| u.iter().map(|x| x.to_bits()).collect::<Vec<u64>>();
                 assert!(
                     bits(&next.lane(k)) == bits(&one.u),
-                    "{field} as lane {k}, step {step}: not its values alone"
+                    "{what}, {field} as lane {k}, step {step}: not its values alone"
                 );
                 assert!(
                     next.amounts(k) == one.amount,
-                    "{field} as lane {k}, step {step}: not its amounts alone"
+                    "{what}, {field} as lane {k}, step {step}: not its amounts alone"
                 );
-                assert_eq!(
-                    next.moved[k], one.moved[0],
-                    "{field}, step {step}: its units"
-                );
-                assert_eq!(
-                    diffused[k], lane_diffused[0],
-                    "{field}, step {step}: its diffusion"
-                );
-                fewer |= lane_passes.passes < passes.passes;
-                most = most.max(lane_passes.passes);
+                assert_eq!(next.moved[k], one.moved[0], "{what}, {field}, step {step}");
+                assert_eq!(diffused[k], one_diffused[0], "{what}, {field}, step {step}");
+                lane_passes[k].push(one_passes.passes);
                 states[k] = one;
             }
-            assert_eq!(passes.passes, most, "step {step}: the most of its lanes'");
-            crossed |= passes.passes > 1;
+            let most = lane_passes.iter().map(|p| p[step]).max().unwrap();
+            assert_eq!(
+                passes.passes, most,
+                "{what}, step {step}: the most of its lanes' {lane_passes:?}"
+            );
             state = next;
         }
         assert!(
-            crossed && fewer,
-            "the cuts were crossed, by some lane less often"
+            lane_passes.iter().all(|p| p.iter().any(|&n| n > 1)),
+            "{what}: every lane crosses the cuts: {lane_passes:?}"
         );
-        // The bolus of f0 enters from time 0, f2 starts at 0.1 mM.
-        let moved = (0..lanes.lanes.len()).filter(|&k| state.lane(k).iter().any(|&u| u > 0.0));
-        assert!(moved.count() >= 2, "the lanes of f0 and f2 hold some agent");
     });
 }
 
 #[test]
 fn the_batched_emulation_in_single_equals_each_lane_alone() {
-    batched_emulation_in_single_equals_each_lane_alone(BATCH_STEPS);
+    batched_emulation_equals_each_lane_alone(5, false, Precision::Single, BATCH_STEPS);
 }
 
-/// The fast twin of the batched emulation's test: its first steps.
+/// The fast twin of the batched emulation's test in single: its first steps, on 2 slabs.
 #[test]
 fn the_batched_emulation_in_single_equals_each_lane_alone_in_its_first_steps() {
-    batched_emulation_in_single_equals_each_lane_alone(FEW_STEPS);
+    batched_emulation_equals_each_lane_alone(2, false, Precision::Single, FEW_STEPS);
+}
+
+#[test]
+fn the_batched_emulation_with_the_trees_apart_in_single_equals_each_lane_alone() {
+    batched_emulation_equals_each_lane_alone(2, true, Precision::Single, FEW_STEPS);
+}
+
+#[test]
+fn the_batched_emulation_with_the_trees_apart_in_double_equals_each_lane_alone() {
+    batched_emulation_equals_each_lane_alone(2, true, Precision::Double, FEW_STEPS);
+}
+
+#[test]
+fn an_emulated_sweep_refuses_a_batch_its_plan_does_not_take() {
+    // The batch's checks of a transport on the CPU: no lane, another phase's lanes, another
+    // advection's, a lane with other boundaries, a step that is not finite, each refused naming
+    // what is wrong.
+    let (problem, flow, field) = set_10_flow_at("trees", 1000.0);
+    let (phase, lanes) = batch_at(&problem, &flow, &[&field], &Default::default(), DT);
+    let whole = Partition::whole(problem.grid.dims);
+    let refused = |lanes: Lanes| {
+        let sweep = PartedSweep::new(Arc::clone(&phase), lanes, &whole, Precision::Double);
+        sweep.unwrap_err().to_string()
+    };
+    let none = refused(Lanes {
+        lanes: Vec::new(),
+        ..lanes.clone()
+    });
+    assert!(none.contains("a batch of no lane"), "{none}");
+    let bile = refused(Lanes {
+        phase: contracts::Phase::Bile,
+        ..lanes.clone()
+    });
+    assert!(bile.contains("on the plan of the blood phase"), "{bile}");
+    let still = refused(Lanes {
+        advection: false,
+        ..lanes.clone()
+    });
+    assert!(still.contains("not advected) on the plan"), "{still}");
+    let mut fewer = lanes.clone();
+    fewer.lanes[0].boundaries.pop();
+    let fewer = refused(fewer);
+    assert!(fewer.contains("a lane of another problem"), "{fewer}");
+    let nan = refused(Lanes {
+        dt: f64::NAN,
+        ..lanes.clone()
+    });
+    assert!(nan.contains("ged"), "{nan}");
+    assert!(PartedSweep::new(phase, lanes, &whole, Precision::Double).is_ok());
+    // A sink of 0.2 of a voxel's volume per s that no flow carries exceeds a porosity of 0.15's
+    // storage at 1 s (`S + dt q_out` below 0), not at 0.5 s (Ruling B-o).
+    let (problem, mut flow) = source_channel(3, 0.0, 0.0);
+    flow.volume_source = Some(VolumeSource {
+        rate_per_s: -0.2,
+        voxels: None,
+    });
+    let field = channel_field(300.0);
+    let whole = Partition::whole(problem.grid.dims);
+    let sweep = |dt: f64| {
+        let (phase, lanes) = batch_at(&problem, &flow, &[&field], &Default::default(), dt);
+        PartedSweep::new(phase, lanes, &whole, Precision::Single)
+    };
+    let sink = sweep(1.0).unwrap_err().to_string();
+    assert!(sink.contains("cannot carry its sink"), "{sink}");
+    assert!(sweep(0.5).is_ok());
 }

@@ -7,7 +7,7 @@ mod common;
 use common::box_with_bead_faces;
 use common::fields::{batch_order, pin, pin_hash, six_fields, six_options, tags};
 use common::reference::{Case, Perfused};
-use common::sweep::{cut, lane_results, results};
+use common::sweep::{cut, lane_results, random_state, results};
 use common::transport::{
     batch_at, cpu_transport, field, one_chain_transport, parts_transport, plan_at, set_10_flow_on,
 };
@@ -578,28 +578,58 @@ fn the_batched_parts_equal_the_whole_sweep_per_lane() {
     batched_parts_equal_the_whole_sweep_per_lane(STEPS);
 }
 
-/// The fast twin of the batched parts' test: its first steps, while the boluses of f0 and f2's
-/// initial value move and the others' lanes stay at 0.
-#[test]
-fn the_batched_parts_equal_the_whole_sweep_per_lane_in_its_first_steps() {
-    batched_parts_equal_the_whole_sweep_per_lane(FEW_STEPS);
+/// `transport` with each lane `k` set to [`distinct_state`]`(k)`: every lane of a batch, or the
+/// lane `k` of a batch of it alone (`alone`).
+fn from_distinct_states(mut transport: Transport, alone: Option<usize>) -> Transport {
+    let cells = transport.state(0).unwrap().len();
+    for k in 0..transport.lanes() {
+        let state = distinct_state(cells, alone.unwrap_or(k));
+        transport.set_state(k, &state).unwrap();
+    }
+    transport
 }
 
-#[test]
-fn a_batchs_passes_are_the_most_of_its_lanes() {
-    // The six fields of set 10 trees at 400 um, 3 cards of 2 blocks along y, 20 steps: a pass
-    // settles when no lane of any value received changed, so each step of the batch takes the
-    // most passes of its lanes' steps alone, which differ from lane to lane.
+/// The state of lane `k` of the tests that start every lane from its own state: every cell from 0
+/// to 1 mM, a sequence of its own per lane.
+fn distinct_state(cells: usize, k: usize) -> Vec<f64> {
+    random_state(cells, 0x5eed + k as u64)
+}
+
+/// The six fields of set 10 trees at 400 um batched as six lanes, every lane from its own state
+/// ([`distinct_state`]), cut into 3 cards of 2 blocks along y (with the trees apart where
+/// `apart`), `steps` steps in double: every lane's state, amounts, boundary totals and
+/// compensation equal the whole sweep's lane bit for bit, and each step takes the most passes of
+/// its lanes' steps alone, each lane crossing the cuts.
+fn batched_parts_from_distinct_states(apart: bool, steps: usize) {
     on_pool(|| {
         let (problem, phase, lanes) = six_trees_400();
         let partition = cut(&problem, Axis::Y, 3, 2);
-        let batch = Transport::on_parts(Arc::clone(&phase), lanes.clone(), &partition, THREADS);
-        let (_, batched) = stepped(batch.unwrap(), STEPS);
+        let partition = if apart {
+            partition.trees_apart()
+        } else {
+            partition
+        };
+        let whole = Transport::new(Arc::clone(&phase), lanes.clone(), THREADS).unwrap();
+        let (whole, _) = stepped(from_distinct_states(whole, None), steps);
+        let parted = Transport::on_parts(Arc::clone(&phase), lanes.clone(), &partition, THREADS);
+        let (parted, batched) = stepped(from_distinct_states(parted.unwrap(), None), steps);
+        let expected = match apart {
+            true => VoxelSweepOrder::TreesApart,
+            false => VoxelSweepOrder::Chain,
+        };
+        assert_eq!(parted.sweep_order(), expected);
+        for k in 0..parted.lanes() {
+            let field = parted.field(k);
+            assert!(
+                lane_results(&parted, k) == lane_results(&whole, k),
+                "{field} as lane {k}: not the whole sweep's bits"
+            );
+        }
         let alone: Vec<Vec<u32>> = (0..lanes.lanes.len())
             .map(|k| {
                 let one = lane_alone(&lanes, k);
                 let parted = Transport::on_parts(Arc::clone(&phase), one, &partition, THREADS);
-                stepped(parted.unwrap(), STEPS).1
+                stepped(from_distinct_states(parted.unwrap(), Some(k)), steps).1
             })
             .collect();
         for (s, &passes) in batched.iter().enumerate() {
@@ -607,8 +637,25 @@ fn a_batchs_passes_are_the_most_of_its_lanes() {
             assert_eq!(passes, most, "step {}: the lanes alone {alone:?}", s + 1);
         }
         assert!(
-            (0..STEPS).any(|s| alone.iter().any(|a| a[s] != batched[s])),
-            "some lane takes fewer passes than its batch: {alone:?}"
+            alone.iter().all(|a| a.iter().any(|&p| p > 1)),
+            "every lane crosses the cuts: {alone:?}"
         );
     });
+}
+
+#[test]
+fn the_batched_parts_from_distinct_states_equal_the_whole_and_take_their_lanes_most_passes() {
+    batched_parts_from_distinct_states(false, FEW_STEPS);
+}
+
+#[test]
+fn the_batched_parts_apart_from_distinct_states_equal_the_whole_and_take_their_lanes_most_passes() {
+    batched_parts_from_distinct_states(true, FEW_STEPS);
+}
+
+#[test]
+fn a_batchs_passes_are_the_most_of_its_lanes() {
+    // A pass settles when no lane of any value received changed, so each step of the batch takes
+    // the most passes of its lanes' steps alone: 20 steps of the six fields from their own states.
+    batched_parts_from_distinct_states(false, STEPS);
 }

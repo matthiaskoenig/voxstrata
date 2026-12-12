@@ -820,9 +820,10 @@ fn own_segments_of_well<const W: usize>(
     let (lanes, n) = (shared.lanes(), shared.segment_values());
     let own = |v: u64| shared.part_of_voxel(v) == part;
     for span in Span::chunks::<W>(lanes) {
-        let ahead = |c: usize, j: usize| match j < span.len {
-            true => f64::from_bits(next[c * lanes + span.first + j].load(Ordering::Relaxed)),
-            false => 0.0,
+        let ahead = |c: usize, j: usize| {
+            span.padded(j, |k| {
+                f64::from_bits(next[c * lanes + k].load(Ordering::Relaxed))
+            })
         };
         sweep::in_flow_segments(
             plan,

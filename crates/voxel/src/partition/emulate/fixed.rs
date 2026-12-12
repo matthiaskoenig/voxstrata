@@ -122,10 +122,10 @@ impl Fixed {
         }
     }
 
-    /// The scale of the units of lane `k`'s step `h`, `h 2^e`: an amount `x` per s moves `rint(h
+    /// The scale of the units of the lane `lane`'s step `h`, `h 2^e`: an amount `x` per s moves `rint(h
     /// 2^e x)` units in the step.
-    pub(crate) fn step_scale(&self, k: usize, h: f32) -> f32 {
-        h * self.lanes[k].two_e
+    pub(crate) fn step_scale(&self, lane: usize, h: f32) -> f32 {
+        h * self.lanes[lane].two_e
     }
 
     /// The tissue fraction of the tissue cell `c`.
@@ -133,19 +133,19 @@ impl Fixed {
         plan.fractions.tissue(self.voxel_of[c] as usize)
     }
 
-    /// The storage of the cell `c` in lane `k` in float: a tissue cell's `porosity volume t`, a
+    /// The storage of the cell `c` in the lane `lane` in float: a tissue cell's `porosity volume t`, a
     /// node's lumen.
-    fn storage(&self, plan: &PhasePlan, k: usize, c: usize) -> f32 {
-        self.storage_of(plan, self.lanes[k], c)
+    fn storage(&self, plan: &PhasePlan, lane: usize, c: usize) -> f32 {
+        self.storage_of(plan, self.lanes[lane], c)
     }
 
-    /// The fixed-point amount of each cell of the values `u` of lane `k` (its column), `rint(2^e S
+    /// The fixed-point amount of each cell of the values `u` of the lane `lane` (its column), `rint(2^e S
     /// u)` (`sweep.cu`'s `set_amounts`).
-    pub(crate) fn amounts_of(&self, plan: &PhasePlan, k: usize, u: &[f64]) -> Vec<i64> {
-        let two_e = self.lanes[k].two_e;
+    pub(crate) fn amounts_of(&self, plan: &PhasePlan, lane: usize, u: &[f64]) -> Vec<i64> {
+        let two_e = self.lanes[lane].two_e;
         (0..plan.cells())
             .into_par_iter()
-            .map(|c| units(self.storage(plan, k, c) * u[c] as f32, two_e))
+            .map(|c| units(self.storage(plan, lane, c) * u[c] as f32, two_e))
             .collect()
     }
 
@@ -284,10 +284,10 @@ impl Fixed {
         Sums { q_out, adv, even }
     }
 
-    /// The least denominator `S + h q_out` in float of the tissue cells of lane `k` after the step
+    /// The least denominator `S + h q_out` in float of the tissue cells of the lane `lane` after the step
     /// `h`, as the sweep computes it (`new_value_fixed`): the sweep's update divides by it, so it
     /// must be above 0 (infinite without tissue cells).
-    pub(crate) fn least_denominator(&self, plan: &PhasePlan, k: usize, h: f32) -> f32 {
+    pub(crate) fn least_denominator(&self, plan: &PhasePlan, lane: usize, h: f32) -> f32 {
         let zero = |_: usize| 0.0f32;
         let end = vec![0.0f32; plan.boundary_tags().len()];
         (0..plan.tissue_cells)
@@ -297,12 +297,12 @@ impl Fixed {
                 let links = self.links_in(plan, c, &zero, 0.0, none);
                 let ball = BallIn::default();
                 let s = self.sums(plan, c, &zero, &zero, &end, 0.0, links, ball, none);
-                self.storage(plan, k, c) + h * s.q_out
+                self.storage(plan, lane, c) + h * s.q_out
             })
             .reduce(|| f32::INFINITY, f32::min)
     }
 
-    /// The new value of the cell `c` in lane `k` of the value `uc` and the amount `amount` at the
+    /// The new value of the cell `c` in the lane `lane` of the value `uc` and the amount `amount` at the
     /// step's start after the step `h` ([`Fixed::sums`]'s arguments, the lane's values and
     /// inflows): `sweep.cu`'s `new_value_fixed` of a tissue cell, `node_fixed` of a node. A
     /// tissue cell's in-flows from its nodes as `links` holds them (the pass before the tissue),
@@ -312,7 +312,7 @@ impl Fixed {
     pub(crate) fn value(
         &self,
         plan: &PhasePlan,
-        k: usize,
+        lane: usize,
         c: usize,
         amount: i64,
         old: &impl Fn(usize) -> f32,
@@ -322,7 +322,7 @@ impl Fixed {
         links: Option<LinksIn>,
         ball: Option<BallIn>,
     ) -> f32 {
-        let scale = self.lanes[k];
+        let scale = self.lanes[lane];
         let k = h * scale.two_e;
         let none = &mut |_: Option<usize>, _: i64| {};
         let links = links.unwrap_or_else(|| self.links_in(plan, c, ahead, k, none));
@@ -357,7 +357,7 @@ impl Fixed {
         }
     }
 
-    /// The amounts of lane `k` after the step `h` from its values `old` and its amounts `amounts`
+    /// The amounts of the lane `lane` after the step `h` from its values `old` and its amounts `amounts`
     /// at its start to its new values `next` (its columns), with its boundaries' inflow `end` at
     /// the step's end: per cell the amounts it takes in and its continuity's, less those its
     /// out-flows carry (each the cell downwind's to the unit) and the blood leaving through its
@@ -367,14 +367,14 @@ impl Fixed {
     pub(crate) fn book(
         &self,
         plan: &PhasePlan,
-        k: usize,
+        lane: usize,
         old: &[f64],
         next: &[f64],
         amounts: &[i64],
         end: &[f32],
         h: f32,
     ) -> (Vec<i64>, i128) {
-        let k = self.step_scale(k, h);
+        let k = self.step_scale(lane, h);
         let delta: Vec<AtomicI64> = (0..plan.cells()).map(|_| AtomicI64::new(0)).collect();
         let old_of = |c: usize| old[c] as f32;
         let next_of = |c: usize| next[c] as f32;

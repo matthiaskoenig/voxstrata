@@ -55,10 +55,10 @@ use crate::transport::diffusion::DiffusionSteps;
 use crate::transport::gpu::{FixedBounds, fixed_scale};
 use crate::transport::order::{Spatial, TreesApart, phase_of};
 use crate::transport::sweep::{
-    CELLS_PER_TASK, LinkSums, Rows, Span, Sums, Whole, ball_in_flow, by_width, column, inflows_at,
-    link_in_flow, sums_in, update,
+    CELLS_PER_TASK, LinkSums, Rows, Span, Sums, ball_in_flow_row, by_width, column, inflows_at,
+    link_in_flow_row, set_column, sums_in, update,
 };
-use crate::transport::{DiffusedStep, PhasePlan, TransportPlan};
+use crate::transport::{DiffusedStep, PhasePlan, TransportPlan, check_batch};
 
 pub(crate) use fixed::units;
 use fixed::{BallIn, Fixed, LinksIn};
@@ -120,13 +120,6 @@ impl EmulatedState {
     }
 }
 
-/// Sets lane `k` of the rows `rows` of `lanes` lanes to `values`, one per row.
-fn set_column<T: Copy>(rows: &mut [T], lanes: usize, k: usize, values: &[T]) {
-    for (row, &x) in rows.chunks_mut(lanes).zip(values) {
-        row[k] = x;
-    }
-}
-
 /// The largest change of a cut value in a pass: from the value the other parts read in the pass
 /// to the new one.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -176,6 +169,10 @@ impl StepPasses {
         (self.changes.iter().position(|c| c.rel < rel)).map_or(self.passes, |k| k as u32 + 1)
     }
 }
+
+/// An emulated step ([`PartedSweep::step`]): the state after it, its passes and each lane's
+/// diffusion (`None` for a lane whose field does not diffuse).
+pub type EmulatedStep = (EmulatedState, StepPasses, Vec<Option<DiffusedStep>>);
 
 /// The implicit diffusion of a lane after the emulated sweep: the lane's view of the plan, which
 /// the diffusion is built from and reads (as the CPU's transport keeps one per lane until the run
@@ -286,9 +283,11 @@ impl PartedSweep {
     /// The sweep of the batch of `lanes` over `plan`, the plan of their phase, cut by `partition`
     /// in `precision` (single or double), and each lane's diffusion after it.
     ///
-    /// Errors: [`VoxelError::Contract`] for a partition of another grid, a batch of no lane and,
-    /// in single precision, a lane whose fixed point is refused (`transport::gpu::fixed_scale`);
-    /// those of [`crate::transport::Diffusion::new`].
+    /// Errors: [`VoxelError::Contract`] for a partition of another grid, a batch the plan does
+    /// not take (those of [`crate::transport::Transport::new`]'s check of its lanes: no lane,
+    /// another phase or advection, other boundaries, a step that is not finite and positive, a
+    /// sink a lane's in-flow cannot carry) and, in single precision, a lane whose fixed point is
+    /// refused (`transport::gpu::fixed_scale`); those of [`crate::transport::Diffusion::new`].
     pub fn new(
         plan: Arc<PhasePlan>,
         lanes: Lanes,
@@ -303,9 +302,7 @@ impl PartedSweep {
                 plan.dims
             )));
         }
-        if lanes.lanes.is_empty() {
-            return Err(invalid("an emulated sweep of a batch of no lane".into()));
-        }
+        check_batch(&plan, &lanes)?;
         let parts = partition.parts();
         let layer_part = partition.layer_parts();
         let a = partition.axis().index();
@@ -601,13 +598,7 @@ impl PartedSweep {
     ///
     /// Errors: those of [`PartedSweep::sweep`] and of the diffusion
     /// ([`crate::transport::Diffusion::step`]).
-    #[allow(clippy::type_complexity)]
-    pub fn step(
-        &self,
-        state: &EmulatedState,
-        t: f64,
-        h: f64,
-    ) -> Result<(EmulatedState, StepPasses, Vec<Option<DiffusedStep>>), VoxelError> {
+    pub fn step(&self, state: &EmulatedState, t: f64, h: f64) -> Result<EmulatedStep, VoxelError> {
         let (mut next, passes) = self.sweep(state, t, h)?;
         let (lanes, tissue) = (self.lanes(), self.plan.tissue_cells);
         let mut diffused = Vec::with_capacity(lanes);
@@ -797,7 +788,7 @@ impl PartedSweep {
 
     /// The pass before the tissue with the trees apart: each tissue cell's in-flows from the nodes
     /// of its well links per lane, `ahead(c, q, u, k)` the new value of lane `k` of the cell `u`
-    /// as the cell `c` on part `q` reads it, in double [`link_in_flow`]'s, in single
+    /// as the cell `c` on part `q` reads it, in double [`link_in_flow_row`]'s, in single
     /// [`Fixed::links_in`]'s.
     fn links_before(
         &self,
@@ -831,7 +822,7 @@ impl PartedSweep {
                 (rows.par_chunks_mut(1 + lanes).enumerate()).for_each(|(c, row)| {
                     let q = self.part[c] as usize;
                     let ahead = |u: usize, k: usize| ahead(c, q, u, k);
-                    by_width!(lanes, link_row(plan, c, &ahead, row));
+                    by_width!(lanes, link_in_flow_row(plan, c, &ahead, row));
                 });
                 summed.links = Some(rows);
             }
@@ -841,7 +832,7 @@ impl PartedSweep {
 
     /// The pass after the tissue with the trees apart: the in-flows of each draining tree's node
     /// from its balls per lane, `ahead(c, q, u, k)` as in [`PartedSweep::links_before`], into
-    /// `summed`: in double per well ([`ball_in_flow`]), in single per node ([`Fixed::ball_in`]).
+    /// `summed`: in double per well ([`ball_in_flow_row`]), in single per node ([`Fixed::ball_in`]).
     fn balls_after(
         &self,
         state: &EmulatedState,
@@ -883,7 +874,7 @@ impl PartedSweep {
                         let c = tissue_cells + all[w].node as usize;
                         if draining(c) {
                             let ahead = |u: usize, k: usize| ahead(c, 0, u, k);
-                            by_width!(lanes, ball_row(plan, w, &ahead, sums, row));
+                            by_width!(lanes, ball_in_flow_row(plan, w, &ahead, sums, row));
                         }
                     },
                 );
@@ -1195,14 +1186,8 @@ fn new_row_double<const W: usize>(
     let lanes = porosity.len();
     let storage = plan.cell_storage(c);
     for span in Span::chunks::<W>(lanes) {
-        let ahead = |up: usize, j: usize| match j < span.len {
-            true => ahead(up, span.first + j),
-            false => 0.0,
-        };
-        let end = |b: usize, j: usize| match j < span.len {
-            true => end[b * lanes + span.first + j],
-            false => 0.0,
-        };
+        let ahead = |up: usize, j: usize| span.padded(j, |k| ahead(up, k));
+        let end = |b: usize, j: usize| span.padded(j, |k| end[b * lanes + k]);
         let mut adv = [0.0; W];
         let q_out = sums_in(plan, c, span, ahead, |x| x, end, rows, summed, &mut adv);
         for (j, &a) in adv.iter().enumerate().take(span.len) {
@@ -1210,49 +1195,6 @@ fn new_row_double<const W: usize>(
             let s = Sums { q_out, adv: a };
             out[k] = update(u[c * lanes + k], storage.of(porosity[k]), s, h);
         }
-    }
-}
-
-/// The in-flows in double of the tissue cell `c` of `plan` from the nodes of its well links into
-/// `row`, `[q, q u'_0, .., q u'_{K-1}]` ([`link_in_flow`]), `ahead(u, k)` the new value of lane `k`
-/// of a node, the lanes in chunks of `W`.
-fn link_row<const W: usize>(
-    plan: &PhasePlan,
-    c: usize,
-    ahead: &impl Fn(usize, usize) -> f64,
-    row: &mut [f64],
-) {
-    let lanes = row.len() - 1;
-    for span in Span::chunks::<W>(lanes) {
-        let ahead = |u: usize, j: usize| match j < span.len {
-            true => ahead(u, span.first + j),
-            false => 0.0,
-        };
-        let mut adv = [0.0; W];
-        row[0] = link_in_flow(plan, c, &ahead, &|x| x, &mut adv);
-        row[1 + span.first..1 + span.first + span.len].copy_from_slice(&adv[..span.len]);
-    }
-}
-
-/// The in-flows in double into the node of the well `w` of `plan` from its ball into `row`, `[q,
-/// q u'_0, .., q u'_{K-1}]` ([`ball_in_flow`], every segment its own), `ahead(u, k)` the new value
-/// of lane `k` of a voxel, the lanes in chunks of `W`.
-fn ball_row<const W: usize>(
-    plan: &PhasePlan,
-    w: usize,
-    ahead: &impl Fn(usize, usize) -> f64,
-    sums: &mut Rows,
-    row: &mut [f64],
-) {
-    let lanes = row.len() - 1;
-    for span in Span::chunks::<W>(lanes) {
-        let ahead = |u: usize, j: usize| match j < span.len {
-            true => ahead(u, span.first + j),
-            false => 0.0,
-        };
-        let mut adv = [0.0; W];
-        row[0] = ball_in_flow(plan, w, span, &ahead, &|x| x, sums, &Whole, &mut adv);
-        row[1 + span.first..1 + span.first + span.len].copy_from_slice(&adv[..span.len]);
     }
 }
 
@@ -1264,11 +1206,11 @@ fn ball_row<const W: usize>(
 struct Summed {
     /// The lanes, `K`.
     lanes: usize,
-    /// In double, each tissue cell's in-flows from its nodes ([`link_in_flow`]), a row `[q, q
+    /// In double, each tissue cell's in-flows from its nodes ([`link_in_flow_row`]), a row `[q, q
     /// u'_0, .., q u'_{K-1}]` each.
     links: Option<Vec<f64>>,
     /// In double, each well's in-flows from its ball into its node, the draining trees' wells'
-    /// ([`ball_in_flow`]), a row `[q, q u'_0, .., q u'_{K-1}]` each.
+    /// ([`ball_in_flow_row`]), a row `[q, q u'_0, .., q u'_{K-1}]` each.
     balls: Option<Vec<f64>>,
     /// In single, each tissue cell's in-flows from its nodes per lane ([`Fixed::links_in`]),
     /// `[cell][K]`.

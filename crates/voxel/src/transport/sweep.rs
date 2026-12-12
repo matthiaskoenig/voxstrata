@@ -280,6 +280,19 @@ pub(crate) struct Span {
 }
 
 impl Span {
+    /// The batch's lane of the chunk's lane `j`, `None` past the span (a lane of padding).
+    #[inline]
+    pub(crate) fn lane(self, j: usize) -> Option<usize> {
+        (j < self.len).then_some(self.first + j)
+    }
+
+    /// `value(k)` of the batch's lane `k` of the chunk's lane `j`, 0 past the span: what a lane
+    /// of padding reads.
+    #[inline]
+    pub(crate) fn padded(self, j: usize, value: impl FnOnce(usize) -> f64) -> f64 {
+        self.lane(j).map_or(0.0, value)
+    }
+
     /// The lanes `first + j` of `row` (a row of a batch's lanes) for `j < W`, 0 past the span.
     #[inline]
     fn read<const W: usize>(self, row: &[f64]) -> [f64; W] {
@@ -852,16 +865,8 @@ fn sweep_fronts_in<'a, const W: usize, V: Visit>(
                 let links = &mut links[..cells.len()];
                 let mut advs = [[0.0f64; W]; CELLS_PER_TASK];
                 let advs = &mut advs[..cells.len()];
-                let ahead = |c: usize, j: usize| match j < span.len {
-                    true => {
-                        f64::from_bits(next[c * lanes + span.first + j].load(Ordering::Relaxed))
-                    }
-                    false => 0.0,
-                };
-                let end = |b: usize, j: usize| match j < span.len {
-                    true => end[b * lanes + span.first + j],
-                    false => 0.0,
-                };
+                let ahead = |c: usize, j: usize| span.padded(j, |k| new_value(next, lanes, c, k));
+                let end = |b: usize, j: usize| span.padded(j, |k| end[b * lanes + k]);
                 let coefficient = |x: f64| x;
                 if plan.wells.is_some() {
                     let rest = links.iter_mut().zip(advs.iter_mut());
@@ -951,22 +956,57 @@ fn links_before_in<const W: usize>(
     (links.rows.par_chunks_mut(BLOCK * (1 + lanes)).enumerate()).for_each(|(b, rows)| {
         for (i, row) in rows.chunks_mut(1 + lanes).enumerate() {
             let c = b * BLOCK + i;
-            if !due(c) {
-                continue;
-            }
-            for span in Span::chunks::<W>(lanes) {
-                let ahead = |c: usize, j: usize| match j < span.len {
-                    true => {
-                        f64::from_bits(next[c * lanes + span.first + j].load(Ordering::Relaxed))
-                    }
-                    false => 0.0,
-                };
-                let mut adv = [0.0; W];
-                row[0] = link_in_flow(plan, c, &ahead, &|x| x, &mut adv);
-                span.write(&adv, &mut row[1..]);
+            if due(c) {
+                let ahead = |u: usize, k: usize| new_value(next, lanes, u, k);
+                link_in_flow_row::<W>(plan, c, &ahead, row);
             }
         }
     });
+}
+
+/// The new value of lane `k` of the cell `c` in `next` (`[cell][K]` of `lanes` lanes, the bits of
+/// an `f64` each).
+#[inline]
+fn new_value(next: &[AtomicU64], lanes: usize, c: usize, k: usize) -> f64 {
+    f64::from_bits(next[c * lanes + k].load(Ordering::Relaxed))
+}
+
+/// The in-flows of the tissue cell `c` of `plan` from the nodes of its well links into `row`,
+/// `[q, q u'_0, .., q u'_{K-1}]` ([`link_in_flow`]), `ahead(u, k)` the new value of lane `k` of a
+/// node `u`, the lanes in chunks of `W`: the pass before the tissue of the sweep and of the
+/// emulated partitions ([`crate::partition::emulate`]).
+pub(crate) fn link_in_flow_row<const W: usize>(
+    plan: &PhasePlan,
+    c: usize,
+    ahead: &impl Fn(usize, usize) -> f64,
+    row: &mut [f64],
+) {
+    for span in Span::chunks::<W>(row.len() - 1) {
+        let ahead = |u: usize, j: usize| span.padded(j, |k| ahead(u, k));
+        let mut adv = [0.0; W];
+        row[0] = link_in_flow(plan, c, &ahead, &|x| x, &mut adv);
+        span.write(&adv, &mut row[1..]);
+    }
+}
+
+/// The in-flows into the node of the well `w` of `plan` from its ball into `row`, `[q, q u'_0,
+/// .., q u'_{K-1}]` ([`ball_in_flow`], every segment its own), `ahead(u, k)` the new value of
+/// lane `k` of a voxel's cell `u`, `rows` the scratch of its sums, the lanes in chunks of `W`: the
+/// pass after the tissue of the sweep and of the emulated partitions
+/// ([`crate::partition::emulate`]).
+pub(crate) fn ball_in_flow_row<const W: usize>(
+    plan: &PhasePlan,
+    w: usize,
+    ahead: &impl Fn(usize, usize) -> f64,
+    rows: &mut Rows,
+    row: &mut [f64],
+) {
+    for span in Span::chunks::<W>(row.len() - 1) {
+        let ahead = |u: usize, j: usize| span.padded(j, |k| ahead(u, k));
+        let mut adv = [0.0; W];
+        row[0] = ball_in_flow(plan, w, span, &ahead, &|x| x, rows, &Whole, &mut adv);
+        span.write(&adv, &mut row[1..]);
+    }
 }
 
 /// The pass after the tissue of a sweep with the trees apart: the in-flows into the node of each
@@ -993,17 +1033,8 @@ fn balls_after_in<const W: usize>(
     (balls.rows.par_chunks_mut(1 + lanes).enumerate())
         .filter(|(w, _)| due(*w))
         .for_each_init(Rows::default, |rows, (w, row)| {
-            for span in Span::chunks::<W>(lanes) {
-                let ahead = |c: usize, j: usize| match j < span.len {
-                    true => {
-                        f64::from_bits(next[c * lanes + span.first + j].load(Ordering::Relaxed))
-                    }
-                    false => 0.0,
-                };
-                let mut adv = [0.0; W];
-                row[0] = ball_in_flow(plan, w, span, &ahead, &|x| x, rows, &Whole, &mut adv);
-                span.write(&adv, &mut row[1..]);
-            }
+            let ahead = |u: usize, k: usize| new_value(next, lanes, u, k);
+            ball_in_flow_row::<W>(plan, w, &ahead, rows, row);
         });
 }
 
@@ -1252,13 +1283,24 @@ impl Sweep {
     /// Sets the values of lane `k` to `values`, one per cell, on the threads of the rayon pool.
     pub(crate) fn set_lane(&mut self, k: usize, values: &[f64]) {
         let lanes = self.lanes();
-        (self.u.par_chunks_mut(lanes).zip(values)).for_each(|(row, &value)| row[k] = value);
+        set_column(&mut self.u, lanes, k, values);
     }
 }
 
 /// The column of lane `k` of the rows `rows` of `lanes` lanes.
 pub(crate) fn column<T: Copy>(rows: &[T], lanes: usize, k: usize) -> Vec<T> {
     rows.chunks(lanes).map(|row| row[k]).collect()
+}
+
+/// Sets the column of lane `k` of the rows `rows` of `lanes` lanes to `values`, one per row, on
+/// the threads of the rayon pool.
+pub(crate) fn set_column<T: Copy + Send + Sync>(
+    rows: &mut [T],
+    lanes: usize,
+    k: usize,
+    values: &[T],
+) {
+    (rows.par_chunks_mut(lanes).zip(values)).for_each(|(row, &value)| row[k] = value);
 }
 
 /// The amounts in mM um^3 of the tissue's blood and of the lumen of a lane of the porosity
