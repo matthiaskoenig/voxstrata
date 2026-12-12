@@ -156,8 +156,9 @@ pub fn beyond_rounding(value: f64, scale: f64) -> bool {
 /// see [`beyond_rounding`]). A guard which never fires while the transport keeps the field
 /// non-negative.
 pub fn drive(m1: f64, mbar: f64, h: f64, scale: f64) -> Drive {
+    // A NaN passes: it is refused by the pass's safety ratio, with the element named.
     debug_assert!(
-        m1 >= 0.0,
+        m1 >= 0.0 || m1.is_nan(),
         "the drive's end value is clamped at zero first: {m1}"
     );
     let mut clamped = false;
