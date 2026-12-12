@@ -636,7 +636,7 @@ mod tests {
         assert_eq!(f64::NAN.max(0.5), 0.5);
         let reduced = [0.5, f64::NAN, 0.25].iter().fold(0.0, |m, x| larger(m, *x));
         assert_eq!(reduced, f64::INFINITY);
-        assert!(!(reduced <= 1.0));
+        assert!(reduced > 1.0, "not at the fixed point, not safe: {reduced}");
         assert_eq!(
             [0.5, -2.0, 0.25].iter().fold(0.0, |m, x| larger(m, *x)),
             0.5
