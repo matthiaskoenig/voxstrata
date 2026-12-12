@@ -122,8 +122,8 @@ impl Fixed {
         }
     }
 
-    /// The scale of the units of the lane `lane`'s step `h`, `h 2^e`: an amount `x` per s moves `rint(h
-    /// 2^e x)` units in the step.
+    /// The scale of the units of the lane `lane`'s step `h`, `h 2^e`: an amount `x` per s moves
+    /// `rint(h 2^e x)` units in the step.
     pub(crate) fn step_scale(&self, lane: usize, h: f32) -> f32 {
         h * self.lanes[lane].two_e
     }
@@ -133,14 +133,14 @@ impl Fixed {
         plan.fractions.tissue(self.voxel_of[c] as usize)
     }
 
-    /// The storage of the cell `c` in the lane `lane` in float: a tissue cell's `porosity volume t`, a
-    /// node's lumen.
+    /// The storage of the cell `c` in the lane `lane` in float: a tissue cell's
+    /// `porosity volume t`, a node's lumen.
     fn storage(&self, plan: &PhasePlan, lane: usize, c: usize) -> f32 {
         self.storage_of(plan, self.lanes[lane], c)
     }
 
-    /// The fixed-point amount of each cell of the values `u` of the lane `lane` (its column), `rint(2^e S
-    /// u)` (`sweep.cu`'s `set_amounts`).
+    /// The fixed-point amount of each cell of the values `u` of the lane `lane` (its column),
+    /// `rint(2^e S u)` (`sweep.cu`'s `set_amounts`).
     pub(crate) fn amounts_of(&self, plan: &PhasePlan, lane: usize, u: &[f64]) -> Vec<i64> {
         let two_e = self.lanes[lane].two_e;
         (0..plan.cells())
@@ -284,9 +284,9 @@ impl Fixed {
         Sums { q_out, adv, even }
     }
 
-    /// The least denominator `S + h q_out` in float of the tissue cells of the lane `lane` after the step
-    /// `h`, as the sweep computes it (`new_value_fixed`): the sweep's update divides by it, so it
-    /// must be above 0 (infinite without tissue cells).
+    /// The least denominator `S + h q_out` in float of the tissue cells of the lane `lane` after
+    /// the step `h`, as the sweep computes it (`new_value_fixed`): the sweep's update divides by
+    /// it, so it must be above 0 (infinite without tissue cells).
     pub(crate) fn least_denominator(&self, plan: &PhasePlan, lane: usize, h: f32) -> f32 {
         let zero = |_: usize| 0.0f32;
         let end = vec![0.0f32; plan.boundary_tags().len()];
@@ -302,12 +302,12 @@ impl Fixed {
             .reduce(|| f32::INFINITY, f32::min)
     }
 
-    /// The new value of the cell `c` in the lane `lane` of the value `uc` and the amount `amount` at the
-    /// step's start after the step `h` ([`Fixed::sums`]'s arguments, the lane's values and
-    /// inflows): `sweep.cu`'s `new_value_fixed` of a tissue cell, `node_fixed` of a node. A
-    /// tissue cell's in-flows from its nodes as `links` holds them (the pass before the tissue),
-    /// else summed here; a node's from its balls as `ball` holds them (the pass after the
-    /// tissue), else summed here: the same bits.
+    /// The new value of the cell `c` in the lane `lane` of the value `uc` and the amount `amount`
+    /// at the step's start after the step `h` ([`Fixed::sums`]'s arguments, the lane's values and
+    /// inflows): `sweep.cu`'s `new_value_fixed` of a tissue cell, `node_fixed` of a node. A tissue
+    /// cell's in-flows from its nodes as `links` holds them (the pass before the tissue), else
+    /// summed here; a node's from its balls as `ball` holds them (the pass after the tissue), else
+    /// summed here: the same bits.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn value(
         &self,
@@ -357,10 +357,10 @@ impl Fixed {
         }
     }
 
-    /// The amounts of the lane `lane` after the step `h` from its values `old` and its amounts `amounts`
-    /// at its start to its new values `next` (its columns), with its boundaries' inflow `end` at
-    /// the step's end: per cell the amounts it takes in and its continuity's, less those its
-    /// out-flows carry (each the cell downwind's to the unit) and the blood leaving through its
+    /// The amounts of the lane `lane` after the step `h` from its values `old` and its amounts
+    /// `amounts` at its start to its new values `next` (its columns), with its boundaries' inflow
+    /// `end` at the step's end: per cell the amounts it takes in and its continuity's, less those
+    /// its out-flows carry (each the cell downwind's to the unit) and the blood leaving through its
     /// boundary faces; and the units the boundary faces and the continuity moved in all, booked
     /// apart (the device's boundary and continuity sums).
     #[allow(clippy::too_many_arguments)]

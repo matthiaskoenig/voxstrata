@@ -832,7 +832,8 @@ impl PartedSweep {
 
     /// The pass after the tissue with the trees apart: the in-flows of each draining tree's node
     /// from its balls per lane, `ahead(c, q, u, k)` as in [`PartedSweep::links_before`], into
-    /// `summed`: in double per well ([`ball_in_flow_row`]), in single per node ([`Fixed::ball_in`]).
+    /// `summed`: in double per well ([`ball_in_flow_row`]), in single per node
+    /// ([`Fixed::ball_in`]).
     fn balls_after(
         &self,
         state: &EmulatedState,
