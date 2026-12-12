@@ -713,7 +713,8 @@ The release workflow, `.github/workflows/release.yml`, runs on the tag:
    of CI builds them (`packages.yml`, with `VOXSTRATA_REQUIRE_COMMIT=1`: the golden stores and
    `@voxstrata/wasm` name the commit of the tag);
 3. `showcase`: the cheap example studies of the docs' job `example` (the 2D lobule, the 3D lobule
-   on 2 processes, the voxel engine's bile study at 1000 um over 600 s), each store
+   on 2 processes, the voxel engine's bile study at 1000 um over 600 s of
+   `scripts/examples/voxel_example_study.py`), each store
    (`result.zarr`) as `<name>.result.zarr.tar` in `voxstrata-showcase-<version>.tar`, beside a
    `manifest.json` naming per store its file, study, format, size and sha256;
 4. `release`: `voxstrata-contract-<version>.tgz`, `voxstrata-wasm-<version>.tgz` and

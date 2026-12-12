@@ -201,35 +201,11 @@ jobs:
           python3 scripts/examples/check_vessels_store.py "$dir/result.zarr"
       - name: Run the voxel viewer's example
         # The voxel engine on testdata/studies/voxels/vessels_10_ged_trees_bile.study.json at 1000 um
-        # over its first 600 s
-        # (200,000 voxels, about 30 MB of store, 50 s), on the CPU: the store of the voxel viewer's page.
+        # over its first 600 s (scripts/examples/voxel_example_study.py; 200,000 voxels, about
+        # 30 MB of store, 50 s), on the CPU: the store of the voxel viewer's page.
         run: |
           dir="$RUNNER_TEMP/voxelstudy"
-          mkdir -p "$dir"
-          python3 - "$dir" <<'PY'
-          import json, pathlib, sys
-          out = pathlib.Path(sys.argv[1])
-          src = pathlib.Path("testdata/studies/voxels").resolve()
-          scene = json.loads((src / "vessels_10_ged_trees.scene.json").read_text())
-          scene["mesh"]["voxel_um"] = 1000.0
-          scene["mesh"]["path"] = str((src / scene["mesh"]["path"]).resolve())
-          (out / "voxel.scene.json").write_text(json.dumps(scene))
-          study = json.loads((src / "vessels_10_ged_trees_bile.study.json").read_text())
-          study["scene"] = "voxel.scene.json"
-          # the first 10 minutes, outputs every 10 s
-          study["time"]["end"] = 600.0
-          study["time"]["outputs"] = [float(t) for t in range(0, 601, 10)]
-          for image in study["voxel"]["images"]:
-              if "times" in image:
-                  image["times"] = [t for t in image["times"] if t <= 600]
-          study["cells"]["model"] = str((src / study["cells"]["model"]).resolve())
-          # the grid of 1000 um has two levels: the MRI at the coarser, the images' too
-          study["voxel"]["mri"]["level"] = 1
-          for image in study["voxel"]["images"]:
-              if "level" in image:
-                  image["level"] = min(image["level"], 1)
-          (out / "voxel.study.json").write_text(json.dumps(study))
-          PY
+          python3 scripts/examples/voxel_example_study.py "$dir"
           target/release/voxstrata run "$dir/voxel.study.json" --out "$RUNNER_TEMP/voxel" \
             --device cpu --threads 2
       - name: Fetch the voxel viewer's runs
