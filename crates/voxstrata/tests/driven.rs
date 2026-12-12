@@ -547,6 +547,12 @@ fn assert_totals_finite(summary: &Value) {
 /// differ, must not give a slope that takes a coefficient (and the field) out of the finite
 /// numbers: the run succeeds, every total of `summary.json` is finite, the field and the cells
 /// conserve P, and the passes stay at most 3 per split step.
+///
+/// A regression net, not the reproduction: it passed before the guard too (a release that does
+/// not read the blood is the same in every pass here, so no secant forms on the finite elements,
+/// see docs/methods/cells.md, "The guard"). The reproduction was a unit test of the module's old
+/// coefficients with the spike's bile values, which gave infinite coefficients; the crate's
+/// `the_guard_refuses_a_secant_whose_slope_overflows` pins that case.
 #[test]
 fn a_release_into_empty_blood_keeps_the_driven_coupling_finite() {
     let dir = scratch("a_release_into_empty_blood_keeps_the_driven_coupling_finite");

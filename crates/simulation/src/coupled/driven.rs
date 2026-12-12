@@ -161,7 +161,7 @@ pub(super) struct Driven {
 }
 
 /// The cell and linked species whose remainder takes the most from its element, against the
-/// bound: the ratio, and the values there.
+/// bound: the ratio's [`driven::reduction_key`] (infinite for a NaN ratio), and the values there.
 #[derive(Debug, Default, Clone, Copy)]
 struct Worst {
     ratio: f64,
@@ -252,6 +252,20 @@ fn means(
         }
     }
     Ok(())
+}
+
+/// The larger of `acc` (a reduction so far) and the [`driven::reduction_key`] of `x`: a NaN `x`
+/// makes it infinite, which is neither at the fixed point nor safe (`f64::max` would drop it).
+fn larger(acc: f64, x: f64) -> f64 {
+    acc.max(::driven::reduction_key(x))
+}
+
+/// The amount of a remainder `remainder` given back to an element which holds `held`: the
+/// remainder, or `-held` where it would take more (the element emptied). A NaN remainder stays
+/// NaN, so that `Exchange::give_back` refuses it with an error on every process, instead of
+/// emptying the element as `remainder.max(-held)` would.
+fn given_back(remainder: f64, held: f64) -> f64 {
+    if remainder < -held { -held } else { remainder }
 }
 
 /// The error of the restore of the cells of this process, on every process: `local` if no
@@ -496,14 +510,13 @@ impl Coupled {
                         source: d.release[s][i],
                     };
                     let given = ::driven::history(used, v, mean, h);
-                    distance = distance.max(::driven::distance(
-                        exchanged,
-                        given,
-                        held,
-                        floor,
-                        d.accept_tol,
+                    distance = larger(
+                        distance,
+                        ::driven::distance(exchanged, given, held, floor, d.accept_tol),
+                    );
+                    let ratio = ::driven::reduction_key(::driven::safety_ratio(
+                        carried, exchanged, held, floor,
                     ));
-                    let ratio = ::driven::safety_ratio(carried, exchanged, held, floor);
                     if ratio > worst.ratio {
                         worst = Worst {
                             ratio,
@@ -576,12 +589,13 @@ impl Coupled {
         }
         // The remainder into the fields at t1, exactly, but where it would take more than the
         // element holds by less than what the cells resolve (the floor of the guard): there it
-        // takes what the element holds, so that no value of the field falls below zero.
+        // takes what the element holds, so that no value of the field falls below zero. A NaN
+        // remainder stays NaN, which `give_back` refuses on every process.
         for (s, (field, exchange)) in self.links.iter().enumerate() {
             let delta: Vec<f64> = (0..n)
                 .map(|i| {
                     let remainder = d.exchange[i * ns + s] - d.carried[s][i];
-                    remainder.max(-d.means1[s][i] * volumes[i]) / volumes[i]
+                    given_back(remainder, d.means1[s][i] * volumes[i]) / volumes[i]
                 })
                 .collect();
             exchange.give_back(&mut problems[*field], &delta)?;
@@ -611,35 +625,25 @@ impl Coupled {
 
 #[cfg(test)]
 mod tests {
-    use ::driven::{Before, Coefficients};
+    use super::{given_back, larger};
 
-    /// The spike's bile values (Review Focus 2), as this module passes them to
-    /// [`driven::coefficients`] (the history of the pass before, the slope kept per cell, the
-    /// mean of the drive, the exchange, the step, the blood volume of the element and the
-    /// floor): a secant from means of the blood 2e-13 mM apart whose exchanges differ by 3e295,
-    /// so that `b` is 1.5e308 (finite) and `b / h` is not. The coefficients and the slope kept
-    /// for the next passes stay finite, and the pass takes the chord (an exchange within the
-    /// floor: no terms). The module's own `coefficients` before the shared crate gave infinite
-    /// coefficients and slope here.
+    /// A NaN distance or ratio of one cell makes the reduction infinite: the pass is neither at
+    /// its fixed point nor safe (`f64::max` would have dropped the NaN and read the pass by its
+    /// other cells). A NaN remainder is not an emptied element: it stays NaN for `give_back` to
+    /// refuse. Finite values reduce and give back as before.
     #[test]
-    fn the_spikes_bile_values_give_a_finite_slope() {
-        let mut slope = 0.0;
-        let before = Before {
-            mean: 1e-10,
-            exchanged: 3e295,
-        };
-        let c = ::driven::coefficients(Some(before), &mut slope, 1.002e-10, 0.0, 0.5, 1e15, 1e-3);
-        assert!(
-            c.kappa.is_finite() && c.source.is_finite() && slope.is_finite(),
-            "{c:?}, slope {slope}"
-        );
-        assert_eq!(slope, 0.0);
+    fn a_nan_distance_ratio_or_remainder_is_never_converged_safe_or_emptied() {
+        assert_eq!(f64::NAN.max(0.5), 0.5);
+        let reduced = [0.5, f64::NAN, 0.25].iter().fold(0.0, |m, x| larger(m, *x));
+        assert_eq!(reduced, f64::INFINITY);
+        assert!(!(reduced <= 1.0));
         assert_eq!(
-            c,
-            Coefficients {
-                kappa: 0.0,
-                source: 0.0
-            }
+            [0.5, -2.0, 0.25].iter().fold(0.0, |m, x| larger(m, *x)),
+            0.5
         );
+        assert!(given_back(f64::NAN, 1.0).is_nan());
+        assert_eq!(given_back(-3.0, 1.0), -1.0);
+        assert_eq!(given_back(-0.5, 1.0), -0.5);
+        assert_eq!(given_back(2.0, 0.0), 2.0);
     }
 }

@@ -216,10 +216,11 @@ The arithmetic of steps 3 and 4 (the drive, the coefficients with their guard, t
 the fixed point and the safety ratio of the remainder) and the constants are those of the crate
 `driven` (`crates/driven`), written for the voxel engine's port as well; the finite elements keep
 their own handling of the passes: the repeat of the safe pass nearest to the fixed point, and the
-halvings.
-`driven::verdict` accepts a pass at its fixed point whatever its remainder (`Accept { converged:
-true }` can carry an unsafe ratio, so its commit must clamp where `R < -G`); the finite elements
-never accept such a pass, they repeat their best safe pass or halve the step.
+halvings. The finite elements never accept a pass at its fixed point whose remainder is unsafe:
+they repeat their best safe pass or halve the step. Their largest distance and ratio are reduced
+by `driven::reduction_key`, so a NaN reads as neither converged nor safe, and a NaN remainder is
+refused by `Exchange::give_back` with an error on every process, never taken as an emptied
+element.
 
 The constants are internal; a test or a benchmark sets others through a hidden setter of the
 library (`simulation::set_driven_limits`, the crate's `driven::set_limits`), never through the

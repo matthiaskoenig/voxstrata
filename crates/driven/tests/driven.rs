@@ -3,7 +3,7 @@
 
 use driven::{
     Before, Coefficients, Limits, Verdict, beyond_rounding, bf16, coefficients, distance, drive,
-    history, limits, release_only, safety_ratio, set_limits, verdict,
+    history, limits, reduction_key, release_only, safety_ratio, set_limits, verdict,
 };
 
 /// The coefficients of a pass, with the slope it keeps.
@@ -216,8 +216,35 @@ fn the_distance_and_the_ratio_scale_with_the_tolerance_and_the_floor() {
     assert_eq!(safety_ratio(0.0, 0.0, 0.0, 0.0), 0.0);
 }
 
+/// A NaN distance or ratio reduces as infinite, never as the 0 of `max(x, 0)`: it reads as
+/// neither at the fixed point nor safe. Every key is a non-negative double, `+0.0` for any value
+/// at most 0, whose bits order as the values do (the device's integer `atomicMax`).
 #[test]
-fn the_verdict_follows_the_finite_elements_order() {
+fn a_nan_distance_or_ratio_reduces_as_infinite() {
+    let nan_ratio = safety_ratio(f64::NAN, 1.0, 1.0, 1.0);
+    let nan_distance = distance(f64::NAN, 1.0, 1.0, 0.0, 1e-3);
+    assert!(nan_ratio.is_nan() && nan_distance.is_nan());
+    assert_eq!(reduction_key(nan_ratio), f64::INFINITY);
+    assert_eq!(reduction_key(nan_distance), f64::INFINITY);
+    // `max(x, 0)` alone would lose it.
+    assert_eq!(f64::NAN.max(0.0), 0.0);
+    // Reduced with the others, it stays infinite.
+    let largest = [0.5, nan_ratio, 0.25]
+        .iter()
+        .fold(0.0_f64, |m, x| m.max(reduction_key(*x)));
+    assert_eq!(largest, f64::INFINITY);
+    // At most 0: +0.0, never -0.0; above it: the value.
+    for x in [-1.0, -0.0, 0.0, f64::NEG_INFINITY] {
+        assert_eq!(reduction_key(x).to_bits(), 0.0_f64.to_bits(), "{x}");
+    }
+    assert_eq!(reduction_key(2.5), 2.5);
+    // The bits of the keys order as the keys.
+    let keys = [0.0, 1e-300, 0.5, 1.0, 2.0, 1e300, f64::INFINITY].map(reduction_key);
+    assert!(keys.windows(2).all(|w| w[0].to_bits() < w[1].to_bits()));
+}
+
+#[test]
+fn the_verdict_accepts_the_fixed_point_then_a_safe_pass_then_clamps() {
     let l = Limits::default();
     assert_eq!(
         verdict(1, 0.5, 9.0, &l),
@@ -243,6 +270,14 @@ fn the_verdict_follows_the_finite_elements_order() {
         }
     );
     assert_eq!(verdict(20, 2.0, 2.0, &l), Verdict::Clamp);
+    // A NaN distance is not the fixed point, and a NaN ratio is not safe: as the values and as
+    // their keys, which are infinite.
+    for key in [false, true] {
+        let k = |x: f64| if key { reduction_key(x) } else { x };
+        assert_eq!(verdict(1, k(f64::NAN), k(9.0), &l), Verdict::Again);
+        assert_eq!(verdict(3, k(2.0), k(f64::NAN), &l), Verdict::Again);
+        assert_eq!(verdict(20, k(f64::NAN), k(f64::NAN), &l), Verdict::Clamp);
+    }
 }
 
 #[test]
