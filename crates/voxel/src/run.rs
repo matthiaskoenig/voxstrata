@@ -11,14 +11,14 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use contracts::{
-    BileTerminalFlow, CellSolverKind, ContractError, FieldRuntime, FieldSpec, GridMeta, ImageInfo,
+    BatchRuntime, BileTerminalFlow, CellSolverKind, ContractError, FieldSpec, GridMeta, ImageInfo,
     LobuleSpec, MeshOptions, MeshSource, PERFUSION_RTOL, Phase, Provenance, RESULT_VOXEL_CONTRACT,
     VoxelResultMeta, RunRecord, RuntimesRecord, Scene, SolverOptions, Study, TagFlow, TerminalFlow,
     ThreadsSource, ThreadsSummary, VOXEL_SUMMARY_VERSION, VoxelBileSummary, VoxelDevice,
     VoxelFluidBalance, VoxelMappingSummary, VoxelObservationSummary, VoxelObservationTimings,
     VoxelPerfusionSummary, VoxelPhases, VoxelSpec, VoxelSummary, VoxelTerminals,
-    VoxelTransportBatch, VoxelTransportSummary, VoxelWellLinks, check_cells_precision,
-    check_observation_grid, check_voxels, lobule_voxel_study,
+    VoxelTransportBatch, VoxelWellLinks, check_cells_precision, check_observation_grid,
+    check_voxels, lobule_voxel_study,
 };
 use rayon::ThreadPoolBuilder;
 use rayon::prelude::*;
@@ -981,13 +981,14 @@ fn run_solving_to(
             });
         }
 
+        // Each field's place among the batches, its batch and its lane.
+        let refs = field_refs(&study.fields, &transports);
         // The cells of the linked fields' tissue voxels, their model built on the host.
         let cells = match (&cell_model, &study.cells) {
             (Some(model), Some(spec)) => {
                 let ids: Vec<&str> = model.links.iter().map(|l| l.field.as_str()).collect();
                 log::info!("voxel run: cells of {}: setup", ids.join(", "));
                 let building = Instant::now();
-                let refs = field_refs(&study.fields, &transports);
                 let links: Vec<_> = linked.iter().map(|&i| refs[i]).collect();
                 let mut of_batches: Vec<&mut Transport> =
                     transports.iter_mut().map(|b| &mut b.transport).collect();
@@ -1005,7 +1006,8 @@ fn run_solving_to(
                     cells,
                     Arc::clone(model),
                     spec.clone(),
-                    (linked, links),
+                    linked,
+                    links,
                     setup,
                 ))
             }
@@ -1014,6 +1016,7 @@ fn run_solving_to(
 
         let run = Steps {
             fields: &study.fields,
+            refs: &refs,
             plan: &plan,
             end: study.time.end,
             stops: &stops,
@@ -1052,8 +1055,7 @@ fn run_solving_to(
         // The record's runtimes as the store finishes; the summary's output and total also hold
         // the last write of the record.
         let finishing = phases(output + writing.elapsed().as_secs_f64());
-        let records = (&stepped.batches[..], &stepped.transport[..]);
-        store.finish_with(runtimes(&finishing, records, &on, device_peak))?;
+        store.finish_with(runtimes(&finishing, &stepped.batches, &on, device_peak))?;
         output += writing.elapsed().as_secs_f64();
         let phases = phases(output);
 
@@ -1102,29 +1104,25 @@ fn run_solving_to(
     ran
 }
 
-/// The runtimes of a run's record: the wall times of its phases `phases` and of each field's
-/// transport (its plan, its steps and its output), those of its batch of `batches`, the batch of
-/// each field of `transport` (the fields of a batch step together, so each has its batch's), the
-/// host's peak memory so far, and on a CUDA device (`on`) the most bytes its buffers held there at
-/// once, `device_peak`.
+/// The runtimes of a run's record: the wall times of its phases `phases` and of each batch of
+/// `batches` (its plan, its steps and its output, the time of its fields together, each batch's
+/// once), the host's peak memory so far, and on a CUDA device (`on`) the most bytes its buffers
+/// held there at once, `device_peak`.
 fn runtimes(
     phases: &VoxelPhases,
-    (batches, transport): (&[VoxelTransportBatch], &[VoxelTransportSummary]),
+    batches: &[VoxelTransportBatch],
     on: &Device,
     device_peak: u64,
 ) -> RuntimesRecord {
     let phases = serde_json::to_value(phases).expect("the phases are JSON");
     RuntimesRecord {
         phases: serde_json::from_value(phases).expect("the phases are numbers by name"),
-        fields: (transport.iter())
-            .map(|t| {
-                let timings = &batches[t.batch as usize].timings;
-                FieldRuntime {
-                    field: t.field.clone(),
-                    plan_s: timings.plan,
-                    steps_s: timings.steps,
-                    output_s: timings.output,
-                }
+        batches: (batches.iter())
+            .map(|b| BatchRuntime {
+                fields: b.fields.clone(),
+                plan_s: b.timings.plan,
+                steps_s: b.timings.steps,
+                output_s: b.timings.output,
             })
             .collect(),
         host_peak_bytes: provenance::host_peak_bytes(),

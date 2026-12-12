@@ -1006,7 +1006,7 @@ The record `provenance`, one object per section; `ImageInfo` describes one image
 | `composition` | `tissue_voxels`, `tissue_um3`, `blood_um3`, `bile_um3` (`null` without bile), per tree letter `lumen_um3`, `pieces`, `terminals`, `roots` (the trees the run simulates, none with beads or for lobules), then `held_voxels` (in the beads or in a lobule's veins), `secreting_voxels` (`null` without bile) |
 | `settings` | the study as the run loaded it, written back by its contract, which leaves out what it writes no default of (a field's `porosity` 1, a missing `voxel` section, an MRI agent's absent `r1`), its paths cut to their file names and its scene and cell model named by their copies in `inputs/`, as `inputs/study.resolved.json` holds it; what the run resolved beyond the study is in `run` (the device and the precision) and in the images' descriptions (each value with its source) |
 | `run` | `started_utc`, `ended_utc` (`null` until the end), `command` (each argument with a `/` cut to what follows its last `/`), `threads`, `ranks`, `device_requested` (`auto`, `cpu` or `cuda`) and `device_used` (`cpu` or `cuda`), `precision_requested` (the study's `voxel.precision`) and `precision_used` (`double` on the CPU, the study's on a GPU) |
-| `runtimes` | `null` until the run ends, else `phases` (s per phase), `fields` (`{field, plan_s, steps_s, output_s}` in s), `host_peak_bytes` (`null` if not measured), `device_peak_bytes` per device |
+| `runtimes` | `null` until the run ends, else `phases` (s per phase), `batches` (`{fields, plan_s, steps_s, output_s}` in s, one per batch of fields that step together, in the order of the summary's `transport_batches`: each batch's time once), `host_peak_bytes` (`null` if not measured), `device_peak_bytes` per device |
 | `infrastructure` | `host`, `os`, `kernel`, `cpu`, `cores`, `memory_bytes`, `devices`, the CUDA devices the run used, none on the CPU (`{index, name, compute_capability, memory_bytes, driver, cuda_runtime, nvrtc, pci_bus_id, uuid}`: `index` is the device's ordinal in the run's process, among those `CUDA_VISIBLE_DEVICES` shows; `pci_bus_id` (`0000:41:00.0`) and `uuid` (`GPU-...`, as `nvidia-smi` names it) the physical card, `null` where the driver cannot tell them) |
 
 | `ImageInfo` key | Meaning |
@@ -1235,10 +1235,13 @@ and whose cells had one field a phase.
   `secretion_um3_per_s`, the `residual` `(A + P - V - B) / (A + P)` and its bound `tolerance`, the
   blood's `imbalance_tolerance` plus the bile's times `secretion / (A + P)` (each solve's tolerance
   is relative to its own inflow). Flows in um^3/s, pressures in Pa.
-- `transport_batches`: the batches of the study's fields, in the order of their first field: a
-  batch is the fields of one phase, one advection and one coupling to the cells, which share one
-  sweep operator and step together, each field a lane of the batch, every field's results its own
-  alone to the bit (on a CUDA device a batch holds one field). Per batch its `fields` (their ids in
+- `transport_batches`: the batches of the study's fields: a batch is the fields of one phase, one
+  advection and one coupling to the cells, which share one sweep operator and step together, each
+  field a lane of the batch, every field's results its own alone to the bit. The groups of one
+  phase, advection and coupling come in the order of their first field; a group's fields are
+  ordered by their diffusion class and cut in that order into batches (on the CPU one batch a
+  group, on a CUDA device a batch a field, so a group's batches there follow its fields' classes,
+  not the study's order). Per batch its `fields` (their ids in
   the order of its lanes: by their diffusion class, the bits of their porosity and diffusion
   coefficient, in the order of each class's first field, and the study's order within a class),
   its `phase` (`blood` or `bile`), its `coupling` (`cells`, linked to the cells and stepped by the

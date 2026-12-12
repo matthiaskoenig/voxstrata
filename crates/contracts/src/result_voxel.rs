@@ -407,25 +407,26 @@ pub struct RunRecord {
 pub struct RuntimesRecord {
     /// The wall-clock time of each phase of the run in s, by the name of the phase.
     pub phases: BTreeMap<String, f64>,
-    /// The wall-clock time of each field.
-    pub fields: Vec<FieldRuntime>,
+    /// The wall-clock time of each batch of the run's fields, the fields that step together, in
+    /// the order of the summary's `transport_batches`: each batch's time once.
+    pub batches: Vec<BatchRuntime>,
     /// The peak memory of the host in bytes; `None` where not measured.
     pub host_peak_bytes: Option<u64>,
     /// The peak memory of each device in bytes, by device index; empty without devices.
     pub device_peak_bytes: Vec<u64>,
 }
 
-/// The wall-clock time of one field.
+/// The wall-clock time of one batch of a run's fields, which step together.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct FieldRuntime {
-    /// The name of the field.
-    pub field: String,
-    /// The time to plan the field in s.
+pub struct BatchRuntime {
+    /// The names of its fields, in the order of its lanes.
+    pub fields: Vec<String>,
+    /// The time to plan the batch in s.
     pub plan_s: f64,
     /// The time of its steps in s.
     pub steps_s: f64,
-    /// The time to write its output in s.
+    /// The time to write its fields' output in s.
     pub output_s: f64,
 }
 

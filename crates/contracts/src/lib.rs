@@ -35,7 +35,7 @@ pub use polygons::{AreaPolygon, EdgeChain, POLYGONS_VERSION, Polygons, schema_po
 pub use reserved::{RESERVED_TAGS, check_tag_name};
 pub use result::{RESULT_VERSION, RasterMeta, ResultField, ResultMeta, ResultTag, schema_result};
 pub use result_voxel::{
-    CompositionRecord, Derivation, DerivationInput, DeviceRecord, EngineRecord, FieldRuntime,
+    BatchRuntime, CompositionRecord, Derivation, DerivationInput, DeviceRecord, EngineRecord,
     GridMeta, INPUTS_DIR, ImageInfo, ImageKind, InfrastructureRecord, InputFile, Parameter,
     Provenance, RESULT_VOXEL_CONTRACT, RunRecord, RuntimesRecord, SimulationRecord, Source,
     VESSEL_ARRAYS, VoxelResultMeta, VoxelsRecord, is_file_name, is_input_name, schema_image_info,

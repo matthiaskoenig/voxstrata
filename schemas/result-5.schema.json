@@ -1,5 +1,40 @@
 {
   "$defs": {
+    "BatchRuntime": {
+      "additionalProperties": false,
+      "description": "The wall-clock time of one batch of a run's fields, which step together.",
+      "properties": {
+        "fields": {
+          "description": "The names of its fields, in the order of its lanes.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "output_s": {
+          "description": "The time to write its fields' output in s.",
+          "format": "double",
+          "type": "number"
+        },
+        "plan_s": {
+          "description": "The time to plan the batch in s.",
+          "format": "double",
+          "type": "number"
+        },
+        "steps_s": {
+          "description": "The time of its steps in s.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "fields",
+        "plan_s",
+        "steps_s",
+        "output_s"
+      ],
+      "type": "object"
+    },
     "CompositionRecord": {
       "additionalProperties": false,
       "description": "What the grid is made of.",
@@ -223,38 +258,6 @@
         "profile",
         "rustc",
         "cuda"
-      ],
-      "type": "object"
-    },
-    "FieldRuntime": {
-      "additionalProperties": false,
-      "description": "The wall-clock time of one field.",
-      "properties": {
-        "field": {
-          "description": "The name of the field.",
-          "type": "string"
-        },
-        "output_s": {
-          "description": "The time to write its output in s.",
-          "format": "double",
-          "type": "number"
-        },
-        "plan_s": {
-          "description": "The time to plan the field in s.",
-          "format": "double",
-          "type": "number"
-        },
-        "steps_s": {
-          "description": "The time of its steps in s.",
-          "format": "double",
-          "type": "number"
-        }
-      },
-      "required": [
-        "field",
-        "plan_s",
-        "steps_s",
-        "output_s"
       ],
       "type": "object"
     },
@@ -517,19 +520,19 @@
       "additionalProperties": false,
       "description": "The time and memory of a run.",
       "properties": {
+        "batches": {
+          "description": "The wall-clock time of each batch of the run's fields, the fields that step together, in\nthe order of the summary's `transport_batches`: each batch's time once.",
+          "items": {
+            "$ref": "#/$defs/BatchRuntime"
+          },
+          "type": "array"
+        },
         "device_peak_bytes": {
           "description": "The peak memory of each device in bytes, by device index; empty without devices.",
           "items": {
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
-          },
-          "type": "array"
-        },
-        "fields": {
-          "description": "The wall-clock time of each field.",
-          "items": {
-            "$ref": "#/$defs/FieldRuntime"
           },
           "type": "array"
         },
@@ -553,7 +556,7 @@
       },
       "required": [
         "phases",
-        "fields",
+        "batches",
         "device_peak_bytes"
       ],
       "type": "object"

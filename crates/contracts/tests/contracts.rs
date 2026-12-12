@@ -5202,8 +5202,8 @@ fn sample_provenance() -> contracts::Provenance {
         },
         runtimes: Some(contracts::RuntimesRecord {
             phases: BTreeMap::from([("plan".to_string(), 1.5)]),
-            fields: vec![contracts::FieldRuntime {
-                field: "ged".into(),
+            batches: vec![contracts::BatchRuntime {
+                fields: vec!["S".into(), "P".into()],
                 plan_s: 0.5,
                 steps_s: 10.0,
                 output_s: 0.25,

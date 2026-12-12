@@ -147,7 +147,8 @@ impl CellRun {
         cells: Cells,
         model: Arc<CellModel>,
         spec: CellsSpec,
-        (fields, links): (Vec<usize>, Vec<FieldRef>),
+        fields: Vec<usize>,
+        links: Vec<FieldRef>,
         setup: f64,
     ) -> CellRun {
         CellRun {
@@ -196,6 +197,9 @@ impl CellRun {
 pub(super) struct Steps<'a> {
     /// The study's fields, in its order.
     pub(super) fields: &'a [FieldSpec],
+    /// The place of each of the study's fields among the batches, its batch and its lane
+    /// ([`field_refs`]).
+    pub(super) refs: &'a [FieldRef],
     /// The images written at each output time and the level each is written from.
     pub(super) plan: &'a OutputPlan,
     /// `time.end`.
@@ -309,7 +313,7 @@ pub(super) fn steps(
     mut cells: Option<CellRun>,
     writer: &Writer,
 ) -> Result<Stepped, VoxelError> {
-    let refs = field_refs(run.fields, &batches);
+    let refs = run.refs;
     let linked: Vec<usize> = cells.as_ref().map_or(Vec::new(), |c| c.fields.clone());
     let ids: Vec<&str> = run.fields.iter().map(|f| f.id.as_str()).collect();
     let mut batches: Vec<Batch<'_>> = (batches.into_iter().enumerate())
