@@ -273,7 +273,10 @@ fn run_study(dir: &Path, run: &str, precision: &str) -> (PathBuf, Vec<String>) {
                     study["fields"].as_array_mut().unwrap().push(field);
                 }
                 let inflow = six_inflow(added, tags("trees"));
-                study["voxel"]["inflow"] = serde_json::to_value(inflow).unwrap();
+                // The shipped study has no `voxel.inflow`; were one there it would be kept.
+                let mut table = study["voxel"]["inflow"].as_array().cloned().unwrap_or_default();
+                table.extend(inflow.iter().map(|i| serde_json::to_value(i).unwrap()));
+                study["voxel"]["inflow"] = Value::Array(table);
                 fields = ids(study);
             })
         }

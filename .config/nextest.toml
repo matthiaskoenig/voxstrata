@@ -155,6 +155,9 @@ filter = """
                                     | test(=the_observation_kernels_of_both_phases_take_no_local_memory)))\
 | (binary_id(voxel::perfusion_cuda) & (test(=the_perfusion_peaks_at_its_estimate_within_64_bytes_per_voxel_in_single) \
                                      | test(=the_table_in_single_keeps_the_bits_of_the_bins_and_peaks_at_its_estimate)))\
+| (binary_id(voxel::batch_pins) & (test(=capture_today_s_pins) \
+                                  | test(=today_s_bits_per_field_are_pinned) \
+                                  | test(=cuda_today_s_bits_per_field_are_pinned)))\
 """
 threads-required = 8
 priority = 90
@@ -384,6 +387,14 @@ filter = """
 binary_id(voxel::accuracy) \
 & test(=the_default_step_keeps_its_time_error_and_its_pinned_amounts_at_1000_um)\
 """
+slow-timeout = { period = "120s", terminate-after = 10 }
+
+# Today's bits per field on the CPU (the batched transport's pins): set 10 at 400 um in both modes,
+# six fields alone after 3, 20 and 80 steps each, and the four runs of the shipped studies, 493 s
+# on 8 threads of hu-gpu, which its users share. Reported as slow after two minutes, ended after
+# twenty. The profile ci inherits this entry.
+[[profile.default.overrides]]
+filter = "binary_id(voxel::batch_pins) & test(=today_s_bits_per_field_are_pinned)"
 slow-timeout = { period = "120s", terminate-after = 10 }
 
 # The device's links off the chain against the CPU's double at 400 um and the emulation's single
@@ -648,7 +659,10 @@ filter = """
                                        | test(=gpu_mri_with_bile_matches_the_cpu_to_1e_10) \
                                        | test(=the_observation_kernels_of_both_phases_take_no_local_memory))) \
    | (binary_id(voxel::perfusion_cuda) & (test(=the_perfusion_peaks_at_its_estimate_within_64_bytes_per_voxel_in_single) \
-                                        | test(=the_table_in_single_keeps_the_bits_of_the_bins_and_peaks_at_its_estimate)))) \
+                                        | test(=the_table_in_single_keeps_the_bits_of_the_bins_and_peaks_at_its_estimate))) \
+      | (binary_id(voxel::batch_pins) & (test(=capture_today_s_pins) \
+                                        | test(=today_s_bits_per_field_are_pinned) \
+                                        | test(=cuda_today_s_bits_per_field_are_pinned)))) \
 | (binary_id(voxel::fractions) & (test(=lumen_fraction_is_bitwise_alike_on_two_and_seven_threads) \
                                  | test(=lumen_shares_are_the_fractions_above_0_on_any_number_of_threads))) \
 | ((binary_id(voxel::exchange) & (test(=a_swap_delivers_each_neighbours_bytes) \
