@@ -240,6 +240,15 @@ impl CpuState {
         }
     }
 
+    /// The rows to set from outside, `[cell][K]`: cut into parts, they reach the parts before
+    /// the next step.
+    fn rows_mut(&mut self) -> &mut [f64] {
+        match self {
+            CpuState::Whole(sweep) => &mut sweep.u,
+            CpuState::Parts(parts) => parts.values_mut(),
+        }
+    }
+
     /// The concentration of each cell of lane `k` in mM, in the order of [`Transport::state`].
     fn lane(&self, k: usize) -> Vec<f64> {
         match self {
@@ -294,11 +303,19 @@ impl CpuState {
                     .collect()
             });
         }
+        let lanes = self.lanes();
         for (k, diffusion) in diffusion.iter_mut().enumerate() {
-            if let Some(diffusion) = diffusion {
-                let mut u = self.lane(k);
+            let Some(diffusion) = diffusion else {
+                continue;
+            };
+            if lanes == 1 {
+                // The rows of one lane are its values.
+                let u = self.rows_mut();
+                pool.install(|| diffusion.step(&views[k], u, t, h))?;
+            } else {
+                let mut u = pool.install(|| self.lane(k));
                 pool.install(|| diffusion.step(&views[k], &mut u, t, h))?;
-                self.set_lane(k, &u);
+                pool.install(|| self.set_lane(k, &u));
             }
         }
         Ok(())
@@ -1014,14 +1031,7 @@ impl Transport {
         match &mut self.backend {
             Backend::Cpu {
                 state, plan, views, ..
-            } if views.len() == 1 => {
-                let tissue = plan.tissue_cells;
-                let u = match state {
-                    CpuState::Whole(sweep) => &mut sweep.u,
-                    CpuState::Parts(parts) => parts.values_mut(),
-                };
-                Some(&mut u[..tissue])
-            }
+            } if views.len() == 1 => Some(&mut state.rows_mut()[..plan.tissue_cells]),
             Backend::Cpu { .. } | Backend::Cuda { .. } => None,
         }
     }
@@ -1236,7 +1246,7 @@ impl Transport {
     pub fn state(&self, k: usize) -> Result<Vec<f64>, VoxelError> {
         self.lane(k);
         match &self.backend {
-            Backend::Cpu { state, .. } => Ok(state.lane(k)),
+            Backend::Cpu { state, pool, .. } => Ok(pool.install(|| state.lane(k))),
             Backend::Cuda { state, .. } => state.state(),
         }
     }
@@ -1287,7 +1297,7 @@ impl Transport {
             )));
         }
         match &mut self.backend {
-            Backend::Cpu { state, .. } => state.set_lane(k, values),
+            Backend::Cpu { state, pool, .. } => pool.install(|| state.set_lane(k, values)),
             Backend::Cuda { state, .. } => state.set_state(values)?,
         }
         Ok(())

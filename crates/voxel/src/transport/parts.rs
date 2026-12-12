@@ -146,8 +146,7 @@ impl Layout {
                 |_| false,
                 |x| x,
                 |_, _| 0.0,
-                &mut [0.0],
-                |segment, _| {
+                |segment, _: &[f64; 1]| {
                     let p = shared.part_of_voxel(segment.voxel);
                     let list = if venous {
                         &mut layout.venous[p]
@@ -681,8 +680,7 @@ impl CpuPart {
                 own,
                 |x| x,
                 ahead,
-                &mut [0.0],
-                |segment, adv| {
+                |segment, adv: &[f64; 1]| {
                     if let Some(q) = segment.sums {
                         let slot = layout.slot[layout.first[w] + segment.k] as usize;
                         let bytes = &mut out[SEGMENT_BYTES * slot..SEGMENT_BYTES * (slot + 1)];

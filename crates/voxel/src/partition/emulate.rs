@@ -48,7 +48,7 @@ use crate::transport::diffusion::DiffusionSteps;
 use crate::transport::gpu::{FixedBounds, fixed_scale};
 use crate::transport::order::{Spatial, TreesApart, phase_of};
 use crate::transport::sweep::{
-    CELLS_PER_TASK, LinkSums, Rows, Sums, Whole, ball_in_flow, link_in_flow, sums_in, update,
+    CELLS_PER_TASK, LinkSums, Rows, Span, Sums, Whole, ball_in_flow, link_in_flow, sums_in, update,
 };
 
 pub(crate) use fixed::units;
@@ -726,7 +726,9 @@ impl<'a> PartedSweep<'a> {
                             }
                             let ahead = |u: usize, _| ahead(c, 0, u);
                             let mut adv = [0.0];
-                            let q = ball_in_flow(plan, w, &ahead, &|x| x, rows, &Whole, &mut adv);
+                            let one = Span::ONE;
+                            let q =
+                                ball_in_flow(plan, w, one, &ahead, &|x| x, rows, &Whole, &mut adv);
                             [q, adv[0]]
                         })
                         .collect(),
@@ -977,7 +979,10 @@ impl<'a> PartedSweep<'a> {
             }
             None => {
                 let mut adv = [0.0];
-                let q_out = sums_in(plan, c, |u, _| ahead(u), |x| x, end, rows, summed, &mut adv);
+                let end = |b: usize, _| end[b];
+                let ahead = |u, _| ahead(u);
+                let one = Span::ONE;
+                let q_out = sums_in(plan, c, one, ahead, |x| x, end, rows, summed, &mut adv);
                 let s = Sums { q_out, adv: adv[0] };
                 update(state.u[c], plan.storage[c], s, h)
             }
