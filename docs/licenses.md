@@ -48,5 +48,5 @@ This site serves its two fonts itself (`docs/assets/fonts`), both under the SIL 
 ([license](assets/fonts/public-sans/OFL.txt)) and
 [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)
 ([license](assets/fonts/jetbrains-mono/OFL.txt)), as Fontsource 5.3.1 packs them. The wordmarks of
-the [identity](brand.md) are JetBrains Mono Medium converted to outlines, a derived artwork which
+the identity are JetBrains Mono Medium converted to outlines, a derived artwork which
 distributes no font software ([license note](assets/brand/LICENSE-NOTE.md)).

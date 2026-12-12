@@ -1,5 +1,5 @@
 <!--
-  The mark of the viewer (docs/brand.md, docs/assets/brand/voxstrata-viewer/mark.svg): the
+  The mark of the viewer (docs/assets/brand/voxstrata-viewer/mark.svg): the
   refinement grid whose coarse cell is a lens, the one vermilion element, the cells in slate. Its
   colours are the identity's, each a pair for the light and the dark scheme of the element. It is
   32 px, where every cell edge of its 16-unit field falls on a whole pixel. Decorative: the

@@ -1,4 +1,4 @@
-/* The identity on the site (docs/brand.md): the tokens of the palette for the light scheme
+/* The identity on the site (docs/assets/brand): the tokens of the palette for the light scheme
    (`default`) and the dark one (`slate`), the theme's colours mapped to them in place of its
    indigo (`primary = "custom"` and `accent = "custom"` in zensical.toml), the type and the mark in
    the header. Text holds at least 4.5:1 on its ground in both schemes: ink and ink-muted on canvas
@@ -189,48 +189,6 @@
   border-radius: 4px;
 }
 
-/* The identity's page (docs/brand.md): each product on a light and on a dark ground, whatever the
-   scheme of the page; the lockups at 48 px high, half their size, where the mark's cell edges
-   still fall on whole pixels, and the app icon at 60 px, a third of its 180. */
-.md-typeset .vx-grounds {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
-  gap: 0;
-  margin: 1em 0 1.5em;
-  border: 1px solid var(--vx-rule);
-}
-.md-typeset .vx-ground {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 16px;
-  width: auto;
-  max-width: none;
-  margin: 0;
-  padding: 16px;
-}
-.md-typeset .vx-ground--light { background: #f7f7f5; }
-.md-typeset .vx-ground--dark { background: #121416; }
-.md-typeset .vx-ground img { display: block; max-width: none; margin: 0; }
-.md-typeset .vx-ground .vx-lockup { width: auto; height: 48px; }
-.md-typeset .vx-marks {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  /* the 64 px mark's field (2 px inside its box) under the lockup's (9 px inside its box) */
-  padding: 0 7px;
-}
-.md-typeset .vx-swatch {
-  display: inline-block;
-  width: 1em;
-  height: 1em;
-  margin-right: .3em;
-  vertical-align: -.15em;
-  background: var(--c);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--vx-ink) 25%, transparent);
-}
-.md-typeset .vx-type-mono { font-family: var(--md-code-font-family); }
-
 /* the title of the home page in the display style: JetBrains Mono Medium, 40/44 px */
 .md-typeset h1.vx-display {
   font-family: var(--md-code-font-family);
@@ -239,32 +197,6 @@
   line-height: 44px;
   letter-spacing: -.02em;
 }
-
-/* the type specimen of the identity's page, in the sizes of the tokens */
-.md-typeset .vx-specimen {
-  margin: 1em 0 1.5em;
-  padding: 16px;
-  background: var(--vx-surface);
-  border: 1px solid var(--vx-rule);
-}
-.md-typeset .vx-specimen p { margin: 0 0 8px; color: var(--vx-ink); }
-.md-typeset .vx-specimen p:last-child { margin-bottom: 0; }
-.md-typeset .vx-specimen__display {
-  font-family: var(--md-code-font-family);
-  font-size: 40px; line-height: 44px; font-weight: 500; letter-spacing: -.02em;
-}
-.md-typeset .vx-specimen__heading { font-size: 28px; line-height: 34px; font-weight: 600; }
-.md-typeset .vx-specimen__body { font-size: 16px; line-height: 24px; }
-.md-typeset .vx-specimen p.vx-specimen__caption {
-  font-size: 14px; line-height: 20px; color: var(--vx-ink-muted);
-}
-.md-typeset .vx-specimen__code,
-.md-typeset .vx-specimen__label {
-  font-family: var(--md-code-font-family);
-  font-feature-settings: "calt" 0;
-}
-.md-typeset .vx-specimen__code { font-size: 14px; line-height: 20px; }
-.md-typeset .vx-specimen__label { font-size: 12px; line-height: 16px; font-weight: 500; }
 
 /* the footer's links as the page's: the underline in the accent */
 .md-copyright a {

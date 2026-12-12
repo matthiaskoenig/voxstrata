@@ -16,7 +16,7 @@ exclude_docs = """
 /superpowers/
 """
 
-# the identity (`docs/brand.md`): its self-hosted fonts (`docs/stylesheets/fonts.css`) and its
+# the identity (`docs/assets/brand`): its self-hosted fonts (`docs/stylesheets/fonts.css`) and its
 # palette, type and mark (`docs/stylesheets/brand.css`); the tables and diagrams of the pages,
 # see `docs/stylesheets/extra.css`
 extra_css = ["stylesheets/fonts.css", "stylesheets/brand.css", "stylesheets/extra.css"]
@@ -80,13 +80,12 @@ nav = [
     { "Cells on dosed slides (deferred)" = "results/m3-dosed-slides.md" },
   ] },
   { "Development" = "development.md" },
-  { "Identity" = "brand.md" },
   { "Licenses" = "licenses.md" },
 ]
 
 [project.theme]
 language = "en"
-# the identity (`docs/brand.md`): `overrides/` puts the mark in the header (partials/logo.html)
+# the identity (`docs/assets/brand`): `overrides/` puts the mark in the header (partials/logo.html)
 # and the touch icon and the web manifest in the head (main.html); the fonts are the site's own
 # (`docs/stylesheets/fonts.css`), so the theme loads none from Google Fonts
 custom_dir = "overrides"

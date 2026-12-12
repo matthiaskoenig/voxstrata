@@ -1,4 +1,4 @@
-/* The type of the identity (docs/brand.md), served by the site itself: Public Sans for the text and
+/* The type of the identity (docs/assets/brand), served by the site itself: Public Sans for the text and
    JetBrains Mono for code, numbers and the name in the header. Both are variable fonts (weights
    100 to 800 and 900), in their latin and latin-ext subsets, and JetBrains Mono also in its greek
    subset (units and symbols in code); a character outside them falls back to the system's font.
