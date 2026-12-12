@@ -89,6 +89,29 @@ Task 9 (the mid-size fronts), whose levers are layout levers that must hold for 
    solver interface whose winner can replace the CG without touching the layout, the set of
    fields that diffuse and their grouping by \(d\) are explicit, and nothing outside the CG's own
    implementation depends on its global reductions. **The solver's choice is pending the spike.**
+10. **(decided, Ruling B-a) The memory rule** becomes "40 bytes per voxel per advective phase, plus
+    16 per field, plus the diffusion method's scratch per lane of a diffusion tile" (single
+    precision; one field by Jacobi stays exactly 64). The old rule's docs and tests move with it.
+11. **(decided, Ruling B-b) Where the gates run.** The 40-field gates at 200 um (set 10) and the
+    K = 8 gates at 100 um run on hu-hpc's 80 GB cards (A100 or H100) through Slurm; the K = 1
+    gates keep the RTX 4090 of hu-gpu, for continuity with every earlier measurement.
+12. **(decided, Ruling B-c) Sparse bricks are a follow-up project**, right after this one and before
+    the 10 um liver.
+13. **(decided, Ruling B-d) No wait for the delay trees.** This project does not wait for them. If
+    they land before B2, the K = 1 gate is derived again from a fresh Nsight Systems profile of the
+    new step by Task 8's method; otherwise 80 ms stands. The pins of today's bits are taken again on
+    every rebase onto a main that changes the trees mode. The many-field gates (K > 1) that would
+    run in the trees mode run in the beads mode as the interim gates; their trees-mode versions move
+    to the delay-trees project.
+14. **(decided, Ruling B-e) The one-chain path gets a correctness-only lane loop.** Where terminals
+    drain (an uncalibrated perfusion, set 10's frozen references), the sweep keeps the trees and
+    the links on the one chain: `wavefront_table`, `wavefront_walked`, `wavefront_chain` and the
+    CPU's chain order. They take the lanes by a loop over K inside today's thread, for correctness
+    only, as `tree_wavefronts` does, in B1 (the CPU) and B2 (the device). `wavefront_walked`'s
+    256-byte local frame is exempt from the no-local-memory test (test 10), and the exemption is
+    documented.
+15. **(decided, Ruling B-f) The TPM gate covers the shipped models only**: SPT, and gadoxetate with
+    bile. The other TPM models are reported by the lobule track when they land.
 
 ### What this design takes from the cost model
 
@@ -96,7 +119,7 @@ Task 9 (the mid-size fronts), whose levers are layout levers that must hold for 
 | --- | --- | --- |
 | 1. The implicit diffusion is 86 % of the GPU time at 10 um (85 fields, V-cycle CG at a diffusion number of 4.5); batching it is the bigger lever | **Yes** | The diffusion is batched in this project, with its own gate and PR (B3), behind a solver interface whose method is pending the diffusion spike (Decided 9). The batched CG's expected gain is lower than the sweep's at the fine level, which stores no coefficient, and higher in the V-cycle's coarse levels, which do: "The implicit diffusion" says why and how much |
 | 2. A thread per (cell, field) costs 0.042 ns per cell and field: 2.4 times below a single-field sweep, 8.4 times below one thread looping over 40 fields | **Yes** | It is the same mapping as architectures.md's `[slot][K]` benchmark: a thread per (cell, field), the fields of a cell contiguous. Both benchmarks measured it; they agree |
-| 3. The diffusion's arrays span the bounding box, 58 % of the memory at 10 um (the liver fills 38 % of its box); allocating only occupied bricks is a prerequisite | **No, a follow-up** | **(call)** Sparse bricks are a project of their own, right after this one and before the 10 um liver. Reasons: they change the voxel order of the diffusion and of the multigrid (whose kernels the perfusion shares), of the output's pyramid and of the observation, none of which depends on K; the shipped studies fill 75 to 91 % of their boxes, so sparse bricks gain at most 1.33 times on this project's gates; and this layout puts K innermost, so sparse bricks change only the outer index (voxel to occupied voxel), nothing of the batching |
+| 3. The diffusion's arrays span the bounding box, 58 % of the memory at 10 um (the liver fills 38 % of its box); allocating only occupied bricks is a prerequisite | **No, a follow-up** | **(decided, Ruling B-c)** Sparse bricks are a project of their own, right after this one and before the 10 um liver. Reasons: they change the voxel order of the diffusion and of the multigrid (whose kernels the perfusion shares), of the output's pyramid and of the observation, none of which depends on K; the shipped studies fill 75 to 91 % of their boxes, so sparse bricks gain at most 1.33 times on this project's gates; and this layout puts K innermost, so sparse bricks change only the outer index (voxel to occupied voxel), nothing of the batching |
 | 4. A front costs about 2 us, flat from 1 to 40 fields | **Yes** | It is why one chain carries every lane of a batch, and why K is tiled into separate chains only past what the L2 holds ("Tiles of K") |
 
 ## Goals
@@ -268,7 +291,7 @@ with the diffusion by Jacobi: 60.3 bytes per voxel, of which the field holds abo
 values per voxel 8, its amount per cell 7.3, the diffusion's two vectors 8, the samples byte 1)
 and the operator about 36.
 
-**(call) The rule becomes per phase, per field and per diffusing field of a tile**, single
+**(decided, Ruling B-a) The rule becomes per phase, per field and per diffusing field of a tile**, single
 precision, every phase of a run with one advective phase:
 
 \[
@@ -377,9 +400,18 @@ terminals (today's tree fronts, the delay trees' queues later):
 **The trees until the delay trees land.** The trees' fronts (`tree_wavefronts`, one block of 256
 threads for up to 256 fronts) take lanes by the same mapping, a thread per (node, lane), with no
 other change. **(call)** Not designed for speed: the delay trees remove them. At K = 40 the one
-block holds 40 times the threads per front, so the synthetic many-field gates run in the beads
-mode until the delay trees are on main ("Acceptance numbers"), and the trees-mode gates at K > 1
-are measured once they are. If the delay trees land first, this kernel is never batched.
+block holds 40 times the threads per front, so the many-field gates run in the beads mode
+(Ruling B-d), and their trees-mode versions belong to the delay-trees project. If the delay trees
+land first, this kernel is never batched.
+
+**The one chain (draining terminals).** **(decided, Ruling B-e)** Where a terminal drains (a
+tissue voxel into an A or P node, a venous ball feeding tissue), the plan keeps the trees and the
+links on one chain (`TransportPlan::trees_apart` is `None`): on the device `wavefront_table` and
+`wavefront_walked` in single and `wavefront_chain` in double, on the CPU the chain order. These
+take the lanes by a loop over the K lanes inside today's thread (a thread per cell, each lane's
+arithmetic today's), for correctness only: the uncalibrated perfusions and set 10's frozen
+references run them, no gate times them. `wavefront_walked` keeps its 256-byte local frame (the
+kept links out), exempt from test 10 and documented as such.
 
 **The partitioned sweep.** The CPU's pass loop (`Transport::on_parts`), the emulation of the
 partitions (`partition::emulate`) and, later, the cards of scale PR 4 exchange K-wide rows: the
@@ -616,7 +648,8 @@ All on hu-gpu, one free card per CUDA test, plain and with `SLIDESIM_POISON_FREE
    fields on set 10 trees at 400 um (two diffusion coefficients, two porosities, one field of
    diffusion 0, distinct inflow tables, one linked field), each field run alone. The pins of today
    (`SWEEP_TREES_400_FLOAT_BITS`, `testdata/voxels/sweep/`, the trees' state hash at 1000 um) do
-   not move.
+   not move. On every rebase onto a main that changes the trees mode (the delay trees), the pins
+   are taken again from that main before the branch's code is rebased (Ruling B-d).
 2. **Batched equals alone, per field.** The same studies batched (K = 6 and K = 2), on the CPU in
    double and on the device in double and single: every lane's values, amounts, totals, balance
    and diffusion iterations equal its pinned single-field run's, bit for bit; the same for KT in
@@ -635,7 +668,8 @@ All on hu-gpu, one free card per CUDA test, plain and with `SLIDESIM_POISON_FREE
 9. **Outputs.** The store of the shipped studies is byte-equal to today's but for the summary and
    the run's records (the scale ledger's rule N8).
 10. **Kernels.** No instruction in double in the single kernels (the PTX test, extended to the new
-    kernels), no local memory for KT up to 64 and KD up to 16 (the register test), and the
+    kernels), no local memory for KT up to 64 and KD up to 16 (the register test; `wavefront_walked`
+    and its 256-byte frame exempt, Ruling B-e), and the
     variants compiled per `LANES` cached.
 11. **The diffusion set, its classes and the interface.** A lane outside the diffusion set keeps
     the sweep's bits; lanes of equal \((\text{porosity}, d)\) fall in one class and share its
@@ -648,30 +682,34 @@ All on hu-gpu, one free card per CUDA test, plain and with `SLIDESIM_POISON_FREE
 ### Benchmarks and acceptance numbers
 
 Measured with the release CLI and the timing harness (`gpu_sweep_timings_on_set_10`), medians of
-three alternating rounds against main, single precision unless stated. RTX 4090 on hu-gpu for the
-step gates; A100 80 GB or H100 on hu-hpc through Slurm for the large and long runs.
+three alternating rounds against main, single precision unless stated. **(decided, Ruling B-b)**
+The K = 1 gates on an RTX 4090 of hu-gpu; the many-field gates (K = 8 and K = 40) and the long
+runs on hu-hpc's 80 GB cards (A100 or H100) through Slurm. **(decided, Ruling B-d)** The K = 1
+gate is 80 ms unless the delay trees land before B2, when it is derived again from a fresh
+Nsight Systems profile of the new step by Task 8's method; the many-field gates run in the beads
+mode.
 
 | Case | K | Today | Gate | Expected, and from what |
 | --- | --- | --- | --- | --- |
 | Set 1000 trees at 100 um, table, RTX 4090, the step | 1 | 89.2 ms | **at most 80 ms** (Ruling S9-a, Task 8) | 80 ms: the mid-size fronts' 32 ms per-cell term brought to their memory traffic at 72 % of the card; the record and the two rounds are what Task 8 points to |
 | The same, 300 s end to end | 1 | 182 s (main) | at most 120 s (the scale design's target, recorded as a target under its rule N4) | |
 | The same, peak bytes per voxel walking the bins | 1 | 62.2 | at most 64 | |
-| Synthetic, set 10 beads at 200 um (2.5e7 voxels, 4700 fronts), all lanes diffusing by Jacobi, RTX 4090: the sweep per field | 8 / 40 | K passes | at most 1/4 / **1/10** of K = 1's | 10 to 25 times at K = 40: the latency regime's 16.7 times (cost model, 10 000 fronts of 2000 cells) and 26 times (architectures, 21.9M cells); the engine's per-value bytes are heavier, hence the floor of 10 |
+| Synthetic, set 10 beads at 200 um (2.5e7 voxels, 4700 fronts), all lanes diffusing by Jacobi, A100 80 GB or H100 (Slurm): the sweep per field | 8 / 40 | K passes | at most 1/4 / **1/10** of K = 1's | 10 to 25 times at K = 40: the latency regime's 16.7 times (cost model, 10 000 fronts of 2000 cells) and 26 times (architectures, 21.9M cells); the engine's per-value bytes are heavier, hence the floor of 10 |
 | The same: the diffusion per field, batched CG | 8 | K solves | at least 1.5 times less (Jacobi), set by B0; a method the spike picks brings its own gate | 1.3 to 2 times ("Expected gain") |
 | The same, a V-cycle variant (diffusion number about 5, one class), batched CG | 8 | K solves | at least 2 times less, set by B0 | 2 to 3 times |
 | The same: the whole transport step per field | 40 | K steps | at most 1/5 of K = 1's | from the two rows above |
-| Synthetic, set 1000 trees at 100 um, A100 80 GB or H100 (Slurm), after the delay trees land | 8 | K passes | the sweep per field at most 1/3 of K = 1's | the 87.4M chain measured 3.6 times at K = 4 and 13 times at K = 40 per value |
+| Synthetic, set 10 beads at 100 um (2e8 voxels, 12 690 fronts), A100 80 GB or H100 (Slurm); the interim for set 1000 trees at 100 um, whose trees-mode gate moves to the delay-trees project | 8 | K passes | the sweep per field at most 1/3 of K = 1's | the 87.4M chain measured 3.6 times at K = 4 and 13 times at K = 40 per value |
 | SPT lobule (2D, S and P, d 700, V-cycle), the mapped study, device | 2 | 2 passes | transport phase at most 0.7 of today's | the sweep about 2 times per field (latency-bound fronts), the diffusion 1.3 to 1.8 |
 | The same on the CPU (4 threads) | 2 | | at most 0.85 of today's | shared rows, half-filled vectors |
-| TPM lobules (each model with K linked species) | K | K passes | at most 0.7 of today's for K = 2, 0.5 for K >= 4; reported per model | as SPT |
+| TPM models (Ruling B-f) | | | the shipped ones only: SPT (above) and gadoxetate with bile (below); the others are reported by the lobule track when they land | |
 | Gadoxetate with bile, set 10 trees at 100 um with cells, A100 (Slurm) | 1 + 1 | 74.6 % transport | run no slower than today (at most 1.02), the two phases' streams reported | 0.8 to 0.95 of the transport from overlapping two latency-bound chains |
-| Memory, set 10 trees at 200 um, bins | 1, 4, 16 | 63.4 (K = 1) | within the rule | |
+| Memory, set 10 trees at 200 um, bins | 1, 4, 16 | 63.4 (K = 1) | within the rule (Ruling B-a) | |
 
-The synthetic case is the shipped set 10 study derived with K fields (`scripts/slurm/derive_study.py`,
-extended with a `--fields K` option that copies the field with distinct inflow delays, two
-diffusion coefficients and two porosities). It runs in the beads mode until the delay trees are on
-main (no tree fronts to batch), then in the trees mode as well. K = 40 at 100 um does not fit any
-card (149 GB by the rule); K = 8 at 100 um takes about 46 GB.
+The synthetic case is the shipped set 10 beads study derived with K fields
+(`scripts/slurm/derive_study.py`, extended with a `--fields K` option that copies the field with
+distinct inflow delays, two diffusion coefficients and two porosities). It runs in the beads mode
+(Ruling B-d). K = 40 at 100 um does not fit any card (149 GB by the rule); K = 8 at 100 um takes
+about 46 GB, K = 40 at 200 um about 18.6 GB.
 
 ### Risks
 
@@ -746,12 +784,5 @@ terminals' rows, which this design fixes.
 
 ## Open questions for the user
 
-1. **The memory rule.** Replace "at most 64 bytes per voxel" by "at most 40 per advective phase,
-   plus 16 per field, plus the diffusion method's scratch per lane of a diffusion tile (8 for the
-   CG by Jacobi, 16 by the V-cycle)" (single precision, one advective phase; one field by Jacobi
-   is the old 64)? It lets a 4090 hold some 40
-   diffusing fields at 200 um and some 4 to 8 at 100 um.
-2. **The synthetic 40-field case.** At 100 um 40 diffusing fields need about 149 GB, more than any
-   card has. Is it acceptable that the 40-field gates run at 200 um on an RTX 4090 (set 10, the
-   beads mode until the delay trees land) and that set 1000 at 100 um is gated at K = 8 on an A100
-   80 GB or H100, rather than waiting for sparse bricks, i32 amounts or several cards?
+None. The two questions of this design's first version were answered by Rulings B-a (the memory
+rule) and B-b (where the many-field gates run).
