@@ -11,7 +11,7 @@ Usage:
 
 The files: Cargo.toml ([workspace.package] version, inherited by every crate of crates/ through
 version.workspace = true), crates/voxstrata-wasm/Cargo.toml and wasm/host/Cargo.toml (workspaces
-of their own), wasm/js/package.json and crates/contracts/npm/package.json (when it exists). A
+of their own), wasm/js/package.json and crates/contracts/npm/package.json. A
 version is X.Y.Z or X.Y.Z-rc.N; anything else is refused (exit 1). --root is the repository
 (default: the one holding this script). The release workflow runs `check` on its tag, and
 scripts/release/cut.sh runs `set`.
@@ -32,7 +32,7 @@ FILES = [
     ("crates/voxstrata-wasm/Cargo.toml", "package", True),
     ("wasm/host/Cargo.toml", "package", True),
     ("wasm/js/package.json", None, True),
-    ("crates/contracts/npm/package.json", None, False),
+    ("crates/contracts/npm/package.json", None, True),
 ]
 
 # The version line of a package.json: the top-level key, indented by two spaces.

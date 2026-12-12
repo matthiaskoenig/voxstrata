@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "resolveJsonModule": true,
+    "types": [],
+    "strict": true,
+    "noEmit": true
+  },
+  "files": ["test/types.test-d.ts"]
+}

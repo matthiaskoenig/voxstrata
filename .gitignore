@@ -10,3 +10,5 @@ wasm/js/node_modules/
 wasm/js/sbmlsim-core/
 test-results/
 scripts/slurm/site.env
+crates/contracts/npm/dist/
+crates/contracts/npm/node_modules/

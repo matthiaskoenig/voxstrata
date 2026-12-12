@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Packs @voxstrata/contract: the package of crates/contracts/npm with the JSON schemas of
+# schemas/, the golden stores of scripts/contract/golden.sh and the types built from the schemas
+# (crates/contracts/npm/build.mjs), as <out dir>/voxstrata-contract-<version>.tgz.
+#
+# Usage: scripts/contract/pack-contract.sh <golden dir> <out dir>
+#
+# In a temporary copy of crates/contracts/npm (the source tree stays as it is) it:
+# 1. stages schemas/ (schemas/*.schema.json), golden/ (<golden dir> whole, with its manifest.json)
+#    and LICENSE, and installs the locked dev dependencies (`npm ci`);
+# 2. builds dist/ (`node build.mjs schemas dist`);
+# 3. checks with Node that every format of the manifest is one of the package's FORMATS, and that
+#    the manifest's voxstrata version is the package's (exit 1 naming what differs);
+# 4. writes test/golden.generated.ts, the root attributes of golden/voxel-vessels as an object
+#    literal typed VoxelResultMeta, and compiles the type test test/types.test-d.ts, which
+#    imports it, against the staged package (`tsc --noEmit`);
+# 5. packs it (`npm pack --pack-destination <out dir>`) and fails if the tarball is over
+#    20,000,000 bytes (it is then removed).
+# It prints the tarball's path last. Usage errors exit 2, a failed check (3 to 5) exits 1.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+USAGE="usage: scripts/contract/pack-contract.sh <golden dir> <out dir>"
+[[ $# -eq 2 ]] || { echo "$USAGE" >&2; exit 2; }
+[[ -f "$1/manifest.json" ]] ||
+  { echo "$1: no manifest.json (scripts/contract/golden.sh writes it)" >&2; exit 2; }
+GOLDEN="$(realpath "$1")"
+OUT="$(realpath -m "$2")"
+NPM_DIR="$ROOT/crates/contracts/npm"
+MAX_BYTES=20000000
+for tool in node npm; do
+  command -v "$tool" >/dev/null || { echo "no $tool: install Node (>= 22)" >&2; exit 2; }
+done
+
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/pack-contract.XXXXXXXX")"
+trap 'rm -rf "$STAGE"' EXIT
+PKG="$STAGE/package"
+mkdir "$PKG"
+
+echo "==> staging $PKG"
+tar -C "$NPM_DIR" --exclude=./node_modules --exclude=./dist --exclude=./schemas \
+  --exclude=./golden -cf - . | tar -C "$PKG" -xf -
+mkdir "$PKG/schemas"
+cp "$ROOT"/schemas/*.schema.json "$PKG/schemas/"
+cp -R "$GOLDEN" "$PKG/golden"
+cp "$ROOT/LICENSE" "$PKG/LICENSE"
+(cd "$PKG" && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error)
+
+echo "==> types"
+node "$PKG/build.mjs" "$PKG/schemas" "$PKG/dist"
+
+echo "==> formats of the golden stores"
+node --input-type=module - "$PKG" <<'JS'
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const pkg = process.argv[2];
+const { FORMATS } = await import(pathToFileURL(path.join(pkg, 'dist', 'index.js')).href);
+const manifest = JSON.parse(readFileSync(path.join(pkg, 'golden', 'manifest.json'), 'utf8'));
+const { version } = JSON.parse(readFileSync(path.join(pkg, 'package.json'), 'utf8'));
+let wrong = 0;
+for (const format of manifest.formats ?? []) {
+  if (!FORMATS.includes(format)) {
+    console.error(`manifest.json: the format ${format} is not in FORMATS (${FORMATS.join(', ')})`);
+    wrong += 1;
+  }
+}
+if (manifest.voxstrata !== version) {
+  console.error(`manifest.json: voxstrata ${manifest.voxstrata}, the package ${version}`);
+  wrong += 1;
+}
+if (wrong > 0) process.exit(1);
+console.log(`formats ${manifest.formats.join(', ')}: all in FORMATS`);
+JS
+
+echo "==> type test"
+# TypeScript widens the strings of an imported JSON file and checks excess keys only on an object
+# literal, so the type test also gets the golden voxel store's attributes as a literal.
+node --input-type=module - "$PKG" <<'JS'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+
+const pkg = process.argv[2];
+const rel = 'golden/voxel-vessels/result.zarr/zarr.json';
+if (!existsSync(path.join(pkg, rel))) {
+  console.error(`${rel}: missing (the case voxel-vessels of testdata/golden/cases.json)`);
+  process.exit(1);
+}
+const meta = JSON.parse(readFileSync(path.join(pkg, rel), 'utf8')).attributes?.voxstrata;
+if (meta === undefined) {
+  console.error(`${rel}: no attributes.voxstrata`);
+  process.exit(1);
+}
+writeFileSync(
+  path.join(pkg, 'test', 'golden.generated.ts'),
+  `// written by scripts/contract/pack-contract.sh from ${rel} (attributes.voxstrata)\n` +
+    `import type { VoxelResultMeta } from '@voxstrata/contract';\n\n` +
+    `export const voxelVesselsMeta: VoxelResultMeta = ${JSON.stringify(meta, null, 2)};\n`,
+);
+JS
+(cd "$PKG" && node_modules/.bin/tsc --noEmit -p tsconfig.json) ||
+  { echo "the type test failed (test/types.test-d.ts)" >&2; exit 1; }
+
+echo "==> pack"
+mkdir -p "$OUT"
+name="$(cd "$PKG" && npm pack --ignore-scripts --pack-destination "$OUT" --loglevel=error |
+  tail -1)"
+tarball="$OUT/$name"
+[[ -f "$tarball" ]] || { echo "npm pack wrote no $tarball" >&2; exit 1; }
+bytes="$(wc -c <"$tarball")"
+if [[ $bytes -gt $MAX_BYTES ]]; then
+  rm -f "$tarball"
+  echo "$name: $bytes bytes, over $MAX_BYTES (20 MB); removed" >&2
+  exit 1
+fi
+echo "$name: $bytes bytes"
+echo "$tarball"

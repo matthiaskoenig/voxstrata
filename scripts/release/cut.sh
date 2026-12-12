@@ -9,8 +9,8 @@
 #    version the files hold already, no cargo or npm.
 # 2. `versions.py set <version>`, then `cargo update --workspace` for the three locks (the
 #    workspace, crates/voxstrata-wasm and wasm/host) and
-#    `npm install --package-lock-only --ignore-scripts` in wasm/js and crates/contracts/npm
-#    (when it exists), then `versions.py check v<version>`.
+#    `npm install --package-lock-only --ignore-scripts` in wasm/js and crates/contracts/npm,
+#    then `versions.py check v<version>`.
 # 3. Commits "release: v<version>" and tags it, annotated, v<version>.
 #
 # It never pushes: it prints the push for the controller, and the npm dist-tag the release
@@ -72,10 +72,8 @@ cargo update --quiet --workspace --manifest-path crates/voxstrata-wasm/Cargo.tom
 cargo update --quiet --workspace --manifest-path wasm/host/Cargo.toml
 echo "==> npm locks"
 for dir in wasm/js crates/contracts/npm; do
-  if [[ -f "$dir/package.json" ]]; then
-    npm install --prefix "$dir" --package-lock-only --ignore-scripts --no-audit --no-fund \
-      --loglevel=error
-  fi
+  npm install --prefix "$dir" --package-lock-only --ignore-scripts --no-audit --no-fund \
+    --loglevel=error
 done
 "${VERSIONS[@]}" check "$tag"
 

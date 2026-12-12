@@ -18,14 +18,14 @@ RELEASE = ROOT / "scripts" / "release"
 VERSIONS = RELEASE / "versions.py"
 CUT = RELEASE / "cut.sh"
 
-# The files which carry the version; the npm package of the contract is optional.
+# The files which carry the version.
 VERSION_FILES = [
     "Cargo.toml",
     "crates/voxstrata-wasm/Cargo.toml",
     "wasm/host/Cargo.toml",
     "wasm/js/package.json",
+    "crates/contracts/npm/package.json",
 ]
-CONTRACT_NPM = "crates/contracts/npm/package.json"
 
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "Test",
@@ -57,10 +57,9 @@ def read_version(root, rel):
 @pytest.fixture
 def tree(tmp_path):
     """A copy of the repository's version files, set to 0.1.1."""
-    for rel in VERSION_FILES + [CONTRACT_NPM]:
-        if (ROOT / rel).exists():
-            (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(ROOT / rel, tmp_path / rel)
+    for rel in VERSION_FILES:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / rel, tmp_path / rel)
     result = versions("set", "0.1.1", root=tmp_path)
     assert result.returncode == 0, result.stderr
     return tmp_path
@@ -96,6 +95,15 @@ def test_a_crate_with_its_own_version_is_refused(tree):
     assert versions("check", "v0.1.1", root=tree).returncode == 0
 
 
+def test_a_missing_version_file_is_refused(tree):
+    (tree / "crates/contracts/npm/package.json").unlink()
+    for args in (["check", "v0.1.1"], ["set", "0.1.2"]):
+        result = versions(*args, root=tree)
+        assert result.returncode == 1
+        assert "crates/contracts/npm/package.json: missing" in result.stderr
+    assert read_version(tree, "Cargo.toml") == "0.1.1"
+
+
 def test_the_repository_is_at_one_version():
     version = read_version(ROOT, "Cargo.toml")
     result = versions("check", f"v{version}")
@@ -103,14 +111,10 @@ def test_the_repository_is_at_one_version():
 
 
 def test_set_writes_every_file(tree):
-    npm = tree / CONTRACT_NPM
-    if not npm.exists():
-        npm.parent.mkdir(parents=True, exist_ok=True)
-        npm.write_text('{\n  "name": "@voxstrata/contract",\n  "version": "0.0.0"\n}\n')
-    before = {rel: (tree / rel).read_text() for rel in VERSION_FILES + [CONTRACT_NPM]}
+    before = {rel: (tree / rel).read_text() for rel in VERSION_FILES}
     result = versions("set", "0.2.0-rc.1", root=tree)
     assert result.returncode == 0, result.stderr
-    for rel in VERSION_FILES + [CONTRACT_NPM]:
+    for rel in VERSION_FILES:
         assert read_version(tree, rel) == "0.2.0-rc.1", rel
         # Only the version line changed.
         old, new = before[rel].splitlines(), (tree / rel).read_text().splitlines()

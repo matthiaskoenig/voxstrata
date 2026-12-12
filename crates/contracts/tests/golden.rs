@@ -215,7 +215,7 @@ fn golden_stores_match_the_schemas() {
 /// key, the build of a store of the finite elements in its group `run`) fails the check, which
 /// names the key.
 #[test]
-fn a_store_with_a_slidesim_key_fails_the_check() {
+fn a_store_with_the_old_key_fails_the_check() {
     let Some(golden) = golden_dir() else { return };
     let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join("golden-renamed-key");
     let _ = fs::remove_dir_all(&scratch);

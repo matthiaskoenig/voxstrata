@@ -1,0 +1,29 @@
+{
+  "name": "@voxstrata/contract",
+  "version": "0.1.1",
+  "description": "The contract of voxstrata's stores: TypeScript types and JSON schemas of every format, the format constants, and golden stores written by the release",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./schemas/*": "./schemas/*",
+    "./golden/*": "./golden/*",
+    "./manifest.json": "./golden/manifest.json"
+  },
+  "files": [
+    "dist",
+    "schemas",
+    "golden"
+  ],
+  "repository": "github:matthiaskoenig/voxstrata",
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "json-schema-to-typescript": "16.0.0",
+    "typescript": "5.9.3"
+  }
+}
