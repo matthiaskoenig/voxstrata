@@ -1,0 +1,365 @@
+//! The arithmetic of the driven coupling of the cells to the transport, shared by the finite
+//! elements (`simulation`) and the voxel engine (`voxel`), and repeated operation for operation by
+//! the voxel engine's CUDA kernels. Pure functions, no dependencies.
+//!
+//! Per split step of length `h`, per cell (or tissue voxel) and linked species (see
+//! `docs/methods/cells.md`, "Driven coupling"):
+//!
+//! - the transport steps the field with the exchange of the cells as an implicit sink
+//!   `-kappa S u` and an explicit source `f` ([`Coefficients`]), `S` the storage of the blood
+//!   (the blood volume of the element or voxel);
+//! - the cells advance along the linear path of the blood ([`drive`]) with the time mean the
+//!   transport had and its value at the end, and find their exchange `E`;
+//! - the exchange gives the coefficients of the next pass ([`coefficients`]): from the secant of
+//!   the exchange in the blood through two passes (a relaxation), or the chord of the pass alone.
+//!   A link whose exchange does not read its own field takes its release alone
+//!   ([`release_only`]);
+//! - the pass is at its fixed point where [`distance`] is at most 1 for every cell and link, and
+//!   its remainder is safe where [`safety_ratio`] is at most 1; [`verdict`] decides whether the
+//!   step is accepted, passes again or is clamped.
+//!
+//! **The guard.** A secant is taken only where the blood holds more than the cells resolve
+//! (`max(|cbar|, |cbar0|) S > a`, `a` the floor) and where its slope is finite; a relaxation is
+//! taken only where both its coefficients are finite. Otherwise the chord replaces it. Without
+//! the guard, cells which release into a field near zero by an export which does not read it gave
+//! a secant from means that moved by 1e-10 mM, whose slope overflowed and took the field to NaN.
+//!
+//! [`ACCEPT_TOL`], [`MAX_PASSES`] and [`SAFE_PASSES`] are internal constants, not settings of a
+//! study; tests and benchmarks set others with [`set_limits`].
+
+use std::sync::{Mutex, PoisonError};
+
+/// The relative change of the exchange of a cell between the coefficients of a pass and the
+/// ones it finds, relative to the larger of the exchange and the amount the element holds,
+/// within which the coefficients are at their fixed point ([`distance`]).
+pub const ACCEPT_TOL: f64 = 1e-3;
+
+/// The most passes of a split step: one without its fixed point by then is accepted with its
+/// remainder, where that remainder is safe ([`verdict`]).
+pub const MAX_PASSES: usize = 3;
+
+/// The most passes of a split step whose remainder is not safe after [`MAX_PASSES`] passes: the
+/// passes go on until it is safe, and after these the remainder is clamped ([`verdict`]).
+pub const SAFE_PASSES: usize = 20;
+
+/// The relative difference of the means of two passes above which their secant is taken.
+const SECANT_SPREAD: f64 = 1e-3;
+
+/// A time mean below zero by more than this, relative to the larger of the values at the ends,
+/// is counted as clamped ([`Drive::clamped`]); within it, it is rounding.
+const CLAMP_ROUNDING: f64 = 1e-12;
+
+/// The limits of the passes of the driven coupling: [`MAX_PASSES`], [`SAFE_PASSES`] and
+/// [`ACCEPT_TOL`] by default, others only through [`set_limits`] (tests and benchmarks).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Limits {
+    /// The most passes before a step is accepted without its fixed point ([`MAX_PASSES`]).
+    pub max_passes: usize,
+    /// The most passes for a safe remainder ([`SAFE_PASSES`]); taken as at least `max_passes`.
+    pub safe_passes: usize,
+    /// The tolerance of the fixed point ([`ACCEPT_TOL`]).
+    pub accept_tol: f64,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits {
+            max_passes: MAX_PASSES,
+            safe_passes: SAFE_PASSES,
+            accept_tol: ACCEPT_TOL,
+        }
+    }
+}
+
+/// The limits set by [`set_limits`], `None` for the constants.
+static LIMITS: Mutex<Option<Limits>> = Mutex::new(None);
+
+/// Sets the limits of the driven coupling of the simulations made from now on in this process
+/// (`None`: [`MAX_PASSES`], [`SAFE_PASSES`] and [`ACCEPT_TOL`]): for tests and benchmarks, which
+/// set the same on every process. Not a setting of a study.
+///
+/// Panics for a limit which is not positive.
+#[doc(hidden)]
+pub fn set_limits(limits: Option<Limits>) {
+    if let Some(l) = limits {
+        assert!(
+            l.max_passes > 0 && l.safe_passes > 0 && l.accept_tol > 0.0,
+            "positive limits: {l:?}"
+        );
+    }
+    *LIMITS.lock().unwrap_or_else(PoisonError::into_inner) = limits;
+}
+
+/// The limits of the simulations made now: those of [`set_limits`], else the constants.
+pub fn limits() -> Limits {
+    LIMITS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .unwrap_or_default()
+}
+
+/// The drive of a cell over a step: the linear path of the blood it sees, `start + slope t` for
+/// `t` in `[0, h]`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Drive {
+    /// The value of the path at the start of the step (mM).
+    pub start: f64,
+    /// The slope of the path (mM/s).
+    pub slope: f64,
+    /// The mean of the path over the step, `start + slope h / 2` (mM): the time mean of the
+    /// blood, at least zero.
+    pub mean: f64,
+    /// Whether a time mean below zero beyond the rounding of the values was clamped at zero.
+    pub clamped: bool,
+}
+
+/// The drive of a cell over a step of length `h` whose blood has the value `m0` at its start, `m1`
+/// at its end and the time mean `mbar` (as the transport integrated it): the linear path of the
+/// mean `mbar` which ends at `m1`, from `2 mbar - m1`, or from 0 to `2 mbar` where that start would
+/// be below zero; never negative.
+///
+/// A time mean below zero is set to zero; below `-1e-12 max(m0, m1)` it is counted
+/// ([`Drive::clamped`]), a guard which never fires while the transport keeps the field
+/// non-negative.
+pub fn drive(m0: f64, m1: f64, mbar: f64, h: f64) -> Drive {
+    let mut clamped = false;
+    let mut mbar = mbar;
+    if mbar < 0.0 {
+        clamped = mbar < -CLAMP_ROUNDING * m0.max(m1);
+        mbar = 0.0;
+    }
+    let start = 2.0 * mbar - m1;
+    let (start, slope) = if start >= 0.0 {
+        (start, (m1 - start) / h)
+    } else {
+        (0.0, 2.0 * mbar / h)
+    };
+    Drive {
+        start,
+        slope,
+        mean: start + 0.5 * slope * h,
+        clamped,
+    }
+}
+
+/// The mean of the path and the exchange of the cells in the pass before, for the secant of
+/// [`coefficients`]. The exchange follows from the coefficients of that pass ([`history`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Before {
+    /// The mean of the path of the pass before (mM).
+    pub mean: f64,
+    /// The exchange the cells found in the pass before (an amount, mM times the storage's unit).
+    pub exchanged: f64,
+}
+
+/// The exchange of the cells as terms of the transport: the implicit sink `-kappa S u` and the
+/// explicit source `f`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Coefficients {
+    /// The clearance coefficient `kappa` (1/s), never negative.
+    pub kappa: f64,
+    /// The release `f` (an amount rate), never negative.
+    pub source: f64,
+}
+
+impl Coefficients {
+    /// No exchange.
+    const NONE: Coefficients = Coefficients {
+        kappa: 0.0,
+        source: 0.0,
+    };
+}
+
+/// The coefficients of the next pass of a cell whose pass drove it at the mean `mean` of the blood
+/// and found the exchange `exchanged` over a step of length `h`, with `storage` the storage `S`
+/// of the blood and `floor` the amount the cells resolve (their absolute tolerance as an amount);
+/// `before` the mean and the exchange of the pass before in the same step, if any, and `slope` the
+/// slope `b / h` of the exchange in the blood (per s), kept by the caller from pass to pass and
+/// from step to step (0 while none is known).
+///
+/// The exchange is taken as linear in the blood, `E = a - b cbar`:
+///
+/// - **the secant** through this pass and the one before sets `slope` where their means differ by
+///   more than 1e-3 of the larger, the blood holds more than the cells resolve
+///   (`max(|cbar|, |cbar0|) S > floor`, the guard), `b > 0` (the cells take up more, or give
+///   less, from more blood) and `b / h` is finite; else `slope` stays;
+/// - **the relaxation**, with a slope and `a = E + b cbar >= 0`: `kappa = b / (h S)` and
+///   `f = a / h`, a relaxation of the blood towards `a / b` at the rate of the cells, which the
+///   transport makes implicit; taken where both are finite;
+/// - **the chord**, otherwise: a net uptake beyond the floor as the sink
+///   `kappa = -E / (h S cbar)` (where finite), a net release beyond the floor as the source
+///   `f = E / h`, nothing within the floor.
+///
+/// Every coefficient returned is finite and non-negative for finite arguments.
+pub fn coefficients(
+    before: Option<Before>,
+    slope: &mut f64,
+    mean: f64,
+    exchanged: f64,
+    h: f64,
+    storage: f64,
+    floor: f64,
+) -> Coefficients {
+    if let Some(b0) = before {
+        let dm = mean - b0.mean;
+        let larger = mean.abs().max(b0.mean.abs());
+        if dm.abs() > SECANT_SPREAD * larger && larger * storage > floor {
+            let b = -(exchanged - b0.exchanged) / dm;
+            let s = b / h;
+            if b > 0.0 && s.is_finite() {
+                *slope = s;
+            }
+        }
+    }
+    if *slope > 0.0 && storage > 0.0 {
+        let b = *slope * h;
+        let a = exchanged + b * mean;
+        if a >= 0.0 {
+            let c = Coefficients {
+                kappa: b / (h * storage),
+                source: a / h,
+            };
+            if c.kappa.is_finite() && c.source.is_finite() {
+                return c;
+            }
+        }
+    }
+    if exchanged < -floor && mean > 0.0 && storage > 0.0 {
+        let kappa = -exchanged / (h * storage * mean);
+        if kappa.is_finite() {
+            Coefficients { kappa, source: 0.0 }
+        } else {
+            Coefficients::NONE
+        }
+    } else if exchanged > floor {
+        let source = exchanged / h;
+        if source.is_finite() {
+            Coefficients { kappa: 0.0, source }
+        } else {
+            Coefficients::NONE
+        }
+    } else {
+        Coefficients::NONE
+    }
+}
+
+/// The coefficients of a link whose exchange does not read its own field: its release alone,
+/// `kappa = 0` and `f = max(E, 0) / h`, never a slope. An uptake by such a link goes to the
+/// remainder, so that the source is never negative.
+pub fn release_only(exchanged: f64, h: f64) -> Coefficients {
+    Coefficients {
+        kappa: 0.0,
+        source: exchanged.max(0.0) / h,
+    }
+}
+
+/// The exchange the coefficients `c` give along a path of the mean `mean0` over a step of length
+/// `h`, with the storage `storage`: `E = (f - kappa S cbar) h`.
+///
+/// The coefficients of a pass pass through the exchange that pass found at its mean (the
+/// relaxation's line, the chord of an uptake and the chord of a release), so that the exchange of
+/// the pass before ([`Before::exchanged`]) follows from its coefficients and its mean alone. Where
+/// that pass gave no coefficients (an exchange within the floor) it gives 0. The same expression is the exchange `given` by a pass's coefficients along its own path ([`distance`]).
+pub fn history(c: Coefficients, storage: f64, mean0: f64, h: f64) -> f64 {
+    (c.source - c.kappa * storage * mean0) * h
+}
+
+/// How far `value` is beyond `bound`, relative to it: `value / bound` for a positive bound; for a
+/// zero bound 0 where `value <= 0`, else infinite.
+fn beyond(value: f64, bound: f64) -> f64 {
+    if bound > 0.0 {
+        value / bound
+    } else if value <= bound {
+        0.0
+    } else {
+        f64::INFINITY
+    }
+}
+
+/// The distance of a pass from its fixed point, for one cell and link: the change between the
+/// exchange the cells found, `exchanged`, and the one the pass's coefficients gave along its path,
+/// `given` ([`history`]), relative to `accept_tol max(|E|, G) + floor`, with `end_amount` the
+/// amount `G` the element holds at the end of the step. At most 1 at the fixed point.
+pub fn distance(exchanged: f64, given: f64, end_amount: f64, floor: f64, accept_tol: f64) -> f64 {
+    beyond(
+        (exchanged - given).abs(),
+        accept_tol * exchanged.abs().max(end_amount) + floor,
+    )
+}
+
+/// The safety ratio of the remainder of one cell and link, `(carried - E) / (G + floor)`: what
+/// giving the remainder back takes from the element, `carried` the amount the transport carried,
+/// `exchanged` the exchange of the cells and `end_amount` the amount `G` the element holds at the
+/// end of the step. Safe where at most 1 (it takes no more than the element holds).
+pub fn safety_ratio(carried: f64, exchanged: f64, end_amount: f64, floor: f64) -> f64 {
+    beyond(carried - exchanged, end_amount + floor)
+}
+
+/// What a pass of a split step leads to ([`verdict`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// Another pass, from the checkpoint, with the coefficients this pass found.
+    Again,
+    /// The step is accepted with its remainder.
+    Accept {
+        /// Whether the pass is at its fixed point (else the step counts as unconverged).
+        converged: bool,
+        /// Whether the step took more than the most passes, for a safe remainder.
+        guarded: bool,
+    },
+    /// The safe passes are spent and the remainder is still unsafe: the conservative clamp.
+    Clamp,
+}
+
+/// The verdict on pass `pass` (from 1) of a split step, whose largest [`distance`] is `distance`
+/// and largest [`safety_ratio`] is `ratio`, the finite elements' order:
+///
+/// 1. a pass at its fixed point (`distance <= 1`) is accepted, whatever its remainder;
+/// 2. from `max_passes` on, a pass with a safe remainder (`ratio <= 1`) is accepted without its
+///    fixed point;
+/// 3. at `safe_passes` (at least `max_passes`) the remainder is clamped;
+/// 4. otherwise the step passes again.
+///
+/// A step accepted after more than `max_passes` passes is `guarded`. A distance or ratio which is
+/// NaN is neither at the fixed point nor safe.
+pub fn verdict(pass: usize, distance: f64, ratio: f64, limits: &Limits) -> Verdict {
+    let guarded = pass > limits.max_passes;
+    if distance <= 1.0 {
+        Verdict::Accept {
+            converged: true,
+            guarded,
+        }
+    } else if pass >= limits.max_passes && ratio <= 1.0 {
+        Verdict::Accept {
+            converged: false,
+            guarded,
+        }
+    } else if pass >= limits.safe_passes.max(limits.max_passes) {
+        Verdict::Clamp
+    } else {
+        Verdict::Again
+    }
+}
+
+/// bfloat16, the upper half of a binary32: the device keeps the slope in it. Its range is the
+/// binary32's (about 3.4e38), which the slopes need (about 1e8 at 500 um, beyond IEEE binary16's
+/// 65 504); its precision is 2^-8 relative, which moves only the passes, not the accuracy (the
+/// remainder is exact).
+pub mod bf16 {
+    /// The bfloat16 nearest to the binary32 nearest to `x`, ties to even (a binary32 beyond the
+    /// largest bfloat16 by half an ulp or more goes to infinity); NaN to a quiet NaN.
+    pub fn encode(x: f64) -> u16 {
+        let bits = (x as f32).to_bits();
+        if (x as f32).is_nan() {
+            // The sign and a quiet NaN: rounding the payload could carry it into infinity.
+            return ((bits >> 16) as u16 & 0x8000) | 0x7fc0;
+        }
+        let even = (bits >> 16) & 1;
+        ((bits + 0x7fff + even) >> 16) as u16
+    }
+
+    /// The value of the bfloat16 `b`, exactly.
+    pub fn decode(b: u16) -> f64 {
+        f64::from(f32::from_bits(u32::from(b) << 16))
+    }
+}

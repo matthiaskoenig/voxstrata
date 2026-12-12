@@ -1,0 +1,239 @@
+//! The driven coupling's arithmetic: the drive, the secant with its guard, the chord, release-only
+//! links, the history, the distance, the safety ratio, the verdict and bf16.
+
+use driven::{
+    Before, Coefficients, Limits, Verdict, bf16, coefficients, distance, drive, history, limits,
+    release_only, safety_ratio, set_limits, verdict,
+};
+
+/// The coefficients of a pass, with the slope it keeps.
+fn coefficients_and_slope(
+    before: Option<Before>,
+    slope: f64,
+    mean: f64,
+    exchanged: f64,
+    h: f64,
+    storage: f64,
+    floor: f64,
+) -> (Coefficients, f64) {
+    let mut slope = slope;
+    let c = coefficients(before, &mut slope, mean, exchanged, h, storage, floor);
+    (c, slope)
+}
+
+#[test]
+fn the_drive_ends_at_m1_with_the_mean_mbar() {
+    let d = drive(1.0, 2.0, 1.25, 10.0);
+    assert_eq!((d.start, d.slope, d.mean), (0.5, 0.15, 1.25));
+    assert!(!d.clamped);
+    // The start would be -1: the path runs from 0 to 2 mbar.
+    let d = drive(1.0, 3.0, 1.0, 10.0);
+    assert_eq!((d.start, d.slope), (0.0, 0.2));
+    assert_eq!(d.mean, 1.0);
+    // A time mean below zero beyond the rounding is clamped and counted.
+    let d = drive(1.0, 1.0, -1e-9, 1.0);
+    assert!(d.clamped);
+    assert_eq!((d.start, d.slope, d.mean), (0.0, 0.0, 0.0));
+    // Within the rounding it is set to zero, not counted.
+    let d = drive(1.0, 1.0, -1e-13, 1.0);
+    assert!(!d.clamped);
+    assert_eq!(d.mean, 0.0);
+}
+
+#[test]
+fn the_secant_relaxes_towards_the_cells_value() {
+    let before = Before {
+        mean: 1.0,
+        exchanged: -1.0,
+    };
+    let (c, slope) = coefficients_and_slope(Some(before), 0.0, 2.0, -3.0, 1.0, 10.0, 1e-6);
+    assert_eq!(slope, 2.0);
+    assert_eq!(
+        c,
+        Coefficients {
+            kappa: 0.2,
+            source: 1.0
+        }
+    );
+}
+
+#[test]
+fn the_chord_takes_an_uptake_as_a_sink_and_a_release_as_a_source() {
+    let (c, slope) = coefficients_and_slope(None, 0.0, 2.0, -4.0, 1.0, 10.0, 1e-6);
+    assert_eq!(slope, 0.0);
+    assert_eq!(
+        c,
+        Coefficients {
+            kappa: 0.2,
+            source: 0.0
+        }
+    );
+    let (c, _) = coefficients_and_slope(None, 0.0, 2.0, 4.0, 1.0, 10.0, 1e-6);
+    assert_eq!(
+        c,
+        Coefficients {
+            kappa: 0.0,
+            source: 4.0
+        }
+    );
+    // Within the floor: nothing.
+    let (c, _) = coefficients_and_slope(None, 0.0, 2.0, 1e-9, 1.0, 10.0, 1e-6);
+    assert_eq!(
+        c,
+        Coefficients {
+            kappa: 0.0,
+            source: 0.0
+        }
+    );
+}
+
+#[test]
+fn the_guard_refuses_a_secant_below_the_floor() {
+    // The means differ by 2e-3 of them, but the blood holds 1e-4, below the floor 1e-3.
+    let before = Before {
+        mean: 1e-10,
+        exchanged: 2.0,
+    };
+    let (c, slope) = coefficients_and_slope(Some(before), 0.0, 1.002e-10, 1.0, 0.5, 1e6, 1e-3);
+    assert_eq!(slope, 0.0);
+    assert_eq!(
+        c,
+        Coefficients {
+            kappa: 0.0,
+            source: 2.0
+        }
+    );
+}
+
+#[test]
+fn the_guard_refuses_a_secant_whose_slope_overflows() {
+    // The spike's bile values: the secant b = 1.5e308 is finite, b / h is not.
+    let before = Before {
+        mean: 1e-10,
+        exchanged: 3e295,
+    };
+    let (c, slope) = coefficients_and_slope(Some(before), 0.0, 1.002e-10, 0.0, 0.5, 1e15, 1e-3);
+    assert!(c.kappa.is_finite() && c.source.is_finite() && slope.is_finite());
+    assert_eq!(slope, 0.0);
+    // The chord, of an exchange within the floor.
+    assert_eq!(
+        c,
+        Coefficients {
+            kappa: 0.0,
+            source: 0.0
+        }
+    );
+}
+
+#[test]
+fn a_release_only_link_takes_its_release_alone() {
+    assert_eq!(
+        release_only(3.0, 0.5),
+        Coefficients {
+            kappa: 0.0,
+            source: 6.0
+        }
+    );
+    // An uptake goes to the remainder.
+    let c = release_only(-1.0, 0.5);
+    assert_eq!((c.kappa, c.source), (0.0, 0.0));
+}
+
+#[test]
+fn the_history_recovers_the_exchange_on_each_line() {
+    let (h, storage) = (1.0, 10.0);
+    // The relaxation, the uptake chord and the release chord: (before, mean, exchanged).
+    let cases = [
+        (
+            Some(Before {
+                mean: 1.0,
+                exchanged: -1.0,
+            }),
+            2.0,
+            -3.0,
+        ),
+        (None, 2.0, -4.0),
+        (None, 2.0, 4.0),
+    ];
+    for (before, mean, exchanged) in cases {
+        let (c, _) = coefficients_and_slope(before, 0.0, mean, exchanged, h, storage, 1e-6);
+        let e0 = history(c, storage, mean, h);
+        assert!(
+            (e0 - exchanged).abs() <= 1e-15 * exchanged.abs(),
+            "{c:?}: {e0} against {exchanged}"
+        );
+    }
+}
+
+#[test]
+fn the_distance_and_the_ratio_scale_with_the_tolerance_and_the_floor() {
+    assert!((distance(1.0, 1.0005, 2.0, 0.0, 1e-3) - 0.25).abs() <= 1e-9);
+    assert_eq!(safety_ratio(3.0, 1.0, 1.0, 1.0), 1.0);
+    assert_eq!(safety_ratio(1.0, 3.0, 1.0, 1.0), -1.0);
+}
+
+#[test]
+fn the_verdict_follows_the_finite_elements_order() {
+    let l = Limits::default();
+    assert_eq!(
+        verdict(1, 0.5, 9.0, &l),
+        Verdict::Accept {
+            converged: true,
+            guarded: false
+        }
+    );
+    assert_eq!(verdict(2, 2.0, 0.5, &l), Verdict::Again);
+    assert_eq!(
+        verdict(3, 2.0, 0.5, &l),
+        Verdict::Accept {
+            converged: false,
+            guarded: false
+        }
+    );
+    assert_eq!(verdict(3, 2.0, 2.0, &l), Verdict::Again);
+    assert_eq!(
+        verdict(4, 2.0, 0.5, &l),
+        Verdict::Accept {
+            converged: false,
+            guarded: true
+        }
+    );
+    assert_eq!(verdict(20, 2.0, 2.0, &l), Verdict::Clamp);
+}
+
+#[test]
+fn bf16_rounds_to_nearest_even_and_keeps_large_slopes() {
+    let x = 1e8;
+    assert!((bf16::decode(bf16::encode(x)) - x).abs() <= 2f64.powi(-8) * x);
+    // A tie: 1 + 2^-8 lies halfway between 1 and 1 + 2^-7, and goes to the even 1.
+    assert_eq!(bf16::encode(1.0 + 2f64.powi(-8)), bf16::encode(1.0));
+    let huge = bf16::decode(bf16::encode(f64::MAX));
+    assert!(huge.is_infinite());
+    // Such a slope is refused by the finiteness test of `coefficients`: the chord is taken.
+    let (c, _) = coefficients_and_slope(None, huge, 2.0, -4.0, 1.0, 10.0, 1e-6);
+    assert_eq!(
+        c,
+        Coefficients {
+            kappa: 0.2,
+            source: 0.0
+        }
+    );
+}
+
+#[test]
+#[should_panic(expected = "positive limits")]
+fn set_limits_panics_on_zero() {
+    let set = Limits {
+        max_passes: 1,
+        safe_passes: 1,
+        accept_tol: 1e-2,
+    };
+    set_limits(Some(set));
+    assert_eq!(limits(), set);
+    set_limits(None);
+    assert_eq!(limits(), Limits::default());
+    set_limits(Some(Limits {
+        max_passes: 0,
+        ..Limits::default()
+    }));
+}
