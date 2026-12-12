@@ -30,6 +30,15 @@ REV = re.search(
     re.MULTILINE,
 ).group(1)
 MAX_BYTES = 20_000_000
+# A commit's author, whatever the machine's git configuration.
+GIT_ENV = {
+    "GIT_AUTHOR_NAME": "Test",
+    "GIT_AUTHOR_EMAIL": "test@example.org",
+    "GIT_COMMITTER_NAME": "Test",
+    "GIT_COMMITTER_EMAIL": "test@example.org",
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+}
 # The package's files, below package/ in the tarball.
 FILES = {
     "package.json",
@@ -73,17 +82,26 @@ SOURCES = [
 needs_node = pytest.mark.skipif(
     shutil.which("node") is None or shutil.which("npm") is None, reason="no Node or npm"
 )
+# The build's record and sbmlsim-core's JavaScript beside wasm/js, which git ignores: a tree whose
+# target/ outlived a sync without them (or a clean of wasm/js) has no whole build.
+BUILD = [
+    "target/wasm/artifacts.env",
+    "wasm/js/sbmlsim-core/compile.mjs",
+    "wasm/js/sbmlsim-core/kernel.mjs",
+]
 needs_build = pytest.mark.skipif(
-    not (ROOT / "target" / "wasm" / "artifacts.env").is_file(),
+    not all((ROOT / rel).is_file() for rel in BUILD),
     reason="no build (scripts/wasm/build.sh)",
 )
 
 
 def pack(
-    root: Path, *args: str, tmp: Path | None = None
+    root: Path, *args: str, tmp: Path | None = None, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess:
-    """Runs root's pack-wasm.sh with `args`, staging under `tmp`."""
-    env = {**os.environ, **({"TMPDIR": str(tmp)} if tmp else {})}
+    """Runs root's pack-wasm.sh with `args`, staging under `tmp`, with `env` added (and without
+    the caller's VOXSTRATA_REQUIRE_COMMIT unless `env` sets it)."""
+    base = {k: v for k, v in os.environ.items() if k != "VOXSTRATA_REQUIRE_COMMIT"}
+    env = {**base, **({"TMPDIR": str(tmp)} if tmp else {}), **(env or {})}
     return subprocess.run(
         ["bash", str(root / PACK), *args],
         check=False,
@@ -203,6 +221,35 @@ def test_the_package_holds_the_build_and_the_live_inputs(tmp_path):
         "SBMLSIM_COMPILER": "sbmlsim-core/compiler.wasm",
         "SBMLSIM_MATHLIB": "sbmlsim-core/mathlib.wasm",
     }
+
+
+@needs_node
+def test_an_unknown_commit_is_refused_when_one_is_required(tmp_path):
+    # The copy is no git checkout: its commit is unknown, which VOXSTRATA_REQUIRE_COMMIT=1 (the
+    # release workflow) refuses before anything is staged.
+    root = tree(tmp_path)
+    out = tmp_path / "out"
+    result = pack(root, str(out), tmp=tmp_path, env={"VOXSTRATA_REQUIRE_COMMIT": "1"})
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "the commit is unknown" in result.stderr
+    assert not out.exists() or not any(out.iterdir())
+    # In a checkout the package records its commit.
+    env = {**os.environ, **GIT_ENV}
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "init"]):
+        subprocess.run(
+            ["git", *args], cwd=root, env=env, check=True, capture_output=True
+        )
+    head = subprocess.run(
+        ["git", "rev-parse", "--short=12", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    result = pack(root, str(out), tmp=tmp_path, env={"VOXSTRATA_REQUIRE_COMMIT": "1"})
+    assert result.returncode == 0, result.stdout + result.stderr
+    record = read(Path(result.stdout.splitlines()[-1]), "artifacts.env")
+    assert f"VOXSTRATA_COMMIT={head}\n" in record
 
 
 @needs_node

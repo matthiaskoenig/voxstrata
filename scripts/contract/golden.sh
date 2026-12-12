@@ -20,7 +20,8 @@
 # sbmlsim-core version are those of the run record of the first case (the group `run` of its
 # store), whose voxstrata version must be the workspace's ([workspace.package] of Cargo.toml).
 # A binary built outside a git checkout records the commit `unknown`, which the manifest then holds;
-# with VOXSTRATA_GOLDEN_REQUIRE_COMMIT=1 (the release workflow) it is refused instead.
+# with VOXSTRATA_REQUIRE_COMMIT=1 (CI and the release workflow, scripts/contract/pack-wasm.sh
+# too) it is refused instead.
 # No process it starts outlives it (scripts/lib/proc.sh).
 # shellcheck source=scripts/lib/proc.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/proc.sh"
@@ -138,7 +139,7 @@ run = attributes(first)
 if run["voxstrata"]["version"] != workspace:
     fail(f"the binary is voxstrata {run['voxstrata']['version']}, the workspace {workspace}")
 commit = run["voxstrata"]["commit"]
-if os.environ.get("VOXSTRATA_GOLDEN_REQUIRE_COMMIT") == "1" and not re.fullmatch(
+if os.environ.get("VOXSTRATA_REQUIRE_COMMIT") == "1" and not re.fullmatch(
     "[0-9a-f]{12}", commit
 ):
     fail(f"the binary records the commit {commit!r}: build it in a git checkout")

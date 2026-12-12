@@ -7,7 +7,8 @@
 #
 # In a temporary copy of crates/contracts/npm (the source tree stays as it is) it:
 # 1. stages schemas/ (schemas/*.schema.json), golden/ (<golden dir> whole, with its manifest.json)
-#    and LICENSE, and installs the locked dev dependencies (`npm ci`);
+#    and LICENSE, and installs the locked dev dependencies (`npm ci --prefer-offline`: npm's
+#    cache first, the registry for what it lacks);
 # 2. builds dist/ (`node build.mjs schemas dist`);
 # 3. checks with Node that every format of the manifest is one of the package's FORMATS, and that
 #    the manifest's voxstrata version is the package's (exit 1 naming what differs);
@@ -47,7 +48,7 @@ mkdir "$PKG/schemas"
 cp "$ROOT"/schemas/*.schema.json "$PKG/schemas/"
 cp -R "$GOLDEN" "$PKG/golden"
 cp "$ROOT/LICENSE" "$PKG/LICENSE"
-(cd "$PKG" && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error)
+(cd "$PKG" && npm ci --prefer-offline --ignore-scripts --no-audit --no-fund --loglevel=error)
 
 echo "==> types"
 node "$PKG/build.mjs" "$PKG/schemas" "$PKG/dist"

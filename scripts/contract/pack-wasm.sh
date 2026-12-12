@@ -9,7 +9,9 @@
 # mathlib.wasm, and wasm/js/sbmlsim-core/ holds sbmlsim-core's compile.mjs and kernel.mjs. In a
 # temporary directory (the source tree stays as it is) it:
 # 1. checks that sbmlsim-core's modules and JavaScript are of SBMLSIM_CORE_KERNEL_REV
-#    (deps/versions.env), else the build is stale (exit 1);
+#    (deps/versions.env), else the build is stale (exit 1), and with VOXSTRATA_REQUIRE_COMMIT=1
+#    (the release workflow) that the tree is a git checkout with a commit, else it refuses the
+#    commit `unknown` (exit 1);
 # 2. stages voxstrata.mjs, voxstrata.d.ts, pool.mjs, kernel-worker.mjs, package.json, README.md,
 #    LICENSE-THIRD-PARTY and LICENSE, voxstrata.wasm, sbmlsim-core/ (compile.mjs, kernel.mjs,
 #    compiler.wasm, mathlib.wasm), live/ (the slabs testdata/studies/lobules3d/slab_h75.scene.json
@@ -17,7 +19,8 @@
 #    testdata/models/spt_liver_cell.xml) and artifacts.env, the build record: the version, the
 #    commit (12 hex digits, `unknown` outside a git checkout), sbmlsim-core's revision and the
 #    paths of the three modules relative to the package;
-# 3. installs the locked dev dependencies (`npm ci`) and type checks voxstrata.d.ts (`tsc`), and
+# 3. installs the locked dev dependencies (`npm ci --prefer-offline`: npm's cache first, the
+#    registry for what it lacks) and type checks voxstrata.d.ts (`tsc`), and
 #    checks that every file the exports name is in the package;
 # 4. packs it (`npm pack --pack-destination <out dir>`) and fails if the tarball is over
 #    20,000,000 bytes (it is then removed).
@@ -77,6 +80,12 @@ for rev in "$JS_DIR/sbmlsim-core/REV" "$(dirname "$SBMLSIM_COMPILER")/REV"; do
   fi
 done
 [[ $stale == 0 ]] || { echo "the build is stale: run scripts/wasm/build.sh" >&2; exit 1; }
+commit="$(git -C "$ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+if [[ "${VOXSTRATA_REQUIRE_COMMIT:-}" == 1 && ! "$commit" =~ ^[0-9a-f]{12}$ ]]; then
+  echo "the commit is unknown ($ROOT is no git checkout with a commit), and" \
+    "VOXSTRATA_REQUIRE_COMMIT=1 requires one: pack in a git checkout" >&2
+  exit 1
+fi
 
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/pack-wasm.XXXXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
@@ -94,7 +103,6 @@ for entry in "${INPUTS[@]}"; do
   chmod 644 "$PKG/${entry%%:*}"
 done
 version="$(node -p "require(process.argv[1]).version" "$PKG/package.json")"
-commit="$(git -C "$ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
 cat >"$PKG/artifacts.env" <<EOF
 # Written by scripts/contract/pack-wasm.sh: the build record of @voxstrata/wasm, its paths
 # relative to the package.
@@ -105,7 +113,7 @@ VOXSTRATA_WASM=voxstrata.wasm
 SBMLSIM_COMPILER=sbmlsim-core/compiler.wasm
 SBMLSIM_MATHLIB=sbmlsim-core/mathlib.wasm
 EOF
-(cd "$PKG" && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error)
+(cd "$PKG" && npm ci --prefer-offline --ignore-scripts --no-audit --no-fund --loglevel=error)
 
 echo "==> type check"
 (cd "$PKG" && node_modules/.bin/tsc --noEmit -p tsconfig.json) ||
