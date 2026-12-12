@@ -1,0 +1,13 @@
+{#-
+  The theme's page with the icons of the identity (docs/assets/brand) in its head: the favicon.ico
+  for the browsers without SVG favicons, then the SVG once more, typed and last, so that a browser
+  which has both takes the SVG, which follows the colour scheme (the theme's own link before
+  them is `theme.favicon` of zensical.toml, the same SVG); the touch icon and the web manifest.
+-#}
+{% extends "base.html" %}
+{% block extrahead %}
+  <link rel="icon" href="{{ 'assets/brand/voxstrata/favicon.ico' | url }}" sizes="32x32">
+  <link rel="icon" href="{{ 'assets/brand/voxstrata/favicon.svg' | url }}" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="{{ 'assets/brand/voxstrata/apple-touch-icon.png' | url }}">
+  <link rel="manifest" href="{{ 'assets/brand/voxstrata/site.webmanifest' | url }}">
+{% endblock %}

@@ -1,4 +1,9 @@
-# voxstrata
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/voxstrata/logo-dark.svg">
+    <img alt="voxstrata" src="docs/assets/brand/voxstrata/logo.svg" width="357" height="96">
+  </picture>
+</h1>
 
 voxstrata simulates spatial PDE-ODE systems on real tissue geometry. The geometry and the local
 parameters come from whole-slide scans and spatial transcriptomics, preprocessed by slideviz.

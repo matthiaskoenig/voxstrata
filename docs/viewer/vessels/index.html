@@ -20,12 +20,18 @@
   -->
   <script src="../page.js"></script>
   <link rel="stylesheet" href="../page.css">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpolygon points='16,2 28,9 28,23 16,30 4,23 4,9' fill='%233b5bdb'/%3E%3Ccircle cx='16' cy='16' r='4' fill='white'/%3E%3C/svg%3E">
+  <link rel="icon" href="../../assets/brand/voxstrata-viewer/favicon.ico" sizes="32x32">
+  <link rel="icon" href="../../assets/brand/voxstrata-viewer/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="../../assets/brand/voxstrata-viewer/apple-touch-icon.png">
+  <link rel="manifest" href="../../assets/brand/voxstrata-viewer/site.webmanifest">
   <script type="module" src="viewer/voxstrata-viewer.js"></script>
 </head>
 <body>
   <header>
-    <h1>Viewer, vessel tree example</h1>
+    <h1>
+      <svg class="mark" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path class="lens" d="M5 0 L5 1 L6 1 L6 2 L7 2 L7 5 L6 5 L6 6 L5 6 L5 7 L2 7 L2 6 L1 6 L1 5 L0 5 L0 2 L1 2 L1 1 L2 1 L2 0 Z"/><path class="cells" d="M11 0 L11 3 L8 3 L8 0Z M11 7 L8 7 L8 4 L11 4Z M12 0 L15 0 L15 3 L12 3Z M12 4 L15 4 L15 7 L12 7Z M0 11 L0 8 L3 8 L3 11Z M3 15 L0 15 L0 12 L3 12Z M4 11 L4 8 L7 8 L7 11Z M7 12 L7 15 L4 15 L4 12Z M8 11 L8 8 L11 8 L11 11Z M12 8 L13 8 L13 9 L12 9Z M12 10 L13 10 L13 11 L12 11Z M14 8 L15 8 L15 9 L14 9Z M14 10 L15 10 L15 11 L14 11Z M8 12 L9 12 L9 13 L8 13Z M8 14 L9 14 L9 15 L8 15Z M10 12 L11 12 L11 13 L10 13Z M10 14 L11 14 L11 15 L10 15Z M12 12 L13 12 L13 13 L12 13Z M12 14 L13 14 L13 15 L12 15Z M14 12 L15 12 L15 13 L14 13Z M14 14 L15 14 L15 15 L14 15Z"/></svg>
+      Viewer, vessel tree example
+    </h1>
     <p>the MRI signal of gadoxetate in a block perfused by vessel trees - <a href="../#the-vessel-tree-example">about the vessel tree example</a></p>
   </header>
   <voxstrata-viewer result="example/result.zarr" vars="SI" time="300" view="3d" slice="z:10500" plines="1">
