@@ -8,6 +8,11 @@ site/
 __pycache__/
 wasm/js/node_modules/
 wasm/js/sbmlsim-core/
+# the files of a packed @voxstrata/wasm which the source tree has not (scripts/contract/pack-wasm.sh)
+wasm/js/voxstrata.wasm
+wasm/js/artifacts.env
+wasm/js/live/
+wasm/js/*.tgz
 test-results/
 scripts/slurm/site.env
 crates/contracts/npm/dist/

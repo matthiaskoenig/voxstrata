@@ -19,7 +19,7 @@ dependencies are in [Installation](installation.md).
 | `crates/voxstrata` | the command line: `voxstrata run` over `crates/simulation`, `voxstrata mesh` |
 | `crates/voxstrata-wasm` | the browser build: voxstrata in `wasm32-wasip1`, a reactor with a C ABI over its memory (not a member of the native workspace) |
 | `wasm/host` | a wasmtime host of the browser build and its agreement tests with the native build (a workspace of its own) |
-| `wasm/js` | the live API of the browser build: the JavaScript glue `voxstrata.mjs`, its kernel pool (`pool.mjs`, `kernel-worker.mjs`), its TypeScript declarations, its Node tests and the benchmark of the pool (`bench/`) |
+| `wasm/js` | the package `@voxstrata/wasm`, the live API of the browser build: the JavaScript glue `voxstrata.mjs`, its kernel pool (`pool.mjs`, `kernel-worker.mjs`), its TypeScript declarations, its Node tests and the benchmark of the pool (`bench/`) |
 | `docs/demo/lobule` | the page of the [lobule demo](demo.md), the viewer in live mode, with its simulation worker and its service worker |
 | `docs/viewer/app`, `docs/viewer/app3d` | the [viewer](viewer.md)'s pages of the site, on their example results by default (2D and 3D) |
 | `viewer` | the viewer of results (Vue 3, Vite, TypeScript): its source of `result/4` stores (`src/source/`), its WebGPU renderer (`src/gpu/`), its live mode (`src/live/`), the scripts of its test data and server (`scripts/`), its unit tests (`test/`) and its end-to-end tests (`e2e/`) |
@@ -356,6 +356,27 @@ another untouched) and an error which is not a trap. `slab_meshes_in_node` meshe
 150 um slab in Node with the demo's study under a cap of 4 GiB: 63,974 tetrahedra, its tags, finite
 fields and cells at its second output time, and a memory past 2 GiB. The lobule demo, which runs the
 browser build in a page, is tested with the viewer ([live mode](#live-mode)).
+
+`wasm/js` is the npm package `@voxstrata/wasm`, which every release publishes at its version: the
+glue, `voxstrata.wasm`, sbmlsim-core's `compile.mjs`, `kernel.mjs`, `compiler.wasm` and
+`mathlib.wasm` in `sbmlsim-core/`, the inputs of the live runs in `live/` (the slabs
+`slab_h75.scene.json` and `slab.scene.json` of `testdata/studies/lobules3d`, the demo's
+`demo.study.json` of `viewer/src/live` and `spt_liver_cell.xml`), and `artifacts.env`, the build
+record (the version, the commit, sbmlsim-core's revision and the paths of the three modules
+relative to the package). `LICENSE-THIRD-PARTY` names what the modules link and the cell model's
+CC BY-SA 4.0. After the full `scripts/wasm/build.sh`:
+
+```bash
+scripts/contract/pack-wasm.sh target/packages   # target/packages/voxstrata-wasm-<version>.tgz
+VOXSTRATA_WASM_TGZ=target/packages/voxstrata-wasm-<version>.tgz node --test wasm/js/test/packed.test.mjs
+```
+
+`pack-wasm.sh` stages the package in a temporary directory, refuses a build whose sbmlsim-core is
+not of `SBMLSIM_CORE_KERNEL_REV`, type checks `voxstrata.d.ts`, checks that the package holds every
+file its exports name, and refuses a tarball over 20 MB. `packed.test.mjs` (not part of `npm
+test`) installs the tarball into a temporary project, imports the package by its name, compiles
+the cell model with its `compile.mjs` and runs `live/slab.scene.json` with the demo's study for
+two steps of 15 s, every field and cell finite.
 
 The kernel pool (`wasm/js/pool.mjs`, `createKernelPool` of `voxstrata.mjs`, typed in
 `voxstrata.d.ts`; [Contracts](contracts.md#live-api)) runs the cells of a split step on Web Workers

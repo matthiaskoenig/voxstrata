@@ -1,0 +1,260 @@
+"""Tests of scripts/contract/pack-wasm.sh, the packing of @voxstrata/wasm.
+
+Run: uvx pytest -q scripts/tests/test_pack_wasm.py
+
+They need Node and npm (else they skip), and npm's registry or its cache for `npm ci`. Most run
+the script in a copy of the files it reads, with stand-ins for the build's modules; the test of
+the real package needs the build of scripts/wasm/build.sh (target/wasm/artifacts.env, else it
+skips). wasm/js/test/packed.test.mjs runs the packed package.
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import tomllib
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+PACK = Path("scripts") / "contract" / "pack-wasm.sh"
+VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"][
+    "version"
+]
+REV = re.search(
+    r"^SBMLSIM_CORE_KERNEL_REV=(\S+)$",
+    (ROOT / "deps" / "versions.env").read_text(),
+    re.MULTILINE,
+).group(1)
+MAX_BYTES = 20_000_000
+# The package's files, below package/ in the tarball.
+FILES = {
+    "package.json",
+    "README.md",
+    "LICENSE",
+    "LICENSE-THIRD-PARTY",
+    "voxstrata.mjs",
+    "voxstrata.d.ts",
+    "pool.mjs",
+    "kernel-worker.mjs",
+    "voxstrata.wasm",
+    "artifacts.env",
+    "sbmlsim-core/compile.mjs",
+    "sbmlsim-core/kernel.mjs",
+    "sbmlsim-core/compiler.wasm",
+    "sbmlsim-core/mathlib.wasm",
+    "live/slab_h75.scene.json",
+    "live/slab.scene.json",
+    "live/demo.study.json",
+    "live/spt_liver_cell.xml",
+}
+# The live inputs: <path in the package>: <path in the repository>.
+LIVE = {
+    "live/slab_h75.scene.json": "testdata/studies/lobules3d/slab_h75.scene.json",
+    "live/slab.scene.json": "testdata/studies/lobules3d/slab.scene.json",
+    "live/demo.study.json": "viewer/src/live/demo.study.json",
+    "live/spt_liver_cell.xml": "testdata/models/spt_liver_cell.xml",
+}
+SOURCES = [
+    "voxstrata.mjs",
+    "voxstrata.d.ts",
+    "pool.mjs",
+    "kernel-worker.mjs",
+    "package.json",
+    "package-lock.json",
+    "tsconfig.json",
+    "README.md",
+    "LICENSE-THIRD-PARTY",
+]
+
+needs_node = pytest.mark.skipif(
+    shutil.which("node") is None or shutil.which("npm") is None, reason="no Node or npm"
+)
+needs_build = pytest.mark.skipif(
+    not (ROOT / "target" / "wasm" / "artifacts.env").is_file(),
+    reason="no build (scripts/wasm/build.sh)",
+)
+
+
+def pack(
+    root: Path, *args: str, tmp: Path | None = None
+) -> subprocess.CompletedProcess:
+    """Runs root's pack-wasm.sh with `args`, staging under `tmp`."""
+    env = {**os.environ, **({"TMPDIR": str(tmp)} if tmp else {})}
+    return subprocess.run(
+        ["bash", str(root / PACK), *args],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=600,
+        env=env,
+    )
+
+
+def tree(tmp_path: Path, *, build: bool = True) -> Path:
+    """The files pack-wasm.sh reads, with stand-ins for the modules of the build."""
+    root = tmp_path / "repo"
+    for rel in [str(PACK), "deps/versions.env", "LICENSE", *LIVE.values()]:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / rel, root / rel)
+    js = root / "wasm" / "js"
+    js.mkdir(parents=True)
+    for name in SOURCES:
+        shutil.copy2(ROOT / "wasm" / "js" / name, js / name)
+    if not build:
+        return root
+    core = js / "sbmlsim-core"
+    core.mkdir()
+    for name in ["compile.mjs", "kernel.mjs"]:
+        (core / name).write_text(f"// stand-in for sbmlsim-core's {name}\n")
+    (core / "REV").write_text(f"{REV}\n")
+    modules = root / "deps" / "install" / "sbmlsim-js"
+    modules.mkdir(parents=True)
+    for name in ["compiler.wasm", "mathlib.wasm"]:
+        (modules / name).write_bytes(b"\0asm\1\0\0\0")
+    (modules / "REV").write_text(f"{REV}\n")
+    wasm = root / "target" / "wasm"
+    wasm.mkdir(parents=True)
+    (wasm / "voxstrata.wasm").write_bytes(b"\0asm\1\0\0\0")
+    os.chmod(wasm / "voxstrata.wasm", 0o755)
+    (wasm / "artifacts.env").write_text(
+        "# a build's artifacts.env\n"
+        f"VOXSTRATA_WASM={wasm / 'voxstrata.wasm'}\n"
+        f"SBMLSIM_COMPILER={modules / 'compiler.wasm'}\n"
+        f"SBMLSIM_MATHLIB={modules / 'mathlib.wasm'}\n"
+    )
+    return root
+
+
+def members(tarball: Path) -> dict[str, tarfile.TarInfo]:
+    with tarfile.open(tarball) as tar:
+        return {
+            m.name.removeprefix("package/"): m for m in tar.getmembers() if m.isfile()
+        }
+
+
+def read(tarball: Path, name: str) -> str:
+    with tarfile.open(tarball) as tar:
+        return tar.extractfile(f"package/{name}").read().decode()
+
+
+def test_usage_errors_exit_2(tmp_path):
+    for args in [(), ("a", "b")]:
+        result = pack(ROOT, *args)
+        assert result.returncode == 2
+        assert "usage" in result.stderr
+
+
+def test_a_missing_build_exits_2(tmp_path):
+    root = tree(tmp_path, build=False)
+    result = pack(root, str(tmp_path / "out"), tmp=tmp_path)
+    assert result.returncode == 2
+    assert (
+        "target/wasm/artifacts.env: missing; run scripts/wasm/build.sh" in result.stderr
+    )
+
+
+@needs_node
+def test_the_package_holds_the_build_and_the_live_inputs(tmp_path):
+    root = tree(tmp_path)
+    out = tmp_path / "out"
+    result = pack(root, str(out), tmp=tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    tarball = Path(result.stdout.splitlines()[-1])
+    assert tarball == out / f"voxstrata-wasm-{VERSION}.tgz"
+    files = members(tarball)
+    assert set(files) == FILES
+    assert all(m.mode & 0o111 == 0 for m in files.values())
+    for name, rel in LIVE.items():
+        assert read(tarball, name) == (ROOT / rel).read_text(), name
+    package = json.loads(read(tarball, "package.json"))
+    assert package["name"] == "@voxstrata/wasm"
+    assert package["version"] == VERSION
+    assert "private" not in package
+    assert package["publishConfig"] == {"access": "public"}
+    # The modules link libraries under their own licenses, and the cell model is CC BY-SA 4.0.
+    assert package["license"] == (
+        "MIT AND BSD-2-Clause AND BSD-3-Clause AND LGPL-3.0-or-later AND Apache-2.0 AND Zlib"
+        " AND CC-BY-SA-4.0"
+    )
+    notice = read(tarball, "LICENSE-THIRD-PARTY")
+    for words in [
+        "Mmg",
+        "LGPL-3.0-or-later",
+        "CC BY-SA 4.0",
+        "live/spt_liver_cell.xml",
+    ]:
+        assert words in notice, words
+    # The build record: paths relative to the package, not the build machine's.
+    record = dict(
+        line.split("=", 1)
+        for line in read(tarball, "artifacts.env").splitlines()
+        if line and not line.startswith("#")
+    )
+    commit = record.pop("VOXSTRATA_COMMIT")
+    assert commit == "unknown" or re.fullmatch(r"[0-9a-f]{12}", commit), commit
+    assert record == {
+        "VOXSTRATA_VERSION": VERSION,
+        "SBMLSIM_CORE_REV": REV,
+        "VOXSTRATA_WASM": "voxstrata.wasm",
+        "SBMLSIM_COMPILER": "sbmlsim-core/compiler.wasm",
+        "SBMLSIM_MATHLIB": "sbmlsim-core/mathlib.wasm",
+    }
+
+
+@needs_node
+def test_sbmlsim_core_of_another_revision_is_stale(tmp_path):
+    root = tree(tmp_path)
+    (root / "wasm" / "js" / "sbmlsim-core" / "REV").write_text("0" * 40 + "\n")
+    out = tmp_path / "out"
+    result = pack(root, str(out), tmp=tmp_path)
+    assert result.returncode == 1
+    assert f"{'0' * 40}, not SBMLSIM_CORE_KERNEL_REV {REV}" in result.stderr
+    assert "the build is stale" in result.stderr
+    assert not out.exists() or not any(out.iterdir())
+
+
+@needs_node
+def test_an_export_the_package_does_not_hold_fails(tmp_path):
+    root = tree(tmp_path)
+    manifest = root / "wasm" / "js" / "package.json"
+    package = json.loads(manifest.read_text())
+    package["exports"]["./voxel.wasm"] = "./voxel.wasm"
+    manifest.write_text(json.dumps(package, indent=2) + "\n")
+    out = tmp_path / "out"
+    result = pack(root, str(out), tmp=tmp_path)
+    assert result.returncode == 1
+    assert "exports ./voxel.wasm, which the package does not hold" in result.stderr
+    assert not out.exists() or not any(out.iterdir())
+
+
+@needs_node
+def test_a_package_over_20_mb_is_refused_and_removed(tmp_path):
+    root = tree(tmp_path)
+    (root / "target" / "wasm" / "voxstrata.wasm").write_bytes(
+        os.urandom(MAX_BYTES + 1_000_000)
+    )
+    out = tmp_path / "out"
+    result = pack(root, str(out), tmp=tmp_path)
+    assert result.returncode == 1
+    assert f"over {MAX_BYTES} (20 MB); removed" in result.stderr
+    assert not any(out.iterdir())
+
+
+@needs_node
+@needs_build
+def test_the_build_packs_within_the_budget(tmp_path):
+    out = tmp_path / "out"
+    result = pack(ROOT, str(out), tmp=tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    tarball = Path(result.stdout.splitlines()[-1])
+    assert tarball == out / f"voxstrata-wasm-{VERSION}.tgz"
+    assert tarball.stat().st_size <= MAX_BYTES
+    files = members(tarball)
+    assert set(files) == FILES
+    # sbmlsim-core's modules are real ones (not the stand-ins of the tests above).
+    assert files["voxstrata.wasm"].size > 1_000_000
+    assert files["sbmlsim-core/compiler.wasm"].size > 1_000_000

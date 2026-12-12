@@ -56,10 +56,10 @@ const femRun: RunInfo = fem2dLobuleRun;
 // The format constants are their literal strings, not any string.
 const voxel: typeof RESULT_VOXEL = 'result/5';
 // @ts-expect-error: an older voxel format is not RESULT_VOXEL
-const voxelOld: typeof RESULT_VOXEL = 'result/3';
+const voxelOld: typeof RESULT_VOXEL = 'result/3'; // voxstrata-rename: keep
 const fem: typeof RESULT_FEM = 'result/4';
 // @ts-expect-error: an older FEM format is not RESULT_FEM
-const femOld: typeof RESULT_FEM = 'result/2';
+const femOld: typeof RESULT_FEM = 'result/2'; // voxstrata-rename: keep
 const others: ['scene/1', 'study/1', 'polygons/1', 'voxel-summary/2'] = [
   SCENE,
   STUDY,
