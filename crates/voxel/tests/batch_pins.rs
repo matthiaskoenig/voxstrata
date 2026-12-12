@@ -1,0 +1,377 @@
+//! Today's bits of the one-field transport, pinned per field before the batched transport
+//! changes anything: set 10 in both modes at 1000, 400 and 200 um on the CPU and on CUDA in
+//! single and in double, each field alone after 3, 20 and 80 steps, and the runs of the shipped
+//! studies at their last output. `capture_today_s_pins` prints the table `common::fields::PINS`
+//! holds; every later task of the batched transport proves its lanes equal these pins.
+//!
+//! The CUDA tests skip where no device opens, and fail where `SLIDESIM_REQUIRE_CUDA=1`
+//! ([`voxel::testing::cuda_or_skip`]).
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use contracts::{
+    FieldSpec, Precision, Scene, Study, VoxelOptions, VoxelWellLinks, lobule_voxel_study,
+};
+use serde_json::{Value, json};
+use voxel::perfusion::{DevicePerfusion, PerfusionSolution};
+use voxel::run::{DeviceChoice, RunOptions, run};
+use voxel::store::RESULT_STORE;
+use voxel::testing::cuda_or_skip;
+use voxel::transport::{DeviceFlows, Transport};
+use voxel::{CudaDevice, PerfusionProblem};
+use zarrs::array::Array;
+use zarrs::filesystem::FilesystemStore;
+
+mod common;
+
+use common::fields::{
+    PINS, STORAGE_PIN, level_hash, pin, pin_hash, six_fields, six_fields_still, six_inflow,
+    six_options,
+};
+use common::lobule::lobule_study;
+use common::studies;
+use common::transport::{plan_at, set_10_flow_at, set_10_flow_on, set_10_recorded_flow_at};
+
+/// The step of every case in s.
+const DT: f64 = 0.25;
+
+/// The steps each field is pinned after.
+const STEPS: [u32; 3] = [3, 20, 80];
+
+/// The threads of the host's work.
+const THREADS: usize = 8;
+
+/// The runs of the shipped studies.
+const RUNS: [&str; 4] = [
+    "ged-cells-1000",
+    "ged-bile-1000",
+    "spt-lobule",
+    "linked-six-1000",
+];
+
+/// The end of the set 10 runs in s.
+const RUN_END: f64 = 20.0;
+
+/// The sink of the pins: called with the case, the field's id, the steps and the hash.
+type Sink<'a> = &'a mut (dyn FnMut(&str, &str, u32, u64) + Send);
+
+/// A case of a field alone: set 10 in `mode` at `um` with the fields and options it steps.
+struct Case {
+    /// The case's name after its device, `trees-1000`.
+    tail: &'static str,
+    /// `trees` or `beads`.
+    mode: &'static str,
+    /// The voxel edge in um.
+    um: f64,
+    /// Whether the flow is that of the frozen references (the terminals drain,
+    /// [`set_10_recorded_flow_at`]).
+    recorded: bool,
+    /// The fields; `None` for the study's field.
+    fields: Option<Vec<FieldSpec>>,
+    /// The options.
+    options: VoxelOptions,
+}
+
+/// The inflow tags of `mode`.
+fn tags(mode: &str) -> [&'static str; 2] {
+    match mode {
+        "trees" => ["A_root", "P_root"],
+        _ => ["A_terminal", "P_terminal"],
+    }
+}
+
+/// The cases of both devices: the shipped field at 1000 and 400 um, `six_fields()` at 400 um, the
+/// fields that do not diffuse in both modes and on the draining chain.
+fn cases() -> Vec<Case> {
+    let shipped = |tail, mode, um| Case {
+        tail,
+        mode,
+        um,
+        recorded: false,
+        fields: None,
+        options: VoxelOptions::default(),
+    };
+    let with = |tail, mode, recorded, fields: Vec<FieldSpec>| Case {
+        tail,
+        mode,
+        um: 400.0,
+        recorded,
+        options: six_options(&fields, tags(mode)),
+        fields: Some(fields),
+    };
+    vec![
+        shipped("trees-1000", "trees", 1000.0),
+        shipped("beads-1000", "beads", 1000.0),
+        shipped("trees-400", "trees", 400.0),
+        shipped("beads-400", "beads", 400.0),
+        with("six-trees-400", "trees", false, six_fields()),
+        with("six-beads-400", "beads", false, six_fields()),
+        with("still-beads-400", "beads", false, six_fields_still()),
+        with("still-trees-400", "trees", false, six_fields_still()),
+        with("still-chain-400", "trees", true, six_fields_still()),
+    ]
+}
+
+/// `f` on a pool of `threads` threads.
+fn on_threads<T: Send>(threads: usize, f: impl FnOnce() -> T + Send) -> T {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .unwrap()
+        .install(f)
+}
+
+/// The hash of `transport`'s results.
+fn hash_of(transport: &Transport) -> u64 {
+    let fixed = voxel::testing::fixed_amounts(transport)
+        .unwrap()
+        .map(|(_, amounts)| amounts);
+    pin_hash(
+        &transport.state().unwrap(),
+        fixed.as_deref(),
+        &transport.boundary().unwrap(),
+    )
+}
+
+/// Steps `transport` to each of [`STEPS`] and gives the hash after each to `sink`.
+fn step_and_pin(transport: &mut Transport, case: &str, sink: Sink) {
+    for n in STEPS {
+        transport.advance(f64::from(n) * DT).unwrap();
+        assert_eq!(transport.steps(), u64::from(n));
+        sink(case, transport.field(), n, hash_of(transport));
+    }
+}
+
+/// The problem, flow and the study's field of `case`.
+fn flow_of(case: &Case) -> (PerfusionProblem, PerfusionSolution, FieldSpec) {
+    match case.recorded {
+        true => set_10_recorded_flow_at(case.mode, case.um),
+        false => set_10_flow_on(case.mode, case.um, THREADS),
+    }
+}
+
+/// Every field of `case` alone on the CPU after each of [`STEPS`].
+fn cpu_case(case: &Case, sink: Sink) {
+    let (problem, flow, shipped) = flow_of(case);
+    let fields = case.fields.clone().unwrap_or(vec![shipped]);
+    let name = format!("cpu-{}", case.tail);
+    for field in &fields {
+        let plan = plan_at(&problem, &flow, field, &case.options, DT);
+        let mut transport = Transport::new(plan, THREADS).unwrap();
+        step_and_pin(&mut transport, &name, sink);
+    }
+}
+
+/// Every field of `case` alone on `dev` in `precision` after each of [`STEPS`], on flows built
+/// once.
+fn gpu_case(case: &Case, dev: &CudaDevice, precision: Precision, sink: Sink) {
+    let (problem, flow, shipped) = flow_of(case);
+    let fields = case.fields.clone().unwrap_or(vec![shipped]);
+    let name = format!("gpu-{}-{}", precision_name(precision), case.tail);
+    on_threads(THREADS, || {
+        let perfusion = DevicePerfusion::upload(&problem, &flow, dev)
+            .unwrap()
+            .with_precision(precision);
+        let flows = DeviceFlows::build(&problem, perfusion, dev, VoxelWellLinks::Table).unwrap();
+        for field in &fields {
+            let mut transport =
+                Transport::on_device(&flows, &problem, field, &case.options, DT, precision)
+                    .unwrap();
+            step_and_pin(&mut transport, &name, sink);
+        }
+    });
+}
+
+/// The name of `precision` in a case.
+fn precision_name(precision: Precision) -> &'static str {
+    match precision {
+        Precision::Single => "single",
+        Precision::Double => "double",
+    }
+}
+
+/// The CPU's cases and runs, and the hash of the storage.
+fn cpu_pins(sink: Sink) -> u64 {
+    for case in cases() {
+        cpu_case(&case, sink);
+    }
+    for run in RUNS {
+        run_case("cpu", run, sink);
+    }
+    storage_hash()
+}
+
+/// The hash of every cell's storage of set 10 trees at 400 um, porosity 0.15.
+fn storage_hash() -> u64 {
+    let (problem, flow, field) = set_10_flow_at("trees", 400.0);
+    assert_eq!(field.porosity, contracts::Coefficient::Constant(0.15));
+    let plan = plan_at(&problem, &flow, &field, &VoxelOptions::default(), DT);
+    common::fnv1a(0xcbf2_9ce4_8422_2325, plan.storage())
+}
+
+/// The CUDA cases of `precision` (and in single the trees at 200 um) and the runs on `dev`.
+fn gpu_pins(dev: &CudaDevice, precision: Precision, sink: Sink) {
+    for case in cases() {
+        gpu_case(&case, dev, precision, sink);
+    }
+    if precision == Precision::Single {
+        let case = Case {
+            tail: "trees-200",
+            mode: "trees",
+            um: 200.0,
+            recorded: false,
+            fields: None,
+            options: VoxelOptions::default(),
+        };
+        gpu_case(&case, dev, precision, sink);
+    }
+    for run in RUNS {
+        run_case(&format!("gpu-{}", precision_name(precision)), run, sink);
+    }
+}
+
+/// The study of the run `run` in `dir` for `precision`, and the ids of the fields it pins.
+fn run_study(dir: &Path, run: &str, precision: &str) -> (PathBuf, Vec<String>) {
+    let short = |study: &mut Value| {
+        study["time"]["end"] = Value::from(RUN_END);
+        study["time"]["outputs"] = json!([0.0, RUN_END]);
+        study["voxel"]["precision"] = Value::from(precision);
+        study["voxel"].as_object_mut().unwrap().remove("images");
+        // The grid of 1000 um has two levels: the shipped MRI level 2 is past its coarsest.
+        study["voxel"]["mri"]["level"] = Value::from(1);
+    };
+    let ids = |study: &Value| -> Vec<String> {
+        (study["fields"].as_array().unwrap().iter())
+            .map(|f| f["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let mut fields = Vec::new();
+    let path = match run {
+        "ged-cells-1000" | "ged-bile-1000" => {
+            let name = match run {
+                "ged-cells-1000" => "vessels_10_ged_trees_cells",
+                _ => "vessels_10_ged_trees_bile",
+            };
+            studies::shipped_named_study(dir, name, 1000.0, |study| {
+                short(study);
+                fields = ids(study);
+            })
+        }
+        "linked-six-1000" => {
+            studies::shipped_named_study(dir, "vessels_10_ged_trees_cells", 1000.0, |study| {
+                short(study);
+                let six = six_fields();
+                let added = &six[1..];
+                for field in added {
+                    let mut field = serde_json::to_value(field).unwrap();
+                    // A study refuses a diffusion of 0 (only the transport's API takes it): f4
+                    // diffuses 1e-6 um^2/s in the run.
+                    if field["diffusion"] == 0.0 {
+                        field["diffusion"] = Value::from(1e-6);
+                    }
+                    study["fields"].as_array_mut().unwrap().push(field);
+                }
+                let inflow = six_inflow(added, tags("trees"));
+                study["voxel"]["inflow"] = serde_json::to_value(inflow).unwrap();
+                fields = ids(study);
+            })
+        }
+        "spt-lobule" => {
+            let source = lobule_study(dir, "spt_batched.study.json", |study| {
+                study["time"]["end"] = Value::from(240.0);
+                study["time"]["outputs"] = json!([0.0, 240.0]);
+            });
+            let study = Study::load(&source).unwrap();
+            let scene = Scene::load(&study.scene).unwrap();
+            let mapped = lobule_voxel_study(&study, &scene, 10.0).unwrap().study;
+            let mut text = serde_json::to_value(&mapped).unwrap();
+            text["voxel"]["precision"] = Value::from(precision);
+            // The cells' tolerance single precision can hold, on every device alike.
+            text["cells"]["rtol"] = Value::from(1e-4);
+            fields = ids(&text);
+            let path = dir.join("mapped.study.json");
+            std::fs::write(&path, text.to_string()).unwrap();
+            path
+        }
+        run => panic!("no run {run}"),
+    };
+    (path, fields)
+}
+
+/// The level 0 of the image `field` of the store in `out` at its last output.
+fn last_level_0(out: &Path, field: &str) -> Vec<f32> {
+    let storage = Arc::new(FilesystemStore::new(out.join(RESULT_STORE)).unwrap());
+    let array = Array::open(storage, &format!("/fields/{field}/0")).unwrap();
+    let values: Vec<f32> = array.retrieve_array_subset(&array.subset_all()).unwrap();
+    let outputs = array.shape()[0] as usize;
+    assert!(outputs >= 2, "{field}: {outputs} outputs");
+    let each = values.len() / outputs;
+    values[each * (outputs - 1)..].to_vec()
+}
+
+/// The run `run_name` on `dev` (`cpu`, `gpu-single` or `gpu-double`): each field's level 0 at the
+/// last output, from the store, pinned with 0 steps.
+fn run_case(dev: &str, run_name: &str, sink: Sink) {
+    let precision = if dev == "gpu-single" {
+        "single"
+    } else {
+        "double"
+    };
+    let dir = studies::scratch("batch_pins", &format!("{dev}-{run_name}"));
+    let (study, fields) = run_study(&dir, run_name, precision);
+    let device = match dev {
+        "cpu" => DeviceChoice::Cpu,
+        _ => DeviceChoice::Cuda,
+    };
+    let out = dir.join("out");
+    run(&study, &out, &RunOptions::new(device, Some(THREADS))).unwrap();
+    let case = format!("run-{dev}-{run_name}");
+    for field in fields {
+        sink(&case, &field, 0, level_hash(&last_level_0(&out, &field)));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Asserts a pin against [`PINS`].
+fn check(case: &str, field: &str, steps: u32, hash: u64) {
+    assert_eq!(
+        hash,
+        pin(case, field, steps),
+        "{case} {field} after {steps} steps"
+    );
+}
+
+#[test]
+#[ignore = "prints the table of pins to paste into common::fields::PINS"]
+fn capture_today_s_pins() {
+    let print = &mut |case: &str, field: &str, steps: u32, hash: u64| {
+        println!("(\"{case}\", \"{field}\", {steps}, {hash:#018x}),");
+    };
+    let storage = cpu_pins(print);
+    println!("STORAGE_PIN {storage:#018x}");
+    let Some(dev) = cuda_or_skip() else { return };
+    let _shared = voxel::testing::device_shared();
+    for precision in [Precision::Double, Precision::Single] {
+        gpu_pins(&dev, precision, print);
+    }
+}
+
+#[test]
+fn today_s_bits_per_field_are_pinned() {
+    assert!(!PINS.is_empty(), "the table of pins is empty");
+    let storage = cpu_pins(&mut check);
+    assert_eq!(
+        storage, STORAGE_PIN,
+        "the storage of set 10 trees at 400 um"
+    );
+}
+
+#[test]
+fn cuda_today_s_bits_per_field_are_pinned() {
+    let Some(dev) = cuda_or_skip() else { return };
+    let _shared = voxel::testing::device_shared();
+    for precision in [Precision::Double, Precision::Single] {
+        gpu_pins(&dev, precision, &mut check);
+    }
+}
