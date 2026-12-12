@@ -4,7 +4,7 @@
 //! studies at their last output. `capture_today_s_pins` prints the table `common::fields::PINS`
 //! holds; every later task of the batched transport proves its lanes equal these pins.
 //!
-//! The CUDA tests skip where no device opens, and fail where `SLIDESIM_REQUIRE_CUDA=1`
+//! The CUDA tests skip where no device opens, and fail where `VOXSTRATA_REQUIRE_CUDA=1`
 //! ([`voxel::testing::cuda_or_skip`]).
 
 use std::path::{Path, PathBuf};
@@ -334,7 +334,7 @@ fn run_case(dev: &str, run_name: &str, sink: Sink) -> Value {
     // The record's runtimes name the batches in the order of the summary's.
     let root = out.join(RESULT_STORE).join("zarr.json");
     let root: Value = serde_json::from_str(&std::fs::read_to_string(root).unwrap()).unwrap();
-    let runtimes = &root["attributes"]["slidesim"]["provenance"]["runtimes"];
+    let runtimes = &root["attributes"]["voxstrata"]["provenance"]["runtimes"];
     let fields_of = |batches: &Value| -> Vec<Value> {
         (batches.as_array().unwrap().iter())
             .map(|b| b["fields"].clone())
