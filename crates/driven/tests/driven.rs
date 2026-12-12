@@ -2,8 +2,8 @@
 //! links, the history, the distance, the safety ratio, the verdict and bf16.
 
 use driven::{
-    Before, Coefficients, Limits, Verdict, bf16, coefficients, distance, drive, history, limits,
-    release_only, safety_ratio, set_limits, verdict,
+    Before, Coefficients, Limits, Verdict, beyond_rounding, bf16, coefficients, distance, drive,
+    history, limits, release_only, safety_ratio, set_limits, verdict,
 };
 
 /// The coefficients of a pass, with the slope it keeps.
@@ -23,21 +23,51 @@ fn coefficients_and_slope(
 
 #[test]
 fn the_drive_ends_at_m1_with_the_mean_mbar() {
-    let d = drive(1.0, 2.0, 1.25, 10.0);
+    let d = drive(2.0, 1.25, 10.0, 2.0);
     assert_eq!((d.start, d.slope, d.mean), (0.5, 0.15, 1.25));
     assert!(!d.clamped);
     // The start would be -1: the path runs from 0 to 2 mbar.
-    let d = drive(1.0, 3.0, 1.0, 10.0);
+    let d = drive(3.0, 1.0, 10.0, 3.0);
     assert_eq!((d.start, d.slope), (0.0, 0.2));
     assert_eq!(d.mean, 1.0);
     // A time mean below zero beyond the rounding is clamped and counted.
-    let d = drive(1.0, 1.0, -1e-9, 1.0);
+    let d = drive(1.0, -1e-9, 1.0, 1.0);
     assert!(d.clamped);
     assert_eq!((d.start, d.slope, d.mean), (0.0, 0.0, 0.0));
     // Within the rounding it is set to zero, not counted.
-    let d = drive(1.0, 1.0, -1e-13, 1.0);
+    let d = drive(1.0, -1e-13, 1.0, 1.0);
     assert!(!d.clamped);
     assert_eq!(d.mean, 0.0);
+}
+
+/// An element which a remainder emptied and which then stays empty (a dead end, no flow refills
+/// it): its means sit below zero by the rounding of what it held before the remainder (2.6e-16 of
+/// it at most on the finite elements, measured). Counted against that scale, as the finite
+/// elements keep it from step to step, no clamp counts: neither the mean at the start of the next
+/// step nor its time mean, though both ends are 0 once clamped. Against the clamped values (scale
+/// 0) every such rounding would count; a real negative value counts against either.
+#[test]
+fn an_emptied_element_that_stays_empty_counts_no_clamp() {
+    // What the element held before the remainder emptied it (mM), and its values after.
+    let held = 4.4e-9;
+    let (start, end, time_mean) = (-8.3e-25, 0.0, -4.1e-25);
+    // The mean at the start of the next step, against what the element held.
+    assert!(!beyond_rounding(start, held));
+    // Its drive: both ends clamped at 0, the scale still what the element held.
+    let scale = held.max(end);
+    let d = drive(end, time_mean, 5.0, scale);
+    assert!(!d.clamped);
+    assert_eq!((d.start, d.slope, d.mean), (0.0, 0.0, 0.0));
+    // The steps after, while it stays empty: the same scale, no count.
+    for _ in 0..3 {
+        assert!(!drive(end, time_mean, 5.0, scale).clamped);
+    }
+    // Against the clamped values every rounding would count.
+    assert!(beyond_rounding(start, 0.0));
+    assert!(drive(end, time_mean, 5.0, 0.0).clamped);
+    // A real negative value counts against either scale.
+    assert!(beyond_rounding(-1e-9 * held, held));
+    assert!(drive(end, -1e-9 * held, 5.0, scale).clamped);
 }
 
 #[test]

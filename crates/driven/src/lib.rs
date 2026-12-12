@@ -45,11 +45,8 @@ pub const SAFE_PASSES: usize = 20;
 /// The relative difference of the means of two passes above which their secant is taken.
 const SECANT_SPREAD: f64 = 1e-3;
 
-/// A value of the blood below zero by more than this, relative to the value it was computed
-/// from, is counted as clamped; within it, it is rounding. For the drive, the time mean against
-/// the larger of the values at the ends ([`Drive::clamped`]); for the finite elements, a mean at
-/// the start of a step against the element's mean before the remainder of the step before (a
-/// remainder which empties an element leaves its mean below zero by rounding).
+/// A value of the blood below zero by more than this, relative to the values it was computed
+/// from, is counted as clamped; within it, it is rounding ([`beyond_rounding`]).
 pub const CLAMP_ROUNDING: f64 = 1e-12;
 
 /// The limits of the passes of the driven coupling: [`MAX_PASSES`], [`SAFE_PASSES`] and
@@ -116,19 +113,34 @@ pub struct Drive {
     pub clamped: bool,
 }
 
-/// The drive of a cell over a step of length `h` whose blood has the value `m0` at its start, `m1`
-/// at its end and the time mean `mbar` (as the transport integrated it): the linear path of the
-/// mean `mbar` which ends at `m1`, from `2 mbar - m1`, or from 0 to `2 mbar` where that start would
-/// be below zero; never negative.
+/// Whether a value of the blood below zero is beyond the rounding of `scale`, the magnitude of
+/// the values it was computed from: `value < -CLAMP_ROUNDING scale`. A clamp of such a value at
+/// zero is counted; a clamp within it is rounding and is not. With `scale` 0, every value below
+/// zero is beyond it.
 ///
-/// A time mean below zero is set to zero; below `-1e-12 max(m0, m1)` it is counted
-/// ([`Drive::clamped`]), a guard which never fires while the transport keeps the field
-/// non-negative.
-pub fn drive(m0: f64, m1: f64, mbar: f64, h: f64) -> Drive {
+/// The scale is that of the values before any clamp at zero, never a clamped value: a remainder
+/// which empties an element (or a voxel) leaves its values below zero by the rounding of what it
+/// held, and its scale is what it held before the remainder, also in the steps after it while it
+/// stays empty.
+pub fn beyond_rounding(value: f64, scale: f64) -> bool {
+    value < -CLAMP_ROUNDING * scale
+}
+
+/// The drive of a cell over a step of length `h` whose blood has the value `m1` at its end and
+/// the time mean `mbar` (as the transport integrated it): the linear path of the mean `mbar`
+/// which ends at `m1`, from `2 mbar - m1`, or from 0 to `2 mbar` where that start would be below
+/// zero; never negative.
+///
+/// A time mean below zero is set to zero, and counted ([`Drive::clamped`]) where it is
+/// [`beyond_rounding`] of `scale`: the magnitude of the values the time mean was computed from,
+/// the larger of those at the ends of the step before any clamp at zero (for a value at the start
+/// which a remainder left below zero, what the element held before that remainder). A guard which
+/// never fires while the transport keeps the field non-negative.
+pub fn drive(m1: f64, mbar: f64, h: f64, scale: f64) -> Drive {
     let mut clamped = false;
     let mut mbar = mbar;
     if mbar < 0.0 {
-        clamped = mbar < -CLAMP_ROUNDING * m0.max(m1);
+        clamped = beyond_rounding(mbar, scale);
         mbar = 0.0;
     }
     let start = 2.0 * mbar - m1;

@@ -349,6 +349,7 @@ filter = """
                                   | test(=driven_conservation_on_generated_lobule) \
                                   | test(=driven_non_negative_3d) \
                                   | test(=reference_finds_a_safe_pass) \
+                                  | test(=a_remainder_that_empties_an_element_counts_no_clamped_drive) \
                                   | test(=channel_parallel_tube) | test(=driven_non_negative))) \
 | binary_id(voxstrata::prism) \
 | (binary_id(pde::flow) & test(=conservative_velocity_order)) \
@@ -430,9 +431,11 @@ slow-timeout = { period = "120s", terminate-after = 8 }
 #   regimes, its parallel tube, its bytes on 1 and 4 threads on the generated lobule (80 s
 #   locally) and those of the transport alone on 1 to 4 threads (40 s locally), its runs alike on
 #   the toy lobule on 3 and on 4 processes (10 s each locally), its runs on the
-#   coarse lobule (20 to 40 s each) and the builds of the summary on the generated lobule (12 s
-#   locally; its conservation, front, outputs and errors stay, on the toy lobule and on the tiny
-#   3D lobule, 6 to 8 s each locally; its non-negativity there, 13 to 25 s, does not).
+#   coarse lobule (20 to 40 s each), the builds of the summary on the generated lobule (12 s
+#   locally) and the release-only SPT model's runs there, a release into empty blood and a
+#   remainder that empties elements (22 s and 40 s on hu-gpu; its conservation, front, outputs
+#   and errors stay, on the toy lobule and on the tiny 3D lobule, 6 to 8 s each locally; its
+#   non-negativity there, 13 to 25 s, does not).
 # - the exit of 80 processes as a pool's thread which loaded kernels ends (voxel's exit_cuda, 20 s
 #   on an RTX 4090; without a GPU it skips).
 # - the stores of the tiny 3D lobule on 1 and 2 processes, as meshed and refined once (12 s and
@@ -493,6 +496,8 @@ not (
                                    | test(=reference_finds_a_safe_pass) \
                                    | test(=remainder_never_takes_more_than_the_element_holds) \
                                    | test(=summary_reports_builds_by_reason) \
+                                   | test(=a_release_into_empty_blood_keeps_the_driven_coupling_finite) \
+                                   | test(=a_remainder_that_empties_an_element_counts_no_clamped_drive) \
                                    | test(=driven_bitwise_across_threads) \
                                    | test(=transport_bitwise_across_threads) \
                                    | test(/^runs_on_[a-z]+_processes_are_reproducible$/)))

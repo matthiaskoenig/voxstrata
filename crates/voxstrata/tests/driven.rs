@@ -608,6 +608,12 @@ fn a_remainder_that_empties_an_element_counts_no_clamped_drive() {
     eprintln!("{cells}");
     assert_totals_finite(&summary);
     // The case: the remainder emptied elements at 140 s, their means below zero by rounding.
+    // This premise rests on rounding: the emptying's nodal update `u + (increase - u share) /
+    // lumped` lands 1067 means at most an ulp below zero here (x86-64, PETSc 3.26.1 of
+    // deps/versions.env). Another platform, compiler or PETSc may round them to 0 or above, so
+    // that no element is below zero and this fails while the count below would hold vacuously.
+    // Then find the case again (log the means `means()` clamps, at another time or split step)
+    // and move the output and this assertion there; do not drop the assertion.
     let blood = vtu_array(&out.join("cells_2.vtu"), "P_ext");
     let (lowest, highest) = blood
         .iter()

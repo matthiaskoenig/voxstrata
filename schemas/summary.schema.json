@@ -114,7 +114,7 @@
           "description": "The step attempts of a process ([`Attempts`])."
         },
         "clamped_drives": {
-          "description": "The means of the fields below zero beyond rounding (1e-12 of the values they come from)\nwhich the driven coupling clamped at zero for the drive of the cells (a last guard: the\ntransport keeps the fields non-negative).",
+          "description": "The means of the fields below zero beyond rounding (1e-12 of the values they come from;\nthe means at the end of a pass at any value below zero) which the driven coupling clamped\nat zero for the drive of the cells (a last guard: the transport keeps the fields\nnon-negative).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"

@@ -153,14 +153,16 @@ step `[t0, t1]` of length `h` (equal steps of at most `cells.split_step`, ending
    `max(|cbar_i|, |cbar0_i|) V_i > a_i` (`cbar0_i` the mean of the pass before, `a_i` the floor of
    step 4), and where its slope `b_i / h` is finite; the relaxation only where both its
    coefficients are finite, and the chord only where it is finite; otherwise the slope stays and
-   the chord (or nothing) is taken. Its reason: cells which release into a field near zero by an
-   export which does not read it (the bile study in the voxel engine's spike of this coupling)
-   gave a secant from means 2e-13 mM apart with `b_i` 1.5e308 and `b_i / h` infinite, and the
-   infinite coefficients took the field to NaN. A secant from a blood that holds less than
-   the cells resolve measures their tolerance, not their slope. On the finite elements no run of
-   the tests reached the overflow (a release that does not read the blood has no secant: its
-   exchange is the same in every pass); the floor fires in the tests whose blood starts at zero,
-   and moves their totals by at most 2.8e-6 relative
+   the chord (or nothing) is taken. Its reason: in the voxel engine's spike of this coupling (the
+   bile study), cells released into a field near zero by an export which does not read it, while
+   their other links changed what they read between passes, so that the release changed too:
+   a secant from means 2e-13 mM apart gave `b_i` 1.5e308 and `b_i / h` infinite, and the
+   infinite coefficients took the field to NaN. A secant from a blood that holds less than the
+   cells resolve measures their tolerance, not their slope. On the finite elements no run of the
+   tests reached the overflow: a release that does not read the blood is the same in every pass
+   where nothing else the cells read changes, so its secant is 0 and none is taken (the SPT
+   model with the release-only export, whose S stays 0). The floor fires in the tests whose blood
+   starts at zero, and moves their totals by at most 2.8e-6 relative
    (`remainder_never_takes_more_than_the_element_holds`; `front_arrival_from_zero_field` 1.3e-9,
    `driven_conservation` 4.4e-11).
 4. The coefficients are at their fixed point when `|E_i - P_i| <= ACCEPT_TOL max(|E_i|, G_i) + a_i`
@@ -196,10 +198,13 @@ of a step of `time.dt`, as `kappa_i V_i h m1`, apart by `kappa_i h V_i |m1 - m0|
 point. On the toy lobule that is 1.5 % of `G_i` at `time.dt`; on a channel of `k L / v` = 10 it
 took 33 passes and 5 halvings against 5 passes and none. The drive is the mean of the field,
 which the transport keeps non-negative; it and the time mean are clamped at zero as a last guard,
-and counted (`clamped_drives`) only below zero beyond rounding: by more than 1e-12
-(`driven::CLAMP_ROUNDING`) of the values it comes from, the larger of the ends for the time mean,
-the element's mean before the remainder of the step before for a mean at the start of a step.
-Below that it is the rounding of an element the remainder emptied: SPT with the release-only
+and counted (`clamped_drives`) only below zero beyond the rounding of the values it comes from
+(`driven::beyond_rounding`, by more than 1e-12 of them, `driven::CLAMP_ROUNDING`): a mean at the
+start of a step against the element's mean before the remainder of the step before, or, where the
+element then held nothing, against what it held last (an element which stays empty keeps that
+scale); the time mean against the larger of that and the ends. The means at the end of a pass,
+which the transport keeps non-negative, count at any value below zero (a scale of 0). Below the
+rounding it is that of an element the remainder emptied: SPT with the release-only
 export at split steps of 5 s empties 2783 elements at 140 s, 1067 of whose means are then below
 zero by at most 2.6e-16 of what they held, which a count of every value below zero counted as
 1067 clamped drives (`a_remainder_that_empties_an_element_counts_no_clamped_drive`). Counted so,
