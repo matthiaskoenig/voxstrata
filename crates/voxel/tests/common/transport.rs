@@ -15,7 +15,7 @@ use voxel::partition::Partition;
 use voxel::partition::emulate::PartedSweep;
 use voxel::perfusion::{self, PerfusionSolution};
 use voxel::transport::batch::Lanes;
-use voxel::transport::{PhasePlan, Transport, TransportPlan};
+use voxel::transport::{PhasePlan, Transport};
 use voxel::{Device, Fractions, Grid, PerfusionProblem, Root, VesselGraph, VoxelError};
 
 use super::MU;
@@ -123,16 +123,25 @@ pub fn tube_in(r_um: f64, dp: f64, across: usize) -> PerfusionProblem {
     }
 }
 
-/// The plan of `problem` and `flow` for `field` with `options` and the sweep's step `dt` s,
-/// built on one thread.
+/// A batch as the tests build it: the plan of its phase and its lanes ([`batch_at`]).
+pub type Batch = (Arc<PhasePlan>, Lanes);
+
+/// The batch of `field` alone through `problem` and `flow` with `options` at the sweep's step
+/// `dt` s ([`batch_at`]), its plan built on one thread.
 pub fn plan_at(
     problem: &PerfusionProblem,
     flow: &PerfusionSolution,
     field: &FieldSpec,
     options: &VoxelOptions,
     dt: f64,
-) -> TransportPlan {
-    on_one_thread(|| TransportPlan::new(problem, flow, field, options)?.with_step(dt)).unwrap()
+) -> Batch {
+    batch_at(problem, flow, &[field], options, dt)
+}
+
+/// The storage of each cell of the first lane of `batch` ([`PhasePlan::storages`]), on one
+/// thread.
+pub fn storage_of(batch: &Batch) -> Vec<f64> {
+    on_one_thread(|| batch.0.storages(batch.1.lanes[0].porosity))
 }
 
 /// The batch of `fields` (one phase and advection, in their order as its lanes) through `problem`
@@ -144,44 +153,42 @@ pub fn batch_at(
     fields: &[&FieldSpec],
     options: &VoxelOptions,
     dt: f64,
-) -> (Arc<PhasePlan>, Lanes) {
+) -> Batch {
     let phase = on_one_thread(|| PhasePlan::new(problem, flow, fields[0].advection)).unwrap();
     let lanes = Lanes::of(problem, fields, options, dt).unwrap();
     (Arc::new(phase), lanes)
 }
 
-/// The transport on the CPU on `threads` threads of the batch of one lane `plan` stands for
-/// ([`TransportPlan::into_batch`]).
-pub fn cpu_transport(plan: TransportPlan, threads: usize) -> Result<Transport, VoxelError> {
-    let (phase, lanes) = plan.into_batch();
+/// The transport on the CPU on `threads` threads of `batch` ([`Transport::new`]).
+pub fn cpu_transport(batch: Batch, threads: usize) -> Result<Transport, VoxelError> {
+    let (phase, lanes) = batch;
     Transport::new(phase, lanes, threads)
 }
 
 /// [`cpu_transport`] cut into the parts of `partition` ([`Transport::on_parts`]).
 pub fn parts_transport(
-    plan: TransportPlan,
+    batch: Batch,
     partition: &Partition,
     threads: usize,
 ) -> Result<Transport, VoxelError> {
-    let (phase, lanes) = plan.into_batch();
+    let (phase, lanes) = batch;
     Transport::on_parts(phase, lanes, partition, threads)
 }
 
-/// The sweep of the batch of one lane `plan` stands for cut by `partition`, emulated in
-/// `precision` ([`PartedSweep::new`]).
+/// The sweep of `batch` cut by `partition`, emulated in `precision` ([`PartedSweep::new`]).
 pub fn parted_sweep(
-    plan: &TransportPlan,
+    batch: &Batch,
     partition: &Partition,
     precision: Precision,
 ) -> Result<PartedSweep, VoxelError> {
-    let (phase, lanes) = plan.clone().into_batch();
+    let (phase, lanes) = batch.clone();
     PartedSweep::new(phase, lanes, partition, precision)
 }
 
 /// [`cpu_transport`] with the trees in one chain with the tissue
 /// ([`voxel::testing::transport_in_one_chain`]).
-pub fn one_chain_transport(plan: TransportPlan, threads: usize) -> Result<Transport, VoxelError> {
-    let (phase, lanes) = plan.into_batch();
+pub fn one_chain_transport(batch: Batch, threads: usize) -> Result<Transport, VoxelError> {
+    let (phase, lanes) = batch;
     voxel::testing::transport_in_one_chain(phase, lanes, threads)
 }
 

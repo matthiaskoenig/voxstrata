@@ -15,31 +15,39 @@ use voxel::reduce::{
 };
 use voxel::testing::sweep_parts;
 use voxel::transport::batch::Lanes;
-use voxel::transport::{Transport, TransportPlan};
+use voxel::transport::{PhasePlan, Transport};
 use voxel::{PerfusionProblem, VoxelError};
 
 mod common;
 
 use common::reference::{Case, DEFAULT_DT};
 use common::sweep::{
-    CHANNEL_UM, MULTIPLES, Other, at_multiple, channel_field, couplings, cpu, explicit_limit,
-    random_state, residual, source_channel,
+    CHANNEL_UM, MULTIPLES, Other, at_multiple, at_step, channel_field, couplings, cpu,
+    explicit_limit, random_state, residual, source_channel,
 };
 use common::transport::{
-    ONE, balance, cpu_transport, field, on_one_thread, parted_sweep, plan_at, set_10_flow,
-    set_10_flow_at, set_10_recorded_flow_at, tube,
+    Batch, ONE, balance, batch_at, cpu_transport, field, on_one_thread, parted_sweep, plan_at,
+    set_10_flow, set_10_flow_at, set_10_recorded_flow_at, storage_of, tube,
 };
 use common::{box_with_bead_faces, fnv1a};
 
-/// The plan of `field` through `problem` with its perfusion `flow` and `options`, built on one
-/// thread.
+/// The batch of `field` alone through `problem` with its perfusion `flow` and `options`, its plan
+/// built on one thread, without a step yet (NaN, which a transport refuses): [`at_step`] and
+/// [`at_multiple`] give it its step.
 fn plan_of(
     problem: &PerfusionProblem,
     flow: &PerfusionSolution,
     field: &FieldSpec,
     options: &VoxelOptions,
-) -> TransportPlan {
-    on_one_thread(|| TransportPlan::new(problem, flow, field, options)).unwrap()
+) -> Batch {
+    let (plan, lanes) = batch_at(problem, flow, &[field], options, 1.0);
+    (
+        plan,
+        Lanes {
+            dt: f64::NAN,
+            ..lanes
+        },
+    )
 }
 
 /// The options holding the concentration `c` mM at the inflow tags of set 10 in `mode`.
@@ -81,12 +89,12 @@ fn the_sweep_solves_the_backward_euler_upwind_system() {
             inflow.points = vec![[0.0, 0.2], [1000.0, 1.0]];
         }
         let plan = plan_of(&problem, &flow, &field, &options);
-        let couplings = couplings(&problem, &flow, &field, &plan);
+        let couplings = couplings(&problem, &flow, &field, &plan.0);
         for k in MULTIPLES {
             let plan = at_multiple(plan.clone(), k);
-            let dt = plan.dt();
+            let dt = plan.1.dt;
             let mut transport = cpu(plan.clone());
-            let u = random_state(plan.cells(), 7);
+            let u = random_state(plan.0.cells(), 7);
             transport.set_state(0, &u).unwrap();
             transport.advance(dt).unwrap();
             assert_eq!(transport.steps(), 1);
@@ -169,9 +177,9 @@ fn values_stay_within_the_initial_and_inflow_range_at_any_step() {
             let options = constant_inflow(mode, &field, inflow);
             let plan = plan_of(&problem, &flow, &field, &options);
             let initial = if inflow == 1.0 {
-                vec![1.0; plan.cells()]
+                vec![1.0; plan.0.cells()]
             } else {
-                random_state(plan.cells(), 11)
+                random_state(plan.0.cells(), 11)
             };
             for k in MULTIPLES {
                 let mut transport = cpu(at_multiple(plan.clone(), k));
@@ -298,7 +306,7 @@ fn the_front_through_a_tube_arrives_at_volume_over_flow_within_one_step() {
     let field = field(0.0, true, &["A_root"], 1.0);
     let plan = plan_of(&problem, &flow, &field, &VoxelOptions::default());
     let dt = transit / 20.0;
-    let mut transport = cpu(on_one_thread(|| plan.with_step(dt)).unwrap());
+    let mut transport = cpu(at_step(plan, dt));
     let outlet = problem.graph.terminals[0].node as usize;
     let mut curve = vec![(0.0, 0.0)];
     for n in 1..=40 {
@@ -326,18 +334,18 @@ fn without_advection_the_step_is_backward_euler_diffusion() {
     let (problem, flow, mut field) = set_10_flow("trees");
     field.advection = false;
     let plan = plan_of(&problem, &flow, &field, &VoxelOptions::default());
-    assert_eq!(plan.order().depth(), 1, "one wavefront");
-    let couplings = couplings(&problem, &flow, &field, &plan);
+    assert_eq!(plan.0.order().depth(), 1, "one wavefront");
+    let couplings = couplings(&problem, &flow, &field, &plan.0);
     for k in MULTIPLES {
         let plan = at_multiple(plan.clone(), k);
-        let dt = plan.dt();
-        let u = random_state(plan.cells(), 13);
+        let dt = plan.1.dt;
+        let u = random_state(plan.0.cells(), 13);
         let mut transport = cpu(plan.clone());
         transport.set_state(0, &u).unwrap();
         transport.advance(dt).unwrap();
         let next = transport.state(0).unwrap();
         let mut worst: f64 = 0.0;
-        for (c, &s) in plan.storage().iter().enumerate() {
+        for (c, &s) in storage_of(&plan).iter().enumerate() {
             let mut r = s * (next[c] - u[c]);
             let mut scale = u[c];
             for k in couplings[c].iter().filter(|k| k.d > 0.0) {
@@ -361,8 +369,8 @@ fn without_advection_the_step_is_backward_euler_diffusion() {
     // Without diffusion either, nothing changes a value: every bit kept.
     field.diffusion = Coefficient::Constant(0.0);
     let plan = plan_of(&problem, &flow, &field, &VoxelOptions::default());
-    let u = random_state(plan.cells(), 13);
-    let mut transport = cpu(on_one_thread(|| plan.with_step(1.0)).unwrap());
+    let u = random_state(plan.0.cells(), 13);
+    let mut transport = cpu(at_step(plan, 1.0));
     assert_eq!(transport.diffusion(0).unwrap(), None);
     transport.set_state(0, &u).unwrap();
     transport.advance(10.0).unwrap();
@@ -396,12 +404,12 @@ fn a_voxel_without_open_faces_keeps_its_value() {
     let flow = perfusion::solve(&problem, &ONE, Precision::Double, 1e-12).unwrap();
     let field = field(0.2, true, &["A_terminal", "P_terminal"], 1.0);
     let plan = plan_of(&problem, &flow, &field, &VoxelOptions::default());
-    let cell = plan.cell_of_voxel(centre).expect("the centre is a cell");
-    assert_eq!(plan.order().depth_of(cell), 0);
+    let cell = plan.0.cell_of_voxel(centre).expect("the centre is a cell");
+    assert_eq!(plan.0.order().depth_of(cell), 0);
     for k in [1.0, 10.0] {
         let mut transport = cpu(at_multiple(plan.clone(), k));
         let dt = transport.dt();
-        let mut u = vec![0.2; plan.cells()];
+        let mut u = vec![0.2; plan.0.cells()];
         u[cell] = 0.7;
         transport.set_state(0, &u).unwrap();
         transport.advance(10.0 * dt).unwrap();
@@ -429,19 +437,23 @@ fn boundaries_take_their_value_by_the_sign_of_their_flow() {
     let flow = perfusion::solve(&problem, &ONE, Precision::Double, 1e-12).unwrap();
     let field = field(0.5, true, &[], 0.0);
     let plan = plan_of(&problem, &flow, &field, &VoxelOptions::default());
-    let tags: Vec<&str> = plan.boundaries().iter().map(|b| b.tag.as_str()).collect();
+    let tags: Vec<&str> = plan.1.lanes[0]
+        .boundaries
+        .iter()
+        .map(|b| b.tag.as_str())
+        .collect();
     assert_eq!(tags, ["A_terminal", "P_terminal", "V_terminal"]);
     let grid = problem.grid;
     let beside: Vec<usize> = (0..grid.len())
         .filter(|&v| grid.ijk(v)[0] == 10)
-        .map(|v| plan.cell_of_voxel(v).unwrap())
+        .map(|v| plan.0.cell_of_voxel(v).unwrap())
         .collect();
     let steps: Vec<f64> = (MULTIPLES.iter())
         .map(|k| k * explicit_limit(&plan))
         .collect();
     eprintln!("steps {steps:?} s");
     for dt in steps {
-        let mut transport = cpu(on_one_thread(|| plan.clone().with_step(dt)).unwrap());
+        let mut transport = cpu(at_step(plan.clone(), dt));
         let start = transport.amounts(0).unwrap().tissue;
         let mut last = 0.5;
         for n in 1..=20 {
@@ -496,13 +508,13 @@ fn an_arterial_ball_voxel_above_its_node_feeds_the_node() {
                 .map(|(&v, &q)| (well, v as usize, q))
         })
         .expect("an arterial or portal ball voxel above its node");
-    let node = plan.tissue_cells() + well.node as usize;
-    let cell = plan.cell_of_voxel(voxel).unwrap();
-    let couplings = couplings(&problem, &flow, &field, &plan);
+    let node = plan.0.tissue_cells() + well.node as usize;
+    let cell = plan.0.cell_of_voxel(voxel).unwrap();
+    let couplings = couplings(&problem, &flow, &field, &plan.0);
     for k in MULTIPLES {
         let plan = at_multiple(plan.clone(), k);
-        let dt = plan.dt();
-        let mut u = vec![0.0; plan.cells()];
+        let dt = plan.1.dt;
+        let mut u = vec![0.0; plan.0.cells()];
         u[cell] = 1.0;
         let mut transport = cpu(plan.clone());
         transport.set_state(0, &u).unwrap();
@@ -518,7 +530,7 @@ fn an_arterial_ball_voxel_above_its_node_feeds_the_node() {
         }
         let own = -q * next[cell];
         assert!(own > 0.0, "{k} x: the voxel brought nothing");
-        let expected = dt * brought / (plan.storage()[node] + dt * q_in);
+        let expected = dt * brought / (storage_of(&plan)[node] + dt * q_in);
         let relative = (next[node] - expected).abs() / expected;
         eprintln!(
             "{k} x: the node {} of tree {:?} at {:.6e} mM, the voxel's share {:.4} of what came \
@@ -556,9 +568,9 @@ fn the_sweep_is_bitwise_alike_on_one_and_four_threads() {
         let (problem, flow, field) = set_10_flow(mode);
         let plan = plan_of(&problem, &flow, &field, &bolus(mode).options());
         let plan = at_multiple(plan, 10.0);
-        let dt = plan.dt();
+        let dt = plan.1.dt;
         // Wavefronts of hundreds of cells: their blocks of 64 run on all four threads.
-        let largest = plan.order().largest_wavefront();
+        let largest = plan.0.order().largest_wavefront();
         eprintln!("set 10 {mode}: the largest wavefront {largest} cells");
         assert!(
             largest > 500,
@@ -585,7 +597,7 @@ fn the_sweep_is_bitwise_alike_on_one_and_four_threads() {
 
 /// The plan of set 10 trees at 1000 um with the bolus at 10 times the explicit limit, and its
 /// transport on one thread.
-fn set_10_trees_bolus() -> (TransportPlan, Transport) {
+fn set_10_trees_bolus() -> (Batch, Transport) {
     let (problem, flow, field) = set_10_flow("trees");
     let plan = at_multiple(
         plan_of(&problem, &flow, &field, &bolus("trees").options()),
@@ -612,15 +624,15 @@ fn the_amounts_are_brick_sums_of_the_state() {
     // amounts the parts combined in the fixed tree: the shape that does not depend on a
     // partition.
     let (plan, mut transport) = set_10_trees_bolus();
-    transport.advance(20.0 * plan.dt()).unwrap();
+    transport.advance(20.0 * plan.1.dt).unwrap();
     let u = transport.state(0).unwrap();
-    let (storage, tissue) = (plan.storage(), plan.tissue_cells());
-    let nodes = plan.cells() - tissue;
+    let (storage, tissue) = (storage_of(&plan), plan.0.tissue_cells());
+    let nodes = plan.0.cells() - tissue;
     assert!(nodes > 0, "set 10 trees has nodes");
-    let dims = plan.sizes().dims;
+    let dims = plan.0.sizes().dims;
     let amount = |c: usize| storage[c] * u[c];
     let mut want: Vec<Neumaier> = (0..brick_count(dims) as u64)
-        .map(|b| brick_sum(dims, b, |v| plan.cell_of_voxel(v as usize).map(amount)))
+        .map(|b| brick_sum(dims, b, |v| plan.0.cell_of_voxel(v as usize).map(amount)))
         .collect();
     let bricks = want.len();
     want.extend(
@@ -658,9 +670,9 @@ fn the_continuity_is_brick_sums_over_the_steps() {
         10.0,
     );
     let mut transport = cpu_transport(plan.clone(), 1).unwrap();
-    let (d, tissue, dt) = (plan.continuity(), plan.tissue_cells(), plan.dt());
-    let nodes = plan.cells() - tissue;
-    let dims = plan.sizes().dims;
+    let (d, tissue, dt) = (plan.0.continuity(), plan.0.tissue_cells(), plan.1.dt);
+    let nodes = plan.0.cells() - tissue;
+    let dims = plan.0.sizes().dims;
     let grid_bricks = brick_count(dims);
     let mut sums = vec![Neumaier::default(); grid_bricks + chunks(nodes)];
     for _ in 0..20 {
@@ -673,7 +685,7 @@ fn the_continuity_is_brick_sums_over_the_steps() {
         let (bricks, chunks) = sums.split_at_mut(grid_bricks);
         for (b, sum) in bricks.iter_mut().enumerate() {
             sum.merge(brick_sum(dims, b as u64, |v| {
-                (plan.cell_of_voxel(v as usize)).map(|c| h * d[c] * u[c])
+                (plan.0.cell_of_voxel(v as usize)).map(|c| h * d[c] * u[c])
             }));
         }
         for (k, sum) in chunks.iter_mut().enumerate() {
@@ -721,7 +733,7 @@ fn without_sources_the_sweep_keeps_its_bits() {
             "{mode}: a perfusion without sources"
         );
         let plan = plan_of(&problem, &flow, &field, &bolus(mode).options());
-        let plan = on_one_thread(|| plan.with_step(DEFAULT_DT)).unwrap();
+        let plan = at_step(plan, DEFAULT_DT);
         let mut transport = cpu(plan);
         transport.advance(40.0 * DEFAULT_DT).unwrap();
         assert_eq!(transport.steps(), 40);
@@ -747,8 +759,8 @@ fn assert_the_steady_channel(rate: f64) {
         &channel_field(0.0),
         &VoxelOptions::default(),
     );
-    let dt = plan.storage()[0] / q0;
-    let mut transport = cpu(on_one_thread(|| plan.with_step(dt)).unwrap());
+    let dt = storage_of(&plan)[0] / q0;
+    let mut transport = cpu(at_step(plan, dt));
     transport.advance((200 * n) as f64 * dt).unwrap();
     assert_eq!(transport.steps(), 200 * n as u64);
     let state = transport.state(0).unwrap();
@@ -791,7 +803,7 @@ fn mass_balance_closes_with_sources_to_1e_12_at_any_step() {
             &channel_field(300.0),
             &VoxelOptions::default(),
         );
-        let drift = plan.continuity_rate();
+        let drift = plan.0.continuity_rate(plan.1.lanes[0].porosity);
         assert!(
             drift <= 1e-12,
             "the source {rate} per s: continuity {drift:e} per s"
@@ -799,7 +811,7 @@ fn mass_balance_closes_with_sources_to_1e_12_at_any_step() {
         for k in MULTIPLES {
             let mut transport = cpu(at_multiple(plan.clone(), k));
             transport
-                .set_state(0, &random_state(plan.cells(), 13))
+                .set_state(0, &random_state(plan.0.cells(), 13))
                 .unwrap();
             let dt = transport.dt();
             let start = transport.amounts(0).unwrap();
@@ -841,7 +853,7 @@ fn a_zero_source_keeps_the_bits_of_none() {
             &channel_field(300.0),
             &VoxelOptions::default(),
         );
-        let plan = on_one_thread(|| plan.with_step(5.0)).unwrap();
+        let plan = at_step(plan, 5.0);
         let mut transport = cpu(plan);
         transport
             .set_state(0, &random_state(transport.cells(), 17))
@@ -876,8 +888,8 @@ fn a_cell_whose_sink_exceeds_its_inflow_is_refused_naming_the_voxel() {
         &channel_field(300.0),
         &VoxelOptions::default(),
     );
-    assert_eq!(plan.storage()[0], 1.5e5);
-    let error = on_one_thread(|| plan.clone().with_step(1.0)).unwrap_err();
+    assert_eq!(storage_of(&plan)[0], 1.5e5);
+    let error = cpu_transport(at_step(plan.clone(), 1.0), 1).unwrap_err();
     let message = error.to_string();
     eprintln!("{message}");
     assert!(matches!(error, VoxelError::Contract(_)), "{message}");
@@ -891,7 +903,7 @@ fn a_cell_whose_sink_exceeds_its_inflow_is_refused_naming_the_voxel() {
     // At 0.5 s `S + dt q_out` is 5e4 um^3: the step is taken, the cells concentrate their agent
     // and stay positive, and the balance closes with the sink the flows do not carry in the
     // continuity's amount.
-    let mut transport = cpu(on_one_thread(|| plan.with_step(0.5)).unwrap());
+    let mut transport = cpu(at_step(plan, 0.5));
     transport.set_state(0, &[0.5; 3]).unwrap();
     let start = transport.amounts(0).unwrap().tissue;
     transport.advance(2.0).unwrap();
@@ -902,11 +914,11 @@ fn a_cell_whose_sink_exceeds_its_inflow_is_refused_naming_the_voxel() {
 }
 
 #[test]
-fn a_step_with_step_refuses_is_refused_by_a_batch_naming_the_field() {
+fn a_lane_whose_sink_exceeds_its_inflow_is_refused_by_its_batch_naming_the_field() {
     // Ruling B-o: a batch checks each lane's sinks at the lanes' step. At 1 s the channel's sink
-    // of 2e5 um^3/s exceeds a porosity of 0.15's storage of 1.5e5 um^3, which with_step refuses;
-    // a porosity of 0.5 stores 5e5 um^3 and carries it. Beside such a lane the field of 0.15 is
-    // refused with today's message, its field named.
+    // of 2e5 um^3/s exceeds a porosity of 0.15's storage of 1.5e5 um^3, which its batch refuses
+    // naming the field; a porosity of 0.5 stores 5e5 um^3 and carries it. Beside such a lane the
+    // field of 0.15 is refused with the same message.
     let (problem, mut flow) = source_channel(3, 0.0, 0.0);
     flow.volume_source = Some(VolumeSource {
         rate_per_s: -0.2,
@@ -917,23 +929,20 @@ fn a_step_with_step_refuses_is_refused_by_a_batch_naming_the_field() {
     let mut roomy = channel_field(300.0);
     roomy.id = "roomy".into();
     roomy.porosity = Coefficient::Constant(0.5);
-    let plan = plan_of(&problem, &flow, &short, &options);
-    let refused = on_one_thread(|| plan.clone().with_step(1.0)).unwrap_err();
+    let (phase, _) = plan_of(&problem, &flow, &short, &options);
+    let batch = |fields: &[&FieldSpec]| {
+        let lanes = Lanes::of(&problem, fields, &options, 1.0).unwrap();
+        Transport::new(Arc::clone(&phase), lanes, 1)
+    };
+    let refused = batch(&[&short]).unwrap_err();
+    assert!(matches!(refused, VoxelError::Contract(_)), "{refused}");
     let refused = refused.to_string();
     assert!(
         refused.contains(&format!("field '{}'", short.id)),
         "{refused}"
     );
-    assert!(on_one_thread(|| plan_of(&problem, &flow, &roomy, &options).with_step(1.0)).is_ok());
-    let (phase, _) = plan.into_batch();
-    for fields in [vec![&short], vec![&roomy, &short]] {
-        let lanes = Lanes::of(&problem, &fields, &options, 1.0).unwrap();
-        let error = Transport::new(Arc::clone(&phase), lanes, 1).unwrap_err();
-        assert!(matches!(error, VoxelError::Contract(_)), "{error}");
-        assert_eq!(error.to_string(), refused);
-    }
-    let lanes = Lanes::of(&problem, &[&roomy], &options, 1.0).unwrap();
-    assert!(Transport::new(phase, lanes, 1).is_ok());
+    assert_eq!(batch(&[&roomy, &short]).unwrap_err().to_string(), refused);
+    assert!(batch(&[&roomy]).is_ok());
 }
 
 #[test]
@@ -947,7 +956,8 @@ fn a_volume_source_whose_bits_do_not_cover_the_voxels_is_refused() {
     });
     let field = channel_field(0.0);
     let options = VoxelOptions::default();
-    let error = on_one_thread(|| TransportPlan::new(&problem, &flow, &field, &options))
+    assert!(Lanes::of(&problem, &[&field], &options, 1.0).is_ok());
+    let error = on_one_thread(|| PhasePlan::new(&problem, &flow, field.advection))
         .unwrap_err()
         .to_string();
     assert!(
@@ -962,8 +972,8 @@ fn a_volume_source_whose_bits_do_not_cover_the_voxels_is_refused() {
     });
     let plan = plan_of(&problem, &flow, &field, &options);
     assert!(
-        plan.source().iter().all(|&q| q == 4.8e-6 * 1e6),
+        plan.0.source().iter().all(|&q| q == 4.8e-6 * 1e6),
         "{:?}",
-        plan.source()
+        plan.0.source()
     );
 }

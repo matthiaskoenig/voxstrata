@@ -380,7 +380,7 @@ fn a_run_s_store_holds_its_record_and_inputs() {
     assert_eq!(fields, ["ged"]);
     assert_eq!(
         runtimes.fields[0].steps_s,
-        summary.transport[0].timings.steps
+        summary.transport_batches[0].timings.steps
     );
     assert!(
         runtimes.host_peak_bytes.is_some_and(|b| b > 0),

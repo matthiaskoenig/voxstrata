@@ -20,7 +20,7 @@ use crate::wells::{link_flow_single, segment_count, weight};
 pub enum Upwind {
     /// The cell of this index: the tissue cells in the order of their voxels, then the nodes.
     Cell(u32),
-    /// The boundary of this index ([`crate::transport::TransportPlan::boundaries`]).
+    /// The boundary of this index ([`crate::transport::batch::Lane::boundaries`]).
     Boundary(u32),
 }
 

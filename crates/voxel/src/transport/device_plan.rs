@@ -1,7 +1,7 @@
 //! The transport's plan built on a CUDA device ([`DeviceFlows`]) from the perfusion's pressures
 //! and conductances, copied to the device after the solve ([`DevicePerfusion`]): the order of
 //! the implicit sweep, its slots and the arrays of each slot the sweep reads, shared by every
-//! field of a run, its bits those of the host's plan ([`super::TransportPlan`] and its
+//! field of a run, its bits those of the host's plan ([`super::PhasePlan`] and its
 //! [`super::SweepOrder`]), which stays the CPU's and the reference (`kernels/plan.cu`).
 //!
 //! The build runs in phases, each freeing what the next does not need:

@@ -276,7 +276,7 @@ pub(crate) trait DeviceTransport: std::fmt::Debug + Send + Sync {
     fn restart_once_a_step(&mut self);
 
     /// The first tissue cell, by the index of its voxel, whose sink its in-flow cannot carry at
-    /// the step `dt` s (`S_c + dt (q_in + Q_c) <= 0`, the host's `TransportPlan::with_step`): its
+    /// the step `dt` s (`S_c + dt (q_in + Q_c) <= 0`, the host's `PhasePlan::sinks_within`): its
     /// voxel, its in-flow and its source in um^3/s as the device holds them; `None` where every
     /// cell carries its sink, the flows have no source or the field is not advected. Checked on
     /// the device once per step longer than the flows' last one carried for the same storage.

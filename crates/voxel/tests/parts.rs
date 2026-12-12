@@ -9,7 +9,8 @@ use common::fields::{batch_order, pin, pin_hash, six_fields, six_options, tags};
 use common::reference::{Case, Perfused};
 use common::sweep::{cut, lane_results, random_state, results};
 use common::transport::{
-    batch_at, cpu_transport, field, one_chain_transport, parts_transport, plan_at, set_10_flow_on,
+    Batch, batch_at, cpu_transport, field, one_chain_transport, parts_transport, plan_at,
+    set_10_flow_on,
 };
 use contracts::{PERFUSION_RTOL, Precision, VoxelOptions, VoxelSweepOrder};
 use rayon::ThreadPoolBuilder;
@@ -19,7 +20,7 @@ use voxel::partition::passes::{PassCount, count_crossings};
 use voxel::partition::{Axis, Partition};
 use voxel::perfusion::{self, PerfusionSolution, VolumeSource};
 use voxel::transport::batch::Lanes;
-use voxel::transport::{PhasePlan, SweepOrder, Transport, TransportPlan};
+use voxel::transport::{PhasePlan, SweepOrder, Transport};
 use voxel::{Device, PerfusionProblem};
 
 /// The steps of the full test, of [`DT`] each: the first 5 s, while the bolus enters.
@@ -69,13 +70,13 @@ fn bounded(seconds: u64, body: impl FnOnce() + Send + 'static) {
 /// A box of 48 x 4 x 4 voxels of 100 um with bead faces and no tissue at x < 16, the field
 /// `V_terminal` of inflow 1 on it, cut into 3 cards along x: the problem's plan at [`DT`] and the
 /// partition, whose part 0 holds no tissue.
-fn box_with_an_empty_part() -> (TransportPlan, Partition) {
+fn box_with_an_empty_part() -> (Batch, Partition) {
     box_with_an_empty_part_and(None)
 }
 
 /// [`box_with_an_empty_part`] with the volume source `source` on its unchanged flows (so the
 /// continuity residual carries it).
-fn box_with_an_empty_part_and(source: Option<VolumeSource>) -> (TransportPlan, Partition) {
+fn box_with_an_empty_part_and(source: Option<VolumeSource>) -> (Batch, Partition) {
     let dims = [48, 4, 4];
     let mut problem = box_with_bead_faces(dims, 100.0, 0.0, 1.0);
     for v in 0..problem.grid.len() {
@@ -97,15 +98,13 @@ fn box_with_an_empty_part_and(source: Option<VolumeSource>) -> (TransportPlan, P
 
 /// Set 10 in `mode` at 400 um with the bolus of [`Case::options`]: the problem, its perfusion and
 /// the plan at [`DT`].
-fn set_10_bolus(mode: &'static str) -> (PerfusionProblem, PerfusionSolution, TransportPlan) {
+fn set_10_bolus(mode: &'static str) -> (PerfusionProblem, PerfusionSolution, Batch) {
     bolus_of(Perfused::new(&bolus_case(mode)))
 }
 
 /// [`set_10_bolus`] on the perfusion before the calibration of the trees study
 /// ([`Perfused::recorded`]), whose inflow terminals include some that drain the tissue.
-fn set_10_bolus_recorded(
-    mode: &'static str,
-) -> (PerfusionProblem, PerfusionSolution, TransportPlan) {
+fn set_10_bolus_recorded(mode: &'static str) -> (PerfusionProblem, PerfusionSolution, Batch) {
     bolus_of(Perfused::recorded(&bolus_case(mode)))
 }
 
@@ -119,7 +118,7 @@ fn bolus_case(mode: &'static str) -> Case {
 }
 
 /// The problem, perfusion and plan at the step [`DT`] of `perfused`.
-fn bolus_of(perfused: Perfused) -> (PerfusionProblem, PerfusionSolution, TransportPlan) {
+fn bolus_of(perfused: Perfused) -> (PerfusionProblem, PerfusionSolution, Batch) {
     let Perfused {
         case,
         problem,
@@ -171,7 +170,7 @@ fn stepped(mut transport: Transport, steps: usize) -> (Transport, Vec<u32>) {
 }
 
 /// The results of `plan` on the whole grid after `steps` steps ([`results`]).
-fn whole(plan: &TransportPlan, steps: usize) -> Vec<u64> {
+fn whole(plan: &Batch, steps: usize) -> Vec<u64> {
     let (transport, passes) = stepped(cpu_transport(plan.clone(), THREADS).unwrap(), steps);
     assert!(passes.iter().all(|&p| p == 1), "{passes:?}");
     results(&transport)
@@ -226,7 +225,7 @@ fn the_parts_apart_equal_the_chain_bit_for_bit() {
     on_pool(|| {
         for mode in ["beads", "trees"] {
             let (problem, _, plan) = set_10_bolus(mode);
-            assert!(plan.trees_apart().is_some(), "{mode}: the trees apart");
+            assert!(plan.0.trees_apart().is_some(), "{mode}: the trees apart");
             let chain = one_chain_transport(plan.clone(), THREADS).unwrap();
             let (chain, _) = stepped(chain, STEPS);
             let reference = results(&chain);
@@ -391,14 +390,16 @@ fn a_state_set_and_blood_changed_reach_the_parts_bit_for_bit() {
         let (plan, partition) = box_with_an_empty_part();
         // A state of every cell from 0 to 1 mM, in no order of the cells, then from the fifth
         // step the blood of the tissue cells halved as the cells would take it.
-        let cells = plan.cells();
+        let cells = plan.0.cells();
         let state: Vec<f64> = (0..cells)
             .map(|c| ((c * 7919) % 1000) as f64 / 1000.0)
             .collect();
         let run = |mut transport: Transport| {
             transport.set_state(0, &state).unwrap();
             transport.advance(5.0 * DT).unwrap();
-            voxel::testing::change_blood(&mut transport, |u| u.iter_mut().for_each(|u| *u *= 0.5));
+            voxel::testing::change_blood(&mut transport, 0, |u| {
+                u.iter_mut().for_each(|u| *u *= 0.5)
+            });
             transport.advance(STEPS as f64 * DT).unwrap();
             results(&transport)
         };
@@ -426,7 +427,7 @@ fn a_field_without_advection_takes_one_pass_and_equals_the_whole() {
         let plan = plan_at(&problem, &flow, &field, &case.options(), DT);
         // Without advection the bolus enters by diffusion alone: the cells start from a state
         // that varies from cell to cell, which the diffusion carries across the cuts.
-        let state: Vec<f64> = (0..plan.cells())
+        let state: Vec<f64> = (0..plan.0.cells())
             .map(|c| ((c * 7919) % 1000) as f64 / 1000.0)
             .collect();
         let from_state = |mut transport: Transport| {
@@ -463,7 +464,7 @@ fn a_ball_across_a_cut_feeds_its_node_from_both_sides() {
         let partition = cut(&problem, Axis::Z, 2, 1);
         // A well whose links flowing into its node (q < 0) lie in two parts, and whose node feeds
         // the tissue: its segment sums cross the cut in every pass, not once after the last.
-        let venous = voxel::testing::venous_nodes(&plan);
+        let venous = voxel::testing::venous_nodes(&plan.0);
         let wells = problem.wells.wells();
         let fed_across: Vec<usize> = (0..wells.len())
             .filter(|&w| {
@@ -488,7 +489,7 @@ fn a_ball_across_a_cut_feeds_its_node_from_both_sides() {
         assert!(passes.iter().any(|&p| p > 1), "{passes:?}");
         // The bolus has reached such a node: its segment sums were not all zero.
         let state = parted.state(0).unwrap();
-        let tissue = plan.tissue_cells();
+        let tissue = plan.0.tissue_cells();
         assert!(
             (fed_across.iter()).any(|&w| state[tissue + wells[w].node as usize] > 0.0),
             "the bolus reaches a node fed across the cut within {BALL_STEPS} steps"
@@ -503,16 +504,16 @@ fn a_parts_order_from_the_pressures_is_that_of_the_plans_order() {
         let partition = cut(&problem, Axis::Y, 3, 2);
         let mut cells = 0;
         for part in 0..partition.parts() {
-            let of_part = SweepOrder::of_part(&plan, &flow, &partition, part).unwrap();
-            let in_plan = voxel::testing::part_order_in_plan(&plan, &partition, part);
+            let of_part = SweepOrder::of_part(&plan.0, &flow, &partition, part).unwrap();
+            let in_plan = voxel::testing::part_order_in_plan(&plan.0, &partition, part);
             assert_eq!(of_part.depth(), in_plan.depth(), "part {part}");
             assert_eq!(of_part.cells(), in_plan.cells(), "part {part}");
             cells += of_part.cells().len();
         }
-        let nodes = plan.cells() - plan.tissue_cells();
+        let nodes = plan.0.cells() - plan.0.tissue_cells();
         assert_eq!(
             cells,
-            plan.tissue_cells() + partition.parts() * nodes,
+            plan.0.tissue_cells() + partition.parts() * nodes,
             "each tissue cell in its part, every node in every part"
         );
     });

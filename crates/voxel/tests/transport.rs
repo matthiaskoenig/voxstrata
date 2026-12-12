@@ -13,7 +13,7 @@ use voxel::perfusion::{self, PerfusionSolution};
 use voxel::run::{DeviceChoice, RunOptions, run};
 use voxel::store::RESULT_STORE;
 use voxel::transport::batch::{Lanes, batches};
-use voxel::transport::{InflowTable, PhasePlan, Preconditioner, Transport, TransportPlan};
+use voxel::transport::{InflowTable, PhasePlan, Preconditioner, Transport};
 use voxel::{Fractions, Grid, PerfusionProblem, VoxelError};
 use zarrs::array::Array;
 use zarrs::filesystem::FilesystemStore;
@@ -28,7 +28,8 @@ use common::fields::{six_fields, six_options};
 use common::reference::DEFAULT_DT;
 use common::studies;
 use common::transport::{
-    ONE, balance, batch_at, cpu_transport, field, on_one_thread, plan_at, set_10_flow_at, tube,
+    ONE, balance, batch_at, cpu_transport, field, on_one_thread, plan_at, set_10_flow_at,
+    storage_of, tube,
 };
 use common::{box_with_bead_faces, empty_graph, spread_values};
 
@@ -73,7 +74,8 @@ fn a_tree_entering_the_box_three_times_carries_its_inflow_through_the_vessels_ou
     field.initial = 0.0;
     let options = three_entries_inflow(&field.id);
     let plan = plan_at(&problem, &flow, &field, &options, DEFAULT_DT);
-    let (depth, courant) = (plan.order().depth(), plan.courant(DEFAULT_DT));
+    let porosity = plan.1.lanes[0].porosity;
+    let (depth, courant) = (plan.0.order().depth(), plan.0.courant(porosity, DEFAULT_DT));
     let mut transport = cpu_transport(plan, 1).unwrap();
     transport.advance(2.0).unwrap();
     let residual = balance(&transport, 0.0);
@@ -120,7 +122,7 @@ fn a_terminal_on_a_piece_without_a_voxel_passes_the_field_to_the_tissue_and_bala
     assert_eq!(problem.graph.nodes[well.node as usize].voxel, None);
     let (voxels, _) = problem.wells.links(t, &problem.fractions);
     let cells: Vec<usize> = (voxels.iter())
-        .map(|&v| plan.cell_of_voxel(v as usize).unwrap())
+        .map(|&v| plan.0.cell_of_voxel(v as usize).unwrap())
         .collect();
     let mut transport = cpu_transport(plan, 1).unwrap();
     transport.advance(40.0 * dt).unwrap();
@@ -165,10 +167,10 @@ fn diffusion_alone_spreads_a_spike_symmetrically() {
     let dt = 15.0;
     let plan = plan_at(&problem, &flow, &field, &options, dt);
     // Every voxel is a cell, the cells in the order of the voxels.
-    assert_eq!(plan.cells(), grid.len());
+    assert_eq!(plan.0.cells(), grid.len());
     let centre = grid.index([n / 2; 3]);
-    let mut spike = vec![0.0; plan.cells()];
-    spike[plan.cell_of_voxel(centre).unwrap()] = 1.0;
+    let mut spike = vec![0.0; plan.0.cells()];
+    spike[plan.0.cell_of_voxel(centre).unwrap()] = 1.0;
     let mut transport = cpu_transport(plan, 1).unwrap();
     transport.set_state(0, &spike).unwrap();
     let t = 150.0;
@@ -238,7 +240,7 @@ fn uneven_tissue_fractions_exchange_through_their_harmonic_mean() {
     // Twice the step the thin voxel allowed the explicit diffusion, `0.45 S_0 / g`.
     let dt = 0.9 * s[0] / g;
     let plan = plan_at(&problem, &flow, &field, &options, dt);
-    assert_eq!(plan.storage(), s);
+    assert_eq!(storage_of(&plan), s);
     // One backward Euler step of the diffusion from (1, 0): the voxels exchange `dt g (u_0' -
     // u_1')`, whose difference falls to `1 / (1 + dt g (1 / S_0 + 1 / S_1))`; the amount stays.
     let mut transport = cpu_transport(plan, 1).unwrap();
@@ -265,7 +267,9 @@ fn venous_bead_links_do_not_diffuse() {
     let options = VoxelOptions::default();
     let dt = 10.0;
     let plan = plan_at(&beads, &flow, &field, &options, dt);
-    let tags: Vec<&str> = plan.boundaries().iter().map(|b| b.tag.as_str()).collect();
+    let tags: Vec<&str> = (plan.1.lanes[0].boundaries.iter())
+        .map(|b| b.tag.as_str())
+        .collect();
     assert_eq!(tags, ["A_terminal", "P_terminal", "V_terminal"]);
     let mut transport = cpu_transport(plan, 1).unwrap();
     let start = transport.amounts(0).unwrap().tissue;
@@ -309,14 +313,30 @@ fn inflow_table_is_piecewise_linear_and_constant_after_the_end() {
 }
 
 #[test]
-fn a_plan_takes_its_step_before_a_transport_runs_it() {
-    // A plan has no step of its own; a transport refuses its batch until with_step gives it one,
-    // which must be finite and above 0, naming the field.
+fn a_batch_takes_its_step_before_a_transport_runs_it() {
+    // The lanes of a batch take the step, which must be finite and above 0, naming the field: a
+    // transport refuses lanes of another step too.
     let (problem, flow, transit) = tube_flow();
     let field = field(0.0, true, &["A_root"], 1.0);
-    let plan = TransportPlan::new(&problem, &flow, &field, &VoxelOptions::default()).unwrap();
-    assert!(plan.dt().is_nan());
-    let error = cpu_transport(plan.clone(), 1).unwrap_err();
+    let options = VoxelOptions::default();
+    for dt in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        let error = Lanes::of(&problem, &[&field], &options, dt).unwrap_err();
+        assert!(matches!(error, VoxelError::Contract(_)), "{dt}: {error}");
+        assert!(
+            error.to_string().contains(&format!(
+                "the transport step of field 'ged' must be finite and > 0, got {dt} s"
+            )),
+            "{error}"
+        );
+    }
+    let dt = transit / 20.0;
+    let (plan, lanes) = plan_at(&problem, &flow, &field, &options, dt);
+    assert_eq!(lanes.dt, dt);
+    let stepless = Lanes {
+        dt: f64::NAN,
+        ..lanes.clone()
+    };
+    let error = cpu_transport((Arc::clone(&plan), stepless), 1).unwrap_err();
     assert!(matches!(error, VoxelError::Contract(_)), "{error}");
     assert!(
         error
@@ -324,14 +344,7 @@ fn a_plan_takes_its_step_before_a_transport_runs_it() {
             .contains("the transport step of field 'ged' must be finite and > 0, got NaN s"),
         "{error}"
     );
-    for dt in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-        let error = plan.clone().with_step(dt).unwrap_err();
-        assert!(matches!(error, VoxelError::Contract(_)), "{dt}: {error}");
-    }
-    let dt = transit / 20.0;
-    let stepped = plan.with_step(dt).unwrap();
-    assert_eq!(stepped.dt(), dt);
-    assert!(cpu_transport(stepped, 1).is_ok());
+    assert!(cpu_transport((plan, lanes), 1).is_ok());
 }
 
 #[test]
@@ -422,13 +435,16 @@ fn outputs_and_curve_times_the_step_does_not_divide_are_hit_exactly() {
     });
     let out = dir.join("out");
     let summary = run(&study, &out, &RunOptions::new(DeviceChoice::Cpu, Some(1))).unwrap();
-    let [transport] = summary.transport.as_slice() else {
+    let ([transport], [batch]) = (
+        summary.transport.as_slice(),
+        summary.transport_batches.as_slice(),
+    ) else {
         panic!("one field: {:?}", summary.transport);
     };
     assert_eq!(total(&out, "time"), [0.0, 1.0, 2.0, 3.0]);
-    assert_eq!((transport.dt, transport.steps), (0.4, 9));
+    assert_eq!((batch.dt, batch.steps), (0.4, 9));
     assert!(transport.residual <= 1e-12, "{}", transport.residual);
-    assert!(transport.depth >= 1 && transport.courant > 0.0);
+    assert!(batch.depth >= 1 && transport.courant > 0.0);
     assert!(transport.diffusion.is_some(), "ged diffuses");
 
     // A step of 1 s to curve times every half second: each a step of half a second.
@@ -439,9 +455,9 @@ fn outputs_and_curve_times_the_step_does_not_divide_are_hit_exactly() {
         study["voxel"] = serde_json::json!({"curve_dt": 0.5});
     });
     let summary = run(&study, &out, &RunOptions::new(DeviceChoice::Cpu, Some(1))).unwrap();
-    let transport = &summary.transport[0];
+    let (transport, batch) = (&summary.transport[0], &summary.transport_batches[0]);
     assert_eq!(total(&out, "time"), [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0]);
-    assert_eq!((transport.dt, transport.steps), (1.0, 6));
+    assert_eq!((batch.dt, batch.steps), (1.0, 6));
     assert!(transport.residual <= 1e-12, "{}", transport.residual);
 }
 
@@ -450,7 +466,8 @@ fn a_step_past_the_old_diffusion_bound_runs() {
     // Two fields, diffusing at 300 and 3e5 um^2/s, at a step of 1 s, four times the step the
     // explicit diffusion of the second allowed (0.45 h^2 / (6 d) in a full voxel of 1000 um,
     // 0.25 s, down to half that in a partial one): both run, the second preconditioned by the
-    // V-cycle, the first by Jacobi, both balances closed.
+    // V-cycle, the first by Jacobi, both balances closed. Both free and of the blood, they step
+    // as one batch of two diffusion classes.
     let dir = scratch("past-the-old-bound");
     let study = beads_study(&dir, |study| {
         let mut fast = study["fields"][0].clone();
@@ -480,7 +497,8 @@ fn a_step_past_the_old_diffusion_bound_runs() {
             "{}",
             transport.field
         );
-        assert_eq!(transport.steps, 3, "{}", transport.field);
+        let batch = &summary.transport_batches[transport.batch as usize];
+        assert_eq!(batch.steps, 3, "{}", transport.field);
         assert!(
             transport.residual <= 1e-12,
             "{}: {}",
@@ -489,6 +507,10 @@ fn a_step_past_the_old_diffusion_bound_runs() {
         );
     }
     assert!(fast.diffusion.unwrap().kappa > 1.0, "{:?}", fast.diffusion);
+    assert_eq!((slow.batch, fast.batch), (0, 0));
+    let classes: Vec<u32> = [slow, fast].map(|t| t.diffusion.unwrap().class).to_vec();
+    assert_eq!(classes, [0, 1]);
+    assert_eq!(summary.transport_batches[0].fields, ["ged", "fast"]);
 }
 
 #[test]
@@ -508,7 +530,7 @@ fn the_balance_closes_with_implicit_diffusion() {
         let worst = residuals.iter().fold(0.0, |m: f64, r| m.max(r.abs()));
         eprintln!(
             "set 10 {mode}: {} steps, {:?}, worst residual {worst:e}",
-            transport.steps, transport.diffusion
+            summary.transport_batches[0].steps, transport.diffusion
         );
         assert!(transport.diffusion.is_some(), "{mode}: ged diffuses");
         assert!(worst <= 1e-13, "{mode}: residual {worst:e}");

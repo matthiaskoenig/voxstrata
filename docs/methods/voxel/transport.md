@@ -1211,7 +1211,7 @@ measured), with an end-to-end time measured with the device's sweep (below, The 
 card).
 
 **The trees apart on the CPU.** The CPU's sweep takes this order as its own
-(`TransportPlan::trees_apart`, `TreesApart`): one order holds the A and P nodes' wavefronts (each
+(`PhasePlan::trees_apart`, `TreesApart`): one order holds the A and P nodes' wavefronts (each
 node's depth from the upwind nodes of its tree, the two trees side by side), then the tissue's (each
 cell's depth from its upwind tissue cells), then the V nodes' (and the B tree's in the bile phase),
 built from the plan's own order without the pressures. A step sweeps:
@@ -1246,7 +1246,7 @@ runs from an earlier phase or the same one. Where a tissue voxel drains into an 
 perfusion before the calibration drains 30.5 % of set 1000's links so, and set 10's frozen explicit
 references some) or a V terminal's ball feeds tissue (a venous ball with a voxel below its node's
 pressure), the plan finds it while it builds the order apart and keeps the trees in the one chain
-with the links on it (`TransportPlan::trees_apart` is `None`): the run's results are right and the
+with the links on it (`PhasePlan::trees_apart` is `None`): the run's results are right and the
 same bits, its step slower. Refusing such a study would refuse perfusions that are physical (a
 terminal whose ball reaches tissue at a higher pressure) and the frozen references the accuracy
 tests compare with; the chain is the reference the trees apart are tested against anyway, so the
@@ -1496,14 +1496,16 @@ precision sweep in `f32` and `i64` operation for operation, its values and amoun
 ## In a run
 
 `voxstrata run` transports every field of a voxel study after the steady perfusion, on the same
-device and in the same precision, all of them together from stop to stop: every field's plan and
-state exist for the whole run (on a GPU the fields of a phase share its flows). With the bile
-phase the bile's solve follows the blood's, on a GPU once the blood's flows are built from the
-blood's solve, and the fields of each phase are planned on its problem and its flows; each phase's
-problem, solution and flows are freed once its last field is planned. Every step is `time.dt`: the
-summary records it with the implicit diffusion (its diffusion number, preconditioner and
-iterations), the steps taken, the depth of the sweep, the Courant number and the balance residual,
-and the run prints them in a line per field. Before the perfusion is solved the run checks every
+device and in the same precision, all of them together from stop to stop, in batches: every
+batch's plan and state exist for the whole run (on the CPU the batches of a phase and advection
+share its plan, on a GPU the batches of a phase share its flows). With the bile phase the bile's
+solve follows the blood's, on a GPU once the blood's flows are built from the blood's solve, and
+the batches of each phase are planned on its problem and its flows; each phase's problem, solution
+and flows are freed once its last batch is planned. Every step is `time.dt`: the summary records
+per batch its step, the steps taken and the depth of the sweep, and per field its implicit
+diffusion (its diffusion number, class, method, preconditioner and iterations), its Courant number
+and its balance residual (`voxel-summary/3`), and the run prints them in a line per batch and a
+line per field. Before the perfusion is solved the run checks every
 field's coefficients and step (finite and positive; no bound limits the step, [Time step and the
 implicit diffusion](#time-step-and-the-implicit-diffusion)), so that no field has stepped before
 the study is refused; the voxel studies that ship step with 0.25 s.
@@ -1516,8 +1518,15 @@ lane, the lanes' values side by side (`[cell][K]` for `K` lanes, in the batch's 
 boundary faces, the compensation and the amounts are summed per lane, each in the shape of its
 field alone, so every lane has the bits of its field transported alone on any number of threads.
 The lanes that diffuse then take the batch's implicit diffusion, class by class ([Time step and
-the implicit diffusion](#time-step-and-the-implicit-diffusion)). The run makes a batch of each field
-alone, on the CPU as on a GPU, whose transport takes one lane.
+the implicit diffusion](#time-step-and-the-implicit-diffusion)). The run makes its batches of the
+study's fields of one phase, one advection and one coupling to the cells (`batch::batches`): the
+fields the cells link step by the split steps, the others from stop to stop, so the two never
+share a batch, and a batch's lanes are ordered by their diffusion class. On the CPU a batch holds
+every such field; on a GPU, until the device's sweep takes lanes, a batch holds one field
+(`DEVICE_RUN_LANES`). The cells read and write each linked field's lane of its batch, its tissue
+cells copied into a column of its own for their step and back (the same bits), and the
+observation and the outputs read each field's lane of its batch (`FieldRef`: the batch and the
+lane).
 
 The transport stops at every output time and every curve time (every `voxel.curve_dt` from 0, and
 `time.end`; a curve time within \(10^{-9}\) curve steps of an output time is that time) and takes

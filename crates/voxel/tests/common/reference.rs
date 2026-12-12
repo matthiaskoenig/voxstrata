@@ -7,11 +7,13 @@
 //! gates ([`Gates`]) and the default step they choose ([`DEFAULT_DT`]).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use contracts::{FieldSpec, Inflow, Precision, VoxelOptions};
 use serde_json::{Value, json};
 use voxel::perfusion::PerfusionSolution;
-use voxel::transport::TransportPlan;
+use voxel::transport::PhasePlan;
+use voxel::transport::batch::Lanes;
 use voxel::{Grid, PerfusionProblem};
 
 use super::transport::{balance, cpu_transport, set_10_flow_at, set_10_recorded_flow_at};
@@ -87,10 +89,10 @@ pub struct Cells {
 }
 
 impl Cells {
-    /// The cells of `plan` of a grid of `voxels` voxels.
-    pub fn of_plan(plan: &TransportPlan, voxels: usize) -> Cells {
+    /// The cells of `plan` for a lane of the porosity `porosity`, of a grid of `voxels` voxels.
+    pub fn of_plan(plan: &PhasePlan, porosity: f64, voxels: usize) -> Cells {
         Cells {
-            storage: plan.storage().to_vec(),
+            storage: plan.storages(porosity),
             voxel_cell: (0..voxels).map(|v| plan.cell_of_voxel(v)).collect(),
             tissue_cells: plan.tissue_cells(),
         }
@@ -521,13 +523,13 @@ impl Perfused {
     /// ([`CURVE_DT_S`]). Asserts the balance within 1e-12.
     pub fn run(&self, dt: f64, end: f64) -> Extract {
         let name = self.case.name();
-        let plan = TransportPlan::new(&self.problem, &self.flow, &self.field, &self.case.options())
-            .unwrap()
-            .with_step(dt)
-            .unwrap();
+        let plan = PhasePlan::new(&self.problem, &self.flow, self.field.advection).unwrap();
+        let options = self.case.options();
+        let lanes = Lanes::of(&self.problem, &[&self.field], &options, dt).unwrap();
         let threads = rayon::current_num_threads();
-        let cells = Cells::of_plan(&plan, self.problem.grid.len());
-        let mut transport = cpu_transport(plan, threads).unwrap();
+        let porosity = lanes.lanes[0].porosity;
+        let cells = Cells::of_plan(&plan, porosity, self.problem.grid.len());
+        let mut transport = cpu_transport((Arc::new(plan), lanes), threads).unwrap();
         let seconds = (end / CURVE_DT_S).round() as u32;
         assert_eq!(
             f64::from(seconds) * CURVE_DT_S,

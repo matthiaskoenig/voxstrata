@@ -8,12 +8,14 @@
 //! amount that left through the venous root, under `testdata/voxels/trees_pde`.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use contracts::{FieldSpec, Inflow, VoxelOptions};
 use serde_json::{Value, json};
 use voxel::PerfusionProblem;
 use voxel::perfusion::PerfusionSolution;
-use voxel::transport::TransportPlan;
+use voxel::transport::PhasePlan;
+use voxel::transport::batch::Lanes;
 
 use super::reference::{CURVE_DT_S, DEFAULT_DT, SWEEP_SCHEME, significant};
 use super::transport::{
@@ -143,12 +145,10 @@ impl PdeCase {
     /// ([`CURVE_DT_S`]). Asserts the balance within 1e-12. The commit is left empty.
     pub fn run(&self) -> PdeExtract {
         let (problem, flow, field) = self.perfused();
-        let plan = TransportPlan::new(&problem, &flow, &field, &self.options())
-            .unwrap()
-            .with_step(DEFAULT_DT)
-            .unwrap();
+        let plan = PhasePlan::new(&problem, &flow, field.advection).unwrap();
+        let lanes = Lanes::of(&problem, &[&field], &self.options(), DEFAULT_DT).unwrap();
         let threads = rayon::current_num_threads();
-        let mut transport = cpu_transport(plan, threads).unwrap();
+        let mut transport = cpu_transport((Arc::new(plan), lanes), threads).unwrap();
         let venous: Vec<usize> = (transport.boundaries(0).iter().enumerate())
             .filter(|(_, b)| b.tag == "V_root")
             .map(|(k, _)| k)

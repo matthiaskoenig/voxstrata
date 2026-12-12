@@ -12,7 +12,8 @@
 //!   venous bead's, a central wall), nor across a root
 //! ```
 //!
-//! with the diffusive conductances `D_f` of the plan ([`TransportPlan`]). The matrix is
+//! with the diffusive conductances `D_f` of the lane over the plan of its phase
+//! ([`PhasePlan::diffusive_conductances`]). The matrix is
 //! symmetric, and with its two-point fluxes an M-matrix: the step keeps every value at least 0
 //! and, without sources, within the range of the values and inflows at any step.
 //!
@@ -74,8 +75,9 @@ use contracts::{
 };
 use rayon::prelude::*;
 
+use super::batch::Lane;
 use super::batch_diffusion::{Column, DiffusionMethod, apply_flux_form};
-use super::plan::{FaceKind, NONE, TransportPlan};
+use super::plan::{FaceKind, NONE, PhasePlan, TissueCoefficients};
 use super::{BoundaryTotals, gpu};
 use crate::VoxelError;
 use crate::cuda::memory::Diffusing;
@@ -172,7 +174,7 @@ pub struct DiffusionStats {
 pub(crate) struct HeldLink {
     /// The voxel of its tissue cell.
     pub(crate) voxel: usize,
-    /// The boundary, by its index in [`TransportPlan::boundaries`].
+    /// The boundary, by its index in [`Lane::boundaries`].
     pub(crate) boundary: u32,
     /// The diffusive conductance in um^3/s.
     pub(crate) d: f64,
@@ -264,8 +266,8 @@ pub fn diffusing_of(field: &FieldSpec, h: f64, dims: [usize; 3], dt: f64) -> Dif
     }
 }
 
-/// The operator of a field's implicit diffusion in double, as its plan gives it
-/// ([`DiffusionOperator::of_plan`]): the grid's tissue cells, their storages, the faces'
+/// The operator of a field's implicit diffusion in double, as its lane over the plan of its phase
+/// gives it ([`DiffusionOperator::of_lane`]): the grid's tissue cells, their storages, the faces'
 /// conductances and the inflow held links. The lanes of a diffusion class (one porosity and one
 /// diffusion coefficient, [`super::batch::DiffusionClass`]) have the same operator to the bit, so a
 /// class holds one, which its method and the application in flux form
@@ -298,13 +300,14 @@ pub(crate) struct DiffusionOperator {
 }
 
 impl DiffusionOperator {
-    /// The operator of the field of `plan` from the plan's diffusive conductances (its tissue
-    /// faces' and its inflow held links', the field's `open` times each face's weight) and
-    /// storages; `None` for a field that does not diffuse (no face of a diffusive conductance
-    /// above 0). Built on the threads of the rayon pool it is called in.
-    pub(crate) fn of_plan(plan: &TransportPlan) -> Option<DiffusionOperator> {
-        // A face's conductance is the field's `open` times the face's weight.
-        let open = plan.tissue().open;
+    /// The operator of the lane `lane` over `plan`, the plan of its phase, from the lane's
+    /// diffusive conductances (its tissue faces' and its inflow held links', the lane's `open`
+    /// times each face's weight) and its storages ([`PhasePlan::storage`]); `None` for a lane
+    /// that does not diffuse (no face of a diffusive conductance above 0). Built on the threads
+    /// of the rayon pool it is called in.
+    pub(crate) fn of_lane(plan: &PhasePlan, lane: &Lane) -> Option<DiffusionOperator> {
+        // A face's conductance is the lane's `open` times the face's weight.
+        let open = TissueCoefficients::of_lane(&plan.grid, lane.porosity, lane.diffusion).open;
         let tissue_faces = &plan.faces[..plan.tissue_faces];
         let diffuses = tissue_faces.par_iter().any(|f| open * f.weight > 0.0)
             || plan.boundary_faces.iter().any(|f| open * f.weight > 0.0);
@@ -361,7 +364,7 @@ impl DiffusionOperator {
                 if c == NONE {
                     0.0
                 } else {
-                    plan.storage[c as usize]
+                    plan.storage(c as usize, lane.porosity)
                 }
             })
             .collect();
@@ -512,22 +515,24 @@ fn check_step(field: &str, dt: f64) -> Result<(), VoxelError> {
 }
 
 impl Diffusion {
-    /// The implicit diffusion of the field of `plan` at the step `dt` s in `precision`: its
-    /// operator from the plan's diffusive conductances (its tissue faces' and its inflow held
-    /// links') and storages (`DiffusionOperator::of_plan`), its diffusion number and its
-    /// preconditioner ([`KAPPA_VCYCLE`]); in single precision the operator rounded to float and
-    /// the fixed point of a device's sweep of the plan (`transport::gpu::fixed_scale`). `None`
-    /// for a field that does not diffuse (no face of a diffusive conductance above 0): no solve,
-    /// the sweep's values are the step's. Built on the threads of the rayon pool it is called in.
+    /// The implicit diffusion of the lane `lane` over `plan`, the plan of its phase, at the step
+    /// `dt` s in `precision`: its operator from the lane's diffusive conductances (its tissue
+    /// faces' and its inflow held links') and storages (`DiffusionOperator::of_lane`), its
+    /// diffusion number and its preconditioner ([`KAPPA_VCYCLE`]); in single precision the
+    /// operator rounded to float and the fixed point of a device's sweep of the lane at `dt`
+    /// (`transport::gpu::fixed_scale`). `None` for a lane that does not diffuse (no face of a
+    /// diffusive conductance above 0): no solve, the sweep's values are the step's. Built on the
+    /// threads of the rayon pool it is called in.
     ///
     /// Errors: [`VoxelError::Contract`] for a step that is not finite and positive and, in single
-    /// precision, a plan whose fixed point is refused.
+    /// precision, a lane whose fixed point is refused.
     pub fn new(
-        plan: &TransportPlan,
+        plan: &PhasePlan,
+        lane: &Lane,
         dt: f64,
         precision: Precision,
     ) -> Result<Option<Diffusion>, VoxelError> {
-        Diffusion::build(plan, dt, precision, None)
+        Diffusion::build(plan, lane, dt, precision, None)
     }
 
     /// [`Diffusion::new`], its preconditioner `preconditioner` where given (for the measures of
@@ -535,13 +540,14 @@ impl Diffusion {
     ///
     /// Errors: those of [`Diffusion::new`].
     pub(crate) fn build(
-        plan: &TransportPlan,
+        plan: &PhasePlan,
+        lane: &Lane,
         dt: f64,
         precision: Precision,
         preconditioner: Option<Preconditioner>,
     ) -> Result<Option<Diffusion>, VoxelError> {
-        check_step(plan.field(), dt)?;
-        let Some(op) = DiffusionOperator::of_plan(plan) else {
+        check_step(&lane.field, dt)?;
+        let Some(op) = DiffusionOperator::of_lane(plan, lane) else {
             return Ok(None);
         };
         let n = op.cell.len();
@@ -553,12 +559,12 @@ impl Diffusion {
                 Vec::new(),
             ),
             Precision::Single => {
-                let e = gpu::fixed_scale(&gpu::FixedBounds::of_lane(plan, &plan.lane, plan.dt))?;
+                let e = gpu::fixed_scale(&gpu::FixedBounds::of_lane(plan, lane, dt))?;
                 let fixed = Fixed {
                     e,
                     two_e: 2f32.powi(e),
                     inv_two_e: 2f32.powi(-e),
-                    sv: (plan.lane.porosity * plan.grid.voxel_volume_um3()) as f32,
+                    sv: (lane.porosity * plan.grid.voxel_volume_um3()) as f32,
                 };
                 let tissue = (0..n)
                     .into_par_iter()
@@ -583,7 +589,7 @@ impl Diffusion {
             }
         };
         let mut diffusion = Diffusion {
-            field: plan.lane.field.clone(),
+            field: lane.field.clone(),
             dt: f64::NAN,
             rtol,
             kappa: f64::NAN,
@@ -599,7 +605,7 @@ impl Diffusion {
     }
 
     /// The implicit diffusion in double of the operator `op`, of a lane of `field` (or of the
-    /// class of its lanes, which share it), at the step `dt` s: [`Diffusion::new`] of a plan whose
+    /// class of its lanes, which share it), at the step `dt` s: [`Diffusion::new`] of a lane whose
     /// operator `op` is, the same bits. Built on the threads of the rayon pool it is called in.
     ///
     /// Errors: [`VoxelError::Contract`] for a step that is not finite and positive.
@@ -1242,31 +1248,33 @@ pub(crate) struct DiffusionSteps {
 }
 
 impl DiffusionSteps {
-    /// The diffusion of the steps of `plan` in `precision`, `None` where its field does not
-    /// diffuse ([`Diffusion::new`] at the plan's step).
+    /// The diffusion of the steps of the lane `lane` over `plan` at the step `dt` s in
+    /// `precision`, `None` where its field does not diffuse ([`Diffusion::new`]).
     ///
     /// Errors: those of [`Diffusion::new`].
     pub(crate) fn new(
-        plan: &TransportPlan,
+        plan: &PhasePlan,
+        lane: &Lane,
+        dt: f64,
         precision: Precision,
     ) -> Result<Option<DiffusionSteps>, VoxelError> {
-        let diffusion = Diffusion::new(plan, plan.dt, precision)?;
+        let diffusion = Diffusion::new(plan, lane, dt, precision)?;
         Ok(diffusion.map(|diffusion| DiffusionSteps { diffusion }))
     }
 
-    /// The diffusion of the step of `h` s from `t` of `plan`'s cells, their values `u` after the
-    /// sweep, and what it took and moved, nothing booked: a step of its own (the emulated sweep's,
-    /// [`crate::partition::emulate::PartedSweep::step`]).
+    /// The diffusion of the step of `h` s from `t` of the cells of the lane `lane`, their values
+    /// `u` after the sweep, and what it took and moved, nothing booked: a step of its own (the
+    /// emulated sweep's, [`crate::partition::emulate::PartedSweep::step`]).
     ///
     /// Errors: those of [`Diffusion::step`], at the step's end.
     pub(crate) fn diffuse(
         &mut self,
-        plan: &TransportPlan,
+        lane: &Lane,
         u: &mut [f64],
         t: f64,
         h: f64,
     ) -> Result<DiffusedStep, VoxelError> {
-        self.diffuse_with(plan, t, h, |diffusion, end| diffusion.step_links(u, end))
+        self.diffuse_with(lane, t, h, |diffusion, end| diffusion.step_links(u, end))
     }
 
     /// [`DiffusionSteps::diffuse`] of the values `u` and their fixed-point amounts `amounts` in
@@ -1275,33 +1283,30 @@ impl DiffusionSteps {
     /// Errors: those of [`DiffusionSteps::diffuse`].
     pub(crate) fn diffuse_fixed(
         &mut self,
-        plan: &TransportPlan,
+        lane: &Lane,
         u: &mut [f64],
         amounts: &mut [i64],
         t: f64,
         h: f64,
     ) -> Result<DiffusedStep, VoxelError> {
-        self.diffuse_with(plan, t, h, |diffusion, end| {
+        self.diffuse_with(lane, t, h, |diffusion, end| {
             diffusion.step_fixed(u, amounts, end)
         })
     }
 
-    /// The step of `h` s from `t` by `solve` of the diffusion at `h` and the inflow at the
-    /// step's end, which returns what it took and each held link's amount; those booked per
-    /// boundary into the step's totals.
+    /// The step of `h` s from `t` by `solve` of the diffusion at `h` and the inflow of the lane
+    /// `lane` at the step's end, which returns what it took and each held link's amount; those
+    /// booked per boundary into the step's totals.
     ///
     /// Errors: those of `solve`, at the step's end.
     fn diffuse_with(
         &mut self,
-        plan: &TransportPlan,
+        lane: &Lane,
         t: f64,
         h: f64,
         solve: impl FnOnce(&mut Diffusion, &[f64]) -> Result<Solved, VoxelError>,
     ) -> Result<DiffusedStep, VoxelError> {
-        let end: Vec<f64> = plan
-            .lane
-            .boundaries
-            .iter()
+        let end: Vec<f64> = (lane.boundaries.iter())
             .map(|b| b.inflow.at(t + h))
             .collect();
         let n = end.len();

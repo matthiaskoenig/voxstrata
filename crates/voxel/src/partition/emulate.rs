@@ -58,7 +58,7 @@ use crate::transport::sweep::{
     CELLS_PER_TASK, LinkSums, Rows, Span, Sums, ball_in_flow_row, by_width, column, inflows_at,
     link_in_flow_row, set_column, sums_in, update,
 };
-use crate::transport::{DiffusedStep, PhasePlan, TransportPlan, check_batch};
+use crate::transport::{DiffusedStep, PhasePlan, check_batch};
 
 pub(crate) use fixed::units;
 use fixed::{BallIn, Fixed, LinksIn};
@@ -174,17 +174,6 @@ impl StepPasses {
 /// diffusion (`None` for a lane whose field does not diffuse).
 pub type EmulatedStep = (EmulatedState, StepPasses, Vec<Option<DiffusedStep>>);
 
-/// The implicit diffusion of a lane after the emulated sweep: the lane's view of the plan, which
-/// the diffusion is built from and reads (as the CPU's transport keeps one per lane until the run
-/// steps batches), and its steps.
-#[derive(Debug)]
-struct LaneDiffusion {
-    /// The lane's view of the plan at the batch's step.
-    view: TransportPlan,
-    /// The diffusion of its steps, one step at a time.
-    steps: Mutex<DiffusionSteps>,
-}
-
 /// The sweep of a batch's lanes over the plan of their phase cut by a partition, emulated on the
 /// CPU in a precision.
 #[derive(Debug)]
@@ -221,9 +210,9 @@ pub struct PartedSweep {
     is_cut: Vec<bool>,
     /// The fixed point of each lane in single precision, `None` in double.
     fixed: Option<Fixed>,
-    /// The implicit diffusion of each lane after the sweep, `None` where its field does not
-    /// diffuse.
-    diffusion: Vec<Option<LaneDiffusion>>,
+    /// The implicit diffusion of each lane's steps after the sweep, one step at a time, `None`
+    /// where its field does not diffuse.
+    diffusion: Vec<Option<Mutex<DiffusionSteps>>>,
 }
 
 /// The working arrays of [`PartedSweep::passes`], kept from step to step and from partition to
@@ -402,12 +391,8 @@ impl PartedSweep {
         };
         let diffusion = (lanes.lanes.iter())
             .map(|lane| {
-                let view = TransportPlan::of_lane(Arc::clone(&plan), lane.clone(), lanes.dt);
-                let steps = DiffusionSteps::new(&view, precision)?;
-                Ok(steps.map(|steps| LaneDiffusion {
-                    view,
-                    steps: Mutex::new(steps),
-                }))
+                let steps = DiffusionSteps::new(&plan, lane, lanes.dt, precision)?;
+                Ok(steps.map(Mutex::new))
             })
             .collect::<Result<Vec<_>, VoxelError>>()?;
         Ok(PartedSweep {
@@ -602,8 +587,8 @@ impl PartedSweep {
         let (mut next, passes) = self.sweep(state, t, h)?;
         let (lanes, tissue) = (self.lanes(), self.plan.tissue_cells);
         let mut diffused = Vec::with_capacity(lanes);
-        for (k, diffusion) in self.diffusion.iter().enumerate() {
-            let Some(LaneDiffusion { view, steps }) = diffusion else {
+        for (k, (diffusion, lane)) in self.diffusion.iter().zip(&self.lanes).enumerate() {
+            let Some(steps) = diffusion else {
                 diffused.push(None);
                 continue;
             };
@@ -612,11 +597,11 @@ impl PartedSweep {
             let step = match self.fixed {
                 Some(_) => {
                     let mut amounts = column(&next.amount, lanes, k);
-                    let step = steps.diffuse_fixed(view, &mut u, &mut amounts[..tissue], t, h)?;
+                    let step = steps.diffuse_fixed(lane, &mut u, &mut amounts[..tissue], t, h)?;
                     set_column(&mut next.amount, lanes, k, &amounts);
                     step
                 }
-                None => steps.diffuse(view, &mut u, t, h)?,
+                None => steps.diffuse(lane, &mut u, t, h)?,
             };
             set_column(&mut next.u, lanes, k, &u);
             diffused.push(Some(step));

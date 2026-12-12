@@ -375,22 +375,32 @@ struct Observed<'a> {
 }
 
 impl<'a> DeviceView<'a> {
-    /// The snapshot of `of` over the transports `transports` (one per field of the study in
-    /// their order where it takes the curves, each on the flows of its field's phase, the
-    /// blood's or the bile's) and the cells `cells` (on the blood's flows), all on a CUDA device:
+    /// The snapshot of `of` over the lanes `fields` of the transports of the study's fields (each
+    /// field's batch and its lane in the order of the study's fields where it takes the curves,
+    /// each a batch of one lane on the flows of its field's phase, the blood's or the bile's) and
+    /// the cells `cells` (on the blood's flows), all on a CUDA device:
     /// where it takes the curves, its arrays made at the first (for the transports' flows), the
     /// addresses of the fields' values written and the amounts and volumes of the groups of each
     /// phase's lumen map computed, after the steps queued.
     ///
-    /// Errors: [`VoxelError::Contract`] for transports other than one per field where it takes
+    /// Errors: [`VoxelError::Contract`] for a lane of a batch of more than one lane
+    /// (`run::transport::DEVICE_RUN_LANES`), transports other than one per field where it takes
     /// the curves, transports of a phase or cells on other flows than each other's or than those
     /// it made its arrays for, and a snapshot while another lives; those of
     /// [`DeviceObservation::new`]; [`VoxelError::Cuda`] where a copy or a launch fails.
     pub(super) fn new(
         of: &'a Observation,
-        transports: &[&'a Transport],
+        fields: &[(&'a Transport, usize)],
         cells: Option<&'a Cells>,
     ) -> Result<DeviceView<'a>, VoxelError> {
+        if let Some(&(batch, _)) = fields.iter().find(|&&(t, k)| t.lanes() != 1 || k != 0) {
+            let fields: Vec<&str> = (0..batch.lanes()).map(|k| batch.field(k)).collect();
+            return Err(invalid(format!(
+                "the observation on a CUDA device takes a transport per field, each a batch of \
+                 one lane, got the batch of {fields:?}"
+            )));
+        }
+        let transports: Vec<&'a Transport> = fields.iter().map(|&(t, _)| t).collect();
         let bloods: Vec<_> = (transports.iter())
             .map(|t| t.device_blood().expect("transports on a device"))
             .collect();

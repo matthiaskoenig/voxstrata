@@ -18,6 +18,7 @@ use voxel::perfusion::{DevicePerfusion, PerfusionSolution};
 use voxel::run::{DeviceChoice, RunOptions, run};
 use voxel::store::RESULT_STORE;
 use voxel::testing::cuda_or_skip;
+use voxel::transport::batch::Lanes;
 use voxel::transport::{DeviceFlows, Transport};
 use voxel::{CudaDevice, PerfusionProblem};
 use zarrs::array::Array;
@@ -33,6 +34,7 @@ use common::lobule::lobule_study;
 use common::studies;
 use common::transport::{
     batch_at, cpu_transport, plan_at, set_10_flow_at, set_10_flow_on, set_10_recorded_flow_at,
+    storage_of,
 };
 
 /// The step of every case in s.
@@ -169,9 +171,8 @@ fn gpu_case(case: &Case, dev: &CudaDevice, precision: Precision, sink: Sink) {
             .with_precision(precision);
         let flows = DeviceFlows::build(&problem, perfusion, dev, VoxelWellLinks::Table).unwrap();
         for field in &fields {
-            let mut transport =
-                Transport::on_device(&flows, &problem, field, &case.options, DT, precision)
-                    .unwrap();
+            let lanes = Lanes::of(&problem, &[field], &case.options, DT).unwrap();
+            let mut transport = Transport::on_device(&flows, &problem, lanes, precision).unwrap();
             step_and_pin(&mut transport, &name, sink);
         }
     });
@@ -200,8 +201,8 @@ fn cpu_pins(sink: Sink) -> u64 {
 fn storage_hash() -> u64 {
     let (problem, flow, field) = set_10_flow_at("trees", 400.0);
     assert_eq!(field.porosity, contracts::Coefficient::Constant(0.15));
-    let plan = plan_at(&problem, &flow, &field, &VoxelOptions::default(), DT);
-    common::fnv1a(0xcbf2_9ce4_8422_2325, plan.storage())
+    let batch = plan_at(&problem, &flow, &field, &VoxelOptions::default(), DT);
+    common::fnv1a(0xcbf2_9ce4_8422_2325, &storage_of(&batch))
 }
 
 /// The CUDA cases of `precision` (and in single the trees at 200 um) and the runs on `dev`.
@@ -311,8 +312,8 @@ fn last_level_0(out: &Path, field: &str) -> Vec<f32> {
 }
 
 /// The run `run_name` on `dev` (`cpu`, `gpu-single` or `gpu-double`): each field's level 0 at the
-/// last output, from the store, pinned with 0 steps.
-fn run_case(dev: &str, run_name: &str, sink: Sink) {
+/// last output, from the store, pinned with 0 steps; returns the run's summary.
+fn run_case(dev: &str, run_name: &str, sink: Sink) -> Value {
     let precision = if dev == "gpu-single" {
         "single"
     } else {
@@ -330,7 +331,9 @@ fn run_case(dev: &str, run_name: &str, sink: Sink) {
     for field in fields {
         sink(&case, &field, 0, level_hash(&last_level_0(&out, &field)));
     }
+    let summary = std::fs::read_to_string(out.join("summary.json")).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
+    serde_json::from_str(&summary).unwrap()
 }
 
 /// Asserts a pin against [`PINS`].
@@ -365,6 +368,36 @@ fn today_s_bits_per_field_are_pinned() {
         storage, STORAGE_PIN,
         "the storage of set 10 trees at 400 um"
     );
+}
+
+#[test]
+fn batched_runs_keep_the_pins() {
+    // The runs of the shipped studies on the CPU step their fields in batches: every field's
+    // level 0 at the last output is its pin. The linked six fields fall in two batches, the
+    // cells' field and the five free ones, the free ones by their diffusion classes.
+    for run in RUNS {
+        let summary = run_case("cpu", run, &mut check);
+        if run != "linked-six-1000" {
+            continue;
+        }
+        let batches: Vec<(Vec<&str>, &str)> = (summary["transport_batches"].as_array())
+            .unwrap_or_else(|| panic!("{summary}"))
+            .iter()
+            .map(|b| {
+                let fields = b["fields"].as_array().unwrap().iter();
+                let fields = fields.map(|f| f.as_str().unwrap()).collect();
+                (fields, b["coupling"].as_str().unwrap())
+            })
+            .collect();
+        assert_eq!(
+            batches,
+            [
+                (vec!["ged"], "cells"),
+                (vec!["f1", "f2", "f3", "f4", "f5"], "free")
+            ],
+            "{summary}"
+        );
+    }
 }
 
 #[test]

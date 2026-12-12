@@ -15,7 +15,7 @@ use super::{
 use crate::VoxelError;
 use crate::reduce::{Accumulator, Neumaier, grid_sum};
 use crate::transport::plan::NONE;
-use crate::transport::{TransportPlan, as_value};
+use crate::transport::{PhasePlan, as_value};
 
 /// The cells of a block, the unit of work of the pool.
 const BLOCK: usize = 16;
@@ -28,9 +28,12 @@ pub struct CpuCells {
     model: Arc<CellModel>,
     /// Its integrator, in double.
     integrator: HostIntegrator<f64>,
-    /// The plan of the transport of each linked field, in the order of the model's links: their
+    /// The plan of the phase of each linked field, in the order of the model's links: their
     /// tissue cells are the same, in the same order.
-    plans: Vec<Arc<TransportPlan>>,
+    plans: Vec<Arc<PhasePlan>>,
+    /// The porosity of each linked field, of which its storages follow
+    /// ([`PhasePlan::storage`]), in the order of the model's links.
+    porosity: Vec<f64>,
     /// The shares of the tissue's phases, the blood's the porosity of the fields of the blood
     /// phase.
     shares: PhaseShares,
@@ -70,30 +73,32 @@ struct Block {
 }
 
 impl CpuCells {
-    /// The cells of the tissue cells of the plans `plans` of the linked fields (one per link of
-    /// `model`, in their order) with the cell model `model` and the tissue's phases `shares`, on
-    /// a pool of `threads` threads, each cell's stored states from [`CellModel::initial`] in its
-    /// voxel, its step 0, its values of the mapped parameters at the value of `map` (one per
-    /// voxel of the grid; `None` for a model without mapped parameters) in its voxel.
+    /// The cells of the tissue cells of the linked fields `lanes`, each the plan of its phase and
+    /// its porosity (one per link of `model`, in their order), with the cell model `model` and the
+    /// tissue's phases `shares`, on a pool of `threads` threads, each cell's stored states from
+    /// [`CellModel::initial`] in its voxel, its step 0, its values of the mapped parameters at the
+    /// value of `map` (one per voxel of the grid; `None` for a model without mapped parameters) in
+    /// its voxel.
     ///
-    /// Errors: [`VoxelError::Contract`] for other than a plan per link, for plans whose tissue
+    /// Errors: [`VoxelError::Contract`] for other than a field per link, for plans whose tissue
     /// cells are not the first's, and for a model with mapped parameters without a map or a map of
     /// another number of values than the grid's voxels; [`VoxelError::Cells`] where the host build
     /// of the model fails; [`VoxelError::Solver`] where the pool cannot be built.
     pub(crate) fn new(
         model: Arc<CellModel>,
-        plans: Vec<Arc<TransportPlan>>,
+        lanes: Vec<(Arc<PhasePlan>, f64)>,
         shares: PhaseShares,
         threads: usize,
         map: Option<&[f32]>,
     ) -> Result<CpuCells, VoxelError> {
-        if plans.len() != model.links.len() {
+        if lanes.len() != model.links.len() {
             return Err(super::invalid(format!(
                 "the cells take a transport per linked field, {}, got {}",
                 model.links.len(),
-                plans.len()
+                lanes.len()
             )));
         }
+        let (plans, porosity): (Vec<_>, Vec<_>) = lanes.into_iter().unzip();
         let plan = &plans[0];
         for other in &plans[1..] {
             if !(other.fractions.shares_samples_with(&plan.fractions)
@@ -149,6 +154,7 @@ impl CpuCells {
             model,
             integrator,
             plans,
+            porosity,
             shares,
             pool,
             voxels,
@@ -158,13 +164,13 @@ impl CpuCells {
         })
     }
 
-    /// The plans of the transports of the linked fields, in the order of the model's links.
-    pub(crate) fn plans(&self) -> &[Arc<TransportPlan>] {
+    /// The plans of the phases of the linked fields, in the order of the model's links.
+    pub(crate) fn plans(&self) -> &[Arc<PhasePlan>] {
         &self.plans
     }
 
     /// The plan the cells' voxels and tissue fractions are read from, the first link's.
-    fn plan(&self) -> &TransportPlan {
+    fn plan(&self) -> &PhasePlan {
         &self.plans[0]
     }
 
@@ -191,18 +197,21 @@ impl CpuCells {
     ) -> Result<(), VoxelError> {
         assert_eq!(fields.len(), self.model.links.len(), "a field per link");
         let width = self.model.stored.len() + 1;
-        let (model, integrator, plans, voxels, shares) = (
+        let (model, integrator, plans, porosity, voxels, shares) = (
             &self.model,
             &self.integrator,
             &self.plans,
+            &self.porosity,
             &self.voxels,
             self.shares,
         );
         let (mapped, per_cell) = (&self.mapped, model.mapped_count());
         let plan = &plans[0];
-        // The storage of a cell in a field of each phase, from a plan of the phase.
-        let of_phase = |phase: Phase| (model.phase_links(phase).next()).map(|(l, _)| &plans[l]);
-        let (blood_plan, bile_plan) = (of_phase(Phase::Blood), of_phase(Phase::Bile));
+        // The storage of a cell in a field of each phase, from the plan and the porosity of a
+        // linked field of the phase.
+        let of_phase = |phase: Phase| (model.phase_links(phase).next()).map(|(l, _)| l);
+        let (blood_link, bile_link) = (of_phase(Phase::Blood), of_phase(Phase::Bile));
+        let storage = |l: usize, c: usize| plans[l].storage(c, porosity[l]);
         let volume = plan.grid.voxel_volume_um3();
         let cells = &mut self.cells;
         let unlawed = &self.unlawed;
@@ -243,8 +252,8 @@ impl CpuCells {
                             shares,
                             volume,
                             storage: [
-                                blood_plan.map_or(0.0, |p| p.storage[c]),
-                                bile_plan.map_or(0.0, |p| p.storage[c]),
+                                blood_link.map_or(0.0, |l| storage(l, c)),
+                                bile_link.map_or(0.0, |l| storage(l, c)),
                             ],
                             mapped: &mapped[c * per_cell..(c + 1) * per_cell],
                         };
@@ -252,7 +261,7 @@ impl CpuCells {
                         // The amount of each field in no law before the step.
                         let held = |fields: &[&mut [f64]], k: usize| {
                             let l = unlawed[k];
-                            plans[l].storage[c] * fields[l][i]
+                            storage(l, c) * fields[l][i]
                         };
                         for (k, e) in exchange.iter_mut().enumerate() {
                             e[i] = held(&fields, k);

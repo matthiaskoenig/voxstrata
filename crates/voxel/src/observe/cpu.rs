@@ -10,14 +10,15 @@ use super::{Agent, Observation, RegionSums, Regions, invalid, phase_index};
 use crate::cells::{Cells, CpuCells, coupled};
 use crate::reduce::{Accumulator, BRICK, LANES, Neumaier, bricks, tree_combine};
 use crate::transport::plan::NONE;
-use crate::transport::{Transport, TransportPlan, as_value};
+use crate::transport::{CpuLane, Transport, as_value};
 
 /// The observation of the states of a run on the CPU now.
 pub(super) struct View<'a> {
     /// The observation.
     of: &'a Observation,
-    /// Per field the concentration of each cell of its transport and its plan.
-    fields: Vec<(&'a [f64], &'a TransportPlan)>,
+    /// Per field its lane of its batch's transport: the concentration and the storage of each
+    /// cell.
+    fields: Vec<CpuLane<'a>>,
     /// The cells, where the study has them.
     cells: Option<&'a CpuCells>,
     /// Per field and group of its phase's lumen map the amount and the volume of the group's
@@ -26,30 +27,25 @@ pub(super) struct View<'a> {
 }
 
 impl<'a> View<'a> {
-    /// The view of `of` over the transports `transports`, one per field of the study in their
-    /// order, and the cells `cells`.
+    /// The view of `of` over the lanes `fields` of the transports of the study's fields, each
+    /// field's batch and its lane in the order of the study's fields, and the cells `cells`.
     ///
-    /// Errors: [`crate::VoxelError::Contract`] for transports other than one per field (each a
-    /// batch of one lane), cells missing where the study has them, and a transport or cells on a
-    /// CUDA device.
+    /// Errors: [`crate::VoxelError::Contract`] for other than a lane per field of the study (a
+    /// lane of another field, or of no batch's lanes), cells missing where the study has them,
+    /// and a transport or cells on a CUDA device.
     pub(super) fn new(
         of: &'a Observation,
-        transports: &[&'a Transport],
+        fields: &[(&'a Transport, usize)],
         cells: Option<&'a Cells>,
     ) -> Result<View<'a>, crate::VoxelError> {
-        if let Some(batch) = transports.iter().find(|t| t.lanes() != 1) {
-            let fields: Vec<&str> = (0..batch.lanes()).map(|k| batch.field(k)).collect();
-            return Err(invalid(format!(
-                "the observation takes a transport per field of the study, each a batch of one \
-                 lane, got the batch of {fields:?}"
-            )));
-        }
-        let ids: Vec<&str> = transports.iter().map(|t| t.field(0)).collect();
+        let ids: Vec<&str> = (fields.iter())
+            .map(|&(t, k)| if k < t.lanes() { t.field(k) } else { "" })
+            .collect();
         let expected: Vec<&str> = of.fields.iter().map(|f| f.id.as_str()).collect();
         if ids != expected {
             return Err(invalid(format!(
-                "the observation takes a transport per field of the study, {expected:?}, got \
-                 {ids:?}"
+                "the observation takes a lane per field of the study, {expected:?}, got the \
+                 lanes of {ids:?}"
             )));
         }
         let on_device = || {
@@ -59,8 +55,8 @@ impl<'a> View<'a> {
                     .into(),
             )
         };
-        let fields = (transports.iter())
-            .map(|t| t.on_cpu().ok_or_else(on_device))
+        let fields = (fields.iter())
+            .map(|&(t, k)| t.cpu_lane(k).ok_or_else(on_device))
             .collect::<Result<Vec<_>, _>>()?;
         let cells = match (&of.cells, cells) {
             (None, _) => None,
@@ -68,16 +64,16 @@ impl<'a> View<'a> {
             (Some(_), Some(cells)) => Some(cells.on_cpu().ok_or_else(on_device)?),
         };
         let groups = (fields.iter().zip(&of.fields))
-            .map(|(&(u, plan), field)| {
+            .map(|(lane, field)| {
                 let lumen = of.lumen(field.phase);
-                let nodes = &u[plan.tissue_cells..];
+                let tissue = lane.plan.tissue_cells;
                 (0..lumen.groups() as u32)
                     .into_par_iter()
                     .map(|g| {
                         let (mut amount, mut volume) = (0.0, 0.0);
                         for &n in lumen.group(g) {
                             let s = lumen.storage()[n as usize];
-                            amount += s * nodes[n as usize];
+                            amount += s * lane.value(tissue + n as usize);
                             volume += s;
                         }
                         (amount, volume)
@@ -118,10 +114,14 @@ impl<'a> View<'a> {
         // cells, of the bile its bile and its lumen.
         let terms = |a: &Agent, k: &[f64; 3]| -> ([(f64, f64, f64); 3], usize) {
             let field = &of.fields[a.field];
-            let (u, plan) = self.fields[a.field];
+            let lane = &self.fields[a.field];
             let p = field.porosity;
-            let c = plan.voxel_cell[v];
-            let own = if c == NONE { 0.0 } else { u[c as usize] };
+            let c = lane.plan.voxel_cell[v];
+            let own = if c == NONE {
+                0.0
+            } else {
+                lane.value(c as usize)
+            };
             let (share, group) = lumen[phase_index(field.phase)];
             let in_lumen = group.map_or(0.0, |g| {
                 let (amount, volume) = self.groups[a.field][g as usize];
@@ -187,13 +187,13 @@ impl<'a> View<'a> {
         let cell = self.cells.and_then(|cells| cells.stored(v));
         let mut q = 0;
         for (f, field) in of.fields.iter().enumerate() {
-            let (u, plan) = self.fields[f];
-            let c = plan.voxel_cell[vi];
+            let lane = &self.fields[f];
+            let c = lane.plan.voxel_cell[vi];
             let (amount, held) = if c == NONE {
                 (None, None)
             } else {
-                let s = plan.storage[c as usize];
-                (Some(s * u[c as usize]), Some(s))
+                let s = lane.storage(c as usize);
+                (Some(s * lane.value(c as usize)), Some(s))
             };
             x[q] = amount;
             x[q + 1] = held;
@@ -228,12 +228,12 @@ impl<'a> View<'a> {
         let sums = region_sums(of.grid.dims, &of.regions, q, |v, x| self.voxel(v, x));
         // The pieces outside the box, ascending.
         let outside: Vec<[Neumaier; 2]> = (self.fields.iter().zip(&of.fields))
-            .map(|(&(u, plan), field)| {
+            .map(|(lane, field)| {
                 let lumen = of.lumen(field.phase);
                 let (mut amount, mut volume) = (Neumaier::default(), Neumaier::default());
                 for &n in lumen.outside() {
                     let s = lumen.storage()[n as usize];
-                    amount.add(s * u[plan.tissue_cells + n as usize]);
+                    amount.add(s * lane.value(lane.plan.tissue_cells + n as usize));
                     volume.add(s);
                 }
                 [amount, volume]

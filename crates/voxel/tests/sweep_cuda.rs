@@ -24,8 +24,9 @@ use voxel::partition::Partition;
 use voxel::perfusion::{self, DevicePerfusion, PerfusionSolution, VolumeSource};
 use voxel::reduce::{Neumaier, brick_count, brick_sum, chunk_sum, chunks};
 use voxel::testing::{self, cuda_or_skip, sweep_parts};
+use voxel::transport::batch::Lanes;
 use voxel::transport::{
-    DeviceFlows, DiffusionTally, PlanSizes, Preconditioner, Transport, TransportPlan, diffusing_of,
+    DeviceFlows, DiffusionTally, PhasePlan, PlanSizes, Preconditioner, Transport, diffusing_of,
 };
 use voxel::{CudaDevice, Device, PerfusionProblem, VoxelError};
 
@@ -41,10 +42,12 @@ use common::reference::{
     CURVE_DT_S, Case, Cells, DEFAULT_DT, END_S, Extract, Regions, compare, outputs_to,
     region_amounts,
 };
-use common::sweep::{channel_field, on_cuda, perfused_on_device, random_state, source_channel};
+use common::sweep::{
+    at_step, channel_field, on_cuda, perfused_on_device, random_state, source_channel,
+};
 use common::transport::{
-    D_SPT, ONE, balance, block_of, cpu_transport, field, no_flow, parted_sweep, set_10,
-    still_field, tube,
+    Batch, D_SPT, ONE, balance, block_of, cpu_transport, field, no_flow, parted_sweep, set_10,
+    still_field, storage_of, tube,
 };
 
 /// The times in s the runs are compared at: the bolus rising, at its end, washing out, and the
@@ -138,7 +141,13 @@ impl Perfused {
             let flows = DeviceFlows::build(&p.problem, perfusion, dev, links).unwrap();
             let wells = !p.problem.wells.is_empty();
             assert_eq!(flows.well_links(), wells.then_some(links), "{precision:?}");
-            Transport::on_device(&flows, &p.problem, &p.field, &p.options, dt, precision).unwrap()
+            Transport::on_device(
+                &flows,
+                &p.problem,
+                Lanes::of(&p.problem, &[&p.field], &p.options, dt).unwrap(),
+                precision,
+            )
+            .unwrap()
         })
     }
 
@@ -154,13 +163,32 @@ impl Perfused {
     /// The sweep at the default step on the CPU's [`THREADS`] threads.
     fn cpu(&self) -> Transport {
         let plan = on_threads(THREADS, || {
-            TransportPlan::new(&self.problem, &self.flow, &self.field, &self.options)
-                .unwrap()
-                .with_step(DEFAULT_DT)
-                .unwrap()
+            batch_of(
+                &self.problem,
+                &self.flow,
+                &self.field,
+                &self.options,
+                DEFAULT_DT,
+            )
         });
         cpu_transport(plan, THREADS).unwrap()
     }
+}
+
+/// The batch of `field` alone through `problem` with its perfusion `flow` and `options` at the
+/// step `dt` s, its plan built on the threads of the rayon pool it is called in.
+fn batch_of(
+    problem: &PerfusionProblem,
+    flow: &PerfusionSolution,
+    field: &FieldSpec,
+    options: &VoxelOptions,
+    dt: f64,
+) -> Batch {
+    let plan = PhasePlan::new(problem, flow, field.advection).unwrap();
+    (
+        Arc::new(plan),
+        Lanes::of(problem, &[field], options, dt).unwrap(),
+    )
 }
 
 /// What a run gives at a time: the concentrations, the amounts in the blood and the lumen, the
@@ -339,15 +367,8 @@ impl Diffused {
     /// The transport on the CPU's [`THREADS`] threads at the case's step, at the start.
     fn cpu(&self) -> Transport {
         let plan = on_threads(THREADS, || {
-            TransportPlan::new(
-                &self.problem,
-                &self.flow,
-                &self.field,
-                &VoxelOptions::default(),
-            )
-            .unwrap()
-            .with_step(self.dt)
-            .unwrap()
+            let options = VoxelOptions::default();
+            batch_of(&self.problem, &self.flow, &self.field, &options, self.dt)
         });
         let mut transport = cpu_transport(plan, THREADS).unwrap();
         if let Some(start) = &self.start {
@@ -650,10 +671,7 @@ fn gpu_double_sweep_parts_are_the_cpus_bricks_and_chunks_bit_for_bit() {
         let perfused = Perfused::on(&dev, &case);
         let p = &perfused;
         let plan = on_threads(THREADS, || {
-            TransportPlan::new(&p.problem, &p.flow, &p.field, &p.options)
-                .unwrap()
-                .with_step(DEFAULT_DT)
-                .unwrap()
+            batch_of(&p.problem, &p.flow, &p.field, &p.options, DEFAULT_DT)
         });
         let mut cpu = cpu_transport(plan.clone(), THREADS).unwrap();
         let mut gpu = perfused.gpu(&dev, Precision::Double, DEFAULT_DT);
@@ -661,11 +679,12 @@ fn gpu_double_sweep_parts_are_the_cpus_bricks_and_chunks_bit_for_bit() {
         gpu.advance(END).unwrap();
         let (c, g) = (sweep_parts(&cpu, 0).unwrap(), sweep_parts(&gpu, 0).unwrap());
         let u = gpu.state(0).unwrap();
-        let (dims, storage, tissue) = (plan.sizes().dims, plan.storage(), plan.tissue_cells());
-        let nodes = plan.cells() - tissue;
+        let storage = storage_of(&plan);
+        let (dims, tissue) = (plan.0.sizes().dims, plan.0.tissue_cells());
+        let nodes = plan.0.cells() - tissue;
         let amount = |c: usize| storage[c] * u[c];
         let mut want: Vec<Neumaier> = (0..brick_count(dims) as u64)
-            .map(|b| brick_sum(dims, b, |v| plan.cell_of_voxel(v as usize).map(amount)))
+            .map(|b| brick_sum(dims, b, |v| plan.0.cell_of_voxel(v as usize).map(amount)))
             .collect();
         want.extend(
             (0..chunks(nodes)).map(|k| chunk_sum::<Neumaier>(nodes, k, |n| amount(tissue + n))),
@@ -734,10 +753,7 @@ fn gpu_single_sweep_equals_its_emulation_bit_for_bit() {
         let perfused = Perfused::on(&dev, &case);
         let p = &perfused;
         let plan = on_threads(THREADS, || {
-            TransportPlan::new(&p.problem, &p.flow, &p.field, &p.options)
-                .unwrap()
-                .with_step(DEFAULT_DT)
-                .unwrap()
+            batch_of(&p.problem, &p.flow, &p.field, &p.options, DEFAULT_DT)
         });
         let whole = Partition::whole(p.problem.grid.dims);
         let emulation = parted_sweep(&plan, &whole, Precision::Single).unwrap();
@@ -790,10 +806,7 @@ fn assert_diffused_as_emulated(dev: &CudaDevice, case: &Diffused) {
     let name = case.name;
     let plan = on_threads(THREADS, || {
         let options = VoxelOptions::default();
-        TransportPlan::new(&case.problem, &case.flow, &case.field, &options)
-            .unwrap()
-            .with_step(case.dt)
-            .unwrap()
+        batch_of(&case.problem, &case.flow, &case.field, &options, case.dt)
     });
     let whole = Partition::whole(case.problem.grid.dims);
     let emulation = parted_sweep(&plan, &whole, Precision::Single).unwrap();
@@ -1281,10 +1294,7 @@ fn the_device_refuses_a_step_exactly_where_the_sweeps_denominator_is_not_above_0
     });
     let field = channel_field(300.0);
     let options = VoxelOptions::default();
-    let plan = TransportPlan::new(&problem, &flow, &field, &options)
-        .unwrap()
-        .with_step(0.5)
-        .unwrap();
+    let plan = batch_of(&problem, &flow, &field, &options, 0.5);
     let whole = Partition::whole(problem.grid.dims);
     let emulation = parted_sweep(&plan, &whole, Precision::Single).unwrap();
     let perfusion = DevicePerfusion::upload(&problem, &flow, &dev)
@@ -1296,7 +1306,12 @@ fn the_device_refuses_a_step_exactly_where_the_sweeps_denominator_is_not_above_0
     for k in -64..=64 {
         let dt = edge * (1.0 + f64::from(k) * 2f64.powi(-26));
         let carried = emulation.least_denominator(0, dt).unwrap() > 0.0;
-        let on = Transport::on_device(&flows, &problem, &field, &options, dt, Precision::Single);
+        let on = Transport::on_device(
+            &flows,
+            &problem,
+            Lanes::of(&problem, &[&field], &options, dt).unwrap(),
+            Precision::Single,
+        );
         assert_eq!(on.is_ok(), carried, "the step {dt:e} s ({k})");
         if let Ok(mut transport) = on {
             transport.advance(dt).unwrap();
@@ -1334,9 +1349,7 @@ fn a_cell_that_walks_its_balls_again_books_as_the_table() {
         let mut transport = Transport::on_device(
             &flows,
             &p.problem,
-            &p.field,
-            &p.options,
-            DEFAULT_DT,
+            Lanes::of(&p.problem, &[&p.field], &p.options, DEFAULT_DT).unwrap(),
             Precision::Single,
         )
         .unwrap();
@@ -1435,14 +1448,17 @@ fn a_voxel_under_many_balls_walks_as_the_cpu_bit_for_bit() {
         })
         .unwrap();
         assert_eq!(flows.well_links(), Some(links), "{precision:?}");
-        Transport::on_device(&flows, &problem, &field, &options, DEFAULT_DT, precision).unwrap()
+        Transport::on_device(
+            &flows,
+            &problem,
+            Lanes::of(&problem, &[&field], &options, DEFAULT_DT).unwrap(),
+            precision,
+        )
+        .unwrap()
     };
     // In double: the device walking the balls and the CPU.
     let plan = on_threads(THREADS, || {
-        TransportPlan::new(&problem, &flow, &field, &options)
-            .unwrap()
-            .with_step(DEFAULT_DT)
-            .unwrap()
+        batch_of(&problem, &flow, &field, &options, DEFAULT_DT)
     });
     let sums = |transport: &Transport| {
         let amounts = transport.amounts(0).unwrap();
@@ -1471,7 +1487,7 @@ fn a_voxel_under_many_balls_walks_as_the_cpu_bit_for_bit() {
             );
         }
         assert!(
-            cpu.state(0).unwrap()[plan.cell_of_voxel(crowded as usize).unwrap()] > 0.0,
+            cpu.state(0).unwrap()[plan.0.cell_of_voxel(crowded as usize).unwrap()] > 0.0,
             "the bolus reaches the crowded voxel"
         );
     }
@@ -1560,7 +1576,10 @@ fn walked_nodes_take_their_amounts_from_the_cells() {
                 "{precision:?}, {links:?}: {tasks} ball tasks"
             );
             let mut transport = Transport::on_device(
-                &flows, &p.problem, &p.field, &p.options, DEFAULT_DT, precision,
+                &flows,
+                &p.problem,
+                Lanes::of(&p.problem, &[&p.field], &p.options, DEFAULT_DT).unwrap(),
+                precision,
             )
             .unwrap();
             assert_eq!(
@@ -1687,26 +1706,29 @@ fn the_device_steps_as_the_cpu(
 ) -> contracts::VoxelSweepOrder {
     let name = format!("{name} in {precision:?}, {links:?}");
     let plan = on_threads(threads, || {
-        TransportPlan::new(problem, flow, field, options)
-            .unwrap()
-            .with_step(DEFAULT_DT)
-            .unwrap()
+        batch_of(problem, flow, field, options, DEFAULT_DT)
     });
     let mut gpu = on_threads(threads, || {
         let perfusion = DevicePerfusion::upload(problem, flow, dev)
             .unwrap()
             .with_precision(precision);
         let flows = DeviceFlows::build(problem, perfusion, dev, links).unwrap();
-        let apart = plan.trees_apart();
+        let apart = plan.0.trees_apart();
         assert_eq!(
             flows.apart(),
             apart.map(|a| [a.tissue_fronts().start, a.draining_fronts().start]),
             "{name}: the trees apart on the device where on the CPU, their phases' wavefronts"
         );
-        Transport::on_device(&flows, problem, field, options, DEFAULT_DT, precision).unwrap()
+        Transport::on_device(
+            &flows,
+            problem,
+            Lanes::of(problem, &[field], options, DEFAULT_DT).unwrap(),
+            precision,
+        )
+        .unwrap()
     });
     let order = gpu.sweep_order();
-    let expected = match plan.trees_apart() {
+    let expected = match plan.0.trees_apart() {
         Some(_) => contracts::VoxelSweepOrder::TreesApart,
         None => contracts::VoxelSweepOrder::Chain,
     };
@@ -1858,10 +1880,8 @@ fn the_device_depths_apart_equal_the_cpu_orders() {
     ));
     for (name, problem, flow, field) in &studies {
         let options = VoxelOptions::default();
-        let plan = on_threads(THREADS, || {
-            TransportPlan::new(problem, flow, field, &options)
-        })
-        .unwrap();
+        assert!(Lanes::of(problem, &[field], &options, DEFAULT_DT).is_ok());
+        let plan = on_threads(THREADS, || PhasePlan::new(problem, flow, field.advection)).unwrap();
         let apart = plan.trees_apart().expect("the trees apart");
         let order = apart.order();
         for precision in [Precision::Double, Precision::Single] {
@@ -2196,10 +2216,13 @@ impl Sourced {
     /// The case's sweep on the CPU's [`THREADS`] threads, at its state at time 0.
     fn cpu(&self) -> Transport {
         let plan = on_threads(THREADS, || {
-            TransportPlan::new(&self.problem, &self.flow, &self.field, &self.options)
-                .unwrap()
-                .with_step(self.dt)
-                .unwrap()
+            batch_of(
+                &self.problem,
+                &self.flow,
+                &self.field,
+                &self.options,
+                self.dt,
+            )
         });
         self.started(cpu_transport(plan, THREADS).unwrap())
     }
@@ -2338,8 +2361,8 @@ fn a_sink_its_in_flow_cannot_carry_is_refused_on_the_device_as_on_the_cpu() {
     });
     let field = channel_field(300.0);
     let options = VoxelOptions::default();
-    let plan = TransportPlan::new(&problem, &flow, &field, &options).unwrap();
-    let cpu = plan.clone().with_step(1.0).unwrap_err().to_string();
+    let plan = batch_of(&problem, &flow, &field, &options, 1.0);
+    let cpu = cpu_transport(plan.clone(), 1).unwrap_err().to_string();
     eprintln!("the CPU: {cpu}");
     assert!(
         cpu.contains(
@@ -2348,13 +2371,20 @@ fn a_sink_its_in_flow_cannot_carry_is_refused_on_the_device_as_on_the_cpu() {
         ),
         "{cpu}"
     );
-    assert!(plan.with_step(0.5).is_ok());
+    assert!(cpu_transport(at_step(plan, 0.5), 1).is_ok());
     for precision in [Precision::Double, Precision::Single] {
         let perfusion = DevicePerfusion::upload(&problem, &flow, &dev)
             .unwrap()
             .with_precision(precision);
         let flows = DeviceFlows::build(&problem, perfusion, &dev, VoxelWellLinks::Table).unwrap();
-        let on = |dt: f64| Transport::on_device(&flows, &problem, &field, &options, dt, precision);
+        let on = |dt: f64| {
+            Transport::on_device(
+                &flows,
+                &problem,
+                Lanes::of(&problem, &[&field], &options, dt).unwrap(),
+                precision,
+            )
+        };
         // The step of 0.5 s is taken; a longer one on the same flows is checked again.
         let mut transport = on(0.5).unwrap();
         transport.advance(2.0).unwrap();
@@ -2386,7 +2416,8 @@ fn a_grid_of_more_than_2_to_the_21_voxels_along_an_axis_is_refused() {
             "{message}"
         );
     };
-    match TransportPlan::new(&problem, &flow, &field, &VoxelOptions::default()) {
+    assert!(Lanes::of(&problem, &[&field], &VoxelOptions::default(), DEFAULT_DT).is_ok());
+    match PhasePlan::new(&problem, &flow, field.advection) {
         Ok(_) => panic!("the CPU's plan took the channel"),
         Err(error) => refused(error),
     }
@@ -2417,7 +2448,8 @@ fn the_flows_hold_the_cpu_source_by_its_bits() {
         ..flow.clone()
     };
     let field = channel_field(300.0);
-    let plan = TransportPlan::new(&problem, &flow, &field, &VoxelOptions::default()).unwrap();
+    assert!(Lanes::of(&problem, &[&field], &VoxelOptions::default(), DEFAULT_DT).is_ok());
+    let plan = PhasePlan::new(&problem, &flow, field.advection).unwrap();
     let built = |flow: &PerfusionSolution, precision: Precision| {
         let before = dev.live_bytes();
         let perfusion = DevicePerfusion::upload(&problem, flow, &dev)
@@ -2647,7 +2679,7 @@ fn the_sweep_reads_back_the_state_in_voxel_order() {
     let perfused = Perfused::on(&dev, &Case::named("set10_trees_1000um_bolus"));
     let mut transport = perfused.gpu(&dev, Precision::Double, DEFAULT_DT);
     let p = &perfused;
-    let plan = TransportPlan::new(&p.problem, &p.flow, &p.field, &p.options).unwrap();
+    let plan = PhasePlan::new(&p.problem, &p.flow, p.field.advection).unwrap();
     assert!(plan.cells() > plan.tissue_cells(), "the case has nodes");
     let values = random_state(plan.cells(), 13);
     transport.set_state(0, &values).unwrap();
@@ -2850,9 +2882,7 @@ fn gpu_sweep_timings_on_set_10() {
         let mut transport = Transport::on_device(
             &flows,
             &problem,
-            &field,
-            &options,
-            DEFAULT_DT,
+            Lanes::of(&problem, &[&field], &options, DEFAULT_DT).unwrap(),
             Precision::Single,
         )
         .unwrap();
@@ -2941,9 +2971,7 @@ fn gpu_output_timings_on_set_10() {
         let mut transport = Transport::on_device(
             &flows,
             &problem,
-            &field,
-            &options,
-            DEFAULT_DT,
+            Lanes::of(&problem, &[&field], &options, DEFAULT_DT).unwrap(),
             Precision::Single,
         )
         .unwrap();
@@ -3147,9 +3175,7 @@ fn the_sweep_takes_at_most_64_bytes_per_voxel_in_single() {
         let mut transport = Transport::on_device(
             &flows,
             &problem,
-            &field,
-            &options,
-            DEFAULT_DT,
+            Lanes::of(&problem, &[&field], &options, DEFAULT_DT).unwrap(),
             Precision::Single,
         )
         .unwrap();
@@ -3443,8 +3469,13 @@ fn measure_the_device_preconditioners_cost_by_kappa() {
         });
         let on = |dt| {
             on_threads(32, || {
-                Transport::on_device(&flows, &problem, &field, &options, dt, Precision::Single)
-                    .unwrap()
+                Transport::on_device(
+                    &flows,
+                    &problem,
+                    Lanes::of(&problem, &[&field], &options, dt).unwrap(),
+                    Precision::Single,
+                )
+                .unwrap()
             })
         };
         let mut bolus = on(DEFAULT_DT);

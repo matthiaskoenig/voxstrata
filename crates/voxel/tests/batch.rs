@@ -91,13 +91,10 @@ fn the_phase_plan_storage_equals_today_s_bit_for_bit() {
 }
 
 #[test]
-fn a_plan_into_a_batch_gives_its_phase_and_its_one_lane() {
+fn a_field_alone_is_a_batch_of_its_phase_and_one_lane() {
     let (problem, flow, field) = set_10_flow_at("trees", 1000.0);
     let options = VoxelOptions::default();
-    let plan = plan_at(&problem, &flow, &field, &options, 0.25);
-    let storage = plan.storage().to_vec();
-    let boundaries = plan.boundaries().to_vec();
-    let (phase, lanes) = plan.into_batch();
+    let (phase, lanes) = plan_at(&problem, &flow, &field, &options, 0.25);
     assert_eq!(lanes.lanes.len(), 1);
     assert_eq!(
         (lanes.dt, lanes.advection, lanes.phase),
@@ -105,9 +102,11 @@ fn a_plan_into_a_batch_gives_its_phase_and_its_one_lane() {
     );
     let lane = &lanes.lanes[0];
     assert_eq!(lane.field, field.id);
-    assert_eq!(lane.boundaries, boundaries);
-    let tags: Vec<&str> = boundaries.iter().map(|b| b.tag.as_str()).collect();
+    let tags: Vec<&str> = lane.boundaries.iter().map(|b| b.tag.as_str()).collect();
     assert_eq!(phase.boundary_tags(), tags);
+    // The storages of the lane, all at once, are those of each cell.
+    let storage = on_one_thread(|| phase.storages(lane.porosity));
+    assert_eq!(storage.len(), phase.cells());
     for (c, s) in storage.iter().enumerate() {
         assert_eq!(
             phase.storage(c, lane.porosity).to_bits(),

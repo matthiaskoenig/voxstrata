@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use common::balls::{overlapping_wells, venous_ball_feeding_tissue};
 use common::sweep::results;
 use common::transport::{
-    cpu_transport, field, on_one_thread, one_chain_transport, parted_sweep, parts_transport,
+    Batch, cpu_transport, field, on_one_thread, one_chain_transport, parted_sweep, parts_transport,
     plan_at, set_10_flow_at, set_10_recorded_flow_at,
 };
 use contracts::{FieldSpec, PERFUSION_RTOL, Precision, VoxelSweepOrder};
@@ -21,7 +21,7 @@ use voxel::partition::passes::{Crossings, FlowOrder, PassCount, count_crossings}
 use voxel::partition::{Axis, Partition, layer_weights, swept_before};
 use voxel::perfusion::{self, PerfusionSolution};
 use voxel::testing::{tissue_order, tree_order};
-use voxel::transport::{PhasePlan, SweepOrder, Transport, TransportPlan, Upwind};
+use voxel::transport::{PhasePlan, SweepOrder, Transport, Upwind};
 use voxel::{Device, PerfusionProblem};
 
 /// The study's step in s.
@@ -192,19 +192,19 @@ fn the_crossings_with_the_trees_apart_follow_the_rule() {
 /// where the values differ are those of the full passes. The most passes of a step of each
 /// partition.
 fn apart_equals_the_chain(
-    plan: &TransportPlan,
+    batch: &Batch,
     dims: [usize; 3],
     partitions: &[Partition],
     precision: Precision,
     steps: usize,
 ) -> Vec<u32> {
     let whole_partition = Partition::whole(dims);
-    let whole = parted_sweep(plan, &whole_partition, precision).unwrap();
+    let whole = parted_sweep(batch, &whole_partition, precision).unwrap();
     let sweeps: Vec<PartedSweep> = (partitions.iter())
-        .map(|p| parted_sweep(plan, p, precision).unwrap())
+        .map(|p| parted_sweep(batch, p, precision).unwrap())
         .collect();
     let slots = sweeps.iter().map(PartedSweep::slots).max().unwrap();
-    let mut scratch = PassScratch::new(slots, 1, plan.order().depth());
+    let mut scratch = PassScratch::new(slots, 1, batch.0.order().depth());
     let mut state = whole.initial();
     let mut most = vec![0u32; sweeps.len()];
     for k in 0..steps {
@@ -239,10 +239,11 @@ fn a_venous_ball_feeding_tissue_puts_the_v_tree_in_the_passes() {
     )
     .unwrap();
     let field = field(0.0, true, &["A_root"], 1.0);
-    let plan = plan_at(&problem, &flow, &field, &Default::default(), DT);
+    let batch = plan_at(&problem, &flow, &field, &Default::default(), DT);
+    let plan = &batch.0;
     let tissue_cells = plan.tissue_cells();
     // A V node feeds a tissue cell of its ball.
-    let upwind = upwind_cells(&plan);
+    let upwind = upwind_cells(plan);
     let fed = (0..tissue_cells).any(|c| {
         (upwind[c].iter())
             .any(|&u| u >= tissue_cells && plan.node_tree(u - tissue_cells) == TreeId::V)
@@ -258,12 +259,12 @@ fn a_venous_ball_feeding_tissue_puts_the_v_tree_in_the_passes() {
     let crossings = on_one_thread(|| count_crossings(&problem, &flow, &partition)).unwrap();
     let count = PassCount::of(&crossings);
     assert!(count.passes >= 2, "{} passes", count.passes);
-    let expected = crossings_apart(&problem, &plan, &partition);
+    let expected = crossings_apart(&problem, plan, &partition);
     assert_eq!(crossings, expected);
     for precision in [Precision::Double, Precision::Single] {
         let dims = problem.grid.dims;
         let parts = [partition.clone()];
-        let most = on_one_thread(|| apart_equals_the_chain(&plan, dims, &parts, precision, 12));
+        let most = on_one_thread(|| apart_equals_the_chain(&batch, dims, &parts, precision, 12));
         assert!(
             2 <= most[0] && most[0] <= count.passes,
             "{precision:?}: {most:?} passes, {} counted",
@@ -276,7 +277,8 @@ fn a_venous_ball_feeding_tissue_puts_the_v_tree_in_the_passes() {
 fn a_ball_draining_into_an_inflow_node_puts_the_a_and_p_trees_in_the_passes() {
     // The perfusion of the frozen references: a terminal of an inflow tree drains the tissue.
     let (problem, flow, field) = set_10_recorded_flow_at("trees", 1000.0);
-    let plan = plan_at(&problem, &flow, &field, &Default::default(), DT);
+    let batch = plan_at(&problem, &flow, &field, &Default::default(), DT);
+    let plan = &batch.0;
     let links = on_one_thread(|| FlowOrder::new(&problem, &flow).map(|o| o.tree_links())).unwrap();
     assert!(
         links.into_inflow_nodes > 0 && links.inflow_nodes_drained > 0,
@@ -284,13 +286,13 @@ fn a_ball_draining_into_an_inflow_node_puts_the_a_and_p_trees_in_the_passes() {
     );
     let partition = Partition::whole(problem.grid.dims).trees_apart();
     let crossings = on_one_thread(|| count_crossings(&problem, &flow, &partition)).unwrap();
-    assert_eq!(crossings, crossings_apart(&problem, &plan, &partition));
+    assert_eq!(crossings, crossings_apart(&problem, plan, &partition));
     let count = PassCount::of(&crossings);
     assert!(count.passes >= 2, "{} passes", count.passes);
     for precision in [Precision::Double, Precision::Single] {
         let dims = problem.grid.dims;
         let parts = [partition.clone()];
-        let most = on_one_thread(|| apart_equals_the_chain(&plan, dims, &parts, precision, 12));
+        let most = on_one_thread(|| apart_equals_the_chain(&batch, dims, &parts, precision, 12));
         assert!(
             2 <= most[0] && most[0] <= count.passes,
             "{precision:?}: {most:?} passes, {} counted",
@@ -309,14 +311,14 @@ fn set_10_apart_equals_the_chain(
 ) {
     let pool = ThreadPoolBuilder::new().num_threads(4).build().unwrap();
     let (problem, flow, field) = set_10_flow_at("trees", 400.0);
-    let plan = plan_at(&problem, &flow, &field, &Default::default(), DT);
+    let batch = plan_at(&problem, &flow, &field, &Default::default(), DT);
     let dims = problem.grid.dims;
     let partitions = [pool.install(|| partition(&problem)).trees_apart()];
     let counted = pool.install(|| count_crossings(&problem, &flow, &partitions[0]));
     let count = PassCount::of(&counted.unwrap());
     for precision in [Precision::Double, Precision::Single] {
         let most =
-            pool.install(|| apart_equals_the_chain(&plan, dims, &partitions, precision, steps));
+            pool.install(|| apart_equals_the_chain(&batch, dims, &partitions, precision, steps));
         assert!(
             least <= most[0] && most[0] <= count.passes,
             "{precision:?}: {most:?} passes, {} counted",
@@ -342,9 +344,10 @@ fn the_emulated_trees_apart_on_three_slabs_equals_the_chain_bit_for_bit() {
 #[test]
 fn a_parts_order_with_every_node_refuses_the_trees_apart() {
     let (problem, flow, field) = set_10_flow_at("trees", 1000.0);
-    let plan = plan_at(&problem, &flow, &field, &Default::default(), DT);
+    let batch = plan_at(&problem, &flow, &field, &Default::default(), DT);
+    let plan = &batch.0;
     let apart = Partition::whole(problem.grid.dims).trees_apart();
-    let message = (on_one_thread(|| SweepOrder::of_part(&plan, &flow, &apart, 0)))
+    let message = (on_one_thread(|| SweepOrder::of_part(plan, &flow, &apart, 0)))
         .unwrap_err()
         .to_string();
     assert!(message.contains("trees apart"), "{message}");
@@ -395,9 +398,9 @@ fn the_order_apart_takes_each_phase_in_its_own_order() {
 /// The transports of `plan` on the CPU on 4 threads with the trees apart ([`Transport::new`])
 /// and in the one chain, `steps` steps of [`DT`]: after each the same bits of the state, the
 /// amounts, the boundary's totals and the compensation; the transport of `plan` itself.
-fn the_cpu_apart_equals_the_chain(what: &str, plan: &TransportPlan, steps: usize) -> Transport {
-    let mut apart = cpu_transport(plan.clone(), 4).unwrap();
-    let mut chain = one_chain_transport(plan.clone(), 4).unwrap();
+fn the_cpu_apart_equals_the_chain(what: &str, batch: &Batch, steps: usize) -> Transport {
+    let mut apart = cpu_transport(batch.clone(), 4).unwrap();
+    let mut chain = one_chain_transport(batch.clone(), 4).unwrap();
     assert_eq!(chain.sweep_order(), VoxelSweepOrder::Chain, "{what}");
     for k in 1..=steps {
         let t = k as f64 * DT;
@@ -416,14 +419,14 @@ fn the_cpu_apart_equals_the_chain(what: &str, plan: &TransportPlan, steps: usize
 /// of [`DT`]: after each the same bits, in one pass.
 fn the_emulated_apart_equals_the_chain(
     what: &str,
-    plan: &TransportPlan,
+    batch: &Batch,
     dims: [usize; 3],
     precision: Precision,
     steps: usize,
 ) {
     let whole = Partition::whole(dims);
-    let chain = parted_sweep(plan, &whole, precision).unwrap();
-    let apart = parted_sweep(plan, &whole.clone().trees_apart(), precision).unwrap();
+    let chain = parted_sweep(batch, &whole, precision).unwrap();
+    let apart = parted_sweep(batch, &whole.clone().trees_apart(), precision).unwrap();
     let mut state = chain.initial();
     for k in 0..steps {
         let t = k as f64 * DT;
@@ -444,17 +447,20 @@ fn the_trees_apart_with_the_links_in_passes_equal_the_links_first_chain_bit_for_
     let pool = ThreadPoolBuilder::new().num_threads(4).build().unwrap();
     for mode in ["trees", "beads"] {
         let (problem, flow, field) = set_10_flow_at(mode, 400.0);
-        let plan = plan_at(&problem, &flow, &field, &Default::default(), DT);
+        let batch = plan_at(&problem, &flow, &field, &Default::default(), DT);
+        let plan = &batch.0;
         assert!(plan.trees_apart().is_some(), "{mode}: the trees apart");
         let what = format!("set 10 {mode} at 400 um");
-        let apart = the_cpu_apart_equals_the_chain(&what, &plan, 20);
+        let apart = the_cpu_apart_equals_the_chain(&what, &batch, 20);
         assert_eq!(apart.sweep_order(), VoxelSweepOrder::TreesApart, "{what}");
         let depth = plan.trees_apart().unwrap().order().depth();
         assert_eq!(apart.depth(), depth, "{what}: the wavefronts apart");
         assert!(apart.state(0).unwrap().iter().any(|&u| u > 0.0), "{what}");
         for precision in [Precision::Double, Precision::Single] {
             let dims = problem.grid.dims;
-            pool.install(|| the_emulated_apart_equals_the_chain(&what, &plan, dims, precision, 20));
+            pool.install(|| {
+                the_emulated_apart_equals_the_chain(&what, &batch, dims, precision, 20)
+            });
         }
     }
 }
@@ -463,7 +469,8 @@ fn the_trees_apart_with_the_links_in_passes_equal_the_links_first_chain_bit_for_
 fn a_plan_without_trees_runs_as_before() {
     // Beads: no node, the order apart is the tissue's, the plan's own.
     let (problem, flow, beads) = set_10_flow_at("beads", 1000.0);
-    let plan = plan_at(&problem, &flow, &beads, &Default::default(), DT);
+    let batch = plan_at(&problem, &flow, &beads, &Default::default(), DT);
+    let plan = &batch.0;
     let apart = plan.trees_apart().expect("beads take the trees apart");
     assert_eq!(plan.cells(), plan.tissue_cells(), "no node");
     assert!(apart.inflow_fronts().is_empty() && apart.draining_fronts().is_empty());
@@ -473,14 +480,15 @@ fn a_plan_without_trees_runs_as_before() {
         "the plan's own order"
     );
     assert_eq!(apart.order().depth(), plan.order().depth());
-    let transport = the_cpu_apart_equals_the_chain("set 10 beads", &plan, 12);
+    let transport = the_cpu_apart_equals_the_chain("set 10 beads", &batch, 12);
     assert_eq!(transport.sweep_order(), VoxelSweepOrder::TreesApart);
     // No portal tree: an arterial and a venous tree, the inflow trees' phase the arterial alone.
     let problem = overlapping_wells();
     let device = Device::Cpu { threads: 1 };
     let flow = perfusion::solve(&problem, &device, Precision::Double, PERFUSION_RTOL).unwrap();
     let field = field(0.0, true, &["A_root"], 1.0);
-    let plan = plan_at(&problem, &flow, &field, &Default::default(), DT);
+    let batch = plan_at(&problem, &flow, &field, &Default::default(), DT);
+    let plan = &batch.0;
     let trees: HashSet<TreeId> = (0..plan.cells() - plan.tissue_cells())
         .map(|n| plan.node_tree(n))
         .collect();
@@ -497,11 +505,11 @@ fn a_plan_without_trees_runs_as_before() {
         (inflow.iter()).all(|&c| plan.node_tree(c as usize - tissue_cells) == TreeId::A),
         "the arterial nodes alone"
     );
-    let transport = the_cpu_apart_equals_the_chain("no portal tree", &plan, 12);
+    let transport = the_cpu_apart_equals_the_chain("no portal tree", &batch, 12);
     assert!(transport.state(0).unwrap().iter().any(|&u| u > 0.0));
     for precision in [Precision::Double, Precision::Single] {
         let dims = problem.grid.dims;
-        the_emulated_apart_equals_the_chain("no portal tree", &plan, dims, precision, 12);
+        the_emulated_apart_equals_the_chain("no portal tree", &batch, dims, precision, 12);
     }
 }
 
@@ -516,12 +524,12 @@ fn falls_back_to_the_chain(
 ) {
     let plan = plan_at(problem, flow, field, &Default::default(), DT);
     assert!(
-        plan.trees_apart().is_none(),
+        plan.0.trees_apart().is_none(),
         "{name}: the trees in the chain"
     );
     let transport = the_cpu_apart_equals_the_chain(name, &plan, 12);
     assert_eq!(transport.sweep_order(), VoxelSweepOrder::Chain, "{name}");
-    assert_eq!(transport.depth(), plan.order().depth(), "{name}");
+    assert_eq!(transport.depth(), plan.0.order().depth(), "{name}");
     assert!(
         transport.state(0).unwrap().iter().any(|&u| u > 0.0),
         "{name}"

@@ -9,13 +9,14 @@ use crate::cuda::memory::Buffer;
 pub use crate::cuda::wells::WellLinks;
 use crate::partition::Partition;
 use crate::perfusion::{PerfusionSolution, Tolerances, cpu, cuda};
+use crate::transport::batch::Lane;
 pub use crate::transport::batch_diffusion::TestDiffusion;
 use crate::transport::device_plan::address;
 use crate::transport::plan::NONE;
 use crate::transport::pyramid::Pyramid;
 use crate::transport::{
     BallChunkSums, DeviceFlows, Diffusion, PhasePlan, Preconditioner, SumParts, SweepOrder,
-    Transport, TransportPlan,
+    Transport,
 };
 use crate::{CudaDevice, PerfusionProblem, VoxelError};
 
@@ -600,9 +601,9 @@ pub fn device_cells_of(
     crate::cells::DeviceCells::new(model, &fields, shares, map, checked)
 }
 
-/// The cells of `model` on the CPU over the transports `transports` (one per link, in their
-/// order, each on the CPU) with no bile, on one thread, their mapped parameters at the value of
-/// `map` in each cell's voxel, passed to the cells as it is: no check of
+/// The cells of `model` on the CPU over the lanes `transports` (each a transport on the CPU and a
+/// lane of it, one per link, in their order) with no bile, on one thread, their mapped parameters
+/// at the value of `map` in each cell's voxel, passed to the cells as it is: no check of
 /// [`crate::cells::Cells::new`] stands before theirs.
 ///
 /// Errors: those of [`crate::cells::Cells::new`] on the CPU.
@@ -612,17 +613,20 @@ pub fn device_cells_of(
 /// Where a transport is not on the CPU, or the first link is not of the blood.
 pub fn cpu_cells_of(
     model: std::sync::Arc<crate::cells::CellModel>,
-    transports: &[&Transport],
+    transports: &[(&Transport, usize)],
     map: Option<&[f32]>,
 ) -> Result<(), VoxelError> {
-    let plans: Vec<_> = (transports.iter())
-        .map(|t| std::sync::Arc::clone(t.cpu_plan().expect("a transport on the CPU")))
+    let lanes: Vec<_> = (transports.iter())
+        .map(|&(t, k)| {
+            let plan = std::sync::Arc::clone(t.cpu_plan().expect("a transport on the CPU"));
+            (plan, t.lane_porosity(k))
+        })
         .collect();
     let shares = crate::cells::PhaseShares {
-        blood: plans[0].lane.porosity,
+        blood: lanes[0].1,
         bile: 0.0,
     };
-    crate::cells::CpuCells::new(model, plans, shares, 1, map).map(|_| ())
+    crate::cells::CpuCells::new(model, lanes, shares, 1, map).map(|_| ())
 }
 
 /// On a CUDA device the value of the first tissue cell of `transport` set to NaN, its amount
@@ -885,11 +889,14 @@ pub fn tissue_order(plan: &PhasePlan, flow: &PerfusionSolution) -> Result<SweepO
     SweepOrder::of_tissue(plan, flow)
 }
 
-/// Applies `f` to the blood of the tissue cells of `transport` on the CPU, as the cells exchange
-/// with it (the concentrations of its tissue cells in mM); nothing on a CUDA device.
-pub fn change_blood(transport: &mut Transport, f: impl FnOnce(&mut [f64])) {
-    if let Some(u) = transport.tissue_mut() {
-        f(u);
+/// Applies `f` to the blood of the tissue cells of lane `k` of `transport` on the CPU, as the
+/// cells exchange with it (the concentrations of its tissue cells in mM, read into a column and
+/// written back); nothing on a CUDA device.
+pub fn change_blood(transport: &mut Transport, k: usize, f: impl FnOnce(&mut [f64])) {
+    if let Some((rows, lanes)) = transport.tissue_rows_mut() {
+        let mut u = crate::transport::sweep::column(rows, lanes, k);
+        f(&mut u);
+        crate::transport::sweep::set_column(rows, lanes, k, &u);
     }
 }
 
@@ -916,7 +923,7 @@ pub enum BoundaryKey {
 
 /// The boundary faces of the CPU's `plan` in the order their totals sum them in: the held links
 /// by their keys, then the roots.
-pub fn plan_boundary_order(plan: &TransportPlan) -> Vec<BoundaryKey> {
+pub fn plan_boundary_order(plan: &PhasePlan) -> Vec<BoundaryKey> {
     keyed(&plan.boundary_order(), &plan.held_link_keys())
 }
 
@@ -1036,18 +1043,20 @@ pub fn device_grid_dot(
     cuda::tissue_dot(device, dims, a, b)
 }
 
-/// The implicit diffusion of `plan` at the step `dt` in `precision` ([`Diffusion::new`]) with the
-/// preconditioner `preconditioner` in place of the one its diffusion number chooses
-/// ([`crate::transport::KAPPA_VCYCLE`]), for the measures of the preconditioners' costs.
+/// The implicit diffusion of the lane `lane` over `plan` at the step `dt` in `precision`
+/// ([`Diffusion::new`]) with the preconditioner `preconditioner` in place of the one its
+/// diffusion number chooses ([`crate::transport::KAPPA_VCYCLE`]), for the measures of the
+/// preconditioners' costs.
 ///
 /// Errors: those of [`Diffusion::new`].
 pub fn diffusion_with(
-    plan: &TransportPlan,
+    plan: &PhasePlan,
+    lane: &Lane,
     dt: f64,
     precision: Precision,
     preconditioner: Preconditioner,
 ) -> Result<Option<Diffusion>, VoxelError> {
-    Diffusion::build(plan, dt, precision, Some(preconditioner))
+    Diffusion::build(plan, lane, dt, precision, Some(preconditioner))
 }
 
 #[cfg(test)]

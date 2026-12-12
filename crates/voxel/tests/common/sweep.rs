@@ -8,11 +8,12 @@ use std::sync::Arc;
 use voxel::partition::{Axis, Partition, layer_weights};
 
 use voxel::perfusion::{self, DevicePerfusion, PerfusionSolution, VolumeSource};
-use voxel::transport::{DeviceFlows, Transport, TransportPlan};
+use voxel::transport::batch::Lanes;
+use voxel::transport::{DeviceFlows, PhasePlan, Transport};
 use voxel::{CudaDevice, PerfusionProblem};
 
 use super::box_with_bead_faces;
-use super::transport::{cpu_transport, field, on_one_thread};
+use super::transport::{Batch, cpu_transport, field, on_one_thread, storage_of};
 
 /// The steps of the property tests, in multiples of the explicit scheme's stable step
 /// ([`explicit_limit`]).
@@ -22,10 +23,12 @@ pub const MULTIPLES: [f64; 3] = [1.0, 10.0, 100.0];
 /// D_c + max(0, -d_c))` over the cells, with the sums of the flows into and out of the cell, of
 /// its diffusive conductances and its continuity residual `d_c = out_c - in_c - Q_c` net of its
 /// volume source `Q_c` ([`PhasePlan::source`], 0 without one); infinite where no cell has a
-/// flow or diffuses. Computed on one thread.
-pub fn explicit_limit(plan: &TransportPlan) -> f64 {
-    let (in_flows, diffusive) = on_one_thread(|| (plan.in_flows(), plan.diffusive_conductances()));
-    (plan.storage().iter().enumerate())
+/// flow or diffuses, of the first lane of `batch`. Computed on one thread.
+pub fn explicit_limit(batch: &Batch) -> f64 {
+    let (plan, lane) = (&batch.0, &batch.1.lanes[0]);
+    let (in_flows, diffusive) =
+        on_one_thread(|| (plan.in_flows(), plan.diffusive_conductances(lane)));
+    (storage_of(batch).iter().enumerate())
         .map(|(c, &s)| {
             let d = plan.continuity()[c];
             let source = plan.source().get(c).copied().unwrap_or(0.0);
@@ -40,11 +43,17 @@ pub fn explicit_limit(plan: &TransportPlan) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
-/// `plan` with the sweep's step `k` times its [`explicit_limit`]. Computed on one thread.
-pub fn at_multiple(plan: TransportPlan, k: f64) -> TransportPlan {
-    let dt = k * explicit_limit(&plan);
+/// `batch` with the sweep's step `k` times its [`explicit_limit`]. Computed on one thread.
+pub fn at_multiple(batch: Batch, k: f64) -> Batch {
+    let dt = k * explicit_limit(&batch);
     assert!(dt.is_finite() && dt > 0.0, "the step {dt} s");
-    on_one_thread(|| plan.with_step(dt)).unwrap()
+    at_step(batch, dt)
+}
+
+/// `batch` with the sweep's step `dt` s.
+pub fn at_step(batch: Batch, dt: f64) -> Batch {
+    let (plan, lanes) = batch;
+    (plan, Lanes { dt, ..lanes })
 }
 
 /// The voxel size of a channel ([`source_channel`]) in um.
@@ -124,9 +133,9 @@ pub fn channel_field(diffusion: f64) -> FieldSpec {
     field
 }
 
-/// The transport of `plan` on one CPU thread, in double precision.
-pub fn cpu(plan: TransportPlan) -> Transport {
-    cpu_transport(plan, 1).unwrap()
+/// The transport of `batch` on one CPU thread, in double precision.
+pub fn cpu(batch: Batch) -> Transport {
+    cpu_transport(batch, 1).unwrap()
 }
 
 /// The partition of `problem`'s grid along `axis` into `cards` slabs of `blocks` blocks each,
@@ -171,7 +180,8 @@ pub fn on_cuda(
         .unwrap()
         .with_precision(precision);
     let flows = DeviceFlows::build(problem, perfusion, dev, VoxelWellLinks::Table).unwrap();
-    Transport::on_device(&flows, problem, field, options, dt, precision).unwrap()
+    let lanes = Lanes::of(problem, &[field], options, dt).unwrap();
+    Transport::on_device(&flows, problem, lanes, precision).unwrap()
 }
 
 /// [`on_cuda`] of each of `fields` on the same flows, built once on `dev`, as a run of several
@@ -190,7 +200,10 @@ pub fn fields_on_cuda(
         .with_precision(precision);
     let flows = DeviceFlows::build(problem, perfusion, dev, VoxelWellLinks::Table).unwrap();
     (fields.iter())
-        .map(|field| Transport::on_device(&flows, problem, field, options, dt, precision).unwrap())
+        .map(|field| {
+            let lanes = Lanes::of(problem, &[field], options, dt).unwrap();
+            Transport::on_device(&flows, problem, lanes, precision).unwrap()
+        })
         .collect()
 }
 
@@ -215,7 +228,7 @@ pub fn random_state(n: usize, seed: u64) -> Vec<f64> {
 pub enum Other {
     /// A cell of the plan.
     Cell(usize),
-    /// A boundary of the plan, by its index in [`TransportPlan::boundaries`].
+    /// A boundary of the plan, by its index in [`voxel::transport::batch::Lane::boundaries`].
     Boundary(usize),
 }
 
@@ -241,7 +254,7 @@ pub fn couplings(
     problem: &PerfusionProblem,
     flow: &PerfusionSolution,
     field: &FieldSpec,
-    plan: &TransportPlan,
+    plan: &PhasePlan,
 ) -> Vec<Vec<Coupling>> {
     let constant = |c: &Coefficient| match c {
         Coefficient::Constant(x) => *x,
@@ -349,18 +362,18 @@ pub fn couplings(
 /// the step's end where blood enters (a field that does not diffuse: the diffusion's own system
 /// follows the sweep).
 pub fn residual(
-    plan: &TransportPlan,
+    batch: &Batch,
     couplings: &[Vec<Coupling>],
     (u, next): (&[f64], &[f64]),
     t: f64,
     dt: f64,
 ) -> f64 {
-    let boundaries = plan.boundaries();
+    let boundaries = &batch.1.lanes[0].boundaries;
     let after = |other: Other| match other {
         Other::Cell(o) => next[o],
         Other::Boundary(b) => boundaries[b].inflow.at(t + dt),
     };
-    (plan.storage().iter().enumerate())
+    (storage_of(batch).iter().enumerate())
         .map(|(c, &s)| {
             let mut r = s * (next[c] - u[c]);
             for k in &couplings[c] {

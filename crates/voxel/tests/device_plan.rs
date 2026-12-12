@@ -1,5 +1,5 @@
 //! The transport's plan built on a CUDA device ([`DeviceFlows`]) against the host's
-//! ([`TransportPlan`] and its order), on set 10: every flow, each cell's depth and every
+//! ([`PhasePlan`] and its order), on set 10: every flow, each cell's depth and every
 //! wavefront the host's bits (in single the host's flows rounded once, and with balls whose
 //! rows hold more than 32 links, more than a warp's), a flow against the
 //! pressures refused as a cycle naming its voxels, a run on the device's plan and one of a field
@@ -10,6 +10,8 @@
 //!
 //! Each test needs a CUDA device: without one it prints `SKIP: no CUDA device` and passes, and
 //! fails where `VOXSTRATA_REQUIRE_CUDA=1` ([`voxel::testing::cuda_or_skip`]).
+
+use std::sync::Arc;
 
 use contracts::{
     FieldSpec, PERFUSION_RTOL, Precision, VoxelOptions, VoxelSweepOrder, VoxelWellLinks,
@@ -24,7 +26,8 @@ use voxel::testing::{
     BoundaryKey, cuda_or_skip, device_boundary_order, keep_sweep_ball_chunks, plan_boundary_order,
     sweep_ball_chunks, sweep_rates,
 };
-use voxel::transport::{DeviceFlows, PlanSizes, SweepOrder, Transport, TransportPlan, Upwind};
+use voxel::transport::batch::Lanes;
+use voxel::transport::{DeviceFlows, PhasePlan, PlanSizes, SweepOrder, Transport, Upwind};
 use voxel::wells::segments;
 use voxel::{CudaDevice, Device, PerfusionProblem, VoxelError};
 
@@ -36,6 +39,27 @@ use common::transport::{cpu_transport, set_10};
 
 /// The threads of the host's work: the problems, the perfusions, the plans.
 const THREADS: usize = 8;
+
+/// The plan of the phase of `field` through `problem` and `flow`, built on [`THREADS`] threads.
+fn plan_of(
+    problem: &PerfusionProblem,
+    flow: &PerfusionSolution,
+    field: &FieldSpec,
+) -> Arc<PhasePlan> {
+    on_threads(THREADS, || {
+        Arc::new(PhasePlan::new(problem, flow, field.advection).unwrap())
+    })
+}
+
+/// The lanes of `field` alone through `problem` with `options` at the step `dt` s.
+fn lanes_of(
+    problem: &PerfusionProblem,
+    field: &FieldSpec,
+    options: &VoxelOptions,
+    dt: f64,
+) -> Lanes {
+    Lanes::of(problem, &[field], options, dt).unwrap()
+}
 
 /// `f` on a pool of `threads` threads.
 fn on_threads<T: Send>(threads: usize, f: impl FnOnce() -> T + Send) -> T {
@@ -125,7 +149,7 @@ fn sums(transport: &Transport) -> Vec<u64> {
 
 /// The order of `plan` the device's `flows` take: the trees apart where the plan takes them
 /// apart, the device alike ([`DeviceFlows::apart`]), else the one chain.
-fn order_of<'a>(plan: &'a TransportPlan, flows: &DeviceFlows, name: &str) -> &'a SweepOrder {
+fn order_of<'a>(plan: &'a PhasePlan, flows: &DeviceFlows, name: &str) -> &'a SweepOrder {
     let apart = plan.trees_apart();
     assert_eq!(
         flows.apart(),
@@ -155,9 +179,8 @@ fn the_device_flows_equal_the_host_plan_bit_for_bit() {
         for voxel_um in [1000.0, 400.0] {
             let name = format!("set 10 {mode} at {voxel_um} um");
             let (problem, flow, field, options) = perfused(mode, voxel_um);
-            let plan = on_threads(THREADS, || {
-                TransportPlan::new(&problem, &flow, &field, &options).unwrap()
-            });
+            let plan = plan_of(&problem, &flow, &field);
+            let lanes = lanes_of(&problem, &field, &options, DEFAULT_DT);
             for precision in [Precision::Double, Precision::Single] {
                 let name = format!("{name} in {precision:?}");
                 let host = on_threads(THREADS, || plan.upwind_flows_in(precision));
@@ -231,11 +254,10 @@ fn the_device_flows_equal_the_host_plan_bit_for_bit() {
                     "{name}: the nodes' in-flows"
                 );
                 if precision == Precision::Double {
-                    let transport = Transport::on_device(
-                        &flows, &problem, &field, &options, DEFAULT_DT, precision,
-                    )
-                    .unwrap();
-                    let courant = on_threads(THREADS, || plan.courant(DEFAULT_DT));
+                    let transport =
+                        Transport::on_device(&flows, &problem, lanes.clone(), precision).unwrap();
+                    let porosity = lanes.lanes[0].porosity;
+                    let courant = on_threads(THREADS, || plan.courant(porosity, DEFAULT_DT));
                     assert_eq!(
                         transport.courant(0).to_bits(),
                         courant.to_bits(),
@@ -270,15 +292,13 @@ fn a_ball_row_wider_than_a_warp_gives_the_host_residuals_bit_for_bit() {
     let Some(dev) = cuda_or_skip() else { return };
     let _shared = voxel::testing::device_shared();
     let name = "set 10 trees at 400 um with balls of 8000 um";
-    let (problem, flow, field, options) = perfused_with("trees", 400.0, Some(8000.0));
+    let (problem, flow, field, _) = perfused_with("trees", 400.0, Some(8000.0));
     let widest = widest_row(&problem);
     assert!(
         widest > 32,
         "{name}: the widest row holds {widest} links, not above 32"
     );
-    let plan = on_threads(THREADS, || {
-        TransportPlan::new(&problem, &flow, &field, &options).unwrap()
-    });
+    let plan = plan_of(&problem, &flow, &field);
     let flows = flows_of(&problem, &flow, &dev).unwrap();
     let order = order_of(&plan, &flows, name);
     let view = flows.view().unwrap();
@@ -317,7 +337,7 @@ fn a_ball_row_wider_than_a_warp_gives_the_host_residuals_bit_for_bit() {
 /// ([`PhasePlan::ball_segment_links`]).
 fn most_segments_in_a_row(
     problem: &PerfusionProblem,
-    plan: &TransportPlan,
+    plan: &PhasePlan,
     segment_links: &[Vec<u32>],
 ) -> usize {
     let wells = problem.wells.wells();
@@ -353,12 +373,8 @@ fn a_ball_of_rows_of_several_segments_steps_as_the_cpu_bit_for_bit() {
     let _shared = voxel::testing::device_shared();
     let name = "set 10 trees at 400 um with balls of 8000 um";
     let (problem, flow, field, options) = perfused_with("trees", 400.0, Some(8000.0));
-    let plan = on_threads(THREADS, || {
-        TransportPlan::new(&problem, &flow, &field, &options)
-            .unwrap()
-            .with_step(DEFAULT_DT)
-            .unwrap()
-    });
+    let plan = plan_of(&problem, &flow, &field);
+    let lanes = lanes_of(&problem, &field, &options, DEFAULT_DT);
     let segment_links = on_threads(THREADS, || plan.ball_segment_links());
     let most = most_segments_in_a_row(&problem, &plan, &segment_links);
     eprintln!("{name}: a row of a ball flows in from up to {most} segments");
@@ -366,7 +382,7 @@ fn a_ball_of_rows_of_several_segments_steps_as_the_cpu_bit_for_bit() {
     let values: Vec<f64> = (common::spread_values(plan.cells(), 17).iter())
         .map(|u| u.abs())
         .collect();
-    let mut cpu = cpu_transport(plan, THREADS).unwrap();
+    let mut cpu = cpu_transport((Arc::clone(&plan), lanes), THREADS).unwrap();
     keep_sweep_ball_chunks(&mut cpu);
     let mut gpu = on_threads(THREADS, || {
         on_cuda(
@@ -652,10 +668,9 @@ fn a_well_link_against_the_pressures_is_refused_as_the_cpu_refuses_it() {
         let mut flow = flow.clone();
         voxel::testing::negate_well_conductance(&mut problem, w);
         flow.node_pa[problem.wells.wells()[w].node as usize] = pa;
-        let cpu = on_threads(THREADS, || {
-            TransportPlan::new(&problem, &flow, &field, &options)
-        })
-        .unwrap_err();
+        assert!(Lanes::of(&problem, &[&field], &options, DEFAULT_DT).is_ok());
+        let cpu =
+            on_threads(THREADS, || PhasePlan::new(&problem, &flow, field.advection)).unwrap_err();
         assert!(matches!(cpu, VoxelError::Cycle { .. }), "{what}: {cpu:?}");
         for precision in [Precision::Double, Precision::Single] {
             let device = flows_in(&problem, &flow, &dev, precision).unwrap_err();
@@ -712,13 +727,9 @@ fn a_run_on_the_device_plan_equals_the_cpu_bit_for_bit() {
     let Some(dev) = cuda_or_skip() else { return };
     let _shared = voxel::testing::device_shared();
     let (problem, flow, field, options) = perfused("trees", 400.0);
-    let plan = on_threads(THREADS, || {
-        TransportPlan::new(&problem, &flow, &field, &options)
-            .unwrap()
-            .with_step(DEFAULT_DT)
-            .unwrap()
-    });
-    let mut cpu = cpu_transport(plan, THREADS).unwrap();
+    let plan = plan_of(&problem, &flow, &field);
+    let lanes = lanes_of(&problem, &field, &options, DEFAULT_DT);
+    let mut cpu = cpu_transport((plan, lanes), THREADS).unwrap();
     let mut gpu = on_threads(THREADS, || {
         on_cuda(
             &problem,
@@ -770,12 +781,8 @@ fn a_2d_lobule_on_the_device_plan_steps_as_the_cpu_bit_for_bit() {
         (problem, flow, field, VoxelOptions::default())
     });
     assert!(!problem.wall_faces.is_empty());
-    let plan = on_threads(THREADS, || {
-        TransportPlan::new(&problem, &flow, &field, &options)
-            .unwrap()
-            .with_step(dt)
-            .unwrap()
-    });
+    let plan = plan_of(&problem, &flow, &field);
+    let lanes = lanes_of(&problem, &field, &options, dt);
     let flows = flows_of(&problem, &flow, &dev).unwrap();
     assert_eq!(
         device_boundary_order(&flows),
@@ -792,7 +799,7 @@ fn a_2d_lobule_on_the_device_plan_steps_as_the_cpu_bit_for_bit() {
         );
     }
     drop(flows);
-    let mut cpu = cpu_transport(plan, THREADS).unwrap();
+    let mut cpu = cpu_transport((plan, lanes), THREADS).unwrap();
     let mut gpu = on_threads(THREADS, || {
         on_cuda(
             &problem,
@@ -864,14 +871,11 @@ fn a_still_field_on_the_device_equals_the_cpu_bit_for_bit() {
     let _shared = voxel::testing::device_shared();
     let (problem, flow, mut field, options) = perfused("beads", 1000.0);
     field.advection = false;
-    let plan = on_threads(THREADS, || {
-        TransportPlan::new(&problem, &flow, &field, &options)
-            .unwrap()
-            .with_step(DEFAULT_DT)
-            .unwrap()
-    });
-    let courant = on_threads(THREADS, || plan.courant(DEFAULT_DT));
-    let mut cpu = cpu_transport(plan, THREADS).unwrap();
+    let plan = plan_of(&problem, &flow, &field);
+    let lanes = lanes_of(&problem, &field, &options, DEFAULT_DT);
+    let porosity = lanes.lanes[0].porosity;
+    let courant = on_threads(THREADS, || plan.courant(porosity, DEFAULT_DT));
+    let mut cpu = cpu_transport((plan, lanes), THREADS).unwrap();
     let mut gpu = on_threads(THREADS, || {
         on_cuda(
             &problem,
@@ -1126,9 +1130,8 @@ fn the_table_and_the_bins_step_alike_bit_for_bit() {
             );
             let view = flows.view().unwrap();
             let in_flows: Vec<_> = (view.in_flows.iter()).map(|f| rounded(f, |q| q)).collect();
-            let mut transport =
-                Transport::on_device(&flows, &problem, &field, &options, DEFAULT_DT, precision)
-                    .unwrap();
+            let lanes = lanes_of(&problem, &field, &options, DEFAULT_DT);
+            let mut transport = Transport::on_device(&flows, &problem, lanes, precision).unwrap();
             let mut run = vec![
                 bits(&[transport.courant(0)]),
                 bits(&sweep_rates(&transport, 0).unwrap()),

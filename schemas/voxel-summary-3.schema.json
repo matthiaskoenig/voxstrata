@@ -499,6 +499,21 @@
       ],
       "type": "object"
     },
+    "VoxelCoupling": {
+      "description": "How the fields of a batch step beside the cells of a voxel run.",
+      "oneOf": [
+        {
+          "const": "cells",
+          "description": "Linked to the cells: stepped by the split steps (Strang's halves).",
+          "type": "string"
+        },
+        {
+          "const": "free",
+          "description": "Not linked to the cells: stepped from stop to stop (an output or a curve time).",
+          "type": "string"
+        }
+      ]
+    },
     "VoxelDevice": {
       "description": "The device a voxel run ran on.",
       "oneOf": [
@@ -514,10 +529,55 @@
         }
       ]
     },
+    "VoxelDiffusionClass": {
+      "additionalProperties": false,
+      "description": "A class of a batch's diffusion set: its fields of one porosity and one diffusion coefficient\n(to the bit), which share one operator of the implicit diffusion.",
+      "properties": {
+        "diffusion": {
+          "description": "The diffusion coefficient of its fields in um^2/s.",
+          "format": "double",
+          "type": "number"
+        },
+        "fields": {
+          "description": "The ids of its fields, in the order of the batch's lanes.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "porosity": {
+          "description": "The porosity of its fields.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "porosity",
+        "diffusion",
+        "fields"
+      ],
+      "type": "object"
+    },
+    "VoxelDiffusionMethod": {
+      "description": "The method that solves a voxel run's implicit diffusion.",
+      "oneOf": [
+        {
+          "const": "cg",
+          "description": "The preconditioned conjugate gradient, each field of a tile of the class solved in turn.",
+          "type": "string"
+        }
+      ]
+    },
     "VoxelDiffusionSummary": {
       "additionalProperties": false,
-      "description": "The implicit diffusion of a field's steps in a voxel run: one backward Euler step of the\ndiffusion after each sweep, solved by the conjugate gradient.",
+      "description": "The implicit diffusion of a field's steps in a voxel run: one backward Euler step of the\ndiffusion after each sweep, its class's operator solved by the class's method.",
       "properties": {
+        "class": {
+          "description": "The field's diffusion class, by its index in its batch's\n[`VoxelTransportBatch::diffusion_classes`].",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "iterations_max": {
           "description": "The most iterations of a step.",
           "format": "uint32",
@@ -534,6 +594,10 @@
           "format": "double",
           "type": "number"
         },
+        "method": {
+          "$ref": "#/$defs/VoxelDiffusionMethod",
+          "description": "The method that solves its class's steps."
+        },
         "preconditioner": {
           "$ref": "#/$defs/VoxelPreconditioner",
           "description": "The preconditioner of the conjugate gradient: a V-cycle of the tissue multigrid where\n`kappa` is above 1, else the diagonal (the two cost a step alike on a CUDA device from\n`kappa` 0.35 to 1.4; on the CPU the V-cycle becomes the cheaper from 1 to 2)."
@@ -541,6 +605,8 @@
       },
       "required": [
         "kappa",
+        "class",
+        "method",
         "preconditioner",
         "iterations_max",
         "iterations_mean"
@@ -720,6 +786,35 @@
       ],
       "type": "object"
     },
+    "VoxelPasses": {
+      "additionalProperties": false,
+      "description": "The passes of the steps of a sweep cut into the parts of a partition.",
+      "properties": {
+        "max": {
+          "description": "The most passes of a step.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mean": {
+          "description": "The mean passes of a step.",
+          "format": "double",
+          "type": "number"
+        },
+        "min": {
+          "description": "The fewest passes of a step.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "min",
+        "mean",
+        "max"
+      ],
+      "type": "object"
+    },
     "VoxelPerfusionSummary": {
       "additionalProperties": false,
       "description": "The steady perfusion of a voxel run. Flows in um^3/s, positive into the tissue and the trees\nfrom outside the domain.",
@@ -814,7 +909,7 @@
               "type": "null"
             }
           ],
-          "description": "How the blood's solve on a CUDA device came by the voxels' well links of the trees mode:\nfrom their compact table where the table holds the wells and the solve with it leaves a\ntenth of the card free, else walking the bins of the wells' balls, with the same bits (the\nrule of the transport's [`VoxelTransportSummary::well_links`]); `None` (`null`) on the CPU\nand without wells (the beads mode)."
+          "description": "How the blood's solve on a CUDA device came by the voxels' well links of the trees mode:\nfrom their compact table where the table holds the wells and the solve with it leaves a\ntenth of the card free, else walking the bins of the wells' balls, with the same bits (the\nrule of a batch's [`VoxelTransportBatch::well_links`]); `None` (`null`) on the CPU\nand without wells (the beads mode)."
         }
       },
       "required": [
@@ -931,14 +1026,13 @@
         }
       ]
     },
-    "VoxelTransportSummary": {
+    "VoxelTransportBatch": {
       "additionalProperties": false,
-      "description": "The transport of one field of a voxel run, the implicit sweep and the implicit diffusion: its\nstep, the steps it took, its diffusion, the depth of its sweep, its balance and its timings.",
+      "description": "A batch of the fields of a voxel run: the fields of one phase, advection and coupling to the\ncells, which share one sweep operator and step together, each field a lane of the batch, its\nvalues side by side with the others'. Every field's results are those of its field alone, bit\nfor bit.",
       "properties": {
-        "courant": {
-          "description": "The Courant number of the step, `dt max (sum Q_in) / S` over the cells with the flows into\neach: how many times its own blood volume the fastest cell takes in during a step, which\nthe implicit sweep allows at any value.",
-          "format": "double",
-          "type": "number"
+        "coupling": {
+          "$ref": "#/$defs/VoxelCoupling",
+          "description": "How its fields step beside the cells."
         },
         "depth": {
           "description": "The depth of the sweep: the wavefronts of the order `order` names, each a set of cells\nsolved together after the cells upwind of them (with the trees apart the inflow trees',\nthe tissue's and the draining trees' wavefronts together).",
@@ -946,38 +1040,62 @@
           "minimum": 0,
           "type": "integer"
         },
-        "diffusion": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VoxelDiffusionSummary"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The implicit diffusion of the field's steps: its diffusion number, its preconditioner and\nthe iterations of its conjugate gradient, on the CPU and on a CUDA device alike. `None`\n(`null`) where nothing diffuses (a diffusion of 0, or no cell with a diffusive face)."
+        "diffuses": {
+          "description": "The ids of its fields that diffuse (its diffusion set), in the order of its lanes: those\nof a diffusion coefficient above 0 where a cell has a diffusive face. The others keep the\nsweep's values.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "diffusion_classes": {
+          "description": "The classes of its diffusion set, each the fields of one porosity and one diffusion\ncoefficient, which share one operator of the implicit diffusion.",
+          "items": {
+            "$ref": "#/$defs/VoxelDiffusionClass"
+          },
+          "type": "array"
+        },
+        "diffusion_tile": {
+          "description": "The lanes of its largest tile of the implicit diffusion, the lanes one solve takes\ntogether; 0 where none of its fields diffuses.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
         },
         "dt": {
           "description": "The step in s, the study's `time.dt`. A step that ends past an output or a curve time is\nshortened to it; a rest of one to two steps before it takes two equal steps.",
           "format": "double",
           "type": "number"
         },
-        "field": {
-          "description": "The field, its `id` in the study.",
-          "type": "string"
+        "fields": {
+          "description": "The ids of its fields in the order of its lanes: grouped by their diffusion class (their\nporosity and diffusion coefficient), in the study's order within a class.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "lanes": {
+          "description": "Its lanes, one per field.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
         },
         "order": {
           "$ref": "#/$defs/VoxelSweepOrder",
           "description": "How the sweep ordered the trees' nodes and the tissue, chosen before the run from the\nperfusion's well links; the same bits either way."
         },
+        "passes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VoxelPasses"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The passes of the steps of a sweep cut into the parts of a partition, each step's until\nno value received across a cut changed; `None` (`null`) for a sweep of the whole grid."
+        },
         "phase": {
           "$ref": "#/$defs/Phase",
-          "description": "The phase of the tissue the field lives in, the field's `phase`."
-        },
-        "residual": {
-          "description": "The largest balance residual over the curve times, in magnitude: `|amount(t) -\namount(0) - inflow + outflow - continuity| / (amount(0) + inflow)`, the totals'\n`<field>.residual`. For a field whose link closes a conservation law of the cell model,\nthe balance of the law: the field's amounts and the cells' and every other linked field of\nthe law (in the closing field's units), which reports it too, having none of its own (the\nbile's field of the gadoxetate variant reports the blood's, `P` of the SPT model `S`'s).\nFor a field whose linked species is in no law, the field's own balance less the amount\nthe cells gave it, `<field>.exchanged.cells`.",
-          "format": "double",
-          "type": "number"
+          "description": "The phase of its fields."
         },
         "steps": {
           "description": "The steps taken from time 0 to `time.end`.",
@@ -985,9 +1103,15 @@
           "minimum": 0,
           "type": "integer"
         },
+        "tile": {
+          "description": "The lanes of a tile of its sweep, the lanes one chain of the sweep takes together.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "timings": {
           "$ref": "#/$defs/VoxelTransportTimings",
-          "description": "The wall time of the transport of the field."
+          "description": "The wall time of the batch's transport, every field's together."
         },
         "well_links": {
           "anyOf": [
@@ -1002,34 +1126,87 @@
         }
       },
       "required": [
-        "field",
+        "fields",
         "phase",
+        "coupling",
+        "lanes",
+        "tile",
+        "diffusion_tile",
+        "diffuses",
+        "diffusion_classes",
         "dt",
         "steps",
         "depth",
         "order",
-        "courant",
-        "residual",
         "timings"
+      ],
+      "type": "object"
+    },
+    "VoxelTransportSummary": {
+      "additionalProperties": false,
+      "description": "The transport of one field of a voxel run: what is its own beside its batch's\n([`VoxelTransportBatch`]), its implicit diffusion, its Courant number and its balance.",
+      "properties": {
+        "batch": {
+          "description": "Its batch, by its index in [`VoxelSummary::transport_batches`].",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "courant": {
+          "description": "The Courant number of the batch's step for the field's porosity, `dt max (sum Q_in) / S`\nover the cells with the flows into each: how many times its own blood volume the fastest\ncell takes in during a step, which the implicit sweep allows at any value.",
+          "format": "double",
+          "type": "number"
+        },
+        "diffusion": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VoxelDiffusionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The implicit diffusion of the field's steps: its diffusion number, its class, its method,\nits preconditioner and the iterations of its conjugate gradient, on the CPU and on a CUDA\ndevice alike. `None` (`null`) where nothing diffuses (a diffusion of 0, or no cell with a\ndiffusive face)."
+        },
+        "field": {
+          "description": "The field, its `id` in the study.",
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/Phase",
+          "description": "The phase of the tissue the field lives in, the field's `phase`."
+        },
+        "residual": {
+          "description": "The largest balance residual over the curve times, in magnitude: `|amount(t) -\namount(0) - inflow + outflow - continuity| / (amount(0) + inflow)`, the totals'\n`<field>.residual`. For a field whose link closes a conservation law of the cell model,\nthe balance of the law: the field's amounts and the cells' and every other linked field of\nthe law (in the closing field's units), which reports it too, having none of its own (the\nbile's field of the gadoxetate variant reports the blood's, `P` of the SPT model `S`'s).\nFor a field whose linked species is in no law, the field's own balance less the amount\nthe cells gave it, `<field>.exchanged.cells`.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "field",
+        "phase",
+        "batch",
+        "courant",
+        "residual"
       ],
       "type": "object"
     },
     "VoxelTransportTimings": {
       "additionalProperties": false,
-      "description": "The wall time in s of the transport of one field.",
+      "description": "The wall time in s of the transport of a batch of fields.",
       "properties": {
         "output": {
-          "description": "The wall time the transport waited for its output at the output times: the field's levels\nmade (on a CUDA device only queued there) and they and its lumen concentrations handed to\nthe store's writer, which writes them while the steps go on (also counted in the phase\n`output`).",
+          "description": "The wall time the transport waited for its output at the output times: its fields' levels\nmade (on a CUDA device only queued there) and they and their lumen concentrations handed to\nthe store's writer, which writes them while the steps go on (also counted in the phase\n`output`).",
           "format": "double",
           "type": "number"
         },
         "plan": {
-          "description": "The plan (the finite volumes, the order of the sweep) and the transport on its device; on\na CUDA device the plan of the first field of a phase also builds the flows of the phase,\nwhich its fields share.",
+          "description": "The plan (the finite volumes, the order of the sweep) and the transport on its device; the\nfirst batch of a phase also plans the phase (on the CPU its finite volumes, which the\nbatches of its phase and advection share; on a CUDA device its flows, which every batch\nof the phase shares).",
           "format": "double",
           "type": "number"
         },
         "steps": {
-          "description": "The steps from time 0 to `time.end`, with the totals at the curve times.",
+          "description": "The steps from time 0 to `time.end`, with the totals of its fields at the curve times.",
           "format": "double",
           "type": "number"
         }
@@ -1115,15 +1292,22 @@
       "description": "The threads of the run on the CPU, and where their number came from."
     },
     "transport": {
-      "description": "The transport of each field, in the order of the study's fields.",
+      "description": "The transport of each field, in the order of the study's fields: what is the field's own\nbeside its batch's.",
       "items": {
         "$ref": "#/$defs/VoxelTransportSummary"
       },
       "type": "array"
     },
+    "transport_batches": {
+      "description": "The batches of the study's fields, each the fields that step together in one sweep: those\nof one phase, advection and coupling to the cells, in the order of their first field.",
+      "items": {
+        "$ref": "#/$defs/VoxelTransportBatch"
+      },
+      "type": "array"
+    },
     "version": {
-      "const": "voxel-summary/2",
-      "description": "The version, exactly `voxel-summary/2`.",
+      "const": "voxel-summary/3",
+      "description": "The version, exactly `voxel-summary/3`.",
       "type": "string"
     }
   },
@@ -1133,6 +1317,7 @@
     "threads",
     "grid",
     "perfusion",
+    "transport_batches",
     "transport",
     "phases"
   ],

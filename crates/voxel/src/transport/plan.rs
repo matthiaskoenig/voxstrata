@@ -21,15 +21,11 @@
 //! field holds is its lane ([`super::batch::Lane`]): its porosity, of which its tissue cells'
 //! storages follow ([`PhasePlan::storage`]), its diffusion coefficient, of which its faces'
 //! conductances follow (its `open` times a face's weight, [`TissueCoefficients`]), its initial
-//! value and its inflow tables. [`TransportPlan`] is the plan of one field, a view of one lane
-//! over the plan of its phase.
+//! value and its inflow tables.
 //!
-//! The step of the implicit sweep is set by [`TransportPlan::with_step`]: any step, but one at
-//! which a cell's sink exceeds what its in-flow carries. The diffusion is implicit too and takes
-//! any step ([`super::Diffusion`]).
-
-use std::ops::Deref;
-use std::sync::Arc;
+//! The step of the implicit sweep is the batch's ([`super::batch::Lanes::dt`]): any step, but one
+//! at which a cell's sink exceeds what its in-flow carries ([`PhasePlan::sinks_within`]). The
+//! diffusion is implicit too and takes any step ([`super::Diffusion`]).
 
 use contracts::{
     Condition, ContractError, FieldSpec, Phase, Precision, VoxelField, VoxelOptions, voxel_field,
@@ -37,7 +33,7 @@ use contracts::{
 use rayon::prelude::*;
 use vessels::TreeId;
 
-use super::batch::{Lane, Lanes};
+use super::batch::Lane;
 use super::device_plan::Upwind;
 use super::order::{SweepOrder, TreesApart};
 pub(crate) use super::wells::{PlanWells, WellLink};
@@ -226,14 +222,9 @@ pub(crate) struct TissueCoefficients {
 }
 
 impl TissueCoefficients {
-    /// The coefficients of the field of `coefficients` in the tissue of `problem`'s grid: the
-    /// one place they are computed, so that the plan's and a device's are the same bits.
-    pub(crate) fn of(problem: &PerfusionProblem, coefficients: &VoxelField) -> TissueCoefficients {
-        TissueCoefficients::of_lane(&problem.grid, coefficients.porosity, coefficients.diffusion)
-    }
-
     /// The coefficients of a lane of the porosity `porosity` and the diffusion coefficient
-    /// `diffusion` in um^2/s ([`super::batch::Lane`]) in the tissue of `grid`.
+    /// `diffusion` in um^2/s ([`super::batch::Lane`]) in the tissue of `grid`: the one place they
+    /// are computed, so that the plan's and a device's are the same bits.
     pub(crate) fn of_lane(grid: &Grid, porosity: f64, diffusion: f64) -> TissueCoefficients {
         TissueCoefficients {
             porosity,
@@ -343,32 +334,6 @@ pub struct PhasePlan {
     pub(crate) apart: Option<TreesApart>,
 }
 
-/// The plan of one field's transport, a view of one lane over the plan of its phase: the
-/// [`PhasePlan`] (shared, every query of the phase through `Deref`), the field's [`Lane`], the
-/// storage of every cell for its porosity and its step. The interim of the batched transport's
-/// first tasks, so that every user of the one-field plan keeps its API;
-/// [`TransportPlan::into_batch`] gives the batch of one lane it stands for.
-#[derive(Debug, Clone)]
-pub struct TransportPlan {
-    /// The plan of the field's phase.
-    pub(crate) phase: Arc<PhasePlan>,
-    /// The field's lane: its id, porosity, diffusion, initial value and inflow tables.
-    pub(crate) lane: Lane,
-    /// The storage of each cell in um^3 for the lane's porosity ([`PhasePlan::storage`]): a
-    /// voxel's blood volume, a node's lumen.
-    pub(crate) storage: Vec<f64>,
-    /// The step in s, NaN until [`TransportPlan::with_step`] sets it.
-    pub(crate) dt: f64,
-}
-
-impl Deref for TransportPlan {
-    type Target = PhasePlan;
-
-    fn deref(&self) -> &PhasePlan {
-        &self.phase
-    }
-}
-
 /// The sizes of the plan of a field through a problem ([`PlanSizes::of`]), which neither the
 /// field nor the flows change but for the volume source ([`PlanSizes::source`]): known as soon as
 /// the problem is assembled, before its perfusion is solved.
@@ -408,7 +373,7 @@ pub struct PlanSizes {
 }
 
 impl PlanSizes {
-    /// The sizes of the plan of any field through `problem` ([`TransportPlan::new`]), counted
+    /// The sizes of the plan of any field through `problem` ([`PhasePlan::new`]), counted
     /// over the voxels on the threads of the rayon pool without building a face.
     pub fn of(problem: &PerfusionProblem) -> PlanSizes {
         let grid = &problem.grid;
@@ -503,8 +468,7 @@ fn boundary_tags(problem: &PerfusionProblem) -> Vec<String> {
 }
 
 /// The boundaries of the transport of `field` through `problem` with `options`
-/// ([`TransportPlan::boundaries`]): those of [`boundary_tags`], each with the field's inflow
-/// table.
+/// ([`Lane::boundaries`]): those of [`boundary_tags`], each with the field's inflow table.
 ///
 /// Errors: [`VoxelError::Contract`] for an inflow table that is no table and a dirichlet value
 /// that is not finite and `>= 0`.
@@ -559,7 +523,7 @@ fn hmean(a: f32, b: f32) -> f64 {
     harmonic_mean(f64::from(a), f64::from(b))
 }
 
-/// The boundary of the first root of `problem` in [`TransportPlan::boundaries`]: after the held
+/// The boundary of the first root of `problem` in [`Lane::boundaries`]: after the held
 /// tags where the problem has held voxels ([`boundaries_of`]), else 0; the root `r`'s is `r`
 /// places further.
 pub(crate) fn first_root_boundary(problem: &PerfusionProblem) -> usize {
@@ -602,157 +566,6 @@ impl CellStorage {
             CellStorage::Tissue { tissue, volume } => porosity * tissue * volume,
             CellStorage::Node(lumen) => lumen,
         }
-    }
-}
-
-impl TransportPlan {
-    /// The plan of the transport of `field` through `problem`, the problem of the field's phase
-    /// (the blood's, or the bile's for a field of the bile phase), with its steady flows `flow`
-    /// ([`crate::perfusion::solve`]), without a step yet: [`TransportPlan::with_step`] sets the
-    /// step a transport takes. The plan of its phase ([`PhasePlan::new`]) with the field's lane
-    /// ([`Lane`]) and its storages.
-    ///
-    /// A tissue face (and a held link of an inflow) diffuses with the conductance `d * phi * A /
-    /// h * hmean(tissue)` for the field's diffusion coefficient `d` and porosity `phi` (of a
-    /// field of the bile phase the bile's fraction `beta`), the face's area `A = h^2` and the
-    /// voxel size `h`, a lobule's wall face with `d * phi * h * t / theta` of its cell's tissue
-    /// fraction `t` ([`crate::problem::WallFace`]): the field's `open = d phi h` times the face's
-    /// weight in the phase's plan. The inflow concentration of each boundary is the table of its
-    /// tag and the field in `options.inflow`, else the field's `dirichlet` boundary on the tag,
-    /// else 0 (a field of the bile phase has neither: nothing enters at `B_root`).
-    ///
-    /// Errors: [`VoxelError::Contract`] for a field the voxel transport does not take (a
-    /// coefficient by map, a decay or a source, a flux boundary, a porosity outside `(0, 1]`) or of
-    /// another phase than `problem`'s ([`PerfusionProblem::phase`]), an inflow table that is no
-    /// table; those of [`PhasePlan::new`].
-    pub fn new(
-        problem: &PerfusionProblem,
-        flow: &PerfusionSolution,
-        field: &FieldSpec,
-        options: &VoxelOptions,
-    ) -> Result<TransportPlan, VoxelError> {
-        let lane = Lane::of(problem, field, options)?;
-        let phase = PhasePlan::new(problem, flow, field.advection)?;
-        let storage = phase.storages(lane.porosity);
-        Ok(TransportPlan {
-            phase: Arc::new(phase),
-            lane,
-            storage,
-            dt: f64::NAN,
-        })
-    }
-
-    /// The plan with the step `dt` in s of the implicit sweep ([`crate::transport`]): first-order
-    /// upwind backward Euler, solved exactly by one pass over the wavefronts of its order
-    /// ([`PhasePlan::order`]), the diffusion implicit after it ([`super::Diffusion`]). Any
-    /// step solves both; a sink its in-flow cannot carry bounds it ([`PhasePlan::source`]): a
-    /// cell takes `S_c + dt q_out` with `q_out = q_in + Q_c` as the denominator of its step, which
-    /// must stay above 0.
-    ///
-    /// Errors: [`VoxelError::Contract`] for a step that is not finite and positive, and for a
-    /// step at which a tissue cell has `S_c + dt q_out <= 0`, naming the voxel of the first such
-    /// cell, its in-flow and its source.
-    pub fn with_step(mut self, dt: f64) -> Result<TransportPlan, VoxelError> {
-        check_dt(&self.lane.field, dt)?;
-        self.phase
-            .sinks_within(&self.lane.field, &self.storage, dt)?;
-        self.dt = dt;
-        Ok(self)
-    }
-
-    /// The one-lane view of the lane `lane` of a batch over `phase` at the step `dt` s: its
-    /// storages computed ([`PhasePlan::storages`]). For the consumers of a CPU transport that
-    /// still read a plan per field (the implicit diffusion, the cells and the observation) until
-    /// the run steps batches.
-    pub(crate) fn of_lane(phase: Arc<PhasePlan>, lane: Lane, dt: f64) -> TransportPlan {
-        let storage = phase.storages(lane.porosity);
-        TransportPlan {
-            phase,
-            lane,
-            storage,
-            dt,
-        }
-    }
-
-    /// The batch of one lane the plan stands for: the plan of its phase and the field's lane with
-    /// the plan's step (NaN where [`TransportPlan::with_step`] has set none).
-    pub fn into_batch(self) -> (Arc<PhasePlan>, Lanes) {
-        let lanes = Lanes {
-            lanes: vec![self.lane],
-            dt: self.dt,
-            advection: self.phase.advection,
-            phase: self.phase.phase,
-        };
-        (self.phase, lanes)
-    }
-
-    /// The coefficients of the field's tissue cells: its porosity, the voxels' volume and its
-    /// `open` ([`TissueCoefficients::of_lane`]).
-    pub(crate) fn tissue(&self) -> TissueCoefficients {
-        TissueCoefficients::of_lane(&self.grid, self.lane.porosity, self.lane.diffusion)
-    }
-
-    /// The Courant number of the step `dt` s, `dt max_c in_c / S_c` over the cells with the sum
-    /// of the flows into each ([`PhasePlan::in_flows`]): how many times its own blood volume
-    /// the fastest cell takes in during a step, which the implicit sweep allows at any value.
-    pub fn courant(&self, dt: f64) -> f64 {
-        self.phase.lane_courant(self.lane.porosity, dt)
-    }
-
-    /// The sum of the diffusive conductances of each cell in um^3/s over its tissue faces and
-    /// its held links of an inflow, in the order of the cell's row (0 for a node: the
-    /// edges, the wells and the roots do not diffuse): each face's the field's `open` times its
-    /// weight.
-    pub fn diffusive_conductances(&self) -> Vec<f64> {
-        let open = self.tissue().open;
-        let n_faces = self.faces.len();
-        (0..self.cells())
-            .into_par_iter()
-            .map(|c| {
-                let mut sum = 0.0;
-                let (faces, bounds) = self.row(c);
-                for &f in faces {
-                    sum += open * self.faces[f as usize].weight;
-                }
-                for &f in bounds {
-                    sum += open * self.boundary_faces[f as usize - n_faces].weight;
-                }
-                sum
-            })
-            .collect()
-    }
-
-    /// The step in s of the sweep ([`TransportPlan::with_step`]); NaN before it is set.
-    pub fn dt(&self) -> f64 {
-        self.dt
-    }
-
-    /// The id of the field.
-    pub fn field(&self) -> &str {
-        &self.lane.field
-    }
-
-    /// The storage of each cell in um^3: a tissue voxel's blood volume `phi * tissue * h^3`, a
-    /// node's lumen volume.
-    pub fn storage(&self) -> &[f64] {
-        &self.storage
-    }
-
-    /// The boundaries, in the order of [`crate::transport::BoundaryTotals`]: the held voxels of
-    /// each tag where the problem has held voxels ([`PerfusionProblem::held`]: the beads of the
-    /// tags `A_terminal`, `P_terminal` and `V_terminal`, a lobule's portal and central veins),
-    /// then the roots of the trees in their order, each with the field's inflow table.
-    pub fn boundaries(&self) -> &[Boundary] {
-        &self.lane.boundaries
-    }
-
-    /// The largest continuity residual of a cell relative to its storage, `max_c
-    /// |continuity_c| / S_c` in 1/s: the rate at which a constant field would drift without the
-    /// compensation, and the rate at which the compensation changes the amount at most.
-    pub fn continuity_rate(&self) -> f64 {
-        (self.continuity.iter().zip(&self.storage))
-            .map(|(d, s)| (d / s).abs())
-            .fold(0.0, f64::max)
     }
 }
 
@@ -913,8 +726,9 @@ impl PhasePlan {
     }
 
     /// The storage in um^3 of every cell for a lane of the porosity `porosity`
-    /// ([`PhasePlan::storage`]), the tissue cells on the threads of the rayon pool.
-    pub(crate) fn storages(&self, porosity: f64) -> Vec<f64> {
+    /// ([`PhasePlan::storage`]), the tissue cells on the threads of the rayon pool: a tissue
+    /// voxel's volume of the phase `porosity * tissue * h^3`, a node's lumen volume.
+    pub fn storages(&self, porosity: f64) -> Vec<f64> {
         (0..self.cells())
             .into_par_iter()
             .map(|c| self.cell_storage(c).of(porosity))
@@ -931,11 +745,44 @@ impl PhasePlan {
     }
 
     /// The Courant number of the step `dt` s for a lane of the porosity `porosity`, `dt max_c
-    /// in_c / S_c` of its rates ([`PhasePlan::rates`]): how many times its own blood volume the
+    /// in_c / S_c` of its rates (`PhasePlan::rates`): how many times its own blood volume the
     /// fastest cell takes in during a step, which the implicit sweep allows at any value; on the
     /// threads of the rayon pool.
-    pub(crate) fn lane_courant(&self, porosity: f64, dt: f64) -> f64 {
+    pub fn courant(&self, porosity: f64, dt: f64) -> f64 {
         dt * (self.rates(porosity).into_par_iter()).reduce(|| 0.0, f64::max)
+    }
+
+    /// The sum of the diffusive conductances of each cell in um^3/s for the lane `lane` over its
+    /// tissue faces and its held links of an inflow, in the order of the cell's row (0 for a
+    /// node: the edges, the wells and the roots do not diffuse): each face's the lane's `open`
+    /// times its weight (`TissueCoefficients::of_lane`); on the threads of the rayon pool.
+    pub fn diffusive_conductances(&self, lane: &Lane) -> Vec<f64> {
+        let open = TissueCoefficients::of_lane(&self.grid, lane.porosity, lane.diffusion).open;
+        let n_faces = self.faces.len();
+        (0..self.cells())
+            .into_par_iter()
+            .map(|c| {
+                let mut sum = 0.0;
+                let (faces, bounds) = self.row(c);
+                for &f in faces {
+                    sum += open * self.faces[f as usize].weight;
+                }
+                for &f in bounds {
+                    sum += open * self.boundary_faces[f as usize - n_faces].weight;
+                }
+                sum
+            })
+            .collect()
+    }
+
+    /// The largest continuity residual of a cell relative to its storage for a lane of the
+    /// porosity `porosity`, `max_c |continuity_c| / S_c` in 1/s: the rate at which a constant
+    /// field would drift without the compensation, and the rate at which the compensation
+    /// changes the amount at most.
+    pub fn continuity_rate(&self, porosity: f64) -> f64 {
+        (self.continuity.iter().enumerate())
+            .map(|(c, d)| (d / self.storage(c, porosity)).abs())
+            .fold(0.0, f64::max)
     }
 
     /// Whether the plan's faces carry the flows: `false` for the fields that are not advected.
@@ -1146,7 +993,7 @@ impl PhasePlan {
     }
 
     /// The order of the implicit sweep: the cells in the wavefronts of the upwind graph of the
-    /// plan's flows, which [`TransportPlan::new`] builds.
+    /// plan's flows, which [`PhasePlan::new`] builds.
     pub fn order(&self) -> &SweepOrder {
         &self.order
     }
@@ -1351,7 +1198,7 @@ impl PhasePlan {
 
 /// The refusal of the step `dt` s of the field `field` at which the tissue cell of the voxel
 /// `voxel` of a grid of `dims` voxels, of the in-flow `q_in` and the volume source `source` in
-/// um^3/s, has `S_c + dt (q_in + Q_c) <= 0` ([`TransportPlan::with_step`]): the one message of the
+/// um^3/s, has `S_c + dt (q_in + Q_c) <= 0` ([`PhasePlan::sinks_within`]): the one message of the
 /// CPU and of a device ([`super::Transport::on_device`]).
 pub(crate) fn sink_error(
     field: &str,
@@ -1711,7 +1558,7 @@ pub(crate) mod tests {
     /// (`e`): the voxel `v` at [`voxel_pa`]`(x, v)` Pa, a little pressure falling along the flows
     /// `x`, the nodes 0 to 2 at `4 e`, `3 e` and `2 e` Pa and the wells' nodes `e` Pa above their
     /// voxels, every flow running down the pressures.
-    pub(crate) fn plan(x: f64, e: f64) -> TransportPlan {
+    pub(crate) fn plan(x: f64, e: f64) -> PhasePlan {
         let grid = Grid::new([[0.0; 3], [500.0, 100.0, 100.0]], 100.0).unwrap();
         let node = |voxel: u64| Node {
             tree: TreeId::A,
@@ -1785,7 +1632,8 @@ pub(crate) mod tests {
             r#"{"id": "u", "diffusion": 0.0, "porosity": 0.5, "advection": true}"#,
         )
         .unwrap();
-        TransportPlan::new(&problem, &flow, &field, &VoxelOptions::default()).unwrap()
+        assert!(Lane::of(&problem, &field, &VoxelOptions::default()).is_ok());
+        PhasePlan::new(&problem, &flow, field.advection).unwrap()
     }
 
     /// The pressure in Pa of the voxel `v` of [`plan`] with the flows `x` along its line,
@@ -1796,7 +1644,7 @@ pub(crate) mod tests {
     }
 
     /// The `(up, down)` of each face of `plan`.
-    fn faces(plan: &TransportPlan) -> Vec<(u32, u32)> {
+    fn faces(plan: &PhasePlan) -> Vec<(u32, u32)> {
         (plan.faces.iter()).map(|f| (f.up, f.down)).collect()
     }
 
@@ -1864,7 +1712,8 @@ pub(crate) mod tests {
             r#"{"id": "u", "diffusion": 0.0, "porosity": 0.5, "advection": false}"#,
         )
         .unwrap();
-        let plan = TransportPlan::new(&problem, &flow, &field, &VoxelOptions::default()).unwrap();
+        assert!(Lane::of(&problem, &field, &VoxelOptions::default()).is_ok());
+        let plan = PhasePlan::new(&problem, &flow, field.advection).unwrap();
         let faces = &plan.boundary_faces;
         assert_eq!(faces.len(), 9);
         let steps = [

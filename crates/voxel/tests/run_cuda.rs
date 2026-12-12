@@ -35,6 +35,7 @@ use voxel::run::{
 };
 use voxel::store::{RESULT_STORE, multiscale};
 use voxel::testing::{self, cuda_or_skip, device_pyramid};
+use voxel::transport::batch::Lanes;
 use voxel::transport::{DeviceFlows, PlanSizes, Transport, diffusing_of};
 use voxel::{PerfusionProblem, VoxelError, perfusion};
 use zarrs::array::Array;
@@ -99,8 +100,8 @@ fn numbers(out: &Path) -> Value {
     let text = std::fs::read_to_string(out.join(SUMMARY_FILE)).unwrap();
     let mut summary: Value = serde_json::from_str(&text).unwrap();
     summary.as_object_mut().unwrap().remove("phases");
-    for transport in summary["transport"].as_array_mut().unwrap() {
-        transport.as_object_mut().unwrap().remove("timings");
+    for batch in summary["transport_batches"].as_array_mut().unwrap() {
+        batch.as_object_mut().unwrap().remove("timings");
     }
     summary
 }
@@ -116,10 +117,12 @@ fn a_single_precision_run_is_the_same_on_every_run() {
         for out in &outs {
             let summary = run(&study, out, &RunOptions::new(DeviceChoice::Cuda, Some(1))).unwrap();
             assert_eq!(summary.device.precision, contracts::Precision::Single);
-            for transport in &summary.transport {
+            for batch in &summary.transport_batches {
                 // The trees' well links from their compact table, which the card has room for.
                 let table = (mode == "trees").then_some(VoxelWellLinks::Table);
-                assert_eq!(transport.well_links, table, "{mode}: the well links");
+                assert_eq!(batch.well_links, table, "{mode}: the well links");
+            }
+            for transport in &summary.transport {
                 assert!(
                     transport.residual <= 1e-6,
                     "{mode}: balance residual {:e}",
@@ -232,10 +235,13 @@ fn a_run_short_of_room_for_the_table_walks_the_bins() {
     });
     let [on_the_card, short] = summaries;
     assert_eq!(
-        on_the_card.transport[0].well_links,
+        on_the_card.transport_batches[0].well_links,
         Some(VoxelWellLinks::Table)
     );
-    assert_eq!(short.transport[0].well_links, Some(VoxelWellLinks::Bins));
+    assert_eq!(
+        short.transport_batches[0].well_links,
+        Some(VoxelWellLinks::Bins)
+    );
     // The perfusion's solve chooses by the same rule on its own, smaller, need: the table on the
     // whole card; either way under the cap, named in the summary.
     assert_eq!(
@@ -251,7 +257,7 @@ fn a_run_short_of_room_for_the_table_walks_the_bins() {
         ["table", "bins"].map(|name| store_files(&dir.join(name).join(RESULT_STORE)));
     assert_eq!(first, second, "the stores");
     let mut bins_numbers = numbers(&dir.join("bins"));
-    bins_numbers["transport"][0]["well_links"] = Value::from("table");
+    bins_numbers["transport_batches"][0]["well_links"] = Value::from("table");
     bins_numbers["perfusion"]["well_links"] = Value::from("table");
     assert_eq!(numbers(&dir.join("table")), bins_numbers, "the numbers");
 }
@@ -279,16 +285,17 @@ fn a_cuda_run_steps_with_time_dt_as_the_cpu() {
     )
     .unwrap();
     let (g, c) = (&on_cuda.transport[0], &on_cpu.transport[0]);
+    let (gb, cb) = (&on_cuda.transport_batches[0], &on_cpu.transport_batches[0]);
     eprintln!(
         "{} steps of {} s, depth {}, Courant number {:.4e}",
-        g.steps, g.dt, g.depth, g.courant
+        gb.steps, gb.dt, gb.depth, g.courant
     );
     let value: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(g.dt, value["time"]["dt"].as_f64().unwrap());
-    assert_eq!((g.dt, g.steps, g.depth), (c.dt, c.steps, c.depth));
+    assert_eq!(gb.dt, value["time"]["dt"].as_f64().unwrap());
+    assert_eq!((gb.dt, gb.steps, gb.depth), (cb.dt, cb.steps, cb.depth));
     // The well links named on the device alone, the sweep's and the perfusion's solve's.
     let table = Some(VoxelWellLinks::Table);
-    assert_eq!((g.well_links, c.well_links), (table, None));
+    assert_eq!((gb.well_links, cb.well_links), (table, None));
     assert_eq!(
         (on_cuda.perfusion.well_links, on_cpu.perfusion.well_links),
         (table, None)
@@ -588,15 +595,9 @@ fn a_cuda_run_writes_what_its_fields_read() {
                 DeviceFlows::build(&problem, on_device, &dev, VoxelWellLinks::Table).unwrap();
             (problem, flows)
         });
-        let mut transport = Transport::on_device(
-            &flows,
-            &problem,
-            field,
-            &options,
-            study.time.dt,
-            Precision::Single,
-        )
-        .unwrap();
+        let lanes = Lanes::of(&problem, &[field], &options, study.time.dt).unwrap();
+        let mut transport =
+            Transport::on_device(&flows, &problem, lanes, Precision::Single).unwrap();
         let dims = contracts::level_dims(problem.grid.dims);
         let porosity = voxel_field(field, None).unwrap().porosity;
         let weights: Vec<f32> = (problem.fractions.tissue_values().iter())
@@ -680,15 +681,9 @@ fn the_output_stays_within_64_bytes_per_voxel_with_the_sweep() {
         };
         let output: u64 = output_buffers(&sizes).iter().sum();
         dev.reset_peak_bytes();
-        let mut transport = Transport::on_device(
-            &flows,
-            &problem,
-            &field,
-            &options,
-            DEFAULT_DT,
-            Precision::Single,
-        )
-        .unwrap();
+        let lanes = Lanes::of(&problem, &[&field], &options, DEFAULT_DT).unwrap();
+        let mut transport =
+            Transport::on_device(&flows, &problem, lanes, Precision::Single).unwrap();
         let mut pending = None;
         for k in 1..=10 {
             transport.advance(k as f64 * DEFAULT_DT).unwrap();
@@ -1643,7 +1638,7 @@ fn a_cuda_bile_run_equals_the_cpu_run_to_1e_10_in_double() {
     // absolute, each continuity on its field's balance scale, as
     // `a_cuda_run_with_cells_equals_the_cpu_run_to_1e_10_in_double` compares them). Each build
     // of a phase's flows on the device is lengthened by FLOWS_DELAY: it counts in the plan of
-    // the phase's first field and in the transport, so the phases still add up to the total.
+    // the phase's first batch and in the transport, so the phases still add up to the total.
     let Some(_dev) = cuda_or_skip() else { return };
     let alone = voxel::testing::device_alone();
     keep_lines(&alone);
@@ -1665,13 +1660,13 @@ fn a_cuda_bile_run_equals_the_cpu_run_to_1e_10_in_double() {
     .unwrap();
     let lines = LINES.lock().unwrap().clone();
     phases_add_up(&gpu.phases, "trees with bile in Double");
-    for transport in &gpu.transport {
+    for batch in &gpu.transport_batches {
         assert!(
-            transport.timings.plan >= FLOWS_DELAY.as_secs_f64(),
-            "{} of the {} phase: the plan {} s lacks its phase's build of the flows",
-            transport.field,
-            transport.phase.name(),
-            transport.timings.plan
+            batch.timings.plan >= FLOWS_DELAY.as_secs_f64(),
+            "{:?} of the {} phase: the plan {} s lacks its phase's build of the flows",
+            batch.fields,
+            batch.phase.name(),
+            batch.timings.plan
         );
     }
     let at = |mark: &str| {
@@ -1875,13 +1870,13 @@ fn a_single_bile_run_with_cells_closes_its_balance_and_follows_the_double_run() 
         )
         .unwrap();
         assert_eq!(summary.device.precision, precision);
-        for transport in &summary.transport {
+        for batch in &summary.transport_batches {
             assert_eq!(
-                transport.well_links,
+                batch.well_links,
                 Some(VoxelWellLinks::Table),
-                "{precision:?}: {} of the {} phase",
-                transport.field,
-                transport.phase.name()
+                "{precision:?}: {:?} of the {} phase",
+                batch.fields,
+                batch.phase.name()
             );
         }
         let residuals: Vec<f64> = summary.transport.iter().map(|t| t.residual).collect();

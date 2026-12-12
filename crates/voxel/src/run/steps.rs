@@ -1,14 +1,15 @@
-//! The steps of a run ([`steps`]): every field of the study driven together from stop to stop
-//! ([`super::transport::stops`]), the cells coupled to their linked fields by Strang splitting,
-//! the totals taken at every stop and the fields handed to the store's writer at every output
-//! time.
+//! The steps of a run ([`steps`]): every batch of the study's fields driven together from stop
+//! to stop ([`super::transport::stops`]), the cells coupled to their linked fields' batches by
+//! Strang splitting, the totals of every field taken at every stop and the fields handed to the
+//! store's writer at every output time.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use contracts::{
     CellsSpec, FieldSpec, Phase, VoxelCellLink, VoxelCellsSummary, VoxelCellsTimings,
-    VoxelDiffusionSummary, VoxelPreconditioner, VoxelTransportSummary, VoxelTransportTimings,
+    VoxelCoupling, VoxelDiffusionClass, VoxelDiffusionMethod, VoxelDiffusionSummary, VoxelPasses,
+    VoxelPreconditioner, VoxelTransportBatch, VoxelTransportSummary, VoxelTransportTimings,
 };
 
 use super::output::{OutputJob, Writer};
@@ -20,25 +21,55 @@ use crate::VoxelError;
 use crate::cells::{CellModel, Cells};
 use crate::observe::Observation;
 use crate::store::{OutputPlan, Total};
-use crate::transport::{Preconditioner, Transport};
+use crate::transport::{DiffusionMethod, FieldRef, Preconditioner, Transport};
 
-/// The transport of a field of a run, as [`steps`] takes it.
-pub(super) struct FieldRun<'a> {
-    /// The field.
-    pub(super) spec: &'a FieldSpec,
+/// The transport of a batch of a run's fields, as [`steps`] takes it.
+pub(super) struct BatchRun<'a> {
+    /// Its fields, in the order of its lanes.
+    pub(super) specs: Vec<&'a FieldSpec>,
     /// Its transport, at time 0.
     pub(super) transport: Transport,
     /// The wall time of its plan and its transport's construction in s.
     pub(super) plan: f64,
 }
 
-/// A field of a run as [`steps`] advances it.
-struct Field<'a> {
-    /// The field, its transport and its plan's wall time.
-    run: FieldRun<'a>,
-    /// The time courses of its totals.
-    curves: Curves,
-    /// The wall time of its steps and its totals.
+impl BatchRun<'_> {
+    /// The ids of its fields in the order of its lanes, joined by commas: `f0, f2`.
+    fn ids(&self) -> String {
+        let ids: Vec<&str> = self.specs.iter().map(|f| f.id.as_str()).collect();
+        ids.join(", ")
+    }
+}
+
+/// The place of each of `fields`, a study's fields, among the batches `batches`: its batch and its
+/// lane there ([`Transport::lane_of`]), in the order of `fields`.
+///
+/// # Panics
+///
+/// Where a field is in no batch.
+pub(super) fn field_refs(fields: &[FieldSpec], batches: &[BatchRun<'_>]) -> Vec<FieldRef> {
+    (fields.iter())
+        .map(|field| {
+            (batches.iter().enumerate())
+                .find_map(|(batch, b)| {
+                    let lane = b.transport.lane_of(&field.id)?;
+                    Some(FieldRef { batch, lane })
+                })
+                .expect("every field of the study is in a batch")
+        })
+        .collect()
+}
+
+/// A batch of a run as [`steps`] advances it.
+struct Batch<'a> {
+    /// Its fields, its transport and its plan's wall time.
+    run: BatchRun<'a>,
+    /// Its ids joined by commas ([`BatchRun::ids`]), for its lines of progress.
+    ids: String,
+    /// Whether its fields are linked to the cells: stepped by the split steps, else from stop to
+    /// stop.
+    linked: bool,
+    /// The wall time of its steps and its fields' totals.
     steps: Duration,
     /// The wall time it waited for its output at the output times in s.
     output: f64,
@@ -46,19 +77,19 @@ struct Field<'a> {
     reported: Instant,
 }
 
-impl Field<'_> {
+impl Batch<'_> {
     /// Advances the transport to `t` s ([`Transport::advance_with`]), with a line of its progress
     /// on stderr at most every 30 s ([`PROGRESS_EVERY`]) of a run to `end` s.
     ///
     /// Errors: those of [`Transport::advance_with`].
     fn advance(&mut self, t: f64, end: f64) -> Result<(), VoxelError> {
         let stepping = Instant::now();
-        let (id, before, reported) = (&self.run.spec.id, self.steps, &mut self.reported);
+        let (ids, before, reported) = (&self.ids, self.steps, &mut self.reported);
         self.run.transport.advance_with(t, |t, steps, wait| {
             if reported.elapsed() >= PROGRESS_EVERY {
                 // The device runs a few steps behind its queue: the line counts those it ran.
                 wait()?;
-                progress(id, t, end, steps, before + stepping.elapsed());
+                progress(ids, t, end, steps, before + stepping.elapsed());
                 *reported = Instant::now();
             }
             Ok(())
@@ -68,9 +99,9 @@ impl Field<'_> {
     }
 
     /// Waits until the steps queued have run ([`Transport::synchronize`]), the wait counted in
-    /// the field's steps: on a CUDA device before the cells step with its blood, and at a stop
-    /// before the cells' totals are read (after the cells' field's last split step, and after
-    /// each other field's steps to the stop), so the field's time, the host's wall time of its
+    /// the batch's steps: on a CUDA device before the cells step with its blood, and at a stop
+    /// before the cells' totals are read (after the cells' batches' last split step, and after
+    /// each other batch's steps to the stop), so the batch's time, the host's wall time of its
     /// steps, holds the device's work they queued (the cells' time is their kernels' alone, from
     /// CUDA events, so a wait inside the cells' step or their totals would count nowhere). The
     /// wait costs about a launch's latency per split step and runs no work twice: the cells'
@@ -98,6 +129,9 @@ pub(super) struct CellRun {
     /// The field of each link of the model, by its place among the study's fields, in the order
     /// of the links.
     fields: Vec<usize>,
+    /// The field of each link of the model by its batch and its lane ([`field_refs`]), in the
+    /// order of the links.
+    links: Vec<FieldRef>,
     /// The wall time of their setup in s: the model's code generated and compiled, the cells'
     /// states made.
     setup: f64,
@@ -108,12 +142,12 @@ pub(super) struct CellRun {
 impl CellRun {
     /// The cells `cells` of the model `model` of the study's `cells` section `spec`, coupled to
     /// the fields at the places `fields` among the study's fields, one per link of the model in
-    /// their order, whose setup took `setup` s.
+    /// their order, each at `links` among the run's batches, whose setup took `setup` s.
     pub(super) fn new(
         cells: Cells,
         model: Arc<CellModel>,
         spec: CellsSpec,
-        fields: Vec<usize>,
+        (fields, links): (Vec<usize>, Vec<FieldRef>),
         setup: f64,
     ) -> CellRun {
         CellRun {
@@ -121,6 +155,7 @@ impl CellRun {
             model,
             spec,
             fields,
+            links,
             setup,
             steps: Duration::ZERO,
         }
@@ -157,8 +192,10 @@ impl CellRun {
     }
 }
 
-/// What [`steps`] needs of the run besides its fields and cells.
+/// What [`steps`] needs of the run besides its batches and cells.
 pub(super) struct Steps<'a> {
+    /// The study's fields, in its order.
+    pub(super) fields: &'a [FieldSpec],
     /// The images written at each output time and the level each is written from.
     pub(super) plan: &'a OutputPlan,
     /// `time.end`.
@@ -202,9 +239,11 @@ impl VesselRows {
     }
 }
 
-/// What the steps of a run give: per field its summary, the totals of the fields and the cells,
-/// the summary of the cells, and the wall times of their phases.
+/// What the steps of a run give: its batches' and its fields' summaries, the totals of the fields
+/// and the cells, the summary of the cells, and the wall times of their phases.
 pub(super) struct Stepped {
+    /// The transport of each batch, in the run's order of its batches.
+    pub(super) batches: Vec<VoxelTransportBatch>,
     /// The transport of each field, in the order of the study's fields.
     pub(super) transport: Vec<VoxelTransportSummary>,
     /// The totals of every field, in the order of the study's fields, those of the cells after
@@ -213,12 +252,12 @@ pub(super) struct Stepped {
     pub(super) totals: Vec<Total>,
     /// The cells, where the study has them.
     pub(super) cells: Option<VoxelCellsSummary>,
-    /// The wall time of the fields' plans, steps and totals in s.
+    /// The wall time of the batches' plans, steps and totals in s.
     pub(super) transport_time: f64,
     /// The wall time of the cells in s, their setup, their split steps and their totals; 0
     /// without them.
     pub(super) cells_time: f64,
-    /// The wall time the fields waited for their output at the output times in s, and the
+    /// The wall time the batches waited for their output at the output times in s, and the
     /// observation's images.
     pub(super) output_time: f64,
     /// The wall time of the observation's curves in s.
@@ -227,20 +266,21 @@ pub(super) struct Stepped {
     pub(super) volumes_time: f64,
 }
 
-/// The steps of a run from time 0 to `time.end`: every field of `fields` advanced together from
+/// The steps of a run from time 0 to `time.end`: every batch of `batches` advanced together from
 /// stop to stop of `run` (each stop ends the step before it, [`Transport::advance_with`]). With
-/// `cells` the interval of their linked fields to a stop is cut into split steps at the multiples
-/// of `cells.split_step` from time 0 ([`split_end`]), the stop ending the last however short (an
-/// output time inside a split step ends it there; curve times, at multiples of the split step,
-/// end none early): each split step from `t` to `t + tau` advances every linked field to `t + tau
-/// / 2`, steps the cells from `t` to `t + tau` with them ([`Cells::step`]), and advances them to
-/// `t + tau` (Strang splitting), each half in whole steps of the transport's step and its rest as
-/// [`Transport::advance`] does; every other field advances from stop to stop, as without cells,
-/// so the cells change no other field's numbers. At every stop it takes each field's totals, the
-/// linked fields which do not close their law first: each field whose link closes a law counts
-/// its amount in the cells and the other linked fields of its law in its balance, at the ratio of
-/// their coefficients ([`Curves::take`], [`Balance`], the tags of its phase); it checks each
-/// field's fixed point
+/// `cells` the interval of the batches of their linked fields to a stop is cut into split steps
+/// at the multiples of `cells.split_step` from time 0 ([`split_end`]), the stop ending the last
+/// however short (an output time inside a split step ends it there; curve times, at multiples of
+/// the split step, end none early): each split step from `t` to `t + tau` advances every linked
+/// batch to `t + tau / 2`, steps the cells from `t` to `t + tau` with them ([`Cells::step`]), and
+/// advances them to `t + tau` (Strang splitting), each half in whole steps of the transport's
+/// step and its rest as [`Transport::advance`] does; every other batch (its fields free,
+/// [`crate::transport::batch::Coupling::Free`]) advances from stop to stop, as without cells, so
+/// the cells change no other field's numbers. At every stop it takes each field's totals from its
+/// lane of its batch ([`field_refs`]), the linked fields which do not close their law first:
+/// each field whose link closes a law counts its amount in the cells and the other linked fields
+/// of its law in its balance, at the ratio of their coefficients ([`Curves::take`], [`Balance`],
+/// the tags of its phase); it checks each batch's fixed point
 /// ([`Transport::check_fixed_point`]) and takes the observation's curves where it takes them (of
 /// the fields of both phases, [`Observation::at`], [`crate::observe::Snapshot::curves`]);
 /// at each output time it submits the observation's images to `writer` one at a time
@@ -248,10 +288,10 @@ pub(super) struct Stepped {
 /// each coarse level weighted by the volume of the field's phase in its voxels), each image from
 /// the level the run's plan gives and none the plan does not write then ([`OutputPlan::first`]),
 /// and in trees mode the lumen concentrations of the vessel pieces ([`VesselRows`]), and steps
-/// on while the writer writes them, with a line of each field's
-/// progress and of the cells' on stderr. On a CUDA device the linked fields wait for their steps
+/// on while the writer writes them, with a line of each batch's
+/// progress and of the cells' on stderr. On a CUDA device the linked batches wait for their steps
 /// queued before the cells step and after their last split step to a stop, and with cells every
-/// other field for its steps to the stop, each wait counted as the field's own, since the
+/// other batch for its steps to the stop, each wait counted as the batch's own, since the
 /// cells' time is the device's ([`Cells::device_time`]) and the wait of their totals at the
 /// stop counts in no phase; the observation's sums and images are made there, its curves
 /// copied from it at every stop.
@@ -265,14 +305,25 @@ pub(super) struct Stepped {
 /// [`crate::observe::Snapshot::curves`], [`crate::observe::Snapshot::images`]) and of `writer`.
 pub(super) fn steps(
     run: &Steps<'_>,
-    fields: Vec<FieldRun<'_>>,
+    batches: Vec<BatchRun<'_>>,
     mut cells: Option<CellRun>,
     writer: &Writer,
 ) -> Result<Stepped, VoxelError> {
+    let refs = field_refs(run.fields, &batches);
     let linked: Vec<usize> = cells.as_ref().map_or(Vec::new(), |c| c.fields.clone());
-    let ids: Vec<String> = fields.iter().map(|f| f.spec.id.clone()).collect();
-    let mut fields: Vec<Field<'_>> = (fields.into_iter().enumerate())
-        .map(|(i, run_of)| {
+    let ids: Vec<&str> = run.fields.iter().map(|f| f.id.as_str()).collect();
+    let mut batches: Vec<Batch<'_>> = (batches.into_iter().enumerate())
+        .map(|(b, run_of)| Batch {
+            ids: run_of.ids(),
+            linked: (linked.iter()).any(|&i| refs[i].batch == b),
+            run: run_of,
+            steps: Duration::ZERO,
+            output: 0.0,
+            reported: Instant::now(),
+        })
+        .collect();
+    let mut curves_of: Vec<Curves> = (run.fields.iter().enumerate())
+        .map(|(i, spec)| {
             let link = cells.as_ref().and_then(|c| c.link_of(i));
             let (of_cells, balance) = match (&cells, link) {
                 (Some(c), Some(l)) => {
@@ -282,7 +333,7 @@ pub(super) fn steps(
                         (true, _) => Balance::Law(
                             (0..c.fields.len())
                                 .filter(|&k| k != l && c.closing_of(k) == Some(l))
-                                .map(|k| ids[c.fields[k]].clone())
+                                .map(|k| ids[c.fields[k]].to_string())
                                 .collect(),
                         ),
                         (false, _) => Balance::Linked,
@@ -291,70 +342,61 @@ pub(super) fn steps(
                 }
                 _ => (None, Balance::Own),
             };
-            Field {
-                curves: Curves::new(
-                    phase_tags(run.blood_tags, run_of.spec.phase),
-                    run_of.spec.phase,
-                    of_cells,
-                    balance,
-                ),
-                run: run_of,
-                steps: Duration::ZERO,
-                output: 0.0,
-                reported: Instant::now(),
-            }
+            Curves::new(
+                phase_tags(run.blood_tags, spec.phase),
+                spec.phase,
+                of_cells,
+                balance,
+            )
         })
         .collect();
-    for field in &fields {
-        log::info!("voxel run: transport of {}: steps", field.run.spec.id);
+    for batch in &batches {
+        log::info!("voxel run: transport of {}: steps", batch.ids);
     }
     let mut now = 0.0;
     let mut curves = Vec::new();
     let (mut curves_time, mut volumes_time, mut images_output) = (0.0, 0.0, 0.0);
     for stop in run.stops {
         if let Some(cells) = &mut cells {
-            // The fields of the cells in split steps from the last stop to this one, ending at
-            // the multiples of the split step between them; none at a stop at the time already
-            // reached (time 0). Each split step: the fields to its half, the cells over the
-            // whole of it, the fields to its end.
-            let mut of_cells = linked_fields(&mut fields, &cells.fields);
+            // The linked batches in split steps from the last stop to this one, ending at the
+            // multiples of the split step between them; none at a stop at the time already
+            // reached (time 0). Each split step: the batches to its half, the cells over the
+            // whole of it, the batches to its end.
             let mut t = now;
             while t < stop.t {
                 let t1 = split_end(t, stop.t, cells.spec.split_step);
                 let half = t + 0.5 * (t1 - t);
-                for field in of_cells.iter_mut() {
-                    field.advance(half, run.end)?;
+                for batch in batches.iter_mut().filter(|b| b.linked) {
+                    batch.advance(half, run.end)?;
                 }
-                for field in of_cells.iter_mut() {
-                    field.settle()?;
+                for batch in batches.iter_mut().filter(|b| b.linked) {
+                    batch.settle()?;
                 }
                 let stepping = Instant::now();
                 let mut transports: Vec<&mut Transport> =
-                    of_cells.iter_mut().map(|f| &mut f.run.transport).collect();
-                (cells.cells).step(&mut transports, t, t1)?;
+                    batches.iter_mut().map(|b| &mut b.run.transport).collect();
+                (cells.cells).step(&mut transports, &cells.links, t, t1)?;
                 cells.steps += stepping.elapsed();
-                for field in of_cells.iter_mut() {
-                    field.advance(t1, run.end)?;
+                for batch in batches.iter_mut().filter(|b| b.linked) {
+                    batch.advance(t1, run.end)?;
                 }
                 t = t1;
             }
-            // The last half step's work waited for here, so it counts in the fields' time, not
+            // The last half step's work waited for here, so it counts in the batches' time, not
             // in the wait of the cells' totals which follow at the stop (their time is their
             // kernels' alone).
-            for field in of_cells.iter_mut() {
-                field.settle()?;
+            for batch in batches.iter_mut().filter(|b| b.linked) {
+                batch.settle()?;
             }
         }
-        // Every other field (each one without cells) straight to the stop, as without cells:
+        // Every other batch (each one without cells) straight to the stop, as without cells:
         // the cells change none of its numbers.
-        for (i, field) in fields.iter_mut().enumerate() {
-            if !linked.contains(&i) {
-                field.advance(stop.t, run.end)?;
-                if cells.is_some() {
-                    // Its work waited for here, in its own time, not in the wait of the cells'
-                    // totals which follow.
-                    field.settle()?;
-                }
+        for batch in batches.iter_mut().filter(|b| !b.linked) {
+            batch.advance(stop.t, run.end)?;
+            if cells.is_some() {
+                // Its work waited for here, in its own time, not in the wait of the cells'
+                // totals which follow.
+                batch.settle()?;
             }
         }
         now = stop.t;
@@ -369,18 +411,21 @@ pub(super) fn steps(
         };
         // The linked fields which do not close their law first: the closing field's balance
         // holds what they hold, in its units, per field.
-        let mut in_laws: Vec<Option<Held>> = vec![None; fields.len()];
+        let mut in_laws: Vec<Option<Held>> = vec![None; run.fields.len()];
         if let Some(c) = &cells {
             for (l, &i) in c.fields.iter().enumerate() {
                 if c.model.closes(l) {
                     continue;
                 }
-                let field = &mut fields[i];
+                let FieldRef { batch, lane } = refs[i];
                 let taking = Instant::now();
-                let held = field
-                    .curves
-                    .take(&field.run.transport, in_cells.as_ref(), None)?;
-                field.steps += taking.elapsed();
+                let held = curves_of[i].take(
+                    &batches[batch].run.transport,
+                    lane,
+                    in_cells.as_ref(),
+                    None,
+                )?;
+                batches[batch].steps += taking.elapsed();
                 if let Some(closing) = c.closing_of(l) {
                     let into = &mut in_laws[c.fields[closing]];
                     let weighted = held.times(c.model.link_weight(l));
@@ -388,7 +433,7 @@ pub(super) fn steps(
                 }
             }
         }
-        for (i, field) in fields.iter_mut().enumerate() {
+        for (i, curves) in curves_of.iter_mut().enumerate() {
             let link = cells.as_ref().and_then(|c| c.link_of(i));
             let closes = cells
                 .as_ref()
@@ -397,22 +442,25 @@ pub(super) fn steps(
             if link.is_some() && !closes {
                 continue;
             }
+            let FieldRef { batch, lane } = refs[i];
             let taking = Instant::now();
             let of_cells = in_cells.as_ref().filter(|_| link.is_some());
             let others = closes.then(|| in_laws[i].unwrap_or_default());
-            field.curves.take(&field.run.transport, of_cells, others)?;
-            field.steps += taking.elapsed();
+            curves.take(&batches[batch].run.transport, lane, of_cells, others)?;
+            batches[batch].steps += taking.elapsed();
         }
-        // Every field's fixed point within its range up to the stop (its amounts summed for the
+        // Every batch's fixed point within its range up to the stop (its amounts summed for the
         // curves just above among the checks), else the run fails here naming the field: at
         // every stop, the output times and the end among them.
-        for field in &mut fields {
+        for batch in &mut batches {
             let checking = Instant::now();
-            field.run.transport.check_fixed_point()?;
-            field.steps += checking.elapsed();
+            batch.run.transport.check_fixed_point()?;
+            batch.steps += checking.elapsed();
         }
-        // The observation's fields are the study's, of both phases.
-        let transports: Vec<&Transport> = fields.iter().map(|f| &f.run.transport).collect();
+        // The observation's fields are the study's, of both phases, each its lane of its batch.
+        let lanes: Vec<(&Transport, usize)> = (refs.iter())
+            .map(|r| (&batches[r.batch].run.transport, r.lane))
+            .collect();
         let of_cells = cells.as_ref().map(|cells| &cells.cells);
         let observing = run
             .observation
@@ -420,7 +468,7 @@ pub(super) fn steps(
         if let Some(observation) = observing {
             // The view of the states once for the curves and the images.
             let taking = Instant::now();
-            let now = observation.at(&transports, of_cells)?;
+            let now = observation.at(&lanes, of_cells)?;
             if observation.takes_curves() {
                 curves.push(now.curves()?);
             }
@@ -442,31 +490,34 @@ pub(super) fn steps(
                 images_output += writing;
             }
         }
-        drop(transports);
+        drop(lanes);
         if let Some(i) = stop.output {
-            for field in &mut fields {
-                let (id, transport) = (&field.run.spec.id, &mut field.run.transport);
-                progress(id, stop.t, run.end, transport.steps(), field.steps);
-                field.reported = Instant::now();
+            for batch in &mut batches {
+                let transport = &mut batch.run.transport;
+                progress(&batch.ids, stop.t, run.end, transport.steps(), batch.steps);
+                batch.reported = Instant::now();
                 let writing = Instant::now();
-                if let Some(first) = run.plan.first(id, i) {
-                    writer.submit(OutputJob::Image {
-                        name: id.clone(),
-                        time: i,
-                        levels: transport.field_levels(0, first)?,
-                    })?;
+                for spec in &batch.run.specs {
+                    let (id, k) = (&spec.id, transport.lane_of(&spec.id).expect("its lane"));
+                    if let Some(first) = run.plan.first(id, i) {
+                        writer.submit(OutputJob::Image {
+                            name: id.clone(),
+                            time: i,
+                            levels: transport.field_levels(k, first)?,
+                        })?;
+                    }
+                    if let Some(rows) = run.vessels {
+                        writer.submit(OutputJob::Lumen {
+                            name: id.clone(),
+                            time: i,
+                            values: rows.of(spec.phase, transport.nodes(k)?),
+                        })?;
+                    }
                 }
-                if let Some(rows) = run.vessels {
-                    writer.submit(OutputJob::Lumen {
-                        name: id.clone(),
-                        time: i,
-                        values: rows.of(field.run.spec.phase, transport.nodes(0)?),
-                    })?;
-                }
-                field.output += writing.elapsed().as_secs_f64();
+                batch.output += writing.elapsed().as_secs_f64();
             }
             if let Some(cells) = &cells {
-                let id = &fields[cells.fields[cells.home()]].run.spec.id;
+                let id = ids[cells.fields[cells.home()]];
                 let split_steps = cells.cells.stats().split_steps;
                 let time = Duration::from_secs_f64(cells.steps_time());
                 cells_progress(id, stop.t, run.end, split_steps, time);
@@ -475,7 +526,8 @@ pub(super) fn steps(
     }
 
     let mut stepped = Stepped {
-        transport: Vec::with_capacity(fields.len()),
+        batches: Vec::with_capacity(batches.len()),
+        transport: Vec::with_capacity(run.fields.len()),
         totals: Vec::new(),
         cells: cells.as_ref().map(cells_summary),
         transport_time: 0.0,
@@ -484,27 +536,37 @@ pub(super) fn steps(
         curves_time,
         volumes_time,
     };
+    for batch in &batches {
+        let summary = batch_summary(batch)?;
+        stepped.transport_time += summary.timings.plan + summary.timings.steps;
+        stepped.output_time += summary.timings.output;
+        stepped.batches.push(summary);
+    }
     // A linked field which does not close its law reports the balance it is part of, its
     // closing field's.
-    let shared: Vec<f64> = (0..fields.len())
+    let shared: Vec<f64> = (0..run.fields.len())
         .map(|i| {
             let c = cells.as_ref();
             let closing = c.and_then(|c| c.link_of(i).and_then(|l| c.closing_of(l)));
             match (c, closing) {
-                (Some(c), Some(closing)) => fields[c.fields[closing]].curves.residual(),
-                _ => fields[i].curves.residual(),
+                (Some(c), Some(closing)) => curves_of[c.fields[closing]].residual(),
+                _ => curves_of[i].residual(),
             }
         })
         .collect();
-    for (i, field) in fields.into_iter().enumerate() {
-        let transport = &field.run.transport;
-        let residual = shared[i];
-        let summary = VoxelTransportSummary {
-            field: field.run.spec.id.clone(),
-            phase: field.run.spec.phase,
-            dt: transport.dt(),
-            diffusion: transport.diffusion(0)?.map(|d| VoxelDiffusionSummary {
+    for (i, (spec, curves)) in run.fields.iter().zip(curves_of).enumerate() {
+        let FieldRef { batch, lane } = refs[i];
+        let transport = &batches[batch].run.transport;
+        stepped.transport.push(VoxelTransportSummary {
+            field: spec.id.clone(),
+            phase: spec.phase,
+            batch: batch as u32,
+            diffusion: transport.diffusion(lane)?.map(|d| VoxelDiffusionSummary {
                 kappa: d.kappa,
+                class: d.class as u32,
+                method: match d.method {
+                    DiffusionMethod::Cg => VoxelDiffusionMethod::Cg,
+                },
                 preconditioner: match d.preconditioner {
                     Preconditioner::Jacobi => VoxelPreconditioner::Jacobi,
                     Preconditioner::VCycle => VoxelPreconditioner::VCycle,
@@ -512,23 +574,10 @@ pub(super) fn steps(
                 iterations_max: d.max_iterations,
                 iterations_mean: d.mean_iterations,
             }),
-            steps: transport.steps(),
-            depth: transport.depth() as u64,
-            well_links: transport.well_links(),
-            order: transport.sweep_order(),
-            courant: transport.courant(0),
-            residual,
-            timings: VoxelTransportTimings {
-                plan: field.run.plan,
-                steps: field.steps.as_secs_f64(),
-                output: field.output,
-            },
-        };
-        stepped.transport_time += summary.timings.plan + summary.timings.steps;
-        stepped.output_time += summary.timings.output;
-        stepped.transport.push(summary);
-        let totals = field_totals(&field.run.spec.id, field.curves);
-        stepped.totals.extend(totals);
+            courant: transport.courant(lane),
+            residual: shared[i],
+        });
+        stepped.totals.extend(field_totals(&spec.id, curves));
     }
     if let Some(observation) = run.observation {
         stepped.totals.extend(observation.totals(&curves));
@@ -536,21 +585,50 @@ pub(super) fn steps(
     Ok(stepped)
 }
 
-/// The items at the places `places` of `items`, each mutably, in the order of `items`: the
-/// fields linked to the cells.
+/// The summary of the batch `batch` after its steps: its fields, phase and coupling, its lanes
+/// and tiles, its diffusion set and classes by their fields' ids, its step, steps and sweep, and
+/// its timings.
 ///
-/// # Panics
-///
-/// Where a place is not among `items`.
-pub(super) fn linked_fields<'a, T>(items: &'a mut [T], places: &[usize]) -> Vec<&'a mut T> {
-    assert!(
-        places.iter().all(|&p| p < items.len()),
-        "places among the items"
-    );
-    (items.iter_mut().enumerate())
-        .filter(|(i, _)| places.contains(i))
-        .map(|(_, item)| item)
-        .collect()
+/// Errors: those of [`Transport::diffusion_set`] and [`Transport::diffusion_tile`].
+fn batch_summary(batch: &Batch<'_>) -> Result<VoxelTransportBatch, VoxelError> {
+    let transport = &batch.run.transport;
+    let id = |k: usize| transport.field(k).to_string();
+    let set = transport.diffusion_set()?;
+    let passes = transport.passes();
+    Ok(VoxelTransportBatch {
+        fields: (0..transport.lanes()).map(id).collect(),
+        phase: batch.run.specs[0].phase,
+        coupling: match batch.linked {
+            true => VoxelCoupling::Cells,
+            false => VoxelCoupling::Free,
+        },
+        lanes: transport.lanes() as u32,
+        tile: transport.tile() as u32,
+        diffusion_tile: transport.diffusion_tile()? as u32,
+        diffuses: set.lanes.iter().map(|&k| id(k)).collect(),
+        diffusion_classes: (set.classes.iter())
+            .map(|class| VoxelDiffusionClass {
+                porosity: class.porosity,
+                diffusion: class.diffusion,
+                fields: class.lanes.clone().map(id).collect(),
+            })
+            .collect(),
+        dt: transport.dt(),
+        steps: transport.steps(),
+        depth: transport.depth() as u64,
+        order: transport.sweep_order(),
+        well_links: transport.well_links(),
+        passes: transport.is_parted().then_some(VoxelPasses {
+            min: passes.min,
+            mean: passes.mean,
+            max: passes.max,
+        }),
+        timings: VoxelTransportTimings {
+            plan: batch.run.plan,
+            steps: batch.steps.as_secs_f64(),
+            output: batch.output,
+        },
+    })
 }
 
 /// The end of the split step of `split` s from `t` s towards the stop at `stop` s (`t <

@@ -19,7 +19,7 @@ use super::batch::{
     DiffusionClass, DiffusionSet, Lane, Lanes, Tile, batch_limits, diffusion_set, tiles,
 };
 use super::diffusion::{Diffusion, DiffusionOperator, DiffusionTally, HeldLink, KAPPA_VCYCLE};
-use super::plan::{NONE, TransportPlan};
+use super::plan::NONE;
 use super::{PhasePlan, Preconditioner, sweep};
 use crate::VoxelError;
 use crate::multigrid::OperatorView;
@@ -429,7 +429,7 @@ struct LaneBook {
 pub(crate) struct BatchSteps {
     /// The diffusion set.
     set: DiffusionSet,
-    /// Each class's operator, built from the view of its first lane.
+    /// Each class's operator, built from its first lane.
     operators: Vec<Arc<DiffusionOperator>>,
     /// The field of each lane of the batch.
     fields: Vec<String>,
@@ -464,25 +464,21 @@ impl std::fmt::Debug for BatchSteps {
 }
 
 impl BatchSteps {
-    /// The diffusion of the steps of the batch of `lanes` over `plan`, `views` each lane's view
-    /// of the plan at the lanes' step ([`TransportPlan::of_lane`]): its diffusion set
-    /// ([`diffusion_set`]), each class's operator from its first lane's view
-    /// ([`DiffusionOperator::of_plan`]), solved by the conjugate gradient in tiles of the batch
+    /// The diffusion of the steps of the batch of `lanes` over `plan`: its diffusion set
+    /// ([`diffusion_set`]), each class's operator from its first lane
+    /// ([`DiffusionOperator::of_lane`]), solved by the conjugate gradient in tiles of the batch
     /// limits' lanes ([`super::batch::BatchLimits::diffusion_tile`], else [`DIFFUSION_TILE`]);
     /// `None` where no lane diffuses. Built on the threads of the rayon pool it is called in.
-    pub(crate) fn new(
-        plan: &PhasePlan,
-        lanes: &Lanes,
-        views: &[Arc<TransportPlan>],
-    ) -> Option<BatchSteps> {
+    pub(crate) fn new(plan: &PhasePlan, lanes: &Lanes) -> Option<BatchSteps> {
         let set = diffusion_set(plan, lanes);
         if set.lanes.is_empty() {
             return None;
         }
         let operators: Vec<Arc<DiffusionOperator>> = (set.classes.iter())
             .map(|class| {
-                let view = &views[class.lanes.start];
-                let op = DiffusionOperator::of_plan(view).expect("a lane of the set diffuses");
+                let lane = &lanes.lanes[class.lanes.start];
+                let op =
+                    DiffusionOperator::of_lane(plan, lane).expect("a lane of the set diffuses");
                 Arc::new(op)
             })
             .collect();
@@ -520,6 +516,19 @@ impl BatchSteps {
             fields,
             set,
         })
+    }
+
+    /// The batch's diffusion set.
+    pub(crate) fn set(&self) -> &DiffusionSet {
+        &self.set
+    }
+
+    /// The lanes of the largest of the batch's tiles of the diffusion ([`tiles`]).
+    pub(crate) fn largest_tile(&self) -> usize {
+        (tiles(&self.set, self.kd).iter())
+            .map(|tile| tile.lanes.len())
+            .max()
+            .unwrap_or(0)
     }
 
     /// Solves the steps from the next on by the test's method `method`.

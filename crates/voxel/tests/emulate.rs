@@ -151,7 +151,7 @@ fn the_passes_counted_where_values_differ_are_those_of_the_full_passes() {
                 .map(|p| parted_sweep(&plan, p, precision).unwrap())
                 .collect();
             let slots = sweeps.iter().map(PartedSweep::slots).max().unwrap();
-            let mut scratch = PassScratch::new(slots, 1, plan.order().depth());
+            let mut scratch = PassScratch::new(slots, 1, plan.0.order().depth());
             let mut state = whole.initial();
             for k in 0..4 {
                 let t = k as f64 * DT;
