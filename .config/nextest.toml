@@ -493,9 +493,10 @@ slow-timeout = { period = "120s", terminate-after = 8 }
 #   partitioned CPU sweep of set 10 cut 8 ways against the whole sweep (165 s locally; its twin
 #   of 2 cuts and 3 steps, 10 s, stays), and with volume sources cut 2 ways (29 s locally; its
 #   twin on the box with a part without tissue stays); a batch of six fields cut into parts and
-#   emulated in single, 20 steps, and its passes against its lanes alone (90 to 363 s on hu-gpu;
-#   the parts and the emulations from the lanes' own states, 3 steps, in the chain and with the
-#   trees apart, stay).
+#   emulated in single, 20 steps, and its passes against its lanes alone (90 to 363 s on hu-gpu),
+#   and its emulations with the trees apart in single and in double, 3 steps (80 to 95 s on
+#   hu-gpu; the parts from the lanes' own states, 3 steps, in the chain and with the trees apart,
+#   and the emulation in single in the chain on 2 slabs stay).
 # - the run of the SPT model's two fields on set 10 at 1000 um over 600 s on the CPU (173 s
 #   locally on 4 threads; its twin of 120 s at a step of 1 s stays, and the coupling of its two
 #   links in one voxel, the closing link at 0 among them, in voxel's cells tests).
@@ -551,7 +552,9 @@ not (
   | (binary_id(voxel::emulate) & (test(=the_parted_sweep_settles_on_the_one_card_bits_in_double) \
       | test(=the_parted_sweep_settles_on_the_one_card_bits_in_single) \
       | test(=the_passes_counted_where_values_differ_are_those_of_the_full_passes) \
-      | test(=the_batched_emulation_in_single_equals_each_lane_alone)))
+      | test(=the_batched_emulation_in_single_equals_each_lane_alone) \
+      | test(=the_batched_emulation_with_the_trees_apart_in_single_equals_each_lane_alone) \
+      | test(=the_batched_emulation_with_the_trees_apart_in_double_equals_each_lane_alone)))
   | (binary_id(voxel::tree_split) & (test(=the_emulated_trees_apart_step_equals_the_chain_bit_for_bit) \
       | test(=the_emulated_trees_apart_on_three_slabs_equals_the_chain_bit_for_bit) \
       | test(=the_trees_apart_with_the_links_in_passes_equal_the_links_first_chain_bit_for_bit)))
