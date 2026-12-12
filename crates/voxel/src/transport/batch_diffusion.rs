@@ -138,12 +138,12 @@ pub(crate) struct Applied {
 
 /// Applies the solution `x` (a value per voxel) of a lane's step of `dt` s on the operator `op` in
 /// flux form, in double: each tissue cell's amount `S_c u'_c` of its value `u'_c` after the sweep
-/// (lane `lane` of the rows `rows`, `[cell][stride]`, the tissue cells first) less its faces' and its
-/// held links' fluxes `dt (D_f (x_c - w_f))` in the order of its row, `w_f` the neighbour's
+/// (lane `lane` of the rows `rows`, `[cell][stride]`, the tissue cells first) less its faces' and
+/// its held links' fluxes `dt (D_f (x_c - w_f))` in the order of its row, `w_f` the neighbour's
 /// solution or the inflow concentration `inflow` of the link's boundary at the step's end; its
-/// value, written to `rows`, that amount over its storage. A tissue face's flux is given by one cell
-/// and taken by the other, so the amount changes only through the held links, whatever solved the
-/// system. A value below 0 (an approximate solution's, or one within the solve's tolerance) is set
+/// value, written to `rows`, that amount over its storage. A tissue face's flux is given by one
+/// cell and taken by the other, so the amount changes only through the held links, whatever solved
+/// the system. A value below 0 (an approximate solution's, or one within the solve's tolerance) is set
 /// to 0 and counted, the amount it added summed per block of the cells in their order and the
 /// blocks in theirs: the same bits on any number of threads. Runs on the threads of the rayon
 /// pool it is called in.
