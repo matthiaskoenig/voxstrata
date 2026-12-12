@@ -16,8 +16,10 @@ exclude_docs = """
 /superpowers/
 """
 
-# the tables and diagrams of the pages, see `docs/stylesheets/extra.css`
-extra_css = ["stylesheets/extra.css"]
+# the identity (`docs/brand.md`): its self-hosted fonts (`docs/stylesheets/fonts.css`) and its
+# palette, type and mark (`docs/stylesheets/brand.css`); the tables and diagrams of the pages,
+# see `docs/stylesheets/extra.css`
+extra_css = ["stylesheets/fonts.css", "stylesheets/brand.css", "stylesheets/extra.css"]
 # the equations of the methods pages, typeset by MathJax (`docs/javascripts/mathjax.js`)
 extra_javascript = [
   "javascripts/mathjax.js",
@@ -83,6 +85,12 @@ nav = [
 
 [project.theme]
 language = "en"
+# the identity (`docs/brand.md`): `overrides/` puts the mark in the header (partials/logo.html)
+# and the touch icon and the web manifest in the head (main.html); the fonts are the site's own
+# (`docs/stylesheets/fonts.css`), so the theme loads none from Google Fonts
+custom_dir = "overrides"
+favicon = "assets/brand/voxstrata/favicon.svg"
+font = false
 features = [
   "content.action.edit",
   "content.code.copy",
@@ -105,16 +113,16 @@ toggle.name = "Switch to light mode"
 [[project.theme.palette]]
 media = "(prefers-color-scheme: light)"
 scheme = "default"
-primary = "indigo"
-accent = "indigo"
+primary = "custom"
+accent = "custom"
 toggle.icon = "lucide/sun"
 toggle.name = "Switch to dark mode"
 
 [[project.theme.palette]]
 media = "(prefers-color-scheme: dark)"
 scheme = "slate"
-primary = "indigo"
-accent = "indigo"
+primary = "custom"
+accent = "custom"
 toggle.icon = "lucide/moon"
 toggle.name = "Switch to system preference"
 
