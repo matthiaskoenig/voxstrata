@@ -2,376 +2,408 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Every field that shares a sweep operator is swept, booked and diffused in one pass, its K values side by side (`[slot][K]`, a thread per cell and field), on the CPU and on CUDA devices, bit for bit per field with today's one-field transport, with the scale track's mid-size-front levers (a step of set 1000 trees at 100 um of at most 80 ms at K = 1) and the many-field gates met.
+**Goal:** Every field that shares a sweep operator is swept, booked and diffused in one pass, its K values side by side (`[slot][K]`, a thread per cell and field), on the CPU and on CUDA devices, bit for bit per field with today's one-field transport, with the mid-size fronts' levers (a step of set 1000 trees at 100 um of at most 80 ms at K = 1) and the many-field gates met.
 
-**Architecture:** A study's fields fall into batches (same phase, advection and coupling class); a batch is one `Transport` over a shared `PhasePlan` (CPU) or `DeviceFlows` (device) and per-lane constants (`Lanes`). Every kernel maps a thread to a (cell, lane), the lane fastest, and repeats today's per-thread arithmetic per lane, so each lane keeps today's bits; a front's cells read a staged 64-byte record (front-local, two dependent rounds). The diffusion is one batched solve behind a solver interface (`BatchDiffusion`), first implemented by today's CG as K independent solves sharing each pass, its method pending the diffusion spike.
+**Architecture:** A study's fields fall into batches (same phase, advection and coupling class); a batch is one `Transport` over a shared `PhasePlan` (CPU) or `DeviceFlows` (device) and per-lane constants (`Lanes`). Every kernel maps a thread to a (cell, lane), the lane fastest, and repeats today's per-thread arithmetic per lane, so each lane keeps today's bits; a front's cells read a staged 64-byte record (front-local, two dependent rounds). The diffusion is one batched solve behind a solver interface, first implemented by today's CG as K independent solves sharing each pass, its method pending the diffusion spike.
 
-**Tech Stack:** Rust 1.100 (edition 2024), rayon, `cudarc` 0.19, CUDA C kernels through NVRTC (`--fmad=false`), serde/schemars contracts, zarrs, nextest, Slurm (`scripts/slurm`), Nsight Systems.
+**Tech Stack:** Rust 1.100 (edition 2024), rayon, `cudarc` 0.19, CUDA C kernels through NVRTC (`--fmad=false`), serde/schemars contracts, zarrs, nextest, pytest, Slurm (`scripts/slurm`), Nsight Systems.
 
-**Spec:** `docs/superpowers/specs/2026-12-12-voxel-batched-transport-design.md` (design 7cc4253a, rulings folded in 90f94aec). Read it, `docs/methods/voxel/transport.md` ("On the GPU", "The wavefront chain", "The trees and the chain", "Precision, balance and determinism", "Across several cards"), `docs/methods/voxel/solver.md` ("Conjugate gradient", "The tissue multigrid", "On the GPU"), "The bound of the mid-size fronts" in `transport.md` at b2e01ae6 (worktree `slidesim-scale-2`), and the ledger `.superpowers/sdd/2026-12-12-batched-transport/progress.md` before any task.
+**Spec:** `docs/superpowers/specs/2026-12-12-voxel-batched-transport-design.md` (design 7cc4253a, rulings B-a to B-f folded in 90f94aec). **One deviation, ruled (B-g):** the spec's one solver interface "on the CPU and the device alike" is two Rust traits with the same three methods, `BatchDiffusion` (CPU rows `&mut [f64]`) and `DeviceBatchDiffusion` (device rows `DeviceRows`), because their row types differ. Read the spec, `docs/methods/voxel/transport.md` ("On the GPU", "The wavefront chain", "The trees and the chain", "Precision, balance and determinism", "Across several cards"), `docs/methods/voxel/solver.md` ("Conjugate gradient", "The tissue multigrid", "On the GPU"), "The bound of the mid-size fronts" in `transport.md` at b2e01ae6 (worktree `slidesim-scale-2`) and the ledger `.superpowers/sdd/2026-12-12-voxel-batched-transport/progress.md` (git-ignored) before any task.
 
 ## Global Constraints
 
-- Docs, comments, commits and PRs in plain English; never the em dash character; never any agent attribution (no Co-Authored-By, no "Generated with" lines). Conventional commits. Never push; the controller merges.
-- No backwards compatibility (Decided 3): one sweep path batched over K, K = 1 a batch of one; the per-field `Transport` goes with every consumer; no flag, alias or second path. Schemas only via `cargo run -p contracts --example write-schemas`. Never edit CHANGELOG.md or generated files by hand.
-- Bits (Decided 2): every lane equal to today's one-field sweep bit for bit, on the CPU and CUDA, in double and in single; the CPU's double equals the device's double to the bit; the fixed-point balance exactly 0 per field after every step (`fixed_balance(k) == Some(0)`), i64 amounts per value and i128 totals as today; the same bits on any number of threads, any KT, any KD, any card. The pins of today (`SWEEP_TREES_400_FLOAT_BITS = 0xa99f_5a54_bbd5_ffb9`, `testdata/voxels/sweep/`, the trees' state hash at 1000 um, Task 2's per-field pins) never move; on a rebase onto a main that changes the trees mode they are taken again from that main first (Ruling B-d).
+- Docs, comments, commits and PRs in plain English; never the em dash character; never any agent attribution (no Co-Authored-By, no "Generated with" lines). Conventional commits.
+- **Pushing:** implementers commit on `feat/voxel-batched-transport` and never push. At a PR's last task the implementer hands the controller the PR's evidence (the HGC output plain and poisoned, the gates' tables); the controller pushes, opens the PR, has it reviewed and merges.
+- No backwards compatibility (Decided 3): one sweep path batched over K, K = 1 a batch of one; no flag, alias or second path on main. Two interims live inside PR 1 only (ruled B-h, B-j): `TransportPlan` as a one-lane view of a `PhasePlan` from Task 3 to Task 7, and `Transport::on_parts` refusing K > 1 from Task 4 to Task 6. Schemas only via `cargo run -p contracts --example write-schemas`. Never edit CHANGELOG.md or generated files by hand.
+- **Device lanes, the one story:** Task 7: the run forms CPU batches of any K and device batches of one lane (`run::transport::DEVICE_RUN_LANES = 1`); `Transport::on_device` refuses a `Lanes` of more than one lane. Task 8: `on_device` takes any K whose lanes do not diffuse, and a K = 1 lane that diffuses; a diffusing lane beside others is refused (`VoxelError::Contract` naming the fields). Task 11 lifts that refusal for Jacobi lanes, Task 12 for V-cycle lanes. Until Task 13 every consumer of a device transport (`Transport::device_field`) refuses a transport of more than one lane; Task 13 makes the cells, the observation and the outputs read lanes and removes `DEVICE_RUN_LANES`. PR 2 holds Tasks 8-14, so main sees K > 1 on a device only with every consumer in place.
+- Bits (Decided 2): every lane equal to today's one-field transport bit for bit, on the CPU and CUDA, in double and in single; the CPU's double equals the device's double to the bit; the fixed-point balance exactly 0 per field after every step (`fixed_balance(k) == Some(0)`), i64 amounts per value and i128 totals as today; the same bits on any number of threads, any KT, any KD, any card. Today's pins (`SWEEP_TREES_400_FLOAT_BITS = 0xa99f_5a54_bbd5_ffb9`, `testdata/voxels/sweep/`, the trees' state hash at 1000 um) and Task 2's `PINS` never move; on a rebase onto a main that changes the trees mode, Task 2's capture runs again on that main first (Ruling B-d).
+- Lane order: a batch's lanes are ordered by diffusion class, not by the study; every comparison maps a lane to its field by `Transport::field(k)` and a pin by the field's id, never by position.
 - Kernels: plain CUDA C in `crates/voxel/kernels/*.cu` through NVRTC with `--fmad=false`; no cuBLAS, CUB, Thrust, NCCL or MPI; no float atomics; integer atomics on i64 allowed. `LANES` is a compile-time constant of every batched kernel, variants cached on disk by SHA-256 as today; the perfusion's multigrid compiles with `LANES = 1`.
 - Precision (Decided 5): storage `float` or `double` as today; no bf16 or fp16 for any value, amount or term.
-- Layout values from the spec: `[slot][K]`, no padding of K, buffers at the driver's 256-byte alignment; one tile (KT = K) while `median front cells x K x 16 B <= L2 / 2` (36 MB on an RTX 4090), else tiles of KT lanes, a multiple of 32 (and of F for instances), swept one after the other; KD the largest of 1, 2, 4, 8, 16 and the tile's lanes that fits the memory rule, at most 16; the staged record 64 bytes per cell; blocks of 128 threads for KT >= 4, 32 below (until Task 1 fixes them).
+- Layout values from the spec: `[slot][K]`, no padding of K, buffers at the driver's 256-byte alignment; one tile (KT = K) while `median front cells x K x 16 B <= L2 / 2` (36 MB on an RTX 4090), else tiles of KT lanes, a multiple of 32, swept one after the other; KD the largest of 1, 2, 4, 8, 16 and the tile's lanes that fits the memory rule, at most 16; the staged record 64 bytes per cell; blocks of 128 threads for KT >= 4, 32 below (until Task 1 fixes them).
 - Memory rule (Ruling B-a), single, one advective phase: `B <= 40 + 16 F + s_m F_D` bytes per voxel, `s_m` = 8 for the CG by Jacobi and 16 by the V-cycle, `F_D` the lanes of the largest diffusion tile; one field by Jacobi gives exactly 64. Bile runs keep a measured budget; the cells' budget (30 per tissue voxel) stays apart; double is measured, not gated.
-- Gates (Rulings S9-a, B-b, B-d, B-f): K = 1 on an RTX 4090 of hu-gpu: set 1000 trees at 100 um, single, table, a step `<= 80 ms` (89.2 ms today; derived again by Task 8's method if the delay trees land before Task 10), 300 s end to end `<= 120 s` (a recorded target), peak `<= 64` bytes per voxel walking the bins. Many fields on hu-hpc's 80 GB cards (A100 or H100) through Slurm, in the beads mode: set 10 beads at 200 um, the sweep per field at K = 8 `<= 1/4` and at K = 40 `<= 1/10` of K = 1's, the whole transport step per field at K = 40 `<= 1/5`; the batched CG's diffusion per field at K = 8 at least 1.5 times less by Jacobi and 2 times by the V-cycle (or what Task 1 sets); set 10 beads at 100 um, K = 8, the sweep per field `<= 1/3`. SPT lobule (K = 2): transport phase `<= 0.7` of today's on the device, `<= 0.85` on the CPU (4 threads). Gadoxetate with bile (set 10 trees at 100 um with cells, A100): run `<= 1.02` of today's. TPM: the shipped models only.
-- Measurement: GPU timings on one harness in one session, alternating at least 3 rounds of main and the branch; a step is the median of `SLIDESIM_TIMINGS_STEPS=20` steps of `gpu_sweep_timings_on_set_10` (`crates/voxel/tests/sweep_cuda.rs`, `SLIDESIM_TIMINGS_CASES=<study>:<um>`, extended by Task 8 with `SLIDESIM_TIMINGS_FIELDS=K`); every gate recorded in the docs with its commit.
-- Tests run on hu-gpu, never on the workstation (the user's rule of 2026-12-12). Per task: focused nextest runs and the fast tier; the full check only before a PR:
+- Gates (Rulings S9-a, B-b, B-d, B-f): K = 1 on an RTX 4090 of hu-gpu: set 1000 trees at 100 um (`GED1000`: `scripts/slurm/derive_study.py testdata/studies/voxels/vessels_10_ged_trees.study.json <agent> --vessels ~/slidesim-work/mesh-check/Rectangle_quad_1000`, the calibrated study with set 1000's vessels), single, table: a step `<= 80 ms` (89.2 ms today), 300 s end to end `<= 120 s` (a recorded target), peak `<= 64` bytes per voxel walking the bins. If the delay trees are on main before Task 10, the 80 ms is derived again by the method of "The bound of the mid-size fronts": an Nsight Systems trace of one step (`nsys profile --cuda-graph-trace=node`), the tissue's fronts of 4096 to 65 535 cells fitted as `t = a + b c`, and the gate = the step less their per-cell term `b c` summed, plus their DRAM traffic (94 bytes a cell, or the user's counters if run) at 72 % of 1008 GB/s. Many fields on hu-hpc's 80 GB cards (A100 or H100) through Slurm, in the beads mode: set 10 beads at 200 um, the sweep per field at K = 8 `<= 1/4` and at K = 40 `<= 1/10` of K = 1's, the whole transport step per field at K = 40 `<= 1/5`; the batched CG's diffusion per field at K = 8 at least 1.5 times less by Jacobi and 2 times by the V-cycle (or what Task 1 sets); set 10 beads at 100 um, K = 8, the sweep per field `<= 1/3`. SPT lobule (K = 2): transport phase `<= 0.7` of today's on the device, `<= 0.85` on the CPU (4 threads). Gadoxetate with bile (set 10 trees at 100 um with cells, A100): run `<= 1.02` of today's. TPM: the shipped models only.
+- Measurement: GPU timings on one harness in one session, alternating at least 3 rounds of main and the branch; a step is the median of `SLIDESIM_TIMINGS_STEPS=20` steps of `gpu_sweep_timings_on_set_10` (`crates/voxel/tests/sweep_cuda.rs`, `SLIDESIM_TIMINGS_CASES=<mode or study>:<um>`, and from Task 8 `SLIDESIM_TIMINGS_FIELDS=K`); every gate recorded in the docs with its commit and card.
+- Tests run on hu-gpu, never on the workstation. Per task focused runs and the fast tier; the full check before a PR:
   - `SYNC`: `rsync -a --checksum --exclude=/.git --exclude=/target --exclude=/.superpowers --exclude=node_modules /datam2/worktrees/slidesim-batched/ hu-gpu:slidesim-work/check/slidesim-batched/`
-  - `HG <args>`: `ssh hu-gpu 'cd ~/slidesim-work/check/slidesim-batched && source ~/.cargo/env && export CARGO_TARGET_DIR=$PWD/target && nice -n 10 taskset -c 0-31 cargo nextest run <args>'` (after `SYNC`; the CLI's tests add `source deps/install/native-check/env.sh &&`).
-  - `HGC <args>`: `HG` with `CUDA_VISIBLE_DEVICES=<a card nvidia-smi shows free> SLIDESIM_REQUIRE_CUDA=1` exported; plain, then again with `SLIDESIM_POISON_FREED=1` where a task says "poisoned".
+  - `HG <args>`: `ssh hu-gpu 'cd ~/slidesim-work/check/slidesim-batched && source ~/.cargo/env && source deps/install/native-check/env.sh && export CARGO_TARGET_DIR=$PWD/target && nice -n 10 taskset -c 0-31 cargo nextest run <args>'` (after `SYNC`).
+  - `HGC <args>`: `HG` with `CUDA_VISIBLE_DEVICES=<a card nvidia-smi shows free> SLIDESIM_REQUIRE_CUDA=1` exported; "poisoned" adds `SLIDESIM_POISON_FREED=1`.
   - `FAST`: `/datam2/workspaces/slidesim-remote/remote-check.sh /datam2/worktrees/slidesim-batched --fast`; `FULL`: the same without `--fast`. Pass: the last line reads `==> remote-check slidesim-batched on hu-gpu: status 0`.
-  - A test on more than one thread gets an entry in `.config/nextest.toml` (default and ci lists). Long descriptive snake_case test names; doc comments on every public item.
+  - A test on more than one thread gets an entry in `.config/nextest.toml` (the default and ci lists, `threads-required` as the neighbouring entries). Long descriptive snake_case test names; doc comments on every public item.
 - hu-gpu (shared): `source ~/.cargo/env`; scratch in `mktemp -d ~/slidesim-work/agent.XXXXXXXX`, removed alone at the end (never a glob in `~/slidesim-work`); `nice -n 10 taskset -c 0-31`; one card `nvidia-smi` shows free.
-- hu-hpc (Slurm, `docs/slurm.md`): work in `/lustre/biologie/<user>`, never `/home`; no heavy work on the login node; `--mem` at most 8 GB per CPU. A branch build lives in `mktemp -d /lustre/biologie/<user>/agent.XXXXXXXX` holding the branch's tracked files (`git ls-files -z | rsync -a --from0 --files-from=- . hu-hpc:<agent>/`), its `scripts/slurm/site.env` copied from the cluster checkout with `SLIDESIM_PREFIX=<agent>` and `deps/install/native-opt` linked to the cluster checkout's; built with `<agent>/scripts/slurm/submit.sh build`, run with `GPU=a100,h100 <agent>/scripts/slurm/submit.sh run ...`, fetched with `scripts/slurm/fetch.sh`; the agent directory removed after its runs are fetched.
-- Workstation: editing and light builds only (`cargo check`, at most 10 CPUs, load below 16), temp files in `mktemp -d /datam2/tmp/agent.XXXXXXXX`.
+- hu-hpc (Slurm, `docs/slurm.md`): work in `/lustre/biologie/<user>`, never `/home`; no heavy work on the login node; `--mem` at most 8 GB per CPU. A branch build (`HPC`) lives in `mktemp -d /lustre/biologie/<user>/agent.XXXXXXXX` holding the branch's tracked files (`git ls-files -z | rsync -a --from0 --files-from=- . hu-hpc:<agent>/`), its `scripts/slurm/site.env` copied from the cluster checkout with `SLIDESIM_PREFIX=<agent>` and `deps/install/native-opt` linked to the cluster checkout's; built with `<agent>/scripts/slurm/submit.sh build`, run with `GPU=a100,h100 <agent>/scripts/slurm/submit.sh run ...`, fetched with `scripts/slurm/fetch.sh`; the agent directory removed after its runs are fetched.
+- Workstation: editing and `cargo check` only (at most 10 CPUs, load below 16), temp files in `mktemp -d /datam2/tmp/agent.XXXXXXXX`.
 
 ## Review Focus
 
-1. **A study whose fields of one phase differ in `advection`** (a field that is not advected beside advected ones): two batches, the unadvected one stepping every slot in one launch; each field's bits equal its pin (Task 3 test `fields_that_differ_in_advection_fall_in_two_batches`, Task 8 test `a_field_without_advection_beside_advected_ones_keeps_its_bits_on_the_card`).
-2. **A lane of diffusion 0 in a batch whose other lanes diffuse:** outside the diffusion set, its values after the step are the sweep's bits, and the iterate's buffer holds its row untouched (Task 5 test `a_lane_of_diffusion_zero_keeps_the_sweeps_bits_beside_diffusing_lanes`, Task 13 on the card).
-3. **A state set from outside on one lane** (`set_state(k, ..)`, the cells writing back one link): only lane k changes; every other lane's values and amounts keep their bits (Task 4 test `setting_one_lane_leaves_the_others_bit_for_bit`, Task 11 on the card).
-4. **A card short of memory for KD = 16:** the early check lowers KD before it refuses, and the run's bits do not change; a run that does not fit at KD = 1 is refused naming the fields and the bytes (Task 12 tests `a_short_card_lowers_the_diffusion_tile_and_keeps_the_bits`, `a_run_that_does_not_fit_at_one_lane_a_tile_is_refused_naming_its_fields`).
-5. **An output time that is no multiple of `time.dt` with the blood's and the bile's batches on two streams:** both batches take the same rest steps before the stop, and the cells and the outputs at the stop see both batches finished (Task 12 test `two_phases_on_two_streams_stop_together_at_an_odd_output_time`).
+1. **Fields of one phase that differ in `advection`:** two batches, the unadvected one stepping every slot in one launch; each field keeps its pin (Task 3 `fields_that_differ_in_advection_fall_in_two_batches`, Task 8 `a_field_without_advection_beside_advected_ones_keeps_its_bits_on_the_card`).
+2. **A lane of diffusion 0 beside diffusing lanes:** outside the diffusion set, it ends each step with the sweep's bits (Task 5 `a_lane_of_diffusion_zero_keeps_the_sweeps_bits_beside_diffusing_lanes`, Task 11 on the card).
+3. **A state set from outside on one lane** (`set_state(k, ..)`, the cells writing one link back): only lane k changes (Task 4 `setting_one_lane_leaves_the_others_bit_for_bit`, Task 13 on the card).
+4. **A card short of memory for KD = 16:** the early check lowers KD before it refuses, the bits unchanged; a run that does not fit at KD = 1 is refused naming its fields and the bytes (Task 14).
+5. **An output time that is no multiple of `time.dt` with the blood's and the bile's batches on two streams:** both batches take the same rest steps and the stop sees both finished (Task 14 `two_phases_on_two_streams_stop_together_at_an_odd_output_time`).
 
 ---
 
 ## PR boundaries
 
-- **Checkpoint (no PR), Task 1:** the spike B0 on a local branch `spike/voxel-batched`, never merged; its numbers set Task 10's block size, the padding, KD's default and Task 13 and 14's gates.
-- **PR 1 (Tasks 2-7), the CPU reference (B1):** pins, batches and lanes, the batched CPU sweep, the diffusion interface with the CG, the partitioned sweep, the run on batches and the summary. The device keeps batches of one lane (`DeviceTransport::max_lanes() == 1`) until Task 11.
-- **PR 2 (Tasks 8-12), the device's sweep (B2):** lanes in the sweep and the passes, the staged record (Task 9's levers), the consumers, the memory rule and the phases' streams.
-- **PR 3 (Tasks 13-14), the device's diffusion (B3):** the batched CG by Jacobi, then by the V-cycle.
-- **PR 4 (Tasks 15-16), the gates and the docs (B4).**
-
-Each PR: `FULL` green, `HGC -p voxel -p contracts` plain and poisoned on one free card in its description, reviewed, merged by the controller.
+- **Checkpoint (no PR), Task 1:** the spike on `spike/voxel-batched`, never merged.
+- **PR 1 (Tasks 2-7), the CPU reference:** pins, batches and lanes, the CPU sweep, the diffusion interface with the CG, the partitioned sweep, the run on batches, `voxel-summary/3`, `TransportPlan` removed.
+- **PR 2 (Tasks 8-14), the device:** lanes in the sweep, the terminals' passes, the staged record, the batched CG by Jacobi and by the V-cycle, the consumers on lanes, the memory rule and a stream per batch.
+- **PR 3 (Tasks 15-16), the gates and the docs.**
 
 ## File Structure
 
 | File | Responsibility | Tasks |
 | --- | --- | --- |
-| `crates/voxel/src/transport/batch.rs` (new) | `Coupling`, `BatchSpec`, `batches`, `Lane`, `Lanes`, `DiffusionSet`, `DiffusionClass`, `Tile`, `BatchLimits`, `set_batch_limits` | 3, 5 |
-| `crates/voxel/src/transport/plan.rs` | `PhasePlan` (the operator, shared), split from `TransportPlan`; `Lanes::of` | 3 |
-| `crates/voxel/src/transport/sweep.rs` | the CPU sweep over `[cell][K]` rows; `update`; booking per lane; the chain order's lane loop | 4 |
-| `crates/voxel/src/transport/batch_diffusion.rs` (new) | `BatchDiffusion` (CPU), `TileStats`, the application in flux form, `FixedJacobi` (tests) | 5 |
-| `crates/voxel/src/transport/diffusion.rs` | the CG as K independent solves behind `BatchDiffusion` | 5 |
-| `crates/voxel/src/transport/{parts.rs,pass_loop.rs}`, `crates/voxel/src/partition/emulate.rs` | the partitioned sweep and its single emulation over K-wide rows | 6 |
-| `crates/voxel/src/transport/mod.rs` | `Transport` as a batch, lane queries, `FieldRef`, `DeviceField` | 4, 7, 8 |
-| `crates/voxel/src/run.rs`, `crates/voxel/src/run/{steps.rs,transport.rs,output.rs}` | the run on batches, progress per batch, the summary | 7, 12 |
-| `crates/voxel/src/cells/{mod.rs,gpu.rs}`, `crates/voxel/kernels/cells.cu` | links through `FieldRef` and `LinkArgs.stride` | 7, 11 |
-| `crates/voxel/src/observe/{mod.rs,gpu.rs}`, `crates/voxel/kernels/observe.cu` | field views (base, stride, lane) | 7, 11 |
-| `crates/contracts/src/voxel_summary.rs`, `schemas/voxel-summary-3.schema.json` | `voxel-summary/3`: `transport_batches`, the per-field record | 7 |
+| `crates/voxel/tests/common/fields.rs` (new), `crates/voxel/tests/batch_pins.rs` (new) | the synthetic fields, `pin_hash`, `PINS`, the pin tests | 2, 4, 7, 8, 9, 11 |
+| `crates/voxel/src/transport/batch.rs` (new) | `Coupling`, `BatchSpec`, `batches`, `Lane`, `Lanes`, `DiffusionSet`, `DiffusionClass`, `Tile`, `tiles`, `BatchLimits`, `set_batch_limits` | 3, 5 |
+| `crates/voxel/src/transport/plan.rs` | `PhasePlan` (the operator); `TransportPlan` as a one-lane view until Task 7 | 3, 7 |
+| `crates/voxel/src/transport/{sweep.rs,wells.rs,order.rs}` | the CPU sweep over `[cell][K]` rows; `update`; the booking per lane; the chain order's lane loop | 4 |
+| `crates/voxel/src/transport/batch_diffusion.rs` (new), `crates/voxel/src/transport/diffusion.rs` | `BatchDiffusion`, `TileStats`, the flux-form application, `Cg`, the test method | 4, 5 |
+| `crates/voxel/src/transport/{parts.rs,pass_loop.rs}`, `crates/voxel/src/partition/{emulate.rs,emulate/fixed.rs,passes.rs,exchange.rs}` | the partitioned sweep and its single emulation over K-wide rows | 4, 6 |
+| `crates/voxel/src/transport/mod.rs` | `Transport` as a batch, lane queries, `FieldRef`, `DeviceField` | 4, 7, 8, 13 |
+| `crates/voxel/src/testing.rs` | the test hooks per lane (`bound_concentrations`, `with_diffusion_method`, `coarse_level_bytes`) | 4, 5, 12 |
+| `crates/voxel/src/run.rs`, `crates/voxel/src/run/{steps.rs,transport.rs,output.rs}` | the run on batches, `DEVICE_RUN_LANES`, progress per batch, the summary, the streams | 4, 7, 13, 14 |
+| `crates/voxel/src/cells/{mod.rs,cpu.rs,coupling.rs,gpu.rs}`, `crates/voxel/kernels/cells.cu` | the links through `FieldRef`, `LinkArgs.stride` | 4, 7, 13 |
+| `crates/voxel/src/observe/{mod.rs,cpu.rs,gpu.rs}`, `crates/voxel/kernels/observe.cu` | the fields through (base, stride, lane) | 4, 7, 13 |
+| `crates/contracts/src/{voxel_summary.rs,lib.rs}`, `schemas/voxel-summary-3.schema.json` | `voxel-summary/3` | 7 |
 | `crates/slidesim/src/main.rs` | the CLI's lines per batch and per field | 7 |
-| `crates/voxel/src/transport/gpu.rs`, `crates/voxel/kernels/sweep.cu` | lanes in every sweep kernel, the staged record, the links' passes, the booking | 8, 9, 10 |
-| `crates/voxel/src/transport/device_plan.rs`, `crates/voxel/kernels/plan.cu` | the record's arrays at build, `check_sizes` with K | 8, 10 |
-| `crates/voxel/src/transport/pyramid.rs`, `crates/voxel/kernels/pyramid.cu` | the levels of a batch's fields in one pass | 11 |
-| `crates/voxel/src/cuda/memory.rs` | the memory rule, KD's choice in the early check | 12 |
-| `crates/voxel/src/transport/diffusion_gpu.rs`, `crates/voxel/kernels/{diffusion.cu,vector.cu,multigrid.cu,multigrid_fine.cu,reduce.cuh}` | `DeviceBatchDiffusion`, the batched CG, its passes and V-cycle | 13, 14 |
-| `scripts/slurm/{derive_study.py,batched.list}` | `--fields K`; the many-field runs | 15 |
-| `docs/methods/voxel/{transport.md,solver.md,cells.md,observation.md,store.md}`, `docs/usage.md`, `docs/contracts.md`, `docs/slurm.md` | each task's own section; the gates' numbers in Task 16 | 4-16 |
+| `crates/voxel/src/transport/{gpu.rs,device_plan.rs,device_plan/view.rs}`, `crates/voxel/kernels/{sweep.cu,plan.cu,common.cuh,reduce.cuh,wells.cuh}` | lanes in every sweep kernel, `for_each_lane`, the staged record, the terminals' passes, the booking | 7, 8, 9, 10 |
+| `crates/voxel/src/transport/diffusion_gpu.rs`, `crates/voxel/kernels/{diffusion.cu,vector.cu,multigrid.cu,multigrid_fine.cu}` | `DeviceBatchDiffusion`, the batched CG and V-cycle | 11, 12 |
+| `crates/voxel/src/transport/pyramid.rs`, `crates/voxel/kernels/pyramid.cu` | a batch's levels in one pass | 13 |
+| `crates/voxel/src/cuda/memory.rs` | the memory rule, KD's choice, the record's scratch | 10, 14 |
+| `scripts/slurm/{derive_study.py,batched.list}`, `scripts/tests/test_slurm.py` | `--fields K`, the many-field runs | 15 |
+| `docs/methods/voxel/*.md`, `docs/{usage.md,contracts.md,slurm.md}` | each task's own section; the gates in Task 16 | 4-16 |
 
 ---
 
-### Task 1: The spike B0 (checkpoint)
+### Task 1: The spike (checkpoint)
 
 **Files:**
-- Create (branch `spike/voxel-batched` from main aa99423a, never merged): a copy of `crates/voxel/kernels/sweep.cu` with the batched link-free `wavefront` and the staged record, `crates/voxel/kernels/diffusion.cu` with batched Jacobi and V-cycle passes, and their timing tests in `crates/voxel/tests/sweep_cuda.rs` behind `#[ignore]`.
-- Modify: `.superpowers/sdd/2026-12-12-batched-transport/progress.md` (the results and the decisions).
+- Create, on a local branch `spike/voxel-batched` from main aa99423a, never merged: a batched copy of the link-free `wavefront` with the staged record in `crates/voxel/kernels/sweep.cu`, batched Jacobi and V-cycle passes in `crates/voxel/kernels/diffusion.cu`, their `#[ignore]` timing tests in `crates/voxel/tests/sweep_cuda.rs`. Code commits go on that branch.
+- Modify (git-ignored, not committed): `.superpowers/sdd/2026-12-12-voxel-batched-transport/progress.md`.
 
 **Interfaces:**
 - Consumes: today's kernels and `gpu_sweep_timings_on_set_10`.
-- Produces: the ledger entries Task 10 (block size, whether the record reaches the 80 ms path), Task 8 (padding of K) and Tasks 12-14 (KD's default, the Jacobi and V-cycle gates) read. No code reaches main.
+- Produces: ledger entries read by Task 8 (padding of K), Task 10 (the record's variant, the block size per KT), Tasks 11-12 (the Jacobi and V-cycle gates) and Task 14 (KD's default).
 
-- [ ] **Step 1: The K = 1 levers on set 1000 trees at 100 um** (calibrated, single, table, one free hu-gpu card, 3 alternating rounds against main): the step with (a) today's kernel, (b) the 64-byte staged record and two rounds, (c) (b) with only the in-flow neighbours loaded. Expected: (b) or (c) at or below 80 ms. Record the table (variant, step, tissue chain, registers).
-- [ ] **Step 2: Lanes.** The batched link-free `wavefront` (thread per (cell, lane), `LANES` compiled in) on set 10 beads at 200 um with K = 1, 2, 3, 3 padded to 4, 8, 40 synthetic fields (distinct inflow delays), blocks of 32, 64 and 128 threads: the step per field. Expected near the cost model's 0.042 ns per field and cell at K = 40.
-- [ ] **Step 3: The links' pass** before the tissue on set 1000 at 100 um with K = 1, 4, 32: the integer atomics on `[node][K]` rows, with and without `__match_any_sync` combining on `n * K + k`.
-- [ ] **Step 4: The diffusion.** Jacobi passes (first iterate, first pass, update, application) and one V-cycle at KD = 1, 4, 8, 16 on set 10 beads at 200 um (diffusion numbers 0.022 and about 5), one class and two classes; read beside `/datam2/workspaces/slidesim-liver-scale/diffusion.md` when it exists.
-- [ ] **Step 5: Decide (checkpoint).** Write to the ledger: the block size per KT; padding of K (taken only if faster by more than its bytes); KD's default; the B3 gates (at least the spec's floors 1.5 and 2.0 times, raised to what Step 4 measured less 20 %); whether Task 10's record is (b) or (c). A K = 1 variant above 80 ms: report the table to the controller before Task 8 starts.
-- [ ] **Step 6: Commit** the ledger entry on the work branch: `docs(voxel): the batched transport spike's numbers and decisions`.
+- [ ] **Step 1: The K = 1 levers on `GED1000`** (single, table, one free hu-gpu card, 3 alternating rounds against main): the step with (a) today's kernel, (b) the 64-byte staged record and two rounds, (c) (b) loading only the in-flow neighbours. Expected: (b) or (c) at or below 80 ms. Table: variant, step, tissue chain, registers.
+- [ ] **Step 2: Lanes.** The batched link-free `wavefront` on set 10 beads at 200 um, K = 1, 2, 3, 3 padded to 4, 8, 40 (synthetic lanes, distinct inflow delays), blocks of 32, 64, 128 threads: the step per field.
+- [ ] **Step 3: The links' pass** before the tissue on `GED1000`, K = 1, 4, 32: integer atomics on `[node][K]` rows with and without `__match_any_sync` combining on `n * K + k`.
+- [ ] **Step 4: The diffusion.** Jacobi passes and one V-cycle at KD = 1, 4, 8, 16 on set 10 beads at 200 um (diffusion numbers 0.022 and about 5), one class and two; read beside `/datam2/workspaces/slidesim-liver-scale/diffusion.md` when it exists.
+- [ ] **Step 5: Decide (checkpoint).** Write to the ledger: block size per KT; padding of K (taken only if faster by more than its bytes); KD's default; the Jacobi and V-cycle gates (at least 1.5 and 2.0 times, raised to Step 4's ratio less 20 %); the record's variant. A K = 1 variant above 80 ms: report to the controller before Task 8.
+- [ ] **Step 6: Commit** the spike's code on `spike/voxel-batched` (`chore(voxel): the batched transport spike, not for merge`); nothing on the work branch.
 
 ### Task 2: Today's bits, pinned per field
 
 **Files:**
-- Create: `crates/voxel/tests/batch_pins.rs`, `crates/voxel/tests/common/fields.rs` (the synthetic study of 6 fields)
-- Modify: `crates/voxel/tests/common/mod.rs` (`pub mod fields;`), `.config/nextest.toml`
+- Create: `crates/voxel/tests/common/fields.rs`, `crates/voxel/tests/batch_pins.rs`
+- Modify: `crates/voxel/tests/common/mod.rs` (`pub mod fields;`)
 
 **Interfaces:**
-- Consumes: today's `Transport::new`, `Transport::on_device`, `common::transport::set_10_flow`, `common::fnv1a`.
-- Produces: `common::fields::six_fields() -> Vec<FieldSpec>`: ids `f0..f5`, blood phase, advected; diffusion `[300, 700, 300, 700, 0, 300]`; porosity `[0.15, 0.15, 0.15, 0.10, 0.15, 0.10]`; initial `[0, 0, 0.1, 0, 0, 0]`; inflow tables a bolus of 1 mM for 20 s delayed by `2 k` s at every A and P tag. `common::fields::pin_hash(transport: &Transport, field: usize) -> u64` (fnv1a over the state, then the fixed amounts in single, then the boundary totals' bits). Constants `PINS_*` per case, field and step count, taken on main aa99423a.
+- Consumes: today's `TransportPlan::new`, `Transport::new(plan, threads)`, `Transport::on_device`, `voxel::run::run`, `common::transport::{set_10_flow_at, set_10_recorded_flow_at}`, `common::fnv1a`.
+- Produces (stable through every later task):
+  - `common::fields::six_fields() -> Vec<FieldSpec>`: ids `f0..f5`, blood phase, advected; diffusion `[300, 700, 300, 700, 0, 300]`; porosity `[0.15, 0.15, 0.15, 0.1, 0.15, 0.1]`; initial `[0, 0, 0.1, 0, 0, 0]`; at every A and P tag a bolus of 1 mM for 20 s delayed by `2 k` s. `six_fields_still()`: the same with every diffusion 0 (the device tests of Tasks 8-10).
+  - `common::fields::pin_hash(state: &[f64], fixed: Option<&[i64]>, totals: &BoundaryTotals) -> u64`: fnv1a over the state's bits, the fixed amounts, then the totals' bits; independent of the `Transport` API, so Tasks 4-13 call it with `t.state(k)`.
+  - `common::fields::PINS: &[(&str, &str, u32, u64)]` (case, field id, steps, hash) and `pub fn pin(case: &str, field: &str, steps: u32) -> u64` (panics naming a missing entry); `STORAGE_PIN: u64` (fnv1a of every cell's storage bits of set 10 trees at 400 um, porosity 0.15).
+  - Cases: `cpu-trees-1000`, `cpu-beads-1000`, `cpu-trees-400`, `cpu-beads-400` (the shipped field), `cpu-six-trees-400`, `cpu-six-beads-400`, `cpu-still-beads-400`, `cpu-still-trees-400`, `cpu-still-chain-400` (`six_fields_still` on `set_10_recorded_flow_at("trees", 400.0)`, whose terminals drain); CUDA `gpu-{double,single}-*` of the same plus `gpu-single-trees-200`; runs `run-<dev>-ged-cells-1000`, `run-<dev>-ged-bile-1000`, `run-<dev>-spt-lobule` and `run-<dev>-linked-six-1000` (the shipped `vessels_10_ged_trees_cells` study at 1000 um with `f1..f5` of `six_fields()` added beside its linked `ged`, 20 s), `<dev>` one of `cpu`, `gpu-single`, `gpu-double`, each field's level 0 at the last output read from the store and pinned with `steps = 0`.
 
-- [ ] **Step 1: Write the test** `today_s_bits_per_field_are_pinned` in `batch_pins.rs`: for each case of the spec's test 1 (set 10 trees and beads at 1000 and 400 um on the CPU in double; `six_fields` on set 10 trees at 400 um, each field alone), after 3, 20 and 80 steps of 0.25 s: `assert_eq!(pin_hash(&t, k), PINS[case][k][n], "{case} {field} after {n} steps")`. The CUDA cases (device double and single, set 10 trees at 200 um single, the gadoxetate cells and bile studies at 1000 um, the SPT lobule mapped study) go into `cuda_today_s_bits_per_field_are_pinned` behind `cuda_or_skip`.
-- [ ] **Step 2: Take the pins** before any code change (the branch's code is main aa99423a's): run both tests with `SLIDESIM_PRINT_PINS=1`, which prints each hash as a Rust constant; `SYNC`, then `HG -p voxel --test batch_pins` and `HGC -p voxel --test batch_pins`; paste the printed constants.
-- [ ] **Step 3: Run** `HG -p voxel --test batch_pins` and `HGC -p voxel --test batch_pins`. Expected: PASS (2 tests).
-- [ ] **Step 4: Commit** `test(voxel): today's bits pinned per field, before the batched transport`.
+- [ ] **Step 1: Write the capture** `capture_today_s_pins` (`#[ignore]`) in `batch_pins.rs`: for every case, every field alone (today's API), after 3, 20 and 80 steps of 0.25 s (runs: at their last output), print `("<case>", "<field>", <steps>, 0x<hash>),` and `STORAGE_PIN`.
+- [ ] **Step 2: Run it before any code change** (the branch's code is main aa99423a's): `SYNC`; `HG -p voxel --test batch_pins capture_today_s_pins --run-ignored only --no-capture` and the same with `HGC`. Paste the printed table into `PINS` and `STORAGE_PIN`.
+- [ ] **Step 3: Write the tests** `today_s_bits_per_field_are_pinned` (CPU cases) and `cuda_today_s_bits_per_field_are_pinned` (CUDA cases and runs, `cuda_or_skip`): `assert_eq!(pin_hash(..), pin(case, field, n), "{case} {field} after {n} steps")`.
+- [ ] **Step 4: Run** `HG -p voxel --test batch_pins` and `HGC -p voxel --test batch_pins`. Expected: PASS (2 tests, the capture ignored).
+- [ ] **Step 5: Commit** `test(voxel): today's bits pinned per field, before the batched transport`.
 
 ### Task 3: Batches, lanes and the phase's plan
 
 **Files:**
 - Create: `crates/voxel/src/transport/batch.rs`, `crates/voxel/tests/batch.rs`
-- Modify: `crates/voxel/src/transport/{mod.rs,plan.rs}` (`PhasePlan` split from `TransportPlan`), `crates/voxel/src/lib.rs` (`pub use transport::batch::set_batch_limits` with `#[doc(hidden)]`)
+- Modify: `crates/voxel/src/transport/{mod.rs,plan.rs}`, `crates/voxel/src/lib.rs`
 
 **Interfaces:**
 - Consumes: `FieldSpec { id, diffusion, porosity, phase, advection, .. }`, `VoxelOptions`, `plan::boundaries_of`, `plan::field_coefficients`.
-- Produces:
-  - `pub enum Coupling { Cells, Free }`.
-  - `pub struct BatchSpec { pub phase: Phase, pub advection: bool, pub coupling: Coupling, pub fields: Vec<usize> }`, `fields` the study's indices in lane order.
-  - `pub fn batches(fields: &[FieldSpec], linked: &[usize], max_lanes: usize) -> Vec<BatchSpec>`: a batch per (phase, advection, coupling) in the order of their first field; lanes ordered by the bits of (porosity, diffusion) of their first appearance, then by study order; cut into chunks of `max_lanes`.
-  - `pub struct Lane { pub field: String, pub porosity: f64, pub diffusion: f64, pub initial: f64, pub boundaries: Vec<Boundary> }`, `pub struct Lanes { pub lanes: Vec<Lane>, pub dt: f64 }`, `Lanes::of(problem: &PerfusionProblem, fields: &[&FieldSpec], options: &VoxelOptions, dt: f64) -> Result<Lanes, VoxelError>` (the per-field checks of `TransportPlan::new` per lane, the error naming the field).
-  - `pub struct PhasePlan` holding today's `TransportPlan` fields but `porosity`, `storage` of tissue cells (nodes keep `node_storage: Vec<f64>`), `initial`, `dt`, `field`, `boundaries`' inflow tables (the tags stay: `boundary_tags: Vec<String>`); `PhasePlan::new(problem, flow, options, advection: bool) -> Result<PhasePlan, VoxelError>`; `PhasePlan::storage(&self, c: usize, porosity: f64) -> f64` = `porosity * f64::from(t) * volume` for a tissue cell (today's order), the node's storage for a node. `TransportPlan` is removed.
-  - `pub struct BatchLimits { pub tile: Option<usize>, pub diffusion_tile: Option<usize> }`; `#[doc(hidden)] pub fn set_batch_limits(limits: BatchLimits) -> BatchLimitsGuard` (restores on drop, as `set_driven_limits` will).
+- Produces (`pub mod batch` under `voxel::transport`):
+  - `pub enum Coupling { Cells, Free }`; `pub struct BatchSpec { pub phase: Phase, pub advection: bool, pub coupling: Coupling, pub fields: Vec<usize> }` (study indices in lane order); `pub fn batches(fields: &[FieldSpec], linked: &[usize], max_lanes: usize) -> Vec<BatchSpec>`: a batch per (phase, advection, coupling) in the order of their first field; lanes grouped by the bits of (porosity, diffusion) in the order of each class's first field, study order inside a class; cut into chunks of `max_lanes`.
+  - `pub struct Lane { pub field: String, pub porosity: f64, pub diffusion: f64, pub initial: f64, pub boundaries: Vec<Boundary> }`; `pub struct Lanes { pub lanes: Vec<Lane>, pub dt: f64, pub advection: bool, pub phase: Phase }`; `Lanes::of(problem: &PerfusionProblem, fields: &[&FieldSpec], options: &VoxelOptions, dt: f64) -> Result<Lanes, VoxelError>` (today's per-field checks per lane, naming the field; fields of different phase or advection refused).
+  - `pub struct PhasePlan`: today's `TransportPlan` without `porosity`, the tissue cells' `storage`, `initial`, `dt`, `field` and the inflow tables (it keeps `boundary_tags: Vec<String>`, `node_storage: Vec<f64>`, `advection: bool`); `PhasePlan::new(problem: &PerfusionProblem, flow: &PerfusionSolution, options: &VoxelOptions, advection: bool) -> Result<PhasePlan, VoxelError>`; `PhasePlan::storage(&self, c: usize, porosity: f64) -> f64`, `porosity * f64::from(t) * volume` for a tissue cell (today's order), the node's storage for a node.
+  - **The interim view (removed in Task 7):** `TransportPlan { pub(crate) phase: Arc<PhasePlan>, pub(crate) lane: Lane, pub(crate) storage: Vec<f64>, pub(crate) dt: f64 }` with `impl Deref for TransportPlan { type Target = PhasePlan; }` and today's `TransportPlan::new(problem, flow, field, options)` and `with_step(dt)`, so every user compiles unchanged; `TransportPlan::into_batch(self) -> (Arc<PhasePlan>, Lanes)`.
+  - `pub struct BatchLimits { pub tile: Option<usize>, pub diffusion_tile: Option<usize> }`; `#[doc(hidden)] pub fn set_batch_limits(limits: BatchLimits) -> BatchLimitsGuard` (restored on drop).
 
 - [ ] **Step 1: Write the failing tests** in `crates/voxel/tests/batch.rs`:
-  - `fields_of_one_phase_advection_and_coupling_form_one_batch`: `six_fields()` unlinked: one batch of 6 lanes, phase blood.
-  - `fields_that_differ_in_advection_fall_in_two_batches` (Review Focus 1): `six_fields()` with `f4.advection = false`: batches `[[0, 2, 1, 3, 5], [4]]`.
-  - `linked_fields_form_a_batch_apart_from_free_ones`: `linked = [1, 3]`: two batches, `[[0, 2, 4, 5], [1, 3]]`.
+  - `fields_of_one_phase_advection_and_coupling_form_one_batch`: `six_fields()` unlinked: one batch, blood.
+  - `lanes_are_ordered_by_their_diffusion_class`: `assert_eq!(batches(&six_fields(), &[], usize::MAX)[0].fields, vec![0, 2, 1, 3, 4, 5])` (f2 joins f0's class (0.15, 300)).
+  - `fields_that_differ_in_advection_fall_in_two_batches` (Review Focus 1): `f4.advection = false`: fields `[[0, 2, 1, 3, 5], [4]]`.
+  - `linked_fields_form_a_batch_apart_from_free_ones`: `linked = [1, 3]`: `[[0, 2, 4, 5], [1, 3]]`.
   - `fields_of_the_bile_phase_form_their_own_batch`: the gadoxetate bile study's `ged`, `ged_bile`: two batches.
-  - `lanes_are_ordered_by_their_diffusion_class`: `six_fields()` unlinked: `assert_eq!(batches(&fields, &[], usize::MAX)[0].fields, vec![0, 2, 1, 3, 4, 5])` (f2 joins f0's class (0.15, 300)).
-  - `max_lanes_cuts_a_batch_in_order`: `max_lanes = 4` gives `[0, 2, 1, 3]` and `[4, 5]`.
-  - `the_phase_plan_storage_equals_today_s_bit_for_bit`: set 10 trees at 400 um: for every cell, `phase_plan.storage(c, 0.15).to_bits()` equals the storage today's plan held (pinned as a hash in the test, taken in Task 2's style).
-- [ ] **Step 2: Run** `SYNC`; `HG -p voxel --test batch`. Expected: FAIL to compile (`batch` module missing).
-- [ ] **Step 3: Implement** `batch.rs` and `PhasePlan` (move, do not copy, the plan's code; every user of `TransportPlan` moves in Task 4).
-- [ ] **Step 4: Run** `HG -p voxel --test batch`. Expected: PASS (7 tests). So that the crate builds between Tasks 3 and 4, `TransportPlan` stays for this one commit as a view built from a `PhasePlan` and one `Lane` (`TransportPlan::of(phase: Arc<PhasePlan>, lane: Lane)`); Task 4 removes it.
+  - `max_lanes_cuts_a_batch_in_order`: `max_lanes = 4`: `[[0, 2, 1, 3], [4, 5]]`.
+  - `the_phase_plan_storage_equals_today_s_bit_for_bit`: set 10 trees at 400 um: fnv1a of `phase.storage(c, 0.15).to_bits()` over the cells equals `STORAGE_PIN`.
+- [ ] **Step 2: Run** `SYNC`; `HG -p voxel --test batch`. Expected: FAIL to compile (`transport::batch` missing).
+- [ ] **Step 3: Implement** `batch.rs`, `PhasePlan` (today's plan code moved into it) and the interim view.
+- [ ] **Step 4: Run** `HG -p voxel`. Expected: PASS (the 7 new tests; every other test and Task 2's pins unchanged, the view keeping every user).
 - [ ] **Step 5: Commit** `feat(voxel): batches of the fields that share a sweep operator, the phase's plan apart from its lanes`.
 
 ### Task 4: The batched CPU sweep
 
 **Files:**
-- Modify: `crates/voxel/src/transport/{sweep.rs,mod.rs,wells.rs,order.rs}`, `crates/voxel/tests/{sweep.rs,transport.rs,batch_pins.rs}`, `crates/voxel/src/testing.rs` (helpers take a lane), `docs/methods/voxel/transport.md` ("In a run": one pass per batch)
+- Modify: `crates/voxel/src/transport/{sweep.rs,mod.rs,wells.rs,order.rs,diffusion.rs,parts.rs,pass_loop.rs}`, `crates/voxel/src/run.rs`, `crates/voxel/src/run/transport.rs`, `crates/voxel/src/cells/{mod.rs,cpu.rs,coupling.rs}`, `crates/voxel/src/observe/cpu.rs`, `crates/voxel/src/testing.rs`, `crates/voxel/examples/cpu_step_timing.rs`, the tests that build a CPU `Transport` (`crates/voxel/tests/{bile,bile_cuda,cells,cells_cuda,device_plan,diffusion,emulate,observe,observe_cuda,parts,sweep,sweep_cuda,transport,tree_split,batch_pins}.rs`, `crates/voxel/tests/common/{reference,sweep,transport}.rs`), `.config/nextest.toml`, `docs/methods/voxel/transport.md` ("In a run": one pass per batch)
 
 **Interfaces:**
-- Consumes: Task 3's `PhasePlan`, `Lanes`.
+- Consumes: Task 3.
 - Produces:
-  - `Transport::new(plan: Arc<PhasePlan>, lanes: Lanes, threads: usize) -> Result<Transport, VoxelError>`; `Transport::lanes(&self) -> usize`; `Transport::field(&self, k: usize) -> &str`; per lane `state(k) -> Result<Vec<f64>>`, `set_state(k, &[f64])`, `amounts(k) -> Result<Amounts>`, `boundary(k) -> Result<BoundaryTotals>`, `nodes(k) -> Result<Vec<f32>>`, `tissue(k) -> Result<Vec<f32>>`, `fixed_balance(k) -> Result<Option<i128>>`, `courant(k) -> f64`; `check_fixed_point(&mut self)` names the first lane's field out of range.
-  - The CPU state `u: Vec<f64>` and `next` as `[cell][K]` rows; `sweep_fronts` reads a cell's operator once and loops the K lanes per part; `pub(crate) fn update(uc: f64, storage: f64, s: Sums, h: f64) -> f64` (today's `new_value`, the one place DRIVEN adds its terms); boundary totals, continuity per brick and chunk per lane; `links_before`/`balls_after` with `[cell][K]` sums.
-  - The chain order (`TreesApart` is `None`) loops the lanes inside today's cell loop, for correctness only (Ruling B-e).
+  - `Transport::new(plan: Arc<PhasePlan>, lanes: Lanes, threads: usize) -> Result<Transport, VoxelError>` (refuses `lanes.advection != plan.advection`); `lanes(&self) -> usize`, `field(&self, k: usize) -> &str`, `lane_of(&self, field: &str) -> Option<usize>`; per lane `state(k)`, `set_state(k, &[f64])`, `amounts(k)`, `boundary(k)`, `nodes(k)`, `tissue(k)`, `fixed_balance(k)`, `courant(k)`, `pub(crate) bound_concentrations(&mut self, k: usize, c_max: f64)`; `check_fixed_point(&mut self)` names the first lane out of range (`VoxelError::FixedPoint { field, from, to, c_max }`).
+  - `testing::bound_concentrations(transport: &mut Transport, k: usize, c_max: f64)`.
+  - The CPU state as `[cell][K]` rows; `sweep_fronts` reads a cell's operator once and loops the K lanes per part; `pub(crate) fn update(uc: f64, storage: f64, s: Sums, h: f64) -> f64` (today's `new_value`, the one place DRIVEN adds its terms); boundary totals, continuity per brick and chunk, `links_before` and `balls_after` per lane; the chain order loops the lanes in today's cell loop (Ruling B-e).
+  - Interim inside PR 1: the CPU diffusion solves each diffusing lane alone through today's `Diffusion` on a gathered copy of its row (Task 5 replaces it); `Transport::on_parts(plan: Arc<PhasePlan>, lanes: Lanes, partition: &Partition, threads: usize)` refuses `lanes.lanes.len() > 1` (Task 6 lifts it).
+  - The run, the cells and the observation build one-lane batches per field (`TransportPlan::into_batch`) until Task 7.
 
-- [ ] **Step 1: Write the failing tests:**
-  - in `batch_pins.rs`: `batched_lanes_equal_their_pins_on_the_cpu`: `six_fields()` batched (K = 6) on set 10 trees at 400 um, 80 steps, every lane's `pin_hash` equals its `PINS` of Task 2; the same with K = 2 (`f0, f1`).
-  - in `transport.rs`: `the_batched_cpu_sweep_gives_the_same_bits_on_1_8_and_32_threads` (K = 6, 20 steps, state and amounts of every lane equal across the three pools); `setting_one_lane_leaves_the_others_bit_for_bit` (Review Focus 3: after 10 steps `set_state(2, spread_values(..))`, 10 more steps: lanes 0, 1, 3, 4, 5 equal a run without the set); `the_chain_order_takes_every_lane` (set 10 trees at 400 um on the frozen explicit references' perfusion, whose terminals drain: K = 2 lanes equal their alone runs).
-- [ ] **Step 2: Run** `SYNC`; `HG -p voxel --test batch_pins --test transport`. Expected: FAIL (signatures).
-- [ ] **Step 3: Implement** as the Interfaces say; `CELLS_PER_TASK` blocks unchanged; the lanes' loops over `&mut [f64]` chunks of K, no `unsafe`, no `std::simd`. Move every test and helper of `crates/voxel/tests/{sweep,transport,parts,diffusion,accuracy,bile,cells,reference,residual,properties}.rs` to `Transport::new(plan, lanes, threads)` and lane queries.
-- [ ] **Step 4: Run** `HG -p voxel`. Expected: PASS, every pin (Task 2's and today's) unchanged. Then `FAST`.
+- [ ] **Step 1: Write the failing tests:** in `batch_pins.rs` `batched_lanes_equal_their_pins_on_the_cpu`: `six_fields()` batched (K = 6) and `f0, f2` (K = 2) on set 10 trees and beads at 400 um, 80 steps: for every k, `pin_hash(t.state(k), None, &t.boundary(k)?) == pin("cpu-six-trees-400", t.field(k), n)`; the same for `six_fields_still()` (`cpu-still-*`) and the draining chain (`cpu-still-chain-400`, Ruling B-e). In `transport.rs`: `the_batched_cpu_sweep_gives_the_same_bits_on_1_8_and_32_threads` (K = 6, 20 steps, every lane's state and amounts equal); `setting_one_lane_leaves_the_others_bit_for_bit` (Review Focus 3: after 10 steps `set_state(t.lane_of("f1"), spread_values(..))`, 10 more: every other lane equals a run without the set).
+- [ ] **Step 2: Run** `SYNC`; `HG -p voxel --test batch_pins --test transport`. Expected: FAIL to compile.
+- [ ] **Step 3: Implement**; lanes' loops over `&mut [f64]` chunks of K, no `unsafe`, no `std::simd`; move every listed caller; add the 32-thread test to `.config/nextest.toml`.
+- [ ] **Step 4: Run** `HG -p voxel` and `HGC -p voxel`. Expected: PASS, every pin unchanged. Then `FAST`.
 - [ ] **Step 5: Commit** `feat(voxel)!: the CPU sweep of a batch, its lanes side by side`.
 
 ### Task 5: The diffusion behind `BatchDiffusion`, the CG batched on the CPU
 
 **Files:**
 - Create: `crates/voxel/src/transport/batch_diffusion.rs`
-- Modify: `crates/voxel/src/transport/{diffusion.rs,batch.rs,mod.rs}`, `crates/voxel/tests/diffusion.rs`, `docs/methods/voxel/transport.md` ("Time step and the implicit diffusion": the diffusion set, its classes and the interface)
+- Modify: `crates/voxel/src/transport/{diffusion.rs,batch.rs,mod.rs}`, `crates/voxel/src/testing.rs`, `crates/voxel/tests/diffusion.rs`, `.config/nextest.toml`, `docs/methods/voxel/transport.md` ("Time step and the implicit diffusion": the diffusion set, its classes, the interface)
 
 **Interfaces:**
-- Consumes: Task 4's `[cell][K]` rows; today's `Diffusion`, `DiffusionSteps`, `Preconditioner`, `KAPPA_VCYCLE`.
+- Consumes: Task 4's rows.
 - Produces:
-  - In `batch.rs`: `pub struct DiffusionClass { pub porosity: f64, pub diffusion: f64, pub lanes: Range<usize> }`; `pub struct DiffusionSet { pub lanes: Vec<usize>, pub classes: Vec<DiffusionClass> }` (a lane is in the set where `diffusion > 0` and some cell has a diffusive face); `pub fn diffusion_set(plan: &PhasePlan, lanes: &Lanes) -> DiffusionSet`; `pub struct Tile { pub class: usize, pub lanes: Range<usize> }`; `pub fn tiles(set: &DiffusionSet, kd: usize) -> Vec<Tile>` (consecutive lanes of one class, at most `kd`, a tile per preconditioner).
-  - In `batch_diffusion.rs`: `pub(crate) trait BatchDiffusion: Send { fn prepare(&mut self, class: &DiffusionClass, dt: f64) -> Result<(), VoxelError>; fn solve(&mut self, tile: &Tile, iterate: &mut [f64], stride: usize) -> Result<TileStats, VoxelError>; fn scratch_bytes_per_voxel_and_lane(&self) -> f64; }`; `pub struct TileStats { pub iterations: Vec<u32> }` (one per lane of the tile); `pub(crate) fn apply_flux_form(plan, lanes, tile, sweep_values, solution, amounts, totals)` (today's application, per lane; the method never writes amounts); `#[doc(hidden)] pub struct FixedJacobi { pub sweeps: u32 }` implementing `BatchDiffusion` without any reduction, reachable through `testing::with_diffusion_method`.
-  - `Cg` (today's CG) implements `BatchDiffusion`: per-lane scalars, stop rule, restarts and preconditioner; masked lanes read and write nothing; per-lane sums in today's blocks of 4096.
-  - `Transport::diffusion(k) -> Result<Option<DiffusionTally>>`; `DiffusionTally` gains `class: usize` and `method: DiffusionMethod` (`pub enum DiffusionMethod { Cg }`).
+  - In `batch.rs`: `pub struct DiffusionClass { pub porosity: f64, pub diffusion: f64, pub lanes: Range<usize> }` (lane positions; a class is contiguous by Task 3's order); `pub struct DiffusionSet { pub lanes: Vec<usize>, pub classes: Vec<DiffusionClass> }` (a lane is in the set where `diffusion > 0` and some cell has a diffusive face; a class's range holds only lanes of the set); `pub fn diffusion_set(plan: &PhasePlan, lanes: &Lanes) -> DiffusionSet`; `pub struct Tile { pub class: usize, pub lanes: Range<usize> }`; `pub fn tiles(set: &DiffusionSet, kd: usize) -> Vec<Tile>` (consecutive lanes of one class, at most `kd`; a class's lanes share one preconditioner).
+  - In `batch_diffusion.rs`: `pub(crate) trait BatchDiffusion: Send { fn prepare(&mut self, class: &DiffusionClass, dt: f64) -> Result<(), VoxelError>; fn solve(&mut self, tile: &Tile, iterate: &mut [f64], stride: usize) -> Result<TileStats, VoxelError>; fn scratch_bytes_per_voxel_and_lane(&self) -> f64; }`; `pub struct TileStats { pub iterations: Vec<u32> }`; `pub(crate) fn apply_flux_form(..)` (today's application per lane; no method writes amounts); `Cg` implements the trait (per-lane scalars, stop rule, restarts, preconditioner, masked lanes, per-lane sums in today's blocks of 4096) and replaces Task 4's interim.
+  - `#[doc(hidden)] pub enum TestDiffusion { FixedJacobi { sweeps: u32 } }` and `#[doc(hidden)] pub fn testing::with_diffusion_method(transport: &mut Transport, method: TestDiffusion)` (public enum, private impl: no private trait in a public signature).
+  - `Transport::diffusion(k) -> Result<Option<DiffusionTally>>`; `DiffusionTally` gains `class: usize`, `method: DiffusionMethod` (`pub enum DiffusionMethod { Cg }`).
 
 - [ ] **Step 1: Write the failing tests** in `diffusion.rs`:
-  - `the_batched_cg_equals_each_lane_alone_with_its_iterations`: `six_fields()` on set 10 beads at 400 um at 0.25 s (Jacobi) and on a 32^3 block of 5 um at 10 s (V-cycle): every lane's values, amounts, boundary totals and iterations per step equal its alone run's; with `set_batch_limits(BatchLimits { diffusion_tile: Some(kd), .. })` for kd in 1, 2, 6 alike.
-  - `a_lane_of_diffusion_zero_keeps_the_sweeps_bits_beside_diffusing_lanes` (Review Focus 2): lane `f4` after each step equals the sweep's values (a run with the diffusion of every lane set to 0) bit for bit.
-  - `lanes_of_one_porosity_and_diffusion_share_a_class`: `diffusion_set` of `six_fields()` (lanes `f0, f2, f1, f3, f4, f5`): classes `(0.15, 300)` lanes `0..2`, `(0.15, 700)` `2..3`, `(0.10, 700)` `3..4`, `(0.10, 300)` `5..6`; `set.lanes == vec![0, 1, 2, 3, 5]` (`f4` of diffusion 0 outside).
-  - `a_method_without_reductions_closes_the_balance_through_the_interface`: `testing::with_diffusion_method(FixedJacobi { sweeps: 3 })`, `six_fields()`, 20 steps on the CPU: every lane's balance within 1e-12 and positive.
+  - `the_batched_cg_equals_each_lane_alone_with_its_iterations`: `six_fields()` on set 10 beads at 400 um at 0.25 s (Jacobi) and on a 32^3 block of 5 um at 10 s (V-cycle): every lane's pin hash and iterations per step equal its alone run's (`Lanes` of that one field); with `set_batch_limits` `diffusion_tile` 1, 2, 6 alike.
+  - `a_lane_of_diffusion_zero_keeps_the_sweeps_bits_beside_diffusing_lanes` (Review Focus 2): lane of `f4` equals, after every step, the same batch with every lane's diffusion 0.
+  - `lanes_of_one_porosity_and_diffusion_share_a_class`: lanes `f0, f2, f1, f3, f4, f5`: classes `(0.15, 300)` `0..2`, `(0.15, 700)` `2..3`, `(0.1, 700)` `3..4`, `(0.1, 300)` `5..6`; `set.lanes == vec![0, 1, 2, 3, 5]`.
+  - `a_method_without_reductions_closes_the_balance_through_the_interface`: `with_diffusion_method(&mut t, TestDiffusion::FixedJacobi { sweeps: 3 })`, `six_fields()`, 20 steps: every lane's balance within 1e-12, every value at least 0.
 - [ ] **Step 2: Run** `SYNC`; `HG -p voxel --test diffusion`. Expected: FAIL.
-- [ ] **Step 3: Implement**; the CG's code moves behind the trait, the flux-form application out of it.
+- [ ] **Step 3: Implement**; the multi-threaded tests get nextest entries.
 - [ ] **Step 4: Run** `HG -p voxel --test diffusion --test batch_pins`. Expected: PASS, pins unchanged.
 - [ ] **Step 5: Commit** `feat(voxel): the diffusion of a batch behind one interface, the CG as K solves`.
 
 ### Task 6: The partitioned sweep over K-wide rows
 
 **Files:**
-- Modify: `crates/voxel/src/transport/{parts.rs,pass_loop.rs}`, `crates/voxel/src/partition/{emulate.rs,exchange.rs}`, `crates/voxel/tests/{parts.rs,emulate.rs,tree_split.rs}`, `docs/methods/voxel/transport.md` ("Across several cards": K-wide cut values and segment sums)
+- Modify: `crates/voxel/src/transport/{parts.rs,pass_loop.rs}`, `crates/voxel/src/partition/{emulate.rs,emulate/fixed.rs,passes.rs,exchange.rs}`, `crates/voxel/tests/{parts.rs,emulate.rs,partition.rs,tree_split.rs}`, `crates/voxel/examples/{sweep_passes.rs,sweep_depth.rs}`, `.config/nextest.toml`, `docs/methods/voxel/transport.md` ("Across several cards")
 
 **Interfaces:**
-- Consumes: Task 4's batched sweep.
-- Produces: `Transport::on_parts(plan: Arc<PhasePlan>, lanes: Lanes, partition: &Partition, threads: usize)`; the exchange's cut values `[cut cell][K]` and segment sums `[segment][K]`; a pass settles when no lane of any received value changed its bits; a repeated pass recomputes a cell where any lane of an input changed; `PartedSweep` (single emulation, `f32` and `i64` per lane) over the same rows; `passes()` of a batch.
+- Consumes: Task 4.
+- Produces: `on_parts` with any K; cut values `[cut cell][K]`, segment sums `[segment][K]`; a pass settles when no lane of any received value changed its bits; a repeated pass recomputes a cell where any lane of an input changed; `PartedSweep::new(plan: Arc<PhasePlan>, lanes: Lanes, partition: &Partition, precision: Precision)` (`f32` and `i64` per lane in single); `count_crossings` and the emulation off `TransportPlan`.
 
-- [ ] **Step 1: Write the failing tests:** `the_batched_parts_equal_the_whole_sweep_per_lane` (`parts.rs`: `six_fields()` on set 10 trees at 400 um, 3 cards of 2 blocks along y, 20 steps, double: every lane's state, amounts, totals and continuity equal the whole sweep's); `a_batchs_passes_are_the_most_of_its_lanes` (each step's passes equal the maximum of the lanes' alone runs); `the_batched_emulation_in_single_equals_each_lane_alone` (`emulate.rs`, 5 slabs, single, 20 steps).
-- [ ] **Step 2: Run** `SYNC`; `HG -p voxel --test parts --test emulate --test tree_split`. Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** the same. Expected: PASS. Then `FAST`.
+- [ ] **Step 1: Write the failing tests:** `the_batched_parts_equal_the_whole_sweep_per_lane` (`parts.rs`: `six_fields()` on set 10 trees at 400 um, 3 cards of 2 blocks along y, 20 steps, double: every lane's state, amounts, totals and continuity equal the whole sweep's); `a_batchs_passes_are_the_most_of_its_lanes`; `the_batched_emulation_in_single_equals_each_lane_alone` (`emulate.rs`, 5 slabs, 20 steps).
+- [ ] **Step 2: Run** `SYNC`; `HG -p voxel --test parts --test emulate --test partition --test tree_split`. Expected: FAIL.
+- [ ] **Step 3: Implement**; nextest entries for the parts tests.
+- [ ] **Step 4: Run** the same and `HGC -p voxel --test sweep_cuda gpu_single_sweep_equals_its_emulation_bit_for_bit`. Expected: PASS. Then `FAST`.
 - [ ] **Step 5: Commit** `feat(voxel): the partitioned sweep and its emulation over a batch's rows`.
 
-### Task 7: The run on batches; `voxel-summary/3`
+### Task 7: The run on batches; `voxel-summary/3`; `TransportPlan` removed
 
 **Files:**
-- Modify: `crates/voxel/src/run.rs`, `crates/voxel/src/run/{steps.rs,transport.rs,output.rs}`, `crates/voxel/src/cells/mod.rs`, `crates/voxel/src/observe/mod.rs`, `crates/voxel/src/transport/mod.rs` (`FieldRef`), `crates/contracts/src/{voxel_summary.rs,lib.rs}`, `crates/contracts/tests/contracts.rs`, `schemas/voxel-summary-3.schema.json` (generated; `-2` removed), `crates/slidesim/src/main.rs`, `crates/slidesim/tests/cli.rs`, `crates/voxel/tests/{cells_run.rs,run_cuda.rs,store.rs,provenance.rs}`, `docs/{contracts.md,usage.md}`
+- Modify: `crates/voxel/src/run.rs`, `crates/voxel/src/run/{steps.rs,transport.rs,output.rs}`, `crates/voxel/src/cells/{mod.rs,cpu.rs,coupling.rs,gpu.rs}`, `crates/voxel/src/observe/{mod.rs,cpu.rs}`, `crates/voxel/src/transport/{mod.rs,plan.rs,gpu.rs,order.rs,device_plan.rs,device_plan/view.rs}`, `crates/voxel/kernels/sweep.cu` (its comment naming `TransportPlan`), `crates/voxel/src/testing.rs`, `crates/voxel/examples/{sweep_depth.rs,sweep_passes.rs,cpu_step_timing.rs}`, every test still naming `TransportPlan` (`rg -l TransportPlan crates`), `crates/contracts/src/{voxel_summary.rs,lib.rs}`, `crates/contracts/tests/contracts.rs`, `schemas/voxel-summary-3.schema.json` (generated; `-2` removed), `crates/slidesim/src/main.rs`, `crates/slidesim/tests/cli.rs`, `crates/voxel/tests/{cells_run.rs,run_cuda.rs,store.rs,provenance.rs,batch_pins.rs}`, `docs/{contracts.md,usage.md}`, `docs/methods/voxel/observation.md` (`voxel-summary/3`)
 
 **Interfaces:**
-- Consumes: Tasks 3-6. `DeviceTransport::max_lanes(&self) -> usize` returns 1 until Task 11; `batches(.., max_lanes)` takes it.
+- Consumes: Tasks 3-6.
 - Produces:
-  - `pub struct FieldRef { pub batch: usize, pub lane: usize }`; `steps(run, batches: Vec<BatchRun>, cells, writer)` with `pub(super) struct BatchRun<'a> { pub(super) specs: Vec<&'a FieldSpec>, pub(super) transport: Transport, pub(super) plan: f64 }`; curves per field; progress and timing per batch; `Cells::step(&mut self, transports: &mut [&mut Transport], links: &[FieldRef], t0, t1)`; the observation takes `&[(&Transport, usize)]`.
-  - `VOXEL_SUMMARY_VERSION = "voxel-summary/3"`; `VoxelSummary.transport_batches: Vec<VoxelTransportBatch>`; `pub struct VoxelTransportBatch { pub fields: Vec<String>, pub phase: Phase, pub coupling: VoxelCoupling, pub lanes: u32, pub tile: u32, pub diffusion_tile: u32, pub diffuses: Vec<String>, pub diffusion_classes: Vec<VoxelDiffusionClass>, pub dt: f64, pub steps: u64, pub depth: u64, pub order: VoxelSweepOrder, pub well_links: Option<VoxelWellLinks>, pub passes: Option<VoxelPasses>, pub timings: VoxelTransportTimings }`; `pub enum VoxelCoupling { Cells, Free }`; `pub struct VoxelDiffusionClass { pub porosity: f64, pub diffusion: f64, pub fields: Vec<String> }`; `VoxelTransportSummary { field, phase, batch: u32, diffusion: Option<VoxelDiffusionSummary>, courant, residual }`; `VoxelDiffusionSummary` gains `class: u32` and `method: VoxelDiffusionMethod` (`Cg`). `deny_unknown_fields` everywhere.
-  - The CLI prints a line per batch (`transport of f0, f1 (blood, free, 2 lanes): ...`) and a line per field (`field f0: diffusion number .., balance residual ..`).
+  - `pub struct FieldRef { pub batch: usize, pub lane: usize }`; `steps(run, batches: Vec<BatchRun>, cells, writer)` with `pub(super) struct BatchRun<'a> { pub(super) specs: Vec<&'a FieldSpec>, pub(super) transport: Transport, pub(super) plan: f64 }`; `Cells::step(&mut self, transports: &mut [&mut Transport], links: &[FieldRef], t0: f64, t1: f64)`; the observation takes `&[(&Transport, usize)]`; `pub(super) const DEVICE_RUN_LANES: usize = 1` (Global: device lanes).
+  - `Transport::on_device(flows: &DeviceFlows, problem: &PerfusionProblem, lanes: Lanes, precision: Precision) -> Result<Transport, VoxelError>`: the options and the step arrive in `Lanes` (built by `Lanes::of(problem, fields, options, dt)`), the advection in `lanes.advection`; the device's operator is `DeviceFlows`, so no `PhasePlan`; refuses more than one lane until Task 8. `FixedBounds::of_phase(plan: &PhasePlan, lane: &Lane, dt: f64)` replaces `of_plan`. `TransportPlan` and `into_batch` are removed: no user is left.
+  - `VOXEL_SUMMARY_VERSION = "voxel-summary/3"`; `VoxelSummary.transport_batches: Vec<VoxelTransportBatch>`; `pub struct VoxelTransportBatch { pub fields: Vec<String>, pub phase: Phase, pub coupling: VoxelCoupling, pub lanes: u32, pub tile: u32, pub diffusion_tile: u32, pub diffuses: Vec<String>, pub diffusion_classes: Vec<VoxelDiffusionClass>, pub dt: f64, pub steps: u64, pub depth: u64, pub order: VoxelSweepOrder, pub well_links: Option<VoxelWellLinks>, pub passes: Option<VoxelPasses>, pub timings: VoxelTransportTimings }`; `pub enum VoxelCoupling { Cells, Free }`; `pub struct VoxelDiffusionClass { pub porosity: f64, pub diffusion: f64, pub fields: Vec<String> }`; `VoxelTransportSummary { field, phase, batch: u32, diffusion: Option<VoxelDiffusionSummary>, courant, residual }`; `VoxelDiffusionSummary` gains `class: u32`, `method: VoxelDiffusionMethod` (`Cg`). `deny_unknown_fields` everywhere.
+  - The CLI prints a line per batch (`transport of f0, f2 (blood, free, 2 lanes): ...`) and per field (`field f0: diffusion number .., balance residual ..`).
 
-- [ ] **Step 1: Write the failing tests:** contracts `a_voxel_summary_3_has_its_batches` (a `/3` summary round-trips; a `/2` document's `transport[].dt` is refused by `deny_unknown_fields`; the version string is `"voxel-summary/3"`); CLI `the_cli_prints_a_line_per_batch_and_per_field` (the shipped SPT lobule study on the CPU, 10 s: stdout holds `transport of S, P (blood, cells, 2 lanes)`); `cells_run.rs` `strang_with_a_batched_linked_pair_keeps_the_pins` (SPT and gadoxetate cell studies at 1000 um: Task 2's pins and the laws' balances); `store.rs` `a_batched_run_writes_today_s_store` (the shipped set 10 trees study at 1000 um: the store byte-equal to main's but for the summary and the run's records, `without_run_details`).
-- [ ] **Step 2: Run** `SYNC`; `HG -p contracts -p voxel -p slidesim --test contracts --test cells_run --test store --test cli`. Expected: FAIL.
-- [ ] **Step 3: Implement**; regenerate the schemas; `rg -n "summary\.transport\b|VoxelTransportSummary" crates viewer --glob '!node_modules'` lists every reader to move (the viewer reads `phases.transport` only, `viewer/voxel/ui/run-record.ts`).
-- [ ] **Step 4: Run** `FULL` (PR 1's gate) and `HGC -p voxel -p contracts` plain and poisoned. Expected: PASS, every pin unchanged.
-- [ ] **Step 5: Commit** `feat(voxel)!: a run steps its fields in batches; voxel-summary/3`. PR 1: the description carries the HGC output and the pins' list; review, fix, merge.
+- [ ] **Step 1: Write the failing tests:** contracts `a_voxel_summary_3_has_its_batches` (a `/3` summary round-trips; a document with `transport[].dt` is refused; the version string is `"voxel-summary/3"`); CLI `the_cli_prints_a_line_per_batch_and_per_field` (the shipped SPT lobule study on the CPU, 10 s: stdout holds `transport of S, P (blood, cells, 2 lanes)`); `batch_pins.rs` `batched_runs_keep_the_pins` (the four `run-cpu-*` cases: every field's hash equals `pin(case, field, 0)`; in `run-cpu-linked-six-1000` the summary's `transport_batches[].fields` are `["ged"]` (coupling `cells`) and `["f1", "f2", "f3", "f4", "f5"]` (coupling `free`)); `store.rs` `a_batched_run_writes_today_s_store` (the shipped set 10 trees study at 1000 um: byte-equal to main's store but for the summary and the records, `without_run_details`).
+- [ ] **Step 2: Run** `SYNC`; `HG -p contracts -p voxel -p slidesim --test contracts --test batch_pins --test store --test cli`. Expected: FAIL.
+- [ ] **Step 3: Implement**; regenerate the schemas; `rg -n "TransportPlan" crates` is empty; `rg -n "summary\.transport\b|VoxelTransportSummary" crates viewer --glob '!node_modules'` lists every reader to move (the viewer reads `phases.transport` only).
+- [ ] **Step 4: Run** `FULL` and `HGC -p voxel -p contracts` plain and poisoned. Expected: PASS, every pin unchanged.
+- [ ] **Step 5: Commit** `feat(voxel)!: a run steps its fields in batches; voxel-summary/3`. Hand PR 1's evidence to the controller.
 
 ### Task 8: Lanes in the device's sweep
 
 **Files:**
-- Modify: `crates/voxel/kernels/{sweep.cu,common.cuh,reduce.cuh}`, `crates/voxel/src/transport/{gpu.rs,device_plan.rs,mod.rs}`, `crates/voxel/tests/{sweep_cuda.rs,batch_pins.rs,device_plan.rs}`, `docs/methods/voxel/transport.md` ("On the GPU": the lanes, the per-lane constants)
+- Modify: `crates/voxel/kernels/{sweep.cu,common.cuh,reduce.cuh}`, `crates/voxel/src/transport/{gpu.rs,device_plan.rs,mod.rs}`, `crates/voxel/tests/{sweep_cuda.rs,batch_pins.rs,device_plan.rs}`, `.config/nextest.toml`, `docs/methods/voxel/transport.md` ("On the GPU": lanes, per-lane constants)
 
 **Interfaces:**
-- Consumes: Task 7's batches; Task 1's padding decision.
+- Consumes: Task 7's `on_device`; Task 1's padding decision.
 - Produces:
-  - `Transport::on_device(flows: &DeviceFlows, problem: &PerfusionProblem, lanes: Lanes, precision: Precision) -> Result<Transport, VoxelError>`.
-  - The kernels' `Arrays`/`ArraysArg` gain `lanes: u64` (the address of `[K]` per-lane constants), `lane_count: u64`, and the reserved `sink: u64`, `source: u64` (always 0 until DRIVEN); `LaneConst` (64 bytes, `static_assert` in C, `size_of` in Rust): `porosity, open, k, inv_k, scale, c_max, initial` as doubles and the flags; the step's buffer holds the inflow at the start and the end as `[boundary][K]` doubles; `amount`, `u[2]` as `[slot][K]`, `node_even` `[node][K]`, inflow and outflow `[face][K]`, continuity and exchange slots `[1024][K]`, overflow words `[K]`.
-  - Every sweep kernel maps `t` to `cell = t / LANES`, `lane = t % LANES` (`wavefront`, `book_faces`, the continuity, `tree_wavefronts` by (node, lane), the unadvected one-launch step); `wavefront_table`, `wavefront_walked`, `wavefront_chain` loop the lanes inside a cell's thread (Ruling B-e). `check_sizes(sizes, wells, lanes)` checks `cells x K < 2^31` per front and 64-bit indices for the full-grid passes.
-  - `DeviceTransport::max_lanes()` returns `usize::MAX`; tiles of KT run one after the other (`set_batch_limits` sets KT for tests).
+  - `on_device` takes any K of non-diffusing lanes and one diffusing lane (Global: device lanes); tiles of KT one after the other.
+  - `Arrays`/`ArraysArg` gain `lanes: u64` (address of `[K]` `LaneConst`), `lane_count: u64` and the reserved `sink: u64`, `source: u64` (0 until DRIVEN); `LaneConst` 64 bytes (`static_assert` in C, `size_of` in Rust): `porosity, open, k, inv_k, scale, c_max, initial` and the flags; the step's buffer holds the inflows as `[boundary][K]`; `u[2]`, `amount` `[slot][K]`, `node_even` `[node][K]`, inflow and outflow `[face][K]`, continuity and exchange slots `[1024][K]`, overflow words `[K]`.
+  - The thread-per-(cell, lane) map (`cell = t / LANES`, `lane = t % LANES`) in `wavefront`, `book_faces`, the continuity, the unadvected step and `tree_wavefronts` (by (node, lane), correctness only); one device helper `template <class F> __device__ void for_each_lane(F f)` in `common.cuh` through which `wavefront_table`, `wavefront_walked` and `wavefront_chain` loop the lanes in a cell's thread (Ruling B-e). The links' passes stay K = 1 (Task 9): a trees-apart batch of more than one lane is refused until Task 9.
+  - `check_sizes(sizes, wells, lanes: usize)`: `cells x K < 2^31` per front, 64-bit indices in the full-grid passes.
+  - `gpu_sweep_timings_on_set_10` reads `SLIDESIM_TIMINGS_FIELDS=K` (the study's field copied K times as Task 15's rule, the sweep alone, the step per field printed).
 
-- [ ] **Step 1: Write the failing tests** (`sweep_cuda.rs` and `batch_pins.rs`):
-  - `batched_lanes_equal_their_pins_on_the_card`: `six_fields()` on set 10 trees at 400 um, double and single, 80 steps, K = 6 and with `set_batch_limits(BatchLimits { tile: Some(kt), .. })` for kt in 1, 3: every lane's `pin_hash` equals Task 2's.
-  - `gpu_double_batch_equals_the_cpu_bit_for_bit`: K = 6, set 10 trees and beads at 400 um, 40 steps: every lane's state, amounts, totals, continuity.
-  - `each_lane_s_fixed_point_balance_is_exactly_zero`: single, K = 6, `fixed_balance(k) == Some(0)` after every step.
-  - `a_lane_out_of_its_range_fails_naming_its_field`: `testing::bound_concentrations` on lane 3 only: `check_fixed_point()` errs with a message holding `f3`; lanes 0-2 and 4-5 words clear.
-  - `a_field_without_advection_beside_advected_ones_keeps_its_bits_on_the_card` (Review Focus 1).
-  - `the_draining_chain_takes_every_lane_on_the_card` (Ruling B-e: the frozen references' perfusion, K = 2, single and double, equal their alone runs).
-  - the existing `without_sources_the_float_sweep_keeps_its_bits` unchanged.
+- [ ] **Step 1: Write the failing tests:**
+  - `batch_pins.rs` `batched_still_lanes_equal_their_pins_on_the_card`: `six_fields_still()` on set 10 beads at 400 um, double and single, 80 steps, K = 6 and `set_batch_limits` tile 1 and 3: for every k, `pin_hash(..) == pin("gpu-<prec>-still-beads-400", t.field(k), n)`; the draining chain `gpu-*-still-chain-400` with K = 2 (Ruling B-e); K = 1 diffusing lanes (`gpu-*-six-beads-400`, each field a batch of one) unchanged.
+  - `sweep_cuda.rs`: `gpu_double_batch_equals_the_cpu_bit_for_bit` (`six_fields_still()`, beads at 400 um, 40 steps: every lane's state, amounts, totals, continuity); `each_lane_s_fixed_point_balance_is_exactly_zero` (single, K = 6, after every step); `a_lane_out_of_its_range_fails_naming_its_field_and_times` (`testing::bound_concentrations(&mut t, t.lane_of("f3"), 0.01)`, 10 steps, `check_fixed_point()` at 2.5 s: `matches!(err, VoxelError::FixedPoint { ref field, from, to, .. } if field == "f3" && from == 0.0 && to == 2.5)`); `a_field_without_advection_beside_advected_ones_keeps_its_bits_on_the_card` (Review Focus 1); `a_diffusing_lane_beside_others_is_refused_until_its_diffusion_takes_lanes` (`six_fields()` K = 6: `VoxelError::Contract` naming `f0`).
+  - extend `the_single_step_kernels_have_no_double_instruction` and `the_kernels_of_the_found_links_keep_their_registers_without_spilling` to `LANES` 1, 3, 32 and 64 (no local memory but `wavefront_walked`'s 256-byte frame, exempt by Ruling B-e).
 - [ ] **Step 2: Run** `SYNC`; `HGC -p voxel --test sweep_cuda --test batch_pins --test device_plan`. Expected: FAIL.
-- [ ] **Step 3: Implement.** The per-lane arithmetic is today's per-thread code with `u + s * LANES + lane` addressing; nothing else changes in it.
-- [ ] **Step 4: Run** the same, plain and poisoned; then `/usr/local/cuda-13.0/bin/compute-sanitizer --tool memcheck` on `sweep_cuda`'s `batched_lanes_equal_their_pins_on_the_card`. Expected: PASS, 0 errors.
+- [ ] **Step 3: Implement**; the per-lane arithmetic is today's per-thread code with `s * LANES + lane` addressing.
+- [ ] **Step 4: Run** the same, plain and poisoned, and `/usr/local/cuda-13.0/bin/compute-sanitizer --tool memcheck` on `batched_still_lanes_equal_their_pins_on_the_card`. Expected: PASS, 0 errors.
 - [ ] **Step 5: Commit** `feat(voxel): the device's sweep takes a batch's lanes side by side`.
 
 ### Task 9: The terminals' passes over K
 
 **Files:**
-- Modify: `crates/voxel/kernels/{sweep.cu,wells.cuh}` (`links_before_table`, `links_before_bins`, `links_after_table`, `links_after_bins`, `balls_after`, `link_flags_*`), `crates/voxel/src/transport/gpu.rs` (`SummedPart` per lane), `crates/voxel/tests/sweep_cuda.rs`, `docs/methods/voxel/transport.md` ("The trees apart on the card": the passes over K)
+- Modify: `crates/voxel/kernels/{sweep.cu,wells.cuh}` (`links_before_table`, `links_before_bins`, `links_after_table`, `links_after_bins`, `balls_after`, `link_flags_*`), `crates/voxel/src/transport/gpu.rs` (`SummedPart` per lane), `crates/voxel/tests/{sweep_cuda.rs,batch_pins.rs}`, `docs/methods/voxel/transport.md` ("The trees apart on the card")
 
 **Interfaces:**
 - Consumes: Task 8.
-- Produces: the passes by (cell, lane): a cell's table entries or bin walk read once per cell (the same addresses for its K lanes), each link's flow computed per lane with today's operations, the node's value `next[n * K + k]`, the sums into `LinksIn[s][k]` (16 bytes per cell and lane, parts as today: 16 with the table, 256 walking the bins); the units by integer atomics on `amount[n * K + k]`, combined in the warp by `__match_any_sync` on `n * K + k` (or per Task 1's Step 3). The terminals' interface: `[node][K]` rows of values and amounts, which the delay trees read and write.
+- Produces: the passes by (cell, lane): a cell's table entries or bin walk read once for its K lanes; each link's flow per lane with today's operations; the node's value `next[n * K + k]`; sums into `LinksIn[s][k]` (16 bytes per cell and lane, 16 parts with the table, 256 walking the bins); units by integer atomics on `amount[n * K + k]`, combined in the warp as Task 1 decided; the terminals' `[node][K]` rows, which the delay trees read and write. Trees-apart batches of any K accepted.
 
-- [ ] **Step 1: Write the failing tests:** `the_batched_links_passes_equal_each_lane_alone` (set 10 trees at 200 um single and 400 um double, K = 6, table and bins, 40 steps: every lane's state, amounts and `fixed_balance(k) == Some(0)`); `a_ball_under_many_cells_books_every_lanes_units_once` (`common::balls` with one ball over 64 voxels, K = 40 synthetic lanes, single, 10 steps: the node's amount per lane equals the sum of its links' units, the balance exactly 0).
-- [ ] **Step 2: Run** `SYNC`; `HGC -p voxel --test sweep_cuda batched_links a_ball_under`. Expected: FAIL.
+- [ ] **Step 1: Write the failing tests:** `batch_pins.rs` `batched_still_lanes_equal_their_pins_in_the_trees_mode_on_the_card` (`six_fields_still()` on set 10 trees at 400 um double and single, table and bins, K = 6, 80 steps: pins `gpu-*-still-trees-400`, `fixed_balance(k) == Some(0)`); `sweep_cuda.rs` `a_ball_under_many_cells_books_every_lanes_units_once` (`common::balls`, one ball over 64 voxels, K = 40 still lanes, single, 10 steps: each lane's node amount equals the sum of its links' units, the balance exactly 0).
+- [ ] **Step 2: Run** `SYNC`; `HGC -p voxel --test batch_pins --test sweep_cuda trees_mode a_ball_under`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** the same and `HGC -p voxel --test sweep_cuda --test batch_pins`, plain and poisoned. Expected: PASS, pins unchanged.
+- [ ] **Step 4: Run** `HGC -p voxel --test sweep_cuda --test batch_pins`, plain and poisoned. Expected: PASS, pins unchanged.
 - [ ] **Step 5: Commit** `feat(voxel): the terminals' passes read the table once for a batch's lanes`.
 
-### Task 10: The staged record (scale Task 9's levers, Ruling S9-a)
+### Task 10: The staged record (the mid-size fronts' levers, Ruling S9-a)
 
 **Files:**
-- Modify: `crates/voxel/kernels/{sweep.cu,plan.cu}` (`stage_cell` writes the record, `wavefront` reads it), `crates/voxel/src/transport/{gpu.rs,device_plan.rs}` (`stage` scratch of two halves of the largest front, 64 bytes a cell), `crates/voxel/src/cuda/memory.rs` (the scratch's bytes), `crates/voxel/tests/{sweep_cuda.rs,memory_cuda.rs}`, `docs/methods/voxel/transport.md` ("The bound of the mid-size fronts": the levers taken and the step)
+- Modify: `crates/voxel/kernels/{sweep.cu,plan.cu}` (`stage_cell` writes the record, `wavefront` reads it), `crates/voxel/src/transport/{gpu.rs,device_plan.rs}`, `crates/voxel/src/cuda/memory.rs` (the scratch's bytes), `crates/voxel/tests/{sweep_cuda.rs,memory_cuda.rs}`, `docs/methods/voxel/transport.md` ("The bound of the mid-size fronts": the levers and the step)
 
 **Interfaces:**
-- Consumes: Task 8; Task 1's decision on the record ((b) or (c)) and the block size.
-- Produces: `struct StagedCell` (64 bytes, `static_assert` in C, `STAGED_CELL_BYTES = 64` in Rust): the word, the six neighbours' slots, the six face flows signed into the cell, the continuity residual, the held links' first and mask, the volume source's bit; the cell's chain in two rounds (the record with its own row and amount; then its in-flow neighbours' rows, only those whose flow enters, if Task 1 chose (c)); `WAVEFRONT_THREADS` per KT as Task 1 decided. The bits of every lane unchanged.
+- Consumes: Tasks 8-9; Task 1's record variant and block size.
+- Produces: `struct StagedCell` (64 bytes, `static_assert` in C; `STAGED_CELL_BYTES = 64` in Rust): the word, six neighbours' slots, six face flows signed into the cell, the continuity residual, the held links' first and mask, the volume source's bit; the chain in two rounds; `WAVEFRONT_THREADS` per KT as Task 1 decided; the scratch two halves of the largest front.
 
-- [ ] **Step 1: Write the failing tests:** `the_staged_record_is_64_bytes` (host: `size_of::<StagedCell>() == 64`, the kernel's `static_assert` compiles); `the_staged_record_keeps_every_pin` (set 10 trees at 200 um and 400 um single and double, K = 1 and 6, 40 steps: `SWEEP_TREES_400_FLOAT_BITS`, Task 2's pins, the CPU's double); `the_record_scratch_is_two_halves_of_the_largest_front` (`flows_buffers` counts `2 * largest_front * 64` bytes).
-- [ ] **Step 2: Run** `SYNC`; `HGC -p voxel --test sweep_cuda --test memory_cuda staged`. Expected: FAIL.
+- [ ] **Step 1: Write the failing tests:** `the_staged_record_is_64_bytes` (`size_of::<StagedCell>() == 64`; the kernel's `static_assert` compiles); `the_staged_record_keeps_every_pin` (`SWEEP_TREES_400_FLOAT_BITS`; `gpu-single-trees-200` at K = 1; `gpu-*-still-trees-400` and `gpu-*-six-trees-400` at K = 6, single and double; the CPU's double); `memory_cuda.rs` `the_record_scratch_is_two_halves_of_the_largest_front` (`flows_buffers` counts `2 * largest_front * 64` bytes).
+- [ ] **Step 2: Run** `SYNC`; `HGC -p voxel --test sweep_cuda --test memory_cuda staged record_scratch`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `HGC -p voxel --test sweep_cuda --test batch_pins --test memory_cuda`, plain and poisoned. Expected: PASS.
-- [ ] **Step 5: The K = 1 gate** on one free hu-gpu card, set 1000 trees at 100 um (calibrated, single, table), 3 alternating rounds against main: `SLIDESIM_TIMINGS_CASES=ged1000:100 HGC -p voxel --test sweep_cuda gpu_sweep_timings_on_set_10 --run-ignored only --no-capture`. Expected: the median step `<= 80 ms` (or the gate derived again under Ruling B-d if the delay trees are on main); the peak bytes per voxel walking the bins `<= 64`. A miss: an Nsight Systems trace of one step, the table of fronts by size, and a stop for the controller's ruling.
+- [ ] **Step 5: The K = 1 gate** on one free hu-gpu card, 3 alternating rounds against main: `SLIDESIM_TIMINGS_CASES=<agent>/ged1000_100.study.json:100 HGC -p voxel --test sweep_cuda gpu_sweep_timings_on_set_10 --run-ignored only --no-capture`. Expected: median step `<= 80 ms` (or the gate derived again per Global if the delay trees are on main); the peak walking the bins `<= 64` bytes per voxel. A miss: an Nsight Systems trace, the fronts' table and a stop for the controller.
 - [ ] **Step 6: Commit** `perf(voxel): a front's cells read one staged record, set 1000 step <a> -> <b> ms`.
 
-### Task 11: The consumers of a batch on the card
+### Task 11: The batched CG on the card, by Jacobi
 
 **Files:**
-- Modify: `crates/voxel/kernels/{cells.cu,observe.cu,pyramid.cu}`, `crates/voxel/src/cells/gpu.rs` (`LinkArg` with `stride`), `crates/voxel/src/observe/gpu.rs`, `crates/voxel/src/transport/{pyramid.rs,mod.rs}` (`DeviceField`), `crates/voxel/src/run/steps.rs`, `crates/voxel/tests/{cells_cuda.rs,observe_cuda.rs,run_cuda.rs}`, `docs/methods/voxel/{cells.md,observation.md,store.md}`
+- Modify: `crates/voxel/src/transport/{diffusion_gpu.rs,gpu.rs,mod.rs}` (`DeviceBatchDiffusion`, `DeviceCg` wired into the step), `crates/voxel/kernels/{diffusion.cu,vector.cu,reduce.cuh}`, `crates/voxel/tests/{sweep_cuda.rs,batch_pins.rs}`, `.config/nextest.toml`, `docs/methods/voxel/transport.md` ("The implicit diffusion on the device")
 
 **Interfaces:**
-- Consumes: Task 8.
-- Produces: `pub(crate) struct DeviceField { pub base: u64, pub amount: u64, pub stride: u64, pub lane: u64, pub exchanged: u64, pub scale: f64, pub overflow: u64, pub word: u64, pub voxel_slot: u64, pub slots: u64, pub porosity: f64, pub volume: f64, pub single: bool }` replacing `DeviceBlood`; `Transport::device_field(k) -> Option<(DeviceField, &FlowsIn)>`; `LinkArgs` gains `stride` (its `static_assert` 7 x 8 bytes); `Transport::levels(&mut self, first: usize) -> Result<Vec<PendingLevels>, VoxelError>` builds every lane's level 0 in one pass (a thread per (voxel, lane)) and each field's coarser levels; the observation reads `(base, stride, lane)`.
+- Consumes: Task 5's `DiffusionSet`, `Tile`, `TileStats`, the flux-form application; Task 1's Jacobi gate and KD default.
+- Produces: `pub(crate) trait DeviceBatchDiffusion: Send { fn prepare(&mut self, class: &DiffusionClass, dt: f64) -> Result<(), VoxelError>; fn solve(&mut self, tile: &Tile, iterate: DeviceRows) -> Result<TileStats, VoxelError>; fn scratch_bytes_per_voxel_and_lane(&self) -> f64; }`; `pub(crate) struct DeviceRows { pub base: u64, pub stride: u32, pub first_lane: u32 }`; `DeviceCg`: the passes over `[voxel][KD]`, per-lane sums in the brick shape, per-lane scalars on the host, masked lanes, the application (64 / KD cells of KD lanes a thread). `on_device` accepts diffusing Jacobi lanes beside others.
 
-- [ ] **Step 1: Write the failing tests:** `cells_cuda.rs` `the_cells_read_and_write_their_lanes_bit_for_bit` (SPT and gadoxetate cell studies at 1000 um on the card, single and double: Task 2's pins, the laws' balances, `fixed_balance(k) == Some(0)`); `setting_one_lane_leaves_the_others_bit_for_bit_on_the_card` (Review Focus 3, the cells writing one link back); `observe_cuda.rs` `the_observation_of_a_batch_equals_each_field_alone` (region curves, MRI of the blood fields, K = 2); `run_cuda.rs` `a_batched_run_on_the_card_writes_today_s_store` (the shipped set 10 trees study at 400 um: byte-equal store but for the summary and records).
-- [ ] **Step 2: Run** `SYNC`; `HGC -p voxel --test cells_cuda --test observe_cuda --test run_cuda`. Expected: FAIL.
+- [ ] **Step 1: Write the failing tests:** `batch_pins.rs` `batched_jacobi_lanes_equal_their_pins_on_the_card` (`six_fields()` on set 10 beads and trees at 400 um, 0.25 s, single and double, K = 6, `diffusion_tile` 1, 2, 6: pins `gpu-*-six-*-400`, iterations equal the CPU's in double, `fixed_balance(k) == Some(0)`); `sweep_cuda.rs` `a_lane_of_diffusion_zero_keeps_the_sweeps_bits_on_the_card` (Review Focus 2); extend `the_diffusions_kernels_take_no_local_memory` to `LANES` 1, 2, 4, 8, 16.
+- [ ] **Step 2: Run** `SYNC`; `HGC -p voxel --test batch_pins --test sweep_cuda jacobi diffusion_zero diffusions_kernels`. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `HGC -p voxel --test sweep_cuda --test batch_pins`, plain and poisoned. Expected: PASS.
+- [ ] **Step 5: The gate** on hu-hpc (`HPC`, A100 or H100): a hand-written study (Ruling B-i: the shipped beads study with 8 copies of its field by Task 15's rule) on set 10 beads at 200 um; the diffusion per field at K = 8 at least Task 1's Jacobi gate times less than at K = 1. Record the table in `transport.md`.
+- [ ] **Step 6: Commit** `perf(voxel): the batched CG by Jacobi on the card, diffusion per field <a> -> <b> ms`.
+
+### Task 12: The batched V-cycle
+
+**Files:**
+- Modify: `crates/voxel/kernels/{multigrid.cu,multigrid_fine.cu,diffusion.cu}` (`LANES` in the smoother, restriction, prolongation, coarsest solve), `crates/voxel/src/transport/diffusion_gpu.rs` (coarse levels per class), `crates/voxel/src/perfusion/cuda.rs` (`LANES = 1`), `crates/voxel/src/testing.rs` (`coarse_level_bytes`), `crates/voxel/tests/{sweep_cuda.rs,perfusion_cuda.rs}`, `docs/methods/voxel/solver.md` ("The tissue multigrid", "On the GPU")
+
+**Interfaces:**
+- Consumes: Task 11.
+- Produces: the V-cycle over `[cell][KD]`; coarse coefficients per class, rebuilt when the step changes, shared by the class's lanes; `#[doc(hidden)] pub fn testing::coarse_level_bytes(transport: &Transport) -> Option<u64>`; `on_device` accepts V-cycle lanes beside others; the perfusion unchanged at `LANES = 1`.
+
+- [ ] **Step 1: Write the failing tests:** `gpu_double_batched_vcycle_equals_the_cpu_bit_for_bit` (a 32^3 block at 5 um, 700 um^2/s at 10 s, the two 700 classes of `six_fields()`, 20 steps: values, amounts, iterations); `two_lanes_of_one_class_share_its_coarse_levels` (`coarse_level_bytes` for `f1` alone equals that of `f1` with a copy of it in its class); `perfusion_cuda.rs` `the_perfusion_keeps_its_bits_with_the_lanes_compiled_in` (`TREES_400_PRESSURES` unchanged).
+- [ ] **Step 2: Run** `SYNC`; `HGC -p voxel --test sweep_cuda --test perfusion_cuda vcycle coarse_levels perfusion_keeps`. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `HGC -p voxel --test sweep_cuda --test perfusion_cuda --test batch_pins`, plain and poisoned. Expected: PASS.
+- [ ] **Step 5: The gate** on hu-hpc as Task 11 Step 5, the V-cycle variant (diffusion number about 5, one class): at least Task 1's V-cycle gate times less per field at K = 8.
+- [ ] **Step 6: Commit** `perf(voxel): the V-cycle over a batch's lanes`.
+
+### Task 13: The consumers on lanes; the run's device batches
+
+**Files:**
+- Modify: `crates/voxel/kernels/{cells.cu,observe.cu,pyramid.cu}`, `crates/voxel/src/cells/{gpu.rs,mod.rs}`, `crates/voxel/src/observe/gpu.rs`, `crates/voxel/src/transport/{pyramid.rs,mod.rs}`, `crates/voxel/src/run/{steps.rs,transport.rs}` (`DEVICE_RUN_LANES` removed), `crates/voxel/tests/{cells_cuda.rs,observe_cuda.rs,run_cuda.rs,batch_pins.rs}`, `docs/methods/voxel/{cells.md,observation.md,store.md}`
+
+**Interfaces:**
+- Consumes: Tasks 8-12.
+- Produces: `pub(crate) struct DeviceField { pub base: u64, pub amount: u64, pub stride: u64, pub lane: u64, pub exchanged: u64, pub scale: f64, pub overflow: u64, pub word: u64, pub voxel_slot: u64, pub slots: u64, pub porosity: f64, pub volume: f64, pub single: bool }` replacing `DeviceBlood`; `Transport::device_field(k) -> Option<(DeviceField, &FlowsIn)>` (any K from here); `LinkArgs` gains `stride` (`static_assert` 7 x 8 bytes); `Transport::levels(&mut self, first: usize) -> Result<Vec<PendingLevels>, VoxelError>` (every lane's level 0 in one pass, then each field's coarser levels); the observation reads `(base, stride, lane)`; the run forms device batches of any K.
+
+- [ ] **Step 1: Write the failing tests:** `batch_pins.rs` `batched_runs_keep_the_pins_on_the_card` (the four `run-gpu-single-*` and `run-gpu-double-*` cases: every field's pin, the laws' balances, `fixed_balance(k) == Some(0)`); `cells_cuda.rs` `setting_one_lane_leaves_the_others_bit_for_bit_on_the_card` (Review Focus 3: the cells write `ged`'s lane; the free lanes equal a run without cells); `observe_cuda.rs` `the_observation_of_a_batch_equals_each_field_alone` (region curves and MRI of the blood fields, K = 2); `run_cuda.rs` `a_batched_run_on_the_card_writes_today_s_store` (the shipped set 10 trees study at 400 um: byte-equal but for the summary and the records).
+- [ ] **Step 2: Run** `SYNC`; `HGC -p voxel --test batch_pins --test cells_cuda --test observe_cuda --test run_cuda`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** the same, plain and poisoned. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(voxel): the cells, the observation and the outputs read a batch's lanes on the card`.
 
-### Task 12: The memory rule, the diffusion tile's choice and the phases' streams
+### Task 14: The memory rule, the diffusion tile's choice, a stream per batch
 
 **Files:**
-- Modify: `crates/voxel/src/cuda/memory.rs` (`BYTES_PER_VOXEL_MAX` replaced by `fn bytes_per_voxel_max(phases: u32, fields: u32, scratch: &[(f64, u32)]) -> f64` and the constants `PHASE_BYTES = 40`, `FIELD_BYTES = 16`, `JACOBI_LANE_BYTES = 8`, `VCYCLE_LANE_BYTES = 16`), `crates/voxel/src/run/transport.rs` (`ensure_fields_fit` picks KD), `crates/voxel/src/run/steps.rs` and `crates/voxel/src/transport/gpu.rs` (a stream and a graph per batch, joined at the split steps' ends and at the stops), `crates/voxel/tests/{memory_cuda.rs,run_cuda.rs,bile_cuda.rs}`, `.config/nextest.toml`, `docs/usage.md` (the rule's table), `docs/methods/voxel/transport.md` ("In a run")
+- Modify: `crates/voxel/src/cuda/memory.rs` (`BYTES_PER_VOXEL_MAX` replaced by `pub fn bytes_per_voxel_max(phases: u32, fields: u32, tile_scratch: f64, tile_lanes: u32) -> f64` and `PHASE_BYTES = 40`, `FIELD_BYTES = 16`, `JACOBI_LANE_BYTES = 8`, `VCYCLE_LANE_BYTES = 16`), `crates/voxel/src/run/transport.rs` (`ensure_fields_fit` picks KD), `crates/voxel/src/run/steps.rs`, `crates/voxel/src/transport/gpu.rs` (a stream and a graph per batch, joined at the split steps' ends and at the stops), `crates/voxel/tests/{memory_cuda.rs,run_cuda.rs,bile_cuda.rs,sweep_cuda.rs}`, `.config/nextest.toml`, `docs/usage.md` (the rule's table), `docs/methods/voxel/transport.md` ("In a run")
 
 **Interfaces:**
-- Consumes: Tasks 8-11, Task 5's `tiles`.
-- Produces: `fn diffusion_tile(free: u64, need: impl Fn(usize) -> u64, lanes: usize) -> Option<usize>`: the largest of 1, 2, 4, 8, 16 and `lanes` at most 16 whose need leaves a tenth of the card free; `None` refuses with `VoxelError::Memory` naming the fields, the bytes per voxel and the card. Each batch's steps on its own stream.
+- Consumes: Tasks 8-13, Task 5's `tiles`.
+- Produces: `fn diffusion_tile(free: u64, need: impl Fn(usize) -> u64, lanes: usize) -> Option<usize>` (the largest of 1, 2, 4, 8, 16 and `lanes`, at most 16, leaving a tenth of the card free; `None` refuses with `VoxelError::Memory` naming the fields, the bytes per voxel and the card); each batch on its own stream.
 
-- [ ] **Step 1: Write the failing tests:** `memory_cuda.rs` `the_device_memory_of_each_phase_stays_within_the_rule` (set 10 trees at 200 um walking the bins: K = 1 at most 64 bytes per voxel with three granules of margin, K = 4 and K = 16 within `bytes_per_voxel_max`); `a_short_card_lowers_the_diffusion_tile_and_keeps_the_bits` (Review Focus 4: `testing::cap_free_memory` so that KD = 16 does not fit but 4 does: the summary's `diffusion_tile == 4`, every lane's pin unchanged); `a_run_that_does_not_fit_at_one_lane_a_tile_is_refused_naming_its_fields` (`VoxelError::Memory` whose message holds `f0, f1, f2, f3, f4, f5` and `bytes per voxel`); `bile_cuda.rs` `two_phases_on_two_streams_stop_together_at_an_odd_output_time` (Review Focus 5: the bile study at 1000 um with an output at 10.1 s: both batches' steps and states equal a run with the batches on one stream).
-- [ ] **Step 2: Run** `SYNC`; `HGC -p voxel --test memory_cuda --test bile_cuda`. Expected: FAIL.
-- [ ] **Step 3: Implement**; the docs' memory table and the 64-byte tests move to the rule.
-- [ ] **Step 4: Run** `FULL` (PR 2's gate) and `HGC -p voxel -p contracts` plain and poisoned. Expected: PASS.
-- [ ] **Step 5: Commit** `feat(voxel)!: the memory rule per phase, field and diffusion tile; a stream per batch`. PR 2 with Task 10's gate table; review, fix, merge.
-
-### Task 13: The batched CG on the card, by Jacobi
-
-**Files:**
-- Modify: `crates/voxel/src/transport/diffusion_gpu.rs` (`DeviceBatchDiffusion`), `crates/voxel/kernels/{diffusion.cu,vector.cu,reduce.cuh}`, `crates/voxel/tests/sweep_cuda.rs`, `docs/methods/voxel/transport.md` ("The implicit diffusion on the device")
-
-**Interfaces:**
-- Consumes: Task 5's `DiffusionSet`, `Tile`, `TileStats`, the flux-form application; Task 12's KD.
-- Produces: `pub(crate) trait DeviceBatchDiffusion: Send { fn prepare(&mut self, class: &DiffusionClass, dt: f64) -> Result<(), VoxelError>; fn solve(&mut self, tile: &Tile, iterate: DeviceRows) -> Result<TileStats, VoxelError>; fn scratch_bytes_per_voxel_and_lane(&self) -> f64; }`, `pub(crate) struct DeviceRows { pub base: u64, pub stride: u32, pub first_lane: u32 }`; `DeviceCg` implementing it: the passes over `[voxel][KD]` (first iterate, first pass with the four sums, update fused with the next sums, direction, `p . A p`), per-lane sums in the brick shape, per-lane scalars on the host, masked lanes; the application (a thread per (voxel, lane) into the scratch, a thread per (slot, lane) for the amounts: 64 / KD cells of KD lanes a thread).
-
-- [ ] **Step 1: Write the failing tests:** `gpu_double_batched_cg_equals_the_cpu_bit_for_bit` (`six_fields()` on set 10 beads and trees at 400 um, 0.25 s, Jacobi, 40 steps: every lane's values, amounts, totals and iterations; KD 1, 2, 6); `the_batched_jacobi_in_single_keeps_each_lanes_pin` (single, Task 2's pins, `fixed_balance(k) == Some(0)`); `a_lane_of_diffusion_zero_keeps_the_sweeps_bits_on_the_card` (Review Focus 2); `the_diffusion_kernels_take_no_local_memory_per_tile` (`sweep_kernel_resources` of every diffusion kernel for KD 1 to 16: local bytes 0).
-- [ ] **Step 2: Run** `SYNC`; `HGC -p voxel --test sweep_cuda batched_cg batched_jacobi diffusion_zero diffusion_kernels`. Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `HGC -p voxel --test sweep_cuda --test batch_pins`, plain and poisoned. Expected: PASS.
-- [ ] **Step 5: The gate** on hu-hpc (A100 or H100, Slurm, the agent build of Global Constraints): the synthetic set 10 beads at 200 um (Task 15's `--fields 8`; until Task 15 exists, the study written by hand with `six_fields()`'s rule for 8 fields), the diffusion per field at K = 8 at least Task 1's Jacobi gate times less than at K = 1. Record the table in `transport.md`.
-- [ ] **Step 6: Commit** `perf(voxel): the batched CG by Jacobi on the card, diffusion per field <a> -> <b> ms`.
-
-### Task 14: The batched V-cycle
-
-**Files:**
-- Modify: `crates/voxel/kernels/{multigrid.cu,multigrid_fine.cu,diffusion.cu}` (`LANES` in the smoother, restriction, prolongation, coarsest solve), `crates/voxel/src/transport/diffusion_gpu.rs` (coarse levels per class), `crates/voxel/src/perfusion/cuda.rs` (`LANES = 1`), `crates/voxel/tests/{sweep_cuda.rs,perfusion_cuda.rs}`, `docs/methods/voxel/solver.md` ("The tissue multigrid", "On the GPU": several right-hand sides)
-
-**Interfaces:**
-- Consumes: Task 13.
-- Produces: the V-cycle over `[cell][KD]` vectors; coarse coefficients built per class when the step changes, shared by the class's lanes; the perfusion's solve unchanged at `LANES = 1`.
-
-- [ ] **Step 1: Write the failing tests:** `gpu_double_batched_vcycle_equals_the_cpu_bit_for_bit` (a 32^3 block at 5 um, 700 um^2/s at 10 s, `six_fields()`'s two classes of 700, 20 steps: values, amounts, iterations); `two_lanes_of_one_class_share_its_coarse_levels` (the bytes of the coarse levels for K = 2 lanes of one class equal those for one lane); `the_perfusion_keeps_its_bits_with_the_lanes_compiled_in` (`perfusion_cuda.rs`: `TREES_400_PRESSURES` unchanged).
-- [ ] **Step 2: Run** `SYNC`; `HGC -p voxel --test sweep_cuda --test perfusion_cuda vcycle coarse_levels perfusion_keeps`. Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `FULL` (PR 3's gate) and `HGC -p voxel -p contracts` plain and poisoned. Expected: PASS.
-- [ ] **Step 5: The gate** on hu-hpc as Task 13 Step 5, the V-cycle variant (diffusion number about 5, one class): the diffusion per field at K = 8 at least Task 1's V-cycle gate times less.
-- [ ] **Step 6: Commit** `perf(voxel): the V-cycle over a batch's lanes`. PR 3 with both gates' tables; review, fix, merge.
+- [ ] **Step 1: Write the failing tests:** `memory_cuda.rs` `the_device_memory_of_each_phase_stays_within_the_rule` (set 10 trees at 200 um walking the bins: K = 1 at most 64 bytes per voxel with three granules of margin, K = 4 and 16 within `bytes_per_voxel_max`); `run_cuda.rs` `a_short_card_lowers_the_diffusion_tile_and_keeps_the_bits` (Review Focus 4: `run-gpu-single-linked-six-1000` under `testing::cap_free_memory` set so that a tile of 16 lanes does not fit and 4 does: the free batch's `diffusion_tile == 4`, every field's pin); `a_run_that_does_not_fit_at_one_lane_a_tile_is_refused_naming_its_fields` (the message holds `f0`, `f5` and `bytes per voxel`); `bile_cuda.rs` `two_phases_on_two_streams_stop_together_at_an_odd_output_time` (Review Focus 5: the bile study at 1000 um, an output at 10.1 s: both batches' steps and states equal a run on one stream); `sweep_cuda.rs` `the_lanes_give_the_same_bits_on_two_cards` (spec test 4: needs two free cards, skips naming why otherwise; `six_fields()` K = 6 single on set 10 trees at 400 um: every lane's hash equal on both).
+- [ ] **Step 2: Run** `SYNC`; `HGC -p voxel --test memory_cuda --test run_cuda --test bile_cuda --test sweep_cuda rule diffusion_tile not_fit two_phases two_cards` (two cards free for the last). Expected: FAIL.
+- [ ] **Step 3: Implement**; the 64-byte tests and docs move to the rule; nextest entries for the memory tests.
+- [ ] **Step 4: Run** `FULL` and `HGC -p voxel -p contracts` plain and poisoned. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(voxel)!: the memory rule per phase, field and diffusion tile; a stream per batch`. Hand PR 2's evidence (Tasks 10-12's gate tables) to the controller.
 
 ### Task 15: The synthetic many-field study and its gates
 
 **Files:**
-- Modify: `scripts/slurm/derive_study.py` (`--fields K`), `docs/slurm.md` ("A job array": the batched list)
+- Modify: `scripts/slurm/derive_study.py` (`--fields K`), `scripts/tests/test_slurm.py`, `docs/slurm.md` ("A job array"), `docs/methods/voxel/transport.md` ("In a run": the many-field gates)
 - Create: `scripts/slurm/batched.list`
-- Test: `scripts/tests/test_slurm.py`
 
 **Interfaces:**
-- Consumes: PRs 1-3 merged.
-- Produces: `derive_study.py STUDY DIR --fields K`: K copies of the study's first field, ids `<id>_<k>`, diffusion alternating 300 and 700 um^2/s, porosity alternating its own and 2/3 of it, the inflow table of each tag delayed by `2 k` s; `batched.list`: set 10 beads at 200 um, K = 1, 8, 40; set 10 beads at 100 um, K = 1, 8; each in single.
+- Consumes: PRs 1-2 merged.
+- Produces: `derive_study.py STUDY DIR --fields K`: K copies of the study's first field, ids `<id>_<k>`, diffusion alternating 300 and 700 um^2/s, porosity alternating its own and half of it (exact in binary), each tag's inflow table delayed by `2 k` s; `batched.list`: set 10 beads at 200 um K = 1, 8, 40 and at 100 um K = 1, 8, single.
 
-- [ ] **Step 1: Write the failing tests** in `scripts/tests/test_slurm.py`: `test_derive_study_fields_makes_k_distinct_fields` (K = 4 on `vessels_10_ged_beads.study.json`: ids `ged_0..ged_3`, diffusions `[300, 700, 300, 700]`, porosities `[0.15, 0.1, 0.15, 0.1]`, the second field's inflow table's times those of the first plus 2 s); `test_the_batched_list_runs_k_1_8_40_at_200_um_and_1_8_at_100_um`. Run `ssh hu-gpu 'cd ~/slidesim-work/check/slidesim-batched && uvx --with numpy --with matplotlib pytest -q scripts/tests/test_slurm.py'` after `SYNC`. Expected: FAIL (2 tests).
-- [ ] **Step 2: Implement**; run again. Expected: PASS (every test of `test_slurm.py`).
-- [ ] **Step 3: The runs on hu-hpc** (agent build, `GPU=a100,h100 RUN_TIME=02:00:00 <agent>/scripts/slurm/submit.sh array <agent>/scripts/slurm/batched.list`), fetched with `fetch.sh`; the timing harness for the sweep alone (`SLIDESIM_TIMINGS_FIELDS=K`) in a `run.sbatch` job. Expected (the spec's gates): the sweep per field at K = 8 `<= 1/4` and at K = 40 `<= 1/10` of K = 1's at 200 um; the whole transport step per field at K = 40 `<= 1/5`; at 100 um, K = 8, the sweep per field `<= 1/3`. A miss: the measured table and a stop for the controller.
-- [ ] **Step 4: Commit** `feat(scripts): many-field studies for the batched transport's gates`, with the table in `docs/methods/voxel/transport.md` ("In a run": the batched gates).
+- [ ] **Step 1: Write the failing tests** in `scripts/tests/test_slurm.py`: `test_derive_study_fields_makes_k_distinct_fields` (K = 4 on `vessels_10_ged_beads.study.json`: ids `ged_0..ged_3`, diffusions `[300, 700, 300, 700]`, porosities `[0.15, 0.075, 0.15, 0.075]` compared exactly, the second field's inflow times those of the first plus 2 s); `test_the_batched_list_runs_k_1_8_40_at_200_um_and_1_8_at_100_um`. Run `SYNC`; `ssh hu-gpu 'cd ~/slidesim-work/check/slidesim-batched && uvx --with numpy --with matplotlib pytest -q scripts/tests/test_slurm.py'`. Expected: FAIL (2 tests).
+- [ ] **Step 2: Implement**; run again. Expected: PASS.
+- [ ] **Step 3: The runs on hu-hpc** (`HPC`, `GPU=a100,h100 RUN_TIME=02:00:00 <agent>/scripts/slurm/submit.sh array <agent>/scripts/slurm/batched.list`; the sweep alone by `SLIDESIM_TIMINGS_FIELDS` in a `run.sbatch` job). Expected: the sweep per field at K = 8 `<= 1/4` and at K = 40 `<= 1/10` of K = 1's at 200 um; the transport step per field at K = 40 `<= 1/5`; at 100 um, K = 8, `<= 1/3`. A miss: the table and a stop for the controller.
+- [ ] **Step 4: Commit** `feat(scripts): many-field studies for the batched transport's gates`, with the table in `transport.md`.
 
-### Task 16: The shipped studies' gates and the docs
+### Task 16: The shipped studies' gates, the cross-machine bits and the docs
 
 **Files:**
-- Modify: `docs/methods/voxel/{transport.md,solver.md,cells.md,observation.md,store.md,index.md}`, `docs/usage.md`, `docs/contracts.md`, `docs/slurm.md`
+- Modify: `docs/methods/voxel/{transport.md,solver.md,cells.md,observation.md,store.md,index.md}`, `docs/{usage.md,contracts.md,slurm.md}`
 
 **Interfaces:**
 - Consumes: Tasks 1-15.
-- Produces: the measured gates of the spec's table in the docs, each with its commit and card.
+- Produces: the spec's table measured, each row with its commit and card.
 
-- [ ] **Step 1: K = 1 on hu-gpu** (release CLI, single, one free RTX 4090): set 1000 trees at 100 um, 300 s end to end, 3 alternating rounds against main. Expected: `<= 120 s` (a recorded target: a miss records the per-phase times and the measured cause).
-- [ ] **Step 2: SPT lobule** (the mapped study, K = 2): on the card (hu-gpu) and on the CPU (4 threads), 3 alternating rounds against main. Expected: the transport phase `<= 0.7` (card) and `<= 0.85` (CPU) of main's.
-- [ ] **Step 3: Gadoxetate with bile** (set 10 trees at 100 um with cells, A100 via Slurm, against main's run of the same job): the run `<= 1.02` of main's; the two streams' overlap reported.
-- [ ] **Step 4: Write** every gate's row into `transport.md` (the batched transport's measurements), the memory rule and the summary's fields into `docs/usage.md` and `docs/contracts.md`, the lanes into `cells.md` and `observation.md`, the many-field runs into `docs/slurm.md`; the docs build (`zensical build --strict`) passes in `FULL`.
-- [ ] **Step 5: Run** `FULL`. Expected: status 0.
-- [ ] **Step 6: Commit** `docs(voxel): the batched transport's gates, measured`. PR 4; review, fix, merge.
+- [ ] **Step 1: K = 1 end to end** on hu-gpu (release CLI, single, one free RTX 4090): `GED1000`, 300 s, 3 alternating rounds against main. Expected: `<= 120 s` (a recorded target: a miss records the per-phase times and the cause).
+- [ ] **Step 2: SPT lobule** (K = 2): the card (hu-gpu) and the CPU (4 threads), 3 alternating rounds against main. Expected: transport `<= 0.7` and `<= 0.85` of main's.
+- [ ] **Step 3: Gadoxetate with bile** (set 10 trees at 100 um with cells, A100 via `HPC`, against main's run of the same job): the run `<= 1.02` of main's; the streams' overlap reported.
+- [ ] **Step 4: The same bits across machines** (spec test 4): the shipped SPT lobule study and `--fields 8` of set 10 beads at 200 um, single, on an RTX 4090 (hu-gpu) and an A100 (`HPC`): `sha256sum` of every field's level-0 chunks at the last output equal. A difference: the first differing field and chunk reported to the controller.
+- [ ] **Step 5: Write** every row into `transport.md`, the rule and the summary into `docs/usage.md` and `docs/contracts.md`, the lanes into `cells.md` and `observation.md`, the many-field runs into `docs/slurm.md`.
+- [ ] **Step 6: Run** `FULL`. Expected: status 0 (the docs build strict).
+- [ ] **Step 7: Commit** `docs(voxel): the batched transport's gates, measured`. Hand PR 3's evidence to the controller.
 
 ---
 
 ## Self-review
 
-- **Spec coverage.** Decided 1 (order): PR boundaries, DRIVEN's slots in Task 4 (`update`) and Task 8 (`sink`, `source`); Decided 2: Tasks 2, 4-14 tests; Decided 3: Tasks 4, 7 (`!` commits, no second path); Decided 4 (instances): the lane order and KT rule (Tasks 3, 8), no instance code (non-goal); Decided 5: Global Constraints; Decided 6 and Rulings B-b, B-d: Global Constraints, Tasks 10, 13-16; Decided 7 (delay trees): `tree_wavefronts` correctness only (Task 8), the terminals' rows (Task 9); Decided 8 / S9-a: Task 10 and Task 9's shared table reads; Decided 9 (diffusion interface, pending spike): Tasks 5, 13, 14; B-a: Task 12; B-c: nothing to build; B-e: Tasks 4, 8; B-f: Task 16. Grouping: Task 3; phases' streams: Task 12; layout and tiles: Tasks 3, 8; the partitioned sweep: Task 6; booking shape: Tasks 4, 8; the cells: Tasks 7, 11; outputs and observation: Tasks 7, 11; contracts: Task 7; CPU path: Tasks 4-6; tests 1-12 of the spec: Tasks 2, 4, 5, 6, 8, 10, 11, 12, 13.
-- **Left to the controller:** the spec's `book_terms` kernel slot and the batch's `checkpoint`/`restore` are DRIVEN's to build (the spec says so); this plan builds only the `update` function and the null `sink`/`source` arguments. The device and the CPU have one interface each (`DeviceBatchDiffusion`, `BatchDiffusion`) with the same three methods, since their rows differ in type; the spec's "a trait on the CPU and the device alike" is met in shape, not as one Rust trait.
-- **One interim inside PR 1:** `TransportPlan::of(phase, lane)` lives for Task 3's commit only, so the crate builds between the split and the batched sweep; Task 4 removes it. The device's `max_lanes() == 1` lives from Task 7 to Task 8, so PR 1 is green on its own; neither reaches main beyond its PR.
-- **Type consistency.** `PhasePlan`, `Lanes`, `Lane`, `BatchSpec`, `Coupling`, `DiffusionSet`, `DiffusionClass`, `Tile`, `TileStats`, `BatchLimits`, `FieldRef`, `DeviceField`, `DeviceRows`, `StagedCell`, `VoxelTransportBatch`, `VoxelCoupling`, `VoxelDiffusionClass` are defined once (Tasks 3, 5, 7, 8, 10, 11, 13) and used under those names.
-- **Proportion.** About the spec's length; no function bodies but the record's fields and the lane addressing, which the spec fixes.
+- **Spec coverage.** Decided 1 (order): PR boundaries; DRIVEN's `update` (Task 4) and null `sink`/`source` (Task 8); `book_terms`, `checkpoint`, `restore` are DRIVEN's (the spec). Decided 2: Tasks 2, 4-14. Decided 3: `!` commits; the two interims inside PR 1 (Global). Decided 4: lane order and KT (Tasks 3, 8), no instance code. Decided 5: Global. Decided 6, B-b, B-d: Global, Tasks 10-12, 15, 16. Decided 7: `tree_wavefronts` correctness only (Task 8), the terminals' rows (Task 9). S9-a: Tasks 9, 10. Decided 9 and B-g: Tasks 5, 11, 12. B-a: Task 14. B-c: nothing to build. B-e: Tasks 4, 8. B-f: Task 16. Spec tests 1-12: Task 2 (1), 4-7 and 8-14 (2, 3), Tasks 14 and 16 (4), every task (5), Task 8 (6, with the times), Task 6 (7), Task 13 (8), Tasks 7 and 13 (9), Tasks 8 and 11 (10), Tasks 5 and 12 (11), Task 14 (12).
+- **Order.** Every test uses only what earlier tasks built: the device's diffusing lanes wait for Tasks 11-12, the trees-mode device lanes for Task 9, the consumers for Task 13, the memory rule's diffusing lanes for Task 14 after 11-12.
+- **Type consistency.** `PhasePlan`, `Lane`, `Lanes`, `BatchSpec`, `Coupling`, `DiffusionSet`, `DiffusionClass`, `Tile`, `TileStats`, `BatchLimits`, `TestDiffusion`, `FieldRef`, `DeviceField`, `DeviceRows`, `StagedCell`, `LaneConst`, `VoxelTransportBatch`, `VoxelCoupling`, `VoxelDiffusionClass`, `pin_hash`, `pin` defined once each and used under those names.
+- **Proportion.** About half the spec's length; no function bodies.
+
+## Pre-flight resolution
+
+| Finding | Resolved in |
+| --- | --- |
+| A2, B3: no source of the storage hash | Task 2 Steps 1-2 capture `STORAGE_PIN`; Task 3 test 7 reads it |
+| A3, B2: `pin_hash` against one-field `Transport`; lane k is not field k; `PINS` before the tests | Task 2: `pin_hash(state, fixed, totals)`, `pin(case, field, steps)` by field id, capture (Steps 1-2) before the tests (Step 3); Global "Lane order" |
+| A5, B4: `TransportPlan` users between Tasks 4 and 7 | Task 3's one-lane view with `Deref`; Task 4 moves the `Transport::new` callers (listed); Task 6 the partition's; Task 7 removes the view with its last users (`rg -l TransportPlan` empty) |
+| A6, B5: `with_diffusion_method` missing; private trait in a public signature | Task 5: `testing.rs` in Files; `TestDiffusion` public enum, the trait stays private |
+| A8: `bound_concentrations` per lane | Task 4 Interfaces; Task 8 test uses `(t, k, c_max)` |
+| A10: three ends of `max_lanes` | Global "Device lanes, the one story"; Tasks 7, 8, 11, 12, 13 |
+| A11: `on_device` signature | Task 7 Interfaces, with options and step through `Lanes`, advection in `Lanes`, no `PhasePlan` on the device (its operator is `DeviceFlows`) |
+| A12: Task 8 trees tests before the passes | Task 8 tests beads and the draining chain; trees-mode K = 6 in Task 9 |
+| A13: Task 8 diffusing lanes before the device diffusion | Task 8 uses `six_fields_still()` and K = 1 diffusing lanes; diffusing lanes in Tasks 11-12 |
+| A14, B12: memory rule before the device diffusion | Task 14 (old 12) after Tasks 11-12 (old 13-14) |
+| A19, B10: `SLIDESIM_TIMINGS_FIELDS` unbuilt; "Task 8's method" | Task 8 Interfaces build the variable; Global spells the method out; Task 10 renamed "the mid-size fronts' levers"; `GED1000` defined in Global |
+| A21, B7: `observation.md`, `cells/gpu.rs`, `observe/cpu.rs` | Task 7 Files |
+| A24: porosity `2/3` not exact | Task 15: half of the porosity, exact, compared exactly |
+| A25: Task 15 writes `transport.md` | Task 15 Files |
+| A26, B1: ledger path and git-ignored | Header and Task 1: `2026-12-12-voxel-batched-transport`, not committed; the spike's code on `spike/voxel-batched` |
+| A27: no linked field pinned | Task 2 case `run-linked-six-1000`; Tasks 7 and 13 check it |
+| A28, C9 (test 10): local memory and PTX of lane kernels | Task 8 Step 1 extends the two existing tests; Task 11 extends `the_diffusions_kernels_take_no_local_memory` |
+| A29, B16, C9 (test 4): two cards and machines | Task 14 `the_lanes_give_the_same_bits_on_two_cards`; Task 16 Step 4 |
+| C9 (test 6): "the times between which" | Task 8 `a_lane_out_of_its_range_fails_naming_its_field_and_times` |
+| B6: `emulate/fixed.rs`, `passes.rs` | Task 6 Files |
+| B13: wiring of `DeviceCg`; duplicate local-memory test | Task 11 Files (`gpu.rs`, `mod.rs`); the existing test extended |
+| B14: coarse-level bytes | Task 12 `testing::coarse_level_bytes` |
+| C1: one trait versus two | Ruling B-g, noted in the header |
+| C2: pushing versus PR steps | Global "Pushing"; every PR step hands evidence to the controller |
+| C3: nextest entries | Tasks 4, 5, 6, 8, 11, 14 Files and Steps |
+| C7: lane loop triplicated | Task 8: one `for_each_lane` helper in `common.cuh` |
