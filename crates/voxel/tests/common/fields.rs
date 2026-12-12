@@ -119,6 +119,7 @@ pub const STORAGE_PIN: u64 = 0x14226a28be49f7da;
 
 /// The pins: the case, the field's id, the steps (0 for a run, whose field is read at its last
 /// output) and the hash, captured on main before the batched transport.
+#[rustfmt::skip]
 pub const PINS: &[(&str, &str, u32, u64)] = &[
     ("cpu-trees-1000", "ged", 3, 0xcb2d6a160fdc6044),
     ("cpu-trees-1000", "ged", 20, 0xc8ff9761e76171fc),
