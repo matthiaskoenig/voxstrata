@@ -652,6 +652,34 @@ means the meshes of that image (its compiler, its libm, MPI and the PETSc and Mm
 for bit the stored ones. Both legs run them in the test step; whether the images agree with each
 other and with a local build is known only from that run.
 
+## Releases
+
+voxstrata has one version: `[workspace.package] version` of `Cargo.toml`, which every crate of
+`crates/` inherits (`version.workspace = true`), and which the browser build
+(`crates/voxstrata-wasm`), its host (`wasm/host`) and the npm packages (`wasm/js`,
+`crates/contracts/npm`) hold too. A release is the tag `vX.Y.Z` of that version, a prerelease
+`vX.Y.Z-rc.N`; the npm packages go out under the dist-tag `next` for a prerelease and `latest`
+for a release. A format version change is breaking: it bumps the minor while voxstrata is 0.x.
+
+- `python3 scripts/release/versions.py check <tag>` exits 0 if the tag is `v` plus the version of
+  every one of those files and every crate inherits it; otherwise 1, naming each file which
+  disagrees. The release workflow runs it on its tag first.
+- `python3 scripts/release/versions.py set <version>` writes a version into all of them (only
+  `X.Y.Z` or `X.Y.Z-rc.N`); `versions.py npm-tag <version>` prints its npm dist-tag.
+- `scripts/release/cut.sh <version>` cuts a release locally, on a clean `main` equal to
+  `origin/main` (it refuses anything else with exit 2): the versions, the three Cargo locks
+  (`cargo update --workspace`) and the npm locks (`npm install --package-lock-only
+  --ignore-scripts`), the commit `release: v<version>` and the annotated tag `v<version>`. It
+  never pushes; it prints `git push origin main v<version>`, and pushing the tag starts the
+  release workflow.
+
+Who cuts what: Claude cuts `-rc.N` prereleases and releases itself once CI is green and the
+change is reviewed. The user confirms `v0.2.0` (the first release after the rename, step C13 of
+the split plan) and any release which removes or renames a published package or asset, such as
+the viewer's `v0.1.0`, whose lobule bundle replaces the one of `v0.1.1` (step C15b). The releases
+before the rename (`v0.1.0`, `v0.1.1` and the `example-*` prereleases) stay as they are and are not
+maintained.
+
 ## Benchmarks and end-to-end runs
 
 These need the slides, which are not in the repository, and run on the optimized build

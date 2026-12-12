@@ -1,6 +1,6 @@
 {
   "name": "voxstrata",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The live browser API of voxstrata: voxstrata.wasm with the batched kernel of sbmlsim-core, in browsers, workers and Node",
   "private": true,
   "license": "MIT",
