@@ -1,0 +1,245 @@
+//! The golden stores against the schemas: the run directories `scripts/contract/golden.sh` writes
+//! into the directory of `VOXSTRATA_GOLDEN_DIR` (one per case of `testdata/golden/cases.json`, and
+//! `manifest.json`), the reference stores of `@voxstrata/contract` that the viewer's readers test
+//! against. Every JSON document of a store a reader takes is checked against the committed schema
+//! of its format, so a store whose writer drifted from the contract fails here, before it is
+//! packed. Without `VOXSTRATA_GOLDEN_DIR` the tests return at once (CI's `contract` job and
+//! `scripts/check.sh` set it).
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+/// The environment variable naming the directory of the golden stores.
+const GOLDEN_DIR_ENV: &str = "VOXSTRATA_GOLDEN_DIR";
+
+/// The cases, in their order (`testdata/golden/cases.json`).
+const CASES: &str = include_str!("../../../testdata/golden/cases.json");
+
+const RESULT_4: &str = include_str!("../../../schemas/result-4.schema.json");
+const RESULT_4_RUN: &str = include_str!("../../../schemas/result-4-run.schema.json");
+const RESULT_5: &str = include_str!("../../../schemas/result-5.schema.json");
+const IMAGE_INFO: &str = include_str!("../../../schemas/image-info.schema.json");
+const SUMMARY: &str = include_str!("../../../schemas/summary.schema.json");
+const VOXEL_SUMMARY: &str = include_str!("../../../schemas/voxel-summary-2.schema.json");
+
+/// The root key of a store written before the rename to voxstrata.
+const OLD_KEY: &str = "slidesim"; // voxstrata-rename: keep
+
+/// The directory of the golden stores, `None` when `VOXSTRATA_GOLDEN_DIR` is unset or empty.
+fn golden_dir() -> Option<PathBuf> {
+    std::env::var_os(GOLDEN_DIR_ENV)
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+}
+
+/// The JSON document of `path`, or why it is not one.
+fn read_json(path: &Path) -> Result<Value, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The attributes of the Zarr v3 group `group` (`zarr.json`), or why there are none.
+fn attributes(group: &Path) -> Result<Value, String> {
+    let path = group.join("zarr.json");
+    let doc = read_json(&path)?;
+    doc.get("attributes")
+        .cloned()
+        .ok_or_else(|| format!("{}: no attributes", path.display()))
+}
+
+/// Appends to `errors` each way `instance` (`what`, for the message) breaks the schema `schema`.
+fn check(schema: &str, what: &str, instance: &Value, errors: &mut Vec<String>) {
+    let schema: Value = serde_json::from_str(schema).expect("a committed schema is JSON");
+    let validator = jsonschema::validator_for(&schema).expect("a committed schema is valid");
+    for error in validator.iter_errors(instance) {
+        errors.push(format!("{what}: {error} (at '{}')", error.instance_path));
+    }
+}
+
+/// The format of the store `<dir>/result.zarr`: `version` of its root attributes (`result/4`) or
+/// `contract` under their key `voxstrata` (`result/5`).
+fn store_format(dir: &Path) -> Result<String, String> {
+    let root = attributes(&dir.join("result.zarr"))?;
+    let format = match root.get("voxstrata") {
+        Some(meta) => meta.get("contract"),
+        None => root.get("version"),
+    };
+    format
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| format!("{}: no format in its root attributes", dir.display()))
+}
+
+/// Checks the run directory `dir` of a golden case against the schemas: with the key `voxstrata`
+/// in the root attributes of `result.zarr` a voxel store (its value against `result/5`, each image
+/// of `fields/` and `properties/` its attribute `voxstrata` against the image info, `summary.json`
+/// against `voxel-summary/2`), else a store of the finite elements (the root attributes against
+/// `result/4`, those of the group `run` against its run record, `summary.json` against the
+/// summary). Every way the store breaks them is reported, each naming its document.
+fn validate_case(dir: &Path) -> Result<(), Vec<String>> {
+    let mut errors = Vec::new();
+    let store = dir.join("result.zarr");
+    let root = attributes(&store).map_err(|e| vec![e])?;
+    if root.get(OLD_KEY).is_some() {
+        errors.push(format!(
+            "{}: the root attributes hold the key {OLD_KEY}: {}",
+            store.display(),
+            contracts::PRE_VOXSTRATA_REFUSED
+        ));
+    }
+    if let Some(meta) = root.get("voxstrata") {
+        check(RESULT_5, "result.zarr voxstrata", meta, &mut errors);
+        for (group, list) in [("fields", "fields"), ("properties", "properties")] {
+            let names = meta.get(list).and_then(Value::as_array);
+            for name in names.into_iter().flatten().filter_map(Value::as_str) {
+                let image = store.join(group).join(name);
+                match attributes(&image) {
+                    Ok(attrs) => match attrs.get("voxstrata") {
+                        Some(info) => {
+                            let what = format!("result.zarr/{group}/{name} voxstrata");
+                            check(IMAGE_INFO, &what, info, &mut errors);
+                        }
+                        None => errors.push(format!(
+                            "{}: no attribute voxstrata",
+                            image.join("zarr.json").display()
+                        )),
+                    },
+                    Err(e) => errors.push(e),
+                }
+            }
+        }
+        match read_json(&dir.join("summary.json")) {
+            Ok(summary) => check(VOXEL_SUMMARY, "summary.json", &summary, &mut errors),
+            Err(e) => errors.push(e),
+        }
+    } else {
+        check(RESULT_4, "result.zarr", &root, &mut errors);
+        match attributes(&store.join("run")) {
+            Ok(run) => check(RESULT_4_RUN, "result.zarr/run", &run, &mut errors),
+            Err(e) => errors.push(e),
+        }
+        match read_json(&dir.join("summary.json")) {
+            Ok(summary) => check(SUMMARY, "summary.json", &summary, &mut errors),
+            Err(e) => errors.push(e),
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+/// The names of the cases of `testdata/golden/cases.json`, in order.
+fn case_names() -> Vec<String> {
+    let cases: Value = serde_json::from_str(CASES).expect("cases.json is JSON");
+    let cases = cases.as_array().expect("cases.json is an array");
+    let names = cases
+        .iter()
+        .map(|case| case["name"].as_str().expect("a name").to_string());
+    names.collect()
+}
+
+/// A copy of the directory `from` at `to`, recursively.
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+/// Every case of `cases.json` has its store in the golden directory, valid against the schemas
+/// of its format, and `manifest.json` names the cases in order and, as `formats`, exactly the
+/// formats of the stores, sorted.
+#[test]
+fn golden_stores_match_the_schemas() {
+    let Some(golden) = golden_dir() else { return };
+    let names = case_names();
+    assert_eq!(
+        names.len(),
+        5,
+        "the golden cases of testdata/golden/cases.json"
+    );
+    let manifest = read_json(&golden.join("manifest.json")).unwrap_or_else(|e| panic!("{e}"));
+    let listed: Vec<&str> = manifest["cases"]
+        .as_array()
+        .expect("manifest.json has cases")
+        .iter()
+        .map(|case| case["name"].as_str().expect("a case's name"))
+        .collect();
+    assert_eq!(listed, names, "the cases of manifest.json");
+
+    let mut formats = BTreeSet::new();
+    let mut failures = Vec::new();
+    for name in &names {
+        let dir = golden.join(name);
+        if let Err(errors) = validate_case(&dir) {
+            failures.extend(errors.into_iter().map(|e| format!("{name}: {e}")));
+        }
+        match store_format(&dir) {
+            Ok(format) => {
+                formats.insert(format);
+            }
+            Err(e) => failures.push(format!("{name}: {e}")),
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "golden stores off the schemas:\n{}",
+        failures.join("\n")
+    );
+
+    let manifest_formats: Vec<&str> = manifest["formats"]
+        .as_array()
+        .expect("manifest.json has formats")
+        .iter()
+        .map(|f| f.as_str().expect("a format"))
+        .collect();
+    let formats: Vec<&str> = formats.iter().map(String::as_str).collect();
+    assert_eq!(
+        manifest_formats, formats,
+        "manifest.json's formats, the stores' sorted"
+    );
+}
+
+/// A golden store with its key renamed back to the one before the rename (a voxel store's root
+/// key, the build of a store of the finite elements in its group `run`) fails the check, which
+/// names the key.
+#[test]
+fn a_store_with_a_slidesim_key_fails_the_check() {
+    let Some(golden) = golden_dir() else { return };
+    let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join("golden-renamed-key");
+    let _ = fs::remove_dir_all(&scratch);
+    for (case, group) in [("voxel-vessels", ""), ("fem-2d-lobule", "run")] {
+        let dir = scratch.join(case);
+        copy_dir(&golden.join(case), &dir);
+        assert_eq!(
+            validate_case(&dir),
+            Ok(()),
+            "{case} before its key is renamed"
+        );
+
+        let path = dir.join("result.zarr").join(group).join("zarr.json");
+        let mut doc = read_json(&path).unwrap();
+        let attributes = doc["attributes"].as_object_mut().unwrap();
+        let value = attributes.remove("voxstrata").expect("the key voxstrata");
+        attributes.insert(OLD_KEY.to_string(), value);
+        fs::write(&path, serde_json::to_string(&doc).unwrap()).unwrap();
+
+        let errors = validate_case(&dir).expect_err(case);
+        assert!(
+            errors.iter().any(|e| e.contains(OLD_KEY)),
+            "{case}: the check names the key {OLD_KEY}: {errors:#?}"
+        );
+    }
+    fs::remove_dir_all(&scratch).unwrap();
+}

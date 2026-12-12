@@ -1,0 +1,32 @@
+[
+  {
+    "name": "fem-2d-lobule",
+    "study": "fem-2d-lobule.study.json",
+    "args": ["--threads", "2", "--no-vtu"],
+    "formats": ["result/4"]
+  },
+  {
+    "name": "fem-3d-lobule",
+    "study": "fem-3d-lobule.study.json",
+    "args": ["--threads", "2", "--no-vtu"],
+    "formats": ["result/4"]
+  },
+  {
+    "name": "fem-vessels",
+    "study": "fem-vessels.study.json",
+    "args": ["--threads", "4"],
+    "formats": ["result/4"]
+  },
+  {
+    "name": "voxel-lobule",
+    "study": "voxel-lobule.study.json",
+    "args": ["--engine", "voxel", "--voxel-um", "10", "--device", "cpu", "--threads", "2"],
+    "formats": ["result/5"]
+  },
+  {
+    "name": "voxel-vessels",
+    "study": "voxel-vessels.study.json",
+    "args": ["--device", "cpu", "--threads", "4"],
+    "formats": ["result/5"]
+  }
+]
