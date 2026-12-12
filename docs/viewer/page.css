@@ -42,3 +42,13 @@ voxstrata-viewer:not(:defined) .fallback { animation: appear 0s 3s both; }
 @media (max-width: 719px) {
   body { height: auto; }
 }
+/* The viewer's mark before the page's name: the 16 px drawing of its favicon, on whole pixels, in
+   the identity's colours (docs/brand.md) for the page's scheme. */
+h1 .mark {
+  display: inline-block;
+  margin-right: 2px;
+  vertical-align: -4px;
+  shape-rendering: crispEdges;
+}
+h1 .mark .lens { fill: light-dark(#d2462a, #e5553a); }
+h1 .mark .cells { fill: light-dark(#4a5157, #aab2b9); }
