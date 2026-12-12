@@ -445,13 +445,15 @@ slow-timeout = { period = "120s", terminate-after = 8 }
 
 # A batch's lanes cut into parts and emulated, set 10 trees at 400 um, six fields, 20 steps: the
 # parts against the whole sweep 90 s and the batch's passes against its six lanes alone from their
-# own states, the emulation in single on 5 slabs against each lane alone 363 s, on hu-gpu beside
-# the rest of the partition's tests. Reported as slow after two minutes, ended after sixteen.
+# own states, the emulation in single on 5 slabs against each lane alone 363 s, and twelve lanes in
+# double on 2 slabs (390 s with single too, before single left it), on hu-gpu beside the rest of
+# the partition's tests. Reported as slow after two minutes, ended after sixteen.
 [[profile.default.overrides]]
 filter = """
 (binary_id(voxel::parts) & (test(=the_batched_parts_equal_the_whole_sweep_per_lane) \
                             | test(=a_batchs_passes_are_the_most_of_its_lanes))) \
-| (binary_id(voxel::emulate) & test(=the_batched_emulation_in_single_equals_each_lane_alone))\
+| (binary_id(voxel::emulate) & (test(=the_batched_emulation_in_single_equals_each_lane_alone) \
+                               | test(=a_batch_of_twelve_lanes_emulated_equals_each_lane_alone)))\
 """
 slow-timeout = { period = "120s", terminate-after = 8 }
 
@@ -581,6 +583,8 @@ not (
       | binary_id(pde::multigrid)) \
      & test(=parallel_on_2_processes))
   | binary_id(voxel::exit_cuda)
+  | (binary_id(voxel::emulate) & test(=a_batch_of_twelve_lanes_emulated_equals_each_lane_alone))
+  | (binary_id(voxel::parts) & test(=a_batch_of_twelve_lanes_on_parts_equals_the_whole_sweep_per_lane))
   | (binary_id(voxel::batch_pins) & (test(=today_s_bits_per_field_are_pinned) \
       | test(=batched_lanes_equal_their_pins_on_the_cpu) \
       | test(=batches_of_any_width_and_of_several_chunks_equal_their_pins_on_the_cpu)))

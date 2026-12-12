@@ -352,13 +352,11 @@ fn the_batched_emulation_with_the_trees_apart_in_double_equals_each_lane_alone()
 }
 
 /// Twelve lanes, a chunk of 8 and one of 4 of each row: the emulation in double (its new values
-/// a chunk at a time, `new_row_double`) and in single equal each lane alone, every lane from its
-/// own state, in their first steps on 2 slabs.
+/// a chunk at a time, `new_row_double`; single takes each lane's in turn) equals each lane alone,
+/// every lane from its own state, in their first steps on 2 slabs. In the full suite alone.
 #[test]
 fn a_batch_of_twelve_lanes_emulated_equals_each_lane_alone() {
-    for precision in [Precision::Double, Precision::Single] {
-        batched_emulation_equals_each_lane_alone(2, false, precision, FEW_STEPS, true);
-    }
+    batched_emulation_equals_each_lane_alone(2, false, Precision::Double, FEW_STEPS, true);
 }
 
 #[test]
