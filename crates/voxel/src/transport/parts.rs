@@ -776,18 +776,21 @@ impl CpuPart {
                 sweep::book_face(face, new, h, end, i, o);
             });
         let (bricks, chunks) = self.continuity.split_at_mut(self.bricks.len() * lanes);
-        let scratch = || vec![Neumaier::default(); lanes];
+        // The step's sums of a brick or a chunk and their running sums, a lane each.
+        let scratch = || vec![Neumaier::default(); 2 * lanes];
         (bricks.par_chunks_mut(lanes).zip(&self.bricks)).for_each_init(
             scratch,
             |step, (totals, &b)| {
-                sweep::brick_continuity(plan, b, h, new, step);
+                let (step, running) = step.split_at_mut(lanes);
+                sweep::brick_continuity(plan, b, h, new, step, running);
                 for (total, &sum) in totals.iter_mut().zip(step.iter()) {
                     total.merge(sum);
                 }
             },
         );
         (chunks.par_chunks_mut(lanes).enumerate()).for_each_init(scratch, |step, (k, totals)| {
-            sweep::chunk_continuity(plan, k, h, new, step);
+            let (step, running) = step.split_at_mut(lanes);
+            sweep::chunk_continuity(plan, k, h, new, step, running);
             for (total, &sum) in totals.iter_mut().zip(step.iter()) {
                 total.merge(sum);
             }

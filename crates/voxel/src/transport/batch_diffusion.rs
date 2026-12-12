@@ -209,11 +209,6 @@ fn class_index(classes: &[Range<usize>], class: &DiffusionClass) -> usize {
     (classes.iter().position(|lanes| *lanes == class.lanes)).expect("a class of the method's batch")
 }
 
-/// The inflow of each boundary of lane `k` from the rows `inflow`, `[boundary][stride]`.
-fn lane_inflow(inflow: &[f64], stride: usize, k: usize) -> Vec<f64> {
-    inflow.chunks(stride).map(|row| row[k]).collect()
-}
-
 /// Today's conjugate gradient behind the interface ([`DiffusionMethod::Cg`]): each class's
 /// single-field solve ([`Diffusion`] on the class's operator), each lane of a tile solved in turn
 /// on its column of the iterate, so that each lane takes the operations, the bits and the
@@ -230,6 +225,9 @@ pub(crate) struct Cg {
     /// Whether each solve restarts once a step at its first convergence, for the tests of the
     /// restart ([`crate::testing::restart_the_diffusion_once_a_step`]).
     restart_once: bool,
+    /// The inflow of each boundary of the lane being solved (its column of the step's
+    /// `[boundary][K]`), kept from solve to solve so that no step allocates it.
+    lane_inflow: Vec<f64>,
 }
 
 impl Cg {
@@ -248,6 +246,7 @@ impl Cg {
             fields,
             solves: operators.iter().map(|_| None).collect(),
             restart_once,
+            lane_inflow: Vec::new(),
         }
     }
 }
@@ -277,9 +276,9 @@ impl BatchDiffusion for Cg {
         let cg = (self.solves[tile.class].as_mut()).expect("a class prepared before its solve");
         let mut stats = TileStats::default();
         for k in tile.lanes.clone() {
-            let w = lane_inflow(inflow, stride, k);
+            sweep::column_into(inflow, stride, k, &mut self.lane_inflow);
             let column = Column::lane(iterate, stride, k);
-            let solved = (cg.solve(&|v| column.at(v), &w)).map_err(|e| match e {
+            let solved = (cg.solve(&|v| column.at(v), &self.lane_inflow)).map_err(|e| match e {
                 VoxelError::Diffusion {
                     time,
                     kappa,
@@ -352,7 +351,7 @@ impl BatchDiffusion for FixedJacobi {
         let (volume, diag) = (self.steps[tile.class].as_ref()).expect("a class prepared");
         let mut stats = TileStats::default();
         for k in tile.lanes.clone() {
-            let w = lane_inflow(inflow, stride, k);
+            let w = sweep::column(inflow, stride, k);
             let column = Column::lane(iterate, stride, k);
             let start: Vec<f64> = (0..op.cell.len()).map(|v| column.at(v)).collect();
             let b: Vec<f64> = (0..op.cell.len())

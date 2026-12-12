@@ -491,7 +491,8 @@ fn several_values_per_voxel_sum_each_as_its_own_sum_bit_for_bit() {
     let [bx, by, bz] = bricks(dims);
     for brick in 0..(bx * by * bz) as u64 {
         let mut neumaier = [Neumaier::default(); 3];
-        brick_sums(dims, brick, &mut neumaier, |v, sums| {
+        let mut running = [Neumaier::default(); 3];
+        brick_sums(dims, brick, &mut neumaier, &mut running, |v, sums| {
             for (k, sum) in sums.iter_mut().enumerate() {
                 if let Some(x) = value(v, k) {
                     sum.add(x);
@@ -499,7 +500,8 @@ fn several_values_per_voxel_sum_each_as_its_own_sum_bit_for_bit() {
             }
         });
         let mut plain = [Plain::default(); 3];
-        brick_sums(dims, brick, &mut plain, |v, sums| {
+        let mut running = [Plain::default(); 3];
+        brick_sums(dims, brick, &mut plain, &mut running, |v, sums| {
             for (k, sum) in sums.iter_mut().enumerate() {
                 if let Some(x) = value(v, k) {
                     sum.add(x);
@@ -520,8 +522,8 @@ fn several_values_per_voxel_sum_each_as_its_own_sum_bit_for_bit() {
     let len = 2 * CHUNK + 77;
     let item = |i: usize, k: usize| value(i as u64, k).unwrap_or(0.25);
     for chunk in 0..chunks(len) {
-        let mut sums = [Neumaier::default(); 3];
-        chunk_sums(len, chunk, &mut sums, |i, lanes| {
+        let (mut sums, mut running) = ([Neumaier::default(); 3], [Neumaier::default(); 3]);
+        chunk_sums(len, chunk, &mut sums, &mut running, |i, lanes| {
             for (k, sum) in lanes.iter_mut().enumerate() {
                 sum.add(item(i, k));
             }

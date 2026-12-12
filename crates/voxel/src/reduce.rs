@@ -156,7 +156,8 @@ pub fn brick_sum<A: Accumulator>(
 /// The sums of brick `brick` of a grid of `dims` voxels of `sums.len()` values per voxel at once,
 /// each value's sum the bits of [`brick_sum`] of it: `add` adds the voxel's values (by its global
 /// index) to the running sums it is given, one per value, a voxel without values adding nothing.
-/// `sums` is set to the brick's sums.
+/// `sums` is set to the brick's sums; `running`, as long as `sums`, holds the running sums of a
+/// lane of the shape (a caller's scratch, so that no sum allocates).
 ///
 /// # Panics
 ///
@@ -165,14 +166,16 @@ pub fn brick_sums<A: Accumulator>(
     dims: [usize; 3],
     brick: u64,
     sums: &mut [A],
+    running: &mut [A],
     add: impl Fn(u64, &mut [A]),
 ) {
+    assert_eq!(running.len(), sums.len(), "a running sum per value");
     sums.fill(A::default());
-    let mut lane = vec![A::default(); sums.len()];
+    running.fill(A::default());
     brick_shape(dims, brick, |step| match step {
-        Shape::At(global) => add(global, &mut lane),
+        Shape::At(global) => add(global, running),
         Shape::End => {
-            for (total, sum) in sums.iter_mut().zip(&mut lane) {
+            for (total, sum) in sums.iter_mut().zip(running.iter_mut()) {
                 total.merge(std::mem::take(sum));
             }
         }
@@ -343,7 +346,8 @@ pub fn chunk_sum<A: Accumulator>(len: usize, chunk: usize, value: impl Fn(usize)
 
 /// The sums of chunk `chunk` of a list of `len` items of `sums.len()` values per item at once,
 /// each value's sum the bits of [`chunk_sum`] of it: `add` adds the item's values (by its index)
-/// to the running sums it is given, one per value. `sums` is set to the chunk's sums.
+/// to the running sums it is given, one per value. `sums` is set to the chunk's sums; `running`,
+/// as long as `sums`, holds the running sums of a lane of the shape (a caller's scratch).
 ///
 /// # Panics
 ///
@@ -352,14 +356,16 @@ pub fn chunk_sums<A: Accumulator>(
     len: usize,
     chunk: usize,
     sums: &mut [A],
+    running: &mut [A],
     add: impl Fn(usize, &mut [A]),
 ) {
+    assert_eq!(running.len(), sums.len(), "a running sum per value");
     sums.fill(A::default());
-    let mut lane = vec![A::default(); sums.len()];
+    running.fill(A::default());
     chunk_shape(len, chunk, |step| match step {
-        Shape::At(i) => add(i as usize, &mut lane),
+        Shape::At(i) => add(i as usize, running),
         Shape::End => {
-            for (total, sum) in sums.iter_mut().zip(&mut lane) {
+            for (total, sum) in sums.iter_mut().zip(running.iter_mut()) {
                 total.merge(std::mem::take(sum));
             }
         }

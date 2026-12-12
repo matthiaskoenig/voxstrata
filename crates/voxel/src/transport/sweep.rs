@@ -1064,7 +1064,8 @@ pub(crate) fn book_face(
 
 /// The compensation's sums of the step of `h` s over the tissue cells of the brick `brick` of
 /// `plan`'s grid, `sum_c h d_c u_c'` with the new values `new(cell, lane)`, of each lane (into
-/// `sums`, a lane each), each in the shape of [`crate::reduce`].
+/// `sums`, a lane each), each in the shape of [`crate::reduce`]; `running`, as long as `sums`,
+/// the scratch of its running sums.
 ///
 /// Every voxel of the brick is visited, the empty ones included: the bricks' shape is the
 /// voxels' (a lane takes every 32nd voxel of its brick, a cell or not), which is what keeps the
@@ -1077,9 +1078,10 @@ pub(crate) fn brick_continuity(
     h: f64,
     new: impl Fn(usize, usize) -> f64,
     sums: &mut [Neumaier],
+    running: &mut [Neumaier],
 ) {
     let d = &plan.continuity;
-    brick_sums(plan.dims, brick, sums, |v, lanes| {
+    brick_sums(plan.dims, brick, sums, running, |v, lanes| {
         if let Some(c) = plan.cell_of_voxel(v as usize) {
             for (k, sum) in lanes.iter_mut().enumerate() {
                 sum.add(h * d[c] * new(c, k));
@@ -1090,16 +1092,17 @@ pub(crate) fn brick_continuity(
 
 /// The compensation's sums of the step of `h` s over the nodes of the chunk `chunk` of 4096 nodes
 /// of `plan`, `sum_n h d_n u_n'` with the new values `new(cell, lane)`, of each lane (into
-/// `sums`), each in the shape of [`crate::reduce`].
+/// `sums`), each in the shape of [`crate::reduce`]; `running` the scratch of its running sums.
 pub(crate) fn chunk_continuity(
     plan: &PhasePlan,
     chunk: usize,
     h: f64,
     new: impl Fn(usize, usize) -> f64,
     sums: &mut [Neumaier],
+    running: &mut [Neumaier],
 ) {
     let (d, tissue) = (&plan.continuity, plan.tissue_cells);
-    chunk_sums(nodes(plan), chunk, sums, |n, lanes| {
+    chunk_sums(nodes(plan), chunk, sums, running, |n, lanes| {
         for (k, sum) in lanes.iter_mut().enumerate() {
             sum.add(h * d[tissue + n] * new(tissue + n, k));
         }
@@ -1238,15 +1241,18 @@ impl Sweep {
                 }
             });
         let (bricks, chunks) = self.continuity.split_at_mut(grid_bricks(plan) * lanes);
-        let scratch = || vec![Neumaier::default(); lanes];
+        // The step's sums of a brick or a chunk and their running sums, a lane each.
+        let scratch = || vec![Neumaier::default(); 2 * lanes];
         (bricks.par_chunks_mut(lanes).enumerate()).for_each_init(scratch, |step, (b, totals)| {
-            brick_continuity(plan, b as u64, h, new, step);
+            let (step, running) = step.split_at_mut(lanes);
+            brick_continuity(plan, b as u64, h, new, step, running);
             for (total, &sum) in totals.iter_mut().zip(step.iter()) {
                 total.merge(sum);
             }
         });
         (chunks.par_chunks_mut(lanes).enumerate()).for_each_init(scratch, |step, (k, totals)| {
-            chunk_continuity(plan, k, h, new, step);
+            let (step, running) = step.split_at_mut(lanes);
+            chunk_continuity(plan, k, h, new, step, running);
             for (total, &sum) in totals.iter_mut().zip(step.iter()) {
                 total.merge(sum);
             }
@@ -1289,7 +1295,16 @@ impl Sweep {
 
 /// The column of lane `k` of the rows `rows` of `lanes` lanes.
 pub(crate) fn column<T: Copy>(rows: &[T], lanes: usize, k: usize) -> Vec<T> {
-    rows.chunks(lanes).map(|row| row[k]).collect()
+    let mut out = Vec::with_capacity(rows.len() / lanes.max(1));
+    column_into(rows, lanes, k, &mut out);
+    out
+}
+
+/// [`column`] into `out`, its values replaced: no allocation where `out` holds a row's count
+/// already (a caller's scratch).
+pub(crate) fn column_into<T: Copy>(rows: &[T], lanes: usize, k: usize, out: &mut Vec<T>) {
+    out.clear();
+    out.extend(rows.chunks(lanes).map(|row| row[k]));
 }
 
 /// Sets the column of lane `k` of the rows `rows` of `lanes` lanes to `values`, one per row, on
