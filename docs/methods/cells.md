@@ -148,6 +148,21 @@ step `[t0, t1]` of length `h` (equal steps of at most `cells.split_step`, ending
    whose cells take up and give back several times what its blood holds per step (the product of
    SPT on the slide field `281mg_m1`) from cycling between a release and a clearance: the chord's
    release responds to the blood with a gain far above 1 there.
+
+   **The guard.** The secant is taken only where the blood holds more than the cells resolve,
+   `max(|cbar_i|, |cbar0_i|) V_i > a_i` (`cbar0_i` the mean of the pass before, `a_i` the floor of
+   step 4), and where its slope `b_i / h` is finite; the relaxation only where both its
+   coefficients are finite, and the chord only where it is finite; otherwise the slope stays and
+   the chord (or nothing) is taken. Its reason: cells which release into a field near zero by an
+   export which does not read it (the bile study in the voxel engine's spike of this coupling)
+   gave a secant from means 2e-13 mM apart with `b_i` 1.5e308 and `b_i / h` infinite, and the
+   infinite coefficients took the field to NaN. A secant from a blood that holds less than
+   the cells resolve measures their tolerance, not their slope. On the finite elements no run of
+   the tests reached the overflow (a release that does not read the blood has no secant: its
+   exchange is the same in every pass); the floor fires in the tests whose blood starts at zero,
+   and moves their totals by at most 2.8e-6 relative
+   (`remainder_never_takes_more_than_the_element_holds`; `front_arrival_from_zero_field` 1.3e-9,
+   `driven_conservation` 4.4e-11).
 4. The coefficients are at their fixed point when `|E_i - P_i| <= ACCEPT_TOL max(|E_i|, G_i) + a_i`
    for every element and linked species: `P_i` the exchange the coefficients of the pass give along
    its path, `G_i` the amount the element holds at `t1`, `a_i` the absolute tolerance of the cells
@@ -183,10 +198,19 @@ which the transport keeps non-negative; it and the time mean are clamped at zero
 their element as the field has it after the remainder (the drive ends there, or at twice the time
 mean where that is less than half of it).
 
+The arithmetic of steps 3 and 4 (the drive, the coefficients with their guard, the distance from
+the fixed point and the safety ratio of the remainder) and the constants are those of the crate
+`driven` (`crates/driven`), written for the voxel engine's port as well; the finite elements keep
+their own handling of the passes: the repeat of the safe pass nearest to the fixed point, and the
+halvings.
+`driven::verdict` accepts a pass at its fixed point whatever its remainder (`Accept { converged:
+true }` can carry an unsafe ratio, so its commit must clamp where `R < -G`); the finite elements
+never accept such a pass, they repeat their best safe pass or halve the step.
+
 The constants are internal; a test or a benchmark sets others through a hidden setter of the
-library (`simulation::set_driven_limits`), never through the environment, and they are not
-settings of a study. Measured on the generated lobule over 1 h at split steps of 120 s and
-`time.dt` 10 s (30 split steps; SPT with `f_metabolism` 1, 10 and 100,
+library (`simulation::set_driven_limits`, the crate's `driven::set_limits`), never through the
+environment, and they are not settings of a study. Measured on the generated lobule over 1 h at
+split steps of 120 s and `time.dt` 10 s (30 split steps; SPT with `f_metabolism` 1, 10 and 100,
 [results](../results/2026-11-driven-coupling.md)), as passes per split step, split steps
 accepted without the fixed point, tries which needed passes for a safe remainder, and whether
 the goals of the coupling hold against the reference at 5 s:

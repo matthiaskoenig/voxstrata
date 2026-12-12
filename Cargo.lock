@@ -2267,6 +2267,7 @@ dependencies = [
  "ceed",
  "cells",
  "contracts",
+ "driven",
  "jsonschema",
  "libc",
  "lobules",

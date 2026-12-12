@@ -15,7 +15,8 @@
 #    (scripts/tests/nextest_config.py), no old name outside the records
 #    (scripts/rename/voxstrata.py --check), the lint of the workflows of CI (actionlint, with
 #    ShellCheck on their scripts), the tests of the Python scripts (pytest), the generated cell
-#    model of the bile phase against its generator (scripts/tests/bile_variant_current.sh), Clippy
+#    models against their generators (scripts/tests/bile_variant_current.sh,
+#    scripts/tests/release_only_variant_current.sh), Clippy
 #    and the dependencies of the voxel engine and of the lobule geometry, free of the finite
 #    element stack (PETSc, libCEED, Mmg, the mesher, pde, parallel, cells, simulation;
 #    scripts/tests/voxel_deps.sh);
@@ -139,8 +140,10 @@ fi
 step "workflow lint" uvx --from actionlint-py==1.7.12.25 --with shellcheck-py==0.11.0.1 \
   actionlint .github/workflows/*.yml
 step "script tests" uvx --with numpy --with matplotlib pytest -q scripts/tests
-# The generated bile variant of the gadoxetate cell model is its generator's output.
+# The generated cell models (the bile variant of the gadoxetate model, the release-only variant
+# of the SPT model) are their generators' output.
 step "generated cell model" bash scripts/tests/bile_variant_current.sh
+step "generated release-only model" bash scripts/tests/release_only_variant_current.sh
 step clippy cargo clippy --workspace --all-targets -- -D warnings
 # The voxel engine and the lobule geometry stay free of the finite element stack
 # (scripts/tests/voxel_deps.sh).

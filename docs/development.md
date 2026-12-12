@@ -237,6 +237,16 @@ uv run --no-project --with python-libsbml==5.20.4 python3 scripts/models/bile_va
   testdata/models/gdeobdtpa_liver.xml testdata/models/gdeobdtpa_liver_bile.xml
 ```
 
+Likewise the SPT model whose cells release P whatever the blood holds (`PEX` irreversible, its
+rate of `P` alone), `testdata/models/spt_release_only.xml`, for the driven coupling's test of a
+release into empty blood, is generated from `spt_liver_cell.xml` and checked by
+`scripts/tests/release_only_variant_current.sh`:
+
+```bash
+uv run --no-project --with python-libsbml==5.20.4 python3 scripts/models/release_only_variant.py \
+  testdata/models/spt_liver_cell.xml testdata/models/spt_release_only.xml
+```
+
 ## Lint
 
 ```bash
