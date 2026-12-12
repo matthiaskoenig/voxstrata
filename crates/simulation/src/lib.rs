@@ -86,8 +86,6 @@ use pde::{Flow, PdeError, Problem};
 use petsc::{Comm, Petsc};
 
 use crate::coupled::Coupled;
-#[doc(hidden)]
-pub use crate::coupled::{Limits as DrivenLimits, set_limits as set_driven_limits};
 pub use crate::inputs::Inputs;
 use crate::phases::Phases;
 pub use crate::properties::{Location, Property};
@@ -98,6 +96,8 @@ pub use crate::result::{FlowData, ResultLayout, VesselData, extent};
 pub use crate::solver_counts::{PassCount, PassCounters, SolverCounts};
 pub use crate::threads::{THREADS_ENV, Threads};
 pub use crate::totals::{Total, TotalsLayout};
+#[doc(hidden)]
+pub use ::driven::{Limits as DrivenLimits, set_limits as set_driven_limits};
 
 /// The wall time of process 0 in each phase so far (s), for the summary.
 fn phase_seconds(phases: &Phases<'_>) -> std::collections::BTreeMap<String, f64> {

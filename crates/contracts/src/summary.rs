@@ -224,8 +224,10 @@ pub struct CellsSummary {
     /// The tries of a split step of the driven coupling which needed passes beyond the budget
     /// for a remainder the elements can give.
     pub guarded: u64,
-    /// The means of the fields below zero which the driven coupling clamped at zero for the
-    /// drive of the cells (a last guard: the transport keeps the fields non-negative).
+    /// The means of the fields below zero beyond rounding (1e-12 of the values they come from;
+    /// the means at the end of a pass at any value below zero) which the driven coupling clamped
+    /// at zero for the drive of the cells (a last guard: the transport keeps the fields
+    /// non-negative).
     pub clamped_drives: u64,
     /// Per linked field and output time, the amount the cells gave to the field since t = 0:
     /// mM*um^2 (mM*um^3 in 3D).

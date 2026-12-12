@@ -214,7 +214,8 @@ level0 = root["raster/S/0"][meta["written"] - 1]  # [rows, cols], mM
     of passes without the fixed point of their coefficients (`unconverged`, their remainder given
     back exactly), the tries which needed passes beyond the budget for a remainder the elements
     can give (`guarded`), and the means of the fields clamped at zero for the drive of the cells
-    (`clamped_drives`, a last guard: the transport keeps the fields non-negative, so it stays 0).
+    below zero beyond rounding (`clamped_drives`, a last guard: the transport keeps the fields
+    non-negative, so it stays 0).
 
 `phases`
 :   The wall time of process 0 in each phase of the run (s), separated by barriers: `setup` (from

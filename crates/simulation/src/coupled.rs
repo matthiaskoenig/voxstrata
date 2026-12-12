@@ -3,9 +3,6 @@
 
 mod driven;
 
-#[doc(hidden)]
-pub use driven::{Limits, set_limits};
-
 use std::cell::RefCell;
 use std::path::Path;
 
