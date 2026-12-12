@@ -40,3 +40,13 @@ LGPL-2.1-or-later; AMD and COLAMD: BSD-3-Clause); its
 
 No dependency is under the GPL. Every build of voxstrata (native and in the browser, 2D and 3D)
 is MIT, with its dependencies under the licenses above. The 3D meshes are cut by the same Mmg.
+
+## Fonts and the identity
+
+This site serves its two fonts itself (`docs/assets/fonts`), both under the SIL Open Font License
+1.1, whose text is beside each: [Public Sans](https://github.com/uswds/public-sans)
+([license](assets/fonts/public-sans/OFL.txt)) and
+[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)
+([license](assets/fonts/jetbrains-mono/OFL.txt)), as Fontsource 5.3.1 packs them. The wordmarks of
+the [identity](brand.md) are JetBrains Mono Medium converted to outlines, a derived artwork which
+distributes no font software ([license note](assets/brand/LICENSE-NOTE.md)).

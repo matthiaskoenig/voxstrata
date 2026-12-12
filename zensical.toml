@@ -80,6 +80,7 @@ nav = [
     { "Cells on dosed slides (deferred)" = "results/m3-dosed-slides.md" },
   ] },
   { "Development" = "development.md" },
+  { "Identity" = "brand.md" },
   { "Licenses" = "licenses.md" },
 ]
 
