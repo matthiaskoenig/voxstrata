@@ -9,7 +9,7 @@
 //! + Q_c`, the blood entering at a boundary at its inflow concentration at the step's end, is
 //! solved exactly by one sweep; the diffusion `S_c (u_c'' - u_c') = dt sum_f D_f (w_f - u_c'')`
 //! over the tissue cells after it by the conjugate gradient ([`Diffusion`]). The cell's volume
-//! source `Q_c` ([`TransportPlan::source`], 0 without one) is agent-free water its out-flows carry
+//! source `Q_c` ([`PhasePlan::source`], 0 without one) is agent-free water its out-flows carry
 //! beyond its in-flows: the bile's secretion, which dilutes it, or the blood's loss of that water,
 //! which concentrates it. Each face's flux is taken from one cell and added to the other, so the
 //! amount changes only through the boundary. The advection is implicit and solved exactly by one
@@ -20,7 +20,7 @@
 //! ([`TransportPlan::with_step`]).
 //!
 //! The perfusion's flows carry the source per cell only to its residual: a cell's net outflow
-//! less its source, its continuity residual `d_c` ([`TransportPlan::continuity`]), is small but
+//! less its source, its continuity residual `d_c` ([`PhasePlan::continuity`]), is small but
 //! not 0, and in flux form a constant field would drift by `u d_c / S_c`. As finite volume codes
 //! do with an imperfectly continuous flux field (OpenFOAM's `- Sp(div(phi), T)`), the scheme
 //! compensates it: the cell drops its continuity residual's term at its new value, a constant
@@ -45,6 +45,7 @@
 //! step, the host's bits, and copied to page-locked host memory on a stream of their own while
 //! the sweep steps on.
 
+pub mod batch;
 pub(crate) mod device_plan;
 pub mod diffusion;
 pub(crate) mod diffusion_gpu;
@@ -80,7 +81,7 @@ pub use diffusion::{
     DiffusionTally, KAPPA_VCYCLE, Preconditioner, diffusing_of, full_voxel_kappa,
 };
 pub use order::{OrderTimes, SweepOrder, TreesApart};
-pub use plan::{Boundary, InflowTable, PlanSizes, TransportPlan};
+pub use plan::{Boundary, InflowTable, PhasePlan, PlanSizes, TransportPlan};
 
 use device_plan::FlowsIn;
 use diffusion::DiffusionSteps;
@@ -509,7 +510,7 @@ impl Transport {
         Transport::on_cpu_with(Arc::new(plan), pool, state)
     }
 
-    /// [`Transport::new`] with the trees in one chain with the tissue ([`TransportPlan::order`],
+    /// [`Transport::new`] with the trees in one chain with the tissue ([`PhasePlan::order`],
     /// the well links on it) whatever the plan's links: the reference the sweep with the trees
     /// apart equals bit for bit, for the tests ([`crate::testing::transport_in_one_chain`]).
     ///
@@ -529,7 +530,7 @@ impl Transport {
     /// their sweeps on a rayon pool of `threads` threads. With the trees apart
     /// ([`Partition::trees_apart`]) each pass sweeps the inflow trees' nodes, the pass before the
     /// tissue and every block's tissue, and the step's end the draining trees' nodes, where the
-    /// plan takes the trees apart ([`TransportPlan::trees_apart`]); else, and for a partition
+    /// plan takes the trees apart ([`PhasePlan::trees_apart`]); else, and for a partition
     /// with the trees in the chain, each pass sweeps the tissue and the nodes that feed it in one
     /// chain ([`Transport::sweep_order`] names which). Every result equals [`Transport::new`]'s
     /// bit for bit; [`Transport::passes`] counts the passes of its steps.
@@ -567,7 +568,7 @@ impl Transport {
         let pool = pool.into();
         let diffusion = pool.install(|| DiffusionSteps::new(&plan, Precision::Double))?;
         Ok(Transport {
-            field: plan.field.clone(),
+            field: plan.lane.field.clone(),
             dt: plan.dt,
             depth: match state.is_apart() {
                 true => plan.trees_apart().map_or(0, |a| a.order().depth()),
@@ -576,7 +577,7 @@ impl Transport {
             courant: f64::NAN,
             cells: plan.cells(),
             dims: plan.dims,
-            boundaries: plan.boundaries.clone(),
+            boundaries: plan.lane.boundaries.clone(),
             backend: Backend::Cpu {
                 pool,
                 state,
@@ -893,7 +894,7 @@ impl Transport {
     }
 
     /// How the sweep orders the trees' nodes and the tissue: the trees apart where its plan takes
-    /// them apart (on the CPU [`TransportPlan::trees_apart`], on a CUDA device
+    /// them apart (on the CPU [`PhasePlan::trees_apart`], on a CUDA device
     /// [`DeviceFlows::apart`], each from the same flows), else the one chain.
     pub fn sweep_order(&self) -> contracts::VoxelSweepOrder {
         let apart = match &self.backend {
@@ -999,7 +1000,7 @@ impl Transport {
                 pool.install(|| {
                     let values = voxel_values(state.u(), plan);
                     let weights: Vec<f32> = (plan.fractions.lumen_samples().par_iter())
-                        .map(|&m| (plan.porosity * f64::from(tissue_of(m))) as f32)
+                        .map(|&m| (plan.lane.porosity * f64::from(tissue_of(m))) as f32)
                         .collect();
                     multiscale::levels_from(&dims, values, Some(&weights), first)
                 }),
@@ -1021,7 +1022,7 @@ impl Transport {
     }
 
     /// The concentration of each cell in mM, in double: the tissue cells in the order of their
-    /// voxels, then the nodes ([`TransportPlan::cells`]); from a CUDA device its values in the
+    /// voxels, then the nodes ([`PhasePlan::cells`]); from a CUDA device its values in the
     /// precision it runs in.
     ///
     /// Errors: [`VoxelError::Cuda`] where the copy from a CUDA device fails.
@@ -1217,7 +1218,7 @@ impl Transport {
 
     /// The rate `q_in / S` of each cell in 1/s, whose greatest times the step is the Courant
     /// number ([`Transport::courant`]), for the tests ([`crate::testing::sweep_rates`]): on the
-    /// CPU from the plan's in-flows ([`TransportPlan::in_flows`]), which are 0 where the field is
+    /// CPU from the plan's in-flows ([`PhasePlan::in_flows`]), which are 0 where the field is
     /// not advected (its plan carries no flows, [`TransportPlan::new`]); on a CUDA device 0
     /// there too, as its kernel does not read the flows of a field that is not advected.
     ///

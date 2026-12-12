@@ -15,9 +15,9 @@
 //! the solution of `S_c (u_c' - u_c) = dt sum_in q_f v_f - dt q_out u_c'`: the
 //! in-flows of a cell come from cells of earlier wavefronts, whose new values the sweep has, and
 //! the out-flows, which carry the cell's new value, are balanced by its in-flows, its volume
-//! source `Q_c` ([`TransportPlan::source`]: agent-free water, which dilutes the cell where it
+//! source `Q_c` ([`super::PhasePlan::source`]: agent-free water, which dilutes the cell where it
 //! enters and concentrates it where it leaves) and its continuity residual `d_c` (R19,
-//! [`TransportPlan::continuity`], net of the source), which the cell drops at `u_c'`: the amount
+//! [`super::PhasePlan::continuity`], net of the source), which the cell drops at `u_c'`: the amount
 //! `dt d_c u_c'` is added to the compensation's. Without a source the step computes `q_in` where
 //! it has `q_out`, the same operations and bits. The form of the update (an increment of the
 //! value) keeps a value whose cell exchanges nothing bit for bit, and a constant field constant
@@ -43,7 +43,7 @@
 //!
 //! The boundary faces' amounts are summed per face over the steps (R27): blood entering carries
 //! `dt q c_in(t + dt)` in, blood leaving `dt |q| u_c'` out. A boundary's totals sum its faces in
-//! the order of their keys ([`TransportPlan::boundary_order`]).
+//! the order of their keys ([`super::PhasePlan::boundary_order`]).
 //!
 //! Every sum over the cells has a shape that does not depend on how the grid is cut
 //! ([`crate::reduce`]): the tissue's per fixed brick of the grid, the nodes' per chunk of 4096
@@ -100,12 +100,12 @@ pub(crate) struct Sweep {
     /// ([`Sweep::book`]).
     continuity: Vec<Neumaier>,
     /// The boundary faces in the order of their keys, which the totals sum them in
-    /// ([`TransportPlan::boundary_order`]).
+    /// ([`super::PhasePlan::boundary_order`]).
     face_order: Vec<u32>,
     /// Whether the sweep takes the trees apart from the tissue ([`Sweep::apart`]), else the one
     /// chain.
     apart: bool,
-    /// With the trees apart ([`TransportPlan::trees_apart`]) the in-flows `[q, q u']` of each
+    /// With the trees apart ([`super::PhasePlan::trees_apart`]) the in-flows `[q, q u']` of each
     /// tissue cell from the nodes of its well links, summed in the pass before the tissue
     /// ([`links_before`]); empty with the trees in the chain or without wells.
     links: Vec<[f64; 2]>,
@@ -221,7 +221,7 @@ pub(crate) struct Rows {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Sums {
     /// The out-flows, `q_out = sum q_f + Q_c`: the in-flows and the cell's volume source
-    /// ([`TransportPlan::source`]); without a source the in-flows alone, the same operations
+    /// ([`super::PhasePlan::source`]); without a source the in-flows alone, the same operations
     /// and bits.
     pub(crate) q_out: f64,
     /// The in-flows times their upwind values, `sum q_f v_f`.
@@ -298,7 +298,7 @@ pub(crate) fn link_in_flow(
 }
 
 /// The sums of a cell's row taken so far, its value at the step's start and where its boundary
-/// faces sit in its row ([`TransportPlan::links`]).
+/// faces sit in its row ([`super::PhasePlan::links`]).
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Partial {
     /// The in-flows so far.
@@ -307,9 +307,9 @@ pub(crate) struct Partial {
     adv: f64,
     /// The cell's value at the step's start.
     uc: f64,
-    /// The first of the cell's boundary faces in [`TransportPlan::links`].
+    /// The first of the cell's boundary faces in [`super::PhasePlan::links`].
     bounds: usize,
-    /// The end of the cell's row in [`TransportPlan::links`].
+    /// The end of the cell's row in [`super::PhasePlan::links`].
     row_end: usize,
 }
 
@@ -778,12 +778,12 @@ pub(crate) fn chunk_continuity(
 
 impl Sweep {
     /// The state of `plan` at its initial concentration, its sweep the one chain
-    /// ([`TransportPlan::order`]), the links on it.
+    /// ([`super::PhasePlan::order`]), the links on it.
     pub(crate) fn new(plan: &TransportPlan) -> Sweep {
         let cells = plan.cells();
         let faces = plan.boundary_faces.len();
         Sweep {
-            u: vec![plan.initial; cells],
+            u: vec![plan.lane.initial; cells],
             next: (0..cells).map(|_| AtomicU64::new(0)).collect(),
             inflow: vec![Neumaier::default(); faces],
             outflow: vec![Neumaier::default(); faces],
@@ -797,7 +797,7 @@ impl Sweep {
     }
 
     /// The state of `plan` at its initial concentration for its sweep with the trees apart
-    /// ([`TransportPlan::trees_apart`]), with room for the in-flows the passes before and after
+    /// ([`super::PhasePlan::trees_apart`]), with room for the in-flows the passes before and after
     /// the tissue sum.
     ///
     /// # Panics
@@ -827,10 +827,15 @@ impl Sweep {
     /// amounts and the compensation's, and the new values. With the trees apart
     /// ([`Sweep::apart`]) the inflow trees' nodes first, the pass before the tissue
     /// ([`links_before`]), the tissue without its links, the pass after it ([`balls_after`]) and
-    /// the draining trees' nodes; else the plan's one chain ([`TransportPlan::order`]), the links
-    /// on it. The two give the same bits.
+    /// the draining trees' nodes; else the plan's one chain ([`super::PhasePlan::order`]), the
+    /// links on it. The two give the same bits.
     pub(crate) fn step(&mut self, plan: &TransportPlan, t: f64, h: f64) {
-        let end: Vec<f64> = plan.boundaries.iter().map(|b| b.inflow.at(t + h)).collect();
+        let end: Vec<f64> = plan
+            .lane
+            .boundaries
+            .iter()
+            .map(|b| b.inflow.at(t + h))
+            .collect();
         let (u, next) = (&self.u, &self.next);
         match plan.trees_apart().filter(|_| self.apart) {
             Some(order) => {
@@ -940,7 +945,7 @@ pub(crate) fn totals(
     inflow: &[Neumaier],
     outflow: &[Neumaier],
 ) -> (Vec<f64>, Vec<f64>) {
-    let n = plan.boundaries.len();
+    let n = plan.lane.boundaries.len();
     let of = |f: usize| plan.boundary_faces[f].boundary as usize;
     let inflow = boundary_totals(n, order, of, |f| inflow[f].value());
     let outflow = boundary_totals(n, order, of, |f| outflow[f].value());
@@ -965,7 +970,7 @@ fn nodes(plan: &TransportPlan) -> usize {
 }
 
 /// The totals of `n` boundaries: per boundary a compensated sum of the `amount` of its faces
-/// (`boundary` of each face) in `order` ([`TransportPlan::boundary_order`]), the CPU's and a
+/// (`boundary` of each face) in `order` ([`super::PhasePlan::boundary_order`]), the CPU's and a
 /// device's alike.
 pub(crate) fn boundary_totals(
     n: usize,

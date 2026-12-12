@@ -637,11 +637,12 @@ impl FixedBounds {
         let inflows: Vec<f64> = (plan.boundary_faces.iter())
             .map(|f| f64::from(f.flow as f32))
             .collect();
-        let c_max = (plan.boundaries.iter()).fold(plan.initial, |c, b| c.max(b.inflow.max()));
+        let c_max =
+            (plan.lane.boundaries.iter()).fold(plan.lane.initial, |c, b| c.max(b.inflow.max()));
         FixedBounds::of(
             tissue_samples,
             plan.grid.voxel_volume_um3(),
-            plan.porosity,
+            plan.lane.porosity,
             lumen,
             inflows,
             plan.source_rate,

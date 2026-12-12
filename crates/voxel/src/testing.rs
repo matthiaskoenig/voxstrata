@@ -605,7 +605,7 @@ pub fn cpu_cells_of(
         .map(|t| std::sync::Arc::clone(t.cpu_plan().expect("a transport on the CPU")))
         .collect();
     let shares = crate::cells::PhaseShares {
-        blood: plans[0].porosity,
+        blood: plans[0].lane.porosity,
         bile: 0.0,
     };
     crate::cells::CpuCells::new(model, plans, shares, 1, map).map(|_| ())
@@ -806,7 +806,7 @@ pub fn sweep_ball_chunks(transport: &Transport) -> Result<BallChunkSums, VoxelEr
 
 /// The transport of `plan` on the CPU at time 0 on `threads` threads with the trees in one chain
 /// with the tissue, the well links on it, whatever the plan's links ([`Transport::new`] takes
-/// the trees apart where the plan does, [`crate::transport::TransportPlan::trees_apart`]): the
+/// the trees apart where the plan does, [`crate::transport::PhasePlan::trees_apart`]): the
 /// reference the trees apart equal bit for bit.
 ///
 /// Errors: those of [`Transport::new`].

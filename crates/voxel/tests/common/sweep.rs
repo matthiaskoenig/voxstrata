@@ -21,7 +21,7 @@ pub const MULTIPLES: [f64; 3] = [1.0, 10.0, 100.0];
 /// The stable step of the explicit scheme the sweep replaces: `min_c 0.45 S_c / (in_c + out_c +
 /// D_c + max(0, -d_c))` over the cells, with the sums of the flows into and out of the cell, of
 /// its diffusive conductances and its continuity residual `d_c = out_c - in_c - Q_c` net of its
-/// volume source `Q_c` ([`TransportPlan::source`], 0 without one); infinite where no cell has a
+/// volume source `Q_c` ([`PhasePlan::source`], 0 without one); infinite where no cell has a
 /// flow or diffuses. Computed on one thread.
 pub fn explicit_limit(plan: &TransportPlan) -> f64 {
     let (in_flows, diffusive) = on_one_thread(|| (plan.in_flows(), plan.diffusive_conductances()));

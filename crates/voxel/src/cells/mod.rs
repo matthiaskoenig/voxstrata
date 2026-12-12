@@ -168,7 +168,7 @@ impl Cells {
         let porosity = |l: usize| -> f64 {
             let transport = &transports[order[l]];
             match (transport.cpu_plan(), transport.device_blood()) {
-                (Some(plan), _) => plan.porosity,
+                (Some(plan), _) => plan.lane.porosity,
                 (None, Some((blood, _))) => blood.porosity,
                 (None, None) => unreachable!("a transport is on the CPU or on a device"),
             }

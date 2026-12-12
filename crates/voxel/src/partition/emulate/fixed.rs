@@ -14,8 +14,8 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 use rayon::prelude::*;
 
-use crate::transport::TransportPlan;
 use crate::transport::plan::NONE;
+use crate::transport::{PhasePlan, TransportPlan};
 use crate::wells::BallSum;
 
 /// The units of the float amount `x` at the scale `k`: `rint(k x)`, the product in float rounded
@@ -40,10 +40,10 @@ pub(crate) struct Fixed {
     /// The voxel of each tissue cell.
     voxel_of: Vec<u64>,
     /// The continuity residual of each cell as a device's build in single precision holds it
-    /// ([`TransportPlan::net_outflows_single`]).
+    /// ([`PhasePlan::net_outflows_single`]).
     residual: Vec<f32>,
     /// The sum of each node's in-flows as a device's build in single precision holds it
-    /// ([`TransportPlan::node_in_flows_single`]).
+    /// ([`PhasePlan::node_in_flows_single`]).
     node_in_flow: Vec<f32>,
 }
 
@@ -97,7 +97,7 @@ impl Fixed {
             e,
             two_e: 2f32.powi(e),
             inv_two_e: 2f32.powi(-e),
-            sv: (plan.porosity * volume) as f32,
+            sv: (plan.lane.porosity * volume) as f32,
             src: (plan.source_rate * volume) as f32,
             voxel_of,
             residual: plan.net_outflows_single(),
@@ -274,7 +274,7 @@ impl Fixed {
     /// above 0 (infinite without tissue cells).
     pub(crate) fn least_denominator(&self, plan: &TransportPlan, h: f32) -> f32 {
         let zero = |_: usize| 0.0f32;
-        let end = vec![0.0f32; plan.boundaries.len()];
+        let end = vec![0.0f32; plan.lane.boundaries.len()];
         (0..plan.tissue_cells)
             .into_par_iter()
             .map(|c| {
@@ -392,7 +392,7 @@ impl Fixed {
     }
 }
 
-impl TransportPlan {
+impl PhasePlan {
     /// The continuity residual of each cell as a device's build in single precision holds it
     /// (`kernels/plan.cu`'s `tissue_rows` and `node_rows` with REAL float): the net inflow over its
     /// faces, each face's flow rounded to float, its well links' flows those of single precision
@@ -460,7 +460,7 @@ impl TransportPlan {
     /// the node: its in-flows over its faces (each face's flow rounded to float) and its roots
     /// and the flows into it of its well links (those of single precision,
     /// `crate::wells::link_flow_single`, each of a link out of it 0, in the shape of every ball
-    /// sum), summed in double in the order of its row (`TransportPlan::net_outflows_single`'s,
+    /// sum), summed in double in the order of its row (`PhasePlan::net_outflows_single`'s,
     /// of the in-flows alone) and rounded to float, in the order of the nodes.
     pub fn node_in_flows_single(&self) -> Vec<f32> {
         let n_faces = self.faces.len();

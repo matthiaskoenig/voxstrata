@@ -435,7 +435,7 @@ pub(crate) struct Flows<R: Real> {
     /// The first of each brick's tissue cells in [`Flows::residual`], and after the last the
     /// tissue cells: the first node's.
     pub(crate) brick_first: Buffer<u32>,
-    /// The volume source of the tissue cells ([`super::TransportPlan::source`]); `None` where
+    /// The volume source of the tissue cells ([`super::PhasePlan::source`]); `None` where
     /// the perfusion has none.
     pub(crate) source: Option<FlowSource>,
     /// The longest step in s at which the sinks of the tissue cells were checked and carried

@@ -24,7 +24,7 @@
 //! gathered then.
 //!
 //! With the trees apart ([`Partition::trees_apart`]) where the plan takes them apart
-//! ([`TransportPlan::trees_apart`]), a part's order is that of the trees apart over its own
+//! ([`super::PhasePlan::trees_apart`]), a part's order is that of the trees apart over its own
 //! tissue cells and every node ([`TreesApart::of_members`]): each pass sweeps the inflow trees'
 //! nodes, then sums each of its tissue cells' in-flows from their nodes (the pass before the
 //! tissue, [`sweep::links_before`]) and sweeps its tissue without the links; the draining trees'
@@ -600,7 +600,7 @@ impl CpuPart {
             trees,
             fronts,
             venous_fronts,
-            u: vec![plan.initial; plan.cells()],
+            u: vec![plan.lane.initial; plan.cells()],
             next: (0..plan.cells()).map(|_| AtomicU64::new(0)).collect(),
             stamps: (0..plan.cells()).map(|_| AtomicU32::new(0)).collect(),
             pass: 0,
@@ -772,7 +772,7 @@ impl PartSweep for CpuPart {
     }
 
     fn begin(&mut self, t: f64, h: f64) -> Result<(), VoxelError> {
-        let boundaries = &self.shared.plan.boundaries;
+        let boundaries = &self.shared.plan.lane.boundaries;
         self.inflows = Inflows {
             h,
             end: boundaries.iter().map(|b| b.inflow.at(t + h)).collect(),
@@ -938,7 +938,7 @@ pub(crate) struct Parts {
     pub(crate) u: Vec<f64>,
     /// Whether `u` was set from outside since the last gather.
     dirty: bool,
-    /// The boundary faces in the order of their keys ([`TransportPlan::boundary_order`]).
+    /// The boundary faces in the order of their keys ([`super::PhasePlan::boundary_order`]).
     face_order: Vec<u32>,
     /// The passes of the steps so far.
     tally: Tally,
@@ -963,7 +963,7 @@ impl Parts {
     /// The sweep of `plan` cut by `partition` on the threads of `pool`, every cell at the field's
     /// initial concentration; built on the threads of the rayon pool it is called in. With the
     /// partition's trees apart ([`Partition::trees_apart`]) the parts sweep them apart where the
-    /// plan does ([`TransportPlan::trees_apart`]), else in the chain.
+    /// plan does ([`super::PhasePlan::trees_apart`]), else in the chain.
     pub(crate) fn new(
         plan: &Arc<TransportPlan>,
         partition: &Partition,
@@ -1002,7 +1002,7 @@ impl Parts {
         Parts {
             exchange: HostExchange::new(partition.cards()),
             ranks,
-            u: vec![plan.initial; plan.cells()],
+            u: vec![plan.lane.initial; plan.cells()],
             dirty: false,
             face_order: plan.boundary_order(),
             tally: Tally::default(),

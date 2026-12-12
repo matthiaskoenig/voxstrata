@@ -36,7 +36,7 @@
 //! and given to the other, its bits negated, so the amount changes only through the held links:
 //! a held link's `-F_f` is booked as its boundary's inflow where it is at least 0, as its outflow
 //! (`F_f`) where it is below, each boundary's links summed in the order of their keys
-//! (`TransportPlan::boundary_order`).
+//! (`PhasePlan::boundary_order`).
 //!
 //! In single precision the solve runs in float as a device runs it, so that the CPU's copy of the
 //! single path (the emulated sweep, [`crate::partition::emulate`]) is a device's bits: the faces'
@@ -168,7 +168,7 @@ struct HeldLink {
     boundary: u32,
     /// The diffusive conductance in um^3/s.
     d: f64,
-    /// The boundary face of the link, by its index in [`TransportPlan::boundary_faces`].
+    /// The boundary face of the link, by its index in the plan's boundary faces.
     face: u32,
 }
 
@@ -353,12 +353,14 @@ impl Diffusion {
         if !(dt.is_finite() && dt > 0.0) {
             return Err(invalid(format!(
                 "the diffusion step of field '{}' must be finite and > 0, got {dt} s",
-                plan.field
+                plan.field()
             )));
         }
+        // A face's conductance is the field's `open` times the face's weight.
+        let open = plan.tissue().open;
         let tissue_faces = &plan.faces[..plan.tissue_faces];
-        let diffuses = tissue_faces.par_iter().any(|f| f.diffusive > 0.0)
-            || plan.boundary_faces.iter().any(|f| f.diffusive > 0.0);
+        let diffuses = tissue_faces.par_iter().any(|f| open * f.weight > 0.0)
+            || plan.boundary_faces.iter().any(|f| open * f.weight > 0.0);
         if !diffuses {
             return Ok(None);
         }
@@ -381,7 +383,7 @@ impl Diffusion {
                 FaceKind::Edge => unreachable!("the tissue faces come first"),
             };
             let below = voxel_of[f.up as usize].min(voxel_of[f.down as usize]) as usize;
-            face[d][below] = f.diffusive;
+            face[d][below] = open * f.weight;
         }
         // The inflow held links of each tissue cell in the order of its row, and their sums.
         let n_faces = plan.faces.len();
@@ -394,12 +396,13 @@ impl Diffusion {
             let (_, bounds) = plan.row(c);
             for &f in bounds {
                 let face = &plan.boundary_faces[f as usize - n_faces];
-                if face.diffusive > 0.0 {
-                    held[v] += face.diffusive;
+                let d = open * face.weight;
+                if d > 0.0 {
+                    held[v] += d;
                     links.push(HeldLink {
                         voxel: v,
                         boundary: face.boundary,
-                        d: face.diffusive,
+                        d,
                         face: f - n_faces as u32,
                     });
                 }
@@ -444,7 +447,7 @@ impl Diffusion {
                     e,
                     two_e: 2f32.powi(e),
                     inv_two_e: 2f32.powi(-e),
-                    sv: (plan.porosity * plan.grid.voxel_volume_um3()) as f32,
+                    sv: (plan.lane.porosity * plan.grid.voxel_volume_um3()) as f32,
                 };
                 let tissue = (0..n)
                     .into_par_iter()
@@ -474,7 +477,7 @@ impl Diffusion {
             }
         };
         let mut diffusion = Diffusion {
-            field: plan.field.clone(),
+            field: plan.lane.field.clone(),
             dims,
             dt: f64::NAN,
             rtol,
@@ -1199,7 +1202,7 @@ pub struct DiffusionTally {
 /// time or one of two halves, rebuilds the step's coefficients alone, and the next whole step
 /// those of the plan's step); the amounts its held links moved since time 0, per held link (a
 /// boundary face) a compensated sum over the steps of what entered and one of what left, which a
-/// boundary's totals sum in the order of their keys (`TransportPlan::boundary_order`) as the
+/// boundary's totals sum in the order of their keys (`PhasePlan::boundary_order`) as the
 /// sweep's faces are summed; and its iterations.
 #[derive(Debug)]
 pub(crate) struct DiffusionSteps {
@@ -1255,7 +1258,7 @@ impl DiffusionSteps {
             outflow: vec![Neumaier::default(); faces],
             boundary: plan.boundary_faces.iter().map(|f| f.boundary).collect(),
             order: plan.boundary_order(),
-            boundaries: plan.boundaries.len(),
+            boundaries: plan.lane.boundaries.len(),
             steps: 0,
             iterations: 0,
             max_iterations: 0,
@@ -1326,7 +1329,12 @@ impl DiffusionSteps {
         h: f64,
         solve: impl FnOnce(&mut Diffusion, &[f64]) -> Result<Solved, VoxelError>,
     ) -> Result<DiffusedStep, VoxelError> {
-        let end: Vec<f64> = plan.boundaries.iter().map(|b| b.inflow.at(t + h)).collect();
+        let end: Vec<f64> = plan
+            .lane
+            .boundaries
+            .iter()
+            .map(|b| b.inflow.at(t + h))
+            .collect();
         let n = end.len();
         let mut totals = BoundaryTotals {
             inflow: vec![0.0; n],

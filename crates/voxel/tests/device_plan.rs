@@ -314,7 +314,7 @@ fn a_ball_row_wider_than_a_warp_gives_the_host_residuals_bit_for_bit() {
 
 /// The most segments of a row of a ball's box that links into its node lie in, over the nodes
 /// of `plan` of `problem`, from the links per segment `segment_links`
-/// ([`TransportPlan::ball_segment_links`]).
+/// ([`PhasePlan::ball_segment_links`]).
 fn most_segments_in_a_row(
     problem: &PerfusionProblem,
     plan: &TransportPlan,

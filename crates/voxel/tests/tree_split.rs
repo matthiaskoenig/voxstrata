@@ -32,7 +32,7 @@ fn set_10_trees_1000() -> (PerfusionProblem, PerfusionSolution, TransportPlan) {
     (problem, flow, plan)
 }
 
-/// The cells upwind of each cell of `plan` ([`TransportPlan::upwind_flows`], on one thread), the
+/// The cells upwind of each cell of `plan` ([`PhasePlan::upwind_flows`], on one thread), the
 /// boundaries left out.
 fn upwind_cells(plan: &TransportPlan) -> Vec<Vec<usize>> {
     (on_one_thread(|| plan.upwind_flows()).into_iter())

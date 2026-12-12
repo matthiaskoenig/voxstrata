@@ -160,8 +160,8 @@ pub struct PartedSweep<'a> {
     node_phase: Vec<u8>,
     /// With the trees apart the wavefronts of each phase's cells (the inflow trees' nodes, the
     /// tissue, the draining trees' nodes) of the order with the trees apart (the plan's own,
-    /// [`TransportPlan::trees_apart`], else [`TreesApart::with_drains`]); empty with the trees in
-    /// the chain.
+    /// [`crate::transport::PhasePlan::trees_apart`], else [`TreesApart::with_drains`]); empty with
+    /// the trees in the chain.
     phase_fronts: Vec<Vec<Vec<u32>>>,
     /// The part of each tissue cell.
     part: Vec<u32>,
@@ -362,7 +362,7 @@ impl<'a> PartedSweep<'a> {
     /// amounts in fixed point.
     pub fn initial(&self) -> EmulatedState {
         let cells = self.plan.cells();
-        self.with_values(vec![self.round(self.plan.initial); cells])
+        self.with_values(vec![self.round(self.plan.lane.initial); cells])
     }
 
     /// The state of the values `u` (rounded as they are held), its amounts in fixed point in
@@ -513,7 +513,12 @@ impl<'a> PartedSweep<'a> {
         h: f64,
     ) -> Result<(EmulatedState, StepPasses), VoxelError> {
         let plan = self.plan;
-        let end: Vec<f64> = plan.boundaries.iter().map(|b| b.inflow.at(t + h)).collect();
+        let end: Vec<f64> = plan
+            .lane
+            .boundaries
+            .iter()
+            .map(|b| b.inflow.at(t + h))
+            .collect();
         let p = self.parts;
         let slots = self.slots();
         let cur: Vec<AtomicU64> = (0..slots).map(|_| AtomicU64::new(0)).collect();
@@ -765,7 +770,12 @@ impl<'a> PartedSweep<'a> {
         mut computed: impl FnMut(u32, usize),
     ) -> Result<StepPasses, VoxelError> {
         let plan = self.plan;
-        let end: Vec<f64> = plan.boundaries.iter().map(|b| b.inflow.at(t + h)).collect();
+        let end: Vec<f64> = plan
+            .lane
+            .boundaries
+            .iter()
+            .map(|b| b.inflow.at(t + h))
+            .collect();
         let p = self.parts;
         let whole = &next.u;
         // A pass of its own for the cut values at `t`, which no earlier step stamped.

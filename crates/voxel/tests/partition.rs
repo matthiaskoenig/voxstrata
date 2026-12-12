@@ -133,7 +133,7 @@ fn one_part_takes_one_pass() {
 }
 
 /// The crossings of `partition` by the test's own count over the upwind graph of `plan` in its
-/// order ([`TransportPlan::upwind_flows`]): the rule of [`count_crossings`].
+/// order ([`PhasePlan::upwind_flows`]): the rule of [`count_crossings`].
 fn crossings_of_plan(
     problem: &PerfusionProblem,
     plan: &TransportPlan,
