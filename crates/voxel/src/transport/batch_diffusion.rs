@@ -143,10 +143,10 @@ pub(crate) struct Applied {
 /// solution or the inflow concentration `inflow` of the link's boundary at the step's end; its
 /// value, written to `rows`, that amount over its storage. A tissue face's flux is given by one
 /// cell and taken by the other, so the amount changes only through the held links, whatever solved
-/// the system. A value below 0 (an approximate solution's, or one within the solve's tolerance) is set
-/// to 0 and counted, the amount it added summed per block of the cells in their order and the
-/// blocks in theirs: the same bits on any number of threads. Runs on the threads of the rayon
-/// pool it is called in.
+/// the system. A value below 0 (an approximate solution's, or one within the solve's tolerance) is
+/// set to 0 and counted, the amount it added summed per block of the cells in their order and the
+/// blocks in theirs: the same bits on any number of threads. Runs on the threads of the rayon pool
+/// it is called in.
 ///
 /// # Panics
 ///
