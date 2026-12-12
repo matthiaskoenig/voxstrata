@@ -43,7 +43,8 @@ jobs:
         with:
           node-version: 24
           # npm's cache (~/.npm), which the `npm ci --prefer-offline` of the packing scripts and
-          # of the build's kernels read first: a registry hiccup does not fail the job.
+          # the `npm install --prefer-offline` of the packed tarball in packed.test.mjs read
+          # first: a registry hiccup does not fail the job.
           cache: npm
           cache-dependency-path: |
             crates/contracts/npm/package-lock.json
@@ -62,9 +63,10 @@ jobs:
           rm "$archive"
           echo "WASI_SDK_PATH=$WASI_SDK_PATH" >> "$GITHUB_ENV"
       - name: Dependencies cache keys
-        # As the job wasm of ci.yml computes them on this image: the native key of the job check's
-        # Open MPI leg, the wasi key, sbmlsim-core's, and the key of the whole target directory
-        # the job wasm saves on main (which this job restores and never saves).
+        # As the step "Dependencies cache keys" of the job wasm of ci.yml computes them on this
+        # image, a copy of it: the native key of the job check's Open MPI leg, the wasi key,
+        # sbmlsim-core's, and the key of the whole target directory the job wasm saves on main
+        # (which this job restores and never saves). A change there goes here too.
         id: deps-key
         run: |
           . /etc/os-release

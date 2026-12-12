@@ -91,7 +91,15 @@ test("the_packed_wasm_runs_a_live_slab", { timeout: 900_000 }, () => {
     );
     execFileSync(
       "npm",
-      ["install", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error", resolve(tgz)],
+      [
+        "install",
+        "--prefer-offline",
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund",
+        "--loglevel=error",
+        resolve(tgz),
+      ],
       { cwd: project, stdio: ["ignore", "inherit", "inherit"] },
     );
     const artifactsUrl = new URL("./artifacts.mjs", import.meta.url).href;

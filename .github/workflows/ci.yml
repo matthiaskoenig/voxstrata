@@ -236,6 +236,8 @@ jobs:
       - name: Dependencies cache keys
         # The native key as the check job computes it on this image; the wasi key of the pinned
         # versions, the build scripts and the patches; sbmlsim-core's of its revision.
+        # packages.yml (the job contract here, and release.yml) derives the same four keys again,
+        # restoring this job's target directory under the target key: a change here goes there too.
         id: deps-key
         run: |
           . /etc/os-release

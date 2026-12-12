@@ -196,6 +196,7 @@ jobs:
     # The assets on the GitHub release of the tag, each with its sha256 (`sha256sum --check`
     # beside it). Nothing goes up unless every job above passed.
     name: release
+    # Task 11b of the split plan adds its notices check to these needs.
     needs: [versions, packages, showcase]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -211,7 +212,8 @@ jobs:
           name: showcase
           path: assets
       - name: Checksums
-        # The three assets of this version and nothing else; a .sha256 beside each.
+        # The three assets of this version and nothing else; a .sha256 beside each. Task 11b of
+        # the split plan adds the sources asset to this list (and to the files below).
         env:
           TAG: ${{ github.ref_name }}
         run: |
