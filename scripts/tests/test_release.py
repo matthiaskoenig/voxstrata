@@ -226,3 +226,115 @@ def test_cut_refuses_a_main_unlike_origin_or_a_tag_taken(tmp_path):
     refused(repo, "0.2.0", "v0.2.0")
     # The version it is at already.
     refused(repo, "0.1.1", "0.1.1")
+
+
+# Stand-ins for cargo and npm (cut.sh's step 2): each logs its arguments to $STUB_LOG, one line
+# per call, and changes a file the way the real tool would (a lock), so that the commit and the
+# rollback have something to take. STUB_FAIL=<tool> makes that tool fail after its change, and
+# STUB_SIGNAL="<tool> <signal>" makes it send the signal to cut.sh (its parent), as a Ctrl-C
+# (INT) or a kill (TERM) would.
+STUB = """#!/usr/bin/env bash
+echo "{tool} $*" >>"$STUB_LOG"
+echo "{tool} $*" >>"{lock}"
+read -r who signal <<<"${{STUB_SIGNAL:-}}"
+if [[ "$who" == {tool} ]]; then kill -"$signal" "$PPID"; sleep 1; fi
+if [[ "${{STUB_FAIL:-}}" == {tool} ]]; then echo "{tool}: failed" >&2; exit 1; fi
+exit 0
+"""
+
+
+def released_repository(tmp_path):
+    """A repository on main at 0.1.1 with an origin, and stand-ins for cargo and npm."""
+    origin = tmp_path / "origin.git"
+    repo = repository(tmp_path / "repo")
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    git(repo, "remote", "add", "origin", str(origin))
+    git(repo, "push", "-q", "origin", "main")
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    for tool, lock in [("cargo", "Cargo.lock"), ("npm", "wasm/js/package-lock.json")]:
+        path = stubs / tool
+        path.write_text(STUB.format(tool=tool, lock=repo / lock))
+        path.chmod(0o755)
+    return repo, origin, stubs
+
+
+def cut_with_stubs(repo, stubs, version, **env):
+    env = {
+        **os.environ,
+        **GIT_ENV,
+        "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+        "STUB_LOG": str(stubs / "calls.log"),
+        **env,
+    }
+    return subprocess.run(
+        ["bash", str(repo / "scripts/release/cut.sh"), version],
+        cwd=repo,
+        check=False,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+
+def test_cut_commits_and_tags_a_release_and_pushes_nothing(tmp_path):
+    repo, origin, stubs = released_repository(tmp_path)
+    start = git(repo, "rev-parse", "HEAD")
+    result = cut_with_stubs(repo, stubs, "0.2.0-rc.1")
+    assert result.returncode == 0, result.stdout + result.stderr
+    # The versions, the three Cargo locks and the two npm locks, in that order.
+    calls = (stubs / "calls.log").read_text().splitlines()
+    assert calls == [
+        "cargo update --quiet --workspace",
+        "cargo update --quiet --workspace --manifest-path crates/voxstrata-wasm/Cargo.toml",
+        "cargo update --quiet --workspace --manifest-path wasm/host/Cargo.toml",
+        *(
+            f"npm install --prefix {d} --package-lock-only --ignore-scripts --no-audit"
+            " --no-fund --loglevel=error"
+            for d in ["wasm/js", "crates/contracts/npm"]
+        ),
+    ]
+    # One commit on main with every change, and the annotated tag on it.
+    assert git(repo, "rev-parse", "HEAD~1") == start
+    assert git(repo, "log", "-1", "--format=%s") == "release: v0.2.0-rc.1"
+    assert git(repo, "cat-file", "-t", "v0.2.0-rc.1") == "tag"
+    assert git(repo, "rev-parse", "v0.2.0-rc.1^{commit}") == git(
+        repo, "rev-parse", "HEAD"
+    )
+    assert git(repo, "status", "--porcelain", "--untracked-files=all") == ""
+    changed = set(git(repo, "diff", "--name-only", "HEAD~1").splitlines())
+    assert changed == set(VERSION_FILES) | {"Cargo.lock", "wasm/js/package-lock.json"}
+    for rel in VERSION_FILES:
+        assert read_version(repo, rel) == "0.2.0-rc.1", rel
+    # It prints the push and the dist-tag, and pushes nothing.
+    assert "git push origin main v0.2.0-rc.1" in result.stdout
+    assert "npm dist-tag next" in result.stdout
+    assert git(origin, "rev-parse", "main") == start
+    assert git(origin, "tag") == ""
+
+
+@pytest.mark.parametrize(
+    "env, status, words",
+    [
+        ({"STUB_FAIL": "npm"}, 1, "failed (exit 1)"),
+        ({"STUB_FAIL": "cargo"}, 1, "failed (exit 1)"),
+        ({"STUB_SIGNAL": "cargo TERM"}, 143, "SIGTERM"),
+        ({"STUB_SIGNAL": "npm TERM"}, 143, "SIGTERM"),
+        ({"STUB_SIGNAL": "npm INT"}, 130, "SIGINT"),
+    ],
+)
+def test_cut_rolls_back_on_a_failure_or_a_signal(tmp_path, env, status, words):
+    repo, origin, stubs = released_repository(tmp_path)
+    start = git(repo, "rev-parse", "HEAD")
+    result = cut_with_stubs(repo, stubs, "0.2.0", **env)
+    assert result.returncode == status, result.stdout + result.stderr
+    assert words in result.stderr
+    assert f"main goes back to {start}" in result.stderr
+    # main where it was, the tree clean (the stand-ins' changes gone), no tag, nothing pushed.
+    assert git(repo, "rev-parse", "HEAD") == start
+    assert git(repo, "status", "--porcelain", "--untracked-files=all") == ""
+    assert git(repo, "tag") == ""
+    for rel in VERSION_FILES:
+        assert read_version(repo, rel) == "0.1.1", rel
+    assert git(origin, "rev-parse", "main") == start

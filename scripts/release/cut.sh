@@ -15,7 +15,8 @@
 #
 # It never pushes: it prints the push for the controller, and the npm dist-tag the release
 # workflow gives the packages (next for a prerelease). Any failure after 1 resets main to where
-# it was and deletes the tag, and exits 1. Who cuts which release: docs/development.md#releases.
+# it was and deletes the tag, and exits 1; so does a SIGINT (Ctrl-C) or a SIGTERM, which then
+# exits 130 or 143. Who cuts which release: docs/development.md#releases.
 set -eEuo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -53,16 +54,21 @@ for tool in cargo npm; do
 done
 
 start=$(git rev-parse HEAD)
+# rollback <exit status> [<signal>]: main back to where it was, the tag gone. A second signal
+# while it runs is ignored, so that the rollback itself is never cut short.
 rollback() {
-  local status=$?
+  local status=$? code=$1 cause=${2:-}
   trap - ERR
-  echo "cut.sh: failed (exit $status): main goes back to $start" >&2
+  trap '' INT TERM
+  echo "cut.sh: failed (${cause:-exit $status}): main goes back to $start" >&2
   git reset --quiet --hard "$start"
   git clean --quiet -fd
   git tag -d "$tag" >/dev/null 2>&1 || true
-  exit 1
+  exit "$code"
 }
-trap rollback ERR
+trap 'rollback 1' ERR
+trap 'rollback 130 SIGINT' INT
+trap 'rollback 143 SIGTERM' TERM
 
 echo "==> versions"
 "${VERSIONS[@]}" set "$version"
@@ -81,7 +87,7 @@ git add --all
 git status --short
 git commit --quiet -m "release: $tag"
 git tag -a "$tag" -m "voxstrata $tag"
-trap - ERR
+trap - ERR INT TERM
 
 echo "==> cut $tag at $(git rev-parse --short HEAD) (npm dist-tag $npm_tag); push it with:"
 echo "git push origin main $tag"
