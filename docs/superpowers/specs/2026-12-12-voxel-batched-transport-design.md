@@ -88,10 +88,11 @@ Task 9 (the mid-size fronts), whose levers are layout levers that must hold for 
    `/datam2/workspaces/slidesim-liver-scale/diffusion.md`. So the diffusion is batched behind a
    solver interface whose winner can replace the CG without touching the layout, the set of
    fields that diffuse and their grouping by \(d\) are explicit, and nothing outside the CG's own
-   implementation depends on its global reductions. **The solver's choice is pending the spike.**
+   implementation depends on its global reductions. The spike has reported; item 16 settles the
+   method.
 10. **(decided, Ruling B-a) The memory rule** becomes "40 bytes per voxel per advective phase, plus
     16 per field, plus the diffusion method's scratch per lane of a diffusion tile" (single
-    precision; one field by Jacobi stays exactly 64). The old rule's docs and tests move with it.
+    precision; one field by the sweeps stays exactly 64). The old rule's docs and tests move with it.
 11. **(decided, Ruling B-b) Where the gates run.** The 40-field gates at 200 um (set 10) and the
     K = 8 gates at 100 um run on hu-hpc's 80 GB cards (A100 or H100) through Slurm; the K = 1
     gates keep the RTX 4090 of hu-gpu, for continuity with every earlier measurement.
@@ -112,12 +113,23 @@ Task 9 (the mid-size fronts), whose levers are layout levers that must hold for 
     documented.
 15. **(decided, Ruling B-f) The TPM gate covers the shipped models only**: SPT, and gadoxetate with
     bile. The other TPM models are reported by the lobule track when they land.
+16. **(decided by the user, 2026-12-12) The diffusion drops the conjugate gradient.** Today's
+    preconditioned CG is replaced by a fixed single V-cycle (no CG, no global dot product), and,
+    for the classes of a small diffusion number, by a fixed number of smoothing sweeps ("The
+    implicit diffusion"). The results change, so the change ships with its own accuracy gate and
+    its pins are taken again. Evidence: the diffusion spike (`diffusion.md`: one V-cycle 0.311 /
+    0.273 ns per voxel, field and step at K = 1 / 40 and \(\kappa\) 4.5, against the PCG's 0.985 /
+    0.842, within 0.7 % of the exact backward Euler step) and Task 1's spike (the batched PCG
+    reaches only 1.65 times). No path of the CG is kept. Dropping the diffusion where upwind
+    smearing exceeds it, the space of Disse as a local exchange and the splitting of the
+    diffusion around the sweep are the separate design of `feat/voxel-disse-exchange`; the
+    interface and the diffusion classes stay as they are so that they plug in.
 
 ### What this design takes from the cost model
 
 | Finding (cost-model.md) | Taken? | How |
 | --- | --- | --- |
-| 1. The implicit diffusion is 86 % of the GPU time at 10 um (85 fields, V-cycle CG at a diffusion number of 4.5); batching it is the bigger lever | **Yes** | The diffusion is batched in this project, with its own gate and PR (B3), behind a solver interface whose method is pending the diffusion spike (Decided 9). The batched CG's expected gain is lower than the sweep's at the fine level, which stores no coefficient, and higher in the V-cycle's coarse levels, which do: "The implicit diffusion" says why and how much |
+| 1. The implicit diffusion is 86 % of the GPU time at 10 um (85 fields, V-cycle CG at a diffusion number of 4.5); batching it is the bigger lever | **Yes** | The diffusion is batched in this project, with its own gates and tasks, behind a solver interface; the method is fixed sweeps or one V-cycle without CG (Decided 16), three times cheaper than the PCG per field at \(\kappa\) 4.5: "The implicit diffusion" gives the numbers |
 | 2. A thread per (cell, field) costs 0.042 ns per cell and field: 2.4 times below a single-field sweep, 8.4 times below one thread looping over 40 fields | **Yes** | It is the same mapping as architectures.md's `[slot][K]` benchmark: a thread per (cell, field), the fields of a cell contiguous. Both benchmarks measured it; they agree |
 | 3. The diffusion's arrays span the bounding box, 58 % of the memory at 10 um (the liver fills 38 % of its box); allocating only occupied bricks is a prerequisite | **No, a follow-up** | **(decided, Ruling B-c)** Sparse bricks are a project of their own, right after this one and before the 10 um liver. Reasons: they change the voxel order of the diffusion and of the multigrid (whose kernels the perfusion shares), of the output's pyramid and of the observation, none of which depends on K; the shipped studies fill 75 to 91 % of their boxes, so sparse bricks gain at most 1.33 times on this project's gates; and this layout puts K innermost, so sparse bricks change only the outer index (voxel to occupied voxel), nothing of the batching |
 | 4. A front costs about 2 us, flat from 1 to 40 fields | **Yes** | It is why one chain carries every lane of a batch, and why K is tiled into separate chains only past what the L2 holds ("Tiles of K") |
@@ -165,12 +177,11 @@ The sweep is what decides the layout; the diffusion follows it.
 | **C. Fused field pairs, or one thread looping over K** | A thread per cell computing 2 (or K) fields, the fields interleaved | Measured (cost model 2.2): one thread looping over K costs 13.9 ns at K = 40, 8.4 times the lanes (the interleaved loop thrashes the L1 above K = 8); at K = 2 0.099 against the lanes' 0.099 at K = 1 and 0.049 at K = 4. Pairs need a kernel per pairing, twice the registers and padding for odd K | Rejected |
 | **D. Field-major `[K][slot]`, K in the launch's grid** | Today's layout per field, one launch per front covering all K | Not measured. One launch per front for all fields (the latency floor shared), but every lane re-reads its cell's operator (K times the bytes, no broadcast), and the neighbours' gathers stay scattered per field | Rejected: shares the latency, not the bytes |
 
-For the diffusion: **one batched solve behind a solver interface** is picked; which solver fills
-it is pending the diffusion spike (Decided 9). Until the spike decides, the interface's first
-implementation is today's preconditioned CG as **K independent conjugate gradients sharing each
-pass** (each field's iterate, scalars and stop rule its own; the stencil's decode, the
-coefficient lookups, the launches and the host's reads shared). Block CG is rejected (it changes
-the bits); the fields' solves one after the other is today's and is replaced.
+For the diffusion: **one batched solve behind a solver interface**, filled by reduction-free
+methods of a fixed work per step (Decided 16): smoothing sweeps for small diffusion numbers, one
+V-cycle above. The K independent CGs of this design's first version (measured at 1.65 times by
+Task 1) and block CG (it mixes the fields' iterates) are dropped; the fields' solves one after the
+other is today's and is replaced.
 
 ## Design
 
@@ -302,12 +313,11 @@ B \le 40 + 16\,F + 8\,F_J + 16\,F_V \quad \text{bytes per voxel,}
   output's levels, the staged rows of two fronts;
 - 16 per field: its two values (per voxel where it diffuses) and its amount, its share of a part's
   links' sums;
-- the diffusion method's scratch per lane of the largest diffusion tile: for the batched CG 8 by
-  Jacobi (its residual and direction) and 16 by the V-cycle (and its preconditioned residual and
-  coarse levels); a method the spike picks states its own, which the rule then names (\(8 F_J +
+- the diffusion method's scratch per lane of the largest diffusion tile: 8 for the sweeps (the
+  residual and the correction) and 16 for the V-cycle (and its coarse levels' vectors); a method the spike picks states its own, which the rule then names (\(8 F_J +
   16 F_V\) becomes \(s_m F_D\) for its scratch \(s_m\)).
 
-One field diffusing by Jacobi gives 40 + 16 + 8 = 64: today's rule, unchanged for every shipped
+One field diffusing by the sweeps gives 40 + 16 + 8 = 64: today's rule, unchanged for every shipped
 blood-only study. The compact table stays the opportunistic way it is (taken where it leaves a
 tenth of the card free). Runs with the bile phase keep a measured budget of their own, as the
 scale design ruled, now reported with these terms. The cells' budget (30 bytes per voxel of
@@ -317,7 +327,7 @@ terms from the study before the perfusion and picks the largest diffusion tile K
 tenth of the card free; a run that does not fit at KD = 1 is refused naming the fields, the bytes
 and the card.
 
-What it means at the targets: 40 fields that all diffuse by Jacobi in tiles of 8 need 40 + 640 +
+What it means at the targets: 40 fields that all diffuse by the sweeps in tiles of 8 need 40 + 640 +
 64 = 744 bytes per voxel: 18.6 GB at 200 um (2.5e7 voxels, one RTX 4090) and 149 GB at 100 um
 (2e8 voxels, no card). The i64 amount is half of the 16; the architectures' i32-per-value amount
 with an i64 per brick would take the field to 12 bytes, but it changes the fixed point's contract
@@ -432,9 +442,8 @@ registers and read 32 bytes of a row per voxel.
 
 This is the bigger lever at 10 um (cost model, finding 1) and is built as a first-class part of
 the project. All the fields that diffuse are solved together, as one vectorised solution
-(Decided 9). Which method solves them is **pending the diffusion spike**; this section fixes
-what does not depend on the method: the set of fields that diffuse, their classes, the layout,
-the application of the solution and the interface a method fills.
+(Decided 9). This section fixes the set of fields that diffuse, their classes, the layout, the
+application of the solution, the interface, and the methods the user decided (Decided 16).
 
 **The diffusion set and its classes.** **(call)** A batch holds, built once when it is planned
 and named in the summary:
@@ -450,8 +459,8 @@ and named in the summary:
   are contiguous in the batch's lane order (the batch orders its fields so, and lobule instances
   later repeat that order), so a class is a contiguous range of a row;
 - its **diffusion tiles**: consecutive lanes of one class, at most KD of them, solved together,
-  sharing one scratch. Reason for classes over single lanes: a method's precomputed data (CG's
-  coarse coefficients, LOD/ADI's line factors, RKL2's stage count from the spectral radius) is per
+  sharing one scratch. Reason for classes over single lanes: a method's precomputed data (the
+  V-cycle's coarse coefficients and its choice by \(\kappa\), LOD/ADI's line factors, RKL2's stage count from the spectral radius) is per
   operator, and two lanes of equal \((\text{porosity}, d)\) have the same operator to the bit.
 
 **Layout (any method).** The iterate lives in the batch's start buffer, `[voxel][K]` where any
@@ -459,7 +468,7 @@ lane diffuses (as today per field): the method reads the sweep's values there an
 solution there. A method's scratch is `[voxel][KD]` for one tile, reused by the batch's tiles one
 after the other, sized by the method (`scratch_bytes_per_voxel_and_lane`) and counted by the
 memory rule. **(call)** KD is the largest of 1, 2, 4, 8, 16 and the tile's lanes that fits the
-memory rule, at most 16, the default set by B0. Reasons: past 8 to 16 lanes the shared work is a
+memory rule, at most 16, the default set by B0. A tile holds lanes of one method. Reasons: past 8 to 16 lanes the shared work is a
 small share of a pass; the scratch grows with KD; and KD changes no lane's bits, so the memory
 check may lower it freely.
 
@@ -469,65 +478,122 @@ face's flux of lane \(k\) is \(\text{rint}(k_k D_{f,k} (x_c - x_n))\) in single 
 flux in double), given by one cell and taken by the other, a held link's units booked into its
 boundary face's totals, a value moved by its units over its storage. Reason: this is what keeps
 the balance exact (Decided 2) whatever solves the system, and it holds for line solves, super time
-steps and multirate steps as for the CG.
+steps and multirate steps as for the sweeps and the V-cycle.
 
-**The interface.** **(call)** A trait on the CPU and the device alike:
+**The interface.** **(call)** One trait per backend with the same three methods (Ruling B-g:
+`BatchDiffusion` on the CPU, `DeviceBatchDiffusion` on the device, their rows differing in type):
 
 ```text
 trait BatchDiffusion {
-    // once per class and step length: tables, factors, coarse levels, stage counts
+    // once per class and step length: tables, coarse levels, the method by the class's kappa
     fn prepare(&mut self, class: &DiffusionClass, dt: f64) -> Result<..>;
     // one tile: the lanes `tile` of the batch's iterate, from the sweep's values to the
-    // solution at the step's end, in place; per-lane statistics out (iterations, stages)
-    fn solve(&mut self, tile: Tile, iterate: RowsMut<'_>, scratch: &mut Scratch) -> Result<TileStats>;
+    // solution at the step's end, in place; per-lane statistics out (the method's fixed count)
+    fn solve(&mut self, tile: Tile, iterate: RowsMut<'_>) -> Result<TileStats>;
     fn scratch_bytes_per_voxel_and_lane(&self) -> f64;
 }
 ```
 
 The interface asks nothing of a global reduction: no dot product, norm or host read is part of
-it. A method that needs them (the CG) keeps them inside its `solve`; a method without them
-(LOD/ADI line solves with precomputed factors, RKL2 with a stage count fixed per class and step)
-has none. The summary's per-field `diffusion` record holds the method's name and its own
-statistics (for the CG the preconditioner and the iterations, for others their stages or sweeps).
+it, and the decided methods below take none. The separate design of `feat/voxel-disse-exchange`
+(no spatial diffusion where upwind smearing exceeds \(d\), the space of Disse as a local exchange,
+the splitting of the diffusion around the sweep) plugs into this interface and the diffusion set
+and classes as they are; this project builds none of it.
 
-**The first implementation: today's CG, batched.** Until the spike decides, `BatchDiffusion` is
-implemented by today's preconditioned CG as **K independent conjugate gradients in one pass each,
-not block CG**:
+**The methods (decided, item 16): fixed sweeps or one V-cycle, no conjugate gradient.** The
+user replaced today's preconditioned CG by reduction-free methods of a fixed work per step. Both
+solve the correction equation from the sweep's values \(x_0 = u'\): the residual
+\(r = b - A x_0\), a correction \(z\) from 0, \(x = x_0 + z\), then the application in flux form.
 
-- Each lane keeps its own scalars (alpha, beta, the norms) in double on the host, its own stop
-  rule (the relative residual 1e-12 in double and 1e-6 in single, the true residual's restarts),
-  its own iteration count, its own preconditioner by its own diffusion number (Jacobi up to
-  `KAPPA_VCYCLE`, else one V-cycle; a tile holds one preconditioner, so a class whose lanes
-  differ in step length would split, which equal steps never do).
-- A pass computes every lane still iterating; a lane that has converged is masked: it reads and
-  writes nothing, so its values are those of a solve that stopped there. Every dot product is
-  summed per lane in today's brick shape (a warp per brick, lane j over voxels j, j + 32, ..., the
-  lanes merged in order, the bricks in the fixed tree), so each lane's scalars, iterations and
-  values are today's to the bit. A lane's decision to stop reads its own sums only; how many other
-  lanes share the tile changes no lane's bits.
-- The passes, batched: the first iterate (a thread per (slot, lane)), the first pass (the true
-  residual, the direction and the four sums), the update fused with the next sums, the direction,
-  `p . A p`; the V-cycle's half sweeps, restriction, prolongation and coarsest solve on `[cell][KD]`
-  vectors with the class's coarse coefficients, the perfusion's kernels compiled with `LANES = KD`.
-  The application's pass of today (64 slots in flight per thread) becomes 64 / KD cells of KD
-  lanes.
+- **Sweeps** (`Sweeps(n)`): \(n\) red-black Gauss-Seidel sweeps of the fine level (each a red
+  half sweep then a black one), the tissue multigrid's own smoother, for a class whose diffusion
+  number \(\kappa\) (the engine's: \(\Delta t \max_c \sum_f D_f / S_c\) over the class's cells) is
+  at most `KAPPA_VCYCLE`: \(n = 2\) up to `KAPPA_TWO_SWEEPS` = 0.15, else \(n = 3\).
+- **One V-cycle** (`VCycle`): one V-cycle of today's tissue multigrid (red-black Gauss-Seidel 2 + 2
+  per level, the re-discretised coarse faces, the coarsest solve) above `KAPPA_VCYCLE`, which
+  moves from 1.0 to **0.6**.
 
-**Expected gain of the batched CG** (to be measured in B0): the fine level stores no coefficient,
-so a Jacobi pass at 100 um moves some 16 to 20 bytes per voxel per lane and shares about 8 (the
-decode, the samples, the slot) plus a launch and a host read per pass: 1.3 to 2 times per field
-at KD = 8. A V-cycle pass also shares the class's coarse coefficients: 2 to 3 times at KD = 8.
-That is below the sweep's ratio; it is still the larger absolute saving where the diffusion is
-86 % of the time. A method without iterations or global reductions (the spike's LOD/ADI) would
-share its factors per class the same way and drop the host's round trips altogether, which is why
-the interface leaves them inside the method.
+**(call) The rule, from numbers.** The diffusion spike (`diffusion.md`, section 3) measured one
+V-cycle against the PCG at \(\kappa\) 4.5 and 1.1; the sweeps below were measured for this design
+on 2026-12-12 with a copy of the spike's bench given a smoother-only method (one RTX 4090 of
+hu-gpu, single, the spike's geometry; accuracy on 96^3 over 4 steps, smooth field with a front;
+the bench's \(\kappa\) is a full voxel's, the engine's the largest over the cells, about 1.7 times
+it). The error against the exact implicit step, L2 over the L2 of the 4 steps' change (2e-5 to
+8e-5 is single precision's floor; the last column is backward Euler's own error against the
+exact solution, for scale):
 
-**When the spike decides.** A winner other than the CG is a change of the scheme: its results
-differ from today's beyond rounding, so it is not held to today's bits (Decided 2 binds this
-project's batching, which is bit-neutral). **(call)** It comes as its own change on top of this
-layout, with its own accuracy gate against the CG on the shipped studies and its own pins; the
-batching's bit-identity tests keep running with the CG as the reference implementation of the
-interface until the CG is removed. Reason: it separates "the batching changed nothing" from "the
-method changed the answer", each with its own evidence.
+| \(\kappa\) full voxel (engine's) | 2 sweeps | 3 sweeps | 4 sweeps | one V-cycle | BE against exact |
+| --- | --- | --- | --- | --- | --- |
+| 0.022 (0.04) | 8.3e-5 | 8.3e-5 | 8.3e-5 | 8.3e-5 | 1.2 % |
+| 0.088 (0.15) | 2.1e-5 | 2.0e-5 | 2.0e-5 | 2.0e-5 | 3.7 % |
+| 0.35 (about 0.6) | 7.3e-4 | 3.8e-5 | 5.5e-6 | 6.4e-6 | 6.1 % |
+| 1.0 (about 1.7) | 1.1e-2 | 2.2e-3 | 4.7e-4 | 3.1e-4 | 4.7 % |
+| 4.5 (7.6) | 1.6e-1 | 7.8e-2 | 4.2e-2 | 6.7e-3 | 4.7 % |
+
+The cost, ns per grid voxel, field and step, single, the flux form's application included:
+
+| Method | K = 1 | K = 8 | K = 40 |
+| --- | --- | --- | --- |
+| 2 sweeps (\(\kappa\) 0.088) | 0.169 | 0.141 | 0.163 |
+| 3 sweeps | 0.209 | 0.173 | 0.194 |
+| one V-cycle (any \(\kappa\)) | 0.311 to 0.319 | 0.249 to 0.250 | 0.273 to 0.274 |
+| the bench's PCG with a V-cycle, \(\kappa\) 4.5 (3 iterations) | 0.985 | 0.777 | 0.842 |
+| today's engine, PCG by Jacobi, set 1000 trees at 100 um (\(\kappa\) 0.088, 1.06 iterations) | 0.195 (39 ms of a step over 2e8 voxels) | | |
+
+Reading: up to the engine's \(\kappa\) 0.6, two or three sweeps are as close to the exact step as a
+V-cycle (at single's floor) for 55 to 65 % of its cost, which keeps the shipped vessel studies
+(\(\kappa\) 0.0008 to 0.088) at today's cost or below; from about 1 the sweeps need four or more
+and stay further off than one V-cycle, and at 4.5 they fail. Batching helps the fixed methods
+(0.31 to 0.25 for the V-cycle at K = 8) about as it helped the PCG, but from a base three times
+lower; Task 1's spike found the batched PCG at 1.65 times, which the user's decision supersedes.
+
+**Positivity.** Neither method guarantees it (an approximate solution in flux form); a value below
+0 after the application is set to 0 and counted, in single the amount kept, as today.
+
+**The bits change, by decision.** The diffusing lanes' results differ from today's beyond
+rounding (by the errors above); the still lanes' (\(d = 0\)) and every bit of the batching do not.
+What moves: every pin of a diffusing field (the batch pins of the diffusing cases and runs,
+`SWEEP_TREES_400_FLOAT_BITS`, the trees' state hash at 1000 um, the extracts of
+`testdata/voxels/sweep/` held to 1e-12) and the CPU's own double results; what holds: the CPU's
+double equal to the device's double bit for bit (both run the same method, operation for
+operation), the fixed-point balance exactly 0 (the application is the flux form, unchanged), the
+batched lanes equal to each lane alone, the same bits on any threads, KT, KD and card. **(call)**
+The pins are taken again once, in the task that swaps the method, after its accuracy gate has
+passed: the capture of the pins runs on that commit's code, each changed constant's comment keeps
+its old value and the reason, the extracts are written again by the writer that made them, and the
+pins of still lanes and the storage pin must come out unchanged (a check of the capture). Reason:
+one re-pin with its evidence, rather than pins that drift over several commits.
+
+**(call) The accuracy gate.** Against the exact implicit step: the same run with each step's
+system solved by 30 V-cycles (a reference method behind the interface, test-only, itself
+reduction-free; 30 and 40 cycles agree to 1e-12 in double, a check of its own), on the shipped
+studies: set 10 trees and beads at 1000 and 400 um, gadoxetate with bile at 1000 um, the SPT
+lobule's mapped study, in double on the CPU; and on the device in single set 1000 trees at
+100 um and gadoxetate with bile at 100 um. At every output time and for every field:
+
+- the largest difference over the voxels at most **1e-3** of the field's peak where its class
+  takes sweeps, at most **1e-2** where it takes the V-cycle;
+- every total (the amounts, each tag's inflow and outflow, the excreted bile) within **1e-3**
+  relative.
+
+Reasons: the per-step errors measured above (at most 4e-5 of a step's change for the sweeps up to
+0.6, at most 6.7e-3 for the V-cycle at 4.5), with a margin for the run's accumulation, which the
+contracting backward Euler bounds; the totals are booked in flux form and follow the field. A miss
+stops for a ruling; two V-cycles (2.4e-4 at \(\kappa\) 4.5, 0.59 ns) are the named fallback for a
+class that misses. The transport's accuracy gates of today ("Accuracy and the default step": 3 %
+time error, the frozen extracts' agreement, the order) still hold and are measured again. **The
+comparison with the finite elements on the 2D SPT lobule** (cells P, blood P, P out, cells S and
+T at 1800 s against refinement 1) **is reported, not gated.**
+
+**(call) The speed gates**, from the measured ratios, per field and step of the diffusion, against
+today's PCG on the same harness:
+
+- V-cycle classes: at K = 1 at least **2.5 times** less than today's PCG (measured 3.2 at
+  \(\kappa\) 4.5); at K = 8 and 40 per field at least **3 times** less than today's K = 1
+  (measured 4.0 and 3.6);
+- sweep classes: at K = 1 **no slower** than today (set 1000 trees at 100 um, the diffusion's 39 ms
+  of a step; measured 0.169 against 0.195 ns); at K = 8 per field at least **1.25 times** less
+  than today's K = 1 (0.141 against 0.195).
 
 ### Room for DRIVEN
 
@@ -597,8 +663,8 @@ its checkpoint and restore the batch's.
   porosity, \(d\) and field ids), `dt`, `steps`, `depth`, `order`, `well_links`, `passes` (of a partitioned
   sweep) and `timings` (plan, steps, output: wall times are the batch's, not a field's). Each
   `transport[]` entry keeps what is the field's own: `field`, `phase`, `batch` (its index),
-  `diffusion` (its diffusion number, its class, the method and the method's own statistics: for
-  the CG the preconditioner and the iterations), `courant` (its porosity's),
+  `diffusion` (its diffusion number, its class and its method: `sweeps` with their count, or
+  `v_cycle`; `VoxelPreconditioner` and the iteration counts go), `courant` (its porosity's),
   `residual`; it loses `dt`, `steps`, `depth`, `well_links`, `order` and `timings`, which move to
   its batch. The consumers move with it: the viewer's About panel, the provenance record, the
   CLI's summary lines, `docs/usage.md` and every test reading `summary.json`. The schema file is
@@ -628,9 +694,9 @@ emulation, `f32` and `i64`) rows, vectorised by the compiler.
   reassociates nor contracts floating point, so a vectorised loop over independent lanes keeps
   every lane's operations and bits; no `unsafe` SIMD and no unstable `std::simd`. Rows are slices
   of `[f64]` of length K, in chunks of 4 or 8 for the vectoriser.
-- The diffusion on the CPU implements the same `BatchDiffusion` interface; its first
-  implementation, the CG, takes the K independent solves with lane masks and per-lane sums in
-  today's blocks of 4096 entries.
+- The diffusion on the CPU implements `BatchDiffusion` with the same sweeps and V-cycle as the
+  device, operation for operation, over `[voxel][K]` rows (until the method swaps, PR 1 keeps
+  today's CG behind the interface, bit for bit with today).
 - The pass loop, the emulation of the partitions in single (`f32` and `i64` per lane, the device's
   bits) and the booking follow the same rows.
 - The CPU stays the device's reference: every function of the sweep is written once, generic over
@@ -652,9 +718,11 @@ All on hu-gpu, one free card per CUDA test, plain and with `SLIDESIM_POISON_FREE
    are taken again from that main before the branch's code is rebased (Ruling B-d).
 2. **Batched equals alone, per field.** The same studies batched (K = 6 and K = 2), on the CPU in
    double and on the device in double and single: every lane's values, amounts, totals, balance
-   and diffusion iterations equal its pinned single-field run's, bit for bit; the same for KT in
+   and diffusion statistics equal its pinned single-field run's, bit for bit; the same for KT in
    {1, 3, K} and KD in {1, 2, K} (a property of each lane alone, checked rather than assumed).
-3. **CPU equals device in double**, per lane, the iterations included.
+3. **CPU equals device in double**, per lane, the diffusion's statistics included. The pins of
+   the diffusing lanes are taken again once, when the method swaps ("The implicit diffusion"),
+   after its accuracy gate.
 4. **Threads and cards.** The CPU on 1, 8 and 32 threads; the device on two cards of hu-gpu; and a
    gate run comparing the hashes on an RTX 4090 (hu-gpu) and an A100 or H100 (hu-hpc, Slurm).
 5. **Balance.** In single the fixed-point balance of every lane is exactly 0 in i128 after every
@@ -675,7 +743,7 @@ All on hu-gpu, one free card per CUDA test, plain and with `SLIDESIM_POISON_FREE
     the sweep's bits; lanes of equal \((\text{porosity}, d)\) fall in one class and share its
     prepared data; a test-only method behind `BatchDiffusion` (a fixed number of Jacobi sweeps, no
     reduction at all) runs a batch and closes the fixed-point balance exactly, so the interface
-    and the application in flux form hold without the CG's reductions.
+    and the application in flux form hold without any reduction.
 12. **Memory.** The rule's test replaces the 64-byte one: set 10 trees at 200 um walking the bins
     with K = 1 (at most 64, three granules of margin as today), K = 4 and K = 16 within the rule.
 
@@ -694,9 +762,10 @@ mode.
 | Set 1000 trees at 100 um, table, RTX 4090, the step | 1 | 89.2 ms | **at most 80 ms** (Ruling S9-a, Task 8) | 80 ms: the mid-size fronts' 32 ms per-cell term brought to their memory traffic at 72 % of the card; the record and the two rounds are what Task 8 points to |
 | The same, 300 s end to end | 1 | 182 s (main) | at most 120 s (the scale design's target, recorded as a target under its rule N4) | |
 | The same, peak bytes per voxel walking the bins | 1 | 62.2 | at most 64 | |
-| Synthetic, set 10 beads at 200 um (2.5e7 voxels, 4700 fronts), all lanes diffusing by Jacobi, A100 80 GB or H100 (Slurm): the sweep per field | 8 / 40 | K passes | at most 1/4 / **1/10** of K = 1's | 10 to 25 times at K = 40: the latency regime's 16.7 times (cost model, 10 000 fronts of 2000 cells) and 26 times (architectures, 21.9M cells); the engine's per-value bytes are heavier, hence the floor of 10 |
-| The same: the diffusion per field, batched CG | 8 | K solves | at least 1.5 times less (Jacobi), set by B0; a method the spike picks brings its own gate | 1.3 to 2 times ("Expected gain") |
-| The same, a V-cycle variant (diffusion number about 5, one class), batched CG | 8 | K solves | at least 2 times less, set by B0 | 2 to 3 times |
+| Synthetic, set 10 beads at 200 um (2.5e7 voxels, 4700 fronts), all lanes diffusing by two sweeps, A100 80 GB or H100 (Slurm): the sweep per field | 8 / 40 | K passes | at most 1/4 / **1/10** of K = 1's | 10 to 25 times at K = 40: the latency regime's 16.7 times (cost model, 10 000 fronts of 2000 cells) and 26 times (architectures, 21.9M cells); the engine's per-value bytes are heavier, hence the floor of 10 |
+| The same: the diffusion per field (sweep classes) | 1 / 8 | today's PCG by Jacobi at K = 1 | K = 1 no slower; K = 8 at least 1.25 times less | 0.169 and 0.141 against 0.195 ns |
+| The same, a V-cycle variant (diffusion number about 5, one class) | 1 / 8 / 40 | today's PCG at K = 1 | at least 2.5 times less at K = 1, 3 times per field at K = 8 and 40 | 3.2, 4.0 and 3.6 (the spike) |
+| The diffusion's accuracy against the exact implicit step ("The implicit diffusion") | | | the largest difference at most 1e-3 of the peak (sweeps) or 1e-2 (V-cycle), totals within 1e-3 | the spike's 4e-5 and 6.7e-3 per step |
 | The same: the whole transport step per field | 40 | K steps | at most 1/5 of K = 1's | from the two rows above |
 | Synthetic, set 10 beads at 100 um (2e8 voxels, 12 690 fronts), A100 80 GB or H100 (Slurm); the interim for set 1000 trees at 100 um, whose trees-mode gate moves to the delay-trees project | 8 | K passes | the sweep per field at most 1/3 of K = 1's | the 87.4M chain measured 3.6 times at K = 4 and 13 times at K = 40 per value |
 | SPT lobule (2D, S and P, d 700, V-cycle), the mapped study, device | 2 | 2 passes | transport phase at most 0.7 of today's | the sweep about 2 times per field (latency-bound fronts), the diffusion 1.3 to 1.8 |
@@ -713,10 +782,10 @@ about 46 GB, K = 40 at 200 um about 18.6 GB.
 
 ### Risks
 
-1. **The batched CG gains less than hoped.** The fine level stores no coefficient, so a Jacobi pass
-   shares only the decode, the launches and the host's reads. Mitigation: B0 measures it before
-   the layout is built; the gate is set from it; sparse bricks and fewer iterations are the next
-   levers and are named, and the diffusion spike may replace the CG behind the same interface.
+1. **The fixed methods miss the accuracy gate somewhere** (a stiff, sharp field at a large
+   diffusion number, as the lobule's at 5 um). Mitigation: the gate runs before the pins are taken
+   again; two V-cycles are the named fallback per class; a miss stops for a ruling. Positivity is
+   not guaranteed: the floor at 0 and its count stay, and the count is reported.
 2. **K = 1 slower from the generality.** The lane arithmetic at `LANES = 1` is today's, but the
    record and the block size are new. Mitigation: K = 1 has the hardest gate (80 ms), measured
    first.
@@ -744,9 +813,9 @@ about 46 GB, K = 40 at 200 um about 18.6 GB.
 
 - **B0, the spike (checkpoint).** Outside the engine, on hu-gpu: the real tissue kernel with the
   record and two rounds at K = 1 (does it reach the 80 ms path?), at K = 2, 3 (padded or not), 8,
-  40; the block size; the links' pass with K-wide atomics on set 1000; the diffusion's Jacobi and
-  V-cycle passes at KD = 1, 4, 8, 16, read beside the diffusion spike's `diffusion.md`. Ends
-  with the B3 gates and KD's default set, in the ledger.
+  40; the block size; the links' pass with K-wide atomics on set 1000; the diffusion's passes at
+  KD = 1, 4, 8, 16, read beside the diffusion spike's `diffusion.md`. Ends with KD's default set,
+  in the ledger (its batched-CG gates are superseded by Decided 16).
 - **B1, the CPU reference.** `PhasePlan` and `Lanes`; the batched sweep, pass loop, emulation,
   booking, the diffusion set, classes and tiles, the `BatchDiffusion` interface with the CG
   behind it; the run and the cells on batches; the summary's move. Files:
@@ -760,8 +829,9 @@ about 46 GB, K = 40 at 200 um about 18.6 GB.
   views, the memory rule. Files: `crates/voxel/kernels/{sweep.cu,cells.cu,observe.cu,pyramid.cu,reduce.cuh,common.cuh}`,
   `crates/voxel/src/transport/{gpu.rs,device_plan.rs,pyramid.rs}`, `crates/voxel/src/cells/gpu.rs`,
   `crates/voxel/src/observe/gpu.rs`, `crates/voxel/src/cuda/memory.rs`, the tests.
-- **B3, the device's diffusion.** The batched CG behind `BatchDiffusion` on the device; the
-  spike's winner, if not the CG, follows as its own change on this layout. Files: `crates/voxel/kernels/{diffusion.cu,multigrid.cu,multigrid_fine.cu,vector.cu}`,
+- **B3, the diffusion's method and its lanes.** The sweeps and the V-cycle replace the CG on the
+  CPU and the device, with the accuracy gate and the pins taken again; then the device's
+  diffusion over a batch's lanes. Files: `crates/voxel/kernels/{diffusion.cu,multigrid.cu,multigrid_fine.cu,vector.cu}`,
   `crates/voxel/src/transport/diffusion_gpu.rs`, the perfusion's multigrid callers at `LANES = 1`.
 - **B4, the gates and the docs.** The acceptance runs on hu-gpu and hu-hpc;
   `docs/methods/voxel/{transport.md,solver.md,cells.md,observation.md,store.md}`, `docs/usage.md`.
