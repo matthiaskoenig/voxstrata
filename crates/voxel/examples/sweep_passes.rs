@@ -9,14 +9,15 @@
 //! [--end S] [--dense S] [--every N] [--steps K,..] [--csv PATH]`. Assembles the study's problem,
 //! solves its perfusion on the device (in the precision, as a run in it does), builds the plan
 //! of its first field's phase and the field's lane at the study's step (a batch of one lane) and
-//! steps it from time 0 to `--end` (the study's end by default) on the CPU in the precision. The partitions are each axis with each number of
-//! cards (`K = 1`) and the `--blocks` ones; a step is measured where it starts before `--dense`
-//! s, or is every `--every`-th, or is listed in `--steps` (0 from the first), and each partition
-//! then takes its passes from the step's start. It prints per partition the passes over the
-//! measured steps (min, mean, max and the times of the steps of the most), the same for a stop
-//! after the first pass whose largest relative change of a cut value is below `2^-24`, and the
-//! changes pass by pass of the step of the most passes; `--csv` writes a line per measured step
-//! and partition. The partitions of a step are counted together on the threads of the pool.
+//! steps it from time 0 to `--end` (the study's end by default) on the CPU in the precision. The
+//! partitions are each axis with each number of cards (`K = 1`) and the `--blocks` ones; a step
+//! is measured where it starts before `--dense` s, or is every `--every`-th, or is listed in
+//! `--steps` (0 from the first), and each partition then takes its passes from the step's start.
+//! It prints per partition the passes over the measured steps (min, mean, max and the times of
+//! the steps of the most), the same for a stop after the first pass whose largest relative change
+//! of a cut value is below `2^-24`, and the changes pass by pass of the step of the most passes;
+//! `--csv` writes a line per measured step and partition. The partitions of a step are counted
+//! together on the threads of the pool.
 
 use std::fmt::Write as _;
 use std::io::Write as _;
