@@ -81,8 +81,7 @@ fn max_lanes_cuts_a_batch_in_order() {
 fn the_phase_plan_storage_equals_today_s_bit_for_bit() {
     let (problem, flow, field) = set_10_flow_at("trees", 400.0);
     assert_eq!(field.porosity, contracts::Coefficient::Constant(0.15));
-    let phase =
-        on_one_thread(|| PhasePlan::new(&problem, &flow, &VoxelOptions::default(), true)).unwrap();
+    let phase = on_one_thread(|| PhasePlan::new(&problem, &flow, true)).unwrap();
     let storage: Vec<f64> = (0..phase.cells()).map(|c| phase.storage(c, 0.15)).collect();
     assert_eq!(
         common::fnv1a(0xcbf2_9ce4_8422_2325, &storage),

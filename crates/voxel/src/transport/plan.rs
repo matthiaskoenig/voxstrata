@@ -604,7 +604,7 @@ impl TransportPlan {
         options: &VoxelOptions,
     ) -> Result<TransportPlan, VoxelError> {
         let lane = Lane::of(problem, field, options)?;
-        let phase = PhasePlan::new(problem, flow, options, field.advection)?;
+        let phase = PhasePlan::new(problem, flow, field.advection)?;
         let storage = phase.storages(lane.porosity);
         Ok(TransportPlan {
             phase: Arc::new(phase),
@@ -720,8 +720,8 @@ impl PhasePlan {
     /// The plan of the transport of the fields of `problem`'s phase (the blood's, or the bile's)
     /// through `problem` with its steady flows `flow` ([`crate::perfusion::solve`]), advected or
     /// not (`advection`). Its last pass builds the order of the sweep from the pressures of
-    /// `flow` ([`PhasePlan::order`]). `options` holds nothing the phase's plan reads: a field's
-    /// inflow tables are its lane's ([`super::batch::Lanes::of`]).
+    /// `flow` ([`PhasePlan::order`]). A field's inflow tables are its lane's
+    /// ([`super::batch::Lanes::of`]).
     ///
     /// The faces carry the flows of `flow` as it defines them (a tissue face's from its conductance
     /// and the pressures, an edge's and a root's), as do the well links (each `g (p_node -
@@ -739,7 +739,6 @@ impl PhasePlan {
     pub fn new(
         problem: &PerfusionProblem,
         flow: &PerfusionSolution,
-        _options: &VoxelOptions,
         advection: bool,
     ) -> Result<PhasePlan, VoxelError> {
         if advection {
