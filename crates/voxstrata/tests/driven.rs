@@ -550,19 +550,10 @@ fn assert_totals_finite(summary: &Value) {
 #[test]
 fn a_release_into_empty_blood_keeps_the_driven_coupling_finite() {
     let dir = scratch("a_release_into_empty_blood_keeps_the_driven_coupling_finite");
-    let model = release_only_model(&dir, 1.0);
-    let study = variant(&testdata(SPT_LOBULE), &dir, "release", |doc| {
-        doc["cells"]["model"] = Value::from(model.display().to_string());
-        assert_eq!(doc["fields"][0]["id"], "S");
-        doc["fields"][0]["boundaries"] = json!([{"tag": "portal_wall", "dirichlet": 0.0}]);
-        doc["cells"]["split_step"] = Value::from(0.5);
-        // The balances close to the residuals of the solves: at `linear_rtol` 1e-6 (the
-        // study's) the release of the first seconds leaves 1.4e-10, 7.2e-11 and 8.6e-10 of the
-        // largest term over the three intervals, at 1e-8 at most 1.3e-12 (measured).
-        doc["solver"]["linear_rtol"] = Value::from(1e-8);
-        doc["time"] = json!({"end": 30.0, "dt": 0.5, "adaptive": false,
-                              "outputs": [0.0, 10.0, 20.0, 30.0]});
-    });
+    // The balances close to the residuals of the solves: at `linear_rtol` 1e-6 (the study's)
+    // the release of the first seconds leaves 1.4e-10, 7.2e-11 and 8.6e-10 of the largest term
+    // over the three intervals, at 1e-8 at most 1.3e-12 (measured).
+    let study = release_study(&dir, 0.5, 1e-8, &[0.0, 10.0, 20.0, 30.0]);
     let out = dir.join("release");
     let run = run_on(1, &study, &out, &[]).expect("one process");
     assert_success(&run);
@@ -577,6 +568,57 @@ fn a_release_into_empty_blood_keeps_the_driven_coupling_finite() {
         passes as f64 / split_steps as f64 <= 3.0,
         "{passes} passes in {split_steps} split steps"
     );
+}
+
+/// The study of the release of [`a_release_into_empty_blood_keeps_the_driven_coupling_finite`]
+/// in `dir`: the SPT model on the generated lobule with the release-only export, 1 mM P in the
+/// cells at t = 0, no S in the inflow, `time.dt` 0.5 s, the split step `split` (s), the
+/// `linear_rtol` `rtol` and the output times `outputs` (s, the last the end).
+fn release_study(dir: &Path, split: f64, rtol: f64, outputs: &[f64]) -> PathBuf {
+    let model = release_only_model(dir, 1.0);
+    variant(&testdata(SPT_LOBULE), dir, "release", |doc| {
+        doc["cells"]["model"] = Value::from(model.display().to_string());
+        assert_eq!(doc["fields"][0]["id"], "S");
+        doc["fields"][0]["boundaries"] = json!([{"tag": "portal_wall", "dirichlet": 0.0}]);
+        doc["cells"]["split_step"] = Value::from(split);
+        doc["solver"]["linear_rtol"] = Value::from(rtol);
+        doc["time"] = json!({"end": outputs[outputs.len() - 1], "dt": 0.5, "adaptive": false,
+                              "outputs": outputs});
+    })
+}
+
+/// A remainder which empties elements, as the coupling allows (it takes what an element holds
+/// where it would take more by less than the cells resolve): the release of
+/// [`a_release_into_empty_blood_keeps_the_driven_coupling_finite`] at split steps of 5 s, whose
+/// release halves from one split step to the next, so that the source of the step before carries
+/// twice what the cells give. At t = 140 s the remainder empties 2783 elements; the means over 1067
+/// of them are then below zero by the rounding of the emptying (at most 2.6e-16 of what they
+/// held, measured), which the drive of the next step clamps at zero. Such a clamp is rounding,
+/// not a negative blood: the run counts no clamped drive. The blood of the cells at the output
+/// at 140 s (the field's means after the remainder) is below zero by rounding only.
+#[test]
+fn a_remainder_that_empties_an_element_counts_no_clamped_drive() {
+    let dir = scratch("a_remainder_that_empties_an_element_counts_no_clamped_drive");
+    let study = release_study(&dir, 5.0, 1e-6, &[0.0, 70.0, 140.0, 150.0]);
+    let out = dir.join("release");
+    let run = run_on(1, &study, &out, &[]).expect("one process");
+    assert_success(&run);
+    let summary = summary_json(&out);
+    let cells = &summary["cells"];
+    eprintln!("{cells}");
+    assert_totals_finite(&summary);
+    // The case: the remainder emptied elements at 140 s, their means below zero by rounding.
+    let blood = vtu_array(&out.join("cells_2.vtu"), "P_ext");
+    let (lowest, highest) = blood
+        .iter()
+        .fold((f64::INFINITY, 0.0_f64), |(l, h), v| (l.min(*v), h.max(*v)));
+    eprintln!("blood of the cells at 140 s: from {lowest:e} to {highest:e} mM");
+    assert!(lowest < 0.0, "no element emptied: the case is not reached");
+    assert!(
+        lowest >= -1e-12 * highest,
+        "below zero beyond rounding: {lowest:e}"
+    );
+    assert_eq!(cells["clamped_drives"], 0, "{cells}");
 }
 
 /// The linear model on the generated lobule over 10 min: `summary.json` gives, per field, the

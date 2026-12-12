@@ -52,7 +52,10 @@
 //!    cells differ from it by at most their absolute tolerance).
 //!
 //! The drive is the mean of the field, which the transport keeps non-negative; it and the time
-//! mean are clamped at zero as a last guard, counted ([`Driven::clamped`]), which never fires.
+//! mean are clamped at zero as a last guard, counted ([`Driven::clamped`]) where below zero
+//! beyond rounding ([`CLAMP_ROUNDING`]), which never fires. A remainder which empties an element
+//! leaves its mean below zero by rounding (at most 2.6e-16 of what it held, measured): the next
+//! step clamps it at zero without counting it.
 //! At an output the cells show the blood as the field has it, the mean over their element after
 //! the remainder ([`Driven::blood`]).
 //!
@@ -69,7 +72,7 @@
 //! [`MAX_PASSES`]: driven::MAX_PASSES
 //! [`SAFE_PASSES`]: driven::SAFE_PASSES
 
-use ::driven::{Before, Limits};
+use ::driven::{Before, CLAMP_ROUNDING, Limits};
 use anyhow::{Context, Result, anyhow};
 use cells::CellSolver;
 use contracts::{CellsSpec, Passes, Study};
@@ -104,6 +107,14 @@ pub(super) struct Driven {
     means0: Vec<Vec<f64>>,
     means1: Vec<Vec<f64>>,
     carried: Vec<Vec<f64>>,
+    /// Per linked species and cell: the mean of the field over the element at the end of the
+    /// step accepted last, before its remainder (mM; 0 before the first). A remainder which
+    /// empties an element leaves its mean below zero by the rounding of this value, which the
+    /// next step clamps at zero without counting it ([`means`]).
+    before_remainder: Vec<Vec<f64>>,
+    /// Zero per cell: the scale of the means at the end of a pass, which the transport keeps
+    /// non-negative, so that every one below zero counts ([`means`]).
+    zero: Vec<f64>,
     /// Per linked species and cell: the time mean of the field over the element and the step as
     /// the transport integrated it (mM).
     mbar: Vec<Vec<f64>>,
@@ -130,7 +141,8 @@ pub(super) struct Driven {
     /// The tries of a step which needed passes beyond the most for a safe remainder
     /// ([`SAFE_PASSES`]; the same on every process).
     pub(super) guarded: u64,
-    /// The means and the time means of this process clamped at zero for the drive.
+    /// The means and the time means of this process clamped at zero for the drive below zero
+    /// beyond rounding ([`CLAMP_ROUNDING`]).
     pub(super) clamped: u64,
     /// Per cell and linked species: how much less the cells take up (or more they give) per
     /// mM more blood, per s (mM*um^2/(mM*s); mM*um^3/(mM*s) in 3D), from the secant of their
@@ -197,6 +209,8 @@ impl Driven {
             means0: per_cell(),
             means1: per_cell(),
             carried: per_cell(),
+            before_remainder: per_cell(),
+            zero: vec![0.0; n],
             mbar: per_cell(),
             path: vec![[0.0; 2]; n * ns],
             exchange: vec![0.0; n * ns],
@@ -215,14 +229,24 @@ impl Driven {
     }
 }
 
-/// The means of the field of `problem` over the cells of `exchange` into `out`, clamped at zero
-/// (the count of the values clamped added to `clamped`). Collective.
-fn means(exchange: &Exchange, problem: &Problem, out: &mut [f64], clamped: &mut u64) -> Result<()> {
+/// The means of the field of `problem` over the cells of `exchange` into `out`, clamped at zero.
+/// A mean below `-CLAMP_ROUNDING scale[i]` is counted in `clamped`; within it, it is the rounding
+/// of the values it was computed from (`scale` all zero: every mean below zero counts).
+/// Collective.
+fn means(
+    exchange: &Exchange,
+    problem: &Problem,
+    out: &mut [f64],
+    scale: &[f64],
+    clamped: &mut u64,
+) -> Result<()> {
     exchange.means(problem, out)?;
-    for m in out.iter_mut() {
+    for (m, scale) in out.iter_mut().zip(scale) {
         if *m < 0.0 {
+            if *m < -CLAMP_ROUNDING * scale {
+                *clamped += 1;
+            }
             *m = 0.0;
-            *clamped += 1;
         }
     }
     Ok(())
@@ -372,7 +396,13 @@ impl Coupled {
             let problem = &mut problems[*field];
             problem.start_carried()?;
             checkpoints.push(problem.checkpoint()?);
-            means(exchange, problem, &mut d.means0[s], &mut d.clamped)?;
+            means(
+                exchange,
+                problem,
+                &mut d.means0[s],
+                &d.before_remainder[s],
+                &mut d.clamped,
+            )?;
         }
         d.history.fill(None);
         phases.end("exchange")?;
@@ -424,6 +454,7 @@ impl Coupled {
                     exchange,
                     &problems[*field],
                     &mut d.means1[s],
+                    &d.zero,
                     &mut d.clamped,
                 )?;
                 for i in 0..n {
@@ -554,7 +585,9 @@ impl Coupled {
                 .map(|i| d.carried[s][i] + delta[i] * volumes[i])
                 .sum();
             self.exchanged[s] += comm.sum_real(local)?;
-            // The blood of the cells at t1: the field with the remainder.
+            // The blood of the cells at t1: the field with the remainder, and the means before it,
+            // the scale of the rounding of the next step's means at its start.
+            d.before_remainder[s].copy_from_slice(&d.means1[s]);
             exchange.means(&problems[*field], &mut d.means1[s])?;
             for i in 0..n {
                 d.blood[i * ns + s] = d.means1[s][i];

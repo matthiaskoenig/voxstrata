@@ -73,7 +73,9 @@ def release_only(node: libsbml.ASTNode) -> int:
             and is_name(child.getChild(0), CELLS)
             and is_name(child.getChild(1), BLOOD)
         ):
-            checked(node.replaceChild(i, child.getChild(0).deepCopy(), True), "P - P_ext")
+            checked(
+                node.replaceChild(i, child.getChild(0).deepCopy(), True), "P - P_ext"
+            )
             changes += 1
         elif (
             node.getType() == libsbml.AST_PLUS

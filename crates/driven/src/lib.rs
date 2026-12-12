@@ -45,9 +45,12 @@ pub const SAFE_PASSES: usize = 20;
 /// The relative difference of the means of two passes above which their secant is taken.
 const SECANT_SPREAD: f64 = 1e-3;
 
-/// A time mean below zero by more than this, relative to the larger of the values at the ends,
-/// is counted as clamped ([`Drive::clamped`]); within it, it is rounding.
-const CLAMP_ROUNDING: f64 = 1e-12;
+/// A value of the blood below zero by more than this, relative to the value it was computed
+/// from, is counted as clamped; within it, it is rounding. For the drive, the time mean against
+/// the larger of the values at the ends ([`Drive::clamped`]); for the finite elements, a mean at
+/// the start of a step against the element's mean before the remainder of the step before (a
+/// remainder which empties an element leaves its mean below zero by rounding).
+pub const CLAMP_ROUNDING: f64 = 1e-12;
 
 /// The limits of the passes of the driven coupling: [`MAX_PASSES`], [`SAFE_PASSES`] and
 /// [`ACCEPT_TOL`] by default, others only through [`set_limits`] (tests and benchmarks).

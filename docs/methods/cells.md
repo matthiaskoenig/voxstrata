@@ -182,8 +182,10 @@ step `[t0, t1]` of length `h` (equal steps of at most `cells.split_step`, ending
    field closes exactly over every output interval (the carried part and the remainder are both
    its `exchange`), and the remainder is the coupling error of the step. A remainder which would
    take more than the element holds by less than `a_i` (the guard lets it pass: the cells resolve
-   no less) takes what the element holds, so that no value of the field falls below zero; the
-   field's `exchanged` is what it got, the cells differ from it by at most their tolerance.
+   no less) takes what the element holds, so that no value of the field falls below zero beyond
+   rounding (the emptied element's values are those it held minus their share of the amount, a
+   rounding below zero of at most 2.6e-16 of its mean before, measured); the field's `exchanged`
+   is what it got, the cells differ from it by at most their tolerance.
 
 Driven by the transport's own time mean, the cells see the blood the transport had: for an uptake
 linear in the blood their exchange at the fixed point is what the transport carried, also for
@@ -193,8 +195,15 @@ lobules). The linear path from `m0` to `m1` would not do: the cells would integr
 of a step of `time.dt`, as `kappa_i V_i h m1`, apart by `kappa_i h V_i |m1 - m0| / 2` at the fixed
 point. On the toy lobule that is 1.5 % of `G_i` at `time.dt`; on a channel of `k L / v` = 10 it
 took 33 passes and 5 halvings against 5 passes and none. The drive is the mean of the field,
-which the transport keeps non-negative; it and the time mean are clamped at zero as a last guard
-(`clamped_drives`, 0 in every test and example run). At an output the cells show the blood of
+which the transport keeps non-negative; it and the time mean are clamped at zero as a last guard,
+and counted (`clamped_drives`) only below zero beyond rounding: by more than 1e-12
+(`driven::CLAMP_ROUNDING`) of the values it comes from, the larger of the ends for the time mean,
+the element's mean before the remainder of the step before for a mean at the start of a step.
+Below that it is the rounding of an element the remainder emptied: SPT with the release-only
+export at split steps of 5 s empties 2783 elements at 140 s, 1067 of whose means are then below
+zero by at most 2.6e-16 of what they held, which a count of every value below zero counted as
+1067 clamped drives (`a_remainder_that_empties_an_element_counts_no_clamped_drive`). Counted so,
+`clamped_drives` is 0 in every test and example run. At an output the cells show the blood of
 their element as the field has it after the remainder (the drive ends there, or at twice the time
 mean where that is less than half of it).
 
