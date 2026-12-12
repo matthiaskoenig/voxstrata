@@ -48,7 +48,10 @@ pub struct BatchSpec {
 }
 
 /// The key of a field's diffusion class: the bits of its porosity and of its diffusion
-/// coefficient, a table over a map (which the voxel engine refuses) the bits of NaN.
+/// coefficient, a table over a map (which the voxel engine refuses) the bits of NaN. Taken of the
+/// study's `FieldSpec`, not of its resolved [`Lane`] (a field of the bile phase takes the bile's
+/// fraction as its porosity there), and by the bits: a `Constant(NaN)` and a table share a key,
+/// and `0.0` and `-0.0` differ. Neither changes a result, only which lanes share a class.
 fn class_key(field: &FieldSpec) -> (u64, u64) {
     let bits = |c: &Coefficient| match c {
         Coefficient::Constant(value) => value.to_bits(),
@@ -255,15 +258,8 @@ pub struct DiffusionSet {
 /// porosity and diffusion, so that a batch in the order of [`batches`] holds one class per
 /// porosity and diffusion. Built on the threads of the rayon pool it is called in.
 pub fn diffusion_set(plan: &PhasePlan, lanes: &Lanes) -> DiffusionSet {
-    let tissue_faces = &plan.faces[..plan.tissue_faces];
-    let diffuses = |lane: &Lane| {
-        let open = TissueCoefficients::of_lane(&plan.grid, lane.porosity, lane.diffusion).open;
-        lane.diffusion > 0.0
-            && (tissue_faces.par_iter().any(|f| open * f.weight > 0.0)
-                || plan.boundary_faces.iter().any(|f| open * f.weight > 0.0))
-    };
     let set: Vec<usize> = (lanes.lanes.iter().enumerate())
-        .filter(|(_, lane)| diffuses(lane))
+        .filter(|(_, lane)| lane_diffuses(plan, lane))
         .map(|(k, _)| k)
         .collect();
     let bits = |k: usize| {
@@ -287,6 +283,19 @@ pub fn diffusion_set(plan: &PhasePlan, lanes: &Lanes) -> DiffusionSet {
         lanes: set,
         classes,
     }
+}
+
+/// Whether the lane `lane` over `plan` diffuses: a diffusion coefficient above 0, and a tissue
+/// face or a held link of `plan` of a diffusive conductance above 0 (the lane's `open` times the
+/// face's weight, `TissueCoefficients::of_lane`). The one test of the diffusion set
+/// ([`diffusion_set`]) and of a lane's diffusion alone (`super::Diffusion::new`). On the threads of
+/// the rayon pool it is called in.
+pub(crate) fn lane_diffuses(plan: &PhasePlan, lane: &Lane) -> bool {
+    let open = TissueCoefficients::of_lane(&plan.grid, lane.porosity, lane.diffusion).open;
+    let tissue_faces = &plan.faces[..plan.tissue_faces];
+    lane.diffusion > 0.0
+        && (tissue_faces.par_iter().any(|f| open * f.weight > 0.0)
+            || plan.boundary_faces.iter().any(|f| open * f.weight > 0.0))
 }
 
 /// A tile of a batch's diffusion: consecutive lanes of one class ([`tiles`]), solved together.
@@ -326,7 +335,8 @@ fn invalid(message: String) -> VoxelError {
 /// study and the device and change no result, so no key of the study sets them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct BatchLimits {
-    /// The lanes of a tile of the sweep (KT).
+    /// The lanes of a tile of the sweep (KT). Reserved for the device's tiles of the sweep (the
+    /// plan's Task 8): the CPU sweeps a batch as one tile and reads none.
     pub tile: Option<usize>,
     /// The lanes of a tile of the diffusion (KD).
     pub diffusion_tile: Option<usize>,
@@ -346,7 +356,9 @@ pub fn batch_limits() -> BatchLimits {
 
 /// Sets the batch limits of the process to `limits` until the guard it gives is dropped, which
 /// restores the limits it found: for the tests and the benchmarks, which hold the guard over the
-/// transports they build.
+/// transports they build. Guards nest only in the order of a stack (the innermost dropped first,
+/// on one thread): each restores what it found, so another order or a guard on another thread
+/// at once leaves the limits of the wrong guard.
 #[doc(hidden)]
 pub fn set_batch_limits(limits: BatchLimits) -> BatchLimitsGuard {
     let mut held = LIMITS.write().unwrap_or_else(PoisonError::into_inner);

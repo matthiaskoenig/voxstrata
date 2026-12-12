@@ -1180,8 +1180,9 @@ impl Sweep {
     /// With the trees apart ([`Sweep::apart`]) the inflow trees' nodes first, the pass before the
     /// tissue ([`links_before`]), the tissue without its links, the pass after it
     /// ([`balls_after`]) and the draining trees' nodes; else the plan's one chain
-    /// ([`super::PhasePlan::order`]), the links on it, its cells' lanes in their loop (Ruling
-    /// B-e). The two give the same bits.
+    /// ([`super::PhasePlan::order`]), the links on it, its cells' lanes in their loop: the
+    /// chain of the studies whose terminals drain against the trees apart, which uncalibrated
+    /// perfusions and set 10's frozen references run. The two give the same bits.
     pub(crate) fn step(&mut self, plan: &PhasePlan, lanes: &[Lane], t: f64, h: f64) {
         let end = inflows_at(lanes, t + h);
         let (porosity, u, next) = (&self.porosity, &self.u, &self.next);
@@ -1281,9 +1282,7 @@ impl Sweep {
 
     /// The values of lane `k`, one per cell, on the threads of the rayon pool.
     pub(crate) fn lane(&self, k: usize) -> Vec<f64> {
-        (self.u.par_chunks(self.lanes()))
-            .map(|row| row[k])
-            .collect()
+        par_column(&self.u, self.lanes(), k)
     }
 
     /// Sets the values of lane `k` to `values`, one per cell, on the threads of the rayon pool.
@@ -1298,6 +1297,11 @@ pub(crate) fn column<T: Copy>(rows: &[T], lanes: usize, k: usize) -> Vec<T> {
     let mut out = Vec::with_capacity(rows.len() / lanes.max(1));
     column_into(rows, lanes, k, &mut out);
     out
+}
+
+/// [`column`] on the threads of the rayon pool it is called in.
+pub(crate) fn par_column<T: Copy + Send + Sync>(rows: &[T], lanes: usize, k: usize) -> Vec<T> {
+    rows.par_chunks(lanes).map(|row| row[k]).collect()
 }
 
 /// [`column`] into `out`, its values replaced: no allocation where `out` holds a row's count

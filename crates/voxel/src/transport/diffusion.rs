@@ -75,7 +75,7 @@ use contracts::{
 };
 use rayon::prelude::*;
 
-use super::batch::Lane;
+use super::batch::{Lane, lane_diffuses};
 use super::batch_diffusion::{Column, DiffusionMethod, apply_flux_form};
 use super::plan::{FaceKind, NONE, PhasePlan, TissueCoefficients};
 use super::{BoundaryTotals, gpu};
@@ -302,18 +302,13 @@ pub(crate) struct DiffusionOperator {
 impl DiffusionOperator {
     /// The operator of the lane `lane` over `plan`, the plan of its phase, from the lane's
     /// diffusive conductances (its tissue faces' and its inflow held links', the lane's `open`
-    /// times each face's weight) and its storages ([`PhasePlan::storage`]); `None` for a lane
-    /// that does not diffuse (no face of a diffusive conductance above 0). Built on the threads
-    /// of the rayon pool it is called in.
-    pub(crate) fn of_lane(plan: &PhasePlan, lane: &Lane) -> Option<DiffusionOperator> {
+    /// times each face's weight) and its storages ([`PhasePlan::storage`]), of a lane that
+    /// diffuses (`super::batch::lane_diffuses`, which its callers ask first). Built on the
+    /// threads of the rayon pool it is called in.
+    pub(crate) fn of_lane(plan: &PhasePlan, lane: &Lane) -> DiffusionOperator {
         // A face's conductance is the lane's `open` times the face's weight.
         let open = TissueCoefficients::of_lane(&plan.grid, lane.porosity, lane.diffusion).open;
         let tissue_faces = &plan.faces[..plan.tissue_faces];
-        let diffuses = tissue_faces.par_iter().any(|f| open * f.weight > 0.0)
-            || plan.boundary_faces.iter().any(|f| open * f.weight > 0.0);
-        if !diffuses {
-            return None;
-        }
         let dims = plan.dims;
         let n = plan.voxel_cell.len();
         let cell = plan.voxel_cell.clone();
@@ -382,7 +377,7 @@ impl DiffusionOperator {
             .filter(|&v| unknown[v])
             .map(|v| diffusive_sum(&view, v) / storage[v])
             .reduce(|| 0.0, f64::max);
-        Some(DiffusionOperator {
+        DiffusionOperator {
             dims,
             cell,
             voxel_of,
@@ -393,7 +388,7 @@ impl DiffusionOperator {
             links,
             link_offsets,
             face: Arc::new(face),
-        })
+        }
     }
 
     /// The diffusion number at the step `dt` s, `dt max_c sum_f D_f / S_c`.
@@ -547,9 +542,10 @@ impl Diffusion {
         preconditioner: Option<Preconditioner>,
     ) -> Result<Option<Diffusion>, VoxelError> {
         check_step(&lane.field, dt)?;
-        let Some(op) = DiffusionOperator::of_lane(plan, lane) else {
+        if !lane_diffuses(plan, lane) {
             return Ok(None);
-        };
+        }
+        let op = DiffusionOperator::of_lane(plan, lane);
         let n = op.cell.len();
         let (precise, rtol, tissue, held_single) = match precision {
             Precision::Double => (

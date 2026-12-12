@@ -8,7 +8,7 @@ use common::sweep::{channel_field, random_state, source_channel};
 use common::transport::{
     batch_at, cpu_transport, parted_sweep, plan_at, set_10_flow_at, set_10_flow_on,
 };
-use contracts::Precision;
+use contracts::{FieldSpec, Precision};
 use rayon::ThreadPoolBuilder;
 use std::sync::Arc;
 use voxel::partition::emulate::{Change, EmulatedState, PartedSweep, PassScratch, StepPasses};
@@ -217,7 +217,8 @@ fn an_emulated_step_returns_its_diffusion_and_books_it_nowhere() {
 /// The steps of the batched emulation's test.
 const BATCH_STEPS: usize = 20;
 
-/// The six fields of set 10 trees at 400 um batched as six lanes in their batch's order, every
+/// The six fields of set 10 trees at 400 um (with `twelve` and their copies `g0` to `g5` beside
+/// them, twelve lanes, a second chunk of the rows) batched in their batch's order, every
 /// lane from a state of its own (each cell from 0 to 1 mM, [`random_state`]), emulated on
 /// `cards` slabs along x (the trees apart where `apart`) in `precision`, `steps` steps with their
 /// diffusion: every lane's values, fixed-point amounts, units booked, diffusion and scale are its
@@ -229,12 +230,26 @@ fn batched_emulation_equals_each_lane_alone(
     apart: bool,
     precision: Precision,
     steps: usize,
+    twelve: bool,
 ) {
     let pool = ThreadPoolBuilder::new().num_threads(4).build().unwrap();
     let (problem, flow, _) = set_10_flow_on("trees", 400.0, 4);
-    let fields = six_fields();
+    let mut fields = six_fields();
     let options = six_options(&fields, tags("trees"));
-    let specs = batch_order(&fields, &["f0", "f1", "f2", "f3", "f4", "f5"]);
+    let mut ids = vec!["f0", "f1", "f2", "f3", "f4", "f5"];
+    if twelve {
+        // The copies under ids of their own (no inflow of theirs: 0 at their boundaries), every
+        // lane from its own state.
+        let copies: Vec<FieldSpec> = (fields.iter())
+            .map(|f| FieldSpec {
+                id: f.id.replace('f', "g"),
+                ..f.clone()
+            })
+            .collect();
+        fields.extend(copies);
+        ids.extend(["g0", "g1", "g2", "g3", "g4", "g5"]);
+    }
+    let specs = batch_order(&fields, &ids);
     let (phase, lanes) = batch_at(&problem, &flow, &specs, &options, DT);
     let weights = pool.install(|| layer_weights(&problem, Axis::X));
     let dims = problem.grid.dims;
@@ -244,7 +259,10 @@ fn batched_emulation_equals_each_lane_alone(
     } else {
         partition
     };
-    let what = format!("{precision:?}, {cards} slabs, apart {apart}");
+    let what = format!(
+        "{precision:?}, {cards} slabs, apart {apart}, {} lanes",
+        ids.len()
+    );
     pool.install(|| {
         let emulated = |lanes: Lanes, partition: &Partition| {
             PartedSweep::new(Arc::clone(&phase), lanes, partition, precision).unwrap()
@@ -314,23 +332,33 @@ fn batched_emulation_equals_each_lane_alone(
 
 #[test]
 fn the_batched_emulation_in_single_equals_each_lane_alone() {
-    batched_emulation_equals_each_lane_alone(5, false, Precision::Single, BATCH_STEPS);
+    batched_emulation_equals_each_lane_alone(5, false, Precision::Single, BATCH_STEPS, false);
 }
 
 /// The fast twin of the batched emulation's test in single: its first steps, on 2 slabs.
 #[test]
 fn the_batched_emulation_in_single_equals_each_lane_alone_in_its_first_steps() {
-    batched_emulation_equals_each_lane_alone(2, false, Precision::Single, FEW_STEPS);
+    batched_emulation_equals_each_lane_alone(2, false, Precision::Single, FEW_STEPS, false);
 }
 
 #[test]
 fn the_batched_emulation_with_the_trees_apart_in_single_equals_each_lane_alone() {
-    batched_emulation_equals_each_lane_alone(2, true, Precision::Single, FEW_STEPS);
+    batched_emulation_equals_each_lane_alone(2, true, Precision::Single, FEW_STEPS, false);
 }
 
 #[test]
 fn the_batched_emulation_with_the_trees_apart_in_double_equals_each_lane_alone() {
-    batched_emulation_equals_each_lane_alone(2, true, Precision::Double, FEW_STEPS);
+    batched_emulation_equals_each_lane_alone(2, true, Precision::Double, FEW_STEPS, false);
+}
+
+/// Twelve lanes, a chunk of 8 and one of 4 of each row: the emulation in double (its new values
+/// a chunk at a time, `new_row_double`) and in single equal each lane alone, every lane from its
+/// own state, in their first steps on 2 slabs.
+#[test]
+fn a_batch_of_twelve_lanes_emulated_equals_each_lane_alone() {
+    for precision in [Precision::Double, Precision::Single] {
+        batched_emulation_equals_each_lane_alone(2, false, precision, FEW_STEPS, true);
+    }
 }
 
 #[test]
@@ -371,7 +399,8 @@ fn an_emulated_sweep_refuses_a_batch_its_plan_does_not_take() {
     assert!(nan.contains("ged"), "{nan}");
     assert!(PartedSweep::new(phase, lanes, &whole, Precision::Double).is_ok());
     // A sink of 0.2 of a voxel's volume per s that no flow carries exceeds a porosity of 0.15's
-    // storage at 1 s (`S + dt q_out` below 0), not at 0.5 s (Ruling B-o).
+    // storage at 1 s (`S + dt q_out` below 0), not at 0.5 s: the emulation checks each lane's
+    // sinks at the batch's step, as a transport of the batch does.
     let (problem, mut flow) = source_channel(3, 0.0, 0.0);
     flow.volume_source = Some(VolumeSource {
         rate_per_s: -0.2,

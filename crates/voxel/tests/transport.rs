@@ -667,7 +667,8 @@ fn setting_one_lane_leaves_the_others_bit_for_bit() {
 #[test]
 fn a_batch_of_another_phase_advection_or_problem_than_its_plan_is_refused() {
     // The plan of set 10's blood, advected: lanes not advected, of the bile, with a boundary
-    // fewer than the plan's or of no field are refused naming the field; its own lanes are taken.
+    // fewer than the plan's, of no field or of one field twice (lanes built by hand) are refused
+    // naming the field; its own lanes are taken.
     let (problem, flow, field) = set_10_flow_at("trees", 1000.0);
     let (phase, lanes) = batch_at(&problem, &flow, &[&field], &VoxelOptions::default(), SIX_DT);
     let refused = |lanes: Lanes| {
@@ -710,5 +711,12 @@ fn a_batch_of_another_phase_advection_or_problem_than_its_plan_is_refused() {
         ..lanes.clone()
     });
     assert!(none.contains("a transport of a batch of no lane"), "{none}");
+    let mut twice = lanes.clone();
+    twice.lanes.push(twice.lanes[0].clone());
+    let twice = refused(twice);
+    assert!(
+        twice.contains("field 'ged' twice in a batch: a batch holds a lane per field"),
+        "{twice}"
+    );
     assert!(Transport::new(phase, lanes, 1).is_ok());
 }

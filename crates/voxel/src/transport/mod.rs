@@ -83,7 +83,7 @@ use crate::partition::Partition;
 use crate::store::multiscale;
 use crate::{PerfusionProblem, VoxelError};
 
-pub use batch_diffusion::{DIFFUSION_TILE, DiffusionMethod, TileStats};
+pub use batch_diffusion::DiffusionMethod;
 pub use device_plan::{DeviceFlows, FlowsView, Upwind, check_sizes};
 pub use diffusion::{
     DIFFUSION_MAX_ITERATIONS, DIFFUSION_RESIDUAL_FLOOR, DiffusedStep, Diffusion, DiffusionStats,
@@ -255,8 +255,9 @@ impl CpuState {
         }
     }
 
-    /// The value of lane `k` of a cell in mM by the cell, read from the rows in place.
-    fn column(&self, k: usize) -> impl Fn(usize) -> f64 + Sync + '_ {
+    /// The value of lane `k` of a cell in mM by the cell, read from the rows in place (no copy,
+    /// unlike [`sweep::column`]).
+    fn lane_reader(&self, k: usize) -> impl Fn(usize) -> f64 + Sync + '_ {
         let (rows, lanes) = (self.rows(), self.lanes());
         move |c| rows[c * lanes + k]
     }
@@ -265,7 +266,7 @@ impl CpuState {
     fn lane(&self, k: usize) -> Vec<f64> {
         match self {
             CpuState::Whole(sweep) => sweep.lane(k),
-            CpuState::Parts(parts) => sweep::column(&parts.u, parts.lanes(), k),
+            CpuState::Parts(parts) => sweep::par_column(&parts.u, parts.lanes(), k),
         }
     }
 
@@ -291,7 +292,7 @@ impl CpuState {
     /// one.
     ///
     /// Errors: those of a partitioned step ([`pass_loop::step_on_rank`]) and of the diffusion
-    /// ([`Diffusion::step`]).
+    /// ([`BatchSteps::step`]).
     #[allow(clippy::too_many_arguments)]
     fn step(
         &mut self,
@@ -576,10 +577,10 @@ pub(crate) fn refuse_trees_apart(partition: &Partition) -> Result<(), VoxelError
 /// ([`crate::partition::emulate::PartedSweep::new`]); the sinks on the threads of the rayon pool
 /// it is called in.
 ///
-/// Errors: [`VoxelError::Contract`] for no lane, lanes of another phase or advection than
-/// `plan`'s, a lane with boundaries other than `plan`'s, a step that is not finite and positive
-/// (as of lanes built without one), and a step at which a tissue cell's sink exceeds what its
-/// in-flow carries for a lane's storages (each naming the field, [`PhasePlan::sinks_within`]).
+/// Errors: [`VoxelError::Contract`] for no lane, lanes of another phase or advection than `plan`'s,
+/// a field's lane twice, a lane with boundaries other than `plan`'s, a step that is not finite and
+/// positive (as of lanes built without one), and a step at which a tissue cell's sink exceeds what
+/// its in-flow carries for a lane's storages (each naming the field, [`PhasePlan::sinks_within`]).
 pub(crate) fn check_batch(plan: &PhasePlan, lanes: &Lanes) -> Result<(), VoxelError> {
     let Some(first) = lanes.lanes.first() else {
         return Err(invalid(
@@ -602,7 +603,16 @@ pub(crate) fn check_batch(plan: &PhasePlan, lanes: &Lanes) -> Result<(), VoxelEr
         )));
     }
     let tags = plan.boundary_tags().len();
-    for lane in &lanes.lanes {
+    for (k, lane) in lanes.lanes.iter().enumerate() {
+        if lanes.lanes[..k]
+            .iter()
+            .any(|other| other.field == lane.field)
+        {
+            return Err(invalid(format!(
+                "field '{}' twice in a batch: a batch holds a lane per field, found by its id",
+                lane.field
+            )));
+        }
         plan::check_dt(&lane.field, lanes.dt)?;
         if lane.boundaries.len() != tags {
             return Err(invalid(format!(
@@ -649,10 +659,11 @@ impl Transport {
     /// one lane, bit for bit.
     ///
     /// Errors: [`VoxelError::Contract`] for no lane, lanes of another phase or advection than
-    /// `plan`'s (`lanes.advection != plan.advection()`), a lane of another problem, a step that
-    /// is not finite and positive and a step at which a tissue cell's sink exceeds what its
-    /// in-flow carries for a lane's storages, naming the field (`PhasePlan::sinks_within`),
-    /// and 0 threads; [`VoxelError::Solver`] where the pool cannot be built.
+    /// `plan`'s (`lanes.advection != plan.advection()`), a field's lane twice, a lane of another
+    /// problem, a step that is not finite and positive and a step at which a tissue cell's sink
+    /// exceeds what its in-flow carries for a lane's storages, naming the field
+    /// (`PhasePlan::sinks_within`), and 0 threads; [`VoxelError::Solver`] where the pool cannot be
+    /// built.
     pub fn new(
         plan: Arc<PhasePlan>,
         lanes: Lanes,
@@ -1273,7 +1284,7 @@ impl Transport {
         match &self.backend {
             Backend::Cpu {
                 state, plan, pool, ..
-            } => Ok(pool.install(|| voxel_values(state.column(k), plan))),
+            } => Ok(pool.install(|| voxel_values(state.lane_reader(k), plan))),
             Backend::Cuda { state, .. } => state.tissue(),
         }
     }
@@ -1309,7 +1320,7 @@ impl Transport {
             } => Ok(PendingLevels::ready(
                 first,
                 pool.install(|| {
-                    let values = voxel_values(state.column(k), plan);
+                    let values = voxel_values(state.lane_reader(k), plan);
                     let weights: Vec<f32> = (plan.fractions.lumen_samples().par_iter())
                         .map(|&m| (porosity * f64::from(tissue_of(m))) as f32)
                         .collect();
@@ -1422,7 +1433,7 @@ impl Transport {
         let (tissue, lumen) = match &self.backend {
             Backend::Cpu {
                 pool, state, plan, ..
-            } => pool.install(|| sweep::amounts(plan, porosity, state.column(k))),
+            } => pool.install(|| sweep::amounts(plan, porosity, state.lane_reader(k))),
             Backend::Cuda { state, .. } => state.amounts()?,
         };
         Ok(Amounts { tissue, lumen })
@@ -1652,7 +1663,7 @@ impl Transport {
             Backend::Cpu {
                 pool, state, plan, ..
             } => Ok(SumParts {
-                amounts: pool.install(|| sweep::amount_parts(plan, porosity, state.column(k))),
+                amounts: pool.install(|| sweep::amount_parts(plan, porosity, state.lane_reader(k))),
                 continuity: state.continuity_parts(k),
             }),
             Backend::Cuda { state, .. } => state.sum_parts(),

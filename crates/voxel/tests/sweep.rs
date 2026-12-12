@@ -915,7 +915,8 @@ fn a_cell_whose_sink_exceeds_its_inflow_is_refused_naming_the_voxel() {
 
 #[test]
 fn a_lane_whose_sink_exceeds_its_inflow_is_refused_by_its_batch_naming_the_field() {
-    // Ruling B-o: a batch checks each lane's sinks at the lanes' step. At 1 s the channel's sink
+    // A batch checks each lane's sinks at the lanes' step, each lane's storages its own
+    // porosity's (Lanes::of has no plan to check them against). At 1 s the channel's sink
     // of 2e5 um^3/s exceeds a porosity of 0.15's storage of 1.5e5 um^3, which its batch refuses
     // naming the field; a porosity of 0.5 stores 5e5 um^3 and carries it. Beside such a lane the
     // field of 0.15 is refused with the same message.

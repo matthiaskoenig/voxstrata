@@ -12,7 +12,7 @@ use common::transport::{
     Batch, batch_at, cpu_transport, field, one_chain_transport, parts_transport, plan_at,
     set_10_flow_on,
 };
-use contracts::{PERFUSION_RTOL, Precision, VoxelOptions, VoxelSweepOrder};
+use contracts::{FieldSpec, PERFUSION_RTOL, Precision, VoxelOptions, VoxelSweepOrder};
 use rayon::ThreadPoolBuilder;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
@@ -641,6 +641,53 @@ fn batched_parts_from_distinct_states(apart: bool, steps: usize) {
             alone.iter().all(|a| a.iter().any(|&p| p > 1)),
             "every lane crosses the cuts: {alone:?}"
         );
+    });
+}
+
+#[test]
+fn a_batch_of_twelve_lanes_on_parts_equals_the_whole_sweep_per_lane() {
+    // The six fields of set 10 trees at 400 um and their copies (ids of their own, no inflow of
+    // theirs), twelve lanes: a chunk of 8 and one of 4 of each row, in the parts' own segments of
+    // a well and their exchanges too. Every lane from its own state, cut into 3 cards of 2 blocks
+    // along y in the chain and with the trees apart: every lane the whole sweep's bits.
+    on_pool(|| {
+        let (problem, flow, _) = set_10_flow_on("trees", 400.0, THREADS);
+        let mut fields = six_fields();
+        let options = six_options(&fields, tags("trees"));
+        let copies: Vec<FieldSpec> = (fields.iter())
+            .map(|f| FieldSpec {
+                id: f.id.replace('f', "g"),
+                ..f.clone()
+            })
+            .collect();
+        fields.extend(copies);
+        let ids = [
+            "f0", "f1", "f2", "f3", "f4", "f5", "g0", "g1", "g2", "g3", "g4", "g5",
+        ];
+        let specs = batch_order(&fields, &ids);
+        let (phase, lanes) = batch_at(&problem, &flow, &specs, &options, DT);
+        let whole = Transport::new(Arc::clone(&phase), lanes.clone(), THREADS).unwrap();
+        let (whole, _) = stepped(from_distinct_states(whole, None), FEW_STEPS);
+        for apart in [false, true] {
+            let partition = cut(&problem, Axis::Y, 3, 2);
+            let partition = if apart {
+                partition.trees_apart()
+            } else {
+                partition
+            };
+            let parted =
+                Transport::on_parts(Arc::clone(&phase), lanes.clone(), &partition, THREADS);
+            let (parted, passes) = stepped(from_distinct_states(parted.unwrap(), None), FEW_STEPS);
+            assert_eq!(parted.lanes(), 12);
+            for k in 0..parted.lanes() {
+                let field = parted.field(k);
+                assert!(
+                    lane_results(&parted, k) == lane_results(&whole, k),
+                    "apart {apart}: {field} as lane {k} not the whole sweep's bits"
+                );
+            }
+            assert!(passes.iter().any(|&p| p > 1), "apart {apart}: {passes:?}");
+        }
     });
 }
 

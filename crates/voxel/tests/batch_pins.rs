@@ -329,9 +329,24 @@ fn run_case(dev: &str, run_name: &str, sink: Sink) -> Value {
     for field in fields {
         sink(&case, &field, 0, level_hash(&last_level_0(&out, &field)));
     }
-    let summary = std::fs::read_to_string(out.join("summary.json")).unwrap();
+    let summary: Value =
+        serde_json::from_str(&std::fs::read_to_string(out.join("summary.json")).unwrap()).unwrap();
+    // The record's runtimes name the batches in the order of the summary's.
+    let root = out.join(RESULT_STORE).join("zarr.json");
+    let root: Value = serde_json::from_str(&std::fs::read_to_string(root).unwrap()).unwrap();
+    let runtimes = &root["attributes"]["slidesim"]["provenance"]["runtimes"];
+    let fields_of = |batches: &Value| -> Vec<Value> {
+        (batches.as_array().unwrap().iter())
+            .map(|b| b["fields"].clone())
+            .collect()
+    };
+    assert_eq!(
+        fields_of(&runtimes["batches"]),
+        fields_of(&summary["transport_batches"]),
+        "{case}: the record's batches"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
-    serde_json::from_str(&summary).unwrap()
+    summary
 }
 
 /// Asserts a pin against [`PINS`].
@@ -393,7 +408,8 @@ fn today_s_bits_per_field_are_pinned() {
 
 #[test]
 fn batched_lanes_equal_their_pins_on_the_cpu() {
-    // The six fields and the still ones in both modes and on the draining chain (Ruling B-e),
+    // The six fields and the still ones in both modes and on the draining chain (the chain of
+    // the one-chain order, whose lanes take their own loop),
     // batched as six lanes and as f0 and f2 (one diffusion class): every lane's bits are its
     // field's alone, after each of the steps pinned.
     let batched = ["f0", "f1", "f2", "f3", "f4", "f5"];

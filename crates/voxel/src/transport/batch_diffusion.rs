@@ -28,7 +28,7 @@ use crate::reduce::{Accumulator, Neumaier};
 
 /// The lanes of a tile of the diffusion where the batch limits set none
 /// ([`super::batch::BatchLimits::diffusion_tile`]), the spec's largest KD.
-pub const DIFFUSION_TILE: usize = 16;
+pub(crate) const DIFFUSION_TILE: usize = 16;
 
 /// The method that solves the steps of a diffusion class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,7 +41,7 @@ pub enum DiffusionMethod {
 
 /// What a method's solve of a tile took, per lane of the tile in its order.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct TileStats {
+pub(crate) struct TileStats {
     /// The iterations of each lane.
     pub iterations: Vec<u32>,
     /// The conjugate gradient's restarts from its true residual of each lane
@@ -476,9 +476,7 @@ impl BatchSteps {
         let operators: Vec<Arc<DiffusionOperator>> = (set.classes.iter())
             .map(|class| {
                 let lane = &lanes.lanes[class.lanes.start];
-                let op =
-                    DiffusionOperator::of_lane(plan, lane).expect("a lane of the set diffuses");
-                Arc::new(op)
+                Arc::new(DiffusionOperator::of_lane(plan, lane))
             })
             .collect();
         let fields: Vec<String> = lanes.lanes.iter().map(|l| l.field.clone()).collect();
