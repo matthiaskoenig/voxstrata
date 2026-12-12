@@ -259,13 +259,16 @@ pub fn release_only(exchanged: f64, h: f64) -> Coefficients {
 /// The coefficients of a pass pass through the exchange that pass found at its mean (the
 /// relaxation's line, the chord of an uptake and the chord of a release), so that the exchange of
 /// the pass before ([`Before::exchanged`]) follows from its coefficients and its mean alone. Where
-/// that pass gave no coefficients (an exchange within the floor) it gives 0. The same expression is the exchange `given` by a pass's coefficients along its own path ([`distance`]).
+/// that pass gave no coefficients (an exchange within the floor) it gives 0. The same expression
+/// is the exchange `given` by a pass's coefficients along its own path ([`distance`]).
 pub fn history(c: Coefficients, storage: f64, mean0: f64, h: f64) -> f64 {
     (c.source - c.kappa * storage * mean0) * h
 }
 
-/// How far `value` is beyond `bound`, relative to it: `value / bound` for a positive bound; for a
-/// zero bound 0 where `value <= 0`, else infinite.
+/// How far `value` is beyond `bound`, relative to it: `value / bound` for a positive bound. For a
+/// bound at most 0 (zero, or negative): 0 where `value <= bound`, else infinite. A division would
+/// give NaN (0 over 0) or minus infinity there; the finite elements' safety ratio divided, so
+/// that this differs from it only where it gave NaN or minus infinity, which are now 0.
 fn beyond(value: f64, bound: f64) -> f64 {
     if bound > 0.0 {
         value / bound
@@ -291,6 +294,13 @@ pub fn distance(exchanged: f64, given: f64, end_amount: f64, floor: f64, accept_
 /// giving the remainder back takes from the element, `carried` the amount the transport carried,
 /// `exchanged` the exchange of the cells and `end_amount` the amount `G` the element holds at the
 /// end of the step. Safe where at most 1 (it takes no more than the element holds).
+///
+/// For a bound `G + floor` at most 0: 0 where `carried - E` is at most the bound, else infinite
+/// (never NaN nor minus infinity, see `beyond`).
+///
+/// The ratio is negative where the remainder gives to the element (`E > carried`). A reduction of
+/// the ratios over cells and links takes `max(ratio, 0)`: the device's integer `atomicMax` on the
+/// bit patterns orders non-negative doubles alone, and a negative ratio is safe like 0.
 pub fn safety_ratio(carried: f64, exchanged: f64, end_amount: f64, floor: f64) -> f64 {
     beyond(carried - exchanged, end_amount + floor)
 }
@@ -312,9 +322,10 @@ pub enum Verdict {
 }
 
 /// The verdict on pass `pass` (from 1) of a split step, whose largest [`distance`] is `distance`
-/// and largest [`safety_ratio`] is `ratio`, the finite elements' order:
+/// and largest [`safety_ratio`] is `ratio`:
 ///
-/// 1. a pass at its fixed point (`distance <= 1`) is accepted, whatever its remainder;
+/// 1. a pass at its fixed point (`distance <= 1`) is accepted, whatever its remainder: more
+///    passes would repeat it;
 /// 2. from `max_passes` on, a pass with a safe remainder (`ratio <= 1`) is accepted without its
 ///    fixed point;
 /// 3. at `safe_passes` (at least `max_passes`) the remainder is clamped;
@@ -322,6 +333,12 @@ pub enum Verdict {
 ///
 /// A step accepted after more than `max_passes` passes is `guarded`. A distance or ratio which is
 /// NaN is neither at the fixed point nor safe.
+///
+/// `Accept { converged: true, .. }` may thus carry an unsafe remainder (`ratio > 1`), which the
+/// finite elements never accept (they repeat their safe pass nearest to the fixed point, or halve
+/// the step). So the commit must clamp wherever `R < -G` (the remainder `R = E - carried` takes
+/// more than the element holds), per cell and link, whatever the verdict, not only on
+/// [`Verdict::Clamp`].
 pub fn verdict(pass: usize, distance: f64, ratio: f64, limits: &Limits) -> Verdict {
     let guarded = pass > limits.max_passes;
     if distance <= 1.0 {
@@ -347,7 +364,11 @@ pub fn verdict(pass: usize, distance: f64, ratio: f64, limits: &Limits) -> Verdi
 /// remainder is exact).
 pub mod bf16 {
     /// The bfloat16 nearest to the binary32 nearest to `x`, ties to even (a binary32 beyond the
-    /// largest bfloat16 by half an ulp or more goes to infinity); NaN to a quiet NaN.
+    /// largest bfloat16 by half an ulp or more goes to infinity).
+    ///
+    /// NaN encodes as its sign | `0x7fc0`, a quiet NaN (rounding its payload could carry it into
+    /// infinity): the device must do the same, or never encode a NaN. A stored slope is never NaN
+    /// ([`coefficients`](super::coefficients) takes only a positive, finite one).
     pub fn encode(x: f64) -> u16 {
         let bits = (x as f32).to_bits();
         if (x as f32).is_nan() {

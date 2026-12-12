@@ -85,6 +85,17 @@ fn the_chord_takes_an_uptake_as_a_sink_and_a_release_as_a_source() {
             source: 0.0
         }
     );
+    // An uptake from a subnormal mean: its sink would be infinite, so it takes nothing.
+    let mean = f64::from_bits(1);
+    assert!((4.0 / (1.0 * 10.0 * mean)).is_infinite());
+    let (c, _) = coefficients_and_slope(None, 0.0, mean, -4.0, 1.0, 10.0, 1e-6);
+    assert_eq!(
+        c,
+        Coefficients {
+            kappa: 0.0,
+            source: 0.0
+        }
+    );
 }
 
 #[test]
@@ -170,6 +181,9 @@ fn the_distance_and_the_ratio_scale_with_the_tolerance_and_the_floor() {
     assert!((distance(1.0, 1.0005, 2.0, 0.0, 1e-3) - 0.25).abs() <= 1e-9);
     assert_eq!(safety_ratio(3.0, 1.0, 1.0, 1.0), 1.0);
     assert_eq!(safety_ratio(1.0, 3.0, 1.0, 1.0), -1.0);
+    // A bound at most 0: infinite beyond it, never NaN nor minus infinity.
+    assert!(safety_ratio(0.0, 0.0, -2.0, 1.0).is_infinite());
+    assert_eq!(safety_ratio(0.0, 0.0, 0.0, 0.0), 0.0);
 }
 
 #[test]
@@ -207,6 +221,17 @@ fn bf16_rounds_to_nearest_even_and_keeps_large_slopes() {
     assert!((bf16::decode(bf16::encode(x)) - x).abs() <= 2f64.powi(-8) * x);
     // A tie: 1 + 2^-8 lies halfway between 1 and 1 + 2^-7, and goes to the even 1.
     assert_eq!(bf16::encode(1.0 + 2f64.powi(-8)), bf16::encode(1.0));
+    // The odd tie: 1 + 3 2^-8 lies halfway between the odd 1 + 2^-7 and the even 1 + 2^-6, and
+    // goes up to the even one (truncation would give the odd one).
+    assert_eq!(
+        bf16::encode(1.0 + 3.0 * 2f64.powi(-8)),
+        bf16::encode(1.0 + 2f64.powi(-6))
+    );
+    // Just above half an ulp goes up (truncation would give 1).
+    assert_eq!(
+        bf16::encode(1.0 + 2f64.powi(-8) + 2f64.powi(-20)),
+        bf16::encode(1.0 + 2f64.powi(-7))
+    );
     let huge = bf16::decode(bf16::encode(f64::MAX));
     assert!(huge.is_infinite());
     // Such a slope is refused by the finiteness test of `coefficients`: the chord is taken.
