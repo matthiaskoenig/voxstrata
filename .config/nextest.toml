@@ -159,7 +159,8 @@ filter = """
 | (binary_id(voxel::batch_pins) & (test(=capture_today_s_pins) \
                                   | test(=today_s_bits_per_field_are_pinned) \
                                   | test(=cuda_today_s_bits_per_field_are_pinned) \
-                                  | test(=batched_lanes_equal_their_pins_on_the_cpu)))\
+                                  | test(=batched_lanes_equal_their_pins_on_the_cpu) \
+                                  | test(=batches_of_any_width_and_of_several_chunks_equal_their_pins_on_the_cpu)))\
 """
 threads-required = 8
 priority = 90
@@ -395,12 +396,14 @@ slow-timeout = { period = "120s", terminate-after = 10 }
 # Today's bits per field on the CPU (the batched transport's pins): set 10 at 400 um in both modes,
 # six fields alone after 3, 20 and 80 steps each, and the four runs of the shipped studies, 493 s
 # on 8 threads of hu-gpu, which its users share; the six fields and the still ones batched as six
-# and as two lanes against those pins, 413 s there beside other tests. Reported as slow after two
-# minutes, ended after twenty. The profile ci inherits this entry.
+# and as two lanes against those pins, 413 s there beside other tests, and as three, nine and twelve
+# lanes (chunks of 4 and 8) after 20 steps. Reported as slow after two minutes, ended after twenty.
+# The profile ci inherits this entry.
 [[profile.default.overrides]]
 filter = """
 binary_id(voxel::batch_pins) & (test(=today_s_bits_per_field_are_pinned) \
-                                | test(=batched_lanes_equal_their_pins_on_the_cpu))\
+                                | test(=batched_lanes_equal_their_pins_on_the_cpu) \
+                                | test(=batches_of_any_width_and_of_several_chunks_equal_their_pins_on_the_cpu))\
 """
 slow-timeout = { period = "120s", terminate-after = 10 }
 
@@ -671,7 +674,8 @@ filter = """
       | (binary_id(voxel::batch_pins) & (test(=capture_today_s_pins) \
                                         | test(=today_s_bits_per_field_are_pinned) \
                                         | test(=cuda_today_s_bits_per_field_are_pinned) \
-                                        | test(=batched_lanes_equal_their_pins_on_the_cpu)))) \
+                                        | test(=batched_lanes_equal_their_pins_on_the_cpu) \
+                                        | test(=batches_of_any_width_and_of_several_chunks_equal_their_pins_on_the_cpu)))) \
 | (binary_id(voxel::fractions) & (test(=lumen_fraction_is_bitwise_alike_on_two_and_seven_threads) \
                                  | test(=lumen_shares_are_the_fractions_above_0_on_any_number_of_threads))) \
 | ((binary_id(voxel::exchange) & (test(=a_swap_delivers_each_neighbours_bytes) \

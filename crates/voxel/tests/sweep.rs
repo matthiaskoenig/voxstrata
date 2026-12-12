@@ -936,6 +936,7 @@ fn a_step_with_step_refuses_is_refused_by_a_batch_naming_the_field() {
     let lanes = Lanes::of(&problem, &[&roomy], &options, 1.0).unwrap();
     assert!(Transport::new(phase, lanes, 1).is_ok());
 }
+
 #[test]
 fn a_volume_source_whose_bits_do_not_cover_the_voxels_is_refused() {
     // A channel of 70 voxels and 2 beads needs 2 words of bits; one would turn the source off

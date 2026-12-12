@@ -249,6 +249,12 @@ impl CpuState {
         }
     }
 
+    /// The value of lane `k` of a cell in mM by the cell, read from the rows in place.
+    fn column(&self, k: usize) -> impl Fn(usize) -> f64 + Sync + '_ {
+        let (rows, lanes) = (self.rows(), self.lanes());
+        move |c| rows[c * lanes + k]
+    }
+
     /// The concentration of each cell of lane `k` in mM, in the order of [`Transport::state`].
     fn lane(&self, k: usize) -> Vec<f64> {
         match self {
@@ -582,11 +588,14 @@ fn cpu_pool(plan: &PhasePlan, lanes: &Lanes, threads: usize) -> Result<ThreadPoo
     }
     let pool = (rayon::ThreadPoolBuilder::new().num_threads(threads).build())
         .map_err(|e| VoxelError::Solver(format!("a pool of {threads} threads: {e}")))?;
-    pool.install(|| {
-        (lanes.lanes.iter()).try_for_each(|lane| {
-            plan.sinks_within(&lane.field, &plan.storages(lane.porosity), lanes.dt)
-        })
-    })?;
+    // Without a volume source no cell has a sink, and no lane's storages are needed.
+    if !plan.source().is_empty() {
+        pool.install(|| {
+            (lanes.lanes.iter()).try_for_each(|lane| {
+                plan.sinks_within(&lane.field, &plan.storages(lane.porosity), lanes.dt)
+            })
+        })?;
+    }
     Ok(pool)
 }
 
@@ -1118,13 +1127,9 @@ impl Transport {
     pub fn courant(&self, k: usize) -> f64 {
         let porosity = self.lane(k).porosity;
         match &self.backend {
-            Backend::Cpu { plan, pool, .. } => pool.install(|| {
-                let in_flows = plan.in_flows();
-                let rate = (in_flows.par_iter().enumerate())
-                    .map(|(c, &q)| q / plan.storage(c, porosity))
-                    .reduce(|| 0.0, f64::max);
-                self.dt * rate
-            }),
+            Backend::Cpu { plan, pool, .. } => {
+                pool.install(|| plan.lane_courant(porosity, self.dt))
+            }
             Backend::Cuda { .. } => self.courant,
         }
     }
@@ -1166,7 +1171,7 @@ impl Transport {
         match &self.backend {
             Backend::Cpu {
                 state, plan, pool, ..
-            } => Ok(pool.install(|| voxel_values(&state.lane(k), plan))),
+            } => Ok(pool.install(|| voxel_values(state.column(k), plan))),
             Backend::Cuda { state, .. } => state.tissue(),
         }
     }
@@ -1202,7 +1207,7 @@ impl Transport {
             } => Ok(PendingLevels::ready(
                 first,
                 pool.install(|| {
-                    let values = voxel_values(&state.lane(k), plan);
+                    let values = voxel_values(state.column(k), plan);
                     let weights: Vec<f32> = (plan.fractions.lumen_samples().par_iter())
                         .map(|&m| (porosity * f64::from(tissue_of(m))) as f32)
                         .collect();
@@ -1315,7 +1320,7 @@ impl Transport {
         let (tissue, lumen) = match &self.backend {
             Backend::Cpu {
                 pool, state, plan, ..
-            } => pool.install(|| sweep::amounts(plan, porosity, &state.lane(k))),
+            } => pool.install(|| sweep::amounts(plan, porosity, state.column(k))),
             Backend::Cuda { state, .. } => state.amounts()?,
         };
         Ok(Amounts { tissue, lumen })
@@ -1472,12 +1477,7 @@ impl Transport {
     pub(crate) fn rates(&self, k: usize) -> Result<Vec<f64>, VoxelError> {
         let porosity = self.lane(k).porosity;
         match &self.backend {
-            Backend::Cpu { pool, plan, .. } => Ok(pool.install(|| {
-                let in_flows = plan.in_flows();
-                (in_flows.par_iter().enumerate())
-                    .map(|(c, q)| q / plan.storage(c, porosity))
-                    .collect()
-            })),
+            Backend::Cpu { pool, plan, .. } => Ok(pool.install(|| plan.rates(porosity))),
             Backend::Cuda { state, .. } => state.rates(),
         }
     }
@@ -1532,7 +1532,7 @@ impl Transport {
             Backend::Cpu {
                 pool, state, plan, ..
             } => Ok(SumParts {
-                amounts: pool.install(|| sweep::amount_parts(plan, porosity, &state.lane(k))),
+                amounts: pool.install(|| sweep::amount_parts(plan, porosity, state.column(k))),
                 continuity: state.continuity_parts(k),
             }),
             Backend::Cuda { state, .. } => state.sum_parts(),
@@ -1587,16 +1587,17 @@ impl Transport {
     }
 }
 
-/// The concentration of each voxel's blood of the CPU's values `u` of `plan`'s cells, `f32::NAN`
+/// The concentration of each voxel's blood of a lane of `plan`'s cells, `value(c)` the lane's
+/// value of the cell `c` on the CPU, `f32::NAN`
 /// where the voxel is no cell or its value is NaN ([`as_value`]), on the threads of the rayon
 /// pool it is called in.
-fn voxel_values(u: &[f64], plan: &PhasePlan) -> Vec<f32> {
+fn voxel_values(value: impl Fn(usize) -> f64 + Sync, plan: &PhasePlan) -> Vec<f32> {
     (plan.voxel_cell.par_iter())
         .map(|&c| {
             if c == NONE {
                 f32::NAN
             } else {
-                as_value(u[c as usize])
+                as_value(value(c as usize))
             }
         })
         .collect()

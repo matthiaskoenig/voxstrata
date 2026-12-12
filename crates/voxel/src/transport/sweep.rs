@@ -318,7 +318,7 @@ impl Span {
 /// The lanes the sweep takes at a time for a batch of `lanes` lanes: each lane's terms of a cell
 /// in a fixed array, which the compiler keeps in registers: 1, 2 and 4 for batches of so many
 /// lanes at most, else chunks of 8.
-pub(crate) fn width(lanes: usize) -> usize {
+fn width(lanes: usize) -> usize {
     match lanes {
         1 => 1,
         2 => 2,
@@ -1229,7 +1229,7 @@ impl Sweep {
     /// The compensation's amount of lane `k` of each brick of the grid's tissue cells, then of
     /// each chunk of 4096 nodes, summed over the steps ([`Sweep::continuity`]).
     pub(crate) fn continuity_parts(&self, k: usize) -> Vec<Neumaier> {
-        lane_of(&self.continuity, self.lanes(), k)
+        column(&self.continuity, self.lanes(), k)
     }
 
     /// The amounts in mM um^3 of lane `k` that entered and left through each boundary since time
@@ -1237,8 +1237,8 @@ impl Sweep {
     pub(crate) fn totals(&self, plan: &PhasePlan, k: usize) -> (Vec<f64>, Vec<f64>) {
         let lanes = self.lanes();
         let (inflow, outflow) = (
-            lane_of(&self.inflow, lanes, k),
-            lane_of(&self.outflow, lanes, k),
+            column(&self.inflow, lanes, k),
+            column(&self.outflow, lanes, k),
         );
         totals(plan, &self.face_order, &inflow, &outflow)
     }
@@ -1258,26 +1258,34 @@ impl Sweep {
 }
 
 /// The column of lane `k` of the rows `rows` of `lanes` lanes.
-pub(crate) fn lane_of<T: Copy>(rows: &[T], lanes: usize, k: usize) -> Vec<T> {
+pub(crate) fn column<T: Copy>(rows: &[T], lanes: usize, k: usize) -> Vec<T> {
     rows.chunks(lanes).map(|row| row[k]).collect()
 }
 
-/// The amounts in mM um^3 of the tissue's blood and of the lumen of the values `u` of `plan`'s
-/// cells for a lane of the porosity `porosity` (`u` the lane's, one per cell), `sum_c S_c u_c`:
-/// the tissue's per brick of the grid, the nodes' per chunk of 4096 nodes, each a compensated sum
+/// The amounts in mM um^3 of the tissue's blood and of the lumen of a lane of the porosity
+/// `porosity` of `plan`'s cells, `value(c)` the lane's value of the cell `c`, `sum_c S_c u_c`: the
+/// tissue's per brick of the grid, the nodes' per chunk of 4096 nodes, each a compensated sum
 /// combined in the fixed tree ([`crate::reduce`]).
-pub(crate) fn amounts(plan: &PhasePlan, porosity: f64, u: &[f64]) -> (f64, f64) {
-    let parts = amount_parts(plan, porosity, u);
+pub(crate) fn amounts(
+    plan: &PhasePlan,
+    porosity: f64,
+    value: impl Fn(usize) -> f64 + Sync,
+) -> (f64, f64) {
+    let parts = amount_parts(plan, porosity, value);
     let (bricks, chunks) = parts.split_at(grid_bricks(plan));
     (tree_combine(bricks).value(), tree_combine(chunks).value())
 }
 
-/// The amounts `sum_c S_c u_c` of the values `u` of `plan`'s cells (a lane's, one per cell) for a
-/// lane of the porosity `porosity` of each brick of the grid's tissue cells, then of each chunk
-/// of 4096 nodes, each a compensated sum in the shape of [`crate::reduce`], on the threads of the
-/// rayon pool.
-pub(crate) fn amount_parts(plan: &PhasePlan, porosity: f64, u: &[f64]) -> Vec<Neumaier> {
-    let amount = |c: usize| plan.storage(c, porosity) * u[c];
+/// The amounts `sum_c S_c u_c` of a lane of the porosity `porosity` of `plan`'s cells
+/// (`value(c)` the lane's value of the cell `c`) of each brick of the grid's tissue cells, then of
+/// each chunk of 4096 nodes, each a compensated sum in the shape of [`crate::reduce`], on the
+/// threads of the rayon pool.
+pub(crate) fn amount_parts(
+    plan: &PhasePlan,
+    porosity: f64,
+    value: impl Fn(usize) -> f64 + Sync,
+) -> Vec<Neumaier> {
+    let amount = |c: usize| plan.storage(c, porosity) * value(c);
     let (dims, tissue, nodes) = (plan.dims, plan.tissue_cells, nodes(plan));
     let bricks = (0..grid_bricks(plan) as u64)
         .into_par_iter()

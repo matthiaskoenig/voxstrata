@@ -696,10 +696,7 @@ impl TransportPlan {
     /// of the flows into each ([`PhasePlan::in_flows`]): how many times its own blood volume
     /// the fastest cell takes in during a step, which the implicit sweep allows at any value.
     pub fn courant(&self, dt: f64) -> f64 {
-        let rate = (self.in_flows().par_iter().zip(&self.storage))
-            .map(|(&q, &s)| q / s)
-            .reduce(|| 0.0, f64::max);
-        dt * rate
+        self.phase.lane_courant(self.lane.porosity, dt)
     }
 
     /// The sum of the diffusive conductances of each cell in um^3/s over its tissue faces and
@@ -922,6 +919,23 @@ impl PhasePlan {
             .into_par_iter()
             .map(|c| self.cell_storage(c).of(porosity))
             .collect()
+    }
+
+    /// The rate `q_in / S_c` of each cell in 1/s for a lane of the porosity `porosity`: the sum
+    /// of the flows into it ([`PhasePlan::in_flows`]) over its storage ([`PhasePlan::storage`]),
+    /// on the threads of the rayon pool.
+    pub(crate) fn rates(&self, porosity: f64) -> Vec<f64> {
+        (self.in_flows().par_iter().enumerate())
+            .map(|(c, &q)| q / self.storage(c, porosity))
+            .collect()
+    }
+
+    /// The Courant number of the step `dt` s for a lane of the porosity `porosity`, `dt max_c
+    /// in_c / S_c` of its rates ([`PhasePlan::rates`]): how many times its own blood volume the
+    /// fastest cell takes in during a step, which the implicit sweep allows at any value; on the
+    /// threads of the rayon pool.
+    pub(crate) fn lane_courant(&self, porosity: f64, dt: f64) -> f64 {
+        dt * (self.rates(porosity).into_par_iter()).reduce(|| 0.0, f64::max)
     }
 
     /// Whether the plan's faces carry the flows: `false` for the fields that are not advected.

@@ -35,7 +35,7 @@ use common::cells::{
 use common::observe::{HU0, K, R2S, four_regions, mri, observed_study, options};
 use common::studies::scratch;
 use common::sweep::random_state;
-use common::transport::{ONE, cpu_transport, plan_at, set_10_flow_at, tube, tube_in};
+use common::transport::{ONE, batch_at, cpu_transport, plan_at, set_10_flow_at, tube, tube_in};
 
 /// The threads of the run of the tests of a run.
 const THREADS: usize = 4;
@@ -1623,4 +1623,44 @@ fn a_study_without_mri_has_no_mri_description() {
         serde_json::from_str(&std::fs::read_to_string(store.join("fields/ct/zarr.json")).unwrap())
             .unwrap();
     assert_eq!(ct["attributes"]["voxstrata"]["long_name"], "CT attenuation");
+}
+
+#[test]
+fn the_cells_and_the_observation_refuse_a_batch_of_two_lanes() {
+    // Until the run steps batches the cells and the observation take a transport per field: a
+    // batch of S and Q is refused by both, naming its fields.
+    one_thread();
+    let (problem, flow, field) = set_10_flow_at("trees", 1000.0);
+    let fields = ["S", "Q"].map(|id| FieldSpec {
+        id: id.into(),
+        ..field.clone()
+    });
+    let options = VoxelOptions {
+        regions: four_regions(),
+        ..VoxelOptions::default()
+    };
+    let (phase, lanes) = batch_at(&problem, &flow, &[&fields[0], &fields[1]], &options, DT);
+    let mut batch = Transport::new(phase, lanes, 1).unwrap();
+    let model = Arc::new(two_laws_model("observe"));
+    let error = Cells::new(model, &mut [&mut batch], 0.0, 1, Precision::Double, None)
+        .expect_err("the cells refuse a batch of two lanes");
+    assert!(
+        error.to_string().contains(
+            "the cells take a transport per linked field, each a batch of one lane, got the \
+             batch of [\"S\", \"Q\"]"
+        ),
+        "{error}"
+    );
+    let observation = Observation::new(&problem, None, &options, &fields, None).unwrap();
+    let error = observation
+        .at(&[&batch], None)
+        .err()
+        .expect("the observation refuses a batch of two lanes");
+    assert!(
+        error.to_string().contains(
+            "the observation takes a transport per field of the study, each a batch of one \
+             lane, got the batch of [\"S\", \"Q\"]"
+        ),
+        "{error}"
+    );
 }

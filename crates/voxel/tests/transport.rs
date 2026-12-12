@@ -9,6 +9,7 @@ use std::sync::Arc;
 use contracts::{FieldSpec, Phase, Precision, Study, VoxelOptions, VoxelPreconditioner};
 use serde_json::Value;
 use vessels::TreeId;
+use voxel::partition::Axis;
 use voxel::perfusion::{self, PerfusionSolution};
 use voxel::run::{DeviceChoice, RunOptions, run};
 use voxel::store::RESULT_STORE;
@@ -27,6 +28,7 @@ use common::entries::{
 use common::fields::{six_fields, six_options};
 use common::reference::DEFAULT_DT;
 use common::studies;
+use common::sweep::cut;
 use common::transport::{
     ONE, balance, batch_at, cpu_transport, field, on_one_thread, plan_at, set_10_flow_at, tube,
 };
@@ -640,4 +642,78 @@ fn setting_one_lane_leaves_the_others_bit_for_bit() {
             assert!(plain == set, "{field}: a lane not set");
         }
     }
+}
+
+#[test]
+fn a_batch_of_another_phase_advection_or_problem_than_its_plan_is_refused() {
+    // The plan of set 10's blood, advected: lanes not advected, of the bile, with a boundary
+    // fewer than the plan's or of no field are refused naming the field; its own lanes are taken.
+    let (problem, flow, field) = set_10_flow_at("trees", 1000.0);
+    let (phase, lanes) = batch_at(&problem, &flow, &[&field], &VoxelOptions::default(), SIX_DT);
+    let refused = |lanes: Lanes| {
+        let error = Transport::new(Arc::clone(&phase), lanes, 1).unwrap_err();
+        assert!(matches!(error, VoxelError::Contract(_)), "{error}");
+        error.to_string()
+    };
+    let still = refused(Lanes {
+        advection: false,
+        ..lanes.clone()
+    });
+    assert!(
+        still.contains(
+            "the lanes of field 'ged' (blood phase, not advected) on the plan of the blood \
+             phase, advected"
+        ),
+        "{still}"
+    );
+    let bile = refused(Lanes {
+        phase: Phase::Bile,
+        ..lanes.clone()
+    });
+    assert!(
+        bile.contains("the lanes of field 'ged' (bile phase, advected) on the plan of the blood"),
+        "{bile}"
+    );
+    let mut fewer = lanes.clone();
+    let n = fewer.lanes[0].boundaries.len();
+    fewer.lanes[0].boundaries.pop();
+    let fewer = refused(fewer);
+    assert!(
+        fewer.contains(&format!(
+            "field 'ged' has {} boundaries, the plan of its phase {n}: a lane of another problem",
+            n - 1
+        )),
+        "{fewer}"
+    );
+    let none = refused(Lanes {
+        lanes: Vec::new(),
+        ..lanes.clone()
+    });
+    assert!(none.contains("a transport of a batch of no lane"), "{none}");
+    assert!(Transport::new(phase, lanes, 1).is_ok());
+}
+
+#[test]
+fn a_partitioned_sweep_refuses_a_batch_of_more_than_one_lane() {
+    // The parts sweep one lane until they take a batch's rows: a batch of two fields is refused
+    // naming them, either field alone is taken.
+    let (problem, flow, field) = set_10_flow_at("trees", 400.0);
+    let other = FieldSpec {
+        id: "other".into(),
+        ..field.clone()
+    };
+    let options = VoxelOptions::default();
+    let partition = cut(&problem, Axis::X, 2, 1);
+    let (phase, two) = batch_at(&problem, &flow, &[&field, &other], &options, SIX_DT);
+    let error = Transport::on_parts(Arc::clone(&phase), two, &partition, 1).unwrap_err();
+    assert!(matches!(error, VoxelError::Contract(_)), "{error}");
+    assert!(
+        error.to_string().contains(
+            "a partitioned sweep of the batch of [\"ged\", \"other\"]: the parts sweep one \
+             lane, a batch of one field"
+        ),
+        "{error}"
+    );
+    let one = Lanes::of(&problem, &[&other], &options, SIX_DT).unwrap();
+    assert!(Transport::on_parts(phase, one, &partition, 1).is_ok());
 }

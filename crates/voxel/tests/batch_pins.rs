@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use contracts::{
-    FieldSpec, Precision, Scene, Study, VoxelOptions, VoxelWellLinks, lobule_voxel_study,
+    FieldSpec, Inflow, Precision, Scene, Study, VoxelOptions, VoxelWellLinks, lobule_voxel_study,
 };
 use serde_json::{Value, json};
 use voxel::perfusion::{DevicePerfusion, PerfusionSolution};
@@ -27,7 +27,7 @@ use zarrs::filesystem::FilesystemStore;
 mod common;
 
 use common::fields::{
-    PINS, STORAGE_PIN, level_hash, pin, pin_hash, six_fields, six_fields_still, six_inflow,
+    PINS, STORAGE_PIN, bolus, level_hash, pin, pin_hash, six_fields, six_fields_still, six_inflow,
     six_options,
 };
 use common::lobule::lobule_study;
@@ -416,6 +416,70 @@ fn batched_lanes_equal_their_pins_on_the_cpu() {
                         hash,
                         pin(&name, field, n),
                         "{name} {field} as lane {k} of {ids:?} after {n} steps"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The six fields of `case` and their clones `g0` to `g5` (each `f<k>` under another id, with the
+/// same inflows), and the options holding the clones' inflows beside the case's.
+fn with_clones(case: &Case) -> (Vec<FieldSpec>, VoxelOptions) {
+    let mut fields = case.fields.clone().unwrap();
+    let mut options = case.options.clone();
+    for k in 0..6 {
+        let mut clone = fields[k].clone();
+        clone.id = format!("g{k}");
+        for tag in tags(case.mode) {
+            options.inflow.push(Inflow {
+                tag: tag.into(),
+                field: clone.id.clone(),
+                points: bolus(k),
+            });
+        }
+        fields.push(clone);
+    }
+    (fields, options)
+}
+
+#[test]
+fn batches_of_any_width_and_of_several_chunks_equal_their_pins_on_the_cpu() {
+    // The sweep takes a batch's lanes in chunks of 1, 2, 4 or 8: three lanes (a chunk of 4 with a
+    // lane of padding), nine (a chunk of 8 and one of 1) and twelve (8 and 4), the clones `g<k>`
+    // of the six fields beside them, in both modes and on the draining chain, each lane its
+    // field's pin (a clone's its original's) after 3 and 20 steps.
+    let widths: [&[&str]; 3] = [
+        &["f0", "f1", "f3"],
+        &["f0", "f1", "f2", "f3", "f4", "f5", "g0", "g1", "g2"],
+        &[
+            "f0", "f1", "f2", "f3", "f4", "f5", "g0", "g1", "g2", "g3", "g4", "g5",
+        ],
+    ];
+    for case in cases().into_iter().filter(|case| case.fields.is_some()) {
+        let (problem, flow, _) = flow_of(&case);
+        let (fields, options) = with_clones(&case);
+        let name = format!("cpu-{}", case.tail);
+        for ids in widths {
+            let specs = batch_order(&fields, ids);
+            let (phase, lanes) = batch_at(&problem, &flow, &specs, &options, DT);
+            let mut transport = Transport::new(phase, lanes, THREADS).unwrap();
+            assert_eq!(transport.lanes(), ids.len());
+            for n in [3, 20] {
+                transport.advance(f64::from(n) * DT).unwrap();
+                for k in 0..transport.lanes() {
+                    let hash = pin_hash(
+                        &transport.state(k).unwrap(),
+                        None,
+                        &transport.boundary(k).unwrap(),
+                    );
+                    let (field, pinned) =
+                        (transport.field(k), transport.field(k).replace('g', "f"));
+                    assert_eq!(
+                        hash,
+                        pin(&name, &pinned, n),
+                        "{name} {field} as lane {k} of {} lanes after {n} steps",
+                        ids.len()
                     );
                 }
             }
