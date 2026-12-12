@@ -9,7 +9,6 @@ use contracts::{
 };
 use vessels::TreeId;
 use voxel::partition::Partition;
-use voxel::partition::emulate::PartedSweep;
 use voxel::perfusion::{self, PerfusionSolution, VolumeSource};
 use voxel::reduce::{
     Accumulator, Neumaier, brick_count, brick_sum, chunk_sum, chunks, tree_combine,
@@ -27,8 +26,8 @@ use common::sweep::{
     random_state, residual, source_channel,
 };
 use common::transport::{
-    ONE, balance, cpu_transport, field, on_one_thread, plan_at, set_10_flow, set_10_flow_at,
-    set_10_recorded_flow_at, tube,
+    ONE, balance, cpu_transport, field, on_one_thread, parted_sweep, plan_at, set_10_flow,
+    set_10_flow_at, set_10_recorded_flow_at, tube,
 };
 use common::{box_with_bead_faces, fnv1a};
 
@@ -229,8 +228,8 @@ fn the_links_first_sweep_keeps_the_balance_exact_in_single() {
         let (problem, flow, field) = set_10_flow_at(mode, 400.0);
         let plan = plan_at(&problem, &flow, &field, &bolus(mode).options(), DEFAULT_DT);
         let apart = Partition::whole(problem.grid.dims).trees_apart();
-        let sweep = PartedSweep::new(&plan, &apart, Precision::Single).unwrap();
-        let unit = 2f64.powi(-sweep.scale().expect("a fixed point in single"));
+        let sweep = parted_sweep(&plan, &apart, Precision::Single).unwrap();
+        let unit = 2f64.powi(-sweep.scale(0).expect("a fixed point in single"));
         let first = sweep.initial();
         let mut state = first.clone();
         // The units the diffusion's held links moved into the tissue, each link's amount a whole
@@ -240,7 +239,7 @@ fn the_links_first_sweep_keeps_the_balance_exact_in_single() {
             for k in 0..BALANCE_STEPS {
                 let t = k as f64 * DEFAULT_DT;
                 let (next, _, step) = sweep.step(&state, t, DEFAULT_DT).unwrap();
-                let step = step.expect("the bolus diffuses");
+                let step = step[0].clone().expect("the bolus diffuses");
                 for &amount in &step.links {
                     let units = amount / unit;
                     assert_eq!(units.fract(), 0.0, "{mode}: step {k}: {amount:e}");
@@ -248,16 +247,16 @@ fn the_links_first_sweep_keeps_the_balance_exact_in_single() {
                 }
                 state = next;
                 assert_eq!(
-                    state.fixed_balance(&first) - diffused,
+                    state.fixed_balance(0, &first) - diffused,
                     0,
                     "{mode}: step {k}"
                 );
             }
         });
         assert!(
-            state.moved > 0,
+            state.moved[0] > 0,
             "{mode}: the bolus entered: {} units",
-            state.moved
+            state.moved[0]
         );
         if mode == "beads" {
             assert_ne!(diffused, 0, "beads: the held links diffused nothing");

@@ -1791,7 +1791,8 @@ begin: each part sends the values at t of its layer next to each cut (the halo),
 loop pass = 1, 2, ..:
     sweep every part whose received values changed (all in pass 1)
     exchange the cut values (swap) and the in-flow balls' segment sums (all_gather)
-    changed = some value received differs in its bits from the one used; all_gather(changed)
+    changed = some lane of some value received differs in its bits from the one used;
+        all_gather(changed)
     stop when no rank changed; an error after 64 passes
 finish: all_gather the segment sums of the balls of the nodes upwind of no tissue, sweep those
         nodes, book the boundary faces, the bricks and the chunks, commit the new values
@@ -1827,7 +1828,26 @@ The parts book as they hold the cells: a boundary face by the part of its cell (
 a brick of \(16^3\) voxels by the part of its layers (the cuts sit at multiples of 16, so a brick
 lies in one part), the chunks of the nodes by part 0. Gathered into the arrays of the whole grid and
 combined in the fixed tree, the amounts, the boundaries' totals and the compensation have the
-one-card bits. The tests (`crates/voxel/tests/parts.rs`, steps of 0.25 s of the bolus in double)
+one-card bits.
+
+**A batch's lanes.** The parts sweep a batch's lanes side by side, as the sweep of the whole grid
+does: a part's values are rows `[cell][K]`, the halo and the cut values cross as rows
+`[cut cell][K]`, a ball segment's sums as a row \([q, q u'_0, \ldots, q u'_{K-1}]\) (the
+in-flows once, every lane's, then each lane's advected amount). A pass settles when no lane of any value received
+changed its bits, and a repeated pass computes a cell one of whose inputs changed in any lane, all
+its lanes: a lane whose inputs are the same gives its bits again. The lanes are independent, so a
+lane's values settle in its field's own passes and stay as they are after; a step of the batch
+takes the most passes of its lanes' steps alone, and each lane's state, amounts, totals and
+compensation (booked per lane, each in its field's shape) are its field's alone bit for bit. The
+emulation (`partition::emulate`) takes the same rows: in single precision each lane has its own
+fixed point (`f32` values and `i64` amounts per lane at its field's scale, the device's bits) and
+its own diffusion after the sweep. The tests check six fields batched on set 10 trees at 400 um,
+3 cards of 2 blocks along y, 20 steps in double, every lane against the whole sweep's and its pin,
+each step's passes the most of its lanes' alone; and the emulation of the six in single on 5 slabs
+along x, 20 steps, every lane's values, amounts and units against its field's emulated alone;
+their fast twins take 3 steps.
+
+The tests (`crates/voxel/tests/parts.rs`, steps of 0.25 s of the bolus in double)
 check the state, the amounts, the totals and the compensation bit for bit and every step's passes
 within the structural count: in the full suite on set 10 with beads and with trees at 400 um, 20
 steps, cut into 2 to 5 cards along x, 2 cards of 3 blocks along x, 3 cards of 2 blocks along y and

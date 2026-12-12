@@ -621,32 +621,38 @@ impl FixedBounds {
 }
 
 impl FixedBounds {
-    /// What the fixed point of a device's sweep in single precision of `plan` follows from
-    /// ([`FixedBounds::of`] as `transport::Transport::on_device` takes it): its tissue, its nodes'
-    /// lumen, its boundary faces' flows into their cells rounded to float, its volume source, its
-    /// step and the largest of its initial and inflow concentrations. The CPU's copies of single
+    /// What the fixed point of a device's sweep in single precision of the lane `lane` over
+    /// `plan` at the step `dt` s follows from ([`FixedBounds::of`] as
+    /// `transport::Transport::on_device` takes it): the plan's tissue, its nodes' lumen, its
+    /// boundary faces' flows into their cells rounded to float, its volume source, the step and
+    /// the largest of the lane's initial and inflow concentrations. The CPU's copies of single
     /// precision take their scale from it: the emulated sweep
-    /// ([`crate::partition::emulate::PartedSweep`]) and the diffusion
+    /// ([`crate::partition::emulate::PartedSweep`], per lane) and the diffusion
     /// ([`crate::transport::Diffusion`]).
-    pub(crate) fn of_plan(plan: &super::TransportPlan) -> FixedBounds {
+    pub(crate) fn of_lane(
+        plan: &super::PhasePlan,
+        lane: &super::batch::Lane,
+        dt: f64,
+    ) -> FixedBounds {
         let samples = crate::fractions::SAMPLES as u64;
         let tissue_samples: u64 = (plan.fractions.lumen_samples().par_iter())
             .map(|&m| samples - u64::from(m))
             .sum();
-        let lumen: f64 = plan.storage[plan.tissue_cells..].iter().sum();
+        let lumen: f64 = (plan.tissue_cells..plan.cells())
+            .map(|c| plan.storage(c, lane.porosity))
+            .sum();
         let inflows: Vec<f64> = (plan.boundary_faces.iter())
             .map(|f| f64::from(f.flow as f32))
             .collect();
-        let c_max =
-            (plan.lane.boundaries.iter()).fold(plan.lane.initial, |c, b| c.max(b.inflow.max()));
+        let c_max = (lane.boundaries.iter()).fold(lane.initial, |c, b| c.max(b.inflow.max()));
         FixedBounds::of(
             tissue_samples,
             plan.grid.voxel_volume_um3(),
-            plan.lane.porosity,
+            lane.porosity,
             lumen,
             inflows,
             plan.source_rate,
-            plan.dt,
+            dt,
             c_max,
         )
     }

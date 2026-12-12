@@ -12,6 +12,7 @@ use contracts::{
 use rayon::ThreadPoolBuilder;
 use vessels::{RawSegment, RawTerminal, RawTree, TreeId, VesselTrees};
 use voxel::partition::Partition;
+use voxel::partition::emulate::PartedSweep;
 use voxel::perfusion::{self, PerfusionSolution};
 use voxel::transport::batch::Lanes;
 use voxel::transport::{PhasePlan, Transport, TransportPlan};
@@ -164,6 +165,17 @@ pub fn parts_transport(
 ) -> Result<Transport, VoxelError> {
     let (phase, lanes) = plan.into_batch();
     Transport::on_parts(phase, lanes, partition, threads)
+}
+
+/// The sweep of the batch of one lane `plan` stands for cut by `partition`, emulated in
+/// `precision` ([`PartedSweep::new`]).
+pub fn parted_sweep(
+    plan: &TransportPlan,
+    partition: &Partition,
+    precision: Precision,
+) -> Result<PartedSweep, VoxelError> {
+    let (phase, lanes) = plan.clone().into_batch();
+    PartedSweep::new(phase, lanes, partition, precision)
 }
 
 /// [`cpu_transport`] with the trees in one chain with the tissue

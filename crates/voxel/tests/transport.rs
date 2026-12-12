@@ -9,7 +9,6 @@ use std::sync::Arc;
 use contracts::{FieldSpec, Phase, Precision, Study, VoxelOptions, VoxelPreconditioner};
 use serde_json::Value;
 use vessels::TreeId;
-use voxel::partition::Axis;
 use voxel::perfusion::{self, PerfusionSolution};
 use voxel::run::{DeviceChoice, RunOptions, run};
 use voxel::store::RESULT_STORE;
@@ -28,7 +27,6 @@ use common::entries::{
 use common::fields::{six_fields, six_options};
 use common::reference::DEFAULT_DT;
 use common::studies;
-use common::sweep::cut;
 use common::transport::{
     ONE, balance, batch_at, cpu_transport, field, on_one_thread, plan_at, set_10_flow_at, tube,
 };
@@ -691,29 +689,4 @@ fn a_batch_of_another_phase_advection_or_problem_than_its_plan_is_refused() {
     });
     assert!(none.contains("a transport of a batch of no lane"), "{none}");
     assert!(Transport::new(phase, lanes, 1).is_ok());
-}
-
-#[test]
-fn a_partitioned_sweep_refuses_a_batch_of_more_than_one_lane() {
-    // The parts sweep one lane until they take a batch's rows: a batch of two fields is refused
-    // naming them, either field alone is taken.
-    let (problem, flow, field) = set_10_flow_at("trees", 400.0);
-    let other = FieldSpec {
-        id: "other".into(),
-        ..field.clone()
-    };
-    let options = VoxelOptions::default();
-    let partition = cut(&problem, Axis::X, 2, 1);
-    let (phase, two) = batch_at(&problem, &flow, &[&field, &other], &options, SIX_DT);
-    let error = Transport::on_parts(Arc::clone(&phase), two, &partition, 1).unwrap_err();
-    assert!(matches!(error, VoxelError::Contract(_)), "{error}");
-    assert!(
-        error.to_string().contains(
-            "a partitioned sweep of the batch of [\"ged\", \"other\"]: the parts sweep one \
-             lane, a batch of one field"
-        ),
-        "{error}"
-    );
-    let one = Lanes::of(&problem, &[&other], &options, SIX_DT).unwrap();
-    assert!(Transport::on_parts(phase, one, &partition, 1).is_ok());
 }

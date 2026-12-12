@@ -5,6 +5,7 @@
 
 use contracts::{FieldSpec, Inflow, VoxelOptions};
 use voxel::transport::BoundaryTotals;
+use voxel::transport::batch::batches;
 
 /// The diffusion coefficients of [`six_fields`] in um^2/s.
 pub const DIFFUSION: [f64; 6] = [300.0, 700.0, 300.0, 700.0, 0.0, 300.0];
@@ -71,6 +72,27 @@ pub fn six_inflow(fields: &[FieldSpec], tags: [&str; 2]) -> Vec<Inflow> {
             })
         })
         .collect()
+}
+
+/// The inflow tags of `mode`: `A_root` and `P_root` with the trees, `A_terminal` and
+/// `P_terminal` with the beads.
+pub fn tags(mode: &str) -> [&'static str; 2] {
+    match mode {
+        "trees" => ["A_root", "P_root"],
+        _ => ["A_terminal", "P_terminal"],
+    }
+}
+
+/// The fields of `ids` among `fields` in the order of their batch's lanes ([`batches`]): one
+/// batch, its lanes by their diffusion class.
+pub fn batch_order<'a>(fields: &'a [FieldSpec], ids: &[&str]) -> Vec<&'a FieldSpec> {
+    let chosen: Vec<&FieldSpec> = (ids.iter())
+        .map(|id| fields.iter().find(|f| f.id == *id).unwrap())
+        .collect();
+    let owned: Vec<FieldSpec> = chosen.iter().map(|&f| f.clone()).collect();
+    let batches = batches(&owned, &[], usize::MAX);
+    assert_eq!(batches.len(), 1, "{ids:?} form one batch");
+    batches[0].fields.iter().map(|&i| chosen[i]).collect()
 }
 
 /// The options with [`six_inflow`] of `fields` at `tags`.

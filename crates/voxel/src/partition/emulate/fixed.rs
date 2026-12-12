@@ -9,13 +9,18 @@
 //! = h 2^e`, added to the cell downwind and taken from the cell upwind, each cell's continuity
 //! added to it, the blood leaving through a boundary face taken from its cell. The diffusion
 //! follows the sweep ([`crate::transport::Diffusion`]).
+//!
+//! Each lane of a batch has its own fixed point ([`LaneScale`]: its scale and its storage per
+//! tissue fraction, of its porosity) over what the lanes share (the voxels, the residuals and the
+//! nodes' in-flows of the plan): a lane's values and amounts are its field's alone, `f32` and
+//! `i64` per lane, the device's bits.
 
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use rayon::prelude::*;
 
+use crate::transport::PhasePlan;
 use crate::transport::plan::NONE;
-use crate::transport::{PhasePlan, TransportPlan};
 use crate::wells::BallSum;
 
 /// The units of the float amount `x` at the scale `k`: `rint(k x)`, the product in float rounded
@@ -24,9 +29,9 @@ pub(crate) fn units(x: f32, k: f32) -> i64 {
     (x * k).round_ties_even() as i64
 }
 
-/// The constants and the residuals of a plan's sweep in single precision.
-#[derive(Debug)]
-pub(crate) struct Fixed {
+/// The fixed point of one lane of a batch in single precision.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LaneScale {
     /// The exponent of the scale: a unit is `2^-e` mM um^3.
     pub(crate) e: i32,
     /// `2^e`.
@@ -35,6 +40,13 @@ pub(crate) struct Fixed {
     inv_two_e: f32,
     /// A tissue cell's storage per tissue fraction, `porosity volume` in float.
     sv: f32,
+}
+
+/// The constants and the residuals of a plan's sweep of a batch's lanes in single precision.
+#[derive(Debug)]
+pub(crate) struct Fixed {
+    /// The fixed point of each lane.
+    pub(crate) lanes: Vec<LaneScale>,
     /// A tissue cell's volume source per tissue fraction, `rate volume` in float.
     src: f32,
     /// The voxel of each tissue cell.
@@ -84,8 +96,9 @@ struct Sums {
 }
 
 impl Fixed {
-    /// The fixed point of `plan`'s sweep in single precision at the scale `2^-e`.
-    pub(crate) fn new(plan: &TransportPlan, e: i32) -> Fixed {
+    /// The fixed point of `plan`'s sweep in single precision of lanes of the porosities and
+    /// exponents `lanes`, `(porosity, e)` each: a lane's scale `2^-e`.
+    pub(crate) fn new(plan: &PhasePlan, lanes: &[(f64, i32)]) -> Fixed {
         let volume = plan.grid.voxel_volume_um3();
         let mut voxel_of = vec![0u64; plan.tissue_cells];
         for (v, &c) in plan.voxel_cell.iter().enumerate() {
@@ -94,10 +107,14 @@ impl Fixed {
             }
         }
         Fixed {
-            e,
-            two_e: 2f32.powi(e),
-            inv_two_e: 2f32.powi(-e),
-            sv: (plan.lane.porosity * volume) as f32,
+            lanes: (lanes.iter())
+                .map(|&(porosity, e)| LaneScale {
+                    e,
+                    two_e: 2f32.powi(e),
+                    inv_two_e: 2f32.powi(-e),
+                    sv: (porosity * volume) as f32,
+                })
+                .collect(),
             src: (plan.source_rate * volume) as f32,
             voxel_of,
             residual: plan.net_outflows_single(),
@@ -105,32 +122,30 @@ impl Fixed {
         }
     }
 
-    /// The scale of the units of the step `h`, `k = h 2^e`: an amount `x` per s moves `rint(k x)`
-    /// units in the step.
-    pub(crate) fn k(&self, h: f32) -> f32 {
-        h * self.two_e
+    /// The scale of the units of lane `k`'s step `h`, `h 2^e`: an amount `x` per s moves `rint(h
+    /// 2^e x)` units in the step.
+    pub(crate) fn step_scale(&self, k: usize, h: f32) -> f32 {
+        h * self.lanes[k].two_e
     }
 
     /// The tissue fraction of the tissue cell `c`.
-    fn tissue(&self, plan: &TransportPlan, c: usize) -> f32 {
+    fn tissue(&self, plan: &PhasePlan, c: usize) -> f32 {
         plan.fractions.tissue(self.voxel_of[c] as usize)
     }
 
-    /// The storage of the cell `c` in float: a tissue cell's `porosity volume t`, a node's lumen.
-    fn storage(&self, plan: &TransportPlan, c: usize) -> f32 {
-        if c < plan.tissue_cells {
-            self.sv * self.tissue(plan, c)
-        } else {
-            plan.storage[c] as f32
-        }
+    /// The storage of the cell `c` in lane `k` in float: a tissue cell's `porosity volume t`, a
+    /// node's lumen.
+    fn storage(&self, plan: &PhasePlan, k: usize, c: usize) -> f32 {
+        self.storage_of(plan, self.lanes[k], c)
     }
 
-    /// The fixed-point amount of each cell of the values `u`, `rint(2^e S u)` (`sweep.cu`'s
-    /// `set_amounts`).
-    pub(crate) fn amounts_of(&self, plan: &TransportPlan, u: &[f64]) -> Vec<i64> {
+    /// The fixed-point amount of each cell of the values `u` of lane `k` (its column), `rint(2^e S
+    /// u)` (`sweep.cu`'s `set_amounts`).
+    pub(crate) fn amounts_of(&self, plan: &PhasePlan, k: usize, u: &[f64]) -> Vec<i64> {
+        let two_e = self.lanes[k].two_e;
         (0..plan.cells())
             .into_par_iter()
-            .map(|c| units(self.storage(plan, c) * u[c] as f32, self.two_e))
+            .map(|c| units(self.storage(plan, k, c) * u[c] as f32, two_e))
             .collect()
     }
 
@@ -140,7 +155,7 @@ impl Fixed {
     /// Nothing without wells or for a node.
     pub(crate) fn links_in(
         &self,
-        plan: &TransportPlan,
+        plan: &PhasePlan,
         c: usize,
         ahead: &impl Fn(usize) -> f32,
         k: f32,
@@ -175,7 +190,7 @@ impl Fixed {
     /// without wells or for a tissue cell.
     pub(crate) fn ball_in(
         &self,
-        plan: &TransportPlan,
+        plan: &PhasePlan,
         c: usize,
         uc: f32,
         ahead: &impl Fn(usize) -> f32,
@@ -216,7 +231,7 @@ impl Fixed {
     #[allow(clippy::too_many_arguments)]
     fn sums(
         &self,
-        plan: &TransportPlan,
+        plan: &PhasePlan,
         c: usize,
         old: &impl Fn(usize) -> f32,
         ahead: &impl Fn(usize) -> f32,
@@ -269,12 +284,12 @@ impl Fixed {
         Sums { q_out, adv, even }
     }
 
-    /// The least denominator `S + h q_out` in float of the tissue cells after the step `h`, as
-    /// the sweep computes it (`new_value_fixed`): the sweep's update divides by it, so it must be
-    /// above 0 (infinite without tissue cells).
-    pub(crate) fn least_denominator(&self, plan: &TransportPlan, h: f32) -> f32 {
+    /// The least denominator `S + h q_out` in float of the tissue cells of lane `k` after the step
+    /// `h`, as the sweep computes it (`new_value_fixed`): the sweep's update divides by it, so it
+    /// must be above 0 (infinite without tissue cells).
+    pub(crate) fn least_denominator(&self, plan: &PhasePlan, k: usize, h: f32) -> f32 {
         let zero = |_: usize| 0.0f32;
-        let end = vec![0.0f32; plan.lane.boundaries.len()];
+        let end = vec![0.0f32; plan.boundary_tags().len()];
         (0..plan.tissue_cells)
             .into_par_iter()
             .map(|c| {
@@ -282,20 +297,22 @@ impl Fixed {
                 let links = self.links_in(plan, c, &zero, 0.0, none);
                 let ball = BallIn::default();
                 let s = self.sums(plan, c, &zero, &zero, &end, 0.0, links, ball, none);
-                self.storage(plan, c) + h * s.q_out
+                self.storage(plan, k, c) + h * s.q_out
             })
             .reduce(|| f32::INFINITY, f32::min)
     }
 
-    /// The new value of the cell `c` of the value `uc` and the amount `amount` at the step's start
-    /// after the step `h` ([`Fixed::sums`]'s arguments): `sweep.cu`'s `new_value_fixed` of a
-    /// tissue cell, `node_fixed` of a node. A tissue cell's in-flows from its nodes as `links`
-    /// holds them (the pass before the tissue), else summed here; a node's from its balls as
-    /// `ball` holds them (the pass after the tissue), else summed here: the same bits.
+    /// The new value of the cell `c` in lane `k` of the value `uc` and the amount `amount` at the
+    /// step's start after the step `h` ([`Fixed::sums`]'s arguments, the lane's values and
+    /// inflows): `sweep.cu`'s `new_value_fixed` of a tissue cell, `node_fixed` of a node. A
+    /// tissue cell's in-flows from its nodes as `links` holds them (the pass before the tissue),
+    /// else summed here; a node's from its balls as `ball` holds them (the pass after the
+    /// tissue), else summed here: the same bits.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn value(
         &self,
-        plan: &TransportPlan,
+        plan: &PhasePlan,
+        k: usize,
         c: usize,
         amount: i64,
         old: &impl Fn(usize) -> f32,
@@ -305,7 +322,8 @@ impl Fixed {
         links: Option<LinksIn>,
         ball: Option<BallIn>,
     ) -> f32 {
-        let k = h * self.two_e;
+        let scale = self.lanes[k];
+        let k = h * scale.two_e;
         let none = &mut |_: Option<usize>, _: i64| {};
         let links = links.unwrap_or_else(|| self.links_in(plan, c, ahead, k, none));
         let ball = ball.unwrap_or_else(|| self.ball_in(plan, c, old(c), ahead, k, none));
@@ -313,16 +331,16 @@ impl Fixed {
         let mut add = |_: Option<usize>, x: i64| num += x;
         let s = self.sums(plan, c, old, ahead, end, k, links, ball, &mut add);
         let uc = old(c);
-        let storage = self.storage(plan, c);
-        let held = units(storage * uc, self.two_e);
+        let storage = self.storage_of(plan, scale, c);
+        let held = units(storage * uc, scale.two_e);
         if c >= plan.tissue_cells {
             // The increment form in integers, of the in-flows' sum the build holds.
-            let increment = (num - held - s.even) as f32 * self.inv_two_e;
+            let increment = (num - held - s.even) as f32 * scale.inv_two_e;
             let den = storage + h * self.node_in_flow[c - plan.tissue_cells];
             let value = uc + increment / den;
             return if value < 0.0 { 0.0 } else { value };
         }
-        let r = (amount - held) as f32 * self.inv_two_e;
+        let r = (amount - held) as f32 * scale.inv_two_e;
         let mut increment = h * (s.adv - s.q_out * uc);
         increment += r;
         let den = storage + h * s.q_out;
@@ -330,22 +348,33 @@ impl Fixed {
         if value < 0.0 { 0.0 } else { value }
     }
 
-    /// The amounts after the step `h` from the values `old` and the amounts `amounts` at its
-    /// start to the new values `next`: per cell the amounts it takes in and its continuity's,
-    /// less those its out-flows carry (each the cell downwind's to the unit) and the blood leaving
-    /// through its boundary faces; and the units the boundary faces and the continuity moved in
-    /// all, booked apart (the device's boundary and continuity sums).
+    /// The storage of the cell `c` in float for the lane of `scale` ([`Fixed::storage`]).
+    fn storage_of(&self, plan: &PhasePlan, scale: LaneScale, c: usize) -> f32 {
+        if c < plan.tissue_cells {
+            scale.sv * self.tissue(plan, c)
+        } else {
+            plan.node_storage[c - plan.tissue_cells] as f32
+        }
+    }
+
+    /// The amounts of lane `k` after the step `h` from its values `old` and its amounts `amounts`
+    /// at its start to its new values `next` (its columns), with its boundaries' inflow `end` at
+    /// the step's end: per cell the amounts it takes in and its continuity's, less those its
+    /// out-flows carry (each the cell downwind's to the unit) and the blood leaving through its
+    /// boundary faces; and the units the boundary faces and the continuity moved in all, booked
+    /// apart (the device's boundary and continuity sums).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn book(
         &self,
-        plan: &TransportPlan,
+        plan: &PhasePlan,
+        k: usize,
         old: &[f64],
         next: &[f64],
         amounts: &[i64],
         end: &[f32],
         h: f32,
     ) -> (Vec<i64>, i128) {
-        let k = h * self.two_e;
+        let k = self.step_scale(k, h);
         let delta: Vec<AtomicI64> = (0..plan.cells()).map(|_| AtomicI64::new(0)).collect();
         let old_of = |c: usize| old[c] as f32;
         let next_of = |c: usize| next[c] as f32;

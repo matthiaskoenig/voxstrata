@@ -21,7 +21,6 @@ use voxel::cuda::memory::{
     transport_bytes,
 };
 use voxel::partition::Partition;
-use voxel::partition::emulate::PartedSweep;
 use voxel::perfusion::{self, DevicePerfusion, PerfusionSolution, VolumeSource};
 use voxel::reduce::{Neumaier, brick_count, brick_sum, chunk_sum, chunks};
 use voxel::testing::{self, cuda_or_skip, sweep_parts};
@@ -44,7 +43,8 @@ use common::reference::{
 };
 use common::sweep::{channel_field, on_cuda, perfused_on_device, random_state, source_channel};
 use common::transport::{
-    D_SPT, ONE, balance, block_of, cpu_transport, field, no_flow, set_10, still_field, tube,
+    D_SPT, ONE, balance, block_of, cpu_transport, field, no_flow, parted_sweep, set_10,
+    still_field, tube,
 };
 
 /// The times in s the runs are compared at: the bolus rising, at its end, washing out, and the
@@ -740,7 +740,7 @@ fn gpu_single_sweep_equals_its_emulation_bit_for_bit() {
                 .unwrap()
         });
         let whole = Partition::whole(p.problem.grid.dims);
-        let emulation = PartedSweep::new(&plan, &whole, Precision::Single).unwrap();
+        let emulation = parted_sweep(&plan, &whole, Precision::Single).unwrap();
         for &links in perfused.ways() {
             let name = format!("{}, {links:?}", case.name());
             let mut state = emulation.initial();
@@ -748,7 +748,7 @@ fn gpu_single_sweep_equals_its_emulation_bit_for_bit() {
             let (scale, amounts) = testing::fixed_amounts(&transport).unwrap().unwrap();
             assert_eq!(
                 Some(scale),
-                emulation.scale(),
+                emulation.scale(0),
                 "{name}: the scale of the fixed point"
             );
             assert!(amounts == state.amount, "{name}: the amounts at 0 s");
@@ -796,7 +796,7 @@ fn assert_diffused_as_emulated(dev: &CudaDevice, case: &Diffused) {
             .unwrap()
     });
     let whole = Partition::whole(case.problem.grid.dims);
-    let emulation = PartedSweep::new(&plan, &whole, Precision::Single).unwrap();
+    let emulation = parted_sweep(&plan, &whole, Precision::Single).unwrap();
     let mut state = match &case.start {
         Some(start) => emulation.with_values(start.clone()),
         None => emulation.initial(),
@@ -1286,7 +1286,7 @@ fn the_device_refuses_a_step_exactly_where_the_sweeps_denominator_is_not_above_0
         .with_step(0.5)
         .unwrap();
     let whole = Partition::whole(problem.grid.dims);
-    let emulation = PartedSweep::new(&plan, &whole, Precision::Single).unwrap();
+    let emulation = parted_sweep(&plan, &whole, Precision::Single).unwrap();
     let perfusion = DevicePerfusion::upload(&problem, &flow, &dev)
         .unwrap()
         .with_precision(Precision::Single);
@@ -1295,7 +1295,7 @@ fn the_device_refuses_a_step_exactly_where_the_sweeps_denominator_is_not_above_0
     let (mut accepted, mut refused) = (0, 0);
     for k in -64..=64 {
         let dt = edge * (1.0 + f64::from(k) * 2f64.powi(-26));
-        let carried = emulation.least_denominator(dt).unwrap() > 0.0;
+        let carried = emulation.least_denominator(0, dt).unwrap() > 0.0;
         let on = Transport::on_device(&flows, &problem, &field, &options, dt, Precision::Single);
         assert_eq!(on.is_ok(), carried, "the step {dt:e} s ({k})");
         if let Ok(mut transport) = on {
@@ -1741,12 +1741,12 @@ fn the_device_steps_as_the_cpu(
         }
         Precision::Single => {
             let whole = Partition::whole(problem.grid.dims);
-            let emulation = PartedSweep::new(&plan, &whole, Precision::Single).unwrap();
+            let emulation = parted_sweep(&plan, &whole, Precision::Single).unwrap();
             let mut state = emulation.initial();
             let (scale, amounts) = testing::fixed_amounts(&gpu).unwrap().unwrap();
             assert_eq!(
                 Some(scale),
-                emulation.scale(),
+                emulation.scale(0),
                 "{name}: the fixed point's scale"
             );
             assert!(amounts == state.amount, "{name}: the amounts at 0 s");

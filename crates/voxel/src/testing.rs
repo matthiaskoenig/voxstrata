@@ -14,8 +14,8 @@ use crate::transport::device_plan::address;
 use crate::transport::plan::NONE;
 use crate::transport::pyramid::Pyramid;
 use crate::transport::{
-    BallChunkSums, DeviceFlows, Diffusion, Preconditioner, SumParts, SweepOrder, Transport,
-    TransportPlan,
+    BallChunkSums, DeviceFlows, Diffusion, PhasePlan, Preconditioner, SumParts, SweepOrder,
+    Transport, TransportPlan,
 };
 use crate::{CudaDevice, PerfusionProblem, VoxelError};
 
@@ -857,7 +857,7 @@ pub fn transport_in_one_chain(
 /// The order the CPU's sweep cut by `partition` ([`Transport::on_parts`]) sweeps the part `part`
 /// in, built from `plan`'s own order without the pressures: the wavefronts of
 /// [`SweepOrder::of_part`].
-pub fn part_order_in_plan(plan: &TransportPlan, partition: &Partition, part: usize) -> SweepOrder {
+pub fn part_order_in_plan(plan: &PhasePlan, partition: &Partition, part: usize) -> SweepOrder {
     let tissue_part = crate::transport::order::tissue_parts(plan, partition);
     let spatial = crate::transport::order::spatial_order(plan).expect("the plan took its keys");
     SweepOrder::of_part_in_plan(plan, &tissue_part, &spatial, part)
@@ -869,7 +869,7 @@ pub fn part_order_in_plan(plan: &TransportPlan, partition: &Partition, part: usi
 /// Errors: [`VoxelError::Cycle`] for a flow against the pressures, [`VoxelError::Contract`] for
 /// pressures not of the plan's problem.
 pub fn tree_order(
-    plan: &TransportPlan,
+    plan: &PhasePlan,
     flow: &PerfusionSolution,
     tree: vessels::TreeId,
 ) -> Result<SweepOrder, VoxelError> {
@@ -881,10 +881,7 @@ pub fn tree_order(
 ///
 /// Errors: [`VoxelError::Cycle`] for a flow against the pressures, [`VoxelError::Contract`] for
 /// pressures not of the plan's problem.
-pub fn tissue_order(
-    plan: &TransportPlan,
-    flow: &PerfusionSolution,
-) -> Result<SweepOrder, VoxelError> {
+pub fn tissue_order(plan: &PhasePlan, flow: &PerfusionSolution) -> Result<SweepOrder, VoxelError> {
     SweepOrder::of_tissue(plan, flow)
 }
 
@@ -898,7 +895,7 @@ pub fn change_blood(transport: &mut Transport, f: impl FnOnce(&mut [f64])) {
 
 /// Whether each node of `plan` feeds no tissue (the venous tree), which the parts of a CPU sweep
 /// cut by a partition ([`Transport::on_parts`]) sweep once after the last pass.
-pub fn venous_nodes(plan: &TransportPlan) -> Vec<bool> {
+pub fn venous_nodes(plan: &PhasePlan) -> Vec<bool> {
     crate::transport::parts::venous_nodes(plan)
 }
 

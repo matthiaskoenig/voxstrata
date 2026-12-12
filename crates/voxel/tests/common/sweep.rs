@@ -137,11 +137,16 @@ pub fn cut(problem: &PerfusionProblem, axis: Axis, cards: usize, blocks: usize) 
 }
 
 /// What a test compares of two transports bit for bit: the state, the amounts, the boundary's
-/// totals and the compensation, each value's bits.
+/// totals and the compensation, each value's bits (of lane 0, [`lane_results`]).
 pub fn results(transport: &Transport) -> Vec<u64> {
-    let amounts = transport.amounts(0).unwrap();
-    let totals = transport.boundary(0).unwrap();
-    (transport.state(0).unwrap().into_iter())
+    lane_results(transport, 0)
+}
+
+/// [`results`] of the lane `k` of `transport`.
+pub fn lane_results(transport: &Transport, k: usize) -> Vec<u64> {
+    let amounts = transport.amounts(k).unwrap();
+    let totals = transport.boundary(k).unwrap();
+    (transport.state(k).unwrap().into_iter())
         .chain([amounts.tissue, amounts.lumen, totals.continuity])
         .chain(totals.inflow)
         .chain(totals.outflow)

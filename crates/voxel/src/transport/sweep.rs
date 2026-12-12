@@ -280,9 +280,6 @@ pub(crate) struct Span {
 }
 
 impl Span {
-    /// The chunk of the one lane of a batch of one.
-    pub(crate) const ONE: Span = Span { first: 0, len: 1 };
-
     /// The lanes `first + j` of `row` (a row of a batch's lanes) for `j < W`, 0 past the span.
     #[inline]
     fn read<const W: usize>(self, row: &[f64]) -> [f64; W] {
@@ -307,7 +304,7 @@ impl Span {
     }
 
     /// The chunks of `W` lanes of a batch of `lanes` lanes, in their order.
-    fn chunks<const W: usize>(lanes: usize) -> impl Iterator<Item = Span> {
+    pub(crate) fn chunks<const W: usize>(lanes: usize) -> impl Iterator<Item = Span> {
         (0..lanes).step_by(W).map(move |first| Span {
             first,
             len: W.min(lanes - first),
@@ -318,7 +315,7 @@ impl Span {
 /// The lanes the sweep takes at a time for a batch of `lanes` lanes: each lane's terms of a cell
 /// in a fixed array, which the compiler keeps in registers: 1, 2 and 4 for batches of so many
 /// lanes at most, else chunks of 8.
-fn width(lanes: usize) -> usize {
+pub(crate) fn width(lanes: usize) -> usize {
     match lanes {
         1 => 1,
         2 => 2,
@@ -327,10 +324,11 @@ fn width(lanes: usize) -> usize {
     }
 }
 
-/// Calls `$f::<W>($args)` with the chunk width `W` of a batch of `$lanes` lanes ([`width`]).
+/// Calls `$f::<W>($args)` with the chunk width `W` of a batch of `$lanes` lanes ([`width`]): the
+/// sweep's and the partitioned sweep's ([`super::parts`], [`crate::partition::emulate`]).
 macro_rules! by_width {
     ($lanes:expr, $f:ident $(::<$($t:ty),*>)? ($($arg:expr),* $(,)?)) => {
-        match width($lanes) {
+        match $crate::transport::sweep::width($lanes) {
             1 => $f::<1 $($(, $t)*)?>($($arg),*),
             2 => $f::<2 $($(, $t)*)?>($($arg),*),
             4 => $f::<4 $($(, $t)*)?>($($arg),*),
@@ -338,6 +336,7 @@ macro_rules! by_width {
         }
     };
 }
+pub(crate) use by_width;
 
 /// The sums of the step of a cell in one lane: its out-flows `q_out` (its in-flows and its volume
 /// source, every lane's) and the in-flows' advected amounts `adv` of the lane, each per second.

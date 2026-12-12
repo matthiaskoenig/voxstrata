@@ -18,7 +18,6 @@ use voxel::perfusion::{DevicePerfusion, PerfusionSolution};
 use voxel::run::{DeviceChoice, RunOptions, run};
 use voxel::store::RESULT_STORE;
 use voxel::testing::cuda_or_skip;
-use voxel::transport::batch::batches;
 use voxel::transport::{DeviceFlows, Transport};
 use voxel::{CudaDevice, PerfusionProblem};
 use zarrs::array::Array;
@@ -27,8 +26,8 @@ use zarrs::filesystem::FilesystemStore;
 mod common;
 
 use common::fields::{
-    PINS, STORAGE_PIN, bolus, level_hash, pin, pin_hash, six_fields, six_fields_still, six_inflow,
-    six_options,
+    PINS, STORAGE_PIN, batch_order, bolus, level_hash, pin, pin_hash, six_fields, six_fields_still,
+    six_inflow, six_options, tags,
 };
 use common::lobule::lobule_study;
 use common::studies;
@@ -74,14 +73,6 @@ struct Case {
     fields: Option<Vec<FieldSpec>>,
     /// The options.
     options: VoxelOptions,
-}
-
-/// The inflow tags of `mode`.
-fn tags(mode: &str) -> [&'static str; 2] {
-    match mode {
-        "trees" => ["A_root", "P_root"],
-        _ => ["A_terminal", "P_terminal"],
-    }
 }
 
 /// The cases of both devices: the shipped field at 1000 and 400 um, `six_fields()` at 400 um, the
@@ -374,18 +365,6 @@ fn today_s_bits_per_field_are_pinned() {
         storage, STORAGE_PIN,
         "the storage of set 10 trees at 400 um"
     );
-}
-
-/// The fields of `ids` among `fields` in the order of their batch's lanes ([`batches`]): one
-/// batch, its lanes by their diffusion class.
-fn batch_order<'a>(fields: &'a [FieldSpec], ids: &[&str]) -> Vec<&'a FieldSpec> {
-    let chosen: Vec<&FieldSpec> = (ids.iter())
-        .map(|id| fields.iter().find(|f| f.id == *id).unwrap())
-        .collect();
-    let owned: Vec<FieldSpec> = chosen.iter().map(|&f| f.clone()).collect();
-    let batches = batches(&owned, &[], usize::MAX);
-    assert_eq!(batches.len(), 1, "{ids:?} form one batch");
-    batches[0].fields.iter().map(|&i| chosen[i]).collect()
 }
 
 #[test]

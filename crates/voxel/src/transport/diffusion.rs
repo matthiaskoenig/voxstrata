@@ -553,7 +553,7 @@ impl Diffusion {
                 Vec::new(),
             ),
             Precision::Single => {
-                let e = gpu::fixed_scale(&gpu::FixedBounds::of_plan(plan))?;
+                let e = gpu::fixed_scale(&gpu::FixedBounds::of_lane(plan, &plan.lane, plan.dt))?;
                 let fixed = Fixed {
                     e,
                     two_e: 2f32.powi(e),

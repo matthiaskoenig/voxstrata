@@ -10,8 +10,8 @@ use std::collections::HashSet;
 use common::balls::{overlapping_wells, venous_ball_feeding_tissue};
 use common::sweep::results;
 use common::transport::{
-    cpu_transport, field, on_one_thread, one_chain_transport, parts_transport, plan_at,
-    set_10_flow_at, set_10_recorded_flow_at,
+    cpu_transport, field, on_one_thread, one_chain_transport, parted_sweep, parts_transport,
+    plan_at, set_10_flow_at, set_10_recorded_flow_at,
 };
 use contracts::{FieldSpec, PERFUSION_RTOL, Precision, VoxelSweepOrder};
 use rayon::ThreadPoolBuilder;
@@ -21,23 +21,23 @@ use voxel::partition::passes::{Crossings, FlowOrder, PassCount, count_crossings}
 use voxel::partition::{Axis, Partition, layer_weights, swept_before};
 use voxel::perfusion::{self, PerfusionSolution};
 use voxel::testing::{tissue_order, tree_order};
-use voxel::transport::{SweepOrder, Transport, TransportPlan, Upwind};
+use voxel::transport::{PhasePlan, SweepOrder, Transport, TransportPlan, Upwind};
 use voxel::{Device, PerfusionProblem};
 
 /// The study's step in s.
 const DT: f64 = 0.25;
 
-/// Set 10 with trees at 1000 um: the problem, its perfusion and the plan of the study's field.
-fn set_10_trees_1000() -> (PerfusionProblem, PerfusionSolution, TransportPlan) {
+/// Set 10 with trees at 1000 um: the problem, its perfusion and the plan of the study's field's
+/// phase.
+fn set_10_trees_1000() -> (PerfusionProblem, PerfusionSolution, PhasePlan) {
     let (problem, flow, field) = set_10_flow_at("trees", 1000.0);
-    let options = Default::default();
-    let plan = on_one_thread(|| TransportPlan::new(&problem, &flow, &field, &options)).unwrap();
+    let plan = on_one_thread(|| PhasePlan::new(&problem, &flow, field.advection)).unwrap();
     (problem, flow, plan)
 }
 
 /// The cells upwind of each cell of `plan` ([`PhasePlan::upwind_flows`], on one thread), the
 /// boundaries left out.
-fn upwind_cells(plan: &TransportPlan) -> Vec<Vec<usize>> {
+fn upwind_cells(plan: &PhasePlan) -> Vec<Vec<usize>> {
     (on_one_thread(|| plan.upwind_flows()).into_iter())
         .map(|ups| {
             (ups.into_iter())
@@ -114,7 +114,7 @@ fn each_tree_order_holds_its_nodes() {
 /// graph of `plan` in its order, the rule of [`count_crossings`].
 fn crossings_apart(
     problem: &PerfusionProblem,
-    plan: &TransportPlan,
+    plan: &PhasePlan,
     partition: &Partition,
 ) -> Crossings {
     let tissue_cells = plan.tissue_cells();
@@ -199,12 +199,12 @@ fn apart_equals_the_chain(
     steps: usize,
 ) -> Vec<u32> {
     let whole_partition = Partition::whole(dims);
-    let whole = PartedSweep::new(plan, &whole_partition, precision).unwrap();
+    let whole = parted_sweep(plan, &whole_partition, precision).unwrap();
     let sweeps: Vec<PartedSweep> = (partitions.iter())
-        .map(|p| PartedSweep::new(plan, p, precision).unwrap())
+        .map(|p| parted_sweep(plan, p, precision).unwrap())
         .collect();
     let slots = sweeps.iter().map(PartedSweep::slots).max().unwrap();
-    let mut scratch = PassScratch::new(slots, plan.order().depth());
+    let mut scratch = PassScratch::new(slots, 1, plan.order().depth());
     let mut state = whole.initial();
     let mut most = vec![0u32; sweeps.len()];
     for k in 0..steps {
@@ -422,8 +422,8 @@ fn the_emulated_apart_equals_the_chain(
     steps: usize,
 ) {
     let whole = Partition::whole(dims);
-    let chain = PartedSweep::new(plan, &whole, precision).unwrap();
-    let apart = PartedSweep::new(plan, &whole.clone().trees_apart(), precision).unwrap();
+    let chain = parted_sweep(plan, &whole, precision).unwrap();
+    let apart = parted_sweep(plan, &whole.clone().trees_apart(), precision).unwrap();
     let mut state = chain.initial();
     for k in 0..steps {
         let t = k as f64 * DT;

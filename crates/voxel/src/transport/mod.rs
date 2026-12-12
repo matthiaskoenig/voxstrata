@@ -214,8 +214,8 @@ pub struct PassStats {
     pub max: u32,
 }
 
-/// The state of a sweep on the CPU: of the whole grid, or cut into the parts of a partition (of
-/// one lane until the partitioned sweep takes a batch's rows).
+/// The state of a sweep of a batch's lanes on the CPU: of the whole grid, or cut into the parts of
+/// a partition, each the rows `[cell][K]`.
 #[derive(Debug)]
 enum CpuState {
     /// The sweep of the whole grid.
@@ -229,7 +229,7 @@ impl CpuState {
     fn lanes(&self) -> usize {
         match self {
             CpuState::Whole(sweep) => sweep.lanes(),
-            CpuState::Parts(_) => 1,
+            CpuState::Parts(parts) => parts.lanes(),
         }
     }
 
@@ -261,7 +261,7 @@ impl CpuState {
     fn lane(&self, k: usize) -> Vec<f64> {
         match self {
             CpuState::Whole(sweep) => sweep.lane(k),
-            CpuState::Parts(parts) => parts.u.clone(),
+            CpuState::Parts(parts) => sweep::column(&parts.u, parts.lanes(), k),
         }
     }
 
@@ -270,7 +270,11 @@ impl CpuState {
     fn set_lane(&mut self, k: usize, values: &[f64]) {
         match self {
             CpuState::Whole(sweep) => sweep.set_lane(k, values),
-            CpuState::Parts(parts) => parts.values_mut().copy_from_slice(values),
+            CpuState::Parts(parts) => {
+                let lanes = parts.lanes();
+                let rows = parts.values_mut().chunks_mut(lanes);
+                rows.zip(values).for_each(|(row, &value)| row[k] = value);
+            }
         }
     }
 
@@ -327,7 +331,7 @@ impl CpuState {
     fn totals(&self, plan: &PhasePlan, k: usize) -> (Vec<f64>, Vec<f64>) {
         match self {
             CpuState::Whole(sweep) => sweep.totals(plan, k),
-            CpuState::Parts(parts) => parts.totals(),
+            CpuState::Parts(parts) => parts.totals(k),
         }
     }
 
@@ -336,7 +340,7 @@ impl CpuState {
     fn continuity_parts(&self, k: usize) -> Vec<crate::reduce::Neumaier> {
         match self {
             CpuState::Whole(sweep) => sweep.continuity_parts(k),
-            CpuState::Parts(parts) => parts.continuity_parts(),
+            CpuState::Parts(parts) => parts.continuity_parts(k),
         }
     }
 
@@ -654,12 +658,13 @@ impl Transport {
     /// step's end the draining trees' nodes, where the plan takes the trees apart
     /// ([`PhasePlan::trees_apart`]); else, and for a partition with the trees in the chain, each
     /// pass sweeps the tissue and the nodes that feed it in one chain ([`Transport::sweep_order`]
-    /// names which). Every result equals [`Transport::new`]'s bit for bit;
-    /// [`Transport::passes`] counts the passes of its steps. A batch of one lane alone, until the
-    /// partitioned sweep takes a batch's rows.
+    /// names which). The parts sweep the batch's lanes side by side and exchange rows of them; a
+    /// pass settles when no lane of any value received changed, so a step takes the most passes
+    /// of its lanes. Every result of each lane equals [`Transport::new`]'s bit for bit;
+    /// [`Transport::passes`] counts the passes of its steps.
     ///
     /// Errors: those of [`Transport::new`]; [`VoxelError::Contract`] for a partition of another
-    /// grid and a batch of more than one lane.
+    /// grid.
     pub fn on_parts(
         plan: Arc<PhasePlan>,
         lanes: Lanes,
@@ -673,16 +678,9 @@ impl Transport {
                 plan.dims
             )));
         }
-        if lanes.lanes.len() > 1 {
-            let fields: Vec<&str> = lanes.lanes.iter().map(|l| l.field.as_str()).collect();
-            return Err(invalid(format!(
-                "a partitioned sweep of the batch of {fields:?}: the parts sweep one lane, a batch \
-                 of one field"
-            )));
-        }
         let pool = Arc::new(cpu_pool(&plan, &lanes, threads)?);
         let views = views_of(&plan, &lanes, &pool);
-        let parts = pool.install(|| parts::Parts::new(&views[0], partition, &pool));
+        let parts = pool.install(|| parts::Parts::new(&plan, &lanes.lanes, partition, &pool));
         let state = CpuState::Parts(Box::new(parts));
         Ok(Transport::on_cpu_with(plan, lanes, views, pool, state))
     }

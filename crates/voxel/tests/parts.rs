@@ -5,9 +5,12 @@
 mod common;
 
 use common::box_with_bead_faces;
+use common::fields::{batch_order, pin, pin_hash, six_fields, six_options, tags};
 use common::reference::{Case, Perfused};
-use common::sweep::{cut, results};
-use common::transport::{cpu_transport, field, one_chain_transport, parts_transport, plan_at};
+use common::sweep::{cut, lane_results, results};
+use common::transport::{
+    batch_at, cpu_transport, field, one_chain_transport, parts_transport, plan_at, set_10_flow_on,
+};
 use contracts::{PERFUSION_RTOL, Precision, VoxelOptions, VoxelSweepOrder};
 use rayon::ThreadPoolBuilder;
 use std::sync::{Arc, mpsc};
@@ -15,7 +18,8 @@ use std::time::Duration;
 use voxel::partition::passes::{PassCount, count_crossings};
 use voxel::partition::{Axis, Partition};
 use voxel::perfusion::{self, PerfusionSolution, VolumeSource};
-use voxel::transport::{SweepOrder, Transport, TransportPlan};
+use voxel::transport::batch::Lanes;
+use voxel::transport::{PhasePlan, SweepOrder, Transport, TransportPlan};
 use voxel::{Device, PerfusionProblem};
 
 /// The steps of the full test, of [`DT`] each: the first 5 s, while the bolus enters.
@@ -510,6 +514,101 @@ fn a_parts_order_from_the_pressures_is_that_of_the_plans_order() {
             cells,
             plan.tissue_cells() + partition.parts() * nodes,
             "each tissue cell in its part, every node in every part"
+        );
+    });
+}
+
+/// The six fields of [`six_fields`] on set 10 trees at 400 um as one batch, its lanes in their
+/// batch's order: the problem, the plan of the phase at [`DT`] and the lanes.
+fn six_trees_400() -> (PerfusionProblem, Arc<PhasePlan>, Lanes) {
+    let (problem, flow, _) = set_10_flow_on("trees", 400.0, THREADS);
+    let fields = six_fields();
+    let options = six_options(&fields, tags("trees"));
+    let ids = ["f0", "f1", "f2", "f3", "f4", "f5"];
+    let specs = batch_order(&fields, &ids);
+    let (phase, lanes) = batch_at(&problem, &flow, &specs, &options, DT);
+    (problem, phase, lanes)
+}
+
+/// The batch of the lane `k` of `lanes` alone.
+fn lane_alone(lanes: &Lanes, k: usize) -> Lanes {
+    Lanes {
+        lanes: vec![lanes.lanes[k].clone()],
+        ..lanes.clone()
+    }
+}
+
+/// The six fields of set 10 trees at 400 um batched as six lanes, cut into 3 cards of 2 blocks
+/// along y, `steps` steps in double: every lane's state, amounts, boundary totals and
+/// compensation equal the whole sweep's lane bit for bit, and so its field's pin.
+fn batched_parts_equal_the_whole_sweep_per_lane(steps: usize) {
+    on_pool(|| {
+        let (problem, phase, lanes) = six_trees_400();
+        let whole = Transport::new(Arc::clone(&phase), lanes.clone(), THREADS).unwrap();
+        let (whole, _) = stepped(whole, steps);
+        let partition = cut(&problem, Axis::Y, 3, 2);
+        let parted = Transport::on_parts(phase, lanes, &partition, THREADS).unwrap();
+        let (parted, passes) = stepped(parted, steps);
+        assert_eq!(parted.lanes(), 6);
+        for k in 0..parted.lanes() {
+            let field = parted.field(k);
+            assert_eq!(field, whole.field(k), "lane {k}");
+            assert!(
+                lane_results(&parted, k) == lane_results(&whole, k),
+                "{field} as lane {k}: not the whole sweep's bits"
+            );
+            let hash = pin_hash(
+                &parted.state(k).unwrap(),
+                None,
+                &parted.boundary(k).unwrap(),
+            );
+            let steps = steps as u32;
+            assert_eq!(
+                hash,
+                pin("cpu-six-trees-400", field, steps),
+                "{field} as lane {k} after {steps} steps: its pin"
+            );
+        }
+        assert!(passes.iter().any(|&p| p > 1), "{passes:?}");
+    });
+}
+
+#[test]
+fn the_batched_parts_equal_the_whole_sweep_per_lane() {
+    batched_parts_equal_the_whole_sweep_per_lane(STEPS);
+}
+
+/// The fast twin of the batched parts' test: its first steps, while the boluses of f0 and f2's
+/// initial value move and the others' lanes stay at 0.
+#[test]
+fn the_batched_parts_equal_the_whole_sweep_per_lane_in_its_first_steps() {
+    batched_parts_equal_the_whole_sweep_per_lane(FEW_STEPS);
+}
+
+#[test]
+fn a_batchs_passes_are_the_most_of_its_lanes() {
+    // The six fields of set 10 trees at 400 um, 3 cards of 2 blocks along y, 20 steps: a pass
+    // settles when no lane of any value received changed, so each step of the batch takes the
+    // most passes of its lanes' steps alone, which differ from lane to lane.
+    on_pool(|| {
+        let (problem, phase, lanes) = six_trees_400();
+        let partition = cut(&problem, Axis::Y, 3, 2);
+        let batch = Transport::on_parts(Arc::clone(&phase), lanes.clone(), &partition, THREADS);
+        let (_, batched) = stepped(batch.unwrap(), STEPS);
+        let alone: Vec<Vec<u32>> = (0..lanes.lanes.len())
+            .map(|k| {
+                let one = lane_alone(&lanes, k);
+                let parted = Transport::on_parts(Arc::clone(&phase), one, &partition, THREADS);
+                stepped(parted.unwrap(), STEPS).1
+            })
+            .collect();
+        for (s, &passes) in batched.iter().enumerate() {
+            let most = alone.iter().map(|a| a[s]).max().unwrap();
+            assert_eq!(passes, most, "step {}: the lanes alone {alone:?}", s + 1);
+        }
+        assert!(
+            (0..STEPS).any(|s| alone.iter().any(|a| a[s] != batched[s])),
+            "some lane takes fewer passes than its batch: {alone:?}"
         );
     });
 }
