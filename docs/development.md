@@ -109,7 +109,9 @@ hygiene of the scripts, the check of the CPUs of the tests, actionlint and the t
 scripts (as the job `check` of CI, also with `--ci`), Clippy, the full test suite, the doctests,
 the heavy quality sweeps of the mesher in a release build (in the background, beside the steps
 after them), ShellCheck and Ruff, the browser build with its Clippy and its tests when its
-prerequisites are there (below),
+prerequisites are there (below), the contract packages as the job `contract` of CI builds them
+(the release build and `scripts/contract/build.sh` into `target/contract`, see
+[The packages](contracts.md#the-packages); it needs Node and npm),
 and the checks of the viewer, among them its end-to-end tests and its timing gates (the Playwright
 project `perf`, `npm run e2e:perf`, local only), when its packages are installed. Every step runs
 through `run_sim` of `scripts/lib/proc.sh` (CPUs 0-9 at nice 10, a time limit, no process left
@@ -645,7 +647,15 @@ of `wasm/host`, the type check of `voxstrata.d.ts`, the Node tests of `wasm/js` 
 end-to-end tests of the viewer's [live mode](#live-mode) on that browser build. The job `viewer`
 runs the lint, the type check, the unit tests and the end-to-end tests of the
 [viewer](#the-viewer) in Node 24; the tests against a store of `voxstrata run` need the native
-build and run in `scripts/check.sh`, those of the live page run in the job `wasm`.
+build and run in `scripts/check.sh`, those of the live page run in the job `wasm`. The job
+`contract` (the reusable workflow `.github/workflows/packages.yml`, which `release.yml` calls too)
+builds the release `voxstrata` and the browser build (the caches of the job `wasm`, its whole
+`target` restored, never saved), then `scripts/contract/build.sh`: `schemas/` current, the golden
+stores against the schemas, both [packages](contracts.md#the-packages) packed and tested (the type
+test, the packed `@voxstrata/wasm` in Node, `scripts/tests/test_pack_contract.py` and
+`test_pack_wasm.py` on these stores), with `VOXSTRATA_REQUIRE_COMMIT=1` (a build without its git
+commit is refused), and uploads the two tarballs as the artifact `packages`; its `npm ci` runs
+read npm's cache first (`--prefer-offline`, the cache of `setup-node`).
 The Cargo caches (rust-cache of both jobs, and the whole `target` of the job `wasm` under the
 exact key of its dependencies, locks, toolchain, Cargo configuration, `build.sh` and the
 workflow) are saved by runs on `main` only, when their key is new; pull requests restore
@@ -653,7 +663,8 @@ workflow) are saved by runs on `main` only, when their key is new; pull requests
 `main`. So the first run after a change of a lock, of the toolchain or of the workflow compiles
 the dependencies from scratch until `main` has run with it. The dependency builds (native,
 wasi, sbmlsim-core's artifacts) are saved by every run on a miss.
-`.github/workflows/docs.yml` builds these pages (below), and in a job of its own the browser build
+`.github/workflows/docs.yml` builds these pages (below) on `main` and pull requests, and in a job
+of its own the browser build
 (`build.sh --browser`, the wasi dependencies from the cache of the job `wasm`), whose bundle with
 the viewer's build goes to `demo/lobule/` of the site. Its job `example` builds the native
 voxstrata in release (the native dependencies from the cache of the Open MPI leg of the job
@@ -692,7 +703,32 @@ for a release. A format version change is breaking: it bumps the minor while vox
   (`cargo update --workspace`) and the npm locks (`npm install --package-lock-only
   --ignore-scripts`), the commit `release: v<version>` and the annotated tag `v<version>`. It
   never pushes; it prints `git push origin main v<version>`, and pushing the tag starts the
-  release workflow.
+  release workflow. A failure after its checks, a Ctrl-C or a SIGTERM resets `main` to where it
+  was and deletes the tag (exit 1, 130 or 143).
+
+The release workflow, `.github/workflows/release.yml`, runs on the tag:
+
+1. `versions`: `versions.py check` of the tag;
+2. `packages`: both [packages](contracts.md#the-packages), built and tested as the job `contract`
+   of CI builds them (`packages.yml`, with `VOXSTRATA_REQUIRE_COMMIT=1`: the golden stores and
+   `@voxstrata/wasm` name the commit of the tag);
+3. `showcase`: the cheap example studies of the docs' job `example` (the 2D lobule, the 3D lobule
+   on 2 processes, the voxel engine's bile study at 1000 um over 600 s), each store
+   (`result.zarr`) as `<name>.result.zarr.tar` in `voxstrata-showcase-<version>.tar`, beside a
+   `manifest.json` naming per store its file, study, format, size and sha256;
+4. `release`: `voxstrata-contract-<version>.tgz`, `voxstrata-wasm-<version>.tgz` and
+   `voxstrata-showcase-<version>.tar`, each with its `.sha256`, on the GitHub release of the tag,
+   a prerelease for `-rc.N`;
+5. `npm`: both packages published with provenance under the dist-tag of `versions.py npm-tag`, by
+   npm's trusted publishing (OIDC, `id-token: write`, npm 11.5.1 or newer; no token in the
+   secrets). A version npm has already is skipped with a notice, so a rerun publishes what is
+   left.
+
+Trusted publishing is set on a package which exists: each package's first publish is by hand, by
+the user, from the tarball of the release (`npm publish voxstrata-contract-<version>.tgz --access
+public`), into the npm organization `voxstrata`; then its trusted publisher on npmjs.com names the
+repository `matthiaskoenig/voxstrata` and the workflow `release.yml`. Until then the job `npm`
+fails with that hint, while the GitHub release is up already.
 
 Who cuts what: Claude cuts `-rc.N` prereleases and releases itself once CI is green and the
 change is reviewed. The user confirms `v0.2.0` (the first release after the rename, step C13 of

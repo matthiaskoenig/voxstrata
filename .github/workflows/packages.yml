@@ -1,0 +1,146 @@
+name: packages
+
+# The contract packages, @voxstrata/contract and @voxstrata/wasm (docs/contracts.md, The
+# packages), as scripts/contract/build.sh makes them: the release voxstrata and the browser build
+# (scripts/wasm/build.sh), then the schemas against the contracts, the golden stores, their check
+# against the schemas, both packages packed and tested (the type test, the packed wasm in Node,
+# the tests of the packing scripts on these stores), uploaded as the artifact `packages`. Called
+# by the job contract of ci.yml (every pull request and every push to main) and by release.yml,
+# which puts the same tarballs on the release and on npm.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  # As the env of ci.yml: the key of its native dependencies, and its debug builds (the golden
+  # test, write-schemas).
+  DEPS_MODE: check
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  packages:
+    name: packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      MPI_PACKAGES: openmpi-bin libopenmpi-dev
+      # golden.sh and pack-wasm.sh refuse a build which records no git commit: every package CI
+      # makes names the commit it was built from.
+      VOXSTRATA_REQUIRE_COMMIT: 1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install system packages
+        run: |
+          # shellcheck disable=SC2086 # MPI_PACKAGES is a list of packages, one word each
+          sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y $MPI_PACKAGES pkg-config python3 cmake m4
+      - name: Install Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          # npm's cache (~/.npm), which the `npm ci --prefer-offline` of the packing scripts and
+          # of the build's kernels read first: a registry hiccup does not fail the job.
+          cache: npm
+          cache-dependency-path: |
+            crates/contracts/npm/package-lock.json
+            wasm/js/package-lock.json
+      - uses: astral-sh/setup-uv@v10.2.0
+      - name: Install wasi-sdk
+        # bindgen uses wasi-sdk's libclang for every target (petsc-sys/build.rs).
+        run: |
+          . deps/versions.env
+          WASI_SDK_PATH="$RUNNER_TEMP/wasi-sdk"
+          archive="$RUNNER_TEMP/wasi-sdk.tar.gz"
+          curl -fsSL -o "$archive" "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-${WASI_SDK_VERSION%%.*}/wasi-sdk-${WASI_SDK_VERSION}-x86_64-linux.tar.gz"
+          echo "$WASI_SDK_SHA256  $archive" | sha256sum --check --strict
+          mkdir -p "$WASI_SDK_PATH"
+          tar xzf "$archive" --strip-components=1 -C "$WASI_SDK_PATH"
+          rm "$archive"
+          echo "WASI_SDK_PATH=$WASI_SDK_PATH" >> "$GITHUB_ENV"
+      - name: Dependencies cache keys
+        # As the job wasm of ci.yml computes them on this image: the native key of the job check's
+        # Open MPI leg, the wasi key, sbmlsim-core's, and the key of the whole target directory
+        # the job wasm saves on main (which this job restores and never saves).
+        id: deps-key
+        run: |
+          . /etc/os-release
+          # shellcheck disable=SC2086 # MPI_PACKAGES is a list of packages, one word each
+          mpi="$(dpkg-query --showformat='${Package}-${Version}+' --show $MPI_PACKAGES)"
+          versions="$(grep -v '^SBMLSIM_CORE_' deps/versions.env | sha256sum | cut -c1-16)"
+          scripts="${{ hashFiles('scripts/deps/*.sh', 'scripts/deps/patches/*.patch') }}"
+          native="deps-${{ env.DEPS_MODE }}-$ID-$VERSION_ID-$(uname -m)-${mpi%+}-$versions-$scripts"
+          {
+            echo "native=$native"
+            echo "wasi=deps-wasi-$(uname -m)-$versions-$scripts"
+            echo "sbmlsim-js=sbmlsim-js-$(. deps/versions.env && echo "$SBMLSIM_CORE_KERNEL_REV")"
+            echo "target=target-wasm-$native-${{ hashFiles('Cargo.lock', 'crates/voxstrata-wasm/Cargo.lock', 'wasm/host/Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'scripts/wasm/build.sh', '.github/workflows/ci.yml') }}"
+          } >> "$GITHUB_OUTPUT"
+      - name: Restore native dependencies
+        id: native-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: deps/install
+          key: ${{ steps.deps-key.outputs.native }}
+      - name: Build native dependencies
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        run: scripts/deps/build-native.sh ${{ env.DEPS_MODE }}
+      - name: Save native dependencies
+        # As the job check of ci.yml does, which may have saved them under the same key meanwhile.
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: deps/install
+          key: ${{ steps.deps-key.outputs.native }}
+      - name: Cache wasi dependencies
+        id: wasi-cache
+        uses: actions/cache@v5
+        with:
+          path: deps/install/wasi
+          key: ${{ steps.deps-key.outputs.wasi }}
+      - name: Build wasi dependencies
+        if: steps.wasi-cache.outputs.cache-hit != 'true'
+        run: scripts/deps/build-wasi.sh
+      - name: Cache sbmlsim-core's compiler and mathlib
+        uses: actions/cache@v5
+        with:
+          path: deps/install/sbmlsim-js
+          key: ${{ steps.deps-key.outputs.sbmlsim-js }}
+      - name: Cache the Cargo registry
+        # Saved by main only, as in ci.yml.
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ steps.deps-key.outputs.native }}
+          cache-targets: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Restore the target directories
+        # Those of the job wasm of ci.yml under its exact key, when main has saved them: the
+        # release voxstrata and the browser build then build incrementally. Never saved here.
+        uses: actions/cache/restore@v5
+        with:
+          path: target
+          key: ${{ steps.deps-key.outputs.target }}
+      - name: Build voxstrata
+        run: |
+          . deps/install/native-check/env.sh
+          cargo build --release --locked -p voxstrata
+      - name: Browser build
+        # Without --browser: pack-wasm.sh reads target/wasm/artifacts.env, which only the full
+        # build writes.
+        run: NATIVE_DEPS=native-${{ env.DEPS_MODE }} scripts/wasm/build.sh
+      - name: Build and test the packages
+        # Open MPI's hwloc without its GL probe (the X server), as in ci.yml.
+        env:
+          HWLOC_COMPONENTS: -gl
+        run: |
+          . deps/install/native-check/env.sh
+          scripts/contract/build.sh target/release/voxstrata target/contract
+      - uses: actions/upload-artifact@v6
+        with:
+          name: packages
+          path: target/contract/packages/*.tgz
+          if-no-files-found: error
+          retention-days: 7

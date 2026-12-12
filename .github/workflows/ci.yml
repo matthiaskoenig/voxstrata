@@ -353,3 +353,12 @@ jobs:
           npm ci --prefix viewer
           (cd viewer && npx playwright install --with-deps chromium)
           (cd viewer && npx playwright test e2e/live.spec.ts)
+
+  contract:
+    # The contract packages, @voxstrata/contract and @voxstrata/wasm (packages.yml,
+    # scripts/contract/build.sh): the schemas current, the golden stores of the release voxstrata
+    # against the schemas, both packages packed and tested, uploaded as the artifact packages.
+    # Beside the jobs check and wasm, on every pull request and every push to main, as release.yml
+    # makes them on a tag.
+    name: contract
+    uses: ./.github/workflows/packages.yml
