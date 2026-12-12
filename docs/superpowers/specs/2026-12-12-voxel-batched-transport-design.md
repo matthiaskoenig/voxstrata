@@ -704,7 +704,7 @@ emulation, `f32` and `i64`) rows, vectorised by the compiler.
 
 ### Test strategy
 
-All on hu-gpu, one free card per CUDA test, plain and with `SLIDESIM_POISON_FREED=1`.
+All on hu-gpu, one free card per CUDA test, plain and with `VOXSTRATA_POISON_FREED=1`.
 
 1. **Today's bits, pinned before the change.** Before the first code change, a commit on the
    branch records, from main aa99423a, per field the hashes of the states and amounts after 3, 20
