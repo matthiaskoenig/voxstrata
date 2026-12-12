@@ -13,12 +13,12 @@ use std::time::Instant;
 use contracts::{
     BatchRuntime, BileTerminalFlow, CellSolverKind, ContractError, FieldSpec, GridMeta, ImageInfo,
     LobuleSpec, MeshOptions, MeshSource, PERFUSION_RTOL, Phase, Provenance, RESULT_VOXEL_CONTRACT,
-    VoxelResultMeta, RunRecord, RuntimesRecord, Scene, SolverOptions, Study, TagFlow, TerminalFlow,
-    ThreadsSource, ThreadsSummary, VOXEL_SUMMARY_VERSION, VoxelBileSummary, VoxelDevice,
-    VoxelFluidBalance, VoxelMappingSummary, VoxelObservationSummary, VoxelObservationTimings,
-    VoxelPerfusionSummary, VoxelPhases, VoxelSpec, VoxelSummary, VoxelTerminals,
-    VoxelTransportBatch, VoxelWellLinks, check_cells_precision, check_observation_grid,
-    check_voxels, lobule_voxel_study,
+    RunRecord, RuntimesRecord, Scene, SolverOptions, Study, TagFlow, TerminalFlow, ThreadsSource,
+    ThreadsSummary, VOXEL_SUMMARY_VERSION, VoxelBileSummary, VoxelDevice, VoxelFluidBalance,
+    VoxelMappingSummary, VoxelObservationSummary, VoxelObservationTimings, VoxelPerfusionSummary,
+    VoxelPhases, VoxelResultMeta, VoxelSpec, VoxelSummary, VoxelTerminals, VoxelTransportBatch,
+    VoxelWellLinks, check_cells_precision, check_observation_grid, check_voxels,
+    lobule_voxel_study,
 };
 use rayon::ThreadPoolBuilder;
 use rayon::prelude::*;
