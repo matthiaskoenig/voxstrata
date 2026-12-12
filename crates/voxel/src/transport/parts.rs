@@ -54,7 +54,7 @@ use super::PassStats;
 use super::order::{Spatial, SweepOrder, TreesApart, tissue_parts};
 use super::pass_loop::{Buffers, PartSweep, step_on_rank};
 use super::plan::{NONE, TransportPlan};
-use super::sweep::{self, Every, LinkSums, Visit};
+use super::sweep::{self, Every, InFlows, LinkSums, Visit};
 use crate::VoxelError;
 use crate::partition::{Exchange, Gathered, HostExchange, Partition, on_ranks};
 use crate::reduce::{Accumulator, BRICK, Neumaier, brick_count, bricks, chunks};
@@ -145,8 +145,9 @@ impl Layout {
                 w,
                 |_| false,
                 |x| x,
-                |_| 0.0,
-                |segment| {
+                |_, _| 0.0,
+                &mut [0.0],
+                |segment, _| {
                     let p = shared.part_of_voxel(segment.voxel);
                     let list = if venous {
                         &mut layout.venous[p]
@@ -420,9 +421,9 @@ struct PartSegments<'a> {
     shared: &'a Shared,
     /// The sums `[q, q u']` of each segment received.
     received: &'a [[f64; 2]],
-    /// With the trees apart the in-flows `[q, q u']` of each tissue cell from its nodes, its own
-    /// cells' summed in the pass before the tissue; `None` with the trees in the chain.
-    links: Option<&'a [[f64; 2]]>,
+    /// With the trees apart the in-flows of each tissue cell from its nodes, its own cells'
+    /// summed in the pass before the tissue; `None` with the trees in the chain.
+    links: Option<&'a InFlows>,
 }
 
 impl LinkSums for PartSegments<'_> {
@@ -430,12 +431,13 @@ impl LinkSums for PartSegments<'_> {
         self.shared.part_of_voxel(voxel) == self.part
     }
 
-    fn received(&self, well: usize, k: usize) -> [f64; 2] {
-        self.received[self.shared.layout.first[well] + k]
+    fn received(&self, well: usize, k: usize) -> (f64, &[f64]) {
+        let [q, adv] = &self.received[self.shared.layout.first[well] + k];
+        (*q, std::slice::from_ref(adv))
     }
 
-    fn links(&self, c: usize) -> Option<[f64; 2]> {
-        self.links.map(|links| links[c])
+    fn links(&self, c: usize) -> Option<(f64, &[f64])> {
+        self.links.map(|links| links.get(c))
     }
 }
 
@@ -488,10 +490,10 @@ pub(crate) struct CpuPart {
     first: bool,
     /// The sums `[q, q u']` of each ball segment of the other parts, as received.
     received: Vec<[f64; 2]>,
-    /// With the trees apart the in-flows `[q, q u']` of each tissue cell from its nodes, its own
-    /// cells' summed in the pass before the tissue ([`sweep::links_before`]); empty with the
-    /// trees in the chain or without wells.
-    links: Vec<[f64; 2]>,
+    /// With the trees apart the in-flows of each tissue cell from its nodes, its own cells'
+    /// summed in the pass before the tissue ([`sweep::links_before`]); empty with the trees in
+    /// the chain or without wells.
+    links: InFlows,
     /// The sums of its segments of the balls whose nodes feed the tissue, sent in each pass.
     segments: Vec<u8>,
     /// The sums of its segments of the balls whose nodes feed no tissue, sent at the step's end.
@@ -542,8 +544,8 @@ impl CpuPart {
             (Fronts::default(), fronts, venous_fronts)
         };
         let links = match shared.apart && plan.wells.is_some() {
-            true => vec![[0.0; 2]; tissue],
-            false => Vec::new(),
+            true => InFlows::new(tissue, 1),
+            false => InFlows::default(),
         };
 
         let axis = partition.axis().index();
@@ -644,13 +646,14 @@ impl CpuPart {
             part: self.part,
             shared: &self.shared,
             received: &self.received,
-            links: self.shared.apart.then_some(self.links.as_slice()),
+            links: self.shared.apart.then_some(&self.links),
         };
         let Inflows { h, end } = &self.inflows;
         self.shared.pool.install(|| {
             let plan = &self.shared.plan;
             sweep::sweep_fronts(
                 plan,
+                &[plan.lane.porosity],
                 &self.u,
                 &self.next,
                 *h,
@@ -668,7 +671,7 @@ impl CpuPart {
         let (shared, plan) = (&*self.shared, &*self.shared.plan);
         let layout = &shared.layout;
         let own = |v: u64| shared.part_of_voxel(v) == self.part;
-        let ahead = |c: usize| self.new_value(c);
+        let ahead = |c: usize, _| self.new_value(c);
         let mut wells: Vec<u32> = list.iter().map(|&s| layout.well[s as usize]).collect();
         wells.dedup();
         for w in wells.into_iter().map(|w| w as usize).filter(|&w| due(w)) {
@@ -678,12 +681,13 @@ impl CpuPart {
                 own,
                 |x| x,
                 ahead,
-                |segment| {
-                    if let Some(sums) = segment.sums {
+                &mut [0.0],
+                |segment, adv| {
+                    if let Some(q) = segment.sums {
                         let slot = layout.slot[layout.first[w] + segment.k] as usize;
                         let bytes = &mut out[SEGMENT_BYTES * slot..SEGMENT_BYTES * (slot + 1)];
-                        bytes[..VALUE_BYTES].copy_from_slice(&sums[0].to_ne_bytes());
-                        bytes[VALUE_BYTES..].copy_from_slice(&sums[1].to_ne_bytes());
+                        bytes[..VALUE_BYTES].copy_from_slice(&q.to_ne_bytes());
+                        bytes[VALUE_BYTES..].copy_from_slice(&adv[0].to_ne_bytes());
                     }
                 },
             );
@@ -733,27 +737,32 @@ impl CpuPart {
         let Inflows { h, end } = &self.inflows;
         let h = *h;
         let next = &self.next;
-        let new = |c: usize| f64::from_bits(next[c].load(Ordering::Relaxed));
+        let new = |c: usize, _| f64::from_bits(next[c].load(Ordering::Relaxed));
         (self.faces.par_iter())
             .zip(self.inflow.par_iter_mut())
             .zip(self.outflow.par_iter_mut())
             .for_each(|((&f, i), o)| {
                 let face = &plan.boundary_faces[f as usize];
+                let (i, o) = (std::slice::from_mut(i), std::slice::from_mut(o));
                 sweep::book_face(face, new, h, end, i, o);
             });
         let (bricks, chunks) = self.continuity.split_at_mut(self.bricks.len());
         (bricks.par_iter_mut().zip(&self.bricks)).for_each(|(total, &b)| {
-            total.merge(sweep::brick_continuity(plan, b, h, new));
+            let mut step = [Neumaier::default()];
+            sweep::brick_continuity(plan, b, h, new, &mut step);
+            total.merge(step[0]);
         });
         (chunks.par_iter_mut().enumerate()).for_each(|(k, total)| {
-            total.merge(sweep::chunk_continuity(plan, k, h, new));
+            let mut step = [Neumaier::default()];
+            sweep::chunk_continuity(plan, k, h, new, &mut step);
+            total.merge(step[0]);
         });
         let u = &mut self.u;
         for &c in &self.cells {
-            u[c as usize] = new(c as usize);
+            u[c as usize] = new(c as usize, 0);
         }
         for (c, u) in u.iter_mut().enumerate().skip(plan.tissue_cells) {
-            *u = new(c);
+            *u = new(c, 0);
         }
     }
 }

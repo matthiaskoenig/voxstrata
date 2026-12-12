@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use contracts::{
     Coefficient, FieldSpec, MeshSource, PERFUSION_RTOL, Perfusion, Phase, Precision, Scene, Study,
@@ -10,9 +11,11 @@ use contracts::{
 };
 use rayon::ThreadPoolBuilder;
 use vessels::{RawSegment, RawTerminal, RawTree, TreeId, VesselTrees};
+use voxel::partition::Partition;
 use voxel::perfusion::{self, PerfusionSolution};
-use voxel::transport::{Transport, TransportPlan};
-use voxel::{Device, Fractions, Grid, PerfusionProblem, Root, VesselGraph};
+use voxel::transport::batch::Lanes;
+use voxel::transport::{PhasePlan, Transport, TransportPlan};
+use voxel::{Device, Fractions, Grid, PerfusionProblem, Root, VesselGraph, VoxelError};
 
 use super::MU;
 
@@ -131,6 +134,45 @@ pub fn plan_at(
     on_one_thread(|| TransportPlan::new(problem, flow, field, options)?.with_step(dt)).unwrap()
 }
 
+/// The batch of `fields` (one phase and advection, in their order as its lanes) through `problem`
+/// and `flow` with `options` at the step `dt` s: the plan of its phase, built on one thread, and
+/// its lanes.
+pub fn batch_at(
+    problem: &PerfusionProblem,
+    flow: &PerfusionSolution,
+    fields: &[&FieldSpec],
+    options: &VoxelOptions,
+    dt: f64,
+) -> (Arc<PhasePlan>, Lanes) {
+    let phase = on_one_thread(|| PhasePlan::new(problem, flow, fields[0].advection)).unwrap();
+    let lanes = Lanes::of(problem, fields, options, dt).unwrap();
+    (Arc::new(phase), lanes)
+}
+
+/// The transport on the CPU on `threads` threads of the batch of one lane `plan` stands for
+/// ([`TransportPlan::into_batch`]).
+pub fn cpu_transport(plan: TransportPlan, threads: usize) -> Result<Transport, VoxelError> {
+    let (phase, lanes) = plan.into_batch();
+    Transport::new(phase, lanes, threads)
+}
+
+/// [`cpu_transport`] cut into the parts of `partition` ([`Transport::on_parts`]).
+pub fn parts_transport(
+    plan: TransportPlan,
+    partition: &Partition,
+    threads: usize,
+) -> Result<Transport, VoxelError> {
+    let (phase, lanes) = plan.into_batch();
+    Transport::on_parts(phase, lanes, partition, threads)
+}
+
+/// [`cpu_transport`] with the trees in one chain with the tissue
+/// ([`voxel::testing::transport_in_one_chain`]).
+pub fn one_chain_transport(plan: TransportPlan, threads: usize) -> Result<Transport, VoxelError> {
+    let (phase, lanes) = plan.into_batch();
+    voxel::testing::transport_in_one_chain(phase, lanes, threads)
+}
+
 /// The study, the scene's voxel grid at `voxel_um` and the vessel set of set 10 in a mode, with
 /// the study's field.
 pub fn set_10(mode: &str, voxel_um: f64) -> (VoxelSpec, Perfusion, FieldSpec, VesselTrees) {
@@ -245,8 +287,8 @@ pub fn set_10_flow(mode: &str) -> (PerfusionProblem, PerfusionSolution, FieldSpe
 /// `amount(t) - amount(0) - inflow + outflow - continuity` over `amount(0) + inflow`, the
 /// balance of `transport` since its amount was `start`.
 pub fn balance(transport: &Transport, start: f64) -> f64 {
-    let amounts = transport.amounts().unwrap();
-    let totals = transport.boundary().unwrap();
+    let amounts = transport.amounts(0).unwrap();
+    let totals = transport.boundary(0).unwrap();
     let inflow: f64 = totals.inflow.iter().sum();
     let outflow: f64 = totals.outflow.iter().sum();
     let amount = amounts.tissue + amounts.lumen;

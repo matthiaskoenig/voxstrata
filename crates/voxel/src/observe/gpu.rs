@@ -403,7 +403,7 @@ impl<'a> DeviceView<'a> {
         };
         let mut flows: [Option<&'a FlowsIn>; 2] = [None, None];
         for (t, (_, f)) in transports.iter().zip(&bloods) {
-            let p = phase_index(phase_of(t.field()));
+            let p = phase_index(phase_of(t.field(0)));
             match flows[p] {
                 None => flows[p] = Some(*f),
                 Some(g) if g.same(f) => {}
@@ -432,7 +432,7 @@ impl<'a> DeviceView<'a> {
         if !of.takes_curves() {
             return Ok(view);
         }
-        let ids: Vec<&str> = transports.iter().map(|t| t.field()).collect();
+        let ids: Vec<&str> = transports.iter().map(|t| t.field(0)).collect();
         let expected: Vec<&str> = of.fields.iter().map(|f| f.id.as_str()).collect();
         if ids != expected {
             return Err(invalid(format!(

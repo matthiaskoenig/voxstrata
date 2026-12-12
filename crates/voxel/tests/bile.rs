@@ -23,7 +23,7 @@ use common::bile::{
     ONE, bile_field, bile_study, on_threads, root_flow, set_10_bile, set_10_phases, solve,
 };
 use common::sweep::{cut, results};
-use common::transport::balance;
+use common::transport::{balance, cpu_transport, parts_transport};
 
 /// Whether the bit of voxel `v` is set in `bits` (a bit per voxel, `v % 64` of word `v / 64`).
 fn bit(bits: &[u64], v: usize) -> bool {
@@ -541,7 +541,7 @@ fn bile_plan(voxel_um: f64, field: &FieldSpec) -> (Phases, PerfusionSolution, Tr
 
 /// The amount of `transport` in its phase's tissue and its lumen.
 fn amount(transport: &Transport) -> f64 {
-    let amounts = transport.amounts().unwrap();
+    let amounts = transport.amounts(0).unwrap();
     amounts.tissue + amounts.lumen
 }
 
@@ -567,12 +567,12 @@ fn a_bile_field_leaves_through_the_biliary_root_and_balances() {
         phases.bile.graph.nodes.len()
     );
 
-    let mut transport = Transport::new(plan, 1).unwrap();
+    let mut transport = cpu_transport(plan, 1).unwrap();
     let start = amount(&transport);
     let mut excreted = 0.0;
     for t in curve_times() {
         transport.advance(t).unwrap();
-        let totals = transport.boundary().unwrap();
+        let totals = transport.boundary(0).unwrap();
         let residual = balance(&transport, start);
         eprintln!(
             "{t} s: amount {:.6e}, excreted {:.6e} mM um^3, residual {residual:.3e}",
@@ -591,11 +591,11 @@ fn agent_free_secretion_dilutes_the_bile() {
     // The secreted water carries no agent: the bile at 1 mM never rises above it, no voxel or
     // node falls below 0, and the amount falls at every curve time.
     let (_, _, plan) = bile_plan(1000.0, &bile_field(1.0));
-    let mut transport = Transport::new(plan, 1).unwrap();
+    let mut transport = cpu_transport(plan, 1).unwrap();
     let mut before = amount(&transport);
     for t in curve_times() {
         transport.advance(t).unwrap();
-        let state = transport.state().unwrap();
+        let state = transport.state(0).unwrap();
         let highest = state.iter().copied().fold(f64::MIN, f64::max);
         let lowest = state.iter().copied().fold(f64::MAX, f64::min);
         let now = amount(&transport);
@@ -628,7 +628,7 @@ fn a_blood_field_with_the_sink_still_balances_to_1e_12() {
     .unwrap();
     assert!(plan.source().iter().all(|&q| q <= 0.0));
     assert!(plan.source().iter().any(|&q| q < 0.0));
-    let mut transport = Transport::new(plan, 1).unwrap();
+    let mut transport = cpu_transport(plan, 1).unwrap();
     let start = amount(&transport);
     for t in curve_times() {
         transport.advance(t).unwrap();
@@ -688,10 +688,10 @@ fn the_partitioned_cpu_sweep_of_a_bile_field_equals_the_whole_bit_for_bit() {
         results(&transport)
     };
     on_threads(PARTS_THREADS, || {
-        let whole = run(Transport::new(plan.clone(), PARTS_THREADS).unwrap());
+        let whole = run(cpu_transport(plan.clone(), PARTS_THREADS).unwrap());
         for (axis, cards) in [(Axis::X, 3), (Axis::Z, 2)] {
             let partition = cut(&phases.bile, axis, cards, 1);
-            let parted = Transport::on_parts(plan.clone(), &partition, PARTS_THREADS).unwrap();
+            let parted = parts_transport(plan.clone(), &partition, PARTS_THREADS).unwrap();
             assert!(
                 run(parted) == whole,
                 "{cards} cards along {}: not the whole grid's bits",

@@ -3,12 +3,11 @@
 
 mod common;
 
-use common::transport::{plan_at, set_10_flow_at};
+use common::transport::{cpu_transport, plan_at, set_10_flow_at};
 use contracts::Precision;
 use rayon::ThreadPoolBuilder;
 use voxel::partition::emulate::{Change, EmulatedState, PartedSweep, PassScratch, StepPasses};
 use voxel::partition::{Axis, Partition, layer_weights};
-use voxel::transport::Transport;
 
 /// The steps of 0.25 s each test takes: the first 2 s, while the bolus enters.
 const STEPS: usize = 8;
@@ -68,9 +67,9 @@ fn the_parted_sweep_settles_on_the_one_card_bits_in_double() {
                 "{mode}: the cuts were crossed: {most:?}"
             );
             // The one-card emulation is the CPU sweep.
-            let mut transport = Transport::new(plan.clone(), 4).unwrap();
+            let mut transport = cpu_transport(plan.clone(), 4).unwrap();
             transport.advance(STEPS as f64 * DT).unwrap();
-            let reference = transport.state().unwrap();
+            let reference = transport.state(0).unwrap();
             assert!(
                 (reference.iter().zip(&state.u)).all(|(a, b)| a.to_bits() == b.to_bits()),
                 "{mode}: the one-card emulation is not the CPU sweep"

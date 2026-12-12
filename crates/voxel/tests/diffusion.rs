@@ -17,7 +17,7 @@ use common::box_with_bead_faces;
 use common::reference::{Case, DEFAULT_DT};
 use common::sweep::{channel_field, random_state, source_channel};
 use common::transport::{
-    D_SPT, balance, block, no_flow, on_one_thread, plan_at, set_10_flow, still_field,
+    D_SPT, balance, block, cpu_transport, no_flow, on_one_thread, plan_at, set_10_flow, still_field,
 };
 
 /// The plan of the block of [`block`] of 32^3 voxels of 5 um for the SPT diffusion at the step
@@ -118,11 +118,11 @@ fn implicit_diffusion_keeps_a_constant_field_constant() {
         &VoxelOptions::default(),
         10.0,
     );
-    let mut transport = Transport::new(plan, 1).unwrap();
+    let mut transport = cpu_transport(plan, 1).unwrap();
     transport.advance(100.0).unwrap();
-    let diffusion = transport.diffusion().unwrap().expect("the field diffuses");
+    let diffusion = transport.diffusion(0).unwrap().expect("the field diffuses");
     assert_eq!(diffusion.preconditioner, Preconditioner::VCycle);
-    let deviation = (transport.state().unwrap().iter())
+    let deviation = (transport.state(0).unwrap().iter())
         .map(|u| (u - 5.0).abs())
         .fold(0.0, f64::max);
     eprintln!("a constant field after 10 steps ({diffusion:?}): deviation {deviation:e}");
@@ -137,11 +137,11 @@ fn implicit_diffusion_stays_positive_and_within_the_range_at_any_step() {
     for dt in [10.0, 1.0, 0.1] {
         let (_, plan, u) = pulse(dt);
         let s = plan.storage()[0];
-        let mut transport = Transport::new(plan, 1).unwrap();
-        transport.set_state(&u).unwrap();
+        let mut transport = cpu_transport(plan, 1).unwrap();
+        transport.set_state(0, &u).unwrap();
         for n in 1..=10 {
             transport.advance(f64::from(n) * dt).unwrap();
-            let state = transport.state().unwrap();
+            let state = transport.state(0).unwrap();
             let (least, most) = (state.iter())
                 .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, m), &x| {
                     (l.min(x), m.max(x))
@@ -150,13 +150,13 @@ fn implicit_diffusion_stays_positive_and_within_the_range_at_any_step() {
                 least >= 0.0 && most <= 1.0,
                 "{dt} s, step {n}: [{least:e}, {most}]"
             );
-            let amount = transport.amounts().unwrap().tissue;
+            let amount = transport.amounts(0).unwrap().tissue;
             assert!(
                 (amount / s - 1.0).abs() <= 1e-12,
                 "{dt} s, step {n}: {amount}"
             );
         }
-        let tally = transport.diffusion().unwrap().unwrap();
+        let tally = transport.diffusion(0).unwrap().unwrap();
         eprintln!("{dt} s: {tally:?}");
         assert!(tally.floored_amount <= 1e-12 * s, "{dt} s: {tally:?}");
     }
@@ -172,13 +172,13 @@ fn the_floors_amount_keeps_its_bits_on_any_number_of_threads() {
     let dt = 0.007;
     let run = |threads| {
         let (_, plan, u) = pulse(dt);
-        let mut transport = Transport::new(plan, threads).unwrap();
-        transport.set_state(&u).unwrap();
+        let mut transport = cpu_transport(plan, threads).unwrap();
+        transport.set_state(0, &u).unwrap();
         transport.advance(10.0 * dt).unwrap();
-        let state: Vec<u64> = (transport.state().unwrap().iter())
+        let state: Vec<u64> = (transport.state(0).unwrap().iter())
             .map(|x| x.to_bits())
             .collect();
-        (state, transport.diffusion().unwrap().unwrap())
+        (state, transport.diffusion(0).unwrap().unwrap())
     };
     let (state, tally) = run(1);
     eprintln!("1 thread: {tally:?}");
@@ -211,15 +211,15 @@ fn a_restarted_solve_meets_its_tolerance_again() {
     for dt in [2.5e-4, 0.1] {
         let run = |restart: bool| {
             let (_, plan, u) = pulse(dt);
-            let mut transport = Transport::new(plan, 1).unwrap();
+            let mut transport = cpu_transport(plan, 1).unwrap();
             if restart {
                 voxel::testing::restart_the_diffusion_once_a_step(&mut transport);
             }
-            transport.set_state(&u).unwrap();
+            transport.set_state(0, &u).unwrap();
             transport.advance(6.0 * dt).unwrap();
-            let amount = transport.amounts().unwrap().tissue;
-            let tally = transport.diffusion().unwrap().unwrap();
-            (transport.state().unwrap(), amount, tally)
+            let amount = transport.amounts(0).unwrap().tissue;
+            let tally = transport.diffusion(0).unwrap().unwrap();
+            (transport.state(0).unwrap(), amount, tally)
         };
         let (plain, amount, plain_tally) = run(false);
         let (restarted, restarted_amount, tally) = run(true);
@@ -293,12 +293,12 @@ fn a_field_without_diffusion_skips_the_solve() {
     field.advection = false;
     let plan = plan_at(&problem, &flow, &field, &options, DEFAULT_DT);
     let u = random_state(plan.cells(), 5);
-    let mut transport = Transport::new(plan, 1).unwrap();
-    assert_eq!(transport.diffusion().unwrap(), None);
-    transport.set_state(&u).unwrap();
+    let mut transport = cpu_transport(plan, 1).unwrap();
+    assert_eq!(transport.diffusion(0).unwrap(), None);
+    transport.set_state(0, &u).unwrap();
     transport.advance(10.0 * DEFAULT_DT).unwrap();
     let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
-    assert!(bits(&transport.state().unwrap()) == bits(&u));
+    assert!(bits(&transport.state(0).unwrap()) == bits(&u));
 }
 
 #[test]
@@ -310,10 +310,10 @@ fn a_tiny_kappa_converges_by_jacobi_in_3_iterations() {
         .unwrap();
     let (problem, flow, field) = set_10_flow("beads");
     let plan = plan_at(&problem, &flow, &field, &case.options(), DEFAULT_DT);
-    let mut transport = Transport::new(plan, 1).unwrap();
-    let start = transport.amounts().unwrap();
+    let mut transport = cpu_transport(plan, 1).unwrap();
+    let start = transport.amounts(0).unwrap();
     transport.advance(60.0).unwrap();
-    let tally = transport.diffusion().unwrap().expect("the field diffuses");
+    let tally = transport.diffusion(0).unwrap().expect("the field diffuses");
     eprintln!("set 10 beads at 1000 um, {DEFAULT_DT} s: {tally:?}");
     assert!(tally.kappa < KAPPA_VCYCLE, "{tally:?}");
     assert_eq!(tally.preconditioner, Preconditioner::Jacobi);
@@ -359,9 +359,9 @@ fn channel_after(dt: f64) -> Vec<f64> {
     let (problem, flow) = source_channel(40, 1e4, 0.0);
     let field = channel_field(300.0);
     let plan = plan_at(&problem, &flow, &field, &VoxelOptions::default(), dt);
-    let mut transport = Transport::new(plan, 1).unwrap();
+    let mut transport = cpu_transport(plan, 1).unwrap();
     transport.advance(300.0).unwrap();
-    transport.state().unwrap()
+    transport.state(0).unwrap()
 }
 
 #[test]
@@ -396,9 +396,9 @@ fn the_time_error_of_the_split_step_falls_at_first_order() {
 
 /// The bits of the state, the amounts and the boundary's totals of `transport`.
 fn results(transport: &Transport) -> Vec<u64> {
-    let amounts = transport.amounts().unwrap();
-    let totals = transport.boundary().unwrap();
-    (transport.state().unwrap().into_iter())
+    let amounts = transport.amounts(0).unwrap();
+    let totals = transport.boundary(0).unwrap();
+    (transport.state(0).unwrap().into_iter())
         .chain([amounts.tissue, amounts.lumen, totals.continuity])
         .chain(totals.inflow)
         .chain(totals.outflow)
@@ -422,12 +422,15 @@ fn the_diffusion_is_bitwise_alike_on_one_and_four_threads() {
         ("set 10 beads", beads, None),
     ] {
         let run = |threads: usize| {
-            let mut transport = Transport::new(plan.clone(), threads).unwrap();
+            let mut transport = cpu_transport(plan.clone(), threads).unwrap();
             if let Some(u) = &start {
-                transport.set_state(u).unwrap();
+                transport.set_state(0, u).unwrap();
             }
             transport.advance(10.0 * plan.dt()).unwrap();
-            (results(&transport), transport.diffusion().unwrap().unwrap())
+            (
+                results(&transport),
+                transport.diffusion(0).unwrap().unwrap(),
+            )
         };
         let (one, tally) = run(1);
         let (four, _) = run(4);
@@ -483,9 +486,9 @@ fn measure_the_preconditioners_cost_by_kappa() {
     let (problem, flow, field) = common::transport::set_10_flow_at("trees", 400.0);
     let options = case.options();
     let plan = pool.install(|| plan_at(&problem, &flow, &field, &options, DEFAULT_DT));
-    let mut transport = Transport::new(plan.clone(), 4).unwrap();
+    let mut transport = cpu_transport(plan.clone(), 4).unwrap();
     transport.advance(20.0).unwrap();
-    let u = transport.state().unwrap();
+    let u = transport.state(0).unwrap();
     let end: Vec<f64> = plan
         .boundaries()
         .iter()
@@ -601,7 +604,7 @@ fn measure_the_step_with_and_without_the_diffusion() {
             let mut field = field.clone();
             field.diffusion = Coefficient::Constant(d);
             let plan = plan_at(&problem, &flow, &field, &case.options(), DEFAULT_DT);
-            let mut transport = Transport::new(plan, 8).unwrap();
+            let mut transport = cpu_transport(plan, 8).unwrap();
             let start = std::time::Instant::now();
             transport.advance(10.0).unwrap();
             let ms = start.elapsed().as_secs_f64() * 1e3 / transport.steps() as f64;
@@ -678,8 +681,8 @@ fn a_rest_step_diffuses_as_a_diffusion_built_at_its_step() {
     // transport's one diffusion taken to 7.5 s and back. Its values are the bits of diffusions
     // built at 10 s and at 7.5 s, and a whole step after the rest those of 10 s again.
     let (_, plan, u) = pulse(10.0);
-    let mut transport = Transport::new(plan.clone(), 1).unwrap();
-    transport.set_state(&u).unwrap();
+    let mut transport = cpu_transport(plan.clone(), 1).unwrap();
+    transport.set_state(0, &u).unwrap();
     transport.advance(25.0).unwrap();
     transport.advance(35.0).unwrap();
     let mut by_hand = u.clone();
@@ -692,7 +695,7 @@ fn a_rest_step_diffuses_as_a_diffusion_built_at_its_step() {
     let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     assert_eq!(transport.steps(), 4);
     assert!(
-        bits(&transport.state().unwrap()) == bits(&by_hand),
+        bits(&transport.state(0).unwrap()) == bits(&by_hand),
         "not the bits of the diffusions built at each step"
     );
 }

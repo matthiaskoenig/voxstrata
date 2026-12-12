@@ -11,10 +11,10 @@ use std::path::{Path, PathBuf};
 use contracts::{FieldSpec, Inflow, Precision, VoxelOptions};
 use serde_json::{Value, json};
 use voxel::perfusion::PerfusionSolution;
-use voxel::transport::{Transport, TransportPlan};
+use voxel::transport::TransportPlan;
 use voxel::{Grid, PerfusionProblem};
 
-use super::transport::{balance, set_10_flow_at, set_10_recorded_flow_at};
+use super::transport::{balance, cpu_transport, set_10_flow_at, set_10_recorded_flow_at};
 
 /// The columns of the box along x and along y.
 pub const COLUMNS: usize = 4;
@@ -527,7 +527,7 @@ impl Perfused {
             .unwrap();
         let threads = rayon::current_num_threads();
         let cells = Cells::of_plan(&plan, self.problem.grid.len());
-        let mut transport = Transport::new(plan, threads).unwrap();
+        let mut transport = cpu_transport(plan, threads).unwrap();
         let seconds = (end / CURVE_DT_S).round() as u32;
         assert_eq!(
             f64::from(seconds) * CURVE_DT_S,
@@ -539,7 +539,7 @@ impl Perfused {
         for k in 0..=seconds {
             let t = f64::from(k) * CURVE_DT_S;
             transport.advance(t).unwrap();
-            let state = transport.state().unwrap();
+            let state = transport.state(0).unwrap();
             let row = region_amounts(&self.regions, &cells, &state);
             for (r, a) in amounts.iter_mut().zip(row) {
                 r.push(a);

@@ -35,7 +35,7 @@ use common::cells::{
 use common::observe::{HU0, K, R2S, four_regions, mri, observed_study, options};
 use common::studies::scratch;
 use common::sweep::random_state;
-use common::transport::{ONE, plan_at, set_10_flow_at, tube, tube_in};
+use common::transport::{ONE, cpu_transport, plan_at, set_10_flow_at, tube, tube_in};
 
 /// The threads of the run of the tests of a run.
 const THREADS: usize = 4;
@@ -81,7 +81,7 @@ impl Observed {
         options: VoxelOptions,
     ) -> Observed {
         let plan = plan_at(&problem, &flow, &field, &options, DT);
-        let mut transport = Transport::new(plan, 1).unwrap();
+        let mut transport = cpu_transport(plan, 1).unwrap();
         let model = cells.then(|| Arc::new(gadoxetate().0));
         let cells = (model.as_ref()).map(|model| {
             Cells::new(
@@ -155,7 +155,7 @@ impl Observed {
                 }
             })
             .collect();
-        self.transport.set_state(&state).unwrap();
+        self.transport.set_state(0, &state).unwrap();
         if self.model.is_some() {
             let (p, ged) = (self.porosity(), self.stored("ged"));
             let tissue = self.problem.fractions.tissue_values();
@@ -556,8 +556,11 @@ fn the_regions_sum_to_the_domain() {
     for what in ["blood", "cells"] {
         assert!(close(sum(what), all(what), 1e-12), "{what}");
     }
-    let state = observed.transport.state().unwrap();
-    let storage = observed.transport.plan().unwrap().storage().to_vec();
+    let state = observed.transport.state(0).unwrap();
+    let plan = observed.transport.plan().unwrap();
+    let storage: Vec<f64> = (0..plan.cells())
+        .map(|c| plan.storage(c, observed.porosity()))
+        .collect();
     let tissue_cells = observed.tissue_cells();
     let outside: f64 = (observed.problem.graph.nodes.iter().enumerate())
         .filter(|(_, node)| node.voxel.is_none())
@@ -565,7 +568,7 @@ fn the_regions_sum_to_the_domain() {
         .sum();
     assert!(outside > 0.0, "set 10's roots lie outside its box");
     assert!(close(sum("lumen") + outside, all("lumen"), 1e-12));
-    let amounts = observed.transport.amounts().unwrap();
+    let amounts = observed.transport.amounts(0).unwrap();
     assert!(close(all("blood"), amounts.tissue, 1e-12));
     assert!(close(all("lumen"), amounts.lumen, 1e-12));
     let cells = observed.cells.as_ref().unwrap();
@@ -683,7 +686,7 @@ fn a_fully_lumen_voxel_shows_its_lumen() {
     let mut observed = Observed::of(problem, flow, field, false, options(0, false, Vec::new()));
     assert_eq!(observed.tissue_cells(), 0);
     observed.set(|_| 0.0, |node| 0.1 * (1 + node) as f64, |_| 0.0, |_| 0.0);
-    let nodes = observed.transport.state().unwrap();
+    let nodes = observed.transport.state(0).unwrap();
     let (signal, hu) = observed.signals();
     let protocol = mri(0, None);
     let constants = MriConstants::of(&protocol);
@@ -929,7 +932,7 @@ fn every_closing_field_of_the_blood_has_its_amount_in_the_cells_per_region() {
     };
     let model = Arc::new(two_laws_model("observe"));
     let mut transports: Vec<Transport> = (fields.iter())
-        .map(|f| Transport::new(plan_at(&problem, &flow, f, &options, DT), 1).unwrap())
+        .map(|f| cpu_transport(plan_at(&problem, &flow, f, &options, DT), 1).unwrap())
         .collect();
     let mut linked: Vec<&mut Transport> = transports.iter_mut().collect();
     let mut cells = Cells::new(
@@ -1208,8 +1211,8 @@ impl WithBile {
         options: VoxelOptions,
     ) -> WithBile {
         let mut transports = [
-            Transport::new(plan_at(&problem, flows[0], &fields[0], &options, DT), 1).unwrap(),
-            Transport::new(plan_at(&bile, flows[1], &fields[1], &options, DT), 1).unwrap(),
+            cpu_transport(plan_at(&problem, flows[0], &fields[0], &options, DT), 1).unwrap(),
+            cpu_transport(plan_at(&bile, flows[1], &fields[1], &options, DT), 1).unwrap(),
         ];
         let model = cells.then(|| {
             let (spec, dir) = two_links();
@@ -1279,7 +1282,7 @@ impl WithBile {
                 }
             })
             .collect();
-        transport.set_state(&state).unwrap();
+        transport.set_state(0, &state).unwrap();
     }
 }
 

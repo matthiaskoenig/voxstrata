@@ -32,7 +32,7 @@ mod common;
 
 use common::reference::{Case, DEFAULT_DT};
 use common::sweep::{on_cuda, perfused_on_device};
-use common::transport::set_10;
+use common::transport::{cpu_transport, set_10};
 
 /// The threads of the host's work: the problems, the perfusions, the plans.
 const THREADS: usize = 8;
@@ -116,8 +116,8 @@ fn bits(values: &[f64]) -> Vec<u64> {
 
 /// The bits of the amounts of `transport` and of its boundaries' totals.
 fn sums(transport: &Transport) -> Vec<u64> {
-    let amounts = transport.amounts().unwrap();
-    let totals = transport.boundary().unwrap();
+    let amounts = transport.amounts(0).unwrap();
+    let totals = transport.boundary(0).unwrap();
     let mut sums = vec![amounts.tissue, amounts.lumen, totals.continuity];
     sums.extend(totals.inflow.iter().chain(&totals.outflow));
     bits(&sums)
@@ -237,7 +237,7 @@ fn the_device_flows_equal_the_host_plan_bit_for_bit() {
                     .unwrap();
                     let courant = on_threads(THREADS, || plan.courant(DEFAULT_DT));
                     assert_eq!(
-                        transport.courant().to_bits(),
+                        transport.courant(0).to_bits(),
                         courant.to_bits(),
                         "{name}: the Courant number"
                     );
@@ -366,7 +366,7 @@ fn a_ball_of_rows_of_several_segments_steps_as_the_cpu_bit_for_bit() {
     let values: Vec<f64> = (common::spread_values(plan.cells(), 17).iter())
         .map(|u| u.abs())
         .collect();
-    let mut cpu = Transport::new(plan, THREADS).unwrap();
+    let mut cpu = cpu_transport(plan, THREADS).unwrap();
     keep_sweep_ball_chunks(&mut cpu);
     let mut gpu = on_threads(THREADS, || {
         on_cuda(
@@ -379,7 +379,7 @@ fn a_ball_of_rows_of_several_segments_steps_as_the_cpu_bit_for_bit() {
             Precision::Double,
         )
     });
-    let (g, c) = (sweep_rates(&gpu).unwrap(), sweep_rates(&cpu).unwrap());
+    let (g, c) = (sweep_rates(&gpu, 0).unwrap(), sweep_rates(&cpu, 0).unwrap());
     assert_eq!(g.len(), c.len(), "{name}: the cells");
     let differing: Vec<usize> = (0..c.len())
         .filter(|&i| g[i].to_bits() != c[i].to_bits())
@@ -390,13 +390,13 @@ fn a_ball_of_rows_of_several_segments_steps_as_the_cpu_bit_for_bit() {
         differing.len(),
         differing.first().map(|&i| (i, g[i], c[i]))
     );
-    cpu.set_state(&values).unwrap();
-    gpu.set_state(&values).unwrap();
+    cpu.set_state(0, &values).unwrap();
+    gpu.set_state(0, &values).unwrap();
     for step in 1..=3 {
         let t = f64::from(step) * DEFAULT_DT;
         cpu.advance(t).unwrap();
         gpu.advance(t).unwrap();
-        let (g, c) = (gpu.state().unwrap(), cpu.state().unwrap());
+        let (g, c) = (gpu.state(0).unwrap(), cpu.state(0).unwrap());
         let differing = (0..c.len())
             .filter(|&i| g[i].to_bits() != c[i].to_bits())
             .count();
@@ -405,8 +405,8 @@ fn a_ball_of_rows_of_several_segments_steps_as_the_cpu_bit_for_bit() {
         // on the device (a chunk of rows without links into the node sums to -0.0, which a
         // padding of +0.0 would make +0.0).
         let (g, c) = (
-            sweep_ball_chunks(&gpu).unwrap(),
-            sweep_ball_chunks(&cpu).unwrap(),
+            sweep_ball_chunks(&gpu, 0).unwrap(),
+            sweep_ball_chunks(&cpu, 0).unwrap(),
         );
         assert_eq!(
             g.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
@@ -683,7 +683,9 @@ fn a_tissue_cell_without_its_link_sums_fails_the_step(precision: Precision) {
         )
     });
     assert_eq!(gpu.sweep_order(), VoxelSweepOrder::TreesApart);
-    let stepped = gpu.advance(DEFAULT_DT).and_then(|()| gpu.state().map(drop));
+    let stepped = gpu
+        .advance(DEFAULT_DT)
+        .and_then(|()| gpu.state(0).map(drop));
     let error = stepped.expect_err("a step without the links' sums");
     // A trap ends the launch (the driver's CUDA_ERROR_LAUNCH_FAILED).
     assert!(
@@ -716,7 +718,7 @@ fn a_run_on_the_device_plan_equals_the_cpu_bit_for_bit() {
             .with_step(DEFAULT_DT)
             .unwrap()
     });
-    let mut cpu = Transport::new(plan, THREADS).unwrap();
+    let mut cpu = cpu_transport(plan, THREADS).unwrap();
     let mut gpu = on_threads(THREADS, || {
         on_cuda(
             &problem,
@@ -729,11 +731,11 @@ fn a_run_on_the_device_plan_equals_the_cpu_bit_for_bit() {
         )
     });
     assert_eq!(gpu.depth(), cpu.depth(), "the depth");
-    assert_eq!(gpu.courant().to_bits(), cpu.courant().to_bits());
+    assert_eq!(gpu.courant(0).to_bits(), cpu.courant(0).to_bits());
     for t in [DEFAULT_DT, 5.0, 20.0, 60.0] {
         cpu.advance(t).unwrap();
         gpu.advance(t).unwrap();
-        let (g, c) = (gpu.state().unwrap(), cpu.state().unwrap());
+        let (g, c) = (gpu.state(0).unwrap(), cpu.state(0).unwrap());
         let differing: Vec<usize> = (0..c.len())
             .filter(|&i| g[i].to_bits() != c[i].to_bits())
             .collect();
@@ -790,7 +792,7 @@ fn a_2d_lobule_on_the_device_plan_steps_as_the_cpu_bit_for_bit() {
         );
     }
     drop(flows);
-    let mut cpu = Transport::new(plan, THREADS).unwrap();
+    let mut cpu = cpu_transport(plan, THREADS).unwrap();
     let mut gpu = on_threads(THREADS, || {
         on_cuda(
             &problem,
@@ -806,12 +808,12 @@ fn a_2d_lobule_on_the_device_plan_steps_as_the_cpu_bit_for_bit() {
     for t in [10.0, 20.0, 60.0] {
         cpu.advance(t).unwrap();
         gpu.advance(t).unwrap();
-        let (g, c) = (gpu.state().unwrap(), cpu.state().unwrap());
+        let (g, c) = (gpu.state(0).unwrap(), cpu.state(0).unwrap());
         let differing = (0..c.len()).filter(|&i| g[i].to_bits() != c[i].to_bits());
         assert_eq!(differing.count(), 0, "at {t} s: the concentrations");
         assert_eq!(sums(&gpu), sums(&cpu), "at {t} s: the sums");
     }
-    let totals = cpu.boundary().unwrap();
+    let totals = cpu.boundary(0).unwrap();
     assert!(totals.inflow[0] > 0.0, "S enters at the portal walls");
 }
 
@@ -842,13 +844,13 @@ fn a_2d_lobule_in_single_on_the_device_balances_exactly_each_step() {
             Precision::Single,
         )
     });
-    assert_eq!(gpu.fixed_balance().unwrap(), Some(0), "at 0 s");
+    assert_eq!(gpu.fixed_balance(0).unwrap(), Some(0), "at 0 s");
     for k in 1..=6 {
         let t = f64::from(k) * dt;
         gpu.advance(t).unwrap();
-        assert_eq!(gpu.fixed_balance().unwrap(), Some(0), "after step {k}");
+        assert_eq!(gpu.fixed_balance(0).unwrap(), Some(0), "after step {k}");
     }
-    let totals = gpu.boundary().unwrap();
+    let totals = gpu.boundary(0).unwrap();
     assert!(totals.inflow[0] > 0.0, "S enters at the portal walls");
 }
 
@@ -869,7 +871,7 @@ fn a_still_field_on_the_device_equals_the_cpu_bit_for_bit() {
             .unwrap()
     });
     let courant = on_threads(THREADS, || plan.courant(DEFAULT_DT));
-    let mut cpu = Transport::new(plan, THREADS).unwrap();
+    let mut cpu = cpu_transport(plan, THREADS).unwrap();
     let mut gpu = on_threads(THREADS, || {
         on_cuda(
             &problem,
@@ -882,11 +884,11 @@ fn a_still_field_on_the_device_equals_the_cpu_bit_for_bit() {
         )
     });
     assert_eq!(gpu.depth(), cpu.depth(), "the depth");
-    assert_eq!(gpu.courant().to_bits(), courant.to_bits());
+    assert_eq!(gpu.courant(0).to_bits(), courant.to_bits());
     for t in [DEFAULT_DT, 5.0, 20.0, 60.0] {
         cpu.advance(t).unwrap();
         gpu.advance(t).unwrap();
-        let (g, c) = (gpu.state().unwrap(), cpu.state().unwrap());
+        let (g, c) = (gpu.state(0).unwrap(), cpu.state(0).unwrap());
         let differing = (0..c.len()).filter(|&i| g[i].to_bits() != c[i].to_bits());
         assert_eq!(differing.count(), 0, "at {t} s: the concentrations");
         assert_eq!(sums(&gpu), sums(&cpu), "at {t} s: the sums");
@@ -1128,16 +1130,16 @@ fn the_table_and_the_bins_step_alike_bit_for_bit() {
                 Transport::on_device(&flows, &problem, &field, &options, DEFAULT_DT, precision)
                     .unwrap();
             let mut run = vec![
-                bits(&[transport.courant()]),
-                bits(&sweep_rates(&transport).unwrap()),
+                bits(&[transport.courant(0)]),
+                bits(&sweep_rates(&transport, 0).unwrap()),
             ];
             for t in [5.0, 20.0, 60.0] {
                 transport.advance(t).unwrap();
-                run.push(bits(&transport.state().unwrap()));
+                run.push(bits(&transport.state(0).unwrap()));
                 run.push(sums(&transport));
             }
             if precision == Precision::Single {
-                let balance = transport.fixed_balance().unwrap();
+                let balance = transport.fixed_balance(0).unwrap();
                 assert_eq!(balance, Some(0), "{links:?}: the balance");
             }
             let out_flows: Vec<Vec<u64>> = (view.out_flows.iter())

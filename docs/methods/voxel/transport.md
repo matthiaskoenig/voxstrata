@@ -1484,6 +1484,16 @@ field's coefficients and step (finite and positive; no bound limits the step, [T
 implicit diffusion](#time-step-and-the-implicit-diffusion)), so that no field has stepped before
 the study is refused; the voxel studies that ship step with 0.25 s.
 
+On the CPU a transport steps a batch of fields: fields of one phase and one advection, which share
+the plan of their phase (its flows, order, wells and volume source), each a lane with its own
+porosity, diffusion, initial value and inflows. A step is one pass per batch: the sweep reads each
+cell's row once and computes the new value of every lane, the lanes' values side by side
+(`[cell][K]` for `K` lanes, in the batch's order); the boundary faces, the compensation and the
+amounts are summed per lane, each in the shape of its field alone, so every lane has the bits of its
+field transported alone on any number of threads. Each lane that diffuses then takes its implicit
+diffusion. The run makes a batch of each field alone, on the CPU as on a GPU, whose transport takes
+one lane.
+
 The transport stops at every output time and every curve time (every `voxel.curve_dt` from 0, and
 `time.end`; a curve time within \(10^{-9}\) curve steps of an output time is that time) and takes
 the totals at each. It advances from stop to stop in whole steps of `time.dt`, the rest before a

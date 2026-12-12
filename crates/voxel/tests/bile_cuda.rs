@@ -8,9 +8,11 @@
 use contracts::{Precision, VoxelOptions};
 use voxel::Device;
 use voxel::testing::{self, cuda_or_skip};
-use voxel::transport::{Transport, TransportPlan};
+use voxel::transport::TransportPlan;
 
 mod common;
+
+use common::transport::cpu_transport;
 
 use common::assert_matches;
 use common::bile::{ONE, bile_field, on_threads, set_10_bile, set_10_phases, solve};
@@ -100,7 +102,7 @@ fn gpu_double_bile_field_equals_the_cpu_bit_for_bit() {
         TransportPlan::new(&phases.bile, &flow, &field, &options).and_then(|p| p.with_step(dt))
     })
     .unwrap();
-    let mut cpu = Transport::new(plan, 1).unwrap();
+    let mut cpu = cpu_transport(plan, 1).unwrap();
     let mut gpu = on_cuda(
         &phases.bile,
         &flow,
@@ -115,7 +117,7 @@ fn gpu_double_bile_field_equals_the_cpu_bit_for_bit() {
         cpu.advance(t).unwrap();
         gpu.advance(t).unwrap();
     }
-    assert_eq!(gpu.boundaries(), cpu.boundaries());
-    assert!(cpu.boundary().unwrap().outflow[0] > 0.0);
+    assert_eq!(gpu.boundaries(0), cpu.boundaries(0));
+    assert!(cpu.boundary(0).unwrap().outflow[0] > 0.0);
     assert!(results(&gpu) == results(&cpu), "the device's bits differ");
 }

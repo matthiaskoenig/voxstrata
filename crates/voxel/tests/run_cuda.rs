@@ -538,13 +538,13 @@ fn the_device_pyramid_equals_the_host_pyramid_bit_for_bit() {
                 &problem, &flow, &field, &options, DEFAULT_DT, &dev, precision,
             );
             transport.advance(40.0 * DEFAULT_DT).unwrap();
-            let values = transport.tissue().unwrap();
+            let values = transport.tissue(0).unwrap();
             assert!(
                 values.iter().any(|&v| v > 0.0),
                 "{mode} {precision:?}: the field moved"
             );
             for first in [0, 1, 2] {
-                let device = transport.field_levels(first).unwrap();
+                let device = transport.field_levels(0, first).unwrap();
                 assert_eq!(device.first(), first);
                 let device = device.wait().unwrap();
                 let host = host_levels(&dims, &values, &weights, first);
@@ -613,7 +613,7 @@ fn a_cuda_run_writes_what_its_fields_read() {
         let lumen = (mode == "trees").then(|| retrieve("/vessels/ged"));
         for (i, &t) in study.time.outputs.iter().enumerate() {
             transport.advance(t).unwrap();
-            let values = transport.tissue().unwrap();
+            let values = transport.tissue(0).unwrap();
             let read = host_levels(&dims, &values, &weights, 0);
             for (k, level) in read.iter().enumerate() {
                 let at = &stored[k][i * level.len()..(i + 1) * level.len()];
@@ -624,7 +624,7 @@ fn a_cuda_run_writes_what_its_fields_read() {
                 );
             }
             if let Some(lumen) = &lumen {
-                let nodes = transport.nodes().unwrap();
+                let nodes = transport.nodes(0).unwrap();
                 assert!(!nodes.is_empty());
                 let at = &lumen[i * nodes.len()..(i + 1) * nodes.len()];
                 assert_eq!(
@@ -693,7 +693,7 @@ fn the_output_stays_within_64_bytes_per_voxel_with_the_sweep() {
         for k in 1..=10 {
             transport.advance(k as f64 * DEFAULT_DT).unwrap();
             if k == 5 {
-                pending = Some(transport.field_levels(0).unwrap());
+                pending = Some(transport.field_levels(0, 0).unwrap());
             }
         }
         let levels = pool.install(|| pending.unwrap().wait()).unwrap();

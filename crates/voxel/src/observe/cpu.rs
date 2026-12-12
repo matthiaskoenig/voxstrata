@@ -29,14 +29,22 @@ impl<'a> View<'a> {
     /// The view of `of` over the transports `transports`, one per field of the study in their
     /// order, and the cells `cells`.
     ///
-    /// Errors: [`crate::VoxelError::Contract`] for transports other than one per field, cells
-    /// missing where the study has them, and a transport or cells on a CUDA device.
+    /// Errors: [`crate::VoxelError::Contract`] for transports other than one per field (each a
+    /// batch of one lane), cells missing where the study has them, and a transport or cells on a
+    /// CUDA device.
     pub(super) fn new(
         of: &'a Observation,
         transports: &[&'a Transport],
         cells: Option<&'a Cells>,
     ) -> Result<View<'a>, crate::VoxelError> {
-        let ids: Vec<&str> = transports.iter().map(|t| t.field()).collect();
+        if let Some(batch) = transports.iter().find(|t| t.lanes() != 1) {
+            let fields: Vec<&str> = (0..batch.lanes()).map(|k| batch.field(k)).collect();
+            return Err(invalid(format!(
+                "the observation takes a transport per field of the study, each a batch of one \
+                 lane, got the batch of {fields:?}"
+            )));
+        }
+        let ids: Vec<&str> = transports.iter().map(|t| t.field(0)).collect();
         let expected: Vec<&str> = of.fields.iter().map(|f| f.id.as_str()).collect();
         if ids != expected {
             return Err(invalid(format!(

@@ -929,7 +929,9 @@ fn run_solving_to(
                     if last {
                         phase.drop_all();
                     }
-                    Transport::new(plan, *threads)?
+                    // A batch of the field alone until the run steps batches.
+                    let (phase, lanes) = plan.into_batch();
+                    Transport::new(phase, lanes, *threads)?
                 }
                 Device::Cuda(_) => {
                     let on_flows = phase.flows.as_ref().expect("built for a phase with fields");

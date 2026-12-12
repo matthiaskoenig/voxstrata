@@ -45,8 +45,8 @@ CALLS = [
 # starts threads unless its argument at the index is one: its transports and cells, each on a
 # rayon pool of that many threads.
 VOXEL_POOLS = [
-    (re.compile(r"\bTransport::new\("), 1),
-    (re.compile(r"\bTransport::on_parts\("), 2),
+    (re.compile(r"\bTransport::new\("), 2),
+    (re.compile(r"\bTransport::on_parts\("), 3),
     (re.compile(r"\bCells::new\("), 3),
 ]
 # A rayon pool: of more than one thread unless its `num_threads` is one (none: a thread per CPU).

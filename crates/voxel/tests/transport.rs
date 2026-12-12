@@ -6,13 +6,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use contracts::{Phase, Precision, Study, VoxelOptions, VoxelPreconditioner};
+use contracts::{FieldSpec, Phase, Precision, Study, VoxelOptions, VoxelPreconditioner};
 use serde_json::Value;
 use vessels::TreeId;
 use voxel::perfusion::{self, PerfusionSolution};
 use voxel::run::{DeviceChoice, RunOptions, run};
 use voxel::store::RESULT_STORE;
-use voxel::transport::{InflowTable, Preconditioner, Transport, TransportPlan};
+use voxel::transport::batch::{Lanes, batches};
+use voxel::transport::{InflowTable, PhasePlan, Preconditioner, Transport, TransportPlan};
 use voxel::{Fractions, Grid, PerfusionProblem, VoxelError};
 use zarrs::array::Array;
 use zarrs::filesystem::FilesystemStore;
@@ -23,10 +24,13 @@ use common::entries::{
     FACE_TERMINAL, three_entries, three_entries_inflow, three_entries_problem,
     with_a_terminal_at_the_face,
 };
+use common::fields::{six_fields, six_options};
 use common::reference::DEFAULT_DT;
 use common::studies;
-use common::transport::{ONE, balance, field, on_one_thread, plan_at, tube};
-use common::{box_with_bead_faces, empty_graph};
+use common::transport::{
+    ONE, balance, batch_at, cpu_transport, field, on_one_thread, plan_at, set_10_flow_at, tube,
+};
+use common::{box_with_bead_faces, empty_graph, spread_values};
 
 /// A perfusion solution without any flow for `problem`, which has neither nodes nor wells.
 fn no_flow(problem: &PerfusionProblem) -> PerfusionSolution {
@@ -70,10 +74,10 @@ fn a_tree_entering_the_box_three_times_carries_its_inflow_through_the_vessels_ou
     let options = three_entries_inflow(&field.id);
     let plan = plan_at(&problem, &flow, &field, &options, DEFAULT_DT);
     let (depth, courant) = (plan.order().depth(), plan.courant(DEFAULT_DT));
-    let mut transport = Transport::new(plan, 1).unwrap();
+    let mut transport = cpu_transport(plan, 1).unwrap();
     transport.advance(2.0).unwrap();
     let residual = balance(&transport, 0.0);
-    let totals = transport.boundary().unwrap();
+    let totals = transport.boundary(0).unwrap();
     let inflow: f64 = totals.inflow.iter().sum();
     eprintln!(
         "three entries, 2 s in steps of {DEFAULT_DT} s over {depth} wavefronts (Courant number \
@@ -82,13 +86,13 @@ fn a_tree_entering_the_box_three_times_carries_its_inflow_through_the_vessels_ou
     assert!(inflow > 0.0, "nothing flowed in");
     assert!(residual.abs() <= 1e-12, "balance {residual:e}");
     // Every arterial node has the field by then, those outside the box and those inside.
-    let nodes = transport.nodes().unwrap();
+    let nodes = transport.nodes(0).unwrap();
     for (node, &c) in problem.graph.nodes.iter().zip(&nodes) {
         if node.tree == TreeId::A {
             assert!(c > 0.0, "{node:?}: {c}");
         }
     }
-    let tissue = transport.tissue().unwrap();
+    let tissue = transport.tissue(0).unwrap();
     assert!(
         tissue.iter().any(|&c| c > 0.0),
         "the field reached no tissue"
@@ -118,12 +122,12 @@ fn a_terminal_on_a_piece_without_a_voxel_passes_the_field_to_the_tissue_and_bala
     let cells: Vec<usize> = (voxels.iter())
         .map(|&v| plan.cell_of_voxel(v as usize).unwrap())
         .collect();
-    let mut transport = Transport::new(plan, 1).unwrap();
+    let mut transport = cpu_transport(plan, 1).unwrap();
     transport.advance(40.0 * dt).unwrap();
     let residual = balance(&transport, 0.0);
     eprintln!("a terminal at the face, 40 steps of {dt} s: balance {residual:.3e}");
     assert!(residual.abs() <= 1e-12, "balance {residual:e}");
-    let state = transport.state().unwrap();
+    let state = transport.state(0).unwrap();
     assert!(state.iter().all(|c| *c >= 0.0), "a negative concentration");
     assert!(
         cells.iter().any(|&c| state[c] > 0.0),
@@ -165,17 +169,17 @@ fn diffusion_alone_spreads_a_spike_symmetrically() {
     let centre = grid.index([n / 2; 3]);
     let mut spike = vec![0.0; plan.cells()];
     spike[plan.cell_of_voxel(centre).unwrap()] = 1.0;
-    let mut transport = Transport::new(plan, 1).unwrap();
-    transport.set_state(&spike).unwrap();
+    let mut transport = cpu_transport(plan, 1).unwrap();
+    transport.set_state(0, &spike).unwrap();
     let t = 150.0;
     transport.advance(t).unwrap();
-    let diffusion = transport.diffusion().unwrap().expect("the field diffuses");
+    let diffusion = transport.diffusion(0).unwrap().expect("the field diffuses");
     assert_eq!(
         diffusion.preconditioner,
         Preconditioner::VCycle,
         "{diffusion:?}"
     );
-    let u = transport.state().unwrap();
+    let u = transport.state(0).unwrap();
     let mass: f64 = u.iter().sum();
     let mid = grid.centre_um([n / 2; 3]);
     let moments: [f64; 3] = std::array::from_fn(|axis| {
@@ -237,12 +241,12 @@ fn uneven_tissue_fractions_exchange_through_their_harmonic_mean() {
     assert_eq!(plan.storage(), s);
     // One backward Euler step of the diffusion from (1, 0): the voxels exchange `dt g (u_0' -
     // u_1')`, whose difference falls to `1 / (1 + dt g (1 / S_0 + 1 / S_1))`; the amount stays.
-    let mut transport = Transport::new(plan, 1).unwrap();
-    transport.set_state(&[1.0, 0.0]).unwrap();
+    let mut transport = cpu_transport(plan, 1).unwrap();
+    transport.set_state(0, &[1.0, 0.0]).unwrap();
     transport.advance(dt).unwrap();
     let exchanged = dt * g / (1.0 + dt * g * (1.0 / s[0] + 1.0 / s[1]));
     let expected = [1.0 - exchanged / s[0], exchanged / s[1]];
-    let u = transport.state().unwrap();
+    let u = transport.state(0).unwrap();
     for (c, (u, e)) in u.iter().zip(expected).enumerate() {
         assert!((u - e).abs() < 1e-14, "cell {c}: {u} against {e}");
     }
@@ -263,17 +267,17 @@ fn venous_bead_links_do_not_diffuse() {
     let plan = plan_at(&beads, &flow, &field, &options, dt);
     let tags: Vec<&str> = plan.boundaries().iter().map(|b| b.tag.as_str()).collect();
     assert_eq!(tags, ["A_terminal", "P_terminal", "V_terminal"]);
-    let mut transport = Transport::new(plan, 1).unwrap();
-    let start = transport.amounts().unwrap().tissue;
+    let mut transport = cpu_transport(plan, 1).unwrap();
+    let start = transport.amounts(0).unwrap().tissue;
     transport.advance(50.0 * dt).unwrap();
-    let totals = transport.boundary().unwrap();
+    let totals = transport.boundary(0).unwrap();
     assert!(
         totals.outflow[0] > 0.0,
         "nothing left into the arterial bead"
     );
     assert_eq!((totals.inflow[2], totals.outflow[2]), (0.0, 0.0));
     // The field falls towards the arterial bead and stays highest beside the venous one.
-    let u = transport.state().unwrap();
+    let u = transport.state(0).unwrap();
     assert!(u.windows(2).all(|w| w[0] < w[1]), "{u:?}");
     assert!(balance(&transport, start).abs() <= 1e-12);
 }
@@ -306,15 +310,20 @@ fn inflow_table_is_piecewise_linear_and_constant_after_the_end() {
 
 #[test]
 fn a_plan_takes_its_step_before_a_transport_runs_it() {
-    // A plan has no step of its own; a transport refuses it until with_step gives it one, which
-    // must be finite and above 0.
+    // A plan has no step of its own; a transport refuses its batch until with_step gives it one,
+    // which must be finite and above 0, naming the field.
     let (problem, flow, transit) = tube_flow();
     let field = field(0.0, true, &["A_root"], 1.0);
     let plan = TransportPlan::new(&problem, &flow, &field, &VoxelOptions::default()).unwrap();
     assert!(plan.dt().is_nan());
-    let error = Transport::new(plan.clone(), 1).unwrap_err();
+    let error = cpu_transport(plan.clone(), 1).unwrap_err();
     assert!(matches!(error, VoxelError::Contract(_)), "{error}");
-    assert!(error.to_string().contains("with_step"), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("the transport step of field 'ged' must be finite and > 0, got NaN s"),
+        "{error}"
+    );
     for dt in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         let error = plan.clone().with_step(dt).unwrap_err();
         assert!(matches!(error, VoxelError::Contract(_)), "{dt}: {error}");
@@ -322,7 +331,7 @@ fn a_plan_takes_its_step_before_a_transport_runs_it() {
     let dt = transit / 20.0;
     let stepped = plan.with_step(dt).unwrap();
     assert_eq!(stepped.dt(), dt);
-    assert!(Transport::new(stepped, 1).is_ok());
+    assert!(cpu_transport(stepped, 1).is_ok());
 }
 
 #[test]
@@ -334,17 +343,17 @@ fn a_rest_of_one_to_two_steps_takes_two_equal_halves() {
     let dt = transit / 20.0;
     let plan = plan_at(&problem, &flow, &field, &VoxelOptions::default(), dt);
     for rest in [1.2 * dt, 1.5 * dt] {
-        let mut split = Transport::new(plan.clone(), 1).unwrap();
+        let mut split = cpu_transport(plan.clone(), 1).unwrap();
         split.advance(rest).unwrap();
         assert_eq!(split.steps(), 2, "a rest of {} steps", rest / dt);
         assert_eq!(split.longest_step(), 0.5 * rest);
         assert!(split.longest_step() <= dt);
-        let mut halves = Transport::new(plan.clone(), 1).unwrap();
+        let mut halves = cpu_transport(plan.clone(), 1).unwrap();
         halves.advance(0.5 * rest).unwrap();
         halves.advance(rest).unwrap();
         assert_eq!(halves.steps(), 2);
         let bits = |t: &Transport| {
-            t.state()
+            t.state(0)
                 .unwrap()
                 .iter()
                 .map(|u| u.to_bits())
@@ -356,7 +365,7 @@ fn a_rest_of_one_to_two_steps_takes_two_equal_halves() {
             rest / dt
         );
         assert!(
-            split.state().unwrap().iter().any(|&u| u > 0.0),
+            split.state(0).unwrap().iter().any(|&u| u > 0.0),
             "nothing entered"
         );
     }
@@ -537,4 +546,98 @@ fn measure_the_host_peak_of_a_study() {
         study.display(),
         hwm / voxels
     );
+}
+
+/// The step of the batches of the six fields in s.
+const SIX_DT: f64 = 0.25;
+
+/// The six fields ([`six_fields`]) on set 10 trees at 400 um with their inflows at the roots, at
+/// [`SIX_DT`], as one batch: its phase's plan and its lanes in the batch's order.
+fn six_batch() -> (Arc<PhasePlan>, Lanes) {
+    let (problem, flow, _) = set_10_flow_at("trees", 400.0);
+    let fields = six_fields();
+    let options = six_options(&fields, ["A_root", "P_root"]);
+    let batch = &batches(&fields, &[], usize::MAX)[0];
+    let specs: Vec<&FieldSpec> = batch.fields.iter().map(|&i| &fields[i]).collect();
+    batch_at(&problem, &flow, &specs, &options, SIX_DT)
+}
+
+/// The bits of every lane of `transport`, by field: its state, then its amounts and its
+/// boundary's totals.
+fn lane_bits(transport: &Transport) -> Vec<(String, Vec<u64>, Vec<u64>)> {
+    (0..transport.lanes())
+        .map(|k| {
+            let amounts = transport.amounts(k).unwrap();
+            let totals = transport.boundary(k).unwrap();
+            let state = transport.state(k).unwrap();
+            let sums = [amounts.tissue, amounts.lumen, totals.continuity]
+                .into_iter()
+                .chain(totals.inflow)
+                .chain(totals.outflow);
+            (
+                transport.field(k).to_owned(),
+                state.into_iter().map(f64::to_bits).collect(),
+                sums.map(f64::to_bits).collect(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_batched_cpu_sweep_gives_the_same_bits_on_1_8_and_32_threads() {
+    // Six lanes side by side for 20 steps: every lane's state, amounts and totals are the same
+    // bits on any number of threads.
+    let (phase, lanes) = six_batch();
+    let run = |threads: usize| {
+        let mut transport = Transport::new(Arc::clone(&phase), lanes.clone(), threads).unwrap();
+        assert_eq!(transport.lanes(), 6);
+        transport.advance(20.0 * SIX_DT).unwrap();
+        assert_eq!(transport.steps(), 20);
+        lane_bits(&transport)
+    };
+    let one = run(1);
+    // f0 enters from time 0, f1 from 2 s and f2 starts at 0.1 mM; the later boluses have not
+    // come at 5 s.
+    for (field, state, _) in &one {
+        let moved = state.iter().any(|&b| b != 0);
+        assert_eq!(
+            moved,
+            ["f0", "f1", "f2"].contains(&field.as_str()),
+            "{field}"
+        );
+    }
+    for threads in [8, 32] {
+        assert!(run(threads) == one, "{threads} threads");
+    }
+}
+
+#[test]
+fn setting_one_lane_leaves_the_others_bit_for_bit() {
+    // A state set from outside on f1's lane after 10 steps: 10 steps later every other lane
+    // has the bits of the batch whose state was not set, and f1's lane differs.
+    let (phase, lanes) = six_batch();
+    let mut plain = Transport::new(Arc::clone(&phase), lanes.clone(), 4).unwrap();
+    let mut set = Transport::new(phase, lanes, 4).unwrap();
+    for transport in [&mut plain, &mut set] {
+        transport.advance(10.0 * SIX_DT).unwrap();
+    }
+    let f1 = set.lane_of("f1").expect("a lane of f1");
+    assert_eq!(set.field(f1), "f1");
+    let values: Vec<f64> = (spread_values(set.cells(), 11).iter())
+        .map(|u| u.abs())
+        .collect();
+    set.set_state(f1, &values).unwrap();
+    assert_eq!(set.state(f1).unwrap(), values);
+    for transport in [&mut plain, &mut set] {
+        transport.advance(20.0 * SIX_DT).unwrap();
+    }
+    let (plain, set) = (lane_bits(&plain), lane_bits(&set));
+    for (k, (plain, set)) in plain.iter().zip(&set).enumerate() {
+        let field = &plain.0;
+        if k == f1 {
+            assert!(plain != set, "{field}: the lane set from outside");
+        } else {
+            assert!(plain == set, "{field}: a lane not set");
+        }
+    }
 }

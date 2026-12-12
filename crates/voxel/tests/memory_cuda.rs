@@ -196,11 +196,11 @@ impl Case {
             "output",
             |_| graph,
             || {
-                transport.amounts()?;
-                transport.boundary()?;
-                let levels = pool.install(|| transport.field_levels(0)?.wait())?;
+                transport.amounts(0)?;
+                transport.boundary(0)?;
+                let levels = pool.install(|| transport.field_levels(0, 0)?.wait())?;
                 assert!(!levels.is_empty(), "the field's levels read");
-                transport.nodes()?;
+                transport.nodes(0)?;
                 Ok(())
             },
         )?;

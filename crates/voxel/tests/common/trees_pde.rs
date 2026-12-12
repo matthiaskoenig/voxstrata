@@ -13,10 +13,12 @@ use contracts::{FieldSpec, Inflow, VoxelOptions};
 use serde_json::{Value, json};
 use voxel::PerfusionProblem;
 use voxel::perfusion::PerfusionSolution;
-use voxel::transport::{Transport, TransportPlan};
+use voxel::transport::TransportPlan;
 
 use super::reference::{CURVE_DT_S, DEFAULT_DT, SWEEP_SCHEME, significant};
-use super::transport::{balance, set_10_flow_on, set_10_flow_on_vessels, set_10_recorded_flow_at};
+use super::transport::{
+    balance, cpu_transport, set_10_flow_on, set_10_flow_on_vessels, set_10_recorded_flow_at,
+};
 
 /// The vessels and the perfusion of a case of the PDE's extracts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,8 +148,8 @@ impl PdeCase {
             .with_step(DEFAULT_DT)
             .unwrap();
         let threads = rayon::current_num_threads();
-        let mut transport = Transport::new(plan, threads).unwrap();
-        let venous: Vec<usize> = (transport.boundaries().iter().enumerate())
+        let mut transport = cpu_transport(plan, threads).unwrap();
+        let venous: Vec<usize> = (transport.boundaries(0).iter().enumerate())
             .filter(|(_, b)| b.tag == "V_root")
             .map(|(k, _)| k)
             .collect();
@@ -168,8 +170,8 @@ impl PdeCase {
         for k in 0..=seconds {
             let t = f64::from(k) * CURVE_DT_S;
             transport.advance(t).unwrap();
-            let amounts = transport.amounts().unwrap();
-            let totals = transport.boundary().unwrap();
+            let amounts = transport.amounts(0).unwrap();
+            let totals = transport.boundary(0).unwrap();
             extract.t.push(t);
             extract.tissue.push(amounts.tissue);
             extract.lumen.push(amounts.lumen);

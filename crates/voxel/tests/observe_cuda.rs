@@ -22,7 +22,7 @@ use common::observe::{four_regions, observed_study, options};
 use common::reference::{Case, DEFAULT_DT};
 use common::studies::scratch;
 use common::sweep::{fields_on_cuda, on_cuda, random_state};
-use common::transport::set_10;
+use common::transport::{cpu_transport, set_10};
 use contracts::{
     FieldSpec, MriAgent, MriProtocol, PERFUSION_RTOL, Precision, Shares, VoxelOptions, VoxelRegion,
     VoxelSummary,
@@ -158,7 +158,7 @@ impl Perfused {
                 .with_step(DEFAULT_DT)
                 .unwrap()
         });
-        Transport::new(plan, THREADS).unwrap()
+        cpu_transport(plan, THREADS).unwrap()
     }
 
     /// The observation of the options with the cell model `model`, its arrays on `dev` in
@@ -188,7 +188,7 @@ fn randomize(transports: &mut [&mut Transport], seed: u64) {
     let n = transports[0].cells();
     let state = random_state(n, seed);
     for transport in transports {
-        transport.set_state(&state).unwrap();
+        transport.set_state(0, &state).unwrap();
     }
 }
 
@@ -616,7 +616,7 @@ fn gpu_region_curves_of_every_closing_field_follow_the_cpu() {
                 let plan = (TransportPlan::new(problem, flow, f, &options).unwrap())
                     .with_step(DEFAULT_DT)
                     .unwrap();
-                Transport::new(plan, THREADS).unwrap()
+                cpu_transport(plan, THREADS).unwrap()
             })
             .collect()
     });
@@ -1460,7 +1460,7 @@ impl BileTransports {
                     .with_step(DEFAULT_DT)
                     .unwrap();
                 let gpu = on_cuda(problem, flow, field, &options, DEFAULT_DT, dev, double);
-                [Transport::new(plan, THREADS).unwrap(), gpu]
+                [cpu_transport(plan, THREADS).unwrap(), gpu]
             };
             let mut blood = both(&phases.blood, &blood_flow, &fields[0]);
             let mut bile = both(&phases.bile, &bile_flow, &fields[1]);

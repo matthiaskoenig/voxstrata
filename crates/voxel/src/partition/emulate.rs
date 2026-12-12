@@ -48,7 +48,7 @@ use crate::transport::diffusion::DiffusionSteps;
 use crate::transport::gpu::{FixedBounds, fixed_scale};
 use crate::transport::order::{Spatial, TreesApart, phase_of};
 use crate::transport::sweep::{
-    CELLS_PER_TASK, LinkSums, Rows, Whole, ball_in_flow, link_in_flow, new_value, sums_in,
+    CELLS_PER_TASK, LinkSums, Rows, Sums, Whole, ball_in_flow, link_in_flow, sums_in, update,
 };
 
 pub(crate) use fixed::units;
@@ -669,7 +669,10 @@ impl<'a> PartedSweep<'a> {
                     (cells.into_par_iter())
                         .map(|c| {
                             let q = self.part[c] as usize;
-                            link_in_flow(plan, c, &|u| ahead(c, q, u), &|x| x)
+                            let mut adv = [0.0];
+                            let q_in =
+                                link_in_flow(plan, c, &|u, _| ahead(c, q, u), &|x| x, &mut adv);
+                            [q_in, adv[0]]
                         })
                         .collect(),
                 );
@@ -721,8 +724,10 @@ impl<'a> PartedSweep<'a> {
                             if !draining(c) {
                                 return [0.0; 2];
                             }
-                            let ahead = |u: usize| ahead(c, 0, u);
-                            ball_in_flow(plan, w, &ahead, &|x| x, rows, &Whole)
+                            let ahead = |u: usize, _| ahead(c, 0, u);
+                            let mut adv = [0.0];
+                            let q = ball_in_flow(plan, w, &ahead, &|x| x, rows, &Whole, &mut adv);
+                            [q, adv[0]]
                         })
                         .collect(),
                 );
@@ -971,9 +976,10 @@ impl<'a> PartedSweep<'a> {
                 f64::from(value)
             }
             None => {
-                let old = |o: usize| state.u[o];
-                let s = sums_in(plan, c, old, ahead, |x| x, end, rows, summed);
-                new_value(state.u[c], plan.storage[c], s, h)
+                let mut adv = [0.0];
+                let q_out = sums_in(plan, c, |u, _| ahead(u), |x| x, end, rows, summed, &mut adv);
+                let s = Sums { q_out, adv: adv[0] };
+                update(state.u[c], plan.storage[c], s, h)
             }
         }
     }
@@ -1001,16 +1007,18 @@ impl LinkSums for Summed {
         true
     }
 
-    fn received(&self, well: usize, k: usize) -> [f64; 2] {
+    fn received(&self, well: usize, k: usize) -> (f64, &[f64]) {
         unreachable!("segment {k} of well {well}: the emulation's are its own")
     }
 
-    fn links(&self, c: usize) -> Option<[f64; 2]> {
-        self.links.as_ref().map(|links| links[c])
+    fn links(&self, c: usize) -> Option<(f64, &[f64])> {
+        let [q, adv] = &self.links.as_ref()?[c];
+        Some((*q, std::slice::from_ref(adv)))
     }
 
-    fn ball(&self, w: usize) -> Option<[f64; 2]> {
-        self.balls.as_ref().map(|balls| balls[w])
+    fn ball(&self, w: usize) -> Option<(f64, &[f64])> {
+        let [q, adv] = &self.balls.as_ref()?[w];
+        Some((*q, std::slice::from_ref(adv)))
     }
 }
 

@@ -453,14 +453,14 @@ pub(super) fn steps(
                     writer.submit(OutputJob::Image {
                         name: id.clone(),
                         time: i,
-                        levels: transport.field_levels(first)?,
+                        levels: transport.field_levels(0, first)?,
                     })?;
                 }
                 if let Some(rows) = run.vessels {
                     writer.submit(OutputJob::Lumen {
                         name: id.clone(),
                         time: i,
-                        values: rows.of(field.run.spec.phase, transport.nodes()?),
+                        values: rows.of(field.run.spec.phase, transport.nodes(0)?),
                     })?;
                 }
                 field.output += writing.elapsed().as_secs_f64();
@@ -503,7 +503,7 @@ pub(super) fn steps(
             field: field.run.spec.id.clone(),
             phase: field.run.spec.phase,
             dt: transport.dt(),
-            diffusion: transport.diffusion()?.map(|d| VoxelDiffusionSummary {
+            diffusion: transport.diffusion(0)?.map(|d| VoxelDiffusionSummary {
                 kappa: d.kappa,
                 preconditioner: match d.preconditioner {
                     Preconditioner::Jacobi => VoxelPreconditioner::Jacobi,
@@ -516,7 +516,7 @@ pub(super) fn steps(
             depth: transport.depth() as u64,
             well_links: transport.well_links(),
             order: transport.sweep_order(),
-            courant: transport.courant(),
+            courant: transport.courant(0),
             residual,
             timings: VoxelTransportTimings {
                 plan: field.run.plan,

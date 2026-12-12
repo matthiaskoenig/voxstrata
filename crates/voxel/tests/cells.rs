@@ -17,7 +17,7 @@ use common::cells::{
 };
 use common::reference::Case;
 use common::sweep::random_state;
-use common::transport::{field, plan_at, set_10_flow};
+use common::transport::{cpu_transport, field, plan_at, set_10_flow};
 use contracts::{
     CellParameter, Coefficient, PERFUSION_RTOL, Precision, Replace, Table, VoxelOptions,
 };
@@ -51,7 +51,7 @@ fn closed(
         &VoxelOptions::default(),
         SPLIT,
     );
-    Transport::new(plan, threads).unwrap()
+    cpu_transport(plan, threads).unwrap()
 }
 
 /// Set 10 beads at 1000 um, as `change` leaves its problem, with the bolus of the extracts (0.5
@@ -67,7 +67,7 @@ fn set_10_bolus(
         .find(|c| c.mode == "beads" && c.voxel_um == 1000.0 && c.bolus)
         .unwrap();
     let plan = plan_at(&problem, &flow, &ged, &case.options(), 0.25);
-    (Transport::new(plan, threads).unwrap(), problem)
+    (cpu_transport(plan, threads).unwrap(), problem)
 }
 
 /// One split step of `tau` s from `t` s: the transport to the half, the cells over the whole
@@ -122,7 +122,7 @@ fn a_closed_voxel_follows_the_cell_model() {
         split_step(&mut transport, &mut cells, SPLIT * s as f64, SPLIT).unwrap();
     }
     let (_, ends) = engine_states(&model, &sbml, &fractions, 0.5, 1800.0);
-    let blood = transport.tissue().unwrap();
+    let blood = transport.tissue(0).unwrap();
     let states = cells.states().unwrap();
     let voxels = inner(&problem);
     // The blood's concentration, then that of each stored state, per voxel against the engine:
@@ -201,7 +201,7 @@ fn the_cell_step_conserves_each_voxel_to_1e_12() {
     let (problem, flow) = tissue_box(|i| fractions[i]);
     let mut transport = closed(&problem, &flow, 0.0, 1);
     transport
-        .set_state(&random_state(transport.cells(), 13))
+        .set_state(0, &random_state(transport.cells(), 13))
         .unwrap();
     let mut cells = Cells::new(
         Arc::new(model),
@@ -213,7 +213,7 @@ fn the_cell_step_conserves_each_voxel_to_1e_12() {
     )
     .unwrap();
     let total = |transport: &Transport, cells: &Cells| {
-        transport.amounts().unwrap().tissue + cells.amounts().unwrap().coupled[0]
+        transport.amounts(0).unwrap().tissue + cells.amounts().unwrap().coupled[0]
     };
     let before = total(&transport, &cells);
     split_step(&mut transport, &mut cells, 0.0, SPLIT).unwrap();
@@ -308,7 +308,7 @@ fn no_state_goes_negative() {
     .unwrap();
     for s in 0..12 {
         split_step(&mut transport, &mut cells, SPLIT * s as f64, SPLIT).unwrap();
-        let blood = transport.state().unwrap();
+        let blood = transport.state(0).unwrap();
         assert!(
             blood.iter().all(|&u| u.is_finite() && u >= 0.0),
             "split step {s}: a blood value below 0"
@@ -338,7 +338,7 @@ fn a_voxel_without_agent_stays_without_agent() {
         &VoxelOptions::default(),
         0.25,
     );
-    let mut transport = Transport::new(plan, 1).unwrap();
+    let mut transport = cpu_transport(plan, 1).unwrap();
     let (model, _) = gadoxetate();
     let model = Arc::new(model);
     let mut cells = Cells::new(
@@ -352,7 +352,7 @@ fn a_voxel_without_agent_stays_without_agent() {
     .unwrap();
     for s in 0..5 {
         split_step(&mut transport, &mut cells, SPLIT * s as f64, SPLIT).unwrap();
-        assert!(transport.state().unwrap().iter().all(|&u| u == 0.0));
+        assert!(transport.state(0).unwrap().iter().all(|&u| u == 0.0));
         let states = cells.states().unwrap();
         let amounts = cells.amounts().unwrap();
         assert_eq!(amounts.coupled, [0.0], "split step {s}");
@@ -414,7 +414,7 @@ fn voxels_without_tissue_hold_no_cell() {
     let mut largest = 0.0f32;
     for s in 0..12 {
         split_step(&mut transport, &mut cells, SPLIT * s as f64, SPLIT).unwrap();
-        let blood = transport.tissue().unwrap();
+        let blood = transport.tissue(0).unwrap();
         assert!(
             blood[thin].is_finite() && blood[thin] >= 0.0,
             "{}",
@@ -441,12 +441,12 @@ fn first_split_step(model: &Arc<CellModel>, failing: &[[usize; 3]], threads: usi
     let mut transport = closed(&problem, &flow, 0.5, threads);
     // The tissue cells are the inner voxels in their order; the box has no nodes.
     let cells = inner(&problem);
-    let mut blood = transport.state().unwrap();
+    let mut blood = transport.state(0).unwrap();
     for &ijk in failing {
         let at = problem.grid.index(ijk);
         blood[cells.iter().position(|&v| v == at).unwrap()] = CUBIC_FAILING;
     }
-    transport.set_state(&blood).unwrap();
+    transport.set_state(0, &blood).unwrap();
     let mut cells = Cells::new(
         Arc::clone(model),
         &mut [&mut transport],
@@ -515,7 +515,7 @@ fn the_cell_step_is_bitwise_alike_on_one_and_four_threads() {
         }
         let amounts = cells.amounts().unwrap();
         let stats = cells.stats();
-        let mut bits: Vec<u64> = (transport.state().unwrap().iter())
+        let mut bits: Vec<u64> = (transport.state(0).unwrap().iter())
             .map(|u| u.to_bits())
             .collect();
         bits.extend(amounts.states.iter().map(|x| x.to_bits()));
@@ -1013,7 +1013,9 @@ fn two_links_keep_every_voxel_closed() {
     // the cells: the law's amount, the blood's, the bile's and the cells', closes.
     let (problem, flow) = tissue_box(|i| fractions[i]);
     let mut blood = closed(&problem, &flow, 0.0, 1);
-    blood.set_state(&random_state(blood.cells(), 13)).unwrap();
+    blood
+        .set_state(0, &random_state(blood.cells(), 13))
+        .unwrap();
     let bile_problem = bile_of(&problem);
     let bile_plan = plan_at(
         &bile_problem,
@@ -1022,7 +1024,7 @@ fn two_links_keep_every_voxel_closed() {
         &VoxelOptions::default(),
         SPLIT,
     );
-    let mut bile = Transport::new(bile_plan, 1).unwrap();
+    let mut bile = cpu_transport(bile_plan, 1).unwrap();
     let model = Arc::new(model);
     let mut cells = Cells::new(
         Arc::clone(&model),
@@ -1034,12 +1036,12 @@ fn two_links_keep_every_voxel_closed() {
     )
     .unwrap();
     let all = |blood: &Transport, bile: &Transport, cells: &Cells| {
-        blood.amounts().unwrap().tissue
-            + model.link_weight(1) * bile.amounts().unwrap().tissue
+        blood.amounts(0).unwrap().tissue
+            + model.link_weight(1) * bile.amounts(0).unwrap().tissue
             + cells.amounts().unwrap().coupled[0]
     };
     let before = all(&blood, &bile, &cells);
-    let bile_before = bile.amounts().unwrap().tissue;
+    let bile_before = bile.amounts(0).unwrap().tissue;
     for s in 0..3 {
         let t = SPLIT * s as f64;
         blood.advance(t + SPLIT / 2.0).unwrap();
@@ -1052,7 +1054,7 @@ fn two_links_keep_every_voxel_closed() {
     }
     let after = all(&blood, &bile, &cells);
     let relative = ((after - before) / before).abs();
-    let bile_after = bile.amounts().unwrap().tissue;
+    let bile_after = bile.amounts(0).unwrap().tissue;
     eprintln!(
         "the box: relative change of the law's total {relative:.3e}; the bile's amount \
          {bile_before:.6e} -> {bile_after:.6e} mM um^3"
@@ -1344,7 +1346,7 @@ fn spt_lobule_at_10_um(
     let transports = (study.fields.iter())
         .map(|f| {
             let plan = plan_at(&problem, &flow, f, &VoxelOptions::default(), study.time.dt);
-            Transport::new(plan, 1).unwrap()
+            cpu_transport(plan, 1).unwrap()
         })
         .collect();
     (voxels, Arc::new(model), transports)
@@ -1530,7 +1532,7 @@ fn closed_spt_lobule(
                 ..still_field(initial)
             };
             let plan = plan_at(&problem, &flow, &still, &VoxelOptions::default(), SPLIT);
-            Transport::new(plan, 1).unwrap()
+            cpu_transport(plan, 1).unwrap()
         })
         .into();
     (voxels, Arc::new(model), transports)

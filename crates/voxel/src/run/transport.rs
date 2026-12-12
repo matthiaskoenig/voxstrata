@@ -406,11 +406,12 @@ impl Curves {
         cells: Option<&CellAmounts>,
         linked: Option<Held>,
     ) -> Result<Held, VoxelError> {
-        let amounts = transport.amounts()?;
-        let boundary = transport.boundary()?;
+        // The run's transports are batches of one field each, its lane 0.
+        let amounts = transport.amounts(0)?;
+        let boundary = transport.boundary(0)?;
         let mut inflow = vec![0.0; self.tags.len()];
         let mut outflow = vec![0.0; self.tags.len()];
-        for (b, boundary_of) in transport.boundaries().iter().enumerate() {
+        for (b, boundary_of) in transport.boundaries(0).iter().enumerate() {
             let tag = (self.tags.iter())
                 .position(|t| *t == boundary_of.tag)
                 .expect("every boundary's tag is one of the phase's");

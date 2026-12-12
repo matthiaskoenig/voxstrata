@@ -510,13 +510,17 @@ pub fn perfusion_check(
     }
 }
 
-/// The sums of `transport`'s sweep per part before they are combined: the amounts at its state
-/// and the compensation's amounts since time 0, per brick of the grid and then per chunk of
-/// 4096 nodes ([`SumParts`]), on the CPU or the device it runs on.
+/// The sums of lane `k` of `transport`'s sweep per part before they are combined: the amounts at
+/// its state and the compensation's amounts since time 0, per brick of the grid and then per
+/// chunk of 4096 nodes ([`SumParts`]), on the CPU or the device it runs on.
 ///
 /// Errors: [`VoxelError::Cuda`] where a launch or a copy on a CUDA device fails.
-pub fn sweep_parts(transport: &Transport) -> Result<SumParts, VoxelError> {
-    transport.sum_parts()
+///
+/// # Panics
+///
+/// Where `k` is no lane of the transport's batch.
+pub fn sweep_parts(transport: &Transport, k: usize) -> Result<SumParts, VoxelError> {
+    transport.sum_parts(k)
 }
 
 /// In single precision on a CUDA device the exponent `e` of the fixed point of `transport` and
@@ -538,14 +542,23 @@ pub fn preload_continuity(transport: &mut Transport, units: i64) -> Result<(), V
     transport.preload_continuity(units)
 }
 
-/// In single precision on a CUDA device the scale of the fixed-point amounts of `transport` set
-/// for the concentrations up to `c_max` mM before its first step, as the cells set the bile's: a
-/// tiny `c_max` drives a sweep out of its fixed point's range. Nothing in double and on the CPU.
+/// In single precision on a CUDA device the scale of the fixed-point amounts of lane `k` of
+/// `transport` set for the concentrations up to `c_max` mM before its first step, as the cells
+/// set the bile's: a tiny `c_max` drives a sweep out of its fixed point's range. Nothing in double
+/// and on the CPU.
 ///
 /// Errors: [`VoxelError::Contract`] after the first step and where the scale refuses `c_max`;
 /// [`VoxelError::Cuda`] where a copy or a launch fails.
-pub fn bound_concentrations(transport: &mut Transport, c_max: f64) -> Result<(), VoxelError> {
-    transport.bound_concentrations(c_max)
+///
+/// # Panics
+///
+/// Where `k` is no lane of the transport's batch.
+pub fn bound_concentrations(
+    transport: &mut Transport,
+    k: usize,
+    c_max: f64,
+) -> Result<(), VoxelError> {
+    transport.bound_concentrations(k, c_max)
 }
 
 /// The cells of `model` on a CUDA device with the bile's share `bile`, each link's field the
@@ -776,13 +789,17 @@ pub fn sweep_ptx(device: &CudaDevice, precision: Precision) -> Result<String, Vo
     crate::transport::gpu::sweep_ptx(device, precision)
 }
 
-/// The rate `q_in / S` of each cell of `transport` in 1/s (0 where its field is not advected), the
-/// parts of the greatest rate its Courant number is taken from, on the CPU or the device it runs
-/// on.
+/// The rate `q_in / S` of each cell of lane `k` of `transport` in 1/s (0 where its field is not
+/// advected), the parts of the greatest rate its Courant number is taken from, on the CPU or the
+/// device it runs on.
 ///
 /// Errors: [`VoxelError::Cuda`] where a launch or a copy on a CUDA device fails.
-pub fn sweep_rates(transport: &Transport) -> Result<Vec<f64>, VoxelError> {
-    transport.rates()
+///
+/// # Panics
+///
+/// Where `k` is no lane of the transport's batch.
+pub fn sweep_rates(transport: &Transport, k: usize) -> Result<Vec<f64>, VoxelError> {
+    transport.rates(k)
 }
 
 /// Keeps the sums of [`sweep_ball_chunks`] of each step of `transport` from its next step on: on
@@ -793,28 +810,34 @@ pub fn keep_sweep_ball_chunks(transport: &mut Transport) {
 }
 
 /// The sums of the in-flows into each ball's node from one of its wells and of their terms
-/// `q u'` per 32 rows of the well's box in the last step of `transport` in double, by well and
-/// chunk: on a CUDA device the sums of its tasks of the balls, on the CPU those of its sweep's
-/// rows in the device's chunks from the sweep's values of the step, before its diffusion, kept
-/// since [`keep_sweep_ball_chunks`]; the parts of the nodes' sums.
+/// `q u'` of lane `k` per 32 rows of the well's box in the last step of `transport` in double,
+/// by well and chunk: on a CUDA device the sums of its tasks of the balls, on the CPU those of
+/// its sweep's rows in the device's chunks from the sweep's values of the step, before its
+/// diffusion, kept since [`keep_sweep_ball_chunks`]; the parts of the nodes' sums.
 ///
 /// Errors: [`VoxelError::Cuda`] where a copy on a CUDA device fails, [`VoxelError::Contract`]
 /// on the CPU where its sums were not kept before the step.
-pub fn sweep_ball_chunks(transport: &Transport) -> Result<BallChunkSums, VoxelError> {
-    transport.ball_chunk_sums()
+///
+/// # Panics
+///
+/// Where `k` is no lane of the transport's batch.
+pub fn sweep_ball_chunks(transport: &Transport, k: usize) -> Result<BallChunkSums, VoxelError> {
+    transport.ball_chunk_sums(k)
 }
 
-/// The transport of `plan` on the CPU at time 0 on `threads` threads with the trees in one chain
-/// with the tissue, the well links on it, whatever the plan's links ([`Transport::new`] takes
-/// the trees apart where the plan does, [`crate::transport::PhasePlan::trees_apart`]): the
-/// reference the trees apart equal bit for bit.
+/// The transport of the batch of `lanes` over `plan` on the CPU at time 0 on `threads` threads
+/// with the trees in one chain with the tissue, the well links on it, whatever the plan's links
+/// ([`Transport::new`] takes the trees apart where the plan does,
+/// [`crate::transport::PhasePlan::trees_apart`]): the reference the trees apart equal bit for
+/// bit.
 ///
 /// Errors: those of [`Transport::new`].
 pub fn transport_in_one_chain(
-    plan: TransportPlan,
+    plan: std::sync::Arc<crate::transport::PhasePlan>,
+    lanes: crate::transport::batch::Lanes,
     threads: usize,
 ) -> Result<Transport, VoxelError> {
-    Transport::in_one_chain(plan, threads)
+    Transport::in_one_chain(plan, lanes, threads)
 }
 
 /// The order the CPU's sweep cut by `partition` ([`Transport::on_parts`]) sweeps the part `part`

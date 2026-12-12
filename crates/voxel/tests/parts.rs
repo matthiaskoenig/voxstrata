@@ -7,7 +7,7 @@ mod common;
 use common::box_with_bead_faces;
 use common::reference::{Case, Perfused};
 use common::sweep::{cut, results};
-use common::transport::{field, plan_at};
+use common::transport::{cpu_transport, field, one_chain_transport, parts_transport, plan_at};
 use contracts::{PERFUSION_RTOL, Precision, VoxelOptions, VoxelSweepOrder};
 use rayon::ThreadPoolBuilder;
 use std::sync::{Arc, mpsc};
@@ -168,7 +168,7 @@ fn stepped(mut transport: Transport, steps: usize) -> (Transport, Vec<u32>) {
 
 /// The results of `plan` on the whole grid after `steps` steps ([`results`]).
 fn whole(plan: &TransportPlan, steps: usize) -> Vec<u64> {
-    let (transport, passes) = stepped(Transport::new(plan.clone(), THREADS).unwrap(), steps);
+    let (transport, passes) = stepped(cpu_transport(plan.clone(), THREADS).unwrap(), steps);
     assert!(passes.iter().all(|&p| p == 1), "{passes:?}");
     results(&transport)
 }
@@ -187,7 +187,7 @@ fn equals_the_whole_within_the_count(
     for partition in partitions(&problem) {
         let crossings = count_crossings(&problem, &flow, &partition).unwrap();
         let count = PassCount::of(&crossings).passes;
-        let parted = Transport::on_parts(plan.clone(), &partition, THREADS).unwrap();
+        let parted = parts_transport(plan.clone(), &partition, THREADS).unwrap();
         let (parted, passes) = stepped(parted, steps);
         assert!(
             results(&parted) == reference,
@@ -223,13 +223,13 @@ fn the_parts_apart_equal_the_chain_bit_for_bit() {
         for mode in ["beads", "trees"] {
             let (problem, _, plan) = set_10_bolus(mode);
             assert!(plan.trees_apart().is_some(), "{mode}: the trees apart");
-            let chain = voxel::testing::transport_in_one_chain(plan.clone(), THREADS).unwrap();
+            let chain = one_chain_transport(plan.clone(), THREADS).unwrap();
             let (chain, _) = stepped(chain, STEPS);
             let reference = results(&chain);
             let one = Partition::whole(problem.grid.dims);
             for partition in [one, cut(&problem, Axis::Y, 3, 2)] {
                 let apart = partition.trees_apart();
-                let parted = Transport::on_parts(plan.clone(), &apart, THREADS).unwrap();
+                let parted = parts_transport(plan.clone(), &apart, THREADS).unwrap();
                 assert_eq!(parted.sweep_order(), VoxelSweepOrder::TreesApart);
                 let (parted, _) = stepped(parted, STEPS);
                 assert!(
@@ -314,7 +314,7 @@ fn a_partitioned_sweep_with_a_volume_source_equals_the_whole_bit_for_bit() {
                 let reference = whole(&plan, FEW_STEPS);
                 assert!(reference != without, "{what}: the source moves no bit");
                 for partition in [cut(&problem, Axis::X, 3, 1), cut(&problem, Axis::Y, 3, 2)] {
-                    let parted = Transport::on_parts(plan.clone(), &partition, THREADS).unwrap();
+                    let parted = parts_transport(plan.clone(), &partition, THREADS).unwrap();
                     let (parted, _) = stepped(parted, FEW_STEPS);
                     assert!(
                         results(&parted) == reference,
@@ -339,7 +339,7 @@ fn a_box_with_a_volume_source_on_parts_equals_the_whole_bit_for_bit() {
             let (plan, partition) = box_with_an_empty_part_and(Some(source));
             let reference = whole(&plan, STEPS);
             assert!(reference != without, "{what}: the source moves no bit");
-            let parted = Transport::on_parts(plan, &partition, THREADS).unwrap();
+            let parted = parts_transport(plan, &partition, THREADS).unwrap();
             let (parted, passes) = stepped(parted, STEPS);
             assert!(
                 results(&parted) == reference,
@@ -358,7 +358,7 @@ fn a_part_without_tissue_takes_part_in_every_exchange() {
     on_pool(|| {
         let (plan, partition) = box_with_an_empty_part();
         let reference = whole(&plan, STEPS);
-        let parted = Transport::on_parts(plan, &partition, THREADS).unwrap();
+        let parted = parts_transport(plan, &partition, THREADS).unwrap();
         let (parted, passes) = stepped(parted, STEPS);
         assert!(results(&parted) == reference, "not the whole grid's bits");
         assert!(
@@ -374,7 +374,7 @@ fn a_partitioned_sweep_on_one_thread_ends_and_equals_the_whole() {
         on_threads(1, || {
             let (plan, partition) = box_with_an_empty_part();
             let reference = whole(&plan, STEPS);
-            let parted = Transport::on_parts(plan, &partition, 1).unwrap();
+            let parted = parts_transport(plan, &partition, 1).unwrap();
             let (parted, _) = stepped(parted, STEPS);
             assert!(results(&parted) == reference, "not the whole grid's bits");
         });
@@ -392,14 +392,14 @@ fn a_state_set_and_blood_changed_reach_the_parts_bit_for_bit() {
             .map(|c| ((c * 7919) % 1000) as f64 / 1000.0)
             .collect();
         let run = |mut transport: Transport| {
-            transport.set_state(&state).unwrap();
+            transport.set_state(0, &state).unwrap();
             transport.advance(5.0 * DT).unwrap();
             voxel::testing::change_blood(&mut transport, |u| u.iter_mut().for_each(|u| *u *= 0.5));
             transport.advance(STEPS as f64 * DT).unwrap();
             results(&transport)
         };
-        let reference = run(Transport::new(plan.clone(), THREADS).unwrap());
-        let parted = run(Transport::on_parts(plan, &partition, THREADS).unwrap());
+        let reference = run(cpu_transport(plan.clone(), THREADS).unwrap());
+        let parted = run(parts_transport(plan, &partition, THREADS).unwrap());
         assert!(parted == reference, "not the whole grid's bits");
     });
 }
@@ -426,16 +426,16 @@ fn a_field_without_advection_takes_one_pass_and_equals_the_whole() {
             .map(|c| ((c * 7919) % 1000) as f64 / 1000.0)
             .collect();
         let from_state = |mut transport: Transport| {
-            transport.set_state(&state).unwrap();
+            transport.set_state(0, &state).unwrap();
             transport
         };
         let (whole, passes) = stepped(
-            from_state(Transport::new(plan.clone(), THREADS).unwrap()),
+            from_state(cpu_transport(plan.clone(), THREADS).unwrap()),
             FEW_STEPS,
         );
         assert!(passes.iter().all(|&p| p == 1), "{passes:?}");
         let partition = cut(&problem, Axis::X, 4, 1);
-        let parted = from_state(Transport::on_parts(plan, &partition, THREADS).unwrap());
+        let parted = from_state(parts_transport(plan, &partition, THREADS).unwrap());
         let (parted, passes) = stepped(parted, FEW_STEPS);
         assert!(passes.iter().all(|&p| p == 1), "{passes:?}");
         assert!(
@@ -443,7 +443,7 @@ fn a_field_without_advection_takes_one_pass_and_equals_the_whole() {
             "not the whole grid's bits"
         );
         assert!(
-            parted.state().unwrap() != state,
+            parted.state(0).unwrap() != state,
             "the diffusion has changed the state"
         );
     });
@@ -478,12 +478,12 @@ fn a_ball_across_a_cut_feeds_its_node_from_both_sides() {
             "a ball across a cut feeds a node that feeds the tissue"
         );
         let reference = whole(&plan, BALL_STEPS);
-        let parted = Transport::on_parts(plan.clone(), &partition, THREADS).unwrap();
+        let parted = parts_transport(plan.clone(), &partition, THREADS).unwrap();
         let (parted, passes) = stepped(parted, BALL_STEPS);
         assert!(results(&parted) == reference, "not the whole grid's bits");
         assert!(passes.iter().any(|&p| p > 1), "{passes:?}");
         // The bolus has reached such a node: its segment sums were not all zero.
-        let state = parted.state().unwrap();
+        let state = parted.state(0).unwrap();
         let tissue = plan.tissue_cells();
         assert!(
             (fed_across.iter()).any(|&w| state[tissue + wells[w].node as usize] > 0.0),

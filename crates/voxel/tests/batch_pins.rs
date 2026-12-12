@@ -18,6 +18,7 @@ use voxel::perfusion::{DevicePerfusion, PerfusionSolution};
 use voxel::run::{DeviceChoice, RunOptions, run};
 use voxel::store::RESULT_STORE;
 use voxel::testing::cuda_or_skip;
+use voxel::transport::batch::batches;
 use voxel::transport::{DeviceFlows, Transport};
 use voxel::{CudaDevice, PerfusionProblem};
 use zarrs::array::Array;
@@ -31,7 +32,9 @@ use common::fields::{
 };
 use common::lobule::lobule_study;
 use common::studies;
-use common::transport::{plan_at, set_10_flow_at, set_10_flow_on, set_10_recorded_flow_at};
+use common::transport::{
+    batch_at, cpu_transport, plan_at, set_10_flow_at, set_10_flow_on, set_10_recorded_flow_at,
+};
 
 /// The step of every case in s.
 const DT: f64 = 0.25;
@@ -128,9 +131,9 @@ fn hash_of(transport: &Transport) -> u64 {
         .unwrap()
         .map(|(_, amounts)| amounts);
     pin_hash(
-        &transport.state().unwrap(),
+        &transport.state(0).unwrap(),
         fixed.as_deref(),
-        &transport.boundary().unwrap(),
+        &transport.boundary(0).unwrap(),
     )
 }
 
@@ -139,7 +142,7 @@ fn step_and_pin(transport: &mut Transport, case: &str, sink: Sink) {
     for n in STEPS {
         transport.advance(f64::from(n) * DT).unwrap();
         assert_eq!(transport.steps(), u64::from(n));
-        sink(case, transport.field(), n, hash_of(transport));
+        sink(case, transport.field(0), n, hash_of(transport));
     }
 }
 
@@ -158,7 +161,7 @@ fn cpu_case(case: &Case, sink: Sink) {
     let name = format!("cpu-{}", case.tail);
     for field in &fields {
         let plan = plan_at(&problem, &flow, field, &case.options, DT);
-        let mut transport = Transport::new(plan, THREADS).unwrap();
+        let mut transport = cpu_transport(plan, THREADS).unwrap();
         step_and_pin(&mut transport, &name, sink);
     }
 }
@@ -371,6 +374,53 @@ fn today_s_bits_per_field_are_pinned() {
         storage, STORAGE_PIN,
         "the storage of set 10 trees at 400 um"
     );
+}
+
+/// The fields of `ids` among `fields` in the order of their batch's lanes ([`batches`]): one
+/// batch, its lanes by their diffusion class.
+fn batch_order<'a>(fields: &'a [FieldSpec], ids: &[&str]) -> Vec<&'a FieldSpec> {
+    let chosen: Vec<&FieldSpec> = (ids.iter())
+        .map(|id| fields.iter().find(|f| f.id == *id).unwrap())
+        .collect();
+    let owned: Vec<FieldSpec> = chosen.iter().map(|&f| f.clone()).collect();
+    let batches = batches(&owned, &[], usize::MAX);
+    assert_eq!(batches.len(), 1, "{ids:?} form one batch");
+    batches[0].fields.iter().map(|&i| chosen[i]).collect()
+}
+
+#[test]
+fn batched_lanes_equal_their_pins_on_the_cpu() {
+    // The six fields and the still ones in both modes and on the draining chain (Ruling B-e),
+    // batched as six lanes and as f0 and f2 (one diffusion class): every lane's bits are its
+    // field's alone, after each of the steps pinned.
+    let batched = ["f0", "f1", "f2", "f3", "f4", "f5"];
+    for case in cases().into_iter().filter(|case| case.fields.is_some()) {
+        let (problem, flow, _) = flow_of(&case);
+        let fields = case.fields.as_ref().unwrap();
+        let name = format!("cpu-{}", case.tail);
+        for ids in [&batched[..], &["f0", "f2"][..]] {
+            let specs = batch_order(fields, ids);
+            let (phase, lanes) = batch_at(&problem, &flow, &specs, &case.options, DT);
+            let mut transport = Transport::new(phase, lanes, THREADS).unwrap();
+            assert_eq!(transport.lanes(), ids.len());
+            for n in STEPS {
+                transport.advance(f64::from(n) * DT).unwrap();
+                for k in 0..transport.lanes() {
+                    let hash = pin_hash(
+                        &transport.state(k).unwrap(),
+                        None,
+                        &transport.boundary(k).unwrap(),
+                    );
+                    let field = transport.field(k);
+                    assert_eq!(
+                        hash,
+                        pin(&name, field, n),
+                        "{name} {field} as lane {k} of {ids:?} after {n} steps"
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]

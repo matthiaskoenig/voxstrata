@@ -9,7 +9,10 @@ use std::collections::HashSet;
 
 use common::balls::{overlapping_wells, venous_ball_feeding_tissue};
 use common::sweep::results;
-use common::transport::{field, on_one_thread, plan_at, set_10_flow_at, set_10_recorded_flow_at};
+use common::transport::{
+    cpu_transport, field, on_one_thread, one_chain_transport, parts_transport, plan_at,
+    set_10_flow_at, set_10_recorded_flow_at,
+};
 use contracts::{FieldSpec, PERFUSION_RTOL, Precision, VoxelSweepOrder};
 use rayon::ThreadPoolBuilder;
 use vessels::TreeId;
@@ -17,7 +20,7 @@ use voxel::partition::emulate::{PartedSweep, PassScratch};
 use voxel::partition::passes::{Crossings, FlowOrder, PassCount, count_crossings};
 use voxel::partition::{Axis, Partition, layer_weights, swept_before};
 use voxel::perfusion::{self, PerfusionSolution};
-use voxel::testing::{tissue_order, transport_in_one_chain, tree_order};
+use voxel::testing::{tissue_order, tree_order};
 use voxel::transport::{SweepOrder, Transport, TransportPlan, Upwind};
 use voxel::{Device, PerfusionProblem};
 
@@ -393,8 +396,8 @@ fn the_order_apart_takes_each_phase_in_its_own_order() {
 /// and in the one chain, `steps` steps of [`DT`]: after each the same bits of the state, the
 /// amounts, the boundary's totals and the compensation; the transport of `plan` itself.
 fn the_cpu_apart_equals_the_chain(what: &str, plan: &TransportPlan, steps: usize) -> Transport {
-    let mut apart = Transport::new(plan.clone(), 4).unwrap();
-    let mut chain = transport_in_one_chain(plan.clone(), 4).unwrap();
+    let mut apart = cpu_transport(plan.clone(), 4).unwrap();
+    let mut chain = one_chain_transport(plan.clone(), 4).unwrap();
     assert_eq!(chain.sweep_order(), VoxelSweepOrder::Chain, "{what}");
     for k in 1..=steps {
         let t = k as f64 * DT;
@@ -448,7 +451,7 @@ fn the_trees_apart_with_the_links_in_passes_equal_the_links_first_chain_bit_for_
         assert_eq!(apart.sweep_order(), VoxelSweepOrder::TreesApart, "{what}");
         let depth = plan.trees_apart().unwrap().order().depth();
         assert_eq!(apart.depth(), depth, "{what}: the wavefronts apart");
-        assert!(apart.state().unwrap().iter().any(|&u| u > 0.0), "{what}");
+        assert!(apart.state(0).unwrap().iter().any(|&u| u > 0.0), "{what}");
         for precision in [Precision::Double, Precision::Single] {
             let dims = problem.grid.dims;
             pool.install(|| the_emulated_apart_equals_the_chain(&what, &plan, dims, precision, 20));
@@ -495,7 +498,7 @@ fn a_plan_without_trees_runs_as_before() {
         "the arterial nodes alone"
     );
     let transport = the_cpu_apart_equals_the_chain("no portal tree", &plan, 12);
-    assert!(transport.state().unwrap().iter().any(|&u| u > 0.0));
+    assert!(transport.state(0).unwrap().iter().any(|&u| u > 0.0));
     for precision in [Precision::Double, Precision::Single] {
         let dims = problem.grid.dims;
         the_emulated_apart_equals_the_chain("no portal tree", &plan, dims, precision, 12);
@@ -520,11 +523,11 @@ fn falls_back_to_the_chain(
     assert_eq!(transport.sweep_order(), VoxelSweepOrder::Chain, "{name}");
     assert_eq!(transport.depth(), plan.order().depth(), "{name}");
     assert!(
-        transport.state().unwrap().iter().any(|&u| u > 0.0),
+        transport.state(0).unwrap().iter().any(|&u| u > 0.0),
         "{name}"
     );
     let apart = Partition::whole(problem.grid.dims).trees_apart();
-    let mut parted = Transport::on_parts(plan.clone(), &apart, 4).unwrap();
+    let mut parted = parts_transport(plan.clone(), &apart, 4).unwrap();
     assert_eq!(
         parted.sweep_order(),
         VoxelSweepOrder::Chain,

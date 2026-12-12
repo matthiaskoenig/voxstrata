@@ -577,6 +577,34 @@ fn held_boundary(tag: u8) -> u32 {
     u32::from(tag - 1)
 }
 
+/// What the storage of a cell of a [`PhasePlan`] follows from ([`PhasePlan::cell_storage`]): a
+/// tissue cell's tissue fraction and the voxels' volume, of which a lane's porosity makes its
+/// storage, or a node's lumen, every lane's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum CellStorage {
+    /// A tissue cell.
+    Tissue {
+        /// Its voxel's tissue fraction.
+        tissue: f64,
+        /// The voxels' volume in um^3.
+        volume: f64,
+    },
+    /// A node: its lumen in um^3.
+    Node(f64),
+}
+
+impl CellStorage {
+    /// The storage in um^3 for a lane of the porosity `porosity`: a tissue cell's `porosity *
+    /// tissue * volume`, in double in this order (`TissueCoefficients::storage`), a node's lumen.
+    #[inline]
+    pub(crate) fn of(self, porosity: f64) -> f64 {
+        match self {
+            CellStorage::Tissue { tissue, volume } => porosity * tissue * volume,
+            CellStorage::Node(lumen) => lumen,
+        }
+    }
+}
+
 impl TransportPlan {
     /// The plan of the transport of `field` through `problem`, the problem of the field's phase
     /// (the blood's, or the bile's for a field of the bile phase), with its steady flows `flow`
@@ -626,9 +654,24 @@ impl TransportPlan {
     /// cell, its in-flow and its source.
     pub fn with_step(mut self, dt: f64) -> Result<TransportPlan, VoxelError> {
         check_dt(&self.lane.field, dt)?;
-        self.phase.sinks_within(&self.storage, dt)?;
+        self.phase
+            .sinks_within(&self.lane.field, &self.storage, dt)?;
         self.dt = dt;
         Ok(self)
+    }
+
+    /// The one-lane view of the lane `lane` of a batch over `phase` at the step `dt` s: its
+    /// storages computed ([`PhasePlan::storages`]). For the consumers of a CPU transport that
+    /// still read a plan per field (the implicit diffusion, the cells and the observation) until
+    /// the run steps batches.
+    pub(crate) fn of_lane(phase: Arc<PhasePlan>, lane: Lane, dt: f64) -> TransportPlan {
+        let storage = phase.storages(lane.porosity);
+        TransportPlan {
+            phase,
+            lane,
+            storage,
+            dt,
+        }
     }
 
     /// The batch of one lane the plan stands for: the plan of its phase and the field's lane with
@@ -852,21 +895,33 @@ impl PhasePlan {
     ///
     /// Where `c` is no cell of the plan.
     pub fn storage(&self, c: usize, porosity: f64) -> f64 {
+        self.cell_storage(c).of(porosity)
+    }
+
+    /// What the storage of the cell `c` follows from, for every lane's porosity alike
+    /// ([`PhasePlan::storage`]).
+    ///
+    /// # Panics
+    ///
+    /// Where `c` is no cell of the plan.
+    #[inline]
+    pub(crate) fn cell_storage(&self, c: usize) -> CellStorage {
         match self.cell_tissue.get(c) {
-            Some(&t) => porosity * f64::from(t) * self.grid.voxel_volume_um3(),
-            None => self.node_storage[c - self.tissue_cells],
+            Some(&t) => CellStorage::Tissue {
+                tissue: f64::from(t),
+                volume: self.grid.voxel_volume_um3(),
+            },
+            None => CellStorage::Node(self.node_storage[c - self.tissue_cells]),
         }
     }
 
     /// The storage in um^3 of every cell for a lane of the porosity `porosity`
     /// ([`PhasePlan::storage`]), the tissue cells on the threads of the rayon pool.
     pub(crate) fn storages(&self, porosity: f64) -> Vec<f64> {
-        let volume = self.grid.voxel_volume_um3();
-        let mut storage: Vec<f64> = (self.cell_tissue.par_iter())
-            .map(|&t| porosity * f64::from(t) * volume)
-            .collect();
-        storage.extend_from_slice(&self.node_storage);
-        storage
+        (0..self.cells())
+            .into_par_iter()
+            .map(|c| self.cell_storage(c).of(porosity))
+            .collect()
     }
 
     /// Whether the plan's faces carry the flows: `false` for the fields that are not advected.
@@ -887,15 +942,20 @@ impl PhasePlan {
     }
 
     /// Checks that each tissue cell's in-flow carries its sink at the step `dt` s for the
-    /// storages `storage` of a lane ([`PhasePlan::storages`]): `S_c + dt (q_in + Q_c) > 0` with
-    /// the sum of its in-flows `q_in` ([`PhasePlan::in_flows`]) and its source `Q_c`. A cell
-    /// whose sink exceeds its in-flow (a stagnant voxel, or one of little flow where the
-    /// perfusion's residual is the larger) has `q_out < 0` and steps exactly and positively
-    /// below the step at which the denominator reaches 0.
+    /// storages `storage` of the lane of the field `field` ([`PhasePlan::storages`]): `S_c + dt
+    /// (q_in + Q_c) > 0` with the sum of its in-flows `q_in` ([`PhasePlan::in_flows`]) and its
+    /// source `Q_c`. A cell whose sink exceeds its in-flow (a stagnant voxel, or one of little
+    /// flow where the perfusion's residual is the larger) has `q_out < 0` and steps exactly and
+    /// positively below the step at which the denominator reaches 0.
     ///
-    /// Errors: [`VoxelError::Contract`] naming the voxel of the first cell, in the order of the
-    /// voxels, whose denominator is not above 0, its in-flow and its source.
-    pub(crate) fn sinks_within(&self, storage: &[f64], dt: f64) -> Result<(), VoxelError> {
+    /// Errors: [`VoxelError::Contract`] naming the field, the voxel of the first cell, in the
+    /// order of the voxels, whose denominator is not above 0, its in-flow and its source.
+    pub(crate) fn sinks_within(
+        &self,
+        field: &str,
+        storage: &[f64],
+        dt: f64,
+    ) -> Result<(), VoxelError> {
         if self.source.is_empty() {
             return Ok(());
         }
@@ -911,6 +971,7 @@ impl PhasePlan {
             .position(|&cell| cell as usize == c)
             .expect("a tissue cell has a voxel");
         Err(sink_error(
+            field,
             self.dims,
             voxel,
             in_flows[c],
@@ -1274,11 +1335,12 @@ impl PhasePlan {
     }
 }
 
-/// The refusal of the step `dt` s at which the tissue cell of the voxel `voxel` of a grid of
-/// `dims` voxels, of the in-flow `q_in` and the volume source `source` in um^3/s, has `S_c + dt
-/// (q_in + Q_c) <= 0` ([`TransportPlan::with_step`]): the one message of the CPU and of a device
-/// ([`super::Transport::on_device`]).
+/// The refusal of the step `dt` s of the field `field` at which the tissue cell of the voxel
+/// `voxel` of a grid of `dims` voxels, of the in-flow `q_in` and the volume source `source` in
+/// um^3/s, has `S_c + dt (q_in + Q_c) <= 0` ([`TransportPlan::with_step`]): the one message of the
+/// CPU and of a device ([`super::Transport::on_device`]).
 pub(crate) fn sink_error(
+    field: &str,
     dims: [usize; 3],
     voxel: usize,
     q_in: f64,
@@ -1286,8 +1348,8 @@ pub(crate) fn sink_error(
     dt: f64,
 ) -> VoxelError {
     invalid(format!(
-        "the cell of voxel {:?}: its in-flow {q_in} um^3/s cannot carry its sink {source} um^3/s \
-         at the step {dt} s",
+        "field '{field}': the cell of voxel {:?}: its in-flow {q_in} um^3/s cannot carry its sink \
+         {source} um^3/s at the step {dt} s",
         crate::grid::ijk(dims, voxel),
     ))
 }

@@ -12,7 +12,7 @@ use voxel::transport::{DeviceFlows, Transport, TransportPlan};
 use voxel::{CudaDevice, PerfusionProblem};
 
 use super::box_with_bead_faces;
-use super::transport::{field, on_one_thread};
+use super::transport::{cpu_transport, field, on_one_thread};
 
 /// The steps of the property tests, in multiples of the explicit scheme's stable step
 /// ([`explicit_limit`]).
@@ -126,7 +126,7 @@ pub fn channel_field(diffusion: f64) -> FieldSpec {
 
 /// The transport of `plan` on one CPU thread, in double precision.
 pub fn cpu(plan: TransportPlan) -> Transport {
-    Transport::new(plan, 1).unwrap()
+    cpu_transport(plan, 1).unwrap()
 }
 
 /// The partition of `problem`'s grid along `axis` into `cards` slabs of `blocks` blocks each,
@@ -139,9 +139,9 @@ pub fn cut(problem: &PerfusionProblem, axis: Axis, cards: usize, blocks: usize) 
 /// What a test compares of two transports bit for bit: the state, the amounts, the boundary's
 /// totals and the compensation, each value's bits.
 pub fn results(transport: &Transport) -> Vec<u64> {
-    let amounts = transport.amounts().unwrap();
-    let totals = transport.boundary().unwrap();
-    (transport.state().unwrap().into_iter())
+    let amounts = transport.amounts(0).unwrap();
+    let totals = transport.boundary(0).unwrap();
+    (transport.state(0).unwrap().into_iter())
         .chain([amounts.tissue, amounts.lumen, totals.continuity])
         .chain(totals.inflow)
         .chain(totals.outflow)

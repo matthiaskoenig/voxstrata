@@ -146,12 +146,13 @@ fn run(args: Vec<String>) -> Result<(), String> {
         .map_err(error)?;
     let cells = plan.cells();
     drop((problem, flow));
-    let mut transport = Transport::new(plan, args.threads).map_err(error)?;
+    let (phase, lanes) = plan.into_batch();
+    let mut transport = Transport::new(phase, lanes, args.threads).map_err(error)?;
     transport.advance(args.warm as f64 * dt).map_err(error)?;
     let started = Instant::now();
     (transport.advance((args.warm + args.steps) as f64 * dt)).map_err(error)?;
     let step_ms = started.elapsed().as_secs_f64() * 1e3 / args.steps as f64;
-    let hash = fnv1a(&transport.state().map_err(error)?);
+    let hash = fnv1a(&transport.state(0).map_err(error)?);
     println!(
         "{} at {} um, {} threads: {cells} cells, dt {dt} s, {} warm and {} timed steps, \
          step_ms {step_ms:.3} state_hash {hash:#018x}",

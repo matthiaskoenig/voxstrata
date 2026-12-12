@@ -575,13 +575,20 @@ fn other_device() -> VoxelError {
 }
 
 /// Per link of `model`, in their order, the place among `transports` of its field's transport:
-/// one per linked field, found by its field's id.
+/// one per linked field, a batch of its field alone, found by its field's id.
 ///
-/// Errors: [`VoxelError::Contract`] for a transport of a field the model does not link, two
-/// transports of one field and a linked field without one.
+/// Errors: [`VoxelError::Contract`] for a transport of more than one lane, a transport of a
+/// field the model does not link, two transports of one field and a linked field without one.
 fn link_order(model: &CellModel, transports: &[&mut Transport]) -> Result<Vec<usize>, VoxelError> {
+    if let Some(batch) = transports.iter().find(|t| t.lanes() != 1) {
+        let fields: Vec<&str> = (0..batch.lanes()).map(|k| batch.field(k)).collect();
+        return Err(invalid(format!(
+            "the cells take a transport per linked field, each a batch of one lane, got the \
+             batch of {fields:?}"
+        )));
+    }
     for (t, transport) in transports.iter().enumerate() {
-        let field = transport.field();
+        let field = transport.field(0);
         if !model.links.iter().any(|l| l.field == field) {
             let linked: Vec<&str> = model.links.iter().map(|l| l.field.as_str()).collect();
             return Err(invalid(format!(
@@ -589,7 +596,7 @@ fn link_order(model: &CellModel, transports: &[&mut Transport]) -> Result<Vec<us
                 linked.join(", ")
             )));
         }
-        if transports[..t].iter().any(|o| o.field() == field) {
+        if transports[..t].iter().any(|o| o.field(0) == field) {
             return Err(invalid(format!(
                 "the cells take one transport per linked field, got two of the field '{field}'"
             )));
@@ -597,7 +604,7 @@ fn link_order(model: &CellModel, transports: &[&mut Transport]) -> Result<Vec<us
     }
     (model.links.iter())
         .map(|link| {
-            (transports.iter().position(|t| t.field() == link.field)).ok_or_else(|| {
+            (transports.iter().position(|t| t.field(0) == link.field)).ok_or_else(|| {
                 invalid(format!(
                     "the cell model links the field '{}': the cells need its transport",
                     link.field
@@ -656,7 +663,7 @@ pub(crate) fn scale_fed_fields(
             Phase::Bile => bound.max(BILE_ENRICHMENT * others),
             Phase::Blood => bound.max(others),
         };
-        transports[order[l]].bound_concentrations(c_max)?;
+        transports[order[l]].bound_concentrations(0, c_max)?;
     }
     Ok(())
 }

@@ -43,7 +43,9 @@ use common::reference::{
     region_amounts,
 };
 use common::sweep::{channel_field, on_cuda, perfused_on_device, random_state, source_channel};
-use common::transport::{D_SPT, ONE, balance, block_of, field, no_flow, set_10, still_field, tube};
+use common::transport::{
+    D_SPT, ONE, balance, block_of, cpu_transport, field, no_flow, set_10, still_field, tube,
+};
 
 /// The times in s the runs are compared at: the bolus rising, at its end, washing out, and the
 /// end of the minute.
@@ -157,7 +159,7 @@ impl Perfused {
                 .with_step(DEFAULT_DT)
                 .unwrap()
         });
-        Transport::new(plan, THREADS).unwrap()
+        cpu_transport(plan, THREADS).unwrap()
     }
 }
 
@@ -175,13 +177,13 @@ struct Snapshot {
 
 /// What `transport` gives now ([`Snapshot`]).
 fn snapshot(transport: &Transport) -> Snapshot {
-    let amounts = transport.amounts().unwrap();
-    let totals = transport.boundary().unwrap();
+    let amounts = transport.amounts(0).unwrap();
+    let totals = transport.boundary(0).unwrap();
     let mut sums = vec![amounts.tissue, amounts.lumen];
     sums.extend(totals.inflow.iter().chain(&totals.outflow));
     sums.push(totals.continuity);
     Snapshot {
-        state: transport.state().unwrap(),
+        state: transport.state(0).unwrap(),
         sums,
         balance: balance(transport, 0.0),
     }
@@ -347,9 +349,9 @@ impl Diffused {
             .with_step(self.dt)
             .unwrap()
         });
-        let mut transport = Transport::new(plan, THREADS).unwrap();
+        let mut transport = cpu_transport(plan, THREADS).unwrap();
         if let Some(start) = &self.start {
-            transport.set_state(start).unwrap();
+            transport.set_state(0, start).unwrap();
         }
         transport
     }
@@ -369,7 +371,7 @@ impl Diffused {
             )
         });
         if let Some(start) = &self.start {
-            transport.set_state(start).unwrap();
+            transport.set_state(0, start).unwrap();
         }
         transport
     }
@@ -385,7 +387,7 @@ fn diffused_at(mut transport: Transport, times: &[f64]) -> Vec<(Snapshot, Diffus
     (times.iter())
         .map(|&t| {
             transport.advance(t).unwrap();
-            let tally = transport.diffusion().unwrap().expect("the field diffuses");
+            let tally = transport.diffusion(0).unwrap().expect("the field diffuses");
             (snapshot(&transport), tally)
         })
         .collect()
@@ -587,26 +589,30 @@ fn gpu_single_balance_closes_exactly_with_implicit_diffusion() {
         let name = case.name;
         let mut transport = case.gpu(&dev, Precision::Single);
         let mut double = case.gpu(&dev, Precision::Double);
-        assert_eq!(transport.fixed_balance().unwrap(), Some(0), "{name} at 0 s");
-        let amounts = transport.amounts().unwrap();
+        assert_eq!(
+            transport.fixed_balance(0).unwrap(),
+            Some(0),
+            "{name} at 0 s"
+        );
+        let amounts = transport.amounts(0).unwrap();
         let start = amounts.tissue + amounts.lumen;
         let steps = (60.0 / DIFFUSED_DT).round() as u32;
         for k in 1..=steps {
             let t = f64::from(k) * DIFFUSED_DT;
             transport.advance(t).unwrap();
             double.advance(t).unwrap();
-            let fixed = transport.fixed_balance().unwrap();
+            let fixed = transport.fixed_balance(0).unwrap();
             assert_eq!(fixed, Some(0), "{name} after step {k}");
         }
-        let tally = transport.diffusion().unwrap().expect("the field diffuses");
+        let tally = transport.diffusion(0).unwrap().expect("the field diffuses");
         assert_eq!(tally.preconditioner, Preconditioner::VCycle, "{name}");
         let residual = balance(&transport, start);
-        let (single, double) = (transport.state().unwrap(), double.state().unwrap());
+        let (single, double) = (transport.state(0).unwrap(), double.state(0).unwrap());
         let worst = (single.iter().zip(&double))
             .map(|(s, d)| (s - d).abs())
             .fold(0.0, f64::max);
         let difference = worst / case.concentration;
-        let totals = transport.boundary().unwrap();
+        let totals = transport.boundary(0).unwrap();
         eprintln!(
             "{name}: {} steps in single ({tally:?}), the fixed-point balance 0 after each; \
              inflow {:.6e} mM um^3, balance {residual:.2e}, within {difference:.2e} of double's",
@@ -649,12 +655,12 @@ fn gpu_double_sweep_parts_are_the_cpus_bricks_and_chunks_bit_for_bit() {
                 .with_step(DEFAULT_DT)
                 .unwrap()
         });
-        let mut cpu = Transport::new(plan.clone(), THREADS).unwrap();
+        let mut cpu = cpu_transport(plan.clone(), THREADS).unwrap();
         let mut gpu = perfused.gpu(&dev, Precision::Double, DEFAULT_DT);
         cpu.advance(END).unwrap();
         gpu.advance(END).unwrap();
-        let (c, g) = (sweep_parts(&cpu).unwrap(), sweep_parts(&gpu).unwrap());
-        let u = gpu.state().unwrap();
+        let (c, g) = (sweep_parts(&cpu, 0).unwrap(), sweep_parts(&gpu, 0).unwrap());
+        let u = gpu.state(0).unwrap();
         let (dims, storage, tissue) = (plan.sizes().dims, plan.storage(), plan.tissue_cells());
         let nodes = plan.cells() - tissue;
         let amount = |c: usize| storage[c] * u[c];
@@ -752,7 +758,7 @@ fn gpu_single_sweep_equals_its_emulation_bit_for_bit() {
                     .unwrap()
                     .0;
                 transport.advance(t + DEFAULT_DT).unwrap();
-                let device = transport.state().unwrap();
+                let device = transport.state(0).unwrap();
                 let differing = (device.iter().zip(&state.u))
                     .filter(|(d, e)| d.to_bits() != e.to_bits())
                     .count();
@@ -804,7 +810,7 @@ fn assert_diffused_as_emulated(dev: &CudaDevice, case: &Diffused) {
             .unwrap()
             .0;
         transport.advance(t + case.dt).unwrap();
-        let device = transport.state().unwrap();
+        let device = transport.state(0).unwrap();
         let differing = (device.iter().zip(&state.u))
             .filter(|(d, e)| d.to_bits() != e.to_bits())
             .count();
@@ -831,16 +837,20 @@ fn gpu_single_balance_closes_exactly() {
         let name = case.name();
         let perfused = Perfused::on(&dev, &case);
         let double = perfused.gpu(&dev, Precision::Double, DEFAULT_DT);
-        assert_eq!(double.fixed_balance().unwrap(), None, "{name} in double");
+        assert_eq!(double.fixed_balance(0).unwrap(), None, "{name} in double");
         let mut transport = perfused.gpu(&dev, Precision::Single, DEFAULT_DT);
-        assert_eq!(transport.fixed_balance().unwrap(), Some(0), "{name} at 0 s");
+        assert_eq!(
+            transport.fixed_balance(0).unwrap(),
+            Some(0),
+            "{name} at 0 s"
+        );
         for k in 1..=steps_of_a_minute() {
             transport.advance(f64::from(k) * DEFAULT_DT).unwrap();
-            let fixed = transport.fixed_balance().unwrap();
+            let fixed = transport.fixed_balance(0).unwrap();
             assert_eq!(fixed, Some(0), "{name} after step {k}");
         }
         let residual = balance(&transport, 0.0);
-        let totals = transport.boundary().unwrap();
+        let totals = transport.boundary(0).unwrap();
         eprintln!(
             "{name}: {} steps in single, the fixed-point balance 0 after each; inflow {:.6e}, \
              outflow {:.6e}, continuity {:.3e} mM um^3, balance {residual:.2e}",
@@ -887,7 +897,7 @@ fn gpu_single_keeps_a_constant_field_and_the_range() {
         perfused.options = constant_inflow(mode, &perfused.field, 0.5);
         let mut transport = perfused.gpu(&dev, Precision::Single, DEFAULT_DT);
         transport.advance(20.0 * DEFAULT_DT).unwrap();
-        let state = transport.state().unwrap();
+        let state = transport.state(0).unwrap();
         let moved = state
             .iter()
             .filter(|u| u.to_bits() != 0.5f64.to_bits())
@@ -900,10 +910,12 @@ fn gpu_single_keeps_a_constant_field_and_the_range() {
         perfused.field.initial = 0.0;
         perfused.options = constant_inflow(mode, &perfused.field, 0.3);
         let mut transport = perfused.gpu(&dev, Precision::Single, DEFAULT_DT);
-        transport.set_state(&random_state(state.len(), 11)).unwrap();
+        transport
+            .set_state(0, &random_state(state.len(), 11))
+            .unwrap();
         for k in 1..=20 {
             transport.advance(f64::from(k) * DEFAULT_DT).unwrap();
-            let state = transport.state().unwrap();
+            let state = transport.state(0).unwrap();
             let (least, greatest) = (state.iter())
                 .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &u| {
                     (l.min(u), h.max(u))
@@ -979,7 +991,7 @@ fn a_single_sweep_past_its_fixed_point_fails_its_check() {
     transport.advance(4.0 * DEFAULT_DT).unwrap();
     transport.check_fixed_point().unwrap();
     let mut transport = single_inflow(&dev);
-    testing::bound_concentrations(&mut transport, 1e-9).unwrap();
+    testing::bound_concentrations(&mut transport, 0, 1e-9).unwrap();
     transport.advance(4.0 * DEFAULT_DT).unwrap();
     let error = transport.check_fixed_point().unwrap_err();
     eprintln!("{error}");
@@ -1024,7 +1036,7 @@ fn arrival(mut transport: Transport, outlet: usize, dt: f64) -> f64 {
     let mut curve = vec![(0.0, 0.0)];
     for n in 1..=40 {
         transport.advance(f64::from(n) * dt).unwrap();
-        curve.push((transport.time(), transport.state().unwrap()[outlet]));
+        curve.push((transport.time(), transport.state(0).unwrap()[outlet]));
     }
     let n = (curve.iter().position(|&(_, c)| c >= 0.5)).expect("the outlet reaches 0.5");
     let ((t0, c0), (t1, c1)) = (curve[n - 1], curve[n]);
@@ -1230,17 +1242,17 @@ fn the_continuity_of_a_long_run_does_not_wrap() {
             testing::preload_continuity(&mut transport, units).unwrap();
         }
         assert_eq!(
-            transport.fixed_balance().unwrap(),
+            transport.fixed_balance(0).unwrap(),
             Some(0),
             "{preload:?} at 0 s"
         );
         for k in 1..=40 {
             transport.advance(f64::from(k) * transport.dt()).unwrap();
-            let fixed = transport.fixed_balance().unwrap();
+            let fixed = transport.fixed_balance(0).unwrap();
             assert_eq!(fixed, Some(0), "{preload:?} after step {k}");
         }
         let put = preload.map_or(0.0, |u| 1024.0 * u as f64 * 2f64.powi(-e));
-        transport.boundary().unwrap().continuity - put
+        transport.boundary(0).unwrap().continuity - put
     };
     let plain = continuity(None);
     for units in [i64::MAX - (1 << 20), i64::MIN + (1 << 20)] {
@@ -1288,7 +1300,7 @@ fn the_device_refuses_a_step_exactly_where_the_sweeps_denominator_is_not_above_0
         assert_eq!(on.is_ok(), carried, "the step {dt:e} s ({k})");
         if let Ok(mut transport) = on {
             transport.advance(dt).unwrap();
-            let state = transport.state().unwrap();
+            let state = transport.state(0).unwrap();
             assert!(state.iter().all(|u| u.is_finite()), "{dt:e} s: {state:?}");
             accepted += 1;
         } else {
@@ -1332,12 +1344,12 @@ fn a_cell_that_walks_its_balls_again_books_as_the_table() {
         for k in 1..=20 {
             transport.advance(f64::from(k) * DEFAULT_DT).unwrap();
             assert_eq!(
-                transport.fixed_balance().unwrap(),
+                transport.fixed_balance(0).unwrap(),
                 Some(0),
                 "{links:?}, step {k}"
             );
             let amounts = testing::fixed_amounts(&transport).unwrap().unwrap().1;
-            steps.push((bits(&transport.state().unwrap()), amounts));
+            steps.push((bits(&transport.state(0).unwrap()), amounts));
         }
         steps
     };
@@ -1433,21 +1445,21 @@ fn a_voxel_under_many_balls_walks_as_the_cpu_bit_for_bit() {
             .unwrap()
     });
     let sums = |transport: &Transport| {
-        let amounts = transport.amounts().unwrap();
-        let totals = transport.boundary().unwrap();
+        let amounts = transport.amounts(0).unwrap();
+        let totals = transport.boundary(0).unwrap();
         let mut sums = vec![amounts.tissue, amounts.lumen];
         sums.extend(totals.inflow.iter().chain(&totals.outflow));
         sums.push(totals.continuity);
         bits(&sums)
     };
     for way in [VoxelWellLinks::Table, VoxelWellLinks::Bins] {
-        let mut cpu = Transport::new(plan.clone(), THREADS).unwrap();
+        let mut cpu = cpu_transport(plan.clone(), THREADS).unwrap();
         let mut gpu = device(way, Precision::Double);
         for k in 1..=STEPS {
             let t = f64::from(k) * DEFAULT_DT;
             cpu.advance(t).unwrap();
             gpu.advance(t).unwrap();
-            let (c, g) = (cpu.state().unwrap(), gpu.state().unwrap());
+            let (c, g) = (cpu.state(0).unwrap(), gpu.state(0).unwrap());
             assert!(
                 bits(&g) == bits(&c),
                 "double, {way:?}, step {k}: the concentrations"
@@ -1459,7 +1471,7 @@ fn a_voxel_under_many_balls_walks_as_the_cpu_bit_for_bit() {
             );
         }
         assert!(
-            cpu.state().unwrap()[plan.cell_of_voxel(crowded as usize).unwrap()] > 0.0,
+            cpu.state(0).unwrap()[plan.cell_of_voxel(crowded as usize).unwrap()] > 0.0,
             "the bolus reaches the crowded voxel"
         );
     }
@@ -1470,12 +1482,12 @@ fn a_voxel_under_many_balls_walks_as_the_cpu_bit_for_bit() {
         for k in 1..=STEPS {
             transport.advance(f64::from(k) * DEFAULT_DT).unwrap();
             assert_eq!(
-                transport.fixed_balance().unwrap(),
+                transport.fixed_balance(0).unwrap(),
                 Some(0),
                 "{links:?}, step {k}"
             );
             let amounts = testing::fixed_amounts(&transport).unwrap().unwrap().1;
-            steps.push((bits(&transport.state().unwrap()), amounts));
+            steps.push((bits(&transport.state(0).unwrap()), amounts));
         }
         steps
     };
@@ -1559,14 +1571,14 @@ fn walked_nodes_take_their_amounts_from_the_cells() {
             let mut steps = Vec::new();
             for k in 1..=20 {
                 transport.advance(f64::from(k) * DEFAULT_DT).unwrap();
-                let balance = transport.fixed_balance().unwrap();
+                let balance = transport.fixed_balance(0).unwrap();
                 assert_eq!(
                     balance,
                     single.then_some(0),
                     "{precision:?}, {links:?}, step {k}"
                 );
                 let amounts = testing::fixed_amounts(&transport).unwrap().map(|(_, a)| a);
-                steps.push((bits(&transport.state().unwrap()), amounts));
+                steps.push((bits(&transport.state(0).unwrap()), amounts));
             }
             steps
         };
@@ -1644,8 +1656,8 @@ fn two_gpu_runs_give_the_same_bits() {
 /// The sums of `transport` now: the blood's and the lumen's amounts, the inflows, the outflows,
 /// then the continuity.
 fn sums_now(transport: &Transport) -> Vec<f64> {
-    let amounts = transport.amounts().unwrap();
-    let totals = transport.boundary().unwrap();
+    let amounts = transport.amounts(0).unwrap();
+    let totals = transport.boundary(0).unwrap();
     let mut sums = vec![amounts.tissue, amounts.lumen];
     sums.extend(totals.inflow.iter().chain(&totals.outflow));
     sums.push(totals.continuity);
@@ -1701,14 +1713,14 @@ fn the_device_steps_as_the_cpu(
     assert_eq!(order, expected, "{name}: the order named");
     match precision {
         Precision::Double => {
-            let mut cpu = Transport::new(plan, threads).unwrap();
+            let mut cpu = cpu_transport(plan, threads).unwrap();
             assert_eq!(cpu.sweep_order(), order, "{name}: the CPU's order named");
             assert_eq!(gpu.depth(), cpu.depth(), "{name}: the depth");
             for k in 1..=steps {
                 let t = k as f64 * DEFAULT_DT;
                 cpu.advance(t).unwrap();
                 gpu.advance(t).unwrap();
-                let (g, c) = (gpu.state().unwrap(), cpu.state().unwrap());
+                let (g, c) = (gpu.state(0).unwrap(), cpu.state(0).unwrap());
                 let differing = (g.iter().zip(&c))
                     .filter(|(g, c)| g.to_bits() != c.to_bits())
                     .count();
@@ -1744,7 +1756,7 @@ fn the_device_steps_as_the_cpu(
                     .unwrap()
                     .0;
                 gpu.advance(t + DEFAULT_DT).unwrap();
-                let device = gpu.state().unwrap();
+                let device = gpu.state(0).unwrap();
                 let differing = (device.iter().zip(&state.u))
                     .filter(|(d, e)| d.to_bits() != e.to_bits())
                     .count();
@@ -1759,7 +1771,7 @@ fn the_device_steps_as_the_cpu(
                     .filter(|(d, e)| d != e)
                     .count();
                 assert_eq!(differing, 0, "{name}, step {k}: {differing} amounts differ");
-                assert_eq!(gpu.fixed_balance().unwrap(), Some(0), "{name}, step {k}");
+                assert_eq!(gpu.fixed_balance(0).unwrap(), Some(0), "{name}, step {k}");
             }
         }
     }
@@ -2032,7 +2044,7 @@ fn without_sources_the_float_sweep_keeps_its_bits() {
         let mut transport = perfused.gpu_with(&dev, Precision::Single, DEFAULT_DT, links);
         transport.advance(40.0 * DEFAULT_DT).unwrap();
         assert_eq!(transport.steps(), 40);
-        let hash = fnv1a(0xcbf2_9ce4_8422_2325, &transport.state().unwrap());
+        let hash = fnv1a(0xcbf2_9ce4_8422_2325, &transport.state(0).unwrap());
         eprintln!(
             "set 10 trees at 400 um, 40 steps of the bolus in single, {links:?}: state hash \
              {hash:#018x}"
@@ -2059,7 +2071,7 @@ fn the_float_sweep_keeps_its_bits_with_its_freed_buffers_poisoned() {
     let perfused = Perfused::on(&dev, &Case::named("set10_trees_400um_bolus"));
     let mut transport = perfused.gpu(&dev, Precision::Single, DEFAULT_DT);
     transport.advance(40.0 * DEFAULT_DT).unwrap();
-    let hash = fnv1a(0xcbf2_9ce4_8422_2325, &transport.state().unwrap());
+    let hash = fnv1a(0xcbf2_9ce4_8422_2325, &transport.state(0).unwrap());
     assert_eq!(
         hash, SWEEP_TREES_400_FLOAT_BITS,
         "state hash {hash:#018x} with the freed buffers poisoned"
@@ -2081,7 +2093,7 @@ fn every_sweep_keeps_its_bits_with_its_freed_buffers_poisoned() {
         [Precision::Single, Precision::Double].map(|precision| {
             let mut transport = perfused.gpu(&dev, precision, DEFAULT_DT);
             transport.advance(40.0 * DEFAULT_DT).unwrap();
-            fnv1a(0xcbf2_9ce4_8422_2325, &transport.state().unwrap())
+            fnv1a(0xcbf2_9ce4_8422_2325, &transport.state(0).unwrap())
         })
     };
     for case in cases() {
@@ -2189,7 +2201,7 @@ impl Sourced {
                 .with_step(self.dt)
                 .unwrap()
         });
-        self.started(Transport::new(plan, THREADS).unwrap())
+        self.started(cpu_transport(plan, THREADS).unwrap())
     }
 
     /// The case's sweep on `dev` in `precision`, at its state at time 0.
@@ -2211,7 +2223,7 @@ impl Sourced {
     /// `transport` at the case's state at time 0.
     fn started(&self, mut transport: Transport) -> Transport {
         if let Some(initial) = &self.initial {
-            transport.set_state(initial).unwrap();
+            transport.set_state(0, initial).unwrap();
         }
         transport
     }
@@ -2220,17 +2232,17 @@ impl Sourced {
 /// What `transport` gives after 40 steps from its state at time 0 ([`Snapshot`]), its balance
 /// since then.
 fn forty_steps(mut transport: Transport) -> Snapshot {
-    let start = transport.amounts().unwrap();
+    let start = transport.amounts(0).unwrap();
     let start = start.tissue + start.lumen;
     transport.advance(40.0 * transport.dt()).unwrap();
     assert_eq!(transport.steps(), 40);
-    let amounts = transport.amounts().unwrap();
-    let totals = transport.boundary().unwrap();
+    let amounts = transport.amounts(0).unwrap();
+    let totals = transport.boundary(0).unwrap();
     let mut sums = vec![amounts.tissue, amounts.lumen];
     sums.extend(totals.inflow.iter().chain(&totals.outflow));
     sums.push(totals.continuity);
     Snapshot {
-        state: transport.state().unwrap(),
+        state: transport.state(0).unwrap(),
         sums,
         balance: balance(&transport, start),
     }
@@ -2282,16 +2294,20 @@ fn gpu_single_sweep_with_sources_balances_exactly() {
     for case in Sourced::cases(&dev) {
         let name = &case.name;
         let mut transport = case.gpu(&dev, Precision::Single);
-        let start = transport.amounts().unwrap();
+        let start = transport.amounts(0).unwrap();
         let start = start.tissue + start.lumen;
-        assert_eq!(transport.fixed_balance().unwrap(), Some(0), "{name} at 0 s");
+        assert_eq!(
+            transport.fixed_balance(0).unwrap(),
+            Some(0),
+            "{name} at 0 s"
+        );
         for k in 1..=40 {
             transport.advance(f64::from(k) * transport.dt()).unwrap();
-            let fixed = transport.fixed_balance().unwrap();
+            let fixed = transport.fixed_balance(0).unwrap();
             assert_eq!(fixed, Some(0), "{name} after step {k}");
         }
         let residual = balance(&transport, start);
-        let totals = transport.boundary().unwrap();
+        let totals = transport.boundary(0).unwrap();
         let inflow: f64 = totals.inflow.iter().sum();
         let continuity = totals.continuity / (start + inflow);
         eprintln!(
@@ -2342,7 +2358,7 @@ fn a_sink_its_in_flow_cannot_carry_is_refused_on_the_device_as_on_the_cpu() {
         // The step of 0.5 s is taken; a longer one on the same flows is checked again.
         let mut transport = on(0.5).unwrap();
         transport.advance(2.0).unwrap();
-        let state = transport.state().unwrap();
+        let state = transport.state(0).unwrap();
         assert!(
             state.iter().all(|u| u.is_finite()),
             "{precision:?}: {state:?}"
@@ -2634,9 +2650,9 @@ fn the_sweep_reads_back_the_state_in_voxel_order() {
     let plan = TransportPlan::new(&p.problem, &p.flow, &p.field, &p.options).unwrap();
     assert!(plan.cells() > plan.tissue_cells(), "the case has nodes");
     let values = random_state(plan.cells(), 13);
-    transport.set_state(&values).unwrap();
-    assert_eq!(bits(&transport.state().unwrap()), bits(&values));
-    let tissue = transport.tissue().unwrap();
+    transport.set_state(0, &values).unwrap();
+    assert_eq!(bits(&transport.state(0).unwrap()), bits(&values));
+    let tissue = transport.tissue(0).unwrap();
     for (v, &t) in tissue.iter().enumerate() {
         match plan.cell_of_voxel(v) {
             Some(c) => assert_eq!(t.to_bits(), (values[c] as f32).to_bits(), "voxel {v}"),
@@ -2646,7 +2662,7 @@ fn the_sweep_reads_back_the_state_in_voxel_order() {
     let nodes: Vec<f32> = (values[plan.tissue_cells()..].iter())
         .map(|&u| u as f32)
         .collect();
-    assert_eq!(transport.nodes().unwrap(), nodes);
+    assert_eq!(transport.nodes(0).unwrap(), nodes);
 }
 
 #[test]
@@ -2665,7 +2681,7 @@ fn the_staged_neighbours_stay_within_their_scratch_on_a_small_plan() {
         let mut transport = on_cuda(&problem, &flow, &field, &options, 1.0, &dev, precision);
         transport.advance(10.0).unwrap();
         assert_eq!(transport.steps(), 10);
-        if let Err(e) = transport.state() {
+        if let Err(e) = transport.state(0) {
             panic!("{precision:?}: {e}");
         }
     }
@@ -2945,7 +2961,7 @@ fn gpu_output_timings_on_set_10() {
             let alone_s = begun.elapsed().as_secs_f64();
             t += DEFAULT_DT;
             let begun = Instant::now();
-            let pending = transport.field_levels(0).unwrap();
+            let pending = transport.field_levels(0, 0).unwrap();
             step(&mut transport, t);
             let with = begun.elapsed().as_secs_f64();
             let levels = on_threads(8, || pending.wait()).unwrap();
@@ -2981,7 +2997,7 @@ fn region_curve(
     for k in 0..=seconds {
         let t = f64::from(k) * CURVE_DT_S;
         transport.advance(t).unwrap();
-        let state = transport.state().unwrap();
+        let state = transport.state(0).unwrap();
         for (r, a) in amounts
             .iter_mut()
             .zip(region_amounts(regions, cells, &state))
@@ -3353,7 +3369,7 @@ fn timed_steps(transport: &mut Transport, steps: u32) -> Option<(f64, DiffusionT
         converged(transport.advance_with(t, |_, _, wait| wait()))?;
     }
     let ms = 1e3 * begun.elapsed().as_secs_f64() / f64::from(steps);
-    let tally = transport.diffusion().unwrap().expect("the field diffuses");
+    let tally = transport.diffusion(0).unwrap().expect("the field diffuses");
     Some((ms, tally))
 }
 
@@ -3368,7 +3384,7 @@ fn preconditioners_row(name: &str, precision: Precision, make: impl Fn() -> Tran
         let _forced = testing::force_device_preconditioner(preconditioner);
         let mut transport = make();
         let kappa = transport
-            .diffusion()
+            .diffusion(0)
             .unwrap()
             .expect("the field diffuses")
             .kappa;
@@ -3433,14 +3449,14 @@ fn measure_the_device_preconditioners_cost_by_kappa() {
         };
         let mut bolus = on(DEFAULT_DT);
         bolus.advance(20.0).unwrap();
-        let u = bolus.state().unwrap();
+        let u = bolus.state(0).unwrap();
         drop(bolus);
         let short = mode.rsplit('/').next().unwrap_or(&mode);
         for dt in [0.25, 1.0, 4.0, 16.0, 64.0, 256.0] {
             let name = format!("{short} at {voxel_um} um, {dt} s");
             preconditioners_row(&name, Precision::Single, || {
                 let mut transport = on(dt);
-                transport.set_state(&u).unwrap();
+                transport.set_state(0, &u).unwrap();
                 transport
             });
         }
@@ -3459,7 +3475,7 @@ fn measure_the_device_preconditioners_cost_by_kappa() {
                     let mut transport = on_threads(THREADS, || {
                         on_cuda(&problem, &flow, &field, &options, dt, &dev, precision)
                     });
-                    transport.set_state(&start).unwrap();
+                    transport.set_state(0, &start).unwrap();
                     transport
                 });
             }
