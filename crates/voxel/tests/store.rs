@@ -1288,8 +1288,9 @@ fn store_hash(out: &Path) -> u64 {
 }
 
 /// The hash ([`store_hash`]) of the store of the shipped set 10 trees study at 1000 um on the CPU,
-/// taken on main at aa99423a, before the run stepped its fields in batches.
-const MAIN_S_TREES_1000_STORE: u64 = 0xec8b_7870_2e43_d1d6;
+/// taken on main at 45403ff4 (after the rename to voxstrata, its record under `voxstrata` and of
+/// `result/5`), before the run stepped its fields in batches.
+const MAIN_S_TREES_1000_STORE: u64 = 0x8fce_9b87_2d9f_2038;
 
 #[test]
 fn a_batched_run_writes_today_s_store() {
