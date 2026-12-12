@@ -6,6 +6,7 @@ Run: uvx --with numpy --with matplotlib pytest -q scripts/tests/test_release.py
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tomllib
@@ -275,7 +276,16 @@ def cut_with_stubs(repo, stubs, version, **env):
         capture_output=True,
         text=True,
         timeout=120,
+        # SIGINT and SIGTERM as a terminal's cut.sh has them: a shell ignores SIGINT in the
+        # commands it starts in the background (nohup ... &, some CI runners), and bash cannot
+        # trap a signal ignored when it starts.
+        preexec_fn=default_signals,
     )
+
+
+def default_signals():
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(signum, signal.SIG_DFL)
 
 
 def test_cut_commits_and_tags_a_release_and_pushes_nothing(tmp_path):
