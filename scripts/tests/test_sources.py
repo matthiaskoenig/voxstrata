@@ -38,13 +38,16 @@ COPIED = [
 TEXTS = ["GPL-3.0.txt", "LGPL-3.0.txt"]
 
 
-def run(root: Path, *args: str) -> subprocess.CompletedProcess:
+def run(
+    root: Path, *args: str, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["bash", str(root / SOURCES), *args],
         check=False,
         capture_output=True,
         text=True,
         timeout=300,
+        env={**os.environ, **(env or {})},
     )
 
 
@@ -168,6 +171,62 @@ def test_a_tarball_other_than_the_pinned_one_is_refused(tmp_path):
     assert result.returncode == 1
     assert "not the sha256" in result.stderr
     assert not out.exists() or not any(out.iterdir())
+
+
+# Stand-ins for the network tools of scripts/deps/fetch.sh: each logs its call to $STUB_LOG; curl
+# writes the file of $STUB_MMG to its -o, git fails (no clone is wanted).
+CURL = """#!/usr/bin/env bash
+echo "curl $*" >>"$STUB_LOG"
+while [[ $# -gt 0 ]]; do
+  if [[ "$1" == -o ]]; then out="$2"; shift; fi
+  shift
+done
+cp "$STUB_MMG" "$out"
+"""
+GIT = """#!/usr/bin/env bash
+echo "git $*" >>"$STUB_LOG"
+exit 1
+"""
+
+
+def test_without_the_tarball_it_fetches_mmg_alone(tmp_path):
+    # The release job sources fetches Mmg's tarball, checked against its pin, and no other
+    # source: no clone of PETSc or libCEED, no other tarball.
+    root = tree(tmp_path)
+    tarball = root / "deps" / "src" / f"mmg-v{MMG_VERSION}.tar.gz"
+    mmg = tmp_path / "mmg.tar.gz"
+    tarball.rename(mmg)
+    bin = tmp_path / "bin"
+    bin.mkdir()
+    for name, body in [("curl", CURL), ("git", GIT)]:
+        (bin / name).write_text(body)
+        (bin / name).chmod(0o755)
+    log = tmp_path / "calls.log"
+    env = {
+        "PATH": f"{bin}{os.pathsep}{os.environ['PATH']}",
+        "STUB_LOG": str(log),
+        "STUB_MMG": str(mmg),
+    }
+    result = run(root, VERSION, str(tmp_path / "out"), env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    url = f"https://github.com/MmgTools/mmg/archive/v{MMG_VERSION}.tar.gz"
+    assert log.read_text().splitlines() == [f"curl -fsSL -o {tarball}.part {url}"]
+    assert tarball.read_bytes() == mmg.read_bytes()
+    assert sorted(p.name for p in (root / "deps" / "src").iterdir()) == [tarball.name]
+    # A fetched tarball of another sha256 is refused and removed.
+    tarball.unlink()
+    mmg.write_bytes(b"not mmg")
+    result = run(root, VERSION, str(tmp_path / "other"), env=env)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "does not have the sha256" in result.stderr
+    assert not tarball.exists()
+    # fetch.sh takes nothing but mmg.
+    result = subprocess.run(
+        ["bash", str(root / "scripts" / "deps" / "fetch.sh"), "petsc"],
+        check=False, capture_output=True, text=True, timeout=60, env={**os.environ, **env},
+    )  # fmt: skip
+    assert result.returncode == 2
+    assert "usage: scripts/deps/fetch.sh [mmg]" in result.stderr
 
 
 def pin(name: str) -> str:

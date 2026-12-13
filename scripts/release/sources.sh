@@ -19,10 +19,10 @@
 #
 # Usage: scripts/release/sources.sh <version> <out dir>
 #   <version>: X.Y.Z or X.Y.Z-rc.N (that of the release's tag).
-# Mmg's tarball is deps/src/mmg-v<MMG_VERSION>.tar.gz; without it scripts/deps/fetch.sh fetches the
-# pinned sources first (network). It prints the archive's path last. Usage errors exit 2, a
-# tarball which is not the pinned one exits 1. The temporary directory is made under TMPDIR
-# (default /tmp).
+# Mmg's tarball is deps/src/mmg-v<MMG_VERSION>.tar.gz; without it `scripts/deps/fetch.sh mmg`
+# fetches it first (network), and nothing else. It prints the archive's path last. Usage errors
+# exit 2, a tarball which is not the pinned one exits 1. The temporary directory is made under
+# TMPDIR (default /tmp).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -36,7 +36,7 @@ OUT="$(realpath -m "$2")"
 . "$ROOT/deps/versions.env"
 
 MMG="$ROOT/deps/src/mmg-v$MMG_VERSION.tar.gz"
-[[ -f "$MMG" ]] || "$ROOT/scripts/deps/fetch.sh"
+[[ -f "$MMG" ]] || "$ROOT/scripts/deps/fetch.sh" mmg
 echo "$MMG_SHA256  $MMG" | sha256sum --check --quiet ||
   { echo "$MMG: not the sha256 $MMG_SHA256 pinned in deps/versions.env" >&2; exit 1; }
 

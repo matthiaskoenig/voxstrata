@@ -188,9 +188,10 @@ jobs:
 
   sources:
     # voxstrata-sources-<version>.tar (scripts/release/sources.sh): Mmg's source at its pinned
-    # version (fetched and checked against its sha256 by scripts/deps/fetch.sh), the patches, the
-    # wasi build scripts with their pins, a README on building voxstrata.wasm with a changed Mmg,
-    # and the GPL-3.0 and LGPL-3.0 texts. The notice in @voxstrata/wasm names its URL.
+    # version (fetched and checked against its sha256 by `scripts/deps/fetch.sh mmg`, which fetches
+    # no other source), the patches, the wasi build scripts with their pins, a README on building
+    # voxstrata.wasm with a changed Mmg, and the GPL-3.0 and LGPL-3.0 texts. The notice in
+    # @voxstrata/wasm names its URL.
     name: sources
     needs: versions
     runs-on: ubuntu-24.04
