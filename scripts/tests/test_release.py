@@ -188,6 +188,15 @@ def test_a_bad_version_is_refused(tree):
     assert {rel: (tree / rel).read_text() for rel in VERSION_FILES} == before
 
 
+def test_version_prints_the_workspace_version(tree):
+    # The dry run of the release workflow checks v plus it.
+    result = versions("version", root=tree)
+    assert (result.returncode, result.stdout) == (0, "0.1.1\n"), result.stderr
+    assert versions("set", "0.2.0-rc.1", root=tree).returncode == 0
+    assert versions("version", root=tree).stdout == "0.2.0-rc.1\n"
+    assert versions("version").stdout == f"{read_version(ROOT, 'Cargo.toml')}\n"
+
+
 def test_an_rc_goes_to_next_and_a_release_to_latest():
     for version, tag in [
         ("0.2.0-rc.1", "next"),

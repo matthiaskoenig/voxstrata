@@ -1,7 +1,7 @@
 name: release
 
 # A release of voxstrata on its tag vX.Y.Z (a prerelease vX.Y.Z-rc.N), which
-# scripts/release/cut.sh makes and the controller pushes (docs/development.md, Releases):
+# scripts/release/cut.sh makes and the maintainer pushes (docs/development.md, Releases):
 #
 # - versions: the tag is v plus the workspace's version, in every file which holds it;
 # - packages: @voxstrata/contract and @voxstrata/wasm, built and tested as the job contract of
@@ -16,18 +16,25 @@ name: release
 # - sources: voxstrata-sources-<version>.tar (scripts/release/sources.sh), the source of Mmg
 #   (LGPL-3.0) in voxstrata.wasm with the patches, the build scripts and how to build
 #   voxstrata.wasm again with a changed Mmg, which the package's notice names;
-# - release: the two package tarballs, the showcase archive and the sources archive, each with
-#   its .sha256, on the GitHub release of the tag (a prerelease for an -rc.N), with release notes
-#   GitHub generates from the changes since the last release;
+# - checksums: the two package tarballs, the showcase archive and the sources archive, exactly
+#   these four, each with its .sha256;
+# - release: the four assets with their .sha256 on the GitHub release of the tag (a prerelease
+#   for an -rc.N), with release notes GitHub generates from the changes since the last release;
 # - npm: both packages on npm with provenance, under the dist-tag of versions.py npm-tag (next for
 #   a prerelease, latest otherwise), through npm's trusted publishing: no token, the OIDC identity
 #   of this workflow, which each package's trusted publisher on npmjs.com names (the repository
 #   matthiaskoenig/voxstrata, the workflow release.yml). The tarballs come from the GitHub release,
 #   checked against its .sha256 files. A version npm has already (a package's first publish, which
 #   is by hand) is skipped with a notice.
+#
+# A run by hand (workflow_dispatch) is a dry run of the workspace's version: every job up to
+# checksums runs as on a tag, with v plus the workspace's version as the tag, and the jobs release
+# and npm, which only the run of a pushed tag reaches, are skipped. It is the step before cutting a
+# release whose jobs have not run yet (docs/development.md, Releases).
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -42,14 +49,26 @@ jobs:
     name: versions
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      # The version of the run, which the jobs below use: the tag's without its v, or in a dry
+      # run the workspace's.
+      version: ${{ steps.check.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: The tag against the workspace's version
+        id: check
         env:
+          EVENT: ${{ github.event_name }}
           TAG: ${{ github.ref_name }}
-        run: python3 scripts/release/versions.py check "$TAG"
+        run: |
+          if [[ "$EVENT" != push ]]; then
+            TAG="v$(python3 scripts/release/versions.py version)"
+            echo "::notice::a dry run of $TAG: no release, no npm"
+          fi
+          python3 scripts/release/versions.py check "$TAG"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
   packages:
     name: packages
@@ -152,10 +171,10 @@ jobs:
         # format, and the license files: LICENSE (MIT, manifest.json) and LICENSE-DATA (the
         # stores' CC BY-SA 4.0 with the models' attribution).
         env:
-          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.versions.outputs.version }}
         run: |
-          scripts/release/showcase.sh "${TAG#v}" "$GITHUB_SHA" "$RUNNER_TEMP/runs" .
-          archive="voxstrata-showcase-${TAG#v}.tar"
+          scripts/release/showcase.sh "$VERSION" "$GITHUB_SHA" "$RUNNER_TEMP/runs" .
+          archive="voxstrata-showcase-$VERSION.tar"
           ls -l "$archive"
           echo "the showcase: $(du -b "$archive" | cut -f1) bytes" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
@@ -204,10 +223,10 @@ jobs:
           persist-credentials: false
       - name: Pack the sources
         env:
-          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.versions.outputs.version }}
         run: |
-          scripts/release/sources.sh "${TAG#v}" "$RUNNER_TEMP/sources"
-          tar -tvf "$RUNNER_TEMP/sources/voxstrata-sources-${TAG#v}.tar"
+          scripts/release/sources.sh "$VERSION" "$RUNNER_TEMP/sources"
+          tar -tvf "$RUNNER_TEMP/sources/voxstrata-sources-$VERSION.tar"
       - uses: actions/upload-artifact@v6
         with:
           name: sources
@@ -215,15 +234,13 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  release:
-    # The assets on the GitHub release of the tag, each with its sha256 (`sha256sum --check`
-    # beside it). Nothing goes up unless every job above passed.
-    name: release
+  checksums:
+    # The assets of the release, exactly the four of this version, each with its sha256
+    # (`sha256sum --check` beside it), as the artifact assets. In a dry run too.
+    name: checksums
     needs: [versions, packages, showcase, notices, sources]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    permissions:
-      contents: write # the release of the tag and its assets
     steps:
       - uses: actions/download-artifact@v7
         with:
@@ -240,11 +257,10 @@ jobs:
       - name: Checksums
         # The four assets of this version and nothing else; a .sha256 beside each.
         env:
-          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.versions.outputs.version }}
         run: |
-          version="${TAG#v}"
           cd assets
-          expected="voxstrata-contract-$version.tgz voxstrata-showcase-$version.tar voxstrata-sources-$version.tar voxstrata-wasm-$version.tgz"
+          expected="voxstrata-contract-$VERSION.tgz voxstrata-showcase-$VERSION.tar voxstrata-sources-$VERSION.tar voxstrata-wasm-$VERSION.tgz"
           found="$(find . -mindepth 1 -maxdepth 1 -printf '%P\n' | sort | paste -sd' ')"
           [[ "$found" == "$expected" ]] ||
             { echo "::error::the assets are '$found', expected '$expected'"; exit 1; }
@@ -253,6 +269,30 @@ jobs:
           done
           ls -l
           cat ./*.sha256
+      - uses: actions/upload-artifact@v6
+        with:
+          name: assets
+          path: assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    # The assets on the GitHub release of the tag. Nothing goes up unless every job above passed,
+    # and only in the run of a pushed tag: a dry run stops before.
+    name: release
+    needs: checksums
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # the release of the tag and its assets
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: assets
+          path: assets
+      - name: Check the assets
+        run: cd assets && sha256sum --check --strict ./*.sha256
       - name: Put them on the release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
@@ -277,7 +317,8 @@ jobs:
     # with a notice: a package's first publish is by hand (npm's trusted publisher is set on a
     # package which exists), and a rerun of this job publishes what is left.
     name: npm
-    needs: release
+    needs: [versions, release]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -301,10 +342,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.versions.outputs.version }}
         run: |
           files=()
           for name in contract wasm; do
-            files+=("voxstrata-$name-${TAG#v}.tgz" "voxstrata-$name-${TAG#v}.tgz.sha256")
+            files+=("voxstrata-$name-$VERSION.tgz" "voxstrata-$name-$VERSION.tgz.sha256")
           done
           patterns=()
           for file in "${files[@]}"; do patterns+=(--pattern "$file"); done
@@ -313,9 +355,9 @@ jobs:
           sha256sum --check --strict ./*.sha256
       - name: Publish
         env:
-          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.versions.outputs.version }}
         run: |
-          version="${TAG#v}"
+          version="$VERSION"
           dist_tag="$(python3 scripts/release/versions.py npm-tag "$version")"
           for tgz in "packages/voxstrata-contract-$version.tgz" "packages/voxstrata-wasm-$version.tgz"; do
             [[ -f "$tgz" ]] || { echo "::error::$tgz: missing from the release"; exit 1; }

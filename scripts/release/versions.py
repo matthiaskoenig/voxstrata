@@ -6,6 +6,8 @@ Usage:
                                            below and every member crate inherits the workspace's
                                            version; else 1, naming each file which disagrees
   versions.py [--root DIR] set <version>   writes <version> into every file below
+  versions.py [--root DIR] version         prints the workspace's version ([workspace.package]
+                                           of Cargo.toml)
   versions.py npm-tag <version>            prints the npm dist-tag: next for a prerelease,
                                            latest otherwise
 
@@ -16,8 +18,8 @@ npm locks wasm/js/package-lock.json and crates/contracts/npm/package-lock.json t
 `version` and `packages[""].version`), which `set` leaves alone: `npm install --package-lock-only
 --ignore-scripts` writes them from their package.json, as scripts/release/cut.sh does after `set`.
 A version is X.Y.Z or X.Y.Z-rc.N; anything else is refused (exit 1). --root is the repository
-(default: the one holding this script). The release workflow runs `check` on its tag, and
-scripts/release/cut.sh runs `set`.
+(default: the one holding this script). The release workflow runs `check` on its tag (a dry run
+of it, `check` of v plus `version`), and scripts/release/cut.sh runs `set`.
 """
 
 import argparse
@@ -172,6 +174,15 @@ def set_version(root: Path, version: str) -> int:
     return 0
 
 
+def workspace_version(root: Path) -> int:
+    rel, section, _ = FILES[0]
+    version = read(root / rel, section)
+    if version is None:
+        raise Refused(f"{rel}: no version in [{section}]")
+    print(version)
+    return 0
+
+
 def npm_tag(version: str) -> int:
     print("next" if "-" in valid(version) else "latest")
     return 0
@@ -185,6 +196,7 @@ def main(argv: list[str]) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check").add_argument("tag")
     commands.add_parser("set").add_argument("version")
+    commands.add_parser("version")
     commands.add_parser("npm-tag").add_argument("version")
     args = parser.parse_args(argv)
     try:
@@ -192,6 +204,8 @@ def main(argv: list[str]) -> int:
             return check(args.root, args.tag)
         if args.command == "set":
             return set_version(args.root, args.version)
+        if args.command == "version":
+            return workspace_version(args.root)
         return npm_tag(args.version)
     except Refused as refusal:
         print(f"versions.py: {refusal}", file=sys.stderr)
