@@ -383,17 +383,58 @@ fn split_point(p: [P; 3], constraint: [bool; 3], size: &Size) -> Option<P> {
     Some([m[0] + distance * normal[0], m[1] + distance * normal[1]])
 }
 
+/// The insertion cavity of [`encroaches`]: its faces in the order they joined it, and a mark per
+/// face index (the face is in the cavity if its mark is the current generation), so that a call
+/// tests membership in constant time and starts empty without clearing the marks.
+struct Cavity {
+    faces: Vec<FixedFaceHandle<InnerTag>>,
+    marks: Vec<u32>,
+    generation: u32,
+}
+
+impl Cavity {
+    fn new() -> Cavity {
+        Cavity {
+            faces: Vec::new(),
+            marks: Vec::new(),
+            generation: 0,
+        }
+    }
+
+    /// Empties the cavity, for a triangulation of `faces` faces (inner and outer).
+    fn clear(&mut self, faces: usize) {
+        self.faces.clear();
+        self.marks.resize(faces, 0);
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
+            self.marks.fill(0);
+            self.generation = 1;
+        }
+    }
+
+    fn contains(&self, face: FixedFaceHandle<InnerTag>) -> bool {
+        self.marks[face.index()] == self.generation
+    }
+
+    /// Adds `face`, which is not in the cavity.
+    fn insert(&mut self, face: FixedFaceHandle<InnerTag>) {
+        self.marks[face.index()] = self.generation;
+        self.faces.push(face);
+    }
+}
+
 /// Whether `x`, strictly inside the face `at`, encroaches on a constraint: whether it lies
 /// strictly inside the diametral circle of a constraint edge on the boundary of its insertion
 /// cavity. The cavity is the faces whose circumcircle strictly contains `x` (exact
 /// `incircle`), flooded from `at` across the edges which are no constraints, first in first
-/// out in the order of the edges.
-fn encroaches(cdt: &Cdt, at: FixedFaceHandle<InnerTag>, x: P) -> bool {
+/// out in the order of the edges. `cavity` is scratch space, emptied first.
+fn encroaches(cdt: &Cdt, at: FixedFaceHandle<InnerTag>, x: P, cavity: &mut Cavity) -> bool {
     let coord = |p: P| robust::Coord { x: p[0], y: p[1] };
-    let mut cavity = vec![at];
+    cavity.clear(cdt.num_all_faces());
+    cavity.insert(at);
     let mut next = 0;
-    while next < cavity.len() {
-        let face = cdt.face(cavity[next]);
+    while next < cavity.faces.len() {
+        let face = cdt.face(cavity.faces[next]);
         next += 1;
         for e in face.adjacent_edges() {
             if e.is_constraint_edge() {
@@ -406,12 +447,12 @@ fn encroaches(cdt: &Cdt, at: FixedFaceHandle<InnerTag>, x: P) -> bool {
             let Some(n) = e.rev().face().as_inner() else {
                 continue;
             };
-            if cavity.contains(&n.fix()) {
+            if cavity.contains(n.fix()) {
                 continue;
             }
             let [p, q, r] = n.vertices().map(position);
             if robust::incircle(coord(p), coord(q), coord(r), coord(x)) > 0.0 {
-                cavity.push(n.fix());
+                cavity.insert(n.fix());
             }
         }
     }
@@ -444,6 +485,7 @@ fn refine(
         .map(|f| f.fix())
         .filter(|f| in_area(region[f.index()]))
         .collect();
+    let mut cavity = Cavity::new();
     while let Some(face) = queue.pop_front() {
         let vertices = cdt.face(face).vertices();
         let mut constraint = [false; 3];
@@ -465,7 +507,7 @@ fn refine(
         let r = region[at.index()];
         if r != region[face.index()]
             || !(0..3).all(|i| orient(corners[i], corners[(i + 1) % 3], x) > 0.0)
-            || encroaches(cdt, at, x)
+            || encroaches(cdt, at, x, &mut cavity)
         {
             continue;
         }
