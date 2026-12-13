@@ -78,67 +78,24 @@ impl Work<'_> {
         false
     }
 
-    /// The collapse of the free vertex `v` (whose neighbours are `neighbours`) onto its neighbour
-    /// `w`: the worst score of the triangles and edges it creates, and the longest of the edges
-    /// it creates over the size. `None` if it is invalid: the edge needs two triangles (so it is
-    /// inside the one area tag of the triangles of the free `v`), its ends may share no other
-    /// neighbours than its two opposite vertices (else the collapse folds the mesh), and no
-    /// triangle may turn over.
-    pub(super) fn collapse_score(&self, v: u32, w: u32, neighbours: &[u32]) -> Option<(f64, f64)> {
-        let shared = self.shared(v, w);
-        let around_w = self.neighbours(w);
-        let common = neighbours
-            .iter()
-            .filter(|u| around_w.binary_search(u).is_ok())
-            .count();
-        if shared.len() != 2 || common != 2 {
-            return None;
-        }
-        let mut worst = f64::INFINITY;
-        for &t in &self.of[v as usize] {
-            if !shared.contains(&t) {
-                let p = self.triangles[t].map(|u| self.point(if u == v { w } else { u }));
-                worst = worst.min(triangle_score(p)?);
-            }
-        }
-        let p = self.point(w);
-        let mut longest: f64 = 0.0;
-        for &u in neighbours {
-            if u != w && around_w.binary_search(&u).is_err() {
-                let ratio = self.ratio(p, self.point(u));
-                worst = worst.min(ratio_score(ratio));
-                longest = longest.max(ratio);
-            }
-        }
-        Some((worst, longest))
-    }
-
-    /// The length collapse of the edge of the free vertex `v` and of `w`: `v` onto `w` where `w`
-    /// is, or with `y` both onto the point `y` (`w` free too). The worst score of the triangles
-    /// and edges it creates, if it is valid (as for [`Work::collapse_score`]), it is accepted
-    /// against the score `before_of` gives (evaluated only if needed) and it creates no edge
-    /// longer than [`LONG`]; else `None`. The triangles are scored first, so that a collapse they
-    /// reject costs no evaluation of the size field. `around` are the neighbours of `v` and of
-    /// `w`.
-    pub(super) fn length_collapse(
+    /// The worst score of the triangles which the collapse of the free vertex `v` onto its
+    /// neighbour `w` creates (with `y`, of both onto the point `y`), if the collapse is valid:
+    /// the edge needs two triangles (so it is inside the one area tag of the triangles of the
+    /// free `v`), its ends may share no other neighbours than its two opposite vertices (else the
+    /// collapse folds the mesh), and no triangle may turn over. `around` are the neighbours of
+    /// `v` and of `w`.
+    fn collapse_triangles(
         &self,
         [v, w]: [u32; 2],
         [around_v, around_w]: [&[u32]; 2],
         y: Option<[f64; 2]>,
-        before_of: impl Fn() -> f64,
     ) -> Option<f64> {
-        // `before` matters only for a collapse whose elements fall outside the bounds.
-        let cached = std::cell::OnceCell::new();
-        let before = || *cached.get_or_init(&before_of);
         let shared = self.shared(v, w);
-        if shared.len() != 2 {
-            return None;
-        }
         let common = around_v
             .iter()
             .filter(|u| around_w.binary_search(u).is_ok())
             .count();
-        if common != 2 {
+        if shared.len() != 2 || common != 2 {
             return None;
         }
         let x = y.unwrap_or(self.point(w));
@@ -154,22 +111,72 @@ impl Work<'_> {
                 worst = worst.min(triangle_score(self.triangles[t].map(at))?);
             }
         }
-        if worst < 1.0 && !accepted(before(), worst) {
-            return None;
-        }
-        // The edges it creates: those of `v` to its other neighbours, and with `y` those of `w`
-        // too; without `y` the edges which `w` has already stay.
+        Some(worst)
+    }
+
+    /// The worst score of the edges which the collapse of [`Work::collapse_triangles`] creates,
+    /// and the longest of them over the size: those of `v` to its other neighbours, and with `y`
+    /// those of `w` too (without `y` the edges which `w` has already stay). `None` at the first
+    /// one longer than `limit` times the size.
+    fn collapse_edges(
+        &self,
+        [v, w]: [u32; 2],
+        [around_v, around_w]: [&[u32]; 2],
+        y: Option<[f64; 2]>,
+        limit: f64,
+    ) -> Option<(f64, f64)> {
+        let x = y.unwrap_or(self.point(w));
         let moved: &[u32] = if y.is_some() { around_w } else { &[] };
+        let mut worst = f64::INFINITY;
+        let mut longest: f64 = 0.0;
         for &u in around_v.iter().chain(moved) {
             if u == v || u == w || (y.is_none() && around_w.binary_search(&u).is_ok()) {
                 continue;
             }
             let ratio = self.ratio(x, self.point(u));
-            if ratio > LONG {
+            if ratio > limit {
                 return None;
             }
             worst = worst.min(ratio_score(ratio));
+            longest = longest.max(ratio);
         }
+        Some((worst, longest))
+    }
+
+    /// The collapse of the free vertex `v` (whose neighbours are `neighbours`) onto its neighbour
+    /// `w`: the worst score of the triangles and edges it creates, and the longest of the edges
+    /// it creates over the size; `None` if it is invalid ([`Work::collapse_triangles`]).
+    pub(super) fn collapse_score(&self, v: u32, w: u32, neighbours: &[u32]) -> Option<(f64, f64)> {
+        let around_w = self.neighbours(w);
+        let around = [neighbours, around_w.as_slice()];
+        let triangles = self.collapse_triangles([v, w], around, None)?;
+        let (edges, longest) = self.collapse_edges([v, w], around, None, f64::INFINITY)?;
+        Some((triangles.min(edges), longest))
+    }
+
+    /// The length collapse of the edge of the free vertex `v` and of `w`: `v` onto `w` where `w`
+    /// is, or with `y` both onto the point `y` (`w` free too). The worst score of the triangles
+    /// and edges it creates, if it is valid ([`Work::collapse_triangles`]), it is accepted
+    /// against the score `before_of` gives (evaluated only if needed) and it creates no edge
+    /// longer than [`LONG`]; else `None`. The triangles are scored first, so that a collapse they
+    /// reject costs no evaluation of the size field. `around` are the neighbours of `v` and of
+    /// `w`.
+    pub(super) fn length_collapse(
+        &self,
+        vw: [u32; 2],
+        around: [&[u32]; 2],
+        y: Option<[f64; 2]>,
+        before_of: impl Fn() -> f64,
+    ) -> Option<f64> {
+        // `before` matters only for a collapse whose elements fall outside the bounds.
+        let cached = std::cell::OnceCell::new();
+        let before = || *cached.get_or_init(&before_of);
+        let triangles = self.collapse_triangles(vw, around, y)?;
+        if triangles < 1.0 && !accepted(before(), triangles) {
+            return None;
+        }
+        let (edges, _) = self.collapse_edges(vw, around, y, LONG)?;
+        let worst = triangles.min(edges);
         (worst >= 1.0 || accepted(before(), worst)).then_some(worst)
     }
 

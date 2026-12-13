@@ -1,9 +1,11 @@
 //! The tests of the improvement.
 
+use super::dirty::FULL_PASSES;
 use super::score::{ratio_score, triangle_score, triangle_sicn};
 use super::*;
 use crate::{Domain, MeshTag, triangulate};
 use contracts::{AreaPolygon, EdgeChain, Polygons, SizeField};
+use contracts::{HoleSpec, LobuleSize, LobuleSpec, ZonationSpec};
 
 /// The uniform size 1 um: the field of a square of 100 um without walls, whose caps by the
 /// gap and segment lengths (40 um and more) never reach below it, wherever it is evaluated.
@@ -318,10 +320,9 @@ fn frozen_edges_are_never_split() {
     }
 }
 
-#[test]
-fn improve_settles() {
-    // The fixture of `tests/mesher.rs`: a square of 100 um split at x = 50 into two areas, a
-    // hole of radius 20 um at (25, 50), sizes of 2 um at the hole to 10 um.
+/// The fixture of `tests/mesher.rs`: a square of 100 um split at x = 50 into two areas, a
+/// hole of radius 20 um at (25, 50), sizes of 2 um at the hole to 10 um.
+fn fixture() -> (Domain, Size) {
     let ring = |points: &[[f64; 2]]| points.to_vec();
     let n = (2.0 * std::f64::consts::PI * 20.0 / 2.0).ceil() as usize;
     let mut hole: Vec<[f64; 2]> = (0..n)
@@ -372,6 +373,12 @@ fn improve_settles() {
         walls: vec!["wall".to_string()],
     };
     let size = Size::new(&spec, &domain).unwrap();
+    (domain, size)
+}
+
+#[test]
+fn improve_settles() {
+    let (domain, size) = fixture();
     let input = triangulate(&domain, &size).unwrap();
     let (mut first, mut second) = (input.clone(), input.clone());
     improve(&mut first, &size);
@@ -392,4 +399,133 @@ fn improve_settles() {
         after >= before.min(1.0),
         "worst score {before} before, {after} after"
     );
+}
+
+/// `mesh` improved with or without the lists of the last runs of the passes.
+fn improved(mesh: &TaggedMesh, size: &Size, full: bool) -> TaggedMesh {
+    FULL_PASSES.with(|f| f.set(full));
+    let mut out = mesh.clone();
+    improve(&mut out, size);
+    FULL_PASSES.with(|f| f.set(false));
+    out
+}
+
+/// Whether two meshes are the same bit for bit.
+fn same_bits(a: &TaggedMesh, b: &TaggedMesh) -> bool {
+    let bits = |m: &TaggedMesh| -> Vec<[u64; 2]> {
+        m.vertices.iter().map(|v| v.map(f64::to_bits)).collect()
+    };
+    bits(a) == bits(b) && a.triangles == b.triangles && a.triangle_tags == b.triangle_tags
+}
+
+#[test]
+fn incremental_passes_equal_full_passes() {
+    // The passes after the first round score only what changed and take the rest from their
+    // last runs: the meshes are those of passes which score everything.
+    let (domain, size) = fixture();
+    let input = triangulate(&domain, &size).unwrap();
+    let (incremental, full) = (
+        improved(&input, &size, false),
+        improved(&input, &size, true),
+    );
+    assert!(same_bits(&incremental, &full), "the fixture differs");
+
+    let spec = LobuleSpec {
+        lobule_radius_um: 300.0,
+        rings: 0,
+        jitter: 0.0,
+        seed: 0,
+        centre: HoleSpec {
+            radius_um: 30.0,
+            tag: "centre".to_string(),
+        },
+        corner: HoleSpec {
+            radius_um: 25.0,
+            tag: "corner".to_string(),
+        },
+        outer_tag: "outer".to_string(),
+        area_tag: "area".to_string(),
+        size: LobuleSize {
+            wall_um: 5.0,
+            interior_um: 20.0,
+        },
+        zonation: ZonationSpec {
+            map: "zonation".to_string(),
+        },
+        axial: None,
+    };
+    let lobules = lobules::Lobules::new(&spec).unwrap();
+    let (domain, size) = (crate::lobule_domain(&lobules), crate::lobule_size(&lobules));
+    let input = triangulate(&domain, &size).unwrap();
+    let (incremental, full) = (
+        improved(&input, &size, false),
+        improved(&input, &size, true),
+    );
+    assert!(same_bits(&incremental, &full), "the lobule differs");
+}
+
+/// A frozen ring of eight vertices around three free vertices on the x axis at `x` (from the
+/// left), triangulated by hand, with the indices `labels` (a permutation of 8, 9 and 10); the
+/// size is 1 um. The edges between the free vertices are the only ones shorter than `SHORT`.
+fn chain(x: [f64; 3], labels: [u32; 3]) -> TaggedMesh {
+    let mut vertices = vec![
+        [-0.85, -0.45],
+        [0.1, -0.75],
+        [0.8, -0.75],
+        [1.65, -0.4],
+        [1.65, 0.4],
+        [0.8, 0.75],
+        [0.1, 0.75],
+        [-0.85, 0.45],
+        [0.0; 2],
+        [0.0; 2],
+        [0.0; 2],
+    ];
+    for (k, &l) in labels.iter().enumerate() {
+        vertices[l as usize] = [x[k], 0.0];
+    }
+    let [p, q, r] = labels;
+    let triangles = vec![
+        [7, 0, p],
+        [0, 1, p],
+        [p, 1, q],
+        [1, 2, q],
+        [q, 2, r],
+        [2, 3, r],
+        [r, 3, 4],
+        [r, 4, 5],
+        [q, r, 5],
+        [q, 5, 6],
+        [p, q, 6],
+        [p, 6, 7],
+    ];
+    tagged_mesh(vertices, triangles, &[0, 1, 2, 3, 4, 5, 6, 7])
+}
+
+#[test]
+fn a_collapse_skips_an_edge_which_an_earlier_one_lengthened() {
+    // The pass lists the free edges of 0.5 um (8, 9) and 0.68 um (9, 10). The first goes to its
+    // midpoint, which moves 9 to the origin: (9, 10) is 0.93 um then, no longer short, and is
+    // not collapsed, though a collapse of it to its midpoint would be accepted.
+    let mesh = chain([-0.25, 0.25, 0.93], [8, 9, 10]);
+    let size = unit_size();
+    let mut work = Work::new(&mesh, &size);
+    assert!(work.collapse_pass());
+    assert!(work.gone[8] && !work.gone[9] && !work.gone[10]);
+    assert_eq!(work.vertices[9], [0.0, 0.0]);
+    assert_eq!(work.vertices[10], [0.93, 0.0]);
+}
+
+#[test]
+fn collapses_take_the_shortest_edge_first() {
+    // The free edges (9, 10) of 0.5 um and (8, 9) of 0.68 um share 9: the shorter one goes first
+    // (both ends to its midpoint, onto 10), which removes 9, so that (8, 9) goes with it. In the
+    // order of the vertices, (8, 9) would go first.
+    let mesh = chain([-0.25, 0.25, 0.93], [10, 9, 8]);
+    let size = unit_size();
+    let mut work = Work::new(&mesh, &size);
+    assert!(work.collapse_pass());
+    assert!(!work.gone[8] && work.gone[9] && !work.gone[10]);
+    assert_eq!(work.vertices[8], [0.93, 0.0]);
+    assert_eq!(work.vertices[10], [0.0, 0.0]);
 }

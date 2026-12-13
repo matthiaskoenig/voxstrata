@@ -1,7 +1,23 @@
-//! What changed since a pass last looked: the vertices whose stars changed, so that the passes
-//! after the first round look at those only.
+//! What changed since a pass last looked: the vertices whose stars changed. A pass after the
+//! first round scores only the elements with such a vertex, and takes the others from the list
+//! of its last run: an element no vertex of which was touched is as it was then.
 
 use super::work::Work;
+
+#[cfg(test)]
+thread_local! {
+    /// Whether every pass scores every element (for the tests, which compare the meshes with and
+    /// without the lists of the last runs).
+    pub(super) static FULL_PASSES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the passes run in full (`FULL_PASSES`, in the tests only).
+pub(super) fn full_passes() -> bool {
+    #[cfg(test)]
+    return FULL_PASSES.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    false
+}
 
 impl Work<'_> {
     /// Marks the vertex `v` and its neighbours: their stars changed.
@@ -22,10 +38,17 @@ impl Work<'_> {
     }
 
     /// Starts a pass of the kind `kind` (0 split, 1 collapse, 2 quality): returns the number of
-    /// its last start, since which the touched vertices are those it looks at.
+    /// its last start, since which the touched vertices are those whose elements it scores
+    /// again (0, everything, at the first run).
     pub(super) fn start(&mut self, kind: usize) -> u64 {
         self.clock += 1;
-        std::mem::replace(&mut self.since[kind], self.clock)
+        let since = std::mem::replace(&mut self.since[kind], self.clock);
+        if full_passes() { 0 } else { since }
+    }
+
+    /// Whether the vertex `v` is live and untouched since the pass `since`.
+    pub(super) fn clean(&self, v: u32, since: u64) -> bool {
+        !self.gone[v as usize] && self.touched[v as usize] < since
     }
 
     /// The edges of the live triangles of the vertices touched in or after the pass `since`,

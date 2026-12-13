@@ -15,10 +15,12 @@
 //! 2. Collapses. The edges shorter than [`SHORT`] times the size with a free end, as they stand
 //!    at the start of the pass, shortest first (then in ascending order of their vertices), are
 //!    collapsed: both ends to the midpoint if both are free, else (or if that is not accepted)
-//!    a free end onto the other, the better of the two. A collapse which creates an edge longer
-//!    than [`LONG`] (which the next round would split again) is not applied. The midpoint keeps
-//!    the edges around both ends balanced, so that collapses go on until the mesh has the
-//!    density of the size field, not only until its shortest edges reach [`SHORT`].
+//!    a free end onto the other, the better of the two. An edge which an earlier collapse of the
+//!    pass removed, or lengthened to [`SHORT`] or more by moving an end, is left. A collapse
+//!    which creates an edge longer than [`LONG`] (which the next round would split again) is not
+//!    applied. The midpoint keeps the edges around both ends balanced, so that collapses go on
+//!    until the mesh has the density of the size field, not only until its shortest edges reach
+//!    [`SHORT`].
 //! 3. Smoothing. Every free vertex whose star changed since the pass last tried it, in the
 //!    order of their indices, moves towards the centroid of its neighbours if that raises the
 //!    mean SICN of its triangles by more than [`GAIN`], is accepted, and creates no edge longer
@@ -39,10 +41,14 @@
 //! improving operation, and the rounds and the budget bound the work): the quality bounds of
 //! `generate` rest on this step reaching them, which the quality sweeps of the tests check.
 //!
-//! After the first round, the split, collapse and quality passes look only at the elements with
-//! a vertex whose star changed since the pass last started, and the smoothing pass only at the
-//! vertices whose star changed since it last tried them: an element nothing touched meets the
-//! same refusal again. So the later rounds, which change little, cost little.
+//! The passes give the meshes of passes which score every element, at less cost. After the
+//! first round, the split, collapse and quality passes score only the elements with a vertex
+//! touched since the pass last started (a vertex which moved, a neighbour of one, or a vertex of
+//! a triangle which changed), and take the others from the list of their last run: an
+//! untouched element has the score it had then. Every element of the list is then tried in its
+//! turn, as a full pass would. The smoothing pass skips a vertex whose star (its triangles and
+//! its neighbours) did not change since it last tried it, which would fail again. So the later
+//! rounds, which change little, cost little.
 //!
 //! The vertices of the boundary, of the tagged edges and of the interfaces between area tags
 //! (frozen) never move nor go, and their edges are never split nor flipped, so every area keeps
@@ -94,19 +100,35 @@ impl Work<'_> {
     /// The split pass (see the module); returns whether it changed the mesh.
     fn split_pass(&mut self) -> bool {
         let since = self.start(0);
+        // The edges longer than `LONG`: those of the touched vertices scored now, the others
+        // as the last pass listed them (their ends have not moved since).
+        let mut long: Vec<[u32; 2]> = self
+            .edges_since(since)
+            .into_iter()
+            .filter(|&[a, b]| self.ratio(self.point(a), self.point(b)) > LONG)
+            .collect();
+        long.extend(
+            std::mem::take(&mut self.long)
+                .into_iter()
+                .filter(|&[a, b]| self.clean(a, since) && self.clean(b, since)),
+        );
+        long.sort_unstable();
         let mut changed = false;
-        for [a, b] in self.edges_since(since) {
-            if self.ratio(self.point(a), self.point(b)) > LONG && self.split(a, b) {
+        for &[a, b] in &long {
+            // A split moves no vertex: a listed edge which is still there is still long.
+            if self.split(a, b) {
                 changed = true;
             }
         }
+        self.long = long;
         changed
     }
 
     /// The collapse pass (see the module); returns whether it changed the mesh.
     fn collapse_pass(&mut self) -> bool {
         let since = self.start(1);
-        // The edges shorter than `SHORT` with a free end, shortest first, then by their ends.
+        // The edges shorter than `SHORT` with a free end, shortest first, then by their ends:
+        // those of the touched vertices scored now, the others as the last pass listed them.
         let mut short: Vec<(f64, [u32; 2])> = self
             .edges_since(since)
             .into_iter()
@@ -114,26 +136,36 @@ impl Work<'_> {
             .map(|[a, b]| (self.ratio(self.point(a), self.point(b)), [a, b]))
             .filter(|&(ratio, _)| ratio < SHORT)
             .collect();
+        short.extend(
+            std::mem::take(&mut self.short)
+                .into_iter()
+                .filter(|&(_, [a, b])| self.clean(a, since) && self.clean(b, since)),
+        );
         short.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
         let mut changed = false;
-        for (_, [a, b]) in short {
-            // An earlier collapse of the pass may have removed an end or the edge; it moves no
-            // vertex, so an edge which is still there keeps its length.
+        for &(_, [a, b]) in &short {
+            // An earlier collapse of the pass may have removed an end or the edge, or moved an
+            // end (to a midpoint), so that the edge is no longer short.
             if self.gone[a as usize] || self.gone[b as usize] || self.shared(a, b).is_empty() {
+                continue;
+            }
+            if self.ratio(self.point(a), self.point(b)) >= SHORT {
                 continue;
             }
             if self.collapse_short(a, b) {
                 changed = true;
             }
         }
+        self.short = short;
         changed
     }
 
     /// The smoothing pass (see the module); returns whether it changed the mesh.
     fn relax_pass(&mut self) -> bool {
+        let full = dirty::full_passes();
         let mut changed = false;
         for v in 0..self.vertices.len() {
-            if !self.stale[v] || self.gone[v] || self.frozen[v] {
+            if !(self.stale[v] || full) || self.gone[v] || self.frozen[v] {
                 continue;
             }
             self.stale[v] = false;
@@ -147,16 +179,25 @@ impl Work<'_> {
     /// The quality pass (see the module); returns whether it changed the mesh.
     fn quality_pass(&mut self) -> bool {
         let since = self.start(2);
-        // The vertices of the elements below `GOOD`, of those touched since the last pass.
+        // The vertices of the elements below `GOOD`: those of the elements with a touched vertex
+        // scored now, each once; of the others, a vertex the last pass started with which still
+        // has an element below `GOOD` (an untouched element is as it was then).
+        let mut triangles: Vec<usize> = if since == 0 {
+            (0..self.triangles.len())
+                .filter(|&t| self.alive[t])
+                .collect()
+        } else {
+            (0..self.vertices.len())
+                .filter(|&v| !self.gone[v] && self.touched[v] >= since)
+                .flat_map(|v| self.of[v].iter().copied())
+                .collect()
+        };
+        triangles.sort_unstable();
+        triangles.dedup();
         let mut queue: BTreeSet<u32> = BTreeSet::new();
-        for v in 0..self.vertices.len() {
-            if self.gone[v] || self.touched[v] < since {
-                continue;
-            }
-            for &t in &self.of[v] {
-                if self.score_of(self.triangles[t]) < GOOD {
-                    queue.extend(self.triangles[t]);
-                }
+        for t in triangles {
+            if self.score_of(self.triangles[t]) < GOOD {
+                queue.extend(self.triangles[t]);
             }
         }
         for [a, b] in self.edges_since(since) {
@@ -164,14 +205,17 @@ impl Work<'_> {
                 queue.extend([a, b]);
             }
         }
+        for v in std::mem::take(&mut self.poor) {
+            if !self.gone[v as usize] && !queue.contains(&v) && self.vertex_score(v) < GOOD {
+                queue.insert(v);
+            }
+        }
+        self.poor = queue.iter().copied().collect();
 
         let mut changed = false;
         let mut budget = BUDGET * queue.len();
         while let Some(v) = queue.pop_first() {
             if budget == 0 {
-                // The vertices left in the queue were not tried: the next pass looks again at
-                // everything touched since this one's start.
-                self.since[2] = since;
                 break;
             }
             if self.gone[v as usize] || self.vertex_score(v) >= GOOD {

@@ -1049,7 +1049,7 @@ fn fixture_mesh_is_stable() {
 }
 
 /// The hash of the fixture's mesh (x86_64 Linux).
-const FIXTURE_HASH: u64 = 0x8e7e6a266712446f;
+const FIXTURE_HASH: u64 = 0x55d3db61fae0abae;
 
 /// The vertices of the fixture's mesh by Mmg (`main`'s `generate`: its triangulation, `adapt`
 /// and its improvement), measured once on hu-gpu (x86_64 Linux, the native PETSc builds of

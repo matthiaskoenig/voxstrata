@@ -43,8 +43,15 @@ pub(super) struct Work<'a> {
     /// The number of the pass in which the star of each vertex last changed.
     pub(super) touched: Vec<u64>,
     /// The number of the pass of each kind (split, collapse, quality) when it last started: the
-    /// elements whose vertices are touched since are those it looks at again.
+    /// elements whose vertices are touched since are those it scores again.
     pub(super) since: [u64; 3],
+    /// The edges the last split pass listed (longer than `LONG`).
+    pub(super) long: Vec<[u32; 2]>,
+    /// The edges the last collapse pass listed (shorter than `SHORT`, with a free end), with
+    /// their lengths over the size.
+    pub(super) short: Vec<(f64, [u32; 2])>,
+    /// The vertices the last quality pass started with (of the elements below `GOOD`).
+    pub(super) poor: Vec<u32>,
     /// The live triangles of every vertex, sorted.
     pub(super) of: Vec<Vec<usize>>,
     pub(super) frozen: Vec<bool>,
@@ -102,6 +109,9 @@ impl<'a> Work<'a> {
             clock: 0,
             touched: vec![0; n],
             since: [0; 3],
+            long: Vec::new(),
+            short: Vec::new(),
+            poor: Vec::new(),
             of,
             frozen,
             frozen_edges,
