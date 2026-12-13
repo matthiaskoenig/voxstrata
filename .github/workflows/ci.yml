@@ -46,7 +46,7 @@ jobs:
         run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y ${{ matrix.mpi-packages }} pkg-config python3 cmake m4
       - name: Install Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-nextest
       - name: Install wasi-sdk
@@ -94,7 +94,7 @@ jobs:
         # manifests and locks, and the CARGO_* and RUST* environment). Saved by main only, when
         # the key is new: pull requests restore main's entries, and write none of their own into
         # the 10 GB of the repository's caches.
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ steps.deps-key.outputs.key }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -134,11 +134,11 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         id: cargo-about
         run: echo "version=$(scripts/licenses/notices.sh --cargo-about-version)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         if: matrix.os == 'ubuntu-24.04'
         with:
           tool: cargo-about@${{ steps.cargo-about.outputs.version }}
-      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: matrix.os == 'ubuntu-24.04'
       - name: Workflow lint
         # An invalid workflow (a YAML error, an unknown key or expression) runs no job; the
@@ -305,7 +305,7 @@ jobs:
           key: ${{ steps.deps-key.outputs.sbmlsim-js }}
       - name: Cache the Cargo registry
         # Saved by main only, as in the job check.
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ steps.deps-key.outputs.native }}
           cache-targets: false

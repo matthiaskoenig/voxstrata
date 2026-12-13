@@ -1,0 +1,12 @@
+# The actions of the workflows, kept current: the third-party ones are pinned by commit SHA with
+# their version in a comment (`uses: owner/action@<sha> # vX.Y.Z`), which Dependabot updates
+# together. One pull request a week for all of them.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

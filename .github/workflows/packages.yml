@@ -53,13 +53,13 @@ jobs:
           cache-dependency-path: |
             crates/contracts/npm/package-lock.json
             wasm/js/package-lock.json
-      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Version of cargo-about
         # The version scripts/licenses/notices.sh pins: build.sh writes the third-party notice of
         # @voxstrata/wasm with it.
         id: cargo-about
         run: echo "version=$(scripts/licenses/notices.sh --cargo-about-version)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-about@${{ steps.cargo-about.outputs.version }}
       - name: Install wasi-sdk
@@ -125,7 +125,7 @@ jobs:
           key: ${{ steps.deps-key.outputs.sbmlsim-js }}
       - name: Cache the Cargo registry
         # Saved by main only, as in ci.yml.
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ steps.deps-key.outputs.native }}
           cache-targets: false
