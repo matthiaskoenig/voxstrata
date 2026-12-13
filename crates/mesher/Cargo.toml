@@ -18,5 +18,7 @@ spade.workspace = true
 thiserror = "2"
 
 [dev-dependencies]
+# For the example `mesh2d_compare`, which builds the domains of scenes as `voxstrata` does.
+mesh = { path = "../mesh" }
 serde_json = "1"
 test-support = { path = "../test-support" }

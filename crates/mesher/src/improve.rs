@@ -37,7 +37,8 @@
 //! frozen vertices is split like any other. Every pass visits the edges and vertices in the order
 //! of their indices, so the result is deterministic.
 
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::tagged::{canonical_triangle, twice_area};
 use crate::{Size, TaggedMesh};
@@ -113,6 +114,10 @@ fn ratio_score(ratio: f64) -> f64 {
 /// every vertex; splits append vertices and triangles.
 struct Work<'a> {
     size: &'a Size,
+    /// The size at the points where it was evaluated, by the bits of their coordinates: the
+    /// passes measure the same edges again and again, and an evaluation of the size field (its
+    /// walls, its gap caps) costs far more than a lookup. Only looked up, never iterated.
+    sizes: RefCell<HashMap<[u64; 2], f64>>,
     vertices: Vec<[f64; 2]>,
     triangles: Vec<[u32; 3]>,
     /// The area tag of every triangle.
@@ -134,7 +139,12 @@ impl Work<'_> {
     /// The length of the edge `a`, `b` over the size at its midpoint.
     fn ratio(&self, a: [f64; 2], b: [f64; 2]) -> f64 {
         let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-        (b[0] - a[0]).hypot(b[1] - a[1]) / self.size.at(mid)
+        let h = *self
+            .sizes
+            .borrow_mut()
+            .entry(mid.map(f64::to_bits))
+            .or_insert_with(|| self.size.at(mid));
+        (b[0] - a[0]).hypot(b[1] - a[1]) / h
     }
 
     fn edge_score(&self, a: [f64; 2], b: [f64; 2]) -> f64 {
@@ -529,8 +539,17 @@ impl Work<'_> {
     }
 }
 
-/// Improves `mesh` towards the size field and the quality bounds (see the module).
-pub(crate) fn improve(mesh: &mut TaggedMesh, size: &Size) {
+/// Improves `mesh` towards `size` and the quality bounds, in place: rounds of splits of the free
+/// edges longer than `sqrt(2)` times the size, collapses of those shorter than `1 / sqrt(2)` times
+/// it, and smoothing, collapses and flips around the elements near the bounds (an angle of 20
+/// degrees, a SICN of 0.4, edge ratios within [0.4, 2.0]), until a round changes nothing or for
+/// at most 8 rounds. An operation is applied only if the worst of the elements it changes gets no
+/// worse or stays within the bounds. The vertices and edges of the boundary, of the tagged edges
+/// and of the interfaces between area tags stay as they are, so every area keeps its polygons
+/// and every tagged edge its sub-edges. Deterministic: every pass visits the edges and vertices
+/// in the order of their indices. `mesh` should be valid ([`TaggedMesh::validate`]), as the
+/// result of [`triangulate`](crate::triangulate) is.
+pub fn improve(mesh: &mut TaggedMesh, size: &Size) {
     let n = mesh.vertices.len();
     // The edges with their triangles, sorted: boundary edges, interfaces and tagged edges are
     // frozen, and so are their ends.
@@ -566,6 +585,7 @@ pub(crate) fn improve(mesh: &mut TaggedMesh, size: &Size) {
     }
     let mut work = Work {
         size,
+        sizes: RefCell::new(HashMap::new()),
         vertices: mesh.vertices.clone(),
         triangles: mesh.triangles.clone(),
         tags: mesh.triangle_tags.clone(),
