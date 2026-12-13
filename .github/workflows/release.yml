@@ -17,12 +17,14 @@ name: release
 #   (LGPL-3.0) in voxstrata.wasm with the patches, the build scripts and how to build
 #   voxstrata.wasm again with a changed Mmg, which the package's notice names;
 # - release: the two package tarballs, the showcase archive and the sources archive, each with
-#   its .sha256, on the GitHub release of the tag (a prerelease for an -rc.N);
+#   its .sha256, on the GitHub release of the tag (a prerelease for an -rc.N), with release notes
+#   GitHub generates from the changes since the last release;
 # - npm: both packages on npm with provenance, under the dist-tag of versions.py npm-tag (next for
 #   a prerelease, latest otherwise), through npm's trusted publishing: no token, the OIDC identity
 #   of this workflow, which each package's trusted publisher on npmjs.com names (the repository
-#   matthiaskoenig/voxstrata, the workflow release.yml). A version npm has already (a package's
-#   first publish, which is by hand) is skipped with a notice.
+#   matthiaskoenig/voxstrata, the workflow release.yml). The tarballs come from the GitHub release,
+#   checked against its .sha256 files. A version npm has already (a package's first publish, which
+#   is by hand) is skipped with a notice.
 on:
   push:
     tags: ["v*"]
@@ -255,6 +257,7 @@ jobs:
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           prerelease: ${{ contains(github.ref_name, '-rc.') }}
+          generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
             assets/voxstrata-contract-*.tgz
@@ -268,9 +271,11 @@ jobs:
 
   npm:
     # Both packages on npm by trusted publishing (OIDC: id-token, no token in the secrets), npm
-    # 11.5.1 or newer, with provenance, under the dist-tag of versions.py npm-tag. A version npm
-    # has already is skipped with a notice: a package's first publish is by hand (npm's trusted
-    # publisher is set on a package which exists), and a rerun of this job publishes what is left.
+    # 11.5.1 or newer, with provenance, under the dist-tag of versions.py npm-tag. The tarballs
+    # are those of the GitHub release, checked against its .sha256 files: exactly the released
+    # bytes, however long after the release a rerun comes. A version npm has already is skipped
+    # with a notice: a package's first publish is by hand (npm's trusted publisher is set on a
+    # package which exists), and a rerun of this job publishes what is left.
     name: npm
     needs: release
     runs-on: ubuntu-24.04
@@ -292,10 +297,20 @@ jobs:
         run: |
           npm install --global --no-audit --no-fund npm@11.21.3
           npm --version
-      - uses: actions/download-artifact@v7
-        with:
-          name: packages
-          path: packages
+      - name: The tarballs of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          files=()
+          for name in contract wasm; do
+            files+=("voxstrata-$name-${TAG#v}.tgz" "voxstrata-$name-${TAG#v}.tgz.sha256")
+          done
+          patterns=()
+          for file in "${files[@]}"; do patterns+=(--pattern "$file"); done
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir packages "${patterns[@]}"
+          cd packages
+          sha256sum --check --strict ./*.sha256
       - name: Publish
         env:
           TAG: ${{ github.ref_name }}
@@ -303,7 +318,7 @@ jobs:
           version="${TAG#v}"
           dist_tag="$(python3 scripts/release/versions.py npm-tag "$version")"
           for tgz in "packages/voxstrata-contract-$version.tgz" "packages/voxstrata-wasm-$version.tgz"; do
-            [[ -f "$tgz" ]] || { echo "::error::$tgz: missing from the artifact packages"; exit 1; }
+            [[ -f "$tgz" ]] || { echo "::error::$tgz: missing from the release"; exit 1; }
             read -r name packed < <(tar -xOzf "$tgz" package/package.json |
               node -e 'const p = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log(p.name, p.version)')
             [[ "$packed" == "$version" ]] ||
