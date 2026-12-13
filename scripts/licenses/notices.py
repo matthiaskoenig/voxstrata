@@ -42,7 +42,7 @@ Exit 1, naming what fails, when:
   fall back to its scan of the crate (a changed file, a new version);
 - the crates' sbmlsim-core is not SBMLSIM_CORE_KERNEL_REV, or its Rust toolchain not ours;
 - the crates of a module hold sbmlsim-core's engine (sbmlsim-csolvers, sbmlsim-host or
-  sbmlsim-batch), which voids the MIT clarification of sbmlsim-fit and sbmlsim-petab;
+  sbmlsim-batch), whose C libraries (SUNDIALS, AMD) the notice has no entry for;
 - the `license` of wasm/js/package.json is not an AND of exactly the licenses the notice names;
 - the preamble names a model which scripts/licenses/models.txt does not hold.
 Exit 2 on usage errors, and without cargo, rustc, or cargo-about at its pinned version (the
