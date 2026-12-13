@@ -8,15 +8,16 @@
 //! [--precision single|double] [--axes x,y] [--cards 2,3,4,5] [--blocks AXIS:CARDS:K,..]
 //! [--end S] [--dense S] [--every N] [--steps K,..] [--csv PATH]`. Assembles the study's problem,
 //! solves its perfusion on the device (in the precision, as a run in it does), builds the plan
-//! of its first field with the study's step and steps it from time 0 to `--end` (the study's end
-//! by default) on the CPU in the precision. The partitions are each axis with each number of
-//! cards (`K = 1`) and the `--blocks` ones; a step is measured where it starts before `--dense`
-//! s, or is every `--every`-th, or is listed in `--steps` (0 from the first), and each partition
-//! then takes its passes from the step's start. It prints per partition the passes over the
-//! measured steps (min, mean, max and the times of the steps of the most), the same for a stop
-//! after the first pass whose largest relative change of a cut value is below `2^-24`, and the
-//! changes pass by pass of the step of the most passes; `--csv` writes a line per measured step
-//! and partition. The partitions of a step are counted together on the threads of the pool.
+//! of its first field's phase and the field's lane at the study's step (a batch of one lane) and
+//! steps it from time 0 to `--end` (the study's end by default) on the CPU in the precision. The
+//! partitions are each axis with each number of cards (`K = 1`) and the `--blocks` ones; a step
+//! is measured where it starts before `--dense` s, or is every `--every`-th, or is listed in
+//! `--steps` (0 from the first), and each partition then takes its passes from the step's start.
+//! It prints per partition the passes over the measured steps (min, mean, max and the times of
+//! the steps of the most), the same for a stop after the first pass whose largest relative change
+//! of a cut value is below `2^-24`, and the changes pass by pass of the step of the most passes;
+//! `--csv` writes a line per measured step and partition. The partitions of a step are counted
+//! together on the threads of the pool.
 
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -30,7 +31,8 @@ use vessels::VesselTrees;
 use voxel::partition::emulate::{PartedSweep, PassScratch, StepPasses};
 use voxel::partition::{Axis, Partition, layer_weights};
 use voxel::perfusion;
-use voxel::transport::TransportPlan;
+use voxel::transport::PhasePlan;
+use voxel::transport::batch::Lanes;
 use voxel::{CudaDevice, Device, PerfusionProblem, VoxelError};
 
 /// The perfusion's relative tolerance, a run's.
@@ -226,9 +228,9 @@ fn run(args: Vec<String>) -> Result<(), String> {
         let problem = PerfusionProblem::assemble(&spec, &perfusion_spec, &raw).map_err(error)?;
         drop(raw);
         let flow = perfusion::solve(&problem, &device, args.precision, RTOL).map_err(error)?;
-        let plan = TransportPlan::new(&problem, &flow, field, &options)
-            .and_then(|p| p.with_step(dt))
-            .map_err(error)?;
+        let plan = PhasePlan::new(&problem, &flow, field.advection).map_err(error)?;
+        let plan = std::sync::Arc::new(plan);
+        let lanes = Lanes::of(&problem, &[field], &options, dt).map_err(error)?;
         drop(flow);
         let dims = problem.grid.dims;
         let mut partitions = Vec::new();
@@ -243,9 +245,13 @@ fn run(args: Vec<String>) -> Result<(), String> {
             partitions.push(Partition::new(dims, a, cards, k, &weights).map_err(error)?);
         }
         let whole_partition = Partition::whole(dims);
-        let whole = PartedSweep::new(&plan, &whole_partition, args.precision).map_err(error)?;
+        let emulated = |p: &Partition| {
+            let (plan, lanes) = (std::sync::Arc::clone(&plan), lanes.clone());
+            PartedSweep::new(plan, lanes, p, args.precision)
+        };
+        let whole = emulated(&whole_partition).map_err(error)?;
         let sweeps: Vec<PartedSweep> = (partitions.iter())
-            .map(|p| PartedSweep::new(&plan, p, args.precision))
+            .map(emulated)
             .collect::<Result<_, _>>()
             .map_err(error)?;
         let name = |p: &Partition| format!("{} {} {}", p.axis().letter(), p.cards(), p.blocks());
@@ -267,7 +273,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         };
         // A scratch per partition: the partitions of a step are counted together on the pool.
         let mut scratches: Vec<PassScratch> = (sweeps.iter())
-            .map(|s| PassScratch::new(s.slots(), plan.order().depth()))
+            .map(|s| PassScratch::new(s.slots(), s.lanes(), plan.order().depth()))
             .collect();
         let mut records: Vec<Record> = partitions.iter().map(|_| Record::default()).collect();
         let mut state = whole.initial();

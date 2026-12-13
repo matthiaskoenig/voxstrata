@@ -374,8 +374,8 @@ three; the first trace of a page also compiles its shader, 0.6 s).
 
 The voxel viewer's page offers two runs of the bile study made on one RTX 4090 of hu-gpu, beside
 the run the site's build makes on the CI runner's CPU (set 10 at 1000 um over its first 600 s,
-on 2 threads, its timing in its **About this run**). Each is the release build of `308f3c98`,
-after the rename to voxstrata (`voxstrata run <study> --out <name> --device cuda --threads 32`,
+on 2 threads, its timing in its **About this run**). Each is the release build of `4833f8f0`,
+the batched transport, whose record holds the runtimes per batch (`voxstrata run <study> --out <name> --device cuda --threads 32`,
 the one card by `CUDA_VISIBLE_DEVICES`), on the study `scripts/slurm/derive_study.py` makes of
 the bile study at 500 um (`--voxel-um 500`; set 1000 with `--vessels <the set's directory>`), its
 output times and images trimmed so that the store fits the 200 MB a store of the site may take: an
@@ -391,8 +391,8 @@ and 1800 s:
 
 | Name | What | Voxels | Store | Wall time | Setup | Perfusion, bile | Transport | Cells | Observation | Output | GPU | Precision | Date | Commit |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `bile-500um` | Set 10 at 500 um, 31 output times | 1 600 000 (200 x 200 x 40) | 158 MB | 1 min 17 s | 1.0 s | 0.2 s | 1 min 13 s (10.1 ms a step) | 0.2 s | 1.4 s | 1.1 s | RTX 4090 | single | 2026-12-12 | `308f3c98` |
-| `bile-set1000-500um` | Set 1000 at 500 um, 31 output times | 1 600 000 (200 x 200 x 40) | 162 MB | 1 min 27 s | 0.9 s | 0.4 s | 1 min 22 s (11.4 ms a step) | 0.2 s | 1.6 s | 1.2 s | RTX 4090 | single | 2026-12-12 | `308f3c98` |
+| `bile-500um` | Set 10 at 500 um, 31 output times | 1 600 000 (200 x 200 x 40) | 158 MB | 1 min 16 s | 0.7 s | 0.1 s | 1 min 12 s (10.0 ms a step) | 0.2 s | 1.4 s | 1.2 s | RTX 4090 | single | 2026-12-13 | `4833f8f0` |
+| `bile-set1000-500um` | Set 1000 at 500 um, 31 output times | 1 600 000 (200 x 200 x 40) | 162 MB | 1 min 26 s | 0.7 s | 0.3 s | 1 min 22 s (11.3 ms a step) | 0.2 s | 1.5 s | 1.3 s | RTX 4090 | single | 2026-12-13 | `4833f8f0` |
 
 The wall time, the phases (`summary.json`), the GPU and the precision are those of the store's
 record ([About this run](#the-voxel-viewer)); the store is `du -sb result.zarr`. A step of the
@@ -1178,8 +1178,8 @@ page's own example (the site's build makes that one); its shards are read by ran
 release=https://github.com/matthiaskoenig/voxstrata/releases/download
 runs=()
 for name in bile-500um bile-set1000-500um; do
-  curl -fLO "$release/example-voxel-$name-308f3c9/voxel-$name-308f3c9.result.zarr.tar"
-  mkdir -p "/tmp/$name" && tar -xf "voxel-$name-308f3c9.result.zarr.tar" -C "/tmp/$name"
+  curl -fLO "$release/example-voxel-$name-4833f8f/voxel-$name-4833f8f.result.zarr.tar"
+  mkdir -p "/tmp/$name" && tar -xf "voxel-$name-4833f8f.result.zarr.tar" -C "/tmp/$name"
   runs+=("$name=/tmp/$name/result.zarr")
 done
 scripts/viewer/bundle.sh target/viewer voxel /tmp/bile-500um/result.zarr "${runs[@]}"

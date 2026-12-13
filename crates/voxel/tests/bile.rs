@@ -13,7 +13,8 @@ use voxel::partition::Axis;
 use voxel::perfusion::{PerfusionSolution, VolumeSource};
 use voxel::run::{DeviceChoice, RunOptions, run};
 use voxel::store::RESULT_STORE;
-use voxel::transport::{Transport, TransportPlan};
+use voxel::transport::Transport;
+use voxel::transport::batch::Lanes;
 use zarrs::array::Array;
 use zarrs::filesystem::FilesystemStore;
 
@@ -23,7 +24,7 @@ use common::bile::{
     ONE, bile_field, bile_study, on_threads, root_flow, set_10_bile, set_10_phases, solve,
 };
 use common::sweep::{cut, results};
-use common::transport::balance;
+use common::transport::{Batch, balance, batch_at, cpu_transport, parts_transport, storage_of};
 
 /// Whether the bit of voxel `v` is set in `bits` (a bit per voxel, `v % 64` of word `v / 64`).
 fn bit(bits: &[u64], v: usize) -> bool {
@@ -526,22 +527,20 @@ fn curve_times() -> impl Iterator<Item = f64> {
 }
 
 /// The bile field `field` of set 10 at `voxel_um` planned on the bile's problem with the default
-/// secretion and its solve, at the step [`BILE_DT`]: the problems, the bile's solve and the plan.
-fn bile_plan(voxel_um: f64, field: &FieldSpec) -> (Phases, PerfusionSolution, TransportPlan) {
+/// secretion and its solve, at the step [`BILE_DT`]: the problems, the bile's solve and the field
+/// as a batch of one lane.
+fn bile_plan(voxel_um: f64, field: &FieldSpec) -> (Phases, PerfusionSolution, Batch) {
     let (_, _, bile, _) = set_10_bile(voxel_um);
     let phases = set_10_phases(voxel_um, bile.secretion_per_s);
     let flow = solve("bile", &phases.bile, &ONE, Precision::Double);
-    let plan = on_threads(1, || {
-        TransportPlan::new(&phases.bile, &flow, field, &VoxelOptions::default())
-            .and_then(|plan| plan.with_step(BILE_DT))
-    })
-    .unwrap();
-    (phases, flow, plan)
+    let options = VoxelOptions::default();
+    let batch = batch_at(&phases.bile, &flow, &[field], &options, BILE_DT);
+    (phases, flow, batch)
 }
 
 /// The amount of `transport` in its phase's tissue and its lumen.
 fn amount(transport: &Transport) -> f64 {
-    let amounts = transport.amounts().unwrap();
+    let amounts = transport.amounts(0).unwrap();
     amounts.tissue + amounts.lumen
 }
 
@@ -552,8 +551,11 @@ fn a_bile_field_leaves_through_the_biliary_root_and_balances() {
     // every curve time; its storage is the bile's share of the tissue; the balance closes to
     // 1e-12 throughout.
     let field = bile_field(1.0);
-    let (phases, _, plan) = bile_plan(1000.0, &field);
-    let tags: Vec<&str> = plan.boundaries().iter().map(|b| b.tag.as_str()).collect();
+    let (phases, _, batch) = bile_plan(1000.0, &field);
+    let (plan, lanes) = &batch;
+    let tags: Vec<&str> = (lanes.lanes[0].boundaries.iter())
+        .map(|b| b.tag.as_str())
+        .collect();
     assert_eq!(tags, ["B_root"]);
     let (_, _, bile, _) = set_10_bile(1000.0);
     let grid = phases.bile.grid;
@@ -561,18 +563,18 @@ fn a_bile_field_leaves_through_the_biliary_root_and_balances() {
     let v = (0..grid.len()).find(|&v| tissue[v] > 0.0).unwrap();
     let c = plan.cell_of_voxel(v).unwrap();
     let expected = bile.fraction * f64::from(tissue[v]) * grid.voxel_um.powi(3);
-    assert_eq!(plan.storage()[c].to_bits(), expected.to_bits());
+    assert_eq!(storage_of(&batch)[c].to_bits(), expected.to_bits());
     assert_eq!(
         plan.cells() - plan.tissue_cells(),
         phases.bile.graph.nodes.len()
     );
 
-    let mut transport = Transport::new(plan, 1).unwrap();
+    let mut transport = cpu_transport(batch, 1).unwrap();
     let start = amount(&transport);
     let mut excreted = 0.0;
     for t in curve_times() {
         transport.advance(t).unwrap();
-        let totals = transport.boundary().unwrap();
+        let totals = transport.boundary(0).unwrap();
         let residual = balance(&transport, start);
         eprintln!(
             "{t} s: amount {:.6e}, excreted {:.6e} mM um^3, residual {residual:.3e}",
@@ -590,12 +592,12 @@ fn a_bile_field_leaves_through_the_biliary_root_and_balances() {
 fn agent_free_secretion_dilutes_the_bile() {
     // The secreted water carries no agent: the bile at 1 mM never rises above it, no voxel or
     // node falls below 0, and the amount falls at every curve time.
-    let (_, _, plan) = bile_plan(1000.0, &bile_field(1.0));
-    let mut transport = Transport::new(plan, 1).unwrap();
+    let (_, _, batch) = bile_plan(1000.0, &bile_field(1.0));
+    let mut transport = cpu_transport(batch, 1).unwrap();
     let mut before = amount(&transport);
     for t in curve_times() {
         transport.advance(t).unwrap();
-        let state = transport.state().unwrap();
+        let state = transport.state(0).unwrap();
         let highest = state.iter().copied().fold(f64::MIN, f64::max);
         let lowest = state.iter().copied().fold(f64::MAX, f64::min);
         let now = amount(&transport);
@@ -621,14 +623,11 @@ fn a_blood_field_with_the_sink_still_balances_to_1e_12() {
     );
     assert!(flow.volume_source.is_some());
     let field = blood_field();
-    let plan = on_threads(1, || {
-        TransportPlan::new(&phases.blood, &flow, &field, &VoxelOptions::default())
-            .and_then(|plan| plan.with_step(BILE_DT))
-    })
-    .unwrap();
-    assert!(plan.source().iter().all(|&q| q <= 0.0));
-    assert!(plan.source().iter().any(|&q| q < 0.0));
-    let mut transport = Transport::new(plan, 1).unwrap();
+    let options = VoxelOptions::default();
+    let batch = batch_at(&phases.blood, &flow, &[&field], &options, BILE_DT);
+    assert!(batch.0.source().iter().all(|&q| q <= 0.0));
+    assert!(batch.0.source().iter().any(|&q| q < 0.0));
+    let mut transport = cpu_transport(batch, 1).unwrap();
     let start = amount(&transport);
     for t in curve_times() {
         transport.advance(t).unwrap();
@@ -656,16 +655,14 @@ fn a_field_is_planned_on_the_problem_of_its_phase() {
     let (_, _, bile, _) = set_10_bile(1000.0);
     let phases = set_10_phases(1000.0, bile.secretion_per_s);
     let options = VoxelOptions::default();
-    let blood_flow = solve("blood", &phases.blood, &ONE, Precision::Double);
-    let bile_flow = solve("bile", &phases.bile, &ONE, Precision::Double);
-    let error = TransportPlan::new(&phases.blood, &blood_flow, &bile_field(1.0), &options)
+    let error = Lanes::of(&phases.blood, &[&bile_field(1.0)], &options, BILE_DT)
         .unwrap_err()
         .to_string();
     assert_eq!(
         error,
         "field 'ged_bile' of the bile phase: planned on the problem of the blood phase"
     );
-    let error = TransportPlan::new(&phases.bile, &bile_flow, &blood_field(), &options)
+    let error = Lanes::of(&phases.bile, &[&blood_field()], &options, BILE_DT)
         .unwrap_err()
         .to_string();
     assert_eq!(
@@ -679,7 +676,7 @@ fn the_partitioned_cpu_sweep_of_a_bile_field_equals_the_whole_bit_for_bit() {
     // The bile field of set 10 at 400 um (50 voxels along z, room for 2 parts of whole groups of
     // 16) at 1 mM over 20 steps of 1 s, on the whole grid and cut into 3 cards along x and 2
     // along z: the state, the amounts and the boundary's totals bit for bit.
-    let (phases, _, plan) = bile_plan(400.0, &bile_field(1.0));
+    let (phases, _, batch) = bile_plan(400.0, &bile_field(1.0));
     let steps = 20;
     let run = |mut transport: Transport| {
         for k in 1..=steps {
@@ -688,10 +685,10 @@ fn the_partitioned_cpu_sweep_of_a_bile_field_equals_the_whole_bit_for_bit() {
         results(&transport)
     };
     on_threads(PARTS_THREADS, || {
-        let whole = run(Transport::new(plan.clone(), PARTS_THREADS).unwrap());
+        let whole = run(cpu_transport(batch.clone(), PARTS_THREADS).unwrap());
         for (axis, cards) in [(Axis::X, 3), (Axis::Z, 2)] {
             let partition = cut(&phases.bile, axis, cards, 1);
-            let parted = Transport::on_parts(plan.clone(), &partition, PARTS_THREADS).unwrap();
+            let parted = parts_transport(batch.clone(), &partition, PARTS_THREADS).unwrap();
             assert!(
                 run(parted) == whole,
                 "{cards} cards along {}: not the whole grid's bits",
@@ -798,9 +795,21 @@ fn a_bile_study_runs_on_the_cpu_with_the_excreted_amount_and_the_fluid_balance()
     assert_eq!(phases, [("ged", Phase::Blood), ("ged_bile", Phase::Bile)]);
     for t in &summary.transport {
         assert!(t.residual <= 1e-12, "{}: {}", t.field, t.residual);
-        // Each phase's sweep with its trees apart: the blood's arterial and portal nodes, the
-        // tissue, its venous nodes; the bile's tissue, then its biliary nodes.
-        assert_eq!(t.order, VoxelSweepOrder::TreesApart, "{}", t.field);
+    }
+    // A batch per phase, each phase's sweep with its trees apart: the blood's arterial and portal
+    // nodes, the tissue, its venous nodes; the bile's tissue, then its biliary nodes.
+    let batches: Vec<(&[String], Phase)> = (summary.transport_batches.iter())
+        .map(|b| (&b.fields[..], b.phase))
+        .collect();
+    assert_eq!(
+        batches,
+        [
+            (&["ged".to_string()][..], Phase::Blood),
+            (&["ged_bile".to_string()][..], Phase::Bile)
+        ]
+    );
+    for b in &summary.transport_batches {
+        assert_eq!(b.order, VoxelSweepOrder::TreesApart, "{:?}", b.fields);
     }
     assert!(summary.phases.bile > 0.0);
 

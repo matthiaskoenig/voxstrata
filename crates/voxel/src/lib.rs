@@ -42,4 +42,6 @@ pub use fractions::Fractions;
 pub use graph::{Edge, GraphTerminal, Node, Root, VesselGraph};
 pub use grid::Grid;
 pub use problem::PerfusionProblem;
+#[doc(hidden)]
+pub use transport::batch::{BatchLimits, BatchLimitsGuard, set_batch_limits};
 pub use wells::{Well, WellSizes, Wells};

@@ -3,7 +3,7 @@
 //!
 //! Usage: `sweep_depth --study PATH [--voxel-um UM] [--device cpu|cuda] [--threads N]`. Assembles
 //! the study's problem (its scene's voxels at `UM` um where given), solves its perfusion on the
-//! device (the CPU's threads `N`, all by default), builds the transport plan of its first field
+//! device (the CPU's threads `N`, all by default), builds the plan of its first field's phase
 //! with its sweep order on the host, and prints the cells, `D`, the largest and the median
 //! wavefront, the time the order took within the plan's (its sort and its depth pass), and the
 //! longest upwind path into a deepest cell: its tissue cells and nodes, and its runs of either.
@@ -15,7 +15,7 @@ use std::time::Instant;
 use contracts::{MeshSource, Scene, Study};
 use vessels::VesselTrees;
 use voxel::perfusion::{self, PerfusionSolution};
-use voxel::transport::{SweepOrder, TransportPlan};
+use voxel::transport::{PhasePlan, SweepOrder};
 use voxel::{CudaDevice, Device, PerfusionProblem};
 
 /// The perfusion's relative tolerance, a run's.
@@ -120,7 +120,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         let solved = solving.elapsed().as_secs_f64();
         let planning = Instant::now();
         // The plan builds the order at its end.
-        let plan = TransportPlan::new(&problem, &flow, field, &options).map_err(error)?;
+        let plan = PhasePlan::new(&problem, &flow, field.advection).map_err(error)?;
         let planned = planning.elapsed().as_secs_f64();
         let order = plan.order();
         let times = order.times();
@@ -176,7 +176,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
 fn longest_path(
     problem: &PerfusionProblem,
     flow: &PerfusionSolution,
-    plan: &TransportPlan,
+    plan: &PhasePlan,
     order: &SweepOrder,
 ) -> Vec<usize> {
     let Some(last) = order.depth().checked_sub(1) else {

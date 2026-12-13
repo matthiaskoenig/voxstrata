@@ -2312,7 +2312,7 @@ fn voxel_beads_study(dir: &Path, voxel_um: f64) -> PathBuf {
 
 /// A voxel study runs on the voxel engine, before and without PETSc: PETSc's options name a file
 /// that does not exist, which would fail its initialization. The run writes `summary.json` of
-/// `voxel-summary/2` and the store `result/5`; the device is the one asked for.
+/// `voxel-summary/3` and the store `result/5`; the device is the one asked for.
 #[test]
 fn voxel_study_runs_without_petsc_and_writes_result_5() {
     let dir = scratch("voxel_study_runs_without_petsc_and_writes_result_5");
@@ -2334,10 +2334,11 @@ fn voxel_study_runs_without_petsc_and_writes_result_5() {
         "{}",
         run.stdout
     );
-    // The engine runs the whole study: no line names parts it does not run; a line per field
-    // tells of its transport.
+    // The engine runs the whole study: no line names parts it does not run; a line per batch and
+    // a line per field tell of its transport.
     assert!(!run.stderr.contains("does not run"), "{}", run.stderr);
-    assert!(run.stdout.contains("transport of ged: "), "{}", run.stdout);
+    assert!(run.stdout.contains("transport of ged ("), "{}", run.stdout);
+    assert!(run.stdout.contains("\nfield ged: "), "{}", run.stdout);
     // A line on stderr at the start of each phase, and from the transport at each output time,
     // in their order: where the run is, and how long it has left.
     let progress: Vec<&str> = (run.stderr.lines())
@@ -2376,7 +2377,7 @@ fn voxel_study_runs_without_petsc_and_writes_result_5() {
     let summary: Value = serde_json::from_str(&text).unwrap();
     let schema: Value = serde_json::from_str(
         &std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/voxel-summary-2.schema.json"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/voxel-summary-3.schema.json"),
         )
         .unwrap(),
     )
@@ -2388,7 +2389,7 @@ fn voxel_study_runs_without_petsc_and_writes_result_5() {
         .collect();
     assert!(errors.is_empty(), "{errors:?}\n{summary}");
     let parsed: contracts::VoxelSummary = serde_json::from_str(&text).unwrap();
-    assert_eq!(parsed.version, "voxel-summary/2");
+    assert_eq!(parsed.version, "voxel-summary/3");
     assert_eq!(parsed.device.used, contracts::VoxelDevice::Cpu);
     assert_eq!(parsed.device.requested, contracts::DeviceChoice::Cpu);
     assert_eq!(parsed.grid.dims, [100, 100, 20]);
@@ -2808,7 +2809,7 @@ fn voxel_run_writes_fields_at_every_output_time() {
     run_args.extend(["--device".to_string(), "cpu".to_string()]);
     let run = voxstrata(&run_args);
     assert_success(&run);
-    assert!(run.stdout.contains("transport of ged: "), "{}", run.stdout);
+    assert!(run.stdout.contains("transport of ged ("), "{}", run.stdout);
 
     let (shape, values) = zarr_array::<f32>(&out, "/fields/ged/0");
     assert_eq!(shape, [3, 20, 100, 100]);
@@ -2847,12 +2848,16 @@ fn voxel_run_writes_fields_at_every_output_time() {
 
     let summary: contracts::VoxelSummary =
         serde_json::from_str(&std::fs::read_to_string(out.join("summary.json")).unwrap()).unwrap();
-    let [transport] = summary.transport.as_slice() else {
+    let ([transport], [batch]) = (
+        summary.transport.as_slice(),
+        summary.transport_batches.as_slice(),
+    ) else {
         panic!("one field: {:?}", summary.transport);
     };
     assert_eq!(transport.field, "ged");
+    assert_eq!(batch.fields, ["ged"]);
     // The shipped step, 0.25 s, to 30 s.
-    assert_eq!((transport.dt, transport.steps), (0.25, 120));
+    assert_eq!((batch.dt, batch.steps), (0.25, 120));
     // Set 10's field hardly diffuses at the step: Jacobi, in a few iterations.
     let diffusion = transport.diffusion.expect("ged diffuses");
     assert_eq!(
@@ -2971,10 +2976,11 @@ fn totals_close_the_balance() {
     assert!(lumen[pieces as usize..].iter().any(|&u| u > 0.0));
 }
 
-/// The summary reports a field's transport as the implicit sweep and the implicit diffusion ran
-/// it: the step (the study's `time.dt`), the steps, the diffusion, the depth of the sweep, its
-/// order (the beads' tissue alone, `trees_apart`) and its Courant number; the stdout line tells
-/// the same. The multirate scheme's keys and the explicit diffusion's bound are gone.
+/// The summary reports a field's transport as the implicit sweep and the implicit diffusion ran it:
+/// its batch's step (the study's `time.dt`), steps, depth of the sweep and order (the beads' tissue
+/// alone, `trees_apart`), and the field's diffusion and Courant number; the stdout lines of the
+/// batch and of the field tell the same. The multirate scheme's keys and the explicit diffusion's
+/// bound are gone.
 #[test]
 fn the_voxel_summary_reports_the_step_and_the_depth() {
     let dir = scratch("the_voxel_summary_reports_the_step_and_the_depth");
@@ -2986,28 +2992,42 @@ fn the_voxel_summary_reports_the_step_and_the_depth() {
     run_args.extend(["--device".to_string(), "cpu".to_string()]);
     let run = voxstrata(&run_args);
     assert_success(&run);
-    let transport = &summary_json(&out)["transport"][0];
+    let summary = summary_json(&out);
+    let (transport, batch) = (&summary["transport"][0], &summary["transport_batches"][0]);
     let number = |key: &str| transport[key].as_f64().unwrap();
-    assert_eq!(number("dt"), 0.25, "{transport}");
-    assert_eq!(transport["steps"].as_u64(), Some(4), "{transport}");
-    assert!(transport["depth"].as_u64().unwrap() >= 1, "{transport}");
-    assert_eq!(transport["order"], "trees_apart", "{transport}");
+    assert_eq!(batch["dt"].as_f64(), Some(0.25), "{batch}");
+    assert_eq!(batch["steps"].as_u64(), Some(4), "{batch}");
+    assert!(batch["depth"].as_u64().unwrap() >= 1, "{batch}");
+    assert_eq!(batch["order"], "trees_apart", "{batch}");
     assert_eq!(
         transport["diffusion"]["preconditioner"], "jacobi",
         "{transport}"
     );
     assert!(number("courant") > 0.0, "{transport}");
     assert!(number("residual") <= 1e-12, "{transport}");
-    for gone in ["levels", "base_dt", "stable_dt", "base_steps", "bound_dt"] {
+    for gone in [
+        "levels",
+        "base_dt",
+        "stable_dt",
+        "base_steps",
+        "bound_dt",
+        "dt",
+        "steps",
+    ] {
         assert!(transport.get(gone).is_none(), "{gone}: {transport}");
     }
-    let line = (run.stdout.lines())
-        .find(|l| l.starts_with("transport of ged: "))
-        .unwrap_or_else(|| panic!("{}", run.stdout));
+    let line_of = |start: &str| {
+        (run.stdout.lines())
+            .find(|l| l.starts_with(start))
+            .unwrap_or_else(|| panic!("{}", run.stdout))
+    };
+    let line = line_of("transport of ged (blood, free, 1 lane): ");
     assert!(line.contains("4 steps of 2.500e-1 s"), "{line}");
-    assert!(line.contains("jacobi"), "{line}");
     assert!(line.contains("sweep depth"), "{line}");
     assert!(line.contains(" with the trees apart"), "{line}");
+    let line = line_of("field ged: ");
+    assert!(line.contains("jacobi"), "{line}");
+    assert!(line.contains("Courant number"), "{line}");
 }
 
 /// A voxel run of the trees mode on a CUDA device names the way its sweep and its perfusion's
@@ -3039,12 +3059,12 @@ fn a_voxel_run_on_cuda_names_the_way_to_the_well_links() {
                 .unwrap_or_else(|| panic!("{}", run.stdout))
                 .to_string()
         };
-        let transport = &summary["transport"][0];
-        assert_eq!(transport["order"], "trees_apart", "{device}: {transport}");
-        let line = line_of("transport of ged: ");
+        let batch = &summary["transport_batches"][0];
+        assert_eq!(batch["order"], "trees_apart", "{device}: {batch}");
+        let line = line_of("transport of ged (");
         assert!(line.contains(" with the trees apart"), "{device}: {line}");
         for (value, line) in [
-            (&summary["transport"][0], line_of("transport of ged: ")),
+            (batch, line_of("transport of ged (")),
             (&summary["perfusion"], line_of("perfusion: ")),
         ] {
             if device == "cuda" {
@@ -3166,7 +3186,7 @@ fn the_voxel_summary_reports_the_cells() {
     let summary = summary_json(&out);
     let schema: Value = serde_json::from_str(
         &std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/voxel-summary-2.schema.json"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/voxel-summary-3.schema.json"),
         )
         .unwrap(),
     )
@@ -3210,7 +3230,7 @@ fn the_voxel_summary_reports_the_cells() {
 /// The short SPT study of the lobule track through `voxstrata run` on the CPU: set 10 beads at 1000
 /// um, the SPT model (`testdata/models/spt_liver_cell.xml`) with `S_ext` linked to the field `S`
 /// (5 mM at the terminals) and `P_ext` to `P` (0), 20 s in split steps of 4 s. The stdout line
-/// names the cells of both fields, and the summary, valid against voxel-summary/2, reports the
+/// names the cells of both fields, and the summary, valid against voxel-summary/3, reports the
 /// two links (`S` closing the law, `P` not) and the law of the four species.
 #[test]
 fn a_voxel_run_of_the_spt_model_reports_both_links_and_their_law() {
@@ -3261,7 +3281,7 @@ fn a_voxel_run_of_the_spt_model_reports_both_links_and_their_law() {
     let summary = summary_json(&out);
     let schema: Value = serde_json::from_str(
         &std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/voxel-summary-2.schema.json"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/voxel-summary-3.schema.json"),
         )
         .unwrap(),
     )
@@ -3323,7 +3343,7 @@ fn a_bile_study_reports_the_bile_and_the_fluid_balance() {
     let summary = summary_json(&out);
     let schema: Value = serde_json::from_str(
         &std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/voxel-summary-2.schema.json"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/voxel-summary-3.schema.json"),
         )
         .unwrap(),
     )
@@ -3592,7 +3612,7 @@ fn voxstrata_run_engine_voxel_maps_a_lobule_study() {
     );
     let summary: Value =
         serde_json::from_str(&std::fs::read_to_string(out.join("summary.json")).unwrap()).unwrap();
-    assert_eq!(summary["version"], "voxel-summary/2");
+    assert_eq!(summary["version"], "voxel-summary/3");
     // The differences printed are the ones the summary keeps beside the results.
     assert_eq!(summary["mapping"]["voxel_um"], 10.0, "{summary}");
     let keys: Vec<&str> = (summary["mapping"]["differences"].as_array().unwrap().iter())
@@ -3625,6 +3645,41 @@ fn voxstrata_run_engine_voxel_maps_a_lobule_study() {
     assert!(!out.join("result.zarr/vessels").exists());
     let (_, inflow) = zarr_array::<f64>(&out, "/totals/S.inflow.portal_wall");
     assert!(*inflow.last().unwrap() > 0.0, "{inflow:?}");
+}
+
+/// The SPT lobule study through `voxstrata run --engine voxel --voxel-um 10` on the CPU over 10 s:
+/// its fields `S` and `P`, both of the blood and linked to the cells, step as one batch of two
+/// lanes, which stdout tells in a line of the batch (its fields, phase, coupling and lanes, its
+/// steps and its sweep) and a line per field (its diffusion and its balance residual).
+#[test]
+fn the_cli_prints_a_line_per_batch_and_per_field() {
+    let dir = scratch("the_cli_prints_a_line_per_batch_and_per_field");
+    let study = spt_lobule_study(&dir);
+    let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&study).unwrap()).unwrap();
+    doc["time"]["end"] = Value::from(10.0);
+    doc["time"]["outputs"] = Value::from(vec![0.0, 10.0]);
+    std::fs::write(&study, doc.to_string()).unwrap();
+    let out = dir.join("out");
+    let mut run_args = args(&study, &out, &[]);
+    run_args.extend(["--engine", "voxel", "--voxel-um", "10", "--device", "cpu"].map(String::from));
+    let run = voxstrata(&run_args);
+    assert_eq!(run.status.unwrap().code(), Some(0), "{}", run.stderr);
+    let stdout = &run.stdout;
+    let batch = (stdout.lines())
+        .find(|l| l.starts_with("transport of "))
+        .unwrap_or_else(|| panic!("{stdout}"));
+    assert!(
+        batch.starts_with("transport of S, P (blood, cells, 2 lanes): "),
+        "{batch}"
+    );
+    assert_eq!(stdout.matches("\ntransport of ").count(), 1, "{stdout}");
+    for field in ["S", "P"] {
+        let line = (stdout.lines())
+            .find(|l| l.starts_with(&format!("field {field}: ")))
+            .unwrap_or_else(|| panic!("{field}: {stdout}"));
+        assert!(line.contains("diffusion number "), "{line}");
+        assert!(line.contains(", balance residual "), "{line}");
+    }
 }
 
 /// The engine of a run: `--engine fem` of a voxel study, `--engine voxel` of a lobule study

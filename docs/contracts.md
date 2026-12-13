@@ -6,7 +6,7 @@ and `study/1` (`schemas/scene-1.schema.json`, `schemas/polygons-1.schema.json` a
 `schemas/study-1.schema.json`), and writes `result/4` (`schemas/result-4.schema.json`) and
 `summary.json` (`schemas/summary.schema.json`) of a run of the finite elements, and `result/5`
 (`schemas/result-5.schema.json`, its images' descriptions `schemas/image-info.schema.json`) and
-`voxel-summary/2` (`schemas/voxel-summary-2.schema.json`) of a run of the voxel engine (a scene of
+`voxel-summary/3` (`schemas/voxel-summary-3.schema.json`) of a run of the voxel engine (a scene of
 `mesh.format` `voxels`). slideviz writes `scene/1` and `polygons/1` against a copy of the schema,
 which its tests validate the files against. Unknown keys are errors in all of them.
 
@@ -433,7 +433,7 @@ scene:
   that where partial tissue voxels meet): Jacobi preconditions the conjugate gradient up to a
   `kappa` of 1, a V-cycle of the tissue multigrid above it, which takes more memory on a CUDA
   device (the early memory check counts it). The summary reports each field's `kappa`,
-  preconditioner and iterations ([voxel-summary/2](#voxel-summary2)). The shipped voxel studies
+  preconditioner and iterations ([voxel-summary/3](#voxel-summary3)). The shipped voxel studies
   step with 0.25 s, the step the accuracy gates chose (time error within 3 % of a run at a 16th
   of it). `time.adaptive` takes no part.
 
@@ -452,7 +452,7 @@ The options of the engine, `voxel`, all optional:
 
 The engine solves the steady perfusion, transports every field of the study through it together from
 time 0 to `time.end`, with the study's `cells` couples the cell model in every tissue voxel to the
-fields of its species, and writes both ([result/5](#result5), [voxel-summary/2](#voxel-summary2)): of
+fields of its species, and writes both ([result/5](#result5), [voxel-summary/3](#voxel-summary3)): of
 the study it runs the scene, the perfusion, the fields, the cells, `time.end` and `time.outputs`
 (the store's output times), `time.dt` (the transport's step) and every `voxel` option. The transport
 is first-order upwind backward Euler solved exactly by one sweep over the wavefronts of the flows'
@@ -1006,7 +1006,7 @@ The record `provenance`, one object per section; `ImageInfo` describes one image
 | `composition` | `tissue_voxels`, `tissue_um3`, `blood_um3`, `bile_um3` (`null` without bile), per tree letter `lumen_um3`, `pieces`, `terminals`, `roots` (the trees the run simulates, none with beads or for lobules), then `held_voxels` (in the beads or in a lobule's veins), `secreting_voxels` (`null` without bile) |
 | `settings` | the study as the run loaded it, written back by its contract, which leaves out what it writes no default of (a field's `porosity` 1, a missing `voxel` section, an MRI agent's absent `r1`), its paths cut to their file names and its scene and cell model named by their copies in `inputs/`, as `inputs/study.resolved.json` holds it; what the run resolved beyond the study is in `run` (the device and the precision) and in the images' descriptions (each value with its source) |
 | `run` | `started_utc`, `ended_utc` (`null` until the end), `command` (each argument with a `/` cut to what follows its last `/`), `threads`, `ranks`, `device_requested` (`auto`, `cpu` or `cuda`) and `device_used` (`cpu` or `cuda`), `precision_requested` (the study's `voxel.precision`) and `precision_used` (`double` on the CPU, the study's on a GPU) |
-| `runtimes` | `null` until the run ends, else `phases` (s per phase), `fields` (`{field, plan_s, steps_s, output_s}` in s), `host_peak_bytes` (`null` if not measured), `device_peak_bytes` per device |
+| `runtimes` | `null` until the run ends, else `phases` (s per phase), `batches` (`{fields, plan_s, steps_s, output_s}` in s, one per batch of fields that step together, in the order of the summary's `transport_batches`: each batch's time once; this shape replaced a time per field, `fields`, with no new version of `result/5`, as no compatibility path is kept), `host_peak_bytes` (`null` if not measured), `device_peak_bytes` per device |
 | `infrastructure` | `host`, `os`, `kernel`, `cpu`, `cores`, `memory_bytes`, `devices`, the CUDA devices the run used, none on the CPU (`{index, name, compute_capability, memory_bytes, driver, cuda_runtime, nvrtc, pci_bus_id, uuid}`: `index` is the device's ordinal in the run's process, among those `CUDA_VISIBLE_DEVICES` shows; `pci_bus_id` (`0000:41:00.0`) and `uuid` (`GPU-...`, as `nvidia-smi` names it) the physical card, `null` where the driver cannot tell them) |
 
 | `ImageInfo` key | Meaning |
@@ -1189,14 +1189,16 @@ two runs give the same bits. Its images are made on the device as the fields' ar
 `cell_species` that is no species state of the cell model in `cells.volumes.cells` is refused as
 the model loads, before the run touches its outputs.
 
-## voxel-summary/2
+## voxel-summary/3
 
 The summary of a run of the voxel engine: `<out>/summary.json` of `voxstrata run` of a voxel study.
 One Rust definition, `contracts::VoxelSummary` (its documentation has every key), and the schema
-`schemas/voxel-summary-2.schema.json`; unknown keys are not part of it. `voxel-summary/2` follows
-`/1` (v0.1.1), whose `well_links` named `stored` and `walked` and whose cells had one field a phase.
+`schemas/voxel-summary-3.schema.json`; unknown keys are not part of it. `voxel-summary/3` follows
+`/2`, whose `transport` held every field's step, steps, sweep and timings, which a field's batch
+now holds (`transport_batches`), and `/1` (v0.1.1), whose `well_links` named `stored` and `walked`
+and whose cells had one field a phase.
 
-- `version`: `voxel-summary/2`.
+- `version`: `voxel-summary/3`.
 - `device`: the device asked for (`requested`: `auto`, `cpu` or `cuda`, `voxstrata run --device`),
   the one the run ran on (`used`: `cpu` or `cuda`; `auto` runs on CUDA device 0 where it opens,
   and falls back to the CPU only where none opens, saying why on stderr: an error of the solve
@@ -1233,33 +1235,54 @@ One Rust definition, `contracts::VoxelSummary` (its documentation has every key)
   `secretion_um3_per_s`, the `residual` `(A + P - V - B) / (A + P)` and its bound `tolerance`, the
   blood's `imbalance_tolerance` plus the bile's times `secretion / (A + P)` (each solve's tolerance
   is relative to its own inflow). Flows in um^3/s, pressures in Pa.
-- `transport`: per field, in the order of the study's fields, its `field` (the `id`), its `phase`
-  (`blood` or `bile`), its step `dt` (s, the study's `time.dt`; a step that ends past an output or
-  curve time is shortened to it), its implicit `diffusion`: the diffusion number `kappa` (`dt max D
-  / S` over the cells with a cell's blood volume `S` and the diffusive conductances `D` of its
-  faces), the `preconditioner` of its conjugate gradient (`v_cycle` of the tissue multigrid where
-  `kappa` is above 1, else `jacobi`), the most iterations of a step `iterations_max` and their mean
-  `iterations_mean`, on the CPU and on a CUDA device alike; `null` where nothing diffuses; the
-  `steps` taken, the `depth` of the sweep (its wavefronts: the cells of a wavefront solved
-  together after the cells upwind of them), the way its sweep on a CUDA device came by the well
-  links of the trees mode, `well_links`: `table`, their compact table, where the table holds
-  the wells (fewer than 2^24) and the run with it leaves a tenth of the card free or takes no more
-  than with the bins, else `bins`, walking the bins of the wells' balls at each use (fewer bytes per
-  voxel, a slower step), the same bits either way; `null` on the CPU and with beads, the `order` of
-  the sweep: `trees_apart`, the vessel trees' inflow nodes first, then the tissue with its well
-  links' in-flows summed before it, then the draining nodes with their balls' in-flows summed after
-  it (on the CPU and on a CUDA device alike, wherever no tissue voxel drains into an arterial or
+- `transport_batches`: the batches of the study's fields: a batch is the fields of one phase, one
+  advection and one coupling to the cells, which share one sweep operator and step together, each
+  field a lane of the batch, every field's results its own alone to the bit. The groups of one
+  phase, advection and coupling come in the order of their first field; a group's fields are
+  ordered by their diffusion class and cut in that order into batches (on the CPU one batch a
+  group, on a CUDA device a batch a field, so a group's batches there follow its fields' classes,
+  not the study's order). Per batch its `fields` (their ids in
+  the order of its lanes: by their diffusion class, the bits of their porosity and diffusion
+  coefficient, in the order of each class's first field, and the study's order within a class),
+  its `phase` (`blood` or `bile`), its `coupling` (`cells`, linked to the cells and stepped by the
+  split steps, or `free`, stepped from stop to stop), its `lanes`, the lanes of a `tile` of its
+  sweep (all of them on the CPU, one on a CUDA device), the lanes of its largest `diffusion_tile`
+  (0 where none diffuses), the ids of the fields that diffuse (`diffuses`: a diffusion coefficient
+  above 0 where a cell has a diffusive face) and its `diffusion_classes`, each the `porosity`, the
+  `diffusion` coefficient and the `fields` of a class, which share one operator of the implicit
+  diffusion; its step `dt` (s, the study's `time.dt`; a step that ends past an output or curve time
+  is shortened to it), the `steps` taken, the `depth` of the sweep (its wavefronts: the cells of a
+  wavefront solved together after the cells upwind of them), the `order` of the sweep:
+  `trees_apart`, the vessel trees' inflow nodes first, then the tissue with its well links'
+  in-flows summed before it, then the draining nodes with their balls' in-flows summed after it
+  (on the CPU and on a CUDA device alike, wherever no tissue voxel drains into an arterial or
   portal terminal and no venous terminal's ball feeds tissue, and with beads), else `chain`, the
   trees in one chain with the tissue and the well links on it (the fallback for a perfusion with
-  such draining terminals, chosen as the plan is built), the same values either way, the `courant`
-  number of the step (`dt max (sum Q_in) / S` over the cells with the flows into each, which the
-  implicit sweep allows at any value), the largest balance `residual` over the output and curve
-  times (the totals' `<id>.residual`) and its `timings` in s: `plan` (the finite volumes, the order
-  of the sweep, the transport on its device; on a CUDA device the first field of each phase with the
-  build of the phase's flows, which its fields share), `steps` (the steps with the totals) and
-  `output` (the wall time the transport waited for its output at the output times: the field's
-  levels made, on a CUDA device only queued there, and they and its lumen concentrations handed to
-  the store's writer, which writes them on threads of its own while the steps go on).
+  such draining terminals, chosen as the plan is built), the same values either way; the way its
+  sweep on a CUDA device came by the well links of the trees mode, `well_links`: `table`, their
+  compact table, where the table holds the wells (fewer than 2^24) and the run with it leaves a
+  tenth of the card free or takes no more than with the bins, else `bins`, walking the bins of the
+  wells' balls at each use (fewer bytes per voxel, a slower step), the same bits either way; `null`
+  on the CPU and with beads; the `passes` of a sweep cut into parts (`min`, `mean`, `max` of a
+  step; `null` for a sweep of the whole grid); and its `timings` in s, every field's together:
+  `plan` (the finite volumes, the order of the sweep, the transport on its device; the first batch
+  of a phase plans the phase, on the CPU its finite volumes, which the batches of the phase and
+  advection share, on a CUDA device its flows, which the phase's batches share), `steps` (the
+  steps with its fields' totals) and `output` (the wall time it waited for its output at the
+  output times: its fields' levels made, on a CUDA device only queued there, and they and their
+  lumen concentrations handed to the store's writer, which writes them on threads of its own while
+  the steps go on).
+- `transport`: per field, in the order of the study's fields, what is its own: its `field` (the
+  `id`), its `phase` (`blood` or `bile`), its `batch` (its index in `transport_batches`), its
+  implicit `diffusion`: the diffusion number `kappa` (`dt max D / S` over the cells with a cell's
+  blood volume `S` and the diffusive conductances `D` of its faces), its `class` (its index in its
+  batch's `diffusion_classes`), the `method` that solves its class (`cg`, the conjugate gradient),
+  the `preconditioner` of its conjugate gradient (`v_cycle` of the tissue multigrid where `kappa`
+  is above 1, else `jacobi`), the most iterations of a step `iterations_max` and their mean
+  `iterations_mean`, on the CPU and on a CUDA device alike; `null` where nothing diffuses; the
+  `courant` number of its batch's step for its porosity (`dt max (sum Q_in) / S` over the cells
+  with the flows into each, which the implicit sweep allows at any value) and the largest balance
+  `residual` over the output and curve times (the totals' `<id>.residual`).
 - `cells`: `null` for a study without cells; else the SBML `model` as the study names it, its
   `links` in the order of `cells.species`, each the `field` the cells exchange with, the model's
   `species` that is the field in the voxel's phase, its `phase` (`blood` or `bile`) and whether

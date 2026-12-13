@@ -12,13 +12,56 @@ use sbmlsim_abi::{IntegratorSettings, Tolerance};
 use sbmlsim_c::{CModel, Library};
 use sbmlsim_engine::Stepper;
 use serde_json::{Value, json};
-use voxel::cells::{CellModel, PhaseShares};
+use voxel::cells::{CellModel, Cells, PhaseShares};
 use voxel::fractions::tissue_of;
 use voxel::perfusion::{self, PerfusionSolution};
-use voxel::{Device, PerfusionProblem};
+use voxel::transport::{FieldRef, Transport};
+use voxel::{Device, PerfusionProblem, VoxelError};
 
 use super::box_with_bead_faces;
 use super::transport::field;
+
+/// The places of the fields of `model`'s links among `transports`, each a batch of one field:
+/// for each link the transport of its field, found by its id, and its lane 0; a link whose field
+/// has no transport there the place of no batch, which the cells refuse.
+pub fn links_of(model: &CellModel, transports: &[&mut Transport]) -> Vec<FieldRef> {
+    (model.links.iter())
+        .map(|link| {
+            let batch = (transports.iter())
+                .position(|t| t.field(0) == link.field)
+                .unwrap_or(transports.len());
+            FieldRef { batch, lane: 0 }
+        })
+        .collect()
+}
+
+/// [`Cells::new`] over `transports`, each a batch of one field, the field of each link found by
+/// its id ([`links_of`]).
+pub fn cells_of(
+    model: Arc<CellModel>,
+    transports: &mut [&mut Transport],
+    bile_share: f64,
+    threads: usize,
+    precision: contracts::Precision,
+    map: Option<&[f32]>,
+) -> Result<Cells, VoxelError> {
+    let links = links_of(&model, transports);
+    Cells::new(
+        model, transports, &links, bile_share, threads, precision, map,
+    )
+}
+
+/// [`Cells::step`] of `cells` from `t0` to `t1` s over `transports`, each a batch of one field,
+/// the field of each link found by its id ([`links_of`]).
+pub fn step_cells(
+    cells: &mut Cells,
+    transports: &mut [&mut Transport],
+    t0: f64,
+    t1: f64,
+) -> Result<(), VoxelError> {
+    let links = links_of(cells.model(), transports);
+    cells.step(transports, &links, t0, t1)
+}
 
 /// The blood's share of the tissue in the study of set 10.
 pub const POROSITY: f64 = 0.15;

@@ -1,15 +1,16 @@
 //! The transport of a field by the flow of its phase: conservative implicit finite volumes
 //! through the tissue's share of the phase (a concentration per free voxel) and the lumen of the
 //! phase's trees (one per vessel node), with the phase's steady flows: the blood's perfusion
-//! through A, P and V, or the bile's flow through B ([`TransportPlan::new`]).
+//! through A, P and V, or the bile's flow through B ([`PhasePlan::new`]).
 //!
 //! The scheme is first-order upwind backward Euler in flux form over the faces of each cell `c`
-//! with its storage `S_c` ([`TransportPlan`]), split per step into the advection and the diffusion.
+//! with its storage `S_c` ([`PhasePlan::storage`]), split per step into the advection and the
+//! diffusion.
 //! The advection `S_c (u_c' - u_c) = dt sum_in Q_f u_up' - dt q_out u_c'` with `q_out = sum_in Q_f
 //! + Q_c`, the blood entering at a boundary at its inflow concentration at the step's end, is
 //! solved exactly by one sweep; the diffusion `S_c (u_c'' - u_c') = dt sum_f D_f (w_f - u_c'')`
 //! over the tissue cells after it by the conjugate gradient ([`Diffusion`]). The cell's volume
-//! source `Q_c` ([`TransportPlan::source`], 0 without one) is agent-free water its out-flows carry
+//! source `Q_c` ([`PhasePlan::source`], 0 without one) is agent-free water its out-flows carry
 //! beyond its in-flows: the bile's secretion, which dilutes it, or the blood's loss of that water,
 //! which concentrates it. Each face's flux is taken from one cell and added to the other, so the
 //! amount changes only through the boundary. The advection is implicit and solved exactly by one
@@ -17,10 +18,10 @@
 //! of it: it takes any step, and so does the implicit diffusion, whose two-point fluxes keep every
 //! concentration at least 0 and, without sources, within the range of the initial and the inflow
 //! values. Only a sink its cell's in-flow cannot carry bounds the step
-//! ([`TransportPlan::with_step`]).
+//! ([`PhasePlan::sinks_within`]).
 //!
 //! The perfusion's flows carry the source per cell only to its residual: a cell's net outflow
-//! less its source, its continuity residual `d_c` ([`TransportPlan::continuity`]), is small but
+//! less its source, its continuity residual `d_c` ([`PhasePlan::continuity`]), is small but
 //! not 0, and in flux form a constant field would drift by `u d_c / S_c`. As finite volume codes
 //! do with an imperfectly continuous flux field (OpenFOAM's `- Sp(div(phi), T)`), the scheme
 //! compensates it: the cell drops its continuity residual's term at its new value, a constant
@@ -34,17 +35,25 @@
 //! 1e-5 of them, computed in `float` alone, and each cell's amount in i64 fixed point, so every
 //! sum of amounts is an integer and the balance closes exactly ([`Transport::fixed_balance`]).
 //!
-//! On the CPU the plan is built on the host ([`TransportPlan`]), per field. On a CUDA device the
-//! plan's flows, the order of its sweep and its rows are built on the device once, from the
-//! perfusion's pressures and conductances left there ([`DeviceFlows`]), and shared by the
-//! fields; each field's storages and diffusive conductances are computed on the device too
-//! ([`Transport::on_device`]). Its flows, its order and its residuals are the host plan's bits.
+//! On the CPU the plan of a phase is built on the host ([`PhasePlan`]) and a transport steps a
+//! batch of its fields over it, the fields' values side by side (its lanes, [`batch::Lanes`],
+//! [`Transport::new`]), each lane the bits of its field alone. On a CUDA device the plan's flows,
+//! the order of its sweep and its rows are built on the device once, from the perfusion's
+//! pressures and conductances left there ([`DeviceFlows`]), and shared by the fields; each
+//! field's storages and diffusive conductances are computed on the device too
+//! ([`Transport::on_device`]), a transport per field (a batch of one lane). Its flows, its order
+//! and its residuals are the host plan's bits.
+//!
+//! A run steps its fields in batches ([`batch::batches`]) and finds a field by its batch and its
+//! lane ([`FieldRef`]).
 //!
 //! At an output time the levels of the field's multiscale image ([`Transport::field_levels`]) are
 //! made on the CPU from its concentrations, or on a CUDA device by a kernel queued after the
 //! step, the host's bits, and copied to page-locked host memory on a stream of their own while
 //! the sweep steps on.
 
+pub mod batch;
+pub(crate) mod batch_diffusion;
 pub(crate) mod device_plan;
 pub mod diffusion;
 pub(crate) mod diffusion_gpu;
@@ -64,7 +73,7 @@ mod wells;
 
 use std::sync::Arc;
 
-use contracts::{ContractError, FieldSpec, Precision, VoxelOptions};
+use contracts::{ContractError, Precision};
 use rayon::ThreadPool;
 use rayon::prelude::*;
 
@@ -74,16 +83,18 @@ use crate::partition::Partition;
 use crate::store::multiscale;
 use crate::{PerfusionProblem, VoxelError};
 
+pub use batch_diffusion::DiffusionMethod;
 pub use device_plan::{DeviceFlows, FlowsView, Upwind, check_sizes};
 pub use diffusion::{
     DIFFUSION_MAX_ITERATIONS, DIFFUSION_RESIDUAL_FLOOR, DiffusedStep, Diffusion, DiffusionStats,
     DiffusionTally, KAPPA_VCYCLE, Preconditioner, diffusing_of, full_voxel_kappa,
 };
 pub use order::{OrderTimes, SweepOrder, TreesApart};
-pub use plan::{Boundary, InflowTable, PlanSizes, TransportPlan};
+pub use plan::{Boundary, InflowTable, PhasePlan, PlanSizes};
 
+use batch::{DiffusionSet, Lane, Lanes};
+use batch_diffusion::{BatchSteps, TestDiffusion};
 use device_plan::FlowsIn;
-use diffusion::DiffusionSteps;
 use plan::{NONE, TissueCoefficients};
 
 /// The amounts of the field in the two compartments its phase carries it in, in mM um^3.
@@ -109,7 +120,7 @@ pub struct SumParts {
 }
 
 /// The amounts of the field that crossed each boundary since time 0, in mM um^3, in the order of
-/// [`TransportPlan::boundaries`] (per held tag, then per root), and the amount the compensation
+/// [`Lane::boundaries`] (per held tag, then per root), and the amount the compensation
 /// of the continuity residual added: the balance `amount(t) - amount(0) - inflow + outflow -
 /// continuity` closes to rounding.
 #[derive(Debug, Clone, PartialEq)]
@@ -119,7 +130,7 @@ pub struct BoundaryTotals {
     /// The amount that left through each boundary.
     pub outflow: Vec<f64>,
     /// The amount the compensation `u_c d_c` added over all cells (negative where it removed),
-    /// at most `t max_c |d_c| / S_c` ([`TransportPlan::continuity_rate`]) of the amount.
+    /// at most `t max_c |d_c| / S_c` ([`PhasePlan::continuity_rate`]) of the amount.
     pub continuity: f64,
 }
 
@@ -207,7 +218,8 @@ pub struct PassStats {
     pub max: u32,
 }
 
-/// The state of a sweep on the CPU: of the whole grid, or cut into the parts of a partition.
+/// The state of a sweep of a batch's lanes on the CPU: of the whole grid, or cut into the parts of
+/// a partition, each the rows `[cell][K]`.
 #[derive(Debug)]
 enum CpuState {
     /// The sweep of the whole grid.
@@ -217,53 +229,98 @@ enum CpuState {
 }
 
 impl CpuState {
-    /// The concentration of each cell in mM, in the order of [`Transport::state`].
-    fn u(&self) -> &[f64] {
+    /// The lanes, `K`.
+    fn lanes(&self) -> usize {
+        match self {
+            CpuState::Whole(sweep) => sweep.lanes(),
+            CpuState::Parts(parts) => parts.lanes(),
+        }
+    }
+
+    /// The concentration of each cell and lane in mM, the rows `[cell][K]` of the cells in the
+    /// order of [`Transport::state`].
+    fn rows(&self) -> &[f64] {
         match self {
             CpuState::Whole(sweep) => &sweep.u,
             CpuState::Parts(parts) => &parts.u,
         }
     }
 
-    /// The concentrations to set, in the order of [`Transport::state`]: cut into parts, they reach
-    /// the parts before the next step.
-    fn u_mut(&mut self) -> &mut [f64] {
+    /// The rows to set from outside, `[cell][K]`: cut into parts, they reach the parts before
+    /// the next step.
+    fn rows_mut(&mut self) -> &mut [f64] {
         match self {
             CpuState::Whole(sweep) => &mut sweep.u,
             CpuState::Parts(parts) => parts.values_mut(),
         }
     }
 
-    /// One step of `plan` of `h` s from `t` on the threads of `pool`: the sweep, then the
-    /// diffusion `diffusion` (none where the field does not diffuse) on the whole grid, the
-    /// balls' sums of the sweep's values written to `ball_chunks` between them where it is some
-    /// ([`Transport::keep_ball_chunk_sums`]). A
-    /// partitioned sweep runs its ranks on threads of their own, which install their sweeps into
-    /// `pool`; it runs on the caller's thread, since a worker of `pool` waiting for the ranks
-    /// would leave them one thread fewer, none on a pool of one.
+    /// The value of lane `k` of a cell in mM by the cell, read from the rows in place (no copy,
+    /// unlike [`sweep::column`]).
+    fn lane_reader(&self, k: usize) -> impl Fn(usize) -> f64 + Sync + '_ {
+        let (rows, lanes) = (self.rows(), self.lanes());
+        move |c| rows[c * lanes + k]
+    }
+
+    /// The concentration of each cell of lane `k` in mM, in the order of [`Transport::state`].
+    fn lane(&self, k: usize) -> Vec<f64> {
+        match self {
+            CpuState::Whole(sweep) => sweep.lane(k),
+            CpuState::Parts(parts) => sweep::par_column(&parts.u, parts.lanes(), k),
+        }
+    }
+
+    /// Sets the concentration of each cell of lane `k` to `values` in mM, in the order of
+    /// [`Transport::state`]: cut into parts, they reach the parts before the next step.
+    fn set_lane(&mut self, k: usize, values: &[f64]) {
+        match self {
+            CpuState::Whole(sweep) => sweep.set_lane(k, values),
+            CpuState::Parts(parts) => {
+                let lanes = parts.lanes();
+                sweep::set_column(parts.values_mut(), lanes, k, values);
+            }
+        }
+    }
+
+    /// One step of the batch of `plan` and `lanes` of `h` s from `t` on the threads of `pool`:
+    /// the sweep, then the diffusion of the batch's diffusion set (`diffusion`, `None` where no
+    /// lane diffuses) on the whole grid, the balls' sums of the sweep's values of each lane
+    /// written to `ball_chunks` between them where it is some
+    /// ([`Transport::keep_ball_chunk_sums`]). A partitioned sweep runs its ranks on threads of
+    /// their own, which install their sweeps into `pool`; it runs on the caller's thread, since a
+    /// worker of `pool` waiting for the ranks would leave them one thread fewer, none on a pool of
+    /// one.
     ///
     /// Errors: those of a partitioned step ([`pass_loop::step_on_rank`]) and of the diffusion
-    /// ([`Diffusion::step`]).
+    /// ([`BatchSteps::step`]).
+    #[allow(clippy::too_many_arguments)]
     fn step(
         &mut self,
         pool: &ThreadPool,
-        plan: &TransportPlan,
-        diffusion: Option<&mut DiffusionSteps>,
-        ball_chunks: Option<&mut BallChunkSums>,
+        plan: &PhasePlan,
+        lanes: &[Lane],
+        diffusion: Option<&mut BatchSteps>,
+        ball_chunks: Option<&mut Vec<BallChunkSums>>,
         t: f64,
         h: f64,
     ) -> Result<(), VoxelError> {
         match self {
-            CpuState::Whole(sweep) => pool.install(|| sweep.step(plan, t, h)),
+            CpuState::Whole(sweep) => pool.install(|| sweep.step(plan, lanes, t, h)),
             CpuState::Parts(parts) => parts.step(t, h)?,
         }
         if let Some(chunks) = ball_chunks {
-            *chunks = pool.install(|| sweep::ball_chunk_sums(plan, self.u()));
+            let (rows, k) = (self.rows(), self.lanes());
+            *chunks = pool.install(|| {
+                (0..k)
+                    .map(|lane| sweep::ball_chunk_sums(plan, rows, k, lane))
+                    .collect()
+            });
         }
-        match diffusion {
-            Some(diffusion) => pool.install(|| diffusion.step(plan, self.u_mut(), t, h)),
-            None => Ok(()),
+        if let Some(diffusion) = diffusion {
+            let rows = self.rows_mut();
+            pool.install(|| diffusion.step(rows, lanes, t, h))?;
         }
+        Ok(())
     }
 
     /// Whether the sweep takes the trees apart from the tissue ([`crate::transport::TreesApart`]).
@@ -274,20 +331,20 @@ impl CpuState {
         }
     }
 
-    /// The amounts that entered and left through each boundary since time 0.
-    fn totals(&self, plan: &TransportPlan) -> (Vec<f64>, Vec<f64>) {
+    /// The amounts of lane `k` that entered and left through each boundary since time 0.
+    fn totals(&self, plan: &PhasePlan, k: usize) -> (Vec<f64>, Vec<f64>) {
         match self {
-            CpuState::Whole(sweep) => sweep.totals(plan),
-            CpuState::Parts(parts) => parts.totals(),
+            CpuState::Whole(sweep) => sweep.totals(plan, k),
+            CpuState::Parts(parts) => parts.totals(k),
         }
     }
 
-    /// The compensation's amount of each brick of the grid, then of each chunk of the nodes,
-    /// since time 0.
-    fn continuity_parts(&self) -> Vec<crate::reduce::Neumaier> {
+    /// The compensation's amount of lane `k` of each brick of the grid, then of each chunk of the
+    /// nodes, since time 0.
+    fn continuity_parts(&self, k: usize) -> Vec<crate::reduce::Neumaier> {
         match self {
-            CpuState::Whole(sweep) => sweep.continuity_parts().to_vec(),
-            CpuState::Parts(parts) => parts.continuity_parts(),
+            CpuState::Whole(sweep) => sweep.continuity_parts(k),
+            CpuState::Parts(parts) => parts.continuity_parts(k),
         }
     }
 
@@ -316,14 +373,14 @@ enum Backend {
         pool: Arc<ThreadPool>,
         /// The state.
         state: CpuState,
-        /// The finite volumes and the step, shared with the cells coupled to the transport
-        /// ([`crate::cells::Cells`]).
-        plan: Arc<TransportPlan>,
-        /// The implicit diffusion after each sweep, `None` where the field does not diffuse.
-        diffusion: Option<Box<DiffusionSteps>>,
-        /// The balls' sums of the last step's sweep, before its diffusion, for the tests: kept
-        /// from the call of [`Transport::keep_ball_chunk_sums`] on, `None` before it.
-        ball_chunks: Option<BallChunkSums>,
+        /// The plan of the batch's phase: its finite volumes, every lane's.
+        plan: Arc<PhasePlan>,
+        /// The implicit diffusion of the batch's diffusion set after each sweep, `None` where no
+        /// lane diffuses.
+        diffusion: Option<Box<BatchSteps>>,
+        /// The balls' sums of each lane of the last step's sweep, before its diffusion, for the
+        /// tests: kept from the call of [`Transport::keep_ball_chunk_sums`] on, `None` before it.
+        ball_chunks: Option<Vec<BallChunkSums>>,
     },
     /// A CUDA device, in the precision of its flows.
     Cuda {
@@ -334,9 +391,12 @@ enum Backend {
     },
 }
 
-/// A transport of a field, advanced in steps of its step, each one sweep and the implicit
-/// diffusion after it: on the CPU over its [`TransportPlan`] ([`Transport::new`]), on a CUDA
-/// device over the flows built there ([`Transport::on_device`]).
+/// A transport of a batch of fields (its lanes, [`batch::Lanes`]), advanced in steps of its
+/// step, each one sweep of every lane and the implicit diffusion after it: on the CPU over the
+/// plan of its phase ([`Transport::new`]), each lane equal bit for bit to its field alone; on a
+/// CUDA device, of one lane, over the flows built there ([`Transport::on_device`]). Every
+/// result of a field is read by its lane `k`, `0..`[`Transport::lanes`], in the batch's order
+/// ([`Transport::field`], [`Transport::lane_of`]).
 ///
 /// On the CPU the concentrations are doubles and every result is the same bit for bit on any
 /// number of threads. On a CUDA device they are in the precision of the flows, `float` or
@@ -347,8 +407,9 @@ enum Backend {
 pub struct Transport {
     /// The device's state.
     backend: Backend,
-    /// The id of the field.
-    field: String,
+    /// The lanes: each field's id, constants and boundaries ([`Lane::boundaries`]), in the
+    /// batch's order.
+    lanes: Vec<Lane>,
     /// The step in s.
     dt: f64,
     /// The wavefronts of the sweep.
@@ -359,8 +420,6 @@ pub struct Transport {
     cells: usize,
     /// The voxels of the grid along x, y and z.
     dims: [usize; 3],
-    /// The boundaries ([`TransportPlan::boundaries`]).
-    boundaries: Vec<Boundary>,
     /// The time in s.
     time: f64,
     /// The steps taken since time 0.
@@ -370,6 +429,47 @@ pub struct Transport {
     /// The time in s at which the fixed point was last found within its range
     /// ([`Transport::check_fixed_point`]), 0 before the first check.
     checked: f64,
+}
+
+/// A field of a run by its place: its batch, by its place among the run's batches (each a
+/// [`Transport`]), and its lane in the batch ([`Transport::field`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FieldRef {
+    /// The batch, by its place among the run's batches.
+    pub batch: usize,
+    /// The lane of the field in its batch.
+    pub lane: usize,
+}
+
+/// The values of one lane of a batch on the CPU, as the observation reads them
+/// ([`Transport::cpu_lane`]): the batch's rows `[cell][K]`, the plan of its phase and the lane's
+/// porosity, of which its storages follow.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CpuLane<'a> {
+    /// The rows `[cell][K]` of the batch.
+    rows: &'a [f64],
+    /// The lanes of the batch, `K`.
+    lanes: usize,
+    /// The lane.
+    lane: usize,
+    /// The plan of the batch's phase.
+    pub(crate) plan: &'a PhasePlan,
+    /// The lane's porosity.
+    porosity: f64,
+}
+
+impl CpuLane<'_> {
+    /// The concentration of the lane at the cell `c` in mM.
+    #[inline]
+    pub(crate) fn value(&self, c: usize) -> f64 {
+        self.rows[c * self.lanes + self.lane]
+    }
+
+    /// The storage of the cell `c` in um^3 for the lane's porosity ([`PhasePlan::storage`]).
+    #[inline]
+    pub(crate) fn storage(&self, c: usize) -> f64 {
+        self.plan.storage(c, self.porosity)
+    }
 }
 
 /// A wait until the device has run the launches queued, which [`Transport::advance_with`] passes
@@ -472,72 +572,146 @@ pub(crate) fn refuse_trees_apart(partition: &Partition) -> Result<(), VoxelError
     Ok(())
 }
 
-/// The rayon pool of `threads` threads of a transport of `plan` on the CPU.
+/// Checks the batch of `lanes` over `plan`: what every CPU transport of it takes
+/// ([`Transport::new`], [`Transport::on_parts`]) and its emulation on partitions
+/// ([`crate::partition::emulate::PartedSweep::new`]); the sinks on the threads of the rayon pool
+/// it is called in.
 ///
-/// Errors: [`VoxelError::Contract`] for a plan without a step ([`TransportPlan::with_step`]) and
-/// 0 threads; [`VoxelError::Solver`] where the pool cannot be built.
-fn cpu_pool(plan: &TransportPlan, threads: usize) -> Result<ThreadPool, VoxelError> {
-    if plan.dt.is_nan() {
+/// Errors: [`VoxelError::Contract`] for no lane, lanes of another phase or advection than `plan`'s,
+/// a field's lane twice, a lane with boundaries other than `plan`'s, a step that is not finite and
+/// positive (as of lanes built without one), and a step at which a tissue cell's sink exceeds what
+/// its in-flow carries for a lane's storages (each naming the field, [`PhasePlan::sinks_within`]).
+pub(crate) fn check_batch(plan: &PhasePlan, lanes: &Lanes) -> Result<(), VoxelError> {
+    let Some(first) = lanes.lanes.first() else {
         return Err(invalid(
-            "the transport's plan has no step yet: give it one with TransportPlan::with_step"
-                .into(),
+            "a transport of a batch of no lane: a batch holds at least one".into(),
         ));
+    };
+    let advected = |advection: bool| match advection {
+        true => "advected",
+        false => "not advected",
+    };
+    if (lanes.phase, lanes.advection) != (plan.phase(), plan.advection()) {
+        return Err(invalid(format!(
+            "the lanes of field '{}' ({} phase, {}) on the plan of the {} phase, {}: a batch \
+             steps on the plan of its phase and advection",
+            first.field,
+            lanes.phase.name(),
+            advected(lanes.advection),
+            plan.phase().name(),
+            advected(plan.advection()),
+        )));
     }
+    let tags = plan.boundary_tags().len();
+    for (k, lane) in lanes.lanes.iter().enumerate() {
+        if lanes.lanes[..k]
+            .iter()
+            .any(|other| other.field == lane.field)
+        {
+            return Err(invalid(format!(
+                "field '{}' twice in a batch: a batch holds a lane per field, found by its id",
+                lane.field
+            )));
+        }
+        plan::check_dt(&lane.field, lanes.dt)?;
+        if lane.boundaries.len() != tags {
+            return Err(invalid(format!(
+                "field '{}' has {} boundaries, the plan of its phase {tags}: a lane of another \
+                 problem",
+                lane.field,
+                lane.boundaries.len()
+            )));
+        }
+    }
+    // Without a volume source no cell has a sink, and no lane's storages are needed.
+    if !plan.source().is_empty() {
+        (lanes.lanes.iter()).try_for_each(|lane| {
+            plan.sinks_within(&lane.field, &plan.storages(lane.porosity), lanes.dt)
+        })?;
+    }
+    Ok(())
+}
+
+/// Checks the batch of `lanes` over `plan` for a transport on the CPU ([`check_batch`]), and the
+/// rayon pool of `threads` threads it runs on, which checks the sinks.
+///
+/// Errors: those of [`check_batch`]; [`VoxelError::Contract`] for 0 threads;
+/// [`VoxelError::Solver`] where the pool cannot be built.
+fn cpu_pool(plan: &PhasePlan, lanes: &Lanes, threads: usize) -> Result<ThreadPool, VoxelError> {
     if threads == 0 {
         return Err(invalid(
             "a CPU device needs at least 1 thread, got 0 threads".into(),
         ));
     }
-    (rayon::ThreadPoolBuilder::new().num_threads(threads).build())
-        .map_err(|e| VoxelError::Solver(format!("a pool of {threads} threads: {e}")))
+    let pool = (rayon::ThreadPoolBuilder::new().num_threads(threads).build())
+        .map_err(|e| VoxelError::Solver(format!("a pool of {threads} threads: {e}")))?;
+    pool.install(|| check_batch(plan, lanes))?;
+    Ok(pool)
 }
 
 impl Transport {
-    /// The transport of `plan` on the CPU at time 0 on a rayon pool of `threads` threads, every
-    /// cell at the field's initial concentration, in double precision: the reference. Each step
-    /// sweeps and then diffuses ([`Diffusion`] at the plan's step, built here).
+    /// The transport of the batch of `lanes` over `plan`, the plan of their phase, on the CPU at
+    /// time 0 on a rayon pool of `threads` threads, every cell of each lane at its field's
+    /// initial concentration, in double precision: the reference. Each step sweeps every lane,
+    /// its values `[cell][K]` side by side, and then diffuses the batch's diffusion set
+    /// ([`batch::diffusion_set`]) class by class, each lane by its class's conjugate gradient
+    /// ([`Diffusion`] at the lanes' step). Each lane's results are its field's alone, a batch of
+    /// one lane, bit for bit.
     ///
-    /// Errors: [`VoxelError::Contract`] for a plan without a step ([`TransportPlan::with_step`])
-    /// and 0 threads; [`VoxelError::Solver`] where the pool cannot be built.
-    pub fn new(plan: TransportPlan, threads: usize) -> Result<Transport, VoxelError> {
-        let pool = cpu_pool(&plan, threads)?;
+    /// Errors: [`VoxelError::Contract`] for no lane, lanes of another phase or advection than
+    /// `plan`'s (`lanes.advection != plan.advection()`), a field's lane twice, a lane of another
+    /// problem, a step that is not finite and positive and a step at which a tissue cell's sink
+    /// exceeds what its in-flow carries for a lane's storages, naming the field
+    /// (`PhasePlan::sinks_within`), and 0 threads; [`VoxelError::Solver`] where the pool cannot be
+    /// built.
+    pub fn new(
+        plan: Arc<PhasePlan>,
+        lanes: Lanes,
+        threads: usize,
+    ) -> Result<Transport, VoxelError> {
+        let pool = cpu_pool(&plan, &lanes, threads)?;
         let sweep = match plan.trees_apart() {
-            Some(_) => pool.install(|| sweep::Sweep::apart(&plan)),
-            None => sweep::Sweep::new(&plan),
+            Some(_) => pool.install(|| sweep::Sweep::apart(&plan, &lanes.lanes)),
+            None => sweep::Sweep::new(&plan, &lanes.lanes),
         };
         let state = CpuState::Whole(Box::new(sweep));
-        Transport::on_cpu_with(Arc::new(plan), pool, state)
+        Ok(Transport::on_cpu_with(plan, lanes, pool, state))
     }
 
-    /// [`Transport::new`] with the trees in one chain with the tissue ([`TransportPlan::order`],
+    /// [`Transport::new`] with the trees in one chain with the tissue ([`PhasePlan::order`],
     /// the well links on it) whatever the plan's links: the reference the sweep with the trees
     /// apart equals bit for bit, for the tests ([`crate::testing::transport_in_one_chain`]).
     ///
     /// Errors: those of [`Transport::new`].
     pub(crate) fn in_one_chain(
-        plan: TransportPlan,
+        plan: Arc<PhasePlan>,
+        lanes: Lanes,
         threads: usize,
     ) -> Result<Transport, VoxelError> {
-        let pool = cpu_pool(&plan, threads)?;
-        let state = CpuState::Whole(Box::new(sweep::Sweep::new(&plan)));
-        Transport::on_cpu_with(Arc::new(plan), pool, state)
+        let pool = cpu_pool(&plan, &lanes, threads)?;
+        let state = CpuState::Whole(Box::new(sweep::Sweep::new(&plan, &lanes.lanes)));
+        Ok(Transport::on_cpu_with(plan, lanes, pool, state))
     }
 
-    /// The transport of `plan` on the CPU at time 0 as [`Transport::new`], its sweep cut into the
-    /// parts of `partition`: one rank per card on a host thread of its own, the ranks exchanging
-    /// what crosses the cuts on a [`crate::partition::HostExchange`], each rank's blocks on it,
-    /// their sweeps on a rayon pool of `threads` threads. With the trees apart
-    /// ([`Partition::trees_apart`]) each pass sweeps the inflow trees' nodes, the pass before the
-    /// tissue and every block's tissue, and the step's end the draining trees' nodes, where the
-    /// plan takes the trees apart ([`TransportPlan::trees_apart`]); else, and for a partition
-    /// with the trees in the chain, each pass sweeps the tissue and the nodes that feed it in one
-    /// chain ([`Transport::sweep_order`] names which). Every result equals [`Transport::new`]'s
-    /// bit for bit; [`Transport::passes`] counts the passes of its steps.
+    /// The transport of the batch of `lanes` over `plan` on the CPU at time 0 as
+    /// [`Transport::new`], its sweep cut into the parts of `partition`: one rank per card on a
+    /// host thread of its own, the ranks exchanging what crosses the cuts on a
+    /// [`crate::partition::HostExchange`], each rank's blocks on it, their sweeps on a rayon pool
+    /// of `threads` threads. With the trees apart ([`Partition::trees_apart`]) each pass sweeps
+    /// the inflow trees' nodes, the pass before the tissue and every block's tissue, and the
+    /// step's end the draining trees' nodes, where the plan takes the trees apart
+    /// ([`PhasePlan::trees_apart`]); else, and for a partition with the trees in the chain, each
+    /// pass sweeps the tissue and the nodes that feed it in one chain ([`Transport::sweep_order`]
+    /// names which). The parts sweep the batch's lanes side by side and exchange rows of them; a
+    /// pass settles when no lane of any value received changed, so a step takes the most passes
+    /// of its lanes. Every result of each lane equals [`Transport::new`]'s bit for bit;
+    /// [`Transport::passes`] counts the passes of its steps.
     ///
     /// Errors: those of [`Transport::new`]; [`VoxelError::Contract`] for a partition of another
     /// grid.
     pub fn on_parts(
-        plan: TransportPlan,
+        plan: Arc<PhasePlan>,
+        lanes: Lanes,
         partition: &Partition,
         threads: usize,
     ) -> Result<Transport, VoxelError> {
@@ -548,27 +722,24 @@ impl Transport {
                 plan.dims
             )));
         }
-        let pool = Arc::new(cpu_pool(&plan, threads)?);
-        let plan = Arc::new(plan);
-        let parts = pool.install(|| parts::Parts::new(&plan, partition, &pool));
+        let pool = Arc::new(cpu_pool(&plan, &lanes, threads)?);
+        let parts = pool.install(|| parts::Parts::new(&plan, &lanes.lanes, partition, &pool));
         let state = CpuState::Parts(Box::new(parts));
-        Transport::on_cpu_with(plan, pool, state)
+        Ok(Transport::on_cpu_with(plan, lanes, pool, state))
     }
 
-    /// The transport of `plan` on the CPU at time 0 with the pool `pool` and the state `state`,
-    /// and its diffusion in double precision.
-    ///
-    /// Errors: those of [`Diffusion::new`].
+    /// The transport of the batch of `lanes` over `plan` on the CPU at time 0 with the pool
+    /// `pool` and the state `state`, and the diffusion of its diffusion set in double precision.
     fn on_cpu_with(
-        plan: Arc<TransportPlan>,
+        plan: Arc<PhasePlan>,
+        lanes: Lanes,
         pool: impl Into<Arc<ThreadPool>>,
         state: CpuState,
-    ) -> Result<Transport, VoxelError> {
+    ) -> Transport {
         let pool = pool.into();
-        let diffusion = pool.install(|| DiffusionSteps::new(&plan, Precision::Double))?;
-        Ok(Transport {
-            field: plan.field.clone(),
-            dt: plan.dt,
+        let diffusion = pool.install(|| BatchSteps::new(&plan, &lanes).map(Box::new));
+        Transport {
+            dt: lanes.dt,
             depth: match state.is_apart() {
                 true => plan.trees_apart().map_or(0, |a| a.order().depth()),
                 false => plan.order().depth(),
@@ -576,46 +747,52 @@ impl Transport {
             courant: f64::NAN,
             cells: plan.cells(),
             dims: plan.dims,
-            boundaries: plan.boundaries.clone(),
+            lanes: lanes.lanes,
             backend: Backend::Cpu {
                 pool,
                 state,
                 plan,
-                diffusion: diffusion.map(Box::new),
+                diffusion,
                 ball_chunks: None,
             },
             time: 0.0,
             steps: 0,
             longest: 0.0,
             checked: 0.0,
-        })
+        }
     }
 
-    /// The transport of `field` through `problem` with `options` on the flows `flows` built on a
-    /// CUDA device ([`DeviceFlows::build`]) at time 0, in steps of `dt` s, every cell at the
-    /// field's initial concentration, in `precision`, the flows': the field's storages and
-    /// diffusive conductances computed on the device from the tissue fractions, its Courant
-    /// number there as a fixed-order extremum, its arrays checked against the device's free
-    /// memory before any is allocated ([`crate::cuda::memory::transport_bytes`]).
-    /// A field that is not advected steps every cell in one launch, the flows unread.
+    /// The transport of the batch of `lanes` through `problem`, the problem of their phase, on the
+    /// flows `flows` built on a CUDA device ([`DeviceFlows::build`]), the device's operator, at
+    /// time 0, in steps of the lanes' step, every cell at its field's initial concentration, in
+    /// `precision`, the flows': the lane's storages and diffusive conductances computed on the
+    /// device from the tissue fractions, its Courant number there as a fixed-order extremum, its
+    /// arrays checked against the device's free memory before any is allocated
+    /// ([`crate::cuda::memory::transport_bytes`]). A batch that is not advected steps every cell
+    /// in one launch, the flows unread. A device takes a batch of one lane
+    /// (`run::transport::DEVICE_RUN_LANES`).
     ///
-    /// Errors: [`VoxelError::Contract`] for a field the voxel transport does not take
-    /// ([`contracts::voxel_field`]) or of another phase than `problem`'s
-    /// ([`PerfusionProblem::phase`]), an inflow table that is no table, a `precision` other than
+    /// Errors: [`VoxelError::Contract`] for a batch of more than one lane, naming its fields, lanes
+    /// of another phase than `problem`'s ([`PerfusionProblem::phase`]), a `precision` other than
     /// the flows', flows of another problem, a step that is not finite and positive and a step
     /// at which a tissue cell's sink exceeds what its in-flow carries (the CPU's
-    /// [`TransportPlan::with_step`], naming the voxel of the first such cell, its in-flow and its
-    /// source); [`VoxelError::Memory`] where the
+    /// `PhasePlan::sinks_within`, naming the field, the voxel of the first such cell, its
+    /// in-flow and its source); [`VoxelError::Memory`] where the
     /// transport does not fit the device beside its flows; [`VoxelError::Cuda`] where NVRTC or the
     /// driver fail.
     pub fn on_device(
         flows: &DeviceFlows,
         problem: &PerfusionProblem,
-        field: &FieldSpec,
-        options: &VoxelOptions,
-        dt: f64,
+        lanes: Lanes,
         precision: Precision,
     ) -> Result<Transport, VoxelError> {
+        if lanes.lanes.len() != 1 {
+            let fields: Vec<&str> = lanes.lanes.iter().map(|l| l.field.as_str()).collect();
+            return Err(invalid(format!(
+                "a transport on a CUDA device takes a batch of one lane, got the batch of \
+                 {fields:?}"
+            )));
+        }
         if precision != flows.precision() {
             return Err(invalid(format!(
                 "a transport in {precision:?} on flows built in {:?}: build them in the \
@@ -623,9 +800,24 @@ impl Transport {
                 flows.precision()
             )));
         }
-        let coefficients = plan::field_coefficients(problem, field)?;
-        let coefficients = TissueCoefficients::of(problem, &coefficients);
-        let boundaries = plan::boundaries_of(problem, field, options)?;
+        let Lanes {
+            lanes,
+            dt,
+            advection: advect,
+            phase,
+        } = lanes;
+        let lane = lanes.into_iter().next().expect("a batch of one lane");
+        if phase != problem.phase {
+            return Err(invalid(format!(
+                "field '{}' of the {} phase: a transport on the problem of the {} phase",
+                lane.field,
+                phase.name(),
+                problem.phase.name()
+            )));
+        }
+        let coefficients =
+            TissueCoefficients::of_lane(&problem.grid, lane.porosity, lane.diffusion);
+        let boundaries = &lane.boundaries;
         let (cells, count) = match &flows.inner {
             FlowsIn::Single(f) => (f.cells, f.boundaries),
             FlowsIn::Double(f) => (f.cells, f.boundaries),
@@ -637,13 +829,13 @@ impl Transport {
             )));
         }
         let dims = problem.grid.dims;
-        plan::check_dt(&field.id, dt)?;
-        let (advect, initial) = (field.advection, field.initial);
+        plan::check_dt(&lane.field, dt)?;
+        let initial = lane.initial;
         let bounds = fixed_bounds(
             problem,
             &flows.inner,
             &coefficients,
-            &boundaries,
+            boundaries,
             initial,
             dt,
         )?;
@@ -654,7 +846,7 @@ impl Transport {
                 advect,
                 initial,
                 bounds,
-                &field.id,
+                &lane.field,
                 dt,
             )?),
             FlowsIn::Double(f) => Box::new(gpu::Sweep::new(
@@ -663,13 +855,13 @@ impl Transport {
                 advect,
                 initial,
                 bounds,
-                &field.id,
+                &lane.field,
                 dt,
             )?),
         };
         let rate = state.rate();
         if let Some((voxel, q_in, source)) = state.uncarried_sink(dt)? {
-            return Err(plan::sink_error(dims, voxel, q_in, source, dt));
+            return Err(plan::sink_error(&lane.field, dims, voxel, q_in, source, dt));
         }
         let depth = match (advect, cells) {
             (_, 0) => 0,
@@ -681,13 +873,12 @@ impl Transport {
                 state,
                 flows: flows.inner.clone(),
             },
-            field: field.id.clone(),
+            lanes: vec![lane],
             dt,
             depth,
             courant: dt * rate,
             cells,
             dims,
-            boundaries,
             time: 0.0,
             steps: 0,
             longest: 0.0,
@@ -730,7 +921,7 @@ impl Transport {
             )));
         }
         let (dt, start) = (self.dt, self.time);
-        let boundaries = &self.boundaries;
+        let lanes = &self.lanes;
         let (steps, longest) = (&mut self.steps, &mut self.longest);
         let mut count = |t: f64, h: f64, wait: &Wait<'_>| {
             *steps += 1;
@@ -744,20 +935,22 @@ impl Transport {
                 plan,
                 diffusion,
                 ball_chunks,
+                ..
             } => steps_to(start, t_end, dt, |t, h| {
                 let chunks = ball_chunks.as_mut();
-                state.step(pool, plan, diffusion.as_deref_mut(), chunks, t, h)?;
+                let diffusion = diffusion.as_deref_mut();
+                state.step(pool, plan, lanes, diffusion, chunks, t, h)?;
                 count(t, h, &|| Ok(()))
             })?,
             Backend::Cuda { state, .. } => {
-                let (field, checked) = (&self.field, self.checked);
+                let (lane, checked) = (&lanes[0], self.checked);
                 steps_to(start, t_end, dt, |t, h| {
-                    match state.step(boundaries, t, h) {
+                    match state.step(&lane.boundaries, t, h) {
                         // A diffusion broken by an amount past the fixed point's range (a value
                         // gone NaN or past the scale) names that range, its cause.
                         Err(VoxelError::Diffusion { .. }) if state.fixed_overflow()? => {
                             return Err(VoxelError::FixedPoint {
-                                field: field.clone(),
+                                field: lane.field.clone(),
                                 from: checked,
                                 to: t + h,
                                 c_max: state.concentration_bound().unwrap_or(f64::NAN),
@@ -819,44 +1012,111 @@ impl Transport {
         }
     }
 
-    /// The plan on the CPU, `None` on a CUDA device, whose flows are on the device.
-    pub fn plan(&self) -> Option<&TransportPlan> {
-        match &self.backend {
-            Backend::Cpu { plan, .. } => Some(plan),
-            Backend::Cuda { .. } => None,
-        }
+    /// Whether the sweep is cut into the parts of a partition ([`Transport::on_parts`]).
+    pub fn is_parted(&self) -> bool {
+        matches!(
+            &self.backend,
+            Backend::Cpu {
+                state: CpuState::Parts(_),
+                ..
+            }
+        )
     }
 
-    /// On the CPU the concentration of each cell (mM, in the order of [`Transport::state`]) and
-    /// the plan; `None` on a CUDA device.
-    pub(crate) fn on_cpu(&self) -> Option<(&[f64], &TransportPlan)> {
-        match &self.backend {
-            Backend::Cpu { state, plan, .. } => Some((state.u(), plan)),
-            Backend::Cuda { .. } => None,
-        }
-    }
-
-    /// The plan on the CPU, which the cells coupled to the transport share; `None` on a CUDA
+    /// The plan of the batch's phase on the CPU, `None` on a CUDA device, whose flows are on the
     /// device.
-    pub(crate) fn cpu_plan(&self) -> Option<&Arc<TransportPlan>> {
+    pub fn plan(&self) -> Option<&PhasePlan> {
         match &self.backend {
             Backend::Cpu { plan, .. } => Some(plan),
             Backend::Cuda { .. } => None,
         }
     }
 
-    /// On the CPU the concentrations in mM of the tissue cells (the first cells, in the order of
-    /// their voxels), for the cells to exchange with; `None` on a CUDA device, whose
+    /// The lanes of the batch, `K`: its fields, each read by its lane `0..K`.
+    pub fn lanes(&self) -> usize {
+        self.lanes.len()
+    }
+
+    /// The id of the field of lane `k`.
+    ///
+    /// # Panics
+    ///
+    /// Where `k` is no lane of the batch.
+    pub fn field(&self, k: usize) -> &str {
+        &self.lane(k).field
+    }
+
+    /// The lane of the field `field`, `None` where the batch has none.
+    pub fn lane_of(&self, field: &str) -> Option<usize> {
+        self.lanes.iter().position(|lane| lane.field == field)
+    }
+
+    /// The porosity of lane `k`: the share of the tissue its field lives in.
+    ///
+    /// # Panics
+    ///
+    /// Where `k` is no lane of the batch.
+    pub(crate) fn lane_porosity(&self, k: usize) -> f64 {
+        self.lane(k).porosity
+    }
+
+    /// The lane `k`: its field's id and constants.
+    ///
+    /// # Panics
+    ///
+    /// Where `k` is no lane of the batch.
+    fn lane(&self, k: usize) -> &Lane {
+        let lanes = self.lanes.len();
+        assert!(k < lanes, "lane {k} of a batch of {lanes} lanes");
+        &self.lanes[k]
+    }
+
+    /// On the CPU the values of lane `k` as the observation reads them ([`CpuLane`]); `None` on a
+    /// CUDA device.
+    ///
+    /// # Panics
+    ///
+    /// Where `k` is no lane of the batch.
+    pub(crate) fn cpu_lane(&self, k: usize) -> Option<CpuLane<'_>> {
+        let porosity = self.lane(k).porosity;
+        match &self.backend {
+            Backend::Cpu { state, plan, .. } => Some(CpuLane {
+                rows: state.rows(),
+                lanes: state.lanes(),
+                lane: k,
+                plan,
+                porosity,
+            }),
+            Backend::Cuda { .. } => None,
+        }
+    }
+
+    /// On the CPU the plan of the batch's phase, which the cells coupled to its lanes share;
+    /// `None` on a CUDA device.
+    pub(crate) fn cpu_plan(&self) -> Option<&Arc<PhasePlan>> {
+        match &self.backend {
+            Backend::Cpu { plan, .. } => Some(plan),
+            Backend::Cuda { .. } => None,
+        }
+    }
+
+    /// On the CPU the rows `[cell][K]` of the tissue cells (the first cells, in the order of their
+    /// voxels) in mM and the lanes `K`, for the cells to exchange with: cut into parts, they reach
+    /// the parts before the next step; `None` on a CUDA device, whose
     /// [`Transport::device_blood`] they take.
-    pub(crate) fn tissue_mut(&mut self) -> Option<&mut [f64]> {
+    pub(crate) fn tissue_rows_mut(&mut self) -> Option<(&mut [f64], usize)> {
         match &mut self.backend {
-            Backend::Cpu { state, plan, .. } => Some(&mut state.u_mut()[..plan.tissue_cells]),
+            Backend::Cpu { state, plan, .. } => {
+                let lanes = state.lanes();
+                Some((&mut state.rows_mut()[..plan.tissue_cells * lanes], lanes))
+            }
             Backend::Cuda { .. } => None,
         }
     }
 
     /// On a CUDA device the blood of the tissue cells and the nodes after the steps queued
-    /// ([`DeviceBlood`]) and the flows; `None` on the CPU.
+    /// ([`DeviceBlood`]) and the flows, of the batch's one lane
+    /// ([`Transport::on_device`]); `None` on the CPU.
     pub(crate) fn device_blood(&self) -> Option<(DeviceBlood, &FlowsIn)> {
         match &self.backend {
             Backend::Cpu { .. } => None,
@@ -864,24 +1124,70 @@ impl Transport {
         }
     }
 
-    /// The id of the field.
-    pub fn field(&self) -> &str {
-        &self.field
-    }
-
     /// The step in s.
     pub fn dt(&self) -> f64 {
         self.dt
     }
 
-    /// The implicit diffusion of the steps so far ([`DiffusionTally`]): its diffusion number,
-    /// its preconditioner, its iterations and its floor; `None` where the field does not diffuse.
+    /// The implicit diffusion of lane `k` in the steps so far ([`DiffusionTally`]): its class,
+    /// the method, its diffusion number, its preconditioner, its iterations and its floor; `None`
+    /// where its field does not diffuse (outside the batch's diffusion set,
+    /// [`batch::diffusion_set`]).
     ///
     /// Errors: [`VoxelError::Cuda`] where a copy from the device fails.
-    pub fn diffusion(&self) -> Result<Option<DiffusionTally>, VoxelError> {
+    ///
+    /// # Panics
+    ///
+    /// Where `k` is no lane of the batch.
+    pub fn diffusion(&self, k: usize) -> Result<Option<DiffusionTally>, VoxelError> {
+        self.lane(k);
         match &self.backend {
-            Backend::Cpu { diffusion, .. } => Ok(diffusion.as_ref().map(|d| d.tally())),
+            Backend::Cpu { diffusion, .. } => Ok(diffusion.as_ref().and_then(|d| d.tally(k))),
             Backend::Cuda { state, .. } => state.diffusion(),
+        }
+    }
+
+    /// The diffusion set of the batch ([`batch::diffusion_set`]): its lanes that diffuse and their
+    /// classes. On a CUDA device the batch's one lane where it diffuses, a class of its own.
+    ///
+    /// Errors: [`VoxelError::Cuda`] where a copy from the device fails.
+    pub fn diffusion_set(&self) -> Result<DiffusionSet, VoxelError> {
+        let set = match &self.backend {
+            Backend::Cpu { diffusion, .. } => diffusion.as_ref().map(|d| d.set().clone()),
+            Backend::Cuda { state, .. } => state.diffusion()?.map(|_| {
+                let lane = &self.lanes[0];
+                DiffusionSet {
+                    lanes: vec![0],
+                    classes: vec![batch::DiffusionClass {
+                        porosity: lane.porosity,
+                        diffusion: lane.diffusion,
+                        lanes: 0..1,
+                    }],
+                }
+            }),
+        };
+        Ok(set.unwrap_or(DiffusionSet {
+            lanes: Vec::new(),
+            classes: Vec::new(),
+        }))
+    }
+
+    /// The lanes of a tile of the sweep, the lanes one chain takes together: every lane of the
+    /// batch on the CPU, the one lane on a CUDA device.
+    pub fn tile(&self) -> usize {
+        self.lanes.len()
+    }
+
+    /// The lanes of the batch's largest tile of the implicit diffusion
+    /// ([`batch::tiles`]), the lanes one solve takes together; 0 where no lane diffuses.
+    ///
+    /// Errors: [`VoxelError::Cuda`] where a copy from the device fails.
+    pub fn diffusion_tile(&self) -> Result<usize, VoxelError> {
+        match &self.backend {
+            Backend::Cpu { diffusion, .. } => {
+                Ok(diffusion.as_ref().map_or(0, |d| d.largest_tile()))
+            }
+            Backend::Cuda { state, .. } => Ok(usize::from(state.diffusion()?.is_some())),
         }
     }
 
@@ -893,7 +1199,7 @@ impl Transport {
     }
 
     /// How the sweep orders the trees' nodes and the tissue: the trees apart where its plan takes
-    /// them apart (on the CPU [`TransportPlan::trees_apart`], on a CUDA device
+    /// them apart (on the CPU [`PhasePlan::trees_apart`], on a CUDA device
     /// [`DeviceFlows::apart`], each from the same flows), else the one chain.
     pub fn sweep_order(&self) -> contracts::VoxelSweepOrder {
         let apart = match &self.backend {
@@ -926,11 +1232,17 @@ impl Transport {
         }
     }
 
-    /// The Courant number of the step ([`TransportPlan::courant`]): on a CUDA device of the flows
-    /// it holds, in its precision.
-    pub fn courant(&self) -> f64 {
+    /// The Courant number of the step of lane `k` ([`PhasePlan::courant`], the greatest rate
+    /// `q_in / S` of its storages times the step): on a CUDA device of the flows it holds, in its
+    /// precision.
+    ///
+    /// # Panics
+    ///
+    /// Where `k` is no lane of the batch.
+    pub fn courant(&self, k: usize) -> f64 {
+        let porosity = self.lane(k).porosity;
         match &self.backend {
-            Backend::Cpu { plan, pool, .. } => pool.install(|| plan.courant(self.dt)),
+            Backend::Cpu { plan, pool, .. } => pool.install(|| plan.courant(porosity, self.dt)),
             Backend::Cuda { .. } => self.courant,
         }
     }
@@ -948,27 +1260,37 @@ impl Transport {
         }
     }
 
-    /// The boundaries, in the order of [`BoundaryTotals`] ([`TransportPlan::boundaries`]).
-    pub fn boundaries(&self) -> &[Boundary] {
-        &self.boundaries
+    /// The boundaries of lane `k`, in the order of its [`BoundaryTotals`]
+    /// ([`Lane::boundaries`]): the plan's, each with the inflow of the lane's field.
+    ///
+    /// # Panics
+    ///
+    /// Where `k` is no lane of the batch.
+    pub fn boundaries(&self, k: usize) -> &[Boundary] {
+        &self.lane(k).boundaries
     }
 
-    /// The concentration of each voxel's blood in mM ([`crate::Grid::index`] order), `f32::NAN`
-    /// outside the blood compartment (a held voxel, a voxel without tissue) and where a value is
-    /// NaN.
+    /// The concentration of each voxel's blood of lane `k` in mM ([`crate::Grid::index`]
+    /// order), `f32::NAN` outside the blood compartment (a held voxel, a voxel without tissue)
+    /// and where a value is NaN.
     ///
     /// Errors: those of [`Transport::state`].
-    pub fn tissue(&self) -> Result<Vec<f32>, VoxelError> {
+    ///
+    /// # Panics
+    ///
+    /// Where `k` is no lane of the batch.
+    pub fn tissue(&self, k: usize) -> Result<Vec<f32>, VoxelError> {
+        self.lane(k);
         match &self.backend {
             Backend::Cpu {
                 state, plan, pool, ..
-            } => Ok(pool.install(|| voxel_values(state.u(), plan))),
+            } => Ok(pool.install(|| voxel_values(state.lane_reader(k), plan))),
             Backend::Cuda { state, .. } => state.tissue(),
         }
     }
 
-    /// The levels of the field's multiscale image now, from level `first` to the coarsest
-    /// ([`crate::store::OutputPlan::first`]), as the store writes them
+    /// The levels of the multiscale image of the field of lane `k` now, from level `first` to
+    /// the coarsest ([`crate::store::OutputPlan::first`]), as the store writes them
     /// ([`crate::store::Store::write_field_levels`]): level 0 the concentration of each voxel's
     /// blood ([`Transport::tissue`]), each coarser level the mean of its blocks weighted by their
     /// blood volume fractions `porosity * tissue`, the bits of [`multiscale::coarse_levels`]. On
@@ -983,8 +1305,9 @@ impl Transport {
     ///
     /// # Panics
     ///
-    /// Where `first` is past the coarsest level.
-    pub fn field_levels(&mut self, first: usize) -> Result<PendingLevels, VoxelError> {
+    /// Where `k` is no lane of the batch, and where `first` is past the coarsest level.
+    pub fn field_levels(&mut self, k: usize, first: usize) -> Result<PendingLevels, VoxelError> {
+        let porosity = self.lane(k).porosity;
         let dims = contracts::level_dims(self.dims);
         assert!(
             first < dims.len(),
@@ -997,9 +1320,9 @@ impl Transport {
             } => Ok(PendingLevels::ready(
                 first,
                 pool.install(|| {
-                    let values = voxel_values(state.u(), plan);
+                    let values = voxel_values(state.lane_reader(k), plan);
                     let weights: Vec<f32> = (plan.fractions.lumen_samples().par_iter())
-                        .map(|&m| (plan.porosity * f64::from(tissue_of(m))) as f32)
+                        .map(|&m| (porosity * f64::from(tissue_of(m))) as f32)
                         .collect();
                     multiscale::levels_from(&dims, values, Some(&weights), first)
                 }),
@@ -1008,26 +1331,40 @@ impl Transport {
         }
     }
 
-    /// The concentration of each node's lumen in mM, in the order of the graph's nodes.
+    /// The concentration of each node's lumen of lane `k` in mM, in the order of the graph's
+    /// nodes.
     ///
     /// Errors: those of [`Transport::state`].
-    pub fn nodes(&self) -> Result<Vec<f32>, VoxelError> {
+    ///
+    /// # Panics
+    ///
+    /// Where `k` is no lane of the batch.
+    pub fn nodes(&self, k: usize) -> Result<Vec<f32>, VoxelError> {
+        self.lane(k);
         match &self.backend {
-            Backend::Cpu { state, plan, .. } => Ok((state.u()[plan.tissue_cells..].iter())
-                .map(|&u| u as f32)
-                .collect()),
+            Backend::Cpu { state, plan, .. } => {
+                let lanes = self.lanes.len();
+                Ok((state.rows()[plan.tissue_cells * lanes..].chunks(lanes))
+                    .map(|row| row[k] as f32)
+                    .collect())
+            }
             Backend::Cuda { state, .. } => state.nodes(),
         }
     }
 
-    /// The concentration of each cell in mM, in double: the tissue cells in the order of their
-    /// voxels, then the nodes ([`TransportPlan::cells`]); from a CUDA device its values in the
-    /// precision it runs in.
+    /// The concentration of each cell of lane `k` in mM, in double: the tissue cells in the
+    /// order of their voxels, then the nodes ([`PhasePlan::cells`]); from a CUDA device its
+    /// values in the precision it runs in.
     ///
     /// Errors: [`VoxelError::Cuda`] where the copy from a CUDA device fails.
-    pub fn state(&self) -> Result<Vec<f64>, VoxelError> {
+    ///
+    /// # Panics
+    ///
+    /// Where `k` is no lane of the batch.
+    pub fn state(&self, k: usize) -> Result<Vec<f64>, VoxelError> {
+        self.lane(k);
         match &self.backend {
-            Backend::Cpu { state, .. } => Ok(state.u().to_vec()),
+            Backend::Cpu { state, pool, .. } => Ok(pool.install(|| state.lane(k))),
             Backend::Cuda { state, .. } => state.state(),
         }
     }
@@ -1036,7 +1373,7 @@ impl Transport {
     /// in the order of [`Transport::state`]: in single precision on a CUDA device its amount in
     /// fixed point less `S u` (its storage in double), so that its amount is its storage times its
     /// concentration plus its remainder; 0 for each in double precision, on the CPU as on a
-    /// device.
+    /// device. Of a transport of one lane, as every device's until it takes a batch's lanes.
     ///
     /// Errors: [`VoxelError::Cuda`] where a copy from a CUDA device fails.
     ///
@@ -1045,20 +1382,27 @@ impl Transport {
     #[doc(hidden)]
     pub fn remainders(&self) -> Result<Vec<f64>, VoxelError> {
         match &self.backend {
-            Backend::Cpu { state, .. } => Ok(vec![0.0; state.u().len()]),
+            Backend::Cpu { .. } => Ok(vec![0.0; self.cells]),
             Backend::Cuda { state, .. } => state.remainders(),
         }
     }
 
-    /// Sets the concentration of each cell to `values` in mM, in the order of
-    /// [`Transport::state`]; on a CUDA device rounded to the precision it runs in.
+    /// Sets the concentration of each cell of lane `k` to `values` in mM, in the order of
+    /// [`Transport::state`], the other lanes untouched; on a CUDA device rounded to the
+    /// precision it runs in.
     ///
     /// Errors: [`VoxelError::Contract`] for a length other than the cells' and a value that is
-    /// not finite and `>= 0`; [`VoxelError::Cuda`] where the copy to a CUDA device fails.
-    pub fn set_state(&mut self, values: &[f64]) -> Result<(), VoxelError> {
+    /// not finite and `>= 0`, naming the field; [`VoxelError::Cuda`] where the copy to a CUDA
+    /// device fails.
+    ///
+    /// # Panics
+    ///
+    /// Where `k` is no lane of the batch.
+    pub fn set_state(&mut self, k: usize, values: &[f64]) -> Result<(), VoxelError> {
+        let field = &self.lane(k).field;
         if values.len() != self.cells {
             return Err(invalid(format!(
-                "a transport's state has a concentration per cell, {}, got {}",
+                "the state of field '{field}' has a concentration per cell, {}, got {}",
                 self.cells,
                 values.len()
             )));
@@ -1067,39 +1411,67 @@ impl Transport {
             (values.iter().enumerate()).find(|(_, u)| !(u.is_finite() && **u >= 0.0))
         {
             return Err(invalid(format!(
-                "a concentration must be finite and >= 0, got {u} at cell {c}"
+                "a concentration of field '{field}' must be finite and >= 0, got {u} at cell {c}"
             )));
         }
         match &mut self.backend {
-            Backend::Cpu { state, .. } => state.u_mut().copy_from_slice(values),
+            Backend::Cpu { state, pool, .. } => pool.install(|| state.set_lane(k, values)),
             Backend::Cuda { state, .. } => state.set_state(values)?,
         }
         Ok(())
     }
 
-    /// The amounts in the tissue's share of the field's phase and in the lumen.
+    /// The amounts of lane `k` in the tissue's share of its field's phase and in the lumen.
     ///
     /// Errors: [`VoxelError::Cuda`] where a launch or a copy on a CUDA device fails.
-    pub fn amounts(&self) -> Result<Amounts, VoxelError> {
+    ///
+    /// # Panics
+    ///
+    /// Where `k` is no lane of the batch.
+    pub fn amounts(&self, k: usize) -> Result<Amounts, VoxelError> {
+        let porosity = self.lane(k).porosity;
         let (tissue, lumen) = match &self.backend {
             Backend::Cpu {
                 pool, state, plan, ..
-            } => pool.install(|| sweep::amounts(plan, state.u())),
+            } => pool.install(|| sweep::amounts(plan, porosity, state.lane_reader(k))),
             Backend::Cuda { state, .. } => state.amounts()?,
         };
         Ok(Amounts { tissue, lumen })
     }
 
-    /// The balance residual in the units of the fixed-point amounts of single precision on a
-    /// CUDA device: `amount(t) - amount(0) - inflow + outflow - continuity - exchanged`, every
-    /// term an integer sum, so exactly 0 where the step books what it moves; `None` in double
-    /// and on the CPU, whose amounts are floating-point sums.
+    /// The balance residual of lane `k` in the units of the fixed-point amounts of single
+    /// precision on a CUDA device: `amount(t) - amount(0) - inflow + outflow - continuity -
+    /// exchanged`, every term an integer sum, so exactly 0 where the step books what it moves;
+    /// `None` in double and on the CPU, whose amounts are floating-point sums.
     ///
     /// Errors: [`VoxelError::Cuda`] where a launch or a copy on a CUDA device fails.
-    pub fn fixed_balance(&self) -> Result<Option<i128>, VoxelError> {
+    ///
+    /// # Panics
+    ///
+    /// Where `k` is no lane of the batch.
+    pub fn fixed_balance(&self, k: usize) -> Result<Option<i128>, VoxelError> {
+        self.lane(k);
         match &self.backend {
             Backend::Cpu { .. } => Ok(None),
             Backend::Cuda { state, .. } => state.fixed_balance(),
+        }
+    }
+
+    /// Solves the diffusion of the steps from the next on by the test's method `method` in place
+    /// of the engine's, for the tests ([`crate::testing::with_diffusion_method`]); nothing where
+    /// nothing diffuses. The tally still names the engine's method and preconditioner.
+    ///
+    /// # Panics
+    ///
+    /// For a transport on a CUDA device, whose diffusion takes no other method.
+    pub(crate) fn set_diffusion_method(&mut self, method: TestDiffusion) {
+        match &mut self.backend {
+            Backend::Cpu { diffusion, .. } => {
+                if let Some(diffusion) = diffusion {
+                    diffusion.set_test_method(method);
+                }
+            }
+            Backend::Cuda { .. } => panic!("a test's diffusion method on a CUDA device"),
         }
     }
 
@@ -1130,16 +1502,16 @@ impl Transport {
     /// checks at every stop, its output times and its end among them. Nothing to check in double
     /// and on the CPU.
     ///
-    /// Errors: [`VoxelError::FixedPoint`] where an amount left the range, naming the field, the
-    /// time of the last check and the time now, and the largest concentration the scale holds;
-    /// [`VoxelError::Cuda`] where the copy fails.
+    /// Errors: [`VoxelError::FixedPoint`] where an amount left the range, naming the field of
+    /// the first lane out of it, the time of the last check and the time now, and the largest
+    /// concentration the scale holds; [`VoxelError::Cuda`] where the copy fails.
     pub fn check_fixed_point(&mut self) -> Result<(), VoxelError> {
         let Backend::Cuda { state, .. } = &self.backend else {
             return Ok(());
         };
         if state.fixed_overflow()? {
             return Err(VoxelError::FixedPoint {
-                field: self.field.clone(),
+                field: self.lanes[0].field.clone(),
                 from: self.checked,
                 to: self.time,
                 c_max: state.concentration_bound().unwrap_or(f64::NAN),
@@ -1151,7 +1523,8 @@ impl Transport {
 
     /// The largest concentration in mM the scale of the fixed-point amounts holds in single
     /// precision on a CUDA device (1 mM for a field whose initial and inflow concentrations are
-    /// 0); `None` in double and on the CPU.
+    /// 0), of a transport of one lane, as every device's until it takes a batch's lanes; `None`
+    /// in double and on the CPU.
     pub(crate) fn concentration_bound(&self) -> Option<f64> {
         match &self.backend {
             Backend::Cpu { .. } => None,
@@ -1159,18 +1532,23 @@ impl Transport {
         }
     }
 
-    /// In single precision on a CUDA device the scale of the fixed-point amounts set for the
-    /// concentrations up to `c_max` mM, before the first step: for a field the cells feed, whose
-    /// concentrations no initial or inflow value bounds ([`crate::cells::Cells::new`]); nothing in
-    /// double and on the CPU.
+    /// In single precision on a CUDA device the scale of the fixed-point amounts of lane `k` set
+    /// for the concentrations up to `c_max` mM, before the first step: for a field the cells
+    /// feed, whose concentrations no initial or inflow value bounds ([`crate::cells::Cells::new`]);
+    /// nothing in double and on the CPU.
     ///
     /// Errors: [`VoxelError::Contract`] after the first step, and where the scale refuses `c_max`
     /// (its exponent out of its range); [`VoxelError::Cuda`] where a copy or a launch fails.
-    pub(crate) fn bound_concentrations(&mut self, c_max: f64) -> Result<(), VoxelError> {
+    ///
+    /// # Panics
+    ///
+    /// Where `k` is no lane of the batch.
+    pub(crate) fn bound_concentrations(&mut self, k: usize, c_max: f64) -> Result<(), VoxelError> {
+        let field = &self.lane(k).field;
         if self.steps > 0 {
             return Err(invalid(format!(
-                "the scale of field '{}' is set before its first step, at {} steps",
-                self.field, self.steps
+                "the scale of field '{field}' is set before its first step, at {} steps",
+                self.steps
             )));
         }
         match &mut self.backend {
@@ -1215,21 +1593,22 @@ impl Transport {
         }
     }
 
-    /// The rate `q_in / S` of each cell in 1/s, whose greatest times the step is the Courant
-    /// number ([`Transport::courant`]), for the tests ([`crate::testing::sweep_rates`]): on the
-    /// CPU from the plan's in-flows ([`TransportPlan::in_flows`]), which are 0 where the field is
-    /// not advected (its plan carries no flows, [`TransportPlan::new`]); on a CUDA device 0
-    /// there too, as its kernel does not read the flows of a field that is not advected.
+    /// The rate `q_in / S` of each cell of lane `k` in 1/s, whose greatest times the step is the
+    /// Courant number ([`Transport::courant`]), for the tests ([`crate::testing::sweep_rates`]):
+    /// on the CPU from the plan's in-flows ([`PhasePlan::in_flows`]) and the lane's storages,
+    /// the in-flows 0 where the field is not advected (its plan carries no flows,
+    /// [`PhasePlan::new`]); on a CUDA device 0 there too, as its kernel does not read the flows
+    /// of a field that is not advected.
     ///
     /// Errors: [`VoxelError::Cuda`] where a launch or a copy on a CUDA device fails.
-    pub(crate) fn rates(&self) -> Result<Vec<f64>, VoxelError> {
+    ///
+    /// # Panics
+    ///
+    /// Where `k` is no lane of the batch.
+    pub(crate) fn rates(&self, k: usize) -> Result<Vec<f64>, VoxelError> {
+        let porosity = self.lane(k).porosity;
         match &self.backend {
-            Backend::Cpu { pool, plan, .. } => Ok(pool.install(|| {
-                let in_flows = plan.in_flows();
-                (in_flows.iter().zip(plan.storage()))
-                    .map(|(q, s)| q / s)
-                    .collect()
-            })),
+            Backend::Cpu { pool, plan, .. } => Ok(pool.install(|| plan.rates(porosity))),
             Backend::Cuda { state, .. } => state.rates(),
         }
     }
@@ -1244,44 +1623,55 @@ impl Transport {
     }
 
     /// The sums of the in-flows into each ball's node from one of its wells and of their terms
-    /// `q u'` per 32 rows of the well's box in the last step, by well and chunk, for the tests
-    /// ([`crate::testing::sweep_ball_chunks`]): a CUDA device's tasks' sums as it holds them, on
-    /// the CPU from the sweep's values of the step ([`sweep::ball_chunk_sums`]), kept since
-    /// [`Transport::keep_ball_chunk_sums`]; of the nodes some ball's link flows into.
+    /// `q u'` of lane `k` per 32 rows of the well's box in the last step, by well and chunk, for
+    /// the tests ([`crate::testing::sweep_ball_chunks`]): a CUDA device's tasks' sums as it holds
+    /// them, on the CPU from the sweep's values of the step ([`sweep::ball_chunk_sums`]), kept
+    /// since [`Transport::keep_ball_chunk_sums`]; of the nodes some ball's link flows into.
     ///
     /// Errors: [`VoxelError::Cuda`] where a copy on a CUDA device fails;
     /// [`VoxelError::Contract`] on the CPU where its sums were not kept before the step.
-    pub(crate) fn ball_chunk_sums(&self) -> Result<BallChunkSums, VoxelError> {
+    ///
+    /// # Panics
+    ///
+    /// Where `k` is no lane of the batch.
+    pub(crate) fn ball_chunk_sums(&self, k: usize) -> Result<BallChunkSums, VoxelError> {
+        self.lane(k);
         match &self.backend {
-            Backend::Cpu { ball_chunks, .. } => ball_chunks.clone().ok_or_else(|| {
-                invalid(
+            Backend::Cpu { ball_chunks, .. } => match ball_chunks {
+                Some(lanes) => Ok(lanes.get(k).cloned().unwrap_or_default()),
+                None => Err(invalid(
                     "the CPU keeps the balls' sums of its sweep from the call of \
                      keep_ball_chunk_sums on"
                         .into(),
-                )
-            }),
+                )),
+            },
             Backend::Cuda { state, .. } => state.ball_chunk_sums(),
         }
     }
 
-    /// The sweep's sums per part before they are combined, for the tests
+    /// The sweep's sums of lane `k` per part before they are combined, for the tests
     /// ([`crate::testing::sweep_parts`]).
     ///
     /// Errors: [`VoxelError::Cuda`] where a launch or a copy on a CUDA device fails.
-    pub(crate) fn sum_parts(&self) -> Result<SumParts, VoxelError> {
+    ///
+    /// # Panics
+    ///
+    /// Where `k` is no lane of the batch.
+    pub(crate) fn sum_parts(&self, k: usize) -> Result<SumParts, VoxelError> {
+        let porosity = self.lane(k).porosity;
         match &self.backend {
             Backend::Cpu {
                 pool, state, plan, ..
             } => Ok(SumParts {
-                amounts: pool.install(|| sweep::amount_parts(plan, state.u())),
-                continuity: state.continuity_parts(),
+                amounts: pool.install(|| sweep::amount_parts(plan, porosity, state.lane_reader(k))),
+                continuity: state.continuity_parts(k),
             }),
             Backend::Cuda { state, .. } => state.sum_parts(),
         }
     }
 
-    /// The amounts that entered and left through each boundary since time 0, and the amount
-    /// the compensation of the continuity residual added.
+    /// The amounts of lane `k` that entered and left through each boundary since time 0, and
+    /// the amount the compensation of the continuity residual added.
     ///
     /// Blood that enters at an inflow root or held voxel (an arterial or portal root or bead, a
     /// lobule's portal vein) carries the inflow concentration of its tag; at an outflow (a venous
@@ -1295,7 +1685,12 @@ impl Transport {
     /// through it.
     ///
     /// Errors: [`VoxelError::Cuda`] where a copy from a CUDA device fails.
-    pub fn boundary(&self) -> Result<BoundaryTotals, VoxelError> {
+    ///
+    /// # Panics
+    ///
+    /// Where `k` is no lane of the batch.
+    pub fn boundary(&self, k: usize) -> Result<BoundaryTotals, VoxelError> {
+        self.lane(k);
         let (inflow, outflow, continuity) = match &self.backend {
             Backend::Cpu {
                 state,
@@ -1303,14 +1698,14 @@ impl Transport {
                 diffusion,
                 ..
             } => {
-                let (mut inflow, mut outflow) = state.totals(plan);
+                let (mut inflow, mut outflow) = state.totals(plan, k);
                 if let Some(diffusion) = diffusion {
-                    diffusion.add_totals(&mut inflow, &mut outflow);
+                    diffusion.add_totals(k, &mut inflow, &mut outflow);
                 }
                 (
                     inflow,
                     outflow,
-                    sweep::continuity(&state.continuity_parts()),
+                    sweep::continuity(&state.continuity_parts(k)),
                 )
             }
             Backend::Cuda { state, .. } => state.totals()?,
@@ -1323,16 +1718,17 @@ impl Transport {
     }
 }
 
-/// The concentration of each voxel's blood of the CPU's values `u` of `plan`'s cells, `f32::NAN`
+/// The concentration of each voxel's blood of a lane of `plan`'s cells, `value(c)` the lane's
+/// value of the cell `c` on the CPU, `f32::NAN`
 /// where the voxel is no cell or its value is NaN ([`as_value`]), on the threads of the rayon
 /// pool it is called in.
-fn voxel_values(u: &[f64], plan: &TransportPlan) -> Vec<f32> {
+fn voxel_values(value: impl Fn(usize) -> f64 + Sync, plan: &PhasePlan) -> Vec<f32> {
     (plan.voxel_cell.par_iter())
         .map(|&c| {
             if c == NONE {
                 f32::NAN
             } else {
-                as_value(u[c as usize])
+                as_value(value(c as usize))
             }
         })
         .collect()

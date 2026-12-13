@@ -2066,7 +2066,7 @@ __device__ __forceinline__ double diffusion_rate_of_cell(const Arrays& a, u64 s,
 
 // The sum of the in-flows of the tissue cell in slot `s` of the tissue fraction `t` in the order
 // of its row: its tissue faces, its well links and its held links (the host's
-// `TransportPlan::in_flows`).
+// `PhasePlan::in_flows`).
 __device__ __forceinline__ double tissue_in_flow(const Arrays& a, u64 s, float t) {
     const u64 C = a.cells;
     const u32 v = a.voxel[s];
@@ -2169,7 +2169,7 @@ extern "C" __global__ void __launch_bounds__(SWEEP_THREADS)
     }
 }
 
-// --- The sinks a step can carry (the host's `TransportPlan::with_step`). ---
+// --- The sinks a step can carry (the host's `PhasePlan::sinks_within`). ---
 
 // The denominator `S + h q_out` in float of the tissue cell in slot `s` of the voxel `v` at the
 // step `h` as `tissue_fixed` computes it, its in-flow (summed in its order) and its volume source

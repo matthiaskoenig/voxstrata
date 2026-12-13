@@ -1,17 +1,17 @@
 //! The transport of a run's fields: the check of their step, the times it stops at
-//! ([`stops`]), the device memory it needs, its progress, and the totals it takes ([`Curves`],
+//! ([`stops`]), the device memory it needs, the lanes of its batches on a device
+//! ([`DEVICE_RUN_LANES`]), its progress, and the totals it takes ([`Curves`],
 //! [`field_totals`]); [`super::steps`] drives it.
 
 use std::time::Duration;
 
-use contracts::{FieldSpec, Phase, Precision, VoxelOptions, VoxelWellLinks};
+use contracts::{FieldSpec, Phase, Precision, VoxelWellLinks};
 
 use crate::cells::{CellAmounts, CellModel};
 use crate::cuda::memory::{FieldNeed, ObserveSizes, PhaseNeed, ensure_run_fits, solve_bytes};
-use crate::perfusion::PerfusionSolution;
 use crate::store::Total;
 use crate::transport::plan::{check_dt, field_coefficients};
-use crate::transport::{PlanSizes, Transport, TransportPlan, check_sizes, diffusing_of};
+use crate::transport::{PlanSizes, Transport, check_sizes, diffusing_of};
 use crate::{PerfusionProblem, VoxelError};
 
 /// Checks, from the assembled problems before they are solved, the blood's `problem` and with
@@ -161,31 +161,22 @@ pub(super) fn stops(outputs: &[f64], end: f64, curve_dt: f64) -> Vec<Stop> {
     stops
 }
 
-/// The plan of the transport of `field` through `problem` with its steady flows `flow`
-/// ([`TransportPlan::new`]) and `options`, with the step `dt` s, the study's `time.dt`
-/// ([`TransportPlan::with_step`]).
-///
-/// Errors: those of [`TransportPlan::new`] and [`TransportPlan::with_step`].
-pub(super) fn plan_field(
-    problem: &PerfusionProblem,
-    flow: &PerfusionSolution,
-    field: &FieldSpec,
-    options: &VoxelOptions,
-    dt: f64,
-) -> Result<TransportPlan, VoxelError> {
-    TransportPlan::new(problem, flow, field, options)?.with_step(dt)
-}
+/// The most lanes of a batch of a run on a CUDA device ([`crate::transport::batch::batches`]):
+/// a device's transport takes a batch of one lane ([`Transport::on_device`]), and so do the
+/// consumers of a device's transport (the cells, the observation and the outputs). On the CPU a
+/// batch takes every field of its phase, advection and coupling.
+pub(super) const DEVICE_RUN_LANES: usize = 1;
 
 /// The least wall time between two lines of a transport's progress between output times.
 pub(super) const PROGRESS_EVERY: Duration = Duration::from_secs(30);
 
-/// A line of the progress of the transport of the field `id` on stderr ([`log::info!`]): the
-/// simulated time `t` of `end` s, the steps, the wall time of its steps `elapsed`, and from the
-/// rate so far the wall time left.
-pub(super) fn progress(id: &str, t: f64, end: f64, steps: u64, elapsed: Duration) {
+/// A line of the progress of the transport of the batch of the fields `ids` (their ids joined by
+/// commas) on stderr ([`log::info!`]): the simulated time `t` of `end` s, the steps, the wall
+/// time of its steps `elapsed`, and from the rate so far the wall time left.
+pub(super) fn progress(ids: &str, t: f64, end: f64, steps: u64, elapsed: Duration) {
     let elapsed = elapsed.as_secs_f64();
     log::info!(
-        "voxel run: transport of {id}: {t:.3} s of {end:.3} s, {steps} steps, {} elapsed{}",
+        "voxel run: transport of {ids}: {t:.3} s of {end:.3} s, {steps} steps, {} elapsed{}",
         wall(elapsed),
         left(t, end, elapsed)
     );
@@ -384,13 +375,13 @@ impl Curves {
         }
     }
 
-    /// Takes the totals of `transport` now, its boundaries summed per tag in their order, 0 for a
-    /// tag without a boundary, and of the cells, whose amounts are `cells`: the field's amount
-    /// is that in the tissue's share of its phase, the lumen and, where its link closes a law,
-    /// the cells. With [`Balance::Law`] the residual counts `linked` too, what the other linked
-    /// fields of the law hold in the units of this one ([`Held::times`], [`Held::plus`]):
-    /// `amount - amount(0) - inflow + outflow - continuity` of the fields and the cells together;
-    /// for a field whose link is in no law it counts what the cells gave it,
+    /// Takes the totals of the lane `k` of `transport`, the field's, now, its boundaries summed per
+    /// tag in their order, 0 for a tag without a boundary, and of the cells, whose amounts are
+    /// `cells`: the field's amount is that in the tissue's share of its phase, the lumen and, where
+    /// its link closes a law, the cells. With [`Balance::Law`] the residual counts `linked` too,
+    /// what the other linked fields of the law hold in the units of this one ([`Held::times`],
+    /// [`Held::plus`]): `amount - amount(0) - inflow + outflow - continuity` of the fields and the
+    /// cells together; for a field whose link is in no law it counts what the cells gave it,
     /// `amount - amount(0) - inflow + outflow - continuity - exchanged`, relative to `amount(0) +
     /// inflow` and what the cells gave where above 0. Returns what the field holds.
     ///
@@ -403,14 +394,15 @@ impl Curves {
     pub(super) fn take(
         &mut self,
         transport: &Transport,
+        k: usize,
         cells: Option<&CellAmounts>,
         linked: Option<Held>,
     ) -> Result<Held, VoxelError> {
-        let amounts = transport.amounts()?;
-        let boundary = transport.boundary()?;
+        let amounts = transport.amounts(k)?;
+        let boundary = transport.boundary(k)?;
         let mut inflow = vec![0.0; self.tags.len()];
         let mut outflow = vec![0.0; self.tags.len()];
-        for (b, boundary_of) in transport.boundaries().iter().enumerate() {
+        for (b, boundary_of) in transport.boundaries(k).iter().enumerate() {
             let tag = (self.tags.iter())
                 .position(|t| *t == boundary_of.tag)
                 .expect("every boundary's tag is one of the phase's");

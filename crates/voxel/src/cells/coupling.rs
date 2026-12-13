@@ -205,7 +205,7 @@ pub struct Voxel<'a> {
     /// The volume of a voxel in um^3.
     pub volume: f64,
     /// The storage in um^3 of the voxel's cell in the transport of a field of each phase
-    /// ([`crate::transport::TransportPlan::storage`]), the blood's and the bile's: its blood
+    /// ([`crate::transport::PhasePlan::storage`]), the blood's and the bile's: its blood
     /// volume `shares.blood * tissue * volume` and its bile volume `shares.bile * tissue *
     /// volume` (0 where the cells link no field of the bile phase).
     pub storage: [f64; 2],

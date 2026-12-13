@@ -236,14 +236,14 @@ fn outputs_inside_a_split_step_end_it() {
             t = end;
         }
     }
-    let transport = &summary.transport[0];
-    assert_eq!((transport.dt, transport.steps), (dt, steps));
+    let batch = &summary.transport_batches[summary.transport[0].batch as usize];
+    assert_eq!((batch.dt, batch.steps), (dt, steps));
     let cells = summary.cells.as_ref().expect("the summary has the cells");
     assert_eq!((split_steps, cells.split_steps), (3, 3));
     let worst = worst_residual(&out);
     eprintln!("the worst residual {worst:.3e}, {steps} steps");
     assert!(worst <= 1e-12, "{worst}");
-    assert_eq!(transport.residual, worst);
+    assert_eq!(summary.transport[0].residual, worst);
     assert!(*total(&out, "ged.amount.cells").last().unwrap() > 0.0);
 }
 
@@ -274,7 +274,7 @@ fn the_split_error_falls_with_the_split_step() {
             &RunOptions::new(DeviceChoice::Cpu, Some(THREADS)),
         )
         .unwrap();
-        assert_eq!(summary.transport[0].steps, 160);
+        assert_eq!(summary.transport_batches[0].steps, 160);
         let worst = worst_residual(&out);
         assert!(worst <= 1e-12, "split step {split_step}: {worst}");
         *total(&out, "ged.amount.cells").last().unwrap()
@@ -333,7 +333,11 @@ fn the_cells_leave_the_other_fields_alone() {
     };
     let (with, with_out) = two_fields(true);
     let (without, without_out) = two_fields(false);
-    assert_eq!(with.transport[1].steps, without.transport[1].steps);
+    // The free field's batch: of its own with the cells, beside the other field without them.
+    let steps_of = |summary: &VoxelSummary| {
+        summary.transport_batches[summary.transport[1].batch as usize].steps
+    };
+    assert_eq!(steps_of(&with), steps_of(&without));
     assert_eq!(with.transport[1].residual, without.transport[1].residual);
     let mut names = vec!["amount.blood", "amount.lumen", "continuity", "residual"]
         .into_iter()
@@ -404,7 +408,7 @@ fn a_failed_cell_model_leaves_no_store() {
     );
 }
 
-/// The summary of a run with cells reads back as `voxel-summary/2`.
+/// The summary of a run with cells reads back as `voxel-summary/3`.
 #[test]
 fn the_summary_of_a_run_with_cells_reads_back() {
     let dir = dir("summary");

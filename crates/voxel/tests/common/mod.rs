@@ -12,6 +12,7 @@ pub mod balls;
 pub mod bile;
 pub mod cells;
 pub mod entries;
+pub mod fields;
 pub mod lobule;
 pub mod observe;
 pub mod reference;

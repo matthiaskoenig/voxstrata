@@ -441,9 +441,9 @@ export function exampleProvenance(grid: VoxelFixture['grid']): Provenance {
         total: 34.662140391,
         transport: 27.902938984,
       },
-      fields: [
-        { field: 'ged', plan_s: 0.043992455, steps_s: 14.54796216, output_s: 1.200101588 },
-        { field: 'ged_bile', plan_s: 0.039734283, steps_s: 13.271250086, output_s: 1.139159279 },
+      batches: [
+        { fields: ['ged'], plan_s: 0.043992455, steps_s: 14.54796216, output_s: 1.200101588 },
+        { fields: ['ged_bile'], plan_s: 0.039734283, steps_s: 13.271250086, output_s: 1.139159279 },
       ],
       host_peak_bytes: 164425728,
       device_peak_bytes: [],

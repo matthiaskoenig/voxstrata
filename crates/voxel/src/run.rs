@@ -1,5 +1,5 @@
 //! A voxel study end to end ([`run`]): the steady perfusion, the transport of the fields, the
-//! store `result/5` and the summary `voxel-summary/2`, without PETSc.
+//! store `result/5` and the summary `voxel-summary/3`, without PETSc.
 
 pub mod output;
 mod steps;
@@ -11,21 +11,22 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use contracts::{
-    BileTerminalFlow, CellSolverKind, ContractError, FieldRuntime, GridMeta, ImageInfo, LobuleSpec,
-    MeshOptions, MeshSource, PERFUSION_RTOL, Phase, Provenance, RESULT_VOXEL_CONTRACT, RunRecord,
-    RuntimesRecord, Scene, SolverOptions, Study, TagFlow, TerminalFlow, ThreadsSource,
+    BatchRuntime, BileTerminalFlow, CellSolverKind, ContractError, FieldSpec, GridMeta, ImageInfo,
+    LobuleSpec, MeshOptions, MeshSource, PERFUSION_RTOL, Phase, Provenance, RESULT_VOXEL_CONTRACT,
+    RunRecord, RuntimesRecord, Scene, SolverOptions, Study, TagFlow, TerminalFlow, ThreadsSource,
     ThreadsSummary, VOXEL_SUMMARY_VERSION, VoxelBileSummary, VoxelDevice, VoxelFluidBalance,
     VoxelMappingSummary, VoxelObservationSummary, VoxelObservationTimings, VoxelPerfusionSummary,
-    VoxelPhases, VoxelResultMeta, VoxelSpec, VoxelSummary, VoxelTerminals, VoxelWellLinks,
-    check_cells_precision, check_observation_grid, check_voxels, lobule_voxel_study,
+    VoxelPhases, VoxelResultMeta, VoxelSpec, VoxelSummary, VoxelTerminals, VoxelTransportBatch,
+    VoxelWellLinks, check_cells_precision, check_observation_grid, check_voxels,
+    lobule_voxel_study,
 };
 use rayon::ThreadPoolBuilder;
 use rayon::prelude::*;
 use vessels::{TreeId, VesselTrees};
 
 use self::output::{OutputJob, Writer};
-use self::steps::{CellRun, FieldRun, Steps, VesselRows, linked_fields, steps};
-use self::transport::{check_steps, ensure_fields_fit, plan_field, stops};
+use self::steps::{BatchRun, CellRun, Steps, VesselRows, field_refs, steps};
+use self::transport::{DEVICE_RUN_LANES, check_steps, ensure_fields_fit, stops};
 use crate::bile::Secreting;
 use crate::cells::{CellModel, Cells};
 use crate::host::HostRun;
@@ -35,7 +36,8 @@ use crate::perfusion::{self, PerfusionSolution};
 use crate::problem::terminal_tree;
 use crate::provenance::{self, images};
 use crate::store::{OutputPlan, RESULT_STORE, Store, Total};
-use crate::transport::{DeviceFlows, Transport};
+use crate::transport::batch::{Lanes, batches};
+use crate::transport::{DeviceFlows, PhasePlan, Transport};
 use crate::{CudaDevice, Device, Grid, PerfusionProblem, VesselGraph, VoxelError, host};
 
 pub use contracts::DeviceChoice;
@@ -71,7 +73,7 @@ const BILE_PROPERTIES: [&str; 4] = [
 ];
 
 /// Runs the voxel study of the file `study_path` and writes `<out>/result.zarr` (`result/5`) and
-/// `<out>/summary.json` (`voxel-summary/2`, also returned), `out` created if missing and the
+/// `<out>/summary.json` (`voxel-summary/3`, also returned), `out` created if missing and the
 /// store and the summary of an earlier run there removed once the study, its scene and the
 /// vessel set or the lobule are read and checked (a run that fails before leaves them in place;
 /// one that fails after removes what it wrote of its own store).
@@ -93,8 +95,11 @@ const BILE_PROPERTIES: [&str; 4] = [
 /// the bile's problem beside the blood's, both with the secretion ([`crate::bile::beside`]), and
 /// solves it after the blood's, on a CUDA device once the blood's transport flows are built there
 /// (their build frees the blood's solve's arrays), the bile's flows built from it. Then it builds
-/// the transport of every field of the study on the problem and the flows of its phase ([`Phase`]),
-/// on the same device and in the same precision, and with cells the cells of every tissue voxel of
+/// the transport of every batch of the study's fields ([`batches`]: the fields of one phase,
+/// advection and coupling to the cells, on the CPU all of them in one batch, on a CUDA device a
+/// field per batch) on the problem and the flows of its phase ([`Phase`]), each lane its field's
+/// bits alone, on the same device and in the same precision, and with cells the cells of every
+/// tissue voxel of
 /// their field on that device and in that precision ([`Cells::new`]), and steps them together from
 /// time 0 to `time.end`: the implicit sweep and the implicit diffusion in steps of `time.dt` (each
 /// field checked against the transport once the problem is assembled, before the perfusion is
@@ -186,7 +191,7 @@ const BILE_PROPERTIES: [&str; 4] = [
 /// (an output time, a curve time or the end), naming the field and the times between which it
 /// happened; and every error of [`PerfusionProblem::assemble`],
 /// [`crate::bile::beside`], [`perfusion::solve`], [`Cells`],
-/// [`crate::transport::TransportPlan::new`], [`crate::transport::TransportPlan::with_step`],
+/// [`crate::transport::PhasePlan::new`], [`crate::transport::batch::Lanes::of`],
 /// [`crate::transport::Transport`], [`Store`] and its writer ([`output::Writer`]).
 pub fn run(
     study_path: &Path,
@@ -579,7 +584,7 @@ fn run_solving_to(
         let of_phase = |phase: Phase| study.fields.iter().any(|f| f.phase == phase);
         // On a CUDA device the blood's transport flows are built there once from its solve,
         // shared by every field of the blood phase; their build frees the solve's arrays, so
-        // before the bile's solve. Its wall time is the plan's of the phase's first field.
+        // before the bile's solve. Its wall time is the plan's of the phase's first batch.
         let (mut blood_build, mut bile_build) = (0.0, 0.0);
         // The most bytes the run's buffers held on the device at once, for its record: the
         // device's peak read before each of its restarts (the builds of the flows, the steps)
@@ -876,18 +881,35 @@ fn run_solving_to(
             description: "the times of the time courses: the output and the curve times".into(),
             values: stops.iter().map(|s| s.t).collect(),
         }];
-        // Each phase's problem and its solution on the CPU, its flows on a CUDA device, until the
-        // last plan of a field of the phase: the transports run without them, the host memory
-        // of their steps the transports' alone. Every field's transport is built before any
-        // steps, and they step together.
-        let last_of = |phase: Phase| study.fields.iter().rposition(|f| f.phase == phase);
+        // The study's fields in batches, each the fields of one phase, advection and coupling to
+        // the cells, in their diffusion classes' order: on the CPU every such field in one batch,
+        // on a CUDA device a batch per field (`DEVICE_RUN_LANES`). The linked fields by their
+        // places among the study's fields, in the order of the model's links.
+        let linked: Vec<usize> = match &cell_model {
+            Some(model) => (model.links.iter())
+                .map(|link| {
+                    (study.fields.iter())
+                        .position(|f| f.id == link.field)
+                        .expect("check_voxels refuses cells of a field the study does not have")
+                })
+                .collect(),
+            None => Vec::new(),
+        };
         let on_cpu = matches!(on, Device::Cpu { .. });
+        let max_lanes = if on_cpu { usize::MAX } else { DEVICE_RUN_LANES };
+        let specs = batches(&study.fields, &linked, max_lanes);
+        // Each phase's problem and its solution on the CPU, its flows on a CUDA device, until the
+        // last plan of a batch of the phase: the transports run without them, the host memory
+        // of their steps the transports' alone. Every batch's transport is built before any
+        // steps, and they step together.
+        let last_of = |phase: Phase| specs.iter().rposition(|b| b.phase == phase);
         let mut blood = PhaseFlows {
             problem: Some(problem),
             solution: on_cpu.then_some(solution),
             flows: blood_flows,
             build: blood_build,
             last: last_of(Phase::Blood),
+            plans: Vec::new(),
         };
         let mut bile = PhaseFlows {
             problem: bile_problem,
@@ -895,6 +917,7 @@ fn run_solving_to(
             flows: bile_flows,
             build: bile_build,
             last: last_of(Phase::Bile),
+            plans: Vec::new(),
         };
         for phase in [&mut blood, &mut bile] {
             if phase.last.is_none() {
@@ -902,73 +925,77 @@ fn run_solving_to(
             }
         }
         if let Device::Cuda(gpu) = &on {
-            // The steps' peak from here: the flows, every field's transport, the cells and what
+            // The steps' peak from here: the flows, every batch's transport, the cells and what
             // the steps allocate.
             device_peak = device_peak.max(gpu.peak_bytes());
             gpu.reset_peak_bytes();
         }
-        let mut fields = Vec::with_capacity(study.fields.len());
-        for (i, field) in study.fields.iter().enumerate() {
-            log::info!("voxel run: transport of {}: plan", field.id);
+        let mut transports = Vec::with_capacity(specs.len());
+        for (b, spec) in specs.iter().enumerate() {
+            let fields: Vec<&FieldSpec> = spec.fields.iter().map(|&i| &study.fields[i]).collect();
+            let ids: Vec<&str> = fields.iter().map(|f| f.id.as_str()).collect();
+            log::info!("voxel run: transport of {}: plan", ids.join(", "));
             let planning = Instant::now();
-            let phase = match field.phase {
+            let phase = match spec.phase {
                 Phase::Blood => &mut blood,
                 Phase::Bile => &mut bile,
             };
-            let last = phase.last == Some(i);
-            // The build of the phase's flows on a CUDA device counts in its first field's plan.
+            let last = phase.last == Some(b);
+            // The build of the phase's flows on a CUDA device counts in its first batch's plan.
             let built = std::mem::take(&mut phase.build);
             let assembled = phase
                 .problem
                 .as_ref()
-                .expect("held to its phase's last field");
+                .expect("held to its phase's last batch");
+            let lanes = Lanes::of(assembled, &fields, &options, study.time.dt)?;
             let transport = match &on {
                 Device::Cpu { threads } => {
-                    let flow = phase.solution.as_ref().expect("held on the CPU");
-                    let plan = plan_field(assembled, flow, field, &options, study.time.dt)?;
+                    let plan = match phase.plans.iter().find(|(a, _)| *a == spec.advection) {
+                        Some((_, plan)) => Arc::clone(plan),
+                        None => {
+                            let flow = phase.solution.as_ref().expect("held on the CPU");
+                            let plan = PhasePlan::new(assembled, flow, spec.advection)?;
+                            let plan = Arc::new(plan);
+                            phase.plans.push((spec.advection, Arc::clone(&plan)));
+                            plan
+                        }
+                    };
                     if last {
                         phase.drop_all();
                     }
-                    Transport::new(plan, *threads)?
+                    Transport::new(plan, lanes, *threads)?
                 }
                 Device::Cuda(_) => {
                     let on_flows = phase.flows.as_ref().expect("built for a phase with fields");
-                    let (dt, options) = (study.time.dt, &options);
-                    let transport =
-                        Transport::on_device(on_flows, assembled, field, options, dt, precision)?;
+                    let transport = Transport::on_device(on_flows, assembled, lanes, precision)?;
                     if last {
                         phase.drop_all();
                     }
                     transport
                 }
             };
-            fields.push(FieldRun {
-                spec: field,
+            transports.push(BatchRun {
+                specs: fields,
                 transport,
                 plan: built + planning.elapsed().as_secs_f64(),
             });
         }
 
+        // Each field's place among the batches, its batch and its lane.
+        let refs = field_refs(&study.fields, &transports);
         // The cells of the linked fields' tissue voxels, their model built on the host.
         let cells = match (&cell_model, &study.cells) {
             (Some(model), Some(spec)) => {
-                let linked: Vec<&str> = model.links.iter().map(|l| l.field.as_str()).collect();
-                log::info!("voxel run: cells of {}: setup", linked.join(", "));
+                let ids: Vec<&str> = model.links.iter().map(|l| l.field.as_str()).collect();
+                log::info!("voxel run: cells of {}: setup", ids.join(", "));
                 let building = Instant::now();
-                let places: Vec<usize> = (linked.iter())
-                    .map(|&id| {
-                        (study.fields.iter())
-                            .position(|f| f.id == id)
-                            .expect("check_voxels refuses cells of a field the study does not have")
-                    })
-                    .collect();
-                let mut transports: Vec<&mut Transport> = (linked_fields(&mut fields, &places)
-                    .into_iter())
-                .map(|f| &mut f.transport)
-                .collect();
+                let links: Vec<_> = linked.iter().map(|&i| refs[i]).collect();
+                let mut of_batches: Vec<&mut Transport> =
+                    transports.iter_mut().map(|b| &mut b.transport).collect();
                 let cells = Cells::new(
                     Arc::clone(model),
-                    &mut transports,
+                    &mut of_batches,
+                    &links,
                     study.bile.as_ref().map_or(0.0, |b| b.fraction),
                     threads.count,
                     on.precision_used(precision),
@@ -979,7 +1006,8 @@ fn run_solving_to(
                     cells,
                     Arc::clone(model),
                     spec.clone(),
-                    places,
+                    linked,
+                    links,
                     setup,
                 ))
             }
@@ -987,6 +1015,8 @@ fn run_solving_to(
         };
 
         let run = Steps {
+            fields: &study.fields,
+            refs: &refs,
             plan: &plan,
             end: study.time.end,
             stops: &stops,
@@ -994,7 +1024,7 @@ fn run_solving_to(
             vessels: vessel_rows,
             observation: observation.as_ref(),
         };
-        let stepped = steps(&run, fields, cells, &writer)?;
+        let stepped = steps(&run, transports, cells, &writer)?;
         if let Device::Cuda(gpu) = &on {
             let peak = gpu.peak_bytes();
             device_peak = device_peak.max(peak);
@@ -1025,7 +1055,7 @@ fn run_solving_to(
         // The record's runtimes as the store finishes; the summary's output and total also hold
         // the last write of the record.
         let finishing = phases(output + writing.elapsed().as_secs_f64());
-        store.finish_with(runtimes(&finishing, &stepped.transport, &on, device_peak))?;
+        store.finish_with(runtimes(&finishing, &stepped.batches, &on, device_peak))?;
         output += writing.elapsed().as_secs_f64();
         let phases = phases(output);
 
@@ -1039,6 +1069,7 @@ fn run_solving_to(
             threads,
             grid: meta.grid,
             perfusion: perfusion_summary,
+            transport_batches: stepped.batches,
             transport: stepped.transport,
             cells: stepped.cells,
             observation: (observation.as_ref())
@@ -1073,24 +1104,25 @@ fn run_solving_to(
     ran
 }
 
-/// The runtimes of a run's record: the wall times of its phases `phases` and of each field's
-/// transport `transport` (its plan, its steps and its output), the host's peak memory so far, and
-/// on a CUDA device (`on`) the most bytes its buffers held there at once, `device_peak`.
+/// The runtimes of a run's record: the wall times of its phases `phases` and of each batch of
+/// `batches` (its plan, its steps and its output, the time of its fields together, each batch's
+/// once), the host's peak memory so far, and on a CUDA device (`on`) the most bytes its buffers
+/// held there at once, `device_peak`.
 fn runtimes(
     phases: &VoxelPhases,
-    transport: &[contracts::VoxelTransportSummary],
+    batches: &[VoxelTransportBatch],
     on: &Device,
     device_peak: u64,
 ) -> RuntimesRecord {
     let phases = serde_json::to_value(phases).expect("the phases are JSON");
     RuntimesRecord {
         phases: serde_json::from_value(phases).expect("the phases are numbers by name"),
-        fields: (transport.iter())
-            .map(|t| FieldRuntime {
-                field: t.field.clone(),
-                plan_s: t.timings.plan,
-                steps_s: t.timings.steps,
-                output_s: t.timings.output,
+        batches: (batches.iter())
+            .map(|b| BatchRuntime {
+                fields: b.fields.clone(),
+                plan_s: b.timings.plan,
+                steps_s: b.timings.steps,
+                output_s: b.timings.output,
             })
             .collect(),
         host_peak_bytes: provenance::host_peak_bytes(),
@@ -1155,19 +1187,23 @@ struct PhaseFlows {
     solution: Option<PerfusionSolution>,
     /// Its flows built on a CUDA device, which every transport there shares.
     flows: Option<DeviceFlows>,
-    /// The wall time in s of the build of `flows`, which the plan of the phase's first field
-    /// counts (and so the phase `transport`, as where each plan builds its own order on the
-    /// CPU); 0 once counted, without flows and on the CPU.
+    /// The wall time in s of the build of `flows`, which the plan of the phase's first batch
+    /// counts (and so the phase `transport`, as where the first batch of a phase plans its
+    /// finite volumes on the CPU); 0 once counted, without flows and on the CPU.
     build: f64,
-    /// The last field of the phase, by its place among the study's fields; `None` where the
+    /// The last batch of the phase, by its place among the run's batches; `None` where the
     /// phase has none.
     last: Option<usize>,
+    /// The plans of the phase on the CPU built so far, each with its advection: the batches of
+    /// one phase and advection share one ([`PhasePlan`]).
+    plans: Vec<(bool, Arc<PhasePlan>)>,
 }
 
 impl PhaseFlows {
-    /// Drops the problem, the solution and the flows: the phase's last field is planned.
+    /// Drops the problem, the solution and the flows: the phase's last batch is planned.
     fn drop_all(&mut self) {
         (self.problem, self.solution, self.flows) = (None, None, None);
+        self.plans.clear();
     }
 }
 

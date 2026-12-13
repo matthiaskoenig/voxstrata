@@ -20,7 +20,7 @@ use crate::wells::{link_flow_single, segment_count, weight};
 pub enum Upwind {
     /// The cell of this index: the tissue cells in the order of their voxels, then the nodes.
     Cell(u32),
-    /// The boundary of this index ([`crate::transport::TransportPlan::boundaries`]).
+    /// The boundary of this index ([`crate::transport::batch::Lane::boundaries`]).
     Boundary(u32),
 }
 
@@ -41,15 +41,15 @@ pub struct FlowsView {
     /// The number of the links into each node whose balls flow into it, per segment of its
     /// wells' boxes' rows ([`crate::wells::segments`]): its wells in their order, each box's
     /// segments row after row, each row's left to right; none for another cell
-    /// ([`crate::transport::TransportPlan::ball_segment_links`]).
+    /// ([`crate::transport::PhasePlan::ball_segment_links`]).
     pub segment_links: Vec<Vec<u32>>,
     /// The volume source of each tissue cell from the voxels' bits the device holds, in `REAL`
     /// as the build and the sweep find it, in the order of the tissue cells; empty where the
-    /// flows have none ([`crate::transport::TransportPlan::source`]).
+    /// flows have none ([`crate::transport::PhasePlan::source`]).
     pub source: Vec<f64>,
     /// In single precision the sum of each node's in-flows as the device holds it, the sweep's
     /// `q_in` of the node, in the order of the nodes; empty in double
-    /// ([`crate::transport::TransportPlan::node_in_flows_single`]).
+    /// ([`crate::transport::PhasePlan::node_in_flows_single`]).
     pub node_in_flows: Vec<f32>,
     /// In single precision the flows of each cell's links out of it into the balls' nodes in
     /// um^3/s as the cell finds them, with which it books their amounts itself, in the order of

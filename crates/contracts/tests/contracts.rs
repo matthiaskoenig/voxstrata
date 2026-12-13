@@ -238,7 +238,7 @@ fn schemas_are_current() {
         ("result-5.schema.json", contracts::schema_result_voxel()),
         ("image-info.schema.json", contracts::schema_image_info()),
         (
-            "voxel-summary-2.schema.json",
+            "voxel-summary-3.schema.json",
             contracts::schema_voxel_summary(),
         ),
     ] {
@@ -251,7 +251,33 @@ fn schemas_are_current() {
     }
 }
 
-/// A `voxel-summary/2` of a run of one field on the CPU in `phases` with the cells `cells` and the
+/// A batch of the blood's advected free fields `fields` of a run's transport, its lanes those
+/// fields, nothing diffusing.
+fn transport_batch(fields: &[&str]) -> contracts::VoxelTransportBatch {
+    contracts::VoxelTransportBatch {
+        fields: fields.iter().map(|&f| f.into()).collect(),
+        phase: contracts::Phase::Blood,
+        coupling: contracts::VoxelCoupling::Free,
+        lanes: fields.len() as u32,
+        tile: fields.len() as u32,
+        diffusion_tile: 0,
+        diffuses: Vec::new(),
+        diffusion_classes: Vec::new(),
+        dt: 0.25,
+        steps: 20,
+        depth: 3,
+        order: contracts::VoxelSweepOrder::TreesApart,
+        well_links: Some(contracts::VoxelWellLinks::Table),
+        passes: None,
+        timings: contracts::VoxelTransportTimings {
+            plan: 0.1,
+            steps: 0.2,
+            output: 0.01,
+        },
+    }
+}
+
+/// A `voxel-summary/3` of a run of one field on the CPU in `phases` with the cells `cells` and the
 /// observation `observation`.
 fn voxel_summary(
     phases: contracts::VoxelPhases,
@@ -288,22 +314,14 @@ fn voxel_summary(
             bile: None,
             fluid: None,
         },
+        transport_batches: vec![transport_batch(&["ged"])],
         transport: vec![contracts::VoxelTransportSummary {
             field: "ged".into(),
             phase: contracts::Phase::Blood,
-            dt: 0.25,
+            batch: 0,
             diffusion: None,
-            steps: 20,
-            depth: 3,
-            well_links: Some(contracts::VoxelWellLinks::Table),
-            order: contracts::VoxelSweepOrder::TreesApart,
             courant: 0.5,
             residual: 1e-14,
-            timings: contracts::VoxelTransportTimings {
-                plan: 0.1,
-                steps: 0.2,
-                output: 0.01,
-            },
         }],
         cells,
         observation,
@@ -312,17 +330,114 @@ fn voxel_summary(
     }
 }
 
-/// `voxel-summary/2` names the way a run on a CUDA device came by the well links, `table` (their
-/// compact table) or `bins` (the balls' bins walked), for the sweep of each field and for the
-/// blood's and the bile's perfusion solves: a summary with either validates and reads back, its
-/// version exactly `voxel-summary/2`; the ways of `voxel-summary/1`, `stored` and `walked`, are
-/// refused by the schema and by the reader, as is the version `voxel-summary/1`.
+/// `voxel-summary/3` reports the transport per batch: a run of the fields f0, f2 (one diffusion
+/// class, linked to the cells) and f1 (free, nothing diffusing, its sweep cut into parts) holds
+/// two batches, each with its lanes, its tiles, its diffusion set and classes, its step, its
+/// steps, its sweep and its timings, and each field's own entry names its batch, its diffusion
+/// (its class and its method) and its Courant number. The summary validates against the schema
+/// and reads back; the version is exactly `voxel-summary/3`, and a field's entry with the
+/// batch's `dt` (the shape of `voxel-summary/2`) is refused by the schema and by the reader.
 #[test]
-fn a_voxel_summary_2_names_the_way_to_the_well_links() {
-    assert_eq!(contracts::VOXEL_SUMMARY_VERSION, "voxel-summary/2");
+fn a_voxel_summary_3_has_its_batches() {
+    assert_eq!(contracts::VOXEL_SUMMARY_VERSION, "voxel-summary/3");
     let schema = contracts::schema_voxel_summary();
     assert_eq!(
-        schema["properties"]["version"]["const"], "voxel-summary/2",
+        schema["properties"]["version"]["const"], "voxel-summary/3",
+        "{schema}"
+    );
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let phases = contracts::VoxelPhases {
+        setup: 0.5,
+        perfusion: 1.0,
+        bile: 0.0,
+        transport: 2.0,
+        cells: 1.0,
+        observation: 0.0,
+        output: 0.25,
+        total: 4.75,
+    };
+    let mut summary = voxel_summary(phases, None, None);
+    let linked = contracts::VoxelTransportBatch {
+        coupling: contracts::VoxelCoupling::Cells,
+        diffusion_tile: 2,
+        diffuses: vec!["f0".into(), "f2".into()],
+        diffusion_classes: vec![contracts::VoxelDiffusionClass {
+            porosity: 0.15,
+            diffusion: 300.0,
+            fields: vec!["f0".into(), "f2".into()],
+        }],
+        well_links: None,
+        ..transport_batch(&["f0", "f2"])
+    };
+    let free = contracts::VoxelTransportBatch {
+        passes: Some(contracts::VoxelPasses {
+            min: 1,
+            mean: 2.5,
+            max: 4,
+        }),
+        order: contracts::VoxelSweepOrder::Chain,
+        ..transport_batch(&["f1"])
+    };
+    summary.transport_batches = vec![linked, free];
+    let diffusion = contracts::VoxelDiffusionSummary {
+        kappa: 0.088,
+        class: 0,
+        method: contracts::VoxelDiffusionMethod::Cg,
+        preconditioner: contracts::VoxelPreconditioner::Jacobi,
+        iterations_max: 9,
+        iterations_mean: 7.5,
+    };
+    let field = |id: &str, batch: u32, diffusion| contracts::VoxelTransportSummary {
+        field: id.into(),
+        phase: contracts::Phase::Blood,
+        batch,
+        diffusion,
+        courant: 0.5,
+        residual: 1e-14,
+    };
+    summary.transport = vec![
+        field("f0", 0, Some(diffusion)),
+        field("f1", 1, None),
+        field("f2", 0, Some(diffusion)),
+    ];
+    let text = serde_json::to_string_pretty(&summary).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let errors: Vec<String> = validator.iter_errors(&doc).map(|e| e.to_string()).collect();
+    assert!(errors.is_empty(), "{errors:?}\n{doc}");
+    assert_eq!(doc["version"], "voxel-summary/3");
+    assert_eq!(doc["transport_batches"][0]["coupling"], "cells");
+    assert_eq!(doc["transport_batches"][1]["coupling"], "free");
+    assert_eq!(
+        doc["transport_batches"][0]["passes"],
+        serde_json::Value::Null
+    );
+    assert_eq!(doc["transport_batches"][1]["passes"]["max"], 4);
+    assert_eq!(doc["transport"][2]["batch"], 0);
+    assert_eq!(doc["transport"][0]["diffusion"]["method"], "cg");
+    assert_eq!(doc["transport"][0]["diffusion"]["class"], 0);
+    let read: contracts::VoxelSummary = serde_json::from_str(&text).unwrap();
+    assert_eq!(read, summary);
+    // A field's entry of `voxel-summary/2`, with the step its batch now holds.
+    let mut old = doc.clone();
+    old["transport"][0]["dt"] = serde_json::json!(0.25);
+    assert!(!validator.is_valid(&old), "a field's entry with its dt");
+    assert!(serde_json::from_value::<contracts::VoxelSummary>(old).is_err());
+    let mut old = doc;
+    old["version"] = serde_json::json!("voxel-summary/2");
+    assert!(!validator.is_valid(&old), "the version before");
+}
+
+/// `voxel-summary/3` names the way a run on a CUDA device came by the well links, `table` (their
+/// compact table) or `bins` (the balls' bins walked), for the sweep of each batch and for the
+/// blood's and the bile's perfusion solves: a summary with either validates and reads back, its
+/// version exactly `voxel-summary/3`; the ways of `voxel-summary/1`, `stored` and `walked`, are
+/// refused by the schema and by the reader, as are the versions before.
+#[test]
+fn a_voxel_summary_3_names_the_way_to_the_well_links() {
+    assert_eq!(contracts::VOXEL_SUMMARY_VERSION, "voxel-summary/3");
+    let schema = contracts::schema_voxel_summary();
+    assert_eq!(
+        schema["properties"]["version"]["const"], "voxel-summary/3",
         "{schema}"
     );
     let validator = jsonschema::validator_for(&schema).unwrap();
@@ -341,7 +456,7 @@ fn a_voxel_summary_2_names_the_way_to_the_well_links() {
         (contracts::VoxelWellLinks::Bins, "bins"),
     ] {
         let mut summary = voxel_summary(phases, None, None);
-        summary.transport[0].well_links = Some(way);
+        summary.transport_batches[0].well_links = Some(way);
         summary.perfusion.well_links = Some(way);
         summary.perfusion.bile = Some(contracts::VoxelBileSummary {
             iterations: 9,
@@ -355,7 +470,7 @@ fn a_voxel_summary_2_names_the_way_to_the_well_links() {
             terminal_flows: Vec::new(),
         });
         let doc = serde_json::to_value(&summary).unwrap();
-        assert_eq!(doc["transport"][0]["well_links"], name);
+        assert_eq!(doc["transport_batches"][0]["well_links"], name);
         assert_eq!(doc["perfusion"]["well_links"], name);
         assert_eq!(doc["perfusion"]["bile"]["well_links"], name);
         let errors: Vec<String> = validator.iter_errors(&doc).map(|e| e.to_string()).collect();
@@ -369,7 +484,7 @@ fn a_voxel_summary_2_names_the_way_to_the_well_links() {
         for at in ["transport", "perfusion"] {
             let mut doc = doc.clone();
             match at {
-                "transport" => doc["transport"][0]["well_links"] = old.into(),
+                "transport" => doc["transport_batches"][0]["well_links"] = old.into(),
                 _ => doc["perfusion"]["well_links"] = old.into(),
             }
             assert!(!validator.is_valid(&doc), "the way '{old}' of the {at}");
@@ -380,12 +495,14 @@ fn a_voxel_summary_2_names_the_way_to_the_well_links() {
         }
     }
 
-    let mut doc = doc;
-    doc["version"] = "voxel-summary/1".into();
-    assert!(!validator.is_valid(&doc), "the version voxel-summary/1");
+    for version in ["voxel-summary/1", "voxel-summary/2"] {
+        let mut doc = doc.clone();
+        doc["version"] = version.into();
+        assert!(!validator.is_valid(&doc), "the version {version}");
+    }
 }
 
-/// The schema of `voxel-summary/2` has the cells of a run, `null` without them, every key of
+/// The schema of `voxel-summary/3` has the cells of a run, `null` without them, every key of
 /// theirs required, and the wall time of the phase `cells`, required: a summary with cells and
 /// one without validate, one without the phase does not.
 #[test]
@@ -482,18 +599,18 @@ fn the_voxel_summary_schema_has_the_cells() {
     );
 }
 
-/// A `voxel-summary/2` of a run of the SPT model with two links of the blood, S_ext to S (which
+/// A `voxel-summary/3` of a run of the SPT model with two links of the blood, S_ext to S (which
 /// closes the law S_ext + S + P + P_ext) and P_ext to P (which does not), and a link of the bile in
 /// no law: it validates against the schema and reads back as it was written; the version is
-/// `voxel-summary/2`, and a summary of the version before, with the cells' one `field`, is
+/// `voxel-summary/3`, and a summary of `voxel-summary/1`, with the cells' one `field`, is
 /// refused.
 #[test]
-fn a_voxel_summary_2_round_trips_with_its_links() {
-    assert_eq!(contracts::VOXEL_SUMMARY_VERSION, "voxel-summary/2");
+fn a_voxel_summary_3_round_trips_with_its_links() {
+    assert_eq!(contracts::VOXEL_SUMMARY_VERSION, "voxel-summary/3");
     let schema = contracts::schema_voxel_summary();
     assert_eq!(
         schema["properties"]["version"]["const"],
-        serde_json::json!("voxel-summary/2")
+        serde_json::json!("voxel-summary/3")
     );
     let validator = jsonschema::validator_for(&schema).unwrap();
     let phases = contracts::VoxelPhases {
@@ -544,7 +661,7 @@ fn a_voxel_summary_2_round_trips_with_its_links() {
     let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
     let errors: Vec<String> = validator.iter_errors(&doc).map(|e| e.to_string()).collect();
     assert!(errors.is_empty(), "{errors:?}\n{doc}");
-    assert_eq!(doc["version"], "voxel-summary/2");
+    assert_eq!(doc["version"], "voxel-summary/3");
     assert_eq!(
         doc["cells"]["links"][1],
         serde_json::json!({"field": "P", "species": "P_ext", "phase": "blood", "closes": false})
@@ -554,19 +671,19 @@ fn a_voxel_summary_2_round_trips_with_its_links() {
     // The cells of `voxel-summary/1`: one field of the blood and one of the bile, one law.
     let mut old = doc.clone();
     old["version"] = serde_json::json!("voxel-summary/1");
-    assert!(!validator.is_valid(&old), "the version before");
+    assert!(!validator.is_valid(&old), "the version voxel-summary/1");
     let cells = old["cells"].as_object_mut().unwrap();
     cells.remove("links");
     cells.remove("laws");
     cells.insert("field".into(), serde_json::json!("S"));
     cells.insert("species".into(), serde_json::json!("S_ext"));
     cells.insert("law".into(), serde_json::json!(["S_ext", "S"]));
-    old["version"] = serde_json::json!("voxel-summary/2");
-    assert!(!validator.is_valid(&old), "the cells of the version before");
+    old["version"] = serde_json::json!("voxel-summary/3");
+    assert!(!validator.is_valid(&old), "the cells of voxel-summary/1");
     assert!(serde_json::from_value::<contracts::VoxelSummary>(old).is_err());
 }
 
-/// The schema of `voxel-summary/2` has the bile's solve and the fluid balance of a run with the
+/// The schema of `voxel-summary/3` has the bile's solve and the fluid balance of a run with the
 /// bile phase, each `null` without it, every key of theirs required, the phase of each field's
 /// transport and the wall time of the bile's solve, required: a summary with the bile and one
 /// without validate and read back, one without the phase `bile` or a field's `phase` does not.
@@ -651,6 +768,7 @@ fn the_voxel_summary_schema_has_the_bile_and_the_fluid_balance() {
         residual: -6e-10,
         tolerance: 4.2e-9,
     });
+    with_bile.transport_batches[0].phase = contracts::Phase::Bile;
     with_bile.transport[0].phase = contracts::Phase::Bile;
     for summary in [with_bile, voxel_summary(phases, None, None)] {
         let doc = serde_json::to_value(&summary).unwrap();
@@ -680,7 +798,7 @@ fn the_voxel_summary_schema_has_the_bile_and_the_fluid_balance() {
     );
 }
 
-/// The schema of `voxel-summary/2` has the observation of a run, `null` without regions, MRI or
+/// The schema of `voxel-summary/3` has the observation of a run, `null` without regions, MRI or
 /// CT, every key of its required but the MRI's level (`null` without MRI), and the wall time of
 /// the phase `observation`, required: a summary with an observation and one without validate,
 /// one without the phase does not.
@@ -3675,23 +3793,15 @@ fn check_voxels_refuses_a_perfusion_the_voxel_engine_does_not_run() {
 #[test]
 fn a_transport_writes_its_diffusion_or_null_where_nothing_diffuses() {
     // A field that nothing diffuses has no implicit diffusion: `null`, which reads back as
-    // `None`; a diffusing field's diffusion names its preconditioner in snake case.
+    // `None`; a diffusing field's diffusion names its class, its method and its preconditioner
+    // in snake case.
     let transport = contracts::VoxelTransportSummary {
         field: "ged".into(),
         phase: contracts::Phase::Blood,
-        dt: 0.25,
+        batch: 0,
         diffusion: None,
-        steps: 4,
-        depth: 1,
-        well_links: None,
-        order: contracts::VoxelSweepOrder::TreesApart,
         courant: 0.5,
         residual: 0.0,
-        timings: contracts::VoxelTransportTimings {
-            plan: 0.0,
-            steps: 0.0,
-            output: 0.0,
-        },
     };
     let value = serde_json::to_value(&transport).unwrap();
     assert_eq!(value["diffusion"], serde_json::Value::Null);
@@ -3704,6 +3814,8 @@ fn a_transport_writes_its_diffusion_or_null_where_nothing_diffuses() {
         let diffusing = contracts::VoxelTransportSummary {
             diffusion: Some(contracts::VoxelDiffusionSummary {
                 kappa: 280.0,
+                class: 1,
+                method: contracts::VoxelDiffusionMethod::Cg,
                 preconditioner,
                 iterations_max: 9,
                 iterations_mean: 7.5,
@@ -3712,6 +3824,8 @@ fn a_transport_writes_its_diffusion_or_null_where_nothing_diffuses() {
         };
         let value = serde_json::to_value(&diffusing).unwrap();
         assert_eq!(value["diffusion"]["preconditioner"], named);
+        assert_eq!(value["diffusion"]["method"], "cg");
+        assert_eq!(value["diffusion"]["class"], 1);
         assert_eq!(value["diffusion"]["kappa"], 280.0);
         let back: contracts::VoxelTransportSummary = serde_json::from_value(value).unwrap();
         assert_eq!(back, diffusing);
@@ -3719,79 +3833,47 @@ fn a_transport_writes_its_diffusion_or_null_where_nothing_diffuses() {
 }
 
 #[test]
-fn a_transport_names_how_its_sweep_came_by_the_well_links() {
+fn a_batch_names_how_its_sweep_came_by_the_well_links() {
     // The well links of a sweep on a CUDA device: `table` or `bins`, `null` on the CPU and
     // without wells; each reads back.
-    let transport = contracts::VoxelTransportSummary {
-        field: "ged".into(),
-        phase: contracts::Phase::Blood,
-        dt: 0.25,
-        diffusion: None,
-        steps: 4,
-        depth: 1,
-        well_links: None,
-        order: contracts::VoxelSweepOrder::TreesApart,
-        courant: 0.5,
-        residual: 0.0,
-        timings: contracts::VoxelTransportTimings {
-            plan: 0.0,
-            steps: 0.0,
-            output: 0.0,
-        },
-    };
+    let batch = transport_batch(&["ged"]);
     for (links, named) in [
         (None, serde_json::Value::Null),
         (Some(contracts::VoxelWellLinks::Table), "table".into()),
         (Some(contracts::VoxelWellLinks::Bins), "bins".into()),
     ] {
-        let transport = contracts::VoxelTransportSummary {
+        let batch = contracts::VoxelTransportBatch {
             well_links: links,
-            ..transport.clone()
+            ..batch.clone()
         };
-        let value = serde_json::to_value(&transport).unwrap();
+        let value = serde_json::to_value(&batch).unwrap();
         assert_eq!(value["well_links"], named);
-        let back: contracts::VoxelTransportSummary = serde_json::from_value(value).unwrap();
-        assert_eq!(back, transport);
+        let back: contracts::VoxelTransportBatch = serde_json::from_value(value).unwrap();
+        assert_eq!(back, batch);
     }
 }
 
 #[test]
-fn a_transport_names_how_its_sweep_ordered_the_trees() {
+fn a_batch_names_how_its_sweep_ordered_the_trees() {
     // The order of the sweep: `trees_apart` or `chain` (the fallback where a link runs against
-    // the trees apart); each reads back, and a summary without it is refused.
-    let transport = contracts::VoxelTransportSummary {
-        field: "ged".into(),
-        phase: contracts::Phase::Blood,
-        dt: 0.25,
-        diffusion: None,
-        steps: 4,
-        depth: 1,
-        well_links: None,
-        order: contracts::VoxelSweepOrder::TreesApart,
-        courant: 0.5,
-        residual: 0.0,
-        timings: contracts::VoxelTransportTimings {
-            plan: 0.0,
-            steps: 0.0,
-            output: 0.0,
-        },
-    };
+    // the trees apart); each reads back, and a batch without it is refused.
+    let batch = transport_batch(&["ged"]);
     for (order, named) in [
         (contracts::VoxelSweepOrder::TreesApart, "trees_apart"),
         (contracts::VoxelSweepOrder::Chain, "chain"),
     ] {
-        let transport = contracts::VoxelTransportSummary {
+        let batch = contracts::VoxelTransportBatch {
             order,
-            ..transport.clone()
+            ..batch.clone()
         };
-        let value = serde_json::to_value(&transport).unwrap();
+        let value = serde_json::to_value(&batch).unwrap();
         assert_eq!(value["order"], named);
-        let back: contracts::VoxelTransportSummary = serde_json::from_value(value).unwrap();
-        assert_eq!(back, transport);
+        let back: contracts::VoxelTransportBatch = serde_json::from_value(value).unwrap();
+        assert_eq!(back, batch);
     }
-    let mut without = serde_json::to_value(&transport).unwrap();
+    let mut without = serde_json::to_value(&batch).unwrap();
     without.as_object_mut().unwrap().remove("order");
-    assert!(serde_json::from_value::<contracts::VoxelTransportSummary>(without).is_err());
+    assert!(serde_json::from_value::<contracts::VoxelTransportBatch>(without).is_err());
 }
 
 /// The beads study of set 10 with a gadoxetate cell section that passes `check_voxel_cells`.
@@ -5120,8 +5202,8 @@ fn sample_provenance() -> contracts::Provenance {
         },
         runtimes: Some(contracts::RuntimesRecord {
             phases: BTreeMap::from([("plan".to_string(), 1.5)]),
-            fields: vec![contracts::FieldRuntime {
-                field: "ged".into(),
+            batches: vec![contracts::BatchRuntime {
+                fields: vec!["S".into(), "P".into()],
                 plan_s: 0.5,
                 steps_s: 10.0,
                 output_s: 0.25,

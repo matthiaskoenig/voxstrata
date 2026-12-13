@@ -99,7 +99,7 @@ pub struct TreeLinks {
 /// ([`FlowOrder::crossings`]).
 ///
 /// The upwind graph is the transport plan's
-/// ([`crate::transport::TransportPlan::upwind_flows`]): a tissue face's flow from
+/// ([`crate::transport::PhasePlan::upwind_flows`]): a tissue face's flow from
 /// `flow.face_flux`, an edge's from `flow.edge_flow`, a well link's `g (p_node - p_voxel)`
 /// ([`PerfusionSolution::well_flows`]), each into the cell it runs to where it is above 0. The
 /// cells are visited by their pressure descending, then by the cell ascending, as

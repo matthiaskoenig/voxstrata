@@ -3,26 +3,33 @@
 //! where the step couples the cells and by Jacobi where it hardly does.
 
 use contracts::{
-    Coefficient, DIFFUSION_RTOL_DOUBLE, DIFFUSION_RTOL_SINGLE, Precision, VoxelOptions,
+    Coefficient, DIFFUSION_RTOL_DOUBLE, DIFFUSION_RTOL_SINGLE, FieldSpec, Precision, VoxelOptions,
+};
+use voxel::perfusion::PerfusionSolution;
+use voxel::testing::{TestDiffusion, with_diffusion_method};
+use voxel::transport::batch::{
+    BatchLimits, DiffusionClass, Tile, batches, diffusion_set, set_batch_limits, tiles,
 };
 use voxel::transport::{
-    BoundaryTotals, DIFFUSION_MAX_ITERATIONS, DIFFUSION_RESIDUAL_FLOOR, Diffusion, KAPPA_VCYCLE,
-    Preconditioner, Transport, TransportPlan,
+    BoundaryTotals, DIFFUSION_MAX_ITERATIONS, DIFFUSION_RESIDUAL_FLOOR, Diffusion, DiffusionMethod,
+    DiffusionTally, KAPPA_VCYCLE, Preconditioner, Transport,
 };
 use voxel::{PerfusionProblem, VoxelError};
 
 mod common;
 
 use common::box_with_bead_faces;
+use common::fields::{pin_hash, six_fields, six_fields_still, six_options};
 use common::reference::{Case, DEFAULT_DT};
 use common::sweep::{channel_field, random_state, source_channel};
 use common::transport::{
-    D_SPT, balance, block, no_flow, on_one_thread, plan_at, set_10_flow, still_field,
+    Batch, D_SPT, balance, batch_at, block, cpu_transport, no_flow, on_one_thread, plan_at,
+    set_10_flow, set_10_flow_at, set_10_flow_on, still_field, storage_of,
 };
 
 /// The plan of the block of [`block`] of 32^3 voxels of 5 um for the SPT diffusion at the step
 /// `dt`, and the state of a pulse of 1 mM in its middle voxel.
-fn pulse(dt: f64) -> (PerfusionProblem, TransportPlan, Vec<f64>) {
+fn pulse(dt: f64) -> (PerfusionProblem, Batch, Vec<f64>) {
     let problem = block(32, 5.0);
     let field = still_field(D_SPT, 0.0, &[], 0.0);
     let plan = plan_at(
@@ -32,9 +39,9 @@ fn pulse(dt: f64) -> (PerfusionProblem, TransportPlan, Vec<f64>) {
         &VoxelOptions::default(),
         dt,
     );
-    let mut u = vec![0.0; plan.cells()];
+    let mut u = vec![0.0; plan.0.cells()];
     let middle = problem.grid.index([16; 3]);
-    u[plan.cell_of_voxel(middle).unwrap()] = 1.0;
+    u[plan.0.cell_of_voxel(middle).unwrap()] = 1.0;
     (problem, plan, u)
 }
 
@@ -57,9 +64,10 @@ fn a_pure_diffusion_step_solves_backward_euler_to_its_tolerance() {
     // times that; the amount stays to rounding.
     let dt = 10.0;
     let (problem, plan, u) = pulse(dt);
-    let mut diffusion = on_one_thread(|| Diffusion::new(&plan, dt, Precision::Double))
-        .unwrap()
-        .expect("the field diffuses");
+    let mut diffusion =
+        on_one_thread(|| Diffusion::new(&plan.0, &plan.1.lanes[0], dt, Precision::Double))
+            .unwrap()
+            .expect("the field diffuses");
     let kappa = diffusion.kappa();
     assert!((kappa / 1680.0 - 1.0).abs() < 1e-12, "kappa {kappa}");
     assert_eq!(diffusion.preconditioner(), Preconditioner::VCycle);
@@ -81,7 +89,7 @@ fn a_pure_diffusion_step_solves_backward_euler_to_its_tolerance() {
     let stride = [1, nx, nx * ny];
     let (mut r2, mut b2) = (0.0, 0.0);
     for v in 0..grid.len() {
-        let c = plan.cell_of_voxel(v).unwrap();
+        let c = plan.0.cell_of_voxel(v).unwrap();
         let ijk = grid.ijk(v);
         let mut r = s / dt * (next[c] - u[c]);
         for d in 0..3 {
@@ -90,7 +98,7 @@ fn a_pure_diffusion_step_solves_backward_euler_to_its_tolerance() {
                 (ijk[d] + 1 < [nx, ny, nz][d], v + stride[d]),
             ] {
                 if inside {
-                    r += g * (next[c] - next[plan.cell_of_voxel(w).unwrap()]);
+                    r += g * (next[c] - next[plan.0.cell_of_voxel(w).unwrap()]);
                 }
             }
         }
@@ -118,11 +126,11 @@ fn implicit_diffusion_keeps_a_constant_field_constant() {
         &VoxelOptions::default(),
         10.0,
     );
-    let mut transport = Transport::new(plan, 1).unwrap();
+    let mut transport = cpu_transport(plan, 1).unwrap();
     transport.advance(100.0).unwrap();
-    let diffusion = transport.diffusion().unwrap().expect("the field diffuses");
+    let diffusion = transport.diffusion(0).unwrap().expect("the field diffuses");
     assert_eq!(diffusion.preconditioner, Preconditioner::VCycle);
-    let deviation = (transport.state().unwrap().iter())
+    let deviation = (transport.state(0).unwrap().iter())
         .map(|u| (u - 5.0).abs())
         .fold(0.0, f64::max);
     eprintln!("a constant field after 10 steps ({diffusion:?}): deviation {deviation:e}");
@@ -136,12 +144,12 @@ fn implicit_diffusion_stays_positive_and_within_the_range_at_any_step() {
     // (the solve's tolerance alone takes a value below it) adds at most 1e-12 of the amount.
     for dt in [10.0, 1.0, 0.1] {
         let (_, plan, u) = pulse(dt);
-        let s = plan.storage()[0];
-        let mut transport = Transport::new(plan, 1).unwrap();
-        transport.set_state(&u).unwrap();
+        let s = storage_of(&plan)[0];
+        let mut transport = cpu_transport(plan, 1).unwrap();
+        transport.set_state(0, &u).unwrap();
         for n in 1..=10 {
             transport.advance(f64::from(n) * dt).unwrap();
-            let state = transport.state().unwrap();
+            let state = transport.state(0).unwrap();
             let (least, most) = (state.iter())
                 .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, m), &x| {
                     (l.min(x), m.max(x))
@@ -150,13 +158,13 @@ fn implicit_diffusion_stays_positive_and_within_the_range_at_any_step() {
                 least >= 0.0 && most <= 1.0,
                 "{dt} s, step {n}: [{least:e}, {most}]"
             );
-            let amount = transport.amounts().unwrap().tissue;
+            let amount = transport.amounts(0).unwrap().tissue;
             assert!(
                 (amount / s - 1.0).abs() <= 1e-12,
                 "{dt} s, step {n}: {amount}"
             );
         }
-        let tally = transport.diffusion().unwrap().unwrap();
+        let tally = transport.diffusion(0).unwrap().unwrap();
         eprintln!("{dt} s: {tally:?}");
         assert!(tally.floored_amount <= 1e-12 * s, "{dt} s: {tally:?}");
     }
@@ -172,13 +180,13 @@ fn the_floors_amount_keeps_its_bits_on_any_number_of_threads() {
     let dt = 0.007;
     let run = |threads| {
         let (_, plan, u) = pulse(dt);
-        let mut transport = Transport::new(plan, threads).unwrap();
-        transport.set_state(&u).unwrap();
+        let mut transport = cpu_transport(plan, threads).unwrap();
+        transport.set_state(0, &u).unwrap();
         transport.advance(10.0 * dt).unwrap();
-        let state: Vec<u64> = (transport.state().unwrap().iter())
+        let state: Vec<u64> = (transport.state(0).unwrap().iter())
             .map(|x| x.to_bits())
             .collect();
-        (state, transport.diffusion().unwrap().unwrap())
+        (state, transport.diffusion(0).unwrap().unwrap())
     };
     let (state, tally) = run(1);
     eprintln!("1 thread: {tally:?}");
@@ -211,15 +219,15 @@ fn a_restarted_solve_meets_its_tolerance_again() {
     for dt in [2.5e-4, 0.1] {
         let run = |restart: bool| {
             let (_, plan, u) = pulse(dt);
-            let mut transport = Transport::new(plan, 1).unwrap();
+            let mut transport = cpu_transport(plan, 1).unwrap();
             if restart {
                 voxel::testing::restart_the_diffusion_once_a_step(&mut transport);
             }
-            transport.set_state(&u).unwrap();
+            transport.set_state(0, &u).unwrap();
             transport.advance(6.0 * dt).unwrap();
-            let amount = transport.amounts().unwrap().tissue;
-            let tally = transport.diffusion().unwrap().unwrap();
-            (transport.state().unwrap(), amount, tally)
+            let amount = transport.amounts(0).unwrap().tissue;
+            let tally = transport.diffusion(0).unwrap().unwrap();
+            (transport.state(0).unwrap(), amount, tally)
         };
         let (plain, amount, plain_tally) = run(false);
         let (restarted, restarted_amount, tally) = run(true);
@@ -248,10 +256,15 @@ fn a_diffusion_that_does_not_converge_names_its_step_and_the_remedy() {
     // and the residual, and a shorter `time.dt` as the remedy; stepped on its own, outside a
     // transport, it knows no time of the step.
     let (_, plan, u) = pulse(10.0);
-    let mut diffusion =
-        voxel::testing::diffusion_with(&plan, 10.0, Precision::Double, Preconditioner::Jacobi)
-            .unwrap()
-            .unwrap();
+    let mut diffusion = voxel::testing::diffusion_with(
+        &plan.0,
+        &plan.1.lanes[0],
+        10.0,
+        Precision::Double,
+        Preconditioner::Jacobi,
+    )
+    .unwrap()
+    .unwrap();
     let mut next = u.clone();
     let error = on_one_thread(|| diffusion.step(&mut next, &[], &mut no_totals())).unwrap_err();
     let VoxelError::Diffusion {
@@ -287,18 +300,20 @@ fn a_field_without_diffusion_skips_the_solve() {
     let options = VoxelOptions::default();
     let plan = plan_at(&problem, &flow, &field, &options, DEFAULT_DT);
     for precision in [Precision::Double, Precision::Single] {
-        let diffusion = on_one_thread(|| Diffusion::new(&plan, DEFAULT_DT, precision)).unwrap();
+        let diffusion =
+            on_one_thread(|| Diffusion::new(&plan.0, &plan.1.lanes[0], DEFAULT_DT, precision))
+                .unwrap();
         assert!(diffusion.is_none(), "{precision:?}");
     }
     field.advection = false;
     let plan = plan_at(&problem, &flow, &field, &options, DEFAULT_DT);
-    let u = random_state(plan.cells(), 5);
-    let mut transport = Transport::new(plan, 1).unwrap();
-    assert_eq!(transport.diffusion().unwrap(), None);
-    transport.set_state(&u).unwrap();
+    let u = random_state(plan.0.cells(), 5);
+    let mut transport = cpu_transport(plan, 1).unwrap();
+    assert_eq!(transport.diffusion(0).unwrap(), None);
+    transport.set_state(0, &u).unwrap();
     transport.advance(10.0 * DEFAULT_DT).unwrap();
     let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
-    assert!(bits(&transport.state().unwrap()) == bits(&u));
+    assert!(bits(&transport.state(0).unwrap()) == bits(&u));
 }
 
 #[test]
@@ -310,10 +325,10 @@ fn a_tiny_kappa_converges_by_jacobi_in_3_iterations() {
         .unwrap();
     let (problem, flow, field) = set_10_flow("beads");
     let plan = plan_at(&problem, &flow, &field, &case.options(), DEFAULT_DT);
-    let mut transport = Transport::new(plan, 1).unwrap();
-    let start = transport.amounts().unwrap();
+    let mut transport = cpu_transport(plan, 1).unwrap();
+    let start = transport.amounts(0).unwrap();
     transport.advance(60.0).unwrap();
-    let tally = transport.diffusion().unwrap().expect("the field diffuses");
+    let tally = transport.diffusion(0).unwrap().expect("the field diffuses");
     eprintln!("set 10 beads at 1000 um, {DEFAULT_DT} s: {tally:?}");
     assert!(tally.kappa < KAPPA_VCYCLE, "{tally:?}");
     assert_eq!(tally.preconditioner, Preconditioner::Jacobi);
@@ -332,9 +347,10 @@ fn the_single_diffusion_runs_in_float_near_the_double() {
     for (dt, within) in [(10.0, 1e-4), (0.01, 1e-5)] {
         let (_, plan, u) = pulse(dt);
         let run = |precision| {
-            let mut diffusion = on_one_thread(|| Diffusion::new(&plan, dt, precision))
-                .unwrap()
-                .unwrap();
+            let mut diffusion =
+                on_one_thread(|| Diffusion::new(&plan.0, &plan.1.lanes[0], dt, precision))
+                    .unwrap()
+                    .unwrap();
             let mut next = u.clone();
             let stats = on_one_thread(|| diffusion.step(&mut next, &[], &mut no_totals())).unwrap();
             (next, stats)
@@ -359,9 +375,9 @@ fn channel_after(dt: f64) -> Vec<f64> {
     let (problem, flow) = source_channel(40, 1e4, 0.0);
     let field = channel_field(300.0);
     let plan = plan_at(&problem, &flow, &field, &VoxelOptions::default(), dt);
-    let mut transport = Transport::new(plan, 1).unwrap();
+    let mut transport = cpu_transport(plan, 1).unwrap();
     transport.advance(300.0).unwrap();
-    transport.state().unwrap()
+    transport.state(0).unwrap()
 }
 
 #[test]
@@ -396,9 +412,9 @@ fn the_time_error_of_the_split_step_falls_at_first_order() {
 
 /// The bits of the state, the amounts and the boundary's totals of `transport`.
 fn results(transport: &Transport) -> Vec<u64> {
-    let amounts = transport.amounts().unwrap();
-    let totals = transport.boundary().unwrap();
-    (transport.state().unwrap().into_iter())
+    let amounts = transport.amounts(0).unwrap();
+    let totals = transport.boundary(0).unwrap();
+    (transport.state(0).unwrap().into_iter())
         .chain([amounts.tissue, amounts.lumen, totals.continuity])
         .chain(totals.inflow)
         .chain(totals.outflow)
@@ -422,12 +438,15 @@ fn the_diffusion_is_bitwise_alike_on_one_and_four_threads() {
         ("set 10 beads", beads, None),
     ] {
         let run = |threads: usize| {
-            let mut transport = Transport::new(plan.clone(), threads).unwrap();
+            let mut transport = cpu_transport(plan.clone(), threads).unwrap();
             if let Some(u) = &start {
-                transport.set_state(u).unwrap();
+                transport.set_state(0, u).unwrap();
             }
-            transport.advance(10.0 * plan.dt()).unwrap();
-            (results(&transport), transport.diffusion().unwrap().unwrap())
+            transport.advance(10.0 * plan.1.dt).unwrap();
+            (
+                results(&transport),
+                transport.diffusion(0).unwrap().unwrap(),
+            )
         };
         let (one, tally) = run(1);
         let (four, _) = run(4);
@@ -463,7 +482,7 @@ fn timed(diffusion: &mut Diffusion, u: &[f64], end: &[f64]) -> String {
 
 /// A case of the measures: its name, its plan, its values after the sweep, its boundaries'
 /// inflow at the step's end and its step.
-type Measured = (String, TransportPlan, Vec<f64>, Vec<f64>, f64);
+type Measured = (String, Batch, Vec<f64>, Vec<f64>, f64);
 
 #[test]
 #[ignore = "a measurement: run with --run-ignored only, alone, on a release build"]
@@ -483,12 +502,10 @@ fn measure_the_preconditioners_cost_by_kappa() {
     let (problem, flow, field) = common::transport::set_10_flow_at("trees", 400.0);
     let options = case.options();
     let plan = pool.install(|| plan_at(&problem, &flow, &field, &options, DEFAULT_DT));
-    let mut transport = Transport::new(plan.clone(), 4).unwrap();
+    let mut transport = cpu_transport(plan.clone(), 4).unwrap();
     transport.advance(20.0).unwrap();
-    let u = transport.state().unwrap();
-    let end: Vec<f64> = plan
-        .boundaries()
-        .iter()
+    let u = transport.state(0).unwrap();
+    let end: Vec<f64> = (plan.1.lanes[0].boundaries.iter())
         .map(|b| b.inflow.at(20.0))
         .collect();
     let (_, pulse_plan, pulse_u) = pulse(10.0);
@@ -510,9 +527,11 @@ fn measure_the_preconditioners_cost_by_kappa() {
     for (name, plan, u, end, dt) in &cases {
         for precision in [Precision::Double, Precision::Single] {
             let build = |p| {
-                pool.install(|| voxel::testing::diffusion_with(plan, *dt, precision, p))
-                    .unwrap()
-                    .unwrap()
+                pool.install(|| {
+                    voxel::testing::diffusion_with(&plan.0, &plan.1.lanes[0], *dt, precision, p)
+                })
+                .unwrap()
+                .unwrap()
             };
             let (mut jacobi, mut vcycle) =
                 (build(Preconditioner::Jacobi), build(Preconditioner::VCycle));
@@ -550,12 +569,20 @@ fn bytes_of_a_diffusion(preconditioner: Preconditioner) {
     let (problem, flow, field) = common::transport::set_10_flow_at("trees", 400.0);
     let plan = plan_at(&problem, &flow, &field, &case.options(), DEFAULT_DT);
     let voxels = problem.grid.len() as f64;
-    let u = vec![0.5; plan.cells()];
-    let end: Vec<f64> = plan.boundaries().iter().map(|b| b.inflow.at(1.0)).collect();
+    let u = vec![0.5; plan.0.cells()];
+    let end: Vec<f64> = (plan.1.lanes[0].boundaries.iter())
+        .map(|b| b.inflow.at(1.0))
+        .collect();
     std::fs::write("/proc/self/clear_refs", "5").unwrap();
     let (rss, _) = resident();
     let mut diffusion = on_one_thread(|| {
-        voxel::testing::diffusion_with(&plan, DEFAULT_DT, Precision::Double, preconditioner)
+        voxel::testing::diffusion_with(
+            &plan.0,
+            &plan.1.lanes[0],
+            DEFAULT_DT,
+            Precision::Double,
+            preconditioner,
+        )
     })
     .unwrap()
     .unwrap();
@@ -601,7 +628,7 @@ fn measure_the_step_with_and_without_the_diffusion() {
             let mut field = field.clone();
             field.diffusion = Coefficient::Constant(d);
             let plan = plan_at(&problem, &flow, &field, &case.options(), DEFAULT_DT);
-            let mut transport = Transport::new(plan, 8).unwrap();
+            let mut transport = cpu_transport(plan, 8).unwrap();
             let start = std::time::Instant::now();
             transport.advance(10.0).unwrap();
             let ms = start.elapsed().as_secs_f64() * 1e3 / transport.steps() as f64;
@@ -623,9 +650,10 @@ fn the_single_diffusion_is_bitwise_alike_on_one_and_four_threads() {
                 .build()
                 .unwrap();
             pool.install(|| {
-                let mut diffusion = Diffusion::new(&plan, dt, Precision::Single)
-                    .unwrap()
-                    .unwrap();
+                let mut diffusion =
+                    Diffusion::new(&plan.0, &plan.1.lanes[0], dt, Precision::Single)
+                        .unwrap()
+                        .unwrap();
                 let mut next = u.clone();
                 let stats = diffusion.step(&mut next, &[], &mut no_totals()).unwrap();
                 let bits: Vec<u64> = next.iter().map(|x| x.to_bits()).collect();
@@ -653,9 +681,10 @@ fn a_pulse_at_a_kappa_of_ten_thousand_converges() {
     // within it and keeps the amount.
     let dt = 60.0;
     let (_, plan, u) = pulse(dt);
-    let mut diffusion = on_one_thread(|| Diffusion::new(&plan, dt, Precision::Double))
-        .unwrap()
-        .unwrap();
+    let mut diffusion =
+        on_one_thread(|| Diffusion::new(&plan.0, &plan.1.lanes[0], dt, Precision::Double))
+            .unwrap()
+            .unwrap();
     let kappa = diffusion.kappa();
     let mut next = u.clone();
     let stats = on_one_thread(|| diffusion.step(&mut next, &[], &mut no_totals())).unwrap();
@@ -666,7 +695,7 @@ fn a_pulse_at_a_kappa_of_ten_thousand_converges() {
         stats.residual <= DIFFUSION_RTOL_DOUBLE.max(floor),
         "{stats:?}"
     );
-    let s = plan.storage()[0];
+    let s = storage_of(&plan)[0];
     let amount: f64 = next.iter().map(|x| s * x).sum();
     assert!((amount / s - 1.0).abs() <= 1e-12, "the amount {amount}");
 }
@@ -678,21 +707,319 @@ fn a_rest_step_diffuses_as_a_diffusion_built_at_its_step() {
     // transport's one diffusion taken to 7.5 s and back. Its values are the bits of diffusions
     // built at 10 s and at 7.5 s, and a whole step after the rest those of 10 s again.
     let (_, plan, u) = pulse(10.0);
-    let mut transport = Transport::new(plan.clone(), 1).unwrap();
-    transport.set_state(&u).unwrap();
+    let mut transport = cpu_transport(plan.clone(), 1).unwrap();
+    transport.set_state(0, &u).unwrap();
     transport.advance(25.0).unwrap();
     transport.advance(35.0).unwrap();
     let mut by_hand = u.clone();
     for dt in [10.0, 7.5, 7.5, 10.0] {
-        let mut diffusion = on_one_thread(|| Diffusion::new(&plan, dt, Precision::Double))
-            .unwrap()
-            .unwrap();
+        let mut diffusion =
+            on_one_thread(|| Diffusion::new(&plan.0, &plan.1.lanes[0], dt, Precision::Double))
+                .unwrap()
+                .unwrap();
         on_one_thread(|| diffusion.step(&mut by_hand, &[], &mut no_totals())).unwrap();
     }
     let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     assert_eq!(transport.steps(), 4);
     assert!(
-        bits(&transport.state().unwrap()) == bits(&by_hand),
+        bits(&transport.state(0).unwrap()) == bits(&by_hand),
         "not the bits of the diffusions built at each step"
     );
+}
+
+/// The step of the batched diffusion's tests on set 10 in s.
+const SIX_DT: f64 = 0.25;
+
+/// The threads of the batched diffusion's tests.
+const SIX_THREADS: usize = 4;
+
+/// A case of the batched diffusion: a problem and its flow with [`six_fields`] in the order of
+/// their batch's lanes, their options and the step.
+struct SixCase {
+    /// The case's name.
+    name: &'static str,
+    /// The problem.
+    problem: PerfusionProblem,
+    /// Its flow.
+    flow: PerfusionSolution,
+    /// The six fields in the order of their batch's lanes ([`batches`]).
+    fields: Vec<FieldSpec>,
+    /// The options with their inflows.
+    options: VoxelOptions,
+    /// The step in s.
+    dt: f64,
+}
+
+impl SixCase {
+    /// Set 10 beads at 400 um with the six fields' boluses at the A and P terminals, at 0.25 s:
+    /// their diffusion numbers far below [`KAPPA_VCYCLE`] (Jacobi).
+    fn beads_400() -> SixCase {
+        let (problem, flow, _) = set_10_flow_on("beads", 400.0, SIX_THREADS);
+        let fields = six_fields();
+        let options = six_options(&fields, ["A_terminal", "P_terminal"]);
+        SixCase::of(
+            "set 10 beads at 400 um",
+            problem,
+            flow,
+            fields,
+            options,
+            SIX_DT,
+        )
+    }
+
+    /// The block of 32^3 voxels of 5 um without flow at 10 s: diffusion numbers of about 700 and
+    /// 1700 (the V-cycle).
+    fn block() -> SixCase {
+        let problem = block(32, 5.0);
+        let flow = no_flow(&problem);
+        let options = VoxelOptions::default();
+        SixCase::of("the block", problem, flow, six_fields(), options, 10.0)
+    }
+
+    /// The case of `fields`, ordered as their batch's lanes.
+    fn of(
+        name: &'static str,
+        problem: PerfusionProblem,
+        flow: PerfusionSolution,
+        fields: Vec<FieldSpec>,
+        options: VoxelOptions,
+        dt: f64,
+    ) -> SixCase {
+        let batch = batches(&fields, &[], usize::MAX);
+        assert_eq!(batch.len(), 1, "the six fields form one batch");
+        let fields = batch[0].fields.iter().map(|&i| fields[i].clone()).collect();
+        SixCase {
+            name,
+            problem,
+            flow,
+            fields,
+            options,
+            dt,
+        }
+    }
+
+    /// The transport on the CPU of the batch of `fields`, each cell of a field `f<i>` at the
+    /// values of [`random_state`] of seed `i`, on [`SIX_THREADS`] threads.
+    fn transport(&self, fields: &[&FieldSpec]) -> Transport {
+        let (phase, lanes) = batch_at(&self.problem, &self.flow, fields, &self.options, self.dt);
+        let mut transport = Transport::new(phase, lanes, SIX_THREADS).unwrap();
+        for k in 0..transport.lanes() {
+            let seed: u64 = transport.field(k)[1..].parse().unwrap();
+            let values = random_state(transport.cells(), seed);
+            transport.set_state(k, &values).unwrap();
+        }
+        transport
+    }
+
+    /// The transport of the six fields, batched.
+    fn batched(&self) -> Transport {
+        let fields: Vec<&FieldSpec> = self.fields.iter().collect();
+        self.transport(&fields)
+    }
+}
+
+/// The hash of lane `k`'s results ([`pin_hash`]).
+fn lane_hash(transport: &Transport, k: usize) -> u64 {
+    pin_hash(
+        &transport.state(k).unwrap(),
+        None,
+        &transport.boundary(k).unwrap(),
+    )
+}
+
+/// What a lane's tally says of its solves, without its class: the diffusion number's bits, the
+/// preconditioner, the steps, the most and the mean iterations, the restarts and the floor.
+fn solves_of(tally: Option<DiffusionTally>) -> Option<(u64, Preconditioner, [u64; 4], u64, u64)> {
+    tally.map(|t| {
+        (
+            t.kappa.to_bits(),
+            t.preconditioner,
+            [
+                t.steps,
+                u64::from(t.max_iterations),
+                t.mean_iterations.to_bits(),
+                t.restarts,
+            ],
+            t.floored,
+            t.floored_amount.to_bits(),
+        )
+    })
+}
+
+#[test]
+fn the_batched_cg_equals_each_lane_alone_with_its_iterations() {
+    // The six fields on set 10 beads at 400 um at 0.25 s (Jacobi) and on the block of 32^3 voxels
+    // of 5 um at 10 s (the V-cycle), each lane from a state of its own: after every step each
+    // lane's hash and its tally (its iterations, restarts and floor) equal its field's alone (a
+    // batch of that one field), with tiles of the diffusion of 1, 2 and 6 lanes. The tally names
+    // the lane's class and the method.
+    let steps: u32 = 4;
+    for (case, preconditioner) in [
+        (SixCase::beads_400(), Preconditioner::Jacobi),
+        (SixCase::block(), Preconditioner::VCycle),
+    ] {
+        let name = case.name;
+        // Each field alone: its hash and its tally after each step.
+        let alone: Vec<Vec<(u64, _)>> = (case.fields.iter())
+            .map(|field| {
+                let mut transport = case.transport(&[field]);
+                (1..=steps)
+                    .map(|n| {
+                        transport.advance(f64::from(n) * case.dt).unwrap();
+                        (lane_hash(&transport, 0), transport.diffusion(0).unwrap())
+                    })
+                    .collect()
+            })
+            .collect();
+        let (phase, lanes) = batch_at(
+            &case.problem,
+            &case.flow,
+            &case.fields.iter().collect::<Vec<_>>(),
+            &case.options,
+            case.dt,
+        );
+        let set = diffusion_set(&phase, &lanes);
+        for tile in [1, 2, 6] {
+            let _limits = set_batch_limits(BatchLimits {
+                diffusion_tile: Some(tile),
+                ..BatchLimits::default()
+            });
+            let mut transport = case.batched();
+            for n in 1..=steps {
+                transport.advance(f64::from(n) * case.dt).unwrap();
+                for (k, alone) in alone.iter().enumerate() {
+                    let field = transport.field(k).to_string();
+                    let (hash, tally) = alone[n as usize - 1];
+                    let batched = transport.diffusion(k).unwrap();
+                    let at = format!("{name}: {field} as lane {k}, tiles of {tile}, step {n}");
+                    assert_eq!(lane_hash(&transport, k), hash, "{at}");
+                    assert_eq!(solves_of(batched), solves_of(tally), "{at}");
+                    let class = set.classes.iter().position(|c| c.lanes.contains(&k));
+                    match (batched, class) {
+                        (None, None) => assert_eq!(field, "f4", "{at}"),
+                        (Some(batched), Some(class)) => {
+                            assert_eq!(batched.class, class, "{at}");
+                            assert_eq!(batched.method, DiffusionMethod::Cg, "{at}");
+                            assert_eq!(batched.preconditioner, preconditioner, "{at}");
+                        }
+                        other => panic!("{at}: a tally and a class of {other:?}"),
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_lane_of_diffusion_zero_keeps_the_sweeps_bits_beside_diffusing_lanes() {
+    // Review Focus 2: f4 (diffusion 0) batched with the five fields that diffuse ends every step
+    // with the bits of the same batch in which no lane diffuses, its sweep's.
+    let case = SixCase::beads_400();
+    let still = six_fields_still();
+    let mut diffusing_t = case.batched();
+    let mut still_t = case.transport(&still.iter().collect::<Vec<_>>());
+    // The still batch takes the six in the study's order: each maps f4 to its lane by its id.
+    let (f4, f4_still) = (
+        diffusing_t.lane_of("f4").unwrap(),
+        still_t.lane_of("f4").unwrap(),
+    );
+    assert!(diffusing_t.diffusion(f4).unwrap().is_none());
+    for n in 1..=8 {
+        let t = f64::from(n) * SIX_DT;
+        diffusing_t.advance(t).unwrap();
+        still_t.advance(t).unwrap();
+        assert_eq!(
+            lane_hash(&diffusing_t, f4),
+            lane_hash(&still_t, f4_still),
+            "f4 after {n} steps"
+        );
+    }
+}
+
+#[test]
+fn lanes_of_one_porosity_and_diffusion_share_a_class() {
+    // The lanes f0, f2, f1, f3, f4, f5 (their batch's order): f4 (diffusion 0) outside the set,
+    // the others in four classes of their porosity and diffusion, each a range of the lanes; the
+    // tiles cut each class into at most `kd` lanes.
+    let (problem, flow, _) = set_10_flow_at("beads", 1000.0);
+    let fields = six_fields();
+    let ordered: Vec<&FieldSpec> = (["f0", "f2", "f1", "f3", "f4", "f5"].iter())
+        .map(|id| fields.iter().find(|f| f.id == *id).unwrap())
+        .collect();
+    let options = six_options(&fields, ["A_terminal", "P_terminal"]);
+    let (phase, lanes) = batch_at(&problem, &flow, &ordered, &options, SIX_DT);
+    let set = diffusion_set(&phase, &lanes);
+    assert_eq!(set.lanes, vec![0, 1, 2, 3, 5]);
+    let class = |porosity, diffusion, lanes| DiffusionClass {
+        porosity,
+        diffusion,
+        lanes,
+    };
+    assert_eq!(
+        set.classes,
+        vec![
+            class(0.15, 300.0, 0..2),
+            class(0.15, 700.0, 2..3),
+            class(0.1, 700.0, 3..4),
+            class(0.1, 300.0, 5..6),
+        ]
+    );
+    let tile = |class, lanes| Tile { class, lanes };
+    assert_eq!(
+        tiles(&set, 1),
+        vec![
+            tile(0, 0..1),
+            tile(0, 1..2),
+            tile(1, 2..3),
+            tile(2, 3..4),
+            tile(3, 5..6)
+        ]
+    );
+    let in_twos = vec![tile(0, 0..2), tile(1, 2..3), tile(2, 3..4), tile(3, 5..6)];
+    assert_eq!(tiles(&set, 2), in_twos);
+    assert_eq!(tiles(&set, 16), in_twos);
+}
+
+/// `amount(t) - amount(0) - inflow + outflow - continuity` over `amount(0) + inflow` of lane `k`
+/// of `transport`, its amount at time 0 `start`.
+fn lane_balance(transport: &Transport, k: usize, start: f64) -> f64 {
+    let amounts = transport.amounts(k).unwrap();
+    let totals = transport.boundary(k).unwrap();
+    let inflow: f64 = totals.inflow.iter().sum();
+    let outflow: f64 = totals.outflow.iter().sum();
+    let amount = amounts.tissue + amounts.lumen;
+    (amount - start - inflow + outflow - totals.continuity) / (start + inflow)
+}
+
+#[test]
+fn a_method_without_reductions_closes_the_balance_through_the_interface() {
+    // Three fixed Jacobi sweeps in place of the conjugate gradient, through the interface: the
+    // six fields on set 10 beads at 400 um, 20 steps; the flux form keeps every lane's balance
+    // within 1e-12 and every value at least 0. Each diffusing lane's tally counts the method's
+    // three sweeps a step (the method is the one taken); f4 takes none.
+    let case = SixCase::beads_400();
+    let mut transport = case.batched();
+    with_diffusion_method(&mut transport, TestDiffusion::FixedJacobi { sweeps: 3 });
+    let start: Vec<f64> = (0..transport.lanes())
+        .map(|k| {
+            let amounts = transport.amounts(k).unwrap();
+            amounts.tissue + amounts.lumen
+        })
+        .collect();
+    transport.advance(20.0 * SIX_DT).unwrap();
+    for (k, &start) in start.iter().enumerate() {
+        let field = transport.field(k);
+        let balance = lane_balance(&transport, k, start);
+        assert!(balance.abs() <= 1e-12, "{field}: the balance {balance:e}");
+        let state = transport.state(k).unwrap();
+        assert!(state.iter().all(|&u| u >= 0.0), "{field}: a value below 0");
+        match transport.diffusion(k).unwrap() {
+            None => assert_eq!(field, "f4"),
+            Some(tally) => {
+                assert_eq!(tally.steps, 20, "{field}: {tally:?}");
+                assert_eq!(tally.max_iterations, 3, "{field}: {tally:?}");
+                assert_eq!(tally.mean_iterations, 3.0, "{field}: {tally:?}");
+            }
+        }
+    }
 }

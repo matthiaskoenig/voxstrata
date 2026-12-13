@@ -150,13 +150,15 @@ export interface RunRecord {
 export interface RuntimesRecord {
   /** The wall time of each phase, s. */
   phases: Record<string, number>
-  fields: FieldRuntime[]
+  /** Each batch of fields that step together, in the order of the summary's batches. */
+  batches: BatchRuntime[]
   host_peak_bytes: number | null
   device_peak_bytes: number[]
 }
 
-export interface FieldRuntime {
-  field: string
+export interface BatchRuntime {
+  /** The ids of its fields, in the order of its lanes. */
+  fields: string[]
   plan_s: number
   steps_s: number
   output_s: number
@@ -413,7 +415,7 @@ const SECTIONS: { [K in keyof Provenance]: Shape } = {
   runtimes: nullable(
     object({
       phases: numbers,
-      fields: list(object({ field: str, plan_s: num, steps_s: num, output_s: num })),
+      batches: list(object({ fields: list(str), plan_s: num, steps_s: num, output_s: num })),
       host_peak_bytes: nullable(num),
       device_peak_bytes: list(num),
     }),

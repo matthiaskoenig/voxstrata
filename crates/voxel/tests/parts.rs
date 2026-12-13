@@ -5,17 +5,22 @@
 mod common;
 
 use common::box_with_bead_faces;
+use common::fields::{batch_order, pin, pin_hash, six_fields, six_options, tags};
 use common::reference::{Case, Perfused};
-use common::sweep::{cut, results};
-use common::transport::{field, plan_at};
-use contracts::{PERFUSION_RTOL, Precision, VoxelOptions, VoxelSweepOrder};
+use common::sweep::{cut, lane_results, random_state, results};
+use common::transport::{
+    Batch, batch_at, cpu_transport, field, one_chain_transport, parts_transport, plan_at,
+    set_10_flow_on,
+};
+use contracts::{FieldSpec, PERFUSION_RTOL, Precision, VoxelOptions, VoxelSweepOrder};
 use rayon::ThreadPoolBuilder;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 use voxel::partition::passes::{PassCount, count_crossings};
 use voxel::partition::{Axis, Partition};
 use voxel::perfusion::{self, PerfusionSolution, VolumeSource};
-use voxel::transport::{SweepOrder, Transport, TransportPlan};
+use voxel::transport::batch::Lanes;
+use voxel::transport::{PhasePlan, SweepOrder, Transport};
 use voxel::{Device, PerfusionProblem};
 
 /// The steps of the full test, of [`DT`] each: the first 5 s, while the bolus enters.
@@ -65,13 +70,13 @@ fn bounded(seconds: u64, body: impl FnOnce() + Send + 'static) {
 /// A box of 48 x 4 x 4 voxels of 100 um with bead faces and no tissue at x < 16, the field
 /// `V_terminal` of inflow 1 on it, cut into 3 cards along x: the problem's plan at [`DT`] and the
 /// partition, whose part 0 holds no tissue.
-fn box_with_an_empty_part() -> (TransportPlan, Partition) {
+fn box_with_an_empty_part() -> (Batch, Partition) {
     box_with_an_empty_part_and(None)
 }
 
 /// [`box_with_an_empty_part`] with the volume source `source` on its unchanged flows (so the
 /// continuity residual carries it).
-fn box_with_an_empty_part_and(source: Option<VolumeSource>) -> (TransportPlan, Partition) {
+fn box_with_an_empty_part_and(source: Option<VolumeSource>) -> (Batch, Partition) {
     let dims = [48, 4, 4];
     let mut problem = box_with_bead_faces(dims, 100.0, 0.0, 1.0);
     for v in 0..problem.grid.len() {
@@ -93,15 +98,13 @@ fn box_with_an_empty_part_and(source: Option<VolumeSource>) -> (TransportPlan, P
 
 /// Set 10 in `mode` at 400 um with the bolus of [`Case::options`]: the problem, its perfusion and
 /// the plan at [`DT`].
-fn set_10_bolus(mode: &'static str) -> (PerfusionProblem, PerfusionSolution, TransportPlan) {
+fn set_10_bolus(mode: &'static str) -> (PerfusionProblem, PerfusionSolution, Batch) {
     bolus_of(Perfused::new(&bolus_case(mode)))
 }
 
 /// [`set_10_bolus`] on the perfusion before the calibration of the trees study
 /// ([`Perfused::recorded`]), whose inflow terminals include some that drain the tissue.
-fn set_10_bolus_recorded(
-    mode: &'static str,
-) -> (PerfusionProblem, PerfusionSolution, TransportPlan) {
+fn set_10_bolus_recorded(mode: &'static str) -> (PerfusionProblem, PerfusionSolution, Batch) {
     bolus_of(Perfused::recorded(&bolus_case(mode)))
 }
 
@@ -115,7 +118,7 @@ fn bolus_case(mode: &'static str) -> Case {
 }
 
 /// The problem, perfusion and plan at the step [`DT`] of `perfused`.
-fn bolus_of(perfused: Perfused) -> (PerfusionProblem, PerfusionSolution, TransportPlan) {
+fn bolus_of(perfused: Perfused) -> (PerfusionProblem, PerfusionSolution, Batch) {
     let Perfused {
         case,
         problem,
@@ -167,8 +170,8 @@ fn stepped(mut transport: Transport, steps: usize) -> (Transport, Vec<u32>) {
 }
 
 /// The results of `plan` on the whole grid after `steps` steps ([`results`]).
-fn whole(plan: &TransportPlan, steps: usize) -> Vec<u64> {
-    let (transport, passes) = stepped(Transport::new(plan.clone(), THREADS).unwrap(), steps);
+fn whole(plan: &Batch, steps: usize) -> Vec<u64> {
+    let (transport, passes) = stepped(cpu_transport(plan.clone(), THREADS).unwrap(), steps);
     assert!(passes.iter().all(|&p| p == 1), "{passes:?}");
     results(&transport)
 }
@@ -187,7 +190,7 @@ fn equals_the_whole_within_the_count(
     for partition in partitions(&problem) {
         let crossings = count_crossings(&problem, &flow, &partition).unwrap();
         let count = PassCount::of(&crossings).passes;
-        let parted = Transport::on_parts(plan.clone(), &partition, THREADS).unwrap();
+        let parted = parts_transport(plan.clone(), &partition, THREADS).unwrap();
         let (parted, passes) = stepped(parted, steps);
         assert!(
             results(&parted) == reference,
@@ -222,14 +225,14 @@ fn the_parts_apart_equal_the_chain_bit_for_bit() {
     on_pool(|| {
         for mode in ["beads", "trees"] {
             let (problem, _, plan) = set_10_bolus(mode);
-            assert!(plan.trees_apart().is_some(), "{mode}: the trees apart");
-            let chain = voxel::testing::transport_in_one_chain(plan.clone(), THREADS).unwrap();
+            assert!(plan.0.trees_apart().is_some(), "{mode}: the trees apart");
+            let chain = one_chain_transport(plan.clone(), THREADS).unwrap();
             let (chain, _) = stepped(chain, STEPS);
             let reference = results(&chain);
             let one = Partition::whole(problem.grid.dims);
             for partition in [one, cut(&problem, Axis::Y, 3, 2)] {
                 let apart = partition.trees_apart();
-                let parted = Transport::on_parts(plan.clone(), &apart, THREADS).unwrap();
+                let parted = parts_transport(plan.clone(), &apart, THREADS).unwrap();
                 assert_eq!(parted.sweep_order(), VoxelSweepOrder::TreesApart);
                 let (parted, _) = stepped(parted, STEPS);
                 assert!(
@@ -314,7 +317,7 @@ fn a_partitioned_sweep_with_a_volume_source_equals_the_whole_bit_for_bit() {
                 let reference = whole(&plan, FEW_STEPS);
                 assert!(reference != without, "{what}: the source moves no bit");
                 for partition in [cut(&problem, Axis::X, 3, 1), cut(&problem, Axis::Y, 3, 2)] {
-                    let parted = Transport::on_parts(plan.clone(), &partition, THREADS).unwrap();
+                    let parted = parts_transport(plan.clone(), &partition, THREADS).unwrap();
                     let (parted, _) = stepped(parted, FEW_STEPS);
                     assert!(
                         results(&parted) == reference,
@@ -339,7 +342,7 @@ fn a_box_with_a_volume_source_on_parts_equals_the_whole_bit_for_bit() {
             let (plan, partition) = box_with_an_empty_part_and(Some(source));
             let reference = whole(&plan, STEPS);
             assert!(reference != without, "{what}: the source moves no bit");
-            let parted = Transport::on_parts(plan, &partition, THREADS).unwrap();
+            let parted = parts_transport(plan, &partition, THREADS).unwrap();
             let (parted, passes) = stepped(parted, STEPS);
             assert!(
                 results(&parted) == reference,
@@ -358,7 +361,7 @@ fn a_part_without_tissue_takes_part_in_every_exchange() {
     on_pool(|| {
         let (plan, partition) = box_with_an_empty_part();
         let reference = whole(&plan, STEPS);
-        let parted = Transport::on_parts(plan, &partition, THREADS).unwrap();
+        let parted = parts_transport(plan, &partition, THREADS).unwrap();
         let (parted, passes) = stepped(parted, STEPS);
         assert!(results(&parted) == reference, "not the whole grid's bits");
         assert!(
@@ -374,7 +377,7 @@ fn a_partitioned_sweep_on_one_thread_ends_and_equals_the_whole() {
         on_threads(1, || {
             let (plan, partition) = box_with_an_empty_part();
             let reference = whole(&plan, STEPS);
-            let parted = Transport::on_parts(plan, &partition, 1).unwrap();
+            let parted = parts_transport(plan, &partition, 1).unwrap();
             let (parted, _) = stepped(parted, STEPS);
             assert!(results(&parted) == reference, "not the whole grid's bits");
         });
@@ -387,19 +390,21 @@ fn a_state_set_and_blood_changed_reach_the_parts_bit_for_bit() {
         let (plan, partition) = box_with_an_empty_part();
         // A state of every cell from 0 to 1 mM, in no order of the cells, then from the fifth
         // step the blood of the tissue cells halved as the cells would take it.
-        let cells = plan.cells();
+        let cells = plan.0.cells();
         let state: Vec<f64> = (0..cells)
             .map(|c| ((c * 7919) % 1000) as f64 / 1000.0)
             .collect();
         let run = |mut transport: Transport| {
-            transport.set_state(&state).unwrap();
+            transport.set_state(0, &state).unwrap();
             transport.advance(5.0 * DT).unwrap();
-            voxel::testing::change_blood(&mut transport, |u| u.iter_mut().for_each(|u| *u *= 0.5));
+            voxel::testing::change_blood(&mut transport, 0, |u| {
+                u.iter_mut().for_each(|u| *u *= 0.5)
+            });
             transport.advance(STEPS as f64 * DT).unwrap();
             results(&transport)
         };
-        let reference = run(Transport::new(plan.clone(), THREADS).unwrap());
-        let parted = run(Transport::on_parts(plan, &partition, THREADS).unwrap());
+        let reference = run(cpu_transport(plan.clone(), THREADS).unwrap());
+        let parted = run(parts_transport(plan, &partition, THREADS).unwrap());
         assert!(parted == reference, "not the whole grid's bits");
     });
 }
@@ -422,20 +427,20 @@ fn a_field_without_advection_takes_one_pass_and_equals_the_whole() {
         let plan = plan_at(&problem, &flow, &field, &case.options(), DT);
         // Without advection the bolus enters by diffusion alone: the cells start from a state
         // that varies from cell to cell, which the diffusion carries across the cuts.
-        let state: Vec<f64> = (0..plan.cells())
+        let state: Vec<f64> = (0..plan.0.cells())
             .map(|c| ((c * 7919) % 1000) as f64 / 1000.0)
             .collect();
         let from_state = |mut transport: Transport| {
-            transport.set_state(&state).unwrap();
+            transport.set_state(0, &state).unwrap();
             transport
         };
         let (whole, passes) = stepped(
-            from_state(Transport::new(plan.clone(), THREADS).unwrap()),
+            from_state(cpu_transport(plan.clone(), THREADS).unwrap()),
             FEW_STEPS,
         );
         assert!(passes.iter().all(|&p| p == 1), "{passes:?}");
         let partition = cut(&problem, Axis::X, 4, 1);
-        let parted = from_state(Transport::on_parts(plan, &partition, THREADS).unwrap());
+        let parted = from_state(parts_transport(plan, &partition, THREADS).unwrap());
         let (parted, passes) = stepped(parted, FEW_STEPS);
         assert!(passes.iter().all(|&p| p == 1), "{passes:?}");
         assert!(
@@ -443,7 +448,7 @@ fn a_field_without_advection_takes_one_pass_and_equals_the_whole() {
             "not the whole grid's bits"
         );
         assert!(
-            parted.state().unwrap() != state,
+            parted.state(0).unwrap() != state,
             "the diffusion has changed the state"
         );
     });
@@ -459,7 +464,7 @@ fn a_ball_across_a_cut_feeds_its_node_from_both_sides() {
         let partition = cut(&problem, Axis::Z, 2, 1);
         // A well whose links flowing into its node (q < 0) lie in two parts, and whose node feeds
         // the tissue: its segment sums cross the cut in every pass, not once after the last.
-        let venous = voxel::testing::venous_nodes(&plan);
+        let venous = voxel::testing::venous_nodes(&plan.0);
         let wells = problem.wells.wells();
         let fed_across: Vec<usize> = (0..wells.len())
             .filter(|&w| {
@@ -478,13 +483,13 @@ fn a_ball_across_a_cut_feeds_its_node_from_both_sides() {
             "a ball across a cut feeds a node that feeds the tissue"
         );
         let reference = whole(&plan, BALL_STEPS);
-        let parted = Transport::on_parts(plan.clone(), &partition, THREADS).unwrap();
+        let parted = parts_transport(plan.clone(), &partition, THREADS).unwrap();
         let (parted, passes) = stepped(parted, BALL_STEPS);
         assert!(results(&parted) == reference, "not the whole grid's bits");
         assert!(passes.iter().any(|&p| p > 1), "{passes:?}");
         // The bolus has reached such a node: its segment sums were not all zero.
-        let state = parted.state().unwrap();
-        let tissue = plan.tissue_cells();
+        let state = parted.state(0).unwrap();
+        let tissue = plan.0.tissue_cells();
         assert!(
             (fed_across.iter()).any(|&w| state[tissue + wells[w].node as usize] > 0.0),
             "the bolus reaches a node fed across the cut within {BALL_STEPS} steps"
@@ -499,17 +504,206 @@ fn a_parts_order_from_the_pressures_is_that_of_the_plans_order() {
         let partition = cut(&problem, Axis::Y, 3, 2);
         let mut cells = 0;
         for part in 0..partition.parts() {
-            let of_part = SweepOrder::of_part(&plan, &flow, &partition, part).unwrap();
-            let in_plan = voxel::testing::part_order_in_plan(&plan, &partition, part);
+            let of_part = SweepOrder::of_part(&plan.0, &flow, &partition, part).unwrap();
+            let in_plan = voxel::testing::part_order_in_plan(&plan.0, &partition, part);
             assert_eq!(of_part.depth(), in_plan.depth(), "part {part}");
             assert_eq!(of_part.cells(), in_plan.cells(), "part {part}");
             cells += of_part.cells().len();
         }
-        let nodes = plan.cells() - plan.tissue_cells();
+        let nodes = plan.0.cells() - plan.0.tissue_cells();
         assert_eq!(
             cells,
-            plan.tissue_cells() + partition.parts() * nodes,
+            plan.0.tissue_cells() + partition.parts() * nodes,
             "each tissue cell in its part, every node in every part"
         );
     });
+}
+
+/// The six fields of [`six_fields`] on set 10 trees at 400 um as one batch, its lanes in their
+/// batch's order: the problem, the plan of the phase at [`DT`] and the lanes.
+fn six_trees_400() -> (PerfusionProblem, Arc<PhasePlan>, Lanes) {
+    let (problem, flow, _) = set_10_flow_on("trees", 400.0, THREADS);
+    let fields = six_fields();
+    let options = six_options(&fields, tags("trees"));
+    let ids = ["f0", "f1", "f2", "f3", "f4", "f5"];
+    let specs = batch_order(&fields, &ids);
+    let (phase, lanes) = batch_at(&problem, &flow, &specs, &options, DT);
+    (problem, phase, lanes)
+}
+
+/// The batch of the lane `k` of `lanes` alone.
+fn lane_alone(lanes: &Lanes, k: usize) -> Lanes {
+    Lanes {
+        lanes: vec![lanes.lanes[k].clone()],
+        ..lanes.clone()
+    }
+}
+
+/// The six fields of set 10 trees at 400 um batched as six lanes, cut into 3 cards of 2 blocks
+/// along y, `steps` steps in double: every lane's state, amounts, boundary totals and
+/// compensation equal the whole sweep's lane bit for bit, and so its field's pin.
+fn batched_parts_equal_the_whole_sweep_per_lane(steps: usize) {
+    on_pool(|| {
+        let (problem, phase, lanes) = six_trees_400();
+        let whole = Transport::new(Arc::clone(&phase), lanes.clone(), THREADS).unwrap();
+        let (whole, _) = stepped(whole, steps);
+        let partition = cut(&problem, Axis::Y, 3, 2);
+        let parted = Transport::on_parts(phase, lanes, &partition, THREADS).unwrap();
+        let (parted, passes) = stepped(parted, steps);
+        assert_eq!(parted.lanes(), 6);
+        for k in 0..parted.lanes() {
+            let field = parted.field(k);
+            assert_eq!(field, whole.field(k), "lane {k}");
+            assert!(
+                lane_results(&parted, k) == lane_results(&whole, k),
+                "{field} as lane {k}: not the whole sweep's bits"
+            );
+            let hash = pin_hash(
+                &parted.state(k).unwrap(),
+                None,
+                &parted.boundary(k).unwrap(),
+            );
+            let steps = steps as u32;
+            assert_eq!(
+                hash,
+                pin("cpu-six-trees-400", field, steps),
+                "{field} as lane {k} after {steps} steps: its pin"
+            );
+        }
+        assert!(passes.iter().any(|&p| p > 1), "{passes:?}");
+    });
+}
+
+#[test]
+fn the_batched_parts_equal_the_whole_sweep_per_lane() {
+    batched_parts_equal_the_whole_sweep_per_lane(STEPS);
+}
+
+/// `transport` with each lane `k` set to [`distinct_state`]`(k)`: every lane of a batch, or the
+/// lane `k` of a batch of it alone (`alone`).
+fn from_distinct_states(mut transport: Transport, alone: Option<usize>) -> Transport {
+    let cells = transport.state(0).unwrap().len();
+    for k in 0..transport.lanes() {
+        let state = distinct_state(cells, alone.unwrap_or(k));
+        transport.set_state(k, &state).unwrap();
+    }
+    transport
+}
+
+/// The state of lane `k` of the tests that start every lane from its own state: every cell from 0
+/// to 1 mM, a sequence of its own per lane.
+fn distinct_state(cells: usize, k: usize) -> Vec<f64> {
+    random_state(cells, 0x5eed + k as u64)
+}
+
+/// The six fields of set 10 trees at 400 um batched as six lanes, every lane from its own state
+/// ([`distinct_state`]), cut into 3 cards of 2 blocks along y (with the trees apart where
+/// `apart`), `steps` steps in double: every lane's state, amounts, boundary totals and
+/// compensation equal the whole sweep's lane bit for bit, and each step takes the most passes of
+/// its lanes' steps alone, each lane crossing the cuts.
+fn batched_parts_from_distinct_states(apart: bool, steps: usize) {
+    on_pool(|| {
+        let (problem, phase, lanes) = six_trees_400();
+        let partition = cut(&problem, Axis::Y, 3, 2);
+        let partition = if apart {
+            partition.trees_apart()
+        } else {
+            partition
+        };
+        let whole = Transport::new(Arc::clone(&phase), lanes.clone(), THREADS).unwrap();
+        let (whole, _) = stepped(from_distinct_states(whole, None), steps);
+        let parted = Transport::on_parts(Arc::clone(&phase), lanes.clone(), &partition, THREADS);
+        let (parted, batched) = stepped(from_distinct_states(parted.unwrap(), None), steps);
+        let expected = match apart {
+            true => VoxelSweepOrder::TreesApart,
+            false => VoxelSweepOrder::Chain,
+        };
+        assert_eq!(parted.sweep_order(), expected);
+        for k in 0..parted.lanes() {
+            let field = parted.field(k);
+            assert!(
+                lane_results(&parted, k) == lane_results(&whole, k),
+                "{field} as lane {k}: not the whole sweep's bits"
+            );
+        }
+        let alone: Vec<Vec<u32>> = (0..lanes.lanes.len())
+            .map(|k| {
+                let one = lane_alone(&lanes, k);
+                let parted = Transport::on_parts(Arc::clone(&phase), one, &partition, THREADS);
+                stepped(from_distinct_states(parted.unwrap(), Some(k)), steps).1
+            })
+            .collect();
+        for (s, &passes) in batched.iter().enumerate() {
+            let most = alone.iter().map(|a| a[s]).max().unwrap();
+            assert_eq!(passes, most, "step {}: the lanes alone {alone:?}", s + 1);
+        }
+        assert!(
+            alone.iter().all(|a| a.iter().any(|&p| p > 1)),
+            "every lane crosses the cuts: {alone:?}"
+        );
+    });
+}
+
+#[test]
+fn a_batch_of_twelve_lanes_on_parts_equals_the_whole_sweep_per_lane() {
+    // The six fields of set 10 trees at 400 um and their copies (ids of their own, no inflow of
+    // theirs), twelve lanes: a chunk of 8 and one of 4 of each row, in the parts' own segments of
+    // a well and their exchanges too. Every lane from its own state, cut into 3 cards of 2 blocks
+    // along y in the chain and with the trees apart: every lane the whole sweep's bits.
+    on_pool(|| {
+        let (problem, flow, _) = set_10_flow_on("trees", 400.0, THREADS);
+        let mut fields = six_fields();
+        let options = six_options(&fields, tags("trees"));
+        let copies: Vec<FieldSpec> = (fields.iter())
+            .map(|f| FieldSpec {
+                id: f.id.replace('f', "g"),
+                ..f.clone()
+            })
+            .collect();
+        fields.extend(copies);
+        let ids = [
+            "f0", "f1", "f2", "f3", "f4", "f5", "g0", "g1", "g2", "g3", "g4", "g5",
+        ];
+        let specs = batch_order(&fields, &ids);
+        let (phase, lanes) = batch_at(&problem, &flow, &specs, &options, DT);
+        let whole = Transport::new(Arc::clone(&phase), lanes.clone(), THREADS).unwrap();
+        let (whole, _) = stepped(from_distinct_states(whole, None), FEW_STEPS);
+        for apart in [false, true] {
+            let partition = cut(&problem, Axis::Y, 3, 2);
+            let partition = if apart {
+                partition.trees_apart()
+            } else {
+                partition
+            };
+            let parted =
+                Transport::on_parts(Arc::clone(&phase), lanes.clone(), &partition, THREADS);
+            let (parted, passes) = stepped(from_distinct_states(parted.unwrap(), None), FEW_STEPS);
+            assert_eq!(parted.lanes(), 12);
+            for k in 0..parted.lanes() {
+                let field = parted.field(k);
+                assert!(
+                    lane_results(&parted, k) == lane_results(&whole, k),
+                    "apart {apart}: {field} as lane {k} not the whole sweep's bits"
+                );
+            }
+            assert!(passes.iter().any(|&p| p > 1), "apart {apart}: {passes:?}");
+        }
+    });
+}
+
+#[test]
+fn the_batched_parts_from_distinct_states_equal_the_whole_and_take_their_lanes_most_passes() {
+    batched_parts_from_distinct_states(false, FEW_STEPS);
+}
+
+#[test]
+fn the_batched_parts_apart_from_distinct_states_equal_the_whole_and_take_their_lanes_most_passes() {
+    batched_parts_from_distinct_states(true, FEW_STEPS);
+}
+
+#[test]
+fn a_batchs_passes_are_the_most_of_its_lanes() {
+    // A pass settles when no lane of any value received changed, so each step of the batch takes
+    // the most passes of its lanes' steps alone: 20 steps of the six fields from their own states.
+    batched_parts_from_distinct_states(false, STEPS);
 }

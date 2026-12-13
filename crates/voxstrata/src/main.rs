@@ -9,7 +9,7 @@
 //! (read from the raw JSON of the study and its scene, `contracts::runs_on_voxels`) runs on the
 //! voxel engine instead
 //! (`voxel::run::run`, `--device auto|cpu|cuda`), before and without PETSc, on one process: it
-//! writes `result/5` and the summary `voxel-summary/2`, and tells its progress on stderr
+//! writes `result/5` and the summary `voxel-summary/3`, and tells its progress on stderr
 //! ([`progress`]); its loading reports a mistake of the study. It takes no PETSc options,
 //! `--no-vtu` or `--no-zarr`, and a study of the finite elements takes no `--device` (a study
 //! that does not load reports its own error first). `--engine fem|voxel` names the engine
@@ -155,11 +155,12 @@ of mesh.format lobules) of the finite elements with --engine voxel --voxel-um UM
 voxels of UM um: the differences of the mapping from the finite elements' run (an anisotropic
 perfusion made isotropic, the mesh, the cell and the linear solvers, the model's outputs) are
 printed first. It writes in DIR:
-  summary.json            voxel-summary/2: the device asked for and used, the threads, the grid,
+  summary.json            voxel-summary/3: the device asked for and used, the threads, the grid,
                           the perfusion (flows per root, held tag (bead or vein) and terminal in
                           um^3/s, the solver's iterations, residual and imbalance; with bile
                           B_root, the bile's solve, its secretion and the fluid balance A + P =
-                          V + B), each field's transport and phase, and the time (s) of each
+                          V + B), the transport of each batch of fields that step together
+                          and of each field, and the time (s) of each
                           phase: setup, perfusion, bile, transport, cells, observation, output
                           and total (the wall time; on a GPU the cells' split steps the time of
                           their kernels); with cells their split steps, Rodas3 steps and largest
@@ -451,29 +452,56 @@ fn voxel_command(args: &RunArgs, map_at: Option<f64>) -> ExitCode {
                     f.tolerance
                 );
             }
-            for t in &summary.transport {
-                let diffusion = match &t.diffusion {
-                    Some(d) => format!(
-                        "diffusion number {:.3e}, {} iterations at most, {:.1} mean ({})",
-                        d.kappa,
-                        d.iterations_max,
-                        d.iterations_mean,
-                        match d.preconditioner {
-                            contracts::VoxelPreconditioner::Jacobi => "jacobi",
-                            contracts::VoxelPreconditioner::VCycle => "v-cycle",
-                        }
-                    ),
-                    None => "nothing diffuses".to_string(),
+            for b in &summary.transport_batches {
+                let coupling = match b.coupling {
+                    contracts::VoxelCoupling::Cells => "cells",
+                    contracts::VoxelCoupling::Free => "free",
                 };
-                let links = way(t.well_links);
-                let order = match t.order {
+                let order = match b.order {
                     contracts::VoxelSweepOrder::TreesApart => " with the trees apart",
                     contracts::VoxelSweepOrder::Chain => " in one chain",
                 };
+                let passes = b.passes.map_or(String::new(), |p| {
+                    format!(
+                        ", {} to {} passes a step ({:.1} mean)",
+                        p.min, p.max, p.mean
+                    )
+                });
                 println!(
-                    "transport of {}: {} steps of {:.3e} s ({diffusion}), sweep depth {}{order}{links}, \
-                     Courant number {:.3e}, balance residual {:.3e}",
-                    t.field, t.steps, t.dt, t.depth, t.courant, t.residual
+                    "transport of {} ({}, {coupling}, {} lane{}): {} steps of {:.3e} s, sweep \
+                     depth {}{order}{}{passes}",
+                    b.fields.join(", "),
+                    spelled(serde_json::json!(b.phase)),
+                    b.lanes,
+                    if b.lanes == 1 { "" } else { "s" },
+                    b.steps,
+                    b.dt,
+                    b.depth,
+                    way(b.well_links)
+                );
+            }
+            for t in &summary.transport {
+                let diffusion = match &t.diffusion {
+                    Some(d) => format!(
+                        "diffusion number {:.3e} (class {}, {} with {}, {} iterations at most, \
+                         {:.1} mean)",
+                        d.kappa,
+                        d.class,
+                        match d.method {
+                            contracts::VoxelDiffusionMethod::Cg => "cg",
+                        },
+                        match d.preconditioner {
+                            contracts::VoxelPreconditioner::Jacobi => "jacobi",
+                            contracts::VoxelPreconditioner::VCycle => "v-cycle",
+                        },
+                        d.iterations_max,
+                        d.iterations_mean,
+                    ),
+                    None => "nothing diffuses".to_string(),
+                };
+                println!(
+                    "field {}: {diffusion}, Courant number {:.3e}, balance residual {:.3e}",
+                    t.field, t.courant, t.residual
                 );
             }
             if let Some(o) = &summary.observation {

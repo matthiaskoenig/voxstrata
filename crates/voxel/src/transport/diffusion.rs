@@ -12,7 +12,8 @@
 //!   venous bead's, a central wall), nor across a root
 //! ```
 //!
-//! with the diffusive conductances `D_f` of the plan ([`TransportPlan`]). The matrix is
+//! with the diffusive conductances `D_f` of the lane over the plan of its phase
+//! ([`PhasePlan::diffusive_conductances`]). The matrix is
 //! symmetric, and with its two-point fluxes an M-matrix: the step keeps every value at least 0
 //! and, without sources, within the range of the values and inflows at any step.
 //!
@@ -36,7 +37,7 @@
 //! and given to the other, its bits negated, so the amount changes only through the held links:
 //! a held link's `-F_f` is booked as its boundary's inflow where it is at least 0, as its outflow
 //! (`F_f`) where it is below, each boundary's links summed in the order of their keys
-//! (`TransportPlan::boundary_order`).
+//! (`PhasePlan::boundary_order`).
 //!
 //! In single precision the solve runs in float as a device runs it, so that the CPU's copy of the
 //! single path (the emulated sweep, [`crate::partition::emulate`]) is a device's bits: the faces'
@@ -61,13 +62,22 @@
 //!
 //! Every sum and every cell's operations run in a fixed order and every vector operation per
 //! voxel, so the results are the same bit for bit on any number of threads.
+//!
+//! A transport's lanes take it through their batch's diffusion (`batch_diffusion::BatchSteps`):
+//! a class's lanes share one operator (`DiffusionOperator`), each lane solved in turn by the
+//! class's [`Diffusion`] and its solution applied in flux form by
+//! `batch_diffusion::apply_flux_form`, which [`Diffusion::step`] takes too.
+
+use std::sync::Arc;
 
 use contracts::{
     Coefficient, ContractError, DIFFUSION_RTOL_DOUBLE, DIFFUSION_RTOL_SINGLE, FieldSpec, Precision,
 };
 use rayon::prelude::*;
 
-use super::plan::{FaceKind, NONE, TransportPlan};
+use super::batch::{Lane, lane_diffuses};
+use super::batch_diffusion::{Column, DiffusionMethod, apply_flux_form};
+use super::plan::{FaceKind, NONE, PhasePlan, TissueCoefficients};
 use super::{BoundaryTotals, gpu};
 use crate::VoxelError;
 use crate::cuda::memory::Diffusing;
@@ -161,15 +171,15 @@ pub struct DiffusionStats {
 /// portal bead, a lobule's portal vein), diffusing towards
 /// its boundary's inflow concentration.
 #[derive(Debug, Clone, Copy)]
-struct HeldLink {
+pub(crate) struct HeldLink {
     /// The voxel of its tissue cell.
-    voxel: usize,
-    /// The boundary, by its index in [`TransportPlan::boundaries`].
-    boundary: u32,
+    pub(crate) voxel: usize,
+    /// The boundary, by its index in [`Lane::boundaries`].
+    pub(crate) boundary: u32,
     /// The diffusive conductance in um^3/s.
-    d: f64,
-    /// The boundary face of the link, by its index in [`TransportPlan::boundary_faces`].
-    face: u32,
+    pub(crate) d: f64,
+    /// The boundary face of the link, by its index in the plan's boundary faces.
+    pub(crate) face: u32,
 }
 
 /// The fixed point of single precision.
@@ -191,8 +201,8 @@ struct Fixed {
 #[derive(Debug)]
 struct Solver<R: Real> {
     /// The conductance between each voxel and its neighbour along `+d`, 0 where either is no
-    /// tissue cell.
-    face: [Vec<R>; 3],
+    /// tissue cell: the operator's own in double ([`DiffusionOperator::face`]).
+    face: Arc<[Vec<R>; 3]>,
     /// The diagonal of each voxel ([`crate::multigrid::Operator::diagonal`], rounded to `R`).
     diag: Vec<R>,
     /// The storage over the step of each voxel, `S / dt`, rounded to `R`.
@@ -256,49 +266,216 @@ pub fn diffusing_of(field: &FieldSpec, h: f64, dims: [usize; 3], dt: f64) -> Dif
     }
 }
 
+/// The operator of a field's implicit diffusion in double, as its lane over the plan of its phase
+/// gives it ([`DiffusionOperator::of_lane`]): the grid's tissue cells, their storages, the faces'
+/// conductances and the inflow held links. The lanes of a diffusion class (one porosity and one
+/// diffusion coefficient, [`super::batch::DiffusionClass`]) have the same operator to the bit, so a
+/// class holds one, which its method and the application in flux form
+/// ([`apply_flux_form`]) read.
+#[derive(Debug)]
+pub(crate) struct DiffusionOperator {
+    /// The voxels of the grid along x, y and z.
+    pub(crate) dims: [usize; 3],
+    /// The tissue cell of each voxel, [`NONE`] where it is none.
+    pub(crate) cell: Vec<u32>,
+    /// The voxel of each tissue cell.
+    pub(crate) voxel_of: Vec<u32>,
+    /// Whether each voxel is a tissue cell, an unknown.
+    pub(crate) unknown: Vec<bool>,
+    /// The storage of each voxel's tissue cell in um^3, 0 where it is none.
+    pub(crate) storage: Vec<f64>,
+    /// The sum of the conductances of each voxel's inflow held links in the order of its row, 0
+    /// where it has none: the operator's held part.
+    pub(crate) held: Vec<f64>,
+    /// The greatest `sum_f D_f / S_c` over the cells in 1/s: the diffusion number per s.
+    pub(crate) rate: f64,
+    /// The inflow held links of the tissue cells, in the order of the cells and then of their
+    /// rows: the order of their keys.
+    pub(crate) links: Vec<HeldLink>,
+    /// Where each tissue cell's held links start in `links`, and their end.
+    pub(crate) link_offsets: Vec<u32>,
+    /// The conductance between each voxel and its neighbour along `+d` in um^3/s, 0 where either
+    /// is no tissue cell.
+    pub(crate) face: Arc<[Vec<f64>; 3]>,
+}
+
+impl DiffusionOperator {
+    /// The operator of the lane `lane` over `plan`, the plan of its phase, from the lane's
+    /// diffusive conductances (its tissue faces' and its inflow held links', the lane's `open`
+    /// times each face's weight) and its storages ([`PhasePlan::storage`]), of a lane that
+    /// diffuses (`super::batch::lane_diffuses`, which its callers ask first). Built on the
+    /// threads of the rayon pool it is called in.
+    pub(crate) fn of_lane(plan: &PhasePlan, lane: &Lane) -> DiffusionOperator {
+        // A face's conductance is the lane's `open` times the face's weight.
+        let open = TissueCoefficients::of_lane(&plan.grid, lane.porosity, lane.diffusion).open;
+        let tissue_faces = &plan.faces[..plan.tissue_faces];
+        let dims = plan.dims;
+        let n = plan.voxel_cell.len();
+        let cell = plan.voxel_cell.clone();
+        let mut voxel_of = vec![0u32; plan.tissue_cells];
+        for (v, &c) in cell.iter().enumerate() {
+            if c != NONE {
+                voxel_of[c as usize] = v as u32;
+            }
+        }
+        // The tissue faces' conductances, each at its voxel below along its axis.
+        let mut face: [Vec<f64>; 3] = std::array::from_fn(|_| vec![0.0; n]);
+        for f in tissue_faces {
+            let d = match f.kind {
+                FaceKind::TissueX => 0,
+                FaceKind::TissueY => 1,
+                FaceKind::TissueZ => 2,
+                FaceKind::Edge => unreachable!("the tissue faces come first"),
+            };
+            let below = voxel_of[f.up as usize].min(voxel_of[f.down as usize]) as usize;
+            face[d][below] = open * f.weight;
+        }
+        // The inflow held links of each tissue cell in the order of its row, and their sums.
+        let n_faces = plan.faces.len();
+        let mut links = Vec::new();
+        let mut link_offsets = Vec::with_capacity(plan.tissue_cells + 1);
+        let mut held = vec![0.0; n];
+        for (c, &v) in voxel_of.iter().enumerate() {
+            let v = v as usize;
+            link_offsets.push(links.len() as u32);
+            let (_, bounds) = plan.row(c);
+            for &f in bounds {
+                let face = &plan.boundary_faces[f as usize - n_faces];
+                let d = open * face.weight;
+                if d > 0.0 {
+                    held[v] += d;
+                    links.push(HeldLink {
+                        voxel: v,
+                        boundary: face.boundary,
+                        d,
+                        face: f - n_faces as u32,
+                    });
+                }
+            }
+        }
+        link_offsets.push(links.len() as u32);
+        let storage: Vec<f64> = (cell.par_iter())
+            .map(|&c| {
+                if c == NONE {
+                    0.0
+                } else {
+                    plan.storage(c as usize, lane.porosity)
+                }
+            })
+            .collect();
+        let unknown: Vec<bool> = cell.par_iter().map(|&c| c != NONE).collect();
+        // The diffusion number per s: sum_f D_f / S_c over the cells, from the sums alone.
+        let view = OperatorView {
+            dims,
+            face: &face,
+            held: &held,
+            volume: &[],
+            unknown: &unknown,
+        };
+        let rate = (0..n)
+            .into_par_iter()
+            .filter(|&v| unknown[v])
+            .map(|v| diffusive_sum(&view, v) / storage[v])
+            .reduce(|| 0.0, f64::max);
+        DiffusionOperator {
+            dims,
+            cell,
+            voxel_of,
+            unknown,
+            storage,
+            held,
+            rate,
+            links,
+            link_offsets,
+            face: Arc::new(face),
+        }
+    }
+
+    /// The diffusion number at the step `dt` s, `dt max_c sum_f D_f / S_c`.
+    pub(crate) fn kappa(&self, dt: f64) -> f64 {
+        dt * self.rate
+    }
+
+    /// Calls `each(d, nb)` with each tissue face of the voxel `v` of a conductance above 0 in
+    /// `face` and its neighbour, in the order of its row.
+    pub(crate) fn faces_of<R: Real>(
+        &self,
+        face: &[Vec<R>; 3],
+        v: usize,
+        mut each: impl FnMut(R, usize),
+    ) {
+        let [nx, ny, _] = self.dims;
+        let stride = [1, nx, nx * ny];
+        let ijk = [v % nx, v / nx % ny, v / (nx * ny)];
+        for (d, above) in ROW {
+            if above {
+                if ijk[d] + 1 < self.dims[d] {
+                    let g = face[d][v];
+                    if g > R::ZERO {
+                        each(g, v + stride[d]);
+                    }
+                }
+            } else if ijk[d] > 0 {
+                let g = face[d][v - stride[d]];
+                if g > R::ZERO {
+                    each(g, v - stride[d]);
+                }
+            }
+        }
+    }
+
+    /// The held links of the tissue cell `c`, in the order of its row.
+    pub(crate) fn links_of(&self, c: usize) -> &[HeldLink] {
+        &self.links[self.link_offsets[c] as usize..self.link_offsets[c + 1] as usize]
+    }
+
+    /// Books each held link's amount into its boundary's totals, `entering` the amount that
+    /// entered its cell through each (in the order of the links): inflow where at least 0, else
+    /// outflow, each boundary's links summed in the order of their keys.
+    fn book(&self, totals: &mut BoundaryTotals, entering: &[f64]) {
+        let boundaries = totals.inflow.len();
+        let mut inflow = vec![Neumaier::default(); boundaries];
+        let mut outflow = vec![Neumaier::default(); boundaries];
+        for (link, &amount) in self.links.iter().zip(entering) {
+            let b = link.boundary as usize;
+            if amount >= 0.0 {
+                inflow[b].add(amount);
+            } else {
+                outflow[b].add(-amount);
+            }
+        }
+        for (total, sum) in totals.inflow.iter_mut().zip(inflow) {
+            *total += sum.value();
+        }
+        for (total, sum) in totals.outflow.iter_mut().zip(outflow) {
+            *total += sum.value();
+        }
+    }
+}
+
 /// The implicit diffusion of the steps of a transport's field on the CPU ([`Diffusion::new`]),
 /// at its step.
 #[derive(Debug)]
 pub struct Diffusion {
     /// The id of the field.
     field: String,
-    /// The voxels of the grid along x, y and z.
-    dims: [usize; 3],
     /// The step in s.
     dt: f64,
     /// The tolerance of the solve.
     rtol: f64,
     /// The diffusion number `dt max_c sum_f D_f / S_c`.
     kappa: f64,
-    /// The tissue cell of each voxel, [`NONE`] where it is none.
-    cell: Vec<u32>,
-    /// The voxel of each tissue cell.
-    voxel_of: Vec<u32>,
-    /// Whether each voxel is a tissue cell, an unknown.
-    unknown: Vec<bool>,
-    /// The storage of each voxel's tissue cell in um^3, 0 where it is none.
-    storage: Vec<f64>,
-    /// The least storage of a tissue cell in um^3.
-    storage_min: f64,
-    /// The sum of the conductances of each voxel's inflow held links in the order of its row, 0
-    /// where it has none: the operator's held part.
-    held: Vec<f64>,
+    /// The operator, shared by the lanes of its class.
+    op: Arc<DiffusionOperator>,
     /// The held part of each voxel's diagonal in single precision, the float sum of its inflow
     /// held links' conductances in float in the order of its row (empty in double).
     held_single: Vec<f32>,
-    /// The greatest `sum_f D_f / S_c` over the cells in 1/s: the diffusion number per s.
-    rate: f64,
     /// The preconditioner given in place of the diffusion number's choice (the measures of
     /// [`crate::testing::diffusion_with`]).
     forced: Option<Preconditioner>,
     /// Whether the solve in double restarts once a step at its first convergence, for the tests
     /// of the restart ([`crate::testing::restart_the_diffusion_once_a_step`]).
-    restart_once: bool,
-    /// The inflow held links of the tissue cells, in the order of the cells and then of their
-    /// rows: the order of their keys.
-    links: Vec<HeldLink>,
-    /// Where each tissue cell's held links start in `links`, and their end.
-    link_offsets: Vec<u32>,
+    pub(crate) restart_once: bool,
     /// The tissue fraction of each voxel, for the storages of single precision (empty in double).
     tissue: Vec<f32>,
     /// The solver.
@@ -321,23 +498,36 @@ fn invalid(message: String) -> VoxelError {
     VoxelError::Contract(ContractError::Invalid(message))
 }
 
+/// Errors: [`VoxelError::Contract`] for a step `dt` of the diffusion of `field` that is not
+/// finite and positive.
+fn check_step(field: &str, dt: f64) -> Result<(), VoxelError> {
+    if dt.is_finite() && dt > 0.0 {
+        return Ok(());
+    }
+    Err(invalid(format!(
+        "the diffusion step of field '{field}' must be finite and > 0, got {dt} s"
+    )))
+}
+
 impl Diffusion {
-    /// The implicit diffusion of the field of `plan` at the step `dt` s in `precision`: its
-    /// operator from the plan's diffusive conductances (its tissue faces' and its inflow held
-    /// links') and storages, its diffusion number and its preconditioner
-    /// ([`KAPPA_VCYCLE`]); in single precision the operator rounded to float and the fixed point
-    /// of a device's sweep of the plan (`transport::gpu::fixed_scale`). `None` for a field that
-    /// does not diffuse (no face of a diffusive conductance above 0): no solve, the sweep's
-    /// values are the step's. Built on the threads of the rayon pool it is called in.
+    /// The implicit diffusion of the lane `lane` over `plan`, the plan of its phase, at the step
+    /// `dt` s in `precision`: its operator from the lane's diffusive conductances (its tissue
+    /// faces' and its inflow held links') and storages (`DiffusionOperator::of_lane`), its
+    /// diffusion number and its preconditioner ([`KAPPA_VCYCLE`]); in single precision the
+    /// operator rounded to float and the fixed point of a device's sweep of the lane at `dt`
+    /// (`transport::gpu::fixed_scale`). `None` for a lane that does not diffuse (no face of a
+    /// diffusive conductance above 0): no solve, the sweep's values are the step's. Built on the
+    /// threads of the rayon pool it is called in.
     ///
     /// Errors: [`VoxelError::Contract`] for a step that is not finite and positive and, in single
-    /// precision, a plan whose fixed point is refused.
+    /// precision, a lane whose fixed point is refused.
     pub fn new(
-        plan: &TransportPlan,
+        plan: &PhasePlan,
+        lane: &Lane,
         dt: f64,
         precision: Precision,
     ) -> Result<Option<Diffusion>, VoxelError> {
-        Diffusion::build(plan, dt, precision, None)
+        Diffusion::build(plan, lane, dt, precision, None)
     }
 
     /// [`Diffusion::new`], its preconditioner `preconditioner` where given (for the measures of
@@ -345,157 +535,97 @@ impl Diffusion {
     ///
     /// Errors: those of [`Diffusion::new`].
     pub(crate) fn build(
-        plan: &TransportPlan,
+        plan: &PhasePlan,
+        lane: &Lane,
         dt: f64,
         precision: Precision,
         preconditioner: Option<Preconditioner>,
     ) -> Result<Option<Diffusion>, VoxelError> {
-        if !(dt.is_finite() && dt > 0.0) {
-            return Err(invalid(format!(
-                "the diffusion step of field '{}' must be finite and > 0, got {dt} s",
-                plan.field
-            )));
-        }
-        let tissue_faces = &plan.faces[..plan.tissue_faces];
-        let diffuses = tissue_faces.par_iter().any(|f| f.diffusive > 0.0)
-            || plan.boundary_faces.iter().any(|f| f.diffusive > 0.0);
-        if !diffuses {
+        check_step(&lane.field, dt)?;
+        if !lane_diffuses(plan, lane) {
             return Ok(None);
         }
-        let dims = plan.dims;
-        let n = plan.voxel_cell.len();
-        let cell = plan.voxel_cell.clone();
-        let mut voxel_of = vec![0u32; plan.tissue_cells];
-        for (v, &c) in cell.iter().enumerate() {
-            if c != NONE {
-                voxel_of[c as usize] = v as u32;
-            }
-        }
-        // The tissue faces' conductances, each at its voxel below along its axis.
-        let mut face: [Vec<f64>; 3] = std::array::from_fn(|_| vec![0.0; n]);
-        for f in tissue_faces {
-            let d = match f.kind {
-                FaceKind::TissueX => 0,
-                FaceKind::TissueY => 1,
-                FaceKind::TissueZ => 2,
-                FaceKind::Edge => unreachable!("the tissue faces come first"),
-            };
-            let below = voxel_of[f.up as usize].min(voxel_of[f.down as usize]) as usize;
-            face[d][below] = f.diffusive;
-        }
-        // The inflow held links of each tissue cell in the order of its row, and their sums.
-        let n_faces = plan.faces.len();
-        let mut links = Vec::new();
-        let mut link_offsets = Vec::with_capacity(plan.tissue_cells + 1);
-        let mut held = vec![0.0; n];
-        for (c, &v) in voxel_of.iter().enumerate() {
-            let v = v as usize;
-            link_offsets.push(links.len() as u32);
-            let (_, bounds) = plan.row(c);
-            for &f in bounds {
-                let face = &plan.boundary_faces[f as usize - n_faces];
-                if face.diffusive > 0.0 {
-                    held[v] += face.diffusive;
-                    links.push(HeldLink {
-                        voxel: v,
-                        boundary: face.boundary,
-                        d: face.diffusive,
-                        face: f - n_faces as u32,
-                    });
-                }
-            }
-        }
-        link_offsets.push(links.len() as u32);
-        let storage: Vec<f64> = (cell.par_iter())
-            .map(|&c| {
-                if c == NONE {
-                    0.0
-                } else {
-                    plan.storage[c as usize]
-                }
-            })
-            .collect();
-        let storage_min = (storage.par_iter().copied())
-            .filter(|&s| s > 0.0)
-            .reduce(|| f64::INFINITY, f64::min);
-        let unknown: Vec<bool> = cell.par_iter().map(|&c| c != NONE).collect();
-        // The diffusion number per s: sum_f D_f / S_c over the cells, from the sums alone.
-        let view = OperatorView {
-            dims,
-            face: &face,
-            held: &held,
-            volume: &[],
-            unknown: &unknown,
-        };
-        let rate = (0..n)
-            .into_par_iter()
-            .filter(|&v| unknown[v])
-            .map(|v| diffusive_sum(&view, v) / storage[v])
-            .reduce(|| 0.0, f64::max);
-        let (precise, rtol, tissue) = match precision {
+        let op = DiffusionOperator::of_lane(plan, lane);
+        let n = op.cell.len();
+        let (precise, rtol, tissue, held_single) = match precision {
             Precision::Double => (
-                Precise::Double(Solver::new(face, n)),
+                Precise::Double(Solver::new(Arc::clone(&op.face), n)),
                 DIFFUSION_RTOL_DOUBLE,
+                Vec::new(),
                 Vec::new(),
             ),
             Precision::Single => {
-                let e = gpu::fixed_scale(&gpu::FixedBounds::of_plan(plan))?;
+                let e = gpu::fixed_scale(&gpu::FixedBounds::of_lane(plan, lane, dt))?;
                 let fixed = Fixed {
                     e,
                     two_e: 2f32.powi(e),
                     inv_two_e: 2f32.powi(-e),
-                    sv: (plan.porosity * plan.grid.voxel_volume_um3()) as f32,
+                    sv: (lane.porosity * plan.grid.voxel_volume_um3()) as f32,
                 };
                 let tissue = (0..n)
                     .into_par_iter()
                     .map(|v| plan.fractions.tissue(v))
                     .collect();
-                let single = face.map(R32::of_vec);
-                (
-                    Precise::Single(Solver::new(single, n), fixed),
-                    DIFFUSION_RTOL_SINGLE,
-                    tissue,
-                )
-            }
-        };
-        // In single precision the held part of the diagonal is a float sum of the held links'
-        // conductances in float, as a device sums them.
-        let held_single = match precision {
-            Precision::Double => Vec::new(),
-            Precision::Single => {
+                let single: [Vec<R32>; 3] =
+                    std::array::from_fn(|d| R32::of_vec(op.face[d].clone()));
+                // The held part of the diagonal is a float sum of the held links' conductances
+                // in float, as a device sums them.
                 let mut held = vec![0.0f32; n];
-                for (c, &v) in voxel_of.iter().enumerate() {
-                    let from = link_offsets[c] as usize..link_offsets[c + 1] as usize;
-                    for link in &links[from] {
+                for (c, &v) in op.voxel_of.iter().enumerate() {
+                    for link in op.links_of(c) {
                         held[v as usize] += link.d as R32;
                     }
                 }
-                held
+                (
+                    Precise::Single(Solver::new(Arc::new(single), n), fixed),
+                    DIFFUSION_RTOL_SINGLE,
+                    tissue,
+                    held,
+                )
             }
         };
         let mut diffusion = Diffusion {
-            field: plan.field.clone(),
-            dims,
+            field: lane.field.clone(),
             dt: f64::NAN,
             rtol,
             kappa: f64::NAN,
-            cell,
-            voxel_of,
-            unknown,
-            storage,
-            storage_min,
-            held,
+            op: Arc::new(op),
             held_single,
-            rate,
             forced: preconditioner,
             restart_once: false,
-            links,
-            link_offsets,
             tissue,
             precise,
         };
         diffusion.set_step(dt);
         Ok(Some(diffusion))
+    }
+
+    /// The implicit diffusion in double of the operator `op`, of a lane of `field` (or of the
+    /// class of its lanes, which share it), at the step `dt` s: [`Diffusion::new`] of a lane whose
+    /// operator `op` is, the same bits. Built on the threads of the rayon pool it is called in.
+    ///
+    /// Errors: [`VoxelError::Contract`] for a step that is not finite and positive.
+    pub(crate) fn of_operator(
+        op: Arc<DiffusionOperator>,
+        field: &str,
+        dt: f64,
+    ) -> Result<Diffusion, VoxelError> {
+        check_step(field, dt)?;
+        let n = op.cell.len();
+        let mut diffusion = Diffusion {
+            field: field.to_string(),
+            dt: f64::NAN,
+            rtol: DIFFUSION_RTOL_DOUBLE,
+            kappa: f64::NAN,
+            precise: Precise::Double(Solver::new(Arc::clone(&op.face), n)),
+            op,
+            held_single: Vec::new(),
+            forced: None,
+            restart_once: false,
+            tissue: Vec::new(),
+        };
+        diffusion.set_step(dt);
+        Ok(diffusion)
     }
 
     /// Takes the diffusion to the step `h` s: the storages over the step, the diagonal, the
@@ -508,7 +638,7 @@ impl Diffusion {
         if h.to_bits() == self.dt.to_bits() {
             return;
         }
-        let kappa = h * self.rate;
+        let kappa = self.op.kappa(h);
         // The step before's coefficients go first: the step's own are built in their place, so
         // the two sets never stand side by side.
         match &mut self.precise {
@@ -519,14 +649,15 @@ impl Diffusion {
             Some(p) => p == Preconditioner::VCycle,
             None => kappa > KAPPA_VCYCLE,
         };
-        let volume: Vec<f64> = self.storage.par_iter().map(|&s| s / h).collect();
-        let (dims, unknown) = (self.dims, &self.unknown[..]);
+        let op = &self.op;
+        let volume: Vec<f64> = op.storage.par_iter().map(|&s| s / h).collect();
+        let (dims, unknown) = (op.dims, &op.unknown[..]);
         match &mut self.precise {
             Precise::Double(solver) => {
                 let view = OperatorView {
                     dims,
                     face: &solver.face,
-                    held: &self.held,
+                    held: &op.held,
                     volume: &volume,
                     unknown,
                 };
@@ -597,7 +728,7 @@ impl Diffusion {
         totals: &mut BoundaryTotals,
     ) -> Result<DiffusionStats, VoxelError> {
         let (stats, entering) = self.step_links(u, inflow_at_end)?;
-        self.book(totals, &entering);
+        self.op.book(totals, &entering);
         Ok(stats)
     }
 
@@ -612,18 +743,28 @@ impl Diffusion {
         };
         match fixed {
             None => {
-                let (stats, r_norm) = self.solve(u, inflow_at_end)?;
-                let (floored, floored_amount, entering) =
-                    self.apply_double(u, inflow_at_end, r_norm);
+                let stats = self.solve_cells(u, inflow_at_end)?;
+                let Precise::Double(solver) = &self.precise else {
+                    unreachable!("the solve in double");
+                };
+                let applied = apply_flux_form(
+                    &self.op,
+                    self.dt,
+                    Column::of(&solver.x),
+                    u,
+                    1,
+                    0,
+                    Column::of(inflow_at_end),
+                );
                 let stats = DiffusionStats {
-                    floored,
-                    floored_amount,
+                    floored: applied.floored,
+                    floored_amount: applied.floored_amount,
                     ..stats
                 };
-                Ok((stats, entering))
+                Ok((stats, applied.entering))
             }
             Some(fixed) => {
-                let mut amounts: Vec<i64> = (self.voxel_of.par_iter().enumerate())
+                let mut amounts: Vec<i64> = (self.op.voxel_of.par_iter().enumerate())
                     .map(|(c, &v)| {
                         let storage = fixed.sv * self.tissue[v as usize];
                         units(storage * u[c] as f32, fixed.two_e)
@@ -652,48 +793,46 @@ impl Diffusion {
         amounts: &mut [i64],
         inflow_at_end: &[f64],
     ) -> Result<Solved, VoxelError> {
-        let (stats, _) = self.solve(u, inflow_at_end)?;
+        let stats = self.solve_cells(u, inflow_at_end)?;
         let (floored, entering) = self.apply_fixed(u, amounts, inflow_at_end);
         Ok((DiffusionStats { floored, ..stats }, entering))
     }
 
-    /// Sets each tissue cell's `values[c]` to `f(c, v, values[c])` of the cell `c` and its voxel
-    /// `v`, on the threads of the rayon pool.
-    fn each_cell<T: Send>(&self, values: &mut [T], f: impl Fn(usize, usize, &mut T) + Sync) {
-        let tissue = self.voxel_of.len();
-        (values[..tissue].par_chunks_mut(BLOCK).enumerate()).for_each(|(k, values)| {
-            for (i, value) in values.iter_mut().enumerate() {
-                let c = k * BLOCK + i;
-                f(c, self.voxel_of[c] as usize, value);
-            }
-        });
-    }
-
-    /// Solves the step's system from the values `u` after the sweep in the diffusion's
-    /// precision, the solution in its solver's `x`.
+    /// Solves the step's system from the values `u` after the sweep, a value per tissue cell
+    /// ([`Diffusion::solve`]).
     ///
-    /// Errors: [`VoxelError::Diffusion`] where it does not reach its tolerance.
-    fn solve(
+    /// Errors: those of [`Diffusion::solve`].
+    fn solve_cells(
         &mut self,
         u: &[f64],
         inflow_at_end: &[f64],
-    ) -> Result<(DiffusionStats, f64), VoxelError> {
+    ) -> Result<DiffusionStats, VoxelError> {
+        let op = Arc::clone(&self.op);
+        self.solve(&|v| u[op.cell[v] as usize], inflow_at_end)
+    }
+
+    /// Solves the step's system in the diffusion's precision from the values after the sweep,
+    /// `value(v)` the value of the voxel `v`'s tissue cell (read at the tissue cells alone), and
+    /// `inflow_at_end` the inflow concentration of each boundary at the step's end: the solution
+    /// in its solver's `x`, a value per voxel ([`Diffusion::solution`] in double), 0 where the
+    /// voxel is no tissue cell. Runs on the threads of the rayon pool it is called in.
+    ///
+    /// Errors: [`VoxelError::Diffusion`] where it does not reach its tolerance.
+    pub(crate) fn solve(
+        &mut self,
+        value: &(dyn Fn(usize) -> f64 + Sync),
+        inflow_at_end: &[f64],
+    ) -> Result<DiffusionStats, VoxelError> {
         let preconditioner = self.preconditioner();
-        let grid = Grid {
-            dims: self.dims,
-            cell: &self.cell,
-            unknown: &self.unknown,
-            links: &self.links,
-            link_offsets: &self.link_offsets,
-        };
-        let (solved, [iterations, restarts], residual, r_norm) = match &mut self.precise {
+        let grid = &*self.op;
+        let (solved, [iterations, restarts], residual) = match &mut self.precise {
             Precise::Double(solver) => {
                 let floor = DIFFUSION_RESIDUAL_FLOOR * f64::EPSILON * (1.0 + 2.0 * self.kappa);
                 let rtol = self.rtol.max(floor);
-                solver.solve(&grid, u, inflow_at_end, rtol, true, self.restart_once)
+                solver.solve(grid, value, inflow_at_end, rtol, true, self.restart_once)
             }
             Precise::Single(solver, _) => {
-                solver.solve(&grid, u, inflow_at_end, self.rtol, false, false)
+                solver.solve(grid, value, inflow_at_end, self.rtol, false, false)
             }
         };
         if !solved {
@@ -705,100 +844,26 @@ impl Diffusion {
                 residual,
             });
         }
-        let stats = DiffusionStats {
+        Ok(DiffusionStats {
             iterations,
             restarts,
             residual,
             preconditioner,
             floored: 0,
             floored_amount: 0.0,
-        };
-        Ok((stats, r_norm))
+        })
     }
 
-    /// Calls `each(d, nb)` with each tissue face of the voxel `v` of a conductance above 0 in
-    /// `face` and its neighbour, in the order of its row.
-    fn faces_of<R: Real>(&self, face: &[Vec<R>; 3], v: usize, mut each: impl FnMut(R, usize)) {
-        let [nx, ny, _] = self.dims;
-        let stride = [1, nx, nx * ny];
-        let ijk = [v % nx, v / nx % ny, v / (nx * ny)];
-        for (d, above) in ROW {
-            if above {
-                if ijk[d] + 1 < self.dims[d] {
-                    let g = face[d][v];
-                    if g > R::ZERO {
-                        each(g, v + stride[d]);
-                    }
-                }
-            } else if ijk[d] > 0 {
-                let g = face[d][v - stride[d]];
-                if g > R::ZERO {
-                    each(g, v - stride[d]);
-                }
-            }
-        }
-    }
-
-    /// Applies the solution in double: each cell's amount `S_c u'_c` less its faces' and its
-    /// held links' fluxes `dt (D_f (u''_c - w_f))` in the order of its row, its value that amount
-    /// over its storage; the held links' amounts booked into `totals`. That value is `x_c + dt r_c
-    /// / S_c` of the solution `x` and its residual `r`, and `x` lies within `dt ||r|| / S_min` of
-    /// the exact solution, which is at least 0: a value below 0 by at most `2 dt ||r|| / S_min`
-    /// (and the rounding of its amount) is set to 0, a value further below is a broken solve
-    /// (debug builds assert it). Returns the cells floored, the amount the floor added and the
-    /// amount that entered through each held link.
-    fn apply_double(
-        &self,
-        u: &mut [f64],
-        inflow_at_end: &[f64],
-        r_norm: f64,
-    ) -> (u64, f64, Vec<f64>) {
+    /// The solution of the last solve in double, a value per voxel ([`Diffusion::solve`]).
+    ///
+    /// # Panics
+    ///
+    /// Where the diffusion is one of single precision.
+    pub(crate) fn solution(&self) -> &[f64] {
         let Precise::Double(solver) = &self.precise else {
-            unreachable!("the solve in double");
+            panic!("the solution of a diffusion in double");
         };
-        let (x, dt) = (&solver.x, self.dt);
-        let w = |link: &HeldLink| inflow_at_end[link.boundary as usize];
-        let below = 2.0 * dt * r_norm / self.storage_min;
-        self.each_cell(u, |c, v, u| {
-            let mut amount = self.storage[v] * *u;
-            let mut moved = amount.abs();
-            self.faces_of(&solver.face, v, |d, nb| {
-                let flux = dt * (d * (x[v] - x[nb]));
-                moved += flux.abs();
-                amount -= flux;
-            });
-            for link in self.links_of(c) {
-                let flux = dt * (link.d * (x[v] - w(link)));
-                moved += flux.abs();
-                amount -= flux;
-            }
-            let value = amount / self.storage[v];
-            debug_assert!(
-                value >= -(below + 8.0 * f64::EPSILON * moved / self.storage[v]),
-                "the diffusion's value {value} of cell {c} below 0 beyond its solve's tolerance \
-                 ({below:e})"
-            );
-            *u = value;
-        });
-        // The floor per block of the cells, its amount summed in the order of the cells, then the
-        // blocks' in their order: the same bits on any number of threads.
-        let blocks: Vec<(u64, f64)> = (u[..self.voxel_of.len()].par_chunks_mut(BLOCK).enumerate())
-            .map(|(k, values)| {
-                let mut block = (0, 0.0);
-                for (i, u) in values.iter_mut().enumerate().filter(|(_, u)| **u < 0.0) {
-                    block.0 += 1;
-                    block.1 += -*u * self.storage[self.voxel_of[k * BLOCK + i] as usize];
-                    *u = 0.0;
-                }
-                block
-            })
-            .collect();
-        let (floored, floored_amount) =
-            (blocks.iter()).fold((0, 0.0), |sum, block| (sum.0 + block.0, sum.1 + block.1));
-        let entering = (self.links.iter())
-            .map(|link| -(dt * (link.d * (x[link.voxel] - w(link)))))
-            .collect();
-        (floored, floored_amount, entering)
+        &solver.x
     }
 
     /// Applies the solution in single precision: each face's flux in units of the fixed point,
@@ -817,11 +882,12 @@ impl Diffusion {
         let Precise::Single(solver, fixed) = &self.precise else {
             unreachable!("a step in fixed point is one of single precision");
         };
+        let op = &*self.op;
         let k = self.dt as f32 * fixed.two_e;
         let x = &solver.x;
         let w = |link: &HeldLink| inflow_at_end[link.boundary as usize] as f32;
         let flux = |d: f32, a: f32, b: f32| units(d * (a - b), k);
-        let tissue = self.voxel_of.len();
+        let tissue = op.voxel_of.len();
         let values = u[..tissue].par_chunks_mut(BLOCK);
         (values
             .zip(amounts[..tissue].par_chunks_mut(BLOCK))
@@ -829,10 +895,10 @@ impl Diffusion {
         .for_each(|(k, (values, amounts))| {
             for (i, (u, amount)) in values.iter_mut().zip(amounts).enumerate() {
                 let c = k * BLOCK + i;
-                let v = self.voxel_of[c] as usize;
+                let v = op.voxel_of[c] as usize;
                 let mut moved = 0;
-                self.faces_of(&solver.face, v, |d, nb| moved -= flux(d, x[v], x[nb]));
-                for link in self.links_of(c) {
+                op.faces_of(&solver.face, v, |d, nb| moved -= flux(d, x[v], x[nb]));
+                for link in op.links_of(c) {
                     moved -= flux(link.d as f32, x[v], w(link));
                 }
                 *amount += moved;
@@ -840,64 +906,22 @@ impl Diffusion {
                 *u = f64::from(*u as f32 + (moved as f32 * fixed.inv_two_e) / storage);
             }
         });
-        let floored = (u[..self.voxel_of.len()].par_iter_mut())
+        let floored = (u[..op.voxel_of.len()].par_iter_mut())
             .filter(|u| **u < 0.0)
             .map(|u| *u = 0.0)
             .count() as u64;
         let unit = 2f64.powi(-fixed.e);
-        let entering = (self.links.iter())
+        let entering = (op.links.iter())
             .map(|link| -(flux(link.d as f32, x[link.voxel], w(link)) as f64) * unit)
             .collect();
         (floored, entering)
     }
-
-    /// The held links of the tissue cell `c`, in the order of its row.
-    fn links_of(&self, c: usize) -> &[HeldLink] {
-        &self.links[self.link_offsets[c] as usize..self.link_offsets[c + 1] as usize]
-    }
-
-    /// Books each held link's amount into its boundary's totals, `entering` the amount that
-    /// entered its cell through each (in the order of the links): inflow where at least 0, else
-    /// outflow, each boundary's links summed in the order of their keys.
-    fn book(&self, totals: &mut BoundaryTotals, entering: &[f64]) {
-        let boundaries = totals.inflow.len();
-        let mut inflow = vec![Neumaier::default(); boundaries];
-        let mut outflow = vec![Neumaier::default(); boundaries];
-        for (link, &amount) in self.links.iter().zip(entering) {
-            let b = link.boundary as usize;
-            if amount >= 0.0 {
-                inflow[b].add(amount);
-            } else {
-                outflow[b].add(-amount);
-            }
-        }
-        for (total, sum) in totals.inflow.iter_mut().zip(inflow) {
-            *total += sum.value();
-        }
-        for (total, sum) in totals.outflow.iter_mut().zip(outflow) {
-            *total += sum.value();
-        }
-    }
-}
-
-/// What a solver reads of its diffusion's grid: the voxels, their cells and the held links.
-struct Grid<'a> {
-    /// The voxels along x, y and z.
-    dims: [usize; 3],
-    /// The tissue cell of each voxel, [`NONE`] where it is none.
-    cell: &'a [u32],
-    /// Whether each voxel is an unknown.
-    unknown: &'a [bool],
-    /// The inflow held links.
-    links: &'a [HeldLink],
-    /// Where each tissue cell's held links start, and their end.
-    link_offsets: &'a [u32],
 }
 
 impl<R: Real> Solver<R> {
     /// The solver of the faces' conductances `face` on `n` voxels, its diagonal, storages and
     /// preconditioner set by [`Solver::set`].
-    fn new(face: [Vec<R>; 3], n: usize) -> Solver<R> {
+    fn new(face: Arc<[Vec<R>; 3]>, n: usize) -> Solver<R> {
         Solver {
             face,
             diag: Vec::new(),
@@ -924,23 +948,23 @@ impl<R: Real> Solver<R> {
         self.multigrid = multigrid.map(Box::new);
     }
 
-    /// Solves the system of the values `u` after the sweep and the inflow `inflow_at_end` from
-    /// `x = u'` to the tolerance `rtol`, the solution in `x`; `verify` the stop of double
-    /// precision on the true residual (restarting from it where the recurrence's was below the
-    /// tolerance and it is not, and with `restart_once` at the first such stop whatever it is),
-    /// else the stop of single precision on the recurrence's residual. Returns whether it
-    /// converged, its iterations and restarts, its residual relative to `||b||` and its residual's
-    /// norm.
+    /// Solves the system of the values after the sweep (`value(v)` of each tissue cell's voxel
+    /// `v`) and the inflow `inflow_at_end` from `x = u'` to the tolerance `rtol`, the solution in
+    /// `x`; `verify` the stop of double precision on the true residual (restarting from it where
+    /// the recurrence's was below the tolerance and it is not, and with `restart_once` at the first
+    /// such stop whatever it is), else the stop of single precision on the recurrence's residual.
+    /// Returns whether it converged, its iterations and restarts and its residual relative to
+    /// `||b||`.
     fn solve(
         &mut self,
-        grid: &Grid,
-        u: &[f64],
+        grid: &DiffusionOperator,
+        value: &(dyn Fn(usize) -> f64 + Sync),
         inflow_at_end: &[f64],
         rtol: f64,
         verify: bool,
         restart_once: bool,
-    ) -> (bool, [u32; 2], f64, f64) {
-        self.load(grid, u, inflow_at_end);
+    ) -> (bool, [u32; 2], f64) {
+        self.load(grid, value, inflow_at_end);
         self.true_residual(grid);
         let [b2, r2] = dots(grid, [(&self.b, &self.b), (&self.r, &self.r)]);
         let b_norm = b2.sqrt();
@@ -949,19 +973,19 @@ impl<R: Real> Solver<R> {
         let mut r_norm = r2.sqrt();
         let (mut iterations, mut restarts) = (0, 0);
         if r_norm <= tolerance {
-            return (true, [iterations, restarts], relative(r_norm), r_norm);
+            return (true, [iterations, restarts], relative(r_norm));
         }
         let mut rz = self.precondition(grid);
         copy(&self.z, &mut self.p);
         loop {
             if iterations == DIFFUSION_MAX_ITERATIONS {
-                return (false, [iterations, restarts], relative(r_norm), r_norm);
+                return (false, [iterations, restarts], relative(r_norm));
             }
             iterations += 1;
             matvec(grid, &self.face, &self.diag, &self.p, &mut self.q);
             let [pq] = dots(grid, [(&self.p, &self.q)]);
             if !(pq > 0.0 && rz.is_finite()) {
-                return (false, [iterations, restarts], relative(r_norm), r_norm);
+                return (false, [iterations, restarts], relative(r_norm));
             }
             let alpha = rz / pq;
             axpy(R::of(alpha), &self.p, &mut self.x);
@@ -979,14 +1003,14 @@ impl<R: Real> Solver<R> {
             };
             if r_norm <= tolerance {
                 if !verify {
-                    return (true, [iterations, restarts], relative(r_norm), r_norm);
+                    return (true, [iterations, restarts], relative(r_norm));
                 }
                 // The recurrence's residual drifts from the true one: the true one decides, and
                 // where it is not within the tolerance the conjugate gradient restarts from it.
                 self.true_residual(grid);
                 r_norm = dots(grid, [(&self.r, &self.r)])[0].sqrt();
                 if r_norm <= tolerance && !(restart_once && restarts == 0) {
-                    return (true, [iterations, restarts], relative(r_norm), r_norm);
+                    return (true, [iterations, restarts], relative(r_norm));
                 }
                 restarts += 1;
                 rz = self.precondition(grid);
@@ -1010,10 +1034,16 @@ impl<R: Real> Solver<R> {
         }
     }
 
-    /// The right-hand side `b` and the first iterate `x` from the values `u` after the sweep, in
-    /// the precision: `x_v = u'_c` and `b_v = (S_c / dt) u'_c` plus `D_f w_f` of each inflow held
-    /// link of the cell in the order of its row, 0 where the voxel is no cell.
-    fn load(&mut self, grid: &Grid, u: &[f64], inflow_at_end: &[f64]) {
+    /// The right-hand side `b` and the first iterate `x` from the values after the sweep
+    /// (`value(v)` of each tissue cell's voxel `v`), in the precision: `x_v = u'_c` and `b_v =
+    /// (S_c / dt) u'_c` plus `D_f w_f` of each inflow held link of the cell in the order of its
+    /// row, 0 where the voxel is no cell.
+    fn load(
+        &mut self,
+        grid: &DiffusionOperator,
+        value: &(dyn Fn(usize) -> f64 + Sync),
+        inflow_at_end: &[f64],
+    ) {
         let volume = &self.volume;
         (self
             .x
@@ -1029,7 +1059,7 @@ impl<R: Real> Solver<R> {
                     continue;
                 }
                 let c = c as usize;
-                let uc = R::of(u[c]);
+                let uc = R::of(value(v));
                 *x = uc;
                 let mut rhs = volume[v] * uc;
                 let links = grid.link_offsets[c] as usize..grid.link_offsets[c + 1] as usize;
@@ -1042,7 +1072,7 @@ impl<R: Real> Solver<R> {
     }
 
     /// The true residual `r = b - A x`.
-    fn true_residual(&mut self, grid: &Grid) {
+    fn true_residual(&mut self, grid: &DiffusionOperator) {
         matvec(grid, &self.face, &self.diag, &self.x, &mut self.q);
         (self.r.par_chunks_mut(BLOCK))
             .zip(self.b.par_chunks(BLOCK).zip(self.q.par_chunks(BLOCK)))
@@ -1055,7 +1085,7 @@ impl<R: Real> Solver<R> {
 
     /// The preconditioned residual `z = M r`: the residual over the diagonal, or one V-cycle on
     /// it from zero. Returns `r . z`.
-    fn precondition(&mut self, grid: &Grid) -> f64 {
+    fn precondition(&mut self, grid: &DiffusionOperator) -> f64 {
         match &mut self.multigrid {
             None => self.jacobi(grid),
             Some(multigrid) => {
@@ -1067,8 +1097,8 @@ impl<R: Real> Solver<R> {
     }
 
     /// The residual over the diagonal, `z = r / diag`, 0 where the voxel is no unknown.
-    fn jacobi(&mut self, grid: &Grid) {
-        let unknown = grid.unknown;
+    fn jacobi(&mut self, grid: &DiffusionOperator) {
+        let unknown = &grid.unknown;
         (self.z.par_chunks_mut(BLOCK).enumerate())
             .zip(self.r.par_chunks(BLOCK).zip(self.diag.par_chunks(BLOCK)))
             .for_each(|((k, z), (r, diag))| {
@@ -1086,7 +1116,7 @@ impl<R: Real> Solver<R> {
 /// The dot products of the pairs `pairs` over the unknowns of `grid` in one pass: each product
 /// in double (exact of two floats), each summed in the shape of [`crate::reduce`], the bits of
 /// its own [`crate::reduce::grid_sum`] of [`crate::reduce::Plain`].
-fn dots<R: Real, const N: usize>(grid: &Grid, pairs: [(&[R], &[R]); N]) -> [f64; N] {
+fn dots<R: Real, const N: usize>(grid: &DiffusionOperator, pairs: [(&[R], &[R]); N]) -> [f64; N] {
     grid_sums::<N>(grid.dims, |v| {
         let v = v as usize;
         grid.unknown[v].then(|| pairs.map(|(a, b)| a[v].wide() * b[v].wide()))
@@ -1113,7 +1143,7 @@ fn diffusive_sum(op: &OperatorView, v: usize) -> f64 {
 /// `y = A x` of the faces' conductances `face` and the diagonal `diag` on `grid`: per voxel
 /// `diag_v x_v` less its neighbours' conductances times their values in the order `-x, +x, -y,
 /// +y, -z, +z`, in the precision `R`, 0 where the voxel is no unknown.
-fn matvec<R: Real>(grid: &Grid, face: &[Vec<R>; 3], diag: &[R], x: &[R], y: &mut [R]) {
+fn matvec<R: Real>(grid: &DiffusionOperator, face: &[Vec<R>; 3], diag: &[R], x: &[R], y: &mut [R]) {
     let [nx, ny, _] = grid.dims;
     let stride = [1, nx, nx * ny];
     (y.par_chunks_mut(BLOCK).enumerate()).for_each(|(k, y)| {
@@ -1171,9 +1201,16 @@ pub struct DiffusedStep {
     pub totals: BoundaryTotals,
 }
 
-/// The implicit diffusion of a transport's steps so far ([`super::Transport::diffusion`]).
+/// The implicit diffusion of a transport's lane in its steps so far
+/// ([`super::Transport::diffusion`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DiffusionTally {
+    /// The lane's diffusion class, by its index in the batch's classes
+    /// ([`super::batch::DiffusionSet::classes`]); 0 on a CUDA device, whose transport takes one
+    /// lane.
+    pub class: usize,
+    /// The method that solves its class's steps.
+    pub method: DiffusionMethod,
     /// The diffusion number of the transport's step ([`Diffusion::kappa`]).
     pub kappa: f64,
     /// The preconditioner at the transport's step.
@@ -1194,139 +1231,80 @@ pub struct DiffusionTally {
     pub floored_amount: f64,
 }
 
-/// The diffusion of the steps of a transport on the CPU, one diffusion taken to the step of each
-/// step ([`Diffusion::set_step`]: a rest of the steps, a step shortened to an output or a curve
-/// time or one of two halves, rebuilds the step's coefficients alone, and the next whole step
-/// those of the plan's step); the amounts its held links moved since time 0, per held link (a
-/// boundary face) a compensated sum over the steps of what entered and one of what left, which a
-/// boundary's totals sum in the order of their keys (`TransportPlan::boundary_order`) as the
-/// sweep's faces are summed; and its iterations.
+/// The diffusion of the steps of a field's emulated sweep on the CPU
+/// ([`crate::partition::emulate::PartedSweep`]), one diffusion taken to the step of each step
+/// ([`Diffusion::set_step`]: a rest of the steps, a step shortened to an output or a curve time
+/// or one of two halves, rebuilds the step's coefficients alone, and the next whole step those of
+/// the plan's step). A transport's lanes diffuse through their batch's diffusion
+/// ([`super::batch_diffusion::BatchSteps`]).
 #[derive(Debug)]
 pub(crate) struct DiffusionSteps {
     /// The diffusion, at the step of the last step taken.
     diffusion: Diffusion,
-    /// The diffusion number at the plan's step.
-    kappa: f64,
-    /// The preconditioner at the plan's step.
-    preconditioner: Preconditioner,
-    /// The amount that entered through each boundary face since time 0 in mM um^3, 0 but at the
-    /// held links.
-    inflow: Vec<Neumaier>,
-    /// The amount that left through each boundary face since time 0 in mM um^3.
-    outflow: Vec<Neumaier>,
-    /// The boundary of each boundary face.
-    boundary: Vec<u32>,
-    /// The boundary faces in the order a boundary's totals sum them.
-    order: Vec<u32>,
-    /// The boundaries.
-    boundaries: usize,
-    /// The steps diffused.
-    steps: u64,
-    /// Their iterations in all.
-    iterations: u64,
-    /// The most iterations of a step.
-    max_iterations: u32,
-    /// The conjugate gradient's restarts over the steps.
-    restarts: u64,
-    /// The tissue cells floored at 0 over the steps.
-    floored: u64,
-    /// The amount the floor added over the steps.
-    floored_amount: f64,
 }
 
 impl DiffusionSteps {
-    /// The diffusion of the steps of `plan` in `precision`, `None` where its field does not
-    /// diffuse ([`Diffusion::new`] at the plan's step).
+    /// The diffusion of the steps of the lane `lane` over `plan` at the step `dt` s in
+    /// `precision`, `None` where its field does not diffuse ([`Diffusion::new`]).
     ///
     /// Errors: those of [`Diffusion::new`].
     pub(crate) fn new(
-        plan: &TransportPlan,
+        plan: &PhasePlan,
+        lane: &Lane,
+        dt: f64,
         precision: Precision,
     ) -> Result<Option<DiffusionSteps>, VoxelError> {
-        let Some(diffusion) = Diffusion::new(plan, plan.dt, precision)? else {
-            return Ok(None);
-        };
-        let faces = plan.boundary_faces.len();
-        Ok(Some(DiffusionSteps {
-            kappa: diffusion.kappa,
-            preconditioner: diffusion.preconditioner(),
-            diffusion,
-            inflow: vec![Neumaier::default(); faces],
-            outflow: vec![Neumaier::default(); faces],
-            boundary: plan.boundary_faces.iter().map(|f| f.boundary).collect(),
-            order: plan.boundary_order(),
-            boundaries: plan.boundaries.len(),
-            steps: 0,
-            iterations: 0,
-            max_iterations: 0,
-            restarts: 0,
-            floored: 0,
-            floored_amount: 0.0,
-        }))
+        let diffusion = Diffusion::new(plan, lane, dt, precision)?;
+        Ok(diffusion.map(|diffusion| DiffusionSteps { diffusion }))
     }
 
-    /// The diffusion of the step of `h` s from `t` of `plan`'s cells, their values `u` after the
-    /// sweep: its links' amounts added to the totals since time 0, its iterations and its floor
-    /// to the tally.
+    /// The diffusion of the step of `h` s from `t` of the cells of the lane `lane`, their values
+    /// `u` after the sweep, and what it took and moved, nothing booked: a step of its own (the
+    /// emulated sweep's, [`crate::partition::emulate::PartedSweep::step`]).
     ///
-    /// Errors: those of [`Diffusion::new`] and [`Diffusion::step`].
-    pub(crate) fn step(
-        &mut self,
-        plan: &TransportPlan,
-        u: &mut [f64],
-        t: f64,
-        h: f64,
-    ) -> Result<(), VoxelError> {
-        let step = self.diffuse(plan, u, t, h)?;
-        self.book(&step);
-        Ok(())
-    }
-
-    /// The diffusion of the step of `h` s from `t` of `plan`'s cells, their values `u` after the
-    /// sweep, and what it took and moved, nothing booked: a step of its own (the emulated sweep's,
-    /// [`crate::partition::emulate::PartedSweep::step`]).
-    ///
-    /// Errors: those of [`DiffusionSteps::step`].
+    /// Errors: those of [`Diffusion::step`], at the step's end.
     pub(crate) fn diffuse(
         &mut self,
-        plan: &TransportPlan,
+        lane: &Lane,
         u: &mut [f64],
         t: f64,
         h: f64,
     ) -> Result<DiffusedStep, VoxelError> {
-        self.diffuse_with(plan, t, h, |diffusion, end| diffusion.step_links(u, end))
+        self.diffuse_with(lane, t, h, |diffusion, end| diffusion.step_links(u, end))
     }
 
     /// [`DiffusionSteps::diffuse`] of the values `u` and their fixed-point amounts `amounts` in
     /// single precision (`Diffusion::step_fixed`).
     ///
-    /// Errors: those of [`DiffusionSteps::step`].
+    /// Errors: those of [`DiffusionSteps::diffuse`].
     pub(crate) fn diffuse_fixed(
         &mut self,
-        plan: &TransportPlan,
+        lane: &Lane,
         u: &mut [f64],
         amounts: &mut [i64],
         t: f64,
         h: f64,
     ) -> Result<DiffusedStep, VoxelError> {
-        self.diffuse_with(plan, t, h, |diffusion, end| {
+        self.diffuse_with(lane, t, h, |diffusion, end| {
             diffusion.step_fixed(u, amounts, end)
         })
     }
 
-    /// The step of `h` s from `t` by `solve` of the diffusion at `h` and the inflow at the
-    /// step's end, which returns what it took and each held link's amount; those booked per
-    /// boundary into the step's totals.
+    /// The step of `h` s from `t` by `solve` of the diffusion at `h` and the inflow of the lane
+    /// `lane` at the step's end, which returns what it took and each held link's amount; those
+    /// booked per boundary into the step's totals.
     ///
-    /// Errors: those of [`Diffusion::new`] and of `solve`.
+    /// Errors: those of `solve`, at the step's end.
     fn diffuse_with(
         &mut self,
-        plan: &TransportPlan,
+        lane: &Lane,
         t: f64,
         h: f64,
         solve: impl FnOnce(&mut Diffusion, &[f64]) -> Result<Solved, VoxelError>,
     ) -> Result<DiffusedStep, VoxelError> {
-        let end: Vec<f64> = plan.boundaries.iter().map(|b| b.inflow.at(t + h)).collect();
+        let end: Vec<f64> = (lane.boundaries.iter())
+            .map(|b| b.inflow.at(t + h))
+            .collect();
         let n = end.len();
         let mut totals = BoundaryTotals {
             inflow: vec![0.0; n],
@@ -1335,73 +1313,11 @@ impl DiffusionSteps {
         };
         self.diffusion.set_step(h);
         let (stats, links) = solve(&mut self.diffusion, &end).map_err(|e| e.at(t + h))?;
-        self.diffusion.book(&mut totals, &links);
+        self.diffusion.op.book(&mut totals, &links);
         Ok(DiffusedStep {
             stats,
             links,
             totals,
         })
-    }
-
-    /// Books the step `step`, the diffusion's last, into the held links' totals since time 0
-    /// (each link's amount into its face's inflow where at least 0, else into its outflow) and
-    /// the tally.
-    fn book(&mut self, step: &DiffusedStep) {
-        let links = &self.diffusion.links;
-        for (link, &amount) in links.iter().zip(&step.links) {
-            let f = link.face as usize;
-            if amount >= 0.0 {
-                self.inflow[f].add(amount);
-            } else {
-                self.outflow[f].add(-amount);
-            }
-        }
-        let stats = &step.stats;
-        self.steps += 1;
-        self.iterations += u64::from(stats.iterations);
-        self.max_iterations = self.max_iterations.max(stats.iterations);
-        self.restarts += u64::from(stats.restarts);
-        self.floored += stats.floored;
-        self.floored_amount += stats.floored_amount;
-    }
-
-    /// Adds the amounts the held links moved since time 0 to each boundary's `inflow` and
-    /// `outflow`: per boundary a compensated sum of its faces' in the order of their keys
-    /// ([`super::sweep::boundary_totals`]).
-    pub(crate) fn add_totals(&self, inflow: &mut [f64], outflow: &mut [f64]) {
-        let of = |f: usize| self.boundary[f] as usize;
-        let n = self.boundaries;
-        let entered = super::sweep::boundary_totals(n, &self.order, of, |f| self.inflow[f].value());
-        let left = super::sweep::boundary_totals(n, &self.order, of, |f| self.outflow[f].value());
-        for (total, x) in inflow.iter_mut().zip(entered) {
-            *total += x;
-        }
-        for (total, x) in outflow.iter_mut().zip(left) {
-            *total += x;
-        }
-    }
-
-    /// Makes each step's solve in double restart once at its first convergence, for the tests of
-    /// the restart ([`crate::testing::restart_the_diffusion_once_a_step`]).
-    pub(crate) fn restart_once_a_step(&mut self) {
-        self.diffusion.restart_once = true;
-    }
-
-    /// The tally of the steps so far.
-    pub(crate) fn tally(&self) -> DiffusionTally {
-        DiffusionTally {
-            kappa: self.kappa,
-            preconditioner: self.preconditioner,
-            steps: self.steps,
-            max_iterations: self.max_iterations,
-            mean_iterations: if self.steps == 0 {
-                0.0
-            } else {
-                self.iterations as f64 / self.steps as f64
-            },
-            restarts: self.restarts,
-            floored: self.floored,
-            floored_amount: self.floored_amount,
-        }
     }
 }
