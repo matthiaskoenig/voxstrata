@@ -363,8 +363,11 @@ fn huge_balance_is_accepted() {
     assert!(sizes.iter().all(|&s| s > 0), "{sizes:?}");
 }
 
-/// The bent tube in 8 parts is cut across the tube: 7 cuts of about its cross-section of 16
-/// faces, not along it.
+/// The bent tube in 8 parts is cut across the tube: 7 cuts of at most twice its cross-section
+/// of 16 faces each, not along it (a part of 792 cells halved along the tube cuts about 400
+/// faces). The four bisections of the sets of 1,584 cells take one try (below the 2,000 cells
+/// of the tries) and cut 37, 37, 22 and 36 faces where four tries cut 20 each: 184 faces in all,
+/// against 136 with four tries everywhere.
 #[test]
 fn long_tube_cuts_across() {
     let (centroids, csr) = bent_tube();
@@ -372,7 +375,7 @@ fn long_tube_cuts_across() {
     let part = partition(&centroids, &csr, 8, DEFAULT_BALANCE).unwrap();
     let cut = edge_cut(&csr, &part);
     println!("sizes {:?}, edge cut {cut}", sizes(&part, 8));
-    assert!(cut as f64 <= 7.0 * 16.0 * 1.25, "edge cut {cut}");
+    assert!(cut <= 7 * 16 * 2, "edge cut {cut}");
 }
 
 /// The edge cuts of the recursive coordinate bisection with FM refinement (`voxstrata-rcb-fm`,
@@ -456,6 +459,6 @@ fn partition_is_pinned() {
     let (centroids, csr) = grid_3d(10);
     let part = partition(&centroids, &csr, 6, DEFAULT_BALANCE).unwrap();
     println!("sizes {:?}, fnv1a {:#018x}", sizes(&part, 6), fnv1a(&part));
-    assert_eq!(sizes(&part, 6), vec![165, 168, 167, 165, 168, 167]);
-    assert_eq!(fnv1a(&part), 0x4200_95c4_bb55_3f61);
+    assert_eq!(sizes(&part, 6), vec![165, 166, 169, 165, 166, 169]);
+    assert_eq!(fnv1a(&part), 0x1129_d874_525a_1c61);
 }

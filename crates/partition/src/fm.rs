@@ -15,6 +15,11 @@ use crate::coarsen::Graph;
 /// The most passes of one refinement.
 const MAX_PASSES: usize = 8;
 
+/// A pass ends after `max(STALL_FLOOR, n / STALL_SHARE)` moves in a row that do not lower its
+/// best cut, `n` the vertices of the graph.
+const STALL_FLOOR: usize = 25;
+const STALL_SHARE: usize = 100;
+
 /// The sizes of the two sides of a bisection, in cells: index 0 the left side, 1 the right.
 pub(crate) struct Sides {
     /// The cells each side should hold.
@@ -53,6 +58,9 @@ pub(crate) struct Fm {
     buckets: [BTreeSet<Key>; 2],
     /// The vertices moved in this pass, in order.
     moves: Vec<u32>,
+    /// Of each pass so far, the vertices of its graph and its moves after its best cut.
+    #[cfg(test)]
+    pub(crate) tails: Vec<(usize, usize)>,
 }
 
 /// The entry of a boundary vertex in its side's set: the gain negated (the highest gain first),
@@ -67,6 +75,8 @@ impl Fm {
             locked: Vec::new(),
             buckets: [BTreeSet::new(), BTreeSet::new()],
             moves: Vec::new(),
+            #[cfg(test)]
+            tails: Vec::new(),
         }
     }
 
@@ -255,21 +265,29 @@ impl<const D: usize> Pass<'_, D> {
         }
     }
 
-    /// One pass: moves the best vertex the balance allows until none is left, then rolls back
-    /// to the shortest prefix of the moves with the smallest cut. Whether the cut went down, and
-    /// the cut at its end.
+    /// One pass: moves the best vertex the balance allows until none is left or the last
+    /// `max(STALL_FLOOR, n / STALL_SHARE)` moves did not lower the best cut, then rolls back to
+    /// the shortest prefix of the moves with the smallest cut. Whether the cut went down, and the
+    /// cut at its end.
     fn run(&mut self) -> (bool, i64) {
         let mut cut = self.reset();
         let initial = cut;
         let (mut best, mut best_len) = (cut, 0);
+        let stall = (self.graph.len() / STALL_SHARE).max(STALL_FLOOR);
         while let Some((_, v)) = self.pick() {
             cut += self.apply(v as usize, true);
             self.fm.moves.push(v);
             if cut < best {
                 best = cut;
                 best_len = self.fm.moves.len();
+            } else if self.fm.moves.len() - best_len >= stall {
+                break;
             }
         }
+        #[cfg(test)]
+        self.fm
+            .tails
+            .push((self.graph.len(), self.fm.moves.len() - best_len));
         for k in (best_len..self.fm.moves.len()).rev() {
             let v = self.fm.moves[k] as usize;
             let from = usize::from(self.side[v]);

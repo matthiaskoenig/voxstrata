@@ -14,8 +14,8 @@
 //! reach 19 cells against 18), and this cap keeps every part within it by induction. A side
 //! never holds fewer cells than parts, so none goes empty. Both sides recurse; a range of one
 //! part assigns `lo` to its cells. The bisection of `S` is multilevel: coarsening, an initial
-//! bisection of the coarsest graph, and the refinement back to the cells, tried four times
-//! (below, "Tries").
+//! bisection of the coarsest graph, and the refinement back to the cells, tried four times on a
+//! large set (below, "Tries").
 //!
 //! **Coarsening.** The graph of `S` (the cells in ascending id, each of weight 1, the edges
 //! inside `S`, each of weight 1) coarsens level by level by heavy-edge matching. A matching
@@ -44,9 +44,11 @@
 //! cells fit the side's room (what the side may lose and the other side may take), else its
 //! vertex of the lowest id which fits; the moves stop where none fits (on the cells, where every
 //! vertex weighs 1, one always fits). Then the passes: a pass takes the move of the highest gain
-//! among those within the side bounds, the lowest id on a tie (the boundary vertices only),
-//! locks the moved vertex, and at its end rolls back to the prefix of its moves with the
-//! smallest cut (the shortest such prefix). Passes run until one improves nothing, at most 8.
+//! among those within the side bounds, the lowest id on a tie (the boundary vertices only), and
+//! locks the moved vertex, until no move is left or `max(25, n / 100)` moves in a row (`n` the
+//! vertices of the graph, the integer floor) have not lowered the smallest cut of the pass. At
+//! its end it rolls back to the prefix of its moves with the smallest cut (the shortest such
+//! prefix). Passes run until one improves nothing, at most 8.
 //!
 //! **Initial bisection.** On the coarsest graph, five candidates at most, in this order, each
 //! followed by the weighted 2-way refinement:
@@ -68,9 +70,10 @@
 //! takes the side of its coarse vertex), and the weighted 2-way refinement follows at each level,
 //! down to the cells of `S`.
 //!
-//! **Tries.** Each bisection runs the coarsening, the initial bisection and the uncoarsening for
-//! the seeds 0, 1, 2 and 3, and keeps the result with the fewest cells outside the side bounds,
-//! then the smallest cut; the lower seed on a tie.
+//! **Tries.** The bisection of a set of more than `max(2000, cells / 64)` cells (`cells` those of
+//! the mesh, the integer floor) runs the coarsening, the initial bisection and the uncoarsening
+//! for the seeds 0, 1, 2 and 3, and keeps the result with the fewest cells outside the side
+//! bounds, then the smallest cut; the lower seed on a tie. A smaller set takes the seed 0 alone.
 //!
 //! **K-way refinement.** After all bisections, a boundary FM over all parts on the dual graph of
 //! the cells: in ascending cell id, a cell with a neighbor in another part moves to the
