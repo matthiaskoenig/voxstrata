@@ -5,8 +5,8 @@ Run: uvx pytest -q scripts/tests/test_notices.py
 The checks of the hand entries run in a copy of the files the script reads. The tests of a run of
 cargo-about need cargo and cargo-about at the pinned version on PATH (else they skip): the gate of
 the allowed licenses on a scratch crate with a path dependency under AGPL-3.0-only (no network),
-and the notice of the real build, twice (cargo's registry, or the network to fill it, and GitHub
-for the license files of two crates which do not ship theirs).
+the package's license expression against the notice's licenses, and the notice of the real build,
+twice and then with the network blocked (cargo's cache, or the network to fill it first).
 """
 
 import json
@@ -29,6 +29,16 @@ FILES = [
     "rust-toolchain.toml",
     "wasm/js/package.json",
 ]
+PACKAGE = json.loads((ROOT / "wasm" / "js" / "package.json").read_text())
+# Every proxy at a port nothing listens on: cargo, git and Python's HTTP clients take them, so no
+# request leaves the machine.
+NO_NETWORK = {
+    name: "http://127.0.0.1:9"
+    for name in [
+        "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy",
+        "CARGO_HTTP_PROXY",
+    ]
+} | {"NO_PROXY": "", "no_proxy": ""}  # fmt: skip
 ENTRIES = tomllib.loads(
     (ROOT / "scripts" / "licenses" / "hand-entries.toml").read_text()
 )["entry"]
@@ -182,6 +192,45 @@ def test_a_crate_outside_the_allowed_licenses_fails(tmp_path):
     assert run(root, "--check").returncode == 1
 
 
+def between(text: str, start: str, end: str | None = None) -> str:
+    begin = text.index(start) + len(start)
+    return text[begin : text.index(end, begin)] if end else text[begin:]
+
+
+def crates_of(part: str) -> set[tuple[str, str]]:
+    listing = part[
+        : part.index("The license texts, each with the crates it applies to:")
+    ]
+    return set(re.findall(r"^- (\S+) (\S+): ", listing, re.MULTILINE))
+
+
+@needs_cargo_about
+def test_a_package_license_other_than_the_notices_fails(tmp_path):
+    # The tree's crates are the repository's; its package.json names Zlib no more and GPL-2.0-only.
+    root = tree(tmp_path)
+    shutil.copy2(ROOT / "LICENSE", root / "LICENSE")
+    # The workspace the crates inherit their package keys from, beside them.
+    for name in ["crates", "Cargo.toml", "Cargo.lock"]:
+        (root / name).symlink_to(ROOT / name)
+    manifest = root / "wasm" / "js" / "package.json"
+    package = json.loads(manifest.read_text())
+    package["license"] = (
+        package["license"].replace(" AND Zlib", "") + " AND GPL-2.0-only"
+    )
+    manifest.write_text(json.dumps(package, indent=2) + "\n")
+    result = run(root, "--check")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert (
+        "the license of wasm/js/package.json is not the licenses of the notice: it lacks Zlib; "
+        "it names GPL-2.0-only, which the notice does not"
+    ) in result.stderr
+    package["license"] = "MIT OR Apache-2.0"
+    manifest.write_text(json.dumps(package, indent=2) + "\n")
+    result = run(root, "--check")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "is not a plain AND of licenses" in result.stderr
+
+
 @needs_cargo_about
 def test_the_notice_is_deterministic_and_whole(tmp_path):
     first, second = (
@@ -196,21 +245,36 @@ def test_the_notice_is_deterministic_and_whole(tmp_path):
     text = notice.decode()
     assert "\r" not in text
     assert text.endswith("\n") and not text.endswith("\n\n")
-    assert "@VERSION@" not in text and "@SOURCES_URL@" not in text
+    assert not re.search(r"@[A-Z_]+@", text)
     assert SOURCES_URL in text
+    # The licenses the notice names are the package's license expression.
+    named = between(
+        text, "(the `license` of package.json):\n\n", "\n\nThe parts below:"
+    )
+    assert set(" ".join(named.split()).split(" AND ")) == set(
+        PACKAGE["license"].split(" AND ")
+    )
+    part1 = between(
+        text, "\n1. The Rust crates of voxstrata.wasm\n", "\n2. The C libraries"
+    )
+    part2 = between(
+        text, "\n2. The C libraries", "\n3. The Rust crates of sbmlsim-core"
+    )
+    compiler = between(text, "\n3.1. compiler.wasm\n", "\n3.2. mathlib.wasm\n")
+    mathlib = between(text, "\n3.2. mathlib.wasm\n")
     # Every hand entry, in order, with each of its texts verbatim.
     at = 0
     for entry in ENTRIES:
         heading = f"{entry['name']} {entry['version']}: {entry['license']}\n"
-        assert heading in text[at:], entry["name"]
-        at = text.index(heading, at)
+        assert heading in part2[at:], entry["name"]
+        at = part2.index(heading, at)
         for name in entry["texts"]:
             body = (
                 (ROOT / "scripts" / "licenses" / "texts" / name)
                 .read_text()
                 .rstrip("\n")
             )
-            assert f"--- {name} ---\n\n{body}\n" in text, name
+            assert f"--- {name} ---\n\n{body}\n" in part2, name
     # Every crate of the wasm build, as cargo lists them: none else, and each but those cargo
     # builds only for the build machine, as dependencies of procedural macros (which run in the
     # compiler, so that no part of them is in the module).
@@ -234,14 +298,42 @@ def test_the_notice_is_deterministic_and_whole(tmp_path):
         if not any(macros):
             linked.add(crate)
         macros.append("(proc-macro)" in line)
-    listing = text[
-        : text.index("The license texts, each with the crates it applies to:")
-    ]
-    crates = set(re.findall(r"^- (\S+) (\S+): ", listing, re.MULTILINE))
+    crates = crates_of(part1)
     assert len(linked) > 50
     assert linked <= crates, sorted(linked - crates)
     assert crates <= listed, sorted(crates - listed)
+    # sbmlsim-core's modules, each with its crates and their texts: the compiler with MiniJinja,
+    # mathlib with libm and ARM optimized-routines' MIT license.
+    core = {name for name, _ in crates_of(compiler)}
+    assert {"sbmlsim-wasm", "sbmlsim-mathlib", "minijinja", "minijinja-contrib"} <= core
+    assert {name for name, _ in crates_of(mathlib)} == {"sbmlsim-mathlib", "libm"}
+    assert "Copyright (c) 1999-2022, Arm Limited." in mathlib
+    assert "Apache License" in compiler
     # The check of the same tree passes.
     result = run(ROOT, "--check")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert f"{len(crates)} crates and {len(ENTRIES)} hand entries: ok" in result.stdout
+    assert (
+        f"voxstrata.wasm {len(crates)} crates, compiler.wasm {len(crates_of(compiler))} crates, "
+        f"mathlib.wasm 2 crates, {len(ENTRIES)} hand entries"
+    ) in result.stdout
+
+
+@needs_cargo_about
+def test_the_notice_needs_no_network(tmp_path):
+    # Once cargo's cache holds the crates (the run before), the check and the notice need no
+    # network: every proxy points at a closed port, which a request through it fails on.
+    online = tmp_path / "online"
+    result = run(ROOT, str(online))
+    assert result.returncode == 0, result.stdout + result.stderr
+    blocked = subprocess.run(
+        ["cargo", "search", "--limit", "1", "serde"],
+        check=False, cwd=tmp_path, capture_output=True, text=True, timeout=300,
+        env={**os.environ, **NO_NETWORK},
+    )  # fmt: skip
+    assert blocked.returncode != 0, "the network is not blocked"
+    result = run(ROOT, "--check", env=NO_NETWORK)
+    assert result.returncode == 0, result.stdout + result.stderr
+    offline = tmp_path / "offline"
+    result = run(ROOT, str(offline), env=NO_NETWORK)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert offline.read_bytes() == online.read_bytes()

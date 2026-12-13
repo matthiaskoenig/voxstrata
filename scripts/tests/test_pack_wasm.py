@@ -238,9 +238,11 @@ def test_the_package_holds_the_build_and_the_live_inputs(tmp_path):
     # repository.
     assert package["repository"] == REPOSITORY
     # The modules link libraries under their own licenses, and the cell model is CC BY-SA 4.0.
-    assert package["license"] == (
-        "MIT AND BSD-2-Clause AND BSD-3-Clause AND LGPL-3.0-or-later AND Apache-2.0 AND Zlib"
-        " AND CC-BY-SA-4.0"
+    # The licenses of the notice (scripts/licenses/notices.sh holds them to each other; the real
+    # build's test below compares the packed two).
+    assert (
+        package["license"]
+        == json.loads((ROOT / "wasm/js/package.json").read_text())["license"]
     )
     # The notice of the build as it is, and Mmg's license texts beside it.
     assert (
@@ -388,5 +390,14 @@ def test_the_build_packs_within_the_budget(tmp_path):
         "LGPL-3.0-or-later",
         "CC BY-SA 4.0",
         "live/spt_liver_cell.xml",
+        "3.1. compiler.wasm",
+        "3.2. mathlib.wasm",
     ]:
         assert words in notice, words
+    # The package's license expression: an AND of exactly the licenses the notice names.
+    start = notice.index("(the `license` of package.json):\n\n")
+    named = notice[start : notice.index("\n\nThe parts below:", start)].split(":", 1)[1]
+    package = json.loads(read(tarball, "package.json"))
+    assert set(" ".join(named.split()).split(" AND ")) == set(
+        package["license"].split(" AND ")
+    )

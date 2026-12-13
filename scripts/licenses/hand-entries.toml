@@ -7,8 +7,9 @@
 # Each entry: `name`, `version`, `pin` (where the build reads that version: `<file>:<KEY>` of a
 # file of KEY=value lines, such as deps/versions.env, or `<file>:<dotted.key>` of a TOML file;
 # `notices.sh --check` fails when `version` is not the pin's value), `license` (an SPDX
-# expression), `source` (a URL), `texts` (files of scripts/licenses/texts) and `about` (what of it
-# voxstrata.wasm holds, and how).
+# expression), `uses` (the licenses of that expression whose terms apply: of a choice the one
+# used; they make the package's license expression with those of the crates), `source` (a URL),
+# `texts` (files of scripts/licenses/texts) and `about` (what of it voxstrata.wasm holds, and how).
 #
 # None of sbmlsim-core's C libraries is linked: voxstrata.wasm compiles only its crates
 # sbmlsim-abi, sbmlsim-mathlib and sbmlsim-sensitivity (Rust; their notices are in the crate part),
@@ -19,6 +20,7 @@ name = "PETSc"
 version = "v3.26.1"
 pin = "deps/versions.env:PETSC_VERSION"
 license = "BSD-2-Clause"
+uses = ["BSD-2-Clause"]
 source = "https://gitlab.com/petsc/petsc"
 texts = ["PETSc-LICENSE.txt"]
 about = """
@@ -30,6 +32,7 @@ name = "libCEED"
 version = "v1.1.2"
 pin = "deps/versions.env:LIBCEED_VERSION"
 license = "BSD-2-Clause"
+uses = ["BSD-2-Clause"]
 source = "https://github.com/CEED/libCEED"
 texts = ["libCEED-LICENSE.txt", "libCEED-NOTICE.txt"]
 about = """
@@ -41,6 +44,7 @@ name = "Mmg"
 version = "5.8.0"
 pin = "deps/versions.env:MMG_VERSION"
 license = "LGPL-3.0-or-later"
+uses = ["LGPL-3.0-or-later"]
 source = "https://github.com/MmgTools/mmg"
 texts = ["Mmg-LICENSE.txt", "LGPL-3.0.txt", "GPL-3.0.txt"]
 about = """
@@ -56,6 +60,7 @@ name = "f2cblaslapack"
 version = "3.8.0.q2"
 pin = "deps/versions.env:F2CBLASLAPACK_VERSION"
 license = "BSD-3-Clause"
+uses = ["BSD-3-Clause"]
 source = "https://web.cels.anl.gov/projects/petsc/download/externalpackages/"
 texts = ["LAPACK-LICENSE.txt"]
 about = """
@@ -68,6 +73,7 @@ name = "wasi-libc of wasi-sdk"
 version = "34.0"
 pin = "deps/versions.env:WASI_SDK_VERSION"
 license = "(Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND MIT AND BSD-2-Clause AND BSD-3-Clause AND CC0-1.0"
+uses = ["MIT", "BSD-2-Clause", "BSD-3-Clause", "CC0-1.0"]
 source = "https://github.com/WebAssembly/wasi-libc"
 texts = [
   "wasi-libc-LICENSE.txt",
@@ -88,6 +94,7 @@ name = "compiler-rt of wasi-sdk"
 version = "34.0"
 pin = "deps/versions.env:WASI_SDK_VERSION"
 license = "Apache-2.0 WITH LLVM-exception"
+uses = ["Apache-2.0 WITH LLVM-exception"]
 source = "https://github.com/llvm/llvm-project"
 texts = ["LLVM-compiler-rt-LICENSE.txt"]
 about = """
@@ -99,8 +106,10 @@ name = "Rust standard library"
 version = "1.100.0"
 pin = "rust-toolchain.toml:toolchain.channel"
 license = "MIT OR Apache-2.0"
+uses = ["MIT"]
 source = "https://github.com/rust-lang/rust"
 texts = ["Rust-LICENSE-MIT.txt", "Rust-COPYRIGHT.txt"]
 about = """
-core, alloc and std of the toolchain of rust-toolchain.toml for wasm32-wasip1, compiled into \
-voxstrata.wasm; used under its MIT option."""
+core, alloc and std of the toolchain of rust-toolchain.toml, compiled into voxstrata.wasm \
+(wasm32-wasip1) and into sbmlsim-core's compiler.wasm and mathlib.wasm (wasm32-unknown-unknown, \
+built with the same toolchain); used under its MIT option."""

@@ -31,7 +31,14 @@ workarounds = ["chrono"]
 # The clarifications: crates whose package lacks its license text, or where cargo-about's scan
 # picks the wrong file. Each names the files (with the sha256 of the text taken) the notice takes
 # the texts from; notices.sh fails when a clarification does not apply (a changed file, a new
-# version), instead of letting cargo-about fall back to its scan.
+# version), instead of letting cargo-about fall back to its scan. A path is relative to the
+# crate's directory, or starts with @TEXTS@, which notices.sh replaces with the absolute path of
+# scripts/licenses/texts: the texts vendored there for crates whose package has none, so that the
+# notice is made offline (cargo-about runs with --frozen). So this file is cargo-about's
+# configuration through notices.sh only.
+#
+# The same configuration serves the crates of sbmlsim-core's compiler.wasm and mathlib.wasm
+# (wasm32-unknown-unknown, part 3 of the notice).
 
 # Its scan takes src/_private/regex_syntax.rs (code copied from regex-syntax, whose own notice is
 # in the list) for the license.
@@ -55,21 +62,21 @@ path = "LICENSE.txt"
 start = "This Rust library contains the following copyrights:"
 checksum = "7bc919f41e5dea1eef9cfacd3b9dd0f649cdbd03b99253aef5127dbfe557e27b"
 
-# The package has no license file: LICENSE-MIT of its repository at the commit of the release
-# (.cargo_vcs_info.json), fetched from GitHub.
+# The package has no license file: LICENSE-MIT of its repository (georust/rstar) at the commit of
+# the release (8094985a951e, its .cargo_vcs_info.json), vendored.
 [rstar.clarify]
 license = "MIT OR Apache-2.0"
-[[rstar.clarify.git]]
-path = "LICENSE-MIT"
+[[rstar.clarify.files]]
+path = "@TEXTS@/rstar-LICENSE-MIT.txt"
 license = "MIT"
 checksum = "9b3a76c27bac8f3e0ff2d1f64f65941c50310ae3ff69318cea230bd4a36822c5"
 
 # The package has no license file: LICENSE of its repository (google/flatbuffers, whose rust/
-# holds the crate) at the commit of the release.
+# holds the crate) at the commit of the release (7e163021e59c), vendored.
 [flatbuffers.clarify]
 license = "Apache-2.0"
-[[flatbuffers.clarify.git]]
-path = "LICENSE"
+[[flatbuffers.clarify.files]]
+path = "@TEXTS@/flatbuffers-LICENSE.txt"
 checksum = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
 
 # Its scan does not take LICENSE-APACHE (the license without its appendix) for Apache-2.0.
@@ -110,6 +117,155 @@ checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
 path = "data/LICENSE-joe-kuo"
 license = "BSD-3-Clause"
 checksum = "1b833c5114356c1ddd22db04a7745ac338f6ee0d8edf75ca54cf4525d9325166"
+
+# The crates of sbmlsim-core in compiler.wasm (sbmlsim-wasm with its default features), each
+# without a license file of its own: LICENSE of the repository. sbmlsim-fit and sbmlsim-petab
+# declare MIT AND BSD-3-Clause AND LGPL-2.1-or-later, the license of the engine of sbmlsim-host
+# (SUNDIALS and SuiteSparse's KLU of sbmlsim-csolvers), which only their optional feature `native`
+# links; compiler.wasm builds them without it (cargo tree of sbmlsim-wasm has no sbmlsim-host,
+# sbmlsim-batch or sbmlsim-csolvers on any target), so their code in it is sbmlsim-core's, MIT.
+
+[sbmlsim-chaos.clarify]
+license = "MIT"
+[[sbmlsim-chaos.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[sbmlsim-codegen.clarify]
+license = "MIT"
+[[sbmlsim-codegen.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[sbmlsim-compiler.clarify]
+license = "MIT"
+[[sbmlsim-compiler.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[sbmlsim-document.clarify]
+license = "MIT"
+[[sbmlsim-document.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[sbmlsim-fit.clarify]
+license = "MIT"
+[[sbmlsim-fit.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[sbmlsim-fitproblem.clarify]
+license = "MIT"
+[[sbmlsim-fitproblem.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[sbmlsim-ir.clarify]
+license = "MIT"
+[[sbmlsim-ir.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[sbmlsim-mcmc.clarify]
+license = "MIT"
+[[sbmlsim-mcmc.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[sbmlsim-ode.clarify]
+license = "MIT"
+[[sbmlsim-ode.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[sbmlsim-petab.clarify]
+license = "MIT"
+[[sbmlsim-petab.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[sbmlsim-reader.clarify]
+license = "MIT"
+[[sbmlsim-reader.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[sbmlsim-sampling.clarify]
+license = "MIT"
+[[sbmlsim-sampling.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[sbmlsim-sbml.clarify]
+license = "MIT"
+[[sbmlsim-sbml.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[sbmlsim-scan.clarify]
+license = "MIT"
+[[sbmlsim-scan.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[sbmlsim-stats.clarify]
+license = "MIT"
+[[sbmlsim-stats.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[sbmlsim-structural.clarify]
+license = "MIT"
+[[sbmlsim-structural.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[sbmlsim-timecourse.clarify]
+license = "MIT"
+[[sbmlsim-timecourse.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[sbmlsim-units.clarify]
+license = "MIT"
+[[sbmlsim-units.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[sbmlsim-wasm.clarify]
+license = "MIT"
+[[sbmlsim-wasm.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+# sbmlsim-core's stand-in of web-time (crates/web-time of its repository), sbmlsim-core's own code.
+[web-time.clarify]
+license = "MIT"
+[[web-time.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+# pkpdutils-core's crates (a git dependency of sbmlsim-core, its checkout whole): LICENSE of the
+# repository (crates/<name>/../../LICENSE).
+
+[pkpdutils-core.clarify]
+license = "MIT"
+[[pkpdutils-core.clarify.files]]
+path = "../../LICENSE"
+checksum = "ccf1f21b1b04471c7675e404c5c192ab79a0e4d803682679fb8a5f91b82c117a"
+
+[pkpdutils-abi.clarify]
+license = "MIT"
+[[pkpdutils-abi.clarify.files]]
+path = "../../LICENSE"
+checksum = "ccf1f21b1b04471c7675e404c5c192ab79a0e4d803682679fb8a5f91b82c117a"
+
+[pkpdutils-units.clarify]
+license = "MIT"
+[[pkpdutils-units.clarify.files]]
+path = "../../LICENSE"
+checksum = "ccf1f21b1b04471c7675e404c5c192ab79a0e4d803682679fb8a5f91b82c117a"
 
 # voxstrata's own crates of the build: LICENSE of this repository (crates/<name>/../../LICENSE).
 [ceed.clarify]
