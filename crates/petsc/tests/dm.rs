@@ -204,6 +204,33 @@ fn refined_cell_volumes_need_local_coordinates() {
     assert!((total - 2.0).abs() < 1e-14);
 }
 
+/// The balance of the shared points is off by default; set on a DM, its distribution keeps it,
+/// and the points still each have one owner (4 cells, 9 vertices, 12 edges in all).
+#[test]
+fn partition_balance_is_kept_by_the_distribution() {
+    let p = Petsc::init(&[]).unwrap();
+    let comm = p.comm();
+    let mut dm = quad_box(&comm);
+    assert!(!dm.partition_balance().unwrap());
+    dm.set_partition_balance(true).unwrap();
+    assert!(dm.partition_balance().unwrap());
+    if let Some(distributed) = dm.distribute(0).unwrap() {
+        dm = distributed;
+    }
+    assert!(dm.partition_balance().unwrap());
+    let ghosts = dm.ghost_points().unwrap();
+    let owned = |range: std::ops::Range<sys::PetscInt>| {
+        let ghost = ghosts.iter().filter(|g| range.contains(g)).count();
+        comm.sum_int((range.len() - ghost) as sys::PetscInt)
+            .unwrap()
+    };
+    assert_eq!(owned(dm.height_stratum(0).unwrap()), 4);
+    assert_eq!(owned(dm.depth_stratum(0).unwrap()), 9);
+    assert_eq!(owned(dm.depth_stratum(1).unwrap()), 12);
+    dm.set_partition_balance(false).unwrap();
+    assert!(!dm.partition_balance().unwrap());
+}
+
 #[test]
 fn ghost_points_of_a_distributed_mesh() {
     let p = Petsc::init(&[]).unwrap();
@@ -747,7 +774,7 @@ fn partitioner_random_reset_repeats_the_partition() {
 
 /// The tests `parallel_on_*_processes` run on several processes: points shared between them, and
 /// partitions.
-const PARALLEL_TESTS: [&str; 12] = [
+const PARALLEL_TESTS: [&str; 13] = [
     "mpi_world_has_the_expected_size",
     "barrier_waits_for_every_process",
     "broadcast_bytes_of_the_root",
@@ -760,6 +787,7 @@ const PARALLEL_TESTS: [&str; 12] = [
     "shell_partition_distributes_as_given",
     "shell_partition_refuses_inconsistent_parts",
     "partition_without_distributing",
+    "partition_balance_is_kept_by_the_distribution",
 ];
 
 #[test]

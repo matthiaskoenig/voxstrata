@@ -968,8 +968,9 @@ change with voxstrata, contracts, schema, these docs and its readers together.
   distributed it (`voxstrata-multilevel`, our own, or the type of PETSc's partitioner which
   `-petscpartitioner_type` selects, for example `simple`); `imbalance` the most over the fewest
   of a process of the vertices of the finest level it owns (`owned_vertices`, essential ones
-  included) and of its halo (`halo`, the vertices it exchanges with other processes in a
-  scatter: its ghosts, and its owned vertices once per process which has them as ghosts). 1 on one process; `null` where a process has none and
+  included; a vertex shared between processes is owned by one of them, and the distribution
+  spreads these over the processes) and of its halo (`halo`, the vertices it exchanges with
+  other processes in a scatter: its ghosts, and its owned vertices once per process which has them as ghosts). 1 on one process; `null` where a process has none and
   another some. The values of a run depend on the partition, so on the number of processes.
 - `perfusion` (with perfusion): the flow through each pressure tag and the pressure islands.
 - `cells` (with cells): the cells' steps, times and step attempts, and the split steps, passes,

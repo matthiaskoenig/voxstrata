@@ -9,7 +9,10 @@
 //! boundary of a 2D mesh touches itself into one vertex per fan of its cells (see
 //! [`Mesh::load`]), distributes the mesh over the processes (`DMPlexDistribute`, no overlap)
 //! and refines it uniformly (`DMRefine`). Our partitioner decides which process owns which cell
-//! (see [`PARTITIONER`]). The levels, coarse first, are linked for multigrid (`DMSetCoarseDM`).
+//! (see [`PARTITIONER`]). The points shared between processes (the vertices, edges and faces on
+//! the boundary between their cells) are spread over those processes
+//! (`DMPlexSetPartitionBalance`) rather than all owned by the process of the highest rank. The
+//! levels, coarse first, are linked for multigrid (`DMSetCoarseDM`).
 //! The labels of the physical names (or of the tags of the mesher) are the mesh's [`Tag`]s; they
 //! survive distribution and refinement, so every level has them.
 //!
@@ -306,7 +309,8 @@ impl Mesh {
     /// The mesh of the DMPlex `coarse` on the processes of `petsc`, held by process 0 (as
     /// [`Dm::plex_from_file`] reads a file or [`TaggedMesh::to_dm`] makes one), its labels the
     /// tags: the vertices where the boundary of a 2D mesh touches itself split (see
-    /// [`Mesh::load`]), partitioned ([`PARTITIONER`]), distributed and refined uniformly
+    /// [`Mesh::load`]), partitioned ([`PARTITIONER`]), distributed with the ownership of the
+    /// shared points balanced ([`Dm::set_partition_balance`]) and refined uniformly
     /// `refinements` times. Collective.
     ///
     /// The cell numbering of the split coarse mesh gives the element ids
@@ -327,6 +331,8 @@ impl Mesh {
             coarse = split;
         }
         let partitioner = select_partitioner(petsc, &coarse, dim)?;
+        // The points shared between processes spread over them, whatever the partitioner.
+        coarse.set_partition_balance(true)?;
         // The numbers of the cells of the undistributed mesh: the element ids.
         let numbers = coarse.cell_numbering()?;
         let element_ids = match coarse.distribute_with_migration(0)? {

@@ -293,6 +293,27 @@ impl Dm {
         Ok(Partitioner { raw, dm: self })
     }
 
+    /// Whether [`Dm::distribute`] balances the ownership of the points it shares between
+    /// processes (`DMPlexGetPartitionBalance`); see [`Dm::set_partition_balance`].
+    pub fn partition_balance(&self) -> Result<bool> {
+        let mut balance = false;
+        // SAFETY: a valid DM; `balance` receives the flag.
+        chk!(unsafe { sys::DMPlexGetPartitionBalance(self.raw, &mut balance) });
+        Ok(balance)
+    }
+
+    /// Sets whether [`Dm::distribute`] balances the ownership of the points it shares between
+    /// processes (`DMPlexSetPartitionBalance`, off by default). Off, the process of the highest
+    /// rank owns a shared point. On, each process shifts its bid by an amount drawn per point
+    /// from PETSc's generator, which starts from its fixed seed at every distribution, so that
+    /// the shared points spread over their processes; the same mesh and partition give the same
+    /// owners in every run. The distributed DM keeps the setting.
+    pub fn set_partition_balance(&mut self, balance: bool) -> Result<()> {
+        // SAFETY: a valid DM.
+        chk!(unsafe { sys::DMPlexSetPartitionBalance(self.raw, balance) });
+        Ok(())
+    }
+
     /// The DM refined once, on the same communicator (`DMRefine`). A DMPlex is refined
     /// uniformly (regular refinement unless the options select another transform), and its labels
     /// are carried over: a refined point carries the labels of its parent. Collective.

@@ -416,6 +416,25 @@ fn option_overrides_partitioner() {
     assert_eq!(again.partitioner(), mesh::PARTITIONER);
 }
 
+/// The distribution balances the ownership of the points shared between processes
+/// (`DMPlexSetPartitionBalance`) whatever the partitioner, ours or one of the option: the
+/// distributed coarse level keeps the flag the distribution read.
+#[test]
+fn distribution_balances_shared_points() {
+    let p = Petsc::init(&[]).unwrap();
+    let scene = scene("tissue_small.msh");
+    let ours = Mesh::load(&p, &scene, 1, &mut |_| {}).unwrap();
+    assert_eq!(ours.partitioner(), mesh::PARTITIONER);
+    assert!(ours.levels()[0].partition_balance().unwrap());
+    let simple = p
+        .with_option("-petscpartitioner_type", Some("simple"), || {
+            Mesh::load(&p, &scene, 1, &mut |_| {})
+        })
+        .unwrap();
+    assert_eq!(simple.partitioner(), "simple");
+    assert!(simple.levels()[0].partition_balance().unwrap());
+}
+
 /// A mesh of two parts which share no face (`island.msh`: the island floats in the hole) is
 /// still split so that every process owns cells, and none is lost.
 #[test]
@@ -644,7 +663,7 @@ fn coarse_cell_contains_fine_centroids() {
 /// The tests `parallel_on_*_processes` run on several processes: the paths a single process does
 /// not take (the distributed mesh, its partition, reductions over processes, the readability check
 /// of process 0).
-const PARALLEL_TESTS: [&str; 26] = [
+const PARALLEL_TESTS: [&str; 27] = [
     "mpi_world_has_the_expected_size",
     "gathered_vertex_values_follow_canonical_order",
     "vertex_values_follow_the_canonical_mesh",
@@ -669,6 +688,7 @@ const PARALLEL_TESTS: [&str; 26] = [
     "partition_reports_partitioner_and_imbalance",
     "default_partitioner_is_ours",
     "option_overrides_partitioner",
+    "distribution_balances_shared_points",
     "islands_partition_owns_cells",
     "more_processes_than_cells_refused",
 ];

@@ -16,7 +16,9 @@ mpiexec -n 2 target/debug/voxstrata run testdata/studies/tissue_oxygen/study.jso
 ```
 
 The same command runs on one process or on many under `mpiexec`: the mesh is partitioned over the
-processes (by our own partitioner, `voxstrata-multilevel`). With fixed time steps and tight settings,
+processes (by our own partitioner, `voxstrata-multilevel`), and the vertices on the boundary
+between the cells of two processes are owned by one of them, spread over those processes
+(PETSc's `DMPlexSetPartitionBalance`). With fixed time steps and tight settings,
 the solves of the transport to 1e-12 (`solver.linear_rtol`) and the cells to rtol 1e-12 and atol
 1e-16 (rtol 1e-14 for a stiff model such as SPT, whose step control otherwise decides differently on
 inputs which differ in the last digits), every result agrees across 1, 2 and 3 processes within
