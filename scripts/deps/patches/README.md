@@ -18,12 +18,12 @@ meant to be.
 | [`petsc-wasi-0001` to `0005`](#petsc-wasm32-wasip1) | wasm32-wasip1 | 0004 to submit (PETSc bug); the others are wasip1 specific, to submit as a set with a wasip1 port |
 | [`libceed-wasi-0001`, `0002`](#libceed-wasm32-wasip1) | wasm32-wasip1 | to submit with a wasip1 port |
 
-The wasm32-wasip1 build: PETSc v3.26.1 (sequential, MPIUNI, f2cblaslapack, without Mmg), Mmg
-5.8.0 and libCEED v1.1.2 (`/cpu/self` ref, blocked and opt backends) build as static libraries
-with wasi-sdk 34.0 and run under wasmtime 50 and Node 24 (the milestone 0 spike,
-`spike/petsc-wasm/RESULT.md`; Mmg: the milestone 4 spike, `spike/mmg/RESULT.md`). The patches are small source patches and two
-configure patches; everything else is covered by wasi-libc emulation libraries or configure
-options.
+The wasm32-wasip1 build: PETSc v3.26.1 (sequential, MPIUNI, f2cblaslapack, without Mmg), Mmg 5.8.0
+and libCEED v1.1.2 (`/cpu/self` ref, blocked and opt backends) build as static libraries with
+wasi-sdk 34.0 and run under wasmtime 50 and Node 24 (the milestone 0 spike,
+`spike/petsc-wasm/RESULT.md`; Mmg: the milestone 4 spike, `spike/mmg/RESULT.md`). The patches are
+small source patches and two configure patches; everything else is covered by wasi-libc emulation
+libraries or configure options.
 
 ## Compiler and flags
 
