@@ -4,8 +4,8 @@
 //!    coordinates; a segment with an input vertex exactly on it is split there, so that shared
 //!    borders become the same pieces (each inserted once) whatever vertices each side has.
 //! 2. Pieces which cross are an error ([`MesherError::SelfIntersection`]).
-//! 3. Every piece is split to the size field (equal steps of `integral ds / h`): the boundary is
-//!    final, the adaptation keeps it.
+//! 3. Every piece is split to the size field (equal steps of `integral ds / h`). The boundary is
+//!    final: no later step splits or moves it.
 //! 4. `spade` triangulates the points with every sub-edge as a constraint. No outer face
 //!    exclusion: spade's parity rule is wrong for a chain between two areas.
 //! 5. The triangles are flood filled into regions across edges which are no constraints. The
@@ -16,16 +16,21 @@
 //!    to the slivers between nearly collinear sub-edges and the convex hull.
 //! 6. Every piece between an area and the outside needs an edge tag, and every tagged piece lies
 //!    between an area and something else (the outside, or another region).
-//! 7. The triangles of the areas are refined until they resolve the size field (longest edge at
-//!    most twice the size at the centroid), so that Mmg, which interpolates the metric on this
-//!    mesh, starts from a mesh fine enough to carry it.
+//! 7. The triangles of the areas are refined to the size field by Delaunay refinement: a triangle
+//!    whose longest edge is longer than the size at its centroid, or whose smallest angle is
+//!    under 25 deg, gets a vertex at its off-centre (Üngör) or circumcentre. The constraints are
+//!    final: a vertex which would encroach on one is not inserted.
 
 use std::collections::{HashMap, VecDeque};
 
 use rstar::primitives::{GeomWithData, Rectangle};
 use rstar::{AABB, RTree};
-use spade::handles::{FixedFaceHandle, FixedVertexHandle, InnerTag};
-use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
+use spade::handles::{
+    DirectedEdgeHandle, FixedFaceHandle, FixedVertexHandle, InnerTag, VertexHandle,
+};
+use spade::{
+    CdtEdge, ConstrainedDelaunayTriangulation, Point2, PositionInTriangulation, Triangulation,
+};
 
 use crate::tagged::canonical_triangle;
 use crate::{Domain, MesherError, Size, TaggedMesh};
@@ -307,73 +312,139 @@ fn split_params(a: P, b: P, size: &Size) -> Vec<f64> {
     ts
 }
 
-/// The longest edge of a background triangle in units of the size at its centroid.
-const BACKGROUND: f64 = 2.0;
+/// The smallest angle of a refined triangle in degrees: a triangle with a smaller one is split,
+/// and the off-centre puts this angle at the new vertex of the triangle on the shortest edge.
+const MIN_ANGLE_DEG: f64 = 25.0;
 
-/// Inserts the centroid of every triangle of the areas (`in_area` of its region) whose longest
-/// edge is longer than [`BACKGROUND`] times the size at the centroid, and of the new triangles
-/// in turn, until none is: Mmg interpolates the metric on this mesh, so the mesh has to resolve
-/// the size field. Constraints are final, so only a triangle whose longest free edge is longer
-/// than its constraints (where an insertion helps) is split. Every triangle an insertion creates
-/// holds the new vertex, and lies in the region of the triangle the vertex was inserted into
-/// (flips never cross a constraint), so `region` (by face index) stays valid. Centroids which
-/// are not strictly inside their triangle (slivers) are not inserted.
+/// The longest edge of a refined triangle in units of the size at its centroid.
+const LONGEST: f64 = 1.0;
+
+type Cdt = ConstrainedDelaunayTriangulation<Point2<f64>>;
+
+fn position(v: VertexHandle<'_, Point2<f64>, (), CdtEdge<()>, ()>) -> P {
+    let p = v.position();
+    [p.x, p.y]
+}
+
+fn dot(u: P, v: P) -> f64 {
+    u[0] * v[0] + u[1] * v[1]
+}
+
+fn sub(u: P, v: P) -> P {
+    [u[0] - v[0], u[1] - v[1]]
+}
+
+/// The point which splits the triangle `p` (counterclockwise) if it is bad, that is if its
+/// longest edge is longer than [`LONGEST`] times the size at its centroid or its smallest angle
+/// is under [`MIN_ANGLE_DEG`]. The point lies on the bisector of the shortest edge, on the side
+/// of the triangle: Üngör's off-centre, at which the triangle on the shortest edge has the angle
+/// [`MIN_ANGLE_DEG`], or the circumcentre if that is closer to the edge's midpoint.
+fn split_point(p: [P; 3], size: &Size) -> Option<P> {
+    let lengths: [f64; 3] = std::array::from_fn(|i| {
+        let d = sub(p[(i + 1) % 3], p[i]);
+        d[0].hypot(d[1])
+    });
+    let twice = orient(p[0], p[1], p[2]);
+    if twice <= 0.0 {
+        return None;
+    }
+    // The angle at every vertex, opposite the edge from the next vertex to the one after it.
+    let angles: [f64; 3] = std::array::from_fn(|i| {
+        let (u, v) = (sub(p[(i + 1) % 3], p[i]), sub(p[(i + 2) % 3], p[i]));
+        twice.atan2(dot(u, v))
+    });
+    let centroid = [
+        (p[0][0] + p[1][0] + p[2][0]) / 3.0,
+        (p[0][1] + p[1][1] + p[2][1]) / 3.0,
+    ];
+    let longest = lengths.iter().copied().fold(0.0, f64::max);
+    let smallest = angles.iter().copied().fold(f64::INFINITY, f64::min);
+    if longest <= LONGEST * size.at(centroid) && smallest >= MIN_ANGLE_DEG.to_radians() {
+        return None;
+    }
+    // The shortest edge, from `p[i]` to `p[i + 1]`, the first of equal ones.
+    let i = (0..3).fold(0, |s, i| if lengths[i] < lengths[s] { i } else { s });
+    let (a, b) = (p[i], p[(i + 1) % 3]);
+    let half = 0.5 * lengths[i];
+    // The unit normal of the edge towards the triangle (on its left).
+    let normal = [(a[1] - b[1]) / lengths[i], (b[0] - a[0]) / lengths[i]];
+    let off_centre = half / (0.5 * MIN_ANGLE_DEG.to_radians()).tan();
+    // The opposite angle is the smallest one, under 90 deg: the circumcentre is on the side of
+    // the triangle.
+    let circumcentre = half / angles[(i + 2) % 3].tan();
+    let distance = off_centre.min(circumcentre);
+    let m = midpoint(a, b);
+    Some([m[0] + distance * normal[0], m[1] + distance * normal[1]])
+}
+
+/// Whether `x` lies strictly inside the diametral circle of a constraint edge of the face
+/// `face` or of its neighbours across its edges.
+fn encroaches(cdt: &Cdt, face: FixedFaceHandle<InnerTag>, x: P) -> bool {
+    let inside = |e: DirectedEdgeHandle<'_, Point2<f64>, (), CdtEdge<()>, ()>| {
+        let [a, b] = e.vertices().map(position);
+        e.is_constraint_edge() && dot(sub(a, x), sub(b, x)) < 0.0
+    };
+    let face = cdt.face(face);
+    face.adjacent_edges().into_iter().any(|e| {
+        inside(e)
+            || e.rev()
+                .face()
+                .as_inner()
+                .is_some_and(|n| n.adjacent_edges().into_iter().any(inside))
+    })
+}
+
+/// Refines the triangles of the areas (`in_area` of their region) to the size field by
+/// Delaunay refinement: every bad triangle (see [`split_point`]) gets a vertex at its split
+/// point, and the new triangles are checked in turn, first in first out, starting from the
+/// triangles in face order. The constraints are final, so a split point is rejected, and its
+/// triangle left as it is (to `improve`), unless it lies strictly inside a triangle of an area,
+/// outside the diametral circles of the constraint edges of that triangle and of its neighbours
+/// ([`encroaches`]). Every triangle an insertion creates holds the new vertex and lies in the
+/// region of the triangle the vertex was inserted into (flips never cross a constraint), so
+/// `region` (by face index) stays valid.
 ///
 /// Errors if the triangulation would get more than `limit` vertices: a safeguard against a
-/// refinement which does not end, never reached by the inputs seen (the caller's limit is the
-/// count of equilateral triangles of `BACKGROUND` times the smallest size over the areas).
-fn refine_background(
-    cdt: &mut ConstrainedDelaunayTriangulation<Point2<f64>>,
+/// refinement which does not end, never reached by the inputs seen (the caller's limit is four
+/// times the count of equilateral triangles of [`LONGEST`] times the smallest size over the
+/// areas, for the triangles the angle splits).
+fn refine(
+    cdt: &mut Cdt,
     region: &mut Vec<usize>,
     in_area: &dyn Fn(usize) -> bool,
     size: &Size,
     limit: usize,
 ) -> Result<(), MesherError> {
-    let position =
-        |v: spade::handles::VertexHandle<'_, Point2<f64>, (), spade::CdtEdge<()>, ()>| {
-            let p = v.position();
-            [p.x, p.y]
-        };
-    // The centroid of a face if the face is to be split, and a vertex of the face.
-    let split = |cdt: &ConstrainedDelaunayTriangulation<Point2<f64>>,
-                 face: FixedFaceHandle<InnerTag>| {
-        let vertices = cdt.face(face).vertices();
-        let p = vertices.map(position);
-        let c = [
-            (p[0][0] + p[1][0] + p[2][0]) / 3.0,
-            (p[0][1] + p[1][1] + p[2][1]) / 3.0,
-        ];
-        // The longest free edge and the longest constraint (which no insertion shortens).
-        let (mut free, mut fixed) = (0.0f64, 0.0f64);
-        for e in cdt.face(face).adjacent_edges() {
-            let [a, b] = e.vertices().map(position);
-            let length = (b[0] - a[0]).hypot(b[1] - a[1]);
-            if e.is_constraint_edge() {
-                fixed = fixed.max(length);
-            } else {
-                free = free.max(length);
-            }
-        }
-        let inside = (0..3).all(|i| orient(p[i], p[(i + 1) % 3], c) > 0.0);
-        (inside && free > fixed && free > BACKGROUND * size.at(c)).then_some((c, vertices[0].fix()))
-    };
     let mut queue: VecDeque<FixedFaceHandle<InnerTag>> = cdt
         .inner_faces()
         .map(|f| f.fix())
         .filter(|f| in_area(region[f.index()]))
         .collect();
     while let Some(face) = queue.pop_front() {
-        if cdt.num_vertices() >= limit {
-            return Err(MesherError::Triangulation(format!(
-                "the background refinement exceeds its limit of {limit} vertices"
-            )));
-        }
-        let Some((c, hint)) = split(cdt, face) else {
+        let vertices = cdt.face(face).vertices();
+        let Some(x) = split_point(vertices.map(position), size) else {
             continue;
         };
-        let r = region[face.index()];
+        let point = Point2::new(x[0], x[1]);
+        let PositionInTriangulation::OnFace(at) = cdt.locate_with_hint(point, vertices[0].fix())
+        else {
+            continue;
+        };
+        let corners = cdt.face(at).vertices().map(position);
+        let r = region[at.index()];
+        if !in_area(r)
+            || !(0..3).all(|i| orient(corners[i], corners[(i + 1) % 3], x) > 0.0)
+            || encroaches(cdt, at, x)
+        {
+            continue;
+        }
+        if cdt.num_vertices() >= limit {
+            return Err(MesherError::Triangulation(format!(
+                "the refinement exceeds its limit of {limit} vertices"
+            )));
+        }
         let v = cdt
-            .insert_with_hint(Point2::new(c[0], c[1]), hint)
+            .insert_with_hint(point, cdt.face(at).vertices()[0].fix())
             .map_err(|e| MesherError::Triangulation(format!("{e:?}")))?;
         region.resize(cdt.num_all_faces(), usize::MAX);
         let faces: Vec<FixedFaceHandle<InnerTag>> = cdt
@@ -397,8 +468,8 @@ enum Side {
 }
 
 /// The constrained Delaunay triangulation of `domain` with its boundary split to `size` and the
-/// interior refined for [`crate::adapt`]: the triangles inside the areas, each with its area tag,
-/// and the tagged sub-edges.
+/// interior refined to it: the triangles inside the areas, each with its area tag, and the tagged
+/// sub-edges.
 ///
 /// Errors: [`MesherError::SelfIntersection`] for crossing rings or chains,
 /// [`MesherError::Overlap`] for areas which overlap, [`MesherError::UntaggedBoundary`] for a
@@ -408,8 +479,8 @@ pub fn triangulate(domain: &Domain, size: &Size) -> Result<TaggedMesh, MesherErr
     triangulate_capped(domain, size, None)
 }
 
-/// [`triangulate`] with the limit of the background refinement `limit` (vertices in all) instead
-/// of the one from the areas.
+/// [`triangulate`] with the limit of the refinement `limit` (vertices in all) instead of the one
+/// from the areas.
 fn triangulate_capped(
     domain: &Domain,
     size: &Size,
@@ -628,11 +699,11 @@ fn triangulate_capped(
         }
     }
 
-    // The background for the metric: triangles of the areas longer than `BACKGROUND` times the
-    // size at their centroid get a vertex at it, until none is.
+    // The triangles of the areas refined to the size field.
     let in_area = |region: usize| polygon_of[region].is_some();
-    // At most the vertices of equilateral triangles of `BACKGROUND` times the smallest size over
-    // the areas, which bounds the refinement whatever the size field.
+    // At most four times the vertices of equilateral triangles of `LONGEST` times the smallest
+    // size over the areas (the angle criterion splits triangles which are short enough), which
+    // bounds the refinement whatever the size field.
     let area: f64 = cdt
         .inner_faces()
         .filter(|f| in_area(region[f.fix().index()]))
@@ -641,10 +712,11 @@ fn triangulate_capped(
             0.5 * orient(p[0], p[1], p[2])
         })
         .sum();
-    let side = BACKGROUND * size.min();
-    let limit = limit
-        .unwrap_or(cdt.num_vertices() + (2.0 * area / (0.25 * 3f64.sqrt() * side * side)) as usize);
-    refine_background(&mut cdt, &mut region, &in_area, size, limit)?;
+    let side = LONGEST * size.min();
+    let limit = limit.unwrap_or(
+        cdt.num_vertices() + (4.0 * 2.0 * area / (0.25 * 3f64.sqrt() * side * side)) as usize,
+    );
+    refine(&mut cdt, &mut region, &in_area, size, limit)?;
     if cdt.num_constraints() != constraints.len() {
         return Err(bad("the refinement split a constraint".to_string()));
     }
@@ -696,7 +768,7 @@ mod tests {
     use contracts::SizeField;
 
     #[test]
-    fn background_refinement_limit_is_an_error() {
+    fn refinement_limit_is_an_error() {
         let tag = |name: &str, dim| MeshTag {
             name: name.to_string(),
             value: 1,

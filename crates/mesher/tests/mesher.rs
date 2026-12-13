@@ -734,6 +734,215 @@ fn pixel_steps_are_resolved() {
     assert_quality(&q);
 }
 
+/// The domain of one area `tissue` with the ring `ring` (closed), all of it `cut`, and the
+/// uniform size `h`.
+fn single_area(ring: &[P], h: f64) -> (Domain, Size) {
+    let p = Polygons {
+        areas: vec![area("tissue", vec![ring.to_vec()])],
+        edges: vec![edge("cut", ring.to_vec())],
+    };
+    let domain = Domain::from_polygons(&p).unwrap();
+    let size = Size::new(&uniform(h), &domain).unwrap();
+    (domain, size)
+}
+
+/// The size field of the uniform size `h`.
+fn uniform(h: f64) -> SizeField {
+    SizeField {
+        min_um: h,
+        max_um: h,
+        dist_min_um: 0.0,
+        dist_max_um: 1.0,
+        walls: vec![],
+    }
+}
+
+fn orient(a: P, b: P, c: P) -> f64 {
+    let coord = |p: P| robust::Coord { x: p[0], y: p[1] };
+    robust::orient2d(coord(a), coord(b), coord(c))
+}
+
+/// Whether `x` lies inside the ring `ring` (closed) or on it, by the winding number with exact
+/// orientations against every segment.
+fn in_ring(ring: &[P], x: P) -> bool {
+    let mut winding = 0;
+    for w in ring.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let o = orient(a, b, x);
+        let between = |i: usize| a[i].min(b[i]) <= x[i] && x[i] <= a[i].max(b[i]);
+        if o == 0.0 && between(0) && between(1) {
+            return true;
+        }
+        if a[1] <= x[1] && b[1] > x[1] && o > 0.0 {
+            winding += 1;
+        } else if a[1] > x[1] && b[1] <= x[1] && o < 0.0 {
+            winding -= 1;
+        }
+    }
+    winding != 0
+}
+
+#[test]
+fn refined_triangles_resolve_the_size() {
+    // `triangulate` alone refines the triangles of the areas to the size: the longest edge of
+    // every triangle is at most the size at its centroid, unless the triangle has a constraint
+    // edge longer than that (every constraint of the fixture is tagged), which no refinement
+    // shortens, or lies next to a constraint (its centroid within the size of one), where the
+    // split point would encroach on the constraint and is not inserted. Those are still at most
+    // twice the size.
+    let (domain, size) = domain_and_size(&fixture());
+    let mesh = triangulate(&domain, &size).unwrap();
+    let mut constraints = mesh.edges.clone();
+    constraints.sort_unstable();
+    // The distance from `x` to the nearest constraint.
+    let to_constraint = |x: P| {
+        mesh.edges
+            .iter()
+            .map(|e| {
+                let (a, b) = (mesh.vertices[e[0] as usize], mesh.vertices[e[1] as usize]);
+                let d = [b[0] - a[0], b[1] - a[1]];
+                let u = ((x[0] - a[0]) * d[0] + (x[1] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]);
+                let u = u.clamp(0.0, 1.0);
+                dist(x, [a[0] + u * d[0], a[1] + u * d[1]])
+            })
+            .fold(f64::INFINITY, f64::min)
+    };
+    let (mut long, mut near) = (Vec::new(), 0);
+    for t in &mesh.triangles {
+        let p = t.map(|v| mesh.vertices[v as usize]);
+        let centroid = [
+            (p[0][0] + p[1][0] + p[2][0]) / 3.0,
+            (p[0][1] + p[1][1] + p[2][1]) / 3.0,
+        ];
+        let h = size.at(centroid);
+        let mut longest = 0.0f64;
+        let mut long_constraint = false;
+        for i in 0..3 {
+            let (u, v) = (t[i], t[(i + 1) % 3]);
+            let length = dist(p[i], p[(i + 1) % 3]);
+            longest = longest.max(length);
+            if length > h && constraints.binary_search(&[u.min(v), u.max(v)]).is_ok() {
+                long_constraint = true;
+            }
+        }
+        if longest <= h || long_constraint {
+            continue;
+        }
+        if longest <= 2.0 * h && to_constraint(centroid) <= h {
+            near += 1;
+        } else {
+            long.push((longest / h, centroid));
+        }
+    }
+    assert!(
+        long.is_empty(),
+        "{} of {} triangles longer than the size away from the constraints, the first {:?}",
+        long.len(),
+        mesh.triangles.len(),
+        long[0]
+    );
+    eprintln!(
+        "{near} of {} triangles longer than the size next to a constraint",
+        mesh.triangles.len()
+    );
+}
+
+#[test]
+fn sharp_corner_terminates() {
+    // A thin wedge 200 um long with a corner of 10 deg: the refinement ends, and splits no angle
+    // of the corner (a split one would be at most 5 deg). The boundary's split points at 10 and
+    // 20 um from the corner give the constrained triangulation a triangle of 9.7 deg, which no
+    // vertex inside improves (every point in reach encroaches on the sides).
+    let half = 5f64.to_radians();
+    let (c, s) = (200.0 * half.cos(), 200.0 * half.sin());
+    let ring = vec![[0.0, 0.0], [c, -s], [c, s], [0.0, 0.0]];
+    let (domain, size) = single_area(&ring, 10.0);
+    let mesh = triangulate(&domain, &size).unwrap();
+    let corner = mesh.vertices.iter().position(|&v| v == [0.0, 0.0]).unwrap() as u32;
+    let at_corner = mesh
+        .triangles
+        .iter()
+        .filter(|t| t.contains(&corner))
+        .count();
+    assert_eq!(at_corner, 1, "triangles at the corner");
+    let q = mesh.quality(None).unwrap();
+    assert!(
+        q.min_angle_deg >= 10.0 * 0.95,
+        "min angle {}",
+        q.min_angle_deg
+    );
+    let again = triangulate(&domain, &size).unwrap();
+    assert_eq!(hash(&mesh), hash(&again));
+}
+
+#[test]
+fn concave_notch_keeps_the_areas() {
+    // A square of 200 um with a notch 5 um wide and 100 um deep under 20 um triangles: no point
+    // is inserted outside the polygon, so the triangles cover exactly its area.
+    let ring = vec![
+        [0.0, 0.0],
+        [200.0, 0.0],
+        [200.0, 200.0],
+        [102.5, 200.0],
+        [102.5, 100.0],
+        [97.5, 100.0],
+        [97.5, 200.0],
+        [0.0, 200.0],
+        [0.0, 0.0],
+    ];
+    let (domain, size) = single_area(&ring, 20.0);
+    let mesh = triangulate(&domain, &size).unwrap();
+    let total: f64 = mesh
+        .triangles
+        .iter()
+        .map(|&t| triangle_area(&mesh, t))
+        .sum();
+    assert_rel(total, ring_area(&ring), 1e-9, "area");
+    for &v in &mesh.vertices {
+        assert!(in_ring(&ring, v), "vertex {v:?} outside the polygon");
+    }
+}
+
+#[test]
+fn tiny_island_is_meshed() {
+    // An island area of 4 by 4 um inside a square of 400 um, under 20 um triangles: the island
+    // keeps its triangles and its area.
+    let outer = vec![
+        [0.0, 0.0],
+        [400.0, 0.0],
+        [400.0, 400.0],
+        [0.0, 400.0],
+        [0.0, 0.0],
+    ];
+    let island = vec![
+        [198.0, 198.0],
+        [202.0, 198.0],
+        [202.0, 202.0],
+        [198.0, 202.0],
+        [198.0, 198.0],
+    ];
+    let p = Polygons {
+        areas: vec![
+            area("tissue", vec![outer.clone(), island.clone()]),
+            area("island", vec![island.clone()]),
+        ],
+        edges: vec![edge("cut", outer)],
+    };
+    let domain = Domain::from_polygons(&p).unwrap();
+    let size = Size::new(&uniform(20.0), &domain).unwrap();
+    let mesh = triangulate(&domain, &size).unwrap();
+    let (tissue, tag) = (tag_index(&mesh, "tissue"), tag_index(&mesh, "island"));
+    assert!(mesh.triangle_tags.contains(&tissue));
+    let area: f64 = mesh
+        .triangles
+        .iter()
+        .zip(&mesh.triangle_tags)
+        .filter(|&(_, &a)| a == tag)
+        .map(|(&t, _)| triangle_area(&mesh, t))
+        .sum();
+    assert_rel(area, 16.0, 1e-12, "island area");
+}
+
 #[test]
 fn fixture_mesh_is_stable() {
     // The fixture's mesh, bit for bit, on this target: a change of the mesher, spade, Mmg or the
