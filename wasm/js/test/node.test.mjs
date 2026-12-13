@@ -405,7 +405,7 @@ test("file_scene_is_refused_in_the_browser", async () => {
 test("trap_is_an_error", async () => {
   const m = await modules();
   const maximumPages = 1024; // 64 MiB
-  // 61 lobules (rings 4, the most) do not fit: the mesher's PETSc runs out of memory.
+  // 61 lobules (rings 4, the most) do not fit: an allocation of the 2D mesher (Rust) fails.
   await assert.rejects(
     createSimulation({
       ...m,
