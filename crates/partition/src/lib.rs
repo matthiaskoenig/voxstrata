@@ -13,8 +13,8 @@
 //!
 //! **The refinement.** A 2-way Fiduccia-Mattheyses (FM) pass on the subgraph induced by `S`
 //! follows each split; only the edges inside `S` count. A move keeps each side within
-//! `ceil(target * eps_level)` cells, with `eps_level = balance.powf(1.0 / levels)` and
-//! `levels = ceil(log2(parts))`, so that the bound `balance` holds after every level, and
+//! `ceil(target * eps_level)` cells, with `eps_level = 1 + (balance - 1) / levels` (basic IEEE
+//! operations only, so the same on every target) and `levels = ceil(log2(parts))`, and
 //! within `kx * ceil(balance * cells / parts)` cells for a side of `kx` parts: the rounding up
 //! of `ceil` at each level alone could pass the final bound (50 cells in 3 parts reach 19 cells
 //! against 18), and this cap keeps every part within it by induction. A move never leaves a
@@ -49,6 +49,8 @@ pub enum PartitionError {
     Balance(f64),
     /// An edge of the dual graph is a self-loop or names a cell `>= cells`.
     Edge { from: u32, to: u32, cells: usize },
+    /// More cells than the `u32` cell ids number: at most `u32::MAX`.
+    TooManyCells { cells: usize },
 }
 
 impl fmt::Display for PartitionError {
@@ -76,6 +78,13 @@ impl fmt::Display for PartitionError {
                     "the edge ({from}, {to}) names a cell past the {cells} cells"
                 )
             }
+            PartitionError::TooManyCells { cells } => {
+                write!(
+                    f,
+                    "{cells} cells: the cell ids are u32, at most {}",
+                    u32::MAX
+                )
+            }
         }
     }
 }
@@ -92,17 +101,14 @@ pub struct Csr {
 
 impl Csr {
     /// The graph of `cells` cells with the undirected `edges`: each edge joins its two cells
-    /// both ways, and a repeated edge counts once. Refuses a self-loop or an id `>= cells`
+    /// both ways, and a repeated edge counts once. Refuses more than `u32::MAX` cells
+    /// ([`PartitionError::TooManyCells`]; the cell ids are `u32`, and `u32::MAX` itself marks
+    /// no cell inside the partitioner) and a self-loop or an id `>= cells`
     /// ([`PartitionError::Edge`]).
-    ///
-    /// # Panics
-    ///
-    /// If `cells` exceeds `u32::MAX + 1`: the cell ids are `u32`.
     pub fn from_edges(cells: usize, edges: &[(u32, u32)]) -> Result<Csr, PartitionError> {
-        assert!(
-            cells <= u32::MAX as usize + 1,
-            "{cells} cells: the ids are u32"
-        );
+        if cells > u32::MAX as usize {
+            return Err(PartitionError::TooManyCells { cells });
+        }
         for &(from, to) in edges {
             if from == to || from as usize >= cells || to as usize >= cells {
                 return Err(PartitionError::Edge { from, to, cells });
@@ -186,10 +192,10 @@ pub fn partition<const D: usize>(
     if parts > cells {
         return Err(PartitionError::TooManyParts { parts, cells });
     }
-    // ceil(log2(parts)), at least 1 so that the exponent stays finite.
+    // ceil(log2(parts)), at least 1 so that the division stays finite.
     let levels = parts.next_power_of_two().trailing_zeros().max(1);
     let limits = rcb::Limits {
-        eps_level: balance.powf(1.0 / f64::from(levels)),
+        eps_level: 1.0 + (balance - 1.0) / f64::from(levels),
         part_cap: (balance * cells as f64 / parts as f64).ceil() as usize,
     };
     Ok(rcb::bisect(centroids, adjacency, parts, limits))

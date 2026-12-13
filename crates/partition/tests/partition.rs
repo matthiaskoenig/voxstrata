@@ -266,3 +266,12 @@ fn csr_symmetrizes_sorts_and_drops_duplicates() {
     assert_eq!(csr.neighbors(2), &[0]);
     assert_eq!(csr.neighbors(3), &[1]);
 }
+
+#[test]
+#[cfg(target_pointer_width = "64")]
+fn csr_refuses_more_cells_than_u32_ids() {
+    let cells = u32::MAX as usize + 1;
+    let err = Csr::from_edges(cells, &[]).unwrap_err();
+    assert_eq!(err, PartitionError::TooManyCells { cells });
+    assert!(Csr::from_edges(0, &[]).is_ok());
+}
