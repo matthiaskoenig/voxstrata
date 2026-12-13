@@ -1,24 +1,33 @@
 # Our 2D mesher against Mmg
 
-Status: 2026-12-13, voxstrata branch `feat/own-mesher`, phase 1 of the own mesher, tasks 3 and
-3b. `mesher::generate` now meshes a 2D domain with our own size-driven Delaunay refinement
-(`triangulate`) and local improvement (`improve`), without Mmg. This page measures it against the
-Mmg mesher that ships on `main`, before Mmg leaves the 2D mesher.
+Status: 2026-12-13, voxstrata branch `feat/own-mesher`, phase 1 of the own mesher, tasks 3 and 3b
+and the final fix wave. `mesher::generate` now meshes a 2D domain with our own size-driven Delaunay
+refinement (`triangulate`) and local improvement (`improve`), without Mmg. This page measures it
+against the Mmg mesher that ships on `main`, before Mmg leaves the 2D mesher.
 
 - **Task 3** (commits `f288f5ed` and `94eb6c63`) took Mmg out of `generate`. Its meshes passed
   every gate, but had 20 to 27 % more vertices than `main`'s and a mean SICN of 0.85. Its rows
   are kept below as "before".
 - **Task 3b** (commit `49e4bb7d`, its module split `967920e5` and fix round `07ea4119`) brings
   them to Mmg's density and shape. The `improve` of task 3b collapses the shortest edges first,
-  both ends to the midpoint where both are free, and smooths every free vertex. Its rows are the
-  final mesher.
+  both ends to the midpoint where both are free, and smooths every free vertex. Its rows are
+  kept below as "task 3b".
+- **The final fix wave** (commit `9b343e2f`) makes the 2D path independent of the platform's
+  libm, so that the browser build meshes as the native build does, bit for bit. glibc and
+  wasi-libc round `tan`, `atan2`, `hypot`, `sin` and `cos` differently: the browser build meshed
+  the lobule into 6040 triangles where the native build made 6006. The refinement now decides by
+  dot products against literal constants, lengths are correctly rounded square roots, and the
+  remaining arc tangents, sines and cosines come from the pure Rust `libm` crate. The bounds are
+  unchanged and the meshes change slightly. Its rows are the final mesher.
 
-Measured on hu-gpu: AMD EPYC 7763, 2 x 64 cores, 2 TB, shared with other users. The load average
-was between 1 and 33 during the runs (1 to 3 during the final speed run), against 256 logical
-CPUs. Every measurement ran under `nice -n 10`, pinned to the CPUs 64-79 (meshing) or 64-71 (the
-FEM runs). PETSc is the shared `native-check` build of `main`, with Mmg 5.8.0, for both meshers.
+Measured on hu-gpu: AMD EPYC 7763, 2 x 64 cores, 2 TB, shared with other users. The load average was
+between 1 and 33 during the runs of tasks 3 and 3b (1 to 3 during their final speed run) and between
+34 and 254 during those of the fix wave, against 256 logical CPUs. Every measurement ran under
+`nice -n 10`, pinned to the CPUs 64-79 (meshing) or 64-71 (the FEM runs). PETSc is the shared
+`native-check` build of `main`, with Mmg 5.8.0, for both meshers.
 
-Verdict: **passes**, with the task 3b targets met on every scene.
+Verdict: **passes**, with the task 3b targets met on every scene. The speed of the final mesher
+against `main` is to be measured again on a quiet machine (see Speed below).
 
 - **Bounds.** Every bound test passes with its bounds unchanged:
   - `tests/mesher.rs` and `tests/lobules.rs`, with `quality_bound`,
@@ -26,17 +35,25 @@ Verdict: **passes**, with the task 3b targets met on every scene.
     `lobule_meshes`;
   - the heavy quality sweeps (rings 0 to 4, the radius limits) and `scale`;
   - `slide_field_examples_mesh` on the three real slide fields.
-- **Speed.** Ours is faster than the shipped mesher, `main`'s `mesher::generate`, on every 2D
-  scene: 0.61 to 0.94 times its time in the final run, 0.61 to 0.95 over three more alternating
-  runs. End to end, `voxstrata mesh` is 2 to 7 % faster.
+- **Speed.** Task 3b's mesher is faster than the shipped mesher, `main`'s `mesher::generate`, on
+  every 2D scene: 0.61 to 0.94 times its time in the final run, 0.61 to 0.95 over three more
+  alternating runs. End to end, `voxstrata mesh` is 2 to 7 % faster. The fix wave's mesher
+  takes 0.95 to 0.98 times task 3b's CPU time. Against `main` it could be timed only on a busy
+  machine (load 34 and more), where it took 0.77 to 1.41 times `main`'s time, and 1.37 to 1.41
+  on `ring1`. The speed gate is to be measured again on a quiet machine; see [Speed](#speed).
 - **FEM.** All 16 totals of the run summary of the 2D lobule `spt_flow`, cut to 600 s, lie
-  within the spread of two Mmg meshes of neighbouring sizes plus 0.5 percentage points. Two need
-  the 0.5 points, by the call below: P at 600 s, as the field (0.243 % against a spread of
-  0.143 %) and as what the cells hold (0.065 % against 0.064 %).
+  within the spread of two Mmg meshes of neighbouring sizes plus 0.5 percentage points. One
+  needs the 0.5 points, by the call below: P at 600 s, as the field (0.212 % against a spread of
+  0.143 %).
 - **Density and shape (task 3b targets).**
   - Our meshes have 0.99 to 1.02 times `main`'s vertices (target: at most 1.05).
   - Their mean SICN is 0.94 to 0.95, against 0.94 to 0.96 for `main` (target: at least 0.92).
-  - The smallest angle is 22.6 to 23.9 degrees and the smallest SICN 0.49 to 0.58.
+  - The smallest angle is 22.6 to 25.2 degrees and the smallest SICN 0.49 to 0.58.
+  - The largest angle is 120.9 to 131.3 degrees, against 101.2 to 130.4 for `main`: our meshes
+    have more angles over 90 degrees (the histograms under [The meshes](#the-meshes)).
+- **The same meshes in the browser build.** `wasm_meshes_2d_as_native`
+  (`wasm/host/tests/agreement.rs`) meshes the lobule and its first ring in `voxstrata.wasm` and
+  finds the native meshes, bit for bit, with the same quality.
 
 ## Calls in this measurement
 
@@ -46,7 +63,8 @@ Verdict: **passes**, with the task 3b targets met on every scene.
   Against an allowance of 0.5 points, that counts as near zero, so the allowance applies to all
   rows.
   - Task 3's mesh needed it on two rows: P at 300 s, as the field and as what the cells hold.
-  - The final mesh needs it on two rows: P at 600 s, as the field and as what the cells hold.
+  - Task 3b's mesh needed it on two rows: P at 600 s, as the field and as what the cells hold.
+  - The final mesh needs it on one row: P at 600 s, as the field.
 - **Ratios are of the rounded columns.** Every speed and vertex ratio in the tables is the
   quotient of the two numbers as they are printed beside it. The FEM percentages are not: they
   come from the unrounded totals of the run summaries.
@@ -81,11 +99,20 @@ The meshers differ in their input and their improvement:
   <scene.json>...`.
   - It builds the domain and the size field of each scene with `mesh::plane_domain`, the
     function `voxstrata` meshes from.
-  - It runs both meshers 5 times each, alternating, in one process.
+  - It runs each mesher 5 times, alternating, in one process (since b9c36dc9 ours alone).
   - It prints the median of the 5 times, and asserts that the 5 meshes of each are identical.
-- **main:** a throwaway example in the checkout of `main`, not committed, kept on hu-gpu as
-  `~/slidesim-work/mesher-fem/main_generate_tmp.rs`. It builds the domain and size field as
-  `main`'s `mesh_serial` does and gives the median of 5 runs of `main`'s `mesher::generate`.
+- **main:** a throwaway example, not committed to either branch, kept on hu-gpu as
+  `~/slidesim-work/mesher-fem/main_generate_tmp.rs` and listed in full under
+  [main's timing example](#mains-timing-example). It is built as
+  `crates/mesher/examples/main_generate_tmp.rs` in a checkout of `main` at b548952e, against the
+  shared `native-check` build of `main` (PETSc with Mmg 5.8.0). For each scene it builds the
+  domain and the size field as `main`'s `mesh_serial` does (`Domain::from_polygons` and
+  `Size::new` for polygons, `lobule_domain` and `lobule_size` for lobules), calls `main`'s
+  `mesher::generate(&petsc, &domain, &size)` 5 times and prints the median time, the quality
+  `generate` returns, and the largest angle and the angle histogram of the last mesh, computed
+  as `mesh2d_compare` computes them.
+- **Angles:** `mesh2d_compare` and `main`'s example give the largest angle of the mesh and the
+  histogram of all its angles, three per triangle, in bins of 10 degrees.
 - **End to end:** `voxstrata mesh <scene> --out <dir>` with each build. This is the median of 5
   wall times, including PETSc's start, the quality and the files written.
 
@@ -115,7 +142,8 @@ The runs, each on 8 processes with 1 thread (`mpiexec -n 8 voxstrata run ... --t
 | --- | --- | --- | --- |
 | Mmg shipped | `main` (b548952e), a separate checkout | 5 / 20 um | 3093 vertices, 5902 triangles |
 | Mmg x1.25 | `main` (b548952e) | 6.25 / 25 um | 2400 vertices, 4559 triangles |
-| ours, final | this branch | 5 / 20 um | 3145 vertices, 6006 triangles |
+| ours, final | this branch after the fix wave | 5 / 20 um | 3153 vertices, 6022 triangles |
+| ours, task 3b | this branch at `07ea4119` | 5 / 20 um | 3145 vertices, 6006 triangles |
 | ours, task 3 | this branch at `94eb6c63` | 5 / 20 um | 3857 vertices, 7430 triangles |
 
 `main` differs from this branch's base only in version numbers and the viewer, so the runs differ
@@ -132,7 +160,34 @@ pressure tags, and what the cells exchange and hold, at every output time after 
 
 ## Speed
 
-The final mesher:
+After the fix wave, hu-gpu was never quiet: every one of its CPUs was busy with other users'
+work (load 34 to 254). Two measurements:
+
+- **CPU time against task 3b.** `mesh2d_compare` at b9c36dc9 (task 3b's mesher, the base of the
+  fix wave) and after the fix wave, 4 alternating runs of each per scene, under `/usr/bin/time`.
+  The fix wave takes 0.950 to 0.978 times the user CPU time of task 3b (the ratio of the
+  medians): `prism2d` 0.950, `500mg_m1` 0.956, `000mg_m1` 0.962, `ring1` 0.972, `281mg_m1` 0.977,
+  `lobules/scene.json` 0.978. The refinement no longer calls `tan` and `atan2`, and lengths no
+  longer call `hypot`.
+- **Wall time against `main`.** Three alternating rounds of `main`'s example and
+  `mesh2d_compare` (`main` first), each the median of 5. Rounds 1 and 2 ran at a load of 34 to
+  36; round 3, while the load rose to 178, is left out.
+
+| scene | ours, round 1 (s) | main, round 1 (s) | ours / main | ours, round 2 (s) | main, round 2 (s) | ours / main |
+| --- | --- | --- | --- | --- | --- | --- |
+| `lobules/scene.json` | 0.2587 | 0.2564 | 1.01 | 0.2548 | 0.2578 | 0.99 |
+| `lobules/ring1.scene.json` | 2.8538 | 2.0177 | 1.41 | 2.7709 | 2.0266 | 1.37 |
+| `slide_fields/000mg_m1/scene.json` | 0.2314 | 0.2701 | 0.86 | 0.2358 | 0.2698 | 0.87 |
+| `slide_fields/281mg_m1/scene.json` | 0.7535 | 0.7264 | 1.04 | 0.7335 | 0.7278 | 1.01 |
+| `slide_fields/500mg_m1/scene.json` | 1.0762 | 0.9972 | 1.08 | 1.0365 | 0.9909 | 1.05 |
+| `lobules3d/prism2d.scene.json` | 0.0388 | 0.0507 | 0.77 | 0.0390 | 0.0504 | 0.77 |
+
+- **The busy machine slows ours more than `main`.** On `ring1` ours took 2.77 to 2.85 s, against
+  1.55 s in task 3b's run at a load of 1 to 3; `main` took 2.02 to 2.03 s, against 1.74 s. The
+  CPU time above shows that the fix wave did not cause it. Until the speed gate is measured
+  again on a quiet machine, the ratios below stand for task 3b's mesher only.
+
+Task 3b (load 1 to 3):
 
 | scene | ours (s) | main (s) | ours / main | mmg line (s) | end to end, ours (s) | end to end, main (s) | end to end, ours / main |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -154,7 +209,7 @@ Before (task 3):
 | `slide_fields/500mg_m1/scene.json` | 0.781 | 0.903 | 0.86 | 1.666 | 2.380 | 2.424 |
 | `lobules3d/prism2d.scene.json` | 0.023 | 0.044 | 0.52 | 0.077 | 0.943 | 0.980 |
 
-- **Ours is faster than `main` on every scene, in the mesher and end to end.**
+- **Task 3b's mesher is faster than `main` on every scene, in the mesher and end to end.**
   - The closest scene is `500mg_m1`, at 0.94. Three more alternating runs of both binaries
     (`main` first, load 1 to 3) gave 0.94 to 0.95 there, 0.88 to 0.90 on `ring1` and
     `281mg_m1`, and 0.61 to 0.71 on the others (ratios of the medians as measured).
@@ -182,7 +237,59 @@ Before (task 3):
 
 ## The meshes
 
-The final mesher:
+The final mesher, after the fix wave (load 128 to 174):
+
+| scene | mesher | vertices | triangles | min angle (deg) | max angle (deg) | min SICN | mean SICN | edge ratio |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `lobules/scene.json` | ours | 3153 | 6022 | 25.20 | 123.56 | 0.558 | 0.952 | 0.592 to 1.414 |
+| `lobules/scene.json` | main | 3093 | 5902 | 25.46 | 108.19 | 0.641 | 0.960 | 0.510 to 1.582 |
+| `lobules/ring1.scene.json` | ours | 21493 | 41748 | 23.60 | 123.65 | 0.560 | 0.953 | 0.520 to 1.414 |
+| `lobules/ring1.scene.json` | main | 21166 | 41094 | 24.29 | 111.19 | 0.609 | 0.961 | 0.520 to 1.534 |
+| `slide_fields/000mg_m1/scene.json` | ours | 3274 | 6196 | 23.81 | 120.88 | 0.584 | 0.950 | 0.555 to 1.414 |
+| `slide_fields/000mg_m1/scene.json` | main | 3229 | 6106 | 23.24 | 125.28 | 0.547 | 0.955 | 0.463 to 1.533 |
+| `slide_fields/281mg_m1/scene.json` | ours | 7194 | 13763 | 23.16 | 131.26 | 0.490 | 0.945 | 0.426 to 1.539 |
+| `slide_fields/281mg_m1/scene.json` | main | 7208 | 13791 | 23.03 | 130.39 | 0.498 | 0.948 | 0.426 to 1.628 |
+| `slide_fields/500mg_m1/scene.json` | ours | 8946 | 17145 | 22.62 | 125.33 | 0.542 | 0.943 | 0.405 to 1.463 |
+| `slide_fields/500mg_m1/scene.json` | main | 8961 | 17175 | 22.44 | 125.29 | 0.541 | 0.944 | 0.405 to 1.671 |
+| `lobules3d/prism2d.scene.json` | ours | 671 | 1224 | 23.31 | 129.45 | 0.503 | 0.953 | 0.570 to 1.411 |
+| `lobules3d/prism2d.scene.json` | main | 678 | 1238 | 24.73 | 101.17 | 0.649 | 0.956 | 0.494 to 1.485 |
+
+| scene | vertices ours / main | mean SICN, ours | mean SICN, main |
+| --- | --- | --- | --- |
+| `lobules/scene.json` | 3153/3093 = 1.02 | 0.952 | 0.960 |
+| `lobules/ring1.scene.json` | 21493/21166 = 1.02 | 0.953 | 0.961 |
+| `slide_fields/000mg_m1/scene.json` | 3274/3229 = 1.01 | 0.950 | 0.955 |
+| `slide_fields/281mg_m1/scene.json` | 7194/7208 = 1.00 | 0.945 | 0.948 |
+| `slide_fields/500mg_m1/scene.json` | 8946/8961 = 1.00 | 0.943 | 0.944 |
+| `lobules3d/prism2d.scene.json` | 671/678 = 0.99 | 0.953 | 0.956 |
+
+The angles of the final meshes, three per triangle, counted in bins of 10 degrees (no angle is
+under 20 or over 140 degrees):
+
+| scene | mesher | angles | 20-30 | 30-40 | 40-50 | 50-60 | 60-70 | 70-80 | 80-90 | 90-100 | 100-110 | 110-120 | 120-130 | 130-140 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `lobules/scene.json` | ours | 18066 | 16 | 404 | 3012 | 6171 | 5217 | 2328 | 692 | 173 | 44 | 8 | 1 | 0 |
+| `lobules/scene.json` | main | 17706 | 8 | 130 | 2919 | 6374 | 5120 | 2612 | 504 | 33 | 6 | 0 | 0 | 0 |
+| `lobules/ring1.scene.json` | ours | 125244 | 85 | 2581 | 20855 | 43301 | 35926 | 16330 | 4670 | 1135 | 312 | 47 | 2 | 0 |
+| `lobules/ring1.scene.json` | main | 123282 | 16 | 777 | 20313 | 44298 | 36190 | 18108 | 3292 | 270 | 17 | 1 | 0 | 0 |
+| `slide_fields/000mg_m1/scene.json` | ours | 18588 | 20 | 456 | 3223 | 6183 | 5272 | 2454 | 714 | 200 | 58 | 6 | 2 | 0 |
+| `slide_fields/000mg_m1/scene.json` | main | 18318 | 20 | 268 | 3174 | 6371 | 4978 | 2799 | 588 | 89 | 30 | 0 | 1 | 0 |
+| `slide_fields/281mg_m1/scene.json` | ours | 41289 | 97 | 1344 | 7109 | 13547 | 11254 | 5426 | 1763 | 530 | 161 | 48 | 9 | 1 |
+| `slide_fields/281mg_m1/scene.json` | main | 41373 | 84 | 1032 | 7250 | 13571 | 11297 | 6007 | 1720 | 330 | 61 | 15 | 5 | 1 |
+| `slide_fields/500mg_m1/scene.json` | ours | 51435 | 173 | 1788 | 8834 | 16794 | 13816 | 6729 | 2238 | 750 | 233 | 64 | 16 | 0 |
+| `slide_fields/500mg_m1/scene.json` | main | 51525 | 192 | 1549 | 9106 | 16475 | 13712 | 7564 | 2218 | 537 | 138 | 31 | 3 | 0 |
+| `lobules3d/prism2d.scene.json` | ours | 3672 | 8 | 75 | 582 | 1296 | 1075 | 459 | 131 | 31 | 9 | 4 | 2 | 0 |
+| `lobules3d/prism2d.scene.json` | main | 3714 | 3 | 54 | 620 | 1287 | 1091 | 519 | 116 | 22 | 2 | 0 | 0 | 0 |
+
+- **The fix wave changes the meshes slightly.** The vertices change by at most 0.5 % (668 to 671
+  on `prism2d`, 3145 to 3153 on `lobules/scene.json`), the mean SICN by at most 0.001, and every
+  target still holds.
+- **Our angles spread wider.** Both meshers have 60 to 65 % of their angles between 50 and 70
+  degrees. Ours have 1.2 to 3.3 times `main`'s angles between 30 and 40 degrees and 1.5 to 5.8
+  times its angles over 90 degrees. Our largest angle is 12 to 28 degrees larger than `main`'s on
+  the lobules and the prism; on the real slide fields both meshers reach 120 to 131 degrees.
+
+Task 3b:
 
 | scene | mesher | vertices | triangles | min angle (deg) | min SICN | mean SICN | edge ratio |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -257,7 +364,28 @@ Before (task 3):
 
 ## The FEM spread
 
-The final mesher:
+The final mesher, after the fix wave:
+
+| total | ours | Mmg shipped | Mmg x1.25 | spread (%) | difference (%) | allowed (%) | pass |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| P total_mass, 300 s | 8994.4 | 8994.82 | 9001.97 | 0.079 | 0.005 | 0.579 | yes |
+| P total_mass, 600 s | 1058.32 | 1056.08 | 1057.59 | 0.143 | 0.212 | 0.643 | yes |
+| S total_mass, 300 s | 161437 | 161437 | 161444 | 0.004 | 0.000 | 0.504 | yes |
+| S total_mass, 600 s | 169320 | 169323 | 169335 | 0.007 | 0.002 | 0.507 | yes |
+| perfusion flow central_wall | -5931.64 | -5931.38 | -5928.93 | 0.041 | 0.004 | 0.541 | yes |
+| perfusion flow portal_wall | 5931.64 | 5931.38 | 5928.93 | 0.041 | 0.004 | 0.541 | yes |
+| cells exchanged P, 300 s | 1.4358e+06 | 1.43579e+06 | 1.43587e+06 | 0.005 | 0.000 | 0.505 | yes |
+| cells exchanged P, 600 s | 1.65498e+06 | 1.65497e+06 | 1.65508e+06 | 0.007 | 0.001 | 0.507 | yes |
+| cells exchanged S, 300 s | -2.39116e+06 | -2.39116e+06 | -2.39131e+06 | 0.006 | 0.000 | 0.506 | yes |
+| cells exchanged S, 600 s | -2.60041e+06 | -2.6004e+06 | -2.60058e+06 | 0.007 | 0.000 | 0.507 | yes |
+| cells amounts P, 300 s | 52100.3 | 52103 | 52144.2 | 0.079 | 0.005 | 0.579 | yes |
+| cells amounts P, 600 s | 8445.35 | 8441.11 | 8446.55 | 0.064 | 0.050 | 0.564 | yes |
+| cells amounts S, 300 s | 903261 | 903259 | 903295 | 0.004 | 0.000 | 0.504 | yes |
+| cells amounts S, 600 s | 936986 | 936988 | 937054 | 0.007 | 0.000 | 0.507 | yes |
+| cells amounts T, 300 s | 1.19195e+06 | 1.19195e+06 | 1.19203e+06 | 0.007 | 0.000 | 0.507 | yes |
+| cells amounts T, 600 s | 1.29829e+06 | 1.29828e+06 | 1.29837e+06 | 0.007 | 0.001 | 0.507 | yes |
+
+Task 3b:
 
 | total | ours | Mmg shipped | Mmg x1.25 | spread (%) | difference (%) | allowed (%) | pass |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -302,9 +430,12 @@ Before (task 3):
 The units are those of `summary.json`: masses in mM um^2, flows in um^2/s, and the cell amounts
 as the model reports them.
 
-- **The final mesh: 14 of the 16 differences are within the bare spread.** The other two are
-  both P at 600 s, and they exceed the spread by 0.100 and 0.001 points, about 20 % and 0.2 % of
-  the 0.5-point allowance:
+- **The final mesh: 15 of the 16 differences are within the bare spread.** The other is P at
+  600 s as the field: 0.212 % against a spread of 0.143 %, 0.069 points over it, about 14 % of
+  the 0.5-point allowance.
+- **Task 3b's mesh: 14 of the 16 were within the bare spread.** The other two were both P at
+  600 s, and they exceeded the spread by 0.100 and 0.001 points, about 20 % and 0.2 % of the
+  0.5-point allowance:
   - the field: 0.243 % against a spread of 0.143 %;
   - what the cells hold: 0.065 % against a spread of 0.064 %.
 - **Task 3's mesh: 14 of the 16 were within the spread alone.** The other two were both P at
@@ -332,7 +463,93 @@ The other scripts live in `~/slidesim-work/mesher-fem/` on hu-gpu:
 - `speed.sh` runs this example, `main`'s `generate` (the throwaway example, built in the checkout
   of `main`) and `voxstrata mesh` with both builds.
 - `run.sh` runs the copies of the study with the `main` build and with task 3's build.
-- `run-3b1.sh` reruns ours with the final build.
+- `run-3b1.sh` reruns ours with task 3b's build.
+- The fix wave: `angles.sh` builds and runs this example and `main`'s (copied into the checkout
+  of `main` for the build and removed after it) for the meshes and the angles; `speed-fw.sh`
+  alternates the two for the times; `cpu-ab.sh` alternates this example at b9c36dc9 and after
+  the fix wave under `/usr/bin/time`; `run-fw.sh` reruns ours in the FEM study with the final
+  build, and `fem.py` computes the FEM table from the `summary.json` files.
 
 Each run goes through `scripts/lib/proc.sh`'s `run_sim`. The FEM tables come from the
 `summary.json` files.
+
+### main's timing example
+
+`crates/mesher/examples/main_generate_tmp.rs` in a checkout of `main` at b548952e, built with
+`cargo build --release -p mesher --example main_generate_tmp` against the shared `native-check`
+build of `main` and run as `main_generate_tmp <scene.json>...` from the checkout's root:
+
+```rust
+//! Throwaway (not committed): main's mesher::generate per 2D scene, the median of 5 times, with
+//! the quality, the largest angle and the angle histogram of mesh2d_compare.
+use std::time::Instant;
+
+use contracts::{MeshSource, Polygons, Scene};
+
+const BINS: usize = 18;
+
+fn angles(mesh: &mesher::TaggedMesh) -> (f64, [usize; BINS]) {
+    let mut max = 0.0_f64;
+    let mut histogram = [0; BINS];
+    for t in &mesh.triangles {
+        let p = t.map(|v| mesh.vertices[v as usize]);
+        for i in 0..3 {
+            let (a, b, c) = (p[i], p[(i + 1) % 3], p[(i + 2) % 3]);
+            let (u, v) = ([b[0] - a[0], b[1] - a[1]], [c[0] - a[0], c[1] - a[1]]);
+            let cross = (u[0] * v[1] - u[1] * v[0]).abs();
+            let angle = cross.atan2(u[0] * v[0] + u[1] * v[1]).to_degrees();
+            max = max.max(angle);
+            histogram[((angle / 10.0) as usize).min(BINS - 1)] += 1;
+        }
+    }
+    (max, histogram)
+}
+
+fn main() {
+    let petsc = petsc::Petsc::init(&[]).unwrap();
+    for path in std::env::args().skip(1) {
+        let scene = Scene::load(&path).unwrap();
+        let (domain, size) = match &scene.mesh {
+            MeshSource::Polygons { path: p, size } if scene.dimension == 2 => {
+                let polygons = Polygons::load(p).unwrap();
+                let domain = mesher::Domain::from_polygons(&polygons).unwrap();
+                let size = mesher::Size::new(size, &domain).unwrap();
+                (domain, size)
+            }
+            MeshSource::Lobules(spec) if scene.dimension == 2 => {
+                let l = lobules::Lobules::new(spec).unwrap();
+                (mesher::lobule_domain(&l), mesher::lobule_size(&l))
+            }
+            _ => {
+                eprintln!("{path}: skipped");
+                continue;
+            }
+        };
+        let mut seconds = Vec::new();
+        let mut last = None;
+        for _ in 0..5 {
+            let t = Instant::now();
+            let (mesh, quality) = mesher::generate(&petsc, &domain, &size).unwrap();
+            seconds.push(t.elapsed().as_secs_f64());
+            last = Some((mesh, quality));
+        }
+        seconds.sort_by(f64::total_cmp);
+        let (mesh, q) = last.unwrap();
+        let (max_angle, histogram) = angles(&mesh);
+        println!(
+            "{{\"scene\":\"{path}\",\"mesher\":\"main\",\"vertices\":{},\"triangles\":{},\
+             \"min_angle_deg\":{},\"max_angle_deg\":{},\"angle_histogram\":{:?},\
+             \"min_sicn\":{},\"mean_sicn\":{},\"edge_ratio\":{:?},\"seconds\":{}}}",
+            q.vertices,
+            q.triangles,
+            q.min_angle_deg,
+            max_angle,
+            histogram,
+            q.min_sicn,
+            q.mean_sicn,
+            q.edge_ratio.unwrap(),
+            seconds[2]
+        );
+    }
+}
+```
