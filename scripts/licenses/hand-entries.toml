@@ -105,11 +105,30 @@ libclang_rt.builtins.a, linked statically."""
 name = "Rust standard library"
 version = "1.100.0"
 pin = "rust-toolchain.toml:toolchain.channel"
-license = "MIT OR Apache-2.0"
-uses = ["MIT"]
+license = "(MIT OR Apache-2.0) AND Unicode-3.0 AND Apache-2.0 WITH LLVM-exception"
+uses = ["MIT", "Unicode-3.0", "Apache-2.0 WITH LLVM-exception"]
 source = "https://github.com/rust-lang/rust"
-texts = ["Rust-LICENSE-MIT.txt", "Rust-COPYRIGHT.txt"]
+texts = [
+  "Rust-LICENSE-MIT.txt",
+  "Rust-COPYRIGHT.txt",
+  "Rust-COPYRIGHT-library.txt",
+  "Rust-licenses-Apache-2.0.txt",
+  "Rust-licenses-MIT.txt",
+  "Rust-licenses-Unicode-3.0.txt",
+  "Rust-licenses-LLVM-exception.txt",
+  "Rust-licenses-BSD-2-Clause.txt",
+]
 about = """
-core, alloc and std of the toolchain of rust-toolchain.toml, compiled into voxstrata.wasm \
-(wasm32-wasip1) and into sbmlsim-core's compiler.wasm and mathlib.wasm (wasm32-unknown-unknown, \
-built with the same toolchain); used under its MIT option."""
+core, alloc and std of the toolchain of rust-toolchain.toml with the crates they are built \
+from, compiled into voxstrata.wasm (wasm32-wasip1) and into sbmlsim-core's compiler.wasm and \
+mathlib.wasm (wasm32-unknown-unknown, built with the same toolchain). The Rust standard library \
+is used under its MIT option; its in-tree files under other licenses which each module holds are \
+the Unicode tables of core (Unicode-3.0) and compiler_builtins (Apache-2.0 WITH LLVM-exception). \
+Rust-COPYRIGHT-library.txt is the toolchain's COPYRIGHT-library.html (share/doc/rust) as text: \
+the notices of every in-tree file and every out-of-tree crate of the standard library on all of \
+its targets, with their texts verbatim, among them the crates the modules hold (hashbrown, \
+cfg-if, rustc-demangle and compiler_builtins in each; libc and wasip1 in voxstrata.wasm; \
+dlmalloc, the allocator, in compiler.wasm and mathlib.wasm), each used under its MIT option. The \
+Rust-licenses-*.txt are the texts of share/doc/rust/licenses which its in-tree files name. \
+notices.sh --check holds them to the toolchain of rust-toolchain.toml (notices.sh \
+--vendor-rust-notices vendors them again)."""

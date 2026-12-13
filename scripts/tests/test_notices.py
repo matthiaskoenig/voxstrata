@@ -255,6 +255,94 @@ def crates_of(part: str) -> set[tuple[str, str]]:
     return set(re.findall(r"^- (\S+) (\S+): ", listing, re.MULTILINE))
 
 
+def listing(*crates: tuple[str, str, list[str | None]]) -> dict:
+    """cargo-about's JSON for crates (name, version, the source paths of their texts)."""
+    licenses = [
+        {
+            "id": "MIT",
+            "source_path": path,
+            "used_by": [{"crate": {"name": name, "version": version}}],
+        }
+        for name, version, paths in crates
+        for path in paths
+    ]
+    return {
+        "crates": [{"package": {"name": n, "version": v}} for n, v, _ in crates],
+        "licenses": licenses,
+    }
+
+
+def test_check_crates_takes_each_crates_own_texts():
+    notices = notices_module()
+    registry = "/home/u/.cargo/registry/src/index.crates.io-0/anyhow-1.0.0/LICENSE-MIT"
+    vendored = str(ROOT / "scripts" / "licenses" / "texts" / "rstar-LICENSE-MIT.txt")
+    # A scanned text (absolute, in the package), a clarified one (relative to the crate) and a
+    # vendored one (scripts/licenses/texts) pass.
+    assert (
+        notices.check_crates(
+            listing(
+                ("anyhow", "1.0.0", [registry]),
+                ("schemars", "1.2.3", ["LICENSE"]),
+                ("rstar", "0.14.0", [vendored]),
+            )
+        )
+        == 3
+    )
+    cases = {
+        "no text": (
+            listing(("anyhow", "1.0.0", [])),
+            "anyhow 1.0.0: no license text",
+        ),
+        "canonical text": (
+            listing(("anyhow", "1.0.0", [None])),
+            (
+                "anyhow 1.0.0: no license file of its own (cargo-about's canonical text); "
+                "clarify it in about.toml"
+            ),
+        ),
+        # schemars is clarified in about.toml: a scanned text means the clarification failed.
+        "clarification": (
+            listing(("schemars", "1.2.3", [registry.replace("anyhow", "schemars")])),
+            (
+                "schemars 1.2.3: its clarification in about.toml does not apply (a changed file or "
+                "a new version): cargo-about scanned the crate instead"
+            ),
+        ),
+    }
+    for case, (crates, message) in cases.items():
+        with pytest.raises(notices.Failed) as failed:
+            notices.check_crates(crates)
+        assert str(failed.value) == message, case
+
+
+@needs_cargo_about
+def test_stale_notices_of_the_rust_standard_library_fail(tmp_path):
+    # The tree's crates are the repository's; its vendored COPYRIGHT-library is not the toolchain's.
+    root = tree(tmp_path)
+    for name in ["crates", "Cargo.toml", "Cargo.lock", "LICENSE"]:
+        (root / name).symlink_to(ROOT / name)
+    text = root / "scripts" / "licenses" / "texts" / "Rust-COPYRIGHT-library.txt"
+    text.write_text(text.read_text() + "a line of another toolchain\n")
+    result = run(root, "--check")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert (
+        "scripts/licenses/texts/Rust-COPYRIGHT-library.txt: not the notices of the Rust "
+        "toolchain"
+    ) in result.stderr
+    assert "notices.sh --vendor-rust-notices" in result.stderr
+    # Vendored again, they pass.
+    result = run(root, "--vendor-rust-notices")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (
+        text.read_bytes()
+        == (
+            ROOT / "scripts" / "licenses" / "texts" / "Rust-COPYRIGHT-library.txt"
+        ).read_bytes()
+    )
+    result = run(root, "--check")
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 @needs_cargo_about
 def test_a_package_license_other_than_the_notices_fails(tmp_path):
     # The tree's crates are the repository's; its package.json names Zlib no more and GPL-2.0-only.
@@ -360,6 +448,21 @@ def test_the_notice_is_deterministic_and_whole(tmp_path):
     assert {name for name, _ in crates_of(mathlib)} == {"sbmlsim-mathlib", "libm"}
     assert "Copyright (c) 1999-2022, Arm Limited." in mathlib
     assert "Apache License" in compiler
+    # The Rust standard library's own crates, in part 2 with their notices: dlmalloc, the
+    # allocator of compiler.wasm and mathlib.wasm (wasm32-unknown-unknown), wasip1 and libc of
+    # voxstrata.wasm (wasm32-wasip1), and hashbrown of every module.
+    std = next(entry for entry in ENTRIES if entry["name"] == "Rust standard library")
+    rust = between(part2, f"\nRust standard library {std['version']}: ")
+    for crate in [
+        "dlmalloc",
+        "wasip1",
+        "libc",
+        "hashbrown",
+        "rustc-demangle",
+        "cfg-if",
+    ]:
+        assert re.search(rf"^📦 {crate}-\d", rust, re.MULTILINE), crate
+    assert "--- LICENSE-MIT ---" in between(rust, "📦 dlmalloc-", "📦 ")
     # The check of the same tree passes.
     result = run(ROOT, "--check")
     assert result.returncode == 0, result.stdout + result.stderr

@@ -5,6 +5,8 @@ Usage:
   notices.sh <out file>              writes the notice
   notices.sh --check                 the checks of the notice, without writing it
   notices.sh --cargo-about-version   prints the pinned version of cargo-about (CI installs it)
+  notices.sh --vendor-rust-notices   copies the notices of the Rust standard library of the
+                                     toolchain of rust-toolchain.toml into scripts/licenses/texts
 
 The notice is the preamble (scripts/licenses/preamble.txt), then:
 1. cargo-about's rendering (about.hbs, about.toml) of the crates of crates/voxstrata-wasm/Cargo.lock
@@ -26,6 +28,8 @@ checkout or in scripts/licenses/texts, and cargo fetches only what its cache lac
 Exit 1, naming what fails, when:
 - a hand entry's version is not the value of its pin, one of its texts is missing, or one of its
   `uses` is no term of its license expression;
+- the vendored notices of the Rust standard library (RUST_NOTICES) are not those of the toolchain
+  of rust-toolchain.toml (share/doc/rust of its sysroot);
 - a crate's license falls outside the allowed set (`accepted` of about.toml);
 - a crate has no license text, or takes cargo-about's canonical text for want of its own;
 - a clarification of about.toml (or a workaround) no longer applies, so that cargo-about would
@@ -38,6 +42,8 @@ Exit 2 on usage errors, and without cargo, or cargo-about at its pinned version 
 names the install command). The hand entries are checked first, without cargo.
 """
 
+import html
+import html.parser
 import json
 import os
 import re
@@ -63,7 +69,20 @@ RELEASES = "https://github.com/matthiaskoenig/voxstrata/releases/download"
 OWN = {"MIT", "CC-BY-SA-4.0"}
 USAGE = (
     "usage: scripts/licenses/notices.sh <out file> | --check | --cargo-about-version"
+    " | --vendor-rust-notices"
 )
+# The notices of the Rust standard library, vendored from the documentation of the toolchain of
+# rust-toolchain.toml (share/doc/rust of its sysroot, the component rustc): COPYRIGHT-library.html
+# as text (its in-tree files and its out-of-tree crates, each with its notices verbatim) and the
+# license texts of licenses/ which its in-tree files name. <text file>: <file of share/doc/rust>.
+RUST_NOTICES = {
+    "Rust-COPYRIGHT-library.txt": "COPYRIGHT-library.html",
+    "Rust-licenses-Apache-2.0.txt": "licenses/Apache-2.0.txt",
+    "Rust-licenses-MIT.txt": "licenses/MIT.txt",
+    "Rust-licenses-Unicode-3.0.txt": "licenses/Unicode-3.0.txt",
+    "Rust-licenses-LLVM-exception.txt": "licenses/LLVM-exception.txt",
+    "Rust-licenses-BSD-2-Clause.txt": "licenses/BSD-2-Clause.txt",
+}
 RULE = "-" * 79
 WIDTH = 99
 
@@ -162,6 +181,127 @@ def need_cargo_about() -> None:
         raise Unusable(
             f"cargo-about {' '.join(have[1:]) or '(unknown version)'} on PATH, not the pinned "
             f"{CARGO_ABOUT_VERSION}; install it: {INSTALL}"
+        )
+
+
+# The tags of a block of text in COPYRIGHT-library.html.
+HTML_BLOCKS = frozenset(
+    {
+        "p",
+        "div",
+        "h1",
+        "h2",
+        "h3",
+        "li",
+        "ul",
+        "details",
+        "summary",
+        "pre",
+        "title",
+    }
+)
+
+
+class _Text(html.parser.HTMLParser):
+    """HTML to plain text: the text of <pre> verbatim, every other run of text one paragraph
+    (wrapped), a <summary> as `--- <file> ---` before the text it opens."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.blocks: list[str] = []
+        self.words: list[str] = []
+        self.pre: list[str] | None = None
+        self.skip = 0
+
+    def flush(self) -> None:
+        text = " ".join(" ".join(self.words).split())
+        self.words = []
+        if text:
+            self.blocks.append(wrap(text))
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("head", "style", "script"):
+            self.skip += 1
+        elif tag == "pre":
+            self.flush()
+            self.pre = []
+        elif tag in HTML_BLOCKS:
+            self.flush()
+
+    def handle_endtag(self, tag):
+        if tag in ("head", "style", "script"):
+            self.skip -= 1
+        elif tag == "pre" and self.pre is not None:
+            self.blocks.append("".join(self.pre).strip("\n"))
+            self.pre = None
+        elif tag == "summary":
+            text = " ".join(" ".join(self.words).split())
+            self.words = []
+            self.blocks.append(f"--- {text} ---")
+        elif tag in HTML_BLOCKS:
+            self.flush()
+
+    def handle_data(self, data):
+        if self.skip:
+            return
+        if self.pre is not None:
+            self.pre.append(data)
+        else:
+            self.words.append(data)
+
+
+def html_text(source: str) -> str:
+    """The text of an HTML document of notices (COPYRIGHT-library.html), the same every time."""
+    parser = _Text()
+    parser.feed(source)
+    parser.close()
+    parser.flush()
+    return "\n\n".join(block for block in parser.blocks if block.strip()) + "\n"
+
+
+def rust_doc() -> Path:
+    """share/doc/rust of the toolchain of rust-toolchain.toml."""
+    result = subprocess.run(
+        ["rustc", "--print", "sysroot"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise Failed(f"{result.stderr.rstrip()}\nrustc --print sysroot failed")
+    return Path(result.stdout.strip()) / "share" / "doc" / "rust"
+
+
+def rust_notices() -> dict[str, str]:
+    """The texts RUST_NOTICES vendors, from the toolchain of rust-toolchain.toml."""
+    doc = rust_doc()
+    texts = {}
+    for name, source in RUST_NOTICES.items():
+        path = doc / source
+        if not path.is_file():
+            raise Failed(
+                f"{path}: missing, the notices of the Rust standard library of the toolchain "
+                f"{pin_value('rust-toolchain.toml:toolchain.channel')} (its component rustc)"
+            )
+        content = path.read_text()
+        texts[name] = html_text(content) if source.endswith(".html") else content
+    return texts
+
+
+def check_rust_notices() -> None:
+    """The vendored notices of the Rust standard library are those of the toolchain of
+    rust-toolchain.toml: a new toolchain needs them vendored again."""
+    stale = [
+        name
+        for name, text in rust_notices().items()
+        if not (TEXTS / name).is_file() or (TEXTS / name).read_text() != text
+    ]
+    if stale:
+        raise Failed(
+            f"scripts/licenses/texts/{', '.join(stale)}: not the notices of the Rust toolchain "
+            f"{pin_value('rust-toolchain.toml:toolchain.channel')} of rust-toolchain.toml; "
+            "vendor them again: scripts/licenses/notices.sh --vendor-rust-notices"
         )
 
 
@@ -415,7 +555,7 @@ PART3 = (
 
 
 def main(argv: list[str]) -> int:
-    options = ("--check", "--cargo-about-version")
+    options = ("--check", "--cargo-about-version", "--vendor-rust-notices")
     if (
         len(argv) != 1
         or not argv[0]
@@ -425,9 +565,15 @@ def main(argv: list[str]) -> int:
     if argv[0] == "--cargo-about-version":
         print(CARGO_ABOUT_VERSION)
         return 0
+    if argv[0] == "--vendor-rust-notices":
+        for name, text in rust_notices().items():
+            (TEXTS / name).write_text(text)
+            print(f"scripts/licenses/texts/{name}")
+        return 0
     entries = hand_entries()
     package_licenses()
     need_cargo_about()
+    check_rust_notices()
     names = set(OWN) | {term for entry in entries for term in entry["uses"]}
     counts = {}
 
