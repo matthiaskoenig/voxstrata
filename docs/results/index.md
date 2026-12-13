@@ -112,10 +112,12 @@ are not part of CI.
   current 3D and vessel controls, device AFC, incomplete coarse factorizations, lower-quadrature
   memory measurements, and the reusable model initializer.
 - **[Our partitioner against PT-Scotch](2026-12-13-own-partitioner.md)**: our partitioner
-  (coordinate bisection refined by FM) against PT-Scotch on the 2D and 3D lobules, the vessels and
-  the polygons at 2 to 32 processes. The gate fails on 12 of 20 rows: the halo is up to 3.0 times
-  PT-Scotch's (the vessels on 2 processes), and on the 3D lobule from 8 processes on the owned
-  imbalance is up to 0.08 above PT-Scotch's; PT-Scotch stays for now.
+  against PT-Scotch on the 2D and 3D lobules, the vessels and the polygons at 2 to 32 processes.
+  The coordinate bisection refined by FM failed the gate on 12 of 20 rows (the halo up to 3.0
+  times PT-Scotch's); the multilevel bisection fails on 11: the halo is at most 1.35 times
+  PT-Scotch's, but its coarsening stalls under the matching in ascending id, and the owned
+  imbalance is up to 0.19 above PT-Scotch's (the 3D lobule on 32 processes). PT-Scotch stays for
+  now.
 
 The [perfusion parameters](../parameters/m2-perfusion-mouse.md) of the mouse liver lobule, from
 the literature, are the parameters of these runs.
