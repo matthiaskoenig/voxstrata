@@ -112,9 +112,10 @@ are not part of CI.
   current 3D and vessel controls, device AFC, incomplete coarse factorizations, lower-quadrature
   memory measurements, and the reusable model initializer.
 - **[Our 2D mesher against Mmg](2026-12-13-own-mesher-2d.md)**: `mesher::generate` without Mmg,
-  by our own Delaunay refinement and local improvement: every quality bound unchanged, 0.31 to
-  0.53 times Mmg's time on every 2D scene, 24 to 30 % more vertices, and all 16 totals of the 2D
-  lobule `spt_flow` (600 s) within the spread of two Mmg meshes of neighbouring sizes.
+  by our own Delaunay refinement and local improvement: every quality bound unchanged, 0.53 to
+  0.89 times the time of `main`'s Mmg mesher on every 2D scene, 20 to 27 % more vertices, and all
+  16 totals of the 2D lobule `spt_flow` (600 s) within the spread of two Mmg meshes of
+  neighbouring sizes.
 
 The [perfusion parameters](../parameters/m2-perfusion-mouse.md) of the mouse liver lobule, from
 the literature, are the parameters of these runs.
