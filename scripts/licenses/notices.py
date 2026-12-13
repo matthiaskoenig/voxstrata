@@ -19,8 +19,10 @@ The notice is the preamble (scripts/licenses/preamble.txt), then:
    default features) and mathlib.wasm (sbmlsim-mathlib), for wasm32-unknown-unknown, from the
    checkout of sbmlsim-core which the wasm build's crates come from (which must be
    SBMLSIM_CORE_KERNEL_REV of deps/versions.env, the revision of those modules).
-@VERSION@ is the version of wasm/js/package.json, @SOURCES_URL@ the URL of the release's sources
-asset (scripts/release/sources.sh), @SBMLSIM_CORE_REV@ sbmlsim-core's revision and @LICENSES@ the
+In the preamble, `@MODELS spt_liver_cell.xml@` is the model's attribution of
+scripts/licenses/models.txt (attribution.py beside this script), @VERSION@ the version of
+wasm/js/package.json, @SOURCES_URL@ the URL of the release's sources asset
+(scripts/release/sources.sh), @SBMLSIM_CORE_REV@ sbmlsim-core's revision and @LICENSES@ the
 licenses the notice names: MIT (the package's LICENSE) and CC-BY-SA-4.0 (the cell model), the
 licenses of the crates' texts, and the `uses` of the hand entries. The same tree gives the same
 bytes, offline: cargo-about runs with --frozen, every text it takes is in a crate's package or
@@ -38,7 +40,8 @@ Exit 1, naming what fails, when:
 - the crates' sbmlsim-core is not SBMLSIM_CORE_KERNEL_REV, or its Rust toolchain not ours;
 - the crates of a module hold sbmlsim-core's engine (sbmlsim-csolvers, sbmlsim-host or
   sbmlsim-batch), which voids the MIT clarification of sbmlsim-fit and sbmlsim-petab;
-- the `license` of wasm/js/package.json is not an AND of exactly the licenses the notice names.
+- the `license` of wasm/js/package.json is not an AND of exactly the licenses the notice names;
+- the preamble names a model which scripts/licenses/models.txt does not hold.
 Exit 2 on usage errors, and without cargo, rustc, or cargo-about at its pinned version (the
 message names the install command). The hand entries are checked first, without cargo.
 """
@@ -55,6 +58,8 @@ import tempfile
 import textwrap
 import tomllib
 from pathlib import Path
+
+import attribution
 
 CARGO_ABOUT_VERSION = "0.9.3"
 INSTALL = f"cargo install --locked --features cli cargo-about@{CARGO_ABOUT_VERSION}"
@@ -576,6 +581,10 @@ def main(argv: list[str]) -> int:
             print(f"scripts/licenses/texts/{name}")
         return 0
     entries = hand_entries()
+    try:
+        preamble = attribution.render((LICENSES / "preamble.txt").read_text())
+    except attribution.Unknown as error:
+        raise Failed(f"scripts/licenses/preamble.txt: {error}") from None
     package_licenses()
     need_cargo_about()
     check_rust_notices()
@@ -609,8 +618,7 @@ def main(argv: list[str]) -> int:
     version = json.loads(PACKAGE.read_text())["version"]
     hbs = str(ROOT / "about.hbs")
     render = {module: about(m, t, hbs) for module, (m, t) in graphs.items()}
-    preamble = (LICENSES / "preamble.txt").read_text().rstrip("\n")
-    preamble = preamble.replace("@LICENSES@", wrap(expression(names)))
+    preamble = preamble.rstrip("\n").replace("@LICENSES@", wrap(expression(names)))
     text = "\n\n\n".join(
         [
             preamble,

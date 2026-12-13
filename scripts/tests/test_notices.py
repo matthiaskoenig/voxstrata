@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -206,7 +207,11 @@ def test_a_crate_outside_the_allowed_licenses_fails(tmp_path):
 
 
 def notices_module():
-    """scripts/licenses/notices.py as a module, for its checks on fixtures."""
+    """scripts/licenses/notices.py as a module, for its checks on fixtures. Its directory goes on
+    sys.path, as when it runs as a script: it imports attribution.py beside it."""
+    licenses = str(ROOT / "scripts" / "licenses")
+    if licenses not in sys.path:
+        sys.path.insert(0, licenses)
     spec = importlib.util.spec_from_file_location(
         "notices", ROOT / "scripts" / "licenses" / "notices.py"
     )
@@ -414,8 +419,10 @@ def test_the_notice_is_deterministic_and_whole(tmp_path):
     text = notice.decode()
     assert "\r" not in text
     assert text.endswith("\n") and not text.endswith("\n\n")
-    assert not re.search(r"@[A-Z_]+@", text)
+    assert not re.search(r"@[A-Z_]+@", text) and "@MODELS" not in text
     assert SOURCES_URL in text
+    # The cell model of live/ with its attribution of scripts/licenses/models.txt.
+    assert notices_module().attribution.blocks()["spt_liver_cell.xml"] in text
     # The licenses the notice names are the package's license expression.
     named = between(
         text, "(the `license` of package.json):\n\n", "\n\nThe parts below:"

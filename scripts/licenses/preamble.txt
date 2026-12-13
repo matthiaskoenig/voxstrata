@@ -31,13 +31,13 @@ sbmlsim-core/ holds compile.mjs, kernel.mjs, compiler.wasm and mathlib.wasm of s
 deps/versions.env, @SBMLSIM_CORE_REV@, which artifacts.env records); part 3 has the crates its two
 modules are compiled from.
 
-live/spt_liver_cell.xml, "Model for hepatic S -> P + T metabolism in the liver", the cell model
-of the live runs, is licensed under the Creative Commons Attribution-ShareAlike 4.0 International
-License (CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/).
-Creator: Matthias König. Copyright (c) 2026 Matthias König.
-Source: pkdb_models (https://github.com/matthiaskoenig/pkdb_models),
-pkdb_models/tpm/spt/models/output/models/spt_liver_cell.xml (branch feat/spt-liver-cell,
-commit 54f1661c4); in the voxstrata repository under testdata/models
+live/spt_liver_cell.xml, the cell model of the live runs, is licensed under the Creative Commons
+Attribution-ShareAlike 4.0 International License (CC BY-SA 4.0,
+https://creativecommons.org/licenses/by-sa/4.0/):
+
+@MODELS spt_liver_cell.xml@
+
+It is in the voxstrata repository under testdata/models
 (https://github.com/matthiaskoenig/voxstrata/tree/main/testdata/models). Material derived from it
 must be shared under CC BY-SA 4.0 with this attribution. The other files of live/ (the scenes and
 the study) are voxstrata's, MIT licensed.

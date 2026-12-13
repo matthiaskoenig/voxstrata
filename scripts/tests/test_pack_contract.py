@@ -7,6 +7,7 @@ of a whole package need the golden stores of scripts/contract/golden.sh in VOXST
 (else they skip).
 """
 
+import importlib.util
 import json
 import os
 import shutil
@@ -39,6 +40,15 @@ GOLDEN = os.environ.get("VOXSTRATA_GOLDEN_DIR")
 needs_golden = pytest.mark.skipif(
     not GOLDEN, reason="no golden stores (VOXSTRATA_GOLDEN_DIR)"
 )
+
+
+def attribution():
+    """scripts/licenses/attribution.py as a module: the attribution of the license files."""
+    path = ROOT / "scripts" / "licenses" / "attribution.py"
+    spec = importlib.util.spec_from_file_location("attribution", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def pack(golden: Path, out: Path) -> subprocess.CompletedProcess:
@@ -106,6 +116,9 @@ def test_the_golden_stores_pack_within_the_budget(tmp_path):
     assert package["repository"] == REPOSITORY
     for words in ["CC BY-SA 4.0", "spt_liver_cell.xml", "gdeobdtpa_liver_bile.xml"]:
         assert words in notice, words
+    # The template with the models' attribution of scripts/licenses/models.txt.
+    template = ROOT / "crates" / "contracts" / "npm" / "LICENSE-DATA.in"
+    assert notice == attribution().render(template.read_text())
     manifest = json.loads((Path(GOLDEN) / "manifest.json").read_text())
     expected = {"package/package.json", "package/README.md", "package/LICENSE"}
     expected |= {"package/dist/index.js", "package/dist/index.d.ts"}

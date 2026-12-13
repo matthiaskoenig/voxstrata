@@ -8,8 +8,9 @@
 #   sha256, study, format (the version of the root attributes of result.zarr, or `contract`
 #   under their key voxstrata) and what of its study changed;
 # - LICENSE: voxstrata's MIT license, that of manifest.json;
-# - LICENSE-DATA (scripts/release/showcase-LICENSE-DATA): the stores' CC BY-SA 4.0, with the
-#   attribution of the models they are simulated with.
+# - LICENSE-DATA (scripts/release/showcase-LICENSE-DATA.in through
+#   scripts/licenses/attribution.py): the stores' CC BY-SA 4.0, with the attribution of the models
+#   they are simulated with (scripts/licenses/models.txt).
 #
 # Every tar is deterministic: its entries sorted by name (bytewise), mtime 0, uid and gid 0, the
 # modes normalized (a+rX, u+w, go-w).
@@ -44,7 +45,8 @@ for name in "${NAMES[@]}"; do
   "${TAR[@]}" -cf "$PACK/$name.result.zarr.tar" -C "$RUNS/$name" result.zarr
 done
 cp "$ROOT/LICENSE" "$PACK/LICENSE"
-cp "$ROOT/scripts/release/showcase-LICENSE-DATA" "$PACK/LICENSE-DATA"
+python3 "$ROOT/scripts/licenses/attribution.py" "$ROOT/scripts/release/showcase-LICENSE-DATA.in" \
+  "$PACK/LICENSE-DATA"
 python3 - "$RUNS" "$PACK" "$VERSION" "$COMMIT" <<'PY'
 import hashlib, json, pathlib, sys
 

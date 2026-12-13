@@ -6,9 +6,10 @@
 # Usage: scripts/contract/pack-contract.sh <golden dir> <out dir>
 #
 # In a temporary copy of crates/contracts/npm (the source tree stays as it is) it:
-# 1. stages schemas/ (schemas/*.schema.json), golden/ (<golden dir> whole, with its manifest.json)
-#    and LICENSE, and installs the locked dev dependencies (`npm ci --prefer-offline`: npm's
-#    cache first, the registry for what it lacks);
+# 1. stages schemas/ (schemas/*.schema.json), golden/ (<golden dir> whole, with its manifest.json),
+#    LICENSE, and LICENSE-DATA from its template LICENSE-DATA.in with the models' attribution of
+#    scripts/licenses/models.txt (scripts/licenses/attribution.py), and installs the locked dev
+#    dependencies (`npm ci --prefer-offline`: npm's cache first, the registry for what it lacks);
 # 2. builds dist/ (`node build.mjs schemas dist`);
 # 3. checks with Node that every format of the manifest is one of the package's FORMATS, and that
 #    the manifest's voxstrata version is the package's (exit 1 naming what differs);
@@ -48,6 +49,8 @@ mkdir "$PKG/schemas"
 cp "$ROOT"/schemas/*.schema.json "$PKG/schemas/"
 cp -R "$GOLDEN" "$PKG/golden"
 cp "$ROOT/LICENSE" "$PKG/LICENSE"
+python3 "$ROOT/scripts/licenses/attribution.py" "$PKG/LICENSE-DATA.in" "$PKG/LICENSE-DATA"
+rm "$PKG/LICENSE-DATA.in"
 (cd "$PKG" && npm ci --prefer-offline --ignore-scripts --no-audit --no-fund --loglevel=error)
 
 echo "==> types"

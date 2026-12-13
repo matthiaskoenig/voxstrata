@@ -7,6 +7,7 @@ attributes and a chunk), as release.yml's job showcase runs it on the real ones.
 """
 
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -26,6 +27,15 @@ ATTRIBUTES = {
     "lobule-3d": {"version": "result/4"},
     "voxel-bile-1000um": {"voxstrata": {"contract": "voxel/1"}},
 }
+
+
+def attribution():
+    """scripts/licenses/attribution.py as a module: the attribution of the license files."""
+    path = ROOT / "scripts" / "licenses" / "attribution.py"
+    spec = importlib.util.spec_from_file_location("attribution", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def run(*args: str) -> subprocess.CompletedProcess:
@@ -98,10 +108,9 @@ def test_the_archive_holds_the_stores_the_manifest_and_the_licenses(tmp_path):
     assert all(m.mode == 0o644 for m in infos)
     files = members(archive)
     assert files["LICENSE"] == (ROOT / "LICENSE").read_bytes()
-    assert (
-        files["LICENSE-DATA"]
-        == (ROOT / "scripts" / "release" / "showcase-LICENSE-DATA").read_bytes()
-    )
+    # The template with the models' attribution of scripts/licenses/models.txt.
+    template = ROOT / "scripts" / "release" / "showcase-LICENSE-DATA.in"
+    assert files["LICENSE-DATA"].decode() == attribution().render(template.read_text())
     data = files["LICENSE-DATA"].decode()
     for words in ["CC BY-SA 4.0", "spt_liver_cell.xml", "gdeobdtpa_liver_bile.xml"]:
         assert words in data, words
