@@ -715,6 +715,61 @@ fn wasm_generated_lobule_is_valid() {
     }
 }
 
+/// The browser build meshes a 2D scene as the native build does: for the lobule and its first
+/// ring, the mesh which `voxstrata.wasm` generates itself is the mesh of the native `voxstrata
+/// mesh` bit for bit (carried through a wasm run of the native mesh, which passes a mesh of the
+/// inputs unchanged), of the same quality. The slide fields are polygons files, which the
+/// browser build does not read.
+#[test]
+fn wasm_meshes_2d_as_native() {
+    let a = Artifacts::load();
+    let dir = fresh_dir("wasm_meshes_2d_as_native");
+    for name in ["scene.json", "ring1.scene.json"] {
+        let scene = lobules().join(name);
+        let out = dir.join(name.trim_end_matches(".json"));
+        a.native(&[Path::new("mesh"), &scene, Path::new("--out"), &out]);
+        let own = a
+            .run_wasm(
+                &json!({"scene": read_json(&scene), "study": diffusion_study()}),
+                None,
+            )
+            .unwrap();
+        let native = a
+            .run_wasm(
+                &json!({
+                    "scene": read_json(&scene),
+                    "study": diffusion_study(),
+                    "mesh": read_json(&out.join("mesh.json")),
+                }),
+                None,
+            )
+            .unwrap();
+        eprintln!(
+            "{name}: wasm-meshed {} triangles, create {:.2} s",
+            own.mesh.cells.len() / 3,
+            own.create_seconds
+        );
+        assert_eq!(native.quality, Value::Null, "{name}: a mesh of the inputs");
+        assert_eq!(
+            own.quality,
+            read_json(&out.join("quality.json")),
+            "{name}: quality"
+        );
+        assert_bitwise(
+            &format!("{name}: mesh/vertices"),
+            &own.mesh.vertices,
+            &native.mesh.vertices,
+        );
+        assert_eq!(own.mesh.cells, native.mesh.cells, "{name}: mesh/cells");
+        assert_eq!(
+            own.mesh.element, native.mesh.element,
+            "{name}: mesh/element"
+        );
+        assert_eq!(own.mesh.tags, native.mesh.tags, "{name}: mesh/tags");
+        assert_eq!(own.mesh.facets, native.mesh.facets, "{name}: mesh/facets");
+    }
+}
+
 /// The engine path needs native code: the browser build refuses it, naming the path it runs.
 #[test]
 fn engine_solver_is_refused() {
