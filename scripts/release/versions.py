@@ -11,8 +11,11 @@ Usage:
 
 The files: Cargo.toml ([workspace.package] version, inherited by every crate of crates/ through
 version.workspace = true), crates/voxstrata-wasm/Cargo.toml and wasm/host/Cargo.toml (workspaces
-of their own), wasm/js/package.json and crates/contracts/npm/package.json. A
-version is X.Y.Z or X.Y.Z-rc.N; anything else is refused (exit 1). --root is the repository
+of their own), wasm/js/package.json and crates/contracts/npm/package.json. `check` also holds the
+npm locks wasm/js/package-lock.json and crates/contracts/npm/package-lock.json to the tag (their
+`version` and `packages[""].version`), which `set` leaves alone: `npm install --package-lock-only
+--ignore-scripts` writes them from their package.json, as scripts/release/cut.sh does after `set`.
+A version is X.Y.Z or X.Y.Z-rc.N; anything else is refused (exit 1). --root is the repository
 (default: the one holding this script). The release workflow runs `check` on its tag, and
 scripts/release/cut.sh runs `set`.
 """
@@ -34,6 +37,9 @@ FILES = [
     ("wasm/js/package.json", None, True),
     ("crates/contracts/npm/package.json", None, True),
 ]
+
+# The npm locks of the package.json files above: `check` only (npm writes them).
+LOCKS = ["wasm/js/package-lock.json", "crates/contracts/npm/package-lock.json"]
 
 # The version line of a package.json: the top-level key, indented by two spaces.
 JSON_VERSION = re.compile(r'^(  "version": ")([^"]*)(")', re.MULTILINE)
@@ -112,6 +118,21 @@ def member_crates(root: Path):
             yield manifest.relative_to(root).as_posix(), version
 
 
+def lock_versions(root: Path):
+    """(lock, field, version) of each npm lock: its `version` and `packages[""].version`."""
+    for rel in LOCKS:
+        path = root / rel
+        if not path.exists():
+            raise Refused(f"{rel}: missing")
+        data = json.loads(path.read_text())
+        yield rel, "version", data.get("version")
+        yield (
+            rel,
+            'packages[""].version',
+            data.get("packages", {}).get("", {}).get("version"),
+        )
+
+
 def check(root: Path, tag: str) -> int:
     if not tag.startswith("v"):
         raise Refused(f"the tag {tag!r} does not start with v")
@@ -121,6 +142,14 @@ def check(root: Path, tag: str) -> int:
         found = read(path, section)
         if found != want:
             print(f"{rel}: version {found}, the tag {tag} says {want}", file=sys.stderr)
+            wrong += 1
+    for rel, field, found in lock_versions(root):
+        if found != want:
+            print(
+                f"{rel}: {field} {found}, the tag {tag} says {want}; npm writes it: npm install "
+                f"--prefix {Path(rel).parent.as_posix()} --package-lock-only --ignore-scripts",
+                file=sys.stderr,
+            )
             wrong += 1
     for rel, version in member_crates(root):
         print(

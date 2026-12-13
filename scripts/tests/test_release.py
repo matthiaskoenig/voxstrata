@@ -27,6 +27,8 @@ VERSION_FILES = [
     "wasm/js/package.json",
     "crates/contracts/npm/package.json",
 ]
+# The npm locks, whose versions `check` holds to the tag and npm writes.
+LOCKS = ["wasm/js/package-lock.json", "crates/contracts/npm/package-lock.json"]
 
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "Test",
@@ -55,14 +57,31 @@ def read_version(root, rel):
     return data["package"]["version"]
 
 
+def npm_lock(root, version):
+    """The npm locks at version, as `npm install --package-lock-only` writes them from their
+    package.json."""
+    for rel in LOCKS:
+        path = Path(root) / rel
+        data = json.loads(path.read_text())
+        data["version"] = version
+        data["packages"][""]["version"] = version
+        path.write_text(json.dumps(data, indent=2) + "\n")
+
+
+def copy_version_files(root):
+    """The repository's version files and npm locks into root, all at 0.1.1."""
+    for rel in VERSION_FILES + LOCKS:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / rel, root / rel)
+    result = versions("set", "0.1.1", root=root)
+    assert result.returncode == 0, result.stderr
+    npm_lock(root, "0.1.1")
+
+
 @pytest.fixture
 def tree(tmp_path):
-    """A copy of the repository's version files, set to 0.1.1."""
-    for rel in VERSION_FILES:
-        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(ROOT / rel, tmp_path / rel)
-    result = versions("set", "0.1.1", root=tmp_path)
-    assert result.returncode == 0, result.stderr
+    """A copy of the repository's version files and npm locks, set to 0.1.1."""
+    copy_version_files(tmp_path)
     return tmp_path
 
 
@@ -96,6 +115,34 @@ def test_a_crate_with_its_own_version_is_refused(tree):
     assert versions("check", "v0.1.1", root=tree).returncode == 0
 
 
+def test_a_stale_npm_lock_is_refused(tree):
+    # The root version and that of packages[""] each count; the message names the npm command.
+    lock = tree / "crates/contracts/npm/package-lock.json"
+    data = json.loads(lock.read_text())
+    data["packages"][""]["version"] = "0.1.0"
+    lock.write_text(json.dumps(data, indent=2) + "\n")
+    result = versions("check", "v0.1.1", root=tree)
+    assert result.returncode == 1
+    assert (
+        'crates/contracts/npm/package-lock.json: packages[""].version 0.1.0, the tag v0.1.1 '
+        "says 0.1.1; npm writes it: npm install --prefix crates/contracts/npm "
+        "--package-lock-only --ignore-scripts"
+    ) in result.stderr
+    assert "wasm/js/package-lock.json" not in result.stderr
+    npm_lock(tree, "0.1.1")
+    data = json.loads((tree / "wasm/js/package-lock.json").read_text())
+    data["version"] = "0.1.0"
+    (tree / "wasm/js/package-lock.json").write_text(json.dumps(data))
+    result = versions("check", "v0.1.1", root=tree)
+    assert result.returncode == 1
+    assert "wasm/js/package-lock.json: version 0.1.0" in result.stderr
+    # A missing lock is refused.
+    (tree / "wasm/js/package-lock.json").unlink()
+    result = versions("check", "v0.1.1", root=tree)
+    assert result.returncode == 1
+    assert "wasm/js/package-lock.json: missing" in result.stderr
+
+
 def test_a_missing_version_file_is_refused(tree):
     (tree / "crates/contracts/npm/package.json").unlink()
     for args in (["check", "v0.1.1"], ["set", "0.1.2"]):
@@ -112,7 +159,7 @@ def test_the_repository_is_at_one_version():
 
 
 def test_set_writes_every_file(tree):
-    before = {rel: (tree / rel).read_text() for rel in VERSION_FILES}
+    before = {rel: (tree / rel).read_text() for rel in VERSION_FILES + LOCKS}
     result = versions("set", "0.2.0-rc.1", root=tree)
     assert result.returncode == 0, result.stderr
     for rel in VERSION_FILES:
@@ -121,6 +168,13 @@ def test_set_writes_every_file(tree):
         old, new = before[rel].splitlines(), (tree / rel).read_text().splitlines()
         assert len(old) == len(new), rel
         assert sum(a != b for a, b in zip(old, new)) == 1, rel
+    # The locks are npm's to write: until it has, check names them.
+    for rel in LOCKS:
+        assert (tree / rel).read_text() == before[rel], rel
+    result = versions("check", "v0.2.0-rc.1", root=tree)
+    assert result.returncode == 1
+    assert all(rel in result.stderr for rel in LOCKS), result.stderr
+    npm_lock(tree, "0.2.0-rc.1")
     assert versions("check", "v0.2.0-rc.1", root=tree).returncode == 0
 
 
@@ -153,16 +207,14 @@ def git(cwd, *args):
 
 
 def repository(path):
-    """A repository with the release scripts and the version files, on main at 0.1.1."""
+    """A repository with the release scripts, the version files and the npm locks, on main at
+    0.1.1."""
     path.mkdir()
     git(path, "init", "-q", "-b", "main")
-    for rel in VERSION_FILES:
-        (path / rel).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(ROOT / rel, path / rel)
+    copy_version_files(path)
     shutil.copytree(
         RELEASE, path / "scripts/release", ignore=shutil.ignore_patterns("__pycache__")
     )
-    assert versions("set", "0.1.1", root=path).returncode == 0
     git(path, "add", "-A")
     git(path, "commit", "-q", "-m", "init")
     return path
@@ -230,13 +282,27 @@ def test_cut_refuses_a_main_unlike_origin_or_a_tag_taken(tmp_path):
 
 
 # Stand-ins for cargo and npm (cut.sh's step 2): each logs its arguments to $STUB_LOG, one line
-# per call, and changes a file the way the real tool would (a lock), so that the commit and the
-# rollback have something to take. STUB_FAIL=<tool> makes that tool fail after its change, and
-# STUB_SIGNAL="<tool> <signal>" makes it send the signal to cut.sh (its parent), as a Ctrl-C
-# (INT) or a kill (TERM) would.
+# per call, and changes a lock the way the real tool would, so that the commit and the rollback
+# have something to take: cargo appends to Cargo.lock, npm sets the versions of the
+# package-lock.json of its --prefix to its package.json's. STUB_FAIL=<tool> makes that tool fail
+# after its change, and STUB_SIGNAL="<tool> <signal>" makes it send the signal to cut.sh (its
+# parent), as a Ctrl-C (INT) or a kill (TERM) would.
+CHANGES = {
+    "cargo": 'echo "cargo $*" >>Cargo.lock',
+    "npm": """python3 - "$3" <<'EOF'
+import json, sys
+from pathlib import Path
+dir = Path(sys.argv[1])
+version = json.loads((dir / "package.json").read_text())["version"]
+lock = dir / "package-lock.json"
+data = json.loads(lock.read_text())
+data["version"] = data["packages"][""]["version"] = version
+lock.write_text(json.dumps(data, indent=2) + "\\n")
+EOF""",
+}
 STUB = """#!/usr/bin/env bash
 echo "{tool} $*" >>"$STUB_LOG"
-echo "{tool} $*" >>"{lock}"
+{change}
 read -r who signal <<<"${{STUB_SIGNAL:-}}"
 if [[ "$who" == {tool} ]]; then kill -"$signal" "$PPID"; sleep 1; fi
 if [[ "${{STUB_FAIL:-}}" == {tool} ]]; then echo "{tool}: failed" >&2; exit 1; fi
@@ -253,9 +319,9 @@ def released_repository(tmp_path):
     git(repo, "push", "-q", "origin", "main")
     stubs = tmp_path / "bin"
     stubs.mkdir()
-    for tool, lock in [("cargo", "Cargo.lock"), ("npm", "wasm/js/package-lock.json")]:
+    for tool, change in CHANGES.items():
         path = stubs / tool
-        path.write_text(STUB.format(tool=tool, lock=repo / lock))
+        path.write_text(STUB.format(tool=tool, change=change))
         path.chmod(0o755)
     return repo, origin, stubs
 
@@ -315,7 +381,7 @@ def test_cut_commits_and_tags_a_release_and_pushes_nothing(tmp_path):
     )
     assert git(repo, "status", "--porcelain", "--untracked-files=all") == ""
     changed = set(git(repo, "diff", "--name-only", "HEAD~1").splitlines())
-    assert changed == set(VERSION_FILES) | {"Cargo.lock", "wasm/js/package-lock.json"}
+    assert changed == set(VERSION_FILES) | set(LOCKS) | {"Cargo.lock"}
     for rel in VERSION_FILES:
         assert read_version(repo, rel) == "0.2.0-rc.1", rel
     # It prints the push and the dist-tag, and pushes nothing.
