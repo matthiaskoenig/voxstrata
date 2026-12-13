@@ -9,6 +9,7 @@ the package's license expression against the notice's licenses, and the notice o
 twice and then with the network blocked (cargo's cache, or the network to fill it first).
 """
 
+import importlib.util
 import json
 import os
 import re
@@ -190,6 +191,56 @@ def test_a_crate_outside_the_allowed_licenses_fails(tmp_path):
     assert "agpl-dep 0.1.0 (AGPL-3.0-only)" in result.stderr
     assert not out.exists()
     assert run(root, "--check").returncode == 1
+
+
+def notices_module():
+    """scripts/licenses/notices.py as a module, for its checks on fixtures."""
+    spec = importlib.util.spec_from_file_location(
+        "notices", ROOT / "scripts" / "licenses" / "notices.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(
+    "engine", ["sbmlsim-csolvers", "sbmlsim-host", "sbmlsim-batch"]
+)
+def test_a_module_with_sbmlsim_cores_engine_fails(engine):
+    # The listing of cargo-about for a module, with one crate of the engine among its crates.
+    notices = notices_module()
+    crates = [("sbmlsim-fit", "0.80.0"), (engine, "0.80.0"), ("libm", "0.2.16")]
+    listing = {"crates": [{"package": {"name": n, "version": v}} for n, v in crates]}
+    with pytest.raises(notices.Failed) as failed:
+        notices.check_engine(listing, "compiler.wasm")
+    assert str(failed.value) == (
+        f"the crates of compiler.wasm hold {engine} 0.80.0, sbmlsim-core's engine (SUNDIALS and "
+        "KLU, LGPL-2.1-or-later): the MIT clarification of sbmlsim-fit and sbmlsim-petab in "
+        "about.toml is no longer valid"
+    )
+    notices.check_engine({"crates": listing["crates"][::2]}, "compiler.wasm")
+
+
+@needs_cargo_about
+def test_the_wasm_build_with_sbmlsim_cores_engine_fails(tmp_path):
+    # The tree's wasm crate depends on a stand-in sbmlsim-host, by path: no network.
+    root = tree(tmp_path)
+    crates = root / "crates"
+    crate(crates / "sbmlsim-host", "sbmlsim-host", "MIT")
+    crate(crates / "voxstrata-wasm", "voxstrata-wasm", "MIT", dependency="sbmlsim-host")
+    subprocess.run(
+        ["cargo", "generate-lockfile", "--offline", "--quiet"],
+        cwd=crates / "voxstrata-wasm",
+        check=True,
+        capture_output=True,
+    )
+    result = run(root, "--check")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert (
+        "the crates of voxstrata.wasm hold sbmlsim-host 0.1.0, sbmlsim-core's engine"
+        in result.stderr
+    )
+    assert "about.toml is no longer valid" in result.stderr
 
 
 def between(text: str, start: str, end: str | None = None) -> str:

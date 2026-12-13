@@ -124,6 +124,8 @@ checksum = "1b833c5114356c1ddd22db04a7745ac338f6ee0d8edf75ca54cf4525d9325166"
 # (SUNDIALS and SuiteSparse's KLU of sbmlsim-csolvers), which only their optional feature `native`
 # links; compiler.wasm builds them without it (cargo tree of sbmlsim-wasm has no sbmlsim-host,
 # sbmlsim-batch or sbmlsim-csolvers on any target), so their code in it is sbmlsim-core's, MIT.
+# check_engine of scripts/licenses/notices.sh guards this: it fails when the crates of any module
+# (voxstrata.wasm, compiler.wasm, mathlib.wasm) hold one of those three.
 
 [sbmlsim-chaos.clarify]
 license = "MIT"

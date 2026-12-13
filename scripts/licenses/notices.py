@@ -31,6 +31,8 @@ Exit 1, naming what fails, when:
 - a clarification of about.toml (or a workaround) no longer applies, so that cargo-about would
   fall back to its scan of the crate (a changed file, a new version);
 - the crates' sbmlsim-core is not SBMLSIM_CORE_KERNEL_REV, or its Rust toolchain not ours;
+- the crates of a module hold sbmlsim-core's engine (sbmlsim-csolvers, sbmlsim-host or
+  sbmlsim-batch), which voids the MIT clarification of sbmlsim-fit and sbmlsim-petab;
 - the `license` of wasm/js/package.json is not an AND of exactly the licenses the notice names.
 Exit 2 on usage errors, and without cargo, or cargo-about at its pinned version (the message
 names the install command). The hand entries are checked first, without cargo.
@@ -258,6 +260,28 @@ def about(manifest: Path, target: str, *args: str) -> str:
         return out.read_text()
 
 
+# sbmlsim-core's engine and what links it: SUNDIALS and SuiteSparse's KLU (LGPL-2.1-or-later) in
+# sbmlsim-csolvers. about.toml clarifies sbmlsim-fit and sbmlsim-petab as MIT on the ground that
+# none of these is in a module (their optional feature `native` pulls them in).
+ENGINE = ("sbmlsim-csolvers", "sbmlsim-host", "sbmlsim-batch")
+
+
+def check_engine(listing: dict, module: str) -> None:
+    """Fails when the crates of `module` hold sbmlsim-core's engine: the MIT clarification of
+    sbmlsim-fit and sbmlsim-petab in about.toml then no longer holds."""
+    found = sorted(
+        f"{c['package']['name']} {c['package']['version']}"
+        for c in listing["crates"]
+        if c["package"]["name"] in ENGINE
+    )
+    if found:
+        raise Failed(
+            f"the crates of {module} hold {', '.join(found)}, sbmlsim-core's engine (SUNDIALS "
+            "and KLU, LGPL-2.1-or-later): the MIT clarification of sbmlsim-fit and sbmlsim-petab "
+            "in about.toml is no longer valid"
+        )
+
+
 def check_crates(listing: dict) -> int:
     """Checks cargo-about's JSON: every crate has its own license texts, every clarification and
     workaround applies. Returns the number of crates."""
@@ -409,6 +433,7 @@ def main(argv: list[str]) -> int:
 
     def crates_of(module: str, manifest: Path, target: str) -> None:
         listing = json.loads(about(manifest, target, "--format", "json"))
+        check_engine(listing, module)
         counts[module] = check_crates(listing)
         names.update(license["id"] for license in listing["licenses"])
 
