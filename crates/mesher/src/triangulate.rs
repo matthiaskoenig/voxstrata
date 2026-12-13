@@ -18,16 +18,17 @@
 //!    between an area and something else (the outside, or another region).
 //! 7. The triangles of the areas are refined to the size field by Delaunay refinement: a triangle
 //!    whose longest edge is longer than the size at its centroid, or whose smallest angle is
-//!    under 25 deg, gets a vertex at its off-centre (Üngör) or circumcentre. The constraints are
-//!    final: a vertex which would encroach on one is not inserted.
+//!    under 25 deg, gets a vertex at its off-centre (Üngör) or circumcentre, if that lies in the
+//!    triangle's own region (a constraint longer than the size alone does not make a triangle
+//!    bad). The constraints are final: a vertex inside the diametral circle of a constraint edge
+//!    on the boundary of its insertion cavity is not inserted, and its triangle is left to the
+//!    improvement.
 
 use std::collections::{HashMap, VecDeque};
 
 use rstar::primitives::{GeomWithData, Rectangle};
 use rstar::{AABB, RTree};
-use spade::handles::{
-    DirectedEdgeHandle, FixedFaceHandle, FixedVertexHandle, InnerTag, VertexHandle,
-};
+use spade::handles::{FixedFaceHandle, FixedVertexHandle, InnerTag, VertexHandle};
 use spade::{
     CdtEdge, ConstrainedDelaunayTriangulation, Point2, PositionInTriangulation, Triangulation,
 };
@@ -335,11 +336,13 @@ fn sub(u: P, v: P) -> P {
 }
 
 /// The point which splits the triangle `p` (counterclockwise) if it is bad, that is if its
-/// longest edge is longer than [`LONGEST`] times the size at its centroid or its smallest angle
-/// is under [`MIN_ANGLE_DEG`]. The point lies on the bisector of the shortest edge, on the side
-/// of the triangle: Üngör's off-centre, at which the triangle on the shortest edge has the angle
+/// smallest angle is under [`MIN_ANGLE_DEG`] or a free edge (`constraint[i]` tells whether the
+/// edge from `p[i]` to `p[i + 1]` is a constraint) is longer than [`LONGEST`] times the size at
+/// its centroid. A constraint longer than that alone makes no triangle bad: no insertion
+/// shortens it. The point lies on the bisector of the shortest edge, on the side of the
+/// triangle: Üngör's off-centre, at which the triangle on the shortest edge has the angle
 /// [`MIN_ANGLE_DEG`], or the circumcentre if that is closer to the edge's midpoint.
-fn split_point(p: [P; 3], size: &Size) -> Option<P> {
+fn split_point(p: [P; 3], constraint: [bool; 3], size: &Size) -> Option<P> {
     let lengths: [f64; 3] = std::array::from_fn(|i| {
         let d = sub(p[(i + 1) % 3], p[i]);
         d[0].hypot(d[1])
@@ -357,9 +360,12 @@ fn split_point(p: [P; 3], size: &Size) -> Option<P> {
         (p[0][0] + p[1][0] + p[2][0]) / 3.0,
         (p[0][1] + p[1][1] + p[2][1]) / 3.0,
     ];
-    let longest = lengths.iter().copied().fold(0.0, f64::max);
+    let longest_free = (0..3)
+        .filter(|&i| !constraint[i])
+        .map(|i| lengths[i])
+        .fold(0.0, f64::max);
     let smallest = angles.iter().copied().fold(f64::INFINITY, f64::min);
-    if longest <= LONGEST * size.at(centroid) && smallest >= MIN_ANGLE_DEG.to_radians() {
+    if longest_free <= LONGEST * size.at(centroid) && smallest >= MIN_ANGLE_DEG.to_radians() {
         return None;
     }
     // The shortest edge, from `p[i]` to `p[i + 1]`, the first of equal ones.
@@ -377,29 +383,47 @@ fn split_point(p: [P; 3], size: &Size) -> Option<P> {
     Some([m[0] + distance * normal[0], m[1] + distance * normal[1]])
 }
 
-/// Whether `x` lies strictly inside the diametral circle of a constraint edge of the face
-/// `face` or of its neighbours across its edges.
-fn encroaches(cdt: &Cdt, face: FixedFaceHandle<InnerTag>, x: P) -> bool {
-    let inside = |e: DirectedEdgeHandle<'_, Point2<f64>, (), CdtEdge<()>, ()>| {
-        let [a, b] = e.vertices().map(position);
-        e.is_constraint_edge() && dot(sub(a, x), sub(b, x)) < 0.0
-    };
-    let face = cdt.face(face);
-    face.adjacent_edges().into_iter().any(|e| {
-        inside(e)
-            || e.rev()
-                .face()
-                .as_inner()
-                .is_some_and(|n| n.adjacent_edges().into_iter().any(inside))
-    })
+/// Whether `x`, strictly inside the face `at`, encroaches on a constraint: whether it lies
+/// strictly inside the diametral circle of a constraint edge on the boundary of its insertion
+/// cavity. The cavity is the faces whose circumcircle strictly contains `x` (exact
+/// `incircle`), flooded from `at` across the edges which are no constraints, first in first
+/// out in the order of the edges.
+fn encroaches(cdt: &Cdt, at: FixedFaceHandle<InnerTag>, x: P) -> bool {
+    let coord = |p: P| robust::Coord { x: p[0], y: p[1] };
+    let mut cavity = vec![at];
+    let mut next = 0;
+    while next < cavity.len() {
+        let face = cdt.face(cavity[next]);
+        next += 1;
+        for e in face.adjacent_edges() {
+            if e.is_constraint_edge() {
+                let [a, b] = e.vertices().map(position);
+                if dot(sub(a, x), sub(b, x)) < 0.0 {
+                    return true;
+                }
+                continue;
+            }
+            let Some(n) = e.rev().face().as_inner() else {
+                continue;
+            };
+            if cavity.contains(&n.fix()) {
+                continue;
+            }
+            let [p, q, r] = n.vertices().map(position);
+            if robust::incircle(coord(p), coord(q), coord(r), coord(x)) > 0.0 {
+                cavity.push(n.fix());
+            }
+        }
+    }
+    false
 }
 
 /// Refines the triangles of the areas (`in_area` of their region) to the size field by
 /// Delaunay refinement: every bad triangle (see [`split_point`]) gets a vertex at its split
 /// point, and the new triangles are checked in turn, first in first out, starting from the
 /// triangles in face order. The constraints are final, so a split point is rejected, and its
-/// triangle left as it is (to `improve`), unless it lies strictly inside a triangle of an area,
-/// outside the diametral circles of the constraint edges of that triangle and of its neighbours
+/// triangle left as it is (to `improve`), unless it lies strictly inside a triangle of the
+/// region of the bad triangle and encroaches on no constraint of its insertion cavity
 /// ([`encroaches`]). Every triangle an insertion creates holds the new vertex and lies in the
 /// region of the triangle the vertex was inserted into (flips never cross a constraint), so
 /// `region` (by face index) stays valid.
@@ -422,7 +446,14 @@ fn refine(
         .collect();
     while let Some(face) = queue.pop_front() {
         let vertices = cdt.face(face).vertices();
-        let Some(x) = split_point(vertices.map(position), size) else {
+        let mut constraint = [false; 3];
+        for e in cdt.face(face).adjacent_edges() {
+            let from = e.from().fix();
+            if let Some(i) = vertices.iter().position(|v| v.fix() == from) {
+                constraint[i] = e.is_constraint_edge();
+            }
+        }
+        let Some(x) = split_point(vertices.map(position), constraint, size) else {
             continue;
         };
         let point = Point2::new(x[0], x[1]);
@@ -432,7 +463,7 @@ fn refine(
         };
         let corners = cdt.face(at).vertices().map(position);
         let r = region[at.index()];
-        if !in_area(r)
+        if r != region[face.index()]
             || !(0..3).all(|i| orient(corners[i], corners[(i + 1) % 3], x) > 0.0)
             || encroaches(cdt, at, x)
         {
@@ -767,8 +798,8 @@ mod tests {
     use crate::MeshTag;
     use contracts::SizeField;
 
-    #[test]
-    fn refinement_limit_is_an_error() {
+    /// The square of 100 um with the area `a`, all of it `cut`, and the uniform size `h`.
+    fn square(h: f64) -> (Domain, Size) {
         let tag = |name: &str, dim| MeshTag {
             name: name.to_string(),
             value: 1,
@@ -787,13 +818,70 @@ mod tests {
             edges: vec![(1, square)],
         };
         let spec = SizeField {
-            min_um: 5.0,
-            max_um: 5.0,
+            min_um: h,
+            max_um: h,
             dist_min_um: 0.0,
             dist_max_um: 1.0,
             walls: vec![],
         };
         let size = Size::new(&spec, &domain).unwrap();
+        (domain, size)
+    }
+
+    fn angle_deg(at: P, u: P, v: P) -> f64 {
+        let (a, b) = (sub(u, at), sub(v, at));
+        (a[0] * b[1] - a[1] * b[0])
+            .abs()
+            .atan2(dot(a, b))
+            .to_degrees()
+    }
+
+    fn distance(a: P, b: P) -> f64 {
+        (b[0] - a[0]).hypot(b[1] - a[1])
+    }
+
+    #[test]
+    fn sharp_triangle_splits_at_its_off_centre() {
+        // A triangle of 10 deg at its apex, short enough for the size: the off-centre on the
+        // bisector of its shortest edge, at which the triangle on that edge has 25 deg (the
+        // circumcentre is farther).
+        let (_, size) = square(50.0);
+        let (a, b) = ([40.0, 40.0], [42.0, 40.0]);
+        let apex = [41.0, 40.0 + 1.0 / 5f64.to_radians().tan()];
+        let x = split_point([a, b, apex], [false; 3], &size).unwrap();
+        assert!((x[0] - 41.0).abs() < 1e-12, "{x:?}");
+        assert!(x[1] > 40.0 && x[1] < apex[1], "{x:?}");
+        let angle = angle_deg(x, a, b);
+        assert!((angle - MIN_ANGLE_DEG).abs() < 1e-9, "angle {angle}");
+    }
+
+    #[test]
+    fn large_triangle_splits_at_its_circumcentre() {
+        // A nearly equilateral triangle four times the size: its circumcentre.
+        let (_, size) = square(5.0);
+        let p = [[40.0, 40.0], [60.0, 40.0], [50.0, 57.0]];
+        let x = split_point(p, [false; 3], &size).unwrap();
+        let r = p.map(|q| distance(q, x));
+        assert!(
+            (r[0] - r[1]).abs() < 1e-9 && (r[0] - r[2]).abs() < 1e-9,
+            "{x:?}"
+        );
+    }
+
+    #[test]
+    fn long_constraint_alone_is_no_fault() {
+        // A triangle on a constraint of 10 um under a size of 9 um, its free edges 8 um and its
+        // angles over 25 deg: not bad, as no insertion shortens the constraint. The same edge
+        // free is too long.
+        let (_, size) = square(9.0);
+        let p = [[40.0, 40.0], [50.0, 40.0], [45.0, 40.0 + 39f64.sqrt()]];
+        assert_eq!(split_point(p, [true, false, false], &size), None);
+        assert!(split_point(p, [false; 3], &size).is_some());
+    }
+
+    #[test]
+    fn refinement_limit_is_an_error() {
+        let (domain, size) = square(5.0);
         assert!(triangulate(&domain, &size).is_ok());
         match triangulate_capped(&domain, &size, Some(100)) {
             Err(MesherError::Triangulation(m)) => assert!(m.contains("limit of 100"), "{m}"),

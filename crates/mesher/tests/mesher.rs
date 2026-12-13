@@ -789,7 +789,7 @@ fn refined_triangles_resolve_the_size() {
     // edge longer than that (every constraint of the fixture is tagged), which no refinement
     // shortens, or lies next to a constraint (its centroid within the size of one), where the
     // split point would encroach on the constraint and is not inserted. Those are still at most
-    // twice the size.
+    // 1.5 times the size.
     let (domain, size) = domain_and_size(&fixture());
     let mesh = triangulate(&domain, &size).unwrap();
     let mut constraints = mesh.edges.clone();
@@ -828,7 +828,7 @@ fn refined_triangles_resolve_the_size() {
         if longest <= h || long_constraint {
             continue;
         }
-        if longest <= 2.0 * h && to_constraint(centroid) <= h {
+        if longest <= 1.5 * h && to_constraint(centroid) <= h {
             near += 1;
         } else {
             long.push((longest / h, centroid));
@@ -873,6 +873,116 @@ fn sharp_corner_terminates() {
     );
     let again = triangulate(&domain, &size).unwrap();
     assert_eq!(hash(&mesh), hash(&again));
+}
+
+/// Asserts that no vertex inside (on no tagged edge) lies strictly inside the diametral circle
+/// of a tagged edge.
+fn assert_no_encroachment(mesh: &TaggedMesh) {
+    let mut on = vec![false; mesh.vertices.len()];
+    for e in &mesh.edges {
+        on[e[0] as usize] = true;
+        on[e[1] as usize] = true;
+    }
+    for (v, &x) in mesh.vertices.iter().enumerate().filter(|&(v, _)| !on[v]) {
+        for e in &mesh.edges {
+            let (a, b) = (mesh.vertices[e[0] as usize], mesh.vertices[e[1] as usize]);
+            let inside = (a[0] - x[0]) * (b[0] - x[0]) + (a[1] - x[1]) * (b[1] - x[1]) < 0.0;
+            assert!(!inside, "vertex {v} at {x:?} encroaches on {a:?} to {b:?}");
+        }
+    }
+}
+
+#[test]
+fn refinement_encroaches_on_no_boundary() {
+    // No inserted vertex lies inside the diametral circle of a boundary sub-edge: in a wedge of
+    // 10 deg and in an L with a concave corner under 10 um triangles, and in a five-pointed star
+    // under 7 um triangles (where checking only the faces around the located one lets a vertex
+    // in, which the faces of its insertion cavity catch).
+    let half = 5f64.to_radians();
+    let (c, s) = (200.0 * half.cos(), 200.0 * half.sin());
+    let wedge = vec![[0.0, 0.0], [c, -s], [c, s], [0.0, 0.0]];
+    let l = vec![
+        [0.0, 0.0],
+        [200.0, 0.0],
+        [200.0, 100.0],
+        [100.0, 100.0],
+        [100.0, 200.0],
+        [0.0, 200.0],
+        [0.0, 0.0],
+    ];
+    // The star: points at 100 um, notches at 40 um.
+    let star: Vec<P> = (0..=10)
+        .map(|k| {
+            let a = std::f64::consts::PI * (k % 10) as f64 / 5.0;
+            let r = if k % 2 == 0 { 100.0 } else { 40.0 };
+            [r * a.cos(), r * a.sin()]
+        })
+        .collect();
+    for (ring, h) in [(wedge, 10.0), (l, 10.0), (star, 7.0)] {
+        let (domain, size) = single_area(&ring, h);
+        let mesh = triangulate(&domain, &size).unwrap();
+        assert!(mesh.vertices.len() > ring.len(), "nothing inserted");
+        assert_no_encroachment(&mesh);
+    }
+}
+
+#[test]
+fn refinement_keeps_the_areas_of_an_interface() {
+    // Two squares of 200 um side by side as two areas, their interface tagged, under 10 um
+    // triangles: both sides are refined (vertices strictly inside each square), and each area
+    // keeps exactly its polygon's area.
+    let square = |x0: f64| {
+        vec![
+            [x0, 0.0],
+            [x0 + 200.0, 0.0],
+            [x0 + 200.0, 200.0],
+            [x0, 200.0],
+            [x0, 0.0],
+        ]
+    };
+    let outer = vec![
+        [200.0, 0.0],
+        [400.0, 0.0],
+        [400.0, 200.0],
+        [0.0, 200.0],
+        [0.0, 0.0],
+        [200.0, 0.0],
+    ];
+    let p = Polygons {
+        areas: vec![
+            area("left", vec![square(0.0)]),
+            area("right", vec![square(200.0)]),
+        ],
+        edges: vec![
+            edge("cut", outer),
+            edge("border", vec![[200.0, 0.0], [200.0, 200.0]]),
+        ],
+    };
+    let domain = Domain::from_polygons(&p).unwrap();
+    let size = Size::new(&uniform(10.0), &domain).unwrap();
+    let mesh = triangulate(&domain, &size).unwrap();
+    for (name, x0) in [("left", 0.0), ("right", 200.0)] {
+        let tag = tag_index(&mesh, name);
+        let mut area = 0.0;
+        let mut inside = 0;
+        for (&t, _) in mesh
+            .triangles
+            .iter()
+            .zip(&mesh.triangle_tags)
+            .filter(|&(_, &a)| a == tag)
+        {
+            area += triangle_area(&mesh, t);
+            for v in t {
+                let [x, y] = mesh.vertices[v as usize];
+                assert!((x0..=x0 + 200.0).contains(&x), "{name}: vertex at {x}");
+                if x > x0 && x < x0 + 200.0 && y > 0.0 && y < 200.0 {
+                    inside += 1;
+                }
+            }
+        }
+        assert_rel(area, 40000.0, 1e-12, name);
+        assert!(inside > 0, "{name} not refined");
+    }
 }
 
 #[test]
