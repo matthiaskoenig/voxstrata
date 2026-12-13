@@ -93,13 +93,18 @@ committed). Its parts:
    `about.toml` clarifies where its text is (the files of its package or of its git checkout, or
    a text of `scripts/licenses/texts`, vendored from its repository at the commit of its release,
    for crates whose package has none);
-2. the hand entries of `scripts/licenses/hand-entries.toml`, what cargo-about cannot see, each
-   with its version (held to its pin in `deps/versions.env` or `rust-toolchain.toml` by
-   `notices.sh --check`), license, source and verbatim texts (`scripts/licenses/texts`): PETSc
-   (BSD-2-Clause), libCEED (BSD-2-Clause), Mmg (LGPL-3.0-or-later), f2cblaslapack (LAPACK's
-   modified BSD license), wasi-libc (its MIT option; musl MIT, cloudlibc BSD-2-Clause, musl-fts
-   BSD-3-Clause, dlmalloc CC0-1.0) and compiler-rt (Apache-2.0 WITH LLVM-exception) of wasi-sdk,
-   and the Rust standard library (its MIT option). None of sbmlsim-core's C libraries is linked:
+2. the hand entries of `scripts/licenses/hand-entries.toml`, what cargo-about cannot see, each with
+   its version (held to its pin in `deps/versions.env` or `rust-toolchain.toml` by `notices.sh
+   --check`), license, source and verbatim texts (`scripts/licenses/texts`): PETSc (BSD-2-Clause),
+   libCEED (BSD-2-Clause), Mmg (LGPL-3.0-or-later), f2cblaslapack (LAPACK's modified BSD license),
+   wasi-libc (its MIT option; musl MIT, cloudlibc BSD-2-Clause, musl-fts BSD-3-Clause, dlmalloc
+   CC0-1.0) and compiler-rt (Apache-2.0 WITH LLVM-exception) of wasi-sdk, and the Rust standard
+   library (its MIT option), with the notices of its own in-tree files and crates (hashbrown,
+   compiler_builtins, rustc-demangle, cfg-if, libc and wasip1 for `wasm32-wasip1`, dlmalloc for
+   `wasm32-unknown-unknown`, among those of all its targets): the toolchain's
+   `COPYRIGHT-library.html` as text and the license texts it names, vendored from `share/doc/rust`
+   of the toolchain of `rust-toolchain.toml` (`notices.sh --vendor-rust-notices`; `--check` fails
+   when they are not that toolchain's). None of sbmlsim-core's C libraries is linked:
    `voxstrata.wasm` holds its crates `sbmlsim-abi`, `sbmlsim-mathlib` and `sbmlsim-sensitivity`
    only, not SUNDIALS or SuiteSparse;
 3. the Rust crates of sbmlsim-core's `compiler.wasm` (the crate `sbmlsim-wasm` with its default
@@ -121,6 +126,7 @@ release asset
 `https://github.com/matthiaskoenig/voxstrata/releases/download/v<version>/voxstrata-sources-<version>.tar`
 (`scripts/release/sources.sh`), which holds Mmg's source at its pinned version (the tarball the
 build fetches), the patches of `scripts/deps/patches`, the wasi build scripts with their pins
-(`scripts/deps/build-wasi.sh`, `fetch.sh`, `lib.sh`, `scripts/wasm/build.sh`,
-`deps/versions.env`, `rust-toolchain.toml`), a `README` with the steps, and the GPL-3.0 and
-LGPL-3.0 texts. The complete source of `voxstrata.wasm` is the repository at the tag.
+(`scripts/deps/build-wasi.sh`, `fetch.sh`, `lib.sh`, `scripts/wasm/build.sh`, `deps/versions.env`,
+`rust-toolchain.toml`), a `README` with the steps and the upstream sources the build fetches (PETSc,
+libCEED, f2cblaslapack, wasi-sdk, sbmlsim-core) with their pinned versions, URLs and sha256, and the
+GPL-3.0 and LGPL-3.0 texts. The complete source of `voxstrata.wasm` is the repository at the tag.
