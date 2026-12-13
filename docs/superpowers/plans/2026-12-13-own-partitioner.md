@@ -193,6 +193,39 @@ The algorithm:
   - `docs(results): the multilevel partitioner against PT-Scotch`.
 - **Stop condition:** if the gate still fails, commit everything with the failing rows, report DONE_WITH_CONCERNS, and do not start Task 5.
 
+### Task 4c: Coarsening that does not stall, several tries, PT-Scotch's balance (the gate failed again)
+
+Added 2026-12-13 after Task 4b failed on 11 of 20 rows. Task 4b measured three causes:
+- Matching in ascending id stalls the coarsening. The 3D lobule stops at 12,272 of 251,069 vertices, and the vessels at 26,055 of 553,482. That leaves the FM working on large "coarsest" graphs, which is also why partitioning got 3 times slower.
+- The best of several matching orders brings every row to 1.10 or below except one.
+- The owned imbalance comes from the 3 % slack the refinement uses up, while PT-Scotch runs at PETSc's default of 1 %.
+
+**Files:**
+- Modify: `crates/partition/src/coarsen.rs`, `crates/partition/src/bisect.rs`, `crates/partition/src/lib.rs` (crate doc, `DEFAULT_BALANCE`), `crates/partition/tests/partition.rs`, `docs/results/2026-12-13-own-partitioner.md`. Also modify every doc or schema description that states the 3 % default (`rg -n "1.03|3 %" docs crates/partition crates/mesh schemas`; regenerate the schemas with `write-schemas`).
+
+**Interfaces:**
+- Consumes: Task 4b's multilevel bisection.
+- Produces: the same `partition` signature and errors. `DEFAULT_BALANCE = 1.01`, and the name stays `voxstrata-multilevel`.
+
+The changes:
+- **Matching order.** Visit vertices in ascending `mix(id ^ seed)`, where `mix` is a fixed bijection of `u32` made of integer operations only: the murmur3 32-bit finalizer (`x ^= x >> 16; x *= 0x85eb_ca6b; x ^= x >> 13; x *= 0xc2b2_ae35; x ^= x >> 16`, wrapping). The order is total because `mix` is a bijection. The matching rule is unchanged otherwise: heaviest edge, lowest id on a tie, and the weight cap.
+- **Two-hop matching.** After the matching pass, the vertices still single are visited in the same order. Each one matches the first other single vertex it reaches through one shared neighbour, taking neighbours in ascending id, then their neighbours in ascending id. The weight cap still applies. Coarse vertices joined this way share no edge.
+- **Tries.** Each bisection runs the whole multilevel scheme (coarsening, initial bisection, uncoarsening) for the seeds `0, 1, 2, 3`. It keeps the result with the fewest cells outside the side caps, then the smallest cut. The lower seed wins a tie.
+- **Balance.** `DEFAULT_BALANCE` becomes `1.01`, the imbalance PT-Scotch is run at through PETSc's default, so the comparison is like for like. Global constraint 3 now reads `ceil(1.01 * cells / parts)`. Every rule built on the balance (`eps_level`, the side caps and the k-way cap) follows from the constant.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `coarsening_reaches_the_floor`: on the 3D grid of 40 x 40 x 40 cells, the coarsest graph of the first bisection has at most `max(64, 8 * k)` times 2 vertices. Expose the level count or coarsest size through a crate-private test hook, not the public API. This test is red today, because the coarsening stalls.
+  - `default_balance_is_one_percent`: `DEFAULT_BALANCE == 1.01`, and every part of `partition(grid_3d(20), 7, DEFAULT_BALANCE)` is within `ceil(1.01 * cells / 7)`.
+  - Re-pin `partition_is_pinned` and the islands pins, with the reason in the commit message.
+- [ ] **Step 2: Run** `cargo nextest run -p partition` on hu-gpu. Expected: the new tests FAIL.
+- [ ] **Step 3: Implement** the matching order, the two-hop matching, the tries and the new default, and update the crate doc.
+- [ ] **Step 4: Run** `cargo nextest run -p partition -p mesh -p petsc`, then `remote-check.sh ... --fast`. Expected: all pass.
+- [ ] **Step 5: Re-run** the measurement: the four meshes at P = 2, 4, 8, 16 and 32, and the short runs at 8 processes. Add a table "multilevel, tries" next to the earlier ones, with the partition time on process 0. Report the cell imbalance (most cells over the mean) of ours and of PT-Scotch on each row as an extra column. Give the verdict against the unchanged gate.
+- [ ] **Step 6: Commit**
+  - `feat(partition)!: coarsening without stalls, four tries per bisection, PT-Scotch's 1 % balance`;
+  - `docs(results): the multilevel partitioner with tries against PT-Scotch`.
+- **Stop condition:** if the gate still fails, commit everything with the failing rows, report DONE_WITH_CONCERNS, and do not start Task 5. The controller then takes the results to the user, and does not start another algorithm round on its own. Also report the partition time if it is more than 2 times PT-Scotch's on the largest mesh.
+
 ### Task 5: PT-Scotch leaves the build
 
 **Files:**
