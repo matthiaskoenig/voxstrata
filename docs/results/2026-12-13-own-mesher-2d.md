@@ -72,8 +72,8 @@ The meshers differ in their input and their improvement:
 - The `mmg` line is not `main`'s mesher. It hands Mmg our refined `triangulate`, a much finer
   input than `main`'s, and then runs this branch's `improve`. So its meshes differ from
   `main`'s: on `lobules/scene.json` it gives 3003 vertices (3011 with task 3's `improve`), where
-  `main` gives 3093. It shows what Mmg does with our input. It is kept for that reason, and
-  leaves with `adapt` in task 4.
+  `main` gives 3093. It shows what Mmg does with our input. It was kept for that reason, and
+  left with `adapt` in b9c36dc9.
 
 ### The meshes and times
 
@@ -324,8 +324,8 @@ cargo run --release -p mesher --example mesh2d_compare -- \
     testdata/studies/lobules3d/prism2d.scene.json
 ```
 
-Since task 4 the example prints the `own` line alone: the `mmg` line left with `adapt`, and needs
-a checkout of 0312fbfa or earlier.
+Since b9c36dc9, which builds PETSc without Mmg and deletes `adapt`, the example prints the `own`
+line alone. The `mmg` line needs a checkout of 0312fbfa or earlier.
 
 The other scripts live in `~/slidesim-work/mesher-fem/` on hu-gpu:
 
