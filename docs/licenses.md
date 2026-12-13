@@ -1,6 +1,10 @@
 # Licenses
 
-voxstrata is MIT licensed ([`LICENSE`](https://github.com/matthiaskoenig/voxstrata/blob/main/LICENSE)).
+voxstrata's own code is MIT licensed
+([`LICENSE`](https://github.com/matthiaskoenig/voxstrata/blob/main/LICENSE)). A binary built from
+it carries the licenses of what it links as well, and a store simulated with a CC BY-SA 4.0 model
+that of the model: [What a release ships](#what-a-release-ships) lists each artifact with its
+licenses.
 
 ## Models and data
 
@@ -20,29 +24,37 @@ The stores simulated with them derive from them and are CC BY-SA 4.0 too: the go
 which says so in its `LICENSE-DATA`; the voxel stores also hold a copy of their model) and the
 example stores of the documentation and of a release. The hand-written test models of
 `testdata/models` (`linear_uptake.xml`, `first_order_uptake.xml`) are part of voxstrata and MIT,
-as is voxstrata itself.
+as is voxstrata's own code. The attribution of the CC BY-SA 4.0 models in the license files of a
+release comes from one source, `scripts/licenses/models.txt` (`scripts/licenses/attribution.py`).
 
 ## Third-party licenses
 
-The native dependencies are linked into voxstrata (`deps/versions.env` pins their versions):
+What voxstrata links (`deps/versions.env` and `rust-toolchain.toml` pin the versions,
+`Cargo.lock` those of the crates):
 
 | Dependency | License |
 | --- | --- |
 | PETSc | BSD-2-Clause |
 | libCEED | BSD-2-Clause |
-| PT-Scotch (Scotch) | CeCILL-C |
+| PT-Scotch (Scotch), native builds only | CeCILL-C |
 | Mmg | LGPL-3.0-or-later |
 | f2cblaslapack (PETSc's C translation of the reference BLAS and LAPACK) | LAPACK's modified BSD license |
+| wasi-libc of wasi-sdk, in `voxstrata.wasm` | MIT (its option; musl MIT, cloudlibc BSD-2-Clause, musl-fts BSD-3-Clause, dlmalloc CC0-1.0) |
+| compiler-rt of wasi-sdk, in `voxstrata.wasm` | Apache-2.0 WITH LLVM-exception |
+| the Rust standard library | MIT OR Apache-2.0 (used under MIT), with the notices of its in-tree files and crates |
+| the Rust crates of the build | each its own: the generated notice of `@voxstrata/wasm`, `LICENSE-THIRD-PARTY`, names every crate of `voxstrata.wasm` and of sbmlsim-core's modules with its license and texts ([below](#what-a-release-ships)) |
 
 Mmg, the remesher of the generated meshes, is linked statically into PETSc (natively into
 `libpetsc.so`, in WebAssembly into the module), with the patches of
 [`scripts/deps/patches`](https://github.com/matthiaskoenig/voxstrata/tree/main/scripts/deps/patches).
 The bindings of Mmg's 3D library (`crates/mmg-sys`) bind the same Mmg, linked through PETSc.
-The LGPL lets a user relink voxstrata with another or a modified Mmg; since voxstrata is built from
-source (`scripts/deps/build-native.sh`, `scripts/deps/build-wasi.sh`), its build is the way to do
-so. voxstrata itself stays MIT.
+The LGPL lets a recipient relink voxstrata with another or a modified Mmg. A native build is built
+from source (`scripts/deps/build-native.sh`), so its build is the way to do so. A recipient of
+`voxstrata.wasm` in the npm package `@voxstrata/wasm` does it with the release's sources asset
+`voxstrata-sources-<version>.tar`, which holds Mmg's source, the patches, the build scripts and
+the steps ([below](#what-a-release-ships)). voxstrata's own code stays MIT.
 
-The mesher builds on three Rust crates (`Cargo.lock` pins their versions):
+Among the crates, the mesher builds on these three:
 
 | Dependency | License |
 | --- | --- |
@@ -53,13 +65,17 @@ The mesher builds on three Rust crates (`Cargo.lock` pins their versions):
 bison and flex are build tools of PT-Scotch only and are not linked. MPI, and the compression
 libraries Scotch uses, come from the system.
 
-The cell models run on [sbmlsim-core](https://github.com/matthiaskoenig/sbmlsim-core) (MIT),
-whose engine links SUNDIALS (BSD-3-Clause) and parts of SuiteSparse (KLU and BTF:
-LGPL-2.1-or-later; AMD and COLAMD: BSD-3-Clause); its
+The cell models run on [sbmlsim-core](https://github.com/matthiaskoenig/sbmlsim-core) (MIT).
+Its engine, which the native builds of voxstrata link, links SUNDIALS (BSD-3-Clause) and parts of
+SuiteSparse (KLU and BTF: LGPL-2.1-or-later; AMD and COLAMD: BSD-3-Clause); its
 [licenses page](https://matthiaskoenig.github.io/sbmlsim-core/licenses/) has the details.
+SUNDIALS and SuiteSparse are in native builds only: `voxstrata.wasm` and sbmlsim-core's modules
+in `@voxstrata/wasm` link neither.
 
-No dependency is under the GPL. Every build of voxstrata (native and in the browser, 2D and 3D)
-is MIT, with its dependencies under the licenses above. The 3D meshes are cut by the same Mmg.
+No dependency is under the GPL. voxstrata's own code is MIT in every build (native and in the
+browser, 2D and 3D); a build as a whole is under the licenses of what it links besides, those
+above, which [What a release ships](#what-a-release-ships) sums up per artifact. The 3D meshes
+are cut by the same Mmg.
 
 ## What a release ships
 
