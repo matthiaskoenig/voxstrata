@@ -5,7 +5,7 @@ use std::path::Path;
 use std::ptr::{null, null_mut};
 
 use petsc::sys;
-use petsc::{Comm, Dm, InsertMode, Petsc, Vector};
+use petsc::{Comm, Dm, InsertMode, Petsc, Point, Vector};
 
 /// A box mesh of 2 x 2 quadrilaterals of [0, 2] x [0, 1], with the boundary label `marker`.
 fn quad_box(comm: &Comm) -> Dm {
@@ -556,6 +556,120 @@ fn partitioner_type_is_set_and_read_from_options() {
     assert_eq!(partitioner.type_name().unwrap(), "gather");
 }
 
+/// The end of the chart of `dm`: its points are `0..end`.
+fn chart_end(dm: &Dm) -> usize {
+    let (mut start, mut end) = (0, 0);
+    // SAFETY: a valid DM; the chart is written to the two integers.
+    assert_eq!(
+        unsafe { sys::DMPlexGetChart(dm.as_raw(), &mut start, &mut end) },
+        0
+    );
+    assert_eq!(start, 0);
+    end as usize
+}
+
+/// Process 0 holds a box mesh of 4 x 2 cells and gives the cells `0..4` to process 1 and `4..8`
+/// to itself with the shell partitioner; the other processes hold no cells and give none. After
+/// the distribution, the migration star forest shows where each cell came from: process 0 owns
+/// the cells numbered `4..8` before, process 1 those numbered `0..4`, the others none.
+#[test]
+fn shell_partition_distributes_as_given() {
+    let p = Petsc::init(&[]).unwrap();
+    let comm = p.comm();
+    let (rank, size) = (comm.rank(), comm.size());
+    let dm = box_mesh(&comm, [4, 2], [4.0, 2.0]);
+    let cells = dm.height_stratum(0).unwrap();
+    let mut sizes = vec![0; size];
+    let points: Vec<Point> = match (rank, size) {
+        (0, 1) => {
+            sizes[0] = 8;
+            (0..8).collect()
+        }
+        (0, _) => {
+            sizes[0] = 4;
+            sizes[1] = 4;
+            (4..8).chain(0..4).collect()
+        }
+        _ => Vec::new(),
+    };
+    assert_eq!(cells.len(), points.len());
+    let partitioner = dm.partitioner().unwrap();
+    partitioner.set_shell_partition(&sizes, &points).unwrap();
+    assert_eq!(partitioner.type_name().unwrap(), "shell");
+    let Some((distributed, migration)) = dm.distribute_with_migration(0).unwrap() else {
+        assert_eq!(size, 1);
+        return;
+    };
+    // The number of each cell before the distribution, carried by the migration to the cells
+    // of the distributed mesh.
+    let mut roots = vec![-1; chart_end(&dm)];
+    for c in cells {
+        roots[c as usize] = c;
+    }
+    let mut leaves = vec![-1; chart_end(&distributed)];
+    migration.bcast_int(&roots, &mut leaves).unwrap();
+    let mut owned: Vec<sys::PetscInt> = distributed
+        .height_stratum(0)
+        .unwrap()
+        .map(|c| leaves[c as usize])
+        .collect();
+    owned.sort_unstable();
+    let expected: Vec<sys::PetscInt> = match rank {
+        0 => (4..8).collect(),
+        1 => (0..4).collect(),
+        _ => Vec::new(),
+    };
+    assert_eq!(owned, expected, "process {rank}");
+}
+
+/// A shell partition whose sizes do not match the processes or the points, or whose points are
+/// not the local cells, is refused on every process, also on those whose own part is valid.
+#[test]
+fn shell_partition_refuses_inconsistent_parts() {
+    let p = Petsc::init(&[]).unwrap();
+    let comm = p.comm();
+    let (rank, size) = (comm.rank(), comm.size());
+    // 4 cells on process 0, none elsewhere.
+    let dm = quad_box(&comm);
+    let partitioner = dm.partitioner().unwrap();
+    let all_on = |r: usize| {
+        let mut sizes = vec![0; size];
+        if rank == 0 {
+            sizes[r] = 4;
+        }
+        sizes
+    };
+    // The points of process 0, none on the others.
+    let on_0 = |points: Vec<Point>| if rank == 0 { points } else { Vec::new() };
+    let cells = on_0((0..4).collect());
+    let refused = |sizes: &[usize], points: &[Point], what: &str| {
+        let e = partitioner.set_shell_partition(sizes, points).unwrap_err();
+        let expected = if rank == 0 { what } else { "another process" };
+        assert!(e.message.contains(expected), "process {rank}: {e}");
+    };
+    // One size more than there are processes.
+    let mut sizes = all_on(0);
+    sizes.push(0);
+    let e = partitioner.set_shell_partition(&sizes, &cells).unwrap_err();
+    assert!(e.message.contains("processes"), "{e}");
+    // The sizes sum to fewer points than given.
+    let mut three = all_on(0);
+    if rank == 0 {
+        three[0] = 3;
+    }
+    refused(&three, &cells, "sum");
+    // A cell twice, and a cell out of range.
+    refused(&all_on(0), &on_0(vec![0, 1, 1, 3]), "local cells");
+    refused(&all_on(0), &on_0(vec![0, 1, 2, 4]), "local cells");
+    // Fewer points than local cells.
+    refused(&three, &on_0(vec![0, 1, 2]), "local cells");
+    // After the refusals a valid partition is taken.
+    partitioner
+        .set_shell_partition(&all_on(size - 1), &cells)
+        .unwrap();
+    assert_eq!(partitioner.type_name().unwrap(), "shell");
+}
+
 /// The native builds of PETSc have the graph partitioner PT-Scotch (scripts/deps/build-native.sh).
 #[test]
 fn has_external_package() {
@@ -600,7 +714,7 @@ fn partitioner_random_reset_repeats_the_partition() {
 
 /// The tests `parallel_on_*_processes` run on several processes: points shared between them, and
 /// partitions.
-const PARALLEL_TESTS: [&str; 9] = [
+const PARALLEL_TESTS: [&str; 11] = [
     "mpi_world_has_the_expected_size",
     "barrier_waits_for_every_process",
     "broadcast_bytes_of_the_root",
@@ -610,6 +724,8 @@ const PARALLEL_TESTS: [&str; 9] = [
     "partitioner_random_reset_repeats_the_partition",
     "point_dofs_sum_over_the_processes",
     "local_to_global_max_takes_the_largest",
+    "shell_partition_distributes_as_given",
+    "shell_partition_refuses_inconsistent_parts",
 ];
 
 #[test]

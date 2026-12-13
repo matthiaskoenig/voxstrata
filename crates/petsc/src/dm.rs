@@ -1,7 +1,6 @@
 //! `DM`: meshes (DMPlex).
 
 use std::ffi::{CStr, c_char};
-use std::marker::PhantomData;
 use std::ops::Range;
 use std::path::Path;
 use std::ptr::{null, null_mut};
@@ -291,10 +290,7 @@ impl Dm {
         let mut raw = null_mut();
         // SAFETY: `raw` receives the partitioner, borrowed from the DM.
         chk!(unsafe { sys::DMPlexGetPartitioner(self.raw, &mut raw) });
-        Ok(Partitioner {
-            raw,
-            _dm: PhantomData,
-        })
+        Ok(Partitioner { raw, dm: self })
     }
 
     /// The DM refined once, on the same communicator (`DMRefine`). A DMPlex is refined
@@ -591,7 +587,7 @@ impl Dm {
 #[derive(Debug)]
 pub struct Partitioner<'a> {
     raw: sys::PetscPartitioner,
-    _dm: PhantomData<&'a Dm>,
+    dm: &'a Dm,
 }
 
 impl Partitioner<'_> {
@@ -620,6 +616,106 @@ impl Partitioner<'_> {
         // SAFETY: a valid partitioner.
         chk!(unsafe { sys::PetscPartitionerSetFromOptions(self.raw) });
         Ok(())
+    }
+
+    /// Makes this the shell partitioner (type `shell`) with a partition given by the caller
+    /// (`PetscPartitionerShellSetPartition`): [`Dm::distribute`] then sends the cells where
+    /// `sizes` and `points` say, and builds no graph of the cells. Collective.
+    ///
+    /// Each process describes where its own local cells go. `sizes` has one entry per process
+    /// of the communicator: `sizes[r]` is the number of this process's cells which process `r`
+    /// is to own. `points` lists this process's cells grouped by the process they go to, in
+    /// the order of the processes (the `sizes[0]` cells for process 0 first, then those for
+    /// process 1, and so on); within a group the order does not matter. A point is the index
+    /// of a cell among the cells this process owns, which for a mesh not yet distributed (all
+    /// of it on process 0, as a box mesh or a mesh read from a file) is the cell point itself,
+    /// `0..cells`. Every owned cell is listed once. A process with no cells passes `sizes` of
+    /// zeros (still one per process) and no points.
+    ///
+    /// PETSc (3.26, `partshell.c` and `plexpartition.c`) copies both arrays and checks nothing
+    /// when they are set. Only the distribution checks, on each process alone, that there are
+    /// as many sizes as processes and as many points as owned cells, so a mismatch fails on
+    /// one process while the others wait in the distribution; a point out of range is read
+    /// out of bounds there. This method checks all of it first, collectively: every process
+    /// returns an error unless, on every process, `sizes` has one entry per process, `points`
+    /// holds as many points as `sizes` sums to, and `points` lists each owned cell once. The
+    /// processes whose own part is valid get an error naming another process. The partition
+    /// holds until it is set again or the type changes (`-petscpartitioner_type` through
+    /// [`Partitioner::set_from_options`]).
+    pub fn set_shell_partition(&self, sizes: &[usize], points: &[Point]) -> Result<()> {
+        let comm = self.dm.comm();
+        let local = self.shell_sizes(comm.size(), sizes, points);
+        let refused = comm.sum_int(sys::PetscInt::from(local.is_err()))?;
+        let sizes = local?;
+        if refused > 0 {
+            return Err(Error::new(
+                sys::PETSC_ERR_ARG_WRONG,
+                format!("the shell partition of another process ({refused} in all) is invalid"),
+            ));
+        }
+        let size = to_int(sizes.len(), "number of processes")?;
+        self.set_type("shell")?;
+        // An empty slice's pointer dangles, and PETSc may probe a pointer it is given: null
+        // for no points (PETSc reads none then).
+        let points = if points.is_empty() {
+            null()
+        } else {
+            points.as_ptr()
+        };
+        // SAFETY: a shell partitioner (above); `sizes` holds one integer per process and
+        // `points` (or null) as many points as they sum to (checked above), which PETSc copies.
+        chk!(unsafe {
+            sys::PetscPartitionerShellSetPartition(self.raw, size, sizes.as_ptr(), points)
+        });
+        Ok(())
+    }
+
+    /// `sizes` as PETSc integers if `sizes` and `points` are a valid shell partition of the
+    /// cells this process owns on `processes` processes ([`Partitioner::set_shell_partition`]),
+    /// else an error saying why. Not collective.
+    fn shell_sizes(
+        &self,
+        processes: usize,
+        sizes: &[usize],
+        points: &[Point],
+    ) -> Result<Vec<sys::PetscInt>> {
+        let invalid = |message: String| Err(Error::new(sys::PETSC_ERR_ARG_WRONG, message));
+        if sizes.len() != processes {
+            return invalid(format!(
+                "{} shell partition sizes for {processes} processes",
+                sizes.len()
+            ));
+        }
+        let total = sizes.iter().try_fold(0usize, |sum, &n| sum.checked_add(n));
+        if total != Some(points.len()) {
+            return invalid(format!(
+                "the shell partition sizes sum to {} but there are {} points",
+                total.map_or_else(|| "more than usize::MAX".to_string(), |t| t.to_string()),
+                points.len()
+            ));
+        }
+        let cells = self.dm.height_stratum(0)?;
+        let ghosts = self.dm.ghost_points()?;
+        let owned = cells.len() - ghosts.iter().filter(|g| cells.contains(g)).count();
+        let mut seen = vec![false; owned];
+        let listed = points.len() == owned
+            && points.iter().all(|&p| {
+                usize::try_from(p)
+                    .ok()
+                    .and_then(|p| seen.get_mut(p))
+                    .is_some_and(|s| !std::mem::replace(s, true))
+            });
+        if !listed {
+            return invalid(format!(
+                "the {} shell partition points are not the {owned} local cells, each once",
+                points.len()
+            ));
+        }
+        // Each size is at most the number of local cells, a PetscInt.
+        sizes
+            .iter()
+            .map(|&n| to_int(n, "shell partition size"))
+            .collect()
     }
 }
 
