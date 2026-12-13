@@ -7,7 +7,7 @@ exclude = ["wasm", "crates/voxstrata-wasm"]
 # The one version of voxstrata, inherited by every crate (version.workspace = true) and held by
 # the browser build, its host and the npm packages too: scripts/release/versions.py sets and
 # checks them all, scripts/release/cut.sh cuts a release.
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.2"
 edition = "2024"
 license = "MIT"
 

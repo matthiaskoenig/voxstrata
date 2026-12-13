@@ -1,7 +1,7 @@
 [package]
 name = "voxstrata-host"
 description = "A wasmtime host of voxstrata.wasm with the batched kernel of sbmlsim-core, and its agreement with the native build"
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.2"
 edition = "2024"
 license = "MIT"
 publish = false
