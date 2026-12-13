@@ -66,12 +66,19 @@ bison and flex are build tools of PT-Scotch only and are not linked. MPI, and th
 libraries Scotch uses, come from the system.
 
 The cell models run on [sbmlsim-core](https://github.com/matthiaskoenig/sbmlsim-core) (MIT).
-Its engine, which the native builds of voxstrata link, links SUNDIALS and AMD of SuiteSparse
-(both BSD-3-Clause) and solves its sparse linear systems with a sparse direct solver of its own
-(MIT), so it carries only permissively licensed third-party code since its release 0.87.0; its
+Its engine, which the native builds of voxstrata link, links SUNDIALS (BSD-3-Clause) and solves
+its sparse linear systems with a sparse direct solver of its own, the crate `sbmlsim-sparse-lu`
+(MIT AND BSD-3-Clause: MIT with a port of AMD of SuiteSparse to Rust, BSD-3-Clause, since its
+release 0.88.0, which links no C library of SuiteSparse), so it carries only permissively licensed
+third-party code since its release 0.87.0. Its C target writes the math functions of its mathlib
+into the C of every native cell model (since 0.88.0): `exp`, `log` and `pow` of ARM
+optimized-routines (MIT) and the others of the crate libm (MIT), which has them from fdlibm, whose
+notice that source carries. Its
 [licenses page](https://matthiaskoenig.github.io/sbmlsim-core/licenses/) has the details.
-SUNDIALS and SuiteSparse are in native builds only: `voxstrata.wasm` and sbmlsim-core's modules
-in `@voxstrata/wasm` link neither.
+SUNDIALS is in native builds only: `voxstrata.wasm` and sbmlsim-core's modules in
+`@voxstrata/wasm` do not link it. `compiler.wasm` holds `sbmlsim-sparse-lu` (its compiled kernels
+are written by `sbmlsim-codegen`), whose notice, with the license of AMD, is in
+`LICENSE-THIRD-PARTY`.
 
 No dependency is under the GPL. voxstrata's own code is MIT in every build (native and in the
 browser, 2D and 3D); a build as a whole is under the licenses of what it links besides, those
@@ -122,16 +129,17 @@ committed). Its parts:
    `COPYRIGHT-library.html` and the license texts it names, vendored byte for byte from
    `share/doc/rust` of the toolchain of `rust-toolchain.toml` (`notices.sh --vendor-rust-notices`;
    `--check` fails when they are not that toolchain's bytes), the HTML converted to plain text
-   when the notice is written. None of sbmlsim-core's C libraries is linked:
-   `voxstrata.wasm` holds its crates `sbmlsim-abi`, `sbmlsim-mathlib` and `sbmlsim-sensitivity`
-   only, not SUNDIALS or SuiteSparse;
+   when the notice is written. sbmlsim-core's C library is not linked: `voxstrata.wasm` holds
+   its crates `sbmlsim-abi`, `sbmlsim-mathlib` and `sbmlsim-sensitivity` only, not SUNDIALS;
 3. the Rust crates of sbmlsim-core's `compiler.wasm` (the crate `sbmlsim-wasm` with its default
    features) and `mathlib.wasm` (`sbmlsim-mathlib`) in `sbmlsim-core/`, for
    `wasm32-unknown-unknown`, from the checkout of sbmlsim-core the crates of part 1 come from,
    which must be `SBMLSIM_CORE_KERNEL_REV`, the revision of those modules: the same listing, gate
-   and texts as part 1. Only the feature `native` of `sbmlsim-fit` and `sbmlsim-petab` links the
-   engine of `sbmlsim-host` with its C libraries (SUNDIALS and AMD); `compiler.wasm` builds them
-   without it, and `notices.sh` fails when a module holds the engine.
+   and texts as part 1, among them `sbmlsim-sparse-lu` with the license of AMD and
+   `sbmlsim-mathlib` with the notices of ARM optimized-routines and of fdlibm. Only the feature
+   `native` of `sbmlsim-fit` and `sbmlsim-petab` links the engine of `sbmlsim-host` with its C
+   library (SUNDIALS); `compiler.wasm` builds them without it, and `notices.sh` fails when a
+   module holds the engine.
 
 Its preamble names the package's license expression, every license the notice names: the
 `license` of `wasm/js/package.json` must be exactly those (`notices.sh` fails otherwise), and the

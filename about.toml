@@ -88,8 +88,10 @@ license = "Apache-2.0"
 checksum = "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
 
 # sbmlsim-core's crates (a git dependency, its checkout whole): LICENSE of the repository, the MIT
-# license of ARM optimized-routines (exp, log and pow, ported in sbmlsim-mathlib) from
-# THIRD_PARTY.md, and the license of the direction numbers of Joe and Kuo.
+# license of ARM optimized-routines (exp, log and pow, ported in sbmlsim-mathlib) and the notice of
+# fdlibm (the other functions of sbmlsim-mathlib, which it has from the crate libm and writes as C
+# into native models since sbmlsim-core 0.88.0) from THIRD_PARTY.md, and the license of the
+# direction numbers of Joe and Kuo.
 [sbmlsim-abi.clarify]
 license = "MIT"
 [[sbmlsim-abi.clarify.files]]
@@ -106,6 +108,11 @@ path = "../../THIRD_PARTY.md"
 start = "Copyright (c) 1999-2022, Arm Limited."
 end = "SOFTWARE."
 checksum = "836b612f0acf22d7ebf4544852cf051471c4ab6139015a3d03e35b326e69c5f7"
+[[sbmlsim-mathlib.clarify.files]]
+path = "../../THIRD_PARTY.md"
+start = "Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved."
+end = "is preserved."
+checksum = "c274c3777b8d59d6c09f8af7e6f6cb1faf37cf01870deddca1a3432a76c65c79"
 
 [sbmlsim-sensitivity.clarify]
 license = "MIT AND BSD-3-Clause"
@@ -120,13 +127,16 @@ checksum = "1b833c5114356c1ddd22db04a7745ac338f6ee0d8edf75ca54cf4525d9325166"
 
 # The crates of sbmlsim-core in compiler.wasm (sbmlsim-wasm with its default features), each
 # without a license file of its own: LICENSE of the repository. Every crate of sbmlsim-core
-# declares MIT since its release 0.87.0. The engine of sbmlsim-host (SUNDIALS and AMD of
-# SuiteSparse, C libraries under BSD-3-Clause, in sbmlsim-csolvers) is linked only by the optional
-# feature `native` of sbmlsim-fit and sbmlsim-petab; compiler.wasm builds them without it (cargo
-# tree of sbmlsim-wasm has no sbmlsim-host, sbmlsim-batch or sbmlsim-csolvers on any target), so
-# their code in it is sbmlsim-core's, MIT. check_engine of scripts/licenses/notices.sh guards this:
-# it fails when the crates of any module (voxstrata.wasm, compiler.wasm, mathlib.wasm) hold one of
-# those three, whose C libraries the notice has no entry for.
+# declares MIT since its release 0.87.0, but sbmlsim-sparse-lu (the sparse direct solver, whose
+# compiled kernels sbmlsim-codegen writes), which declares MIT AND BSD-3-Clause since 0.88.0 for
+# its port of AMD of SuiteSparse to Rust (src/amd.rs, the license of AMD in LICENSE-AMD). The
+# engine of sbmlsim-host (SUNDIALS, a C library under BSD-3-Clause, in sbmlsim-csolvers) is linked
+# only by the optional feature `native` of sbmlsim-fit and sbmlsim-petab; compiler.wasm builds them
+# without it (cargo tree of sbmlsim-wasm has no sbmlsim-host, sbmlsim-batch or sbmlsim-csolvers on
+# any target), so the rest of their code in it is sbmlsim-core's, MIT. check_engine of
+# scripts/licenses/notices.sh guards this: it fails when the crates of any module (voxstrata.wasm,
+# compiler.wasm, mathlib.wasm) hold one of those three, whose C library the notice has no entry
+# for.
 
 [sbmlsim-chaos.clarify]
 license = "MIT"
@@ -211,6 +221,17 @@ license = "MIT"
 [[sbmlsim-scan.clarify.files]]
 path = "../../LICENSE"
 checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[sbmlsim-sparse-lu.clarify]
+license = "MIT AND BSD-3-Clause"
+[[sbmlsim-sparse-lu.clarify.files]]
+path = "../../LICENSE"
+license = "MIT"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+[[sbmlsim-sparse-lu.clarify.files]]
+path = "LICENSE-AMD"
+license = "BSD-3-Clause"
+checksum = "e50fdd9a587f4860ce1d503b94576bfff47bccc421f758d1bdc8706c8cd36108"
 
 [sbmlsim-stats.clarify]
 license = "MIT"
