@@ -642,8 +642,8 @@ fn a_mapped_lobule_study_without_cells_steps_at_its_dt() {
         ..RunOptions::new(DeviceChoice::Cpu, Some(1))
     };
     let summary = run(&study, &dir.join("out"), &options).unwrap();
-    for transport in &summary.transport {
-        assert_eq!(transport.steps, 4, "{}", transport.field);
+    for batch in &summary.transport_batches {
+        assert_eq!(batch.steps, 4, "{:?}", batch.fields);
     }
     assert_eq!(
         totals(&dir.join("out"))["time"],

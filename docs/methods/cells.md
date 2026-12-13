@@ -148,6 +148,23 @@ step `[t0, t1]` of length `h` (equal steps of at most `cells.split_step`, ending
    whose cells take up and give back several times what its blood holds per step (the product of
    SPT on the slide field `281mg_m1`) from cycling between a release and a clearance: the chord's
    release responds to the blood with a gain far above 1 there.
+
+   **The guard.** The secant is taken only where the blood holds more than the cells resolve,
+   `max(|cbar_i|, |cbar0_i|) V_i > a_i` (`cbar0_i` the mean of the pass before, `a_i` the floor of
+   step 4), and where its slope `b_i / h` is finite; the relaxation only where both its
+   coefficients are finite, and the chord only where it is finite; otherwise the slope stays and
+   the chord (or nothing) is taken. Its reason: in the voxel engine's spike of this coupling (the
+   bile study), cells released into a field near zero by an export which does not read it, while
+   their other links changed what they read between passes, so that the release changed too:
+   a secant from means 2e-13 mM apart gave `b_i` 1.5e308 and `b_i / h` infinite, and the
+   infinite coefficients took the field to NaN. A secant from a blood that holds less than the
+   cells resolve measures their tolerance, not their slope. On the finite elements no run of the
+   tests reached the overflow: a release that does not read the blood is the same in every pass
+   where nothing else the cells read changes, so its secant is 0 and none is taken (the SPT
+   model with the release-only export, whose S stays 0). The floor fires in the tests whose blood
+   starts at zero, and moves their totals by at most 2.8e-6 relative
+   (`remainder_never_takes_more_than_the_element_holds`; `front_arrival_from_zero_field` 1.3e-9,
+   `driven_conservation` 4.4e-11).
 4. The coefficients are at their fixed point when `|E_i - P_i| <= ACCEPT_TOL max(|E_i|, G_i) + a_i`
    for every element and linked species: `P_i` the exchange the coefficients of the pass give along
    its path, `G_i` the amount the element holds at `t1`, `a_i` the absolute tolerance of the cells
@@ -167,8 +184,10 @@ step `[t0, t1]` of length `h` (equal steps of at most `cells.split_step`, ending
    field closes exactly over every output interval (the carried part and the remainder are both
    its `exchange`), and the remainder is the coupling error of the step. A remainder which would
    take more than the element holds by less than `a_i` (the guard lets it pass: the cells resolve
-   no less) takes what the element holds, so that no value of the field falls below zero; the
-   field's `exchanged` is what it got, the cells differ from it by at most their tolerance.
+   no less) takes what the element holds, so that no value of the field falls below zero beyond
+   rounding (the emptied element's values are those it held minus their share of the amount, a
+   rounding below zero of at most 2.6e-16 of its mean before, measured); the field's `exchanged`
+   is what it got, the cells differ from it by at most their tolerance.
 
 Driven by the transport's own time mean, the cells see the blood the transport had: for an uptake
 linear in the blood their exchange at the fixed point is what the transport carried, also for
@@ -178,15 +197,35 @@ lobules). The linear path from `m0` to `m1` would not do: the cells would integr
 of a step of `time.dt`, as `kappa_i V_i h m1`, apart by `kappa_i h V_i |m1 - m0| / 2` at the fixed
 point. On the toy lobule that is 1.5 % of `G_i` at `time.dt`; on a channel of `k L / v` = 10 it
 took 33 passes and 5 halvings against 5 passes and none. The drive is the mean of the field,
-which the transport keeps non-negative; it and the time mean are clamped at zero as a last guard
-(`clamped_drives`, 0 in every test and example run). At an output the cells show the blood of
+which the transport keeps non-negative; it and the time mean are clamped at zero as a last guard,
+and counted (`clamped_drives`) only below zero beyond the rounding of the values it comes from
+(`driven::beyond_rounding`, by more than 1e-12 of them, `driven::CLAMP_ROUNDING`): a mean at the
+start of a step against the element's mean before the remainder of the step before, or, where the
+element then held nothing, against what it held last (an element which stays empty keeps that
+scale); the time mean against the larger of that and the ends. The means at the end of a pass,
+which the transport keeps non-negative, count at any value below zero (a scale of 0). Below the
+rounding it is that of an element the remainder emptied: SPT with the release-only
+export at split steps of 5 s empties 2783 elements at 140 s, 1067 of whose means are then below
+zero by at most 2.6e-16 of what they held, which a count of every value below zero counted as
+1067 clamped drives (`a_remainder_that_empties_an_element_counts_no_clamped_drive`). Counted so,
+`clamped_drives` is 0 in every test and example run. At an output the cells show the blood of
 their element as the field has it after the remainder (the drive ends there, or at twice the time
 mean where that is less than half of it).
 
+The arithmetic of steps 3 and 4 (the drive, the coefficients with their guard, the distance from
+the fixed point and the safety ratio of the remainder) and the constants are those of the crate
+`driven` (`crates/driven`), written for the voxel engine's port as well; the finite elements keep
+their own handling of the passes: the repeat of the safe pass nearest to the fixed point, and the
+halvings. The finite elements never accept a pass at its fixed point whose remainder is unsafe:
+they repeat their best safe pass or halve the step. Their largest distance and ratio are reduced
+by `driven::reduction_key`, so a NaN reads as neither converged nor safe, and a NaN remainder is
+refused by `Exchange::give_back` with an error on every process, never taken as an emptied
+element.
+
 The constants are internal; a test or a benchmark sets others through a hidden setter of the
-library (`simulation::set_driven_limits`), never through the environment, and they are not
-settings of a study. Measured on the generated lobule over 1 h at split steps of 120 s and
-`time.dt` 10 s (30 split steps; SPT with `f_metabolism` 1, 10 and 100,
+library (`simulation::set_driven_limits`, the crate's `driven::set_limits`), never through the
+environment, and they are not settings of a study. Measured on the generated lobule over 1 h at
+split steps of 120 s and `time.dt` 10 s (30 split steps; SPT with `f_metabolism` 1, 10 and 100,
 [results](../results/2026-11-driven-coupling.md)), as passes per split step, split steps
 accepted without the fixed point, tries which needed passes for a safe remainder, and whether
 the goals of the coupling hold against the reference at 5 s:

@@ -741,6 +741,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "driven"
+version = "0.1.0"
+
+[[package]]
 name = "dyn-clone"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2263,6 +2267,7 @@ dependencies = [
  "ceed",
  "cells",
  "contracts",
+ "driven",
  "jsonschema",
  "libc",
  "lobules",

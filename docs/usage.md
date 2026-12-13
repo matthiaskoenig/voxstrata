@@ -214,7 +214,8 @@ level0 = root["raster/S/0"][meta["written"] - 1]  # [rows, cols], mM
     of passes without the fixed point of their coefficients (`unconverged`, their remainder given
     back exactly), the tries which needed passes beyond the budget for a remainder the elements
     can give (`guarded`), and the means of the fields clamped at zero for the drive of the cells
-    (`clamped_drives`, a last guard: the transport keeps the fields non-negative, so it stays 0).
+    below zero beyond rounding (`clamped_drives`, a last guard: the transport keeps the fields
+    non-negative, so it stays 0).
 
 `phases`
 :   The wall time of process 0 in each phase of the run (s), separated by barriers: `setup` (from
@@ -301,10 +302,11 @@ the store [`result/5`](contracts.md#result5) (the tissue's pressure, the voxels'
 fractions, with beads the bead of each voxel, each field's concentration in the blood at every
 output time, the vessel pieces with their flow and the fields' lumen concentrations, and the totals
 at every output time and every `voxel.curve_dt`: the amounts, the inflow and outflow per tag and the
-balance) and the summary [`voxel-summary/2`](contracts.md#voxel-summary2). It prints the solve's
-iterations, residual and imbalance, the device and the threads in one line, and a line per field
-with its steps, the step and its implicit diffusion (the diffusion number, the iterations of a
-step at most and their mean, the preconditioner), the depth of its sweep (its wavefronts, `with the
+balance) and the summary [`voxel-summary/3`](contracts.md#voxel-summary3). It prints the solve's
+iterations, residual and imbalance, the device and the threads in one line, a line per batch of
+fields that step together (the fields of one phase, advection and coupling to the cells: on the CPU
+one batch of them all, on a GPU a batch per field) with its fields, phase, coupling (`cells` or
+`free`) and lanes, its steps and the step, the depth of its sweep (its wavefronts, `with the
 trees apart` where the sweep takes the inflow trees' nodes first, the tissue, then the draining
 trees' nodes, on the CPU and on a GPU alike, and `in one chain` where it takes them in one chain
 with the tissue, the fallback for a perfusion with draining terminals ([The trees and the
@@ -312,11 +314,14 @@ chain](methods/voxel/transport.md#the-trees-and-the-chain)); on a GPU in the tre
 way the sweep came by the well links, `(well links from their table)` wherever the run with their
 compact table leaves a tenth of the card free or takes no more than with the bins, else `(well
 links from the bins)`, walking the bins of the wells' balls at each use, fewer bytes and a slower
-step), the Courant number of the step (which the sweep allows at any value) and the balance
-residual, here of the shipped trees study (`vessels_10_ged_trees.study.json`) on the CPU:
+step), and a line per field with its implicit diffusion (the diffusion number, its class in the
+batch, the method and its preconditioner, the iterations of a step at most and their mean), the
+Courant number of the step (which the sweep allows at any value) and the balance residual, here of
+the shipped trees study (`vessels_10_ged_trees.study.json`) on the CPU:
 
 ```text
-transport of ged: 1200 steps of 2.500e-1 s (diffusion number 4.442e-3, 3 iterations at most, 2.4 mean (jacobi)), sweep depth 2924 with the trees apart, Courant number 1.355e2, balance residual 1.016e-15
+transport of ged (blood, free, 1 lane): 1200 steps of 2.500e-1 s, sweep depth 2924 with the trees apart
+field ged: diffusion number 4.442e-3 (class 0, cg with jacobi, 3 iterations at most, 2.4 mean), Courant number 1.355e2, balance residual 1.016e-15
 ```
 
 ### Lobules on the voxel engine

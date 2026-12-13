@@ -22,7 +22,7 @@ use voxel::provenance::images::StudyKeys;
 use voxel::run::{DeviceChoice, RunOptions, SUMMARY_FILE, run};
 use voxel::store::{OutputPlan, RESULT_STORE, Store};
 use voxel::testing::field_infos;
-use voxel::transport::Transport;
+use voxel::transport::{FieldRef, Transport};
 use voxel::{Fractions, Grid, PerfusionProblem};
 use zarrs::array::Array;
 use zarrs::filesystem::FilesystemStore;
@@ -35,7 +35,7 @@ use common::cells::{
 use common::observe::{HU0, K, R2S, four_regions, mri, observed_study, options};
 use common::studies::scratch;
 use common::sweep::random_state;
-use common::transport::{ONE, plan_at, set_10_flow_at, tube, tube_in};
+use common::transport::{ONE, batch_at, cpu_transport, plan_at, set_10_flow_at, tube, tube_in};
 
 /// The threads of the run of the tests of a run.
 const THREADS: usize = 4;
@@ -81,12 +81,13 @@ impl Observed {
         options: VoxelOptions,
     ) -> Observed {
         let plan = plan_at(&problem, &flow, &field, &options, DT);
-        let mut transport = Transport::new(plan, 1).unwrap();
+        let mut transport = cpu_transport(plan, 1).unwrap();
         let model = cells.then(|| Arc::new(gadoxetate().0));
         let cells = (model.as_ref()).map(|model| {
             Cells::new(
                 Arc::clone(model),
                 &mut [&mut transport],
+                &[FieldRef { batch: 0, lane: 0 }],
                 0.0,
                 1,
                 Precision::Double,
@@ -113,8 +114,8 @@ impl Observed {
     }
 
     /// The transports of the observation.
-    fn transports(&self) -> [&Transport; 1] {
-        [&self.transport]
+    fn transports(&self) -> [(&Transport, usize); 1] {
+        [(&self.transport, 0)]
     }
 
     /// The tissue cells of the transport.
@@ -155,7 +156,7 @@ impl Observed {
                 }
             })
             .collect();
-        self.transport.set_state(&state).unwrap();
+        self.transport.set_state(0, &state).unwrap();
         if self.model.is_some() {
             let (p, ged) = (self.porosity(), self.stored("ged"));
             let tissue = self.problem.fractions.tissue_values();
@@ -556,8 +557,11 @@ fn the_regions_sum_to_the_domain() {
     for what in ["blood", "cells"] {
         assert!(close(sum(what), all(what), 1e-12), "{what}");
     }
-    let state = observed.transport.state().unwrap();
-    let storage = observed.transport.plan().unwrap().storage().to_vec();
+    let state = observed.transport.state(0).unwrap();
+    let plan = observed.transport.plan().unwrap();
+    let storage: Vec<f64> = (0..plan.cells())
+        .map(|c| plan.storage(c, observed.porosity()))
+        .collect();
     let tissue_cells = observed.tissue_cells();
     let outside: f64 = (observed.problem.graph.nodes.iter().enumerate())
         .filter(|(_, node)| node.voxel.is_none())
@@ -565,7 +569,7 @@ fn the_regions_sum_to_the_domain() {
         .sum();
     assert!(outside > 0.0, "set 10's roots lie outside its box");
     assert!(close(sum("lumen") + outside, all("lumen"), 1e-12));
-    let amounts = observed.transport.amounts().unwrap();
+    let amounts = observed.transport.amounts(0).unwrap();
     assert!(close(all("blood"), amounts.tissue, 1e-12));
     assert!(close(all("lumen"), amounts.lumen, 1e-12));
     let cells = observed.cells.as_ref().unwrap();
@@ -683,7 +687,7 @@ fn a_fully_lumen_voxel_shows_its_lumen() {
     let mut observed = Observed::of(problem, flow, field, false, options(0, false, Vec::new()));
     assert_eq!(observed.tissue_cells(), 0);
     observed.set(|_| 0.0, |node| 0.1 * (1 + node) as f64, |_| 0.0, |_| 0.0);
-    let nodes = observed.transport.state().unwrap();
+    let nodes = observed.transport.state(0).unwrap();
     let (signal, hu) = observed.signals();
     let protocol = mri(0, None);
     let constants = MriConstants::of(&protocol);
@@ -929,12 +933,16 @@ fn every_closing_field_of_the_blood_has_its_amount_in_the_cells_per_region() {
     };
     let model = Arc::new(two_laws_model("observe"));
     let mut transports: Vec<Transport> = (fields.iter())
-        .map(|f| Transport::new(plan_at(&problem, &flow, f, &options, DT), 1).unwrap())
+        .map(|f| cpu_transport(plan_at(&problem, &flow, f, &options, DT), 1).unwrap())
         .collect();
     let mut linked: Vec<&mut Transport> = transports.iter_mut().collect();
     let mut cells = Cells::new(
         Arc::clone(&model),
         &mut linked,
+        &[
+            FieldRef { batch: 0, lane: 0 },
+            FieldRef { batch: 1, lane: 0 },
+        ],
         0.0,
         1,
         Precision::Double,
@@ -962,7 +970,7 @@ fn every_closing_field_of_the_blood_has_its_amount_in_the_cells_per_region() {
     cells.set_stored(&stored).unwrap();
     let observation = Observation::new(&problem, None, &options, &fields, Some(&model)).unwrap();
     let names = observation.names();
-    let now = (observation.at(&[&transports[0], &transports[1]], Some(&cells))).unwrap();
+    let now = (observation.at(&[(&transports[0], 0), (&transports[1], 0)], Some(&cells))).unwrap();
     let curves: Vec<(String, f64)> = names.into_iter().zip(now.curves().unwrap()).collect();
     let amounts = cells.amounts().unwrap();
     assert_eq!(amounts.coupled.len(), 2, "two closing links");
@@ -1208,8 +1216,8 @@ impl WithBile {
         options: VoxelOptions,
     ) -> WithBile {
         let mut transports = [
-            Transport::new(plan_at(&problem, flows[0], &fields[0], &options, DT), 1).unwrap(),
-            Transport::new(plan_at(&bile, flows[1], &fields[1], &options, DT), 1).unwrap(),
+            cpu_transport(plan_at(&problem, flows[0], &fields[0], &options, DT), 1).unwrap(),
+            cpu_transport(plan_at(&bile, flows[1], &fields[1], &options, DT), 1).unwrap(),
         ];
         let model = cells.then(|| {
             let (spec, dir) = two_links();
@@ -1220,6 +1228,10 @@ impl WithBile {
             Cells::new(
                 Arc::clone(model),
                 &mut [blood, bile],
+                &[
+                    FieldRef { batch: 0, lane: 0 },
+                    FieldRef { batch: 1, lane: 0 },
+                ],
                 BILE,
                 1,
                 Precision::Double,
@@ -1240,8 +1252,8 @@ impl WithBile {
     }
 
     /// The transports of the observation, in the order of the fields.
-    fn transports(&self) -> [&Transport; 2] {
-        [&self.transports[0], &self.transports[1]]
+    fn transports(&self) -> [(&Transport, usize); 2] {
+        [(&self.transports[0], 0), (&self.transports[1], 0)]
     }
 
     /// The MRI signal and, where the study has CT, the CT attenuation of each voxel.
@@ -1279,7 +1291,7 @@ impl WithBile {
                 }
             })
             .collect();
-        transport.set_state(&state).unwrap();
+        transport.set_state(0, &state).unwrap();
     }
 }
 
@@ -1620,4 +1632,82 @@ fn a_study_without_mri_has_no_mri_description() {
         serde_json::from_str(&std::fs::read_to_string(store.join("fields/ct/zarr.json")).unwrap())
             .unwrap();
     assert_eq!(ct["attributes"]["voxstrata"]["long_name"], "CT attenuation");
+}
+
+#[test]
+fn the_cells_and_the_observation_read_the_lanes_of_a_batch_as_their_fields_alone() {
+    // On the CPU the cells and the observation take each field's lane of its batch: S and Q of
+    // the two laws' model as one batch of two lanes, stepped, their cells stepped once and
+    // stepped on, give the bits of S and Q each a batch of one lane, the fields' values, the
+    // cells' states and every curve.
+    one_thread();
+    let (problem, flow, field) = set_10_flow_at("trees", 1000.0);
+    let fields = ["S", "Q"].map(|id| FieldSpec {
+        id: id.into(),
+        ..field.clone()
+    });
+    let options = VoxelOptions {
+        regions: four_regions(),
+        ..VoxelOptions::default()
+    };
+    let model = Arc::new(two_laws_model("observe"));
+    let run = |batched: bool| -> Vec<u64> {
+        let mut transports: Vec<Transport> = match batched {
+            true => {
+                let batch = batch_at(&problem, &flow, &[&fields[0], &fields[1]], &options, DT);
+                vec![cpu_transport(batch, 1).unwrap()]
+            }
+            false => (fields.iter())
+                .map(|f| cpu_transport(plan_at(&problem, &flow, f, &options, DT), 1).unwrap())
+                .collect(),
+        };
+        // Each field's place, its batch and its lane, in the order of the fields.
+        let refs: Vec<FieldRef> = (fields.iter().enumerate())
+            .map(|(i, f)| {
+                let batch = if batched { 0 } else { i };
+                let lane = transports[batch].lane_of(&f.id).unwrap();
+                FieldRef { batch, lane }
+            })
+            .collect();
+        let links: Vec<FieldRef> = (model.links.iter())
+            .map(|l| refs[fields.iter().position(|f| f.id == l.field).unwrap()])
+            .collect();
+        let mut linked: Vec<&mut Transport> = transports.iter_mut().collect();
+        let mut cells = Cells::new(
+            Arc::clone(&model),
+            &mut linked,
+            &links,
+            0.0,
+            1,
+            Precision::Double,
+            None,
+        )
+        .unwrap();
+        for transport in linked.iter_mut() {
+            transport.advance(2.0 * DT).unwrap();
+        }
+        cells.step(&mut linked, &links, 0.0, 4.0 * DT).unwrap();
+        for transport in linked.iter_mut() {
+            transport.advance(4.0 * DT).unwrap();
+        }
+        let observation =
+            Observation::new(&problem, None, &options, &fields, Some(&model)).unwrap();
+        let lanes: Vec<(&Transport, usize)> = (refs.iter())
+            .map(|r| (&transports[r.batch], r.lane))
+            .collect();
+        let now = observation.at(&lanes, Some(&cells)).unwrap();
+        let mut bits: Vec<u64> = now.curves().unwrap().iter().map(|x| x.to_bits()).collect();
+        for (transport, k) in lanes {
+            bits.extend(transport.state(k).unwrap().iter().map(|x| x.to_bits()));
+        }
+        for values in cells.stored().unwrap() {
+            bits.extend(values.iter().map(|x| x.to_bits()));
+        }
+        bits
+    };
+    let batched = run(true);
+    assert!(
+        batched == run(false),
+        "the batch's bits differ from its fields' alone"
+    );
 }

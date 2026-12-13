@@ -76,8 +76,8 @@ const DAMAGED: VoxelFixture = (() => {
   >
   delete record.composition?.pieces
   if (record.engine) record.engine.cuda = 'yes'
-  const fields = record.runtimes?.fields as Record<string, unknown>[] | undefined
-  if (fields?.[0]) fields[0].plan_s = '0.04'
+  const batches = record.runtimes?.batches as Record<string, unknown>[] | undefined
+  if (batches?.[0]) batches[0].plan_s = '0.04'
   const ged = JSON.parse(JSON.stringify(GED_INFO)) as { derivation: { parameters: object[] } }
   ged.derivation.parameters[0] = { name: 'porosity', value: '0.15', units: '', source: null }
   return {
@@ -166,7 +166,7 @@ describe('voxel store', () => {
       expect(p?.run?.command[0]).toBe('voxstrata')
       expect(p?.run?.precision_used).toBe('double')
       expect(p?.runtimes?.phases.transport).toBe(27.902938984)
-      expect(p?.runtimes?.fields.map((f) => f.field)).toEqual(['ged', 'ged_bile'])
+      expect(p?.runtimes?.batches.map((b) => b.fields)).toEqual([['ged'], ['ged_bile']])
       expect(p?.infrastructure?.memory_bytes).toBe(67093458944)
       expect(p?.infrastructure?.devices).toEqual([])
       const [ged, mri] = store.meta.fields.map((f) => f.info)

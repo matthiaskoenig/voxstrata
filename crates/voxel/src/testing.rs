@@ -9,12 +9,14 @@ use crate::cuda::memory::Buffer;
 pub use crate::cuda::wells::WellLinks;
 use crate::partition::Partition;
 use crate::perfusion::{PerfusionSolution, Tolerances, cpu, cuda};
+use crate::transport::batch::Lane;
+pub use crate::transport::batch_diffusion::TestDiffusion;
 use crate::transport::device_plan::address;
 use crate::transport::plan::NONE;
 use crate::transport::pyramid::Pyramid;
 use crate::transport::{
-    BallChunkSums, DeviceFlows, Diffusion, Preconditioner, SumParts, SweepOrder, Transport,
-    TransportPlan,
+    BallChunkSums, DeviceFlows, Diffusion, PhasePlan, Preconditioner, SumParts, SweepOrder,
+    Transport,
 };
 use crate::{CudaDevice, PerfusionProblem, VoxelError};
 
@@ -510,13 +512,17 @@ pub fn perfusion_check(
     }
 }
 
-/// The sums of `transport`'s sweep per part before they are combined: the amounts at its state
-/// and the compensation's amounts since time 0, per brick of the grid and then per chunk of
-/// 4096 nodes ([`SumParts`]), on the CPU or the device it runs on.
+/// The sums of lane `k` of `transport`'s sweep per part before they are combined: the amounts at
+/// its state and the compensation's amounts since time 0, per brick of the grid and then per
+/// chunk of 4096 nodes ([`SumParts`]), on the CPU or the device it runs on.
 ///
 /// Errors: [`VoxelError::Cuda`] where a launch or a copy on a CUDA device fails.
-pub fn sweep_parts(transport: &Transport) -> Result<SumParts, VoxelError> {
-    transport.sum_parts()
+///
+/// # Panics
+///
+/// Where `k` is no lane of the transport's batch.
+pub fn sweep_parts(transport: &Transport, k: usize) -> Result<SumParts, VoxelError> {
+    transport.sum_parts(k)
 }
 
 /// In single precision on a CUDA device the exponent `e` of the fixed point of `transport` and
@@ -538,14 +544,23 @@ pub fn preload_continuity(transport: &mut Transport, units: i64) -> Result<(), V
     transport.preload_continuity(units)
 }
 
-/// In single precision on a CUDA device the scale of the fixed-point amounts of `transport` set
-/// for the concentrations up to `c_max` mM before its first step, as the cells set the bile's: a
-/// tiny `c_max` drives a sweep out of its fixed point's range. Nothing in double and on the CPU.
+/// In single precision on a CUDA device the scale of the fixed-point amounts of lane `k` of
+/// `transport` set for the concentrations up to `c_max` mM before its first step, as the cells
+/// set the bile's: a tiny `c_max` drives a sweep out of its fixed point's range. Nothing in double
+/// and on the CPU.
 ///
 /// Errors: [`VoxelError::Contract`] after the first step and where the scale refuses `c_max`;
 /// [`VoxelError::Cuda`] where a copy or a launch fails.
-pub fn bound_concentrations(transport: &mut Transport, c_max: f64) -> Result<(), VoxelError> {
-    transport.bound_concentrations(c_max)
+///
+/// # Panics
+///
+/// Where `k` is no lane of the transport's batch.
+pub fn bound_concentrations(
+    transport: &mut Transport,
+    k: usize,
+    c_max: f64,
+) -> Result<(), VoxelError> {
+    transport.bound_concentrations(k, c_max)
 }
 
 /// The cells of `model` on a CUDA device with the bile's share `bile`, each link's field the
@@ -586,9 +601,9 @@ pub fn device_cells_of(
     crate::cells::DeviceCells::new(model, &fields, shares, map, checked)
 }
 
-/// The cells of `model` on the CPU over the transports `transports` (one per link, in their
-/// order, each on the CPU) with no bile, on one thread, their mapped parameters at the value of
-/// `map` in each cell's voxel, passed to the cells as it is: no check of
+/// The cells of `model` on the CPU over the lanes `transports` (each a transport on the CPU and a
+/// lane of it, one per link, in their order) with no bile, on one thread, their mapped parameters
+/// at the value of `map` in each cell's voxel, passed to the cells as it is: no check of
 /// [`crate::cells::Cells::new`] stands before theirs.
 ///
 /// Errors: those of [`crate::cells::Cells::new`] on the CPU.
@@ -598,17 +613,20 @@ pub fn device_cells_of(
 /// Where a transport is not on the CPU, or the first link is not of the blood.
 pub fn cpu_cells_of(
     model: std::sync::Arc<crate::cells::CellModel>,
-    transports: &[&Transport],
+    transports: &[(&Transport, usize)],
     map: Option<&[f32]>,
 ) -> Result<(), VoxelError> {
-    let plans: Vec<_> = (transports.iter())
-        .map(|t| std::sync::Arc::clone(t.cpu_plan().expect("a transport on the CPU")))
+    let lanes: Vec<_> = (transports.iter())
+        .map(|&(t, k)| {
+            let plan = std::sync::Arc::clone(t.cpu_plan().expect("a transport on the CPU"));
+            (plan, t.lane_porosity(k))
+        })
         .collect();
     let shares = crate::cells::PhaseShares {
-        blood: plans[0].porosity,
+        blood: lanes[0].1,
         bile: 0.0,
     };
-    crate::cells::CpuCells::new(model, plans, shares, 1, map).map(|_| ())
+    crate::cells::CpuCells::new(model, lanes, shares, 1, map).map(|_| ())
 }
 
 /// On a CUDA device the value of the first tissue cell of `transport` set to NaN, its amount
@@ -637,6 +655,19 @@ pub fn fixed_range_checks(
 /// cells has none: each step then launches nothing, as there; nothing on the CPU.
 pub fn drop_step_graph(transport: &mut Transport) {
     transport.drop_step_graph();
+}
+
+/// Solves the implicit diffusion of `transport`'s steps from the next on by the test's method
+/// `method` in place of the engine's conjugate gradient, through the batch's diffusion interface:
+/// each class's tiles by the method, the solution applied in flux form as the engine's. Nothing
+/// where no lane diffuses; the tally ([`Transport::diffusion`]) still names the engine's method.
+///
+/// # Panics
+///
+/// For a transport on a CUDA device.
+#[doc(hidden)]
+pub fn with_diffusion_method(transport: &mut Transport, method: TestDiffusion) {
+    transport.set_diffusion_method(method);
 }
 
 /// Makes each step's implicit diffusion of `transport` in double restart its conjugate gradient
@@ -776,13 +807,17 @@ pub fn sweep_ptx(device: &CudaDevice, precision: Precision) -> Result<String, Vo
     crate::transport::gpu::sweep_ptx(device, precision)
 }
 
-/// The rate `q_in / S` of each cell of `transport` in 1/s (0 where its field is not advected), the
-/// parts of the greatest rate its Courant number is taken from, on the CPU or the device it runs
-/// on.
+/// The rate `q_in / S` of each cell of lane `k` of `transport` in 1/s (0 where its field is not
+/// advected), the parts of the greatest rate its Courant number is taken from, on the CPU or the
+/// device it runs on.
 ///
 /// Errors: [`VoxelError::Cuda`] where a launch or a copy on a CUDA device fails.
-pub fn sweep_rates(transport: &Transport) -> Result<Vec<f64>, VoxelError> {
-    transport.rates()
+///
+/// # Panics
+///
+/// Where `k` is no lane of the transport's batch.
+pub fn sweep_rates(transport: &Transport, k: usize) -> Result<Vec<f64>, VoxelError> {
+    transport.rates(k)
 }
 
 /// Keeps the sums of [`sweep_ball_chunks`] of each step of `transport` from its next step on: on
@@ -793,34 +828,40 @@ pub fn keep_sweep_ball_chunks(transport: &mut Transport) {
 }
 
 /// The sums of the in-flows into each ball's node from one of its wells and of their terms
-/// `q u'` per 32 rows of the well's box in the last step of `transport` in double, by well and
-/// chunk: on a CUDA device the sums of its tasks of the balls, on the CPU those of its sweep's
-/// rows in the device's chunks from the sweep's values of the step, before its diffusion, kept
-/// since [`keep_sweep_ball_chunks`]; the parts of the nodes' sums.
+/// `q u'` of lane `k` per 32 rows of the well's box in the last step of `transport` in double,
+/// by well and chunk: on a CUDA device the sums of its tasks of the balls, on the CPU those of
+/// its sweep's rows in the device's chunks from the sweep's values of the step, before its
+/// diffusion, kept since [`keep_sweep_ball_chunks`]; the parts of the nodes' sums.
 ///
 /// Errors: [`VoxelError::Cuda`] where a copy on a CUDA device fails, [`VoxelError::Contract`]
 /// on the CPU where its sums were not kept before the step.
-pub fn sweep_ball_chunks(transport: &Transport) -> Result<BallChunkSums, VoxelError> {
-    transport.ball_chunk_sums()
+///
+/// # Panics
+///
+/// Where `k` is no lane of the transport's batch.
+pub fn sweep_ball_chunks(transport: &Transport, k: usize) -> Result<BallChunkSums, VoxelError> {
+    transport.ball_chunk_sums(k)
 }
 
-/// The transport of `plan` on the CPU at time 0 on `threads` threads with the trees in one chain
-/// with the tissue, the well links on it, whatever the plan's links ([`Transport::new`] takes
-/// the trees apart where the plan does, [`crate::transport::TransportPlan::trees_apart`]): the
-/// reference the trees apart equal bit for bit.
+/// The transport of the batch of `lanes` over `plan` on the CPU at time 0 on `threads` threads
+/// with the trees in one chain with the tissue, the well links on it, whatever the plan's links
+/// ([`Transport::new`] takes the trees apart where the plan does,
+/// [`crate::transport::PhasePlan::trees_apart`]): the reference the trees apart equal bit for
+/// bit.
 ///
 /// Errors: those of [`Transport::new`].
 pub fn transport_in_one_chain(
-    plan: TransportPlan,
+    plan: std::sync::Arc<crate::transport::PhasePlan>,
+    lanes: crate::transport::batch::Lanes,
     threads: usize,
 ) -> Result<Transport, VoxelError> {
-    Transport::in_one_chain(plan, threads)
+    Transport::in_one_chain(plan, lanes, threads)
 }
 
 /// The order the CPU's sweep cut by `partition` ([`Transport::on_parts`]) sweeps the part `part`
 /// in, built from `plan`'s own order without the pressures: the wavefronts of
 /// [`SweepOrder::of_part`].
-pub fn part_order_in_plan(plan: &TransportPlan, partition: &Partition, part: usize) -> SweepOrder {
+pub fn part_order_in_plan(plan: &PhasePlan, partition: &Partition, part: usize) -> SweepOrder {
     let tissue_part = crate::transport::order::tissue_parts(plan, partition);
     let spatial = crate::transport::order::spatial_order(plan).expect("the plan took its keys");
     SweepOrder::of_part_in_plan(plan, &tissue_part, &spatial, part)
@@ -832,7 +873,7 @@ pub fn part_order_in_plan(plan: &TransportPlan, partition: &Partition, part: usi
 /// Errors: [`VoxelError::Cycle`] for a flow against the pressures, [`VoxelError::Contract`] for
 /// pressures not of the plan's problem.
 pub fn tree_order(
-    plan: &TransportPlan,
+    plan: &PhasePlan,
     flow: &PerfusionSolution,
     tree: vessels::TreeId,
 ) -> Result<SweepOrder, VoxelError> {
@@ -844,24 +885,24 @@ pub fn tree_order(
 ///
 /// Errors: [`VoxelError::Cycle`] for a flow against the pressures, [`VoxelError::Contract`] for
 /// pressures not of the plan's problem.
-pub fn tissue_order(
-    plan: &TransportPlan,
-    flow: &PerfusionSolution,
-) -> Result<SweepOrder, VoxelError> {
+pub fn tissue_order(plan: &PhasePlan, flow: &PerfusionSolution) -> Result<SweepOrder, VoxelError> {
     SweepOrder::of_tissue(plan, flow)
 }
 
-/// Applies `f` to the blood of the tissue cells of `transport` on the CPU, as the cells exchange
-/// with it (the concentrations of its tissue cells in mM); nothing on a CUDA device.
-pub fn change_blood(transport: &mut Transport, f: impl FnOnce(&mut [f64])) {
-    if let Some(u) = transport.tissue_mut() {
-        f(u);
+/// Applies `f` to the blood of the tissue cells of lane `k` of `transport` on the CPU, as the
+/// cells exchange with it (the concentrations of its tissue cells in mM, read into a column and
+/// written back); nothing on a CUDA device.
+pub fn change_blood(transport: &mut Transport, k: usize, f: impl FnOnce(&mut [f64])) {
+    if let Some((rows, lanes)) = transport.tissue_rows_mut() {
+        let mut u = crate::transport::sweep::column(rows, lanes, k);
+        f(&mut u);
+        crate::transport::sweep::set_column(rows, lanes, k, &u);
     }
 }
 
 /// Whether each node of `plan` feeds no tissue (the venous tree), which the parts of a CPU sweep
 /// cut by a partition ([`Transport::on_parts`]) sweep once after the last pass.
-pub fn venous_nodes(plan: &TransportPlan) -> Vec<bool> {
+pub fn venous_nodes(plan: &PhasePlan) -> Vec<bool> {
     crate::transport::parts::venous_nodes(plan)
 }
 
@@ -882,7 +923,7 @@ pub enum BoundaryKey {
 
 /// The boundary faces of the CPU's `plan` in the order their totals sum them in: the held links
 /// by their keys, then the roots.
-pub fn plan_boundary_order(plan: &TransportPlan) -> Vec<BoundaryKey> {
+pub fn plan_boundary_order(plan: &PhasePlan) -> Vec<BoundaryKey> {
     keyed(&plan.boundary_order(), &plan.held_link_keys())
 }
 
@@ -1002,18 +1043,20 @@ pub fn device_grid_dot(
     cuda::tissue_dot(device, dims, a, b)
 }
 
-/// The implicit diffusion of `plan` at the step `dt` in `precision` ([`Diffusion::new`]) with the
-/// preconditioner `preconditioner` in place of the one its diffusion number chooses
-/// ([`crate::transport::KAPPA_VCYCLE`]), for the measures of the preconditioners' costs.
+/// The implicit diffusion of the lane `lane` over `plan` at the step `dt` in `precision`
+/// ([`Diffusion::new`]) with the preconditioner `preconditioner` in place of the one its
+/// diffusion number chooses ([`crate::transport::KAPPA_VCYCLE`]), for the measures of the
+/// preconditioners' costs.
 ///
 /// Errors: those of [`Diffusion::new`].
 pub fn diffusion_with(
-    plan: &TransportPlan,
+    plan: &PhasePlan,
+    lane: &Lane,
     dt: f64,
     precision: Precision,
     preconditioner: Preconditioner,
 ) -> Result<Option<Diffusion>, VoxelError> {
-    Diffusion::build(plan, dt, precision, Some(preconditioner))
+    Diffusion::build(plan, lane, dt, precision, Some(preconditioner))
 }
 
 #[cfg(test)]

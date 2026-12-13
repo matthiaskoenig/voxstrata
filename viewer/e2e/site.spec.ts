@@ -603,7 +603,8 @@ test('the voxel viewer opens each of its runs from its link, with its record', a
     )
     // the table below names it
     await expect(page.locator(`main.runs a[href="?store=${name}/result.zarr"]`)).not.toHaveCount(0)
-    // the record of the run: its wall time and its phases
+    // the record of the run: its wall time, its phases and its batches' runtimes (each of the bile
+    // study: its two fields, of two phases, are two batches)
     const viewer = page.locator('voxstrata-voxel-viewer')
     await viewer.getByRole('button', { name: 'About this run' }).click()
     const about = viewer.getByRole('dialog', { name: 'About this run' })
@@ -611,6 +612,7 @@ test('the voxel viewer opens each of its runs from its link, with its record', a
       /\d/,
     )
     await expect(about.locator('[data-phase="transport"]')).toHaveCount(1)
+    await expect(about.locator('[data-batch] th')).toHaveText(['ged', 'ged_bile'])
   }
 })
 

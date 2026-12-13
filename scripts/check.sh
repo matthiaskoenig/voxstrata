@@ -16,7 +16,8 @@
 #    (scripts/rename/voxstrata.py --check), the lint of the workflows of CI (actionlint, with
 #    ShellCheck on their scripts), the tests of the Python scripts (pytest), the third-party
 #    notice of @voxstrata/wasm (scripts/licenses/notices.sh --check), the generated cell
-#    model of the bile phase against its generator (scripts/tests/bile_variant_current.sh), Clippy
+#    models against their generators (scripts/tests/bile_variant_current.sh,
+#    scripts/tests/release_only_variant_current.sh), Clippy
 #    and the dependencies of the voxel engine and of the lobule geometry, free of the finite
 #    element stack (PETSc, libCEED, Mmg, the mesher, pde, parallel, cells, simulation;
 #    scripts/tests/voxel_deps.sh);
@@ -149,8 +150,10 @@ step "script tests" uvx --with numpy --with matplotlib pytest -q scripts/tests
 # The third-party notice of @voxstrata/wasm: the hand entries against their pins, and every crate
 # of the browser build within the allowed licenses with a license text of its own.
 step "third-party notices" bash scripts/licenses/notices.sh --check
-# The generated bile variant of the gadoxetate cell model is its generator's output.
+# The generated cell models (the bile variant of the gadoxetate model, the release-only variant
+# of the SPT model) are their generators' output.
 step "generated cell model" bash scripts/tests/bile_variant_current.sh
+step "generated release-only model" bash scripts/tests/release_only_variant_current.sh
 step clippy cargo clippy --workspace --all-targets -- -D warnings
 # The voxel engine and the lobule geometry stay free of the finite element stack
 # (scripts/tests/voxel_deps.sh).

@@ -1,5 +1,6 @@
-//! `voxstrata run` with other limits of the driven coupling (`simulation::set_driven_limits`): for
-//! the benchmarks of the pass budget (`scripts/bench/split_step.sh`), never a setting of a study.
+//! `voxstrata run` with other limits of the driven coupling (`simulation::set_driven_limits`, the
+//! shared crate's `driven::set_limits`): for the benchmarks of the pass budget
+//! (`scripts/bench/split_step.sh`), never a setting of a study.
 //!
 //! `--pass-counters <file>` writes solver work per driven pass as JSON at the end.
 //!

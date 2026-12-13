@@ -223,8 +223,8 @@ jobs:
             tar -xf "$dir/store.tar" -C "$dir" result.zarr
             rm "$dir/store.tar"
           done <<'EOF'
-          bile-500um https://github.com/matthiaskoenig/voxstrata/releases/download/example-voxel-bile-500um-308f3c9/voxel-bile-500um-308f3c9.result.zarr.tar 42643a4500e27ce0bf780713bb4b1ab4312116aef3f68ff8381c192f82e6b91a
-          bile-set1000-500um https://github.com/matthiaskoenig/voxstrata/releases/download/example-voxel-bile-set1000-500um-308f3c9/voxel-bile-set1000-500um-308f3c9.result.zarr.tar 56bf5c4599f1887616d8b4bd53cec94855d1e690fe7a38eeb2800e6368b46c08
+          bile-500um https://github.com/matthiaskoenig/voxstrata/releases/download/example-voxel-bile-500um-4833f8f/voxel-bile-500um-4833f8f.result.zarr.tar 11d7542d4feea952a67f278d9dbf749c3ac5517b275d148bcd30a97bc8d26599
+          bile-set1000-500um https://github.com/matthiaskoenig/voxstrata/releases/download/example-voxel-bile-set1000-500um-4833f8f/voxel-bile-set1000-500um-4833f8f.result.zarr.tar cbbd8763765b22bf06f092b7e7672126e77fd6e20d69a798233942cb8589b283
           EOF
       - name: Size of the 3D stores
         # each at most 200 MB (10^6 bytes, the size of its files): the site carries them, and the

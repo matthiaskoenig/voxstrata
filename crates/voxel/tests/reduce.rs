@@ -5,8 +5,9 @@ use std::cell::{Cell, RefCell};
 use rayon::ThreadPoolBuilder;
 use voxel::partition::{Axis, Partition};
 use voxel::reduce::{
-    Accumulator, BRICK, CHUNK, LANES, Neumaier, Plain, brick_of, brick_sum, brick_voxels, bricks,
-    chunk_sum, chunks, grid_sum, grid_sums, list_sum, tree_combine,
+    Accumulator, BRICK, CHUNK, LANES, Neumaier, Plain, brick_of, brick_sum, brick_sums,
+    brick_voxels, bricks, chunk_sum, chunk_sums, chunks, grid_sum, grid_sums, list_sum,
+    tree_combine,
 };
 
 /// `f` on a rayon pool of `threads` threads, so that a test takes the CPUs it states.
@@ -472,6 +473,68 @@ fn grid_sums_are_the_grid_sums_of_their_components_bit_for_bit() {
                 grid_sum::<Plain>(dims, |v| value(v).map(|x| x[k])).value()
             });
             assert_eq!(sums[k].to_bits(), one.to_bits(), "{dims:?}, sum {k}");
+        }
+    }
+}
+
+#[test]
+fn several_values_per_voxel_sum_each_as_its_own_sum_bit_for_bit() {
+    // Three values per voxel or item, the second of a voxel without values absent, the third the
+    // negated first: each value's brick and chunk sums are the bits of brick_sum and chunk_sum
+    // of it alone, in Neumaier and plain sums, over the bricks of a grid whose edge bricks are
+    // cut and the chunks of a list whose last chunk is short.
+    let value = |v: u64, k: usize| -> Option<f64> {
+        let x = random_value(v.wrapping_mul(3).wrapping_add(k as u64))?;
+        Some(if k == 2 { -x } else { x })
+    };
+    let dims = [BRICK + 5, 2 * BRICK, BRICK + 1];
+    let [bx, by, bz] = bricks(dims);
+    for brick in 0..(bx * by * bz) as u64 {
+        let mut neumaier = [Neumaier::default(); 3];
+        let mut running = [Neumaier::default(); 3];
+        brick_sums(dims, brick, &mut neumaier, &mut running, |v, sums| {
+            for (k, sum) in sums.iter_mut().enumerate() {
+                if let Some(x) = value(v, k) {
+                    sum.add(x);
+                }
+            }
+        });
+        let mut plain = [Plain::default(); 3];
+        let mut running = [Plain::default(); 3];
+        brick_sums(dims, brick, &mut plain, &mut running, |v, sums| {
+            for (k, sum) in sums.iter_mut().enumerate() {
+                if let Some(x) = value(v, k) {
+                    sum.add(x);
+                }
+            }
+        });
+        for k in 0..3 {
+            let alone: Neumaier = brick_sum(dims, brick, |v| value(v, k));
+            assert_eq!(
+                neumaier[k].value().to_bits(),
+                alone.value().to_bits(),
+                "{brick} {k}"
+            );
+            let alone: Plain = brick_sum(dims, brick, |v| value(v, k));
+            assert_eq!(plain[k].0.to_bits(), alone.0.to_bits(), "{brick} {k}");
+        }
+    }
+    let len = 2 * CHUNK + 77;
+    let item = |i: usize, k: usize| value(i as u64, k).unwrap_or(0.25);
+    for chunk in 0..chunks(len) {
+        let (mut sums, mut running) = ([Neumaier::default(); 3], [Neumaier::default(); 3]);
+        chunk_sums(len, chunk, &mut sums, &mut running, |i, lanes| {
+            for (k, sum) in lanes.iter_mut().enumerate() {
+                sum.add(item(i, k));
+            }
+        });
+        for (k, sum) in sums.iter().enumerate() {
+            let alone: Neumaier = chunk_sum(len, chunk, |i| item(i, k));
+            assert_eq!(
+                sum.value().to_bits(),
+                alone.value().to_bits(),
+                "{chunk} {k}"
+            );
         }
     }
 }

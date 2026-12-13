@@ -1,6 +1,6 @@
 //! Versioned JSON input contracts of voxstrata: `scene/1`, `polygons/1` and `study/1`, and the
 //! output contracts `result/4` and `summary.json` of the finite elements and `result/5` and
-//! `voxel-summary/2` of the voxel engine. A scene of `format: "voxels"` and a study with `voxel`
+//! `voxel-summary/3` of the voxel engine. A scene of `format: "voxels"` and a study with `voxel`
 //! options are run by the voxel engine ([`runs_on_voxels`]), every other study by the finite
 //! elements; a lobule study of the finite elements maps to the voxel engine by
 //! [`lobule_voxel_study`].
@@ -35,7 +35,7 @@ pub use polygons::{AreaPolygon, EdgeChain, POLYGONS_VERSION, Polygons, schema_po
 pub use reserved::{RESERVED_TAGS, check_tag_name};
 pub use result::{RESULT_VERSION, RasterMeta, ResultField, ResultMeta, ResultTag, schema_result};
 pub use result_voxel::{
-    CompositionRecord, Derivation, DerivationInput, DeviceRecord, EngineRecord, FieldRuntime,
+    BatchRuntime, CompositionRecord, Derivation, DerivationInput, DeviceRecord, EngineRecord,
     GridMeta, INPUTS_DIR, ImageInfo, ImageKind, InfrastructureRecord, InputFile, Parameter,
     Provenance, RESULT_VOXEL_CONTRACT, RunRecord, RuntimesRecord, SimulationRecord, Source,
     VESSEL_ARRAYS, VoxelResultMeta, VoxelsRecord, is_file_name, is_input_name, schema_image_info,
@@ -70,11 +70,12 @@ pub use voxel::{
 };
 pub use voxel_summary::{
     BileTerminalFlow, DeviceChoice, DeviceSummary, TagFlow, TerminalFlow, VOXEL_SUMMARY_VERSION,
-    VoxelBileSummary, VoxelCellLink, VoxelCellsSummary, VoxelCellsTimings, VoxelDevice,
-    VoxelDiffusionSummary, VoxelFluidBalance, VoxelLumenCounts, VoxelLumenPhases,
-    VoxelMappingSummary, VoxelObservationSummary, VoxelObservationTimings, VoxelPerfusionSummary,
-    VoxelPhases, VoxelPreconditioner, VoxelSummary, VoxelSweepOrder, VoxelTransportSummary,
-    VoxelTransportTimings, VoxelWellLinks, schema_voxel_summary,
+    VoxelBileSummary, VoxelCellLink, VoxelCellsSummary, VoxelCellsTimings, VoxelCoupling,
+    VoxelDevice, VoxelDiffusionClass, VoxelDiffusionMethod, VoxelDiffusionSummary,
+    VoxelFluidBalance, VoxelLumenCounts, VoxelLumenPhases, VoxelMappingSummary,
+    VoxelObservationSummary, VoxelObservationTimings, VoxelPasses, VoxelPerfusionSummary,
+    VoxelPhases, VoxelPreconditioner, VoxelSummary, VoxelSweepOrder, VoxelTransportBatch,
+    VoxelTransportSummary, VoxelTransportTimings, VoxelWellLinks, schema_voxel_summary,
 };
 
 use std::path::{Path, PathBuf};

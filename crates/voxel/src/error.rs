@@ -227,7 +227,7 @@ pub enum VoxelError {
     /// most passes a step may take.
     #[error("the sweep of field '{field}' did not settle after {passes} passes across the cuts")]
     Passes {
-        /// The id of the field.
+        /// The id of the field; of a batch's fields their ids joined by ", ".
         field: String,
         /// The passes taken.
         passes: u32,

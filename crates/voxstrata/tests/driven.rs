@@ -1,8 +1,8 @@
 //! End to end tests of the driven coupling of the cells to their blood (`voxstrata run` with
 //! `cells`): conservation and non-negativity (also on tetrahedra), the parallel
 //! tube of a straight channel, the agreement of 1, 2 and 3 processes, a front into an empty
-//! field, outputs off the grid of the split steps, the errors of a failing cell and of a step
-//! which cannot be taken, and the same bytes from runs alike.
+//! field, a release into empty blood, outputs off the grid of the split steps, the errors of a
+//! failing cell and of a step which cannot be taken, and the same bytes from runs alike.
 
 mod common;
 
@@ -259,16 +259,33 @@ fn boundary(balance: &Value) -> f64 {
         .sum()
 }
 
-/// The checks of a driven run of the linear model on a lobule (`summary` of the run): every
+/// A field the cells exchange with, the species of their compartment that holds what they
+/// exchange, and the way the exchange goes.
+struct Link {
+    field: &'static str,
+    species: &'static str,
+    /// Whether the cells take up from the field (else they release into it).
+    uptake: bool,
+}
+
+/// The link of the linear model: the cells take `substrate` up into `A`.
+const LINEAR: Link = Link {
+    field: "substrate",
+    species: "A",
+    uptake: true,
+};
+
+/// The checks of a driven run on a lobule (`summary` of the run) for the link `link`: every
 /// interval balance of the field closes to 1e-10 of its largest term, the exchange it books is
-/// what the cells took, the blood and the cells together change by the flows through the walls
-/// only, within 1e-8, and the drive was never clamped.
-fn assert_conserved(summary: &Value) {
-    let field = &summary["fields"]["substrate"];
+/// what the cells exchanged (in the direction of the link), the blood and the cells together
+/// change by the flows through the walls only, within 1e-8, the cells change by what they
+/// exchanged, within 1e-10, and the drive was never clamped.
+fn assert_conserved(summary: &Value, link: &Link) {
+    let field = &summary["fields"][link.field];
     let times = numbers(&field["times"]);
     let mass = numbers(&field["total_mass"]);
-    let cells = numbers(&summary["cells"]["amounts"]["A"]);
-    let exchanged = numbers(&summary["cells"]["exchanged"]["substrate"]);
+    let cells = numbers(&summary["cells"]["amounts"][link.species]);
+    let exchanged = numbers(&summary["cells"]["exchanged"][link.field]);
     let balances = field["mass_balance"].as_array().unwrap();
     assert!(balances[0].is_null());
     assert!(times.len() >= 3);
@@ -283,7 +300,11 @@ fn assert_conserved(summary: &Value) {
         let duration = times[k] - times[k - 1];
         let taken = exchanged[k] - exchanged[k - 1];
         let booked = b["exchange"].as_f64().unwrap() * duration;
-        assert!(taken < 0.0, "the cells take up: {taken}");
+        if link.uptake {
+            assert!(taken < 0.0, "the cells take up: {taken}");
+        } else {
+            assert!(taken > 0.0, "the cells release: {taken}");
+        }
         assert!(
             (booked - taken).abs() <= 1e-10 * taken.abs(),
             "output {k}: booked {booked} against {taken}"
@@ -297,7 +318,12 @@ fn assert_conserved(summary: &Value) {
             times[k], mass[k], cells[k]
         );
         assert!(error <= 1e-8, "output {k}: {total} against {expected}");
-        assert!((cells[k] + exchanged[k]).abs() <= 1e-10 * cells[k]);
+        let gained = cells[k] - cells[0];
+        assert!(
+            (gained + exchanged[k]).abs() <= 1e-10 * cells[k].abs().max(cells[0].abs()),
+            "output {k}: the cells gained {gained} and gave {}",
+            exchanged[k]
+        );
     }
     assert_eq!(summary["cells"]["clamped_drives"], 0);
     let passes = &summary["cells"]["passes"];
@@ -312,7 +338,7 @@ fn driven_conservation() {
     let dir = scratch("driven_conservation");
     let out = dir.join("out");
     run(&testdata(CELLS_TOY), &out);
-    assert_conserved(&summary_json(&out));
+    assert_conserved(&summary_json(&out), &LINEAR);
 }
 
 /// [`driven_conservation`] on the mesh which voxstrata generates for one lobule.
@@ -321,7 +347,7 @@ fn driven_conservation_on_generated_lobule() {
     let dir = scratch("driven_conservation_on_generated_lobule");
     let out = dir.join("out");
     run(&testdata(LOBULE), &out);
-    assert_conserved(&summary_json(&out));
+    assert_conserved(&summary_json(&out), &LINEAR);
 }
 
 /// The SPT model on the toy lobule over 15 min with `f_metabolism` 1 (capacity-limited, the model
@@ -351,7 +377,7 @@ fn driven_conservation_3d() {
     let dir = scratch("driven_conservation_3d");
     let out = dir.join("out");
     run(&testdata(LINEAR_3D), &out);
-    assert_conserved(&summary_json(&out));
+    assert_conserved(&summary_json(&out), &LINEAR);
 }
 
 /// [`driven_conservation_3d`] with the cells on the engine (`"solver": "engine"`, one model per
@@ -365,7 +391,7 @@ fn driven_conservation_3d_engine() {
     });
     let out = dir.join("out");
     run(&study, &out);
-    assert_conserved(&summary_json(&out));
+    assert_conserved(&summary_json(&out), &LINEAR);
 }
 
 /// [`driven_non_negative`] on the tiny 3D lobule (tetrahedra, `tiny.scene.json`), with
@@ -461,6 +487,150 @@ fn non_negative(study: &str, test: &str, f: f64, ranks: usize) {
             "f_metabolism {f}, {id}: set to zero {clamped:e} of {mass:e}"
         );
     }
+}
+
+/// The SPT model whose export of P does not read the blood (`PEX` irreversible, its rate of P
+/// alone): the cells release P whatever the blood holds.
+const SPT_RELEASE_ONLY: &str = "models/spt_release_only.xml";
+
+/// The link of the release-only SPT model: the cells release `P` into the field `P`.
+const RELEASE_ONLY: Link = Link {
+    field: "P",
+    species: "P",
+    uptake: false,
+};
+
+/// A copy in `dir` of the release-only SPT model whose cells start with `p0` mM of P.
+fn release_only_model(dir: &Path, p0: f64) -> PathBuf {
+    let xml = std::fs::read_to_string(testdata(SPT_RELEASE_ONLY)).unwrap();
+    let species = r#"id="P" name="product P" compartment="Vli" initialConcentration="0""#;
+    assert_eq!(
+        xml.matches(species).count(),
+        1,
+        "the species P of the model"
+    );
+    let changed = species.replace(
+        r#"initialConcentration="0""#,
+        &format!(r#"initialConcentration="{p0}""#),
+    );
+    let model = dir.join("spt_release_only.xml");
+    std::fs::write(&model, xml.replace(species, &changed)).unwrap();
+    model
+}
+
+/// Asserts that every total of `summary` (the fields' amounts, the cells' amounts and what they
+/// exchanged) is a finite number: `summary.json` writes a NaN as `null`.
+fn assert_totals_finite(summary: &Value) {
+    let mut totals = Vec::new();
+    for (id, field) in summary["fields"].as_object().unwrap() {
+        totals.push((format!("fields.{id}.total_mass"), &field["total_mass"]));
+    }
+    for key in ["amounts", "exchanged"] {
+        for (id, values) in summary["cells"][key].as_object().unwrap() {
+            totals.push((format!("cells.{key}.{id}"), values));
+        }
+    }
+    for (name, values) in totals {
+        for (k, v) in values.as_array().unwrap().iter().enumerate() {
+            assert!(
+                v.as_f64().is_some_and(f64::is_finite),
+                "{name}[{k}] is not a finite number: {v}"
+            );
+        }
+    }
+}
+
+/// Cells which release into blood that starts at 0 (Review Focus 2 of the driven coupling's
+/// plan): the SPT model on the generated lobule with an export of P that does not read the blood
+/// (`spt_release_only.xml`), 1 mM P in the cells at t = 0, no S in the inflow, split steps and
+/// `time.dt` of 0.5 s over 30 s. The secant of two passes, whose means of a blood near 0 hardly
+/// differ, must not give a slope that takes a coefficient (and the field) out of the finite
+/// numbers: the run succeeds, every total of `summary.json` is finite, the field and the cells
+/// conserve P, and the passes stay at most 3 per split step.
+///
+/// A regression net, not the reproduction: it passed before the guard too (a release that does
+/// not read the blood is the same in every pass here, so no secant forms on the finite elements,
+/// see docs/methods/cells.md, "The guard"). The reproduction was a unit test of the module's old
+/// coefficients with the spike's bile values, which gave infinite coefficients; the crate's
+/// `the_guard_refuses_a_secant_whose_slope_overflows` pins that case.
+#[test]
+fn a_release_into_empty_blood_keeps_the_driven_coupling_finite() {
+    let dir = scratch("a_release_into_empty_blood_keeps_the_driven_coupling_finite");
+    // The balances close to the residuals of the solves: at `linear_rtol` 1e-6 (the study's)
+    // the release of the first seconds leaves 1.4e-10, 7.2e-11 and 8.6e-10 of the largest term
+    // over the three intervals, at 1e-8 at most 1.3e-12 (measured).
+    let study = release_study(&dir, 0.5, 1e-8, &[0.0, 10.0, 20.0, 30.0]);
+    let out = dir.join("release");
+    let run = run_on(1, &study, &out, &[]).expect("one process");
+    assert_success(&run);
+    let summary = summary_json(&out);
+    let cells = &summary["cells"];
+    eprintln!("{cells}");
+    assert_totals_finite(&summary);
+    assert_conserved(&summary, &RELEASE_ONLY);
+    let passes = cells["passes"]["total"].as_u64().unwrap();
+    let split_steps = cells["split_steps"].as_u64().unwrap();
+    assert!(
+        passes as f64 / split_steps as f64 <= 3.0,
+        "{passes} passes in {split_steps} split steps"
+    );
+}
+
+/// The study of the release of [`a_release_into_empty_blood_keeps_the_driven_coupling_finite`]
+/// in `dir`: the SPT model on the generated lobule with the release-only export, 1 mM P in the
+/// cells at t = 0, no S in the inflow, `time.dt` 0.5 s, the split step `split` (s), the
+/// `linear_rtol` `rtol` and the output times `outputs` (s, the last the end).
+fn release_study(dir: &Path, split: f64, rtol: f64, outputs: &[f64]) -> PathBuf {
+    let model = release_only_model(dir, 1.0);
+    variant(&testdata(SPT_LOBULE), dir, "release", |doc| {
+        doc["cells"]["model"] = Value::from(model.display().to_string());
+        assert_eq!(doc["fields"][0]["id"], "S");
+        doc["fields"][0]["boundaries"] = json!([{"tag": "portal_wall", "dirichlet": 0.0}]);
+        doc["cells"]["split_step"] = Value::from(split);
+        doc["solver"]["linear_rtol"] = Value::from(rtol);
+        doc["time"] = json!({"end": outputs[outputs.len() - 1], "dt": 0.5, "adaptive": false,
+                              "outputs": outputs});
+    })
+}
+
+/// A remainder which empties elements, as the coupling allows (it takes what an element holds
+/// where it would take more by less than the cells resolve): the release of
+/// [`a_release_into_empty_blood_keeps_the_driven_coupling_finite`] at split steps of 5 s, whose
+/// release halves from one split step to the next, so that the source of the step before carries
+/// twice what the cells give. At t = 140 s the remainder empties 2783 elements; the means over 1067
+/// of them are then below zero by the rounding of the emptying (at most 2.6e-16 of what they
+/// held, measured), which the drive of the next step clamps at zero. Such a clamp is rounding,
+/// not a negative blood: the run counts no clamped drive. The blood of the cells at the output
+/// at 140 s (the field's means after the remainder) is below zero by rounding only.
+#[test]
+fn a_remainder_that_empties_an_element_counts_no_clamped_drive() {
+    let dir = scratch("a_remainder_that_empties_an_element_counts_no_clamped_drive");
+    let study = release_study(&dir, 5.0, 1e-6, &[0.0, 70.0, 140.0, 150.0]);
+    let out = dir.join("release");
+    let run = run_on(1, &study, &out, &[]).expect("one process");
+    assert_success(&run);
+    let summary = summary_json(&out);
+    let cells = &summary["cells"];
+    eprintln!("{cells}");
+    assert_totals_finite(&summary);
+    // The case: the remainder emptied elements at 140 s, their means below zero by rounding.
+    // This premise rests on rounding: the emptying's nodal update `u + (increase - u share) /
+    // lumped` lands 1067 means at most an ulp below zero here (x86-64, PETSc 3.26.1 of
+    // deps/versions.env). Another platform, compiler or PETSc may round them to 0 or above, so
+    // that no element is below zero and this fails while the count below would hold vacuously.
+    // Then find the case again (log the means `means()` clamps, at another time or split step)
+    // and move the output and this assertion there; do not drop the assertion.
+    let blood = vtu_array(&out.join("cells_2.vtu"), "P_ext");
+    let (lowest, highest) = blood
+        .iter()
+        .fold((f64::INFINITY, 0.0_f64), |(l, h), v| (l.min(*v), h.max(*v)));
+    eprintln!("blood of the cells at 140 s: from {lowest:e} to {highest:e} mM");
+    assert!(lowest < 0.0, "no element emptied: the case is not reached");
+    assert!(
+        lowest >= -1e-12 * highest,
+        "below zero beyond rounding: {lowest:e}"
+    );
+    assert_eq!(cells["clamped_drives"], 0, "{cells}");
 }
 
 /// The linear model on the generated lobule over 10 min: `summary.json` gives, per field, the
@@ -752,7 +922,7 @@ fn front_arrival_from_zero_field() {
         let out = dir.join(&name);
         run(&study, &out);
         let summary = summary_json(&out);
-        assert_conserved(&summary);
+        assert_conserved(&summary, &LINEAR);
         let (fields, cells) = minima(&out, &["substrate"], 4, true);
         assert!(fields >= 0.0 && cells >= 0.0, "{fields:e} {cells:e}");
         let blood = vtu_array(&out.join("cells_1.vtu"), "A_ext");

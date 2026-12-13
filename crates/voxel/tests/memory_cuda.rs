@@ -19,6 +19,7 @@ use voxel::cuda::memory::{
     table_fits,
 };
 use voxel::testing::{self, WellLinks, cuda_or_skip};
+use voxel::transport::batch::Lanes;
 use voxel::transport::{DeviceFlows, PlanSizes, Transport, diffusing_of};
 use voxel::{CudaDevice, PerfusionProblem, VoxelError};
 
@@ -175,7 +176,8 @@ impl Case {
                     "the flows' well links as asked"
                 );
                 let (field, options) = (&self.field, &self.options);
-                Transport::on_device(&flows, problem, field, options, self.dt, single)
+                let lanes = Lanes::of(problem, &[field], options, self.dt)?;
+                Transport::on_device(&flows, problem, lanes, single)
             },
         )?;
         let graph = build.graph;
@@ -196,11 +198,11 @@ impl Case {
             "output",
             |_| graph,
             || {
-                transport.amounts()?;
-                transport.boundary()?;
-                let levels = pool.install(|| transport.field_levels(0)?.wait())?;
+                transport.amounts(0)?;
+                transport.boundary(0)?;
+                let levels = pool.install(|| transport.field_levels(0, 0)?.wait())?;
                 assert!(!levels.is_empty(), "the field's levels read");
-                transport.nodes()?;
+                transport.nodes(0)?;
                 Ok(())
             },
         )?;

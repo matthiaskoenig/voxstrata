@@ -1,10 +1,12 @@
 //! The step of a sweep cut into the parts of a partition on one rank ([`step_on_rank`]): the
 //! rule every device repeats, its parts behind [`PartSweep`].
 //!
-//! A rank (a card with its host thread) holds the blocks of its slab, parts `rank * K ..
-//! (rank + 1) * K` of the partition. Every value crossing a cut, a block's or a card's, goes
-//! between the parts as bytes: to a block of the same rank by a copy, to a block of another
-//! rank through the [`Exchange`]. A step on a rank:
+//! A rank (a card with its host thread) holds the blocks of its slab, parts `rank * B ..
+//! (rank + 1) * B` of the partition (`B` blocks a card). Every value crossing a cut, a block's or
+//! a card's, goes between the parts as bytes: to a block of the same rank by a copy, to a block of
+//! another rank through the [`Exchange`]. A part sweeps a batch's lanes side by side, so what
+//! crosses a cut is a row of the lanes of each cell or segment ([`super::parts`]). A step on a
+//! rank:
 //!
 //! ```text
 //! begin: each block's halo gets its neighbours' u^n (in-card by copy, across cards by swap),
@@ -16,7 +18,8 @@
 //!         cells' new values, remote ones from what it received, nodes from all segment sums
 //!     exchange the cut values and the in-flow balls' segment sums (in-card copy; swap and
 //!         all_gather)
-//!     changed = some received value differs in its bits from the one used; all_gather(changed)
+//!     changed = some lane of some received value differs in its bits from the one used;
+//!         all_gather(changed)
 //!     stop when no rank changed; a Passes error after MAX_PASSES
 //! finish: all_gather the segment sums of the balls of the nodes upwind of no tissue (the venous
 //!         tree), finish those nodes, book the boundary faces, the bricks' amounts and the
@@ -26,7 +29,9 @@
 //! The upwind graph is acyclic, so once no received value changes, every part has used the
 //! values the others computed from what they used, which by induction along the order are those
 //! of the sweep of the whole grid, bit for bit. A pass never writes what a later pass of the same
-//! step reads as the step's start (`u^n`, a register).
+//! step reads as the step's start (`u^n`, a register). The lanes of a batch are independent: a
+//! lane's values settle in the passes of its field alone and stay as they are after, so a batch's
+//! step takes the most passes of its lanes'.
 
 use crate::VoxelError;
 use crate::partition::{Exchange, Gathered, Incoming, Outgoing};
@@ -38,9 +43,9 @@ pub(crate) const MAX_PASSES: u32 = 64;
 /// A part of a partitioned sweep as a rank drives it ([`step_on_rank`]): its values cross the
 /// cuts as bytes, so one trait serves both precisions and the CPU and the devices.
 pub(crate) trait PartSweep {
-    /// The part, `rank * K + block`.
+    /// The part, `rank * B + block`.
     fn part(&self) -> usize;
-    /// The id of the field, which a [`VoxelError::Passes`] names.
+    /// The ids of its batch's fields, joined by ", ", which a [`VoxelError::Passes`] names.
     fn field(&self) -> &str;
     /// The parts it shares a cut with, ascending.
     fn neighbours(&self) -> &[usize];
@@ -58,8 +63,8 @@ pub(crate) trait PartSweep {
     /// Takes in the segment sums of every part ([`PartSweep::segments`] of each, by rank and in a
     /// rank by block).
     fn set_segments(&mut self, all: &Gathered);
-    /// Whether a value it received differs in its bits from the one it used; then it uses the
-    /// ones received. After [`PartSweep::begin`] it takes the halo's `u^n`.
+    /// Whether a lane of a value it received differs in its bits from the one it used; then it
+    /// uses the ones received. After [`PartSweep::begin`] it takes the halo's `u^n`.
     fn settle(&mut self) -> bool;
     /// The sums of the segments of its voxels of the balls whose nodes feed no tissue (the
     /// venous tree), from the settled values.
@@ -102,9 +107,9 @@ pub(crate) struct Buffers {
 }
 
 /// The step of `h` s from `t` of the blocks `blocks` of rank `rank` with the other ranks over
-/// `exchange`: the parts from `rank * K` on, `K = blocks.len()`, in their order. The passes until
-/// no value received across a cut changes, then the venous nodes and the booking, in `buffers`,
-/// the rank's from step to step. Returns the passes.
+/// `exchange`: the parts from `rank * B` on, `B = blocks.len()`, in their order. The passes until
+/// no lane of a value received across a cut changes, then the venous nodes and the booking, in
+/// `buffers`, the rank's from step to step. Returns the passes.
 ///
 /// Errors: [`VoxelError::Passes`] where the values still change after [`MAX_PASSES`] passes;
 /// [`VoxelError::Exchange`] where the exchange fails; those of the blocks.
@@ -189,7 +194,7 @@ fn pass_loop(
     Ok(pass)
 }
 
-/// The routes of the cut values of `blocks`, the parts `rank * K ..` of a rank.
+/// The routes of the cut values of `blocks`, the parts `rank * B ..` of a rank.
 fn routes(blocks: &[impl PartSweep]) -> Routes {
     let k = blocks.len();
     let first = blocks.first().map_or(0, PartSweep::part);

@@ -295,6 +295,30 @@ booked into its boundary's totals, so the balance closes ([Conservation](#conser
 below 0 that the solve's tolerance leaves (at most \(2 \Delta t \|r\| / S_{\min}\) below) is set to
 0 and counted. A field of diffusion 0 skips the solve and keeps the sweep's bits.
 
+**The diffusion of a batch.** A transport steps a batch of fields, its lanes ([In a
+run](#in-a-run)), and diffuses them behind one interface (`transport/batch_diffusion.rs`). The
+batch's **diffusion set** is its lanes of a diffusion coefficient above 0 where a tissue face or a
+held link has a diffusive conductance (`batch::diffusion_set`); a lane outside it skips the
+diffusion and keeps the sweep's bits beside lanes that diffuse. The set's lanes fall into
+**classes** of the bits of their porosity and diffusion coefficient: the lanes of a class have one
+operator \(S/\Delta t + \sum D\) to the bit, built once from the class's first lane, and, the
+batch's lanes being ordered by class, each class is a range of consecutive lanes. A class is solved
+in **tiles** of at most KD of its lanes (`batch::tiles`; 16, or the batch limits' `diffusion_tile`
+of the tests). A method of the diffusion (`BatchDiffusion`) takes three calls: `prepare`, once per
+class and step length (the storages over the step, the diagonal, whatever it precomputes), `solve`,
+which takes a tile's lanes of the iterate (the rows `[voxel][K]`, a copy of the sweep's values at
+the tissue cells' voxels) from the sweep's values to the solution at the step's end in place, with
+the inflow of each boundary and lane at the step's end (`[boundary][K]`), and
+`scratch_bytes_per_voxel_and_lane`, its scratch for the memory rule. No method writes an amount: the
+step applies each lane's solution in flux form as above (`apply_flux_form`), the same for every
+method, which keeps the balance whatever solved the system. The interface asks for no global
+reduction; the engine's method is still the conjugate gradient, each lane of a tile solved in turn
+by its class's single-field solve on its column of the iterate, so each lane keeps the bits and the
+iterations of its field alone, with tiles of any width
+(`the_batched_cg_equals_each_lane_alone_with_its_iterations`). A lane's tally names its class and
+the method. The tests put a method of fixed Jacobi sweeps, without a reduction, in its place
+(`testing::with_diffusion_method`), whose balance closes to rounding through the same application.
+
 In a full voxel \(\sum_f D_f / S_c = 6\, d / h^2\), and in the partial voxels at a vessel's wall
 the harmonic means of the tissue fractions let it reach twice that. The shipped vessel studies at
 0.25 s run at small diffusion numbers (0.088 for set 1000 at 100 um, 0.022 for set 10 at 200 um,
@@ -1187,7 +1211,7 @@ measured), with an end-to-end time measured with the device's sweep (below, The 
 card).
 
 **The trees apart on the CPU.** The CPU's sweep takes this order as its own
-(`TransportPlan::trees_apart`, `TreesApart`): one order holds the A and P nodes' wavefronts (each
+(`PhasePlan::trees_apart`, `TreesApart`): one order holds the A and P nodes' wavefronts (each
 node's depth from the upwind nodes of its tree, the two trees side by side), then the tissue's (each
 cell's depth from its upwind tissue cells), then the V nodes' (and the B tree's in the bile phase),
 built from the plan's own order without the pressures. A step sweeps:
@@ -1222,7 +1246,7 @@ runs from an earlier phase or the same one. Where a tissue voxel drains into an 
 perfusion before the calibration drains 30.5 % of set 1000's links so, and set 10's frozen explicit
 references some) or a V terminal's ball feeds tissue (a venous ball with a voxel below its node's
 pressure), the plan finds it while it builds the order apart and keeps the trees in the one chain
-with the links on it (`TransportPlan::trees_apart` is `None`): the run's results are right and the
+with the links on it (`PhasePlan::trees_apart` is `None`): the run's results are right and the
 same bits, its step slower. Refusing such a study would refuse perfusions that are physical (a
 terminal whose ball reaches tissue at a higher pressure) and the frozen references the accuracy
 tests compare with; the chain is the reference the trees apart are tested against anyway, so the
@@ -1472,17 +1496,37 @@ precision sweep in `f32` and `i64` operation for operation, its values and amoun
 ## In a run
 
 `voxstrata run` transports every field of a voxel study after the steady perfusion, on the same
-device and in the same precision, all of them together from stop to stop: every field's plan and
-state exist for the whole run (on a GPU the fields of a phase share its flows). With the bile
-phase the bile's solve follows the blood's, on a GPU once the blood's flows are built from the
-blood's solve, and the fields of each phase are planned on its problem and its flows; each phase's
-problem, solution and flows are freed once its last field is planned. Every step is `time.dt`: the
-summary records it with the implicit diffusion (its diffusion number, preconditioner and
-iterations), the steps taken, the depth of the sweep, the Courant number and the balance residual,
-and the run prints them in a line per field. Before the perfusion is solved the run checks every
+device and in the same precision, all of them together from stop to stop, in batches: every
+batch's plan and state exist for the whole run (on the CPU the batches of a phase and advection
+share its plan, on a GPU the batches of a phase share its flows). With the bile phase the bile's
+solve follows the blood's, on a GPU once the blood's flows are built from the blood's solve, and
+the batches of each phase are planned on its problem and its flows; each phase's problem, solution
+and flows are freed once its last batch is planned. Every step is `time.dt`: the summary records
+per batch its step, the steps taken and the depth of the sweep, and per field its implicit
+diffusion (its diffusion number, class, method, preconditioner and iterations), its Courant number
+and its balance residual (`voxel-summary/3`), and the run prints them in a line per batch and a
+line per field. Before the perfusion is solved the run checks every
 field's coefficients and step (finite and positive; no bound limits the step, [Time step and the
 implicit diffusion](#time-step-and-the-implicit-diffusion)), so that no field has stepped before
 the study is refused; the voxel studies that ship step with 0.25 s.
+
+On the CPU a transport steps a batch of fields: fields of one phase and one advection, which share
+the plan of their phase (its flows, order, wells and volume source), each a lane with its own
+porosity, diffusion, initial value and inflows. A step is one pass per batch: the sweep reads each
+cell's row once for up to 8 lanes (once per 8 lanes beyond) and computes the new value of every
+lane, the lanes' values side by side (`[cell][K]` for `K` lanes, in the batch's order); the
+boundary faces, the compensation and the amounts are summed per lane, each in the shape of its
+field alone, so every lane has the bits of its field transported alone on any number of threads.
+The lanes that diffuse then take the batch's implicit diffusion, class by class ([Time step and
+the implicit diffusion](#time-step-and-the-implicit-diffusion)). The run makes its batches of the
+study's fields of one phase, one advection and one coupling to the cells (`batch::batches`): the
+fields the cells link step by the split steps, the others from stop to stop, so the two never
+share a batch, and a batch's lanes are ordered by their diffusion class. On the CPU a batch holds
+every such field; on a GPU, until the device's sweep takes lanes, a batch holds one field
+(`DEVICE_RUN_LANES`). The cells read and write each linked field's lane of its batch, its tissue
+cells copied into a column of its own for their step and back (the same bits), and the
+observation and the outputs read each field's lane of its batch (`FieldRef`: the batch and the
+lane).
 
 The transport stops at every output time and every curve time (every `voxel.curve_dt` from 0, and
 `time.end`; a curve time within \(10^{-9}\) curve steps of an output time is that time) and takes
@@ -1756,7 +1800,8 @@ begin: each part sends the values at t of its layer next to each cut (the halo),
 loop pass = 1, 2, ..:
     sweep every part whose received values changed (all in pass 1)
     exchange the cut values (swap) and the in-flow balls' segment sums (all_gather)
-    changed = some value received differs in its bits from the one used; all_gather(changed)
+    changed = some lane of some value received differs in its bits from the one used;
+        all_gather(changed)
     stop when no rank changed; an error after 64 passes
 finish: all_gather the segment sums of the balls of the nodes upwind of no tissue, sweep those
         nodes, book the boundary faces, the bricks and the chunks, commit the new values
@@ -1792,7 +1837,34 @@ The parts book as they hold the cells: a boundary face by the part of its cell (
 a brick of \(16^3\) voxels by the part of its layers (the cuts sit at multiples of 16, so a brick
 lies in one part), the chunks of the nodes by part 0. Gathered into the arrays of the whole grid and
 combined in the fixed tree, the amounts, the boundaries' totals and the compensation have the
-one-card bits. The tests (`crates/voxel/tests/parts.rs`, steps of 0.25 s of the bolus in double)
+one-card bits.
+
+**A batch's lanes.** The parts sweep a batch's lanes side by side, as the sweep of the whole grid
+does: a part's values are rows `[cell][K]`, the halo and the cut values cross as rows
+`[cut cell][K]`, a ball segment's sums as a row \([q, q u'_0, \ldots, q u'_{K-1}]\) (the
+in-flows once, every lane's, then each lane's advected amount). A pass settles when no lane of
+any value received changed its bits, and a repeated pass computes a cell one of whose inputs
+changed in any lane, all its lanes: a lane whose inputs are the same gives its bits again. The
+lanes are independent, so a lane's values settle in its field's own passes and stay as they are
+after; a step of the batch takes the most passes of its lanes' steps alone, and each lane's state,
+amounts, totals and compensation (booked per lane, each in its field's shape) are its field's
+alone bit for bit. The emulation (`partition::emulate`) takes the same rows: in single precision
+each lane has its own fixed point (`f32` values and `i64` amounts per lane at its field's scale,
+the device's bits) and its own diffusion after the sweep. The transports of a batch and its
+emulation check its lanes alike: their phase and advection, their boundaries, their step and each
+lane's sinks.
+
+The tests take six fields of set 10 trees at 400 um, of two porosities, batched: in the full suite
+3 cards of 2 blocks along y, 20 steps in double, every lane against the whole sweep's and its pin,
+and the emulation in single on 5 slabs along x, 20 steps, every lane's values, amounts, units and
+diffusion against its field's emulated alone. Every lane starting from a state of its own, the
+parts (in the chain and with the trees apart) equal the whole sweep per lane and each step takes
+the most passes of the lanes alone, and the emulation on 2 slabs (in single in the chain and with
+the trees apart, in double with the trees apart) equals each lane alone, its passes counted where
+the values differ the full passes: 3 steps in the fast tests, the parts' passes 20 in the full
+suite.
+
+The tests (`crates/voxel/tests/parts.rs`, steps of 0.25 s of the bolus in double)
 check the state, the amounts, the totals and the compensation bit for bit and every step's passes
 within the structural count: in the full suite on set 10 with beads and with trees at 400 um, 20
 steps, cut into 2 to 5 cards along x, 2 cards of 3 blocks along x, 3 cards of 2 blocks along y and

@@ -946,28 +946,30 @@ impl Observation {
         gpu::kernels_local_bytes(self, device, precision)
     }
 
-    /// The observation of the transports of the study's fields `transports` (in their order) and
-    /// the cells `cells` now ([`Snapshot`]): its curves, its signals and its images, the lumen of
-    /// each group of the lumen map taken once for all of them. On the CPU over the transports'
-    /// and the cells' states on the host; on a CUDA device over theirs there, with its arrays
-    /// there ([`Observation::on_device`]) where it takes the curves, one snapshot at a time.
+    /// The observation of the study's fields, each the lane of its batch's transport in `fields`
+    /// (in the order of the study's fields), and the cells `cells` now ([`Snapshot`]): its curves,
+    /// its signals and its images, the lumen of each group of the lumen map taken once for all of
+    /// them. On the CPU over the transports' and the cells' states on the host; on a CUDA device
+    /// over theirs there, with its arrays there ([`Observation::on_device`]) where it takes the
+    /// curves, one snapshot at a time.
     ///
-    /// Errors: [`VoxelError::Contract`] for transports other than one per field of the study
-    /// where the study has regions, MRI or CT, cells missing where the study has them,
+    /// Errors: [`VoxelError::Contract`] for other than a lane per field of the study where the
+    /// study has regions, MRI or CT, on a CUDA device a lane of a batch of more than one lane,
+    /// cells missing where the study has them,
     /// transports and cells not all on the CPU or all on the same flows of a CUDA device, the
     /// observation's arrays not on the transports' device in their precision, and a second
     /// snapshot on a device while one lives; [`VoxelError::Cuda`] where a copy or a launch
     /// fails.
     pub fn at<'a>(
         &'a self,
-        transports: &[&'a Transport],
+        fields: &[(&'a Transport, usize)],
         cells: Option<&'a Cells>,
     ) -> Result<Snapshot<'a>, VoxelError> {
         if self.cells.is_some() && cells.is_none() {
             return Err(invalid("the observation needs the cells".into()));
         }
-        let on_device = (transports.iter())
-            .map(|t| t.device_blood().is_some())
+        let on_device = (fields.iter())
+            .map(|(t, _)| t.device_blood().is_some())
             .chain(cells.map(|c| c.on_device().is_some()));
         let on_device: Vec<bool> = on_device.collect();
         let now = if on_device.iter().any(|&d| d) {
@@ -978,11 +980,11 @@ impl Observation {
                         .into(),
                 ));
             }
-            Now::Cuda(Box::new(gpu::DeviceView::new(self, transports, cells)?))
+            Now::Cuda(Box::new(gpu::DeviceView::new(self, fields, cells)?))
         } else if self.takes_curves() {
             // The view of the transports and the cells on the CPU where the study has regions,
             // MRI or CT; the cells' images alone need none.
-            Now::Cpu(Some(cpu::View::new(self, transports, cells)?))
+            Now::Cpu(Some(cpu::View::new(self, fields, cells)?))
         } else {
             Now::Cpu(None)
         };

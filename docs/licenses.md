@@ -147,3 +147,13 @@ build fetches), the patches of `scripts/deps/patches`, the wasi build scripts wi
 `rust-toolchain.toml`), a `README` with the steps and the upstream sources the build fetches (PETSc,
 libCEED, f2cblaslapack, wasi-sdk, sbmlsim-core) with their pinned versions, URLs and sha256, and the
 GPL-3.0 and LGPL-3.0 texts. The complete source of `voxstrata.wasm` is the repository at the tag.
+
+## Fonts and the identity
+
+This site serves its two fonts itself (`docs/assets/fonts`), both under the SIL Open Font License
+1.1, whose text is beside each: [Public Sans](https://github.com/uswds/public-sans)
+([license](assets/fonts/public-sans/OFL.txt)) and
+[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)
+([license](assets/fonts/jetbrains-mono/OFL.txt)), as Fontsource 5.3.1 packs them. The wordmarks of
+the identity are JetBrains Mono Medium converted to outlines, a derived artwork which
+distributes no font software ([license note](assets/brand/LICENSE-NOTE.md)).

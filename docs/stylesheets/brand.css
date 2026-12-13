@@ -1,0 +1,206 @@
+/* The identity on the site (docs/assets/brand): the tokens of the palette for the light scheme
+   (`default`) and the dark one (`slate`), the theme's colours mapped to them in place of its
+   indigo (`primary = "custom"` and `accent = "custom"` in zensical.toml), the type and the mark in
+   the header. Text holds at least 4.5:1 on its ground in both schemes: ink and ink-muted on canvas
+   and surface; in light, link text is ink with a vermilion underline, since vermilion is a signal
+   (underlines, focus rings, the current item) and never small text there or a text ground. */
+
+:root,
+[data-md-color-scheme="default"] {
+  --vx-canvas: #f7f7f5;
+  --vx-surface: #ffffff;
+  --vx-rule: #d6d9dc;
+  --vx-ink: #1d2024;
+  --vx-ink-muted: #4a5157;
+  --vx-accent: #d2462a;
+  --vx-link: var(--vx-ink);
+  --vx-rgb-ink: 29 32 36;
+  --vx-rgb-canvas: 247 247 245;
+  --vx-rgb-subtle: 236 237 235;
+}
+
+[data-md-color-scheme="slate"] {
+  --vx-canvas: #121416;
+  --vx-surface: #1b1e21;
+  --vx-rule: #2e3338;
+  --vx-ink: #eceef0;
+  --vx-ink-muted: #aab2b9;
+  --vx-accent: #e5553a;
+  --vx-link: var(--vx-accent);
+  --vx-rgb-ink: 236 238 240;
+  --vx-rgb-canvas: 18 20 22;
+  --vx-rgb-subtle: 27 30 33;
+}
+
+/* the theme's variables, after the tokens of the scheme above */
+:root,
+[data-md-color-scheme] {
+  --md-default-fg-color: var(--vx-ink);
+  --md-default-fg-color--light: var(--vx-ink-muted);
+  --md-default-fg-color--lighter: color-mix(in srgb, var(--vx-ink) 32%, transparent);
+  --md-default-fg-color--lightest: color-mix(in srgb, var(--vx-ink) 7%, transparent);
+  --md-default-bg-color: var(--vx-canvas);
+  --md-default-bg-color--light: color-mix(in srgb, var(--vx-canvas) 70%, transparent);
+  --md-default-bg-color--lighter: color-mix(in srgb, var(--vx-canvas) 30%, transparent);
+  --md-default-bg-color--lightest: color-mix(in srgb, var(--vx-canvas) 12%, transparent);
+
+  --md-primary-fg-color: var(--vx-ink);
+  --md-primary-fg-color--light: var(--vx-ink-muted);
+  --md-primary-fg-color--dark: var(--vx-ink);
+  --md-primary-bg-color: var(--vx-canvas);
+  --md-primary-bg-color--light: color-mix(in srgb, var(--vx-canvas) 70%, transparent);
+  --md-accent-fg-color: var(--vx-ink);
+  --md-accent-fg-color--transparent: color-mix(in srgb, var(--vx-ink) 7%, transparent);
+  --md-accent-bg-color: var(--vx-canvas);
+  --md-accent-bg-color--light: color-mix(in srgb, var(--vx-canvas) 70%, transparent);
+
+  --md-typeset-color: var(--vx-ink);
+  --md-typeset-a-color: var(--vx-link);
+  --md-typeset-table-color: var(--vx-rule);
+  --md-typeset-table-color--light: color-mix(in srgb, var(--vx-ink) 3%, transparent);
+
+  --md-code-fg-color: var(--vx-ink);
+  --md-code-bg-color: var(--vx-surface);
+  --md-code-bg-color--light: color-mix(in srgb, var(--vx-surface) 90%, transparent);
+  --md-code-bg-color--lighter: color-mix(in srgb, var(--vx-surface) 54%, transparent);
+  --md-code-hl-color: var(--vx-accent);
+  --md-code-hl-color--light: color-mix(in srgb, var(--vx-accent) 10%, transparent);
+
+  --md-footer-bg-color: var(--vx-canvas);
+  --md-footer-bg-color--dark: var(--vx-canvas);
+
+  /* the modern variant's own colours (search, dialogs), as RGB triples */
+  --color-foreground: var(--vx-rgb-ink);
+  --color-background: var(--vx-rgb-canvas);
+  --color-background-subtle: var(--vx-rgb-subtle);
+  --color-backdrop: var(--vx-rgb-canvas);
+
+  --md-text-font: "Public Sans";
+  --md-code-font: "JetBrains Mono";
+}
+
+/* the dark scheme's headings and title in ink, not the theme's white */
+[data-md-color-scheme="slate"] .md-header__title,
+[data-md-color-scheme="slate"] h1,
+[data-md-color-scheme="slate"] h2,
+[data-md-color-scheme="slate"] h3,
+[data-md-color-scheme="slate"] h4,
+[data-md-color-scheme="slate"] h5,
+[data-md-color-scheme="slate"] h6 {
+  color: var(--vx-ink);
+}
+
+/* code as typed: JetBrains Mono without its contextual ligatures (-> stays two characters) */
+.md-typeset code,
+.md-typeset kbd,
+.md-typeset pre {
+  font-feature-settings: "calt" 0;
+}
+
+/* code blocks are panels on surface: a hairline in rule sets them off the canvas */
+.md-typeset pre > code {
+  box-shadow: inset 0 0 0 1px var(--vx-rule);
+}
+
+/* links: the underline is the signal */
+.md-typeset a {
+  text-decoration-color: var(--vx-accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: .2em;
+}
+.md-typeset a:is(:hover, :focus) {
+  text-decoration-thickness: 2px;
+}
+/* buttons and the headings' anchors carry no underline */
+.md-typeset a.md-button,
+.md-typeset a.headerlink {
+  text-decoration: none;
+}
+
+/* focus rings in vermilion */
+[data-md-color-scheme] :focus-visible {
+  outline: 2px solid var(--vx-accent);
+  outline-offset: 2px;
+}
+
+/* the current page in the navigation: ink on a tint, marked by a vermilion edge */
+.md-nav--primary .md-nav__item .md-nav__link--active {
+  box-shadow: inset 2px 0 0 var(--vx-accent);
+}
+
+/* The mark in the header and the drawer: 32 px, where every cell edge of its 16-unit field falls
+   on a whole pixel, the light or the dark one after the page's scheme. */
+.md-header__button.md-logo {
+  margin: .2rem 0 .2rem .2rem;
+  padding: .2rem;
+}
+.md-header__button.md-logo img.vx-mark,
+.md-nav__title .md-logo img.vx-mark {
+  width: 32px;
+  height: 32px;
+}
+[data-md-color-scheme="slate"] .vx-mark--light,
+[data-md-color-scheme="default"] .vx-mark--dark {
+  display: none !important;
+}
+/* the site's name beside it, as in the lockup: JetBrains Mono Medium, tracked in, its x-height
+   two fifths of the mark's and its origin 9 px after the mark, where the screen has room for the
+   mark (the theme hides it below 76.25em) */
+.md-header__topic:first-child {
+  font-family: var(--md-code-font-family);
+  font-size: 23px;
+  font-weight: 500;
+  letter-spacing: -.02em;
+}
+/* and in the drawer of a narrow screen */
+.md-nav--primary > .md-nav__title[for="__drawer"] {
+  font-family: var(--md-code-font-family);
+  font-weight: 500;
+  letter-spacing: -.02em;
+}
+@media screen and (min-width: 76.25em) {
+  .md-header__button.md-logo + .md-header__button + .md-header__title,
+  .md-header__button.md-logo ~ .md-header__title {
+    margin-left: 5px;
+  }
+}
+
+/* Corners: square panels, at most 2 px on controls and 4 px on tooltips and menus. */
+.md-typeset pre > code,
+.md-typeset .admonition,
+.md-typeset details,
+.md-typeset table:not([class]),
+.md-sidebar--secondary .md-sidebar__inner {
+  border-radius: 0;
+}
+.md-nav__link,
+.md-nav__source,
+.md-search__button,
+.md-content__button,
+.md-select__inner,
+.md-typeset .md-button,
+.md-top {
+  border-radius: 2px;
+}
+.md-tooltip,
+.md-tooltip2__inner,
+.md-dialog,
+.md-sidebar--primary {
+  border-radius: 4px;
+}
+
+/* the title of the home page in the display style: JetBrains Mono Medium, 40/44 px */
+.md-typeset h1.vx-display {
+  font-family: var(--md-code-font-family);
+  font-size: 40px;
+  font-weight: 500;
+  line-height: 44px;
+  letter-spacing: -.02em;
+}
+
+/* the footer's links as the page's: the underline in the accent */
+.md-copyright a {
+  text-decoration: underline;
+  text-decoration-color: var(--vx-accent);
+  text-underline-offset: .2em;
+}

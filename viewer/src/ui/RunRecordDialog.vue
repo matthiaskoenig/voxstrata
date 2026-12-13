@@ -279,21 +279,25 @@ function onClick(event: MouseEvent): void {
                 </tr>
               </tbody>
             </table>
-            <table v-if="record.runtimes.fields.length" class="grid-table fields">
+            <table v-if="record.runtimes.batches.length" class="grid-table batches">
               <thead>
                 <tr>
-                  <th scope="col">Field</th>
+                  <th scope="col">Fields</th>
                   <th scope="col" class="num">Plan</th>
                   <th scope="col" class="num">Steps</th>
                   <th scope="col" class="num">Output</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="f in record.runtimes.fields" :key="f.field">
-                  <th scope="row">{{ f.field }}</th>
-                  <td class="num">{{ formatDuration(f.plan_s) }}</td>
-                  <td class="num">{{ formatDuration(f.steps_s) }}</td>
-                  <td class="num">{{ formatDuration(f.output_s) }}</td>
+                <tr
+                  v-for="b in record.runtimes.batches"
+                  :key="b.fields.join(', ')"
+                  :data-batch="b.fields.join(', ')"
+                >
+                  <th scope="row">{{ b.fields.join(', ') }}</th>
+                  <td class="num">{{ formatDuration(b.plan_s) }}</td>
+                  <td class="num">{{ formatDuration(b.steps_s) }}</td>
+                  <td class="num">{{ formatDuration(b.output_s) }}</td>
                 </tr>
               </tbody>
             </table>

@@ -15,6 +15,7 @@ dependencies are in [Installation](installation.md).
 | `crates/maps` | Zarr v3 maps: windowed reads, bilinear samples and gradients |
 | `crates/pde` | P1 discretization, libCEED operators (QFunctions in `crates/pde/qfunctions/`), multigrid, transport, Darcy flow, mass balance, exchange with cells |
 | `crates/cells` | cell models per element: the engine path and the batched path, natively (feature `native`); the batched kernel of sbmlsim-core in the browser build |
+| `crates/driven` | the arithmetic of the driven coupling of cells and transport (the drive, the secant with its guard, the acceptance), shared by the finite elements and the voxel engine; no dependencies |
 | `crates/simulation` | a study as a simulation in memory: setup, the coupled runs of fields and cells, stepped from output time to output time, the summary and the VTU outputs |
 | `crates/voxstrata` | the command line: `voxstrata run` over `crates/simulation`, `voxstrata mesh` |
 | `crates/voxstrata-wasm` | the browser build: voxstrata in `wasm32-wasip1`, a reactor with a C ABI over its memory (not a member of the native workspace) |
@@ -242,6 +243,16 @@ is generated from `gdeobdtpa_liver.xml`; `scripts/tests/bile_variant_current.sh`
 ```bash
 uv run --no-project --with python-libsbml==5.20.4 python3 scripts/models/bile_variant.py \
   testdata/models/gdeobdtpa_liver.xml testdata/models/gdeobdtpa_liver_bile.xml
+```
+
+Likewise the SPT model whose cells release P whatever the blood holds (`PEX` irreversible, its
+rate of `P` alone), `testdata/models/spt_release_only.xml`, for the driven coupling's test of a
+release into empty blood, is generated from `spt_liver_cell.xml` and checked by
+`scripts/tests/release_only_variant_current.sh`:
+
+```bash
+uv run --no-project --with python-libsbml==5.20.4 python3 scripts/models/release_only_variant.py \
+  testdata/models/spt_liver_cell.xml testdata/models/spt_release_only.xml
 ```
 
 ## Lint

@@ -11,13 +11,13 @@ mod common;
 use std::sync::Arc;
 
 use common::cells::{
-    BILE, BILE_SHARES, CUBIC_FAILING, POROSITY, SHARES, VOXEL_UM, bile_cells, bile_of, cubic_model,
-    engine_states, fields, gadoxetate, inline_model, inner, size, spt_model_with, still_bile,
-    still_field, tissue_box, tissue_fractions, two_links,
+    BILE, BILE_SHARES, CUBIC_FAILING, POROSITY, SHARES, VOXEL_UM, bile_cells, bile_of, cells_of,
+    cubic_model, engine_states, fields, gadoxetate, inline_model, inner, links_of, size,
+    spt_model_with, step_cells, still_bile, still_field, tissue_box, tissue_fractions, two_links,
 };
 use common::reference::Case;
 use common::sweep::random_state;
-use common::transport::{field, plan_at, set_10_flow};
+use common::transport::{cpu_transport, field, plan_at, set_10_flow};
 use contracts::{
     CellParameter, Coefficient, PERFUSION_RTOL, Precision, Replace, Table, VoxelOptions,
 };
@@ -30,7 +30,7 @@ use voxel::cells::{
 };
 use voxel::lobule::LobuleVoxels;
 use voxel::perfusion::{self, PerfusionSolution};
-use voxel::transport::Transport;
+use voxel::transport::{FieldRef, Transport};
 use voxel::{Device, PerfusionProblem, VoxelError};
 
 /// The split step in s of the shipped studies.
@@ -51,7 +51,7 @@ fn closed(
         &VoxelOptions::default(),
         SPLIT,
     );
-    Transport::new(plan, threads).unwrap()
+    cpu_transport(plan, threads).unwrap()
 }
 
 /// Set 10 beads at 1000 um, as `change` leaves its problem, with the bolus of the extracts (0.5
@@ -67,7 +67,7 @@ fn set_10_bolus(
         .find(|c| c.mode == "beads" && c.voxel_um == 1000.0 && c.bolus)
         .unwrap();
     let plan = plan_at(&problem, &flow, &ged, &case.options(), 0.25);
-    (Transport::new(plan, threads).unwrap(), problem)
+    (cpu_transport(plan, threads).unwrap(), problem)
 }
 
 /// One split step of `tau` s from `t` s: the transport to the half, the cells over the whole
@@ -79,7 +79,7 @@ fn split_step(
     tau: f64,
 ) -> Result<(), VoxelError> {
     transport.advance(t + tau / 2.0)?;
-    cells.step(&mut [transport], t, t + tau)?;
+    step_cells(cells, &mut [transport], t, t + tau)?;
     transport.advance(t + tau)
 }
 
@@ -109,7 +109,7 @@ fn a_closed_voxel_follows_the_cell_model() {
     let mut transport = closed(&problem, &flow, 0.5, 1);
     let (model, sbml) = gadoxetate();
     let model = Arc::new(model);
-    let mut cells = Cells::new(
+    let mut cells = cells_of(
         Arc::clone(&model),
         &mut [&mut transport],
         0.0,
@@ -122,7 +122,7 @@ fn a_closed_voxel_follows_the_cell_model() {
         split_step(&mut transport, &mut cells, SPLIT * s as f64, SPLIT).unwrap();
     }
     let (_, ends) = engine_states(&model, &sbml, &fractions, 0.5, 1800.0);
-    let blood = transport.tissue().unwrap();
+    let blood = transport.tissue(0).unwrap();
     let states = cells.states().unwrap();
     let voxels = inner(&problem);
     // The blood's concentration, then that of each stored state, per voxel against the engine:
@@ -201,9 +201,9 @@ fn the_cell_step_conserves_each_voxel_to_1e_12() {
     let (problem, flow) = tissue_box(|i| fractions[i]);
     let mut transport = closed(&problem, &flow, 0.0, 1);
     transport
-        .set_state(&random_state(transport.cells(), 13))
+        .set_state(0, &random_state(transport.cells(), 13))
         .unwrap();
-    let mut cells = Cells::new(
+    let mut cells = cells_of(
         Arc::new(model),
         &mut [&mut transport],
         0.0,
@@ -213,7 +213,7 @@ fn the_cell_step_conserves_each_voxel_to_1e_12() {
     )
     .unwrap();
     let total = |transport: &Transport, cells: &Cells| {
-        transport.amounts().unwrap().tissue + cells.amounts().unwrap().coupled[0]
+        transport.amounts(0).unwrap().tissue + cells.amounts().unwrap().coupled[0]
     };
     let before = total(&transport, &cells);
     split_step(&mut transport, &mut cells, 0.0, SPLIT).unwrap();
@@ -297,7 +297,7 @@ fn no_state_goes_negative() {
     let (mut model, _) = gadoxetate();
     model.rtol = 1e-4;
     let model = Arc::new(model);
-    let mut cells = Cells::new(
+    let mut cells = cells_of(
         Arc::clone(&model),
         &mut [&mut transport],
         0.0,
@@ -308,7 +308,7 @@ fn no_state_goes_negative() {
     .unwrap();
     for s in 0..12 {
         split_step(&mut transport, &mut cells, SPLIT * s as f64, SPLIT).unwrap();
-        let blood = transport.state().unwrap();
+        let blood = transport.state(0).unwrap();
         assert!(
             blood.iter().all(|&u| u.is_finite() && u >= 0.0),
             "split step {s}: a blood value below 0"
@@ -338,10 +338,10 @@ fn a_voxel_without_agent_stays_without_agent() {
         &VoxelOptions::default(),
         0.25,
     );
-    let mut transport = Transport::new(plan, 1).unwrap();
+    let mut transport = cpu_transport(plan, 1).unwrap();
     let (model, _) = gadoxetate();
     let model = Arc::new(model);
-    let mut cells = Cells::new(
+    let mut cells = cells_of(
         Arc::clone(&model),
         &mut [&mut transport],
         0.0,
@@ -352,7 +352,7 @@ fn a_voxel_without_agent_stays_without_agent() {
     .unwrap();
     for s in 0..5 {
         split_step(&mut transport, &mut cells, SPLIT * s as f64, SPLIT).unwrap();
-        assert!(transport.state().unwrap().iter().all(|&u| u == 0.0));
+        assert!(transport.state(0).unwrap().iter().all(|&u| u == 0.0));
         let states = cells.states().unwrap();
         let amounts = cells.amounts().unwrap();
         assert_eq!(amounts.coupled, [0.0], "split step {s}");
@@ -402,7 +402,7 @@ fn voxels_without_tissue_hold_no_cell() {
     let beads = problem.held_tag.iter().filter(|&&b| b != 0).count();
     assert!(beads > 0);
     let (model, _) = gadoxetate();
-    let mut cells = Cells::new(
+    let mut cells = cells_of(
         Arc::new(model),
         &mut [&mut transport],
         0.0,
@@ -414,7 +414,7 @@ fn voxels_without_tissue_hold_no_cell() {
     let mut largest = 0.0f32;
     for s in 0..12 {
         split_step(&mut transport, &mut cells, SPLIT * s as f64, SPLIT).unwrap();
-        let blood = transport.tissue().unwrap();
+        let blood = transport.tissue(0).unwrap();
         assert!(
             blood[thin].is_finite() && blood[thin] >= 0.0,
             "{}",
@@ -441,13 +441,13 @@ fn first_split_step(model: &Arc<CellModel>, failing: &[[usize; 3]], threads: usi
     let mut transport = closed(&problem, &flow, 0.5, threads);
     // The tissue cells are the inner voxels in their order; the box has no nodes.
     let cells = inner(&problem);
-    let mut blood = transport.state().unwrap();
+    let mut blood = transport.state(0).unwrap();
     for &ijk in failing {
         let at = problem.grid.index(ijk);
         blood[cells.iter().position(|&v| v == at).unwrap()] = CUBIC_FAILING;
     }
-    transport.set_state(&blood).unwrap();
-    let mut cells = Cells::new(
+    transport.set_state(0, &blood).unwrap();
+    let mut cells = cells_of(
         Arc::clone(model),
         &mut [&mut transport],
         0.0,
@@ -501,7 +501,7 @@ fn the_cell_step_is_bitwise_alike_on_one_and_four_threads() {
     let run = |threads: usize| {
         let (mut transport, _) = set_10_bolus(threads, |_| {});
         let (model, _) = gadoxetate();
-        let mut cells = Cells::new(
+        let mut cells = cells_of(
             Arc::new(model),
             &mut [&mut transport],
             0.0,
@@ -515,7 +515,7 @@ fn the_cell_step_is_bitwise_alike_on_one_and_four_threads() {
         }
         let amounts = cells.amounts().unwrap();
         let stats = cells.stats();
-        let mut bits: Vec<u64> = (transport.state().unwrap().iter())
+        let mut bits: Vec<u64> = (transport.state(0).unwrap().iter())
             .map(|u| u.to_bits())
             .collect();
         bits.extend(amounts.states.iter().map(|x| x.to_bits()));
@@ -847,7 +847,7 @@ fn a_bile_compartment_needs_a_bile_share_of_the_tissue() {
         (f64::NAN, "the bile's share of the tissue must be in [0, 1)"),
     ] {
         let mut transport = closed(&problem, &flow, 0.5, 1);
-        let error = Cells::new(
+        let error = cells_of(
             Arc::clone(&model),
             &mut [&mut transport],
             bile,
@@ -864,7 +864,7 @@ fn a_bile_compartment_needs_a_bile_share_of_the_tissue() {
         );
     }
     let mut transport = closed(&problem, &flow, 0.5, 1);
-    let mut cells = Cells::new(
+    let mut cells = cells_of(
         Arc::clone(&model),
         &mut [&mut transport],
         0.005,
@@ -1013,7 +1013,9 @@ fn two_links_keep_every_voxel_closed() {
     // the cells: the law's amount, the blood's, the bile's and the cells', closes.
     let (problem, flow) = tissue_box(|i| fractions[i]);
     let mut blood = closed(&problem, &flow, 0.0, 1);
-    blood.set_state(&random_state(blood.cells(), 13)).unwrap();
+    blood
+        .set_state(0, &random_state(blood.cells(), 13))
+        .unwrap();
     let bile_problem = bile_of(&problem);
     let bile_plan = plan_at(
         &bile_problem,
@@ -1022,9 +1024,9 @@ fn two_links_keep_every_voxel_closed() {
         &VoxelOptions::default(),
         SPLIT,
     );
-    let mut bile = Transport::new(bile_plan, 1).unwrap();
+    let mut bile = cpu_transport(bile_plan, 1).unwrap();
     let model = Arc::new(model);
-    let mut cells = Cells::new(
+    let mut cells = cells_of(
         Arc::clone(&model),
         &mut [&mut blood, &mut bile],
         BILE,
@@ -1034,25 +1036,23 @@ fn two_links_keep_every_voxel_closed() {
     )
     .unwrap();
     let all = |blood: &Transport, bile: &Transport, cells: &Cells| {
-        blood.amounts().unwrap().tissue
-            + model.link_weight(1) * bile.amounts().unwrap().tissue
+        blood.amounts(0).unwrap().tissue
+            + model.link_weight(1) * bile.amounts(0).unwrap().tissue
             + cells.amounts().unwrap().coupled[0]
     };
     let before = all(&blood, &bile, &cells);
-    let bile_before = bile.amounts().unwrap().tissue;
+    let bile_before = bile.amounts(0).unwrap().tissue;
     for s in 0..3 {
         let t = SPLIT * s as f64;
         blood.advance(t + SPLIT / 2.0).unwrap();
         bile.advance(t + SPLIT / 2.0).unwrap();
-        cells
-            .step(&mut [&mut blood, &mut bile], t, t + SPLIT)
-            .unwrap();
+        step_cells(&mut cells, &mut [&mut blood, &mut bile], t, t + SPLIT).unwrap();
         blood.advance(t + SPLIT).unwrap();
         bile.advance(t + SPLIT).unwrap();
     }
     let after = all(&blood, &bile, &cells);
     let relative = ((after - before) / before).abs();
-    let bile_after = bile.amounts().unwrap().tissue;
+    let bile_after = bile.amounts(0).unwrap().tissue;
     eprintln!(
         "the box: relative change of the law's total {relative:.3e}; the bile's amount \
          {bile_before:.6e} -> {bile_after:.6e} mM um^3"
@@ -1060,7 +1060,7 @@ fn two_links_keep_every_voxel_closed() {
     assert!(bile_after > bile_before, "the cells excreted nothing");
     assert!(relative <= 1e-12, "{relative:e}");
     // The cells step with the bile of their transport alone, and with a bile with a bile link.
-    let error = cells.step(&mut [&mut blood], 15.0, 20.0).unwrap_err();
+    let error = step_cells(&mut cells, &mut [&mut blood], 15.0, 20.0).unwrap_err();
     assert!(
         error
             .to_string()
@@ -1344,7 +1344,7 @@ fn spt_lobule_at_10_um(
     let transports = (study.fields.iter())
         .map(|f| {
             let plan = plan_at(&problem, &flow, f, &VoxelOptions::default(), study.time.dt);
-            Transport::new(plan, 1).unwrap()
+            cpu_transport(plan, 1).unwrap()
         })
         .collect();
     (voxels, Arc::new(model), transports)
@@ -1354,7 +1354,7 @@ fn spt_lobule_at_10_um(
 fn zonated_cells(change: impl FnOnce(&mut Vec<CellParameter>)) -> (LobuleVoxels, Cells) {
     let (voxels, model, mut transports) = spt_lobule_at_10_um(change);
     let mut linked: Vec<&mut Transport> = transports.iter_mut().collect();
-    let cells = Cells::new(
+    let cells = cells_of(
         model,
         &mut linked,
         0.0,
@@ -1482,7 +1482,7 @@ fn mapped_parameters_need_a_map_value_of_every_voxel() {
     let mut linked: Vec<&mut Transport> = transports.iter_mut().collect();
     let new = |linked: &mut [&mut Transport], map: Option<&[f32]>| {
         let double = Precision::Double;
-        Cells::new(Arc::clone(&model), linked, 0.0, 1, double, map).unwrap_err()
+        cells_of(Arc::clone(&model), linked, 0.0, 1, double, map).unwrap_err()
     };
     let error = new(&mut linked, None).to_string();
     assert!(
@@ -1505,7 +1505,7 @@ fn mapped_parameters_need_a_map_value_of_every_voxel() {
     let (_, plain, _) = spt_lobule_at_10_um(|parameters| {
         parameters.retain(|p| matches!(p.value, Coefficient::Constant(_)));
     });
-    let cells = Cells::new(plain, &mut linked, 0.0, 1, Precision::Double, None).unwrap();
+    let cells = cells_of(plain, &mut linked, 0.0, 1, Precision::Double, None).unwrap();
     assert!(cells.mapped_values().unwrap().is_empty());
 }
 
@@ -1530,7 +1530,7 @@ fn closed_spt_lobule(
                 ..still_field(initial)
             };
             let plan = plan_at(&problem, &flow, &still, &VoxelOptions::default(), SPLIT);
-            Transport::new(plan, 1).unwrap()
+            cpu_transport(plan, 1).unwrap()
         })
         .into();
     (voxels, Arc::new(model), transports)
@@ -1544,7 +1544,7 @@ fn stepped_states(
     map: Option<&[f32]>,
 ) -> Vec<Vec<f64>> {
     let mut linked: Vec<&mut Transport> = transports.iter_mut().collect();
-    let mut cells = Cells::new(
+    let mut cells = cells_of(
         Arc::clone(model),
         &mut linked,
         0.0,
@@ -1558,7 +1558,7 @@ fn stepped_states(
         for transport in linked.iter_mut() {
             transport.advance(t + 60.0).unwrap();
         }
-        cells.step(&mut linked, t, t + 120.0).unwrap();
+        step_cells(&mut cells, &mut linked, t, t + 120.0).unwrap();
         for transport in linked.iter_mut() {
             transport.advance(t + 120.0).unwrap();
         }
@@ -1578,7 +1578,7 @@ fn a_cell_steps_with_the_values_of_its_own_voxel() {
     let mapped = {
         let mut linked: Vec<&mut Transport> = transports.iter_mut().collect();
         let map = Some(voxels.zonation.as_slice());
-        let cells = Cells::new(
+        let cells = cells_of(
             Arc::clone(&mapped_model),
             &mut linked,
             0.0,
@@ -1633,7 +1633,7 @@ fn the_cells_on_the_cpu_refuse_a_mapped_model_without_a_map() {
     // over the zonation and no map, or a map of another grid, is refused naming the parameters,
     // not a slice read past its end.
     let (voxels, model, transports) = closed_spt_lobule(|_| {});
-    let linked: Vec<&Transport> = transports.iter().collect();
+    let linked: Vec<(&Transport, usize)> = transports.iter().map(|t| (t, 0)).collect();
     let error = voxel::testing::cpu_cells_of(Arc::clone(&model), &linked, None).unwrap_err();
     assert!(matches!(error, VoxelError::Contract(_)), "{error}");
     assert!(
@@ -1645,4 +1645,63 @@ fn the_cells_on_the_cpu_refuse_a_mapped_model_without_a_map() {
     let short = &voxels.zonation[1..];
     let error = voxel::testing::cpu_cells_of(model, &linked, Some(short)).unwrap_err();
     assert!(error.to_string().contains("values for"), "{error}");
+}
+
+#[test]
+fn the_cells_refuse_places_other_than_their_links_fields() {
+    // The SPT model's links S and P, each a batch of one lane: places of another count, of no
+    // batch or no lane, or swapped (S at P's place) are refused by Cells::new naming the link's
+    // field; a step with places other than the cells' is refused too.
+    let (voxels, model, mut transports) = closed_spt_lobule(|_| {});
+    let map = Some(voxels.zonation.as_slice());
+    let mut linked: Vec<&mut Transport> = transports.iter_mut().collect();
+    let links = links_of(&model, &linked);
+    assert_eq!(
+        links,
+        [
+            FieldRef { batch: 0, lane: 0 },
+            FieldRef { batch: 1, lane: 0 }
+        ]
+    );
+    let double = Precision::Double;
+    let mut new = |places: &[FieldRef]| {
+        Cells::new(Arc::clone(&model), &mut linked, places, 0.0, 1, double, map)
+            .map(|_| ())
+            .unwrap_err()
+            .to_string()
+    };
+    let count = new(&links[..1]);
+    assert!(
+        count.contains("the cell model links the fields [S, P], got 1 places of fields"),
+        "{count}"
+    );
+    for (place, what) in [
+        (FieldRef { batch: 2, lane: 0 }, "no batch"),
+        (FieldRef { batch: 1, lane: 1 }, "no lane"),
+    ] {
+        let error = new(&[links[0], place]);
+        assert!(
+            error.contains(&format!(
+                "the cell model links the field 'P': the cells need its transport, got the place \
+                 {place:?} of no batch's lane"
+            )),
+            "{what}: {error}"
+        );
+    }
+    let swapped = [links[1], links[0]];
+    let error = new(&swapped);
+    assert!(
+        error.contains(&format!(
+            "the cell model links the field 'S' at {:?}, the place of the field 'P'",
+            links[1]
+        )),
+        "{error}"
+    );
+    let mut cells = Cells::new(Arc::clone(&model), &mut linked, &links, 0.0, 1, double, map)
+        .expect("the cells of their links' places");
+    let error = cells.step(&mut linked, &swapped, 0.0, SPLIT).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the cells step with the fields of the transports they were made for"
+    );
 }

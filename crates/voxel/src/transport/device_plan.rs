@@ -1,7 +1,7 @@
 //! The transport's plan built on a CUDA device ([`DeviceFlows`]) from the perfusion's pressures
 //! and conductances, copied to the device after the solve ([`DevicePerfusion`]): the order of
 //! the implicit sweep, its slots and the arrays of each slot the sweep reads, shared by every
-//! field of a run, its bits those of the host's plan ([`super::TransportPlan`] and its
+//! field of a run, its bits those of the host's plan ([`super::PhasePlan`] and its
 //! [`super::SweepOrder`]), which stays the CPU's and the reference (`kernels/plan.cu`).
 //!
 //! The build runs in phases, each freeing what the next does not need:
@@ -435,7 +435,7 @@ pub(crate) struct Flows<R: Real> {
     /// The first of each brick's tissue cells in [`Flows::residual`], and after the last the
     /// tissue cells: the first node's.
     pub(crate) brick_first: Buffer<u32>,
-    /// The volume source of the tissue cells ([`super::TransportPlan::source`]); `None` where
+    /// The volume source of the tissue cells ([`super::PhasePlan::source`]); `None` where
     /// the perfusion has none.
     pub(crate) source: Option<FlowSource>,
     /// The longest step in s at which the sinks of the tissue cells were checked and carried

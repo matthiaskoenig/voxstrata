@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use contracts::{
     Coefficient, FieldSpec, MeshSource, PERFUSION_RTOL, Perfusion, Phase, Precision, Scene, Study,
@@ -10,9 +11,12 @@ use contracts::{
 };
 use rayon::ThreadPoolBuilder;
 use vessels::{RawSegment, RawTerminal, RawTree, TreeId, VesselTrees};
+use voxel::partition::Partition;
+use voxel::partition::emulate::PartedSweep;
 use voxel::perfusion::{self, PerfusionSolution};
-use voxel::transport::{Transport, TransportPlan};
-use voxel::{Device, Fractions, Grid, PerfusionProblem, Root, VesselGraph};
+use voxel::transport::batch::Lanes;
+use voxel::transport::{PhasePlan, Transport};
+use voxel::{Device, Fractions, Grid, PerfusionProblem, Root, VesselGraph, VoxelError};
 
 use super::MU;
 
@@ -119,16 +123,73 @@ pub fn tube_in(r_um: f64, dp: f64, across: usize) -> PerfusionProblem {
     }
 }
 
-/// The plan of `problem` and `flow` for `field` with `options` and the sweep's step `dt` s,
-/// built on one thread.
+/// A batch as the tests build it: the plan of its phase and its lanes ([`batch_at`]).
+pub type Batch = (Arc<PhasePlan>, Lanes);
+
+/// The batch of `field` alone through `problem` and `flow` with `options` at the sweep's step
+/// `dt` s ([`batch_at`]), its plan built on one thread.
 pub fn plan_at(
     problem: &PerfusionProblem,
     flow: &PerfusionSolution,
     field: &FieldSpec,
     options: &VoxelOptions,
     dt: f64,
-) -> TransportPlan {
-    on_one_thread(|| TransportPlan::new(problem, flow, field, options)?.with_step(dt)).unwrap()
+) -> Batch {
+    batch_at(problem, flow, &[field], options, dt)
+}
+
+/// The storage of each cell of the first lane of `batch` ([`PhasePlan::storages`]), on one
+/// thread.
+pub fn storage_of(batch: &Batch) -> Vec<f64> {
+    on_one_thread(|| batch.0.storages(batch.1.lanes[0].porosity))
+}
+
+/// The batch of `fields` (one phase and advection, in their order as its lanes) through `problem`
+/// and `flow` with `options` at the step `dt` s: the plan of its phase, built on one thread, and
+/// its lanes.
+pub fn batch_at(
+    problem: &PerfusionProblem,
+    flow: &PerfusionSolution,
+    fields: &[&FieldSpec],
+    options: &VoxelOptions,
+    dt: f64,
+) -> Batch {
+    let phase = on_one_thread(|| PhasePlan::new(problem, flow, fields[0].advection)).unwrap();
+    let lanes = Lanes::of(problem, fields, options, dt).unwrap();
+    (Arc::new(phase), lanes)
+}
+
+/// The transport on the CPU on `threads` threads of `batch` ([`Transport::new`]).
+pub fn cpu_transport(batch: Batch, threads: usize) -> Result<Transport, VoxelError> {
+    let (phase, lanes) = batch;
+    Transport::new(phase, lanes, threads)
+}
+
+/// [`cpu_transport`] cut into the parts of `partition` ([`Transport::on_parts`]).
+pub fn parts_transport(
+    batch: Batch,
+    partition: &Partition,
+    threads: usize,
+) -> Result<Transport, VoxelError> {
+    let (phase, lanes) = batch;
+    Transport::on_parts(phase, lanes, partition, threads)
+}
+
+/// The sweep of `batch` cut by `partition`, emulated in `precision` ([`PartedSweep::new`]).
+pub fn parted_sweep(
+    batch: &Batch,
+    partition: &Partition,
+    precision: Precision,
+) -> Result<PartedSweep, VoxelError> {
+    let (phase, lanes) = batch.clone();
+    PartedSweep::new(phase, lanes, partition, precision)
+}
+
+/// [`cpu_transport`] with the trees in one chain with the tissue
+/// ([`voxel::testing::transport_in_one_chain`]).
+pub fn one_chain_transport(batch: Batch, threads: usize) -> Result<Transport, VoxelError> {
+    let (phase, lanes) = batch;
+    voxel::testing::transport_in_one_chain(phase, lanes, threads)
 }
 
 /// The study, the scene's voxel grid at `voxel_um` and the vessel set of set 10 in a mode, with
@@ -245,8 +306,8 @@ pub fn set_10_flow(mode: &str) -> (PerfusionProblem, PerfusionSolution, FieldSpe
 /// `amount(t) - amount(0) - inflow + outflow - continuity` over `amount(0) + inflow`, the
 /// balance of `transport` since its amount was `start`.
 pub fn balance(transport: &Transport, start: f64) -> f64 {
-    let amounts = transport.amounts().unwrap();
-    let totals = transport.boundary().unwrap();
+    let amounts = transport.amounts(0).unwrap();
+    let totals = transport.boundary(0).unwrap();
     let inflow: f64 = totals.inflow.iter().sum();
     let outflow: f64 = totals.outflow.iter().sum();
     let amount = amounts.tissue + amounts.lumen;

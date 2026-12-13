@@ -158,11 +158,15 @@ jobs:
         # about.toml with a license text of its own. Checked once: it does not depend on the image.
         if: matrix.os == 'ubuntu-24.04'
         run: scripts/licenses/notices.sh --check
-      - name: Generated cell model
+      - name: Generated cell models
         # testdata/models/gdeobdtpa_liver_bile.xml is scripts/models/bile_variant.py's output
-        # from the plain model, byte for byte (scripts/tests/bile_variant_current.sh).
+        # from the plain model, byte for byte (scripts/tests/bile_variant_current.sh), and
+        # testdata/models/spt_release_only.xml scripts/models/release_only_variant.py's
+        # (scripts/tests/release_only_variant_current.sh).
         if: matrix.os == 'ubuntu-24.04'
-        run: bash scripts/tests/bile_variant_current.sh
+        run: |
+          bash scripts/tests/bile_variant_current.sh
+          bash scripts/tests/release_only_variant_current.sh
       - name: Test
         # .config/nextest.toml: the profile ci (the fast tests; the slow ones and the runs on 3
         # processes are local only), tests which start mpiexec run alone on the 4 CPUs of a

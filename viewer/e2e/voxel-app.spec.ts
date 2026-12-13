@@ -1686,6 +1686,10 @@ test('the_about_panel_shows_the_run_s_record', async ({ page }) => {
   await expect(fact('Run', 'Wall time')).toHaveText('34.7\u00a0s')
   await expect(fact('Run', 'Precision')).toHaveText('double (asked for single)')
   await expect(about.locator('[data-phase="transport"] td').last()).toHaveText('27.9\u00a0s')
+  // a row per batch of fields that step together, its time once
+  await expect(about.locator('.batches thead th').first()).toHaveText('Fields')
+  await expect(about.locator('[data-batch] th')).toHaveText(['ged', 'ged_bile'])
+  await expect(about.locator('[data-batch="ged"] td').nth(1)).toHaveText('14.5\u00a0s')
   await expect(fact('Runtimes', 'Host memory')).toHaveText('157\u00a0MiB at its peak')
   await expect(fact('Engine', 'Commit')).toHaveText('ede008a9dea0')
   await expect(fact('Infrastructure', 'CPU')).toHaveText(

@@ -376,12 +376,13 @@ fn a_run_s_store_holds_its_record_and_inputs() {
         "{runtimes:?} {phases:?}"
     );
     assert_eq!(runtimes.phases.len(), 8, "{runtimes:?}");
-    let fields: Vec<&str> = runtimes.fields.iter().map(|f| f.field.as_str()).collect();
-    assert_eq!(fields, ["ged"]);
-    assert_eq!(
-        runtimes.fields[0].steps_s,
-        summary.transport[0].timings.steps
-    );
+    // A batch of the field alone, its time as the summary's batch has it.
+    let batches: Vec<&[String]> = runtimes.batches.iter().map(|b| &b.fields[..]).collect();
+    assert_eq!(batches, [["ged".to_string()]]);
+    let batch = &summary.transport_batches[0];
+    assert_eq!(runtimes.batches[0].plan_s, batch.timings.plan);
+    assert_eq!(runtimes.batches[0].steps_s, batch.timings.steps);
+    assert_eq!(runtimes.batches[0].output_s, batch.timings.output);
     assert!(
         runtimes.host_peak_bytes.is_some_and(|b| b > 0),
         "{runtimes:?}"
