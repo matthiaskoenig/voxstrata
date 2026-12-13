@@ -13,7 +13,7 @@
 #    then `versions.py check v<version>`.
 # 3. Commits "release: v<version>" and tags it, annotated, v<version>.
 #
-# It never pushes: it prints the push for the controller, and the npm dist-tag the release
+# It never pushes: it prints the push for the maintainer, and the npm dist-tag the release
 # workflow gives the packages (next for a prerelease). Any failure after 1 resets main to where
 # it was and deletes the tag, and exits 1; so does a SIGINT (Ctrl-C) or a SIGTERM, which then
 # exits 130 or 143. Who cuts which release: docs/development.md#releases.

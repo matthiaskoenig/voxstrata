@@ -712,13 +712,17 @@ voxstrata has one version: `[workspace.package] version` of `Cargo.toml`, which 
 (`crates/voxstrata-wasm`), its host (`wasm/host`) and the npm packages (`wasm/js`,
 `crates/contracts/npm`) hold too. A release is the tag `vX.Y.Z` of that version, a prerelease
 `vX.Y.Z-rc.N`; the npm packages go out under the dist-tag `next` for a prerelease and `latest`
-for a release. A format version change is breaking: it bumps the minor while voxstrata is 0.x.
+for a release (npm's `latest` also points at the first prerelease until the first release, see
+the first publish below). The first prerelease is `v0.2.0-rc.1`. A format version change is
+breaking: it bumps the minor while voxstrata is 0.x.
 
 - `python3 scripts/release/versions.py check <tag>` exits 0 if the tag is `v` plus the version of
-  every one of those files and every crate inherits it; otherwise 1, naming each file which
-  disagrees. The release workflow runs it on its tag first.
-- `python3 scripts/release/versions.py set <version>` writes a version into all of them (only
-  `X.Y.Z` or `X.Y.Z-rc.N`); `versions.py npm-tag <version>` prints its npm dist-tag.
+  every one of those files and of the two npm locks (their `version` and `packages[""].version`),
+  and every crate inherits it; otherwise 1, naming each file which disagrees. The release
+  workflow runs it on its tag first.
+- `python3 scripts/release/versions.py set <version>` writes a version into all of them but the
+  npm locks, which npm writes (only `X.Y.Z` or `X.Y.Z-rc.N`); `versions.py version` prints the
+  workspace's version, `versions.py npm-tag <version>` its npm dist-tag.
 - `scripts/release/cut.sh <version>` cuts a release locally, on a clean `main` equal to
   `origin/main` (it refuses anything else with exit 2): the versions, the three Cargo locks
   (`cargo update --workspace`) and the npm locks (`npm install --package-lock-only
@@ -729,7 +733,7 @@ for a release. A format version change is breaking: it bumps the minor while vox
 
 The release workflow, `.github/workflows/release.yml`, runs on the tag:
 
-1. `versions`: `versions.py check` of the tag;
+1. `versions`: `versions.py check` of the tag (with the versions of the two npm locks);
 2. `packages`: both [packages](contracts.md#the-packages), built and tested as the job `contract`
    of CI builds them (`packages.yml`, with `VOXSTRATA_REQUIRE_COMMIT=1`: the golden stores and
    `@voxstrata/wasm` name the commit of the tag);
@@ -746,27 +750,72 @@ The release workflow, `.github/workflows/release.yml`, runs on the tag:
    source at its pinned version with the patches, the wasi build scripts with their pins, a README
    on building `voxstrata.wasm` with a changed Mmg, and the GPL-3.0 and LGPL-3.0 texts; the notice
    in `@voxstrata/wasm` names its URL;
-6. `release`: `voxstrata-contract-<version>.tgz`, `voxstrata-wasm-<version>.tgz`,
-   `voxstrata-showcase-<version>.tar` and `voxstrata-sources-<version>.tar`, each with its
-   `.sha256`, on the GitHub release of the tag, a prerelease for `-rc.N`, once every job above
-   passed;
-7. `npm`: both packages published with provenance under the dist-tag of `versions.py npm-tag`, by
+6. `checksums`: `voxstrata-contract-<version>.tgz`, `voxstrata-wasm-<version>.tgz`,
+   `voxstrata-showcase-<version>.tar` and `voxstrata-sources-<version>.tar`, exactly these four,
+   each with its `.sha256`;
+7. `release`: the four assets with their `.sha256` on the GitHub release of the tag, a prerelease
+   for `-rc.N`, with release notes GitHub generates from the changes since the last release, once
+   every job above passed;
+8. `npm`: both packages published with provenance under the dist-tag of `versions.py npm-tag`, by
    npm's trusted publishing (OIDC, `id-token: write`, npm 11.5.1 or newer; no token in the
-   secrets). A version npm has already is skipped with a notice, so a rerun publishes what is
-   left.
+   secrets). The tarballs are those of the GitHub release, checked against its `.sha256` files. A
+   version npm has already is skipped with a notice, so a rerun publishes what is left.
 
-Trusted publishing is set on a package which exists: each package's first publish is by hand, by
-the user, from the tarball of the release (`npm publish voxstrata-contract-<version>.tgz --access
-public`), into the npm organization `voxstrata`; then its trusted publisher on npmjs.com names the
-repository `matthiaskoenig/voxstrata` and the workflow `release.yml`. Until then the job `npm`
-fails with that hint, while the GitHub release is up already.
+**A dry run.** Run the workflow by hand (Actions, release, "Run workflow" on `main`, or
+`gh workflow run release.yml --ref main`) before cutting a release whose jobs have not run yet,
+such as the first prerelease `v0.2.0-rc.1`: it runs the jobs 1 to 6 on the workspace's version
+(`versions.py version`, with `v` before it as the tag) and skips `release` and `npm`, which run
+only for a pushed tag. A green dry run means the showcase, the notice, the sources asset and the
+checksums work on a runner before a tag is spent on them.
 
-Who cuts what: Claude cuts `-rc.N` prereleases and releases itself once CI is green and the
-change is reviewed. The user confirms `v0.2.0` (the first release after the rename, step C13 of
-the split plan) and any release which removes or renames a published package or asset, such as
-the viewer's `v0.1.0`, whose lobule bundle replaces the one of `v0.1.1` (step C15b). The releases
-before the rename (`v0.1.0`, `v0.1.1` and the `example-*` prereleases) stay as they are and are not
-maintained.
+**The first publish of a package.** Trusted publishing is set on a package which exists, so each
+package's first publish is by hand, by the owner of the npm organization `voxstrata`, from the
+tarballs of the GitHub release of the first prerelease `v0.2.0-rc.1`, under the dist-tag `next`
+as the workflow would:
+
+```bash
+npm publish voxstrata-contract-0.2.0-rc.1.tgz --tag next --access public
+npm publish voxstrata-wasm-0.2.0-rc.1.tgz --tag next --access public
+```
+
+Then each package's trusted publisher on npmjs.com names the repository `matthiaskoenig/voxstrata`
+and the workflow `release.yml`. Until then the job `npm` fails with that hint, while the GitHub
+release is up already; a rerun of the job after the setup skips what was published by hand.
+
+npm points `latest` at a package's first version even when it is published under `next`: a
+package always has a `latest`. So `0.2.0-rc.1` is `latest` of both packages until the first
+release, `v0.2.0`, moves it there; later prereleases (`0.2.0-rc.2`, ...) go to `next` alone and
+leave `latest` at `0.2.0-rc.1`. Until then `npm install @voxstrata/contract` without a version
+installs `0.2.0-rc.1`; readers pin an exact version anyway
+([Consuming them](contracts.md#the-packages)). After the first publish, check what each dist-tag
+points to:
+
+```bash
+npm dist-tag ls @voxstrata/contract
+npm dist-tag ls @voxstrata/wasm
+```
+
+**When a release run fails.**
+
+- A flake (a runner, the network, npm's registry): rerun it from the run's page with "Re-run
+  failed jobs", which reruns the failed jobs and those after them on the same tag. The jobs hand
+  their tarballs on as artifacts, which GitHub keeps 7 days; after that, "Re-run all jobs"
+  builds them again. The job `npm` takes the tarballs from the GitHub release, so it can be rerun
+  at any time once the release is up.
+- A real bug: never move or delete a pushed tag, and never put other bytes under a version which
+  is out (npm refuses a version twice anyway). Fix it on `main` and fix forward: cut the next
+  prerelease (`-rc.N+1`) or, after a failed final release `vX.Y.Z`, the patch release
+  `vX.Y.(Z+1)`. `cut.sh` refuses to cut a version again: the files hold it and its tag is on
+  origin. A GitHub release left half done by a failed run can stay as it is, or the owner deletes
+  the release (never the tag) by hand.
+
+**Who cuts what.** The maintainer cuts the `-rc.N` prereleases and the releases once CI is green
+and the change is reviewed, and pushes them. The owner confirms two kinds of release before they
+are cut: the first final release, `v0.2.0`, which puts the packages on `latest` for good; and any
+release which removes or renames a published package or release asset, such as the viewer's
+`v0.1.0`, its first release from its own repository, whose lobule bundle takes the place of the
+one on voxstrata's `v0.1.1`. The releases before the rename (`v0.1.0`, `v0.1.1` and the `example-*` prereleases)
+stay as they are and are not maintained.
 
 ## Benchmarks and end-to-end runs
 
