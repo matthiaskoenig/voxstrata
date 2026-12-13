@@ -92,6 +92,8 @@ if [[ "$component" != ceed ]]; then
     { echo "missing Mmg's headers or libmmg3d.a in $cpu" >&2; exit 2; }
   cp -a "$cpu/include/mmg" "$prefix/include/"
   cp -a "$cpu/lib/libmmg3d.a" "$prefix/lib/"
+  [[ -f "$prefix/include/petscconf.h" ]] ||
+    { echo "no petscconf.h in $prefix/include" >&2; exit 1; }
   for feature in CUDA PTSCOTCH; do
     grep -q "^#define PETSC_HAVE_$feature 1$" "$prefix/include/petscconf.h" ||
       { echo "PETSc lacks $feature" >&2; exit 1; }

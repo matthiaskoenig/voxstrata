@@ -94,6 +94,8 @@ prepare petsc
   make PETSC_DIR="$PWD" PETSC_ARCH=arch-wasi install
 )
 # PETSc without Mmg (the 3D bindings link Mmg themselves).
+[[ -f "$PREFIX/include/petscconf.h" ]] ||
+  { echo "error: no petscconf.h in $PREFIX/include" >&2; exit 1; }
 if grep -q '^#define PETSC_HAVE_MMG ' "$PREFIX/include/petscconf.h"; then
   echo "error: PETSc in $PREFIX has Mmg" >&2
   exit 1

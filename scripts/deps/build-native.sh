@@ -102,6 +102,8 @@ for lib in "$PREFIX"/lib/lib*scotch*.so; do
 done
 
 # PETSc without Mmg (the 3D bindings link Mmg themselves).
+[[ -f "$PREFIX/include/petscconf.h" ]] ||
+  { echo "error: no petscconf.h in $PREFIX/include" >&2; exit 1; }
 if grep -q '^#define PETSC_HAVE_MMG ' "$PREFIX/include/petscconf.h"; then
   echo "error: PETSc in $PREFIX has Mmg" >&2
   exit 1
