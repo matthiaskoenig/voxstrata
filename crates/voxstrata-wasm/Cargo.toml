@@ -1,7 +1,7 @@
 [package]
 name = "voxstrata-wasm"
 description = "voxstrata in wasm32-wasip1: a reactor exporting a C ABI over its memory, the cells on the batched kernel of sbmlsim-core"
-version = "0.1.1"
+version = "0.2.0-rc.1"
 edition = "2024"
 license = "MIT"
 publish = false
