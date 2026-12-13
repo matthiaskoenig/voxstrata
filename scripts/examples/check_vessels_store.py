@@ -4,10 +4,14 @@
 import argparse
 import json
 import re
+import sys
 import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+# scripts/release/versions.py, the reader of the workspace's version.
+sys.path.insert(0, str(ROOT / "scripts" / "release"))
+import versions
 
 
 def main():
@@ -24,9 +28,7 @@ def main():
         )
     packages = tomllib.loads((ROOT / "Cargo.lock").read_text())["package"]
     engine = next(p["version"] for p in packages if p["name"] == "sbmlsim-abi")
-    simulator = tomllib.loads((ROOT / "crates/voxstrata/Cargo.toml").read_text())[
-        "package"
-    ]
+    workspace = versions.read(ROOT / "Cargo.toml", "workspace.package")
     study = json.loads(
         (ROOT / "testdata/studies/vessels/vessels_10_ged.study.json").read_text()
     )
@@ -44,16 +46,15 @@ def main():
         raise SystemExit(
             f"stale vessel example: sbmlsim-core {run.get('sbmlsim_core')}, expected {engine}"
         )
+    # The store's voxstrata version is printed, not held to the workspace's: that changes at each
+    # release cut alone, which would refuse every release commit until the store is remade, and
+    # it never told simulator changes between releases apart. The engine and the commit do.
     build = run.get("voxstrata", {})
-    if build.get("version") != simulator["version"]:
-        raise SystemExit(
-            f"stale vessel example: voxstrata {build.get('version')}, expected {simulator['version']}"
-        )
     if not re.fullmatch(r"[0-9a-f]{12,40}", build.get("commit", "")):
         raise SystemExit("vessel example does not identify its simulator commit")
     print(
-        f"vessel example: voxstrata {build['version']} ({build['commit']}), "
-        f"sbmlsim-core {engine}, {len(expected)} complete output times"
+        f"vessel example: voxstrata {build.get('version')} ({build['commit']}), "
+        f"workspace {workspace}, sbmlsim-core {engine}, {len(expected)} complete output times"
     )
 
 
