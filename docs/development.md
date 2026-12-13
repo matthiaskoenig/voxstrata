@@ -715,10 +715,14 @@ Before a pull request is merged, check on its CI run that `fixture_mesh_is_stabl
 (`crates/mesher/tests/mesher.rs`) and its 3D twin `straight_lobule_is_a_prism`
 (`crates/mesher/tests/volume.rs`) passed on both legs of the job `check`: they compare the hash
 of the mesher's mesh of a fixture with the stored `FIXTURE_HASH` (triangles, our own refinement
-and improvement) and `FIXTURE_HASH_3D` (tetrahedra, Mmg's mmg3d and mmg3dls), so a green leg
-means the meshes of that image (its compiler, its libm, MPI and the PETSc and Mmg builds) are bit
-for bit the stored ones. Both legs run them in the test step; whether the images agree with each
-other and with a local build is known only from that run.
+and improvement) and `FIXTURE_HASH_3D` (tetrahedra, Mmg's mmg3d and mmg3dls). The 2D hash depends
+on neither the PETSc nor the Mmg build, nor on the platform's libm: the 2D mesher and the 2D
+lobules' geometry use correctly rounded arithmetic and take their few sines, cosines and arc
+tangents from the `libm` crate, so the browser build meshes alike (`wasm_meshes_2d_as_native` of
+`wasm/host/tests/agreement.rs`). The 3D hash depends on the Mmg build and the C compiler and libm
+it runs with, so a green leg means the 3D meshes of that image are bit for bit the stored ones.
+Both legs run them in the test step; whether the images agree with each other and with a local
+build is known only from that run.
 
 ## Releases
 
