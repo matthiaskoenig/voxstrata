@@ -1,6 +1,6 @@
 //! The multilevel recursive bisection: each part range coarsens the graph of its cells, bisects
-//! the coarsest graph, refines the bisection level by level back to the cells, and both sides
-//! recurse.
+//! the coarsest graph, refines the bisection level by level back to the cells, keeps the best of
+//! four such tries, and both sides recurse.
 
 use std::collections::{BTreeSet, VecDeque};
 
@@ -10,6 +10,9 @@ use crate::fm::{Fm, Sides};
 
 /// The seeds of the greedy graph growing on the coarsest graph.
 const SEEDS: usize = 4;
+
+/// The tries of each bisection, one per seed of the matching order.
+const TRIES: u32 = 4;
 
 /// The size bounds of the sides of every bisection.
 pub(crate) struct Limits {
@@ -30,19 +33,7 @@ pub(crate) fn bisect<const D: usize>(
     limits: &Limits,
 ) -> Vec<u32> {
     let cells = centroids.len();
-    let mut bisection = Bisection {
-        centroids,
-        adjacency,
-        limits,
-        local: vec![NONE; cells],
-        graphs: vec![Graph::new()],
-        maps: Vec::new(),
-        scratch: Scratch::new(),
-        fm: Fm::new(),
-        side: Vec::new(),
-        finer: Vec::new(),
-        part: vec![NONE; cells],
-    };
+    let mut bisection = Bisection::new(centroids, adjacency, limits);
     bisection.split((0..cells as u32).collect(), 0, parts);
     debug_assert!(bisection.part.iter().all(|&p| (p as usize) < parts));
     bisection.part
@@ -66,10 +57,30 @@ struct Bisection<'a, const D: usize> {
     /// The side of each vertex of the current level, and of the next finer one.
     side: Vec<u8>,
     finer: Vec<u8>,
+    /// The side of each cell in the best try so far.
+    best: Vec<u8>,
     part: Vec<u32>,
 }
 
-impl<const D: usize> Bisection<'_, D> {
+impl<'a, const D: usize> Bisection<'a, D> {
+    fn new(centroids: &'a [[f64; D]], adjacency: &'a Csr, limits: &'a Limits) -> Self {
+        let cells = centroids.len();
+        Bisection {
+            centroids,
+            adjacency,
+            limits,
+            local: vec![NONE; cells],
+            graphs: vec![Graph::new()],
+            maps: Vec::new(),
+            scratch: Scratch::new(),
+            fm: Fm::new(),
+            side: Vec::new(),
+            finer: Vec::new(),
+            best: Vec::new(),
+            part: vec![NONE; cells],
+        }
+    }
+
     /// Splits the ascending cells `set` over the parts `[lo, hi)`, writing the parts of its
     /// leaves.
     fn split(&mut self, set: Vec<u32>, lo: usize, hi: usize) {
@@ -93,19 +104,20 @@ impl<const D: usize> Bisection<'_, D> {
             min: [kl, kr],
         };
 
-        let depth = self.coarsen(&set, k, kl.min(kr));
-        initial(&self.graphs[depth], &sides, &mut self.fm, &mut self.side);
-        for level in (0..depth).rev() {
-            self.finer.clear();
-            self.finer
-                .extend(self.maps[level].iter().map(|&c| self.side[c as usize]));
-            std::mem::swap(&mut self.side, &mut self.finer);
-            self.fm.refine(&self.graphs[level], &mut self.side, &sides);
+        self.graphs[0].induce(self.centroids, self.adjacency, &set, &mut self.local);
+        // (cells outside the bounds, cut) of `self.best`.
+        let mut best: Option<(usize, i64)> = None;
+        for seed in 0..TRIES {
+            let score = self.multilevel(k, kl.min(kr), seed, &sides);
+            if best.is_none_or(|b| score < b) {
+                best = Some(score);
+                std::mem::swap(&mut self.best, &mut self.side);
+            }
         }
 
         let mut left_cells = Vec::new();
         let mut right_cells = Vec::new();
-        for (&c, &s) in set.iter().zip(&self.side) {
+        for (&c, &s) in set.iter().zip(&self.best) {
             if s == 0 {
                 left_cells.push(c);
             } else {
@@ -117,6 +129,24 @@ impl<const D: usize> Bisection<'_, D> {
         self.split(right_cells, lo + kl, hi);
     }
 
+    /// One try of the bisection of the graph of the cells of a range of `k` parts (`graphs[0]`),
+    /// whose smaller side has `kx` parts: coarsening with the matching order of `seed`, the
+    /// initial bisection and the refinement back to the cells, which leaves the side of each
+    /// cell in `self.side`. Returns its cells outside the side bounds and its cut.
+    fn multilevel(&mut self, k: usize, kx: usize, seed: u32, sides: &Sides) -> (usize, i64) {
+        let depth = self.coarsen(k, kx, seed);
+        let mut score = initial(&self.graphs[depth], sides, &mut self.fm, &mut self.side);
+        for level in (0..depth).rev() {
+            self.finer.clear();
+            self.finer
+                .extend(self.maps[level].iter().map(|&c| self.side[c as usize]));
+            std::mem::swap(&mut self.side, &mut self.finer);
+            let refined = self.fm.refine(&self.graphs[level], &mut self.side, sides);
+            score = (sides.excess(refined.size), refined.cut);
+        }
+        score
+    }
+
     /// The most cells of a side of target `target` and `parts` parts:
     /// `ceil(target * eps_level)`, and at most `parts * part_cap`.
     fn max(&self, target: usize, parts: usize) -> usize {
@@ -124,13 +154,14 @@ impl<const D: usize> Bisection<'_, D> {
         slack.min(parts.saturating_mul(self.limits.part_cap))
     }
 
-    /// Builds the graph of the cells `set` of a range of `k` parts, whose smaller side has `kx`
-    /// parts, and coarsens it: matches within `max(1, cells / (20 * kx))` cells, until a level
-    /// has at most `max(64, 8 * k)` vertices or would shrink by less than 10 % (that level is
-    /// dropped). Returns the index of the coarsest graph.
-    fn coarsen(&mut self, set: &[u32], k: usize, kx: usize) -> usize {
-        self.graphs[0].induce(self.centroids, self.adjacency, set, &mut self.local);
-        let cap = (set.len() as u64 / (20 * kx as u64)).max(1);
+    /// Coarsens the graph of the cells of a range of `k` parts (`graphs[0]`), whose smaller side
+    /// has `kx` parts, with the matching order of `seed`: matches within
+    /// `max(1, cells / (20 * kx))` cells, until a level has at most `max(64, 8 * k)` vertices or
+    /// would shrink by less than 10 % (that level is dropped). Returns the index of the coarsest
+    /// graph.
+    fn coarsen(&mut self, k: usize, kx: usize, seed: u32) -> usize {
+        let cells = self.graphs[0].len() as u64;
+        let cap = (cells / (20 * kx as u64)).max(1);
         let stop = (8usize.saturating_mul(k)).max(64);
         let mut depth = 0;
         while self.graphs[depth].len() > stop {
@@ -142,7 +173,14 @@ impl<const D: usize> Bisection<'_, D> {
             }
             let (finer, coarser) = self.graphs.split_at_mut(depth + 1);
             let (fine, coarse) = (&finer[depth], &mut coarser[0]);
-            coarsen::coarsen(fine, cap, &mut self.maps[depth], coarse, &mut self.scratch);
+            coarsen::coarsen(
+                fine,
+                cap,
+                seed,
+                &mut self.maps[depth],
+                coarse,
+                &mut self.scratch,
+            );
             if coarse.len() as u64 * 10 > fine.len() as u64 * 9 {
                 break;
             }
@@ -155,7 +193,12 @@ impl<const D: usize> Bisection<'_, D> {
 /// The initial bisection of the coarsest graph into `side`: the geometric split, then the greedy
 /// graph growing from each seed, each refined by the FM; the first of the fewest cells outside
 /// the side bounds, then of the smallest cut.
-fn initial<const D: usize>(graph: &Graph<D>, sides: &Sides, fm: &mut Fm, side: &mut Vec<u8>) {
+fn initial<const D: usize>(
+    graph: &Graph<D>,
+    sides: &Sides,
+    fm: &mut Fm,
+    side: &mut Vec<u8>,
+) -> (usize, i64) {
     let mut candidate = Vec::new();
     // (cells outside the bounds, cut) of `side`.
     let mut best: Option<(usize, i64)> = None;
@@ -173,6 +216,7 @@ fn initial<const D: usize>(graph: &Graph<D>, sides: &Sides, fm: &mut Fm, side: &
             std::mem::swap(side, &mut candidate);
         }
     }
+    best.expect("the geometric split is a candidate")
 }
 
 /// Whether the vertex of `weight` joins a left side of `left` cells growing toward `target`:
@@ -306,4 +350,69 @@ fn axis<const D: usize>(centroids: &[[f64; D]]) -> Option<usize> {
         }
     }
     best.map(|(d, _)| d)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The vertices of the coarsest graph of the first bisection of `parts` parts, the most over
+    /// the tries.
+    fn coarsest(centroids: &[[f64; 3]], adjacency: &Csr, parts: usize) -> usize {
+        let cells = centroids.len();
+        let limits = Limits {
+            eps_level: 1.0,
+            part_cap: cells,
+        };
+        let mut bisection = Bisection::new(centroids, adjacency, &limits);
+        let set: Vec<u32> = (0..cells as u32).collect();
+        bisection.graphs[0].induce(centroids, adjacency, &set, &mut bisection.local);
+        let kl = parts / 2;
+        (0..TRIES)
+            .map(|seed| {
+                let depth = bisection.coarsen(parts, kl.min(parts - kl), seed);
+                bisection.graphs[depth].len()
+            })
+            .max()
+            .unwrap()
+    }
+
+    /// The hexahedra of an `n` by `n` by `n` grid and their 6-neighbors, numbered out of order
+    /// as a mesher numbers its cells: the cell at `(x, y, z)` is `(z n^2 + y n + x) * 7919 mod n^3`
+    /// (a bijection: 7919 is a prime which divides no `n^3` here).
+    fn grid_3d(n: usize) -> (Vec<[f64; 3]>, Csr) {
+        let cells = n * n * n;
+        let id = |x: usize, y: usize, z: usize| (((z * n + y) * n + x) * 7919 % cells) as u32;
+        let mut centroids = vec![[0.0; 3]; cells];
+        let mut edges = Vec::new();
+        for z in 0..n {
+            for y in 0..n {
+                for x in 0..n {
+                    centroids[id(x, y, z) as usize] =
+                        [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5];
+                    if x + 1 < n {
+                        edges.push((id(x, y, z), id(x + 1, y, z)));
+                    }
+                    if y + 1 < n {
+                        edges.push((id(x, y, z), id(x, y + 1, z)));
+                    }
+                    if z + 1 < n {
+                        edges.push((id(x, y, z), id(x, y, z + 1)));
+                    }
+                }
+            }
+        }
+        (centroids, Csr::from_edges(cells, &edges).unwrap())
+    }
+
+    /// The coarsening of the 40 x 40 x 40 grid, numbered out of order, does not stall: the
+    /// coarsest graph of its first bisection (2 parts) has at most twice the floor
+    /// `max(64, 8 * k)` of vertices.
+    #[test]
+    fn coarsening_reaches_the_floor() {
+        let (centroids, csr) = grid_3d(40);
+        let n = coarsest(&centroids, &csr, 2);
+        println!("2 parts: coarsest {n} vertices");
+        assert!(n <= 2 * 64, "{n} vertices, floor 64");
+    }
 }

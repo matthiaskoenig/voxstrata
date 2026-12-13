@@ -375,6 +375,30 @@ fn default_partitioner_is_ours() {
     );
 }
 
+/// Our partition of a coarse mesh held by process 0, alone: every cell in one of the parts, none
+/// empty and none past `ceil(1.01 cells / parts)`.
+#[test]
+fn partition_cells_of_a_coarse_mesh() {
+    let p = Petsc::init(&[]).unwrap();
+    let dm = read_raw(&p, "tissue_small.msh");
+    dm.set_up_local_coordinates().unwrap();
+    if p.comm().rank() != 0 {
+        return;
+    }
+    let cells = dm.height_stratum(0).unwrap().len();
+    let parts = mesh::partition_cells(&dm, 2, 3).unwrap();
+    assert_eq!(parts.len(), cells);
+    let mut sizes = [0usize; 3];
+    for &part in &parts {
+        sizes[part as usize] += 1;
+    }
+    let bound = (partition::DEFAULT_BALANCE * cells as f64 / 3.0).ceil() as usize;
+    assert!(
+        sizes.iter().all(|&s| s > 0 && s <= bound),
+        "{sizes:?} past {bound}"
+    );
+}
+
 /// The option `-petscpartitioner_type` selects a partitioner of PETSc instead of ours, and the
 /// mesh records it; without the option ours is back.
 #[test]

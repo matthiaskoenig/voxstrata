@@ -8,7 +8,8 @@
 //!
 //! ```text
 //! {"partitioner": "<type>", "ranks": P, "owned_imbalance": <ratio> | null,
-//!  "halo_imbalance": <ratio> | null, "halo_total": <n>, "edge_cut": <n>, "seconds": <s>}
+//!  "halo_imbalance": <ratio> | null, "halo_total": <n>, "edge_cut": <n>,
+//!  "cell_imbalance": <ratio>, "partition_seconds": <s> | null, "seconds": <s>}
 //! ```
 //!
 //! - `owned_imbalance` and `halo_imbalance`: [`Partition::imbalance`] (the most over the fewest
@@ -17,12 +18,20 @@
 //!   ([`Partition::ghost_vertices`]);
 //! - `edge_cut`: the faces of the coarse level between cells of two processes
 //!   ([`Partition::edge_cut`]);
+//! - `cell_imbalance`: the most coarse cells of a process over their mean;
+//! - `partition_seconds`: the time process 0 spends computing the partition alone, from a
+//!   barrier on, on a fresh copy of the coarse mesh before any distribution: for ours
+//!   [`mesh::partition_cells`] (the dual graph and our partitioner, on the coarse mesh before the
+//!   2D split of pinched vertices), for PT-Scotch [`petsc::Partitioner::partition`] (PETSc's
+//!   graph of the cells and PT-Scotch); `null` where ours refuses the mesh. PT-Scotch's random
+//!   generator is reset before each of its partitionings (`Petsc::reset_partitioner_random`), so
+//!   the distribution partitions as in a process of its own;
 //! - `seconds`: the time process 0 spends in [`Mesh::from_dm`] from a barrier on: partitioning,
 //!   distributing and refining.
 //!
 //! A partitioner which refuses the mesh (ours, for fewer cells than processes) gives
 //! `{"partitioner", "ranks", "skipped": "<message>"}` instead. For ours, the example asserts
-//! that no process holds more coarse cells than `ceil(1.03 cells / P)`
+//! that no process holds more coarse cells than `ceil(1.01 cells / P)`
 //! ([`partition::DEFAULT_BALANCE`]). Process 0 writes the number of coarse cells to stderr.
 //!
 //! The measurement on the shipped meshes: `docs/results/2026-12-13-own-partitioner.md`.
@@ -79,7 +88,10 @@ fn run(study: &str) -> Result<(), Box<dyn Error>> {
     let generated = generated.transpose()?.map(|(mesh, _quality)| mesh);
 
     for option in [None, Some(OTHER)] {
+        let partition_seconds = partition_alone(&petsc, generated.as_ref(), option)?;
         let coarse = generated_to_dm(generated.as_ref(), &comm)?;
+        // PT-Scotch from its initial seed, as if this were its first partitioning.
+        petsc.reset_partitioner_random();
         comm.barrier()?;
         let started = Instant::now();
         let distribute = || Mesh::from_dm(&petsc, coarse, refinements);
@@ -97,7 +109,11 @@ fn run(study: &str) -> Result<(), Box<dyn Error>> {
                         eprintln!("coarse mesh: {cells} cells, {refinements} refinements");
                     }
                 }
-                measured(&mesh.partition()?, comm.size(), seconds)
+                let mean = cells as f64 / comm.size() as f64;
+                let mut line = measured(&mesh.partition()?, comm.size(), seconds);
+                line["cell_imbalance"] = json!(most as f64 / mean);
+                line["partition_seconds"] = json!(partition_seconds);
+                line
             }
             Err(MeshError::Partition(message)) => json!({
                 "partitioner": option.unwrap_or(mesh::PARTITIONER),
@@ -111,6 +127,38 @@ fn run(study: &str) -> Result<(), Box<dyn Error>> {
         }
     }
     Ok(())
+}
+
+/// The seconds process 0 spends computing the partition of a fresh copy of the coarse mesh
+/// `generated` alone, from a barrier on: ours (`option` `None`, [`mesh::partition_cells`]) or
+/// PETSc's partitioner of type `option` ([`petsc::Partitioner::partition`]). `None` on the other
+/// processes and where ours refuses the mesh. PT-Scotch starts from its initial seed. Collective.
+fn partition_alone(
+    petsc: &Petsc,
+    generated: Option<&mesher::GeneratedMesh>,
+    option: Option<&str>,
+) -> Result<Option<f64>, Box<dyn Error>> {
+    let comm = &petsc.comm();
+    let coarse = generated_to_dm(generated, comm)?;
+    coarse.set_up_local_coordinates()?;
+    let dim = coarse.dimension()?;
+    let partitioner = coarse.partitioner()?;
+    if let Some(other) = option {
+        partitioner.set_type(other)?;
+    }
+    petsc.reset_partitioner_random();
+    comm.barrier()?;
+    let started = Instant::now();
+    let done = match option {
+        None if comm.rank() == 0 => mesh::partition_cells(&coarse, dim, comm.size()).is_ok(),
+        None => true,
+        Some(_) => {
+            partitioner.partition()?;
+            true
+        }
+    };
+    let seconds = started.elapsed().as_secs_f64();
+    Ok((comm.rank() == 0 && done).then_some(seconds))
 }
 
 /// The cells of the coarse level of `mesh` over all processes, and the most a process holds:

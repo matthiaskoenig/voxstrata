@@ -670,6 +670,62 @@ impl Partitioner<'_> {
         Ok(())
     }
 
+    /// The process each cell of this process would go to, without moving any
+    /// (`PetscPartitionerDMPlexPartition`, one part per process): `parts[i]` for the `i`-th cell
+    /// (the cell point `i` of a mesh not yet distributed, whose cells come first). The
+    /// partitioner builds the graph of the cells and partitions it as [`Dm::distribute`] would.
+    /// Collective.
+    pub fn partition(&self) -> Result<Vec<usize>> {
+        let cells = self.dm.height_stratum(0)?.len();
+        let mut section = null_mut();
+        // SAFETY: `section` receives a new section, destroyed below.
+        chk!(unsafe { sys::PetscSectionCreate(self.dm.comm().as_raw(), &mut section) });
+        let parts = (|| -> Result<Vec<usize>> {
+            let mut is = null_mut();
+            // SAFETY: a valid partitioner and DM, no target sizes (equal parts); `section`
+            // receives the size of each part and `is` a new index set of the cells by part.
+            chk!(unsafe {
+                sys::PetscPartitionerDMPlexPartition(
+                    self.raw,
+                    self.dm.raw,
+                    null_mut(),
+                    section,
+                    &mut is,
+                )
+            });
+            let points = take_is(is, true)?;
+            let (mut start, mut end) = (0, 0);
+            chk!(unsafe { sys::PetscSectionGetChart(section, &mut start, &mut end) });
+            let mut parts = vec![usize::MAX; cells];
+            for part in start..end {
+                let (mut dof, mut offset) = (0, 0);
+                chk!(unsafe { sys::PetscSectionGetDof(section, part, &mut dof) });
+                chk!(unsafe { sys::PetscSectionGetOffset(section, part, &mut offset) });
+                for k in offset..offset + dof {
+                    let cell = points.get(k as usize).map(|&c| c as usize);
+                    match cell.and_then(|c| parts.get_mut(c)) {
+                        Some(slot) => *slot = part as usize,
+                        None => {
+                            return Err(Error::new(
+                                sys::PETSC_ERR_PLIB,
+                                format!("the partition names no cell of the {cells} at {k}"),
+                            ));
+                        }
+                    }
+                }
+            }
+            if parts.contains(&usize::MAX) {
+                return Err(Error::new(
+                    sys::PETSC_ERR_PLIB,
+                    "the partition leaves a cell out".to_string(),
+                ));
+            }
+            Ok(parts)
+        })();
+        chk!(unsafe { sys::PetscSectionDestroy(&mut section) });
+        parts
+    }
+
     /// `sizes` as PETSc integers if `sizes` and `points` are a valid shell partition of the
     /// cells this process owns on `processes` processes ([`Partitioner::set_shell_partition`]),
     /// else an error saying why. Not collective.

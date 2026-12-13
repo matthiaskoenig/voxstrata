@@ -51,7 +51,7 @@ const PARTITIONER_OPTION: &str = "-petscpartitioner_type";
 /// bisection of the dual graph with heavy-edge coarsening, Fiduccia-Mattheyses and k-way
 /// refinement). It keeps the cells of a process together, so few faces are shared between
 /// processes (a small edge cut, little communication), and no process holds more than
-/// `ceil(1.03 cells / processes)` cells ([`partition::DEFAULT_BALANCE`]). The option
+/// `ceil(1.01 cells / processes)` cells ([`partition::DEFAULT_BALANCE`]). The option
 /// `-petscpartitioner_type` selects one of PETSc's instead, for example `simple`, which splits
 /// the cells by their number in the file.
 ///
@@ -592,12 +592,15 @@ fn select_partitioner(petsc: &Petsc, dm: &Dm, dim: usize) -> Result<String, Mesh
 }
 
 /// The part of each local cell of `dm` (of dimension `dim`) for `parts` processes, by our
-/// partitioner. Not collective, but needs the local coordinates set up.
+/// partitioner ([`PARTITIONER`]): the partition process 0 computes for [`Mesh::from_dm`], from
+/// the dual graph of the cells and their centroids. Public so that the time of this step can be
+/// measured alone (`examples/partition_compare.rs`). Not collective, but needs the local
+/// coordinates set up ([`Dm::set_up_local_coordinates`]).
 ///
 /// Errors: [`MeshError::Partition`] if the partitioner refuses the cells, or a dimension other
-/// than 2 or 3; [`MeshError::Petsc`] if PETSc fails. No other kind, which [`shared_error`]
-/// relies on.
-fn partition_cells(dm: &Dm, dim: usize, parts: usize) -> Result<Vec<u32>, MeshError> {
+/// than 2 or 3; [`MeshError::Petsc`] if PETSc fails. No other kind, which the sharing of the
+/// error of process 0 with the others in [`Mesh::from_dm`] relies on.
+pub fn partition_cells(dm: &Dm, dim: usize, parts: usize) -> Result<Vec<u32>, MeshError> {
     let (centroids, adjacency) = graph::coarse_graph(dm, dim)?;
     let parts = match dim {
         2 => {

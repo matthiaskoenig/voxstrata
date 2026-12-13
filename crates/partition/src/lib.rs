@@ -10,21 +10,29 @@
 //! `ceil(target * eps_level)` cells, with `eps_level = 1 + (balance - 1) / levels` (basic IEEE
 //! operations only, so the same on every target) and `levels = ceil(log2(parts))`, and at most
 //! `kx * ceil(balance * cells / parts)` cells for a side of `kx` parts: the rounding up of `ceil`
-//! at each level alone could pass the final bound (50 cells in 3 parts reach 19 cells against
-//! 18), and this cap keeps every part within it by induction. A side never holds fewer cells
-//! than parts, so none goes empty. Both sides recurse; a range of one part assigns `lo` to its
-//! cells. The bisection of `S` is multilevel: coarsening, an initial bisection of the coarsest
-//! graph, and the refinement back to the cells.
+//! at each level alone could pass the final bound (at a balance of 1.03, 50 cells in 3 parts
+//! reach 19 cells against 18), and this cap keeps every part within it by induction. A side
+//! never holds fewer cells than parts, so none goes empty. Both sides recurse; a range of one
+//! part assigns `lo` to its cells. The bisection of `S` is multilevel: coarsening, an initial
+//! bisection of the coarsest graph, and the refinement back to the cells, tried four times
+//! (below, "Tries").
 //!
 //! **Coarsening.** The graph of `S` (the cells in ascending id, each of weight 1, the edges
-//! inside `S`, each of weight 1) coarsens level by level by heavy-edge matching. In ascending
-//! id, an unmatched vertex matches its unmatched neighbor of the heaviest edge, the lowest id on
-//! a tie, skipping a neighbor if the two together would weigh more than
+//! inside `S`, each of weight 1) coarsens level by level by heavy-edge matching. A matching
+//! visits the vertices in ascending `mix(id ^ seed)`, where `mix` is the murmur3 32-bit finalizer
+//! (`x ^= x >> 16; x *= 0x85eb_ca6b; x ^= x >> 13; x *= 0xc2b2_ae35; x ^= x >> 16`, wrapping
+//! integer operations, a bijection of `u32`, so the order is total) and `seed` the try. An
+//! unmatched vertex matches its unmatched neighbor of the heaviest edge, the lowest id on a tie,
+//! skipping a neighbor if the two together would weigh more than
 //! `max(1, |S| / (20 * min(kl, kr)))` cells (the integer floor), so that the balance stays
-//! reachable; with no neighbor left it stays single. A coarse vertex weighs the cells of its
-//! two (or one) fine vertices, its centroid is their mean weighted by their cells, and its edge
-//! to another coarse vertex sums the weights of the fine edges between them. The coarse ids
-//! follow the lowest fine id of each coarse vertex. The coarsening stops at a graph of at most
+//! reachable. Then a two-hop pass visits the vertices still unmatched in the same order: each
+//! matches the first other unmatched vertex it reaches through one shared neighbor (the
+//! neighbors in ascending id, then their neighbors in ascending id) within the same weight cap;
+//! with none it stays single. A coarse vertex weighs the cells of its two (or one) fine vertices,
+//! its centroid is their mean weighted by their cells, and its edge to another coarse vertex sums
+//! the weights of the fine edges between them (two vertices joined through a shared neighbor
+//! share no edge). The coarse ids follow the lowest fine id of each coarse vertex. The
+//! coarsening stops at a graph of at most
 //! `max(64, 8 * k)` vertices, or before a level which would shrink the graph by less than 10 %
 //! (more than 9/10 of its vertices left; that level is dropped). All sizes below count cells,
 //! the weights of the vertices; the cut is the weight of the edges between the two sides.
@@ -60,6 +68,10 @@
 //! takes the side of its coarse vertex), and the weighted 2-way refinement follows at each level,
 //! down to the cells of `S`.
 //!
+//! **Tries.** Each bisection runs the coarsening, the initial bisection and the uncoarsening for
+//! the seeds 0, 1, 2 and 3, and keeps the result with the fewest cells outside the side bounds,
+//! then the smallest cut; the lower seed on a tie.
+//!
 //! **K-way refinement.** After all bisections, a boundary FM over all parts on the dual graph of
 //! the cells: in ascending cell id, a cell with a neighbor in another part moves to the
 //! neighboring part of the largest positive gain (its neighbors there less those in its own
@@ -74,8 +86,9 @@ mod kway;
 
 use std::fmt;
 
-/// The default balance bound: no part holds more than `ceil(1.03 * cells / parts)` cells.
-pub const DEFAULT_BALANCE: f64 = 1.03;
+/// The default balance bound, the imbalance of 1 % PT-Scotch runs at under PETSc: no part holds
+/// more than `ceil(1.01 * cells / parts)` cells.
+pub const DEFAULT_BALANCE: f64 = 1.01;
 
 /// The partitioner's name, recorded as the run summary's `partition.partitioner`.
 pub const NAME: &str = "voxstrata-multilevel";
