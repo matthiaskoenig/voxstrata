@@ -66,8 +66,9 @@ bison and flex are build tools of PT-Scotch only and are not linked. MPI, and th
 libraries Scotch uses, come from the system.
 
 The cell models run on [sbmlsim-core](https://github.com/matthiaskoenig/sbmlsim-core) (MIT).
-Its engine, which the native builds of voxstrata link, links SUNDIALS (BSD-3-Clause) and parts of
-SuiteSparse (KLU and BTF: LGPL-2.1-or-later; AMD and COLAMD: BSD-3-Clause); its
+Its engine, which the native builds of voxstrata link, links SUNDIALS and AMD of SuiteSparse
+(both BSD-3-Clause) and solves its sparse linear systems with a sparse direct solver of its own
+(MIT), so it carries only permissively licensed third-party code since its release 0.87.0; its
 [licenses page](https://matthiaskoenig.github.io/sbmlsim-core/licenses/) has the details.
 SUNDIALS and SuiteSparse are in native builds only: `voxstrata.wasm` and sbmlsim-core's modules
 in `@voxstrata/wasm` link neither.
@@ -128,9 +129,9 @@ committed). Its parts:
    features) and `mathlib.wasm` (`sbmlsim-mathlib`) in `sbmlsim-core/`, for
    `wasm32-unknown-unknown`, from the checkout of sbmlsim-core the crates of part 1 come from,
    which must be `SBMLSIM_CORE_KERNEL_REV`, the revision of those modules: the same listing, gate
-   and texts as part 1. `sbmlsim-fit` and `sbmlsim-petab` declare the LGPL-2.1-or-later of the
-   engine of `sbmlsim-host`, which only their feature `native` links; `compiler.wasm` builds them
-   without it, so `about.toml` clarifies them as MIT.
+   and texts as part 1. Only the feature `native` of `sbmlsim-fit` and `sbmlsim-petab` links the
+   engine of `sbmlsim-host` with its C libraries (SUNDIALS and AMD); `compiler.wasm` builds them
+   without it, and `notices.sh` fails when a module holds the engine.
 
 Its preamble names the package's license expression, every license the notice names: the
 `license` of `wasm/js/package.json` must be exactly those (`notices.sh` fails otherwise), and the

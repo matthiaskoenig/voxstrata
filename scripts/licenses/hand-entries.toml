@@ -13,7 +13,7 @@
 #
 # None of sbmlsim-core's C libraries is linked: voxstrata.wasm compiles only its crates
 # sbmlsim-abi, sbmlsim-mathlib and sbmlsim-sensitivity (Rust; their notices are in the crate part),
-# not sbmlsim-csolvers with SUNDIALS and SuiteSparse (KLU).
+# not sbmlsim-csolvers with SUNDIALS and AMD of SuiteSparse.
 
 [[entry]]
 name = "PETSc"
