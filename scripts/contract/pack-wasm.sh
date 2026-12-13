@@ -18,7 +18,7 @@
 #    LICENSE, the notice LICENSE-THIRD-PARTY with GPL-3.0.txt and LGPL-3.0.txt (of
 #    scripts/licenses/texts; Mmg's license), voxstrata.wasm, sbmlsim-core/ (compile.mjs, kernel.mjs,
 #    compiler.wasm, mathlib.wasm), live/ (the slabs testdata/studies/lobules3d/slab_h75.scene.json
-#    and slab.scene.json, the demo's study viewer/src/live/demo.study.json and its cell model
+#    and slab.scene.json, the demo's study testdata/studies/live/demo.study.json and its cell model
 #    testdata/models/spt_liver_cell.xml) and artifacts.env, the build record: the version, the
 #    commit (12 hex digits, `unknown` outside a git checkout), sbmlsim-core's revision and the
 #    paths of the three modules relative to the package; a notice which does not name the URL of
@@ -69,7 +69,7 @@ INPUTS=(
   "sbmlsim-core/mathlib.wasm:$SBMLSIM_MATHLIB"
   "live/slab_h75.scene.json:$ROOT/testdata/studies/lobules3d/slab_h75.scene.json"
   "live/slab.scene.json:$ROOT/testdata/studies/lobules3d/slab.scene.json"
-  "live/demo.study.json:$ROOT/viewer/src/live/demo.study.json"
+  "live/demo.study.json:$ROOT/testdata/studies/live/demo.study.json"
   "live/spt_liver_cell.xml:$ROOT/testdata/models/spt_liver_cell.xml"
 )
 for entry in "${INPUTS[@]}"; do

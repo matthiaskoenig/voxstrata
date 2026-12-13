@@ -82,7 +82,7 @@ FILES = {
 LIVE = {
     "live/slab_h75.scene.json": "testdata/studies/lobules3d/slab_h75.scene.json",
     "live/slab.scene.json": "testdata/studies/lobules3d/slab.scene.json",
-    "live/demo.study.json": "viewer/src/live/demo.study.json",
+    "live/demo.study.json": "testdata/studies/live/demo.study.json",
     "live/spt_liver_cell.xml": "testdata/models/spt_liver_cell.xml",
 }
 SOURCES = [
