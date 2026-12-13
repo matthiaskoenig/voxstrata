@@ -2,75 +2,70 @@
 
 Status: 2026-12-13, branch `feat/own-partitioner` (spec
 `docs/superpowers/specs/2026-12-13-own-partitioner-design.md`, plan
-`docs/superpowers/plans/2026-12-13-own-partitioner.md`, Tasks 4 and 4b). Our partitioner against
-PT-Scotch on the shipped meshes, before PT-Scotch leaves the build: first the recursive coordinate
-bisection refined by Fiduccia-Mattheyses (`voxstrata-rcb-fm`, Task 4, below as "before"), then,
-after its gate failed, the multilevel recursive bisection with heavy-edge coarsening and a k-way
-refinement (`voxstrata-multilevel`, Task 4b, the crate doc of `crates/partition` states its
-rules).
+`docs/superpowers/plans/2026-12-13-own-partitioner.md`, Tasks 4, 4b and 4c). Our partitioner
+against PT-Scotch on the shipped meshes, before PT-Scotch leaves the build, in three rounds:
+- the recursive coordinate bisection refined by Fiduccia-Mattheyses (`voxstrata-rcb-fm`, Task 4,
+  "before" at the end);
+- the multilevel recursive bisection with heavy-edge coarsening and a k-way refinement
+  (`voxstrata-multilevel`, Task 4b, "without tries" below);
+- the same with a matching order which does not stall, a two-hop matching, four tries per
+  bisection and the balance of 1 % PT-Scotch runs at (`voxstrata-multilevel`, Task 4c, "with
+  tries", the current code; the crate doc of `crates/partition` states its rules).
 
 ## Verdict
 
-**The gate still fails with the multilevel partitioner: 11 of the 20 rows** (12 before). The
-gate: at every mesh and every P, the halo total of ours is at most 1.10 times PT-Scotch's, and the
-owned imbalance of ours is at most PT-Scotch's plus 0.05. The failing rows:
+**The gate still fails with tries: 3 of the 20 rows** (11 without tries, 12 with the
+coordinate bisection). The gate, unchanged: at every mesh and every P, the halo total of ours is
+at most 1.10 times PT-Scotch's, and the owned imbalance of ours is at most PT-Scotch's plus 0.05.
+The failing rows:
 
 | Mesh | P | halo total, ours / PT-Scotch | owned imbalance, ours - PT-Scotch | fails on |
 |---|---:|---:|---:|---|
-| 2D lobule | 8 | 1.121 | +0.044 | halo |
-| 2D lobule | 16 | 1.045 | +0.080 | imbalance |
-| 3D lobule | 8 | 1.237 | +0.093 | halo and imbalance |
-| 3D lobule | 16 | 1.201 | +0.091 | halo and imbalance |
-| 3D lobule | 32 | 1.117 | +0.193 | halo and imbalance |
-| vessels | 2 | 1.157 | +0.054 | halo and imbalance |
-| vessels | 4 | 1.284 | +0.017 | halo |
-| vessels | 8 | 1.354 | +0.060 | halo and imbalance |
-| vessels | 16 | 1.218 | +0.052 | halo and imbalance |
-| polygons | 4 | 1.128 | +0.008 | halo |
-| polygons | 8 | 1.292 | +0.027 | halo |
+| 2D lobule | 8 | 1.157 | +0.002 | halo |
+| 3D lobule | 16 | 1.145 | -0.002 | halo |
+| 3D lobule | 32 | 1.048 | +0.268 | imbalance |
 
-- **The halo fell on every mesh where it failed most**: the vessels from 3.03 to 1.16 times
-  PT-Scotch's on 2 processes, 2.35 to 1.28 on 4, 2.00 to 1.35 on 8; the polygons from 2.06 to
-  1.03 on 2; the 3D lobule from 1.56 to 1.20 on 16. It still fails on 10 rows (12 before), worst the vessels on
-  8 processes (1.35) and the polygons on 8 (1.29). Where the coordinate bisection was already
-  close, the multilevel one is sometimes worse but passes: the 2D lobule on 2 processes, 0.98 to
-  1.06.
-- **The owned imbalance now fails on 7 rows** (3 before): the 3D lobule from 8 processes on (up to
-  0.19 above PT-Scotch's on 32), the vessels on 2, 8 and 16 processes, and the 2D lobule on 16.
-  The refinement uses the slack of the balance bound to lower the cut, so the cells of a part
-  spread over the whole of `ceil(1.03 cells / P)`, where the coordinate bisection kept them within
-  about 1.5 % (the 3D lobule on 32 processes: 7,642 to 8,032 cells, against 7,790 to 7,909 before).
-  PT-Scotch partitions to an imbalance of 1 % (PETSc's default), so its owned imbalance stays low,
-  and the gate allows only 0.05 above it.
-- **The cause of the remaining cut: the coarsening stalls.** Heavy-edge matching in ascending id
-  leaves the vertices whose neighbors all come first unmatched: the neighbors match each other
-  over their heavier edges, and those vertices never choose. They stay single from level to level
-  until a level shrinks the graph by less than 10 % and the coarsening stops. The first bisection
-  of the 3D lobule stops at 12,272 vertices (from 251,069), of which 8,431 are single cells; the
-  vessels at 26,055 (from 553,482), of which 17,747 are single cells; the polygons at 620 (from
-  13,791). The initial bisection then works on a graph which is still large and mostly fine, so
-  the multilevel step sees little of the global shape (below, "Why the cut stays high").
-- **The k-way refinement changes almost nothing**: without it the edge cut differs by at most 0.2 %
-  on every row (measured on the coarse graphs, below).
-- **The cells per process of ours are within `ceil(1.03 cells / P)` on every row**, which the
-  example asserts.
-- **The solve time of a short run at 8 processes** is from 12 % below to 8 % above PT-Scotch's on
-  three meshes; the vessels are 14 % slower with ours, in the transport (below; single runs).
-- **Our partitioning takes about three times as long**: 12.8 s for the vessels on 32 processes,
-  against 4.4 s with the coordinate bisection (below).
+- **The halo is within 1.10 of PT-Scotch's on 18 of the 20 rows**, and below it on 8. The vessels,
+  the worst mesh before, are now at 0.87 to 1.05 (3.03 to 1.38 with the coordinate bisection,
+  1.00 to 1.35 without tries). It fails on the 2D lobule on 8 processes (1.157, an edge cut of
+  202 against 174) and the 3D lobule on 16 (1.145, 9,301 against 8,175).
+- **The owned imbalance fails on one row only: the 3D lobule on 32 processes, 1.603 against
+  PT-Scotch's 1.335**, while the cells are balanced better than PT-Scotch's there (the most over
+  the mean: 1.007 against 1.010). The owned vertices of a process depend on which process owns
+  the vertices it shares (PETSc gives each shared vertex to one of them); the cells are not the
+  cause. Everywhere else the owned imbalance of ours is within 0.035 of PT-Scotch's, and the cell
+  imbalance of ours is at most 1.014 on every row (PT-Scotch's up to 1.022).
+- **The coarsening no longer stalls**: the first bisection coarsens to 38 vertices on the 3D
+  lobule (251,069 cells, 13 levels; 12,272 without tries), 43 on the vessels (553,482 cells; 26,055
+  before), 41 on the polygons and 61 on the 2D lobule.
+- **PT-Scotch varies more than the gate's margin with its random state.** PT-Scotch's columns
+  equal those of the earlier rounds because the example resets its generator before each of its
+  partitionings. A first run of this round without the reset before the distribution (its
+  generator then continued from the partitioning timed alone) gave PT-Scotch edge cuts which
+  differ by up to 13 % (the vessels on 2 processes: 737 against 652) and other failing rows: the
+  2D lobule on 8 (1.120), the 3D lobule on 16 (1.149) and on 32 (imbalance +0.250) and the
+  vessels on 32 (imbalance +0.052).
+- **Our partitioning is 15 to 22 times slower than PT-Scotch's** (the partition alone on process
+  0): 15.1 to 50.9 s for the vessels against 0.9 to 2.3 s, and 7.2 to 22.8 s for the 3D lobule
+  against 0.5 to 1.2 s. Four tries, each a full multilevel bisection with full FM passes at every
+  level, at every level of the recursion.
+- **The solve time of a short run at 8 processes** is within 5 % of PT-Scotch's on three meshes;
+  the vessels are 19 % slower with ours (in the transport, 204 against 162 s), although the halo
+  of ours is smaller there (2,047 against 2,190 vertices). Single runs; the cause is not
+  measured.
 
-By the stop condition of the plan, PT-Scotch stays (Task 5 does not start), and the next step is
-the controller's: the levers measured below, a deterministic matching order other than ascending
-id first among them.
+By the stop condition of the plan, PT-Scotch stays (Task 5 does not start), and the results go to
+the user.
 
 ## Machine and commit
 
 - hu-gpu: 2 AMD EPYC 7763 (2 x 64 cores, 256 threads), 2 TB of memory, Linux 6.8.0, Open MPI
   4.1.6 (`mpiexec --oversubscribe --bind-to none`). Shared with other users; the load was 3 to
   55 during the runs.
-- Multilevel: the code of commit `2f1462f6` (`feat(partition)!: multilevel bisection with
-  heavy-edge coarsening and k-way refinement`). Before: commit `5e6e944f`. Release builds, PETSc
-  v3.26.1 with PT-Scotch 7.0.15, the shared native build of `slidesim-work/deps-check`.
+- With tries: the code of commit `1c6d7153` (`feat(partition)!: coarsening without stalls, four
+  tries per bisection, PT-Scotch's 1 % balance`). Without tries: commit `2f1462f6`. Before: commit
+  `5e6e944f`. Release builds, PETSc v3.26.1 with PT-Scotch 7.0.15, the shared native build of
+  `slidesim-work/deps-check`.
 
 ## The measurement
 
@@ -93,6 +88,13 @@ and with `-petscpartitioner_type ptscotch`. Per partitioner:
   them;
 - **edge cut**: the faces of the coarse level between cells of two processes
   (`Partition::edge_cut`), what the partitioners minimize;
+- **cell imbalance** (with tries only): the most coarse cells of a process over their mean;
+- **partition s** (with tries only): the time process 0 spends computing the partition alone, on
+  a fresh copy of the coarse mesh before any distribution, from a barrier on: for ours
+  `mesh::partition_cells` (the dual graph and our partitioner), for PT-Scotch
+  `petsc::Partitioner::partition` (PETSc's graph of the cells and PT-Scotch). The example resets
+  PT-Scotch's random generator before each of its partitionings, so its distribution is the
+  same as in a process of its own, and its columns equal those of the earlier rounds;
 - **s**: the time process 0 spends in `Mesh::from_dm` from a barrier on: partitioning,
   distributing and refining. Distributing dominates it on the large meshes, for both
   partitioners alike (300 s for the vessels on 2 processes, 6 s on 32); the difference between
@@ -108,7 +110,103 @@ The meshes, the studies of the docs' examples for the lobules and the polygons:
 | vessels | `vessels/vessels_10_ged.study.json` | 553,482 tetrahedra | 0 |
 | polygons | `slide_fields/281mg_m1/spt_batched.study.json` | 13,791 triangles | 1 |
 
-## The multilevel partitioner
+## The multilevel partitioner with tries
+
+### The 2D lobule
+
+| P | halo total, ours | halo total, PT-Scotch | ratio | owned imbalance, ours | owned imbalance, PT-Scotch | difference | cell imbalance, ours | cell imbalance, PT-Scotch | halo imbalance, ours | halo imbalance, PT-Scotch | edge cut, ours | edge cut, PT-Scotch | partition s, ours | partition s, PT-Scotch | s, ours | s, PT-Scotch | gate |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 2 | 100 | 96 | 1.042 | 1.011 | 1.014 | -0.003 | 1.004 | 1.001 | 1.000 | 1.000 | 49 | 47 | 0.05 | 0.01 | 0.23 | 0.18 | passes |
+| 4 | 230 | 222 | 1.036 | 1.046 | 1.046 | 0.000 | 1.004 | 1.002 | 1.184 | 1.482 | 113 | 109 | 0.07 | 0.02 | 0.18 | 0.13 | passes |
+| 8 | 412 | 356 | 1.157 | 1.060 | 1.058 | +0.002 | 1.006 | 1.007 | 2.426 | 1.853 | 202 | 174 | 0.10 | 0.02 | 0.20 | 0.09 | fails |
+| 16 | 624 | 620 | 1.006 | 1.124 | 1.118 | +0.005 | 1.003 | 1.008 | 2.311 | 2.208 | 304 | 302 | 0.12 | 0.03 | 0.20 | 0.10 | passes |
+| 32 | 998 | 1,024 | 0.975 | 1.208 | 1.205 | +0.003 | 1.014 | 1.003 | 2.179 | 2.122 | 483 | 496 | 0.15 | 0.04 | 0.22 | 0.10 | passes |
+
+### The 3D lobule
+
+| P | halo total, ours | halo total, PT-Scotch | ratio | owned imbalance, ours | owned imbalance, PT-Scotch | difference | cell imbalance, ours | cell imbalance, PT-Scotch | halo imbalance, ours | halo imbalance, PT-Scotch | edge cut, ours | edge cut, PT-Scotch | partition s, ours | partition s, PT-Scotch | s, ours | s, PT-Scotch | gate |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 2 | 1,027 | 1,016 | 1.011 | 1.039 | 1.038 | +0.001 | 1.000 | 1.000 | 1.000 | 1.000 | 1,904 | 1,881 | 7.19 | 0.49 | 74.65 | 64.85 | passes |
+| 4 | 2,390 | 2,304 | 1.037 | 1.084 | 1.089 | -0.006 | 1.006 | 1.004 | 1.193 | 1.277 | 4,348 | 4,200 | 10.24 | 0.68 | 27.79 | 17.67 | passes |
+| 8 | 3,488 | 3,490 | 0.999 | 1.166 | 1.132 | +0.035 | 1.007 | 1.005 | 1.483 | 1.846 | 6,345 | 6,286 | 13.89 | 0.80 | 18.84 | 5.90 | passes |
+| 16 | 5,262 | 4,595 | 1.145 | 1.230 | 1.232 | -0.002 | 1.009 | 1.009 | 2.189 | 2.171 | 9,301 | 8,175 | 17.40 | 0.93 | 21.00 | 2.98 | fails |
+| 32 | 7,626 | 7,276 | 1.048 | 1.603 | 1.335 | +0.268 | 1.007 | 1.010 | 2.561 | 3.000 | 13,273 | 12,609 | 22.84 | 1.24 | 24.52 | 2.54 | fails |
+
+### The vessels
+
+| P | halo total, ours | halo total, PT-Scotch | ratio | owned imbalance, ours | owned imbalance, PT-Scotch | difference | cell imbalance, ours | cell imbalance, PT-Scotch | halo imbalance, ours | halo imbalance, PT-Scotch | edge cut, ours | edge cut, PT-Scotch | partition s, ours | partition s, PT-Scotch | s, ours | s, PT-Scotch | gate |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 2 | 329 | 369 | 0.892 | 1.017 | 1.009 | +0.008 | 1.006 | 1.001 | 1.000 | 1.000 | 575 | 652 | 15.13 | 0.88 | 311.08 | 293.90 | passes |
+| 4 | 934 | 1,023 | 0.913 | 1.012 | 1.016 | -0.005 | 1.010 | 1.004 | 2.307 | 2.200 | 1,628 | 1,796 | 24.08 | 1.09 | 104.02 | 78.61 | passes |
+| 8 | 2,047 | 2,190 | 0.935 | 1.031 | 1.043 | -0.012 | 1.010 | 1.010 | 2.202 | 1.950 | 3,633 | 3,943 | 31.11 | 1.24 | 53.09 | 22.84 | passes |
+| 16 | 4,539 | 4,339 | 1.046 | 1.111 | 1.124 | -0.013 | 1.009 | 1.010 | 3.198 | 2.391 | 8,152 | 7,803 | 45.33 | 1.73 | 53.35 | 9.74 | passes |
+| 32 | 7,968 | 9,164 | 0.869 | 1.217 | 1.258 | -0.040 | 1.009 | 1.022 | 5.260 | 9.079 | 14,412 | 16,530 | 50.88 | 2.27 | 54.89 | 6.09 | passes |
+
+### The polygons
+
+| P | halo total, ours | halo total, PT-Scotch | ratio | owned imbalance, ours | owned imbalance, PT-Scotch | difference | cell imbalance, ours | cell imbalance, PT-Scotch | halo imbalance, ours | halo imbalance, PT-Scotch | edge cut, ours | edge cut, PT-Scotch | partition s, ours | partition s, PT-Scotch | s, ours | s, PT-Scotch | gate |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 2 | 70 | 66 | 1.061 | 1.006 | 1.001 | +0.006 | 1.001 | 1.000 | 1.000 | 1.000 | 34 | 32 | 0.11 | 0.02 | 0.57 | 0.48 | passes |
+| 4 | 214 | 218 | 0.982 | 1.014 | 1.029 | -0.014 | 1.009 | 1.007 | 1.229 | 1.477 | 105 | 107 | 0.16 | 0.03 | 0.42 | 0.27 | passes |
+| 8 | 482 | 459 | 1.050 | 1.039 | 1.045 | -0.006 | 1.006 | 1.006 | 1.546 | 1.807 | 237 | 225 | 0.24 | 0.04 | 0.41 | 0.20 | passes |
+| 16 | 884 | 891 | 0.992 | 1.080 | 1.095 | -0.015 | 1.007 | 1.006 | 1.936 | 2.273 | 433 | 437 | 0.30 | 0.06 | 0.47 | 0.19 | passes |
+| 32 | 1,460 | 1,397 | 1.045 | 1.120 | 1.163 | -0.043 | 1.007 | 1.007 | 2.923 | 2.396 | 713 | 682 | 0.36 | 0.07 | 0.49 | 0.20 | passes |
+
+### Short runs at 8 processes
+
+The same study copies and command as in the earlier rounds (one run of each study on 8 processes
+with each partitioner, the phases of `summary.json` in seconds, the solve time
+`pressure + transport + exchange + cells`). Single samples on a shared machine (load 5 to 25).
+
+| Study | end (s) | Partitioner | setup | pressure | transport | exchange | cells | solve | solve, ours / PT-Scotch |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 2D lobule | 3,600 | ours | 1.92 | 0.51 | 5.75 | 0.05 | 0.33 | 6.65 | 1.04 |
+| | | PT-Scotch | 1.86 | 0.48 | 5.49 | 0.05 | 0.34 | 6.37 | |
+| 3D lobule | 600 | ours | 81.11 | 23.19 | 15.11 | 0.25 | 10.33 | 48.88 | 1.01 |
+| | | PT-Scotch | 70.84 | 21.57 | 15.96 | 0.28 | 10.45 | 48.27 | |
+| vessels | 30 | ours | 118.14 | 59.25 | 204.02 | 0.33 | 1.54 | 265.14 | 1.19 |
+| | | PT-Scotch | 89.54 | 59.38 | 162.38 | 0.33 | 1.53 | 223.61 | |
+| polygons | 3,600 | ours | 3.07 | 1.08 | 33.52 | 0.43 | 3.58 | 38.61 | 0.95 |
+| | | PT-Scotch | 3.01 | 1.19 | 35.43 | 0.47 | 3.57 | 40.66 | |
+
+The setup holds our partitioning on process 0: 28.6 s more than with PT-Scotch on the vessels and
+10.3 s on the 3D lobule, about the time of the partition alone above. The vessels' transport is
+26 % slower with ours although its halo is smaller (2,047 against 2,190 vertices) and its owned
+imbalance lower (1.031 against 1.043); the halo imbalance is higher (2.20 against 1.95). Not
+investigated further.
+
+### The coarsening
+
+The first bisection (2 parts) of each mesh with seed 0: the levels and the coarsest graph.
+
+| Mesh | cells | levels | coarsest vertices | without tries (Task 4b) |
+|---|---:|---:|---:|---:|
+| 2D lobule | 5,902 | 7 | 61 | |
+| 3D lobule | 251,069 | 13 | 38 | 12,272 |
+| vessels | 553,482 | 14 | 43 | 26,055 |
+| polygons | 13,791 | 9 | 41 | 620 |
+
+## The multilevel partitioner without tries
+
+The multilevel partitioner of Task 4b (commit `2f1462f6`, matching in ascending id, one try,
+balance 1.03). The verdict of this round: **the gate failed on 11 of the 20 rows** (12 with the
+coordinate bisection). The gate: at every mesh and every P, the halo total of ours is at most
+1.10 times PT-Scotch's, and the owned imbalance of ours is at most PT-Scotch's plus 0.05. The
+failing rows:
+
+| Mesh | P | halo total, ours / PT-Scotch | owned imbalance, ours - PT-Scotch | fails on |
+|---|---:|---:|---:|---|
+| 2D lobule | 8 | 1.121 | +0.044 | halo |
+| 2D lobule | 16 | 1.045 | +0.080 | imbalance |
+| 3D lobule | 8 | 1.237 | +0.093 | halo and imbalance |
+| 3D lobule | 16 | 1.201 | +0.091 | halo and imbalance |
+| 3D lobule | 32 | 1.117 | +0.193 | halo and imbalance |
+| vessels | 2 | 1.157 | +0.054 | halo and imbalance |
+| vessels | 4 | 1.284 | +0.017 | halo |
+| vessels | 8 | 1.354 | +0.060 | halo and imbalance |
+| vessels | 16 | 1.218 | +0.052 | halo and imbalance |
+| polygons | 4 | 1.128 | +0.008 | halo |
+| polygons | 8 | 1.292 | +0.027 | halo |
 
 ### The 2D lobule
 
@@ -174,7 +272,7 @@ The vessels are 14 % slower with ours (6 % before), almost all of it in the tran
 halo of ours is 1.35 times PT-Scotch's; the 2D lobule is 12 % faster. One run each, so a part of
 these differences is the noise of the shared machine.
 
-## Why the cut stays high
+### Why the cut stayed high
 
 The coarsening of the first bisection (2 parts) of each large mesh, level by level: the vertices,
 the single vertices of the level (matched with none) and the heaviest coarse vertex.
@@ -203,7 +301,7 @@ vessels): each comes after all its neighbors in id, and they match each other ov
 edges before it is visited. The same matching with the vertices in another deterministic order (a
 fixed permutation, below) coarsens the 3D lobule to 40 vertices in 15 levels.
 
-## Levers measured on the coarse graphs
+### Levers measured on the coarse graphs
 
 None of these is in the code: each changes a rule the plan fixes. The edge cut of the coarse level,
 ours over PT-Scotch's (the halo total follows it closely: 1.122 against 1.117 on the 3D lobule on
@@ -237,7 +335,7 @@ on hu-gpu, at P = 2, 4, 8, 16 and 32. "Time" sums the five partitions of the ves
   cut (the vessels on 2 processes: 2.20).
 - A tighter balance would lower the owned imbalance but costs cut on every mesh.
 
-## Partition time
+### Partition time
 
 The time of `partition` alone on the coarse dual graph, one thread on hu-gpu, the standalone
 program above (seconds):
@@ -251,8 +349,8 @@ program above (seconds):
 
 Each level of the recursion coarsens and refines all cells again, so the time grows with the
 number of levels; most of it is the full FM passes, which move vertices until no move is left (an
-FM pass that ends early is 7 times faster, above). At liver scale (tens of millions of cells) this serial step on
-process 0 would take minutes.
+FM pass that ends early is 7 times faster, above). At liver scale (tens of millions of cells)
+this serial step on process 0 would take minutes.
 
 ## Before: recursive coordinate bisection with FM (Task 4)
 
@@ -338,8 +436,8 @@ users (load 5 to 20), so a difference of a few per cent is noise.
 
 ## Reproduce
 
-On hu-gpu, in a tree of commit `2f1462f6` (or `5e6e944f` for "before") with the native
-dependencies of `scripts/deps/build-native.sh` (PT-Scotch included):
+On hu-gpu, in a tree of commit `1c6d7153` (or `2f1462f6` without tries, `5e6e944f` for
+"before") with the native dependencies of `scripts/deps/build-native.sh` (PT-Scotch included):
 
 ```bash
 cargo build --release -p mesh --example partition_compare
