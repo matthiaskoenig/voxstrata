@@ -3,9 +3,11 @@
 Run: uvx pytest -q scripts/tests/test_pack_wasm.py
 
 They need Node and npm (else they skip), and npm's registry or its cache for `npm ci`. Most run
-the script in a copy of the files it reads, with stand-ins for the build's modules; the test of
-the real package needs the build of scripts/wasm/build.sh (target/wasm/artifacts.env, else it
-skips). wasm/js/test/packed.test.mjs runs the packed package.
+the script in a copy of the files it reads, with stand-ins for the build's modules and its
+third-party notice; the test of the real package needs the build of scripts/wasm/build.sh
+(target/wasm/artifacts.env) and the notice of scripts/licenses/notices.sh
+(target/wasm/LICENSE-THIRD-PARTY), else it skips. wasm/js/test/packed.test.mjs runs the packed
+package.
 """
 
 import functools
@@ -31,6 +33,13 @@ REV = re.search(
     re.MULTILINE,
 ).group(1)
 MAX_BYTES = 20_000_000
+# The release asset the notice names: the sources of its LGPL part (scripts/release/sources.sh).
+SOURCES_URL = (
+    "https://github.com/matthiaskoenig/voxstrata/releases/download/"
+    f"v{VERSION}/voxstrata-sources-{VERSION}.tar"
+)
+# Mmg's license, beside the notice in the package.
+TEXTS = ["GPL-3.0.txt", "LGPL-3.0.txt"]
 # A commit's author, whatever the machine's git configuration.
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "Test",
@@ -52,6 +61,8 @@ FILES = {
     "README.md",
     "LICENSE",
     "LICENSE-THIRD-PARTY",
+    "GPL-3.0.txt",
+    "LGPL-3.0.txt",
     "voxstrata.mjs",
     "voxstrata.d.ts",
     "pool.mjs",
@@ -83,16 +94,16 @@ SOURCES = [
     "package-lock.json",
     "tsconfig.json",
     "README.md",
-    "LICENSE-THIRD-PARTY",
 ]
 
 needs_node = pytest.mark.skipif(
     shutil.which("node") is None or shutil.which("npm") is None, reason="no Node or npm"
 )
-# The build's record and sbmlsim-core's JavaScript beside wasm/js, which git ignores: a tree whose
-# target/ outlived a sync without them (or a clean of wasm/js) has no whole build.
+# The build's record, its notice and sbmlsim-core's JavaScript beside wasm/js, which git ignores:
+# a tree whose target/ outlived a sync without them (or a clean of wasm/js) has no whole build.
 BUILD = [
     "target/wasm/artifacts.env",
+    "target/wasm/LICENSE-THIRD-PARTY",
     "wasm/js/sbmlsim-core/compile.mjs",
     "wasm/js/sbmlsim-core/kernel.mjs",
 ]
@@ -137,9 +148,11 @@ def pack(
 
 
 def tree(tmp_path: Path, *, build: bool = True) -> Path:
-    """The files pack-wasm.sh reads, with stand-ins for the modules of the build."""
+    """The files pack-wasm.sh reads, with stand-ins for the modules of the build and its
+    notice."""
     root = tmp_path / "repo"
-    for rel in [str(PACK), "deps/versions.env", "LICENSE", *LIVE.values()]:
+    texts = [f"scripts/licenses/texts/{name}" for name in TEXTS]
+    for rel in [str(PACK), "deps/versions.env", "LICENSE", *texts, *LIVE.values()]:
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, root / rel)
     js = root / "wasm" / "js"
@@ -162,6 +175,9 @@ def tree(tmp_path: Path, *, build: bool = True) -> Path:
     wasm.mkdir(parents=True)
     (wasm / "voxstrata.wasm").write_bytes(b"\0asm\1\0\0\0")
     os.chmod(wasm / "voxstrata.wasm", 0o755)
+    (wasm / "LICENSE-THIRD-PARTY").write_text(
+        f"stand-in for the notice of @voxstrata/wasm {VERSION}\nsources: {SOURCES_URL}\n"
+    )
     (wasm / "artifacts.env").write_text(
         "# a build's artifacts.env\n"
         f"VOXSTRATA_WASM={wasm / 'voxstrata.wasm'}\n"
@@ -226,14 +242,15 @@ def test_the_package_holds_the_build_and_the_live_inputs(tmp_path):
         "MIT AND BSD-2-Clause AND BSD-3-Clause AND LGPL-3.0-or-later AND Apache-2.0 AND Zlib"
         " AND CC-BY-SA-4.0"
     )
-    notice = read(tarball, "LICENSE-THIRD-PARTY")
-    for words in [
-        "Mmg",
-        "LGPL-3.0-or-later",
-        "CC BY-SA 4.0",
-        "live/spt_liver_cell.xml",
-    ]:
-        assert words in notice, words
+    # The notice of the build as it is, and Mmg's license texts beside it.
+    assert (
+        read(tarball, "LICENSE-THIRD-PARTY")
+        == (root / "target" / "wasm" / "LICENSE-THIRD-PARTY").read_text()
+    )
+    for name in TEXTS:
+        assert (
+            read(tarball, name) == (ROOT / "scripts/licenses/texts" / name).read_text()
+        )
     # The build record: paths relative to the package, not the build machine's.
     record = dict(
         line.split("=", 1)
@@ -249,6 +266,32 @@ def test_the_package_holds_the_build_and_the_live_inputs(tmp_path):
         "SBMLSIM_COMPILER": "sbmlsim-core/compiler.wasm",
         "SBMLSIM_MATHLIB": "sbmlsim-core/mathlib.wasm",
     }
+
+
+def test_a_missing_notice_exits_2(tmp_path):
+    root = tree(tmp_path)
+    (root / "target" / "wasm" / "LICENSE-THIRD-PARTY").unlink()
+    result = pack(root, str(tmp_path / "out"), tmp=tmp_path)
+    assert result.returncode == 2
+    assert (
+        "target/wasm/LICENSE-THIRD-PARTY: missing; run scripts/licenses/notices.sh"
+        in result.stderr
+    )
+
+
+@needs_node
+def test_a_notice_of_another_version_is_stale(tmp_path):
+    # The notice names the sources asset of its version: one of another version is not this
+    # package's.
+    root = tree(tmp_path)
+    (root / "target" / "wasm" / "LICENSE-THIRD-PARTY").write_text(
+        SOURCES_URL.replace(VERSION, "0.0.1") + "\n"
+    )
+    out = tmp_path / "out"
+    result = pack(root, str(out), tmp=tmp_path)
+    assert result.returncode == 1
+    assert f"does not name {SOURCES_URL}: it is stale" in result.stderr
+    assert not out.exists() or not any(out.iterdir())
 
 
 @needs_node
@@ -333,3 +376,17 @@ def test_the_build_packs_within_the_budget(tmp_path):
     # sbmlsim-core's modules are real ones (not the stand-ins of the tests above).
     assert files["voxstrata.wasm"].size > 1_000_000
     assert files["sbmlsim-core/compiler.wasm"].size > 1_000_000
+    # The generated notice: the sources asset of this version, the hand entries (Mmg under the
+    # LGPL among them) and the cell model's CC BY-SA 4.0.
+    notice = read(tarball, "LICENSE-THIRD-PARTY")
+    entries = tomllib.loads(
+        (ROOT / "scripts" / "licenses" / "hand-entries.toml").read_text()
+    )["entry"]
+    for words in [
+        SOURCES_URL,
+        *(f"{entry['name']} {entry['version']}: " for entry in entries),
+        "LGPL-3.0-or-later",
+        "CC BY-SA 4.0",
+        "live/spt_liver_cell.xml",
+    ]:
+        assert words in notice, words

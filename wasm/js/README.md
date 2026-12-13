@@ -64,6 +64,9 @@ describes the live API, `scene/1` and `study/1`.
 ## License
 
 MIT (`LICENSE`), except for the libraries linked into the WebAssembly modules (PETSc, libCEED,
-Mmg, f2cblaslapack, wasi-libc and Rust crates, among them some under Apache-2.0 and Zlib, and Mmg
-under LGPL-3.0-or-later) and the cell model `live/spt_liver_cell.xml` (CC BY-SA 4.0):
-`LICENSE-THIRD-PARTY` names each with its license.
+Mmg, f2cblaslapack, wasi-libc, compiler-rt, the Rust standard library and Rust crates, among them
+some under Apache-2.0 and Zlib, and Mmg under LGPL-3.0-or-later) and the cell model
+`live/spt_liver_cell.xml` (CC BY-SA 4.0): `LICENSE-THIRD-PARTY` names each with its license and
+its texts, `GPL-3.0.txt` and `LGPL-3.0.txt` are Mmg's license. The release's
+`voxstrata-sources-<version>.tar`, whose URL the notice gives, holds Mmg's source with the patches
+and the build scripts, to build `voxstrata.wasm` again with a changed Mmg.

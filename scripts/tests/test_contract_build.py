@@ -3,8 +3,8 @@
 Run: uvx pytest -q scripts/tests/test_contract_build.py
 
 build.sh runs in a copy of the files it reads: a git checkout with schemas/, stand-ins for the
-scripts it calls (golden.sh, pack-contract.sh, pack-wasm.sh) and for cargo, node, npm and uvx on
-PATH. Each stand-in logs its call; none builds or runs anything.
+scripts it calls (golden.sh, pack-contract.sh, notices.sh, pack-wasm.sh) and for cargo, node, npm
+and uvx on PATH. Each stand-in logs its call; none builds or runs anything.
 """
 
 import os
@@ -50,10 +50,12 @@ fi""",
     "npm": "",
     "uvx": "",
 }
+# The scripts build.sh calls, by their paths below scripts/.
 SCRIPTS = {
-    "golden.sh": 'mkdir -p "$2"',
-    "pack-contract.sh": 'mkdir -p "$2" && touch "$2/voxstrata-contract-0.0.0.tgz"',
-    "pack-wasm.sh": 'mkdir -p "$1" && touch "$1/voxstrata-wasm-0.0.0.tgz"',
+    "contract/golden.sh": 'mkdir -p "$2"',
+    "contract/pack-contract.sh": 'mkdir -p "$2" && touch "$2/voxstrata-contract-0.0.0.tgz"',
+    "licenses/notices.sh": 'mkdir -p "${1%/*}" && touch "$1"',
+    "contract/pack-wasm.sh": 'mkdir -p "$1" && touch "$1/voxstrata-wasm-0.0.0.tgz"',
 }
 
 
@@ -69,8 +71,10 @@ def repo(tmp_path):
     contract = repo / "scripts" / "contract"
     contract.mkdir(parents=True)
     shutil.copy2(BUILD, contract / "build.sh")
-    for name, body in SCRIPTS.items():
-        stub(contract / name, name, body)
+    for rel, body in SCRIPTS.items():
+        path = repo / "scripts" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        stub(path, path.name, body)
     (repo / "schemas").mkdir()
     (repo / "schemas" / "a.schema.json").write_text("{}\n")
     env = {**os.environ, **GIT_ENV}
@@ -188,15 +192,19 @@ def test_the_steps_with_the_browser_build(repo):
         "golden.sh",
         "cargo",
         "pack-contract.sh",
+        "notices.sh",
         "pack-wasm.sh",
         "node",
         "uvx",
     ]
+    # The notice of the browser build, which pack-wasm.sh packs.
+    assert log[4].startswith("notices.sh target/wasm/LICENSE-THIRD-PARTY |")
+    assert (repo / "target" / "wasm" / "LICENSE-THIRD-PARTY").is_file()
     wasm_tgz = out / "packages" / "voxstrata-wasm-0.0.0.tgz"
-    assert log[5].startswith("node --test wasm/js/test/packed.test.mjs |")
-    assert log[5].endswith(f"tgz={wasm_tgz}")
+    assert log[6].startswith("node --test wasm/js/test/packed.test.mjs |")
+    assert log[6].endswith(f"tgz={wasm_tgz}")
     # The packing scripts' tests must find the whole build: a skip would fail them.
-    assert "require_wasm=1 " in log[6]
+    assert "require_wasm=1 " in log[7]
     assert sorted(p.name for p in (out / "packages").iterdir()) == [
         "voxstrata-contract-0.0.0.tgz",
         "voxstrata-wasm-0.0.0.tgz",

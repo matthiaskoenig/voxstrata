@@ -11,10 +11,12 @@
 # 4. @voxstrata/contract (scripts/contract/pack-contract.sh, which builds the types from the
 #    schemas and compiles the type test against them) into <out dir>/packages;
 # 5. when the browser build of scripts/wasm/build.sh is there (target/wasm/artifacts.env; the
-#    build with --browser writes none): @voxstrata/wasm (scripts/contract/pack-wasm.sh) into
-#    <out dir>/packages and the packed package in Node, installed as a consumer installs it
-#    (wasm/js/test/packed.test.mjs, about a minute, up to 4 GiB of wasm memory); else it says it
-#    skipped them, or with VOXSTRATA_REQUIRE_WASM_BUILD=1 (CI, packages.yml) it fails (exit 1);
+#    build with --browser writes none): its third-party notice, target/wasm/LICENSE-THIRD-PARTY
+#    (scripts/licenses/notices.sh, which fails on a license outside the allowed set), then
+#    @voxstrata/wasm (scripts/contract/pack-wasm.sh) into <out dir>/packages and the packed
+#    package in Node, installed as a consumer installs it (wasm/js/test/packed.test.mjs, about a
+#    minute, up to 4 GiB of wasm memory); else it says it skipped them, or with
+#    VOXSTRATA_REQUIRE_WASM_BUILD=1 (CI, packages.yml) it fails (exit 1);
 # 6. the tests of the packing scripts on these golden stores and this build
 #    (scripts/tests/test_pack_contract.py and test_pack_wasm.py with VOXSTRATA_GOLDEN_DIR, and
 #    with VOXSTRATA_REQUIRE_WASM_BUILD=1 when the browser build is there: their tests of a whole
@@ -25,7 +27,8 @@
 # <out dir>/packages holds the tarballs afterwards, voxstrata-contract-<version>.tgz and (with the
 # browser build) voxstrata-wasm-<version>.tgz, and nothing else: a tarball of an earlier run is
 # removed first. VOXSTRATA_REQUIRE_COMMIT=1 (CI and the release) makes golden.sh and pack-wasm.sh
-# refuse a build without its git commit. Needs cargo, git, Node and npm, and uvx (step 6). The
+# refuse a build without its git commit. Needs cargo, git, Node and npm, uvx (step 6), and with the
+# browser build Python 3.11 and cargo-about at the version notices.sh pins. The
 # steps run the repository's scripts relative to this one's directory (scripts/tests/
 # test_contract_build.py runs a copy with stand-ins).
 # Usage errors exit 2; a failed step exits with its status, after the name of the step.
@@ -79,6 +82,7 @@ step "pack @voxstrata/contract (with the type test)" bash scripts/contract/pack-
 wasm_build=0
 if [[ -f target/wasm/artifacts.env ]]; then
   wasm_build=1
+  step notices bash scripts/licenses/notices.sh target/wasm/LICENSE-THIRD-PARTY
   step "pack @voxstrata/wasm" bash scripts/contract/pack-wasm.sh "$OUT/packages"
   wasm_tgz=("$OUT"/packages/voxstrata-wasm-*.tgz)
   step "packed @voxstrata/wasm in Node" env VOXSTRATA_WASM_TGZ="${wasm_tgz[0]}" \

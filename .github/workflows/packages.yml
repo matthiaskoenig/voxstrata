@@ -3,7 +3,8 @@ name: packages
 # The contract packages, @voxstrata/contract and @voxstrata/wasm (docs/contracts.md, The
 # packages), as scripts/contract/build.sh makes them: the release voxstrata and the browser build
 # (scripts/wasm/build.sh), then the schemas against the contracts, the golden stores, their check
-# against the schemas, both packages packed and tested (the type test, the packed wasm in Node,
+# against the schemas, the third-party notice of @voxstrata/wasm (scripts/licenses/notices.sh,
+# with cargo-about), both packages packed and tested (the type test, the packed wasm in Node,
 # the tests of the packing scripts on these stores), uploaded as the artifact `packages`. Called
 # by the job contract of ci.yml (every pull request and every push to main) and by release.yml,
 # which puts the same tarballs on the release and on npm.
@@ -53,6 +54,14 @@ jobs:
             crates/contracts/npm/package-lock.json
             wasm/js/package-lock.json
       - uses: astral-sh/setup-uv@v10.2.0
+      - name: Version of cargo-about
+        # The version scripts/licenses/notices.sh pins: build.sh writes the third-party notice of
+        # @voxstrata/wasm with it.
+        id: cargo-about
+        run: echo "version=$(scripts/licenses/notices.sh --cargo-about-version)" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@${{ steps.cargo-about.outputs.version }}
       - name: Install wasi-sdk
         # bindgen uses wasi-sdk's libclang for every target (petsc-sys/build.rs).
         run: |

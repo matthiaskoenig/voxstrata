@@ -60,3 +60,58 @@ LGPL-2.1-or-later; AMD and COLAMD: BSD-3-Clause); its
 
 No dependency is under the GPL. Every build of voxstrata (native and in the browser, 2D and 3D)
 is MIT, with its dependencies under the licenses above. The 3D meshes are cut by the same Mmg.
+
+## What a release ships
+
+A release (the tag `vX.Y.Z`, [Releases](development.md#releases)) puts four assets on its GitHub
+release, each with its `.sha256`, and publishes the two packages on npm. Only `@voxstrata/wasm`
+holds a binary; native builds are built from source and not distributed.
+
+| Artifact | Licenses | Notices | Sources |
+| --- | --- | --- | --- |
+| `voxstrata-contract-<version>.tgz`, npm `@voxstrata/contract` | MIT (the types and schemas) and CC BY-SA 4.0 (the golden stores, simulated with the models above) | `LICENSE`, `LICENSE-DATA` (the attribution of the models) | the repository at the tag |
+| `voxstrata-wasm-<version>.tgz`, npm `@voxstrata/wasm` | MIT AND BSD-2-Clause AND BSD-3-Clause AND LGPL-3.0-or-later AND Apache-2.0 AND Zlib AND CC-BY-SA-4.0 (its `license`): voxstrata's MIT, the crates and C libraries in `voxstrata.wasm`, sbmlsim-core's modules, the cell model `live/spt_liver_cell.xml` | `LICENSE`; `LICENSE-THIRD-PARTY`, generated (below); `GPL-3.0.txt` and `LGPL-3.0.txt` (Mmg's license) | the repository at the tag; `voxstrata-sources-<version>.tar` for Mmg |
+| `voxstrata-showcase-<version>.tar` | CC BY-SA 4.0: the stores of the example studies derive from the models above | the models' attribution above | the repository at the tag (the studies, `scripts/examples`) |
+| `voxstrata-sources-<version>.tar` | LGPL-3.0-or-later (Mmg's source), MIT (voxstrata's scripts and patches) | `GPL-3.0.txt`, `LGPL-3.0.txt`, `README` | itself |
+
+`LICENSE-THIRD-PARTY` of `@voxstrata/wasm` is generated for each build by
+`scripts/licenses/notices.sh` (`scripts/contract/build.sh` writes it into
+`target/wasm/LICENSE-THIRD-PARTY`, `scripts/contract/pack-wasm.sh` packs it; it is never
+committed). Its parts:
+
+1. the Rust crates `voxstrata.wasm` is compiled from: every crate of
+   `crates/voxstrata-wasm/Cargo.lock` as cargo resolves them for `wasm32-wasip1` (those of `cargo
+   tree --target wasm32-wasip1 -e normal`, but for the dependencies of procedural macros on the
+   build machine, which are not part of the module), each with its license expression and its
+   license texts, as
+   [cargo-about](https://github.com/EmbarkStudios/cargo-about) finds them (`about.toml`,
+   `about.hbs`). The allowed licenses are MIT, Apache-2.0, Apache-2.0 WITH LLVM-exception,
+   BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0, MPL-2.0, CC0-1.0 and BSL-1.0, in this order
+   of preference: of an expression with a choice the first which meets it is used (MIT for
+   `MIT OR Apache-2.0`). A crate whose license falls outside the set fails the notice, and so the
+   build of the package and CI. So does a crate without a license text of its own, unless
+   `about.toml` clarifies where its text is (the files of its package, of its repository at the
+   commit of its release, or of this repository for voxstrata's own crates);
+2. the hand entries of `scripts/licenses/hand-entries.toml`, what cargo-about cannot see, each
+   with its version (held to its pin in `deps/versions.env` or `rust-toolchain.toml` by
+   `notices.sh --check`), license, source and verbatim texts (`scripts/licenses/texts`): PETSc
+   (BSD-2-Clause), libCEED (BSD-2-Clause), Mmg (LGPL-3.0-or-later), f2cblaslapack (LAPACK's
+   modified BSD license), wasi-libc (its MIT option; musl MIT, cloudlibc BSD-2-Clause, musl-fts
+   BSD-3-Clause, dlmalloc CC0-1.0) and compiler-rt (Apache-2.0 WITH LLVM-exception) of wasi-sdk,
+   and the Rust standard library (its MIT option). None of sbmlsim-core's C libraries is linked:
+   `voxstrata.wasm` holds its crates `sbmlsim-abi`, `sbmlsim-mathlib` and `sbmlsim-sensitivity`
+   only, not SUNDIALS or SuiteSparse.
+
+Its preamble covers sbmlsim-core's modules in `sbmlsim-core/` (sbmlsim-core's `THIRD_PARTY.md` at
+its revision has their notices) and the cell model of `live/` (CC BY-SA 4.0, with its
+attribution).
+
+Mmg is linked statically into `voxstrata.wasm`. The LGPL lets a recipient build `voxstrata.wasm`
+again with another or a modified Mmg and use it in place of the package's: the notice names the
+release asset
+`https://github.com/matthiaskoenig/voxstrata/releases/download/v<version>/voxstrata-sources-<version>.tar`
+(`scripts/release/sources.sh`), which holds Mmg's source at its pinned version (the tarball the
+build fetches), the patches of `scripts/deps/patches`, the wasi build scripts with their pins
+(`scripts/deps/build-wasi.sh`, `fetch.sh`, `lib.sh`, `scripts/wasm/build.sh`,
+`deps/versions.env`, `rust-toolchain.toml`), a `README` with the steps, and the GPL-3.0 and
+LGPL-3.0 texts. The complete source of `voxstrata.wasm` is the repository at the tag.

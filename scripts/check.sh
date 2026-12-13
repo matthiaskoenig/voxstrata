@@ -14,7 +14,8 @@
 #    (scripts/tests/proc_kill.sh), the CPUs of the tests in .config/nextest.toml
 #    (scripts/tests/nextest_config.py), no old name outside the records
 #    (scripts/rename/voxstrata.py --check), the lint of the workflows of CI (actionlint, with
-#    ShellCheck on their scripts), the tests of the Python scripts (pytest), the generated cell
+#    ShellCheck on their scripts), the tests of the Python scripts (pytest), the third-party
+#    notice of @voxstrata/wasm (scripts/licenses/notices.sh --check), the generated cell
 #    model of the bile phase against its generator (scripts/tests/bile_variant_current.sh), Clippy
 #    and the dependencies of the voxel engine and of the lobule geometry, free of the finite
 #    element stack (PETSc, libCEED, Mmg, the mesher, pde, parallel, cells, simulation;
@@ -50,7 +51,8 @@
 #   and the API docs, debug builds with line tables only, 4 test threads).
 #   --fast: see above.
 # It needs uv (uvx runs actionlint, ShellCheck, pytest, Ruff and zensical at pinned versions or
-# their latest) and the native-check dependencies.
+# their latest), cargo-about at the version scripts/licenses/notices.sh pins (it names the install
+# command) and the native-check dependencies.
 # Every step runs through `run_sim` of scripts/lib/proc.sh: on the CPUs PROC_CPUS (default 0-9)
 # at nice 10, with a wall-clock limit, and no process left behind when the script ends. nextest
 # runs on as many test threads as PROC_CPUS has CPUs (4 with --ci; TEST_THREADS overrides it), each
@@ -144,6 +146,9 @@ fi
 step "workflow lint" uvx --from actionlint-py==1.7.12.25 --with shellcheck-py==0.11.0.1 \
   actionlint .github/workflows/*.yml
 step "script tests" uvx --with numpy --with matplotlib pytest -q scripts/tests
+# The third-party notice of @voxstrata/wasm: the hand entries against their pins, and every crate
+# of the browser build within the allowed licenses with a license text of its own.
+step "third-party notices" bash scripts/licenses/notices.sh --check
 # The generated bile variant of the gadoxetate cell model is its generator's output.
 step "generated cell model" bash scripts/tests/bile_variant_current.sh
 step clippy cargo clippy --workspace --all-targets -- -D warnings

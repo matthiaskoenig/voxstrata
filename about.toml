@@ -1,0 +1,209 @@
+# cargo-about's configuration for the third-party notice of @voxstrata/wasm
+# (scripts/licenses/notices.sh, docs/licenses.md): the crates of crates/voxstrata-wasm/Cargo.lock
+# compiled into voxstrata.wasm, as cargo resolves them for wasm32-wasip1 with the features of its
+# build (no build or dev dependencies): the crates of `cargo tree --target wasm32-wasip1 -e normal`
+# but for the dependencies of procedural macros on the build machine (libc of getrandom of
+# const-random-macro), which run in the compiler and are not part of the module.
+#
+# `accepted` is the allowed set and its order of preference: a crate whose license expression
+# cannot be met with these fails the notice, and of an expression with a choice the first of these
+# which meets it is used (MIT for MIT OR Apache-2.0, and so the permissive option of r-efi and
+# ittapi, which also offer LGPL-2.1-or-later and GPL-2.0-only, should they ever be linked).
+accepted = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "Unicode-3.0",
+  "MPL-2.0",
+  "CC0-1.0",
+  "BSL-1.0",
+]
+targets = ["wasm32-wasip1"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# chrono's LICENSE.txt holds both of its licenses: cargo-about's workaround cuts it in two.
+workarounds = ["chrono"]
+
+# The clarifications: crates whose package lacks its license text, or where cargo-about's scan
+# picks the wrong file. Each names the files (with the sha256 of the text taken) the notice takes
+# the texts from; notices.sh fails when a clarification does not apply (a changed file, a new
+# version), instead of letting cargo-about fall back to its scan.
+
+# Its scan takes src/_private/regex_syntax.rs (code copied from regex-syntax, whose own notice is
+# in the list) for the license.
+[schemars.clarify]
+license = "MIT"
+[[schemars.clarify.files]]
+path = "LICENSE"
+checksum = "1954992a2b32e8a2af24a4c11b726902e344c1934b947a77f04d404908f8db30"
+
+# LICENSE.txt: the MIT license of libm, an Apache-2.0 option for contributors, and the copyrights
+# of musl and the other works it derives from.
+[libm.clarify]
+license = "MIT"
+[[libm.clarify.files]]
+path = "LICENSE.txt"
+start = "rust-lang/libm as a whole"
+end = "SOFTWARE."
+checksum = "88abfa952aa119ec3671f35fa0dc52589721f7f93982bd90f9649528f8fd74f8"
+[[libm.clarify.files]]
+path = "LICENSE.txt"
+start = "This Rust library contains the following copyrights:"
+checksum = "7bc919f41e5dea1eef9cfacd3b9dd0f649cdbd03b99253aef5127dbfe557e27b"
+
+# The package has no license file: LICENSE-MIT of its repository at the commit of the release
+# (.cargo_vcs_info.json), fetched from GitHub.
+[rstar.clarify]
+license = "MIT OR Apache-2.0"
+[[rstar.clarify.git]]
+path = "LICENSE-MIT"
+license = "MIT"
+checksum = "9b3a76c27bac8f3e0ff2d1f64f65941c50310ae3ff69318cea230bd4a36822c5"
+
+# The package has no license file: LICENSE of its repository (google/flatbuffers, whose rust/
+# holds the crate) at the commit of the release.
+[flatbuffers.clarify]
+license = "Apache-2.0"
+[[flatbuffers.clarify.git]]
+path = "LICENSE"
+checksum = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+
+# Its scan does not take LICENSE-APACHE (the license without its appendix) for Apache-2.0.
+[ryu.clarify]
+license = "Apache-2.0 OR BSL-1.0"
+[[ryu.clarify.files]]
+path = "LICENSE-APACHE"
+license = "Apache-2.0"
+checksum = "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+
+# sbmlsim-core's crates (a git dependency, its checkout whole): LICENSE of the repository, the MIT
+# license of ARM optimized-routines (exp, log and pow, ported in sbmlsim-mathlib) from
+# THIRD_PARTY.md, and the license of the direction numbers of Joe and Kuo.
+[sbmlsim-abi.clarify]
+license = "MIT"
+[[sbmlsim-abi.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[sbmlsim-mathlib.clarify]
+license = "MIT"
+[[sbmlsim-mathlib.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+[[sbmlsim-mathlib.clarify.files]]
+path = "../../THIRD_PARTY.md"
+start = "Copyright (c) 1999-2022, Arm Limited."
+end = "SOFTWARE."
+checksum = "836b612f0acf22d7ebf4544852cf051471c4ab6139015a3d03e35b326e69c5f7"
+
+[sbmlsim-sensitivity.clarify]
+license = "MIT AND BSD-3-Clause"
+[[sbmlsim-sensitivity.clarify.files]]
+path = "../../LICENSE"
+license = "MIT"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+[[sbmlsim-sensitivity.clarify.files]]
+path = "data/LICENSE-joe-kuo"
+license = "BSD-3-Clause"
+checksum = "1b833c5114356c1ddd22db04a7745ac338f6ee0d8edf75ca54cf4525d9325166"
+
+# voxstrata's own crates of the build: LICENSE of this repository (crates/<name>/../../LICENSE).
+[ceed.clarify]
+license = "MIT"
+[[ceed.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[ceed-sys.clarify]
+license = "MIT"
+[[ceed-sys.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[cells.clarify]
+license = "MIT"
+[[cells.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[contracts.clarify]
+license = "MIT"
+[[contracts.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[lobules.clarify]
+license = "MIT"
+[[lobules.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[maps.clarify]
+license = "MIT"
+[[maps.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[mesh.clarify]
+license = "MIT"
+[[mesh.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[mesher.clarify]
+license = "MIT"
+[[mesher.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[mmg-sys.clarify]
+license = "MIT"
+[[mmg-sys.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[parallel.clarify]
+license = "MIT"
+[[parallel.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[pde.clarify]
+license = "MIT"
+[[pde.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[petsc.clarify]
+license = "MIT"
+[[petsc.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[petsc-sys.clarify]
+license = "MIT"
+[[petsc-sys.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[simulation.clarify]
+license = "MIT"
+[[simulation.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[vessels.clarify]
+license = "MIT"
+[[vessels.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
+[voxstrata-wasm.clarify]
+license = "MIT"
+[[voxstrata-wasm.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"

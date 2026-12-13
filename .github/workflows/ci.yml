@@ -128,6 +128,16 @@ jobs:
         # has 3.12, 22.04 3.10.
         if: matrix.os == 'ubuntu-24.04'
         run: python3 scripts/tests/nextest_config.py
+      - name: Version of cargo-about
+        # The version scripts/licenses/notices.sh pins, for the third-party notice below and the
+        # tests of the Python scripts (scripts/tests/test_notices.py).
+        if: matrix.os == 'ubuntu-24.04'
+        id: cargo-about
+        run: echo "version=$(scripts/licenses/notices.sh --cargo-about-version)" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        if: matrix.os == 'ubuntu-24.04'
+        with:
+          tool: cargo-about@${{ steps.cargo-about.outputs.version }}
       - uses: astral-sh/setup-uv@v10.2.0
         if: matrix.os == 'ubuntu-24.04'
       - name: Workflow lint
@@ -142,6 +152,12 @@ jobs:
         # scripts/calibration/perfusion.py: the fit of the perfusion's totals
         if: matrix.os == 'ubuntu-24.04'
         run: uvx --with numpy --with matplotlib pytest -q scripts/tests
+      - name: Third-party notices
+        # The notice of @voxstrata/wasm (scripts/licenses/notices.sh --check): the hand entries
+        # against their pins, every crate of the browser build within the allowed licenses of
+        # about.toml with a license text of its own. Checked once: it does not depend on the image.
+        if: matrix.os == 'ubuntu-24.04'
+        run: scripts/licenses/notices.sh --check
       - name: Generated cell model
         # testdata/models/gdeobdtpa_liver_bile.xml is scripts/models/bile_variant.py's output
         # from the plain model, byte for byte (scripts/tests/bile_variant_current.sh).

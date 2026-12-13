@@ -9,8 +9,14 @@ name: release
 # - showcase: the cheap example studies (the 2D lobule, the 3D lobule on 2 processes, the voxel
 #   engine's bile study at 1000 um), each store a tar in voxstrata-showcase-<version>.tar with a
 #   manifest.json naming its study, its format and its sha256;
-# - release: the two package tarballs and the showcase archive, each with its .sha256, on the
-#   GitHub release of the tag (a prerelease for an -rc.N);
+# - notices: the third-party notice of @voxstrata/wasm checked (scripts/licenses/notices.sh
+#   --check: the hand entries against their pins, the crates of voxstrata.wasm within the allowed
+#   licenses), which packages.yml also writes into the package;
+# - sources: voxstrata-sources-<version>.tar (scripts/release/sources.sh), the source of Mmg
+#   (LGPL-3.0) in voxstrata.wasm with the patches, the build scripts and how to build
+#   voxstrata.wasm again with a changed Mmg, which the package's notice names;
+# - release: the two package tarballs, the showcase archive and the sources archive, each with
+#   its .sha256, on the GitHub release of the tag (a prerelease for an -rc.N);
 # - npm: both packages on npm with provenance, under the dist-tag of versions.py npm-tag (next for
 #   a prerelease, latest otherwise), through npm's trusted publishing: no token, the OIDC identity
 #   of this workflow, which each package's trusted publisher on npmjs.com names (the repository
@@ -192,12 +198,60 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  notices:
+    # The third-party notice of @voxstrata/wasm (scripts/licenses/notices.sh --check), as the job
+    # check of ci.yml checks it: no release whose package names a license outside the allowed
+    # set of about.toml, or a hand entry whose version is not that of its pin.
+    name: notices
+    needs: versions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Version of cargo-about
+        id: cargo-about
+        run: echo "version=$(scripts/licenses/notices.sh --cargo-about-version)" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@${{ steps.cargo-about.outputs.version }}
+      - name: Check the notice
+        run: scripts/licenses/notices.sh --check
+
+  sources:
+    # voxstrata-sources-<version>.tar (scripts/release/sources.sh): Mmg's source at its pinned
+    # version (fetched and checked against its sha256 by scripts/deps/fetch.sh), the patches, the
+    # wasi build scripts with their pins, a README on building voxstrata.wasm with a changed Mmg,
+    # and the GPL-3.0 and LGPL-3.0 texts. The notice in @voxstrata/wasm names its URL.
+    name: sources
+    needs: versions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Pack the sources
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          scripts/release/sources.sh "${TAG#v}" "$RUNNER_TEMP/sources"
+          tar -tvf "$RUNNER_TEMP/sources/voxstrata-sources-${TAG#v}.tar"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sources
+          path: ${{ runner.temp }}/sources/voxstrata-sources-*.tar
+          if-no-files-found: error
+          retention-days: 7
+
   release:
     # The assets on the GitHub release of the tag, each with its sha256 (`sha256sum --check`
     # beside it). Nothing goes up unless every job above passed.
     name: release
-    # Task 11b of the split plan adds its notices check to these needs.
-    needs: [versions, packages, showcase]
+    needs: [versions, packages, showcase, notices, sources]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -211,15 +265,18 @@ jobs:
         with:
           name: showcase
           path: assets
+      - uses: actions/download-artifact@v7
+        with:
+          name: sources
+          path: assets
       - name: Checksums
-        # The three assets of this version and nothing else; a .sha256 beside each. Task 11b of
-        # the split plan adds the sources asset to this list (and to the files below).
+        # The four assets of this version and nothing else; a .sha256 beside each.
         env:
           TAG: ${{ github.ref_name }}
         run: |
           version="${TAG#v}"
           cd assets
-          expected="voxstrata-contract-$version.tgz voxstrata-showcase-$version.tar voxstrata-wasm-$version.tgz"
+          expected="voxstrata-contract-$version.tgz voxstrata-showcase-$version.tar voxstrata-sources-$version.tar voxstrata-wasm-$version.tgz"
           found="$(find . -mindepth 1 -maxdepth 1 -printf '%P\n' | sort | paste -sd' ')"
           [[ "$found" == "$expected" ]] ||
             { echo "::error::the assets are '$found', expected '$expected'"; exit 1; }
@@ -240,6 +297,8 @@ jobs:
             assets/voxstrata-wasm-*.tgz.sha256
             assets/voxstrata-showcase-*.tar
             assets/voxstrata-showcase-*.tar.sha256
+            assets/voxstrata-sources-*.tar
+            assets/voxstrata-sources-*.tar.sha256
 
   npm:
     # Both packages on npm by trusted publishing (OIDC: id-token, no token in the secrets), npm

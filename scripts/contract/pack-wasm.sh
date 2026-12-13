@@ -6,19 +6,23 @@
 #
 # Needs the build of scripts/wasm/build.sh (without --browser, which writes no artifacts.env):
 # target/wasm/artifacts.env names voxstrata.wasm and sbmlsim-core's compiler.wasm and
-# mathlib.wasm, and wasm/js/sbmlsim-core/ holds sbmlsim-core's compile.mjs and kernel.mjs. In a
-# temporary directory (the source tree stays as it is) it:
+# mathlib.wasm, and wasm/js/sbmlsim-core/ holds sbmlsim-core's compile.mjs and kernel.mjs; and the
+# third-party notice target/wasm/LICENSE-THIRD-PARTY (scripts/licenses/notices.sh, which
+# scripts/contract/build.sh runs before this). In a temporary directory (the source tree stays as
+# it is) it:
 # 1. checks that sbmlsim-core's modules and JavaScript are of SBMLSIM_CORE_KERNEL_REV
 #    (deps/versions.env), else the build is stale (exit 1), and with VOXSTRATA_REQUIRE_COMMIT=1
 #    (the release workflow) that the tree is a git checkout with a commit, else it refuses the
 #    commit `unknown` (exit 1);
 # 2. stages voxstrata.mjs, voxstrata.d.ts, pool.mjs, kernel-worker.mjs, package.json, README.md,
-#    LICENSE-THIRD-PARTY and LICENSE, voxstrata.wasm, sbmlsim-core/ (compile.mjs, kernel.mjs,
+#    LICENSE, the notice LICENSE-THIRD-PARTY with GPL-3.0.txt and LGPL-3.0.txt (of
+#    scripts/licenses/texts; Mmg's license), voxstrata.wasm, sbmlsim-core/ (compile.mjs, kernel.mjs,
 #    compiler.wasm, mathlib.wasm), live/ (the slabs testdata/studies/lobules3d/slab_h75.scene.json
 #    and slab.scene.json, the demo's study viewer/src/live/demo.study.json and its cell model
 #    testdata/models/spt_liver_cell.xml) and artifacts.env, the build record: the version, the
 #    commit (12 hex digits, `unknown` outside a git checkout), sbmlsim-core's revision and the
-#    paths of the three modules relative to the package;
+#    paths of the three modules relative to the package; a notice which does not name the URL of
+#    the sources asset of the package's version is stale (exit 1);
 # 3. installs the locked dev dependencies (`npm ci --prefer-offline`: npm's cache first, the
 #    registry for what it lacks) and type checks voxstrata.d.ts (`tsc`), and
 #    checks that every file the exports name is in the package;
@@ -35,6 +39,8 @@ USAGE="usage: scripts/contract/pack-wasm.sh <out dir>"
 OUT="$(realpath -m "$1")"
 JS_DIR="$ROOT/wasm/js"
 BUILD_ENV="$ROOT/target/wasm/artifacts.env"
+NOTICE="$ROOT/target/wasm/LICENSE-THIRD-PARTY"
+TEXTS="$ROOT/scripts/licenses/texts"
 MAX_BYTES=20000000
 # shellcheck source=SCRIPTDIR/../../deps/versions.env
 . "$ROOT/deps/versions.env"
@@ -69,6 +75,10 @@ INPUTS=(
 for entry in "${INPUTS[@]}"; do
   [[ -f "${entry#*:}" ]] || { echo "${entry#*:}: missing; run scripts/wasm/build.sh" >&2; exit 2; }
 done
+[[ -f "$NOTICE" ]] || {
+  echo "$NOTICE: missing; run scripts/licenses/notices.sh target/wasm/LICENSE-THIRD-PARTY" >&2
+  exit 2
+}
 
 echo "==> sbmlsim-core at $SBMLSIM_CORE_KERNEL_REV"
 stale=0
@@ -94,15 +104,23 @@ mkdir -p "$PKG/sbmlsim-core" "$PKG/live"
 
 echo "==> staging $PKG"
 for file in voxstrata.mjs voxstrata.d.ts pool.mjs kernel-worker.mjs package.json \
-  package-lock.json tsconfig.json README.md LICENSE-THIRD-PARTY; do
+  package-lock.json tsconfig.json README.md; do
   cp "$JS_DIR/$file" "$PKG/$file"
 done
 cp "$ROOT/LICENSE" "$PKG/LICENSE"
+cp "$NOTICE" "$PKG/LICENSE-THIRD-PARTY"
+cp "$TEXTS/GPL-3.0.txt" "$TEXTS/LGPL-3.0.txt" "$PKG/"
 for entry in "${INPUTS[@]}"; do
   cp "${entry#*:}" "$PKG/${entry%%:*}"
   chmod 644 "$PKG/${entry%%:*}"
 done
 version="$(node -p "require(process.argv[1]).version" "$PKG/package.json")"
+sources="https://github.com/matthiaskoenig/voxstrata/releases/download/v$version/voxstrata-sources-$version.tar"
+grep -qF "$sources" "$PKG/LICENSE-THIRD-PARTY" || {
+  echo "$NOTICE does not name $sources: it is stale; run scripts/licenses/notices.sh" \
+    "target/wasm/LICENSE-THIRD-PARTY" >&2
+  exit 1
+}
 cat >"$PKG/artifacts.env" <<EOF
 # Written by scripts/contract/pack-wasm.sh: the build record of @voxstrata/wasm, its paths
 # relative to the package.

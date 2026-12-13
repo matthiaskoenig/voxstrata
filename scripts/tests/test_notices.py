@@ -1,0 +1,247 @@
+"""Tests of scripts/licenses/notices.sh, the third-party notice of @voxstrata/wasm.
+
+Run: uvx pytest -q scripts/tests/test_notices.py
+
+The checks of the hand entries run in a copy of the files the script reads. The tests of a run of
+cargo-about need cargo and cargo-about at the pinned version on PATH (else they skip): the gate of
+the allowed licenses on a scratch crate with a path dependency under AGPL-3.0-only (no network),
+and the notice of the real build, twice (cargo's registry, or the network to fill it, and GitHub
+for the license files of two crates which do not ship theirs).
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tomllib
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+NOTICES = Path("scripts") / "licenses" / "notices.sh"
+# What notices.sh reads, but the crates.
+FILES = [
+    "about.toml",
+    "about.hbs",
+    "deps/versions.env",
+    "rust-toolchain.toml",
+    "wasm/js/package.json",
+]
+ENTRIES = tomllib.loads(
+    (ROOT / "scripts" / "licenses" / "hand-entries.toml").read_text()
+)["entry"]
+VERSION = json.loads((ROOT / "wasm" / "js" / "package.json").read_text())["version"]
+SOURCES_URL = (
+    "https://github.com/matthiaskoenig/voxstrata/releases/download/"
+    f"v{VERSION}/voxstrata-sources-{VERSION}.tar"
+)
+
+
+def run(
+    root: Path, *args: str, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [shutil.which("bash"), str(root / NOTICES), *args],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=900,
+        env={**os.environ, **(env or {})},
+    )
+
+
+PINNED = run(ROOT, "--cargo-about-version").stdout.strip()
+
+
+def have_cargo_about() -> bool:
+    if shutil.which("cargo") is None or shutil.which("cargo-about") is None:
+        return False
+    version = subprocess.run(
+        ["cargo-about", "--version"], capture_output=True, text=True, check=False
+    ).stdout.split()
+    return version[-1:] == [PINNED]
+
+
+needs_cargo_about = pytest.mark.skipif(
+    not have_cargo_about(),
+    reason=f"no cargo and cargo-about {PINNED} on PATH "
+    f"(cargo install --locked --features cli cargo-about@{PINNED})",
+)
+
+
+def tree(tmp_path: Path) -> Path:
+    """A copy of what notices.sh reads, without the crates."""
+    root = tmp_path / "repo"
+    shutil.copytree(ROOT / "scripts" / "licenses", root / "scripts" / "licenses")
+    for rel in FILES:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / rel, root / rel)
+    return root
+
+
+def crate(dir: Path, name: str, license: str, dependency: str | None = None) -> None:
+    (dir / "src").mkdir(parents=True)
+    (dir / "src" / "lib.rs").write_text("")
+    manifest = (
+        f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2024"\n'
+        f'license = "{license}"\npublish = false\n'
+    )
+    if dependency:
+        manifest += f'\n[workspace]\n\n[dependencies]\n{dependency} = {{ path = "../{dependency}" }}\n'
+    (dir / "Cargo.toml").write_text(manifest)
+
+
+def test_the_script_is_executable():
+    # CI runs it as a program.
+    assert os.access(ROOT / NOTICES, os.X_OK)
+
+
+def test_usage_errors_exit_2():
+    for args in [(), ("a", "b"), ("--bogus",), ("",)]:
+        result = run(ROOT, *args)
+        assert result.returncode == 2, args
+        assert "usage" in result.stderr
+
+
+def test_the_pinned_version_of_cargo_about():
+    assert re.fullmatch(r"\d+\.\d+\.\d+", PINNED), PINNED
+
+
+def test_a_version_other_than_its_pin_fails_the_check(tmp_path):
+    # Checked before cargo-about runs: no cargo needed.
+    root = tree(tmp_path)
+    entries = root / "scripts" / "licenses" / "hand-entries.toml"
+    petsc = next(entry for entry in ENTRIES if entry["name"] == "PETSc")
+    text = entries.read_text()
+    assert f'version = "{petsc["version"]}"' in text
+    entries.write_text(
+        text.replace(f'version = "{petsc["version"]}"', 'version = "v3.99.0"', 1)
+    )
+    result = run(root, "--check")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert (
+        f"hand entry PETSc: version v3.99.0, but its pin {petsc['pin']} is {petsc['version']}"
+        in result.stderr
+    )
+    out = tmp_path / "notice"
+    assert run(root, str(out)).returncode == 1
+    assert not out.exists()
+
+
+def test_a_missing_text_fails_the_check(tmp_path):
+    root = tree(tmp_path)
+    (root / "scripts" / "licenses" / "texts" / "LGPL-3.0.txt").unlink()
+    result = run(root, "--check")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert (
+        "hand entry Mmg: its text LGPL-3.0.txt is missing from scripts/licenses/texts"
+        in result.stderr
+    )
+
+
+def test_without_cargo_about_it_names_the_install_command(tmp_path):
+    root = tree(tmp_path)
+    bin = tmp_path / "bin"
+    bin.mkdir()
+    (bin / "cargo").write_text("#!/bin/sh\nexit 0\n")
+    (bin / "cargo").chmod(0o755)
+    path = f"{bin}:{Path(shutil.which('python3')).parent}"
+    install = f"cargo install --locked --features cli cargo-about@{PINNED}"
+    result = run(root, "--check", env={"PATH": path})
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert f"no cargo-about on PATH; install it: {install}" in result.stderr
+    # Another version is no better: the notice would differ.
+    (bin / "cargo-about").write_text("#!/bin/sh\necho cargo-about 0.0.1\n")
+    (bin / "cargo-about").chmod(0o755)
+    result = run(root, "--check", env={"PATH": path})
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert f"cargo-about 0.0.1 on PATH, not the pinned {PINNED}" in result.stderr
+    assert install in result.stderr
+
+
+@needs_cargo_about
+def test_a_crate_outside_the_allowed_licenses_fails(tmp_path):
+    # The tree's wasm crate depends on a crate under AGPL-3.0-only, by path: no network.
+    root = tree(tmp_path)
+    crates = root / "crates"
+    crate(crates / "agpl-dep", "agpl-dep", "AGPL-3.0-only")
+    crate(crates / "voxstrata-wasm", "voxstrata-wasm", "MIT", dependency="agpl-dep")
+    subprocess.run(
+        ["cargo", "generate-lockfile", "--offline", "--quiet"],
+        cwd=crates / "voxstrata-wasm",
+        check=True,
+        capture_output=True,
+    )
+    out = tmp_path / "notice"
+    result = run(root, str(out))
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "agpl-dep 0.1.0 (AGPL-3.0-only)" in result.stderr
+    assert not out.exists()
+    assert run(root, "--check").returncode == 1
+
+
+@needs_cargo_about
+def test_the_notice_is_deterministic_and_whole(tmp_path):
+    first, second = (
+        tmp_path / "a" / "LICENSE-THIRD-PARTY",
+        tmp_path / "b" / "LICENSE-THIRD-PARTY",
+    )
+    for out in (first, second):
+        result = run(ROOT, str(out))
+        assert result.returncode == 0, result.stdout + result.stderr
+    notice = first.read_bytes()
+    assert notice == second.read_bytes()
+    text = notice.decode()
+    assert "\r" not in text
+    assert text.endswith("\n") and not text.endswith("\n\n")
+    assert "@VERSION@" not in text and "@SOURCES_URL@" not in text
+    assert SOURCES_URL in text
+    # Every hand entry, in order, with each of its texts verbatim.
+    at = 0
+    for entry in ENTRIES:
+        heading = f"{entry['name']} {entry['version']}: {entry['license']}\n"
+        assert heading in text[at:], entry["name"]
+        at = text.index(heading, at)
+        for name in entry["texts"]:
+            body = (
+                (ROOT / "scripts" / "licenses" / "texts" / name)
+                .read_text()
+                .rstrip("\n")
+            )
+            assert f"--- {name} ---\n\n{body}\n" in text, name
+    # Every crate of the wasm build, as cargo lists them: none else, and each but those cargo
+    # builds only for the build machine, as dependencies of procedural macros (which run in the
+    # compiler, so that no part of them is in the module).
+    tree = subprocess.run(
+        [
+            "cargo", "tree", "--locked", "--manifest-path",
+            str(ROOT / "crates" / "voxstrata-wasm" / "Cargo.toml"),
+            "--target", "wasm32-wasip1", "-e", "normal", "--prefix", "depth",
+        ],
+        cwd=ROOT, check=True, capture_output=True, text=True,
+    ).stdout  # fmt: skip
+    listed, linked = set(), set()
+    macros: list[bool] = []  # per depth of the current path: a procedural macro
+    for line in tree.splitlines():
+        match = re.match(r"(\d+)(\S+) v(\S+)", line)
+        if match is None:
+            continue
+        depth, crate = int(match.group(1)), (match.group(2), match.group(3))
+        del macros[depth:]
+        listed.add(crate)
+        if not any(macros):
+            linked.add(crate)
+        macros.append("(proc-macro)" in line)
+    listing = text[
+        : text.index("The license texts, each with the crates it applies to:")
+    ]
+    crates = set(re.findall(r"^- (\S+) (\S+): ", listing, re.MULTILINE))
+    assert len(linked) > 50
+    assert linked <= crates, sorted(linked - crates)
+    assert crates <= listed, sorted(crates - listed)
+    # The check of the same tree passes.
+    result = run(ROOT, "--check")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"{len(crates)} crates and {len(ENTRIES)} hand entries: ok" in result.stdout
