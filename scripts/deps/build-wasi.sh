@@ -104,8 +104,9 @@ export WASI_SDK_PATH="$WASI_SDK_PATH"
 export PETSC_DIR="$PREFIX"
 export CEED_DIR="$PREFIX"
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
-# Link line for an executable using both libraries (order matters for static archives).
-export WASI_PETSC_CEED_LIBS="-L$PREFIX/lib -lpetsc -lmmg -lceed -lf2clapack -lf2cblas $EMU_LIBS -ldl -lm"
+# Link line for an executable using PETSc and libCEED (order matters for static archives).
+# Mmg is not part of it: add -lmmg3d in front of it to link Mmg's 3D library.
+export WASI_PETSC_CEED_LIBS="-L$PREFIX/lib -lpetsc -lceed -lf2clapack -lf2cblas $EMU_LIBS -ldl -lm"
 ENV
-ls -l "$PREFIX/lib/libpetsc.a" "$PREFIX/lib/libmmg.a" "$PREFIX/lib/libceed.a"
+ls -l "$PREFIX/lib/libpetsc.a" "$PREFIX/lib/libmmg3d.a" "$PREFIX/lib/libceed.a"
 echo "built wasm32-wasip1 into $PREFIX"

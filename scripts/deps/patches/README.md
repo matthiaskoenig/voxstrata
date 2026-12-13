@@ -39,7 +39,7 @@ options.
 PETSc and Mmg are compiled with `-D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS
 -D_WASI_EMULATED_GETPID` and linked with the matching `-lwasi-emulated-*` (each one verified
 necessary: without it a `--whole-archive` link of `libpetsc.a` has undefined symbols). libCEED
-needs none; `libmmg.a` needs `signal()` and `getrusage()`, covered by the same libraries.
+needs none; `libmmg3d.a` needs `signal()` and `getrusage()`, covered by the same libraries.
 
 | Library | Needed for |
 | --- | --- |
@@ -175,7 +175,7 @@ Not patched, because unreachable or harmless in wasip1:
 
 ```
 WASI_SDK_PATH=~/opt/wasi-sdk scripts/deps/build-wasi.sh
-ls -l deps/install/wasi/lib/{libpetsc.a,libmmg.a,libceed.a}
+ls -l deps/install/wasi/lib/{libpetsc.a,libmmg3d.a,libceed.a}
 scripts/deps/wasi-smoke/run.sh      # Mmg's 3D library in wasmtime, silent
 spike/petsc-wasm/smoke/run.sh       # PETSc and libCEED in wasmtime and Node
 ```

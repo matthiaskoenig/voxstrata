@@ -14,11 +14,13 @@ mkdir -p "$OUT"
 
 # The stack of 1 MiB which Rust gives a wasm32 module (voxstrata.wasm), not clang's 64 KiB: mmg3d
 # keeps arrays of tens of kB on the stack (MMG5_bouler, for one).
+# Linked with Mmg's 3D library, the one voxstrata.wasm ships (crates/mmg-sys).
 # shellcheck disable=SC2086 # WASI_PETSC_CEED_LIBS is a list of flags
 "$WASI_SDK_PATH/bin/clang" --target=wasm32-wasip1 --sysroot="$WASI_SDK_PATH/share/wasi-sysroot" \
   -O3 -DNDEBUG -ffp-contract=off -fno-fast-math -msimd128 -Wl,-z,stack-size=1048576 \
   -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_WASI_EMULATED_GETPID \
-  -I"$PETSC_DIR/include" "$HERE/smoke.c" $WASI_PETSC_CEED_LIBS -o "$OUT/smoke.wasm"
+  -I"$PETSC_DIR/include" "$HERE/smoke.c" -L"$PETSC_DIR/lib" -lmmg3d $WASI_PETSC_CEED_LIBS \
+  -o "$OUT/smoke.wasm"
 
 status=0
 wasmtime run "$OUT/smoke.wasm" >"$OUT/stdout" 2>"$OUT/stderr" || status=$?
