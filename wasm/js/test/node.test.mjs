@@ -420,20 +420,21 @@ test("trap_is_an_error", async () => {
       return true;
     },
   );
-  // One lobule with its cells does not fit in 50 MiB either: an allocation of Rust or libCEED
+  // One lobule with its cells does not fit in 43 MiB either: an allocation of Rust or libCEED
   // fails, a trap. Which allocation fails first depends on their order: PETSc's (an error, not a
-  // trap) at some limits, such as 1024 pages once part A of the 3D lobules and the parallel plan
-  // met; from 704 to 896 pages each of 13 limits 16 pages apart trapped, the limit is their middle.
+  // trap) at some limits, such as every other one from 800 to 896 pages with the meshes of our 2D
+  // mesher; from 576 to 784 pages each of 14 limits 16 pages apart trapped, the limit is next to
+  // their middle.
   await assert.rejects(
     createSimulation({
       ...m,
       scene: lobuleScene({}, TAGS),
       study: await sptStudy(60, [0, 60]),
-      memory: { maximumPages: 800 },
+      memory: { maximumPages: 688 },
     }),
     (error) => {
       assert.ok(error instanceof Error);
-      assert.match(error.message, /needs more memory than its maximum of 800 wasm pages \(50 MiB/);
+      assert.match(error.message, /needs more memory than its maximum of 688 wasm pages \(43 MiB/);
       assert.match(error.message, /trapped in voxstrata_create/);
       return true;
     },
