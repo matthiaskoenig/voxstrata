@@ -1,0 +1,268 @@
+//! The partitioner on grids of cells: the balance, the cut, determinism, degenerate geometry,
+//! disconnected graphs and the refused inputs.
+
+use partition::{Csr, DEFAULT_BALANCE, NAME, PartitionError, partition};
+
+/// A 2D grid of `nx` by `ny` quads: cell `y * nx + x` at `(x + 0.5, y + 0.5)`, with an edge
+/// between 4-neighbors.
+fn grid_2d(nx: usize, ny: usize) -> (Vec<[f64; 2]>, Vec<(u32, u32)>) {
+    let mut centroids = Vec::with_capacity(nx * ny);
+    let mut edges = Vec::new();
+    for y in 0..ny {
+        for x in 0..nx {
+            let id = (y * nx + x) as u32;
+            centroids.push([x as f64 + 0.5, y as f64 + 0.5]);
+            if x + 1 < nx {
+                edges.push((id, id + 1));
+            }
+            if y + 1 < ny {
+                edges.push((id, id + nx as u32));
+            }
+        }
+    }
+    (centroids, edges)
+}
+
+/// A 3D grid of `n` by `n` by `n` hexahedra: cell `(z * n + y) * n + x`, with an edge between
+/// 6-neighbors.
+fn grid_3d(n: usize) -> (Vec<[f64; 3]>, Csr) {
+    let mut centroids = Vec::with_capacity(n * n * n);
+    let mut edges = Vec::new();
+    for z in 0..n {
+        for y in 0..n {
+            for x in 0..n {
+                let id = ((z * n + y) * n + x) as u32;
+                centroids.push([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5]);
+                if x + 1 < n {
+                    edges.push((id, id + 1));
+                }
+                if y + 1 < n {
+                    edges.push((id, id + n as u32));
+                }
+                if z + 1 < n {
+                    edges.push((id, id + (n * n) as u32));
+                }
+            }
+        }
+    }
+    let csr = Csr::from_edges(n * n * n, &edges).unwrap();
+    (centroids, csr)
+}
+
+/// The edges whose two cells lie in different parts, each counted once.
+fn edge_cut(adjacency: &Csr, part: &[u32]) -> usize {
+    (0..adjacency.cells())
+        .map(|c| {
+            adjacency
+                .neighbors(c)
+                .iter()
+                .filter(|&&n| (n as usize) > c && part[n as usize] != part[c])
+                .count()
+        })
+        .sum()
+}
+
+/// The number of cells of each part.
+fn sizes(part: &[u32], parts: usize) -> Vec<usize> {
+    let mut sizes = vec![0; parts];
+    for &p in part {
+        sizes[p as usize] += 1;
+    }
+    sizes
+}
+
+/// The bound of the default balance: `ceil(1.03 * cells / parts)`.
+fn bound(cells: usize, parts: usize) -> usize {
+    (DEFAULT_BALANCE * cells as f64 / parts as f64).ceil() as usize
+}
+
+#[test]
+fn the_name_is_recorded_as_voxstrata_rcb_fm() {
+    assert_eq!(NAME, "voxstrata-rcb-fm");
+    assert_eq!(DEFAULT_BALANCE, 1.03);
+}
+
+#[test]
+fn one_part_is_all_zero() {
+    let (centroids, edges) = grid_2d(4, 4);
+    let csr = Csr::from_edges(16, &edges).unwrap();
+    let part = partition(&centroids, &csr, 1, DEFAULT_BALANCE).unwrap();
+    assert_eq!(part, vec![0; 16]);
+}
+
+#[test]
+fn grid_halves_cut_straight() {
+    let (centroids, edges) = grid_2d(8, 4);
+    let csr = Csr::from_edges(32, &edges).unwrap();
+    let part = partition(&centroids, &csr, 2, DEFAULT_BALANCE).unwrap();
+    assert_eq!(sizes(&part, 2), vec![16, 16]);
+    assert_eq!(edge_cut(&csr, &part), 4);
+    for (id, &p) in part.iter().enumerate() {
+        let x = id % 8;
+        assert_eq!(p == 0, x < 4, "cell {id} at x = {x} in part {p}");
+    }
+}
+
+#[test]
+fn balance_holds_for_odd_parts() {
+    let (centroids, edges) = grid_2d(30, 30);
+    let csr = Csr::from_edges(900, &edges).unwrap();
+    for parts in [3, 5, 7, 12] {
+        let part = partition(&centroids, &csr, parts, DEFAULT_BALANCE).unwrap();
+        let sizes = sizes(&part, parts);
+        let cut = edge_cut(&csr, &part);
+        println!("parts {parts}: sizes {sizes:?}, edge cut {cut}");
+        assert!(part.iter().all(|&p| (p as usize) < parts));
+        assert!(sizes.iter().all(|&s| s > 0), "an empty part: {sizes:?}");
+        let bound = bound(900, parts);
+        assert!(sizes.iter().all(|&s| s <= bound), "past {bound}: {sizes:?}");
+    }
+}
+
+#[test]
+fn deterministic() {
+    let (centroids, csr) = grid_3d(10);
+    let first = partition(&centroids, &csr, 6, DEFAULT_BALANCE).unwrap();
+    let second = partition(&centroids, &csr, 6, DEFAULT_BALANCE).unwrap();
+    assert_eq!(first, second);
+    let sizes = sizes(&first, 6);
+    println!("sizes {sizes:?}, edge cut {}", edge_cut(&csr, &first));
+    assert!(
+        sizes.iter().all(|&s| s > 0 && s <= bound(1000, 6)),
+        "{sizes:?}"
+    );
+}
+
+#[test]
+fn degenerate_axis() {
+    let centroids: Vec<[f64; 2]> = (0..40).map(|x| [x as f64 + 0.5, 0.0]).collect();
+    let edges: Vec<(u32, u32)> = (0..39).map(|x| (x, x + 1)).collect();
+    let csr = Csr::from_edges(40, &edges).unwrap();
+    let part = partition(&centroids, &csr, 4, DEFAULT_BALANCE).unwrap();
+    let expected: Vec<u32> = (0..40).map(|x| x / 10).collect();
+    assert_eq!(part, expected);
+}
+
+#[test]
+fn disconnected_islands() {
+    // Two 5x5 grids, the second 10 to the right of the first, with no edge between them.
+    let (mut centroids, mut edges) = grid_2d(5, 5);
+    let (right, right_edges) = grid_2d(5, 5);
+    centroids.extend(right.iter().map(|&[x, y]| [x + 10.0, y]));
+    edges.extend(right_edges.iter().map(|&(a, b)| (a + 25, b + 25)));
+    let csr = Csr::from_edges(50, &edges).unwrap();
+    let part = partition(&centroids, &csr, 3, DEFAULT_BALANCE).unwrap();
+    let sizes = sizes(&part, 3);
+    println!("sizes {sizes:?}, edge cut {}", edge_cut(&csr, &part));
+    assert!(
+        sizes.iter().all(|&s| s > 0 && s <= bound(50, 3)),
+        "{sizes:?}"
+    );
+}
+
+#[test]
+fn too_many_parts_refused() {
+    let centroids: Vec<[f64; 1]> = (0..5).map(|x| [x as f64]).collect();
+    let csr = Csr::from_edges(5, &[(0, 1), (1, 2), (2, 3), (3, 4)]).unwrap();
+    let err = partition(&centroids, &csr, 6, DEFAULT_BALANCE).unwrap_err();
+    assert!(
+        matches!(err, PartitionError::TooManyParts { parts: 6, cells: 5 }),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn zero_parts_refused() {
+    let centroids: Vec<[f64; 1]> = (0..5).map(|x| [x as f64]).collect();
+    let csr = Csr::from_edges(5, &[]).unwrap();
+    let err = partition(&centroids, &csr, 0, DEFAULT_BALANCE).unwrap_err();
+    assert!(matches!(err, PartitionError::NoParts), "{err:?}");
+}
+
+#[test]
+fn bad_balance_refused() {
+    let centroids: Vec<[f64; 1]> = (0..5).map(|x| [x as f64]).collect();
+    let csr = Csr::from_edges(5, &[]).unwrap();
+    let err = partition(&centroids, &csr, 2, 0.99).unwrap_err();
+    assert!(
+        matches!(err, PartitionError::Balance(b) if b == 0.99),
+        "{err:?}"
+    );
+    let err = partition(&centroids, &csr, 2, f64::NAN).unwrap_err();
+    assert!(
+        matches!(err, PartitionError::Balance(b) if b.is_nan()),
+        "{err:?}"
+    );
+    let err = partition(&centroids, &csr, 2, f64::INFINITY).unwrap_err();
+    assert!(
+        matches!(err, PartitionError::Balance(b) if b.is_infinite()),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn length_mismatch_refused() {
+    let centroids: Vec<[f64; 1]> = (0..3).map(|x| [x as f64]).collect();
+    let csr = Csr::from_edges(4, &[(0, 1)]).unwrap();
+    let err = partition(&centroids, &csr, 2, DEFAULT_BALANCE).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            PartitionError::LengthMismatch {
+                centroids: 3,
+                cells: 4
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn csr_refuses_self_loop_and_out_of_range() {
+    let err = Csr::from_edges(3, &[(0, 1), (1, 1)]).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            PartitionError::Edge {
+                from: 1,
+                to: 1,
+                cells: 3
+            }
+        ),
+        "{err:?}"
+    );
+    let err = Csr::from_edges(3, &[(0, 3)]).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            PartitionError::Edge {
+                from: 0,
+                to: 3,
+                cells: 3
+            }
+        ),
+        "{err:?}"
+    );
+    let err = Csr::from_edges(3, &[(7, 0)]).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            PartitionError::Edge {
+                from: 7,
+                to: 0,
+                cells: 3
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn csr_symmetrizes_sorts_and_drops_duplicates() {
+    let csr = Csr::from_edges(4, &[(2, 0), (0, 2), (1, 0), (3, 1), (0, 1), (2, 0)]).unwrap();
+    assert_eq!(csr.cells(), 4);
+    assert_eq!(csr.neighbors(0), &[1, 2]);
+    assert_eq!(csr.neighbors(1), &[0, 3]);
+    assert_eq!(csr.neighbors(2), &[0]);
+    assert_eq!(csr.neighbors(3), &[1]);
+}
