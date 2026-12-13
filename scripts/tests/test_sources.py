@@ -168,3 +168,66 @@ def test_a_tarball_other_than_the_pinned_one_is_refused(tmp_path):
     assert result.returncode == 1
     assert "not the sha256" in result.stderr
     assert not out.exists() or not any(out.iterdir())
+
+
+def pin(name: str) -> str:
+    return re.search(rf"^{name}=(\S+)$", VERSIONS, re.MULTILINE).group(1)
+
+
+def readme(archive: Path) -> str:
+    with tarfile.open(archive) as tar:
+        return tar.extractfile(f"{NAME}/README").read().decode()
+
+
+def test_the_readme_names_every_upstream_source_with_its_pins(tmp_path):
+    root = tree(tmp_path)
+    result = run(root, VERSION, str(tmp_path / "out"))
+    assert result.returncode == 0, result.stdout + result.stderr
+    text = readme(Path(result.stdout.splitlines()[-1]))
+    wasi = pin("WASI_SDK_VERSION")
+    f2c = (
+        "https://web.cels.anl.gov/projects/petsc/download/externalpackages/"
+        f"f2cblaslapack-{pin('F2CBLASLAPACK_VERSION')}.tar.gz"
+    )
+    sdk = (
+        "https://github.com/WebAssembly/wasi-sdk/releases/download/"
+        f"wasi-sdk-{wasi.split('.')[0]}/wasi-sdk-{wasi}-x86_64-linux.tar.gz"
+    )
+    for words in [
+        f"the tag {pin('PETSC_VERSION')} of the git repository\n  https://gitlab.com/petsc/petsc.git",
+        f"the tag {pin('LIBCEED_VERSION')} of the git repository\n  https://github.com/CEED/libCEED.git",
+        f"{f2c}\n  (sha256 {pin('F2CBLASLAPACK_SHA256')})",
+        f"{sdk}\n  (sha256 {pin('WASI_SDK_SHA256')})",
+        f"the commit {pin('SBMLSIM_CORE_KERNEL_REV')} of the git repository",
+    ]:
+        assert words in text, words
+    # The URLs are those the build fetches.
+    fetch = (ROOT / "scripts" / "deps" / "fetch.sh").read_text()
+    assert "https://gitlab.com/petsc/petsc.git" in fetch
+    assert "https://github.com/CEED/libCEED.git" in fetch
+    assert (
+        "https://web.cels.anl.gov/projects/petsc/download/externalpackages/"
+        "f2cblaslapack-$F2CBLASLAPACK_VERSION.tar.gz"
+    ) in fetch
+    assert (
+        "https://github.com/WebAssembly/wasi-sdk/releases/download/"
+        "wasi-sdk-${WASI_SDK_VERSION%%.*}/wasi-sdk-${WASI_SDK_VERSION}-x86_64-linux.tar.gz"
+    ) in (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+
+
+def test_the_readme_lists_the_wasi_patches_of_mmg_and_never_a_glob(tmp_path):
+    root = tree(tmp_path)
+    patches = root / "scripts" / "deps" / "patches"
+    (patches / "mmg-wasi-0001-stand-in.patch").write_text("stand-in\n")
+    result = run(root, VERSION, str(tmp_path / "a"))
+    assert result.returncode == 0, result.stdout + result.stderr
+    text = readme(Path(result.stdout.splitlines()[-1]))
+    assert "  mmg-wasi-0001-stand-in.patch\n" in text
+    # Without a patch of Mmg the list says so.
+    for patch in patches.glob("mmg-*.patch"):
+        patch.unlink()
+    result = run(root, VERSION, str(tmp_path / "b"))
+    assert result.returncode == 0, result.stdout + result.stderr
+    text = readme(Path(result.stdout.splitlines()[-1]))
+    assert "to Mmg:\n  (none)\n" in text
+    assert "  mmg-[0-9]*.patch\n" not in text

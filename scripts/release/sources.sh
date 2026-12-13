@@ -54,7 +54,18 @@ cp "$ROOT/scripts/wasm/build.sh" "$DIR/scripts/wasm/"
 cp "$ROOT/deps/versions.env" "$DIR/deps/"
 cp "$ROOT/rust-toolchain.toml" "$DIR/"
 cp "$ROOT"/scripts/licenses/texts/{GPL-3.0.txt,LGPL-3.0.txt} "$DIR/"
-mmg_patches="$(cd "$ROOT/scripts/deps/patches" && printf '  %s\n' mmg-[0-9]*.patch)"
+# Mmg's patches as lib.sh's apply_patches takes them: mmg-<NNNN>-* in every build, then
+# mmg-wasi-<NNNN>-* in the wasm32-wasip1 build.
+mmg_patches="$(
+  shopt -s nullglob
+  cd "$ROOT/scripts/deps/patches"
+  patches=(mmg-[0-9]*.patch mmg-wasi-[0-9]*.patch)
+  if [[ ${#patches[@]} -eq 0 ]]; then
+    echo "  (none)"
+  else
+    printf '  %s\n' "${patches[@]}"
+  fi
+)"
 
 cat >"$DIR/README" <<EOF
 The sources of Mmg in voxstrata.wasm of @voxstrata/wasm $VERSION
@@ -80,7 +91,22 @@ $mmg_patches
 - GPL-3.0.txt and LGPL-3.0.txt.
 
 The complete source of voxstrata.wasm is the voxstrata repository at the tag v$VERSION, which
-holds these files at the same paths.
+holds these files at the same paths. The build fetches the other sources from upstream, at the
+versions of deps/versions.env (scripts/deps/fetch.sh, scripts/wasm/build.sh):
+
+- PETSc $PETSC_VERSION: the tag $PETSC_VERSION of the git repository
+  https://gitlab.com/petsc/petsc.git;
+- libCEED $LIBCEED_VERSION: the tag $LIBCEED_VERSION of the git repository
+  https://github.com/CEED/libCEED.git;
+- f2cblaslapack $F2CBLASLAPACK_VERSION:
+  https://web.cels.anl.gov/projects/petsc/download/externalpackages/f2cblaslapack-$F2CBLASLAPACK_VERSION.tar.gz
+  (sha256 $F2CBLASLAPACK_SHA256);
+- wasi-sdk $WASI_SDK_VERSION, the compiler, wasi-libc and compiler-rt:
+  https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-${WASI_SDK_VERSION%%.*}/wasi-sdk-$WASI_SDK_VERSION-x86_64-linux.tar.gz
+  (sha256 $WASI_SDK_SHA256);
+- sbmlsim-core: the commit $SBMLSIM_CORE_KERNEL_REV of the git repository
+  $SBMLSIM_CORE_REPO, and the Rust crates of the Cargo.lock files of
+  voxstrata, by cargo.
 
 To build voxstrata.wasm with a changed Mmg:
 
