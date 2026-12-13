@@ -7,11 +7,12 @@
 //! `own` is [`mesher::generate`]; `mmg` is [`mesher::triangulate`], then [`mesher::adapt`] (Mmg
 //! through PETSc), then [`mesher::improve`] and the quality. Each runs 5 times, alternating, and
 //! prints one JSON line with the quality of its mesh and `seconds`, the median of the 5 times.
-//! A scene without a 2D domain (a gmsh file, a 3D scene) is reported on stderr and skipped.
+//! A scene without a 2D domain (a gmsh file, a 3D scene) is reported on stderr and skipped; a
+//! scene which cannot be loaded or meshed is reported too, and the exit status is then 1.
 
 use std::time::Instant;
 
-use contracts::Scene;
+use contracts::{MeshSource, Scene};
 use mesher::{Domain, Quality, Size, TaggedMesh};
 use petsc::Petsc;
 use serde::Serialize;
@@ -63,13 +64,32 @@ fn main() {
     let petsc = Petsc::init(&[]).expect("PETSc initializes");
     let mut failed = false;
     for path in &paths {
-        let domain_and_size = Scene::load(path)
-            .map_err(|e| e.to_string())
-            .and_then(|scene| mesh::plane_domain(&scene).map_err(|e| e.to_string()));
-        let (domain, size) = match domain_and_size {
+        let scene = match Scene::load(path) {
+            Ok(scene) => scene,
+            Err(e) => {
+                eprintln!("{path}: {e}");
+                failed = true;
+                continue;
+            }
+        };
+        let plane = scene.dimension == 2
+            && matches!(
+                scene.mesh,
+                MeshSource::Polygons { .. } | MeshSource::Lobules(_)
+            );
+        if !plane {
+            eprintln!(
+                "{path}: skipped: no 2D domain (a scene of dimension {} whose mesh is no polygons \
+                 or lobules source)",
+                scene.dimension
+            );
+            continue;
+        }
+        let (domain, size) = match mesh::plane_domain(&scene) {
             Ok(d) => d,
             Err(e) => {
-                eprintln!("{path}: skipped: {e}");
+                eprintln!("{path}: {e}");
+                failed = true;
                 continue;
             }
         };

@@ -17,8 +17,9 @@ use crate::{Domain, MesherError, lobule_domain};
 /// between two frozen boundaries are not stretched.
 const FEATURE: f64 = 0.4;
 
-/// The growth of the cap with the distance from a gap (dimensionless, size per length): about
-/// Mmg's gradation `hgrad = 1.3`, so that Mmg needs not grade the metric further.
+/// The growth of the cap with the distance from a gap (dimensionless, size per length): a ratio of
+/// about 1.3 between the sizes of neighbouring elements (the gradation `hgrad` Mmg defaults to),
+/// so that the field is graded itself and the refinement needs no grading of its own.
 const GRADING: f64 = 0.3;
 
 /// The smallest cap in units of the smallest size of the field: a gap narrower than

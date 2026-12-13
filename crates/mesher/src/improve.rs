@@ -64,6 +64,10 @@ const SHORT: f64 = std::f64::consts::FRAC_1_SQRT_2;
 /// The most rounds of the three passes.
 const ROUNDS: usize = 8;
 
+/// The most points per vertex whose size [`Work::ratio`] keeps (about 3 edges per vertex, and
+/// the points tried and rejected).
+const CACHED: usize = 8;
+
 fn sub(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
     [a[0] - b[0], a[1] - b[1]]
 }
@@ -116,7 +120,10 @@ struct Work<'a> {
     size: &'a Size,
     /// The size at the points where it was evaluated, by the bits of their coordinates: the
     /// passes measure the same edges again and again, and an evaluation of the size field (its
-    /// walls, its gap caps) costs far more than a lookup. Only looked up, never iterated.
+    /// walls, its gap caps) costs far more than a lookup. Emptied when it holds more than
+    /// [`CACHED`] points per vertex (the positions a smoothing or a collapse tries and rejects
+    /// add points too), so its memory stays proportional to the mesh. Only looked up, never
+    /// iterated, so the mesh does not depend on it.
     sizes: RefCell<HashMap<[u64; 2], f64>>,
     vertices: Vec<[f64; 2]>,
     triangles: Vec<[u32; 3]>,
@@ -139,9 +146,11 @@ impl Work<'_> {
     /// The length of the edge `a`, `b` over the size at its midpoint.
     fn ratio(&self, a: [f64; 2], b: [f64; 2]) -> f64 {
         let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-        let h = *self
-            .sizes
-            .borrow_mut()
+        let mut sizes = self.sizes.borrow_mut();
+        if sizes.len() > CACHED * self.vertices.len() {
+            sizes.clear();
+        }
+        let h = *sizes
             .entry(mid.map(f64::to_bits))
             .or_insert_with(|| self.size.at(mid));
         (b[0] - a[0]).hypot(b[1] - a[1]) / h

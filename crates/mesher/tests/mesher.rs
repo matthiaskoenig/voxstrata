@@ -474,19 +474,12 @@ fn scale() {
     let p = scaled(32.0);
     let (domain, size) = domain_and_size(&p);
     let start = Instant::now();
-    let input = triangulate(&domain, &size).unwrap();
-    let cdt = start.elapsed();
     let (mesh, q) = generate(&domain, &size).unwrap();
-    let meshing = start.elapsed() - cdt;
     println!(
-        "scale: triangulate {} vertices {} triangles in {:.3} s; generate {} vertices {} \
-         triangles in {:.3} s; peak memory {:?} kB; quality {:?}",
-        input.vertices.len(),
-        input.triangles.len(),
-        cdt.as_secs_f64(),
+        "scale: {} vertices {} triangles in {:.3} s; peak memory {:?} kB; quality {:?}",
         q.vertices,
         q.triangles,
-        meshing.as_secs_f64(),
+        start.elapsed().as_secs_f64(),
         peak_memory_kb(),
         (q.min_angle_deg, q.min_sicn, q.mean_sicn, q.edge_ratio),
     );
@@ -495,7 +488,8 @@ fn scale() {
         "{} vertices",
         q.vertices
     );
-    assert!(q.min_angle_deg >= 20.0);
+    assert!(q.min_angle_deg >= 20.0, "min angle {}", q.min_angle_deg);
+    assert!(q.min_sicn >= 0.4, "min SICN {}", q.min_sicn);
     let [lo, hi] = q.edge_ratio.unwrap();
     assert!(lo >= 0.4 && hi <= 2.0, "edge ratio {lo} to {hi}");
     assert_rel(tag_length(&mesh, "cut"), 400.0 * 32.0, 1e-12, "cut");
