@@ -7,8 +7,9 @@ name: release
 # - packages: @voxstrata/contract and @voxstrata/wasm, built and tested as the job contract of
 #   ci.yml builds them (packages.yml);
 # - showcase: the cheap example studies (the 2D lobule, the 3D lobule on 2 processes, the voxel
-#   engine's bile study at 1000 um), each store a tar in voxstrata-showcase-<version>.tar with a
-#   manifest.json naming its study, its format and its sha256;
+#   engine's bile study at 1000 um), each store a tar in voxstrata-showcase-<version>.tar
+#   (scripts/release/showcase.sh) with a manifest.json naming its study, its format and its
+#   sha256, LICENSE and LICENSE-DATA (the stores' CC BY-SA 4.0);
 # - notices: the third-party notice of @voxstrata/wasm checked (scripts/licenses/notices.sh
 #   --check: the hand entries against their pins, the crates of voxstrata.wasm within the allowed
 #   licenses), which packages.yml also writes into the package;
@@ -143,52 +144,16 @@ jobs:
           target/release/voxstrata run "$dir/voxel.study.json" \
             --out "$RUNNER_TEMP/runs/voxel-bile-1000um" --device cpu --threads 2
       - name: Pack the showcase
-        # Each store (result.zarr of its run) as <name>.result.zarr.tar, as the example
-        # prereleases hold theirs, with fixed order, times and owners; manifest.json names, per
-        # store, its file, its sha256, its study and its format (the version of the root
-        # attributes of result.zarr, or `contract` under their key voxstrata).
+        # scripts/release/showcase.sh: each store (result.zarr of its run) as
+        # <name>.result.zarr.tar, as the example prereleases hold theirs, with fixed order, times
+        # and owners; manifest.json names, per store, its file, its sha256, its study and its
+        # format, and the license files: LICENSE (MIT, manifest.json) and LICENSE-DATA (the
+        # stores' CC BY-SA 4.0 with the models' attribution).
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          version="${TAG#v}"
-          pack="$RUNNER_TEMP/showcase"
-          mkdir -p "$pack"
-          for name in lobule-2d lobule-3d voxel-bile-1000um; do
-            tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
-              -cf "$pack/$name.result.zarr.tar" -C "$RUNNER_TEMP/runs/$name" result.zarr
-          done
-          python3 - "$RUNNER_TEMP/runs" "$pack" "$version" "$GITHUB_SHA" <<'PY'
-          import hashlib, json, pathlib, sys
-          runs, pack = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-          version, commit = sys.argv[3], sys.argv[4]
-          studies = {
-              "lobule-2d": ("testdata/studies/lobules/viewer_example.study.json", None),
-              "lobule-3d": ("testdata/studies/lobules3d/viewer_example.study.json", None),
-              "voxel-bile-1000um": (
-                  "testdata/studies/voxels/vessels_10_ged_trees_bile.study.json",
-                  "voxel_um 1000, its first 600 s (release.yml, Run the voxel example)",
-              ),
-          }
-          stores = []
-          for name, (study, changed) in studies.items():
-              root = json.loads((runs / name / "result.zarr" / "zarr.json").read_text())
-              attributes = root["attributes"]
-              fmt = attributes["voxstrata"]["contract"] if "voxstrata" in attributes else attributes["version"]
-              file = pack / f"{name}.result.zarr.tar"
-              store = {"name": name, "study": study, "format": fmt, "file": file.name,
-                       "bytes": file.stat().st_size,
-                       "sha256": hashlib.sha256(file.read_bytes()).hexdigest()}
-              if changed:
-                  store["changed"] = changed
-              stores.append(store)
-          manifest = {"voxstrata": version, "commit": commit, "stores": stores}
-          (pack / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-          PY
-          cat "$pack/manifest.json"
-          archive="voxstrata-showcase-$version.tar"
-          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf "$archive" \
-            -C "$pack" manifest.json lobule-2d.result.zarr.tar lobule-3d.result.zarr.tar \
-            voxel-bile-1000um.result.zarr.tar
+          scripts/release/showcase.sh "${TAG#v}" "$GITHUB_SHA" "$RUNNER_TEMP/runs" .
+          archive="voxstrata-showcase-${TAG#v}.tar"
           ls -l "$archive"
           echo "the showcase: $(du -b "$archive" | cut -f1) bytes" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
