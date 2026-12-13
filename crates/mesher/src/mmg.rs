@@ -3,21 +3,19 @@
 //! ([`Mmg3d::cut`]), which splits the mesh into the tetrahedra of the positive side
 //! ([`MG_PLUS`]) and of the negative side ([`MG_MINUS`]).
 //!
-//! Mmg keeps process-wide state: function pointers shared by its 2D and 3D libraries, which
-//! `MMG3D_Init_mesh` and every remeshing set. Every call of Mmg in the mesher (here: init, the
-//! setters, the getters, the remeshings and the free; in [`crate::adapt`]: PETSc's
-//! `DMAdaptMetric`) holds [`lock`]: each public method of [`Mmg3d`] and its `Drop` take it, and
+//! Mmg keeps process-wide state: function pointers which `MMG3D_Init_mesh` and every remeshing
+//! set. Every call of Mmg in the mesher (init, the setters, the getters, the remeshings and the
+//! free, all here) holds [`lock`]: each public method of [`Mmg3d`] and its `Drop` take it, and
 //! the private helpers run under it.
 //!
 //! A failed remeshing leaves Mmg's mesh scaled and unpacked, so [`Mmg3d::adapt`] and
 //! [`Mmg3d::cut`] take the mesh and give it back only on success: after an error there is no
 //! mesh to read.
 //!
-//! Known limitation: each remeshing (`MMG3D_mmg3dlib`, `MMG3D_mmg3dls`, and the 2D one of
-//! `DMAdaptMetric`) installs Mmg's handlers of SIGINT, SIGTERM, SIGSEGV, SIGFPE, SIGILL and
-//! SIGABRT, which print a message and exit the process, and does not restore the previous ones:
-//! after a remeshing a Ctrl-C ends the process through Mmg's handler, not through voxstrata's
-//! own handling.
+//! Known limitation: each remeshing (`MMG3D_mmg3dlib`, `MMG3D_mmg3dls`) installs Mmg's handlers
+//! of SIGINT, SIGTERM, SIGSEGV, SIGFPE, SIGILL and SIGABRT, which print a message and exit the
+//! process, and does not restore the previous ones: after a remeshing a Ctrl-C ends the process
+//! through Mmg's handler, not through voxstrata's own handling.
 
 use std::ptr;
 use std::sync::{Mutex, MutexGuard, PoisonError};

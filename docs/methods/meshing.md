@@ -4,10 +4,10 @@ A scene gives its mesh in one of three ways (`mesh.format` of
 [`scene/1`](../contracts.md#mesh-sources)): a gmsh file, which voxstrata reads, or tagged polygons or
 parametric lobules, which voxstrata meshes itself when a run loads the scene. The mesher (crate
 `mesher`) turns tagged polygons into a graded triangle mesh with the tags: a constrained Delaunay
-triangulation (`spade`), adapted to a size field by Mmg through PETSc's `DMAdaptMetric`, then
-improved locally. It is plain Rust but for Mmg, knows no tag names, and gives the same mesh, bit for
-bit, for the same input on one target. Lobules in 3D (`dimension: 3`) become a tetrahedral volume
-mesh, cut out of a box by Mmg's level-set mode ([Lobules in 3D](#lobules-in-3d)).
+triangulation (`spade`), refined to a size field by our own Delaunay refinement, then improved
+locally. It is plain Rust, knows no tag names, and gives the same mesh, bit for bit, for the same
+input on one target. Lobules in 3D (`dimension: 3`) become a tetrahedral volume mesh, cut out of
+a box by Mmg's level-set mode ([Lobules in 3D](#lobules-in-3d)).
 
 ## In a run
 
@@ -72,22 +72,28 @@ reaching 5 um inward.
    a constraint. The triangles are flood filled into regions across the edges which are no
    constraints, and each region is classified by its winding number around every polygon: inside
    exactly one polygon it belongs to its area, inside none it is outside, inside two the areas
-   overlap (an error). Every piece between an area and the outside needs an edge tag. The
-   triangles are refined until their longest edge is at most twice the size at their centroid,
-   so that the metric interpolated on them carries the size field.
-4. **Metric adaptation.** Mmg remeshes the triangulation to the isotropic metric
-   \(M(x) = h(x)^{-2} I\) at the vertices (`DMAdaptMetric` on one process), with the boundary and
-   the interfaces frozen (`no_surf`): Mmg moves, inserts and removes interior vertices only. The
-   cells carry the region of step 3 as their reference, so a tagged chain between two parts of
-   one area survives too.
-5. **Improvement.** Mmg aims at edge lengths, not angles, and next to frozen walls leaves a few
-   elements below the bounds. Around the elements which score below a margin above the bounds
+   overlap (an error). Every piece between an area and the outside needs an edge tag.
+4. **Delaunay refinement.** A triangle of an area whose longest edge is longer than the size at
+   its centroid, or whose smallest angle is under 25 degrees, gets a new vertex at its
+   off-centre (Üngör) or at its circumcentre where that is closer, if the point lies in the
+   triangle's own region. The boundary and the interfaces are final: a point which would
+   encroach a constraint edge (lie inside its diametral circle) is not inserted, and its
+   triangle is left to the improvement. Beside the boundary such triangles stay up to about 1.5
+   times the size.
+5. **Improvement.** Rounds of four passes, until a round changes nothing, for at most 8 rounds:
+   free edges longer than \(\sqrt{2}\) times the size are split at their midpoints; edges shorter
+   than \(1/\sqrt{2}\) times the size with a free end are collapsed, shortest first (both ends to
+   the midpoint where both are free), so that the mesh gets the density of the size field;
+   every free vertex moves towards the centroid of its neighbours where that raises the mean
+   SICN of its triangles; and around the elements which score below a margin above the bounds
    (`GOOD`: an angle of 23 degrees, a SICN of 0.46, edge ratios within [0.46, 1.74]), free
-   vertices move towards the centroid of their neighbours, collapse onto a neighbour, or have
-   their edges flipped, each change applied only if the worst element it makes is better than
-   the worst it replaces, until the elements around a vertex reach that margin or a budget of
-   operations is spent. The quality bounds below rest on this step: nothing guarantees that it
-   lifts every element Mmg leaves below them, so the quality sweeps of the tests check it (rings
+   vertices move, collapse onto a neighbour, or have their edges flipped. A split, collapse or
+   move is applied only if the worst element it makes is no worse than the worst it replaces,
+   or within the bounds; an operation of the last pass must improve strictly, and a budget of
+   operations bounds it. The vertices and edges of the boundary, the interfaces and the tagged
+   chains never move, go or split (a free edge between two of their vertices is split like any
+   other). The quality bounds below rest on this step: nothing guarantees that it lifts every
+   element the refinement leaves below them, so the quality sweeps of the tests check it (rings
    0 and 1 in the full test run, rings 1 to 4 in the release step `quality_sweep_heavy_*` of
    `scripts/check.sh`, before a pull request).
 6. **Quality.** The smallest angle, the SICN of every triangle (\(4\sqrt{3} A / (l_1^2 + l_2^2 +

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build PETSc (with PT-Scotch and Mmg) and libCEED (CPU backends) into deps/install/native-<mode>.
+# Build PETSc (with PT-Scotch, without Mmg), Mmg (for the 3D bindings of crates/mmg-sys) and
+# libCEED (CPU backends) into deps/install/native-<mode>.
 # Usage: build-native.sh <debug|check|opt>
 # debug: -O0 -g with PETSc's debugging (gdb sessions); check: -O2 -g with PETSc's debugging checks, no
 # -march=native (portable, so CI can cache it): the tests; opt: -O3 -march=$DEPS_MARCH without
@@ -58,16 +59,16 @@ tar xzf "$SRC/flex-$FLEX_VERSION.tar.gz" -C "$FLEX/src" --strip-components=1
   make install
 )
 
-# Mmg, the remesher of DMAdaptMetric, as a static library which libpetsc.so takes in (so
-# position independent: Mmg's CMake means to make its static libraries so, but its test compares
-# strings as numbers): built here rather than by PETSc's --download-mmg for its patches
-# (scripts/deps/patches/README.md), configured as in build-wasi.sh. Compiled with the C flags of
-# PETSc, by its compiler.
+# Mmg, the 3D remesher of the mesher, as static libraries which crates/mmg-sys links into the
+# Rust binaries (so position independent: Mmg's CMake means to make its static libraries so, but
+# its test compares strings as numbers), with its patches (scripts/deps/patches/README.md),
+# configured as in build-wasi.sh. Compiled with the C flags of PETSc, by its compiler. PETSc
+# itself is built without Mmg.
 build_mmg native "$ROOT/deps/build/mmg-$MODE" "$PREFIX" "$BUILD_TYPE" "$FLAGS" \
   -DCMAKE_C_COMPILER=mpicc -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON
 
-# PETSc with its own BLAS/LAPACK, the PT-Scotch graph partitioner (which needs bison and flex
-# to build) and Mmg, no C++ or Fortran. Every package comes from a pinned tarball in deps/src
+# PETSc with its own BLAS/LAPACK and the PT-Scotch graph partitioner (which needs bison and flex
+# to build), without Mmg, no C++ or Fortran. Every package comes from a pinned tarball in deps/src
 # (fetch.sh), and the patches of every build are applied (scripts/deps/patches).
 # PT-Scotch is compiled with PETSc's C flags, so with COPTFLAGS. Its CMake build would add threads
 # (THREADS=ON by default, despite PETSc's -USCOTCH_PTHREAD), whose results may depend on the
@@ -85,7 +86,6 @@ apply_patches petsc "$ROOT/deps/build/petsc-$MODE" native
     --download-ptscotch="$SRC/scotch-v$PTSCOTCH_VERSION.tar.gz" \
     --download-ptscotch-cmake-arguments="-DTHREADS=OFF -DSCOTCH_DETERMINISTIC=FULL" \
     --download-bison="$SRC/bison-$BISON_VERSION.tar.gz" \
-    --with-mmg-dir="$PREFIX" \
     --with-shared-libraries=1 \
     --with-debugging="$DEBUGGING" COPTFLAGS="$FLAGS"
   make -j"$JOBS" all
@@ -101,8 +101,11 @@ for lib in "$PREFIX"/lib/lib*scotch*.so; do
   fi
 done
 
-grep -q '^#define PETSC_HAVE_MMG 1' "$PREFIX/include/petscconf.h" ||
-  { echo "error: PETSc in $PREFIX has no Mmg" >&2; exit 1; }
+# PETSc without Mmg (the 3D bindings link Mmg themselves).
+if grep -q '^#define PETSC_HAVE_MMG ' "$PREFIX/include/petscconf.h"; then
+  echo "error: PETSc in $PREFIX has Mmg" >&2
+  exit 1
+fi
 
 cat > "$PREFIX/env.sh" <<ENV
 export PETSC_DIR="$PREFIX"

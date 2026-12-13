@@ -270,7 +270,7 @@ impl Work<'_> {
 /// and every tagged edge its sub-edges. Deterministic: every pass visits the edges and vertices
 /// in a total order. `mesh` should be valid ([`TaggedMesh::validate`]), as the result of
 /// [`triangulate`](crate::triangulate) is.
-pub fn improve(mesh: &mut TaggedMesh, size: &Size) {
+pub(crate) fn improve(mesh: &mut TaggedMesh, size: &Size) {
     let mut work = Work::new(mesh, size);
     for _ in 0..ROUNDS {
         let split = work.split_pass();

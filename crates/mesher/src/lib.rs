@@ -3,12 +3,11 @@
 //! [`triangulate`] builds a constrained Delaunay triangulation (`spade`) of the rings of the areas
 //! and the edge chains of a [`Domain`], with the boundary already split to the [`Size`], keeps
 //! the triangles inside the areas and refines them to the size field (off-centres, the boundary
-//! and the interfaces final); [`improve`] splits and collapses the free edges too long or too
-//! short for the size and lifts the elements near the quality bounds; [`generate`] does both and
-//! measures the [`Quality`]. The result is a [`TaggedMesh`]: vertices, triangles with one area
-//! tag each and the tagged edges, which [`TaggedMesh::to_dm`] turns into a DMPlex with one label
-//! per tag. [`adapt`] remeshes a triangulation with Mmg through PETSc's `DMAdaptMetric`; it is
-//! kept only to compare the two meshers (the example `mesh2d_compare`).
+//! and the interfaces final); [`generate`] then improves it (`improve`: splits and collapses of
+//! the free edges too long or too short for the size, and work on the elements near the quality
+//! bounds) and measures the [`Quality`]. The result is a [`TaggedMesh`]: vertices, triangles with
+//! one area tag each and the tagged edges, which [`TaggedMesh::to_dm`] turns into a DMPlex with
+//! one label per tag.
 //!
 //! The 2D mesher is plain Rust with exact predicates, and no step (of the mesher or of the parts
 //! of `spade` and `rstar` it calls) iterates a hash map or set, so the same input gives the same
@@ -19,7 +18,6 @@
 //! [`Lobules`](lobules::Lobules), [`lobule_volume_domain`] the volume domain of its
 //! [`Lobules3d`](lobules::Lobules3d), which [`generate_volume`] meshes with Mmg.
 
-mod adapt;
 mod domain;
 mod generated;
 mod improve;
@@ -31,10 +29,9 @@ mod tetra;
 mod triangulate;
 mod volume;
 
-pub use adapt::adapt;
 pub use domain::{Domain, MeshTag, lobule_domain};
 pub use generated::{GeneratedMesh, MeshQuality, generated_to_dm};
-pub use improve::improve;
+use improve::improve;
 pub use mmg::mmg_memory_limit;
 pub use quality::Quality;
 pub use size::{Size, lobule_size};
@@ -162,7 +159,7 @@ pub enum MesherError {
     Petsc(#[from] petsc::Error),
 }
 
-/// [`triangulate`], then [`improve`], then the [`Quality`] of the result against `size`: our own
+/// [`triangulate`], then `improve`, then the [`Quality`] of the result against `size`: our own
 /// size-driven Delaunay refinement followed by a local improvement (splits and collapses of the
 /// free edges too long or too short for the size, a smoothing of every free vertex, then
 /// smoothing, collapses and flips around the elements near the quality bounds, each applied only

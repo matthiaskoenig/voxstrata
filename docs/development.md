@@ -7,11 +7,11 @@ dependencies are in [Installation](installation.md).
 
 | Path | Content |
 | --- | --- |
-| `crates/petsc-sys`, `crates/ceed-sys`, `crates/mmg-sys` | `bindgen` bindings of PETSc, libCEED and Mmg's 3D library (linked through PETSc, which carries Mmg) |
+| `crates/petsc-sys`, `crates/ceed-sys`, `crates/mmg-sys` | `bindgen` bindings of PETSc, libCEED and Mmg's 3D library (`mmg-sys` links `libmmg3d.a` statically; PETSc is built without Mmg) |
 | `crates/petsc`, `crates/ceed` | thin safe wrappers of the calls voxstrata uses |
 | `crates/contracts` | `scene/1` and `study/1` (serde), and their JSON Schemas in `schemas/` |
 | `crates/mesh` | gmsh files and generated meshes to DMPlex with tags, refinement, partitioning, partition-independent element ids |
-| `crates/mesher` | tagged polygons and ideal lobules to a graded, adapted triangle mesh (spade, Mmg through PETSc) |
+| `crates/mesher` | tagged polygons and ideal lobules to a graded triangle mesh (spade and our own Delaunay refinement), and 3D lobules to tetrahedra (Mmg) |
 | `crates/maps` | Zarr v3 maps: windowed reads, bilinear samples and gradients |
 | `crates/pde` | P1 discretization, libCEED operators (QFunctions in `crates/pde/qfunctions/`), multigrid, transport, Darcy flow, mass balance, exchange with cells |
 | `crates/cells` | cell models per element: the engine path and the batched path, natively (feature `native`); the batched kernel of sbmlsim-core in the browser build |
@@ -278,12 +278,12 @@ uvx --with numpy --with matplotlib pytest -q scripts/tests
 
 ## WebAssembly dependencies
 
-The browser build links PETSc (with Mmg) and libCEED compiled for `wasm32-wasip1` with wasi-sdk,
+The browser build links PETSc, Mmg and libCEED compiled for `wasm32-wasip1` with wasi-sdk,
 as static libraries in `deps/install/wasi`:
 
 ```bash
 scripts/deps/build-wasi.sh       # into deps/install/wasi
-scripts/deps/wasi-smoke/run.sh   # in wasmtime: Mmg adapts a square, and prints nothing itself
+scripts/deps/wasi-smoke/run.sh   # in wasmtime: Mmg's 3D library adapts a cube, printing nothing
 ```
 
 Both builds, native and wasm, copy the sources and apply the patches of `scripts/deps/patches`;
@@ -714,8 +714,8 @@ reports) into `viewer/app3d/`.
 Before a pull request is merged, check on its CI run that `fixture_mesh_is_stable`
 (`crates/mesher/tests/mesher.rs`) and its 3D twin `straight_lobule_is_a_prism`
 (`crates/mesher/tests/volume.rs`) passed on both legs of the job `check`: they compare the hash
-of the mesher's mesh of a fixture with the stored `FIXTURE_HASH` (triangles, Mmg through PETSc's
-`DMAdaptMetric`) and `FIXTURE_HASH_3D` (tetrahedra, Mmg's own mmg3d and mmg3dls), so a green leg
+of the mesher's mesh of a fixture with the stored `FIXTURE_HASH` (triangles, our own refinement
+and improvement) and `FIXTURE_HASH_3D` (tetrahedra, Mmg's mmg3d and mmg3dls), so a green leg
 means the meshes of that image (its compiler, its libm, MPI and the PETSc and Mmg builds) are bit
 for bit the stored ones. Both legs run them in the test step; whether the images agree with each
 other and with a local build is known only from that run.

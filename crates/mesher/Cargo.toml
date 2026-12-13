@@ -1,6 +1,6 @@
 [package]
 name = "mesher"
-description = "Tagged polygons to a graded, adapted triangle mesh (spade, Mmg through PETSc)"
+description = "Tagged polygons to a graded triangle mesh (our own Delaunay refinement) and tetrahedra (Mmg)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -18,7 +18,8 @@ spade.workspace = true
 thiserror = "2"
 
 [dev-dependencies]
-# For the example `mesh2d_compare`, which builds the domains of scenes as `voxstrata` does.
+# For the example `mesh2d_compare`, which builds the domains of scenes as `voxstrata` does
+# (`mesh::plane_domain`).
 mesh = { path = "../mesh" }
 serde_json = "1"
 test-support = { path = "../test-support" }

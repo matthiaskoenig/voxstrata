@@ -48,8 +48,8 @@ uses = ["LGPL-3.0-or-later"]
 source = "https://github.com/MmgTools/mmg"
 texts = ["Mmg-LICENSE.txt", "LGPL-3.0.txt", "GPL-3.0.txt"]
 about = """
-Linked statically into PETSc and so into voxstrata.wasm, built by scripts/deps/build-wasi.sh \
-with the patches mmg-* of scripts/deps/patches. The release's sources asset (the preamble names its URL) \
+Its 3D library linked statically into voxstrata.wasm (through crates/mmg-sys), built by \
+scripts/deps/build-wasi.sh with the patches mmg-* of scripts/deps/patches. The release's sources asset (the preamble names its URL) \
 holds Mmg's source at this version, the patches, the build scripts with their pins and how to build \
 voxstrata.wasm again with another or a modified Mmg; the complete source of voxstrata.wasm is the \
 voxstrata repository at the release's tag. LGPL-3.0.txt and GPL-3.0.txt are also files of the \

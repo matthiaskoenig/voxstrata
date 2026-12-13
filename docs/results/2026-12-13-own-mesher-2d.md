@@ -324,6 +324,9 @@ cargo run --release -p mesher --example mesh2d_compare -- \
     testdata/studies/lobules3d/prism2d.scene.json
 ```
 
+Since task 4 the example prints the `own` line alone: the `mmg` line left with `adapt`, and needs
+a checkout of 0312fbfa or earlier.
+
 The other scripts live in `~/slidesim-work/mesher-fem/` on hu-gpu:
 
 - `speed.sh` runs this example, `main`'s `generate` (the throwaway example, built in the checkout
