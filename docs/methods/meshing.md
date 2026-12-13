@@ -6,8 +6,11 @@ parametric lobules, which voxstrata meshes itself when a run loads the scene. Th
 `mesher`) turns tagged polygons into a graded triangle mesh with the tags: a constrained Delaunay
 triangulation (`spade`), refined to a size field by our own Delaunay refinement, then improved
 locally. It is plain Rust, knows no tag names, and gives the same mesh, bit for bit, for the same
-input on one target. Lobules in 3D (`dimension: 3`) become a tetrahedral volume mesh, cut out of
-a box by Mmg's level-set mode ([Lobules in 3D](#lobules-in-3d)).
+input, in the native and in the browser build: it decides by exact predicates and correctly rounded
+arithmetic, and takes its few sines, cosines and arc tangents (the lobules' circles, the angles of
+the improvement and the quality) from the pure Rust `libm` crate, never from the platform's libm,
+which glibc and wasi-libc round differently. Lobules in 3D (`dimension: 3`) become a tetrahedral
+volume mesh, cut out of a box by Mmg's level-set mode ([Lobules in 3D](#lobules-in-3d)).
 
 ## In a run
 
