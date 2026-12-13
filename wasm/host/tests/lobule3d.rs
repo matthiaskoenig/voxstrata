@@ -199,10 +199,10 @@ fn lobule_3d_runs_in_the_browser_build() {
 }
 
 /// The study of the live demo (`demoStudy` of `viewer/src/live/study.ts`): its
-/// `viewer/src/live/demo.study.json`, which the page runs, to `end` (s) with the outputs
+/// `testdata/studies/live/demo.study.json`, which the page runs, to `end` (s) with the outputs
 /// `outputs`.
 fn demo_study(end: f64, outputs: &[f64]) -> Value {
-    let mut study = read_json(&root().join("viewer/src/live/demo.study.json"));
+    let mut study = read_json(&root().join("testdata/studies/live/demo.study.json"));
     study["time"]["end"] = json!(end);
     study["time"]["outputs"] = json!(outputs);
     study

@@ -21,7 +21,10 @@ on real slides.
 
 - Rust: the toolchain of `rust-toolchain.toml` (rustup installs it on the first `cargo` call in
   the repository), and [cargo-nextest](https://nexte.st) 0.9.145 or later for the tests
-  (`cargo install cargo-nextest --locked`).
+  (`cargo install cargo-nextest --locked`), and
+  [cargo-about](https://github.com/EmbarkStudios/cargo-about) for the check of the third-party
+  notice of the browser package (`cargo install --locked --features cli cargo-about@<version>`,
+  the version `scripts/licenses/notices.sh --cargo-about-version` prints).
 - An MPI with `mpicc` and `mpiexec`, and a C compiler behind `mpicc`: Open MPI
   (`apt install openmpi-bin libopenmpi-dev`) or MPICH (`apt install mpich libmpich-dev`); CI tests
   both. Not the MPICH package of Ubuntu 24.04, whose `mpiexec` runs every process alone.

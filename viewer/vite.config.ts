@@ -1,4 +1,5 @@
 import vue from '@vitejs/plugin-vue'
+import { searchForWorkspaceRoot } from 'vite'
 import { defineConfig } from 'vitest/config'
 
 // Every component is compiled as a custom element's (`features.customElement`): the viewer lives
@@ -14,6 +15,10 @@ import { defineConfig } from 'vitest/config'
 // only when a store or slide needs them. The CSS stays as written for the browsers with WebGPU
 // (`cssTarget`): for older targets the minifier would rewrite `light-dark()` into variables which
 // only a `color-scheme` of the same stylesheet sets, and the shadow root's tokens would be lost.
+//
+// The live demo's study is testdata/studies/live/demo.study.json of the repository, which
+// @voxstrata/wasm ships in live/ too (scripts/contract/pack-wasm.sh): the dev server serves that
+// directory beside its own root (`server.fs.allow`).
 //
 // The dev server's pages (index.html, voxel.html) take the viewer's icons from the identity's set
 // of the docs, docs/assets/brand/voxstrata-viewer, served at the root (`publicDir`); the build
@@ -32,7 +37,10 @@ export default defineConfig({
   publicDir: '../docs/assets/brand/voxstrata-viewer',
   // the pages' console stays in the browser: the end-to-end tests read it themselves, and the
   // messages the lost-device tests provoke on purpose are no news in the runner's output
-  server: { forwardConsole: false },
+  server: {
+    forwardConsole: false,
+    fs: { allow: [searchForWorkspaceRoot(process.cwd()), '../testdata/studies/live'] },
+  },
   build: {
     target: 'es2022',
     sourcemap: true,

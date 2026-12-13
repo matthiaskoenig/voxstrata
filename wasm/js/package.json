@@ -1,9 +1,8 @@
 {
-  "name": "voxstrata",
-  "version": "0.1.0",
-  "description": "The live browser API of voxstrata: voxstrata.wasm with the batched kernel of sbmlsim-core, in browsers, workers and Node",
-  "private": true,
-  "license": "MIT",
+  "name": "@voxstrata/wasm",
+  "version": "0.1.1",
+  "description": "The live browser API of voxstrata: voxstrata.wasm with the batched kernel of sbmlsim-core, in browsers, workers and Node, and the inputs of the live runs",
+  "license": "MIT AND Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND CC-BY-SA-4.0 AND CC0-1.0 AND LGPL-3.0-or-later AND Unicode-3.0 AND Zlib",
   "type": "module",
   "exports": {
     ".": {
@@ -11,7 +10,33 @@
       "default": "./voxstrata.mjs"
     },
     "./kernel-worker.mjs": "./kernel-worker.mjs",
-    "./pool.mjs": "./pool.mjs"
+    "./pool.mjs": "./pool.mjs",
+    "./voxstrata.wasm": "./voxstrata.wasm",
+    "./artifacts.env": "./artifacts.env",
+    "./sbmlsim-core/*": "./sbmlsim-core/*",
+    "./live/*": "./live/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "voxstrata.mjs",
+    "voxstrata.d.ts",
+    "pool.mjs",
+    "kernel-worker.mjs",
+    "voxstrata.wasm",
+    "artifacts.env",
+    "sbmlsim-core",
+    "live",
+    "LICENSE-THIRD-PARTY",
+    "GPL-3.0.txt",
+    "LGPL-3.0.txt"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/matthiaskoenig/voxstrata.git",
+    "directory": "wasm/js"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "test": "node --test --test-concurrency=1 test/node.test.mjs test/pool.test.mjs",

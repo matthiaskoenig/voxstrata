@@ -374,6 +374,7 @@ three; the first trace of a page also compiles its shader, 0.6 s).
 
 The voxel viewer's page offers two runs of the bile study made on one RTX 4090 of hu-gpu, beside
 the run the site's build makes on the CI runner's CPU (set 10 at 1000 um over its first 600 s,
+`scripts/examples/voxel_example_study.py`,
 on 2 threads, its timing in its **About this run**). Each is the release build of `4833f8f0`,
 the batched transport, whose record holds the runtimes per batch (`voxstrata run <study> --out <name> --device cuda --threads 32`,
 the one card by `CUDA_VISIBLE_DEVICES`), on the study `scripts/slurm/derive_study.py` makes of

@@ -1,0 +1,377 @@
+name: release
+
+# A release of voxstrata on its tag vX.Y.Z (a prerelease vX.Y.Z-rc.N), which
+# scripts/release/cut.sh makes and the maintainer pushes (docs/development.md, Releases):
+#
+# - versions: the tag is v plus the workspace's version, in every file which holds it;
+# - packages: @voxstrata/contract and @voxstrata/wasm, built and tested as the job contract of
+#   ci.yml builds them (packages.yml);
+# - showcase: the cheap example studies (the 2D lobule, the 3D lobule on 2 processes, the voxel
+#   engine's bile study at 1000 um), each store a tar in voxstrata-showcase-<version>.tar
+#   (scripts/release/showcase.sh) with a manifest.json naming its study, its format and its
+#   sha256, LICENSE and LICENSE-DATA (the stores' CC BY-SA 4.0);
+# - notices: the third-party notice of @voxstrata/wasm checked (scripts/licenses/notices.sh
+#   --check: the hand entries against their pins, the crates of voxstrata.wasm within the allowed
+#   licenses), which packages.yml also writes into the package;
+# - sources: voxstrata-sources-<version>.tar (scripts/release/sources.sh), the source of Mmg
+#   (LGPL-3.0) in voxstrata.wasm with the patches, the build scripts and how to build
+#   voxstrata.wasm again with a changed Mmg, which the package's notice names;
+# - checksums: the two package tarballs, the showcase archive and the sources archive, exactly
+#   these four, each with its .sha256;
+# - release: the four assets with their .sha256 on the GitHub release of the tag (a prerelease
+#   for an -rc.N), with release notes GitHub generates from the changes since the last release;
+# - npm: both packages on npm with provenance, under the dist-tag of versions.py npm-tag (next for
+#   a prerelease, latest otherwise), through npm's trusted publishing: no token, the OIDC identity
+#   of this workflow, which each package's trusted publisher on npmjs.com names (the repository
+#   matthiaskoenig/voxstrata, the workflow release.yml). The tarballs come from the GitHub release,
+#   checked against its .sha256 files. A version npm has already (a package's first publish, which
+#   is by hand) is skipped with a notice.
+#
+# A run by hand (workflow_dispatch) is a dry run of the workspace's version: every job up to
+# checksums runs as on a tag, with v plus the workspace's version as the tag, and the jobs release
+# and npm, which only the run of a pushed tag reaches, are skipped. It is the step before cutting a
+# release whose jobs have not run yet (docs/development.md, Releases).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run per tag, never cancelled: a release half put up is worse than a late one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  versions:
+    name: versions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      # The version of the run, which the jobs below use: the tag's without its v, or in a dry
+      # run the workspace's.
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: The tag against the workspace's version
+        id: check
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ "$EVENT" != push ]]; then
+            TAG="v$(python3 scripts/release/versions.py version)"
+            echo "::notice::a dry run of $TAG: no release, no npm"
+          fi
+          python3 scripts/release/versions.py check "$TAG"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+  packages:
+    name: packages
+    needs: versions
+    uses: ./.github/workflows/packages.yml
+
+  showcase:
+    # The runs of the example job of docs.yml which fit a runner: the native voxstrata in release,
+    # against the native dependencies of the Open MPI leg of the job check of ci.yml from the same
+    # cache (built here on a miss), runs testdata/studies/lobules/viewer_example.study.json (the
+    # default lobule, 30 min, an output every minute), testdata/studies/lobules3d/
+    # viewer_example.study.json (a 3D lobule of 130,505 tetrahedra, 30 min, an output every 2 min)
+    # and testdata/studies/voxels/vessels_10_ged_trees_bile.study.json at 1000 um over its first
+    # 600 s. The long runs (the vessel tree example, the voxel viewer's runs) stay prereleases of
+    # their own (example-<name>-<short sha>), which the viewer pins.
+    name: showcase
+    needs: versions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      # as the env of ci.yml: the key of its native dependencies
+      DEPS_MODE: check
+      MPI_PACKAGES: openmpi-bin libopenmpi-dev
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install system packages
+        run: |
+          # shellcheck disable=SC2086 # MPI_PACKAGES is a list of packages, one word each
+          sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y $MPI_PACKAGES pkg-config python3 cmake m4
+      - name: Install Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Install wasi-sdk
+        # bindgen uses wasi-sdk's libclang for every target (petsc-sys/build.rs).
+        run: |
+          . deps/versions.env
+          WASI_SDK_PATH="$RUNNER_TEMP/wasi-sdk"
+          archive="$RUNNER_TEMP/wasi-sdk.tar.gz"
+          curl -fsSL -o "$archive" "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-${WASI_SDK_VERSION%%.*}/wasi-sdk-${WASI_SDK_VERSION}-x86_64-linux.tar.gz"
+          echo "$WASI_SDK_SHA256  $archive" | sha256sum --check --strict
+          mkdir -p "$WASI_SDK_PATH"
+          tar xzf "$archive" --strip-components=1 -C "$WASI_SDK_PATH"
+          rm "$archive"
+          echo "WASI_SDK_PATH=$WASI_SDK_PATH" >> "$GITHUB_ENV"
+      - name: Native dependencies cache key
+        # As the job check of ci.yml computes it on this image.
+        id: deps-key
+        run: |
+          . /etc/os-release
+          # shellcheck disable=SC2086 # MPI_PACKAGES is a list of packages, one word each
+          mpi="$(dpkg-query --showformat='${Package}-${Version}+' --show $MPI_PACKAGES)"
+          versions="$(grep -v '^SBMLSIM_CORE_' deps/versions.env | sha256sum | cut -c1-16)"
+          echo "key=deps-${{ env.DEPS_MODE }}-$ID-$VERSION_ID-$(uname -m)-${mpi%+}-$versions-${{ hashFiles('scripts/deps/*.sh', 'scripts/deps/patches/*.patch') }}" >> "$GITHUB_OUTPUT"
+      - name: Restore native dependencies
+        id: deps-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: deps/install
+          key: ${{ steps.deps-key.outputs.key }}
+      - name: Build native dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: scripts/deps/build-native.sh ${{ env.DEPS_MODE }}
+      - name: Build voxstrata
+        # From scratch: rust-cache's entries are per job, and a tag's would serve no other run.
+        run: |
+          . deps/install/native-check/env.sh
+          cargo build --release --locked -p voxstrata
+      - name: Run the 2D example
+        # Open MPI's hwloc without its GL probe (the X server), as in ci.yml.
+        env:
+          HWLOC_COMPONENTS: -gl
+        run: |
+          . deps/install/native-check/env.sh
+          target/release/voxstrata run testdata/studies/lobules/viewer_example.study.json \
+            --out "$RUNNER_TEMP/runs/lobule-2d"
+      - name: Run the 3D example
+        # On 2 processes of 2 threads, the 4 CPUs of the runner, as the job example of docs.yml.
+        timeout-minutes: 20
+        env:
+          HWLOC_COMPONENTS: -gl
+        run: |
+          . deps/install/native-check/env.sh
+          mpiexec -n 2 --bind-to none target/release/voxstrata run \
+            testdata/studies/lobules3d/viewer_example.study.json \
+            --out "$RUNNER_TEMP/runs/lobule-3d" --threads 2
+      - name: Run the voxel example
+        # The voxel engine on testdata/studies/voxels/vessels_10_ged_trees_bile.study.json at
+        # 1000 um over its first 600 s (scripts/examples/voxel_example_study.py; 200,000 voxels,
+        # about 30 MB of store, 50 s), on the CPU, as the job example of docs.yml.
+        run: |
+          dir="$RUNNER_TEMP/voxelstudy"
+          python3 scripts/examples/voxel_example_study.py "$dir"
+          target/release/voxstrata run "$dir/voxel.study.json" \
+            --out "$RUNNER_TEMP/runs/voxel-bile-1000um" --device cpu --threads 2
+      - name: Pack the showcase
+        # scripts/release/showcase.sh: each store (result.zarr of its run) as
+        # <name>.result.zarr.tar, as the example prereleases hold theirs, with fixed order, times
+        # and owners; manifest.json names, per store, its file, its sha256, its study and its
+        # format, and the license files: LICENSE (MIT, manifest.json) and LICENSE-DATA (the
+        # stores' CC BY-SA 4.0 with the models' attribution).
+        env:
+          VERSION: ${{ needs.versions.outputs.version }}
+        run: |
+          scripts/release/showcase.sh "$VERSION" "$GITHUB_SHA" "$RUNNER_TEMP/runs" .
+          archive="voxstrata-showcase-$VERSION.tar"
+          ls -l "$archive"
+          echo "the showcase: $(du -b "$archive" | cut -f1) bytes" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: showcase
+          path: voxstrata-showcase-*.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  notices:
+    # The third-party notice of @voxstrata/wasm (scripts/licenses/notices.sh --check), as the job
+    # check of ci.yml checks it: no release whose package names a license outside the allowed
+    # set of about.toml, or a hand entry whose version is not that of its pin.
+    name: notices
+    needs: versions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Version of cargo-about
+        id: cargo-about
+        run: echo "version=$(scripts/licenses/notices.sh --cargo-about-version)" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-about@${{ steps.cargo-about.outputs.version }}
+      - name: Check the notice
+        run: scripts/licenses/notices.sh --check
+
+  sources:
+    # voxstrata-sources-<version>.tar (scripts/release/sources.sh): Mmg's source at its pinned
+    # version (fetched and checked against its sha256 by `scripts/deps/fetch.sh mmg`, which fetches
+    # no other source), the patches, the wasi build scripts with their pins, a README on building
+    # voxstrata.wasm with a changed Mmg, and the GPL-3.0 and LGPL-3.0 texts. The notice in
+    # @voxstrata/wasm names its URL.
+    name: sources
+    needs: versions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Pack the sources
+        env:
+          VERSION: ${{ needs.versions.outputs.version }}
+        run: |
+          scripts/release/sources.sh "$VERSION" "$RUNNER_TEMP/sources"
+          tar -tvf "$RUNNER_TEMP/sources/voxstrata-sources-$VERSION.tar"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sources
+          path: ${{ runner.temp }}/sources/voxstrata-sources-*.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  checksums:
+    # The assets of the release, exactly the four of this version, each with its sha256
+    # (`sha256sum --check` beside it), as the artifact assets. In a dry run too.
+    name: checksums
+    needs: [versions, packages, showcase, notices, sources]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: packages
+          path: assets
+      - uses: actions/download-artifact@v7
+        with:
+          name: showcase
+          path: assets
+      - uses: actions/download-artifact@v7
+        with:
+          name: sources
+          path: assets
+      - name: Checksums
+        # The four assets of this version and nothing else; a .sha256 beside each.
+        env:
+          VERSION: ${{ needs.versions.outputs.version }}
+        run: |
+          cd assets
+          expected="voxstrata-contract-$VERSION.tgz voxstrata-showcase-$VERSION.tar voxstrata-sources-$VERSION.tar voxstrata-wasm-$VERSION.tgz"
+          found="$(find . -mindepth 1 -maxdepth 1 -printf '%P\n' | sort | paste -sd' ')"
+          [[ "$found" == "$expected" ]] ||
+            { echo "::error::the assets are '$found', expected '$expected'"; exit 1; }
+          for file in $expected; do
+            sha256sum "$file" > "$file.sha256"
+          done
+          ls -l
+          cat ./*.sha256
+      - uses: actions/upload-artifact@v6
+        with:
+          name: assets
+          path: assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    # The assets on the GitHub release of the tag. Nothing goes up unless every job above passed,
+    # and only in the run of a pushed tag: a dry run stops before.
+    name: release
+    needs: checksums
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # the release of the tag and its assets
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: assets
+          path: assets
+      - name: Check the assets
+        run: cd assets && sha256sum --check --strict ./*.sha256
+      - name: Put them on the release
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        with:
+          prerelease: ${{ contains(github.ref_name, '-rc.') }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            assets/voxstrata-contract-*.tgz
+            assets/voxstrata-contract-*.tgz.sha256
+            assets/voxstrata-wasm-*.tgz
+            assets/voxstrata-wasm-*.tgz.sha256
+            assets/voxstrata-showcase-*.tar
+            assets/voxstrata-showcase-*.tar.sha256
+            assets/voxstrata-sources-*.tar
+            assets/voxstrata-sources-*.tar.sha256
+
+  npm:
+    # Both packages on npm by trusted publishing (OIDC: id-token, no token in the secrets), npm
+    # 11.5.1 or newer, with provenance, under the dist-tag of versions.py npm-tag. The tarballs
+    # are those of the GitHub release, checked against its .sha256 files: exactly the released
+    # bytes, however long after the release a rerun comes. A version npm has already is skipped
+    # with a notice: a package's first publish is by hand (npm's trusted publisher is set on a
+    # package which exists), and a rerun of this job publishes what is left.
+    name: npm
+    needs: [versions, release]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      id-token: write # the OIDC token npm exchanges for a publish of these packages
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          # No registry-url: its .npmrc would carry a token placeholder; npm publishes to
+          # registry.npmjs.org by default and authenticates there by OIDC.
+          node-version: 24
+      - name: npm for trusted publishing
+        # Trusted publishing needs npm 11.5.1 or newer; pinned.
+        run: |
+          npm install --global --no-audit --no-fund npm@11.21.3
+          npm --version
+      - name: The tarballs of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.versions.outputs.version }}
+        run: |
+          files=()
+          for name in contract wasm; do
+            files+=("voxstrata-$name-$VERSION.tgz" "voxstrata-$name-$VERSION.tgz.sha256")
+          done
+          patterns=()
+          for file in "${files[@]}"; do patterns+=(--pattern "$file"); done
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir packages "${patterns[@]}"
+          cd packages
+          sha256sum --check --strict ./*.sha256
+      - name: Publish
+        env:
+          VERSION: ${{ needs.versions.outputs.version }}
+        run: |
+          version="$VERSION"
+          dist_tag="$(python3 scripts/release/versions.py npm-tag "$version")"
+          for tgz in "packages/voxstrata-contract-$version.tgz" "packages/voxstrata-wasm-$version.tgz"; do
+            [[ -f "$tgz" ]] || { echo "::error::$tgz: missing from the release"; exit 1; }
+            read -r name packed < <(tar -xOzf "$tgz" package/package.json |
+              node -e 'const p = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log(p.name, p.version)')
+            [[ "$packed" == "$version" ]] ||
+              { echo "::error::$tgz holds $name $packed, not $version"; exit 1; }
+            if published="$(npm view "$name@$version" version 2>/dev/null)" && [[ "$published" == "$version" ]]; then
+              echo "::notice::$name@$version is on npm already (published by hand, or by an earlier run): skipped"
+              continue
+            fi
+            echo "==> npm publish $name@$version --tag $dist_tag"
+            npm publish "$tgz" --access public --provenance --tag "$dist_tag" || {
+              echo "::error::npm publish of $name@$version failed. Its trusted publisher on npmjs.com must name the repository matthiaskoenig/voxstrata and the workflow release.yml, and the package must exist: its first publish is by hand (docs/development.md, Releases)."
+              exit 1
+            }
+          done

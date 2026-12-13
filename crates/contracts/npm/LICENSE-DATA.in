@@ -1,0 +1,16 @@
+The golden stores of @voxstrata/contract (the directory golden/) are licensed under the
+Creative Commons Attribution-ShareAlike 4.0 International License (CC BY-SA 4.0,
+https://creativecommons.org/licenses/by-sa/4.0/). The rest of the package (dist/, schemas/,
+package.json, README.md) is MIT licensed (LICENSE).
+
+Four of the five golden stores are simulations of two SBML models, which are CC BY-SA 4.0:
+spt_liver_cell.xml (the cases fem-2d-lobule, fem-3d-lobule and voxel-lobule) and
+gdeobdtpa_liver_bile.xml (the case voxel-vessels). The voxel stores hold a copy of their model
+(result.zarr/inputs/<model>.xml). The fifth, fem-vessels (flow and tracers, no cell model), is
+under the same license as the rest of golden/.
+
+@MODELS spt_liver_cell.xml gdeobdtpa_liver_bile.xml@
+
+The models are in the voxstrata repository under testdata/models
+(https://github.com/matthiaskoenig/voxstrata/tree/main/testdata/models). Material derived from
+the golden stores must be shared under CC BY-SA 4.0 with this attribution.

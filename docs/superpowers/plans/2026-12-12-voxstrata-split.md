@@ -212,17 +212,17 @@ The viewer-one plan's PRs 3-7 start after the split: their viewer tasks in the v
 ### Task 8: The golden stores
 
 **Files:**
-- Create: `testdata/golden/cases.json`, `testdata/golden/fem-2d-lobule.study.json`, `testdata/golden/fem-3d-lobule.study.json`, `testdata/golden/fem-vessels.study.json`, `testdata/golden/voxel-lobule.study.json`, `testdata/golden/voxel-vessels.study.json`, `testdata/golden/voxel-vessels.scene.json`, `scripts/contract/golden.sh`, `crates/contracts/tests/golden.rs`
+- Create: `testdata/golden/cases.json`, `testdata/golden/fem-2d-lobule.study.json`, `testdata/golden/fem-3d-lobule.study.json`, `testdata/golden/fem-vessels.study.json`, `testdata/golden/voxel-lobule.study.json`, `testdata/golden/voxel-vessels.study.json`, `testdata/golden/voxel-vessels.scene.json`, `testdata/golden/fem-vessels.scene.json`, `scripts/contract/golden.sh`, `crates/contracts/tests/golden.rs`
 
 **Interfaces:**
 - Produces: `cases.json`: `[{ "name": string, "study": string, "args": string[], "formats": string[] }]` with, in this order:
-  - `fem-2d-lobule`: `../studies/lobules/spt_quick.study.json`'s content with `time.end` 600 and `outputs` `[0, 300, 600]`, args `["--threads", "2"]`, formats `["result/4"]`;
-  - `fem-3d-lobule`: `../studies/lobules3d/spt.study.json` with the three outputs `viewer/e2e/global-setup.ts` uses (`LOBULE3D_TIMES`), args `["--threads", "2"]`;
-  - `fem-vessels`: `../studies/vessels/vessels_10.study.json` cut to two outputs, args `["--threads", "4"]`;
-  - `voxel-lobule`: `../studies/lobules/spt_batched.study.json` cut to two outputs, args `["--engine", "voxel", "--voxel-um", "10", "--device", "cpu"]`, formats `["result/5"]`;
-  - `voxel-vessels`: the scene and study `docs.yml` derives today (`vessels_10_ged_trees` at 1000 um, two levels, the MRI at level 1) cut to 60 s with outputs every 30 s, args `["--device", "cpu", "--threads", "4"]`, formats `["result/5"]`.
+  - `fem-2d-lobule`: `../studies/lobules/spt_quick.study.json`'s content with `time.end` 600 and `outputs` `[0, 300, 600]`, args `["--threads", "2", "--no-vtu"]`, formats `["result/4"]`;
+  - `fem-3d-lobule`: `../studies/lobules3d/spt.study.json` with the three outputs `viewer/e2e/global-setup.ts` uses (`LOBULE3D_TIMES`), args `["--threads", "2", "--no-vtu"]`, formats `["result/4"]`;
+  - `fem-vessels`: `../studies/vessels/vessels_10.study.json` cut to two outputs on its own scene `fem-vessels.scene.json` (the beads scene of vessels_10 in the box `[[40000, -5000, -5000], [80000, 35000, 25000]]` with `clip`, one terminal of each of A, P, V, `radius_cutoff_um` 4500, `bead_um` 6000, `wall_um` 4800, `interior_um` 24000: 14,600 tetrahedra), args `["--threads", "4"]`, formats `["result/4"]`;
+  - `voxel-lobule`: `../studies/lobules/spt_batched.study.json` cut to two outputs, args `["--engine", "voxel", "--voxel-um", "10", "--device", "cpu", "--threads", "2"]`, formats `["result/5"]`;
+  - `voxel-vessels`: the scene and study `docs.yml` derives today (`vessels_10_ged_trees`, two levels, the MRI at level 1) at 1250 um in the box `[[0, 2500, 1250], [97500, 91250, 20000]]` (78 x 71 x 15 voxels, every A, P and V terminal and both regions inside; 2000 um would leave the grid one level, and the full box at 1250 um is within 39 KB of the 4 MB bound) cut to 60 s with outputs every 30 s, args `["--device", "cpu", "--threads", "4"]`, formats `["result/5"]`.
   Paths in the studies are relative to `testdata/golden/`.
-- `scripts/contract/golden.sh <voxstrata binary> <out dir>`: runs every case into `<out>/<name>/` (`--out`), each with `HWLOC_COMPONENTS=-gl`, fails on a case over 4 MB (`du -sb`) or over 300 s; writes `<out>/manifest.json`: `{ "voxstrata": <version>, "commit": <12 hex>, "sbmlsim_core": <version>, "formats": [<every format, sorted, deduplicated, from the stores>], "cases": [{ "name", "study", "formats", "files": { <path relative to the case>: <sha256> } }] }` (version, commit and sbmlsim-core read from the first store's run record).
+- `scripts/contract/golden.sh <voxstrata binary> <out dir>`: runs every case into `<out>/<name>/` (`--out`), each with `HWLOC_COMPONENTS=-gl`, fails on a case over 4 MB (`du -sb`) or over 300 s; writes `<out>/manifest.json`: `{ "voxstrata": <version>, "commit": <12 hex>, "sbmlsim_core": <version>, "formats": [<every format, sorted, deduplicated, from the stores>], "cases": [{ "name", "study", "formats", "files": { <path relative to the case>: <sha256> } }] }` (version, commit and sbmlsim-core read from the first store's run record); a commit `unknown` (a build outside a git checkout) is refused only with `VOXSTRATA_REQUIRE_COMMIT=1`, which the release workflow sets.
 - `golden.rs`: `golden_stores_match_the_schemas`, reading `VOXSTRATA_GOLDEN_DIR` (returns at once when unset): for each case, the root attributes against `result-4.schema.json` (FEM) or the root's `voxstrata` against `result-5.schema.json` (voxel); the FEM group `run`'s attributes against `result-4-run.schema.json`; each voxel image group's `voxstrata` against `image-info.schema.json`; `summary.json` against `summary.schema.json` or `voxel-summary-2.schema.json`; and `manifest.json`'s formats equal to the union of the stores'.
 
 - [ ] **Step 1: Write the failing test** `golden_stores_match_the_schemas` and a second, `a_store_with_a_slidesim_key_fails_the_check` (a copy of one case with its key renamed back: the check reports it, through the same validation function `validate_case(dir: &Path) -> Result<(), Vec<String>>`).
@@ -287,6 +287,40 @@ The viewer-one plan's PRs 3-7 start after the split: their viewer tasks in the v
 - [ ] **Step 5: Commit** `ci: the contract packages on every PR and their release on a tag`; hand over for C7, C8, C9.
 
 ## Viewer bootstrap (local until C10)
+
+### Task 11b: Third-party notices and the sources asset
+
+Ruling X-s (ledger). The wasm package is the only binary that a release ships. The showcase archive holds stores whose licence is handled in Task 9 (LICENSE-DATA). This task makes the package's notices complete and generated, and makes the LGPL relinking material available from the same place as the package.
+
+**Files:**
+- Create: `about.toml` and `about.hbs` (cargo-about configuration and template) at the repo root; `scripts/licenses/notices.sh`; `scripts/licenses/hand-entries.toml` (PETSc, libCEED, Mmg, f2cblaslapack, wasi-libc, compiler-rt, and any static C library of sbmlsim-core found in the build: name, version from the pins, SPDX id, source URL, path of the verbatim licence text); `scripts/licenses/texts/` (the verbatim licence texts that the hand entries name: `GPL-3.0.txt`, `LGPL-3.0.txt` as separate files, plus the others); `scripts/release/sources.sh`; `scripts/tests/test_notices.py`, `scripts/tests/test_sources.py`
+- Modify: `scripts/contract/pack-wasm.sh` (packs the generated `LICENSE-THIRD-PARTY`, `GPL-3.0.txt` and `LGPL-3.0.txt`), `wasm/js/package.json` (`files`), `scripts/contract/build.sh` (step `notices` before `pack-wasm`), `scripts/check.sh` (fast tier: `notices.sh --check`), `.github/workflows/release.yml` (job `sources`; the `release` job lists the sources tar and its `.sha256` among its expected assets, at the marks Task 11 left), `docs/licenses.md`, `docs/development.md`
+- Remove: the hand-written `wasm/js/LICENSE-THIRD-PARTY` (generated from now on, to a build directory, never committed)
+
+**Interfaces:**
+- Consumes: Task 10's `pack-wasm.sh`, Task 11's `build.sh`, `release.yml` and the 11b marks in it; `versions.env` and the wasi fetch pins for versions.
+- Produces:
+  - `scripts/licenses/notices.sh <out file>`: runs `cargo about generate` for the crates linked into `voxstrata-wasm` (target `wasm32-wasip1`, the features of the wasm build), appends the hand entries in a fixed order with their verbatim texts, and writes one deterministic file. Exit 1 when a crate licence falls outside the allowed set in `about.toml` (`MIT`, `Apache-2.0`, `Apache-2.0 WITH LLVM-exception`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `Zlib`, `Unicode-3.0`, `MPL-2.0`, `CC0-1.0`, `BSL-1.0`); exit 2 on usage errors.
+  - `notices.sh --check`: exit 1 when a hand entry's version disagrees with its pin, or when a hand entry's text file is missing. With `cargo-about` absent, it exits 2 and names the install command (`cargo install --locked cargo-about@<pinned version>`). CI installs that pinned version.
+  - `scripts/release/sources.sh <version> <out dir>`: writes `voxstrata-sources-<version>.tar`. It holds Mmg at its pinned version with our patches, the wasi build scripts with their pins, a `README` that says how to rebuild `voxstrata.wasm` against a changed Mmg, and the `GPL-3.0.txt` and `LGPL-3.0.txt` texts. The tar is deterministic: sorted entries, mtime 0, uid and gid 0.
+  - The generated `LICENSE-THIRD-PARTY` names the release asset URL `https://github.com/matthiaskoenig/voxstrata/releases/download/v<version>/voxstrata-sources-<version>.tar`.
+
+- [ ] **Step 1: Write the failing tests.** `test_notices.py`:
+  - `notices.sh` on a scratch crate with an `AGPL-3.0` dependency exits 1 and names the crate;
+  - a hand entry with a version different from its pin fails `--check`, and the message names both versions;
+  - two runs give byte-identical files;
+  - the file holds every hand entry's name and the sources URL.
+
+  `test_sources.py`:
+  - two runs give byte-identical tars;
+  - the tar lists Mmg's sources, the patches, the README and both GPL texts.
+
+  `test_pack_wasm.py`: the packed package holds `LICENSE-THIRD-PARTY`, `GPL-3.0.txt` and `LGPL-3.0.txt`, and its notice names the sources URL of the package version.
+- [ ] **Step 2: Run** `uv run --project scripts pytest -q scripts/tests/test_notices.py scripts/tests/test_sources.py`; Expected: FAIL (missing scripts).
+- [ ] **Step 3: Implement** the scripts, the configuration, the hand entries, the pack and build steps, the `release.yml` job `sources`, and the docs. `docs/licenses.md` gets a section "What a release ships", with each artifact, its licences, and where its notices and sources are.
+- [ ] **Step 4: Run** the tests, `actionlint`, and on hu-gpu `scripts/contract/build.sh target/release/voxstrata target/contract` and `scripts/release/sources.sh 0.1.1 target/release-sources`; Expected: PASS. The packed notice lists every crate of `cargo tree -p voxstrata-wasm --target wasm32-wasip1 -e normal`.
+- [ ] **Step 5: Run** V2 `remote-check.sh <worktree>` (full); Expected: `all checks passed`.
+- [ ] **Step 6: Commit** `feat(release): generated third-party notices and the LGPL sources asset`.
 
 ### Task 12: The extraction
 

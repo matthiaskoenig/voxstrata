@@ -160,10 +160,11 @@ test("lobule_runs_in_node", async () => {
 
 test("slab_meshes_in_node", async () => {
   // The live demo's larger slab (part A's, one lobule 150 um high) meshed in Node with the demo's
-  // study (S, P and the SPT cells: viewer/src/live/demo.study.json, which the page runs), within
-  // the 4 GiB of wasm32: a 3D mesh of 63,974 tetrahedra as natively, its tags of tetrahedra and
-  // of faces, and its fields and cells finite at the second output time, in a memory past 2 GiB.
-  const study = await readJson("viewer/src/live/demo.study.json");
+  // study (S, P and the SPT cells: testdata/studies/live/demo.study.json, which the page runs),
+  // within the 4 GiB of wasm32: a 3D mesh of 63,974 tetrahedra as natively, its tags of tetrahedra
+  // and of faces, and its fields and cells finite at the second output time, in a memory past
+  // 2 GiB.
+  const study = await readJson("testdata/studies/live/demo.study.json");
   study.time = { ...study.time, end: 60.0, outputs: [0.0, 60.0] };
   const sim = await createSimulation({
     ...(await modules()),

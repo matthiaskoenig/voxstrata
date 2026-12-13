@@ -1,0 +1,12 @@
+- spt_liver_cell.xml, "Model for hepatic S -> P + T metabolism in the liver".
+  Creator: Matthias König. Copyright (c) 2026 Matthias König.
+  Source: pkdb_models (https://github.com/matthiaskoenig/pkdb_models),
+  pkdb_models/tpm/spt/models/output/models/spt_liver_cell.xml (branch feat/spt-liver-cell,
+  commit 54f1661c4).
+
+- gdeobdtpa_liver_bile.xml, "Model for Gd-EOB-DTPA elimination in the liver".
+  Creators: Nurudeen Sojimade, Mariia Myshkina, Matthias König. Copyright (c) 2026 Matthias König.
+  Source: the liver model gdeobdtpa_liver.xml of the gadoxetate model of pkdb_models
+  (https://github.com/matthiaskoenig/pkdb_models), with the pass-through of bile into the
+  intestinal lumen removed for the voxel engine's bile phase (scripts/models/bile_variant.py of
+  voxstrata).

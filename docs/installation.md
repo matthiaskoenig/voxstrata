@@ -7,7 +7,10 @@ voxstrata is built from source: a Rust workspace against PETSc, PT-Scotch, Mmg a
 
 - **Rust**: the toolchain of `rust-toolchain.toml` (1.100.0; rustup installs it on the first
   `cargo` call in the repository), and [cargo-nextest](https://nexte.st) 0.9.145 or later for
-  the tests (`cargo install cargo-nextest --locked`).
+  the tests (`cargo install cargo-nextest --locked`), and
+  [cargo-about](https://github.com/EmbarkStudios/cargo-about) for the check of the third-party
+  notice of the browser package (`cargo install --locked --features cli cargo-about@<version>`,
+  the version `scripts/licenses/notices.sh --cargo-about-version` prints).
 - **MPI** with `mpicc` and `mpiexec`, and a C compiler behind `mpicc`: Open MPI
   (`apt install openmpi-bin libopenmpi-dev`) or MPICH (`apt install mpich libmpich-dev`); CI tests
   both. Not the MPICH package of Ubuntu 24.04, whose `mpiexec` runs every process alone.

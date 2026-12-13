@@ -20,7 +20,7 @@ dependencies are in [Installation](installation.md).
 | `crates/voxstrata` | the command line: `voxstrata run` over `crates/simulation`, `voxstrata mesh` |
 | `crates/voxstrata-wasm` | the browser build: voxstrata in `wasm32-wasip1`, a reactor with a C ABI over its memory (not a member of the native workspace) |
 | `wasm/host` | a wasmtime host of the browser build and its agreement tests with the native build (a workspace of its own) |
-| `wasm/js` | the live API of the browser build: the JavaScript glue `voxstrata.mjs`, its kernel pool (`pool.mjs`, `kernel-worker.mjs`), its TypeScript declarations, its Node tests and the benchmark of the pool (`bench/`) |
+| `wasm/js` | the package `@voxstrata/wasm`, the live API of the browser build: the JavaScript glue `voxstrata.mjs`, its kernel pool (`pool.mjs`, `kernel-worker.mjs`), its TypeScript declarations, its Node tests and the benchmark of the pool (`bench/`) |
 | `docs/demo/lobule` | the page of the [lobule demo](demo.md), the viewer in live mode, with its simulation worker and its service worker |
 | `docs/viewer/app`, `docs/viewer/app3d` | the [viewer](viewer.md)'s pages of the site, on their example results by default (2D and 3D) |
 | `viewer` | the viewer of results (Vue 3, Vite, TypeScript): its source of `result/4` stores (`src/source/`), its WebGPU renderer (`src/gpu/`), its live mode (`src/live/`), the scripts of its test data and server (`scripts/`), its unit tests (`test/`) and its end-to-end tests (`e2e/`) |
@@ -29,6 +29,8 @@ dependencies are in [Installation](installation.md).
 | `scripts/deps/` | the builds of the dependencies, native (`build-native.sh`) and wasm32-wasip1 (`build-wasi.sh`, with its smoke test `wasi-smoke/`), and their patches (`patches/`, each explained in its `README.md`) |
 | `scripts/wasm/` | the build of the browser build and of what its tests need (`build.sh`), and the bundle of the lobule demo (`bundle.sh`) |
 | `scripts/viewer/` | the bundle of a viewer's page of the site with a store (`bundle.sh`) |
+| `scripts/licenses/`, `about.toml`, `about.hbs` | the third-party notice of `@voxstrata/wasm` (`notices.sh`: cargo-about's configuration and template, the hand entries and their license texts) |
+| `scripts/release/` | the one version (`versions.py`), the cut of a release (`cut.sh`) and its sources asset (`sources.sh`) |
 | `scripts/check.sh` | the checks, in two tiers: `--fast` after each change, and the full one before a pull request (what CI runs, the full test suite, the heavy mesher sweeps and the browser build's tests) |
 | `scripts/e2e/`, `scripts/bench/` | the end-to-end runs on real slides, and the benchmarks |
 | `spike/petsc-wasm/`, `spike/mmg/RESULT.md` | the spikes of milestone 0 (PETSc and libCEED from Rust in `wasm32-wasip1`) and milestone 4 (Mmg through `DMAdaptMetric`, natively and in `wasm32-wasip1`: its result; the code is in the history) |
@@ -98,24 +100,30 @@ scripts/check.sh         # before a pull request: 15 to 20 min on 10 CPUs; --ci:
 ```
 
 Both need `uvx` ([uv](https://docs.astral.sh/uv/)), which runs the Python tools at their pinned
-versions. `--fast` runs the format, the process hygiene of the scripts, the check of the CPUs of
-the tests (below), the lint of the workflows of CI (actionlint, with ShellCheck on the scripts of
-their steps), the tests of the Python scripts (pytest), Clippy, the fast tests (the profile `fast`
-of `.config/nextest.toml`, the tests CI runs, below), the doctests and the API docs, ShellCheck and
-Ruff, the strict build of the documentation (which fails on a broken link or anchor), and the
-lint, the type check and the unit tests of the [viewer](#the-viewer) when its packages are
-installed. Run it after each change. The full check, before a pull request (and
-before a push to `main`), runs what CI runs and what CI leaves out: the format, the process
-hygiene of the scripts, the check of the CPUs of the tests, actionlint and the tests of the Python
-scripts (as the job `check` of CI, also with `--ci`), Clippy, the full test suite, the doctests,
-the heavy quality sweeps of the mesher in a release build (in the background, beside the steps
-after them), ShellCheck and Ruff, the browser build with its Clippy and its tests when its
-prerequisites are there (below),
-and the checks of the viewer, among them its end-to-end tests and its timing gates (the Playwright
-project `perf`, `npm run e2e:perf`, local only), when its packages are installed. Every step runs
-through `run_sim` of `scripts/lib/proc.sh` (CPUs 0-9 at nice 10, a time limit, no process left
-behind); nextest runs on as many test threads as `PROC_CPUS` has CPUs (`TEST_THREADS` overrides
-it). The single commands:
+versions, and [cargo-about](https://github.com/EmbarkStudios/cargo-about) at the version
+`scripts/licenses/notices.sh --cargo-about-version` prints (`cargo install --locked --features cli
+cargo-about@<version>`; without it the check names the command). `--fast` runs the format, the
+process hygiene of the scripts, the check of the CPUs of the tests (below), the lint of the
+workflows of CI (actionlint, with ShellCheck on the scripts of their steps), the tests of the Python
+scripts (pytest), the check of the third-party notice of `@voxstrata/wasm`
+(`scripts/licenses/notices.sh --check`, [Licenses](licenses.md#what-a-release-ships)), Clippy, the
+fast tests (the profile `fast` of `.config/nextest.toml`, the tests CI runs, below), the doctests
+and the API docs, ShellCheck and Ruff, the strict build of the documentation (which fails on a
+broken link or anchor), and the lint, the type check and the unit tests of the [viewer](#the-viewer)
+when its packages are installed. Run it after each change. The full check, before a pull request
+(and before a push to `main`), runs what CI runs and what CI leaves out: the format, the process
+hygiene of the scripts, the check of the CPUs of the tests, actionlint, the tests of the Python
+scripts and the check of the third-party notice (as the job `check` of CI, also with `--ci`),
+Clippy, the full test suite, the doctests, the heavy quality sweeps of the mesher in a release build
+(in the background, beside the steps after them), ShellCheck and Ruff, the browser build with its
+Clippy and its tests when its prerequisites are there (below), the contract packages as the job
+`contract` of CI builds them (the release build and `scripts/contract/build.sh` into
+`target/contract`, see [The packages](contracts.md#the-packages); it needs Node and npm), and the
+checks of the viewer, among them its end-to-end tests and its timing gates (the Playwright project
+`perf`, `npm run e2e:perf`, local only), when its packages are installed. Every step runs through
+`run_sim` of `scripts/lib/proc.sh` (CPUs 0-9 at nice 10, a time limit, no process left behind);
+nextest runs on as many test threads as `PROC_CPUS` has CPUs (`TEST_THREADS` overrides it). The
+single commands:
 
 ```bash
 . deps/install/native-check/env.sh
@@ -368,6 +376,45 @@ another untouched) and an error which is not a trap. `slab_meshes_in_node` meshe
 fields and cells at its second output time, and a memory past 2 GiB. The lobule demo, which runs the
 browser build in a page, is tested with the viewer ([live mode](#live-mode)).
 
+`wasm/js` is the npm package `@voxstrata/wasm`, which every release publishes at its version: the
+glue, `voxstrata.wasm`, sbmlsim-core's `compile.mjs`, `kernel.mjs`, `compiler.wasm` and
+`mathlib.wasm` in `sbmlsim-core/`, the inputs of the live runs in `live/` (the slabs
+`slab_h75.scene.json` and `slab.scene.json` of `testdata/studies/lobules3d`, the demo's
+`demo.study.json` of `testdata/studies/live` and `spt_liver_cell.xml`), and `artifacts.env`, the build
+record (the version, the commit, sbmlsim-core's revision and the paths of the three modules relative
+to the package). `LICENSE-THIRD-PARTY`, the third-party notice, is generated by
+`scripts/licenses/notices.sh` ([Licenses](licenses.md#what-a-release-ships)): the crates of
+`voxstrata.wasm` with their licenses and texts by cargo-about, the C libraries and the runtime it
+links (the hand entries of `scripts/licenses/hand-entries.toml`) with theirs, the crates of
+sbmlsim-core's `compiler.wasm` and `mathlib.wasm` with theirs, the cell model's CC BY-SA 4.0, and
+the URL of the release's sources asset of Mmg (`scripts/release/sources.sh`); `GPL-3.0.txt` and
+`LGPL-3.0.txt` lie beside it. After the full `scripts/wasm/build.sh`:
+
+```bash
+scripts/licenses/notices.sh target/wasm/LICENSE-THIRD-PARTY
+scripts/contract/pack-wasm.sh target/packages   # target/packages/voxstrata-wasm-<version>.tgz
+VOXSTRATA_WASM_TGZ=target/packages/voxstrata-wasm-<version>.tgz node --test wasm/js/test/packed.test.mjs
+```
+
+`notices.sh` fails (exit 1) when a crate's license falls outside the allowed set of `about.toml`,
+when a crate has no license text of its own, when a hand entry's version is not that of its pin, and
+when the `license` of `wasm/js/package.json` is not exactly the licenses the notice names (`--check`
+runs the checks without writing), and when the vendored notices of the Rust standard library are not
+those of the toolchain of `rust-toolchain.toml` (after a new toolchain, `scripts/licenses/notices.sh
+--vendor-rust-notices` vendors them again). Before cargo-about it runs `cargo fetch --locked` for
+every target in each workspace it reads, that of `crates/voxstrata-wasm` and sbmlsim-core's checkout
+(whose `compiler.wasm` and `mathlib.wasm` crates are its part 3): cargo-about's `cargo metadata
+--frozen` needs the crates of every platform, not only those of the wasm targets, so a cold cache
+(CI) is filled first. Offline, `CARGO_NET_OFFLINE=true` (which cargo honours) makes the fetch take
+cargo's cache alone, and the check needs no network once that cache holds the crates.
+`pack-wasm.sh` stages the package in a temporary directory, refuses a build whose
+sbmlsim-core is not of `SBMLSIM_CORE_KERNEL_REV` and a notice which does not name the sources asset
+of the package's version, type checks `voxstrata.d.ts`, checks that the package holds every file its
+exports name, and refuses a tarball over 20 MB. `packed.test.mjs` (not part of `npm test`) installs
+the tarball into a temporary project, imports the package by its name, compiles the cell model with
+its `compile.mjs` and runs `live/slab.scene.json` with the demo's study for two steps of 15 s, every
+field and cell finite.
+
 The kernel pool (`wasm/js/pool.mjs`, `createKernelPool` of `voxstrata.mjs`, typed in
 `voxstrata.d.ts`; [Contracts](contracts.md#live-api)) runs the cells of a split step on Web Workers
 of `kernel-worker.mjs` and the simulation's thread together. The points of a call of
@@ -566,7 +613,7 @@ until the user scrubs back). Every frame stays in memory, at most 1 GB of them
 (`src/ui/LivePanel.vue`) holds the scene (the 2D lobule of its parameters, or a 3D slab of
 `src/live/study.ts`: `?scene=slab3d`, 75 µm high, and `?scene=slab3d150`, 150 µm, which
 `test/live-study.test.ts` holds to `testdata/studies/lobules3d/slab_h75.scene.json` and
-`slab.scene.json`; the study of `src/live/demo.study.json`, which
+`slab.scene.json`; the study of `testdata/studies/live/demo.study.json`, which
 the memory tests of the browser build run too), the parameters, Run and Stop, the mode, the
 timing and the totals (the amounts in mol with an SI prefix, `formatAmount` of `src/ui/format.ts`,
 per µm in 2D; the inflow in µm²/s in 2D, µm³/s in 3D), whose terms it shows
@@ -617,41 +664,51 @@ There are no console errors.
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every push to `main` (each to its end) and every pull request
-(a newer push to a pull request cancels its running run): the format, the process hygiene of the
+`.github/workflows/ci.yml` runs on every push to `main` (each to its end) and every pull request (a
+newer push to a pull request cancels its running run): the format, the process hygiene of the
 scripts, Clippy, the fast tests (the profile `ci`, [above](#tests)) and the doctests, on Ubuntu
-24.04 with Open MPI and on Ubuntu 22.04 with MPICH, against the `native-check` dependencies,
-which it caches (the key covers `deps/versions.env` but for the revision of sbmlsim-core, the build
+24.04 with Open MPI and on Ubuntu 22.04 with MPICH, against the `native-check` dependencies, which
+it caches (the key covers `deps/versions.env` but for the revision of sbmlsim-core, the build
 scripts and the patches; saved right after their build), with the Cargo registry and the
 dependencies' build artifacts in the target directory (rust-cache, keyed by the native
 dependencies). The full suite, the heavy quality sweeps of the mesher (`quality_sweep_heavy_*`:
 rings 1 to 4, 22 meshes; and the 3D meshes of more than 10^5 tetrahedra in `tests/volume.rs`;
 ignored in the debug test run, in a release build) and ShellCheck and Ruff run locally, in
-`scripts/check.sh`. Beside the job `check`, the job `wasm` runs the
-browser build on Ubuntu 24.04: the native dependencies from the cache of the Open MPI leg (built
-there on a miss), the wasi dependencies, sbmlsim-core's artifacts and the target directories
-cached, `scripts/wasm/build.sh`, the format and Clippy of the browser build's crates, the tests
-of `wasm/host`, the type check of `voxstrata.d.ts`, the Node tests of `wasm/js` and the
-end-to-end tests of the viewer's [live mode](#live-mode) on that browser build. The job `viewer`
-runs the lint, the type check, the unit tests and the end-to-end tests of the
-[viewer](#the-viewer) in Node 24; the tests against a store of `voxstrata run` need the native
-build and run in `scripts/check.sh`, those of the live page run in the job `wasm`.
-The Cargo caches (rust-cache of both jobs, and the whole `target` of the job `wasm` under the
-exact key of its dependencies, locks, toolchain, Cargo configuration, `build.sh` and the
-workflow) are saved by runs on `main` only, when their key is new; pull requests restore
-`main`'s entries and save none of their own, which keeps the repository's 10 GB of caches for
-`main`. So the first run after a change of a lock, of the toolchain or of the workflow compiles
-the dependencies from scratch until `main` has run with it. The dependency builds (native,
-wasi, sbmlsim-core's artifacts) are saved by every run on a miss.
-`.github/workflows/docs.yml` builds these pages (below), and in a job of its own the browser build
-(`build.sh --browser`, the wasi dependencies from the cache of the job `wasm`), whose bundle with
-the viewer's build goes to `demo/lobule/` of the site. Its job `example` builds the native
-voxstrata in release (the native dependencies from the cache of the Open MPI leg of the job
-`check`, under the same key, built there on a miss; rust-cache saved by `main`), runs the
-viewer's example (`testdata/studies/lobules/viewer_example.study.json`, about 10 s) and bundles
-its store with the viewer's page (`scripts/viewer/bundle.sh`) into `viewer/app/` of the site, and
-the 3D example (`testdata/studies/lobules3d/viewer_example.study.json`, on 2 processes of 2
-threads, within a step timeout of 20 min, its store at most 200 MB, which the step summary
+`scripts/check.sh`. Its Ubuntu 24.04 leg also runs the tests of the Python scripts and the check of
+the third-party notice of `@voxstrata/wasm`, with cargo-about at its pinned version. Beside the job
+`check`, the job `wasm` runs the browser build on Ubuntu 24.04: the native dependencies from the
+cache of the Open MPI leg (built there on a miss), the wasi dependencies, sbmlsim-core's artifacts
+and the target directories cached, `scripts/wasm/build.sh`, the format and Clippy of the browser
+build's crates, the tests of `wasm/host`, the type check of `voxstrata.d.ts`, the Node tests of
+`wasm/js` and the end-to-end tests of the viewer's [live mode](#live-mode) on that browser build.
+The job `viewer` runs the lint, the type check, the unit tests and the end-to-end tests of the
+[viewer](#the-viewer) in Node 24; the tests against a store of `voxstrata run` need the native build
+and run in `scripts/check.sh`, those of the live page run in the job `wasm`. The job `contract` (the
+reusable workflow `.github/workflows/packages.yml`, which `release.yml` calls too) builds the
+release `voxstrata` and the browser build (the caches of the job `wasm`, its whole `target`
+restored, never saved), then `scripts/contract/build.sh`: `schemas/` current, the golden stores
+against the schemas, the third-party notice of `@voxstrata/wasm` (cargo-about at its pinned
+version), both [packages](contracts.md#the-packages) packed and tested (the type test, the packed
+`@voxstrata/wasm` in Node, `scripts/tests/test_pack_contract.py` and `test_pack_wasm.py` on these
+stores), with `VOXSTRATA_REQUIRE_COMMIT=1` (a build without its git commit is refused) and
+`VOXSTRATA_REQUIRE_WASM_BUILD=1` (a missing browser build fails instead of skipping
+`@voxstrata/wasm` and its tests), and uploads the two tarballs as the artifact `packages`; its npm
+installs read npm's cache first (`--prefer-offline`, the cache of `setup-node`). The Cargo caches
+(rust-cache of both jobs, and the whole `target` of the job `wasm` under the exact key of its
+dependencies, locks, toolchain, Cargo configuration, `build.sh` and the workflow) are saved by runs
+on `main` only, when their key is new; pull requests restore `main`'s entries and save none of their
+own, which keeps the repository's 10 GB of caches for `main`. So the first run after a change of a
+lock, of the toolchain or of the workflow compiles the dependencies from scratch until `main` has
+run with it. The dependency builds (native, wasi, sbmlsim-core's artifacts) are saved by every run
+on a miss. `.github/workflows/docs.yml` builds these pages (below) on `main` and pull requests, and
+in a job of its own the browser build (`build.sh --browser`, the wasi dependencies from the cache of
+the job `wasm`), whose bundle with the viewer's build goes to `demo/lobule/` of the site. Its job
+`example` builds the native voxstrata in release (the native dependencies from the cache of the Open
+MPI leg of the job `check`, under the same key, built there on a miss; rust-cache saved by `main`),
+runs the viewer's example (`testdata/studies/lobules/viewer_example.study.json`, about 10 s) and
+bundles its store with the viewer's page (`scripts/viewer/bundle.sh`) into `viewer/app/` of the
+site, and the 3D example (`testdata/studies/lobules3d/viewer_example.study.json`, on 2 processes of
+2 threads, within a step timeout of 20 min, its store at most 200 MB, which the step summary
 reports) into `viewer/app3d/`.
 
 Before a pull request is merged, check on its CI run that `fixture_mesh_is_stable`
@@ -662,6 +719,118 @@ of the mesher's mesh of a fixture with the stored `FIXTURE_HASH` (triangles, Mmg
 means the meshes of that image (its compiler, its libm, MPI and the PETSc and Mmg builds) are bit
 for bit the stored ones. Both legs run them in the test step; whether the images agree with each
 other and with a local build is known only from that run.
+
+## Releases
+
+voxstrata has one version: `[workspace.package] version` of `Cargo.toml`, which every crate of
+`crates/` inherits (`version.workspace = true`), and which the browser build
+(`crates/voxstrata-wasm`), its host (`wasm/host`) and the npm packages (`wasm/js`,
+`crates/contracts/npm`) hold too. A release is the tag `vX.Y.Z` of that version, a prerelease
+`vX.Y.Z-rc.N`; the npm packages go out under the dist-tag `next` for a prerelease and `latest`
+for a release (npm's `latest` also points at the first prerelease until the first release, see
+the first publish below). The first prerelease is `v0.2.0-rc.1`. A format version change is
+breaking: it bumps the minor while voxstrata is 0.x.
+
+- `python3 scripts/release/versions.py check <tag>` exits 0 if the tag is `v` plus the version of
+  every one of those files and of the two npm locks (their `version` and `packages[""].version`),
+  and every crate inherits it; otherwise 1, naming each file which disagrees. The release
+  workflow runs it on its tag first.
+- `python3 scripts/release/versions.py set <version>` writes a version into all of them but the
+  npm locks, which npm writes (only `X.Y.Z` or `X.Y.Z-rc.N`); `versions.py version` prints the
+  workspace's version, `versions.py npm-tag <version>` its npm dist-tag.
+- `scripts/release/cut.sh <version>` cuts a release locally, on a clean `main` equal to
+  `origin/main` (it refuses anything else with exit 2): the versions, the three Cargo locks
+  (`cargo update --workspace`) and the npm locks (`npm install --package-lock-only
+  --ignore-scripts`), the commit `release: v<version>` and the annotated tag `v<version>`. It
+  never pushes; it prints `git push origin main v<version>`, and pushing the tag starts the
+  release workflow. A failure after its checks, a Ctrl-C or a SIGTERM resets `main` to where it
+  was and deletes the tag (exit 1, 130 or 143).
+
+The release workflow, `.github/workflows/release.yml`, runs on the tag:
+
+1. `versions`: `versions.py check` of the tag (with the versions of the two npm locks);
+2. `packages`: both [packages](contracts.md#the-packages), built and tested as the job `contract`
+   of CI builds them (`packages.yml`, with `VOXSTRATA_REQUIRE_COMMIT=1`: the golden stores and
+   `@voxstrata/wasm` name the commit of the tag);
+3. `showcase`: the cheap example studies of the docs' job `example` (the 2D lobule, the 3D lobule
+   on 2 processes, the voxel engine's bile study at 1000 um over 600 s of
+   `scripts/examples/voxel_example_study.py`), each store
+   (`result.zarr`) as `<name>.result.zarr.tar` in `voxstrata-showcase-<version>.tar`
+   (`scripts/release/showcase.sh`), beside a `manifest.json` naming per store its file, study,
+   format, size and sha256, and the license files `LICENSE` (MIT, the manifest) and `LICENSE-DATA`
+   (the stores' CC BY-SA 4.0 with the models' attribution);
+4. `notices`: `scripts/licenses/notices.sh --check`, the third-party notice of
+   `@voxstrata/wasm` ([Licenses](licenses.md#what-a-release-ships));
+5. `sources`: `scripts/release/sources.sh <version>`, `voxstrata-sources-<version>.tar`: Mmg's
+   source at its pinned version with the patches, the wasi build scripts with their pins, a README
+   on building `voxstrata.wasm` with a changed Mmg, and the GPL-3.0 and LGPL-3.0 texts; the notice
+   in `@voxstrata/wasm` names its URL;
+6. `checksums`: `voxstrata-contract-<version>.tgz`, `voxstrata-wasm-<version>.tgz`,
+   `voxstrata-showcase-<version>.tar` and `voxstrata-sources-<version>.tar`, exactly these four,
+   each with its `.sha256`;
+7. `release`: the four assets with their `.sha256` on the GitHub release of the tag, a prerelease
+   for `-rc.N`, with release notes GitHub generates from the changes since the last release, once
+   every job above passed;
+8. `npm`: both packages published with provenance under the dist-tag of `versions.py npm-tag`, by
+   npm's trusted publishing (OIDC, `id-token: write`, npm 11.5.1 or newer; no token in the
+   secrets). The tarballs are those of the GitHub release, checked against its `.sha256` files. A
+   version npm has already is skipped with a notice, so a rerun publishes what is left.
+
+**A dry run.** Run the workflow by hand (Actions, release, "Run workflow" on `main`, or
+`gh workflow run release.yml --ref main`) before cutting a release whose jobs have not run yet,
+such as the first prerelease `v0.2.0-rc.1`: it runs the jobs 1 to 6 on the workspace's version
+(`versions.py version`, with `v` before it as the tag) and skips `release` and `npm`, which run
+only for a pushed tag. A green dry run means the showcase, the notice, the sources asset and the
+checksums work on a runner before a tag is spent on them.
+
+**The first publish of a package.** Trusted publishing is set on a package which exists, so each
+package's first publish is by hand, by the owner of the npm organization `voxstrata`, from the
+tarballs of the GitHub release of the first prerelease `v0.2.0-rc.1`, under the dist-tag `next`
+as the workflow would:
+
+```bash
+npm publish voxstrata-contract-0.2.0-rc.1.tgz --tag next --access public
+npm publish voxstrata-wasm-0.2.0-rc.1.tgz --tag next --access public
+```
+
+Then each package's trusted publisher on npmjs.com names the repository `matthiaskoenig/voxstrata`
+and the workflow `release.yml`. Until then the job `npm` fails with that hint, while the GitHub
+release is up already; a rerun of the job after the setup skips what was published by hand.
+
+npm points `latest` at a package's first version even when it is published under `next`: a
+package always has a `latest`. So `0.2.0-rc.1` is `latest` of both packages until the first
+release, `v0.2.0`, moves it there; later prereleases (`0.2.0-rc.2`, ...) go to `next` alone and
+leave `latest` at `0.2.0-rc.1`. Until then `npm install @voxstrata/contract` without a version
+installs `0.2.0-rc.1`; readers pin an exact version anyway
+([Consuming them](contracts.md#the-packages)). After the first publish, check what each dist-tag
+points to:
+
+```bash
+npm dist-tag ls @voxstrata/contract
+npm dist-tag ls @voxstrata/wasm
+```
+
+**When a release run fails.**
+
+- A flake (a runner, the network, npm's registry): rerun it from the run's page with "Re-run
+  failed jobs", which reruns the failed jobs and those after them on the same tag. The jobs hand
+  their tarballs on as artifacts, which GitHub keeps 7 days; after that, "Re-run all jobs"
+  builds them again. The job `npm` takes the tarballs from the GitHub release, so it can be rerun
+  at any time once the release is up.
+- A real bug: never move or delete a pushed tag, and never put other bytes under a version which
+  is out (npm refuses a version twice anyway). Fix it on `main` and fix forward: cut the next
+  prerelease (`-rc.N+1`) or, after a failed final release `vX.Y.Z`, the patch release
+  `vX.Y.(Z+1)`. `cut.sh` refuses to cut a version again: the files hold it and its tag is on
+  origin. A GitHub release left half done by a failed run can stay as it is, or the owner deletes
+  the release (never the tag) by hand.
+
+**Who cuts what.** The maintainer cuts the `-rc.N` prereleases and the releases once CI is green
+and the change is reviewed, and pushes them. The owner confirms two kinds of release before they
+are cut: the first final release, `v0.2.0`, which puts the packages on `latest` for good; and any
+release which removes or renames a published package or release asset, such as the viewer's
+`v0.1.0`, its first release from its own repository, whose lobule bundle takes the place of the
+one on voxstrata's `v0.1.1`. The releases before the rename (`v0.1.0`, `v0.1.1` and the `example-*` prereleases)
+stay as they are and are not maintained.
 
 ## Benchmarks and end-to-end runs
 

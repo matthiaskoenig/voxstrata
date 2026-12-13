@@ -2043,7 +2043,7 @@ fn run_writes_the_run_information() {
         ["-ksp_atol", "1e-50", "-log_view", "log.txt"]
     );
     assert_eq!((run.processes, run.threads.count), (1, 1));
-    assert_eq!(run.voxstrata.version, "0.1.0");
+    assert_eq!(run.voxstrata.version, env!("CARGO_PKG_VERSION"));
     assert!(!run.voxstrata.commit.is_empty() && run.sbmlsim_core != "unknown");
     let summary = summary_json(&out);
     assert_eq!(

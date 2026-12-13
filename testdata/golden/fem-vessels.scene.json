@@ -1,0 +1,14 @@
+{
+  "version": "scene/1",
+  "dimension": 3,
+  "units": {"length": "um"},
+  "mesh": {
+    "format": "vessels",
+    "path": "../studies/vessels/Rectangle_quad_10",
+    "bounds_um": [[40000, -5000, -5000], [80000, 35000, 25000]],
+    "radius_cutoff_um": 4500,
+    "terminals": "beads",
+    "clip": true,
+    "size": {"wall_um": 4800.0, "interior_um": 24000.0, "bead_um": 6000.0}
+  }
+}

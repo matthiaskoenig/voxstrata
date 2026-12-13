@@ -8,7 +8,9 @@ and `study/1` (`schemas/scene-1.schema.json`, `schemas/polygons-1.schema.json` a
 (`schemas/result-5.schema.json`, its images' descriptions `schemas/image-info.schema.json`) and
 `voxel-summary/3` (`schemas/voxel-summary-3.schema.json`) of a run of the voxel engine (a scene of
 `mesh.format` `voxels`). slideviz writes `scene/1` and `polygons/1` against a copy of the schema,
-which its tests validate the files against. Unknown keys are errors in all of them.
+which its tests validate the files against. Unknown keys are errors in all of them. Readers
+outside this repository take the schemas, their types and golden stores from npm
+([The packages](#the-packages)).
 
 Units throughout: length um, time s, concentration mM, pressure Pa, permeability um^2,
 viscosity Pa*s, velocity um/s; porosity is dimensionless. What is integrated over the mesh takes
@@ -1333,3 +1335,58 @@ and whose cells had one field a phase.
   scene and the vessel set are read and checked, so a run that fails after that leaves neither
   behind, and it removes what it wrote of its own store (the properties of a perfusion whose
   transport failed, say); a run that fails before leaves them in place.
+
+## The packages
+
+Every release of voxstrata publishes the contracts to npm as two packages, for readers outside
+this repository (the viewer, other projects), and attaches the same tarballs with their sha256 to
+its GitHub release:
+
+| Package | What | Built by |
+|---|---|---|
+| `@voxstrata/contract` | the JSON schemas of `schemas/`, TypeScript types generated from them (one module per schema and an index), the format strings as constants (`RESULT_FEM = 'result/4'`, `RESULT_VOXEL = 'result/5'`, `SCENE = 'scene/1'`, ..., all in `FORMATS`), and the golden stores: small run directories written by the release's own `voxstrata`, `result/4` (`fem-2d-lobule`, `fem-3d-lobule`, `fem-vessels`) and `result/5` (`voxel-lobule`, `voxel-vessels`), with `manifest.json` (the voxstrata version and commit, the sbmlsim-core version, the formats, per case its study, formats and the sha256 of every file) | `scripts/contract/golden.sh`, `scripts/contract/pack-contract.sh` (`crates/contracts/npm`) |
+| `@voxstrata/wasm` | the [live API](#live-api) in browsers, workers and Node: `voxstrata.mjs` with its declarations, `pool.mjs` and `kernel-worker.mjs`, the built `voxstrata.wasm`, sbmlsim-core's compiler and its modules, the build record `artifacts.env` (version, commit, sbmlsim-core's revision), and the inputs of the live runs in `live/` (the slab scenes, the demo's study and its cell model), which must match the build that reads them | `scripts/wasm/build.sh`, `scripts/contract/pack-wasm.sh` (`wasm/js`) |
+
+The golden studies are `testdata/golden/*.study.json` (the cases in `cases.json`); they run on
+the CPU with fixed thread counts, so that a run does not depend on the number of cores it gets.
+The stores are not the same bytes from one build to the next: the run record of each holds its
+times, its phases and the host's name, so the sha256s of `manifest.json` are those of the
+release's own build. Each package is at most 20 MB packed, which the packing checks.
+
+**Versioning.** Both packages take voxstrata's version, in lockstep: the tag `v0.2.0` publishes
+`@voxstrata/contract@0.2.0` and `@voxstrata/wasm@0.2.0`, and the first prerelease before it,
+`v0.2.0-rc.1`, publishes `0.2.0-rc.1` under the npm dist-tag `next` (a release goes to
+`latest`). npm points `latest` at a package's first version too, so `0.2.0-rc.1` is `latest`
+until `v0.2.0` is out ([Releases](development.md#releases)). The format versions are
+data inside them (`manifest.json`, the constants), not their version: a format can stay while its
+writer changes. A format version change is breaking, so it bumps the minor while voxstrata is 0.x
+and the major from 1.0 ([Releases](development.md#releases)).
+
+**Consuming them.** Pin both exactly (no range), so a reader moves to a new contract only by a
+change of its own, with the integrity in its lockfile:
+
+```bash
+npm install --save-dev --save-exact @voxstrata/contract  # types, schemas, golden stores
+npm install --save-exact @voxstrata/wasm                 # the live runs' runtime asset
+```
+
+- Readers keep their own code and test it against the golden stores
+  (`@voxstrata/contract/golden/<case>/result.zarr`), and assert that the formats they read are
+  the `formats` of `@voxstrata/contract/manifest.json`, so a bump which changes a format fails
+  their tests until they move.
+- The types check what a reader assumes of a store's attributes: `import type { VoxelResultMeta }
+  from '@voxstrata/contract'`; each schema's other types are in a namespace named after its file
+  (`result5.GridMeta`).
+- A page serves the files of `@voxstrata/wasm` as they are (`voxstrata.wasm`,
+  `sbmlsim-core/*`, `live/*`; `artifacts.env` names their paths in the package) and imports
+  `@voxstrata/wasm` for the API.
+- A change of a reader that needs an unreleased change of voxstrata goes through a prerelease
+  (`v0.3.0-rc.1`), never a path or git dependency.
+
+**Their CI.** The job `contract` of `ci.yml` (`.github/workflows/packages.yml`) builds them on
+every pull request and push to `main` as `scripts/contract/build.sh` does: `schemas/` current, the
+golden stores of the release `voxstrata`, their JSON against the schemas
+(`crates/contracts/tests/golden.rs` with `VOXSTRATA_GOLDEN_DIR`), both packages packed with the
+type test and the packed `@voxstrata/wasm` run in Node, and uploads the tarballs as the artifact
+`packages`. `release.yml` builds the same on a tag and publishes them. The full
+`scripts/check.sh` runs the same steps locally (target/contract/packages).

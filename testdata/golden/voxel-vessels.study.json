@@ -1,0 +1,122 @@
+{
+  "version": "study/1",
+  "scene": "voxel-vessels.scene.json",
+  "fields": [
+    {
+      "id": "ged",
+      "diffusion": 300.0,
+      "decay": 0.0,
+      "source": 0.0,
+      "porosity": 0.15,
+      "advection": true,
+      "initial": 0.0,
+      "boundaries": [
+        {
+          "tag": "A_root",
+          "dirichlet": 0.5
+        },
+        {
+          "tag": "P_root",
+          "dirichlet": 0.5
+        }
+      ]
+    },
+    {
+      "id": "ged_bile",
+      "phase": "bile",
+      "diffusion": 300.0,
+      "decay": 0.0,
+      "source": 0.0,
+      "advection": true,
+      "initial": 0.0
+    }
+  ],
+  "perfusion": {
+    "viscosity": 0.0024,
+    "k_across": 2000.0,
+    "boundaries": [
+      {
+        "tag": "V_root",
+        "pressure": 540.4
+      }
+    ],
+    "terminal_conductance_total_um3_per_s_pa": {
+      "A": 77710000.0,
+      "P": 4467000000.0,
+      "V": 12750000000.0
+    }
+  },
+  "bile": {},
+  "time": {
+    "end": 60.0,
+    "dt": 0.25,
+    "adaptive": false,
+    "outputs": [0.0, 30.0, 60.0]
+  },
+  "cells": {
+    "model": "../models/gdeobdtpa_liver_bile.xml",
+    "solver": "batched",
+    "time_unit_s": 60.0,
+    "species": [
+      {
+        "species": "ged_ext",
+        "field": "ged"
+      },
+      {
+        "species": "ged_bi",
+        "field": "ged_bile"
+      }
+    ],
+    "volumes": {
+      "blood": "Vext",
+      "cells": "Vli",
+      "bile": "Vbi"
+    },
+    "parameters": [
+      {
+        "id": "f_metabolism",
+        "value": 1.0
+      }
+    ],
+    "split_step": 5.0,
+    "rtol": 0.0001,
+    "atol": 1e-09
+  },
+  "voxel": {
+    "precision": "single",
+    "regions": [
+      {
+        "id": "periportal",
+        "min_um": [16000, 6000, 6000],
+        "max_um": [24000, 14000, 14000]
+      },
+      {
+        "id": "pericentral",
+        "min_um": [0, 32500, 8000],
+        "max_um": [7000, 40500, 16000]
+      }
+    ],
+    "mri": {
+      "level": 1,
+      "field_t": 3.0,
+      "agents": [
+        {
+          "field": "ged",
+          "cell_species": "ged"
+        },
+        {
+          "field": "ged_bile"
+        }
+      ]
+    },
+    "images": [
+      {
+        "images": ["ged", "ged_bile", "cells.ged", "mri"],
+        "level": 1
+      },
+      {
+        "times": [0]
+      }
+    ]
+  }
+}

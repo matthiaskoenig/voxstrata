@@ -1146,14 +1146,15 @@ fn schemas_match_load() {
 
 /// The files of the example studies whose names `keep` accepts, sorted: every file under
 /// `testdata/studies` at any depth, but those of `m2_real_slide` and `m3_real_slide` (their scenes
-/// are written from slides outside the repository) and the inside of the zarr stores of the maps.
+/// are written from slides outside the repository), of `live` (the live demo's study, which its
+/// readers complete) and the inside of the zarr stores of the maps.
 fn example_files(keep: impl Fn(&str) -> bool) -> Vec<PathBuf> {
     fn walk(dir: &Path, keep: &dyn Fn(&str) -> bool, found: &mut Vec<PathBuf>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             let name = path.file_name().unwrap().to_str().unwrap();
             if path.is_dir() {
-                if !name.ends_with("_real_slide") && !name.ends_with(".zarr") {
+                if !name.ends_with("_real_slide") && !name.ends_with(".zarr") && name != "live" {
                     walk(&path, keep, found);
                 }
             } else if keep(name) {
@@ -1276,6 +1277,24 @@ fn lobule_3d_example_scenes_are_those_measured() {
             serde_json::from_str(&std::fs::read_to_string(dir.join(name)).unwrap()).unwrap();
         assert_eq!(found, expected, "{name}");
     }
+}
+
+/// The live demo's study, `testdata/studies/live/demo.study.json`, is a template: the viewer's live
+/// page and the tests of the browser build give it its end and output times and a scene of their
+/// own (its `scene.json` is not in the repository), and `@voxstrata/wasm` ships it as
+/// `live/demo.study.json`. With an end and output times it is valid by the schema.
+#[test]
+fn live_demo_study_is_valid_once_completed() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/studies/live/demo.study.json");
+    let mut doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert!(doc["time"].get("end").is_none(), "{}", doc["time"]);
+    assert!(doc["time"].get("outputs").is_none(), "{}", doc["time"]);
+    doc["time"]["end"] = serde_json::json!(60.0);
+    doc["time"]["outputs"] = serde_json::json!([0.0, 60.0]);
+    let schema = jsonschema::validator_for(&contracts::schema_study()).unwrap();
+    assert!(schema.is_valid(&doc), "live/demo.study.json");
 }
 
 /// The studies of the end-to-end runs on a real slide (`testdata/studies/m2_real_slide`,

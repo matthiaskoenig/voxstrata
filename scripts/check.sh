@@ -14,7 +14,8 @@
 #    (scripts/tests/proc_kill.sh), the CPUs of the tests in .config/nextest.toml
 #    (scripts/tests/nextest_config.py), no old name outside the records
 #    (scripts/rename/voxstrata.py --check), the lint of the workflows of CI (actionlint, with
-#    ShellCheck on their scripts), the tests of the Python scripts (pytest), the generated cell
+#    ShellCheck on their scripts), the tests of the Python scripts (pytest), the third-party
+#    notice of @voxstrata/wasm (scripts/licenses/notices.sh --check), the generated cell
 #    models against their generators (scripts/tests/bile_variant_current.sh,
 #    scripts/tests/release_only_variant_current.sh), Clippy
 #    and the dependencies of the voxel engine and of the lobule geometry, free of the finite
@@ -27,7 +28,7 @@
 #    the 2D one (quality_sweep_heavy_*: rings 1 to 4, 22 meshes) and the 3D meshes of more than
 #    10^5 tetrahedra (tests/volume.rs: the default one-lobule slab, a tall cylinder, rings 1, the
 #    specs at the edge of the contract), its tests beside each other, and the sweeps beside the
-#    steps 4 to 6;
+#    steps 4 to 7;
 # 4. the test of the scaling study's script (scripts/bench/test_scaling.sh, on stand-ins),
 #    ShellCheck and Ruff on the scripts and the strict build of the documentation (zensical, as
 #    the job docs of CI);
@@ -35,18 +36,24 @@
 #    docs/development.md): scripts/wasm/build.sh, the format and Clippy of its crates, the tests
 #    of wasm/host and, when the packages of wasm/js are installed (npm ci --prefix wasm/js), its
 #    type check and its Node tests;
-# 6. the viewer when its packages are installed (npm ci --prefix viewer): its lint, its type check
+# 6. the contract packages, as the job contract of CI (.github/workflows/packages.yml): the release
+#    build of voxstrata and scripts/contract/build.sh into target/contract (schemas/ current, the
+#    golden stores against the schemas, @voxstrata/contract with its type test, with the browser
+#    build of 5 @voxstrata/wasm and its packed test in Node, the tests of the packing scripts on
+#    the golden stores); it needs Node and npm;
+# 7. the viewer when its packages are installed (npm ci --prefix viewer): its lint, its type check
 #    and its unit and end-to-end tests (Playwright's Chromium: cd viewer && npx playwright install
-#    chromium), among them those against stores of the release build of voxstrata and those of
-#    the live page on the browser build of 5, and its timing gates (the Playwright project perf,
-#    on the machine's GPU where it has one; not in CI).
+#    chromium), among them those against stores of the release build of voxstrata of 6 and those
+#    of the live page on the browser build of 5, and its timing gates (the Playwright project
+#    perf, on the machine's GPU where it has one; not in CI).
 #
 # Usage: scripts/check.sh [--fast | --ci]
 #   --ci: only what the job check of CI runs, as it runs it (1, the profile ci with the doctests
 #   and the API docs, debug builds with line tables only, 4 test threads).
 #   --fast: see above.
 # It needs uv (uvx runs actionlint, ShellCheck, pytest, Ruff and zensical at pinned versions or
-# their latest) and the native-check dependencies.
+# their latest), cargo-about at the version scripts/licenses/notices.sh pins (it names the install
+# command) and the native-check dependencies.
 # Every step runs through `run_sim` of scripts/lib/proc.sh: on the CPUs PROC_CPUS (default 0-9)
 # at nice 10, with a wall-clock limit, and no process left behind when the script ends. nextest
 # runs on as many test threads as PROC_CPUS has CPUs (4 with --ci; TEST_THREADS overrides it), each
@@ -140,6 +147,9 @@ fi
 step "workflow lint" uvx --from actionlint-py==1.7.12.25 --with shellcheck-py==0.11.0.1 \
   actionlint .github/workflows/*.yml
 step "script tests" uvx --with numpy --with matplotlib pytest -q scripts/tests
+# The third-party notice of @voxstrata/wasm: the hand entries against their pins, and every crate
+# of the browser build within the allowed licenses with a license text of its own.
+step "third-party notices" bash scripts/licenses/notices.sh --check
 # The generated cell models (the bile variant of the gadoxetate model, the release-only variant
 # of the SPT model) are their generators' output.
 step "generated cell model" bash scripts/tests/bile_variant_current.sh
@@ -233,11 +243,16 @@ elif [[ "$CI_ONLY" == 0 ]]; then
     echo "==> browser build skipped: no deps/install/wasi or no wasi-sdk at $WASI_SDK_PATH"
   fi
 
+  # The contract packages, as the job contract of CI: with the browser build above also
+  # @voxstrata/wasm, else build.sh says it skipped it.
+  step "release build of voxstrata" cargo build --release --locked -p voxstrata
+  step contract bash scripts/contract/build.sh "${CARGO_TARGET_DIR:-target}/release/voxstrata" \
+    target/contract
+
   if [[ -d viewer/node_modules ]]; then
     # zarr_source_matches_voxstrata_run and renders_a_voxstrata_run read stores of
-    # target/release/voxstrata, which the job viewer of CI lacks; e2e/live.spec.ts bundles the
-    # browser build of 5 (the job wasm of CI runs it); the timing gates are local only.
-    step "release build of voxstrata" cargo build --release --locked -p voxstrata
+    # target/release/voxstrata (built above), which the job viewer of CI lacks; e2e/live.spec.ts
+    # bundles the browser build of 5 (the job wasm of CI runs it); the timing gates are local only.
     step "lint of the viewer" npm run lint --prefix viewer
     step "type check of the viewer" npm run typecheck --prefix viewer
     step "viewer tests" env HWLOC_COMPONENTS=-gl npm test --prefix viewer
