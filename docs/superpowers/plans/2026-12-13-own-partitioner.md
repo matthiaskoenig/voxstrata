@@ -226,6 +226,49 @@ The changes:
   - `docs(results): the multilevel partitioner with tries against PT-Scotch`.
 - **Stop condition:** if the gate still fails, commit everything with the failing rows, report DONE_WITH_CONCERNS, and do not start Task 5. The controller then takes the results to the user, and does not start another algorithm round on its own. Also report the partition time if it is more than 2 times PT-Scotch's on the largest mesh.
 
+### Task 4d: The gate on solve time, shared-point balance, and speed (user decision)
+
+Added 2026-12-13 after Task 4c failed on 3 of 20 rows. The user approved a new gate (the spec's "Amended 2026-12-13" paragraph under "Measuring before switching").
+
+**Files:**
+- Modify:
+  - `crates/mesh/src/lib.rs` (shared-point balance on the distribution);
+  - `crates/partition/src/{bisect,fm,coarsen,lib}.rs` (speed);
+  - `crates/partition/tests/partition.rs`;
+  - `crates/mesh/examples/partition_compare.rs`;
+  - `docs/results/2026-12-13-own-partitioner.md`;
+  - docs that describe the distribution.
+
+**Interfaces:**
+- Consumes: Task 4c's partitioner and measurement.
+- Produces: the same `partition` signature, with `DEFAULT_BALANCE` 1.01 and the name `voxstrata-multilevel`.
+
+The changes:
+- **Shared points.** The mesh distribution balances the ownership of shared points with `DMPlexSetPartitionBalance(dm, PETSC_TRUE)` (bind it in `crates/petsc` if it is missing), set before every distribution whatever the partitioner. Measure the owned imbalance with it, for ours and PT-Scotch.
+- **Speed.** Two changes:
+  - An FM pass ends after `max(25, n / 100)` consecutive moves that do not lower the best cut of the pass, with `n` the vertices of the level, and rolls back to its best prefix as today.
+  - The four tries run only while the set to bisect has more than `max(2000, cells / 64)` cells. Smaller sets take seed 0 only.
+  - Target: the partition time on process 0 is at most 3 times PT-Scotch's on every mesh at every P. The gate reports it and does not decide on it.
+- **The vessels' slower solve.** Task 4c's single run had ours 19 % slower on the vessels at 8 processes. Repeat the short runs 3 times each, with the median, to separate noise from a real cost. If the cost is real, find its cause before Task 5: halo imbalance, the shared points, or the ordering of a process's cells. Fix it in the partitioner or the distribution, and report it.
+- **PT-Scotch's range.** Measure PT-Scotch over 5 random states per mesh and P: 5 consecutive partitionings in one process without the reset, from the same starting state each time the example runs. Record the smallest and the largest halo total.
+
+**The gate, on all four meshes:**
+- the short-run solve time at 8 processes, the median of 3, is at most 1.05 times PT-Scotch's median;
+- the halo total at every P is at most PT-Scotch's largest over its 5 states;
+- the cells per part stay within `ceil(1.01 * cells / parts)`.
+
+Report every other column.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `distribution_balances_shared_points` (mesh, on 3 processes): the partition-balance flag is set on the DM before distribution. Use a `Mesh` accessor or a PETSc query to check it.
+  - `fm_pass_ends_early` (partition, a crate-private test hook): on the 40^3 grid, a pass makes at most `max(25, n / 100)` moves past its best.
+  - Re-pin the partition pins, with the reason in the commit message.
+- [ ] **Step 2: Implement** the three changes. Run `cargo nextest run -p partition -p mesh -p petsc` and the fast check on hu-gpu. Expected: all pass.
+- [ ] **Step 3: Measure** the four meshes at P = 2, 4, 8, 16 and 32 with PT-Scotch's range and the partition times. Then run the short runs, 3 each per partitioner at 8 processes. Investigate the vessels if their median is still slower.
+- [ ] **Step 4: Update** `docs/results/2026-12-13-own-partitioner.md` with the final table, the gate verdict under the new gate, and the earlier rounds as history.
+- [ ] **Step 5: Commit** by topic: the balance, the speed, the measurement, the docs.
+- **Stop condition:** if the gate fails, commit everything with the failing rows, report DONE_WITH_CONCERNS, and do not start Task 5.
+
 ### Task 5: PT-Scotch leaves the build
 
 **Files:**

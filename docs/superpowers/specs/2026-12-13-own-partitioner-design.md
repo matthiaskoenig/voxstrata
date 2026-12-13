@@ -80,6 +80,19 @@ meshes, at 2, 4, 8, 16 and 32 parts. Measure:
 Put the table in the PR. The switch lands if the halo total is within 10 % of PT-Scotch's and
 the imbalance within its bound. If it is not, add a multilevel coarsening step to the FM.
 
+**Amended 2026-12-13 (user decision, after three rounds).** PT-Scotch's own halo total varies by
+up to 13 % with its random state, more than the 10 % margin, and the owned imbalance depends on
+which process PETSc gives each shared vertex, not on the cells. The switch now lands if, on all
+four meshes:
+
+- the solve time of the short run at 8 processes (median of 3 runs each) is within 5 % of
+  PT-Scotch's;
+- the halo total at 2, 4, 8, 16 and 32 parts is within PT-Scotch's own range: at most the largest
+  halo total of PT-Scotch over several of its random states;
+- the cells per part stay within the balance bound.
+
+The owned and halo imbalance and the time to partition are reported, not gated.
+
 ## Left to the builder
 
 - The FM pass count and the gain bucket structure.
