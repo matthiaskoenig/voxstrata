@@ -168,6 +168,7 @@ const isShown = (name: string) => chosen.value.find((s) => s.name === name)
           @focusin="pointed = total.name"
         >
           <input
+            :name="`total-${total.name}`"
             type="checkbox"
             :checked="isShown(total.name) !== undefined"
             :disabled="full && isShown(total.name) === undefined"

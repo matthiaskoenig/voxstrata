@@ -891,7 +891,13 @@ onBeforeUnmount(() => {
 <template>
   <div class="voxel-viewer">
     <nav class="bar">
-      <input v-model="url" type="url" placeholder="URL of a result.zarr" aria-label="store URL" />
+      <input
+        v-model="url"
+        name="store-url"
+        type="url"
+        placeholder="URL of a result.zarr"
+        aria-label="store URL"
+      />
       <button type="button" @click="openUrl">Open</button>
       <button type="button" @click="openFolder">Open folder</button>
       <button type="button" :disabled="metas.length === 0" @click="addPanel">Add panel</button>
@@ -992,7 +998,7 @@ onBeforeUnmount(() => {
     </div>
     <RunRecordDialog :open="about" :records="aboutStores" @close="about = false" />
     <section v-if="totals && totals.series.length > 0" class="totals">
-      <select v-model="series" aria-label="time course">
+      <select v-model="series" name="time-course" aria-label="time course">
         <option v-for="s in totals.series" :key="s.name" :value="s.name">{{ s.name }}</option>
       </select>
       <svg

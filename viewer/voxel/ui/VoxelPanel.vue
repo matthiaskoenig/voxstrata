@@ -204,6 +204,7 @@ onBeforeUnmount(() => {
         <div class="group" role="group" aria-label="view">
           <select
             v-if="storeNames.length > 1"
+            name="store"
             :value="panel.store"
             aria-label="store"
             @change="change({ store: Number(($event.target as HTMLSelectElement).value) })"
@@ -211,12 +212,13 @@ onBeforeUnmount(() => {
             <option v-for="(name, i) in storeNames" :key="i" :value="i">{{ name }}</option>
           </select>
           <span class="together">
-            <select :value="panel.image" aria-label="image" @change="onImage">
+            <select name="image" :value="panel.image" aria-label="image" @change="onImage">
               <option v-for="name in images" :key="name" :value="name">{{ name }}</option>
             </select>
             <ImageInfo :name="panel.image" :info="image?.info" />
           </span>
           <select
+            name="view"
             :value="panel.view"
             aria-label="view"
             @change="change({ view: ($event.target as HTMLSelectElement).value as PanelViewMode })"
@@ -227,6 +229,7 @@ onBeforeUnmount(() => {
           </select>
           <span class="together">
             <select
+              name="axis"
               :value="panel.axis"
               aria-label="axis"
               @change="
@@ -238,6 +241,7 @@ onBeforeUnmount(() => {
               <option :value="2">z</option>
             </select>
             <input
+              name="plane"
               class="plane"
               type="range"
               aria-label="plane position"
@@ -257,6 +261,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="group" role="group" aria-label="colour">
           <select
+            name="colormap"
             :value="panel.colormap"
             aria-label="colormap"
             @change="
@@ -267,6 +272,7 @@ onBeforeUnmount(() => {
           </select>
           <label class="log">
             <input
+              name="log"
               type="checkbox"
               :checked="range.log"
               @change="
@@ -279,6 +285,7 @@ onBeforeUnmount(() => {
           </label>
           <input
             v-if="panel.view === 'iso'"
+            name="iso"
             class="iso"
             :value="isoLevels.map((v) => formatNumber(v)).join(', ')"
             aria-label="iso values"
@@ -289,6 +296,7 @@ onBeforeUnmount(() => {
         <div class="group" role="group" aria-label="layers">
           <select
             v-if="panel.view === 'slice' && pressures.length > 0"
+            name="lines"
             :value="panel.lines ?? ''"
             aria-label="lines"
             title="iso-lines of a pressure on the slice"
@@ -304,6 +312,7 @@ onBeforeUnmount(() => {
               "
             >
               <input
+                name="flow-lines"
                 type="checkbox"
                 aria-label="flow lines"
                 :disabled="!hasVelocity"
@@ -317,6 +326,7 @@ onBeforeUnmount(() => {
               :title="hasVelocity ? 'arrows of the velocity' : 'no velocity in this store'"
             >
               <input
+                name="flow-arrows"
                 type="checkbox"
                 aria-label="arrows"
                 :disabled="!hasVelocity"
@@ -328,6 +338,7 @@ onBeforeUnmount(() => {
           </span>
           <label v-if="panel.view !== 'slice'" title="cut away what lies before the slice plane">
             <input
+              name="cut"
               type="checkbox"
               aria-label="cut"
               :checked="panel.cut === true"
@@ -338,6 +349,7 @@ onBeforeUnmount(() => {
           <span class="together">
             <select
               v-if="panel.view !== 'slice'"
+              name="vessels"
               :value="vesselStyle"
               aria-label="vessels"
               :disabled="vesselPieces === 0"
@@ -356,6 +368,7 @@ onBeforeUnmount(() => {
             </select>
             <select
               v-if="vesselsDrawn"
+              name="vessel-colour"
               :value="panel.vesselColour ?? 'lumen'"
               aria-label="vessel colour"
               title="the vessels' colour: their lumen concentration of the image (where the store has it), or their tree"

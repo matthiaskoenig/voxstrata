@@ -127,6 +127,7 @@ function onClick(event: MouseEvent): void {
       <h2 :id="titleId">About this run</h2>
       <select
         v-if="records.length > 1"
+        name="record-store"
         :value="chosen"
         aria-label="store of the record"
         @change="onChoose"
