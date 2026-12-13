@@ -86,13 +86,16 @@ def test_the_archive_holds_the_stores_the_manifest_and_the_licenses(tmp_path):
     assert archive == out / f"voxstrata-showcase-{VERSION}.tar"
     with tarfile.open(archive) as tar:
         infos = tar.getmembers()
-    assert [m.name for m in infos] == [
-        "manifest.json",
-        "LICENSE",
-        "LICENSE-DATA",
-        *(f"{name}.result.zarr.tar" for name in NAMES),
-    ]
+    assert [m.name for m in infos] == sorted(
+        [
+            "manifest.json",
+            "LICENSE",
+            "LICENSE-DATA",
+            *(f"{n}.result.zarr.tar" for n in NAMES),
+        ]
+    )
     assert all(m.mtime == 0 and m.uid == 0 and m.gid == 0 for m in infos)
+    assert all(m.mode == 0o644 for m in infos)
     files = members(archive)
     assert files["LICENSE"] == (ROOT / "LICENSE").read_bytes()
     assert (
@@ -118,6 +121,10 @@ def test_the_archive_holds_the_stores_the_manifest_and_the_licenses(tmp_path):
             inner = {m.name: m for m in tar.getmembers()}
         assert "result.zarr/zarr.json" in inner and "result.zarr/c/0" in inner
         assert all(m.mtime == 0 and m.uid == 0 for m in inner.values())
+        # The modes normalized, whatever the umask of the run.
+        assert all(
+            m.mode & 0o022 == 0 and m.mode & 0o444 == 0o444 for m in inner.values()
+        )
     formats = {store["name"]: store["format"] for store in manifest["stores"]}
     assert formats == {
         "lobule-2d": "result/4",
@@ -130,7 +137,10 @@ def test_the_archive_holds_the_stores_the_manifest_and_the_licenses(tmp_path):
 def test_two_runs_give_the_same_bytes(tmp_path):
     stores = runs(tmp_path)
     archives = []
-    for out in (tmp_path / "a", tmp_path / "b"):
+    for out, umask in ((tmp_path / "a", 0o022), (tmp_path / "b", 0o002)):
+        # The second store's files group-writable, as another umask leaves them.
+        for path in stores.rglob("*"):
+            path.chmod((0o777 if path.is_dir() else 0o666) & ~umask)
         result = run(VERSION, COMMIT, str(stores), str(out))
         assert result.returncode == 0, result.stdout + result.stderr
         archives.append(Path(result.stdout.splitlines()[-1]).read_bytes())

@@ -11,7 +11,8 @@
 # - LICENSE-DATA (scripts/release/showcase-LICENSE-DATA): the stores' CC BY-SA 4.0, with the
 #   attribution of the models they are simulated with.
 #
-# Every tar is deterministic: its entries sorted by name, mtime 0, uid and gid 0.
+# Every tar is deterministic: its entries sorted by name (bytewise), mtime 0, uid and gid 0, the
+# modes normalized (a+rX, u+w, go-w).
 #
 # Usage: scripts/release/showcase.sh <version> <commit> <runs dir> <out dir>
 #   <version>: X.Y.Z or X.Y.Z-rc.N; <commit>: the release's commit (40 hex digits).
@@ -34,7 +35,8 @@ for name in "${NAMES[@]}"; do
   [[ -f "$RUNS/$name/result.zarr/zarr.json" ]] ||
     { echo "$RUNS/$name/result.zarr: missing (no store of the run $name)" >&2; exit 2; }
 done
-TAR=(tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --format=gnu)
+TAR=(tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner "--mode=a+rX,u+w,go-w"
+  --format=gnu)
 
 PACK="$(mktemp -d "${TMPDIR:-/tmp}/showcase.XXXXXXXX")"
 trap 'rm -rf "$PACK"' EXIT
@@ -82,8 +84,8 @@ PY
 cat "$PACK/manifest.json"
 mkdir -p "$OUT"
 archive="$OUT/voxstrata-showcase-$VERSION.tar"
-"${TAR[@]}" -cf "$archive.part" -C "$PACK" manifest.json LICENSE LICENSE-DATA \
-  "${NAMES[@]/%/.result.zarr.tar}"
+mapfile -t entries < <(cd "$PACK" && printf '%s\n' * | LC_ALL=C sort)
+"${TAR[@]}" -cf "$archive.part" -C "$PACK" "${entries[@]}"
 mv "$archive.part" "$archive"
 echo "voxstrata-showcase-$VERSION.tar: $(wc -c <"$archive") bytes"
 echo "$archive"
