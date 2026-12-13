@@ -70,8 +70,8 @@ holds a binary; native builds are built from source and not distributed.
 | Artifact | Licenses | Notices | Sources |
 | --- | --- | --- | --- |
 | `voxstrata-contract-<version>.tgz`, npm `@voxstrata/contract` | MIT (the types and schemas) and CC BY-SA 4.0 (the golden stores, simulated with the models above) | `LICENSE`, `LICENSE-DATA` (the attribution of the models) | the repository at the tag |
-| `voxstrata-wasm-<version>.tgz`, npm `@voxstrata/wasm` | MIT AND BSD-2-Clause AND BSD-3-Clause AND LGPL-3.0-or-later AND Apache-2.0 AND Zlib AND CC-BY-SA-4.0 (its `license`): voxstrata's MIT, the crates and C libraries in `voxstrata.wasm`, sbmlsim-core's modules, the cell model `live/spt_liver_cell.xml` | `LICENSE`; `LICENSE-THIRD-PARTY`, generated (below); `GPL-3.0.txt` and `LGPL-3.0.txt` (Mmg's license) | the repository at the tag; `voxstrata-sources-<version>.tar` for Mmg |
-| `voxstrata-showcase-<version>.tar` | CC BY-SA 4.0: the stores of the example studies derive from the models above | the models' attribution above | the repository at the tag (the studies, `scripts/examples`) |
+| `voxstrata-wasm-<version>.tgz`, npm `@voxstrata/wasm` | MIT AND Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND CC-BY-SA-4.0 AND CC0-1.0 AND LGPL-3.0-or-later AND Unicode-3.0 AND Zlib (its `license`, every license its notice names): voxstrata's MIT, the crates and C libraries in `voxstrata.wasm`, the crates of sbmlsim-core's modules, the cell model `live/spt_liver_cell.xml` | `LICENSE`; `LICENSE-THIRD-PARTY`, generated (below); `GPL-3.0.txt` and `LGPL-3.0.txt` (Mmg's license) | the repository at the tag; `voxstrata-sources-<version>.tar` for Mmg |
+| `voxstrata-showcase-<version>.tar` | CC BY-SA 4.0: the stores of the example studies derive from the models above; MIT: its `manifest.json` | `LICENSE`, `LICENSE-DATA` (the models' attribution), which `manifest.json` names (`scripts/release/showcase.sh`) | the repository at the tag (the studies, `scripts/examples`) |
 | `voxstrata-sources-<version>.tar` | LGPL-3.0-or-later (Mmg's source), MIT (voxstrata's scripts and patches) | `GPL-3.0.txt`, `LGPL-3.0.txt`, `README` | itself |
 
 `LICENSE-THIRD-PARTY` of `@voxstrata/wasm` is generated for each build by
@@ -90,8 +90,9 @@ committed). Its parts:
    of preference: of an expression with a choice the first which meets it is used (MIT for
    `MIT OR Apache-2.0`). A crate whose license falls outside the set fails the notice, and so the
    build of the package and CI. So does a crate without a license text of its own, unless
-   `about.toml` clarifies where its text is (the files of its package, of its repository at the
-   commit of its release, or of this repository for voxstrata's own crates);
+   `about.toml` clarifies where its text is (the files of its package or of its git checkout, or
+   a text of `scripts/licenses/texts`, vendored from its repository at the commit of its release,
+   for crates whose package has none);
 2. the hand entries of `scripts/licenses/hand-entries.toml`, what cargo-about cannot see, each
    with its version (held to its pin in `deps/versions.env` or `rust-toolchain.toml` by
    `notices.sh --check`), license, source and verbatim texts (`scripts/licenses/texts`): PETSc
@@ -100,11 +101,19 @@ committed). Its parts:
    BSD-3-Clause, dlmalloc CC0-1.0) and compiler-rt (Apache-2.0 WITH LLVM-exception) of wasi-sdk,
    and the Rust standard library (its MIT option). None of sbmlsim-core's C libraries is linked:
    `voxstrata.wasm` holds its crates `sbmlsim-abi`, `sbmlsim-mathlib` and `sbmlsim-sensitivity`
-   only, not SUNDIALS or SuiteSparse.
+   only, not SUNDIALS or SuiteSparse;
+3. the Rust crates of sbmlsim-core's `compiler.wasm` (the crate `sbmlsim-wasm` with its default
+   features) and `mathlib.wasm` (`sbmlsim-mathlib`) in `sbmlsim-core/`, for
+   `wasm32-unknown-unknown`, from the checkout of sbmlsim-core the crates of part 1 come from,
+   which must be `SBMLSIM_CORE_KERNEL_REV`, the revision of those modules: the same listing, gate
+   and texts as part 1. `sbmlsim-fit` and `sbmlsim-petab` declare the LGPL-2.1-or-later of the
+   engine of `sbmlsim-host`, which only their feature `native` links; `compiler.wasm` builds them
+   without it, so `about.toml` clarifies them as MIT.
 
-Its preamble covers sbmlsim-core's modules in `sbmlsim-core/` (sbmlsim-core's `THIRD_PARTY.md` at
-its revision has their notices) and the cell model of `live/` (CC BY-SA 4.0, with its
-attribution).
+Its preamble names the package's license expression, every license the notice names: the
+`license` of `wasm/js/package.json` must be exactly those (`notices.sh` fails otherwise), and the
+cell model of `live/` (CC BY-SA 4.0, with its attribution). `notices.sh` works offline: cargo-about
+runs with `--frozen`, and cargo fetches only what its cache lacks.
 
 Mmg is linked statically into `voxstrata.wasm`. The LGPL lets a recipient build `voxstrata.wasm`
 again with another or a modified Mmg and use it in place of the package's: the notice names the
