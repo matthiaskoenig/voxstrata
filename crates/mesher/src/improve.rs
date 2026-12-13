@@ -401,6 +401,8 @@ impl Work<'_> {
         self.of.push(Vec::new());
         insert(&mut self.of[m as usize], s);
         insert(&mut self.of[m as usize], t);
+        // An edge between two area tags is an interface, frozen, so both triangles have one tag.
+        debug_assert_eq!(self.tags[s], self.tags[t]);
         let tag = self.tags[s];
         self.triangles[s] = new[0];
         self.triangles[t] = new[2];
@@ -447,10 +449,7 @@ impl Work<'_> {
     fn split_pass(&mut self) -> bool {
         let mut changed = false;
         for [a, b] in self.edges() {
-            if !self.edge_frozen(a, b)
-                && self.ratio(self.point(a), self.point(b)) > LONG
-                && self.split(a, b)
-            {
+            if self.ratio(self.point(a), self.point(b)) > LONG && self.split(a, b) {
                 changed = true;
             }
         }
@@ -649,29 +648,41 @@ mod tests {
         Size::new(&spec, &domain).unwrap()
     }
 
-    /// A mesh of one area whose boundary `ring` (by vertex) is one tagged edge.
-    fn tagged_mesh(vertices: Vec<[f64; 2]>, triangles: Vec<[u32; 3]>, ring: &[u32]) -> TaggedMesh {
+    /// A mesh with the area tags `a` (0) and `b` (1) and the edge tag `cut` (2): `triangle_tags`
+    /// of the triangles, and the tagged edges along the closed `ring` (by vertex) and `inner`.
+    fn mesh_of(
+        vertices: Vec<[f64; 2]>,
+        triangles: Vec<[u32; 3]>,
+        triangle_tags: Vec<u16>,
+        ring: &[u32],
+        inner: &[[u32; 2]],
+    ) -> TaggedMesh {
         let tag = |name: &str, dim| MeshTag {
             name: name.to_string(),
             value: 1,
             dim,
         };
         let edges: Vec<[u32; 2]> = (0..ring.len())
-            .map(|i| {
-                let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
-                [a.min(b), a.max(b)]
-            })
+            .map(|i| [ring[i], ring[(i + 1) % ring.len()]])
+            .chain(inner.iter().copied())
+            .map(|[a, b]| [a.min(b), a.max(b)])
             .collect();
         let mesh = TaggedMesh {
-            tags: vec![tag("a", 2), tag("cut", 1)],
+            tags: vec![tag("a", 2), tag("b", 2), tag("cut", 1)],
             vertices,
-            triangle_tags: vec![0; triangles.len()],
             triangles,
-            edge_tags: vec![1; edges.len()],
+            triangle_tags,
+            edge_tags: vec![2; edges.len()],
             edges,
         };
         mesh.validate().unwrap();
         mesh
+    }
+
+    /// A mesh of the area `a` whose boundary `ring` (by vertex) is one tagged edge.
+    fn tagged_mesh(vertices: Vec<[f64; 2]>, triangles: Vec<[u32; 3]>, ring: &[u32]) -> TaggedMesh {
+        let tags = vec![0; triangles.len()];
+        mesh_of(vertices, triangles, tags, ring, &[])
     }
 
     /// Every edge of the triangles of `mesh`, sorted.
@@ -713,10 +724,9 @@ mod tests {
         let triangles = mesh.triangles.iter().map(|t| {
             triangle_score(t.map(|v| mesh.vertices[v as usize])).unwrap_or(f64::NEG_INFINITY)
         });
-        let edges = edges(mesh).into_iter().map(|e| {
-            let r = ratio(mesh, size, e);
-            (r / 0.4).min(2.0 / r)
-        });
+        let edges = edges(mesh)
+            .into_iter()
+            .map(|e| ratio_score(ratio(mesh, size, e)));
         triangles.chain(edges).fold(f64::INFINITY, f64::min)
     }
 
@@ -813,23 +823,30 @@ mod tests {
 
     #[test]
     fn frozen_edges_are_never_split() {
-        // A triangle with the boundary edge of 3 um from (0, 0) to (3, 0) and a free vertex
-        // inside, whose free edges to the ends of that edge are longer than `LONG`.
-        let vertices = vec![[0.0, 0.0], [3.0, 0.0], [1.5, 1.5], [1.5, 0.5]];
-        let triangles = vec![[0, 1, 3], [1, 2, 3], [2, 0, 3]];
-        let before = tagged_mesh(vertices, triangles, &[0, 1, 2]);
+        // A rhombus with the inner edge of 3 um from (0, 0) to (3, 0) between its two triangles:
+        // first a tagged edge inside one area, then the interface between two areas. Were the
+        // edge free, its split would be accepted (its four triangles score 1.06).
+        let vertices = vec![[0.0, 0.0], [3.0, 0.0], [1.5, 1.2], [1.5, -1.2]];
+        let triangles = vec![[0, 1, 2], [1, 0, 3]];
+        let ring = [0, 3, 1, 2];
         let size = unit_size();
-        let mut mesh = before.clone();
-        improve(&mut mesh, &size);
-        mesh.validate().unwrap();
-        assert!(same_boundary(&before, &mesh));
-        // No vertex on the edge between its ends.
-        let on_edge = mesh
-            .vertices
-            .iter()
-            .filter(|v| v[1].abs() < 1e-12 && (0.0..=3.0).contains(&v[0]))
-            .count();
-        assert_eq!(on_edge, 2);
+        for before in [
+            mesh_of(
+                vertices.clone(),
+                triangles.clone(),
+                vec![0, 0],
+                &ring,
+                &[[0, 1]],
+            ),
+            mesh_of(vertices.clone(), triangles.clone(), vec![0, 1], &ring, &[]),
+        ] {
+            let mut mesh = before.clone();
+            improve(&mut mesh, &size);
+            mesh.validate().unwrap();
+            assert!(same_boundary(&before, &mesh));
+            assert_eq!(mesh.vertices, before.vertices);
+            assert!(edges(&mesh).contains(&[0, 1]));
+        }
     }
 
     #[test]
@@ -898,6 +915,7 @@ mod tests {
         assert_eq!(first.triangles, second.triangles);
         assert_eq!(first.triangle_tags, second.triangle_tags);
         assert_eq!(first.edges, second.edges);
+        assert!(same_boundary(&input, &first));
         // The acceptance rule lets no element drop below the bounds or below where the worst
         // started.
         let (before, after) = (worst(&input, &size), worst(&first, &size));
