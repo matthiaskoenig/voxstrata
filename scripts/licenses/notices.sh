@@ -21,7 +21,7 @@
 # - a crate's license falls outside the allowed set of about.toml, a crate has no license text of
 #   its own, or a clarification of about.toml no longer applies;
 # - a module's crates hold sbmlsim-core's engine (sbmlsim-csolvers, sbmlsim-host, sbmlsim-batch),
-#   which voids the MIT clarification of sbmlsim-fit and sbmlsim-petab;
+#   whose C libraries (SUNDIALS, AMD) the notice has no entry for;
 # - the crates' sbmlsim-core is not SBMLSIM_CORE_KERNEL_REV, or its Rust toolchain is not ours;
 # - the license of wasm/js/package.json is not an AND of exactly the licenses the notice names.
 # Exit 2 on usage errors, and without cargo, rustc or cargo-about at its pinned version.

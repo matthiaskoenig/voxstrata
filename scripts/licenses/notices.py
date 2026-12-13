@@ -42,7 +42,7 @@ Exit 1, naming what fails, when:
   fall back to its scan of the crate (a changed file, a new version);
 - the crates' sbmlsim-core is not SBMLSIM_CORE_KERNEL_REV, or its Rust toolchain not ours;
 - the crates of a module hold sbmlsim-core's engine (sbmlsim-csolvers, sbmlsim-host or
-  sbmlsim-batch), which voids the MIT clarification of sbmlsim-fit and sbmlsim-petab;
+  sbmlsim-batch), whose C libraries (SUNDIALS, AMD) the notice has no entry for;
 - the `license` of wasm/js/package.json is not an AND of exactly the licenses the notice names;
 - the preamble names a model which scripts/licenses/models.txt does not hold.
 Exit 2 on usage errors, and without cargo, rustc, or cargo-about at its pinned version (the
@@ -410,15 +410,15 @@ def about(manifest: Path, target: str, *args: str) -> str:
         return out.read_text()
 
 
-# sbmlsim-core's engine and what links it: SUNDIALS and SuiteSparse's KLU (LGPL-2.1-or-later) in
-# sbmlsim-csolvers. about.toml clarifies sbmlsim-fit and sbmlsim-petab as MIT on the ground that
-# none of these is in a module (their optional feature `native` pulls them in).
+# sbmlsim-core's engine and what links it: the C libraries SUNDIALS and AMD of SuiteSparse
+# (BSD-3-Clause) in sbmlsim-csolvers. No module holds them (the optional feature `native` of
+# sbmlsim-fit and sbmlsim-petab pulls them in), so the notice has no hand entry for them.
 ENGINE = ("sbmlsim-csolvers", "sbmlsim-host", "sbmlsim-batch")
 
 
 def check_engine(listing: dict, module: str) -> None:
-    """Fails when the crates of `module` hold sbmlsim-core's engine: the MIT clarification of
-    sbmlsim-fit and sbmlsim-petab in about.toml then no longer holds."""
+    """Fails when the crates of `module` hold sbmlsim-core's engine: its C libraries would then
+    be in the module without an entry of the notice."""
     found = sorted(
         f"{c['package']['name']} {c['package']['version']}"
         for c in listing["crates"]
@@ -427,8 +427,8 @@ def check_engine(listing: dict, module: str) -> None:
     if found:
         raise Failed(
             f"the crates of {module} hold {', '.join(found)}, sbmlsim-core's engine (SUNDIALS "
-            "and KLU, LGPL-2.1-or-later): the MIT clarification of sbmlsim-fit and sbmlsim-petab "
-            "in about.toml is no longer valid"
+            "and AMD, C libraries under BSD-3-Clause): the notice has no entry for them "
+            "(scripts/licenses/hand-entries.toml)"
         )
 
 

@@ -119,13 +119,14 @@ license = "BSD-3-Clause"
 checksum = "1b833c5114356c1ddd22db04a7745ac338f6ee0d8edf75ca54cf4525d9325166"
 
 # The crates of sbmlsim-core in compiler.wasm (sbmlsim-wasm with its default features), each
-# without a license file of its own: LICENSE of the repository. sbmlsim-fit and sbmlsim-petab
-# declare MIT AND BSD-3-Clause AND LGPL-2.1-or-later, the license of the engine of sbmlsim-host
-# (SUNDIALS and SuiteSparse's KLU of sbmlsim-csolvers), which only their optional feature `native`
-# links; compiler.wasm builds them without it (cargo tree of sbmlsim-wasm has no sbmlsim-host,
-# sbmlsim-batch or sbmlsim-csolvers on any target), so their code in it is sbmlsim-core's, MIT.
-# check_engine of scripts/licenses/notices.sh guards this: it fails when the crates of any module
-# (voxstrata.wasm, compiler.wasm, mathlib.wasm) hold one of those three.
+# without a license file of its own: LICENSE of the repository. Every crate of sbmlsim-core
+# declares MIT since its release 0.87.0. The engine of sbmlsim-host (SUNDIALS and AMD of
+# SuiteSparse, C libraries under BSD-3-Clause, in sbmlsim-csolvers) is linked only by the optional
+# feature `native` of sbmlsim-fit and sbmlsim-petab; compiler.wasm builds them without it (cargo
+# tree of sbmlsim-wasm has no sbmlsim-host, sbmlsim-batch or sbmlsim-csolvers on any target), so
+# their code in it is sbmlsim-core's, MIT. check_engine of scripts/licenses/notices.sh guards this:
+# it fails when the crates of any module (voxstrata.wasm, compiler.wasm, mathlib.wasm) hold one of
+# those three, whose C libraries the notice has no entry for.
 
 [sbmlsim-chaos.clarify]
 license = "MIT"

@@ -5,7 +5,7 @@ voxstrata is built from source: a Rust workspace against PETSc, PT-Scotch, Mmg a
 
 ## Requirements
 
-- **Rust**: the toolchain of `rust-toolchain.toml` (1.100.0; rustup installs it on the first
+- **Rust**: the toolchain of `rust-toolchain.toml` (1.100.1; rustup installs it on the first
   `cargo` call in the repository), and [cargo-nextest](https://nexte.st) 0.9.145 or later for
   the tests (`cargo install cargo-nextest --locked`), and
   [cargo-about](https://github.com/EmbarkStudios/cargo-about) for the check of the third-party

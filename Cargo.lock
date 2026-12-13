@@ -10,7 +10,6 @@ checksum = "0fca89247609239eeb6915e6991111866b92d7b31025e69302bbf430cc4d2c38"
 dependencies = [
  "cfg-if",
  "const-random",
- "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "serde",
@@ -1963,6 +1962,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
 
 [[package]]
+name = "roxmltree"
+version = "0.21.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "rstar"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2025,8 +2033,8 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-abi"
-version = "0.80.0"
-source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.80.0#d9554afb4cbfcb7e54f2a70e29a6f40abf0e39c1"
+version = "0.87.0"
+source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.87.0#4ac85262db54a6ec1878e6e32ce3cc52cbceeebc"
 dependencies = [
  "sbmlsim-sensitivity",
  "serde",
@@ -2035,10 +2043,10 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-c"
-version = "0.80.0"
-source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.80.0#d9554afb4cbfcb7e54f2a70e29a6f40abf0e39c1"
+version = "0.87.0"
+source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.87.0#4ac85262db54a6ec1878e6e32ce3cc52cbceeebc"
 dependencies = [
- "libloading 0.8.9",
+ "libloading 0.9.1",
  "num-bigint 0.4.8",
  "num-integer",
  "num-rational",
@@ -2055,8 +2063,8 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-codegen"
-version = "0.80.0"
-source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.80.0#d9554afb4cbfcb7e54f2a70e29a6f40abf0e39c1"
+version = "0.87.0"
+source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.87.0#4ac85262db54a6ec1878e6e32ce3cc52cbceeebc"
 dependencies = [
  "sbmlsim-abi",
  "sbmlsim-ir",
@@ -2065,16 +2073,17 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-csolvers"
-version = "0.80.0"
-source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.80.0#d9554afb4cbfcb7e54f2a70e29a6f40abf0e39c1"
+version = "0.87.0"
+source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.87.0#4ac85262db54a6ec1878e6e32ce3cc52cbceeebc"
 dependencies = [
  "cc",
+ "sbmlsim-sparse-lu",
 ]
 
 [[package]]
 name = "sbmlsim-engine"
-version = "0.80.0"
-source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.80.0#d9554afb4cbfcb7e54f2a70e29a6f40abf0e39c1"
+version = "0.87.0"
+source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.87.0#4ac85262db54a6ec1878e6e32ce3cc52cbceeebc"
 dependencies = [
  "rand_pcg",
  "sbmlsim-abi",
@@ -2083,8 +2092,8 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-ir"
-version = "0.80.0"
-source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.80.0#d9554afb4cbfcb7e54f2a70e29a6f40abf0e39c1"
+version = "0.87.0"
+source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.87.0#4ac85262db54a6ec1878e6e32ce3cc52cbceeebc"
 dependencies = [
  "libm",
  "sbmlsim-abi",
@@ -2099,25 +2108,25 @@ dependencies = [
 
 [[package]]
 name = "sbmlsim-mathlib"
-version = "0.80.0"
-source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.80.0#d9554afb4cbfcb7e54f2a70e29a6f40abf0e39c1"
+version = "0.87.0"
+source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.87.0#4ac85262db54a6ec1878e6e32ce3cc52cbceeebc"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "sbmlsim-sbml"
-version = "0.80.0"
-source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.80.0#d9554afb4cbfcb7e54f2a70e29a6f40abf0e39c1"
+version = "0.87.0"
+source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.87.0#4ac85262db54a6ec1878e6e32ce3cc52cbceeebc"
 dependencies = [
- "roxmltree",
+ "roxmltree 0.21.3",
  "thiserror",
 ]
 
 [[package]]
 name = "sbmlsim-sensitivity"
-version = "0.80.0"
-source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.80.0#d9554afb4cbfcb7e54f2a70e29a6f40abf0e39c1"
+version = "0.87.0"
+source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.87.0#4ac85262db54a6ec1878e6e32ce3cc52cbceeebc"
 dependencies = [
  "libm",
  "sbmlsim-mathlib",
@@ -2125,14 +2134,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sbmlsim-sparse-lu"
+version = "0.87.0"
+source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.87.0#4ac85262db54a6ec1878e6e32ce3cc52cbceeebc"
+
+[[package]]
 name = "sbmlsim-structural"
-version = "0.80.0"
-source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.80.0#d9554afb4cbfcb7e54f2a70e29a6f40abf0e39c1"
+version = "0.87.0"
+source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.87.0#4ac85262db54a6ec1878e6e32ce3cc52cbceeebc"
 
 [[package]]
 name = "sbmlsim-units"
-version = "0.80.0"
-source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.80.0#d9554afb4cbfcb7e54f2a70e29a6f40abf0e39c1"
+version = "0.87.0"
+source = "git+https://github.com/matthiaskoenig/sbmlsim-core?tag=v0.87.0#4ac85262db54a6ec1878e6e32ce3cc52cbceeebc"
 dependencies = [
  "libm",
  "thiserror",
@@ -2365,7 +2379,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys",
@@ -2537,7 +2551,7 @@ dependencies = [
  "lobules",
  "log",
  "rayon",
- "roxmltree",
+ "roxmltree 0.20.0",
  "sbmlsim-abi",
  "sbmlsim-c",
  "sbmlsim-engine",

@@ -13,7 +13,7 @@
 #
 # None of sbmlsim-core's C libraries is linked: voxstrata.wasm compiles only its crates
 # sbmlsim-abi, sbmlsim-mathlib and sbmlsim-sensitivity (Rust; their notices are in the crate part),
-# not sbmlsim-csolvers with SUNDIALS and SuiteSparse (KLU).
+# not sbmlsim-csolvers with SUNDIALS and AMD of SuiteSparse.
 
 [[entry]]
 name = "PETSc"
@@ -103,7 +103,7 @@ libclang_rt.builtins.a, linked statically."""
 
 [[entry]]
 name = "Rust standard library"
-version = "1.100.0"
+version = "1.100.1"
 pin = "rust-toolchain.toml:toolchain.channel"
 license = "(MIT OR Apache-2.0) AND Unicode-3.0 AND Apache-2.0 WITH LLVM-exception"
 uses = ["MIT", "Unicode-3.0", "Apache-2.0 WITH LLVM-exception"]

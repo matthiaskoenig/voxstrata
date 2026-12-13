@@ -402,8 +402,9 @@ time. The site carries the store of this run:
 [the viewer's page of the vessel tree example](viewer/vessels/index.html) opens it on SI at 300 s,
 the block cut across z through 12 of the terminal beads
 ([The vessel tree example](viewer.md#the-vessel-tree-example)). The published store
-(voxstrata 0.1.0 at `308f3c983990`) and the figures above (at `5cc006e87da3`, the same values) use
-sbmlsim-core 0.80.0, with the original study and all seven output times through 300 s.
+(voxstrata 0.1.0 at `8293b4878a64`, sbmlsim-core 0.87.0) and the figures above (at `5cc006e87da3`,
+sbmlsim-core 0.80.0) have the same values, with the original study and all seven output times
+through 300 s.
 
 The study takes a fixed step of 0.5 s and a `linear_rtol` of 1e-4, both measured rather than
 assumed: a step of 0.1 s pays for more steps than it saves in recovered ones, 0.25 s recovers

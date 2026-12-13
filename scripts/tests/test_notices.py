@@ -234,8 +234,8 @@ def test_a_module_with_sbmlsim_cores_engine_fails(engine):
         notices.check_engine(listing, "compiler.wasm")
     assert str(failed.value) == (
         f"the crates of compiler.wasm hold {engine} 0.80.0, sbmlsim-core's engine (SUNDIALS and "
-        "KLU, LGPL-2.1-or-later): the MIT clarification of sbmlsim-fit and sbmlsim-petab in "
-        "about.toml is no longer valid"
+        "AMD, C libraries under BSD-3-Clause): the notice has no entry for them "
+        "(scripts/licenses/hand-entries.toml)"
     )
     notices.check_engine({"crates": listing["crates"][::2]}, "compiler.wasm")
 
@@ -259,7 +259,7 @@ def test_the_wasm_build_with_sbmlsim_cores_engine_fails(tmp_path):
         "the crates of voxstrata.wasm hold sbmlsim-host 0.1.0, sbmlsim-core's engine"
         in result.stderr
     )
-    assert "about.toml is no longer valid" in result.stderr
+    assert "the notice has no entry for them" in result.stderr
 
 
 def between(text: str, start: str, end: str | None = None) -> str:
