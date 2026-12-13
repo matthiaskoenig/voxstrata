@@ -106,7 +106,9 @@ reaching 5 um inward.
    corner of angle \(t\) have angles of at most \(t\) there). The lobules of any valid scene
    (tested over rings 0 to 4, wall sizes 2 to 20 um, jitter 0 to 0.25), polygonized circles and
    pixel steps of masks with pixels of at least \(h_\min / 4\) are such inputs; the real-slide
-   fields are measured in the [milestone 4 meshing results](../results/2026-11-m4-meshing.md).
+   fields are measured in the [milestone 4 meshing results](../results/2026-11-m4-meshing.md)
+   (with Mmg), and this mesher against Mmg's in the
+   [results of our 2D mesher](../results/2026-12-13-own-mesher-2d.md).
 
 ## Ideal lobules
 
