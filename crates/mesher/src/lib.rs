@@ -161,12 +161,12 @@ pub enum MesherError {
     Petsc(#[from] petsc::Error),
 }
 
-/// [`triangulate`], [`adapt`] (on `PETSC_COMM_SELF`), a local improvement of the elements which
-/// Mmg leaves near the quality bounds (smoothing, edge collapses and flips of free vertices and
-/// edges, each applied only if it improves the worst of the elements it changes, so the worst
-/// element never gets worse; the boundary, the interfaces and the tagged edges stay) and the
-/// [`Quality`] of the result against `size`. Calls no collective on a larger communicator: run
-/// it on one process.
+/// [`triangulate`], [`adapt`] (on `PETSC_COMM_SELF`), a local improvement of the result (splits
+/// and collapses of the free edges too long or too short for the size, then smoothing,
+/// collapses and flips around the elements near the quality bounds, each applied only if the
+/// worst of the elements it changes gets no worse or stays within the bounds; the boundary, the
+/// interfaces and the tagged edges stay) and the [`Quality`] of the result against `size`. Calls
+/// no collective on a larger communicator: run it on one process.
 ///
 /// Guaranteed for any input it accepts: every triangle has the area tag of the polygon it lies
 /// in, the triangles of an area cover its polygons exactly (the boundary and the interfaces keep
