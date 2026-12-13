@@ -164,10 +164,11 @@ pub enum MesherError {
 
 /// [`triangulate`], then [`improve`], then the [`Quality`] of the result against `size`: our own
 /// size-driven Delaunay refinement followed by a local improvement (splits and collapses of the
-/// free edges too long or too short for the size, then smoothing, collapses and flips around the
-/// elements near the quality bounds, each applied only if the worst of the elements it changes
-/// gets no worse or stays within the bounds; the boundary, the interfaces and the tagged edges
-/// stay). Plain Rust: it needs no PETSc and calls no collective.
+/// free edges too long or too short for the size, a smoothing of every free vertex, then
+/// smoothing, collapses and flips around the elements near the quality bounds, each applied only
+/// if the worst of the elements it changes gets no worse or stays within the bounds; the
+/// boundary, the interfaces and the tagged edges stay). Plain Rust: it needs no PETSc and calls
+/// no collective.
 ///
 /// Guaranteed for any input it accepts: every triangle has the area tag of the polygon it lies
 /// in, the triangles of an area cover its polygons exactly (the boundary and the interfaces keep

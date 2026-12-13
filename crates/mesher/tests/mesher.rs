@@ -1049,7 +1049,24 @@ fn fixture_mesh_is_stable() {
 }
 
 /// The hash of the fixture's mesh (x86_64 Linux).
-const FIXTURE_HASH: u64 = 0x2d822f7d275db75f;
+const FIXTURE_HASH: u64 = 0x8e7e6a266712446f;
+
+/// The vertices of the fixture's mesh by Mmg (`main`'s `generate`: its triangulation, `adapt`
+/// and its improvement), measured once on hu-gpu (x86_64 Linux, the native PETSc builds of
+/// `main` at b548952e) before Mmg left the 2D mesher.
+const FIXTURE_MMG_VERTICES: usize = 567;
+
+#[test]
+fn fixture_density_matches_mmg() {
+    // Our mesh of the fixture is no denser than Mmg's (within 5 %) and as well shaped.
+    let (_, q) = mesh(&fixture());
+    assert!(
+        q.vertices as f64 <= 1.05 * FIXTURE_MMG_VERTICES as f64,
+        "{} vertices, Mmg {FIXTURE_MMG_VERTICES}",
+        q.vertices
+    );
+    assert!(q.mean_sicn >= 0.92, "mean SICN {}", q.mean_sicn);
+}
 
 #[test]
 fn perturbed_shared_border_is_an_error() {

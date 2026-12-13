@@ -418,8 +418,12 @@ impl Size {
             return field;
         };
         // The gap points by distance, until none can give less: every cap is at least
-        // `gap_min` (the slack keeps a point whose distance rounds differently).
+        // `gap_min` (the slack keeps a point whose distance rounds differently). Where even
+        // `gap_min` is no less, no point is visited at all.
         let mut best = field;
+        if self.gap_min > best * (1.0 + 1e-12) {
+            return best;
+        }
         for (g, d2) in gaps.nearest_neighbor_iter_with_distance_2(x) {
             if self.gap_min + GRADING * d2.sqrt() > best * (1.0 + 1e-12) {
                 break;
