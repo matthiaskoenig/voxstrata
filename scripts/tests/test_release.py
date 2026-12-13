@@ -279,7 +279,7 @@ def cut_with_stubs(repo, stubs, version, **env):
         # The test harness, not cut.sh, resets SIGINT and SIGTERM to their defaults in the
         # subprocess of cut.sh, as a terminal starts it: a shell ignores SIGINT in the commands
         # it starts in the background (nohup ... &, some CI runners), and bash cannot trap a
-        # signal ignored when it starts. cut.sh itself is unchanged.
+        # signal ignored when it starts.
         preexec_fn=default_signals,
     )
 
