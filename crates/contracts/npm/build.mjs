@@ -8,7 +8,7 @@
 //   with additionalProperties false (a key the schema does not name is a type error), its root
 //   type named by the schema's title;
 // - index.d.ts: every root type by name, every module as a namespace named by its stem in camel
-//   case (`result5.FieldRuntime`; the schemas share the names of some definitions, so the modules
+//   case (`result5.BatchRuntime`; the schemas share the names of some definitions, so the modules
 //   are not re-exported flat), and the format constants;
 // - index.js: the format constants, each the `const` of its schema's property `version` or
 //   `contract`, and FORMATS, all of them.

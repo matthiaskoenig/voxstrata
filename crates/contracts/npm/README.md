@@ -30,7 +30,7 @@ The constants are the format strings, each typed as its literal:
 | `SCENE` | `scene/1` | `Scene` | `scene-1.schema.json` |
 | `STUDY` | `study/1` | `Study` | `study-1.schema.json` |
 | `POLYGONS` | `polygons/1` | `FeatureCollection` | `polygons-1.schema.json` |
-| `VOXEL_SUMMARY` | `voxel-summary/2` | `VoxelSummary` | `voxel-summary-2.schema.json` |
+| `VOXEL_SUMMARY` | `voxel-summary/3` | `VoxelSummary` | `voxel-summary-3.schema.json` |
 
 `FORMATS` holds all of them. `Summary` (the FEM run's `summary.json`) and `ImageInfo` (the
 attributes of an image of a store) have no format string of their own. Each schema's other types

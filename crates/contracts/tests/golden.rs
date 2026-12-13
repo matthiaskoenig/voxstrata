@@ -23,7 +23,7 @@ const RESULT_4_RUN: &str = include_str!("../../../schemas/result-4-run.schema.js
 const RESULT_5: &str = include_str!("../../../schemas/result-5.schema.json");
 const IMAGE_INFO: &str = include_str!("../../../schemas/image-info.schema.json");
 const SUMMARY: &str = include_str!("../../../schemas/summary.schema.json");
-const VOXEL_SUMMARY: &str = include_str!("../../../schemas/voxel-summary-2.schema.json");
+const VOXEL_SUMMARY: &str = include_str!("../../../schemas/voxel-summary-3.schema.json");
 
 /// The root key of a store written before the rename to voxstrata.
 const OLD_KEY: &str = "slidesim"; // voxstrata-rename: keep
@@ -76,7 +76,7 @@ fn store_format(dir: &Path) -> Result<String, String> {
 /// Checks the run directory `dir` of a golden case against the schemas: with the key `voxstrata`
 /// in the root attributes of `result.zarr` a voxel store (its value against `result/5`, each image
 /// of `fields/` and `properties/` its attribute `voxstrata` against the image info, `summary.json`
-/// against `voxel-summary/2`), else a store of the finite elements (the root attributes against
+/// against `voxel-summary/3`), else a store of the finite elements (the root attributes against
 /// `result/4`, those of the group `run` against its run record, `summary.json` against the
 /// summary). Every way the store breaks them is reported, each naming its document.
 fn validate_case(dir: &Path) -> Result<(), Vec<String>> {

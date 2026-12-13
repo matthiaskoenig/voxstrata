@@ -60,7 +60,7 @@ const voxelOld: typeof RESULT_VOXEL = 'result/3'; // voxstrata-rename: keep
 const fem: typeof RESULT_FEM = 'result/4';
 // @ts-expect-error: an older FEM format is not RESULT_FEM
 const femOld: typeof RESULT_FEM = 'result/2'; // voxstrata-rename: keep
-const others: ['scene/1', 'study/1', 'polygons/1', 'voxel-summary/2'] = [
+const others: ['scene/1', 'study/1', 'polygons/1', 'voxel-summary/3'] = [
   SCENE,
   STUDY,
   POLYGONS,
