@@ -217,6 +217,7 @@ function toggleTag(name: string, on: boolean): void {
       <div class="chips">
         <span v-for="(l, index) in chips" :key="l.key" class="chip" :data-layer="l.key"
           ><select
+            name="variable"
             class="chip-select"
             :value="l.key"
             :aria-label="`Variable of panel ${String(index + 1)}`"
@@ -323,11 +324,12 @@ function toggleTag(name: string, on: boolean): void {
       <span class="label">Lines</span>
       <div class="checks">
         <label v-if="!voxel" class="check">
-          <input v-model="edges" type="checkbox" />
+          <input v-model="edges" name="edges" type="checkbox" />
           <span>Edges</span>
         </label>
         <label v-for="name in tagNames" :key="name" class="check">
           <input
+            :name="`line-${name}`"
             type="checkbox"
             :checked="tags.includes(name)"
             @change="toggleTag(name, ($event.target as HTMLInputElement).checked)"
@@ -337,12 +339,12 @@ function toggleTag(name: string, on: boolean): void {
         </label>
         <template v-if="flow">
           <label class="check">
-            <input v-model="plines" type="checkbox" />
+            <input v-model="plines" name="pressure-lines" type="checkbox" />
             <span class="swatch swatch-pressure"></span>
             <span>Pressure lines</span>
           </label>
           <label class="check">
-            <input v-model="arrows" type="checkbox" />
+            <input v-model="arrows" name="flow-arrows" type="checkbox" />
             <span>Flow arrows</span>
           </label>
         </template>
@@ -358,6 +360,7 @@ function toggleTag(name: string, on: boolean): void {
       <div class="checks">
         <label v-for="tree in trees" :key="tree.name" class="check" :data-tree="tree.name">
           <input
+            :name="`tree-${tree.name}`"
             type="checkbox"
             :checked="treesShown.includes(tree.name)"
             @change="
@@ -370,7 +373,7 @@ function toggleTag(name: string, on: boolean): void {
           <span>{{ tree.label }}</span>
         </label>
         <label class="check" title="The trees beyond the mesh's box too">
-          <input v-model="wholeTrees" type="checkbox" />
+          <input v-model="wholeTrees" name="whole-trees" type="checkbox" />
           <span>Whole trees</span>
         </label>
       </div>
@@ -382,6 +385,7 @@ function toggleTag(name: string, on: boolean): void {
         <span class="slider-body">
           <input
             v-model.number="opacity"
+            name="tissue-opacity"
             type="range"
             min="0"
             max="1"
@@ -396,6 +400,7 @@ function toggleTag(name: string, on: boolean): void {
         <span class="slider-body">
           <input
             v-model.number="vesselOpacity"
+            name="vessels-opacity"
             type="range"
             min="0"
             max="1"
@@ -410,6 +415,7 @@ function toggleTag(name: string, on: boolean): void {
         <span class="slider-body">
           <input
             v-model.number="aop"
+            name="arrows-opacity"
             type="range"
             min="0"
             max="1"
@@ -431,7 +437,7 @@ function toggleTag(name: string, on: boolean): void {
         <span class="label">Slide</span>
         <div class="checks">
           <label class="check">
-            <input v-model="slideOn" type="checkbox" aria-label="Show the slide" />
+            <input v-model="slideOn" name="slide" type="checkbox" aria-label="Show the slide" />
             <span>Show</span>
           </label>
           <span class="slide-name" :title="slideName">{{ slideName }}</span>
@@ -445,6 +451,7 @@ function toggleTag(name: string, on: boolean): void {
         <span class="slider-body">
           <input
             v-model.number="brightness"
+            name="brightness"
             type="range"
             min="-0.5"
             max="0.5"
@@ -460,6 +467,7 @@ function toggleTag(name: string, on: boolean): void {
         <span class="slider-body">
           <input
             v-model.number="contrast"
+            name="contrast"
             type="range"
             min="0"
             max="3"
@@ -475,6 +483,7 @@ function toggleTag(name: string, on: boolean): void {
         <span class="slider-body">
           <input
             v-model.number="slideOpacity"
+            name="slide-opacity"
             type="range"
             min="0"
             max="1"

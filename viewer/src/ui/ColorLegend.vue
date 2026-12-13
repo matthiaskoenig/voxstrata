@@ -311,10 +311,11 @@ function commit(): void {
       </h2>
       <ImageInfo v-if="info !== undefined" :name="label" :info="info ?? undefined" />
       <label class="log" :title="`The colours of ${label} in the logarithm of its values`">
-        <input v-model="log" type="checkbox" :aria-label="`Log scale of ${label}`" />log
+        <input v-model="log" name="log" type="checkbox" :aria-label="`Log scale of ${label}`" />log
       </label>
       <select
         v-model="colormap"
+        name="colormap"
         class="input colormap"
         :aria-label="`Colormap of ${label}`"
         title="Colormap"
@@ -376,6 +377,7 @@ function commit(): void {
     <p v-if="averaged" class="note">Averaged to the vertices for {{ averaged }}</p>
     <div class="range-body">
       <select
+        name="range-mode"
         class="input mode"
         :value="rangeMode"
         :aria-label="`Range of ${label}`"
@@ -386,6 +388,7 @@ function commit(): void {
       </select>
       <input
         v-model="loText"
+        name="range-min"
         class="input number"
         type="number"
         step="any"
@@ -399,6 +402,7 @@ function commit(): void {
       />
       <input
         v-model="hiText"
+        name="range-max"
         class="input number"
         type="number"
         step="any"
@@ -416,6 +420,7 @@ function commit(): void {
       <input
         v-for="(t, k) in isoTexts"
         :key="k"
+        :name="`iso-level-${String(k + 1)}`"
         class="input number"
         type="number"
         step="any"
