@@ -160,7 +160,8 @@ pub struct Mesh {
 /// included, where the rows of a field leave them out) and the size of its halo: the vertices it
 /// exchanges with other processes in a scatter of a vector (to and from its local vector), those
 /// it has as ghosts and receives, and those it owns and sends, once to each process which has
-/// them as ghosts.
+/// them as ghosts. Then two totals over the processes: the ghost vertices of the finest level,
+/// and the edge cut of the partition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Partition {
     /// See [`Mesh::partitioner`].
@@ -169,6 +170,12 @@ pub struct Partition {
     pub owned_vertices: [usize; 2],
     /// `[fewest, most]` vertices of the finest level in the halo of a process.
     pub halo_vertices: [usize; 2],
+    /// The ghost vertices of the finest level, summed over the processes.
+    pub ghost_vertices: usize,
+    /// The faces of the coarse level whose two cells are on different processes: the edges of
+    /// the coarse dual graph the partition cuts. Without overlap, such a face is on both
+    /// processes and a ghost on exactly one of them; every other face is on one process only.
+    pub edge_cut: usize,
 }
 
 impl Partition {
@@ -373,16 +380,28 @@ impl Mesh {
             .filter_map(|v| degrees.get(v as usize))
             .sum();
         let sent = usize::try_from(sent).expect("degrees are counts");
+        let coarse = &self.levels[0];
+        let faces = coarse.height_stratum(1)?;
+        let cut = (coarse.ghost_points()?.iter())
+            .filter(|p| faces.contains(p))
+            .count();
         let comm = finest.comm();
+        let count =
+            |n: usize| petsc::sys::PetscInt::try_from(n).expect("a count of points of a DM");
         let range = |n: usize| -> Result<[usize; 2], MeshError> {
-            let n = petsc::sys::PetscInt::try_from(n).expect("a count of points of a DM");
+            let n = count(n);
             let [fewest, most] = [-comm.max_int(-n)?, comm.max_int(n)?];
             Ok([fewest, most].map(|n| usize::try_from(n).expect("a count")))
+        };
+        let total = |n: usize| -> Result<usize, MeshError> {
+            Ok(usize::try_from(comm.sum_int(count(n))?).expect("a count"))
         };
         Ok(Partition {
             partitioner: self.partitioner.clone(),
             owned_vertices: range(vertices.len() - ghosts)?,
             halo_vertices: range(ghosts + sent)?,
+            ghost_vertices: total(ghosts)?,
+            edge_cut: total(cut)?,
         })
     }
 

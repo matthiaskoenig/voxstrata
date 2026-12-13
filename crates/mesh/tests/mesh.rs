@@ -239,17 +239,6 @@ fn dimension_mismatch_is_error() {
     );
 }
 
-/// The edge cut of the distributed mesh `dm` (distributed without overlap): the number of interior
-/// faces whose two cells are owned by different processes, over all processes. Without overlap,
-/// such a face is on both processes and is a ghost on exactly one of them; every other face is
-/// on one process only. Collective.
-fn edge_cut(dm: &Dm) -> i32 {
-    let faces = dm.height_stratum(1).unwrap();
-    let ghosts = dm.ghost_points().unwrap();
-    let cut = ghosts.iter().filter(|p| faces.contains(p)).count();
-    dm.comm().sum_int(cut as i32).unwrap()
-}
-
 /// The number of cells this process owns.
 fn owned_cells(dm: &Dm) -> usize {
     let numbers = dm.cell_numbering().unwrap();
@@ -270,7 +259,8 @@ fn partition_is_compact() {
         })
         .unwrap();
     let (dm, dm_simple) = (mesh.finest(), simple.finest());
-    let (cut, cut_simple) = (edge_cut(dm), edge_cut(dm_simple));
+    let cut = mesh.partition().unwrap().edge_cut;
+    let cut_simple = simple.partition().unwrap().edge_cut;
     let ranks = p.comm().size();
     if p.comm().rank() == 0 {
         println!("edge cut on {ranks} processes: default {cut}, simple {cut_simple}");
@@ -321,7 +311,8 @@ fn owned_and_ghosts(dm: &Dm) -> [usize; 2] {
 /// fewest and the most vertices of the finest level a process owns and has in its halo (the
 /// ghosts it receives and the owned vertices it sends, once per process which has them as ghosts),
 /// and their ratios: on one process all its vertices and no halo, ratios 1; on two the same halo
-/// on both, every ghost vertex of either.
+/// on both, every ghost vertex of either. Over all processes, the ghost vertices and the edge cut
+/// of the coarse level: none on one process, some on several.
 #[test]
 fn partition_reports_partitioner_and_imbalance() {
     let p = Petsc::init(&[]).unwrap();
@@ -339,6 +330,7 @@ fn partition_reports_partitioner_and_imbalance() {
     let all_ghosts = comm.sum_int(ghosts as i32).unwrap() as usize;
     assert_eq!(partition.partitioner, mesh.partitioner());
     assert_eq!(partition.owned_vertices, range(owned));
+    assert_eq!(partition.ghost_vertices, all_ghosts);
     assert!(
         partition.owned_vertices[0] > 0,
         "every process owns vertices"
@@ -349,8 +341,10 @@ fn partition_reports_partitioner_and_imbalance() {
         1 => {
             assert_eq!(partition.halo_vertices, [0, 0]);
             assert_eq!(partition.imbalance(), [Some(1.0), Some(1.0)]);
+            assert_eq!(partition.edge_cut, 0);
         }
         size => {
+            assert!(partition.edge_cut > 0, "the processes share faces");
             if size == 2 {
                 assert_eq!(partition.halo_vertices, [all_ghosts; 2]);
             }

@@ -1446,6 +1446,7 @@ dependencies = [
  "mesher",
  "partition",
  "petsc",
+ "serde_json",
  "test-support",
  "thiserror",
  "vessels",
