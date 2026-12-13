@@ -18,7 +18,11 @@ against the Mmg mesher that ships on `main`, before Mmg leaves the 2D mesher.
   the lobule into 6040 triangles where the native build made 6006. The refinement now decides by
   dot products against literal constants, lengths are correctly rounded square roots, and the
   remaining arc tangents, sines and cosines come from the pure Rust `libm` crate. The bounds are
-  unchanged and the meshes change slightly. Its rows are the final mesher.
+  unchanged and the meshes change slightly. Its rows are the final mesher. The jitter of the
+  veins, which the 3D lobules share, keeps the platform's sine and cosine: with the `libm` crate
+  there, the 3D mesher failed on the edge spec of seed 1 at a height of 40 um (a boundary face
+  10.8 um off the outer surface), which meshes with the platform's values. Every scene measured
+  here has no jitter.
 
 Measured on hu-gpu: AMD EPYC 7763, 2 x 64 cores, 2 TB, shared with other users. The load average was
 between 1 and 33 during the runs of tasks 3 and 3b (1 to 3 during their final speed run) and between

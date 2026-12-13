@@ -43,9 +43,11 @@ type P = [f64; 2];
 /// of the veins stays the one of the lattice, and adjacent corners stay at least `R / 4` apart.
 const MAX_JITTER: f64 = 0.25;
 
-/// By a correctly rounded square root, not `hypot`: the geometry of the lobules uses no function
-/// of the platform's libm, which the native and the browser build round differently (the sines,
-/// cosines and arc tangents are libm's, a pure Rust one).
+/// By a correctly rounded square root, not `hypot`: the 2D geometry of the lobules uses no
+/// function of the platform's libm, which the native and the browser build round differently (the
+/// sines, cosines and arc tangents of the holes are libm's, a pure Rust one). The jitter of the
+/// veins is the exception: `cells`, which the 3D lobules share, takes the platform's sine and
+/// cosine, so that the 3D meshes stay those of Mmg's tested inputs.
 fn distance(a: P, b: P) -> f64 {
     let d = [b[0] - a[0], b[1] - a[1]];
     (d[0] * d[0] + d[1] * d[1]).sqrt()
@@ -192,11 +194,13 @@ pub(crate) fn cells(spec: &LobuleSpec, random: &mut Random) -> Result<Cells, Lob
     let positions: Vec<P> = lattice
         .iter()
         .map(|&(q, r, _)| {
+            // The platform's sine and cosine (see `distance`): a jittered scene can differ in the
+            // last bits between the native and the browser build.
             let rho = spec.jitter * radius * random.uniform().sqrt();
             let angle = TAU * random.uniform();
             [
-                radius * (3f64.sqrt() * (q as f64 + 0.5 * r as f64)) + rho * libm::cos(angle),
-                radius * (1.5 * r as f64) + rho * libm::sin(angle),
+                radius * (3f64.sqrt() * (q as f64 + 0.5 * r as f64)) + rho * angle.cos(),
+                radius * (1.5 * r as f64) + rho * angle.sin(),
             ]
         })
         .collect();

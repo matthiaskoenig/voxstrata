@@ -719,7 +719,8 @@ and improvement) and `FIXTURE_HASH_3D` (tetrahedra, Mmg's mmg3d and mmg3dls). Th
 on neither the PETSc nor the Mmg build, nor on the platform's libm: the 2D mesher and the 2D
 lobules' geometry use correctly rounded arithmetic and take their few sines, cosines and arc
 tangents from the `libm` crate, so the browser build meshes alike (`wasm_meshes_2d_as_native` of
-`wasm/host/tests/agreement.rs`). The 3D hash depends on the Mmg build and the C compiler and libm
+`wasm/host/tests/agreement.rs`; the jitter of the veins, shared with 3D, still takes the
+platform's sine and cosine). The 3D hash depends on the Mmg build and the C compiler and libm
 it runs with, so a green leg means the 3D meshes of that image are bit for bit the stored ones.
 Both legs run them in the test step; whether the images agree with each other and with a local
 build is known only from that run.
