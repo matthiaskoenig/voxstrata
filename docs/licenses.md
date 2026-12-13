@@ -102,9 +102,10 @@ committed). Its parts:
    library (its MIT option), with the notices of its own in-tree files and crates (hashbrown,
    compiler_builtins, rustc-demangle, cfg-if, libc and wasip1 for `wasm32-wasip1`, dlmalloc for
    `wasm32-unknown-unknown`, among those of all its targets): the toolchain's
-   `COPYRIGHT-library.html` as text and the license texts it names, vendored from `share/doc/rust`
-   of the toolchain of `rust-toolchain.toml` (`notices.sh --vendor-rust-notices`; `--check` fails
-   when they are not that toolchain's). None of sbmlsim-core's C libraries is linked:
+   `COPYRIGHT-library.html` and the license texts it names, vendored byte for byte from
+   `share/doc/rust` of the toolchain of `rust-toolchain.toml` (`notices.sh --vendor-rust-notices`;
+   `--check` fails when they are not that toolchain's bytes), the HTML converted to plain text
+   when the notice is written. None of sbmlsim-core's C libraries is linked:
    `voxstrata.wasm` holds its crates `sbmlsim-abi`, `sbmlsim-mathlib` and `sbmlsim-sensitivity`
    only, not SUNDIALS or SuiteSparse;
 3. the Rust crates of sbmlsim-core's `compiler.wasm` (the crate `sbmlsim-wasm` with its default

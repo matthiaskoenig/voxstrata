@@ -13,7 +13,8 @@ The notice is the preamble (scripts/licenses/preamble.txt), then:
    as cargo resolves them for wasm32-wasip1 with the default features (those of
    scripts/wasm/build.sh);
 2. the hand entries of scripts/licenses/hand-entries.toml in their order, each with its texts of
-   scripts/licenses/texts verbatim;
+   scripts/licenses/texts verbatim (an HTML text, the Rust standard library's
+   COPYRIGHT-library.html, converted to plain text);
 3. cargo-about's rendering of the crates of sbmlsim-core's compiler.wasm (sbmlsim-wasm with its
    default features) and mathlib.wasm (sbmlsim-mathlib), for wasm32-unknown-unknown, from the
    checkout of sbmlsim-core which the wasm build's crates come from (which must be
@@ -71,12 +72,13 @@ USAGE = (
     "usage: scripts/licenses/notices.sh <out file> | --check | --cargo-about-version"
     " | --vendor-rust-notices"
 )
-# The notices of the Rust standard library, vendored from the documentation of the toolchain of
-# rust-toolchain.toml (share/doc/rust of its sysroot, the component rustc): COPYRIGHT-library.html
-# as text (its in-tree files and its out-of-tree crates, each with its notices verbatim) and the
-# license texts of licenses/ which its in-tree files name. <text file>: <file of share/doc/rust>.
+# The notices of the Rust standard library, vendored byte for byte from the documentation of the
+# toolchain of rust-toolchain.toml (share/doc/rust of its sysroot, the component rustc):
+# COPYRIGHT-library.html (its in-tree files and its out-of-tree crates, each with its notices
+# verbatim), which the notice holds as text (html_text), and the license texts of licenses/ which
+# its in-tree files name. <text file>: <file of share/doc/rust>.
 RUST_NOTICES = {
-    "Rust-COPYRIGHT-library.txt": "COPYRIGHT-library.html",
+    "Rust-COPYRIGHT-library.html": "COPYRIGHT-library.html",
     "Rust-licenses-Apache-2.0.txt": "licenses/Apache-2.0.txt",
     "Rust-licenses-MIT.txt": "licenses/MIT.txt",
     "Rust-licenses-Unicode-3.0.txt": "licenses/Unicode-3.0.txt",
@@ -276,10 +278,10 @@ def rust_doc() -> Path:
     return Path(result.stdout.strip()) / "share" / "doc" / "rust"
 
 
-def rust_notices() -> dict[str, str]:
-    """The texts RUST_NOTICES vendors, from the toolchain of rust-toolchain.toml."""
+def rust_notices() -> dict[str, bytes]:
+    """The files RUST_NOTICES vendors, as they are in the toolchain of rust-toolchain.toml."""
     doc = rust_doc()
-    texts = {}
+    files = {}
     for name, source in RUST_NOTICES.items():
         path = doc / source
         if not path.is_file():
@@ -287,18 +289,17 @@ def rust_notices() -> dict[str, str]:
                 f"{path}: missing, the notices of the Rust standard library of the toolchain "
                 f"{pin_value('rust-toolchain.toml:toolchain.channel')} (its component rustc)"
             )
-        content = path.read_text()
-        texts[name] = html_text(content) if source.endswith(".html") else content
-    return texts
+        files[name] = path.read_bytes()
+    return files
 
 
 def check_rust_notices() -> None:
     """The vendored notices of the Rust standard library are those of the toolchain of
-    rust-toolchain.toml: a new toolchain needs them vendored again."""
+    rust-toolchain.toml, byte for byte: a new toolchain needs them vendored again."""
     stale = [
         name
-        for name, text in rust_notices().items()
-        if not (TEXTS / name).is_file() or (TEXTS / name).read_text() != text
+        for name, content in rust_notices().items()
+        if not (TEXTS / name).is_file() or (TEXTS / name).read_bytes() != content
     ]
     if stale:
         raise Failed(
@@ -501,6 +502,12 @@ def expression(names: set[str]) -> str:
     return " AND ".join(sorted(names, key=lambda name: (name != "MIT", name)))
 
 
+def text_of(name: str) -> str:
+    """A text of scripts/licenses/texts as the notice holds it: an HTML one as plain text."""
+    content = (TEXTS / name).read_text()
+    return html_text(content) if name.endswith(".html") else content
+
+
 def hand_part(entries: list[dict]) -> str:
     parts = [
         "2. The C libraries and the runtime of voxstrata.wasm",
@@ -524,12 +531,7 @@ def hand_part(entries: list[dict]) -> str:
             wrap(entry["about"]),
         ]
         for text in entry["texts"]:
-            parts += [
-                "",
-                f"--- {text} ---",
-                "",
-                (TEXTS / text).read_text().rstrip("\n"),
-            ]
+            parts += ["", f"--- {text} ---", "", text_of(text).rstrip("\n")]
     return "\n".join(parts) + "\n"
 
 
@@ -569,8 +571,8 @@ def main(argv: list[str]) -> int:
         print(CARGO_ABOUT_VERSION)
         return 0
     if argv[0] == "--vendor-rust-notices":
-        for name, text in rust_notices().items():
-            (TEXTS / name).write_text(text)
+        for name, content in rust_notices().items():
+            (TEXTS / name).write_bytes(content)
             print(f"scripts/licenses/texts/{name}")
         return 0
     entries = hand_entries()

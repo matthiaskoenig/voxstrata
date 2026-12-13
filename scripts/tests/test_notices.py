@@ -329,30 +329,48 @@ def test_check_crates_takes_each_crates_own_texts():
 
 @needs_cargo_about
 def test_stale_notices_of_the_rust_standard_library_fail(tmp_path):
-    # The tree's crates are the repository's; its vendored COPYRIGHT-library is not the toolchain's.
+    # The tree's crates are the repository's; its vendored COPYRIGHT-library.html is not the
+    # toolchain's, by one byte which changes nothing of its text.
     root = tree(tmp_path)
     for name in ["crates", "Cargo.toml", "Cargo.lock", "LICENSE"]:
         (root / name).symlink_to(ROOT / name)
-    text = root / "scripts" / "licenses" / "texts" / "Rust-COPYRIGHT-library.txt"
-    text.write_text(text.read_text() + "a line of another toolchain\n")
+    vendored = ROOT / "scripts" / "licenses" / "texts" / "Rust-COPYRIGHT-library.html"
+    html = root / "scripts" / "licenses" / "texts" / "Rust-COPYRIGHT-library.html"
+    html.write_bytes(html.read_bytes() + b" ")
+    notices = notices_module()
+    assert notices.html_text(html.read_text()) == notices.html_text(
+        vendored.read_text()
+    )
     result = run(root, "--check")
     assert result.returncode == 1, result.stdout + result.stderr
     assert (
-        "scripts/licenses/texts/Rust-COPYRIGHT-library.txt: not the notices of the Rust "
+        "scripts/licenses/texts/Rust-COPYRIGHT-library.html: not the notices of the Rust "
         "toolchain"
     ) in result.stderr
     assert "notices.sh --vendor-rust-notices" in result.stderr
-    # Vendored again, they pass.
+    # Vendored again, as the toolchain has it, they pass.
     result = run(root, "--vendor-rust-notices")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert (
-        text.read_bytes()
-        == (
-            ROOT / "scripts" / "licenses" / "texts" / "Rust-COPYRIGHT-library.txt"
-        ).read_bytes()
-    )
+    assert html.read_bytes() == vendored.read_bytes()
     result = run(root, "--check")
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_an_html_text_goes_into_the_notice_as_text():
+    # The vendored COPYRIGHT-library.html is HTML; the notice holds its text: the summary of a
+    # file as its heading, the notices of <pre> verbatim, no tag left.
+    notices = notices_module()
+    text = notices.text_of("Rust-COPYRIGHT-library.html")
+    assert "<pre>" not in text and "</details>" not in text
+    assert re.search(r"^--- .+ ---$", text, re.MULTILINE)
+    assert re.search(r"^📦 dlmalloc-\d", text, re.MULTILINE)
+    assert (
+        notices.html_text(
+            "<html><head><title>t</title></head><body><details><summary>a.rs</summary>"
+            "<p>Copyright\n  A &amp; B</p><pre>  MIT\n  text</pre></details></body></html>"
+        )
+        == "--- a.rs ---\n\nCopyright A & B\n\n  MIT\n  text\n"
+    )
 
 
 @needs_cargo_about
@@ -420,11 +438,8 @@ def test_the_notice_is_deterministic_and_whole(tmp_path):
         assert heading in part2[at:], entry["name"]
         at = part2.index(heading, at)
         for name in entry["texts"]:
-            body = (
-                (ROOT / "scripts" / "licenses" / "texts" / name)
-                .read_text()
-                .rstrip("\n")
-            )
+            # An HTML text as text.
+            body = notices_module().text_of(name).rstrip("\n")
             assert f"--- {name} ---\n\n{body}\n" in part2, name
     # Every crate of the wasm build, as cargo lists them: none else, and each but those cargo
     # builds only for the build machine, as dependencies of procedural macros (which run in the
