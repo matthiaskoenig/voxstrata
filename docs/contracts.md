@@ -1325,12 +1325,16 @@ its GitHub release:
 | `@voxstrata/wasm` | the [live API](#live-api) in browsers, workers and Node: `voxstrata.mjs` with its declarations, `pool.mjs` and `kernel-worker.mjs`, the built `voxstrata.wasm`, sbmlsim-core's compiler and its modules, the build record `artifacts.env` (version, commit, sbmlsim-core's revision), and the inputs of the live runs in `live/` (the slab scenes, the demo's study and its cell model), which must match the build that reads them | `scripts/wasm/build.sh`, `scripts/contract/pack-wasm.sh` (`wasm/js`) |
 
 The golden studies are `testdata/golden/*.study.json` (the cases in `cases.json`); they run on
-the CPU with fixed thread counts, so every runner writes the same stores. Each package is at most
-20 MB packed, which the packing checks.
+the CPU with fixed thread counts, so that a run does not depend on the number of cores it gets.
+The stores are not the same bytes from one build to the next: the run record of each holds its
+times, its phases and the host's name, so the sha256s of `manifest.json` are those of the
+release's own build. Each package is at most 20 MB packed, which the packing checks.
 
 **Versioning.** Both packages take voxstrata's version, in lockstep: the tag `v0.2.0` publishes
-`@voxstrata/contract@0.2.0` and `@voxstrata/wasm@0.2.0`, a prerelease `v0.3.0-rc.1` publishes
-`0.3.0-rc.1` under the npm dist-tag `next` (a release goes to `latest`). The format versions are
+`@voxstrata/contract@0.2.0` and `@voxstrata/wasm@0.2.0`, and the first prerelease before it,
+`v0.2.0-rc.1`, publishes `0.2.0-rc.1` under the npm dist-tag `next` (a release goes to
+`latest`). npm points `latest` at a package's first version too, so `0.2.0-rc.1` is `latest`
+until `v0.2.0` is out ([Releases](development.md#releases)). The format versions are
 data inside them (`manifest.json`, the constants), not their version: a format can stay while its
 writer changes. A format version change is breaking, so it bumps the minor while voxstrata is 0.x
 and the major from 1.0 ([Releases](development.md#releases)).
