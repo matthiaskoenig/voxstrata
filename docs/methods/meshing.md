@@ -27,7 +27,7 @@ itself are split in 2D only).
 A run prints the quality of a generated mesh in one line:
 
 ```text
-mesh: 5902 triangles, 3093 vertices, min angle 25.46 deg, SICN min 0.641 mean 0.960, edge length / size 0.51 to 1.58
+mesh: 6022 triangles, 3153 vertices, min angle 25.20 deg, SICN min 0.558 mean 0.952, edge length / size 0.59 to 1.41
 ```
 
 `voxstrata mesh` writes the mesh of a scene without a run ([usage](../usage.md#meshes)). An input
