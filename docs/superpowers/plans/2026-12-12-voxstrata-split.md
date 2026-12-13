@@ -288,6 +288,40 @@ The viewer-one plan's PRs 3-7 start after the split: their viewer tasks in the v
 
 ## Viewer bootstrap (local until C10)
 
+### Task 11b: Third-party notices and the sources asset
+
+Ruling X-s (ledger). The wasm package is the only binary that a release ships. The showcase archive holds stores whose licence is handled in Task 9 (LICENSE-DATA). This task makes the package's notices complete and generated, and makes the LGPL relinking material available from the same place as the package.
+
+**Files:**
+- Create: `about.toml` and `about.hbs` (cargo-about configuration and template) at the repo root; `scripts/licenses/notices.sh`; `scripts/licenses/hand-entries.toml` (PETSc, libCEED, Mmg, f2cblaslapack, wasi-libc, compiler-rt, and any static C library of sbmlsim-core found in the build: name, version from the pins, SPDX id, source URL, path of the verbatim licence text); `scripts/licenses/texts/` (the verbatim licence texts that the hand entries name: `GPL-3.0.txt`, `LGPL-3.0.txt` as separate files, plus the others); `scripts/release/sources.sh`; `scripts/tests/test_notices.py`, `scripts/tests/test_sources.py`
+- Modify: `scripts/contract/pack-wasm.sh` (packs the generated `LICENSE-THIRD-PARTY`, `GPL-3.0.txt` and `LGPL-3.0.txt`), `wasm/js/package.json` (`files`), `scripts/contract/build.sh` (step `notices` before `pack-wasm`), `scripts/check.sh` (fast tier: `notices.sh --check`), `.github/workflows/release.yml` (job `sources`; the `release` job lists the sources tar and its `.sha256` among its expected assets, at the marks Task 11 left), `docs/licenses.md`, `docs/development.md`
+- Remove: the hand-written `wasm/js/LICENSE-THIRD-PARTY` (generated from now on, to a build directory, never committed)
+
+**Interfaces:**
+- Consumes: Task 10's `pack-wasm.sh`, Task 11's `build.sh`, `release.yml` and the 11b marks in it; `versions.env` and the wasi fetch pins for versions.
+- Produces:
+  - `scripts/licenses/notices.sh <out file>`: runs `cargo about generate` for the crates linked into `voxstrata-wasm` (target `wasm32-wasip1`, the features of the wasm build), appends the hand entries in a fixed order with their verbatim texts, and writes one deterministic file. Exit 1 when a crate licence falls outside the allowed set in `about.toml` (`MIT`, `Apache-2.0`, `Apache-2.0 WITH LLVM-exception`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `Zlib`, `Unicode-3.0`, `MPL-2.0`, `CC0-1.0`, `BSL-1.0`); exit 2 on usage errors.
+  - `notices.sh --check`: exit 1 when a hand entry's version disagrees with its pin, or when a hand entry's text file is missing. With `cargo-about` absent, it exits 2 and names the install command (`cargo install --locked cargo-about@<pinned version>`). CI installs that pinned version.
+  - `scripts/release/sources.sh <version> <out dir>`: writes `voxstrata-sources-<version>.tar`. It holds Mmg at its pinned version with our patches, the wasi build scripts with their pins, a `README` that says how to rebuild `voxstrata.wasm` against a changed Mmg, and the `GPL-3.0.txt` and `LGPL-3.0.txt` texts. The tar is deterministic: sorted entries, mtime 0, uid and gid 0.
+  - The generated `LICENSE-THIRD-PARTY` names the release asset URL `https://github.com/matthiaskoenig/voxstrata/releases/download/v<version>/voxstrata-sources-<version>.tar`.
+
+- [ ] **Step 1: Write the failing tests.** `test_notices.py`:
+  - `notices.sh` on a scratch crate with an `AGPL-3.0` dependency exits 1 and names the crate;
+  - a hand entry with a version different from its pin fails `--check`, and the message names both versions;
+  - two runs give byte-identical files;
+  - the file holds every hand entry's name and the sources URL.
+
+  `test_sources.py`:
+  - two runs give byte-identical tars;
+  - the tar lists Mmg's sources, the patches, the README and both GPL texts.
+
+  `test_pack_wasm.py`: the packed package holds `LICENSE-THIRD-PARTY`, `GPL-3.0.txt` and `LGPL-3.0.txt`, and its notice names the sources URL of the package version.
+- [ ] **Step 2: Run** `uv run --project scripts pytest -q scripts/tests/test_notices.py scripts/tests/test_sources.py`; Expected: FAIL (missing scripts).
+- [ ] **Step 3: Implement** the scripts, the configuration, the hand entries, the pack and build steps, the `release.yml` job `sources`, and the docs. `docs/licenses.md` gets a section "What a release ships", with each artifact, its licences, and where its notices and sources are.
+- [ ] **Step 4: Run** the tests, `actionlint`, and on hu-gpu `scripts/contract/build.sh target/release/voxstrata target/contract` and `scripts/release/sources.sh 0.1.1 target/release-sources`; Expected: PASS. The packed notice lists every crate of `cargo tree -p voxstrata-wasm --target wasm32-wasip1 -e normal`.
+- [ ] **Step 5: Run** V2 `remote-check.sh <worktree>` (full); Expected: `all checks passed`.
+- [ ] **Step 6: Commit** `feat(release): generated third-party notices and the LGPL sources asset`.
+
 ### Task 12: The extraction
 
 **Files:**
