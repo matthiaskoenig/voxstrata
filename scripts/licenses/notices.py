@@ -38,8 +38,8 @@ Exit 1, naming what fails, when:
 - the crates of a module hold sbmlsim-core's engine (sbmlsim-csolvers, sbmlsim-host or
   sbmlsim-batch), which voids the MIT clarification of sbmlsim-fit and sbmlsim-petab;
 - the `license` of wasm/js/package.json is not an AND of exactly the licenses the notice names.
-Exit 2 on usage errors, and without cargo, or cargo-about at its pinned version (the message
-names the install command). The hand entries are checked first, without cargo.
+Exit 2 on usage errors, and without cargo, rustc, or cargo-about at its pinned version (the
+message names the install command). The hand entries are checked first, without cargo.
 """
 
 import html
@@ -261,13 +261,16 @@ def html_text(source: str) -> str:
 
 def rust_doc() -> Path:
     """share/doc/rust of the toolchain of rust-toolchain.toml."""
-    result = subprocess.run(
-        ["rustc", "--print", "sysroot"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            ["rustc", "--print", "sysroot"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        raise Unusable("no rustc on PATH: install Rust (rustup)") from None
     if result.returncode != 0:
         raise Failed(f"{result.stderr.rstrip()}\nrustc --print sysroot failed")
     return Path(result.stdout.strip()) / "share" / "doc" / "rust"

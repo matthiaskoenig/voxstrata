@@ -172,6 +172,18 @@ def test_without_cargo_about_it_names_the_install_command(tmp_path):
     assert install in result.stderr
 
 
+def test_without_rustc_vendoring_names_it(tmp_path):
+    # --vendor-rust-notices asks rustc for the toolchain's sysroot, and needs no cargo-about: on
+    # a PATH of python3 alone it exits 2 with a message, not a traceback.
+    root = tree(tmp_path)
+    bin = tmp_path / "bin"
+    bin.mkdir()
+    (bin / "python3").symlink_to(Path(shutil.which("python3")).resolve())
+    result = run(root, "--vendor-rust-notices", env={"PATH": str(bin)})
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert result.stderr == "no rustc on PATH: install Rust (rustup)\n"
+
+
 @needs_cargo_about
 def test_a_crate_outside_the_allowed_licenses_fails(tmp_path):
     # The tree's wasm crate depends on a crate under AGPL-3.0-only, by path: no network.

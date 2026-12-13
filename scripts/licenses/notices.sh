@@ -24,8 +24,8 @@
 #   which voids the MIT clarification of sbmlsim-fit and sbmlsim-petab;
 # - the crates' sbmlsim-core is not SBMLSIM_CORE_KERNEL_REV, or its Rust toolchain is not ours;
 # - the license of wasm/js/package.json is not an AND of exactly the licenses the notice names.
-# Exit 2 on usage errors and without cargo-about at its pinned version. Offline once cargo's cache
-# holds the crates. Needs Python 3.11 or newer, cargo, rustc and cargo-about.
+# Exit 2 on usage errors, and without cargo, rustc or cargo-about at its pinned version. Offline
+# once cargo's cache holds the crates. Needs Python 3.11 or newer, cargo, rustc and cargo-about.
 set -euo pipefail
 
 # The directory of this script without dirname: PATH may hold python3 alone.
