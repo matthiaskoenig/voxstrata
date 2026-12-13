@@ -77,8 +77,11 @@ jobs:
       - name: Dependencies cache keys
         # As the step "Dependencies cache keys" of the job wasm of ci.yml computes them on this
         # image, a copy of it: the native key of the job check's Open MPI leg, the wasi key,
-        # sbmlsim-core's, and the key of the whole target directory the job wasm saves on main
-        # (which this job restores and never saves). A change there goes here too.
+        # sbmlsim-core's, and the key of the whole target directory the job wasm saves on main.
+        # A change there goes here too. The key of this job's own target directory, which main
+        # saves (below), is the wasm key's with packages.yml and the packing scripts in its hash
+        # in place of ci.yml: the release voxstrata and the debug builds of write-schemas and the
+        # golden test besides the browser build.
         id: deps-key
         run: |
           . /etc/os-release
@@ -92,6 +95,7 @@ jobs:
             echo "wasi=deps-wasi-$(uname -m)-$versions-$scripts"
             echo "sbmlsim-js=sbmlsim-js-$(. deps/versions.env && echo "$SBMLSIM_CORE_KERNEL_REV")"
             echo "target=target-wasm-$native-${{ hashFiles('Cargo.lock', 'crates/voxstrata-wasm/Cargo.lock', 'wasm/host/Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'scripts/wasm/build.sh', '.github/workflows/ci.yml') }}"
+            echo "contract=target-contract-$native-${{ hashFiles('Cargo.lock', 'crates/voxstrata-wasm/Cargo.lock', 'wasm/host/Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'scripts/wasm/build.sh', 'scripts/contract/*.sh', '.github/workflows/packages.yml') }}"
           } >> "$GITHUB_OUTPUT"
       - name: Restore native dependencies
         id: native-cache
@@ -131,12 +135,15 @@ jobs:
           cache-targets: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Restore the target directories
-        # Those of the job wasm of ci.yml under its exact key, when main has saved them: the
-        # release voxstrata and the browser build then build incrementally. Never saved here.
+        # This job's own, under its exact key, when main has saved them (below); else those of
+        # the job wasm of ci.yml under theirs, which hold the browser build. No older entry of
+        # either: its stale artifacts would pile up from one key to the next, as ci.yml says.
+        id: target-cache
         uses: actions/cache/restore@v5
         with:
           path: target
-          key: ${{ steps.deps-key.outputs.target }}
+          key: ${{ steps.deps-key.outputs.contract }}
+          restore-keys: ${{ steps.deps-key.outputs.target }}
       - name: Build voxstrata
         run: |
           . deps/install/native-check/env.sh
@@ -152,6 +159,15 @@ jobs:
         run: |
           . deps/install/native-check/env.sh
           scripts/contract/build.sh target/release/voxstrata target/contract
+      - name: Save the target directories
+        # By main only (the job contract of ci.yml), on a new key, after the last step which
+        # compiles: pull requests then build incrementally. A tag's run (release.yml) restores
+        # main's and saves nothing.
+        if: github.ref == 'refs/heads/main' && steps.target-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: target
+          key: ${{ steps.deps-key.outputs.contract }}
       - uses: actions/upload-artifact@v6
         with:
           name: packages

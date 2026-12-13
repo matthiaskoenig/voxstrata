@@ -253,7 +253,8 @@ jobs:
         # The native key as the check job computes it on this image; the wasi key of the pinned
         # versions, the build scripts and the patches; sbmlsim-core's of its revision.
         # packages.yml derives the same four keys again (a copy of this step; release.yml only
-        # calls packages.yml), restoring this job's target directory under the target key: a
+        # calls packages.yml): the job contract restores this job's target directory under the
+        # target key when main has not saved its own yet (the key contract of packages.yml). A
         # change here goes there too.
         id: deps-key
         run: |
@@ -378,6 +379,6 @@ jobs:
     # scripts/contract/build.sh): the schemas current, the golden stores of the release voxstrata
     # against the schemas, both packages packed and tested, uploaded as the artifact packages.
     # Beside the jobs check and wasm, on every pull request and every push to main, as release.yml
-    # makes them on a tag.
+    # makes them on a tag. Its target directory is cached under a key of its own, saved by main.
     name: contract
     uses: ./.github/workflows/packages.yml
