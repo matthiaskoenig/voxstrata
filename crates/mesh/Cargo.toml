@@ -15,6 +15,7 @@ vessels = ["dep:vessels"]
 contracts = { path = "../contracts" }
 lobules = { path = "../lobules" }
 mesher = { path = "../mesher" }
+partition = { path = "../partition" }
 petsc = { path = "../petsc" }
 thiserror = "2"
 vessels = { path = "../vessels", optional = true }

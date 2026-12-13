@@ -1444,6 +1444,7 @@ dependencies = [
  "contracts",
  "lobules",
  "mesher",
+ "partition",
  "petsc",
  "test-support",
  "thiserror",

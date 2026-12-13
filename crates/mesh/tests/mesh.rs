@@ -299,7 +299,8 @@ fn partition_is_reproducible() {
         let (a, b) = (first.finest(), again.finest());
         // Not assert_eq: the coordinates are long.
         assert!(
-            a.cell_numbering().unwrap() == b.cell_numbering().unwrap()
+            first.element_ids() == again.element_ids()
+                && a.cell_numbering().unwrap() == b.cell_numbering().unwrap()
                 && a.local_coordinates().unwrap() == b.local_coordinates().unwrap(),
             "process {}: the partition differs",
             p.comm().rank()
@@ -366,32 +367,73 @@ fn partition_reports_partitioner_and_imbalance() {
     }
 }
 
-/// PT-Scotch distributes the mesh where PETSc has it, else PETSc's `simple` partitioner; the
-/// option `-petscpartitioner_type` selects another. The native PETSc has it
-/// (`scripts/deps/build-native.sh`), so a build of the dependencies without it fails here.
+/// Our partitioner distributes the mesh unless an option selects another, on any number of
+/// processes (on one, the partitioner which would have).
 #[test]
-fn ptscotch_is_used_when_built() {
+fn default_partitioner_is_ours() {
     let p = Petsc::init(&[]).unwrap();
-    #[cfg(not(target_os = "wasi"))]
-    assert!(
-        p.has_external_package("ptscotch").unwrap(),
-        "a native PETSc without PT-Scotch"
-    );
+    assert_eq!(mesh::PARTITIONER, "voxstrata-rcb-fm");
+    let mesh = Mesh::load(&p, &scene("tissue_small.msh"), 0, &mut |_| {}).unwrap();
+    assert_eq!(mesh.partitioner(), "voxstrata-rcb-fm");
+    assert_eq!(mesh.partition().unwrap().partitioner, "voxstrata-rcb-fm");
+}
+
+/// The option `-petscpartitioner_type` selects a partitioner of PETSc instead of ours, and the
+/// mesh records it; without the option ours is back.
+#[test]
+fn option_overrides_partitioner() {
+    let p = Petsc::init(&[]).unwrap();
     let scene = scene("tissue_small.msh");
-    let expected = if p.has_external_package("ptscotch").unwrap() {
-        "ptscotch"
-    } else {
-        "simple"
-    };
-    let mesh = Mesh::load(&p, &scene, 0, &mut |_| {}).unwrap();
-    assert_eq!(mesh.partitioner(), expected);
-    assert_eq!(mesh.partition().unwrap().partitioner, expected);
     let simple = p
         .with_option("-petscpartitioner_type", Some("simple"), || {
             Mesh::load(&p, &scene, 0, &mut |_| {})
         })
         .unwrap();
     assert_eq!(simple.partitioner(), "simple");
+    assert_eq!(simple.partition().unwrap().partitioner, "simple");
+    let again = Mesh::load(&p, &scene, 0, &mut |_| {}).unwrap();
+    assert_eq!(again.partitioner(), mesh::PARTITIONER);
+}
+
+/// A mesh of two parts which share no face (`island.msh`: the island floats in the hole) is
+/// still split so that every process owns cells, and none is lost.
+#[test]
+fn islands_partition_owns_cells() {
+    let p = Petsc::init(&[]).unwrap();
+    let path = fixture("island.msh");
+    let mesh = Mesh::load(&p, &scene_at(path.clone(), 2), 0, &mut |_| {}).unwrap();
+    let serial = mesh::mesh_serial(&p, &scene_at(path, 2), &mut |_| {}).unwrap();
+    let GeneratedMesh::Triangles(triangles) = serial.0 else {
+        panic!("island.msh is 2D");
+    };
+    let dm = mesh.finest();
+    assert!(
+        owned_cells(dm) > 0,
+        "process {} owns no cell",
+        p.comm().rank()
+    );
+    assert_eq!(global_cells(dm) as usize, triangles.triangles.len());
+}
+
+/// More processes than cells: no partition leaves no process empty, so every process has the
+/// same error, which names both numbers. On one process the one cell is the partition.
+#[test]
+fn more_processes_than_cells_refused() {
+    let p = Petsc::init(&[]).unwrap();
+    let scene = scene_at(fixture("unit_tetrahedron.msh"), 3);
+    let loaded = Mesh::load(&p, &scene, 0, &mut |_| {});
+    let size = p.comm().size();
+    if size == 1 {
+        assert_eq!(loaded.unwrap().partitioner(), mesh::PARTITIONER);
+        return;
+    }
+    let e = loaded.err().unwrap();
+    assert!(matches!(e, MeshError::Partition(_)), "{e:?}");
+    assert!(e.is_collective());
+    assert_eq!(
+        e.to_string(),
+        format!("cannot partition the mesh: {size} parts for 1 cells: a part would be empty")
+    );
 }
 
 #[test]
@@ -581,7 +623,7 @@ fn coarse_cell_contains_fine_centroids() {
 /// The tests `parallel_on_*_processes` run on several processes: the paths a single process does
 /// not take (the distributed mesh, its partition, reductions over processes, the readability check
 /// of process 0).
-const PARALLEL_TESTS: [&str; 23] = [
+const PARALLEL_TESTS: [&str; 26] = [
     "mpi_world_has_the_expected_size",
     "gathered_vertex_values_follow_canonical_order",
     "vertex_values_follow_the_canonical_mesh",
@@ -604,7 +646,10 @@ const PARALLEL_TESTS: [&str; 23] = [
     "partition_is_compact",
     "partition_is_reproducible",
     "partition_reports_partitioner_and_imbalance",
-    "ptscotch_is_used_when_built",
+    "default_partitioner_is_ours",
+    "option_overrides_partitioner",
+    "islands_partition_owns_cells",
+    "more_processes_than_cells_refused",
 ];
 
 #[test]

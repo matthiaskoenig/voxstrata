@@ -16,16 +16,16 @@ mpiexec -n 2 target/debug/voxstrata run testdata/studies/tissue_oxygen/study.jso
 ```
 
 The same command runs on one process or on many under `mpiexec`: the mesh is partitioned over the
-processes (PT-Scotch). With fixed time steps and tight settings, the solves of the transport to
-1e-12 (`solver.linear_rtol`) and the cells to rtol 1e-12 and atol 1e-16 (rtol 1e-14 for a stiff
-model such as SPT, whose step control otherwise decides differently on inputs which differ in the
-last digits), every result agrees across 1, 2 and 3 processes within 1e-10 relative, as the tests
-check. At the default settings (solves to 1e-10, the cell tolerances of the study) runs agree within
-what the tolerances allow: on the generated lobule the fields of 1 and 2 processes differ by 5e-11,
-the cells by up to 1.4e-10, and a cell whose step control decides otherwise by its integration error
-(4e-10 at a cell rtol of 1e-8). The SPT examples solve the linear systems and the cells to 1e-6 for
-speed; how far their runs on different numbers of processes differ is not measured, but it is
-bounded by those errors. `voxstrata run --help` describes the outputs.
+processes (by our own partitioner, `voxstrata-rcb-fm`). With fixed time steps and tight settings,
+the solves of the transport to 1e-12 (`solver.linear_rtol`) and the cells to rtol 1e-12 and atol
+1e-16 (rtol 1e-14 for a stiff model such as SPT, whose step control otherwise decides differently on
+inputs which differ in the last digits), every result agrees across 1, 2 and 3 processes within
+1e-10 relative, as the tests check. At the default settings (solves to 1e-10, the cell tolerances of
+the study) runs agree within what the tolerances allow: on the generated lobule the fields of 1 and
+2 processes differ by 5e-11, the cells by up to 1.4e-10, and a cell whose step control decides
+otherwise by its integration error (4e-10 at a cell rtol of 1e-8). The SPT examples solve the linear
+systems and the cells to 1e-6 for speed; how far their runs on different numbers of processes differ
+is not measured, but it is bounded by those errors. `voxstrata run --help` describes the outputs.
 
 A study whose scene is a voxel grid (`mesh.format` `voxels`), or which has a `voxel` section,
 runs on the voxel engine instead, see [The voxel engine](#the-voxel-engine); `--device` is for
@@ -124,7 +124,7 @@ level0 = root["raster/S/0"][meta["written"] - 1]  # [rows, cols], mM
             "advective": ..., "diffusive": ..., "resupply": ...}}}]}},
  "solver": {"linear_rtol": ...},
  "threads": {"count": <n>, "source": "cli" | "env" | "default"},
- "partition": {"partitioner": "ptscotch", "imbalance": {"owned_vertices": ..., "halo": ...}},
+ "partition": {"partitioner": "voxstrata-rcb-fm", "imbalance": {"owned_vertices": ..., "halo": ...}},
  "perfusion": {"tag_flows": {"<tag>": <um^2/s>},
                "pressure_islands": {"count": <n>, "area_um2": <um^2>}},
  "cells": {"count": <n>, "steps": <n>, "rejected": <n>,
@@ -185,12 +185,12 @@ level0 = root["raster/S/0"][meta["written"] - 1]  # [rows, cols], mM
     [Threads](#threads)). The results do not depend on it.
 
 `partition`
-:   How the mesh is split over the processes: the type of PETSc's partitioner which distributed
-    it (`partitioner`: `ptscotch` where PETSc has PT-Scotch, else `simple`, unless
-    `-petscpartitioner_type` selects another), and the imbalance of the processes (`imbalance`,
-    the most over the fewest of a process) in the vertices of the finest level each owns
-    (`owned_vertices`) and in its halo (`halo`, the vertices it exchanges with the others in a
-    scatter of a vector); 1 on one process, `null` where a process has none and another some. The
+:   How the mesh is split over the processes: the partitioner which distributed it
+    (`partitioner`: `voxstrata-rcb-fm`, our own, unless `-petscpartitioner_type` selects one of
+    PETSc's, whose type it records then, for example `simple`), and the imbalance of the
+    processes (`imbalance`, the most over the fewest of a process) in the vertices of the finest
+    level each owns (`owned_vertices`) and in its halo (`halo`, the vertices it exchanges with the
+    others in a scatter of a vector); 1 on one process, `null` where a process has none and another some. The
     results depend on the partition, so on the number of processes, never on the threads.
 
 `perfusion`

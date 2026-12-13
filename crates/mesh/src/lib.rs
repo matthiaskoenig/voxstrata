@@ -7,12 +7,11 @@
 //! label per tag ([`Mesh::from_generated`]).
 //! The rest is the same for every source ([`Mesh::from_dm`]): it splits each vertex where the
 //! boundary of a 2D mesh touches itself into one vertex per fan of its cells (see
-//! [`Mesh::load`]), distributes the mesh over the processes
-//! (`DMPlexDistribute`, no overlap) and refines it uniformly (`DMRefine`). The graph partitioner
-//! PT-Scotch decides which process owns which cell, if PETSc has it (see [`PARTITIONER`]). The
-//! levels, coarse first, are linked for multigrid (`DMSetCoarseDM`). The labels of the physical
-//! names (or of the tags of the mesher) are the mesh's [`Tag`]s; they survive distribution and
-//! refinement, so every level has them.
+//! [`Mesh::load`]), distributes the mesh over the processes (`DMPlexDistribute`, no overlap)
+//! and refines it uniformly (`DMRefine`). Our partitioner decides which process owns which cell
+//! (see [`PARTITIONER`]). The levels, coarse first, are linked for multigrid (`DMSetCoarseDM`).
+//! The labels of the physical names (or of the tags of the mesher) are the mesh's [`Tag`]s; they
+//! survive distribution and refinement, so every level has them.
 //!
 //! The numbering of the points of a distributed mesh depends on the partition. What does not:
 //! the element ids ([`Mesh::element_ids`], the number of each coarse cell in the undistributed
@@ -34,6 +33,7 @@ use mesher::{Domain, GeneratedMesh, MeshQuality, Size, TaggedMesh, TetMesh, gene
 use petsc::{Comm, Dm, Petsc, Point};
 
 mod canonical;
+mod graph;
 mod split;
 
 pub use canonical::{CanonicalMesh, CanonicalTag, ElementRows};
@@ -44,22 +44,20 @@ const NAME: &str = "mesh";
 /// The PETSc option which names the labels of a gmsh mesh after its physical names.
 const USE_REGIONS: &str = "-dm_plex_gmsh_use_regions";
 
-/// The partitioner which distributes the mesh, if PETSc has it: PT-Scotch keeps the cells of a
-/// process together, so few faces are shared between processes (a small edge cut, little
-/// communication). Without it, PETSc's `simple` partitioner splits the cells by their number in
-/// the file, which scatters them. The option `-petscpartitioner_type` selects another.
-///
-/// A PT-Scotch partition is reproducible: the same mesh file on the same number of processes gives
-/// the same partition, in every run and every time in a run. That takes PT-Scotch built without
-/// threads (`THREADS=OFF`, whose routines may depend on the scheduling) and with its
-/// deterministic algorithms with a fixed random seed (`SCOTCH_DETERMINISTIC=FULL`), as
-/// `scripts/deps/build-native.sh` builds it, and its random generator reset before each
-/// partitioning ([`Petsc::reset_partitioner_random`]). The environment variables
-/// `SCOTCH_DETERMINISTIC=0` or `SCOTCH_RANDOM_FIXED_SEED=0` would undo the build options.
-pub const PARTITIONER: &str = "ptscotch";
+/// The PETSc option which selects one of PETSc's partitioners, of its type, instead of ours.
+const PARTITIONER_OPTION: &str = "-petscpartitioner_type";
 
-/// The partitioner without [`PARTITIONER`].
-const FALLBACK_PARTITIONER: &str = "simple";
+/// The partitioner which distributes the mesh: ours ([`partition`], recursive coordinate
+/// bisection of the cell centroids refined by Fiduccia-Mattheyses on the dual graph). It keeps
+/// the cells of a process together, so few faces are shared between processes (a small edge
+/// cut, little communication), and no process holds more than `ceil(1.03 cells / processes)`
+/// cells ([`partition::DEFAULT_BALANCE`]). The option `-petscpartitioner_type` selects one of
+/// PETSc's instead, for example `simple`, which splits the cells by their number in the file.
+///
+/// The partition is deterministic: the same mesh on the same number of processes gives the same
+/// partition, bit for bit, in every run, every time in a run and on every target. Process 0
+/// computes it and PETSc's shell partitioner distributes the cells by it.
+pub const PARTITIONER: &str = partition::NAME;
 
 /// A named part of the mesh: a gmsh physical group, or a tag of the mesher.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,6 +102,11 @@ pub enum MeshError {
     /// mesh comes from no cell of the coarse one. The same on every process.
     #[error("cannot distribute the mesh: {0}")]
     Distribute(String),
+    /// Our partitioner ([`PARTITIONER`]) cannot split the coarse mesh over the processes, for
+    /// example as there are more processes than cells (the message names both numbers).
+    /// Process 0 partitions and tells the others: the same on every process.
+    #[error("cannot partition the mesh: {0}")]
+    Partition(String),
     #[error(transparent)]
     Petsc(#[from] petsc::Error),
 }
@@ -113,7 +116,8 @@ impl MeshError {
     /// [`Mesh::load`], [`Mesh::from_generated`] or a gather of the mesh): [`MeshError::NotFound`]
     /// and [`MeshError::Mesher`] (process 0 finds them and tells the others),
     /// [`MeshError::Dimension`] (every process reads the dimension of the same mesh),
-    /// [`MeshError::Gather`] and [`MeshError::Distribute`] (the processes agree on them). After
+    /// [`MeshError::Gather`] and [`MeshError::Distribute`] (the processes agree on them),
+    /// [`MeshError::Partition`] (process 0 partitions and tells the others). After
     /// such an error no process waits for another, so a caller may end each process alone. A
     /// PETSc error, or one of reading (the collective read may fail on one process only), may be
     /// on some processes only.
@@ -125,6 +129,7 @@ impl MeshError {
                 | MeshError::Mesher { .. }
                 | MeshError::Gather(_)
                 | MeshError::Distribute(_)
+                | MeshError::Partition(_)
         )
     }
 }
@@ -203,7 +208,8 @@ impl Mesh {
     /// the gmsh path of the scene, [`MeshError::Read`] if PETSc cannot read it,
     /// [`MeshError::Dimension`] if its dimension is not `scene.dimension`,
     /// [`MeshError::Mesher`] if process 0 cannot read the polygons file or the mesher fails
-    /// (the message names the file and the place, see [`mesh_serial`]), and
+    /// (the message names the file and the place, see [`mesh_serial`]),
+    /// [`MeshError::Partition`] if the mesh cannot be partitioned (see [`Mesh::from_dm`]), and
     /// [`MeshError::Petsc`] if distributing or refining fails.
     pub fn load(
         petsc: &Petsc,
@@ -276,7 +282,8 @@ impl Mesh {
     ///
     /// Errors: [`MeshError::Petsc`] if process 0's mesh is invalid ([`TaggedMesh::validate`],
     /// [`TetMesh::validate`]; the same error on every process) or distributing or refining
-    /// fails.
+    /// fails; [`MeshError::Partition`] (on every process) if the mesh cannot be partitioned
+    /// (see [`Mesh::from_dm`]).
     ///
     /// Panics if process 0 has no mesh.
     pub fn from_generated(
@@ -299,7 +306,9 @@ impl Mesh {
     /// number of each cell to the process and the local cell it becomes.
     ///
     /// Errors: [`MeshError::Petsc`] if splitting, distributing or refining fails;
-    /// [`MeshError::Distribute`] (on every process) if the distribution loses cells.
+    /// [`MeshError::Partition`] (on every process) if our partitioner cannot split the mesh,
+    /// for example for more processes than cells; [`MeshError::Distribute`] (on every process)
+    /// if the distribution loses cells.
     pub fn from_dm(petsc: &Petsc, coarse: Dm, refinements: u32) -> Result<Mesh, MeshError> {
         let comm = petsc.comm();
         let mut coarse = coarse;
@@ -309,7 +318,7 @@ impl Mesh {
         {
             coarse = split;
         }
-        let partitioner = select_partitioner(petsc, &coarse)?;
+        let partitioner = select_partitioner(petsc, &coarse, dim)?;
         // The numbers of the cells of the undistributed mesh: the element ids.
         let numbers = coarse.cell_numbering()?;
         let element_ids = match coarse.distribute_with_migration(0)? {
@@ -343,9 +352,8 @@ impl Mesh {
         })
     }
 
-    /// The type of the partitioner which distributed the mesh ([`PARTITIONER`] where PETSc has
-    /// it, else `simple`, or that of `-petscpartitioner_type`); on one process the one which would
-    /// have.
+    /// The partitioner which distributed the mesh: [`PARTITIONER`], or the type of
+    /// `-petscpartitioner_type`; on one process the one which would have.
     pub fn partitioner(&self) -> &str {
         &self.partitioner
     }
@@ -518,23 +526,114 @@ fn read(petsc: &Petsc, comm: &Comm, path: &Path) -> petsc::Result<Dm> {
     })
 }
 
-/// Sets the partitioner of `dm`: [`PARTITIONER`] if PETSc has it, else [`FALLBACK_PARTITIONER`],
-/// unless the option `-petscpartitioner_type` selects another. Resets PT-Scotch's random
-/// generator, so that the partition does not depend on earlier partitionings in the process (see
-/// [`PARTITIONER`] for what else a reproducible partition takes). Returns the type it set.
-/// Collective.
-fn select_partitioner(petsc: &Petsc, dm: &Dm) -> petsc::Result<String> {
-    petsc.reset_partitioner_random();
+/// Sets the partitioner which distributes `dm`, the coarse mesh of dimension `dim` on process 0
+/// (its other processes have no cells), and returns its type. Collective.
+///
+/// If the option `-petscpartitioner_type` is set, PETSc's partitioner of that type, from the
+/// options. Else ours ([`PARTITIONER`]): process 0 partitions its cells ([`graph::coarse_graph`],
+/// [`partition::partition`] with [`partition::DEFAULT_BALANCE`]) into one part per process, and
+/// every process hands the partition to PETSc's shell partitioner (process 0 its cells grouped
+/// by their part, the others none). The shell path never reads the options, which would replace
+/// the partition (`-petscpartitioner_type`, `-petscpartitioner_shell_random`).
+///
+/// Errors (on every process, from process 0, before any other collective call):
+/// [`MeshError::Partition`] if our partitioner refuses the mesh, for example for more processes
+/// than cells, and [`MeshError::Petsc`] if PETSc fails there. [`MeshError::Petsc`] too if
+/// setting the partitioner fails, which [`petsc::Partitioner::set_shell_partition`] reports on
+/// every process (with a cell of the coarse mesh on another process than 0, for example).
+fn select_partitioner(petsc: &Petsc, dm: &Dm, dim: usize) -> Result<String, MeshError> {
     let partitioner = dm.partitioner()?;
-    let default = if petsc.has_external_package(PARTITIONER)? {
-        PARTITIONER
-    } else {
-        FALLBACK_PARTITIONER
-    };
-    partitioner.set_type(default)?;
-    partitioner.set_from_options()?;
-    partitioner.type_name()
+    if petsc.option(PARTITIONER_OPTION)?.is_some() {
+        partitioner.set_from_options()?;
+        return Ok(partitioner.type_name()?);
+    }
+    let comm = dm.comm();
+    dm.set_up_local_coordinates()?;
+    let mut parts = Vec::new();
+    let mut found = None;
+    if comm.rank() == 0 {
+        match partition_cells(dm, dim, comm.size()) {
+            Ok(p) => parts = p,
+            Err(e) => found = Some(e),
+        }
+    }
+    shared_error(&comm, found)?;
+    let mut sizes = vec![0usize; comm.size()];
+    for &part in &parts {
+        sizes[part as usize] += 1;
+    }
+    // The cells grouped by their part, each group in the order of the cells.
+    let mut points: Vec<Point> = (0..parts.len())
+        .map(|i| Point::try_from(i).expect("a cell of the DM"))
+        .collect();
+    points.sort_by_key(|&i| parts[i as usize]);
+    partitioner.set_shell_partition(&sizes, &points)?;
+    Ok(PARTITIONER.to_string())
 }
+
+/// The part of each local cell of `dm` (of dimension `dim`) for `parts` processes, by our
+/// partitioner. Not collective, but needs the local coordinates set up.
+///
+/// Errors: [`MeshError::Partition`] if the partitioner refuses the cells, or a dimension other
+/// than 2 or 3; [`MeshError::Petsc`] if PETSc fails. No other kind, which [`shared_error`]
+/// relies on.
+fn partition_cells(dm: &Dm, dim: usize, parts: usize) -> Result<Vec<u32>, MeshError> {
+    let (centroids, adjacency) = graph::coarse_graph(dm, dim)?;
+    let parts = match dim {
+        2 => {
+            let centroids: Vec<[f64; 2]> = centroids.iter().map(|&[x, y, _]| [x, y]).collect();
+            partition::partition(&centroids, &adjacency, parts, partition::DEFAULT_BALANCE)
+        }
+        3 => partition::partition(&centroids, &adjacency, parts, partition::DEFAULT_BALANCE),
+        _ => {
+            return Err(MeshError::Partition(format!(
+                "a mesh of dimension {dim}: the partitioner takes 2 or 3"
+            )));
+        }
+    };
+    parts.map_err(|e| MeshError::Partition(e.to_string()))
+}
+
+/// The error `found` of process 0 ([`MeshError::Partition`] or [`MeshError::Petsc`]), on every
+/// process; `found` is that of process 0 and ignored on the others. Collective.
+fn shared_error(comm: &Comm, found: Option<MeshError>) -> Result<(), MeshError> {
+    // Empty: no error. Else a kind byte, then for a PETSc error its code, then the message.
+    let mut bytes = Vec::new();
+    match &found {
+        None => {}
+        Some(MeshError::Partition(message)) => {
+            bytes.push(PARTITION_KIND);
+            bytes.extend_from_slice(message.as_bytes());
+        }
+        Some(MeshError::Petsc(e)) => {
+            bytes.push(PETSC_KIND);
+            bytes.extend_from_slice(&e.code.to_le_bytes());
+            bytes.extend_from_slice(e.message.as_bytes());
+        }
+        Some(other) => unreachable!("process 0 shares partition and PETSc errors only: {other}"),
+    }
+    comm.broadcast_bytes(0, &mut bytes)?;
+    if let Some(found) = found {
+        return Err(found);
+    }
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    match bytes.split_first() {
+        None => Ok(()),
+        Some((&PARTITION_KIND, message)) => Err(MeshError::Partition(text(message))),
+        Some((&PETSC_KIND, rest)) => {
+            let (code, message) = rest.split_at(4);
+            Err(MeshError::Petsc(petsc::Error {
+                code: i32::from_le_bytes(code.try_into().expect("4 bytes")),
+                message: text(message),
+            }))
+        }
+        Some((kind, _)) => unreachable!("an error kind {kind} process 0 never sends"),
+    }
+}
+
+/// The kinds of error [`shared_error`] sends.
+const PARTITION_KIND: u8 = 1;
+const PETSC_KIND: u8 = 2;
 
 /// An error on every process unless process 0 finds the mesh file `path` and can read it.
 /// Collective.
