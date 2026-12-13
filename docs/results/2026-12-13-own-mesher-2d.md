@@ -47,8 +47,9 @@ Verdict: **passes**, with the task 3b targets met on every scene.
   rows.
   - Task 3's mesh needed it on two rows: P at 300 s, as the field and as what the cells hold.
   - The final mesh needs it on two rows: P at 600 s, as the field and as what the cells hold.
-- **Ratios are of the rounded columns.** Every ratio in the tables is the quotient of the two
-  numbers as they are printed beside it.
+- **Ratios are of the rounded columns.** Every speed and vertex ratio in the tables is the
+  quotient of the two numbers as they are printed beside it. The FEM percentages are not: they
+  come from the unrounded totals of the run summaries.
 - **The speed gate is against `main`'s `generate`.** The design's anti-goal is a mesher "slower
   than Mmg on any shipped scene", so the reference is the mesher that ships: `main`'s
   `mesher::generate`, which is its own boundary-only `triangulate`, then `adapt` (Mmg), then its
