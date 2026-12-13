@@ -155,6 +155,43 @@ The schedule of `improve`:
   - `docs(results): our 2D mesher against Mmg`.
 - **Stop condition:** if the gate fails, commit everything with the verdict "fails" and the failing rows. Report DONE_WITH_CONCERNS and do not start Task 4.
 
+### Task 3b: Mmg's density and shape (added after Task 3)
+
+Added 2026-12-13. Task 3 passed the gate, but our meshes have 20 to 27 % more vertices than `main`'s `generate` (Mmg), and a mean SICN of 0.85 against 0.94 to 0.96. Every 2D run would pay for those extra elements in solve time.
+
+**Files:**
+- Modify: `crates/mesher/src/improve.rs`, its unit tests, `crates/mesher/tests/mesher.rs` (`FIXTURE_HASH`), `docs/results/2026-12-13-own-mesher-2d.md`.
+
+**Interfaces:**
+- Consumes: Task 3's `generate`, `mesh2d_compare`, and the `main` timing example on hu-gpu.
+- Produces: the same `improve(mesh, size)` and `generate(domain, size)`.
+
+**Targets, on every 2D scene of the results doc:**
+- vertices at most 1.05 times `main`'s `generate`;
+- mean SICN at least 0.92.
+
+Everything else stays as it is:
+- every bound test passes unchanged;
+- ours stays faster than `main`'s `generate` on every scene;
+- every FEM total stays within its spread under Task 3's rule;
+- the thresholds `LONG`, `SHORT` and the acceptance rule are kept.
+
+**Levers, in the order to try:**
+1. **Collapse order.** The collapse pass takes the shortest edges first instead of by vertex index. Sort the free edges under `SHORT` by length over the size (`total_cmp`), then by `(min, max)` vertex id.
+2. **Smoothing every free vertex.** A smoothing pass moves each free vertex in index order, for example towards the size-weighted centroid of its neighbours, or to an ODT-style position. It is accepted under the acceptance rule.
+3. **Quality flips everywhere.** A flip pass over all free edges flips an edge if that raises the worse of its two triangles' scores.
+
+**Each round** runs split, collapse, flip, smooth, then the quality pass, at most `ROUNDS` times.
+
+- [ ] **Step 1: Write the failing test** `fixture_density_matches_mmg` in `tests/mesher.rs`. For `fixture()`, `generate` gives at most `1.05 * N` vertices and a mean SICN of at least 0.92, with `N` the vertex count of `main`'s `generate` on the same fixture, pinned as a constant from a hu-gpu run and noted as such. It is red today.
+- [ ] **Step 2: Implement** the levers in order, measuring after each one. Stop at the first lever set that meets the targets on every scene.
+- [ ] **Step 3: Run** the bound tests, the heavy sweeps and `scale`, `slide_field_examples_mesh`, and the fast check. Expected: all pass. Re-pin `FIXTURE_HASH`.
+- [ ] **Step 4: Re-measure** with `mesh2d_compare` against `main`'s `generate`, and repeat the FEM spread runs. Update the results doc: add the new rows as the final mesher, and keep the Task 3 rows as "before".
+- [ ] **Step 5: Commit**
+  - `perf(mesher): mesh density and shape of Mmg in improve`;
+  - `docs(results): the 2D mesher at Mmg's density`.
+- **Stop condition:** if no lever set meets both targets, commit the best one that keeps every gate. Report its numbers as DONE_WITH_CONCERNS, and the controller rules.
+
 ### Task 4: Mmg leaves 2D and PETSc's build
 
 **Files:**
