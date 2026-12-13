@@ -25,8 +25,11 @@ wasm/js/package.json, @SOURCES_URL@ the URL of the release's sources asset
 (scripts/release/sources.sh), @SBMLSIM_CORE_REV@ sbmlsim-core's revision and @LICENSES@ the
 licenses the notice names: MIT (the package's LICENSE) and CC-BY-SA-4.0 (the cell model), the
 licenses of the crates' texts, and the `uses` of the hand entries. The same tree gives the same
-bytes, offline: cargo-about runs with --frozen, every text it takes is in a crate's package or
-checkout or in scripts/licenses/texts, and cargo fetches only what its cache lacks.
+bytes: cargo-about runs with --frozen, and every text it takes is in a crate's package or checkout
+or in scripts/licenses/texts. Before cargo-about, `cargo fetch --locked` (every target, as
+cargo-about's `cargo metadata --frozen` needs) fills cargo's cache for each workspace read: that of
+crates/voxstrata-wasm and sbmlsim-core's checkout. Offline, with CARGO_NET_OFFLINE=true (which
+cargo honours), the fetch takes the cache alone and fails on a crate it lacks.
 
 Exit 1, naming what fails, when:
 - a hand entry's version is not the value of its pin, one of its texts is missing, or one of its
@@ -320,13 +323,11 @@ def cargo(*args: str) -> subprocess.CompletedProcess:
     )
 
 
-def fetch(manifest: Path, target: str) -> None:
-    """The packages of a lock in cargo's cache: from the cache alone when it has them (no
-    network), else from their sources."""
-    args = ["fetch", "--locked", "--manifest-path", str(manifest), "--target", target]
-    if cargo(*args, "--offline").returncode == 0:
-        return
-    result = cargo(*args)
+def fetch(manifest: Path) -> None:
+    """The packages of the lock of `manifest`'s workspace in cargo's cache, for every target:
+    cargo-about runs `cargo metadata --frozen`, which needs the packages of every platform, not
+    only those of the module's target. With CARGO_NET_OFFLINE=true from the cache alone."""
+    result = cargo("fetch", "--locked", "--manifest-path", str(manifest))
     if result.returncode != 0:
         raise Failed(f"{result.stderr.rstrip()}\ncargo fetch of {manifest} failed")
 
@@ -598,10 +599,10 @@ def main(argv: list[str]) -> int:
         names.update(license["id"] for license in listing["licenses"])
 
     # voxstrata.wasm first: its crates name the checkout of sbmlsim-core of the other two.
-    fetch(MANIFEST, TARGET)
+    fetch(MANIFEST)
     crates_of("voxstrata.wasm", MANIFEST, TARGET)
     core, rev = sbmlsim_core()
-    fetch(core / "Cargo.toml", CORE_TARGET)
+    fetch(core / "Cargo.toml")
     graphs = {
         "voxstrata.wasm": (MANIFEST, TARGET),
         "compiler.wasm": (core / "crates" / "wasm" / "Cargo.toml", CORE_TARGET),

@@ -401,9 +401,13 @@ when a crate has no license text of its own, when a hand entry's version is not 
 when the `license` of `wasm/js/package.json` is not exactly the licenses the notice names (`--check`
 runs the checks without writing), and when the vendored notices of the Rust standard library are not
 those of the toolchain of `rust-toolchain.toml` (after a new toolchain, `scripts/licenses/notices.sh
---vendor-rust-notices` vendors them again). It needs no network once cargo's cache holds the crates
-of the wasm build and of sbmlsim-core's `compiler.wasm` and `mathlib.wasm`, whose crates are its
-part 3. `pack-wasm.sh` stages the package in a temporary directory, refuses a build whose
+--vendor-rust-notices` vendors them again). Before cargo-about it runs `cargo fetch --locked` for
+every target in each workspace it reads, that of `crates/voxstrata-wasm` and sbmlsim-core's checkout
+(whose `compiler.wasm` and `mathlib.wasm` crates are its part 3): cargo-about's `cargo metadata
+--frozen` needs the crates of every platform, not only those of the wasm targets, so a cold cache
+(CI) is filled first. Offline, `CARGO_NET_OFFLINE=true` (which cargo honours) makes the fetch take
+cargo's cache alone, and the check needs no network once that cache holds the crates.
+`pack-wasm.sh` stages the package in a temporary directory, refuses a build whose
 sbmlsim-core is not of `SBMLSIM_CORE_KERNEL_REV` and a notice which does not name the sources asset
 of the package's version, type checks `voxstrata.d.ts`, checks that the package holds every file its
 exports name, and refuses a tarball over 20 MB. `packed.test.mjs` (not part of `npm test`) installs

@@ -134,8 +134,9 @@ committed). Its parts:
 
 Its preamble names the package's license expression, every license the notice names: the
 `license` of `wasm/js/package.json` must be exactly those (`notices.sh` fails otherwise), and the
-cell model of `live/` (CC BY-SA 4.0, with its attribution). `notices.sh` works offline: cargo-about
-runs with `--frozen`, and cargo fetches only what its cache lacks.
+cell model of `live/` (CC BY-SA 4.0, with its attribution). cargo-about runs with `--frozen`, after
+`cargo fetch --locked` for every target fills cargo's cache; with `CARGO_NET_OFFLINE=true`
+`notices.sh` works offline from that cache ([Development](development.md#the-browser-build)).
 
 Mmg is linked statically into `voxstrata.wasm`. The LGPL lets a recipient build `voxstrata.wasm`
 again with another or a modified Mmg and use it in place of the package's: the notice names the

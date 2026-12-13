@@ -6,7 +6,7 @@ The checks of the hand entries run in a copy of the files the script reads. The 
 cargo-about need cargo and cargo-about at the pinned version on PATH (else they skip): the gate of
 the allowed licenses on a scratch crate with a path dependency under AGPL-3.0-only (no network),
 the package's license expression against the notice's licenses, and the notice of the real build,
-twice and then with the network blocked (cargo's cache, or the network to fill it first).
+twice and then with the network blocked and CARGO_NET_OFFLINE=true (cargo's cache alone).
 """
 
 import importlib.util
@@ -41,6 +41,8 @@ NO_NETWORK = {
         "CARGO_HTTP_PROXY",
     ]
 } | {"NO_PROXY": "", "no_proxy": ""}  # fmt: skip
+# Offline use of notices.sh: cargo takes its cache alone (its `cargo fetch` too), with no network.
+OFFLINE = NO_NETWORK | {"CARGO_NET_OFFLINE": "true"}
 ENTRIES = tomllib.loads(
     (ROOT / "scripts" / "licenses" / "hand-entries.toml").read_text()
 )["entry"]
@@ -509,7 +511,8 @@ def test_the_notice_is_deterministic_and_whole(tmp_path):
 @needs_cargo_about
 def test_the_notice_needs_no_network(tmp_path):
     # Once cargo's cache holds the crates (the run before), the check and the notice need no
-    # network: every proxy points at a closed port, which a request through it fails on.
+    # network with CARGO_NET_OFFLINE=true: every proxy points at a closed port, which a request
+    # through it fails on.
     online = tmp_path / "online"
     result = run(ROOT, str(online))
     assert result.returncode == 0, result.stdout + result.stderr
@@ -519,9 +522,9 @@ def test_the_notice_needs_no_network(tmp_path):
         env={**os.environ, **NO_NETWORK},
     )  # fmt: skip
     assert blocked.returncode != 0, "the network is not blocked"
-    result = run(ROOT, "--check", env=NO_NETWORK)
+    result = run(ROOT, "--check", env=OFFLINE)
     assert result.returncode == 0, result.stdout + result.stderr
     offline = tmp_path / "offline"
-    result = run(ROOT, str(offline), env=NO_NETWORK)
+    result = run(ROOT, str(offline), env=OFFLINE)
     assert result.returncode == 0, result.stdout + result.stderr
     assert offline.read_bytes() == online.read_bytes()
