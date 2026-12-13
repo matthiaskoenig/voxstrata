@@ -28,6 +28,10 @@ petsc-sys = { path = "crates/petsc-sys" }
 # depend on how spade breaks ties when it inserts vertices and constraints (cocircular points,
 # its flips), which a patch release may change.
 robust = "1.2.0"
+# The angles of the 2D meshes (the improvement's score, the quality, the lobules' circles) from a
+# pure Rust libm, the same on every target: the platform's libm (glibc natively, wasi-libc in the
+# browser build) rounds some results differently, and the meshes of both builds are to be equal.
+libm = "0.2.16"
 rstar = "0.14.0"
 spade = "=2.15.1"
 # sbmlsim-core's C target and engine: the cell models as native code; its reader and model

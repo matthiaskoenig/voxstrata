@@ -43,8 +43,12 @@ type P = [f64; 2];
 /// of the veins stays the one of the lattice, and adjacent corners stay at least `R / 4` apart.
 const MAX_JITTER: f64 = 0.25;
 
+/// By a correctly rounded square root, not `hypot`: the geometry of the lobules uses no function
+/// of the platform's libm, which the native and the browser build round differently (the sines,
+/// cosines and arc tangents are libm's, a pure Rust one).
 fn distance(a: P, b: P) -> f64 {
-    (b[0] - a[0]).hypot(b[1] - a[1])
+    let d = [b[0] - a[0], b[1] - a[1]];
+    (d[0] * d[0] + d[1] * d[1]).sqrt()
 }
 
 fn invalid(message: String) -> LobuleError {
@@ -93,7 +97,7 @@ fn arc(c: P, r: f64, start: f64, sweep: f64, n: usize) -> Vec<P> {
     (1..m)
         .map(|k| {
             let a = start - sweep * k as f64 / m as f64;
-            [c[0] + r * a.cos(), c[1] + r * a.sin()]
+            [c[0] + r * libm::cos(a), c[1] + r * libm::sin(a)]
         })
         .collect()
 }
@@ -191,8 +195,8 @@ pub(crate) fn cells(spec: &LobuleSpec, random: &mut Random) -> Result<Cells, Lob
             let rho = spec.jitter * radius * random.uniform().sqrt();
             let angle = TAU * random.uniform();
             [
-                radius * (3f64.sqrt() * (q as f64 + 0.5 * r as f64)) + rho * angle.cos(),
-                radius * (1.5 * r as f64) + rho * angle.sin(),
+                radius * (3f64.sqrt() * (q as f64 + 0.5 * r as f64)) + rho * libm::cos(angle),
+                radius * (1.5 * r as f64) + rho * libm::sin(angle),
             ]
         })
         .collect();
@@ -444,8 +448,8 @@ impl Lobules {
                 corners[ring[j]],
                 corners[ring[(j + 1) % k]],
             );
-            let from = (p[1] - q[1]).atan2(p[0] - q[0]);
-            let to = (r[1] - q[1]).atan2(r[0] - q[0]);
+            let from = libm::atan2(p[1] - q[1], p[0] - q[0]);
+            let to = libm::atan2(r[1] - q[1], r[0] - q[0]);
             let points = arc(q, rk, from, (from - to).rem_euclid(TAU), nk);
             outer.extend([a, b]);
             outer.extend(&points);
@@ -463,7 +467,7 @@ impl Lobules {
             (0..n)
                 .map(|k| {
                     let a = TAU * k as f64 / n as f64;
-                    [c[0] + r * a.cos(), c[1] + r * a.sin()]
+                    [c[0] + r * libm::cos(a), c[1] + r * libm::sin(a)]
                 })
                 .collect()
         };

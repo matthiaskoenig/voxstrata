@@ -1048,8 +1048,9 @@ fn fixture_mesh_is_stable() {
     assert_eq!(hash(&mesh), FIXTURE_HASH, "{:#018x}", hash(&mesh));
 }
 
-/// The hash of the fixture's mesh (x86_64 Linux).
-const FIXTURE_HASH: u64 = 0x55d3db61fae0abae;
+/// The hash of the fixture's mesh (x86_64 Linux; the browser build meshes alike, see
+/// `wasm_meshes_2d_as_native` of `wasm/host/tests/agreement.rs`).
+const FIXTURE_HASH: u64 = 0xc862a4e28b2d5dff;
 
 /// The vertices of the fixture's mesh by Mmg (`main`'s `generate`: its triangulation, `adapt`
 /// and its improvement), measured once on hu-gpu (x86_64 Linux, the native PETSc builds of

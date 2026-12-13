@@ -162,7 +162,8 @@ impl Work<'_> {
         let h = *sizes
             .entry(mid.map(f64::to_bits))
             .or_insert_with(|| self.size.at(mid));
-        (b[0] - a[0]).hypot(b[1] - a[1]) / h
+        let d = [b[0] - a[0], b[1] - a[1]];
+        (d[0] * d[0] + d[1] * d[1]).sqrt() / h
     }
 
     pub(super) fn edge_score(&self, a: [f64; 2], b: [f64; 2]) -> f64 {

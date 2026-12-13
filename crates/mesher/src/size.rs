@@ -154,8 +154,10 @@ fn dot(a: [f64; 2], b: [f64; 2]) -> f64 {
     a[0] * b[0] + a[1] * b[1]
 }
 
+/// By a correctly rounded square root, not `hypot` (libms round it differently).
 fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
-    (b[0] - a[0]).hypot(b[1] - a[1])
+    let d = sub(b, a);
+    dot(d, d).sqrt()
 }
 
 /// Every segment of the rings (closed) and chains of `domain`, zero-length ones left out.

@@ -34,7 +34,8 @@ pub(super) fn triangle_score(p: [[f64; 2]; 3]) -> Option<f64> {
         largest = largest.max(dot(u, v));
         squares += dot(u, u);
     }
-    let min_angle = area.atan2(largest).to_degrees();
+    // libm's atan2, not the platform's (see the workspace's libm dependency).
+    let min_angle = libm::atan2(area, largest).to_degrees();
     let sicn = 2.0 * 3f64.sqrt() * area / squares;
     Some((min_angle / 20.0).min(sicn / 0.4))
 }

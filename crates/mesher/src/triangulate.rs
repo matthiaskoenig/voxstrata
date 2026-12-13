@@ -287,7 +287,7 @@ impl Graph {
 /// `n = round(integral ds / h)` sub-edges (at least one) of equal `integral ds / h`, the integral
 /// by the trapezoidal rule.
 fn split_params(a: P, b: P, size: &Size) -> Vec<f64> {
-    let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+    let length = norm(sub(b, a));
     let m = ((4.0 * length / size.min()).ceil() as usize).clamp(4, 4096);
     let at = |t: f64| [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
     let inverse: Vec<f64> = (0..=m)
@@ -317,6 +317,21 @@ fn split_params(a: P, b: P, size: &Size) -> Vec<f64> {
 /// and the off-centre puts this angle at the new vertex of the triangle on the shortest edge.
 const MIN_ANGLE_DEG: f64 = 25.0;
 
+/// `1 / tan(MIN_ANGLE_DEG)`: the angle between the sides `u` and `v` of a counterclockwise
+/// triangle of twice the area `twice` is at least [`MIN_ANGLE_DEG`] if `dot(u, v) <= twice *
+/// COT_MIN_ANGLE` (its cotangent is `dot(u, v) / twice`). A literal, so that no function of the
+/// platform's libm decides (the native and the browser build round some of them differently).
+const COT_MIN_ANGLE: f64 = 2.1445069205095586;
+
+/// `tan(MIN_ANGLE_DEG / 2)`, the literal of `(0.5 * MIN_ANGLE_DEG.to_radians()).tan()` with
+/// glibc: the off-centre lies `half / TAN_HALF_MIN_ANGLE` from the midpoint of an edge of length
+/// `2 half`.
+const TAN_HALF_MIN_ANGLE: f64 = 0.22169466264293988;
+
+// The two literals are those of 25 deg: a change of the angle needs new ones (the test
+// `angle_literals_are_their_definitions` checks them).
+const _: () = assert!(MIN_ANGLE_DEG == 25.0);
+
 /// The longest edge of a refined triangle in units of the size at its centroid.
 const LONGEST: f64 = 1.0;
 
@@ -335,6 +350,12 @@ fn sub(u: P, v: P) -> P {
     [u[0] - v[0], u[1] - v[1]]
 }
 
+/// The length of `u`, by a correctly rounded square root (not `hypot`, which libms round
+/// differently).
+fn norm(u: P) -> f64 {
+    dot(u, u).sqrt()
+}
+
 /// The point which splits the triangle `p` (counterclockwise) if it is bad, that is if its
 /// smallest angle is under [`MIN_ANGLE_DEG`] or a free edge (`constraint[i]` tells whether the
 /// edge from `p[i]` to `p[i + 1]` is a constraint) is longer than [`LONGEST`] times the size at
@@ -343,19 +364,15 @@ fn sub(u: P, v: P) -> P {
 /// triangle: Üngör's off-centre, at which the triangle on the shortest edge has the angle
 /// [`MIN_ANGLE_DEG`], or the circumcentre if that is closer to the edge's midpoint.
 fn split_point(p: [P; 3], constraint: [bool; 3], size: &Size) -> Option<P> {
-    let lengths: [f64; 3] = std::array::from_fn(|i| {
-        let d = sub(p[(i + 1) % 3], p[i]);
-        d[0].hypot(d[1])
-    });
+    let lengths: [f64; 3] = std::array::from_fn(|i| norm(sub(p[(i + 1) % 3], p[i])));
     let twice = orient(p[0], p[1], p[2]);
     if twice <= 0.0 {
         return None;
     }
-    // The angle at every vertex, opposite the edge from the next vertex to the one after it.
-    let angles: [f64; 3] = std::array::from_fn(|i| {
-        let (u, v) = (sub(p[(i + 1) % 3], p[i]), sub(p[(i + 2) % 3], p[i]));
-        twice.atan2(dot(u, v))
-    });
+    // At every vertex, the dot product of its two sides: the cotangent of its angle (opposite
+    // the edge from the next vertex to the one after it) is `dots[i] / twice`.
+    let dots: [f64; 3] =
+        std::array::from_fn(|i| dot(sub(p[(i + 1) % 3], p[i]), sub(p[(i + 2) % 3], p[i])));
     let centroid = [
         (p[0][0] + p[1][0] + p[2][0]) / 3.0,
         (p[0][1] + p[1][1] + p[2][1]) / 3.0,
@@ -364,8 +381,8 @@ fn split_point(p: [P; 3], constraint: [bool; 3], size: &Size) -> Option<P> {
         .filter(|&i| !constraint[i])
         .map(|i| lengths[i])
         .fold(0.0, f64::max);
-    let smallest = angles.iter().copied().fold(f64::INFINITY, f64::min);
-    if longest_free <= LONGEST * size.at(centroid) && smallest >= MIN_ANGLE_DEG.to_radians() {
+    let sharp = dots.iter().any(|&d| d > twice * COT_MIN_ANGLE);
+    if longest_free <= LONGEST * size.at(centroid) && !sharp {
         return None;
     }
     // The shortest edge, from `p[i]` to `p[i + 1]`, the first of equal ones.
@@ -374,10 +391,10 @@ fn split_point(p: [P; 3], constraint: [bool; 3], size: &Size) -> Option<P> {
     let half = 0.5 * lengths[i];
     // The unit normal of the edge towards the triangle (on its left).
     let normal = [(a[1] - b[1]) / lengths[i], (b[0] - a[0]) / lengths[i]];
-    let off_centre = half / (0.5 * MIN_ANGLE_DEG.to_radians()).tan();
+    let off_centre = half / TAN_HALF_MIN_ANGLE;
     // The opposite angle is the smallest one, under 90 deg: the circumcentre is on the side of
-    // the triangle.
-    let circumcentre = half / angles[(i + 2) % 3].tan();
+    // the triangle, `half` times the cotangent of that angle from the midpoint.
+    let circumcentre = half * dots[(i + 2) % 3] / twice;
     let distance = off_centre.min(circumcentre);
     let m = midpoint(a, b);
     Some([m[0] + distance * normal[0], m[1] + distance * normal[1]])
@@ -880,6 +897,32 @@ mod tests {
 
     fn distance(a: P, b: P) -> f64 {
         (b[0] - a[0]).hypot(b[1] - a[1])
+    }
+
+    #[test]
+    fn angle_literals_are_their_definitions() {
+        let tan = (0.5 * MIN_ANGLE_DEG.to_radians()).tan();
+        assert!((TAN_HALF_MIN_ANGLE - tan).abs() <= 1e-15 * tan, "{tan}");
+        let cot = 1.0 / MIN_ANGLE_DEG.to_radians().tan();
+        assert!((COT_MIN_ANGLE - cot).abs() <= 1e-15 * cot, "{cot}");
+    }
+
+    #[test]
+    fn smallest_angle_decides_by_its_cotangent() {
+        // Isosceles triangles small for the size, of apex angle just under and just over 25 deg:
+        // only the first is bad.
+        let (_, size) = square(50.0);
+        let (a, b) = ([40.0, 40.0], [42.0, 40.0]);
+        for (apex_deg, bad) in [(24.99, true), (25.01, false)] {
+            let height = 1.0 / (0.5 * f64::to_radians(apex_deg)).tan();
+            let apex = [41.0, 40.0 + height];
+            let p = [a, b, apex];
+            assert_eq!(
+                split_point(p, [false; 3], &size).is_some(),
+                bad,
+                "{apex_deg}"
+            );
+        }
     }
 
     #[test]
