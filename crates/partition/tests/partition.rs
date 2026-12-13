@@ -275,3 +275,34 @@ fn csr_refuses_more_cells_than_u32_ids() {
     assert_eq!(err, PartitionError::TooManyCells { cells });
     assert!(Csr::from_edges(0, &[]).is_ok());
 }
+
+#[test]
+fn huge_balance_is_accepted() {
+    let (centroids, edges) = grid_2d(4, 4);
+    let csr = Csr::from_edges(16, &edges).unwrap();
+    let part = partition(&centroids, &csr, 2, 1e300).unwrap();
+    let sizes = sizes(&part, 2);
+    println!("sizes {sizes:?}, edge cut {}", edge_cut(&csr, &part));
+    assert!(sizes.iter().all(|&s| s > 0), "{sizes:?}");
+}
+
+/// FNV-1a (64 bit) over the parts in cell order, each part as its 4 little-endian bytes.
+fn fnv1a(part: &[u32]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in part.iter().flat_map(|p| p.to_le_bytes()) {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// The partition of the 10x10x10 hex grid in 6 parts, pinned: any change of the algorithm's
+/// output fails here.
+#[test]
+fn partition_is_pinned() {
+    let (centroids, csr) = grid_3d(10);
+    let part = partition(&centroids, &csr, 6, DEFAULT_BALANCE).unwrap();
+    println!("sizes {:?}, fnv1a {:#018x}", sizes(&part, 6), fnv1a(&part));
+    assert_eq!(sizes(&part, 6), vec![165, 165, 170, 165, 165, 170]);
+    assert_eq!(fnv1a(&part), 0x9e3a_8188_b421_f533);
+}

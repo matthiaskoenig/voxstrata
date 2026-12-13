@@ -196,7 +196,8 @@ pub fn partition<const D: usize>(
     let levels = parts.next_power_of_two().trailing_zeros().max(1);
     let limits = rcb::Limits {
         eps_level: 1.0 + (balance - 1.0) / f64::from(levels),
-        part_cap: (balance * cells as f64 / parts as f64).ceil() as usize,
+        // At most `cells`: a huge balance (1e300) gives no bound beyond that.
+        part_cap: ((balance * cells as f64 / parts as f64).ceil() as usize).min(cells),
     };
     Ok(rcb::bisect(centroids, adjacency, parts, limits))
 }

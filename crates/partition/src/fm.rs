@@ -46,8 +46,14 @@ impl Fm {
     }
 
     /// Refines the split of the ordered `set` whose first `sides.target[0]` cells are on the
-    /// left. Returns per position of `set` whether the cell ends on the left.
-    pub(crate) fn refine(&mut self, adjacency: &Csr, set: &[u32], sides: &Side) -> Vec<bool> {
+    /// left. Returns per position of `set` whether the cell ends on the left, and the final
+    /// number of cells of each side.
+    pub(crate) fn refine(
+        &mut self,
+        adjacency: &Csr,
+        set: &[u32],
+        sides: &Side,
+    ) -> (Vec<bool>, [usize; 2]) {
         let n = set.len();
         debug_assert_eq!(sides.target[0] + sides.target[1], n);
         for (i, &c) in set.iter().enumerate() {
@@ -72,10 +78,11 @@ impl Fm {
             }
         }
         let left = pass.side.iter().map(|&s| s == 0).collect();
+        let size = pass.size;
         for &c in set {
             self.local[c as usize] = OUTSIDE;
         }
-        left
+        (left, size)
     }
 }
 

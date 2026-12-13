@@ -59,7 +59,8 @@ impl<const D: usize> Bisection<'_, D> {
         let kl = k / 2;
         let kr = k - kl;
         let n = set.len();
-        let target_left = n * kl / k;
+        // In u64: `n * kl` may pass a 32-bit usize.
+        let target_left = (n as u64 * kl as u64 / k as u64) as usize;
         let target_right = n - target_left;
 
         order(self.centroids, &mut set);
@@ -68,9 +69,10 @@ impl<const D: usize> Bisection<'_, D> {
             max: [self.max(target_left, kl), self.max(target_right, kr)],
             min: [kl, kr],
         };
-        let left = self.fm.refine(self.adjacency, &set, &sides);
+        let (left, size) = self.fm.refine(self.adjacency, &set, &sides);
 
-        let (mut left_cells, mut right_cells) = (Vec::with_capacity(n), Vec::with_capacity(n));
+        let mut left_cells = Vec::with_capacity(size[0]);
+        let mut right_cells = Vec::with_capacity(size[1]);
         for (&c, &l) in set.iter().zip(&left) {
             if l {
                 left_cells.push(c);
@@ -87,7 +89,7 @@ impl<const D: usize> Bisection<'_, D> {
     /// `ceil(target * eps_level)`, and at most `parts * part_cap`.
     fn max(&self, target: usize, parts: usize) -> usize {
         let slack = (target as f64 * self.limits.eps_level).ceil() as usize;
-        slack.min(parts * self.limits.part_cap)
+        slack.min(parts.saturating_mul(self.limits.part_cap))
     }
 }
 
@@ -106,7 +108,9 @@ fn order<const D: usize>(centroids: &[[f64; D]], set: &mut [u32]) {
 }
 
 /// The axis of the largest extent of the centroids of `set`, the lowest on a tie; `None` with
-/// no axis (`D == 0`). A NaN coordinate takes no part in an extent.
+/// no axis (`D == 0`). A NaN coordinate takes no part in an extent. The extents compare with a
+/// plain `>`, so a zero extent ties whatever its sign (`f64::min` and `f64::max` may return
+/// either zero of a pair `-0.0`, `0.0`).
 fn axis<const D: usize>(centroids: &[[f64; D]], set: &[u32]) -> Option<usize> {
     let mut low = [f64::INFINITY; D];
     let mut high = [f64::NEG_INFINITY; D];
@@ -126,9 +130,8 @@ fn axis<const D: usize>(centroids: &[[f64; D]], set: &[u32]) -> Option<usize> {
         } else {
             extent
         };
-        match best {
-            Some((_, e)) if extent.total_cmp(&e).is_le() => {}
-            _ => best = Some((d, extent)),
+        if best.is_none_or(|(_, e)| extent > e) {
+            best = Some((d, extent));
         }
     }
     best.map(|(d, _)| d)
