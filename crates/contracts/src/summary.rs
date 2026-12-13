@@ -52,7 +52,7 @@
 //! `threads` holds the threads of the pool of process 0, its own thread included, and where their
 //! number came from ([`ThreadsSource`]); the values of the run do not depend on it.
 //! `partition` is how the mesh is split over the processes ([`PartitionSummary`]): the
-//! partitioner which distributed it (`voxstrata-rcb-fm`, ours, unless `-petscpartitioner_type`
+//! partitioner which distributed it (`voxstrata-multilevel`, ours, unless `-petscpartitioner_type`
 //! selects one of PETSc's, whose type it is then; on one process the one which would have), and
 //! the imbalance over the processes, the most over the fewest, of the vertices of the finest
 //! level a process owns (`owned_vertices`, essential ones included, so not quite the rows of a
@@ -137,7 +137,7 @@ pub struct ThreadsSummary {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PartitionSummary {
-    /// The partitioner: `voxstrata-rcb-fm` (ours), or the type of PETSc's partitioner which
+    /// The partitioner: `voxstrata-multilevel` (ours), or the type of PETSc's partitioner which
     /// `-petscpartitioner_type` selects, for example `simple`.
     pub partitioner: String,
     pub imbalance: ImbalanceSummary,

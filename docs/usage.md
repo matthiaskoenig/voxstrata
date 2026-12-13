@@ -16,7 +16,7 @@ mpiexec -n 2 target/debug/voxstrata run testdata/studies/tissue_oxygen/study.jso
 ```
 
 The same command runs on one process or on many under `mpiexec`: the mesh is partitioned over the
-processes (by our own partitioner, `voxstrata-rcb-fm`). With fixed time steps and tight settings,
+processes (by our own partitioner, `voxstrata-multilevel`). With fixed time steps and tight settings,
 the solves of the transport to 1e-12 (`solver.linear_rtol`) and the cells to rtol 1e-12 and atol
 1e-16 (rtol 1e-14 for a stiff model such as SPT, whose step control otherwise decides differently on
 inputs which differ in the last digits), every result agrees across 1, 2 and 3 processes within
@@ -124,7 +124,7 @@ level0 = root["raster/S/0"][meta["written"] - 1]  # [rows, cols], mM
             "advective": ..., "diffusive": ..., "resupply": ...}}}]}},
  "solver": {"linear_rtol": ...},
  "threads": {"count": <n>, "source": "cli" | "env" | "default"},
- "partition": {"partitioner": "voxstrata-rcb-fm", "imbalance": {"owned_vertices": ..., "halo": ...}},
+ "partition": {"partitioner": "voxstrata-multilevel", "imbalance": {"owned_vertices": ..., "halo": ...}},
  "perfusion": {"tag_flows": {"<tag>": <um^2/s>},
                "pressure_islands": {"count": <n>, "area_um2": <um^2>}},
  "cells": {"count": <n>, "steps": <n>, "rejected": <n>,
@@ -186,7 +186,7 @@ level0 = root["raster/S/0"][meta["written"] - 1]  # [rows, cols], mM
 
 `partition`
 :   How the mesh is split over the processes: the partitioner which distributed it
-    (`partitioner`: `voxstrata-rcb-fm`, our own, unless `-petscpartitioner_type` selects one of
+    (`partitioner`: `voxstrata-multilevel`, our own, unless `-petscpartitioner_type` selects one of
     PETSc's, whose type it records then, for example `simple`), and the imbalance of the
     processes (`imbalance`, the most over the fewest of a process) in the vertices of the finest
     level each owns (`owned_vertices`) and in its halo (`halo`, the vertices it exchanges with the

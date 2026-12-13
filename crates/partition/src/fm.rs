@@ -1,25 +1,23 @@
-//! The 2-way Fiduccia-Mattheyses refinement of a split, on the subgraph the split's cells induce.
+//! The weighted 2-way Fiduccia-Mattheyses refinement of a bisection, on one graph of its
+//! coarsening.
 //!
-//! The gain of a cell is the number of its edges a move would take out of the cut: its edges to
-//! the other side less those to its own (edges inside the cell set alone). Each side keeps its
-//! boundary cells (those with an edge to the other side) in an ordered set by (gain descending,
-//! cell id ascending), so that the first entry is the side's best move and a tie goes to the
-//! lowest cell id. A cell with no edge to the other side cannot lower the cut by its move and
-//! stays out of the sets until a neighbor's move puts it on the boundary.
+//! The gain of a vertex is the weight of the cut edges its move would remove: the weight of its
+//! edges to the other side less that of its edges to its own. Each side keeps its boundary
+//! vertices (those with an edge to the other side) in an ordered set by (gain descending,
+//! id ascending), so that the first entries are the side's best moves and a tie goes to the
+//! lowest id. A vertex with no edge to the other side cannot lower the cut by its move and stays
+//! out of the sets until a neighbor's move puts it on the boundary.
 
 use std::collections::BTreeSet;
 
-use crate::Csr;
+use crate::coarsen::Graph;
 
 /// The most passes of one refinement.
 const MAX_PASSES: usize = 8;
 
-/// The local index of a cell outside the current set.
-const OUTSIDE: u32 = u32::MAX;
-
-/// The sizes of the two sides of a split: index 0 the left side, 1 the right.
-pub(crate) struct Side {
-    /// The cells of each side after the split, before the refinement.
+/// The sizes of the two sides of a bisection, in cells: index 0 the left side, 1 the right.
+pub(crate) struct Sides {
+    /// The cells each side should hold.
     pub target: [usize; 2],
     /// The most cells a side may hold.
     pub max: [usize; 2],
@@ -27,194 +25,277 @@ pub(crate) struct Side {
     pub min: [usize; 2],
 }
 
-/// The refinement, with the local index of each cell of the mesh (its position in the current
-/// set, [`OUTSIDE`] for the other cells) kept between the splits.
-pub(crate) struct Fm {
-    local: Vec<u32>,
-}
-
-/// The entry of a boundary cell in its side's set: the gain negated (the highest gain first),
-/// then the cell id.
-type Key = (i64, u32);
-
-impl Fm {
-    /// The refinement of the splits of a mesh of `cells` cells.
-    pub(crate) fn new(cells: usize) -> Fm {
-        Fm {
-            local: vec![OUTSIDE; cells],
-        }
-    }
-
-    /// Refines the split of the ordered `set` whose first `sides.target[0]` cells are on the
-    /// left. Returns per position of `set` whether the cell ends on the left, and the final
-    /// number of cells of each side.
-    pub(crate) fn refine(
-        &mut self,
-        adjacency: &Csr,
-        set: &[u32],
-        sides: &Side,
-    ) -> (Vec<bool>, [usize; 2]) {
-        let n = set.len();
-        debug_assert_eq!(sides.target[0] + sides.target[1], n);
-        for (i, &c) in set.iter().enumerate() {
-            self.local[c as usize] = i as u32;
-        }
-        let mut pass = Pass {
-            set,
-            local: &self.local,
-            adjacency,
-            sides,
-            side: (0..n).map(|i| u8::from(i >= sides.target[0])).collect(),
-            size: sides.target,
-            ext: vec![0; n],
-            int: vec![0; n],
-            locked: vec![false; n],
-            buckets: [BTreeSet::new(), BTreeSet::new()],
-            moves: Vec::new(),
-        };
-        for _ in 0..MAX_PASSES {
-            if !pass.run() {
-                break;
-            }
-        }
-        let left = pass.side.iter().map(|&s| s == 0).collect();
-        let size = pass.size;
-        for &c in set {
-            self.local[c as usize] = OUTSIDE;
-        }
-        (left, size)
+impl Sides {
+    /// How far the sides of `size` cells are outside their bounds, in cells; 0 within them.
+    pub(crate) fn excess(&self, size: [usize; 2]) -> usize {
+        (0..2)
+            .map(|s| size[s].saturating_sub(self.max[s]) + self.min[s].saturating_sub(size[s]))
+            .sum()
     }
 }
 
-/// The state of the passes over one split, indexed by the local index of a cell.
-struct Pass<'a> {
-    set: &'a [u32],
-    local: &'a [u32],
-    adjacency: &'a Csr,
-    sides: &'a Side,
-    /// The side of each cell: 0 left, 1 right.
-    side: Vec<u8>,
+/// The outcome of a refinement.
+pub(crate) struct Refined {
+    /// The weight of the cut edges.
+    pub cut: i64,
     /// The cells of each side.
-    size: [usize; 2],
-    /// The edges of each cell to the other side.
-    ext: Vec<u32>,
-    /// The edges of each cell to its own side.
-    int: Vec<u32>,
+    pub size: [usize; 2],
+}
+
+/// The buffers of the refinement, indexed by vertex, kept between the refinements.
+pub(crate) struct Fm {
+    /// The weight of the edges of each vertex to the other side.
+    ext: Vec<i64>,
+    /// The weight of the edges of each vertex to its own side.
+    int: Vec<i64>,
     locked: Vec<bool>,
-    /// The boundary cells of each side that are not locked.
+    /// The boundary vertices of each side that are not locked.
     buckets: [BTreeSet<Key>; 2],
-    /// The local indices of the cells moved in this pass, in order.
+    /// The vertices moved in this pass, in order.
     moves: Vec<u32>,
 }
 
-/// The local indices of the neighbors of `cell` inside the current set.
-fn inside<'a>(adjacency: &'a Csr, local: &'a [u32], cell: u32) -> impl Iterator<Item = usize> + 'a {
-    adjacency
-        .neighbors(cell as usize)
-        .iter()
-        .map(|&u| local[u as usize])
-        .filter(|&j| j != OUTSIDE)
-        .map(|j| j as usize)
+/// The entry of a boundary vertex in its side's set: the gain negated (the highest gain first),
+/// then the vertex id.
+type Key = (i64, u32);
+
+impl Fm {
+    pub(crate) fn new() -> Fm {
+        Fm {
+            ext: Vec::new(),
+            int: Vec::new(),
+            locked: Vec::new(),
+            buckets: [BTreeSet::new(), BTreeSet::new()],
+            moves: Vec::new(),
+        }
+    }
+
+    /// Refines the bisection `side` of `graph` (per vertex, 0 left and 1 right) in place: first
+    /// the balance moves, then the passes. Returns the cut and the sizes of the sides.
+    pub(crate) fn refine<const D: usize>(
+        &mut self,
+        graph: &Graph<D>,
+        side: &mut [u8],
+        sides: &Sides,
+    ) -> Refined {
+        let n = graph.len();
+        debug_assert_eq!(side.len(), n);
+        self.ext.resize(n, 0);
+        self.int.resize(n, 0);
+        self.locked.resize(n, false);
+        let mut size = [0usize; 2];
+        for (v, &s) in side.iter().enumerate() {
+            size[usize::from(s)] += graph.weight[v] as usize;
+        }
+        let mut pass = Pass {
+            graph,
+            sides,
+            side,
+            size,
+            fm: self,
+        };
+        pass.balance();
+        let mut cut = 0;
+        for _ in 0..MAX_PASSES {
+            let (improved, best) = pass.run();
+            cut = best;
+            if !improved {
+                break;
+            }
+        }
+        Refined {
+            cut,
+            size: pass.size,
+        }
+    }
 }
 
-impl Pass<'_> {
-    /// The entry of the cell at `i` in its side's set.
-    fn key(&self, i: usize) -> Key {
-        (i64::from(self.int[i]) - i64::from(self.ext[i]), self.set[i])
+/// The state of the refinement of one bisection.
+struct Pass<'a, const D: usize> {
+    graph: &'a Graph<D>,
+    sides: &'a Sides,
+    side: &'a mut [u8],
+    /// The cells of each side.
+    size: [usize; 2],
+    fm: &'a mut Fm,
+}
+
+impl<const D: usize> Pass<'_, D> {
+    /// The entry of `v` in its side's set.
+    fn key(&self, v: usize) -> Key {
+        (self.fm.int[v] - self.fm.ext[v], v as u32)
     }
 
-    /// One pass: moves the best cell the balance allows until none is left, then rolls back to
-    /// the shortest prefix of the moves with the smallest cut. Whether the cut went down.
-    fn run(&mut self) -> bool {
-        let (set, local, adjacency) = (self.set, self.local, self.adjacency);
-        let n = set.len();
+    /// Whether `v` is in its side's set: on the boundary and not locked.
+    fn listed(&self, v: usize) -> bool {
+        !self.fm.locked[v] && self.fm.ext[v] > 0
+    }
+
+    /// The most cells a move from side `from` may take: it leaves that side at least its fewest
+    /// cells and the other side at most its most.
+    fn room(&self, from: usize) -> usize {
+        let to = 1 - from;
+        let leave = self.size[from].saturating_sub(self.sides.min[from]);
+        leave.min(self.sides.max[to].saturating_sub(self.size[to]))
+    }
+
+    /// Computes the edge weights of each vertex to both sides, unlocks every vertex, fills the
+    /// sets and returns the cut.
+    fn reset(&mut self) -> i64 {
+        let graph = self.graph;
+        let fm = &mut *self.fm;
         let mut cut = 0i64;
-        for i in 0..n {
-            let (mut ext, mut int) = (0, 0);
-            for j in inside(adjacency, local, set[i]) {
-                if self.side[j] == self.side[i] {
-                    int += 1;
+        for v in 0..graph.len() {
+            let (mut ext, mut int) = (0i64, 0i64);
+            for (u, w) in graph.edges(v) {
+                if self.side[u] == self.side[v] {
+                    int += i64::from(w);
                 } else {
-                    ext += 1;
+                    ext += i64::from(w);
                 }
             }
-            self.ext[i] = ext;
-            self.int[i] = int;
-            cut += i64::from(ext);
+            fm.ext[v] = ext;
+            fm.int[v] = int;
+            cut += ext;
         }
-        let mut cut = cut / 2;
-        self.locked.fill(false);
-        self.moves.clear();
-        for bucket in &mut self.buckets {
+        fm.locked.fill(false);
+        fm.moves.clear();
+        for bucket in &mut fm.buckets {
             bucket.clear();
         }
-        for i in 0..n {
-            if self.ext[i] > 0 {
-                let key = self.key(i);
-                self.buckets[usize::from(self.side[i])].insert(key);
+        for v in 0..graph.len() {
+            if self.fm.ext[v] > 0 {
+                let key = self.key(v);
+                self.fm.buckets[usize::from(self.side[v])].insert(key);
             }
         }
-
-        let initial = cut;
-        let (mut best, mut best_len) = (cut, 0);
-        while let Some(key) = self.pick() {
-            let (negated_gain, cell) = key;
-            let i = local[cell as usize] as usize;
-            let from = usize::from(self.side[i]);
-            let to = 1 - from;
-            self.buckets[from].remove(&key);
-            self.locked[i] = true;
-            self.side[i] = to as u8;
-            self.size[from] -= 1;
-            self.size[to] += 1;
-            std::mem::swap(&mut self.ext[i], &mut self.int[i]);
-            cut += negated_gain;
-            for j in inside(adjacency, local, cell) {
-                let listed = !self.locked[j] && self.ext[j] > 0;
-                if listed {
-                    let old = self.key(j);
-                    self.buckets[usize::from(self.side[j])].remove(&old);
-                }
-                if usize::from(self.side[j]) == from {
-                    self.ext[j] += 1;
-                    self.int[j] -= 1;
-                } else {
-                    self.ext[j] -= 1;
-                    self.int[j] += 1;
-                }
-                if !self.locked[j] && self.ext[j] > 0 {
-                    let new = self.key(j);
-                    self.buckets[usize::from(self.side[j])].insert(new);
-                }
-            }
-            self.moves.push(i as u32);
-            if cut < best {
-                best = cut;
-                best_len = self.moves.len();
-            }
-        }
-
-        for &i in self.moves[best_len..].iter().rev() {
-            let i = i as usize;
-            let from = usize::from(self.side[i]);
-            self.side[i] = (1 - from) as u8;
-            self.size[from] -= 1;
-            self.size[1 - from] += 1;
-        }
-        best < initial
+        cut / 2
     }
 
-    /// The best move the balance allows: the first entry of a side's set whose move leaves that
-    /// side at least its fewest cells and the other side at most its most. Between the two
-    /// sides, the higher gain, then the lower cell id.
+    /// Moves `v` to the other side, locking it if `lock`, and updates its neighbors. Returns the
+    /// change of the cut.
+    fn apply(&mut self, v: usize, lock: bool) -> i64 {
+        let graph = self.graph;
+        let from = usize::from(self.side[v]);
+        let to = 1 - from;
+        if self.listed(v) {
+            let key = self.key(v);
+            self.fm.buckets[from].remove(&key);
+        }
+        let delta = self.fm.int[v] - self.fm.ext[v];
+        self.fm.locked[v] |= lock;
+        self.side[v] = to as u8;
+        let w = graph.weight[v] as usize;
+        self.size[from] -= w;
+        self.size[to] += w;
+        let fm = &mut *self.fm;
+        std::mem::swap(&mut fm.ext[v], &mut fm.int[v]);
+        if self.listed(v) {
+            let key = self.key(v);
+            self.fm.buckets[to].insert(key);
+        }
+        for (u, w) in graph.edges(v) {
+            let listed = self.listed(u);
+            if listed {
+                let old = self.key(u);
+                self.fm.buckets[usize::from(self.side[u])].remove(&old);
+            }
+            let w = i64::from(w);
+            if usize::from(self.side[u]) == from {
+                self.fm.ext[u] += w;
+                self.fm.int[u] -= w;
+            } else {
+                self.fm.ext[u] -= w;
+                self.fm.int[u] += w;
+            }
+            if self.listed(u) {
+                let new = self.key(u);
+                self.fm.buckets[usize::from(self.side[u])].insert(new);
+            }
+        }
+        delta
+    }
+
+    /// The balance moves: while a side holds more cells than its most, or the other side fewer
+    /// than its fewest, moves a vertex out of it. The vertex is the first of the side's set
+    /// whose weight fits the side's room, else the lowest id of the side whose weight fits; the
+    /// moves stop where none fits. On the cells of a split (every weight 1) one always fits.
+    fn balance(&mut self) {
+        self.reset();
+        // No vertex below the cursor fits: the room only shrinks and the side loses vertices.
+        let mut cursor = 0;
+        loop {
+            let over = (0..2).find(|&s| {
+                self.size[s] > self.sides.max[s] || self.size[1 - s] < self.sides.min[1 - s]
+            });
+            let Some(from) = over else {
+                return;
+            };
+            let room = self.room(from);
+            let graph = self.graph;
+            let weight = &graph.weight;
+            let first = self.fm.buckets[from]
+                .iter()
+                .find(|&&(_, v)| weight[v as usize] as usize <= room)
+                .map(|&(_, v)| v as usize);
+            let v = first.or_else(|| {
+                while cursor < graph.len() {
+                    let v = cursor;
+                    if usize::from(self.side[v]) == from && weight[v] as usize <= room {
+                        return Some(v);
+                    }
+                    cursor += 1;
+                }
+                None
+            });
+            let Some(v) = v else {
+                return;
+            };
+            self.apply(v, false);
+        }
+    }
+
+    /// One pass: moves the best vertex the balance allows until none is left, then rolls back
+    /// to the shortest prefix of the moves with the smallest cut. Whether the cut went down, and
+    /// the cut at its end.
+    fn run(&mut self) -> (bool, i64) {
+        let mut cut = self.reset();
+        let initial = cut;
+        let (mut best, mut best_len) = (cut, 0);
+        while let Some((_, v)) = self.pick() {
+            cut += self.apply(v as usize, true);
+            self.fm.moves.push(v);
+            if cut < best {
+                best = cut;
+                best_len = self.fm.moves.len();
+            }
+        }
+        for k in (best_len..self.fm.moves.len()).rev() {
+            let v = self.fm.moves[k] as usize;
+            let from = usize::from(self.side[v]);
+            let w = self.graph.weight[v] as usize;
+            self.side[v] = (1 - from) as u8;
+            self.size[from] -= w;
+            self.size[1 - from] += w;
+        }
+        (best < initial, best)
+    }
+
+    /// The best move the balance allows: on each side, the first entry of its set whose weight
+    /// fits the side's room. Between the two sides, the higher gain, then the lower id.
     fn pick(&self) -> Option<Key> {
+        let graph = self.graph;
+        let weight = &graph.weight;
         let mut pick: Option<Key> = None;
         for from in 0..2 {
-            let to = 1 - from;
-            if self.size[from] <= self.sides.min[from] || self.size[to] >= self.sides.max[to] {
+            let room = self.room(from);
+            if room == 0 {
                 continue;
             }
-            if let Some(&key) = self.buckets[from].first()
+            let first = self.fm.buckets[from]
+                .iter()
+                .find(|&&(_, v)| weight[v as usize] as usize <= room);
+            if let Some(&key) = first
                 && pick.is_none_or(|p| key < p)
             {
                 pick = Some(key);

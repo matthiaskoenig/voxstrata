@@ -1,32 +1,76 @@
 //! The deterministic mesh partitioner: it assigns each cell of a mesh to one of `parts` parts,
 //! from the centroids of the cells and their dual graph (two cells are neighbors where they share
 //! a facet). The same input gives the same partition bit for bit on every target: no hash-map
-//! order, no randomness, every sort total ([`f64::total_cmp`]) with the cell id breaking ties.
+//! order, no randomness, every sort total ([`f64::total_cmp`]) with the id breaking ties, and
+//! only basic IEEE operations on the centroids.
 //!
 //! **Recursive bisection.** A range `[lo, hi)` of `k = hi - lo` parts over a cell set `S` splits
 //! into `kl = k / 2` parts on the left and `kr = k - kl` on the right. The left side's target is
-//! `|S| * kl / k` cells (the integer floor), the right side's the rest.
-//!
-//! **The split.** The axis is that of the largest extent of the centroids of `S`, the lowest
-//! axis index on a tie. `S` is ordered by the coordinate on that axis (`total_cmp`), then by the
-//! cell id, and the first target cells go left.
-//!
-//! **The refinement.** A 2-way Fiduccia-Mattheyses (FM) pass on the subgraph induced by `S`
-//! follows each split; only the edges inside `S` count. A move keeps each side within
+//! `|S| * kl / k` cells (the integer floor), the right side's the rest. Each side holds at most
 //! `ceil(target * eps_level)` cells, with `eps_level = 1 + (balance - 1) / levels` (basic IEEE
-//! operations only, so the same on every target) and `levels = ceil(log2(parts))`, and
-//! within `kx * ceil(balance * cells / parts)` cells for a side of `kx` parts: the rounding up
-//! of `ceil` at each level alone could pass the final bound (50 cells in 3 parts reach 19 cells
-//! against 18), and this cap keeps every part within it by induction. A move never leaves a
-//! side with fewer cells than parts, so it never empties a side. The pass takes the
-//! move of the highest gain (the cut edges it removes), the lowest cell id on a tie, locks the
-//! moved cell, and at its end rolls back to the prefix of its moves with the smallest cut (the
-//! shortest such prefix). Passes run until one improves nothing, at most 8.
+//! operations only, so the same on every target) and `levels = ceil(log2(parts))`, and at most
+//! `kx * ceil(balance * cells / parts)` cells for a side of `kx` parts: the rounding up of `ceil`
+//! at each level alone could pass the final bound (50 cells in 3 parts reach 19 cells against
+//! 18), and this cap keeps every part within it by induction. A side never holds fewer cells
+//! than parts, so none goes empty. Both sides recurse; a range of one part assigns `lo` to its
+//! cells. The bisection of `S` is multilevel: coarsening, an initial bisection of the coarsest
+//! graph, and the refinement back to the cells.
 //!
-//! **Recursion.** Both sides recurse; a range of one part assigns `lo` to its cells.
+//! **Coarsening.** The graph of `S` (the cells in ascending id, each of weight 1, the edges
+//! inside `S`, each of weight 1) coarsens level by level by heavy-edge matching. In ascending
+//! id, an unmatched vertex matches its unmatched neighbor of the heaviest edge, the lowest id on
+//! a tie, skipping a neighbor if the two together would weigh more than
+//! `max(1, |S| / (20 * min(kl, kr)))` cells (the integer floor), so that the balance stays
+//! reachable; with no neighbor left it stays single. A coarse vertex weighs the cells of its
+//! two (or one) fine vertices, its centroid is their mean weighted by their cells, and its edge
+//! to another coarse vertex sums the weights of the fine edges between them. The coarse ids
+//! follow the lowest fine id of each coarse vertex. The coarsening stops at a graph of at most
+//! `max(64, 8 * k)` vertices, or before a level which would shrink the graph by less than 10 %
+//! (more than 9/10 of its vertices left; that level is dropped). All sizes below count cells,
+//! the weights of the vertices; the cut is the weight of the edges between the two sides.
+//!
+//! **The weighted 2-way refinement.** A Fiduccia-Mattheyses (FM) refinement of a bisection of a
+//! graph of the coarsening. First the balance moves: while a side holds more cells than its most,
+//! or the other side fewer than its fewest, a vertex moves out of it: its boundary vertex of the
+//! highest gain (the weight of the cut edges the move removes), the lowest id on a tie, whose
+//! cells fit the side's room (what the side may lose and the other side may take), else its
+//! vertex of the lowest id which fits; the moves stop where none fits (on the cells, where every
+//! vertex weighs 1, one always fits). Then the passes: a pass takes the move of the highest gain
+//! among those within the side bounds, the lowest id on a tie (the boundary vertices only),
+//! locks the moved vertex, and at its end rolls back to the prefix of its moves with the
+//! smallest cut (the shortest such prefix). Passes run until one improves nothing, at most 8.
+//!
+//! **Initial bisection.** On the coarsest graph, five candidates at most, in this order, each
+//! followed by the weighted 2-way refinement:
+//! - the geometric split: the vertices ordered by their coordinate on the axis of the largest
+//!   extent of their centroids (the lowest axis index on a tie; `total_cmp`), then by their id;
+//!   one by one they go to the left side while each brings it strictly closer to its target
+//!   (`2 * left + weight < 2 * target`);
+//! - the greedy graph growing from each of 4 seeds: the vertex 0, then each time the vertex
+//!   farthest in edges from the seeds so far (an unreachable vertex the farthest; the lowest id on
+//!   a tie), fewer seeds if every vertex is one. The left side starts with the seed, then takes
+//!   the vertex of the highest gain (the weight of its edges to the left side less that of its
+//!   other edges; the lowest id on a tie), with the same rule of the target as the geometric
+//!   split.
+//!
+//! The bisection is the candidate with the fewest cells outside the side bounds (0 within them),
+//! then the smallest cut; the earlier candidate on a tie.
+//!
+//! **Uncoarsening.** The bisection projects level by level to the finer graph (a fine vertex
+//! takes the side of its coarse vertex), and the weighted 2-way refinement follows at each level,
+//! down to the cells of `S`.
+//!
+//! **K-way refinement.** After all bisections, a boundary FM over all parts on the dual graph of
+//! the cells: in ascending cell id, a cell with a neighbor in another part moves to the
+//! neighboring part of the largest positive gain (its neighbors there less those in its own
+//! part), the lowest part id on a tie, among the parts which stay within
+//! `ceil(balance * cells / parts)` cells with it, if its own part keeps at least one cell.
+//! Passes repeat until one moves nothing, at most 8.
 
+mod bisect;
+mod coarsen;
 mod fm;
-mod rcb;
+mod kway;
 
 use std::fmt;
 
@@ -34,7 +78,7 @@ use std::fmt;
 pub const DEFAULT_BALANCE: f64 = 1.03;
 
 /// The partitioner's name, recorded as the run summary's `partition.partitioner`.
-pub const NAME: &str = "voxstrata-rcb-fm";
+pub const NAME: &str = "voxstrata-multilevel";
 
 /// An input the partitioner refuses.
 #[derive(Debug, Clone, PartialEq)]
@@ -194,10 +238,12 @@ pub fn partition<const D: usize>(
     }
     // ceil(log2(parts)), at least 1 so that the division stays finite.
     let levels = parts.next_power_of_two().trailing_zeros().max(1);
-    let limits = rcb::Limits {
+    let limits = bisect::Limits {
         eps_level: 1.0 + (balance - 1.0) / f64::from(levels),
         // At most `cells`: a huge balance (1e300) gives no bound beyond that.
         part_cap: ((balance * cells as f64 / parts as f64).ceil() as usize).min(cells),
     };
-    Ok(rcb::bisect(centroids, adjacency, parts, limits))
+    let mut part = bisect::bisect(centroids, adjacency, parts, &limits);
+    kway::refine(adjacency, &mut part, parts, limits.part_cap);
+    Ok(part)
 }

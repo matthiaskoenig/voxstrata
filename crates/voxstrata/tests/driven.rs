@@ -819,7 +819,7 @@ fn parity(study: &Path, dir: &Path) -> bool {
     let names = ["A_ext", "A", "uptake_rate"];
     // One process: no halo, every ratio 1.
     let partitioner = &one["partition"]["partitioner"];
-    assert_eq!(partitioner, "voxstrata-rcb-fm");
+    assert_eq!(partitioner, "voxstrata-multilevel");
     assert_eq!(
         one["partition"]["imbalance"],
         json!({"owned_vertices": 1.0, "halo": 1.0})

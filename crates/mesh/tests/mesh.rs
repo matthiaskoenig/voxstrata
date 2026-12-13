@@ -366,10 +366,13 @@ fn partition_reports_partitioner_and_imbalance() {
 #[test]
 fn default_partitioner_is_ours() {
     let p = Petsc::init(&[]).unwrap();
-    assert_eq!(mesh::PARTITIONER, "voxstrata-rcb-fm");
+    assert_eq!(mesh::PARTITIONER, "voxstrata-multilevel");
     let mesh = Mesh::load(&p, &scene("tissue_small.msh"), 0, &mut |_| {}).unwrap();
-    assert_eq!(mesh.partitioner(), "voxstrata-rcb-fm");
-    assert_eq!(mesh.partition().unwrap().partitioner, "voxstrata-rcb-fm");
+    assert_eq!(mesh.partitioner(), "voxstrata-multilevel");
+    assert_eq!(
+        mesh.partition().unwrap().partitioner,
+        "voxstrata-multilevel"
+    );
 }
 
 /// The option `-petscpartitioner_type` selects a partitioner of PETSc instead of ours, and the

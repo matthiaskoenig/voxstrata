@@ -1,6 +1,6 @@
 [package]
 name = "partition"
-description = "The deterministic mesh partitioner: recursive coordinate bisection with Fiduccia-Mattheyses refinement"
+description = "The deterministic mesh partitioner: multilevel recursive bisection with heavy-edge coarsening, Fiduccia-Mattheyses and k-way refinement"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

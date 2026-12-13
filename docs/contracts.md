@@ -965,7 +965,7 @@ change with voxstrata, contracts, schema, these docs and its readers together.
   `default` (the CPUs of the process, shared with the processes of its node whose CPUs overlap
   its own). The values of the run do not depend on it.
 - `partition`: how the mesh is split over the processes. `partitioner` is the partitioner which
-  distributed it (`voxstrata-rcb-fm`, our own, or the type of PETSc's partitioner which
+  distributed it (`voxstrata-multilevel`, our own, or the type of PETSc's partitioner which
   `-petscpartitioner_type` selects, for example `simple`); `imbalance` the most over the fewest
   of a process of the vertices of the finest level it owns (`owned_vertices`, essential ones
   included) and of its halo (`halo`, the vertices it exchanges with other processes in a

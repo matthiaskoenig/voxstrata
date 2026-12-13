@@ -47,12 +47,13 @@ const USE_REGIONS: &str = "-dm_plex_gmsh_use_regions";
 /// The PETSc option which selects one of PETSc's partitioners, of its type, instead of ours.
 const PARTITIONER_OPTION: &str = "-petscpartitioner_type";
 
-/// The partitioner which distributes the mesh: ours ([`partition`], recursive coordinate
-/// bisection of the cell centroids refined by Fiduccia-Mattheyses on the dual graph). It keeps
-/// the cells of a process together, so few faces are shared between processes (a small edge
-/// cut, little communication), and no process holds more than `ceil(1.03 cells / processes)`
-/// cells ([`partition::DEFAULT_BALANCE`]). The option `-petscpartitioner_type` selects one of
-/// PETSc's instead, for example `simple`, which splits the cells by their number in the file.
+/// The partitioner which distributes the mesh: ours ([`partition`], multilevel recursive
+/// bisection of the dual graph with heavy-edge coarsening, Fiduccia-Mattheyses and k-way
+/// refinement). It keeps the cells of a process together, so few faces are shared between
+/// processes (a small edge cut, little communication), and no process holds more than
+/// `ceil(1.03 cells / processes)` cells ([`partition::DEFAULT_BALANCE`]). The option
+/// `-petscpartitioner_type` selects one of PETSc's instead, for example `simple`, which splits
+/// the cells by their number in the file.
 ///
 /// The partition is deterministic: the same mesh on the same number of processes gives the same
 /// partition, bit for bit, in every run, every time in a run and on every target. Process 0

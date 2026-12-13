@@ -1,0 +1,309 @@
+//! The multilevel recursive bisection: each part range coarsens the graph of its cells, bisects
+//! the coarsest graph, refines the bisection level by level back to the cells, and both sides
+//! recurse.
+
+use std::collections::{BTreeSet, VecDeque};
+
+use crate::Csr;
+use crate::coarsen::{self, Graph, NONE, Scratch};
+use crate::fm::{Fm, Sides};
+
+/// The seeds of the greedy graph growing on the coarsest graph.
+const SEEDS: usize = 4;
+
+/// The size bounds of the sides of every bisection.
+pub(crate) struct Limits {
+    /// The slack of a side over its target per level: a side holds at most
+    /// `ceil(target * eps_level)` cells.
+    pub eps_level: f64,
+    /// The most cells of a part, `ceil(balance * cells / parts)`: a side of `kx` parts holds at
+    /// most `kx * part_cap` cells, which keeps the rounding up of the levels from passing the
+    /// final bound.
+    pub part_cap: usize,
+}
+
+/// The part of each cell: the cells `0..centroids.len()` over the parts `0..parts`.
+pub(crate) fn bisect<const D: usize>(
+    centroids: &[[f64; D]],
+    adjacency: &Csr,
+    parts: usize,
+    limits: &Limits,
+) -> Vec<u32> {
+    let cells = centroids.len();
+    let mut bisection = Bisection {
+        centroids,
+        adjacency,
+        limits,
+        local: vec![NONE; cells],
+        graphs: vec![Graph::new()],
+        maps: Vec::new(),
+        scratch: Scratch::new(),
+        fm: Fm::new(),
+        side: Vec::new(),
+        finer: Vec::new(),
+        part: vec![NONE; cells],
+    };
+    bisection.split((0..cells as u32).collect(), 0, parts);
+    debug_assert!(bisection.part.iter().all(|&p| (p as usize) < parts));
+    bisection.part
+}
+
+/// The bisection of one mesh: its input, the buffers kept between the bisections and the part
+/// of each cell.
+struct Bisection<'a, const D: usize> {
+    centroids: &'a [[f64; D]],
+    adjacency: &'a Csr,
+    limits: &'a Limits,
+    /// The local index of each cell while a split's graph is built, else [`NONE`].
+    local: Vec<u32>,
+    /// The levels of the coarsening, the cells of the split first; the buffers of the deepest
+    /// coarsening so far, of which a split uses the first.
+    graphs: Vec<Graph<D>>,
+    /// The vertex of `graphs[j + 1]` of each vertex of `graphs[j]`.
+    maps: Vec<Vec<u32>>,
+    scratch: Scratch,
+    fm: Fm,
+    /// The side of each vertex of the current level, and of the next finer one.
+    side: Vec<u8>,
+    finer: Vec<u8>,
+    part: Vec<u32>,
+}
+
+impl<const D: usize> Bisection<'_, D> {
+    /// Splits the ascending cells `set` over the parts `[lo, hi)`, writing the parts of its
+    /// leaves.
+    fn split(&mut self, set: Vec<u32>, lo: usize, hi: usize) {
+        let k = hi - lo;
+        debug_assert!(set.len() >= k);
+        if k == 1 {
+            for &c in &set {
+                self.part[c as usize] = lo as u32;
+            }
+            return;
+        }
+        let kl = k / 2;
+        let kr = k - kl;
+        let n = set.len();
+        // In u64: `n * kl` may pass a 32-bit usize.
+        let target_left = (n as u64 * kl as u64 / k as u64) as usize;
+        let target_right = n - target_left;
+        let sides = Sides {
+            target: [target_left, target_right],
+            max: [self.max(target_left, kl), self.max(target_right, kr)],
+            min: [kl, kr],
+        };
+
+        let depth = self.coarsen(&set, k, kl.min(kr));
+        initial(&self.graphs[depth], &sides, &mut self.fm, &mut self.side);
+        for level in (0..depth).rev() {
+            self.finer.clear();
+            self.finer
+                .extend(self.maps[level].iter().map(|&c| self.side[c as usize]));
+            std::mem::swap(&mut self.side, &mut self.finer);
+            self.fm.refine(&self.graphs[level], &mut self.side, &sides);
+        }
+
+        let mut left_cells = Vec::new();
+        let mut right_cells = Vec::new();
+        for (&c, &s) in set.iter().zip(&self.side) {
+            if s == 0 {
+                left_cells.push(c);
+            } else {
+                right_cells.push(c);
+            }
+        }
+        drop(set);
+        self.split(left_cells, lo, lo + kl);
+        self.split(right_cells, lo + kl, hi);
+    }
+
+    /// The most cells of a side of target `target` and `parts` parts:
+    /// `ceil(target * eps_level)`, and at most `parts * part_cap`.
+    fn max(&self, target: usize, parts: usize) -> usize {
+        let slack = (target as f64 * self.limits.eps_level).ceil() as usize;
+        slack.min(parts.saturating_mul(self.limits.part_cap))
+    }
+
+    /// Builds the graph of the cells `set` of a range of `k` parts, whose smaller side has `kx`
+    /// parts, and coarsens it: matches within `max(1, cells / (20 * kx))` cells, until a level
+    /// has at most `max(64, 8 * k)` vertices or would shrink by less than 10 % (that level is
+    /// dropped). Returns the index of the coarsest graph.
+    fn coarsen(&mut self, set: &[u32], k: usize, kx: usize) -> usize {
+        self.graphs[0].induce(self.centroids, self.adjacency, set, &mut self.local);
+        let cap = (set.len() as u64 / (20 * kx as u64)).max(1);
+        let stop = (8usize.saturating_mul(k)).max(64);
+        let mut depth = 0;
+        while self.graphs[depth].len() > stop {
+            if self.graphs.len() == depth + 1 {
+                self.graphs.push(Graph::new());
+            }
+            if self.maps.len() == depth {
+                self.maps.push(Vec::new());
+            }
+            let (finer, coarser) = self.graphs.split_at_mut(depth + 1);
+            let (fine, coarse) = (&finer[depth], &mut coarser[0]);
+            coarsen::coarsen(fine, cap, &mut self.maps[depth], coarse, &mut self.scratch);
+            if coarse.len() as u64 * 10 > fine.len() as u64 * 9 {
+                break;
+            }
+            depth += 1;
+        }
+        depth
+    }
+}
+
+/// The initial bisection of the coarsest graph into `side`: the geometric split, then the greedy
+/// graph growing from each seed, each refined by the FM; the first of the fewest cells outside
+/// the side bounds, then of the smallest cut.
+fn initial<const D: usize>(graph: &Graph<D>, sides: &Sides, fm: &mut Fm, side: &mut Vec<u8>) {
+    let mut candidate = Vec::new();
+    // (cells outside the bounds, cut) of `side`.
+    let mut best: Option<(usize, i64)> = None;
+    let seeds = seeds(graph);
+    for c in 0..=seeds.len() {
+        if c == 0 {
+            geometric(graph, sides.target[0], &mut candidate);
+        } else {
+            grow(graph, seeds[c - 1], sides.target[0], &mut candidate);
+        }
+        let refined = fm.refine(graph, &mut candidate, sides);
+        let score = (sides.excess(refined.size), refined.cut);
+        if best.is_none_or(|b| score < b) {
+            best = Some(score);
+            std::mem::swap(side, &mut candidate);
+        }
+    }
+}
+
+/// Whether the vertex of `weight` joins a left side of `left` cells growing toward `target`:
+/// if it brings the side strictly closer, `2 * left + weight < 2 * target`.
+fn closer(left: u64, weight: u32, target: usize) -> bool {
+    2 * left + u64::from(weight) < 2 * target as u64
+}
+
+/// The geometric split: the vertices in order along the axis of the largest extent of their
+/// centroids, the first to the left while each brings the left side closer to `target`.
+fn geometric<const D: usize>(graph: &Graph<D>, target: usize, side: &mut Vec<u8>) {
+    let mut order: Vec<u32> = (0..graph.len() as u32).collect();
+    if let Some(axis) = axis(&graph.centroids) {
+        order.sort_unstable_by(|&a, &b| {
+            graph.centroids[a as usize][axis]
+                .total_cmp(&graph.centroids[b as usize][axis])
+                .then(a.cmp(&b))
+        });
+    }
+    side.clear();
+    side.resize(graph.len(), 1);
+    let mut left = 0u64;
+    for &v in &order {
+        let w = graph.weight[v as usize];
+        if !closer(left, w, target) {
+            break;
+        }
+        side[v as usize] = 0;
+        left += u64::from(w);
+    }
+}
+
+/// The greedy graph growing from `seed`: the left side starts empty and takes the seed, then
+/// each time the vertex outside it of the highest gain (the weight of its edges to the left side
+/// less that to the rest), the lowest id on a tie, while each brings it closer to `target`.
+fn grow<const D: usize>(graph: &Graph<D>, seed: usize, target: usize, side: &mut Vec<u8>) {
+    let n = graph.len();
+    side.clear();
+    side.resize(n, 1);
+    // The weight of the edges of each vertex to the left side, and of all its edges.
+    let mut to_left = vec![0i64; n];
+    let degree: Vec<i64> = (0..n)
+        .map(|v| graph.edges(v).map(|(_, w)| i64::from(w)).sum())
+        .collect();
+    let key = |v: usize, to_left: &[i64]| (degree[v] - 2 * to_left[v], v as u32);
+    let mut outside: BTreeSet<(i64, u32)> = (0..n).map(|v| key(v, &to_left)).collect();
+    let mut left = 0u64;
+    let mut next = Some(seed);
+    loop {
+        let v = match next.take() {
+            Some(v) => v,
+            None => match outside.first() {
+                Some(&(_, v)) => v as usize,
+                None => return,
+            },
+        };
+        let w = graph.weight[v];
+        if !closer(left, w, target) {
+            return;
+        }
+        outside.remove(&key(v, &to_left));
+        side[v] = 0;
+        left += u64::from(w);
+        for (u, w) in graph.edges(v) {
+            if side[u] == 1 {
+                outside.remove(&key(u, &to_left));
+                to_left[u] += i64::from(w);
+                outside.insert(key(u, &to_left));
+            }
+        }
+    }
+}
+
+/// The seeds of the greedy graph growing, at most [`SEEDS`]: the vertex 0, then each time the
+/// vertex farthest in edges from the seeds so far (an unreachable one the farthest), the lowest
+/// id on a tie, until every vertex is a seed.
+fn seeds<const D: usize>(graph: &Graph<D>) -> Vec<usize> {
+    let n = graph.len();
+    let mut seeds = Vec::with_capacity(SEEDS);
+    let mut hops = vec![u32::MAX; n];
+    let mut queue = VecDeque::new();
+    let mut seed = 0;
+    loop {
+        seeds.push(seed);
+        hops[seed] = 0;
+        queue.push_back(seed);
+        while let Some(v) = queue.pop_front() {
+            for (u, _) in graph.edges(v) {
+                if hops[v] + 1 < hops[u] {
+                    hops[u] = hops[v] + 1;
+                    queue.push_back(u);
+                }
+            }
+        }
+        if seeds.len() == SEEDS {
+            return seeds;
+        }
+        // The first of the most hops: `max_by_key` would take the last.
+        let far = (0..n).fold(0, |far, v| if hops[v] > hops[far] { v } else { far });
+        if hops[far] == 0 {
+            return seeds;
+        }
+        seed = far;
+    }
+}
+
+/// The axis of the largest extent of `centroids`, the lowest on a tie; `None` with no axis
+/// (`D == 0`). A NaN coordinate takes no part in an extent. The extents compare with a plain
+/// `>`, so a zero extent ties whatever its sign (`f64::min` and `f64::max` may return either
+/// zero of a pair `-0.0`, `0.0`).
+fn axis<const D: usize>(centroids: &[[f64; D]]) -> Option<usize> {
+    let mut low = [f64::INFINITY; D];
+    let mut high = [f64::NEG_INFINITY; D];
+    for p in centroids {
+        for d in 0..D {
+            low[d] = low[d].min(p[d]);
+            high[d] = high[d].max(p[d]);
+        }
+    }
+    let mut best: Option<(usize, f64)> = None;
+    for d in 0..D {
+        let extent = high[d] - low[d];
+        // Infinite coordinates (inf - inf) give no extent.
+        let extent = if extent.is_nan() {
+            f64::NEG_INFINITY
+        } else {
+            extent
+        };
+        if best.is_none_or(|(_, e)| extent > e) {
+            best = Some((d, extent));
+        }
+    }
+    best.map(|(d, _)| d)
+}

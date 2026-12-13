@@ -49,6 +49,69 @@ fn grid_3d(n: usize) -> (Vec<[f64; 3]>, Csr) {
     (centroids, csr)
 }
 
+/// The cells of an `nx` by `ny` by `nz` block for which `present` holds, numbered in the order
+/// of `(z * ny + y) * nx + x` without the gaps, at `(x + 0.5, y + 0.5, z + 0.5)`, with an edge
+/// between 6-neighbors that are both present.
+fn grid_cells(
+    [nx, ny, nz]: [usize; 3],
+    present: impl Fn(usize, usize, usize) -> bool,
+) -> (Vec<[f64; 3]>, Csr) {
+    let mut id = vec![u32::MAX; nx * ny * nz];
+    let mut centroids = Vec::new();
+    for z in 0..nz {
+        for y in 0..ny {
+            for x in 0..nx {
+                if present(x, y, z) {
+                    id[(z * ny + y) * nx + x] = centroids.len() as u32;
+                    centroids.push([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5]);
+                }
+            }
+        }
+    }
+    let mut edges = Vec::new();
+    for z in 0..nz {
+        for y in 0..ny {
+            for x in 0..nx {
+                let a = id[(z * ny + y) * nx + x];
+                if a == u32::MAX {
+                    continue;
+                }
+                let next = [
+                    (x + 1 < nx).then(|| (z * ny + y) * nx + x + 1),
+                    (y + 1 < ny).then(|| (z * ny + y + 1) * nx + x),
+                    (z + 1 < nz).then(|| ((z + 1) * ny + y) * nx + x),
+                ];
+                for b in next.into_iter().flatten().map(|i| id[i]) {
+                    if b != u32::MAX {
+                        edges.push((a, b));
+                    }
+                }
+            }
+        }
+    }
+    let csr = Csr::from_edges(centroids.len(), &edges).unwrap();
+    (centroids, csr)
+}
+
+/// A tube of 4 by 4 cells bent into an L: 200 layers up along z (`x, y < 4`), then 200 layers
+/// along x at the top (`z >= 196`, `y < 4`), the two legs sharing the corner block of 4 by 4 by
+/// 4 cells; 6,336 cells.
+fn bent_tube() -> (Vec<[f64; 3]>, Csr) {
+    grid_cells([200, 4, 200], |x, _, z| x < 4 || z >= 196)
+}
+
+/// A 2D grid of 60 by 60 quads (one layer of hexahedra) with a hole of 40 by 40 in its middle,
+/// and in the hole 3 islands of quads, apart from the frame and from each other.
+fn islands_and_holes() -> (Vec<[f64; 3]>, Csr) {
+    let island = |x: usize, y: usize| {
+        (13..19).contains(&x) && (13..19).contains(&y)
+            || (30..38).contains(&x) && (15..21).contains(&y)
+            || (20..28).contains(&x) && (35..45).contains(&y)
+    };
+    let hole = |x: usize, y: usize| (10..50).contains(&x) && (10..50).contains(&y);
+    grid_cells([60, 60, 1], |x, y, _| !hole(x, y) || island(x, y))
+}
+
 /// The edges whose two cells lie in different parts, each counted once.
 fn edge_cut(adjacency: &Csr, part: &[u32]) -> usize {
     (0..adjacency.cells())
@@ -77,8 +140,8 @@ fn bound(cells: usize, parts: usize) -> usize {
 }
 
 #[test]
-fn the_name_is_recorded_as_voxstrata_rcb_fm() {
-    assert_eq!(NAME, "voxstrata-rcb-fm");
+fn the_name_is_recorded_as_voxstrata_multilevel() {
+    assert_eq!(NAME, "voxstrata-multilevel");
     assert_eq!(DEFAULT_BALANCE, 1.03);
 }
 
@@ -286,6 +349,80 @@ fn huge_balance_is_accepted() {
     assert!(sizes.iter().all(|&s| s > 0), "{sizes:?}");
 }
 
+/// The bent tube in 8 parts is cut across the tube: 7 cuts of about its cross-section of 16
+/// faces, not along it.
+#[test]
+fn long_tube_cuts_across() {
+    let (centroids, csr) = bent_tube();
+    assert_eq!(csr.cells(), 6336);
+    let part = partition(&centroids, &csr, 8, DEFAULT_BALANCE).unwrap();
+    let cut = edge_cut(&csr, &part);
+    println!("sizes {:?}, edge cut {cut}", sizes(&part, 8));
+    assert!(cut as f64 <= 7.0 * 16.0 * 1.25, "edge cut {cut}");
+}
+
+/// The edge cuts of the recursive coordinate bisection with FM refinement (`voxstrata-rcb-fm`)
+/// on [`islands_and_holes`] in 4, 8 and 16 parts, the partitioner before the multilevel one.
+const RCB_FM_CUTS: [(usize, usize); 3] = [(4, 40), (8, 95), (16, 192)];
+
+/// On a frame with a hole and islands, the multilevel partitioner cuts no more than the
+/// geometric one did.
+#[test]
+fn multilevel_beats_geometric_on_islands_and_holes() {
+    let (centroids, csr) = islands_and_holes();
+    for (parts, old) in RCB_FM_CUTS {
+        let part = partition(&centroids, &csr, parts, DEFAULT_BALANCE).unwrap();
+        let cut = edge_cut(&csr, &part);
+        println!(
+            "parts {parts}: sizes {:?}, edge cut {cut} (rcb-fm {old})",
+            sizes(&part, parts)
+        );
+        assert!(cut <= old, "parts {parts}: edge cut {cut} against {old}");
+    }
+}
+
+/// On every test graph and part count, the k-way refinement keeps each part within the bound
+/// and none empty.
+#[test]
+fn kway_refinement_keeps_balance() {
+    fn check<const D: usize>(name: &str, centroids: &[[f64; D]], csr: &Csr, parts: &[usize]) {
+        for &parts in parts {
+            let part = partition(centroids, csr, parts, DEFAULT_BALANCE).unwrap();
+            let sizes = sizes(&part, parts);
+            let bound = bound(csr.cells(), parts);
+            assert!(
+                sizes.iter().all(|&s| s > 0 && s <= bound),
+                "{name} in {parts} parts, bound {bound}: {sizes:?}"
+            );
+        }
+    }
+    let all = [1, 2, 3, 4, 5, 6, 7, 8, 12, 16];
+    for (nx, ny) in [(4, 4), (8, 4), (30, 30)] {
+        let (centroids, edges) = grid_2d(nx, ny);
+        let csr = Csr::from_edges(nx * ny, &edges).unwrap();
+        check(&format!("grid {nx}x{ny}"), &centroids, &csr, &all);
+    }
+    let (centroids, csr) = grid_3d(10);
+    check("hex grid 10", &centroids, &csr, &all);
+    let line: Vec<[f64; 2]> = (0..40).map(|x| [x as f64 + 0.5, 0.0]).collect();
+    let edges: Vec<(u32, u32)> = (0..39).map(|x| (x, x + 1)).collect();
+    check("line", &line, &Csr::from_edges(40, &edges).unwrap(), &all);
+    let (mut centroids, mut edges) = grid_2d(5, 5);
+    let (right, right_edges) = grid_2d(5, 5);
+    centroids.extend(right.iter().map(|&[x, y]| [x + 10.0, y]));
+    edges.extend(right_edges.iter().map(|&(a, b)| (a + 25, b + 25)));
+    check(
+        "islands",
+        &centroids,
+        &Csr::from_edges(50, &edges).unwrap(),
+        &all,
+    );
+    let (centroids, csr) = bent_tube();
+    check("bent tube", &centroids, &csr, &[2, 3, 8, 16, 32]);
+    let (centroids, csr) = islands_and_holes();
+    check("islands and holes", &centroids, &csr, &[2, 3, 8, 16, 32]);
+}
+
 /// FNV-1a (64 bit) over the parts in cell order, each part as its 4 little-endian bytes.
 fn fnv1a(part: &[u32]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
@@ -303,6 +440,6 @@ fn partition_is_pinned() {
     let (centroids, csr) = grid_3d(10);
     let part = partition(&centroids, &csr, 6, DEFAULT_BALANCE).unwrap();
     println!("sizes {:?}, fnv1a {:#018x}", sizes(&part, 6), fnv1a(&part));
-    assert_eq!(sizes(&part, 6), vec![165, 165, 170, 165, 165, 170]);
-    assert_eq!(fnv1a(&part), 0x9e3a_8188_b421_f533);
+    assert_eq!(sizes(&part, 6), vec![165, 167, 168, 165, 167, 168]);
+    assert_eq!(fnv1a(&part), 0x7f54_bfff_3e21_7b83);
 }
