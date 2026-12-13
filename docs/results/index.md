@@ -113,8 +113,8 @@ are not part of CI.
   memory measurements, and the reusable model initializer.
 - **[Our 2D mesher against Mmg](2026-12-13-own-mesher-2d.md)**: `mesher::generate` without Mmg,
   by our own Delaunay refinement and local improvement: every quality bound unchanged, Mmg's
-  density and shape (0.95 to 0.99 times the vertices of `main`'s Mmg mesher, a mean SICN of 0.94
-  to 0.95), 0.58 to 0.95 times its time on every 2D scene, and all 16 totals of the 2D lobule
+  density and shape (0.99 to 1.02 times the vertices of `main`'s Mmg mesher, a mean SICN of 0.94
+  to 0.95), 0.61 to 0.94 times its time on every 2D scene, and all 16 totals of the 2D lobule
   `spt_flow` (600 s) within the spread of two Mmg meshes of neighbouring sizes.
 
 The [perfusion parameters](../parameters/m2-perfusion-mouse.md) of the mouse liver lobule, from

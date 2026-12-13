@@ -8,12 +8,13 @@ Mmg mesher that ships on `main`, before Mmg leaves the 2D mesher.
 - **Task 3** (commits `f288f5ed` and `94eb6c63`) took Mmg out of `generate`. Its meshes passed
   every gate, but had 20 to 27 % more vertices than `main`'s and a mean SICN of 0.85. Its rows
   are kept below as "before".
-- **Task 3b** (commit `49e4bb7d`) brings them to Mmg's density and shape. The `improve` of
-  task 3b collapses the shortest edges first, both ends to the midpoint where both are free, and
-  smooths every free vertex. Its rows are the final mesher.
+- **Task 3b** (commit `49e4bb7d`, its module split `967920e5` and fix round `07ea4119`) brings
+  them to Mmg's density and shape. The `improve` of task 3b collapses the shortest edges first,
+  both ends to the midpoint where both are free, and smooths every free vertex. Its rows are the
+  final mesher.
 
 Measured on hu-gpu: AMD EPYC 7763, 2 x 64 cores, 2 TB, shared with other users. The load average
-was between 3 and 33 during the runs (16 to 31 during the final speed run), against 256 logical
+was between 1 and 33 during the runs (1 to 3 during the final speed run), against 256 logical
 CPUs. Every measurement ran under `nice -n 10`, pinned to the CPUs 64-79 (meshing) or 64-71 (the
 FEM runs). PETSc is the shared `native-check` build of `main`, with Mmg 5.8.0, for both meshers.
 
@@ -26,15 +27,16 @@ Verdict: **passes**, with the task 3b targets met on every scene.
   - the heavy quality sweeps (rings 0 to 4, the radius limits) and `scale`;
   - `slide_field_examples_mesh` on the three real slide fields.
 - **Speed.** Ours is faster than the shipped mesher, `main`'s `mesher::generate`, on every 2D
-  scene: 0.58 to 0.95 times its time in the final run, 0.56 to 0.95 over three more alternating
-  runs. End to end, `voxstrata mesh` is 3 to 18 % faster.
+  scene: 0.61 to 0.94 times its time in the final run, 0.61 to 0.95 over three more alternating
+  runs. End to end, `voxstrata mesh` is 2 to 7 % faster.
 - **FEM.** All 16 totals of the run summary of the 2D lobule `spt_flow`, cut to 600 s, lie
-  within the spread of two Mmg meshes of neighbouring sizes. They lie within the bare spread,
-  so they need none of the 0.5 points of the design's rule. The largest difference is 0.110 %.
+  within the spread of two Mmg meshes of neighbouring sizes plus 0.5 percentage points. Two need
+  the 0.5 points, by the call below: P at 600 s, as the field (0.243 % against a spread of
+  0.143 %) and as what the cells hold (0.065 % against 0.064 %).
 - **Density and shape (task 3b targets).**
-  - Our meshes have 0.95 to 0.99 times `main`'s vertices (target: at most 1.05).
+  - Our meshes have 0.99 to 1.02 times `main`'s vertices (target: at most 1.05).
   - Their mean SICN is 0.94 to 0.95, against 0.94 to 0.96 for `main` (target: at least 0.92).
-  - The smallest angle is 22.6 to 25.8 degrees and the smallest SICN 0.50 to 0.63.
+  - The smallest angle is 22.6 to 23.9 degrees and the smallest SICN 0.49 to 0.58.
 
 ## Calls in this measurement
 
@@ -44,7 +46,9 @@ Verdict: **passes**, with the task 3b targets met on every scene.
   Against an allowance of 0.5 points, that counts as near zero, so the allowance applies to all
   rows.
   - Task 3's mesh needed it on two rows: P at 300 s, as the field and as what the cells hold.
-  - The final mesh needs it on none.
+  - The final mesh needs it on two rows: P at 600 s, as the field and as what the cells hold.
+- **Ratios are of the rounded columns.** Every ratio in the tables is the quotient of the two
+  numbers as they are printed beside it.
 - **The speed gate is against `main`'s `generate`.** The design's anti-goal is a mesher "slower
   than Mmg on any shipped scene", so the reference is the mesher that ships: `main`'s
   `mesher::generate`, which is its own boundary-only `triangulate`, then `adapt` (Mmg), then its
@@ -110,7 +114,7 @@ The runs, each on 8 processes with 1 thread (`mpiexec -n 8 voxstrata run ... --t
 | --- | --- | --- | --- |
 | Mmg shipped | `main` (b548952e), a separate checkout | 5 / 20 um | 3093 vertices, 5902 triangles |
 | Mmg x1.25 | `main` (b548952e) | 6.25 / 25 um | 2400 vertices, 4559 triangles |
-| ours, final | this branch | 5 / 20 um | 3059 vertices, 5834 triangles |
+| ours, final | this branch | 5 / 20 um | 3145 vertices, 6006 triangles |
 | ours, task 3 | this branch at `94eb6c63` | 5 / 20 um | 3857 vertices, 7430 triangles |
 
 `main` differs from this branch's base only in version numbers and the viewer, so the runs differ
@@ -129,14 +133,14 @@ pressure tags, and what the cells exchange and hold, at every output time after 
 
 The final mesher:
 
-| scene | ours (s) | main (s) | ours / main | mmg line (s) | end to end, ours (s) | end to end, main (s) |
-| --- | --- | --- | --- | --- | --- | --- |
-| `lobules/scene.json` | 0.168 | 0.256 | 0.65 | 0.413 | 1.176 | 1.272 |
-| `lobules/ring1.scene.json` | 1.711 | 1.980 | 0.86 | 3.192 | 3.533 | 3.814 |
-| `slide_fields/000mg_m1/scene.json` | 0.188 | 0.268 | 0.70 | 0.432 | 1.209 | 1.315 |
-| `slide_fields/281mg_m1/scene.json` | 0.651 | 0.720 | 0.90 | 1.392 | 1.881 | 2.297 |
-| `slide_fields/500mg_m1/scene.json` | 0.939 | 0.987 | 0.95 | 1.819 | 2.193 | 2.255 |
-| `lobules3d/prism2d.scene.json` | 0.028 | 0.050 | 0.58 | 0.084 | 0.925 | 0.951 |
+| scene | ours (s) | main (s) | ours / main | mmg line (s) | end to end, ours (s) | end to end, main (s) | end to end, ours / main |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `lobules/scene.json` | 0.1542 | 0.2244 | 0.69 | 0.3665 | 1.1571 | 1.2342 | 0.94 |
+| `lobules/ring1.scene.json` | 1.5535 | 1.7424 | 0.89 | 2.8487 | 3.2894 | 3.4608 | 0.95 |
+| `slide_fields/000mg_m1/scene.json` | 0.1666 | 0.2381 | 0.70 | 0.3823 | 1.1770 | 1.2638 | 0.93 |
+| `slide_fields/281mg_m1/scene.json` | 0.5603 | 0.6328 | 0.89 | 1.2291 | 1.8323 | 1.9188 | 0.95 |
+| `slide_fields/500mg_m1/scene.json` | 0.8135 | 0.8672 | 0.94 | 1.6154 | 2.1763 | 2.2291 | 0.98 |
+| `lobules3d/prism2d.scene.json` | 0.0268 | 0.0438 | 0.61 | 0.0745 | 0.9406 | 0.9662 | 0.97 |
 
 Before (task 3):
 
@@ -150,13 +154,13 @@ Before (task 3):
 | `lobules3d/prism2d.scene.json` | 0.023 | 0.044 | 0.52 | 0.077 | 0.943 | 0.980 |
 
 - **Ours is faster than `main` on every scene, in the mesher and end to end.**
-  - The closest scene is `500mg_m1`, at 0.95. Three more alternating runs of both binaries
-    (`main` first, load 12 to 17) gave 0.92 to 0.95 there, 0.86 to 0.89 on `ring1` and 0.56 to
-    0.91 on the others.
-- **End to end the margin is 3 to 18 %.** A fixed cost of about 0.9 s (PETSc's start, the
+  - The closest scene is `500mg_m1`, at 0.94. Three more alternating runs of both binaries
+    (`main` first, load 1 to 3) gave 0.94 to 0.95 there, 0.88 to 0.90 on `ring1` and
+    `281mg_m1`, and 0.61 to 0.71 on the others (ratios of the medians as measured).
+- **End to end the margin is 2 to 7 %.** A fixed cost of about 0.9 s (PETSc's start, the
   files) dominates.
 - **Where the time goes.** On `ring1`, our `triangulate` takes 0.37 s and gives 47,086 vertices.
-  `improve` brings them down to 20,886. Most of its time is in its first round, and there in
+  `improve` brings them down to 21,462. Most of its time is in its first round, and there in
   the evaluations of the size field at the midpoints of new edges. The later rounds look only at
   what changed and cost little.
 - **Task 3b's `improve` does more work than task 3's, yet is faster.** It gained speed in four
@@ -164,14 +168,15 @@ Before (task 3):
   - The collapses and the smoothing score the triangles first, and the size field only where
     the triangles pass.
   - A collapse scores the stars it replaces only when its own elements fall outside the bounds.
-  - After the first round, each pass looks only at the elements whose vertices changed since it
-    last ran.
+  - After the first round, each pass scores only the elements with a vertex touched since it
+    last ran, and takes the others from the list of its last run. The meshes are exactly those of
+    passes which score everything; a test compares them bit for bit.
   - A triangle's smallest angle takes one `atan2`, not three.
 - **A cache of the size field.**
   - `improve` keeps the size at the midpoints it has evaluated, keyed by the bits of their
     coordinates. It is emptied when it holds more than 8 points per live vertex, so its memory
     stays proportional to the mesh.
-  - `scale` (110,943 vertices) peaks at 196 MB, against 158 MB in task 3. With the cache
+  - `scale` (114,199 vertices) peaks at 199 MB, against 158 MB in task 3. With the cache
     bounded by every vertex ever made, not by the live ones, it peaked at 259 MB.
 
 ## The meshes
@@ -180,33 +185,33 @@ The final mesher:
 
 | scene | mesher | vertices | triangles | min angle (deg) | min SICN | mean SICN | edge ratio |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `lobules/scene.json` | ours | 3059 | 5834 | 23.02 | 0.537 | 0.950 | 0.478 to 1.414 |
+| `lobules/scene.json` | ours | 3145 | 6006 | 23.02 | 0.572 | 0.953 | 0.565 to 1.414 |
 | `lobules/scene.json` | main | 3093 | 5902 | 25.46 | 0.641 | 0.960 | 0.510 to 1.582 |
 | `lobules/scene.json` | mmg line | 3003 | 5722 | 26.76 | 0.657 | 0.959 | 0.633 to 1.412 |
-| `lobules/ring1.scene.json` | ours | 20886 | 40534 | 23.08 | 0.527 | 0.951 | 0.505 to 1.414 |
+| `lobules/ring1.scene.json` | ours | 21462 | 41686 | 23.85 | 0.560 | 0.954 | 0.520 to 1.414 |
 | `lobules/ring1.scene.json` | main | 21166 | 41094 | 24.29 | 0.609 | 0.961 | 0.520 to 1.534 |
 | `lobules/ring1.scene.json` | mmg line | 20577 | 39916 | 23.58 | 0.608 | 0.960 | 0.552 to 1.414 |
-| `slide_fields/000mg_m1/scene.json` | ours | 3198 | 6044 | 23.84 | 0.560 | 0.950 | 0.479 to 1.414 |
+| `slide_fields/000mg_m1/scene.json` | ours | 3273 | 6194 | 23.81 | 0.584 | 0.950 | 0.555 to 1.414 |
 | `slide_fields/000mg_m1/scene.json` | main | 3229 | 6106 | 23.24 | 0.547 | 0.955 | 0.463 to 1.533 |
 | `slide_fields/000mg_m1/scene.json` | mmg line | 3134 | 5916 | 24.26 | 0.567 | 0.955 | 0.529 to 1.413 |
-| `slide_fields/281mg_m1/scene.json` | ours | 7007 | 13389 | 23.19 | 0.496 | 0.942 | 0.426 to 1.539 |
+| `slide_fields/281mg_m1/scene.json` | ours | 7191 | 13757 | 23.16 | 0.490 | 0.945 | 0.426 to 1.539 |
 | `slide_fields/281mg_m1/scene.json` | main | 7208 | 13791 | 23.03 | 0.498 | 0.948 | 0.426 to 1.628 |
 | `slide_fields/281mg_m1/scene.json` | mmg line | 6994 | 13363 | 23.05 | 0.520 | 0.950 | 0.426 to 1.539 |
-| `slide_fields/500mg_m1/scene.json` | ours | 8730 | 16713 | 22.62 | 0.542 | 0.941 | 0.405 to 1.463 |
+| `slide_fields/500mg_m1/scene.json` | ours | 8938 | 17129 | 22.62 | 0.542 | 0.943 | 0.405 to 1.463 |
 | `slide_fields/500mg_m1/scene.json` | main | 8961 | 17175 | 22.44 | 0.541 | 0.944 | 0.405 to 1.671 |
 | `slide_fields/500mg_m1/scene.json` | mmg line | 8645 | 16543 | 21.96 | 0.524 | 0.946 | 0.405 to 1.463 |
-| `lobules3d/prism2d.scene.json` | ours | 646 | 1174 | 25.80 | 0.628 | 0.946 | 0.570 to 1.413 |
+| `lobules3d/prism2d.scene.json` | ours | 668 | 1218 | 23.31 | 0.503 | 0.952 | 0.570 to 1.413 |
 | `lobules3d/prism2d.scene.json` | main | 678 | 1238 | 24.73 | 0.649 | 0.956 | 0.494 to 1.485 |
 | `lobules3d/prism2d.scene.json` | mmg line | 638 | 1158 | 31.90 | 0.763 | 0.959 | 0.568 to 1.408 |
 
 | scene | vertices ours / main | mean SICN, ours | mean SICN, main |
 | --- | --- | --- | --- |
-| `lobules/scene.json` | 0.99 | 0.950 | 0.960 |
-| `lobules/ring1.scene.json` | 0.99 | 0.951 | 0.961 |
-| `slide_fields/000mg_m1/scene.json` | 0.99 | 0.950 | 0.955 |
-| `slide_fields/281mg_m1/scene.json` | 0.97 | 0.942 | 0.948 |
-| `slide_fields/500mg_m1/scene.json` | 0.97 | 0.941 | 0.944 |
-| `lobules3d/prism2d.scene.json` | 0.95 | 0.946 | 0.956 |
+| `lobules/scene.json` | 3145/3093 = 1.02 | 0.953 | 0.960 |
+| `lobules/ring1.scene.json` | 21462/21166 = 1.01 | 0.954 | 0.961 |
+| `slide_fields/000mg_m1/scene.json` | 3273/3229 = 1.01 | 0.950 | 0.955 |
+| `slide_fields/281mg_m1/scene.json` | 7191/7208 = 1.00 | 0.945 | 0.948 |
+| `slide_fields/500mg_m1/scene.json` | 8938/8961 = 1.00 | 0.943 | 0.944 |
+| `lobules3d/prism2d.scene.json` | 668/678 = 0.99 | 0.952 | 0.956 |
 
 Before (task 3):
 
@@ -242,7 +247,8 @@ Before (task 3):
   - The thresholds and the acceptance rule are those of task 3.
   - The measured steps on `lobules/scene.json`: shortest first alone gave 1.16 times `main`'s
     vertices; with the smoothing, 1.09; with the midpoint as well, 0.99 (0.95 to 0.99 on every
-    scene).
+    scene). Fix round 1 leaves an edge which an earlier collapse of the pass lengthened to
+    `1 / sqrt(2)` times the size or more, as the threshold says; that gives 0.99 to 1.02.
 - **What brought the shape.** The smoothing of every free vertex: each moves towards the
   centroid of its neighbours where that raises the mean SICN of its triangles by more than
   0.01. It raised the mean SICN from 0.85 to 0.94 to 0.95.
@@ -254,22 +260,22 @@ The final mesher:
 
 | total | ours | Mmg shipped | Mmg x1.25 | spread (%) | difference (%) | allowed (%) | pass |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| P total_mass, 300 s | 8995.03 | 8994.82 | 9001.97 | 0.079 | 0.002 | 0.579 | yes |
-| P total_mass, 600 s | 1057.25 | 1056.08 | 1057.59 | 0.143 | 0.110 | 0.643 | yes |
+| P total_mass, 300 s | 8995.32 | 8994.82 | 9001.97 | 0.079 | 0.006 | 0.579 | yes |
+| P total_mass, 600 s | 1058.64 | 1056.08 | 1057.59 | 0.143 | 0.243 | 0.643 | yes |
 | S total_mass, 300 s | 161437 | 161437 | 161444 | 0.004 | 0.000 | 0.504 | yes |
-| S total_mass, 600 s | 169322 | 169323 | 169335 | 0.007 | 0.001 | 0.507 | yes |
-| perfusion flow central_wall | -5931.63 | -5931.38 | -5928.93 | 0.041 | 0.004 | 0.541 | yes |
-| perfusion flow portal_wall | 5931.63 | 5931.38 | 5928.93 | 0.041 | 0.004 | 0.541 | yes |
-| cells exchanged P, 300 s | 1.4358e+06 | 1.43579e+06 | 1.43587e+06 | 0.005 | 0.000 | 0.505 | yes |
+| S total_mass, 600 s | 169320 | 169323 | 169335 | 0.007 | 0.002 | 0.507 | yes |
+| perfusion flow central_wall | -5931.59 | -5931.38 | -5928.93 | 0.041 | 0.003 | 0.541 | yes |
+| perfusion flow portal_wall | 5931.59 | 5931.38 | 5928.93 | 0.041 | 0.003 | 0.541 | yes |
+| cells exchanged P, 300 s | 1.43579e+06 | 1.43579e+06 | 1.43587e+06 | 0.005 | 0.000 | 0.505 | yes |
 | cells exchanged P, 600 s | 1.65498e+06 | 1.65497e+06 | 1.65508e+06 | 0.007 | 0.001 | 0.507 | yes |
-| cells exchanged S, 300 s | -2.39116e+06 | -2.39116e+06 | -2.39131e+06 | 0.006 | 0.000 | 0.506 | yes |
+| cells exchanged S, 300 s | -2.39115e+06 | -2.39116e+06 | -2.39131e+06 | 0.006 | 0.000 | 0.506 | yes |
 | cells exchanged S, 600 s | -2.60041e+06 | -2.6004e+06 | -2.60058e+06 | 0.007 | 0.000 | 0.507 | yes |
-| cells amounts P, 300 s | 52103.8 | 52103 | 52144.2 | 0.079 | 0.001 | 0.579 | yes |
-| cells amounts P, 600 s | 8444.07 | 8441.11 | 8446.55 | 0.064 | 0.035 | 0.564 | yes |
-| cells amounts S, 300 s | 903258 | 903259 | 903295 | 0.004 | 0.000 | 0.504 | yes |
-| cells amounts S, 600 s | 936987 | 936988 | 937054 | 0.007 | 0.000 | 0.507 | yes |
+| cells amounts P, 300 s | 52105.6 | 52103 | 52144.2 | 0.079 | 0.005 | 0.579 | yes |
+| cells amounts P, 600 s | 8446.56 | 8441.11 | 8446.55 | 0.064 | 0.065 | 0.564 | yes |
+| cells amounts S, 300 s | 903256 | 903259 | 903295 | 0.004 | 0.000 | 0.504 | yes |
+| cells amounts S, 600 s | 936985 | 936988 | 937054 | 0.007 | 0.000 | 0.507 | yes |
 | cells amounts T, 300 s | 1.19195e+06 | 1.19195e+06 | 1.19203e+06 | 0.007 | 0.000 | 0.507 | yes |
-| cells amounts T, 600 s | 1.29829e+06 | 1.29828e+06 | 1.29837e+06 | 0.007 | 0.001 | 0.507 | yes |
+| cells amounts T, 600 s | 1.29829e+06 | 1.29828e+06 | 1.29837e+06 | 0.007 | 0.000 | 0.507 | yes |
 
 Before (task 3):
 
@@ -295,8 +301,11 @@ Before (task 3):
 The units are those of `summary.json`: masses in mM um^2, flows in um^2/s, and the cell amounts
 as the model reports them.
 
-- **The final mesh: all 16 differences are within the bare spread.** The largest is 0.110 %, P
-  at 600 s, against a spread of 0.143 %.
+- **The final mesh: 14 of the 16 differences are within the bare spread.** The other two are
+  both P at 600 s, and they exceed the spread by 0.100 and 0.001 points, about 20 % and 0.2 % of
+  the 0.5-point allowance:
+  - the field: 0.243 % against a spread of 0.143 %;
+  - what the cells hold: 0.065 % against a spread of 0.064 %.
 - **Task 3's mesh: 14 of the 16 were within the spread alone.** The other two were both P at
   300 s, and they exceeded the spread by 0.042 and 0.029 points, about 8 % and 6 % of the
   0.5-point allowance:
@@ -319,7 +328,7 @@ The other scripts live in `~/slidesim-work/mesher-fem/` on hu-gpu:
 - `speed.sh` runs this example, `main`'s `generate` (the throwaway example, built in the checkout
   of `main`) and `voxstrata mesh` with both builds.
 - `run.sh` runs the copies of the study with the `main` build and with task 3's build.
-- `run-3b.sh` reruns ours with the final build.
+- `run-3b1.sh` reruns ours with the final build.
 
 Each run goes through `scripts/lib/proc.sh`'s `run_sim`. The FEM tables come from the
 `summary.json` files.
