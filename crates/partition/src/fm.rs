@@ -3,10 +3,17 @@
 //!
 //! The gain of a vertex is the weight of the cut edges its move would remove: the weight of its
 //! edges to the other side less that of its edges to its own. Each side keeps its boundary
-//! vertices (those with an edge to the other side) in an ordered set by (gain descending,
+//! vertices (those with an edge to the other side) in ordered sets by (gain descending,
 //! id ascending), so that the first entries are the side's best moves and a tie goes to the
 //! lowest id. A vertex with no edge to the other side cannot lower the cut by its move and stays
 //! out of the sets until a neighbor's move puts it on the boundary.
+//!
+//! A side's boundary vertices are split by weight class, `floor(log2(weight))`, one set per
+//! class. The first vertex of the side whose weight fits a room is the least of the first entries
+//! of the classes which fit whole and of the first fitting entry of the class of the room: a
+//! search passes over too heavy vertices of that one class only, not over those of the whole side
+//! (on a coarse level, near a side's bound, the room is often one cell). The vertex found, and so
+//! the refinement, is the same as with one set per side.
 
 use std::collections::BTreeSet;
 
@@ -49,8 +56,9 @@ pub(crate) struct Fm {
     /// The weight of the edges of each vertex to its own side.
     int: Vec<i64>,
     locked: Vec<bool>,
-    /// The boundary vertices of each side that are not locked.
-    buckets: [BTreeSet<Key>; 2],
+    /// The boundary vertices of each side that are not locked, by weight class: class `c` holds
+    /// the weights `2^c..2^(c + 1)`.
+    buckets: [Vec<BTreeSet<Key>>; 2],
     /// The vertices moved in this pass, in order.
     moves: Vec<u32>,
     /// Of each pass so far, the vertices of its graph, its moves after its best cut, and whether
@@ -63,13 +71,18 @@ pub(crate) struct Fm {
 /// then the vertex id.
 type Key = (i64, u32);
 
+/// The weight class of a vertex of weight `weight` (at least 1): `floor(log2(weight))`.
+fn class(weight: u32) -> usize {
+    weight.ilog2() as usize
+}
+
 impl Fm {
     pub(crate) fn new() -> Fm {
         Fm {
             ext: Vec::new(),
             int: Vec::new(),
             locked: Vec::new(),
-            buckets: [BTreeSet::new(), BTreeSet::new()],
+            buckets: [Vec::new(), Vec::new()],
             moves: Vec::new(),
             #[cfg(test)]
             tails: Vec::new(),
@@ -89,6 +102,10 @@ impl Fm {
         self.ext.resize(n, 0);
         self.int.resize(n, 0);
         self.locked.resize(n, false);
+        let heaviest = graph.weight.iter().copied().max().unwrap_or(1);
+        for bucket in &mut self.buckets {
+            bucket.resize_with(class(heaviest) + 1, BTreeSet::new);
+        }
         let mut size = [0usize; 2];
         for (v, &s) in side.iter().enumerate() {
             size[usize::from(s)] += graph.weight[v] as usize;
@@ -132,6 +149,38 @@ impl<const D: usize> Pass<'_, D> {
         (self.fm.int[v] - self.fm.ext[v], v as u32)
     }
 
+    /// The set of `v` on side `side`.
+    fn bucket(&mut self, side: usize, v: usize) -> &mut BTreeSet<Key> {
+        &mut self.fm.buckets[side][class(self.graph.weight[v])]
+    }
+
+    /// The first entry of side `from` whose weight fits `room`, by (gain descending, id
+    /// ascending): the least of the first entries of the classes whose weights all fit and of the
+    /// first fitting entry of the class of `room`.
+    fn first_fit(&self, from: usize, room: usize) -> Option<Key> {
+        let weight = &self.graph.weight;
+        let mut first: Option<Key> = None;
+        for (c, bucket) in self.fm.buckets[from].iter().enumerate() {
+            // The weights of class c: 2^c to 2^(c + 1) - 1.
+            if room < 1 << c {
+                break;
+            }
+            let entry = if room >= (2 << c) - 1 {
+                bucket.first()
+            } else {
+                bucket
+                    .iter()
+                    .find(|&&(_, v)| weight[v as usize] as usize <= room)
+            };
+            if let Some(&key) = entry
+                && first.is_none_or(|f| key < f)
+            {
+                first = Some(key);
+            }
+        }
+        first
+    }
+
     /// Whether `v` is in its side's set: on the boundary and not locked.
     fn listed(&self, v: usize) -> bool {
         !self.fm.locked[v] && self.fm.ext[v] > 0
@@ -166,13 +215,13 @@ impl<const D: usize> Pass<'_, D> {
         }
         fm.locked.fill(false);
         fm.moves.clear();
-        for bucket in &mut fm.buckets {
+        for bucket in fm.buckets.iter_mut().flatten() {
             bucket.clear();
         }
         for v in 0..graph.len() {
             if self.fm.ext[v] > 0 {
                 let key = self.key(v);
-                self.fm.buckets[usize::from(self.side[v])].insert(key);
+                self.bucket(usize::from(self.side[v]), v).insert(key);
             }
         }
         cut / 2
@@ -186,7 +235,7 @@ impl<const D: usize> Pass<'_, D> {
         let to = 1 - from;
         if self.listed(v) {
             let key = self.key(v);
-            self.fm.buckets[from].remove(&key);
+            self.bucket(from, v).remove(&key);
         }
         let delta = self.fm.int[v] - self.fm.ext[v];
         self.fm.locked[v] |= lock;
@@ -198,13 +247,13 @@ impl<const D: usize> Pass<'_, D> {
         std::mem::swap(&mut fm.ext[v], &mut fm.int[v]);
         if self.listed(v) {
             let key = self.key(v);
-            self.fm.buckets[to].insert(key);
+            self.bucket(to, v).insert(key);
         }
         for (u, w) in graph.edges(v) {
             let listed = self.listed(u);
             if listed {
                 let old = self.key(u);
-                self.fm.buckets[usize::from(self.side[u])].remove(&old);
+                self.bucket(usize::from(self.side[u]), u).remove(&old);
             }
             let w = i64::from(w);
             if usize::from(self.side[u]) == from {
@@ -216,14 +265,14 @@ impl<const D: usize> Pass<'_, D> {
             }
             if self.listed(u) {
                 let new = self.key(u);
-                self.fm.buckets[usize::from(self.side[u])].insert(new);
+                self.bucket(usize::from(self.side[u]), u).insert(new);
             }
         }
         delta
     }
 
     /// The balance moves: while a side holds more cells than its most, or the other side fewer
-    /// than its fewest, moves a vertex out of it. The vertex is the first of the side's set
+    /// than its fewest, moves a vertex out of it. The vertex is the first of the side's entries
     /// whose weight fits the side's room, else the lowest id of the side whose weight fits; the
     /// moves stop where none fits. On the cells of a split (every weight 1) one always fits.
     fn balance(&mut self) {
@@ -240,10 +289,7 @@ impl<const D: usize> Pass<'_, D> {
             let room = self.room(from);
             let graph = self.graph;
             let weight = &graph.weight;
-            let first = self.fm.buckets[from]
-                .iter()
-                .find(|&&(_, v)| weight[v as usize] as usize <= room)
-                .map(|&(_, v)| v as usize);
+            let first = self.first_fit(from, room).map(|(_, v)| v as usize);
             let v = first.or_else(|| {
                 while cursor < graph.len() {
                     let v = cursor;
@@ -293,21 +339,12 @@ impl<const D: usize> Pass<'_, D> {
         (best < initial, best)
     }
 
-    /// The best move the balance allows: on each side, the first entry of its set whose weight
-    /// fits the side's room. Between the two sides, the higher gain, then the lower id.
+    /// The best move the balance allows: on each side, its first entry whose weight fits the
+    /// side's room. Between the two sides, the higher gain, then the lower id.
     fn pick(&self) -> Option<Key> {
-        let graph = self.graph;
-        let weight = &graph.weight;
         let mut pick: Option<Key> = None;
         for from in 0..2 {
-            let room = self.room(from);
-            if room == 0 {
-                continue;
-            }
-            let first = self.fm.buckets[from]
-                .iter()
-                .find(|&&(_, v)| weight[v as usize] as usize <= room);
-            if let Some(&key) = first
+            if let Some(key) = self.first_fit(from, self.room(from))
                 && pick.is_none_or(|p| key < p)
             {
                 pick = Some(key);
