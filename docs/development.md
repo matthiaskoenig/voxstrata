@@ -794,8 +794,8 @@ tarballs of the GitHub release of the first prerelease `v0.2.0-rc.1`, under the 
 as the workflow would:
 
 ```bash
-npm publish voxstrata-contract-0.2.0-rc.1.tgz --tag next --access public
-npm publish voxstrata-wasm-0.2.0-rc.1.tgz --tag next --access public
+npm publish ./voxstrata-contract-0.2.0-rc.1.tgz --tag next --access public
+npm publish ./voxstrata-wasm-0.2.0-rc.1.tgz --tag next --access public
 ```
 
 Then each package's trusted publisher on npmjs.com names the repository `matthiaskoenig/voxstrata`
