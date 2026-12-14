@@ -1460,6 +1460,14 @@ const courseNote = computed(() => {
   const of = progress.reduce((sum, [, n]) => sum + n, 0)
   return `Loading ${String(done)} of ${String(of)} times…`
 })
+/**
+ * The time axis of the time courses: the written times' first and last, s. One array until they
+ * change: a new one at each render (each value the probe reads) drew the plot anew.
+ */
+const courseSpan = computed<[number, number]>(() => [
+  source.times[0] ?? 0,
+  source.times[Math.max(written.value - 1, 0)] ?? 0,
+])
 /** The level of a voxel store the time courses are read at; undefined for a mesh's. */
 const courseLevel = computed(
   () => coursePanels.value.find((p) => p.courseLevel !== undefined)?.courseLevel,
@@ -1781,7 +1789,7 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
         :highlight="highlight"
         :t="t"
         :time="source.times[t] ?? 0"
-        :span="[source.times[0] ?? 0, source.times[Math.max(written - 1, 0)] ?? 0]"
+        :span="courseSpan"
         :note="courseNote"
         :level="courseLevel"
         :status="pinNote"
