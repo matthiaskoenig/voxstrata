@@ -3439,7 +3439,7 @@ fn lobule_study(name: &str) -> (Study, Scene) {
 fn lobule_mapping_err(change: impl FnOnce(&mut Study)) -> String {
     let (mut study, scene) = lobule_study("spt_batched.study.json");
     change(&mut study);
-    lobule_voxel_study(&study, &scene, 5.0)
+    lobule_voxel_study(&study, &scene, 5.0, None)
         .unwrap_err()
         .to_string()
 }
@@ -3447,7 +3447,7 @@ fn lobule_mapping_err(change: impl FnOnce(&mut Study)) -> String {
 #[test]
 fn the_spt_lobule_study_maps_with_its_differences_listed() {
     let (study, scene) = lobule_study("spt_batched.study.json");
-    let mapping = lobule_voxel_study(&study, &scene, 5.0).unwrap();
+    let mapping = lobule_voxel_study(&study, &scene, 5.0, None).unwrap();
     let keys: Vec<&str> = (mapping.differences.iter())
         .map(|d| d.key.as_str())
         .collect();
@@ -3543,7 +3543,7 @@ fn the_spt_lobule_study_maps_with_its_differences_listed() {
     // Without the model's outputs, four differences.
     let mut quiet = study.clone();
     quiet.cells.as_mut().unwrap().outputs.clear();
-    let mapping = lobule_voxel_study(&quiet, &scene, 5.0).unwrap();
+    let mapping = lobule_voxel_study(&quiet, &scene, 5.0, None).unwrap();
     let keys: Vec<&str> = (mapping.differences.iter())
         .map(|d| d.key.as_str())
         .collect();
@@ -3558,17 +3558,73 @@ fn a_lobule_study_without_cells_maps_its_curve_times_to_its_steps() {
     let (mut study, scene) = lobule_study("spt_batched.study.json");
     study.cells = None;
     study.time.dt = 10.0;
-    let mapping = lobule_voxel_study(&study, &scene, 5.0).unwrap();
+    let mapping = lobule_voxel_study(&study, &scene, 5.0, None).unwrap();
     let voxel = mapping.study.voxel.as_ref().unwrap();
     assert_eq!(voxel.curve_dt, Some(10.0));
     assert_eq!(mapping.study.curve_dt(), 10.0);
+}
+
+/// The line of the mesh names the volume mesher the finite elements run with: in 3D the one
+/// given over the scene's (`VOXSTRATA_MESHER` of `voxstrata run`), else the scene's; in 2D always
+/// our own Delaunay refinement.
+#[test]
+fn the_mapping_names_the_mesher_the_finite_elements_run() {
+    let (study, mut scene) = lobule_study("spt_batched.study.json");
+    let mesh_line = |scene: &Scene, given: Option<MesherKind>| {
+        let mapping = lobule_voxel_study(&study, scene, 5.0, given).unwrap();
+        (mapping.differences.iter())
+            .find(|d| d.key == "mesh")
+            .unwrap()
+            .fem
+            .clone()
+    };
+    assert_eq!(scene.dimension, 2);
+    for given in [None, Some(MesherKind::Own)] {
+        let line = mesh_line(&scene, given);
+        assert!(
+            line.contains("by voxstrata's own Delaunay refinement"),
+            "{line}"
+        );
+    }
+    scene.dimension = 3;
+    let MeshSource::Lobules(spec) = &mut scene.mesh else {
+        panic!("not a lobules scene")
+    };
+    spec.axial = Some(AxialSpec {
+        height_um: 20.0,
+        spacing_um: 20.0,
+    });
+    for (scene_mesher, given, expected) in [
+        (None, None, "by Mmg"),
+        (
+            Some(MesherKind::Own),
+            None,
+            "by voxstrata's own isosurface stuffing",
+        ),
+        (
+            None,
+            Some(MesherKind::Own),
+            "by voxstrata's own isosurface stuffing",
+        ),
+        (Some(MesherKind::Own), Some(MesherKind::Mmg), "by Mmg"),
+    ] {
+        let MeshSource::Lobules(spec) = &mut scene.mesh else {
+            unreachable!()
+        };
+        spec.mesher = scene_mesher;
+        let line = mesh_line(&scene, given);
+        assert!(
+            line.contains("tetrahedra") && line.contains(expected),
+            "{scene_mesher:?} given {given:?}: {line}"
+        );
+    }
 }
 
 #[test]
 fn the_mapping_runs_in_single_where_the_cells_tolerance_allows_and_says_so() {
     let (mut study, scene) = lobule_study("spt_batched.study.json");
     study.cells.as_mut().unwrap().rtol = contracts::SINGLE_CELLS_RTOL_MIN;
-    let mapping = lobule_voxel_study(&study, &scene, 5.0).unwrap();
+    let mapping = lobule_voxel_study(&study, &scene, 5.0, None).unwrap();
     let voxel = mapping.study.voxel.as_ref().unwrap();
     assert_eq!(voxel.precision, Precision::Single);
     let solver = (mapping.differences.iter())
@@ -3581,7 +3637,7 @@ fn the_mapping_runs_in_single_where_the_cells_tolerance_allows_and_says_so() {
     assert!(solver.fem.contains("double"), "{solver:?}");
     // Without cells, single too.
     study.cells = None;
-    let mapping = lobule_voxel_study(&study, &scene, 5.0).unwrap();
+    let mapping = lobule_voxel_study(&study, &scene, 5.0, None).unwrap();
     let voxel = mapping.study.voxel.as_ref().unwrap();
     assert_eq!(voxel.precision, Precision::Single);
 }
@@ -3597,7 +3653,7 @@ fn the_mapping_drops_and_lists_what_only_the_fem_reads() {
         }),
     });
     let isotropic = isotropic_study(&study);
-    let mapping = lobule_voxel_study(&isotropic, &scene, 10.0).unwrap();
+    let mapping = lobule_voxel_study(&isotropic, &scene, 10.0, None).unwrap();
     let keys: Vec<&str> = (mapping.differences.iter())
         .map(|d| d.key.as_str())
         .collect();
@@ -3657,13 +3713,13 @@ fn the_mapping_refuses_what_has_no_voxel_counterpart_naming_its_key() {
     }
     let (study, scene) = lobule_study("spt_batched.study.json");
     for voxel_um in [0.0, -5.0, f64::NAN, f64::INFINITY] {
-        let error = lobule_voxel_study(&study, &scene, voxel_um)
+        let error = lobule_voxel_study(&study, &scene, voxel_um, None)
             .unwrap_err()
             .to_string();
         assert!(error.contains("voxel_um"), "{voxel_um}: {error}");
     }
     let (voxels, voxels_scene) = voxel_study("vessels_10_ged_beads.study.json");
-    let error = lobule_voxel_study(&voxels, &voxels_scene, 5.0)
+    let error = lobule_voxel_study(&voxels, &voxels_scene, 5.0, None)
         .unwrap_err()
         .to_string();
     assert!(
@@ -3716,7 +3772,7 @@ fn a_dirichlet_on_the_central_wall_is_refused() {
     );
     // So is a table of `voxel.inflow` there, on a study of the voxel engine.
     let (study, scene) = lobule_study("spt_batched.study.json");
-    let mut mapped = lobule_voxel_study(&study, &scene, 5.0).unwrap().study;
+    let mut mapped = lobule_voxel_study(&study, &scene, 5.0, None).unwrap().study;
     mapped.voxel.as_mut().unwrap().inflow = vec![Inflow {
         tag: "central_wall".into(),
         field: "S".into(),
@@ -3794,7 +3850,7 @@ fn a_parameter_table_over_another_map_is_refused() {
             points: vec![[0.0, 1.0], [1.0, 2.0]],
         }),
     });
-    lobule_voxel_study(&study, &scene, 5.0).unwrap();
+    lobule_voxel_study(&study, &scene, 5.0, None).unwrap();
 }
 
 #[test]
@@ -3811,7 +3867,9 @@ fn a_zonated_parameter_on_a_lobule_scene_is_accepted() {
     });
     let expected = parameters.clone();
     assert!(matches!(expected[1].value, Coefficient::Table(_)));
-    let mapped = lobule_voxel_study(&study, &scene, 10.0).unwrap().study;
+    let mapped = lobule_voxel_study(&study, &scene, 10.0, None)
+        .unwrap()
+        .study;
     assert_eq!(mapped.cells.as_ref().unwrap().parameters, expected);
     check_voxels(&mapped, &scene).unwrap();
 }
@@ -3834,7 +3892,7 @@ fn a_voxels_scene_refuses_voxel_um() {
 #[test]
 fn a_lobules_scene_on_voxels_needs_voxel_um() {
     let (study, scene) = lobule_study("spt_batched.study.json");
-    let mut mapped = lobule_voxel_study(&study, &scene, 5.0).unwrap().study;
+    let mut mapped = lobule_voxel_study(&study, &scene, 5.0, None).unwrap().study;
     check_voxels(&mapped, &scene).unwrap();
     mapped.voxel.as_mut().unwrap().voxel_um = None;
     let error = check_voxels(&mapped, &scene).unwrap_err().to_string();
@@ -3845,7 +3903,8 @@ fn a_lobules_scene_on_voxels_needs_voxel_um() {
     // As it loads: a voxel edge is finite and above 0.
     for bad in ["0", "-1"] {
         let mut value =
-            serde_json::to_value(lobule_voxel_study(&study, &scene, 5.0).unwrap().study).unwrap();
+            serde_json::to_value(lobule_voxel_study(&study, &scene, 5.0, None).unwrap().study)
+                .unwrap();
         value["voxel"]["voxel_um"] = serde_json::from_str(bad).unwrap();
         let error = Study::from_value(value, &lobules_dir().join("x.study.json"))
             .unwrap_err()
@@ -3857,7 +3916,7 @@ fn a_lobules_scene_on_voxels_needs_voxel_um() {
 #[test]
 fn a_lobules_scene_on_voxels_has_no_bile_and_an_isotropic_tissue() {
     let (study, scene) = lobule_study("spt_batched.study.json");
-    let mapped = lobule_voxel_study(&study, &scene, 5.0).unwrap().study;
+    let mapped = lobule_voxel_study(&study, &scene, 5.0, None).unwrap().study;
     let mut bile = mapped.clone();
     bile.bile = Some(
         serde_json::from_value(serde_json::json!({

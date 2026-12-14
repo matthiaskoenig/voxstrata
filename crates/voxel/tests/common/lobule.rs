@@ -36,7 +36,9 @@ pub fn voxelize(
 pub fn spt_lobule(voxel_um: f64) -> (LobuleSpec, LobuleVoxels, PerfusionProblem, Study) {
     let study = Study::load(lobules_dir().join("spt_batched.study.json")).unwrap();
     let scene = Scene::load(&study.scene).unwrap();
-    let mapped = lobule_voxel_study(&study, &scene, voxel_um).unwrap().study;
+    let mapped = lobule_voxel_study(&study, &scene, voxel_um, None)
+        .unwrap()
+        .study;
     let MeshSource::Lobules(spec) = scene.mesh else {
         panic!("the SPT study's scene is no lobules scene");
     };

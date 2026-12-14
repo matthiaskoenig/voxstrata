@@ -283,7 +283,9 @@ fn run_study(dir: &Path, run: &str, precision: &str) -> (PathBuf, Vec<String>) {
             });
             let study = Study::load(&source).unwrap();
             let scene = Scene::load(&study.scene).unwrap();
-            let mapped = lobule_voxel_study(&study, &scene, 10.0).unwrap().study;
+            let mapped = lobule_voxel_study(&study, &scene, 10.0, None)
+                .unwrap()
+                .study;
             let mut text = serde_json::to_value(&mapped).unwrap();
             text["voxel"]["precision"] = Value::from(precision);
             // The cells' tolerance single precision can hold, on every device alike.

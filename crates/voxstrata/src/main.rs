@@ -417,6 +417,15 @@ fn voxel_command(args: &RunArgs, map_at: Option<f64>) -> ExitCode {
     }
     let device = args.device.map_or(DeviceChoice::Auto, DeviceChoice::from);
     let threads = args.threads.map(NonZeroUsize::get);
+    // The volume mesher the finite elements would run with, for the mapping's line of the mesh
+    // (checked before the engine was chosen).
+    let volume_mesher = match run::volume_mesher_env() {
+        Ok(mesher) => mesher,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     progress::install();
     // The command line for the run's record, which cuts its directories; an argument that is no
     // UTF-8 (a path, say) with each byte that is none replaced (U+FFFD).
@@ -429,6 +438,7 @@ fn voxel_command(args: &RunArgs, map_at: Option<f64>) -> ExitCode {
         voxel_um: map_at,
         command,
         on_mapping: Some(print_mapping),
+        volume_mesher,
     };
     match voxel::run::run(&args.study, &args.out, &options) {
         Ok(summary) => {

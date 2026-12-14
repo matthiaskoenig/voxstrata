@@ -12,13 +12,13 @@ use std::time::Instant;
 
 use contracts::{
     BatchRuntime, BileTerminalFlow, CellSolverKind, ContractError, FieldSpec, GridMeta, ImageInfo,
-    LobuleSpec, MeshOptions, MeshSource, PERFUSION_RTOL, Phase, Provenance, RESULT_VOXEL_CONTRACT,
-    RunRecord, RuntimesRecord, Scene, SolverOptions, Study, TagFlow, TerminalFlow, ThreadsSource,
-    ThreadsSummary, VOXEL_SUMMARY_VERSION, VoxelBileSummary, VoxelDevice, VoxelFluidBalance,
-    VoxelMappingSummary, VoxelObservationSummary, VoxelObservationTimings, VoxelPerfusionSummary,
-    VoxelPhases, VoxelResultMeta, VoxelSpec, VoxelSummary, VoxelTerminals, VoxelTransportBatch,
-    VoxelWellLinks, check_cells_precision, check_observation_grid, check_voxels,
-    lobule_voxel_study,
+    LobuleSpec, MeshOptions, MeshSource, MesherKind, PERFUSION_RTOL, Phase, Provenance,
+    RESULT_VOXEL_CONTRACT, RunRecord, RuntimesRecord, Scene, SolverOptions, Study, TagFlow,
+    TerminalFlow, ThreadsSource, ThreadsSummary, VOXEL_SUMMARY_VERSION, VoxelBileSummary,
+    VoxelDevice, VoxelFluidBalance, VoxelMappingSummary, VoxelObservationSummary,
+    VoxelObservationTimings, VoxelPerfusionSummary, VoxelPhases, VoxelResultMeta, VoxelSpec,
+    VoxelSummary, VoxelTerminals, VoxelTransportBatch, VoxelWellLinks, check_cells_precision,
+    check_observation_grid, check_voxels, lobule_voxel_study,
 };
 use rayon::ThreadPoolBuilder;
 use rayon::prelude::*;
@@ -221,6 +221,10 @@ pub struct RunOptions {
     /// before anything is voxelized or solved: the command line's hook to print the differences
     /// before the run. The summary keeps them ([`VoxelSummary::mapping`]).
     pub on_mapping: Option<fn(&VoxelMappingSummary)>,
+    /// The volume mesher the finite elements of a mapped lobule study run with, where it is given
+    /// over the scene's (`VOXSTRATA_MESHER` of `voxstrata run`): the mapping's line of the mesh
+    /// names it ([`lobule_voxel_study`]).
+    pub volume_mesher: Option<MesherKind>,
 }
 
 impl RunOptions {
@@ -232,6 +236,7 @@ impl RunOptions {
             voxel_um: None,
             command: Vec::new(),
             on_mapping: None,
+            volume_mesher: None,
         }
     }
 }
@@ -311,7 +316,7 @@ fn run_solving_to(
     // (`RunOptions::on_mapping`) and kept in the summary.
     let (study, mapping) = match options.voxel_um {
         Some(voxel_um) => {
-            let mapped = lobule_voxel_study(&study, &scene, voxel_um)?;
+            let mapped = lobule_voxel_study(&study, &scene, voxel_um, options.volume_mesher)?;
             let mapping = VoxelMappingSummary {
                 voxel_um,
                 differences: mapped.differences,
