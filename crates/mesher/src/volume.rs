@@ -134,7 +134,7 @@ impl<'a> VolumeDomain<'a> {
     /// Whether the parameters fit together: finite bounds with the lower corner below the upper
     /// one, a level set and a surface at least, positive spacing and Hausdorff distance,
     /// positive tolerances, and the tags of the right dimension.
-    fn check(&self) -> Result<(), MesherError> {
+    pub(crate) fn check(&self) -> Result<(), MesherError> {
         let [lo, hi] = self.bounds;
         if !(0..3).all(|i| lo[i].is_finite() && hi[i].is_finite() && lo[i] < hi[i]) {
             return invalid(format!("the bounds {:?} are no box", self.bounds));
@@ -535,17 +535,23 @@ pub fn generate_volume(
         "quality",
         format!("{} tetrahedra measured", quality.tetrahedra),
     );
-    if quality.components > 1 {
-        // The first tetrahedron of the second piece.
-        let pieces = mesh.pieces();
-        let i = pieces.iter().position(|&p| p != 0).unwrap_or(0);
-        let at = centroid(mesh.tetrahedra[i].map(|v| mesh.vertices[v as usize]));
-        return Err(MesherError::Pieces {
-            count: quality.components,
-            at,
-        });
-    }
+    refuse_pieces(&mesh, &quality)?;
     Ok((mesh, quality))
+}
+
+/// [`MesherError::Pieces`] if `mesh` falls into more than one piece (`quality.components`),
+/// naming the first tetrahedron of the second.
+pub(crate) fn refuse_pieces(mesh: &TetMesh, quality: &TetQuality) -> Result<(), MesherError> {
+    if quality.components <= 1 {
+        return Ok(());
+    }
+    let pieces = mesh.pieces();
+    let i = pieces.iter().position(|&p| p != 0).unwrap_or(0);
+    let at = centroid(mesh.tetrahedra[i].map(|v| mesh.vertices[v as usize]));
+    Err(MesherError::Pieces {
+        count: quality.components,
+        at,
+    })
 }
 
 /// The boundary faces of `tetrahedra` (those of one tetrahedron) with the tags of their surfaces
@@ -557,7 +563,7 @@ pub fn generate_volume(
 /// cost grows with the boundary vertices, not with them times the lobules. A surface outside
 /// whose box a vertex lies is farther than `tol` from it, so it could not claim the faces there,
 /// and the tags are those of evaluating every surface everywhere.
-fn tag_faces(
+pub(crate) fn tag_faces(
     domain: &VolumeDomain,
     vertices: &[P3],
     tetrahedra: &[[u32; 4]],

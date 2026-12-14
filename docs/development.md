@@ -11,7 +11,7 @@ dependencies are in [Installation](installation.md).
 | `crates/petsc`, `crates/ceed` | thin safe wrappers of the calls voxstrata uses |
 | `crates/contracts` | `scene/1` and `study/1` (serde), and their JSON Schemas in `schemas/` |
 | `crates/mesh` | gmsh files and generated meshes to DMPlex with tags, refinement, partitioning, partition-independent element ids |
-| `crates/mesher` | tagged polygons and ideal lobules to a graded triangle mesh (spade and our own Delaunay refinement), and 3D lobules to tetrahedra (Mmg) |
+| `crates/mesher` | tagged polygons and ideal lobules to a graded triangle mesh (spade and our own Delaunay refinement), and 3D lobules to tetrahedra (Mmg, or our own isosurface stuffing) |
 | `crates/maps` | Zarr v3 maps: windowed reads, bilinear samples and gradients |
 | `crates/pde` | P1 discretization, libCEED operators (QFunctions in `crates/pde/qfunctions/`), multigrid, transport, Darcy flow, mass balance, exchange with cells |
 | `crates/cells` | cell models per element: the engine path and the batched path, natively (feature `native`); the batched kernel of sbmlsim-core in the browser build |

@@ -16,7 +16,8 @@
 //! The geometry of the parametric ideal lobules lives in the crate `lobules`, free of PETSc;
 //! [`lobule_domain`] and [`lobule_size`] give the domain and the size field of its 2D
 //! [`Lobules`](lobules::Lobules), [`lobule_volume_domain`] the volume domain of its
-//! [`Lobules3d`](lobules::Lobules3d), which [`generate_volume`] meshes with Mmg.
+//! [`Lobules3d`](lobules::Lobules3d), which [`generate_volume`] meshes with Mmg and
+//! [`stuff_volume`] by isosurface stuffing, our own.
 
 mod domain;
 mod generated;
@@ -24,6 +25,7 @@ mod improve;
 mod mmg;
 mod quality;
 mod size;
+mod stuffing;
 mod tagged;
 mod tetra;
 mod triangulate;
@@ -35,6 +37,7 @@ use improve::improve;
 pub use mmg::mmg_memory_limit;
 pub use quality::Quality;
 pub use size::{Size, lobule_size};
+pub use stuffing::{StuffOptions, StuffReport, stuff_volume};
 pub use tagged::TaggedMesh;
 pub use tetra::{
     SegmentRow, TerminalReport, TerminalRow, TetMesh, TetQuality, VesselReport, tetrahedron_volume,
@@ -70,15 +73,15 @@ pub enum MesherError {
     /// [`generate_volume`]), or bounds which do not contain the domain.
     #[error("volume domain: {0}")]
     InvalidDomain(String),
-    /// A boundary face of [`generate_volume`] which no surface of the domain claims: for every
-    /// surface, a vertex of it lies farther than `tol` from it; `at` is its centroid. The
-    /// nearest surface relative to its tolerance is `surface` (its index among the surfaces of
-    /// the box, then those of each level set in order) with the tag named `tag`: its vertices
-    /// lie up to `distance` um from it, against its `tol` (um). Only a surface whose
-    /// [`Surface::near`] box holds a vertex of the face is named, because the tagging offers it
-    /// no other face. `edge_um` is the longest edge of the face and `size_um` the element size
-    /// the domain asks for at its centroid: an overrun with `edge_um` far above `size_um` is
-    /// Mmg failing to meet the size field, not a tolerance that is too tight.
+    /// A boundary face of [`generate_volume`] or [`stuff_volume`] which no surface of the domain
+    /// claims: for every surface, a vertex of it lies farther than `tol` from it; `at` is its
+    /// centroid. The nearest surface relative to its tolerance is `surface` (its index among the
+    /// surfaces of the box, then those of each level set in order) with the tag named `tag`: its
+    /// vertices lie up to `distance` um from it, against its `tol` (um). Only a surface whose
+    /// [`Surface::near`] box holds a vertex of the face is named, because the tagging offers it no
+    /// other face. `edge_um` is the longest edge of the face and `size_um` the element size the
+    /// domain asks for at its centroid: an overrun with `edge_um` far above `size_um` is Mmg
+    /// failing to meet the size field, not a tolerance that is too tight.
     #[error(
         "a boundary face at ({}, {}, {}) um lies on no surface within its tolerance: the nearest \
          is surface {surface} ({tag}), {distance:.3} um off at a vertex against a tol of \
@@ -95,9 +98,10 @@ pub enum MesherError {
         edge_um: f64,
         size_um: f64,
     },
-    /// A mesh of [`generate_volume`] in `count` pieces (tetrahedra joined through their faces),
-    /// not one: a piece cut off at a crease, or a part of the domain which its walls alone bound;
-    /// `at` is the centroid of the first tetrahedron which is not in the piece of the first one.
+    /// A mesh of [`generate_volume`] or [`stuff_volume`] in `count` pieces (tetrahedra joined
+    /// through their faces), not one: a piece cut off at a crease, or a part of the domain which
+    /// its walls alone bound; `at` is the centroid of the first tetrahedron which is not in the
+    /// piece of the first one.
     #[error(
         "the volume mesh falls into {count} pieces, not one: the tetrahedron at ({}, {}, {}) um \
          is cut off from the first",

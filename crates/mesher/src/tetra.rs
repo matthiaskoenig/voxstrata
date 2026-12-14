@@ -228,8 +228,9 @@ pub(crate) fn centroid<const N: usize>(points: [P3; N]) -> P3 {
 }
 
 /// The six dihedral angles of the tetrahedron `p` in radians, in `[0, pi]`: at each edge the
-/// angle between the two faces through it, measured inside.
-fn dihedral_angles(p: [P3; 4]) -> [f64; 6] {
+/// angle between the two faces through it, measured inside. By the `libm` crate's `atan2`, not
+/// the platform's, so that the stuffing's decisions on them are the same on every target.
+pub(crate) fn dihedral_angles(p: [P3; 4]) -> [f64; 6] {
     const EDGES: [[usize; 4]; 6] = [
         [0, 1, 2, 3],
         [0, 2, 1, 3],
@@ -249,7 +250,7 @@ fn dihedral_angles(p: [P3; 4]) -> [f64; 6] {
         };
         let (u, w) = (normal(p[c]), normal(p[d]));
         let x = cross(u, w);
-        dot(x, x).sqrt().atan2(dot(u, w))
+        libm::atan2(dot(x, x).sqrt(), dot(u, w))
     })
 }
 

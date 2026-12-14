@@ -1,6 +1,6 @@
 [package]
 name = "mesher"
-description = "Tagged polygons to a graded triangle mesh (our own Delaunay refinement) and tetrahedra (Mmg)"
+description = "Tagged polygons to a graded triangle mesh (our own Delaunay refinement) and tetrahedra (Mmg, or our own isosurface stuffing)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
