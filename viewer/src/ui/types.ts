@@ -97,7 +97,10 @@ export interface ViewerStatus {
 export interface Marker {
   n: number
   at: [number, number]
-  /** A 3D point off the plane of the slice. */
+  /**
+   * A 3D point off the plane of the slice; in the 3D view, in the part the clip removes. Drawn
+   * hollow.
+   */
   off?: boolean
   /** A 3D point hidden behind the surface of the 3D view. */
   behind?: boolean

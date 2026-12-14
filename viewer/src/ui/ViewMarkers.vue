@@ -3,7 +3,8 @@
   ringed light on dark so that it reads on any colour of a map (highlighted larger; `off` the
   plane of a slice, or in the part the clip removes in 3D, hollow: a ring of its colour around
   its number, the map seen through it; in 3D `behind` the surface, not shown), and the cross of
-  the probe of another panel. Places are CSS px of the canvas; the canvas's own pointer handling hits them.
+  the probe of another panel. Places are CSS px of the canvas; the canvas's own pointer handling
+  hits them.
 -->
 <script setup lang="ts">
 import { pinStyle } from './pins'

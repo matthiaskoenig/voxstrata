@@ -17,8 +17,8 @@
   `iso`, iso.ts, or `volume`; a voxel store: `volume` or `iso`); the probe and new pins are the
   points of the surface under the pointer (of a voxel store's volume with none there, where the
   ray enters its grid). A point is pinned only on the result: on its mesh, or within the box of a
-  voxel store's grid (pins.ts `pointOnSource`). The time of `time` (s, as the URL holds it: `900`) is
-  the output time nearest it, shown once it is written; without one a mesh opens at its first
+  voxel store's grid (pins.ts `pointOnSource`). The time of `time` (s, as the URL holds it:
+  `900`) is the output time nearest it, shown once it is written; without one a mesh opens at its first
   time, a voxel store where its first image shows the most. Playback is one for both kinds
   (shell-playback.ts), at the session's speed and loop. A result with a perfusion offers its
   steady pressure as a variable (the same at every time: the time bar does not change it), and the

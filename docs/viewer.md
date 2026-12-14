@@ -666,8 +666,8 @@ wall crosses the plane a line, a wall lying in the plane outlined at its border)
 the same plane, the probe and the pinned points. The probe reads the point of the plane under the
 cursor (its x, y and z beside the values); a click pins that 3D point, whose time course is that
 of the point whatever slice is shown later. A pinned point is marked where it lies along the
-slice's axis, hollow while it is off the plane (a ring of its colour around its number). The tags of the cells (the tissue) have no outline
-on a slice.
+slice's axis, hollow while it is off the plane (a ring of its colour around its number). The tags
+of the cells (the tissue) have no outline on a slice.
 
 A position beyond the mesh is taken as its bound. The slice at the lowest bound shows the mesh's
 boundary there (its faces in the plane), as the slice at the highest bound does. A vertex within a

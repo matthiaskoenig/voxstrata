@@ -3,9 +3,9 @@
   its own (its own values and units) over the one time axis, a line per point in the point's
   colour, as an SVG plot drawn at the size it is shown (no scaled text), with the time shown marked
   across the lanes; each line says its values (`data-values`). Under it the loading of the courses
-  and, of a voxel store, the level they are read at. Below it the legend of the points: each with its number, where it is and a
-  button which removes it. A line or an entry hovered (an entry's button focused) highlights its
-  point everywhere.
+  and, of a voxel store, the level they are read at. Below it the legend of the points: each with
+  its number, where it is and a button which removes it. A line or an entry hovered (an entry's
+  button focused) highlights its point everywhere.
 -->
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
