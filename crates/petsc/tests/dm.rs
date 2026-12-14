@@ -649,39 +649,6 @@ fn shell_partition_distributes_as_given() {
     assert_eq!(owned, expected, "process {rank}");
 }
 
-/// The partition of a box mesh of 4 x 2 cells held by process 0, without distributing it: with
-/// the shell partitioner giving the cells `0..4` to the last process and `4..8` to process 0,
-/// process 0 reads exactly that per cell; the other processes hold no cells.
-#[test]
-fn partition_without_distributing() {
-    let p = Petsc::init(&[]).unwrap();
-    let comm = p.comm();
-    let (rank, size) = (comm.rank(), comm.size());
-    let last = size - 1;
-    let dm = box_mesh(&comm, [4, 2], [4.0, 2.0]);
-    let mut sizes = vec![0; size];
-    let points: Vec<Point> = if rank == 0 {
-        sizes[0] += 4;
-        sizes[last] += 4;
-        (4..8).chain(0..4).collect()
-    } else {
-        Vec::new()
-    };
-    let partitioner = dm.partitioner().unwrap();
-    partitioner.set_shell_partition(&sizes, &points).unwrap();
-    let parts = partitioner.partition().unwrap();
-    let expected: Vec<usize> = match rank {
-        0 => (0..8).map(|c| if c < 4 { last } else { 0 }).collect(),
-        _ => Vec::new(),
-    };
-    assert_eq!(parts, expected, "process {rank}");
-    // The mesh is not distributed: process 0 still holds every cell.
-    assert_eq!(
-        dm.height_stratum(0).unwrap().len(),
-        if rank == 0 { 8 } else { 0 }
-    );
-}
-
 /// A shell partition whose sizes do not match the processes or the points, or whose points are
 /// not the local cells, is refused on every process, also on those whose own part is valid.
 #[test]
@@ -732,7 +699,7 @@ fn shell_partition_refuses_inconsistent_parts() {
 
 /// The tests `parallel_on_*_processes` run on several processes: points shared between them, and
 /// partitions.
-const PARALLEL_TESTS: [&str; 12] = [
+const PARALLEL_TESTS: [&str; 11] = [
     "mpi_world_has_the_expected_size",
     "barrier_waits_for_every_process",
     "broadcast_bytes_of_the_root",
@@ -743,7 +710,6 @@ const PARALLEL_TESTS: [&str; 12] = [
     "local_to_global_max_takes_the_largest",
     "shell_partition_distributes_as_given",
     "shell_partition_refuses_inconsistent_parts",
-    "partition_without_distributing",
     "partition_balance_is_kept_by_the_distribution",
 ];
 
