@@ -730,7 +730,12 @@ dropped, and 34,163 of the 649,771 tetrahedra hold some unmeshed lumen.
   tagged and one piece, the specs at the edge of the contract meshed or refused, the errors
   (bounds which cut the domain, two pieces, an untagged face), the validation of a `TetMesh`,
   its round trips through a DMPlex and JSON, and the quality sweep of 3D lobules
-  (`lobule_3d_quality_heavy`, in the release step of `scripts/check.sh`); the final optimisation
+  (`mmg_lobule_3d_quality_heavy`, in the release step of `scripts/check.sh`). The tests of the
+  tags, the creases, the pieces and the determinism run on both volume meshers, Mmg and the
+  stuffing (each a module with the tests `mmg` and `stuffing`), the quality asserted for Mmg
+  only; the tests about Mmg itself start with `mmg_`. The browser build meshes the edge specs
+  and the lobule with the stuffing as the native build does
+  (`stuffing_meshes_the_edge_specs_in_wasm`, `wasm/host/tests/lobule3d.rs`). The final optimisation
   pass raises the smallest dihedral angle of a cut ball and keeps its volume and wall
   (`optimize_improves_a_cut_and_keeps_its_wall`, `crates/mesher/src/mmg.rs`).
 - The zonation of 3D lobules is the exact position at the vertices, bit for bit

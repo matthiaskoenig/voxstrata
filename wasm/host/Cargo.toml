@@ -19,6 +19,10 @@ wasmtime = "=50.0.1"
 wasmtime-wasi = "=50.0.1"
 
 [dev-dependencies]
+# The scene and the vessel axes of 3D lobules natively, against the browser build's
+# (`stuffing_meshes_the_edge_specs_in_wasm`); plain Rust, no finite element stack.
+contracts = { path = "../../crates/contracts" }
+lobules = { path = "../../crates/lobules" }
 zarrs = { version = "0.23.14", default-features = false, features = ["filesystem", "zstd"] }
 
 # Cranelift compiles voxstrata.wasm (some 16 MB) in every test: unoptimized, that takes minutes.

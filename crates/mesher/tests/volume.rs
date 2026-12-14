@@ -1,6 +1,10 @@
 //! Tests of the volume mesher: a domain given by a level set in a box to a tagged tetrahedral
-//! mesh (Kuhn box, mmg3d, mmg3dls), its face tags at the walls and at the creases, its quality
-//! and its determinism; the mesh into a DMPlex and back, and as JSON.
+//! mesh (Kuhn box, mmg3d, mmg3dls, or our isosurface stuffing), its face tags at the walls and at
+//! the creases, its quality and its determinism; the mesh into a DMPlex and back, and as JSON.
+//!
+//! The tests of the tags, the creases and the determinism run on both volume meshers
+//! ([`on_both_meshers`]); those about Mmg itself run on Mmg alone, and their names start with
+//! `mmg_`. The quality is asserted for Mmg only: phase 3 of our own mesher gates the stuffing's.
 //!
 //! Mmg runs silent (verbosity -1): what these tests print to stderr is their own quality lines
 //! (`eprintln!`), nothing of Mmg's.
@@ -23,6 +27,48 @@ use mesher::{
 use petsc::{Dm, Petsc};
 
 type P3 = [f64; 3];
+
+/// For each `fn name(mesher: VolumeMesher)` listed, the module `name` with the tests `mmg` and
+/// `stuffing`, which call it with [`VolumeMesher::Mmg`] and [`VolumeMesher::Stuffing`]. The
+/// attributes before a name (`#[ignore]`) go to both.
+macro_rules! on_both_meshers {
+    ($($(#[$attr:meta])* $name:ident),+ $(,)?) => {$(
+        mod $name {
+            #[test]
+            $(#[$attr])*
+            fn mmg() {
+                super::$name(mesher::VolumeMesher::Mmg);
+            }
+
+            #[test]
+            $(#[$attr])*
+            fn stuffing() {
+                super::$name(mesher::VolumeMesher::Stuffing);
+            }
+        }
+    )+};
+}
+
+on_both_meshers!(
+    straight_tube_walls_are_the_cylinder,
+    straight_lobule_is_a_prism,
+    tube_faces_near_the_border_are_the_tubes,
+    a_crease_between_two_walls_is_tagged_within_the_crease_tolerance,
+    mesh_is_deterministic,
+    domain_of_two_pieces_is_an_error,
+    #[ignore = "release only: scripts/check.sh runs it"]
+    ring_1_faces_are_tagged_and_connected,
+    #[ignore = "release only: scripts/check.sh runs it"]
+    edge_specs_mesh_or_refuse_at_height_40,
+    #[ignore = "release only: scripts/check.sh runs it"]
+    edge_specs_mesh_or_refuse_at_height_20,
+);
+
+/// `domain` with the volume mesher `mesher`.
+fn with(mut domain: VolumeDomain<'_>, mesher: VolumeMesher) -> VolumeDomain<'_> {
+    domain.mesher = mesher;
+    domain
+}
 
 fn sub(a: P3, b: P3) -> P3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -54,19 +100,19 @@ fn face_points(mesh: &TetMesh, f: [u32; 3]) -> [P3; 3] {
     f.map(|v| mesh.vertices[v as usize])
 }
 
-/// The mesh of `spec`, and its domain's checks: every boundary face tagged, once.
-fn mesh_of(spec: &LobuleSpec) -> Result<(TetMesh, TetQuality), MesherError> {
+/// The mesh of `spec` by `mesher`, and its domain's checks: every boundary face tagged, once.
+fn mesh_of(spec: &LobuleSpec, mesher: VolumeMesher) -> Result<(TetMesh, TetQuality), MesherError> {
     let lobules = Lobules3d::new(spec)?;
-    let (mesh, quality) = generate_volume(&lobule_volume_domain(&lobules, spec), &mut |_| {})?;
+    let domain = with(lobule_volume_domain(&lobules, spec), mesher);
+    let (mesh, quality) = generate_volume(&domain, &mut |_| {})?;
     let mut faces = mesh.faces.clone();
     faces.sort_unstable();
     assert_eq!(faces, boundary_faces(&mesh));
     Ok((mesh, quality))
 }
 
-#[test]
-fn straight_tube_walls_are_the_cylinder() {
-    let (mesh, quality) = generate_volume(&cylinder(true), &mut |_| {}).unwrap();
+fn straight_tube_walls_are_the_cylinder(mesher: VolumeMesher) {
+    let (mesh, quality) = generate_volume(&with(cylinder(true), mesher), &mut |_| {}).unwrap();
     let tube: Vec<[u32; 3]> = faces_of(&mesh, "tube").collect();
     let mut on_tube: Vec<u32> = tube.iter().flatten().copied().collect();
     on_tube.sort_unstable();
@@ -109,7 +155,7 @@ fn straight_tube_walls_are_the_cylinder() {
 }
 
 #[test]
-fn bounds_which_cut_the_domain_are_an_error() {
+fn mmg_bounds_which_cut_the_domain_are_an_error() {
     // The cylinder's outer radius 90 reaches x = 10 and 190; the background grid of the bounds
     // [60, 140] in x and y has its sides at 40 and 160, inside the tissue.
     let mut domain = cylinder(true);
@@ -124,8 +170,7 @@ fn bounds_which_cut_the_domain_are_an_error() {
     );
 }
 
-#[test]
-fn domain_of_two_pieces_is_an_error() {
+fn domain_of_two_pieces_is_an_error(mesher: VolumeMesher) {
     // Two vertical cylinders of radius 20 um, 50 um apart, the level set positive inside either.
     let r = |x: P3, cx: f64| (x[0] - cx).hypot(x[1] - 25.0);
     let tol = 5.0 * 5.0 / (4.0 * 20.0);
@@ -159,7 +204,7 @@ fn domain_of_two_pieces_is_an_error() {
         size: Box::new(|_| 5.0),
         surfaces: vec![plane(0.0), plane(10.0)],
         background_um: 10.0,
-        mesher: VolumeMesher::Mmg,
+        mesher,
     };
     let e = generate_volume(&domain, &mut |_| {}).unwrap_err();
     let MesherError::Pieces { count, at } = e else {
@@ -265,7 +310,7 @@ fn validate_checks_what_the_type_states() {
 }
 
 #[test]
-fn untagged_face_is_an_error() {
+fn mmg_untagged_face_is_an_error() {
     let e = generate_volume(&cylinder(false), &mut |_| {}).unwrap_err();
     let MesherError::UntaggedFace {
         at,
@@ -312,7 +357,7 @@ fn untagged_face_is_an_error() {
 }
 
 #[test]
-fn an_untagged_face_names_only_a_surface_whose_box_reaches_it() {
+fn mmg_an_untagged_face_names_only_a_surface_whose_box_reaches_it() {
     // A surface of a large tolerance, boxed into a corner outside the domain: the tagging never
     // offers it the faces at the tube, so the error must not name it either, however near it
     // looks relative to its own tolerance.
@@ -337,7 +382,7 @@ fn an_untagged_face_names_only_a_surface_whose_box_reaches_it() {
 }
 
 #[test]
-fn an_untagged_face_reports_the_element_it_was_cut_in() {
+fn mmg_an_untagged_face_reports_the_element_it_was_cut_in() {
     // The tolerance a face has to meet follows the element it was cut in, so the error states
     // that element: the longest edge of the face, and the size the domain asked for there.
     let e = generate_volume(&cylinder(false), &mut |_| {}).unwrap_err();
@@ -360,12 +405,11 @@ fn an_untagged_face_reports_the_element_it_was_cut_in() {
     );
 }
 
-#[test]
-fn straight_lobule_is_a_prism() {
+fn straight_lobule_is_a_prism(mesher: VolumeMesher) {
     let spec = prism_spec();
     let lobules = Lobules3d::new(&spec).unwrap();
-    let (mesh, quality) =
-        generate_volume(&lobule_volume_domain(&lobules, &spec), &mut |_| {}).unwrap();
+    let domain = with(lobule_volume_domain(&lobules, &spec), mesher);
+    let (mesh, quality) = generate_volume(&domain, &mut |_| {}).unwrap();
     let (radius, rc, rk) = (100.0f64, 15.0f64, 12.0f64);
     let height = spec.axial.as_ref().unwrap().height_um;
     let exact =
@@ -417,20 +461,23 @@ fn straight_lobule_is_a_prism() {
     // The mesh, bit for bit, on this target (the 3D twin of `fixture_mesh_is_stable` of
     // `tests/mesher.rs`): a change of the mesher, of Mmg or of its build shows here.
     let h = hash(&mesh);
-    assert_eq!(h, FIXTURE_HASH_3D, "{h:#018x}");
+    let expected = match mesher {
+        VolumeMesher::Mmg => FIXTURE_HASH_3D,
+        VolumeMesher::Stuffing => FIXTURE_HASH_3D_STUFFING,
+    };
+    assert_eq!(h, expected, "{h:#018x}");
 }
 
 /// A face on a tube is the tube's, whatever the lateral border's tolerance: the jittered slab with
 /// `interior_um` 100, whose border tolerance `interior_um^2 / R` (100 um) far exceeds the tubes'
 /// (about 1 um), so that faces of the portal tracts cut open by the border lie within both. No
 /// face of `outer` off the planes has its three vertices within the tolerance of one tube (by
-/// their distance to it), and the mesh meets the goal of the dihedral angles.
-#[test]
-fn tube_faces_near_the_border_are_the_tubes() {
+/// their distance to it), and Mmg's mesh meets the goal of the dihedral angles.
+fn tube_faces_near_the_border_are_the_tubes(mesher: VolumeMesher) {
     let mut spec = slab_spec(0.1, 0);
     spec.size.interior_um = 100.0;
     let lobules = Lobules3d::new(&spec).unwrap();
-    let (mesh, quality) = mesh_of(&spec).unwrap();
+    let (mesh, quality) = mesh_of(&spec, mesher).unwrap();
     let height = spec.axial.as_ref().unwrap().height_um;
     let tol = |hole: &contracts::HoleSpec| spec.size.wall_um.powi(2) / (4.0 * hole.radius_um);
     let (tol_c, tol_k) = (tol(&spec.centre), tol(&spec.corner));
@@ -464,27 +511,32 @@ fn tube_faces_near_the_border_are_the_tubes() {
         on_a_tube.first()
     );
     assert!(faces_of(&mesh, "corner").count() > 0);
-    assert!(
-        quality.min_dihedral_deg >= 5.0 && quality.dihedral_15_share >= 0.999,
-        "{quality:?}"
-    );
+    if mesher == VolumeMesher::Mmg {
+        assert!(
+            quality.min_dihedral_deg >= 5.0 && quality.dihedral_15_share >= 0.999,
+            "{quality:?}"
+        );
+    }
 }
 
 fn centroid3(p: [P3; 3]) -> P3 {
     std::array::from_fn(|i| (p[0][i] + p[1][i] + p[2][i]) / 3.0)
 }
 
-/// The hash of the mesh of [`prism_spec`] (x86_64 Linux, the native PETSc builds and their Mmg;
-/// see `docs/development.md` for the check on both legs of CI).
+/// The hash of the mesh of [`prism_spec`] by Mmg (x86_64 Linux, the native PETSc builds and their
+/// Mmg; see `docs/development.md` for the check on both legs of CI).
 const FIXTURE_HASH_3D: u64 = 0x9b4c3e26dac9c03c;
 
-#[test]
-fn mesh_is_deterministic() {
+/// The hash of the mesh of [`prism_spec`] by our stuffing (plain Rust, no platform
+/// transcendental: the same on every target).
+const FIXTURE_HASH_3D_STUFFING: u64 = 0x75e413aac2a82bde;
+
+fn mesh_is_deterministic(mesher: VolumeMesher) {
     // Axes tilted by the jitter: up to 10 um over a height of 10 um.
     let mut spec = slab_spec(0.05, 1);
     spec.axial.as_mut().unwrap().height_um = 10.0;
-    let (a, quality) = mesh_of(&spec).unwrap();
-    let (b, _) = mesh_of(&spec).unwrap();
+    let (a, quality) = mesh_of(&spec, mesher).unwrap();
+    let (b, _) = mesh_of(&spec, mesher).unwrap();
     let bits =
         |m: &TetMesh| -> Vec<u64> { m.vertices.iter().flatten().map(|c| c.to_bits()).collect() };
     assert_eq!(bits(&a), bits(&b));
@@ -535,9 +587,7 @@ fn worst_place(lobules: &Lobules3d, x: P3) -> String {
     )
 }
 
-#[test]
-#[ignore = "release only: scripts/check.sh runs it"]
-fn ring_1_faces_are_tagged_and_connected() {
+fn ring_1_faces_are_tagged_and_connected(mesher: VolumeMesher) {
     // Seven lobules, their axes tilted by the jitter (up to 10 um over the height of 20 um), the
     // vessels of `slab_spec` (wall_um 8 within 0.8 of the corners' 12 um).
     let mut spec = spec3(100.0, 1, 0.05, 2, 20.0, 300.0);
@@ -546,10 +596,10 @@ fn ring_1_faces_are_tagged_and_connected() {
     spec.size.wall_um = 8.0;
     spec.size.interior_um = 16.0;
     let start = Instant::now();
-    let (mesh, quality) = mesh_of(&spec).unwrap();
+    let (mesh, quality) = mesh_of(&spec, mesher).unwrap();
     let lobules = Lobules3d::new(&spec).unwrap();
     report(
-        "rings 1",
+        &format!("rings 1 ({mesher:?})"),
         &quality,
         start.elapsed().as_secs_f64(),
         Some(&lobules),
@@ -565,26 +615,22 @@ fn ring_1_faces_are_tagged_and_connected() {
     assert!(!planes.is_empty() && !border.is_empty());
 }
 
-#[test]
-#[ignore = "release only: scripts/check.sh runs it"]
-fn edge_specs_mesh_or_refuse_at_height_40() {
-    edge_specs_mesh_or_refuse(40.0);
+fn edge_specs_mesh_or_refuse_at_height_40(mesher: VolumeMesher) {
+    edge_specs_mesh_or_refuse(40.0, mesher);
 }
 
-#[test]
-#[ignore = "release only: scripts/check.sh runs it"]
-fn edge_specs_mesh_or_refuse_at_height_20() {
-    edge_specs_mesh_or_refuse(20.0);
+fn edge_specs_mesh_or_refuse_at_height_20(mesher: VolumeMesher) {
+    edge_specs_mesh_or_refuse(20.0, mesher);
 }
 
 /// The largest radii the 2D check allows at the largest jitter, at the height `height` of the
 /// slab and the seeds 0 to 3: the 3D generator meshes them or refuses them by its checks, never
 /// another error. In one interval of the control heights the axes are straight, tilted by up to
 /// atan(50 / H) (jitter 0.25 of R 100 at both ends): 51 deg at the briefed H 40, 68 deg at H 20.
-/// One test per height, so that the two run beside each other.
-fn edge_specs_mesh_or_refuse(height: f64) {
+/// One test per height and mesher, so that they run beside each other.
+fn edge_specs_mesh_or_refuse(height: f64, mesher: VolumeMesher) {
     for seed in 0..4 {
-        let name = format!("edge H {height} seed {seed}");
+        let name = format!("edge H {height} seed {seed} ({mesher:?})");
         let mut spec = spec3(100.0, 1, 0.25, seed, height, 300.0);
         spec.centre.radius_um = 13.0;
         spec.corner.radius_um = 11.0;
@@ -592,7 +638,7 @@ fn edge_specs_mesh_or_refuse(height: f64) {
         spec.size.interior_um = 16.0;
         Lobules::new(&spec).unwrap();
         let start = Instant::now();
-        match mesh_of(&spec) {
+        match mesh_of(&spec, mesher) {
             Ok((_, quality)) => {
                 let lobules = Lobules3d::new(&spec).unwrap();
                 let seconds = start.elapsed().as_secs_f64();
@@ -614,13 +660,13 @@ fn edge_specs_mesh_or_refuse(height: f64) {
 
 #[test]
 #[ignore = "release only: scripts/check.sh runs it"]
-fn lobule_3d_quality_heavy() {
+fn mmg_lobule_3d_quality_heavy() {
     // The default spec of one lobule (R 300, centre 30, corner 25, wall 5, interior 20), a slab
     // of H 150 with control heights 75 um apart.
     let mut spec = spec3(300.0, 0, 0.1, 0, 150.0, 75.0);
     spec.corner.radius_um = 25.0;
     let start = Instant::now();
-    let (_, quality) = mesh_of(&spec).unwrap();
+    let (_, quality) = mesh_of(&spec, VolumeMesher::Mmg).unwrap();
     let lobules = Lobules3d::new(&spec).unwrap();
     report(
         "default slab",
@@ -634,10 +680,10 @@ fn lobule_3d_quality_heavy() {
 }
 
 /// The cylinder of `straight_tube_walls_are_the_cylinder` at the brief's height of 100 um: its
-/// volume within 0.5 %, in one piece. A test of its own beside [`lobule_3d_quality_heavy`].
+/// volume within 0.5 %, in one piece. A test of its own beside [`mmg_lobule_3d_quality_heavy`].
 #[test]
 #[ignore = "release only: scripts/check.sh runs it"]
-fn cylinder_3d_quality_heavy() {
+fn mmg_cylinder_3d_quality_heavy() {
     let mut domain = cylinder(true);
     domain.bounds[1][2] = 100.0;
     domain.surfaces[1].distance = Box::new(|x| x[2] - 100.0);
@@ -866,11 +912,11 @@ fn malformed_generated_mesh_is_a_precise_error() {
 }
 
 /// Two overlapping vertical cylinders: one solid with a concave crease down each side where the
-/// two walls meet. The cut of a level set strays at a crease by a fraction of an element size,
+/// two walls meet. Mmg's cut of a level set strays at a crease by a fraction of an element size,
 /// which is far outside the chord tolerance a smooth wall needs, so a wall declares how far its
-/// own kinks reach as well.
-#[test]
-fn a_crease_between_two_walls_is_tagged_within_the_crease_tolerance() {
+/// own kinks reach as well. The stuffing puts its vertices at a crease on the crease (pinned or
+/// projected there), so that the chord tolerance alone covers its faces.
+fn a_crease_between_two_walls_is_tagged_within_the_crease_tolerance(mesher: VolumeMesher) {
     const H: f64 = 5.0;
     const R: f64 = 20.0;
     let centre = |x: P3, cx: f64| (x[0] - cx).hypot(x[1] - 25.0);
@@ -905,28 +951,36 @@ fn a_crease_between_two_walls_is_tagged_within_the_crease_tolerance() {
             size: Box::new(|_| H),
             surfaces: vec![plane(0.0), plane(10.0)],
             background_um: 10.0,
-            mesher: VolumeMesher::Mmg,
+            mesher,
         }
     };
 
-    // The chord tolerance alone leaves the faces at the crease untagged, and the error names the
-    // wall and how far off it is.
-    let e = generate_volume(&domain(chord), &mut |_| {}).unwrap_err();
-    let MesherError::UntaggedFace { distance, tol, .. } = &e else {
-        panic!("{e:?}")
+    // Every face a wall, in one piece.
+    let tagged = |crease_tol: f64| {
+        let (mesh, quality) = generate_volume(&domain(crease_tol), &mut |_| {}).unwrap();
+        assert_eq!(quality.components, 1);
+        assert_eq!(mesh.faces.len(), boundary_faces(&mesh).len());
+        assert!(
+            quality.wall_deviation.is_some_and(|d| d <= 1.0),
+            "{quality:?}"
+        );
     };
-    assert!(*distance > *tol, "{e}");
-    assert!(
-        *distance < H,
-        "a crease strays by less than an element: {e}"
-    );
-
+    match mesher {
+        VolumeMesher::Mmg => {
+            // The chord tolerance alone leaves the faces at the crease untagged, and the error
+            // names the wall and how far off it is.
+            let e = generate_volume(&domain(chord), &mut |_| {}).unwrap_err();
+            let MesherError::UntaggedFace { distance, tol, .. } = &e else {
+                panic!("{e:?}")
+            };
+            assert!(*distance > *tol, "{e}");
+            assert!(
+                *distance < H,
+                "a crease strays by less than an element: {e}"
+            );
+        }
+        VolumeMesher::Stuffing => tagged(chord),
+    }
     // A whole element of crease tolerance covers it, and every face is still a wall.
-    let (mesh, quality) = generate_volume(&domain(H), &mut |_| {}).unwrap();
-    assert_eq!(quality.components, 1);
-    assert_eq!(mesh.faces.len(), boundary_faces(&mesh).len());
-    assert!(
-        quality.wall_deviation.is_some_and(|d| d <= 1.0),
-        "{quality:?}"
-    );
+    tagged(H);
 }

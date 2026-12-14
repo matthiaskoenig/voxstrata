@@ -389,7 +389,7 @@ priority = 50
 # The heavy sweeps of the mesher (ignored; a release step of scripts/check.sh), the longest first:
 # the default slab of one lobule (more than 3 min), then the edge specs at each height.
 [[profile.default.overrides]]
-filter = "binary_id(mesher::volume) & test(=lobule_3d_quality_heavy)"
+filter = "binary_id(mesher::volume) & test(=mmg_lobule_3d_quality_heavy)"
 priority = 50
 
 [[profile.default.overrides]]

@@ -713,9 +713,11 @@ reports) into `viewer/app3d/`.
 
 Before a pull request is merged, check on its CI run that `fixture_mesh_is_stable`
 (`crates/mesher/tests/mesher.rs`) and its 3D twin `straight_lobule_is_a_prism`
-(`crates/mesher/tests/volume.rs`) passed on both legs of the job `check`: they compare the hash
-of the mesher's mesh of a fixture with the stored `FIXTURE_HASH` (triangles, our own refinement
-and improvement) and `FIXTURE_HASH_3D` (tetrahedra, Mmg's mmg3d and mmg3dls). The 2D hash depends
+(`crates/mesher/tests/volume.rs`, its tests `mmg` and `stuffing`) passed on both legs of the job
+`check`: they compare the hash of the mesher's mesh of a fixture with the stored `FIXTURE_HASH`
+(triangles, our own refinement and improvement), `FIXTURE_HASH_3D` (tetrahedra, Mmg's mmg3d and
+mmg3dls) and `FIXTURE_HASH_3D_STUFFING` (tetrahedra, our isosurface stuffing, plain Rust like the
+2D mesher, so the same on every target). The 2D hash depends
 on neither the PETSc nor the Mmg build, nor on the platform's libm: the 2D mesher and the 2D
 lobules' geometry use correctly rounded arithmetic and take their few sines, cosines and arc
 tangents from the `libm` crate, so the browser build meshes alike (`wasm_meshes_2d_as_native` of

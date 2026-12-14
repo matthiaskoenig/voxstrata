@@ -1,18 +1,19 @@
 //! Tests of the volume mesher by isosurface stuffing (`stuff_volume`): its tags and pieces on the
-//! lobule and on the cylinder of `tests/volume.rs`, the refusal of a domain of two pieces, its
-//! determinism, and `generate_volume` running it where the domain names it.
+//! lobule and on the cylinder of `tests/volume.rs`, its determinism with its counts, and
+//! `generate_volume` running it where the domain names it. The tests of `tests/volume.rs` run on
+//! the stuffing too (the refusal of a domain of two pieces among them).
 
 mod common;
 
 use std::f64::consts::PI;
 use std::path::Path;
 
-use common::{CYLINDER_HEIGHT, boundary_faces, cylinder, faces_of, hash, radius, tag};
+use common::{CYLINDER_HEIGHT, boundary_faces, cylinder, faces_of, hash, radius};
 use contracts::{LobuleSpec, MeshSource, MesherKind, Scene};
 use lobules::Lobules3d;
 use mesher::{
-    LevelSet, MesherError, StuffOptions, Surface, TetMesh, VolumeDomain, VolumeMesher,
-    generate_volume, lobule_volume_domain, stuff_volume, tetrahedron_volume,
+    StuffOptions, TetMesh, VolumeDomain, VolumeMesher, generate_volume, lobule_volume_domain,
+    stuff_volume, tetrahedron_volume,
 };
 
 /// The lobule of the scene `lobule` of the 3D studies (rings 0, R 300 um, height 600 um).
@@ -119,47 +120,6 @@ fn stuffing_tags_the_lobule() {
     let exact = PI * (90.0 * 90.0 - 30.0 * 30.0) * CYLINDER_HEIGHT;
     let v = total_volume(&mesh);
     assert!(((v - exact) / exact).abs() <= 5e-3, "volume {v} vs {exact}");
-}
-
-#[test]
-fn stuffing_refuses_a_domain_of_two_pieces() {
-    // Two vertical cylinders of radius 20 um, 50 um apart, the level set positive inside either.
-    let r =
-        |x: [f64; 3], cx: f64| ((x[0] - cx) * (x[0] - cx) + (x[1] - 25.0) * (x[1] - 25.0)).sqrt();
-    let surface = |distance: Box<dyn Fn([f64; 3]) -> f64>, tol: f64| Surface {
-        tag: 1,
-        distance,
-        tol,
-        crease_tol: tol,
-        precedence: 0,
-        near: None,
-    };
-    let domain = VolumeDomain {
-        tags: vec![tag("inside", 3), tag("wall", 2)],
-        volume_tag: 0,
-        bounds: [[0.0, 0.0, 0.0], [100.0, 50.0, 10.0]],
-        level_sets: vec![LevelSet {
-            hausdorff_um: 0.15,
-            value: Box::new(move |x| (20.0 - r(x, 25.0)).max(20.0 - r(x, 75.0))),
-            surfaces: vec![
-                surface(Box::new(move |x| r(x, 25.0) - 20.0), 0.5),
-                surface(Box::new(move |x| r(x, 75.0) - 20.0), 0.5),
-            ],
-        }],
-        size: Box::new(|_| 5.0),
-        surfaces: vec![
-            surface(Box::new(|x| x[2]), 1e-6),
-            surface(Box::new(|x| x[2] - 10.0), 1e-6),
-        ],
-        background_um: 10.0,
-        mesher: VolumeMesher::Stuffing,
-    };
-    let e = stuff_volume(&domain, &StuffOptions::for_domain(&domain), &mut |_| {}).unwrap_err();
-    let MesherError::Pieces { count, at } = e else {
-        panic!("{e:?}")
-    };
-    assert_eq!(count, 2);
-    assert!(r(at, 25.0).min(r(at, 75.0)) <= 20.0, "{at:?}");
 }
 
 #[test]
