@@ -455,11 +455,10 @@ function commit(): void {
   min-width: 0;
 }
 
+/* a long name wraps rather than hides its end (`cells.ged (mM)` beside the controls) */
 .legend-head .heading {
-  overflow: hidden;
   min-width: 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: break-word;
 }
 
 .units {
