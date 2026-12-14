@@ -419,8 +419,8 @@ mod tests {
     /// A pass of the 2-way refinement runs until no move is left: no stall ends it early. A
     /// stall of `max(200, n / 10)` or `max(100, n / 20)` moves past the best cut (`n` the
     /// vertices of the graph) cost the shipped 3D meshes 3 to 7.5 % of their halo (Task 4e of
-    /// the plan). In the first bisection of the 40 x 40 x 40 grid (every level of every try)
-    /// some pass moves more vertices past its best cut than either stall allows.
+    /// the plan). Every pass of the first bisection of the 40 x 40 x 40 grid (every level of
+    /// every try) ends with no move left.
     #[test]
     fn fm_pass_runs_to_its_end() {
         let (centroids, csr) = grid_3d(40);
@@ -432,16 +432,16 @@ mod tests {
         let mut bisection = Bisection::new(&centroids, &csr, &limits);
         bisection.split((0..cells as u32).collect(), 0, 2);
         let tails = &bisection.fm.tails;
-        let stall = |n: usize| (n / 10).max(200);
-        let longest = tails.iter().max_by_key(|&&(_, past)| past).unwrap();
-        let past_a_stall = tails.iter().filter(|&&(n, past)| past > stall(n)).count();
+        let longest = tails.iter().max_by_key(|&&(_, past, _)| past).unwrap();
+        let cut_short: Vec<_> = tails.iter().filter(|&&(_, _, ended)| !ended).collect();
         println!(
-            "{} passes, the longest tail {longest:?}, {past_a_stall} past a stall",
-            tails.len()
+            "{} passes, the longest tail {longest:?}, {} with a move left",
+            tails.len(),
+            cut_short.len()
         );
         assert!(
-            past_a_stall > 0,
-            "(vertices, moves past the best): {tails:?}"
+            cut_short.is_empty(),
+            "(vertices, moves past the best, ended): {cut_short:?}"
         );
     }
 }

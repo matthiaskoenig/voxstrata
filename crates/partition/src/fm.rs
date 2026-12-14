@@ -53,9 +53,10 @@ pub(crate) struct Fm {
     buckets: [BTreeSet<Key>; 2],
     /// The vertices moved in this pass, in order.
     moves: Vec<u32>,
-    /// Of each pass so far, the vertices of its graph and its moves after its best cut.
+    /// Of each pass so far, the vertices of its graph, its moves after its best cut, and whether
+    /// no move was left at its end.
     #[cfg(test)]
-    pub(crate) tails: Vec<(usize, usize)>,
+    pub(crate) tails: Vec<(usize, usize, bool)>,
 }
 
 /// The entry of a boundary vertex in its side's set: the gain negated (the highest gain first),
@@ -276,9 +277,11 @@ impl<const D: usize> Pass<'_, D> {
             }
         }
         #[cfg(test)]
-        self.fm
-            .tails
-            .push((self.graph.len(), self.fm.moves.len() - best_len));
+        {
+            let ended = self.pick().is_none();
+            let past = self.fm.moves.len() - best_len;
+            self.fm.tails.push((self.graph.len(), past, ended));
+        }
         for k in (best_len..self.fm.moves.len()).rev() {
             let v = self.fm.moves[k] as usize;
             let from = usize::from(self.side[v]);
