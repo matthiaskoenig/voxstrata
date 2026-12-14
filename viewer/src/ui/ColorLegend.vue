@@ -306,10 +306,13 @@ function commit(): void {
     :aria-label="`Legend of ${label}`"
   >
     <div class="legend-head">
-      <h2 class="heading">
-        {{ label }}<span v-if="units" class="units"> ({{ displayUnits(units) }})</span>
-      </h2>
-      <ImageInfo v-if="info !== undefined" :name="label" :info="info ?? undefined" />
+      <!-- the `i` right after the name, on its last line where it wraps -->
+      <div class="title">
+        <h2 class="heading">
+          {{ label }}<span v-if="units" class="units"> ({{ displayUnits(units) }})</span>
+        </h2>
+        <ImageInfo v-if="info !== undefined" :name="label" :info="info ?? undefined" />
+      </div>
       <label class="log" :title="`The colours of ${label} in the logarithm of its values`">
         <input v-model="log" name="log" type="checkbox" :aria-label="`Log scale of ${label}`" />log
       </label>
@@ -455,10 +458,26 @@ function commit(): void {
   min-width: 0;
 }
 
-/* a long name wraps rather than hides its end (`cells.ged (mM)` beside the controls) */
-.legend-head .heading {
+/*
+ * the name and its `i`: a long name wraps rather than hides its end (`cells.ged (mM)` beside the
+ * controls), the `i` following its last word. The line breaks within the name only: between the
+ * name and the `i` the title's `nowrap` holds (their nearest common box)
+ */
+.title {
+  flex: 1 1 auto;
   min-width: 0;
+  white-space: nowrap;
+}
+
+.title .heading {
+  display: inline;
   overflow-wrap: break-word;
+  white-space: normal;
+}
+
+.title :deep(.info-button) {
+  margin-left: 6px;
+  vertical-align: middle;
 }
 
 .units {

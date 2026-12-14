@@ -388,6 +388,44 @@ test('four_panels_at_1400_x_900_keep_their_legends_within_the_side_panel', async
   expect(box.slider).toBeLessThanOrEqual(900)
 })
 
+test('a_legend_s_info_button_follows_its_name_also_where_it_wraps', async ({ page }) => {
+  // at 900 px `cells.ged (mM)` wraps beside the legend's controls: its `i` follows the end of the
+  // name, on its last line, as it does `ged (mM)` on its one line
+  await page.setViewportSize({ width: 900, height: 900 })
+  await open(page, '&vars=ged,cells.ged', 'field:ged@2 cells:ged@2')
+  const places = await page.evaluate(() => {
+    const root = document.querySelector('voxstrata-viewer')?.shadowRoot ?? document
+    return [...root.querySelectorAll('.legend')].map((legend) => {
+      const name = legend.querySelector('.heading')
+      const button = legend.querySelector('.info-button')
+      if (!name || !button) throw new Error('no name or no info button')
+      const range = document.createRange()
+      range.selectNodeContents(name)
+      const boxes = [...range.getClientRects()]
+      // the boxes of the name's last line: its end, and its middle
+      const bottom = Math.max(...boxes.map((r) => r.bottom))
+      const last = boxes.filter((r) => r.bottom > bottom - 2)
+      const end = Math.max(...last.map((r) => r.right))
+      const middle = (Math.min(...last.map((r) => r.top)) + bottom) / 2
+      const b = button.getBoundingClientRect()
+      return {
+        name: name.textContent.trim(),
+        lines: new Set(boxes.map((r) => Math.round(r.bottom))).size,
+        gap: b.left - end,
+        middle: (b.top + b.bottom) / 2 - middle,
+      }
+    })
+  })
+  expect(places.map((p) => p.name)).toEqual(['ged (mM)', 'cells.ged (mM)'])
+  // ged's on one line, cells.ged's wrapped: `(mM)` and the `i` on its second
+  expect(places.map((p) => p.lines)).toEqual([1, 2])
+  for (const p of places) {
+    expect(p.gap).toBeGreaterThanOrEqual(0)
+    expect(p.gap).toBeLessThanOrEqual(8)
+    expect(Math.abs(p.middle)).toBeLessThanOrEqual(4)
+  }
+})
+
 test('the_variables_of_a_voxel_store_are_chips_grouped_as_for_fem', async ({ page }) => {
   await open(page)
   await page.getByRole('button', { name: 'Add variable' }).click()

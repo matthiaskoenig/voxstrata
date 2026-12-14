@@ -295,6 +295,8 @@ onBeforeUnmount(() => {
   font-family: var(--_font);
   font-size: 12.5px;
   line-height: 1.5;
+  /* its words wrap wherever it sits (a legend's title keeps the name and its button together) */
+  white-space: normal;
 }
 .info:focus-visible {
   outline: 2px solid var(--_accent);
