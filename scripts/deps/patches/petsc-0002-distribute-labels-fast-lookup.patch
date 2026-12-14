@@ -1,0 +1,24 @@
+diff --git a/src/dm/impls/plex/plexdistribute.c b/src/dm/impls/plex/plexdistribute.c
+index aa73c55..840854b 100644
+--- a/src/dm/impls/plex/plexdistribute.c
++++ b/src/dm/impls/plex/plexdistribute.c
+@@ -1328,6 +1328,10 @@ static PetscErrorCode DMPlexDistributeLabels(DM dm, PetscSF migrationSF, DM dmPa
+     DMLabel ctLabel;
+ 
+     PetscCall(DMPlexGetCellTypeLabel(dmParallel, &ctLabel));
++    // Reset label for fast lookup, before the check: the distributed label holds its strata as sorted
++    // index sets, and in a debug build each ISLocate() verifies the whole stratum is sorted again,
++    // so the check would take time quadratic in the number of points
++    PetscCall(DMLabelMakeAllInvalid_Internal(ctLabel));
+     // Check that each point has a valid cell type
+     if (PetscDefined(USE_DEBUG)) {
+       PetscInt  pStart, pEnd;
+@@ -1346,8 +1350,6 @@ static PetscErrorCode DMPlexDistributeLabels(DM dm, PetscSF migrationSF, DM dmPa
+       PetscCallMPI(MPIU_Allreduce(MPI_IN_PLACE, &gdefined, 1, MPI_C_BOOL, MPI_LAND, comm));
+       PetscCheck(gdefined, comm, PETSC_ERR_PLIB, "Not all points have a valid cell type");
+     }
+-    // Reset label for fast lookup
+-    PetscCall(DMLabelMakeAllInvalid_Internal(ctLabel));
+   }
+   PetscCall(PetscLogEventEnd(DMPLEX_DistributeLabels, dm, 0, 0, 0));
+   PetscFunctionReturn(PETSC_SUCCESS);
