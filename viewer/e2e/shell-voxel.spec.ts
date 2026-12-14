@@ -1089,9 +1089,25 @@ test('a_course_of_many_times_has_one_target_for_the_pointer', async ({ page }) =
   // voxel (5, 4, 1) at t 60
   await expect(target).toHaveAttribute('data-value', String(value(0, 60, 5, 4, 1)))
   await expect(target.locator('title')).toHaveText(/^Point 1, ged at /)
-  await expect(page.locator('.pin-entry[data-pin="1"]')).toHaveClass(/highlighted/)
+  const entry = page.locator('.pin-entry[data-pin="1"]')
+  await expect(entry).toHaveClass(/highlighted/)
+  // on the target itself (a pixel on: the line's own point is under it), then off the plot: the
+  // highlight ends with the target
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
+  await page.mouse.move(x + 1, y)
+  await expect(entry).toHaveClass(/highlighted/)
   await page.mouse.move(0, 0)
   await expect(target).toHaveCount(0)
+  await expect(entry).not.toHaveClass(/highlighted/)
+  // the same into the plot's empty margin, away from every point
+  const plot = await page.locator('.course .plot-box svg').boundingBox()
+  if (!plot) throw new Error('no plot')
+  await page.mouse.move(x, y)
+  await page.mouse.move(x + 1, y)
+  await expect(entry).toHaveClass(/highlighted/)
+  await page.mouse.move(plot.x + 2, y)
+  await expect(target).toHaveCount(0)
+  await expect(entry).not.toHaveClass(/highlighted/)
 })
 
 test('a_double_tap_in_3d_keeps_the_highlight_of_a_tapped_marker', async ({ browser }) => {

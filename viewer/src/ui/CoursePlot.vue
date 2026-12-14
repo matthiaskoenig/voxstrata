@@ -5,13 +5,14 @@
   the time shown marked across the lanes. A line hovered highlights its number everywhere. Each
   point is the pointer's target, with its words; on a line whose points lie closer than
   TARGET_PX (a voxel store's course of hundreds of times) the point nearest the pointer is the one
-  target, made as the pointer moves: thousands of points made anew with each line's growth took
-  the page's frames. The time courses of the pinned points (TimeCourse.vue) and the totals of the
-  run (TotalsPlot.vue) draw with it. Without a point to draw, the note instead, in a box of the
-  plot's size.
+  target, made as the pointer moves and as the plot changes under it: thousands of points made
+  anew with each line's growth took the page's frames. The pointer on it highlights its line,
+  until it leaves the target or the plot. The time courses of the pinned points (TimeCourse.vue)
+  and the totals of the run (TotalsPlot.vue) draw with it. Without a point to draw, the note
+  instead, in a box of the plot's size.
 -->
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { displayUnits, formatNumber, formatTicks, formatTime, type TimeUnit } from './format'
 import { laneAxis, niceTicks, spreadLabels, tickStep } from './ticks'
 import CoursePoints from './CoursePoints.vue'
@@ -167,11 +168,11 @@ const plot = computed(() => {
             // broken where a value is none (NaN: a voxel store's absent brick, or a time its
             // image is not written at)
             path: line.points
-              .map((p, i) =>
-                Number.isFinite(p.value)
-                  ? `${i > 0 && Number.isFinite(line.points[i - 1]?.value) ? 'L' : 'M'}${sx(p.time).toFixed(2)} ${sy(p.value).toFixed(2)}`
-                  : '',
-              )
+              .map((p, i) => {
+                if (!Number.isFinite(p.value)) return ''
+                const move = i > 0 && Number.isFinite(line.points[i - 1]?.value) ? 'L' : 'M'
+                return `${move}${sx(p.time).toFixed(2)} ${sy(p.value).toFixed(2)}`
+              })
               .filter(Boolean)
               .join(' '),
             // points closer than their size (a voxel store's totals at many times) would bead the
@@ -198,7 +199,8 @@ const plot = computed(() => {
 
 /** A point's words: its line, lane, time and value. */
 function pointTitle(name: string, lane: PlotLane, p: { time: number; value: number }): string {
-  return `${name}, ${lane.label} at ${formatTime(p.time, props.unit)}: ${formatNumber(p.value)} ${displayUnits(lane.units)}`
+  const at = formatTime(p.time, props.unit)
+  return `${name}, ${lane.label} at ${at}: ${formatNumber(p.value)} ${displayUnits(lane.units)}`
 }
 
 /** The target of the pointer on a crowded line: the point nearest it, with its words. */
@@ -211,13 +213,22 @@ const target = ref<{
   cy: number
   title: string
 }>()
+const svg = ref<SVGSVGElement>()
+/** The pointer over the plot, in the page's px (`clientX`, `clientY`); undefined: away. */
+let pointer: [number, number] | undefined
+/** The pointer is on the target: its line is highlighted (its `mouseenter`). */
+let onTarget = false
 
-/** The pointer over the plot: the point of a crowded line nearest it, within REACH_PX. */
-function onPointerMove(event: PointerEvent): void {
+/**
+ * The point of a crowded line nearest the pointer, within REACH_PX. Where the pointer is on the
+ * plot from the svg's box, as every engine has it (`offsetX` on an svg's child differs).
+ */
+function nearest(): typeof target.value {
   const p = plot.value
-  if (!p) return
-  const [x, y] = [event.offsetX, event.offsetY]
-  let best: NonNullable<typeof target.value> | undefined
+  const box = svg.value?.getBoundingClientRect()
+  if (!p || !box || !pointer) return undefined
+  const [x, y] = [pointer[0] - box.left, pointer[1] - box.top]
+  let best: typeof target.value
   let bestD = REACH_PX
   for (const lane of p.lanes) {
     if (y < lane.top - REACH_PX || y > lane.bottom + REACH_PX) continue
@@ -250,8 +261,45 @@ function onPointerMove(event: PointerEvent): void {
       }
     }
   }
-  target.value = best
+  return best
 }
+
+/**
+ * The target made anew for where the pointer is: as it moves, and as the plot changes under it
+ * (a line growing rescales its lane). A target of another line, or none, ends the highlight of
+ * the one the pointer was on: no `mouseleave` comes from a target made anew or gone.
+ */
+function aim(): void {
+  const next = nearest()
+  if (onTarget && next?.n !== target.value?.n) leaveTarget()
+  target.value = next
+}
+
+/** The pointer is on the target: its line highlighted. */
+function enterTarget(n: number): void {
+  onTarget = true
+  emit('highlight', n)
+}
+
+/** The pointer left the target, or the target went: the highlight ends. */
+function leaveTarget(): void {
+  if (!onTarget) return
+  onTarget = false
+  emit('highlight', undefined)
+}
+
+function onPointerMove(event: PointerEvent): void {
+  pointer = [event.clientX, event.clientY]
+  aim()
+}
+
+/** The pointer left the plot: no target, and no highlight of one. */
+function onPointerLeave(): void {
+  pointer = undefined
+  aim()
+  leaveTarget()
+}
+watch(plot, aim)
 
 /**
  * The mark of the time shown across the lanes, px: apart from the plot, which a new time shown
@@ -302,13 +350,14 @@ const dimmed = (n: number) => props.highlight !== undefined && props.highlight !
   <div ref="box" class="plot-box" :style="{ height: `${String(height)}px` }">
     <svg
       v-if="plot"
+      ref="svg"
       :width="width"
       :height="height"
       :viewBox="`0 0 ${String(width)} ${String(height)}`"
       role="img"
       :aria-label="description"
       @pointermove="onPointerMove"
-      @pointerleave="target = undefined"
+      @pointerleave="onPointerLeave"
     >
       <line
         class="now"
@@ -395,6 +444,7 @@ const dimmed = (n: number) => props.highlight !== undefined && props.highlight !
       <!-- the target of the pointer on a crowded line -->
       <circle
         v-if="target"
+        :key="target.n"
         class="point target"
         :style="target.style"
         :cx="target.cx"
@@ -402,7 +452,8 @@ const dimmed = (n: number) => props.highlight !== undefined && props.highlight !
         r="3"
         :data-t="String(target.t)"
         :data-value="String(target.value)"
-        @mouseenter="emit('highlight', target.n)"
+        @mouseenter="enterTarget(target.n)"
+        @mouseleave="leaveTarget"
       >
         <title>{{ target.title }}</title>
       </circle>
