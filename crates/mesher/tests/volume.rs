@@ -56,6 +56,8 @@ on_both_meshers!(
     a_crease_between_two_walls_is_tagged_within_the_crease_tolerance,
     mesh_is_deterministic,
     domain_of_two_pieces_is_an_error,
+    untagged_face_is_an_error,
+    an_untagged_face_names_only_a_surface_whose_box_reaches_it,
     #[ignore = "release only: scripts/check.sh runs it"]
     ring_1_faces_are_tagged_and_connected,
     #[ignore = "release only: scripts/check.sh runs it"]
@@ -309,9 +311,8 @@ fn validate_checks_what_the_type_states() {
     );
 }
 
-#[test]
-fn mmg_untagged_face_is_an_error() {
-    let e = generate_volume(&cylinder(false), &mut |_| {}).unwrap_err();
+fn untagged_face_is_an_error(mesher: VolumeMesher) {
+    let e = generate_volume(&with(cylinder(false), mesher), &mut |_| {}).unwrap_err();
     let MesherError::UntaggedFace {
         at,
         surface,
@@ -339,7 +340,7 @@ fn mmg_untagged_face_is_an_error() {
     // A lobule without the surface of its central vein: its wall faces lie on no other surface.
     let spec = prism_spec();
     let lobules = Lobules3d::new(&spec).unwrap();
-    let mut domain = lobule_volume_domain(&lobules, &spec);
+    let mut domain = with(lobule_volume_domain(&lobules, &spec), mesher);
     domain.level_sets[1].surfaces.remove(0);
     let e = generate_volume(&domain, &mut |_| {}).unwrap_err();
     let MesherError::UntaggedFace {
@@ -356,12 +357,11 @@ fn mmg_untagged_face_is_an_error() {
     assert!(tag != &spec.centre.tag && distance > tol, "{e}");
 }
 
-#[test]
-fn mmg_an_untagged_face_names_only_a_surface_whose_box_reaches_it() {
+fn an_untagged_face_names_only_a_surface_whose_box_reaches_it(mesher: VolumeMesher) {
     // A surface of a large tolerance, boxed into a corner outside the domain: the tagging never
     // offers it the faces at the tube, so the error must not name it either, however near it
     // looks relative to its own tolerance.
-    let mut domain = cylinder(false);
+    let mut domain = with(cylinder(false), mesher);
     domain.tags.push(tag("decoy", 2));
     domain.level_sets[0].surfaces.push(Surface {
         tag: 3,

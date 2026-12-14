@@ -331,15 +331,20 @@ fn slab_past_the_cap_names_it() {
     assert!(e.contains("cannot mesh the lobules: Mmg failed"), "{e}");
 }
 
-/// The control points of the vessel axes of the 3D lobules of `scene` natively (as the native
-/// `voxstrata` places them), in the JSON of `voxstrata_mesh_probe`'s `axes`; `null` where
-/// `lobules::Lobules3d` refuses them.
-fn native_axes(scene: &Value, path: &Path) -> Value {
+/// The 3D lobules of `scene` natively (as the native `voxstrata` places them), or the error with
+/// which `lobules::Lobules3d` refuses them.
+fn native_lobules(scene: &Value, path: &Path) -> Result<lobules::Lobules3d, lobules::LobuleError> {
     let scene = contracts::Scene::from_value(scene.clone(), path).unwrap();
     let contracts::MeshSource::Lobules(spec) = &scene.mesh else {
         panic!("not a lobule scene")
     };
-    let Ok(lobules) = lobules::Lobules3d::new(spec) else {
+    lobules::Lobules3d::new(spec)
+}
+
+/// The control points of the vessel axes of `lobules`, in the JSON of `voxstrata_mesh_probe`'s
+/// `axes`; `null` for lobules refused.
+fn axes_of(lobules: &Result<lobules::Lobules3d, lobules::LobuleError>) -> Value {
+    let Ok(lobules) = lobules else {
         return Value::Null;
     };
     let points = |curves: &[lobules::Curve]| -> Vec<Vec<[f64; 3]>> {
@@ -395,7 +400,11 @@ fn largest_difference(a: &Value, b: &Value) -> f64 {
 /// platform's `sin` and `cos` (glibc natively, wasi-libc in the browser) until phase 5 of our
 /// own mesher, so the control points of a jittered spec may differ in their last bits between
 /// the builds: they are compared first, and the meshes bit for bit only where the control points
-/// are the same; elsewhere both builds must still mesh (or refuse) alike.
+/// are the same; elsewhere both builds must still mesh (or refuse) alike. The scenes whose control
+/// points agree today (the seeds 0 and 2 and the lobule) must stay so, so that the bitwise gate
+/// cannot shrink unnoticed. A refusal is one of the checks of the lobules (two vessels too close,
+/// a vessel at the border, a bend too tight), by the native `Lobules3d` and with its message in
+/// both builds' errors; any other error, in either build, fails.
 #[test]
 fn stuffing_meshes_the_edge_specs_in_wasm() {
     let _slabs = one_slab_at_a_time();
@@ -432,14 +441,15 @@ fn stuffing_meshes_the_edge_specs_in_wasm() {
         .chain([("lobule".to_string(), lobule)])
         .collect();
 
-    let mut bitwise = 0;
+    let mut bitwise = Vec::new();
     for (name, scene) in &scenes {
         let path = dir.join(format!("{}.scene.json", name.replace(' ', "_")));
         std::fs::write(&path, scene.to_string()).unwrap();
         let out = dir.join(name.replace(' ', "_"));
         let native = a.native_output(&[Path::new("mesh"), &path, Path::new("--out"), &out]);
         let wasm = a.mesh_wasm(scene).unwrap();
-        let axes = native_axes(scene, &path);
+        let lobules = native_lobules(scene, &path);
+        let axes = axes_of(&lobules);
         assert_eq!(wasm["axes"].is_null(), axes.is_null(), "{name}: axes");
         let same_axes = bits_of(&wasm["axes"]) == bits_of(&axes);
         if !native.status.success() {
@@ -451,6 +461,22 @@ fn stuffing_meshes_the_edge_specs_in_wasm() {
             assert!(
                 stderr.contains(&format!("error: {error}")),
                 "{name}: {error} against {stderr}"
+            );
+            let refusal = match &lobules {
+                Err(
+                    e @ (lobules::LobuleError::VesselsTooClose { .. }
+                    | lobules::LobuleError::VesselReachesBorder { .. }
+                    | lobules::LobuleError::VesselBendsTooTightly { .. }),
+                ) => e.to_string(),
+                other => panic!(
+                    "{name}: both builds fail, not by a check of the lobules: {error} (the native \
+                     lobules' error: {:?})",
+                    other.as_ref().err()
+                ),
+            };
+            assert!(
+                error.contains(&refusal),
+                "{name}: {error} against {refusal}"
             );
             eprintln!("{name}: refused by both: {error}");
             continue;
@@ -501,12 +527,18 @@ fn stuffing_meshes_the_edge_specs_in_wasm() {
                 "{name}: quality"
             );
             assert_eq!(wasm["quality"], quality, "{name}: quality");
-            bitwise += 1;
+            bitwise.push(name.as_str());
         }
     }
-    eprintln!("{bitwise} of {} meshes compared bit for bit", scenes.len());
-    assert!(
-        bitwise > 0,
-        "no scene had the same vessel axes in both builds"
+    eprintln!(
+        "compared bit for bit: {bitwise:?} of {} scenes",
+        scenes.len()
     );
+    for name in ["edge seed 0", "edge seed 2", "lobule"] {
+        assert!(
+            bitwise.contains(&name),
+            "{name}: its vessel axes differ between the builds, so its mesh was not compared \
+             bit for bit (compared: {bitwise:?})"
+        );
+    }
 }
