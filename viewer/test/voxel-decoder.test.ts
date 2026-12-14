@@ -1,6 +1,7 @@
 // The decoding workers' part (voxel/bricks/decoder.ts) on a store of the test's own: a brick's
 // buffer given back (`recycle`) is the one the next brick is read into and handed on, moved; one
-// not handed on (an absent chunk, an aborted or a failed read) is kept for the next. And the
+// not handed on (an absent chunk, an aborted or a failed read) is kept for the next; a read of a
+// few voxels (a time course's) hands on their values only and keeps the brick. And the
 // metadata a worker gets (pool.ts `workerMeta`): no record of the run, no descriptions.
 import { describe, expect, test } from 'vitest'
 import { decoder, RECYCLED_KEPT, type WorkerReply } from '../voxel/bricks/decoder'
@@ -108,6 +109,24 @@ describe('the decoding workers', () => {
     // the same buffer still, read into by the next brick
     const got = await load('data')
     expect(got?.reply && 'data' in got.reply && got.reply.data === given).toBe(true)
+  })
+
+  test('a_read_of_a_few_voxels_hands_on_their_values_only_and_keeps_the_brick', async () => {
+    const { d, replies } = start()
+    const given = new Float32Array(BRICK)
+    await d.handle({ type: 'recycle', brick: given })
+    const request = { type: 'load', id: 1, store: 0, level: 0, time: 0 } as const
+    await d.handle({ ...request, image: 'data', brick: [0, 0, 0], at: [0, 5, BRICK - 1] })
+    const got = replies.at(-1)
+    const reply = got?.reply
+    if (!reply || !('values' in reply)) throw new Error('no values')
+    expect([...reply.values]).toEqual([7, 7, 7])
+    expect(got.transfer).toEqual([reply.values.buffer])
+    // the brick read into stays for the next read
+    expect(d.kept()).toBe(1)
+    // an absent brick is said as such
+    await d.handle({ ...request, id: 2, image: 'absent', brick: [0, 0, 0], at: [0] })
+    expect(replies.at(-1)?.reply).toEqual({ id: 2, absent: true })
   })
 
   test('a_worker_keeps_at_most_its_share_of_buffers', async () => {

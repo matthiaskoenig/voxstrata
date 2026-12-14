@@ -4,8 +4,8 @@
 // the picture's bricks, nor they behind it). A brick asked for twice while it loads is read once;
 // a read no caller waits for any more is aborted, in its worker too. The value at a point (um) is
 // that of the finest level written at the time, which may be finer than the level drawn. The time
-// courses of pinned points read their bricks here too, at a level of their own, without keeping
-// them: a course's hundreds of bricks would push the probe's out.
+// courses of pinned points read through the same workers, at a level of their own, their values
+// only: a course's hundreds of bricks neither come to the page nor push the probe's out.
 import { LruBytes } from '../../src/gpu/lru'
 import { isFolder } from '../../src/source/location'
 import type { StoreLocation } from '../../src/source/types'
@@ -29,12 +29,11 @@ export interface BrickCacheOptions {
   spawn?: () => PoolWorker
 }
 
-/** A brick being read, how many callers wait for it, and whether one of them keeps it. */
+/** A brick being read, and how many callers wait for it. */
 interface Loading {
   read: Promise<Float32Array | 'absent'>
   controller: AbortController
   waiting: number
-  keep: boolean
 }
 
 /** The voxel of a level at a point: its brick and its index within the brick. */
@@ -120,9 +119,9 @@ export class BrickCache {
 
   /**
    * The brick (`x`, `y`, `z`) of `level` of image `image` at output time index `t` (`null` for a
-   * property): 64^3 float32, x fastest (the store's `chunk`), or `'absent'`; kept (unless no
-   * caller asks to `keep` it: a course's), and read once however many ask for it at once. An abort
-   * rejects this call; the read goes on while another caller waits for it.
+   * property): 64^3 float32, x fastest (the store's `chunk`), or `'absent'`; kept, and read once
+   * however many ask for it at once. An abort rejects this call; the read goes on while another
+   * caller waits for it.
    */
   get(
     image: string,
@@ -130,7 +129,6 @@ export class BrickCache {
     t: number | null,
     brick: [number, number, number],
     signal?: AbortSignal,
-    keep = true,
   ): Promise<Float32Array | 'absent'> {
     if (signal?.aborted) return Promise.reject(signal.reason as Error)
     const id = `${image}/${String(level)}/${t === null ? '-' : String(t)}/${brick.join(',')}`
@@ -145,9 +143,7 @@ export class BrickCache {
           controller.signal,
         )
         .then((data) => {
-          if (this.#loading.get(id)?.keep) {
-            this.#kept.set(id, data, data === 'absent' ? ABSENT_BYTES : data.byteLength)
-          }
+          this.#kept.set(id, data, data === 'absent' ? ABSENT_BYTES : data.byteLength)
           return data
         })
         .finally(() => {
@@ -155,12 +151,11 @@ export class BrickCache {
         })
       // a read every caller left is aborted: its failure is no one's to hear
       read.catch(() => undefined)
-      loading = { read, controller, waiting: 0, keep }
+      loading = { read, controller, waiting: 0 }
       this.#loading.set(id, loading)
     }
     const shared = loading
     shared.waiting++
-    shared.keep ||= keep
     if (!signal) return shared.read
     return new Promise((resolve, reject) => {
       const abort = (): void => {
@@ -215,7 +210,8 @@ export class BrickCache {
   /**
    * The values of image `image` at each of `points` (um) at output time index `t` (unused for a
    * property), of level `level`: NaN off the grid and where the store holds no value (an absent
-   * brick, a level not written at `t`). Each distinct brick is read once, not kept.
+   * brick, a level not written at `t`). Each distinct brick is read once, in a worker, which
+   * hands on the values only (a brick the probe keeps is read here).
    */
   async valuesAt(
     image: string,
@@ -232,21 +228,66 @@ export class BrickCache {
     const field = img.kind === 'field'
     if (lv?.ranges[field ? t : 0] == null) return values
     const voxels = points.map((um) => voxelAt(meta, lv, um))
-    const bricks = new Map<string, [number, number, number]>()
-    for (const v of voxels) if (v) bricks.set(v.brick.join(), v.brick)
+    // the voxels wanted of each brick, by the brick
+    const bricks = new Map<string, { brick: [number, number, number]; at: number[] }>()
+    for (const v of voxels) {
+      if (!v) continue
+      const id = v.brick.join()
+      const entry = bricks.get(id) ?? { brick: v.brick, at: [] }
+      entry.at.push(v.index)
+      bricks.set(id, entry)
+    }
+    const time = field ? t : null
     const read = new Map(
       await Promise.all(
         [...bricks].map(
-          async ([id, brick]) =>
-            [id, await this.get(image, level, field ? t : null, brick, signal, false)] as const,
+          async ([id, { brick, at }]) =>
+            [id, { at, got: await this.#valuesOf(image, level, time, brick, at, signal) }] as const,
         ),
       ),
     )
     voxels.forEach((v, i) => {
-      const data = v ? read.get(v.brick.join()) : undefined
-      if (v && data instanceof Float32Array) values[i] = data[v.index] ?? NaN
+      const entry = v ? read.get(v.brick.join()) : undefined
+      if (!v || !entry || entry.got === 'absent') return
+      values[i] = entry.got[entry.at.indexOf(v.index)] ?? NaN
     })
     return values
+  }
+
+  /**
+   * The values of the voxels `at` of a brick: from the brick kept where it is (the probe read it),
+   * else read in a worker, which hands on these values only (a course's bricks never come to the
+   * page, nor are kept).
+   */
+  async #valuesOf(
+    image: string,
+    level: number,
+    t: number | null,
+    brick: [number, number, number],
+    at: number[],
+    signal?: AbortSignal,
+  ): Promise<Float64Array | 'absent'> {
+    signal?.throwIfAborted()
+    const id = `${image}/${String(level)}/${t === null ? '-' : String(t)}/${brick.join(',')}`
+    const kept = this.#kept.get(id)
+    if (kept === 'absent') return kept
+    if (kept) return Float64Array.from(at, (i) => kept[i] ?? NaN)
+    const controller = new AbortController()
+    const abort = (): void => {
+      controller.abort()
+    }
+    signal?.addEventListener('abort', abort, { once: true })
+    try {
+      const got = await this.#poolOf().values(
+        { store: 0, image, level, time: t ?? 0, x: brick[0], y: brick[1], z: brick[2] },
+        at,
+        controller.signal,
+      )
+      signal?.throwIfAborted()
+      return got
+    } finally {
+      signal?.removeEventListener('abort', abort)
+    }
   }
 
   /** Ends the reads and the workers; the bricks kept go. */
