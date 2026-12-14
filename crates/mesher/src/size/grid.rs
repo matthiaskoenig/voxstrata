@@ -5,9 +5,14 @@
 //! The size is a minimum: of the ramps of the fields at the distance to their nearest wall
 //! segment, and of the caps of the gap points. A cell leaves out only segments and points which
 //! cannot attain that minimum anywhere in the cell, and the size computes each distance and cap
-//! as the R-trees' search does, so it is the same as [`Size::at_exact`], bit for bit. Points
-//! outside the grid (outside the bounding box of the domain) take [`Size::at_exact`].
+//! as the R-trees' search does, so it is the exact minimum over the candidates of the cell. That
+//! equals [`Size::at_exact`] up to rstar's own rounding in its pruning (in a rare tie near a
+//! shared vertex its search may return a segment whose computed distance is an ulp above the
+//! least); the two were identical on every tested point and give the same meshes on every
+//! shipped scene. Points outside the grid (outside the bounding box of the domain) take
+//! [`Size::at_exact`].
 
+use std::f64::consts::FRAC_1_SQRT_2;
 use std::fmt;
 use std::sync::OnceLock;
 
@@ -46,6 +51,8 @@ pub(super) struct Cell {
 pub(super) struct Grid {
     origin: [f64; 2],
     cell: f64,
+    /// The radius around the centre of a cell which holds every point of the cell ([`Grid::disc`]).
+    radius: f64,
     nx: usize,
     ny: usize,
     cells: Vec<OnceLock<Cell>>,
@@ -79,6 +86,7 @@ impl Grid {
             return Grid {
                 origin: [0.0; 2],
                 cell: 1.0,
+                radius: 1.0,
                 nx: 0,
                 ny: 0,
                 cells: Vec::new(),
@@ -95,9 +103,15 @@ impl Grid {
         }
         let nx = (width[0] / cell).floor() as usize + 1;
         let ny = (width[1] / cell).floor() as usize + 1;
+        // The half diagonal, with a margin for the rounding of the index of a point and of the
+        // centre of its cell: each is off by a few ulp of the largest coordinate of the grid, so
+        // a point which `index` puts in a cell may lie that far outside it.
+        let extent = lo[0].abs().max(lo[1].abs()) + (nx.max(ny) as f64 + 1.0) * cell;
+        let radius = FRAC_1_SQRT_2 * cell + 1e-6 * cell + 64.0 * f64::EPSILON * extent;
         Grid {
             origin: lo,
             cell,
+            radius,
             nx,
             ny,
             cells: (0..nx * ny).map(|_| OnceLock::new()).collect(),
@@ -118,21 +132,22 @@ impl Grid {
 
     /// The centre of the cell `index` and a radius around it which holds every point that
     /// [`Grid::index`] puts in the cell: the half diagonal, with a margin far above the
-    /// rounding of the index.
+    /// rounding of the index and the centre.
     fn disc(&self, index: usize) -> ([f64; 2], f64) {
         let (i, j) = (index % self.nx, index / self.nx);
         let centre = [
             self.origin[0] + (i as f64 + 0.5) * self.cell,
             self.origin[1] + (j as f64 + 0.5) * self.cell,
         ];
-        (centre, 0.7072 * self.cell)
+        (centre, self.radius)
     }
 }
 
 impl Size {
     /// The edge length at `x`, from the lists of the cell of the grid in which `x` lies (built
-    /// at the first query in the cell). The same, bit for bit, as the search of the R-trees of
-    /// the walls and the gap points (`at_exact`), which points outside the grid take.
+    /// at the first query in the cell): the exact minimum over the candidates of the cell, equal
+    /// to the search of the R-trees of the walls and the gap points (`at_exact`, which points
+    /// outside the grid take) up to rstar's own rounding in its pruning.
     pub fn at(&self, x: [f64; 2]) -> f64 {
         let Some(index) = self.grid.index(x) else {
             return self.at_exact(x);
@@ -230,8 +245,9 @@ mod tests {
 
     /// `size.at` against `size.at_exact`, bit for bit, on a lattice over the grid and a margin
     /// of a fifth of it beyond each side (outside the grid `at` takes `at_exact`), with steps
-    /// which are no multiple of the cell, and at every vertex of the domain and the middle of
-    /// every segment. Twice, so that the second pass reads the cells the first one built.
+    /// which are no multiple of the cell, at every vertex of the domain and the middle of every
+    /// segment, and on the borders of the cells. Twice, so that the second pass reads the cells
+    /// the first one built.
     fn assert_same(size: &Size, domain: &Domain) {
         let g = &size.grid;
         assert!(g.nx > 1 && g.ny > 1, "a grid of {} by {} cells", g.nx, g.ny);
@@ -250,6 +266,31 @@ mod tests {
         for s in segments(domain) {
             points.push(s[0]);
             points.push([0.5 * (s[0][0] + s[1][0]), 0.5 * (s[0][1] + s[1][1])]);
+        }
+        // On the borders of the cells and a few ulp to either side, at up to 200 borders in each
+        // direction, across the grid.
+        let nudged = |x: f64| {
+            let (mut down, mut up) = (x, x);
+            let mut out = vec![x];
+            for _ in 0..3 {
+                (down, up) = (down.next_down(), up.next_up());
+                out.extend([down, up]);
+            }
+            out
+        };
+        let across = |n: usize, k: usize| (k as f64 + 0.37) / 7.0 * n as f64 * g.cell;
+        for (axis, n) in [(0, g.nx), (1, g.ny)] {
+            let (other, m) = (1 - axis, if axis == 0 { g.ny } else { g.nx });
+            for k in (0..=n).step_by(n.div_ceil(200).max(1)) {
+                for b in nudged(g.origin[axis] + k as f64 * g.cell) {
+                    for j in 0..7 {
+                        let mut x = [0.0; 2];
+                        x[axis] = b;
+                        x[other] = g.origin[other] + across(m, j);
+                        points.push(x);
+                    }
+                }
+            }
         }
         for _ in 0..2 {
             for &x in &points {
@@ -339,6 +380,60 @@ mod tests {
             walls: vec!["slot".to_string()],
         };
         let size = Size::new(&spec, &domain).unwrap();
+        assert!(size.gaps.is_some() && size.gap_min < size.min);
+        assert_same(&size, &domain);
+    }
+
+    #[test]
+    fn grid_gives_the_size_of_the_trees_at_its_cap() {
+        // A strip of 12 mm by 100 um with a slot 2 um from both long sides (gaps) and walls on
+        // the slot, under sizes from 1 um: 306,000 cells of 2 um, so the grid reaches its cap
+        // with larger cells, over a hundred times as many along the strip as across it.
+        let outer = vec![
+            [0.0, 0.0],
+            [12e3, 0.0],
+            [12e3, 100.0],
+            [0.0, 100.0],
+            [0.0, 0.0],
+        ];
+        let slot = vec![
+            [100.0, 2.0],
+            [11900.0, 2.0],
+            [11900.0, 98.0],
+            [100.0, 98.0],
+            [100.0, 2.0],
+        ];
+        let polygons = Polygons {
+            areas: vec![AreaPolygon {
+                tag: "tissue".to_string(),
+                value: 1,
+                rings: vec![outer.clone(), slot.clone()],
+            }],
+            edges: vec![
+                EdgeChain {
+                    tag: "border".to_string(),
+                    value: 1,
+                    points: outer,
+                },
+                EdgeChain {
+                    tag: "slot".to_string(),
+                    value: 1,
+                    points: slot,
+                },
+            ],
+        };
+        let domain = Domain::from_polygons(&polygons).unwrap();
+        let spec = SizeField {
+            min_um: 1.0,
+            max_um: 4.0,
+            dist_min_um: 0.5,
+            dist_max_um: 8.0,
+            walls: vec!["slot".to_string()],
+        };
+        let size = Size::new(&spec, &domain).unwrap();
+        let g = &size.grid;
+        assert!((g.nx * g.ny) as f64 <= MAX_CELLS, "{} by {}", g.nx, g.ny);
+        assert!(g.cell > 2.0 * spec.min_um, "cell {}", g.cell);
         assert!(size.gaps.is_some() && size.gap_min < size.min);
         assert_same(&size, &domain);
     }

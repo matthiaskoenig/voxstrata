@@ -419,8 +419,8 @@ impl Size {
             .fold(f64::INFINITY, f64::min)
     }
 
-    /// The edge length at `x`, from the R-trees: [`Size::at`] gives the same from the lists of
-    /// the grid, faster.
+    /// The edge length at `x`, from the R-trees: [`Size::at`] gives the same, up to rstar's own
+    /// rounding in its pruning, from the lists of the grid, faster.
     fn at_exact(&self, x: [f64; 2]) -> f64 {
         let field = self.field(x);
         let Some(gaps) = &self.gaps else {
