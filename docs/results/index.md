@@ -113,12 +113,15 @@ are not part of CI.
   memory measurements, and the reusable model initializer.
 - **[Our partitioner against PT-Scotch](2026-12-13-own-partitioner.md)**: our partitioner
   against PT-Scotch on the 2D and 3D lobules, the vessels and the polygons at 2 to 32 processes,
-  in three rounds. The coordinate bisection refined by FM failed the gate on 12 of 20 rows, the
-  multilevel bisection on 11 (its coarsening stalled), and the multilevel bisection with a
-  matching that does not stall, four tries and PT-Scotch's 1 % balance on 3: the halo on the 2D
-  lobule on 8 processes (1.16) and the 3D lobule on 16 (1.15), and the owned imbalance on the 3D
-  lobule on 32, with cells balanced better than PT-Scotch's. Our partitioning takes 15 to 22 times
-  PT-Scotch's time. PT-Scotch stays for now.
+  in five rounds, from the coordinate bisection refined by FM to the multilevel bisection with
+  four tries per bisection, FM passes run to their end and the ownership of shared points
+  balanced. The final round passes the gate on the solve time and the balance: the median solve
+  of a short run at 8 processes is 0.98 to 1.05 times PT-Scotch's (the vessels 1.048, within
+  the 14 % spread of PT-Scotch's own runs), and every part holds within 1 % of the mean. The
+  halo and the imbalances are reported (the halo at most 1.06 times PT-Scotch's largest of 5
+  random states); our partitioning takes 24 to 47 times PT-Scotch's time on the 3D meshes. The
+  switch lands. The timings of the final round ran against an optimized PETSc; the earlier
+  rounds' distribution times measure the debug build's checks.
 
 The [perfusion parameters](../parameters/m2-perfusion-mouse.md) of the mouse liver lobule, from
 the literature, are the parameters of these runs.
