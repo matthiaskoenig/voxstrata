@@ -257,13 +257,19 @@ fn too_many_parts_refused() {
     );
     assert_eq!(
         err.to_string(),
-        "5 cells are too few for 6 parts (one per process): a part would be empty"
+        "5 cells are too few for 6 parts: a part would be empty"
     );
     let one = Csr::from_edges(1, &[]).unwrap();
     let err = partition(&[[0.0]], &one, 2, DEFAULT_BALANCE).unwrap_err();
     assert_eq!(
         err.to_string(),
-        "1 cell is too few for 2 parts (one per process): a part would be empty"
+        "1 cell is too few for 2 parts: a part would be empty"
+    );
+    let none = Csr::from_edges(0, &[]).unwrap();
+    let err = partition::<1>(&[], &none, 1, DEFAULT_BALANCE).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "0 cells are too few for 1 part: a part would be empty"
     );
 }
 

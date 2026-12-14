@@ -116,13 +116,11 @@ impl fmt::Display for PartitionError {
         match self {
             PartitionError::NoParts => write!(f, "no parts: a partition needs at least one"),
             PartitionError::TooManyParts { parts, cells } => {
-                let cells = match cells {
-                    1 => "1 cell is".to_string(),
-                    _ => format!("{cells} cells are"),
-                };
                 write!(
                     f,
-                    "{cells} too few for {parts} parts (one per process): a part would be empty"
+                    "{} too few for {}: a part would be empty",
+                    count(*cells, "cell is", "cells are"),
+                    count(*parts, "part", "parts")
                 )
             }
             PartitionError::LengthMismatch { centroids, cells } => {
@@ -155,6 +153,11 @@ impl fmt::Display for PartitionError {
 }
 
 impl std::error::Error for PartitionError {}
+
+/// `n` followed by `one` if `n` is 1, else by `many`: "1 cell is", "0 cells are".
+fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
 
 /// The dual graph of the cells in compressed sparse rows: the neighbors of cell `i` are
 /// `neighbors[offsets[i]..offsets[i + 1]]`, sorted and unique, and the graph is symmetric.

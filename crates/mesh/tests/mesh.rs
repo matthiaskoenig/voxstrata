@@ -491,8 +491,8 @@ fn more_processes_than_cells_refused() {
     assert_eq!(
         e.to_string(),
         format!(
-            "cannot partition the mesh: 1 cell is too few for {size} parts (one per process): a \
-             part would be empty"
+            "cannot partition the mesh: 1 cell is too few for {size} processes: a process would \
+             hold none"
         )
     );
 }

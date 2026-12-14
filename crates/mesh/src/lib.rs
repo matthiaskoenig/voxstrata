@@ -625,7 +625,22 @@ pub fn partition_cells(dm: &Dm, dim: usize, parts: usize) -> Result<Vec<u32>, Me
             )));
         }
     };
-    parts.map_err(|e| MeshError::Partition(e.to_string()))
+    parts.map_err(|e| {
+        MeshError::Partition(match e {
+            // A part per process: said in processes.
+            partition::PartitionError::TooManyParts { parts, cells } => format!(
+                "{} too few for {}: a process would hold none",
+                count(cells, "cell is", "cells are"),
+                count(parts, "process", "processes")
+            ),
+            e => e.to_string(),
+        })
+    })
+}
+
+/// `n` followed by `one` if `n` is 1, else by `many`: "1 cell is", "2 processes".
+fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
 }
 
 /// The error `found` of process 0 ([`MeshError::Partition`] or [`MeshError::Petsc`]), on every
