@@ -147,6 +147,13 @@ jobs:
         run: >-
           uvx --from actionlint-py==1.7.12.25 --with shellcheck-py==0.11.0.1
           actionlint .github/workflows/*.yml
+      - name: Python lint
+        # The ruff steps of scripts/check.sh: the same pin (keep the two in step), the same files.
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          mapfile -t python_scripts < <(git ls-files '*.py')
+          uvx --from ruff==0.17.6 ruff check "${python_scripts[@]}"
+          uvx --from ruff==0.17.6 ruff format --check "${python_scripts[@]}"
       - name: Tests of the Python scripts
         # scripts/render_vtu.py: the slices of tetrahedral meshes, the reader of PETSc's VTU;
         # scripts/calibration/perfusion.py: the fit of the perfusion's totals

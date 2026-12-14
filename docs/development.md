@@ -131,6 +131,9 @@ cargo nextest run --workspace   # one process per test; some start mpiexec
 cargo test --doc --workspace    # doctests, among them compile_fail tests
 ```
 
+Plain `cargo test` fails for a test file which initializes PETSc in more than one test: PETSc
+can be initialized once per process, and only nextest gives each test its own.
+
 The voxel engine's CUDA tests skip without a GPU; on a machine with one, `VOXSTRATA_REQUIRE_CUDA=1`
 makes them fail instead. Before a pull request which touches the engine's GPU code, also run them
 with `VOXSTRATA_POISON_FREED=1 VOXSTRATA_REQUIRE_CUDA=1 cargo nextest run -p voxel`: every buffer of
