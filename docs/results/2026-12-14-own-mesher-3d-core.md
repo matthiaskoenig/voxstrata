@@ -17,10 +17,13 @@ Verdict: **the gate passes.** In this phase the tags, the creases, the determini
 browser build gate the stuffing; the quality, the counts and the time inform.
 
 - **Tags, creases, pieces, determinism.** Every test of `crates/mesher/tests/volume.rs` about
-  them runs on both meshers and passes on both (see [The tests](#the-tests)).
+  them runs on both meshers and passes on both, a face no surface claims included
+  (`UntaggedFace`), except `mmg_an_untagged_face_reports_the_element_it_was_cut_in`, whose
+  bound is the size of Mmg's elements (see [The tests](#the-tests)).
 - **The browser build.** `stuffing_meshes_the_edge_specs_in_wasm`
   (`wasm/host/tests/lobule3d.rs`) meshes the heavy edge spec (rings 1, jitter 0.25, height
-  40 um, seeds 0 to 4) and the lobule with the stuffing in `voxstrata.wasm`. Every one meshes
+  40 um, seeds 0 to 4) and the lobule with the stuffing in the browser build
+  (`voxstrata-probe.wasm`, `voxstrata.wasm` with the test exports). Every one meshes
   in both builds with the same counts. Where the vessel axes are the same bit for bit (seeds 0
   and 2 and the lobule), the mesh and its quality are the native ones bit for bit.
 - **Time.** The stuffing takes 1/13 of Mmg's time on `lobule` and `lobules7`, and 1/112 on
@@ -58,7 +61,8 @@ The times are the median of 3 runs, each a process of its own, the meshers alter
 | lobule | 5.16, 5.32, 5.51 | 57.6, 67.5, 71.0 | 12.7 |
 | lobules7 | 35.6, 36.0, 35.5 | 498, 359, 460 | 12.9 |
 
-Mmg's times vary by up to 28 % from run to run at this load; the stuffing's by 4 %.
+From run to run (the range over the largest of the 3), Mmg's times vary by 12 % (`tiny`), 19 %
+(`lobule`) and 28 % (`lobules7`) at this load; the stuffing's by 11 %, 6.4 % and 1.4 %.
 
 What the stuffing reported (`StuffReport`):
 
@@ -126,8 +130,9 @@ come from the warped and the cut tetrahedra at the walls and the creases.
 determinism on both meshers: each is a function of the mesher, and the macro `on_both_meshers`
 makes a module of it with the tests `mmg` and `stuffing`. Quality is asserted for Mmg only. The
 tests about Mmg itself run on Mmg alone, their names starting with `mmg_`:
-`mmg_bounds_which_cut_the_domain_are_an_error`, the three `mmg_..._untagged_face_...`,
-`mmg_lobule_3d_quality_heavy` and `mmg_cylinder_3d_quality_heavy`.
+`mmg_bounds_which_cut_the_domain_are_an_error` (Mmg's background box),
+`mmg_an_untagged_face_reports_the_element_it_was_cut_in` (Mmg's element sizes),
+`mmg_lobule_3d_quality_heavy` and `mmg_cylinder_3d_quality_heavy` (Mmg's quality).
 
 | Test | Mmg | Stuffing |
 | --- | --- | --- |
@@ -137,6 +142,8 @@ tests about Mmg itself run on Mmg alone, their names starting with `mmg_`:
 | `a_crease_between_two_walls_is_tagged_within_the_crease_tolerance` | pass | pass |
 | `mesh_is_deterministic` | pass | pass |
 | `domain_of_two_pieces_is_an_error` | pass | pass |
+| `untagged_face_is_an_error` (the cylinder without the tube's surface, the prism without the central vein's) | pass | pass |
+| `an_untagged_face_names_only_a_surface_whose_box_reaches_it` | pass | pass |
 | `ring_1_faces_are_tagged_and_connected` (release) | pass, 36.2 s | pass, 2.3 s |
 | `edge_specs_mesh_or_refuse_at_height_40` (release, seeds 0 to 3) | pass, all mesh | pass, all mesh |
 | `edge_specs_mesh_or_refuse_at_height_20` (release, seeds 0 to 3) | pass, all mesh | pass, all mesh |
@@ -179,7 +186,9 @@ cannot mesh with wasi-libc's values, meshes with the stuffing in both builds.
   stuffing's mesh is the stuffing's `StuffReport::face_error_um`, bit for bit.
 - **Face error:** the largest `|f|` at the centroid and the edge midpoints of every boundary
   face, `f` the smallest of the level sets and the distances to the planes (as the isosurface
-  stuffing spike measured it), for both meshers.
+  stuffing spike measured it), for both meshers. It is the value of the level set at points of
+  the faces, not a Euclidean distance to the surface: the two agree only where the level set
+  is a signed distance.
 - **Angles:** the dihedral angles by `libm`'s `atan2`, as the mesher's quality measures them.
 - **The tests:** the debug suite of `mesher` (`cargo nextest run -p mesher`) and the release
   sweeps (`--run-ignored only`) on hu-gpu; the host tests of the browser build after
