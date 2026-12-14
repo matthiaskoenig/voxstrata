@@ -1030,6 +1030,25 @@ test('a_pin_s_course_loads_progressively_and_names_its_level', async ({ page }) 
   await expect(line).toHaveAttribute('data-values', '50,150,250')
 })
 
+test('a_course_whose_read_failed_says_so_and_names_no_level', async ({ page }) => {
+  // ged's bricks of t 1 fail: the course stops, says what failed, and claims no level
+  await page.route(/\/a\.zarr\/fields\/ged\/0\/c\/1\//, (route) =>
+    route.fulfill({ status: 500, body: 'no' }),
+  )
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}a.zarr`)}&budget=64&slice=z:45&time=0` +
+      '&pins=125,35,45',
+  )
+  await expect(page.locator('.stage-errors')).toContainText(
+    'The time course of ged could not be read:',
+    { timeout: 30_000 },
+  )
+  await expect(page.locator('.course-loading')).toHaveCount(0)
+  await expect(page.locator('.course-level')).toHaveCount(0)
+  // the browser logs the failed requests themselves
+  errors = errors.filter((e) => !/\b500\b/.test(e))
+})
+
 test('a_click_in_3d_pins_the_point_under_it_and_a_point_within_hides', async ({ page }) => {
   // the volume seen from above and aside: a click on its top face pins the point where the ray
   // enters the grid; a point halfway down the grid, away from the tubes, lies behind that face,

@@ -256,12 +256,15 @@ function panelState(key: string, ctx: VoxelPanelContext) {
   // variables with a course or the times written change. A store which grows reads every point's
   // new times, a new point its own times alone; a line already whole stays so, one of a point
   // removed goes, and a new level drops what was read at the one before. A line grows as its
-  // times arrive (shown at most every COURSE_MS), the times nearest the one shown first. A
+  // times arrive (shown at most every COURSE_MS), the times nearest the one shown first. A read
+  // which fails ends its load: the lines stay as far as they came, `courseError` says why. A
   // steady variable has none
   const courses = shallowRef<Record<string, CoursePoint[]>>({})
   const courseProgress = ref<[number, number]>()
   /** The level the courses are read at; undefined without points. */
   const courseLevel = ref<number>()
+  /** Why the last course load ended before reading its times (a read failed); '' else. */
+  const courseError = ref('')
   /** The values at each point (by `pinKey`) by time index, of `courseLevel`. */
   let samples = new Map<string, number[]>()
   let coursing: AbortController | undefined
@@ -293,6 +296,7 @@ function panelState(key: string, ctx: VoxelPanelContext) {
     coursing?.abort()
     coursing = undefined
     publishSoon.cancel()
+    courseError.value = ''
     const pins = ctx.pins.value
     if (steady || pins.length === 0) {
       samples = new Map()
@@ -355,9 +359,12 @@ function panelState(key: string, ctx: VoxelPanelContext) {
         mine.signal,
         { near: t.value, level, times: [...lacking].sort((a, b) => a - b) },
       )
-      // a read which failed leaves the lines as far as they came: no more loading said
       .then(done, (error: unknown) => {
-        if (!isAbort(error)) done()
+        if (coursing !== mine || isAbort(error)) return
+        // a read which failed ends the load, its other reads too: the lines as far as they came
+        mine.abort()
+        courseError.value = error instanceof Error ? error.message : String(error)
+        done()
       })
   }
   watch([ctx.pins, written, () => ctx.courseKeys().join()], loadCourses, { immediate: true })
@@ -379,6 +386,7 @@ function panelState(key: string, ctx: VoxelPanelContext) {
       courses,
       courseProgress,
       courseLevel,
+      courseError,
       // the ranges come with the store's metadata: nothing to read
       scanning: false,
       drawn,

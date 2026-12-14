@@ -873,4 +873,22 @@ describe('the time courses of a voxel panel', () => {
     }
   })
 
+  test('a_failed_read_ends_its_course_load_and_says_why', async () => {
+    // the brick of t 1 fails while that of t 2 waits: the load ends there, t 2's read aborted
+    const held: Held = (_brick, t) => t === 2
+    const failing = /\/fields\/ged\/0\/c\/1\//
+    const { panel, reads, close } = await coursePanel(store(), [one], { held, failing })
+    try {
+      await vi.waitFor(() => {
+        expect(panel.courseError).toMatch(/\w/)
+      })
+      expect(panel.courseProgress).toBeUndefined()
+      expect(line(panel, one)).toEqual(AT_A.slice(0, 1))
+      await vi.waitFor(() => {
+        expect(reads.filter((r) => r.t === 2).map((r) => r.signal?.aborted)).toEqual([true])
+      })
+    } finally {
+      await close()
+    }
+  })
 })

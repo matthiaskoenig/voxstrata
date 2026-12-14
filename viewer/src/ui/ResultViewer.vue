@@ -1229,6 +1229,11 @@ const stageErrors = computed(() => {
       aboutError.value,
       tileError ? errorSentence(tileError) : '',
       voxelShell?.trouble.value ?? '',
+      ...panels.value.map((p) => {
+        if (!p.courseError) return ''
+        const what = `the time course of ${labelOf(p.key)}`
+        return errorSentence(`${what} could not be read: ${p.courseError}`)
+      }),
     ]),
   ].filter(Boolean)
 })
@@ -1468,9 +1473,14 @@ const courseSpan = computed<[number, number]>(() => [
   source.times[0] ?? 0,
   source.times[Math.max(written.value - 1, 0)] ?? 0,
 ])
-/** The level of a voxel store the time courses are read at; undefined for a mesh's. */
-const courseLevel = computed(
-  () => coursePanels.value.find((p) => p.courseLevel !== undefined)?.courseLevel,
+/**
+ * The level of a voxel store the time courses are read at; undefined for a mesh's, and where a
+ * course stopped short (a read failed): its values are not all of that level's times.
+ */
+const courseLevel = computed(() =>
+  coursePanels.value.some((p) => p.courseError)
+    ? undefined
+    : coursePanels.value.find((p) => p.courseLevel !== undefined)?.courseLevel,
 )
 /** The tags of the tool bar, those whose outlines are drawn (a mesh's; a voxel store has none). */
 const tagNames = meshShell?.tagNames ?? []

@@ -147,6 +147,8 @@ export interface PanelModel {
   courseProgress: [number, number] | undefined
   /** The level of a voxel store the courses are read at (`courseLevel`); undefined otherwise. */
   courseLevel?: number | undefined
+  /** Why a voxel store's courses stopped short (a read failed), in its own words; '' or none. */
+  courseError?: string | undefined
   /** The range over all times is still being read. */
   scanning: boolean
   /**
