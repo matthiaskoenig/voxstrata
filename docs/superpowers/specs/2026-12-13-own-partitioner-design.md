@@ -54,8 +54,8 @@ The user decided on 2026-12-13 to replace PT-Scotch with our own partitioning in
   which returns a part per cell. It takes integer weights later if needed (not now).
   - Every sort is total and stable: `total_cmp`, with the cell id breaking ties.
   - The FM refinement moves boundary cells by gain, with ties broken by cell id. It runs a fixed
-    number of passes and is bounded by `balance` (default 1.03, the most over the mean of the cells
-    per part).
+    number of passes and is bounded by `balance` (default 1.01, the most over the mean of the cells
+    per part; amended by Task 4c of the plan from 1.03 to PT-Scotch's 1 %).
 - **`crates/mesh`:**
   - Process 0 computes the centroids and the facet adjacency of the coarse cells from the DMPlex
     before the distribution.

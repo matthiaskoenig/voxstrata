@@ -14,7 +14,7 @@
 
 - `crates/partition` depends on nothing outside the workspace's existing dependencies, and on no PETSc crate.
 - Deterministic: the same mesh and the same `parts` give the same partition bit for bit on every target. No hash-map iteration order, no randomness, every sort total (`f64::total_cmp`) with the cell id breaking ties.
-- Balance bound default `1.03`: no part holds more than `ceil(1.03 * cells / parts)` cells.
+- Balance bound default `1.01`: no part holds more than `ceil(1.01 * cells / parts)` cells (amended by Task 4c, which moved the default from 1.03 to PT-Scotch's 1 %).
 - The recorded partitioner name is `voxstrata-multilevel` (amended by Task 4b; it was `voxstrata-rcb-fm`) (the run summary's `partition.partitioner`). `-petscpartitioner_type` still overrides it, and then the summary records that type.
 - Partitioning runs on process 0 only; every process takes part in the collective calls.
 - No compatibility path: old summaries keep the `ptscotch` they record, and nothing maps names.
