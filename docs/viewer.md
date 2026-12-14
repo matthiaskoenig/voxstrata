@@ -98,19 +98,20 @@ maintainer publishes it as the asset of a prerelease of voxstrata
 (`example-vessels-ged-<short sha>`, data only, its notes naming the study, the commit, the command
 and the sha256). The site's build downloads that asset, checks it against the sha256 pinned in
 `.github/workflows/docs.yml` (a mismatch fails the build) and publishes the store beside the page,
-`viewer/vessels/example/result.zarr` (154.8 MB of files, the tar 155.0 MB; at most 200 MB).
+`viewer/vessels/example/result.zarr` (154.7 MB of files, the tar 155.0 MB; at most 200 MB).
 The viewer loads the mesh, SI at the time shown and its range over all times from the extents,
 with flow data for the enabled pressure lines. A new store is a new release and a new pin.
 
-The current vessel dataset is generated with voxstrata 0.2.0-rc.2 at commit `8e8dbc00eef5` and
-sbmlsim-core 0.88.0. Its [data release](https://github.com/matthiaskoenig/voxstrata/releases/tag/example-vessels-ged-8e8dbc0)
-records the full 300 s run, validation and checksum. sbmlsim-core 0.88.0 writes the math
-functions of its mathlib into the C of the native cell model, so its values differ from those of
-the dataset of sbmlsim-core 0.87.0 (`8293b4878a64`) in the last bits only: at each of the six
-output times after the first, 103 to 424 of the 553,482 values of SI differ, by at most 7.5e-16
-relatively; its other files but `run/zarr.json` (commit, engine version, timestamps, runtime
-phases) are those of that dataset. That dataset was bit-identical to the datasets back to
-sbmlsim-core 0.74.0. The store's `run` group also records the
+The current vessel dataset is generated with voxstrata 0.2.0-rc.2 at commit `bbcb31bdc528` and
+sbmlsim-core 0.91.0. Its [data release](https://github.com/matthiaskoenig/voxstrata/releases/tag/example-vessels-ged-bbcb31b)
+records the full 300 s run, validation and checksum. Its values are bit-identical to those of a
+run at `c9b314fc` with sbmlsim-core 0.88.0, whose native crates 0.91.0 changes only in their
+version; its files differ in `run/zarr.json` only. From the dataset of `8e8dbc00eef5` (sbmlsim-core
+0.88.0) they differ by voxstrata's own changes since then, its own partitioner (#109) giving the
+16 processes another partition: SI by at most 1.5e-3 relatively at the six output times after
+the first. That dataset differed from the one of sbmlsim-core 0.87.0 (`8293b4878a64`) in the last
+bits only, from the mathlib of the native cell model since sbmlsim-core 0.88.0, and the datasets
+before it were bit-identical back to sbmlsim-core 0.74.0. The store's `run` group also records the
 simulator commit, model-engine version and solver settings. Its element:
 
 ```html
@@ -1164,10 +1165,10 @@ The page of the vessel tree example with the store of its release, checked again
 pinned in `.github/workflows/docs.yml` (or one of your own from `scripts/examples/vessels_ged.sh`):
 
 ```bash
-release=https://github.com/matthiaskoenig/voxstrata/releases/download/example-vessels-ged-8e8dbc0
-curl -fLO "$release/vessels-ged-8e8dbc0.result.zarr.tar"
-sha256sum vessels-ged-8e8dbc0.result.zarr.tar  # as VESSELS_SHA256 of the workflow
-mkdir -p /tmp/vessels && tar -xf vessels-ged-8e8dbc0.result.zarr.tar -C /tmp/vessels
+release=https://github.com/matthiaskoenig/voxstrata/releases/download/example-vessels-ged-bbcb31b
+curl -fLO "$release/vessels-ged-bbcb31b.result.zarr.tar"
+sha256sum vessels-ged-bbcb31b.result.zarr.tar  # as VESSELS_SHA256 of the workflow
+mkdir -p /tmp/vessels && tar -xf vessels-ged-bbcb31b.result.zarr.tar -C /tmp/vessels
 scripts/viewer/bundle.sh target/viewer vessels /tmp/vessels/result.zarr
 # open http://localhost:8000/vessels/
 ```

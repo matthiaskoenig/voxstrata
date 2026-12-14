@@ -402,9 +402,9 @@ time. The site carries the store of this run:
 [the viewer's page of the vessel tree example](viewer/vessels/index.html) opens it on SI at 300 s,
 the block cut across z through 12 of the terminal beads
 ([The vessel tree example](viewer.md#the-vessel-tree-example)). The published store
-(voxstrata 0.2.0-rc.2 at `8e8dbc00eef5`, sbmlsim-core 0.88.0) and the figures above (at
-`5cc006e87da3`, sbmlsim-core 0.80.0) have the same values but for the last bits (at most 7.5e-16
-relatively, from the mathlib of the native cell model since sbmlsim-core 0.88.0), with the
+(voxstrata 0.2.0-rc.2 at `bbcb31bdc528`, sbmlsim-core 0.91.0) and the figures above (at
+`5cc006e87da3`, sbmlsim-core 0.80.0) differ in SI by at most 1.5e-3 relatively, from another
+partition of the 16 processes since voxstrata's own partitioner (#109), with the
 original study and all seven output times through 300 s.
 
 The study takes a fixed step of 0.5 s and a `linear_rtol` of 1e-4, both measured rather than
