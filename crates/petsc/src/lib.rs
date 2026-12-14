@@ -186,7 +186,8 @@ impl Petsc {
         if INITIALIZED.swap(true, Ordering::SeqCst) {
             return Err(Error::new(
                 sys::PETSC_ERR_ORDER,
-                "PETSc can be initialized once per process",
+                "PETSc can be initialized once per process: run the tests with `cargo nextest run`, \
+                 which runs each test in its own process (docs/development.md)",
             ));
         }
         OWNER.with(|owner| owner.set(true));

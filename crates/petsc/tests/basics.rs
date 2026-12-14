@@ -71,6 +71,7 @@ fn init_twice_is_error() {
     let _p = Petsc::init(&[]).unwrap();
     let e = Petsc::init(&[]).err().unwrap();
     assert!(e.message.contains("once per process"), "{e}");
+    assert!(e.message.contains("cargo nextest run"), "{e}");
 }
 
 #[test]
