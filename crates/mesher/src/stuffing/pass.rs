@@ -15,9 +15,9 @@
 //! 3. The stencils, tetrahedron by tetrahedron: one with no negative vertex is kept whole (one
 //!    with every vertex on the surface only if its centroid is positive, and dropped if it is
 //!    flat), one with a positive and a negative vertex is filled by `stencil`.
-//! 4. The label bit of the pass on every face of a kept tetrahedron whose three vertices lie on
-//!    the surface (a vertex of value zero or a cut point): the stencils' surface polygons, and
-//!    the faces which the warping put on the surface in a tetrahedron kept whole.
+//! 4. The label bit of the pass on every boundary face of the kept tetrahedra whose three
+//!    vertices lie on the surface (a vertex of value zero or a cut point): the stencils' surface
+//!    polygons, and the faces which the warping put on the surface in a tetrahedron kept whole.
 //! 5. The vertices used, in the order of their ids (the mesh's, the cut points', the Steiner
 //!    points'), renumbered.
 //!
@@ -29,7 +29,7 @@ use super::crease::{self, Labels, Pinned};
 use super::cut::{Cut, CutCounts, CutFunction, CutMethod};
 use super::lattice::black;
 use super::stencil::{Output, Points, stencil};
-use super::{Label, P3, StuffReport, Work, dist, orient};
+use super::{Label, P3, StuffReport, Work, dist, face_key, orient};
 use crate::MesherError;
 use crate::tetra::centroid;
 
@@ -358,10 +358,12 @@ pub(super) fn stuff_pass(
             }
         }
     }
-    // Every face of a kept tetrahedron whose three vertices lie on the surface carries the pass's
-    // bit: the stencils' surface polygons, and the faces the warping put on the surface, which a
-    // whole tetrahedron keeps with its old labels. A later pass reads from the bits which surfaces
-    // a vertex and an edge lie on (`crease::Labels`).
+    // Every boundary face of the kept tetrahedra whose three vertices lie on the surface carries
+    // the pass's bit: the stencils' surface polygons, and the faces the warping put on the
+    // surface, which a whole tetrahedron keeps with its old labels. A later pass reads from the
+    // bits of the boundary faces which surfaces a vertex and an edge lie on (`crease::Labels`).
+    // Whether a face is on the surface depends on its vertices alone, so a face of two kept
+    // tetrahedra is a candidate twice: those once are the boundary faces.
     let on_surface = |v: u32| {
         let v = v as usize;
         if v < count {
@@ -370,11 +372,20 @@ pub(super) fn stuff_pass(
             v < count + cuts.len()
         }
     };
-    for (t, l) in out.tets.iter().zip(&mut out.labels) {
-        for (i, bits) in l.iter_mut().enumerate() {
+    let mut candidates: Vec<([u32; 3], usize, usize)> = Vec::new();
+    for (k, t) in out.tets.iter().enumerate() {
+        for i in 0..4 {
             if (0..4).filter(|&j| j != i).all(|j| on_surface(t[j])) {
-                *bits |= pass.label;
+                candidates.push((face_key(*t, i), k, i));
             }
+        }
+    }
+    candidates.sort_unstable();
+    for (j, &(f, k, i)) in candidates.iter().enumerate() {
+        let shared =
+            (j > 0 && candidates[j - 1].0 == f) || candidates.get(j + 1).is_some_and(|c| c.0 == f);
+        if !shared {
+            out.labels[k][i] |= pass.label;
         }
     }
     let steiner = points.steiner;

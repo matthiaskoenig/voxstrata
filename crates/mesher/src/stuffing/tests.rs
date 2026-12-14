@@ -584,11 +584,23 @@ fn a_face_warped_onto_the_surface_carries_the_pass_label() {
     }
     faces.sort_unstable();
     let on_cylinder = |v: u32| (domain.level_sets[0].value)(work.x[v as usize]).abs() <= 1e-9;
-    let (mut checked, mut missing) = (0, Vec::new());
+    let (mut checked, mut missing, mut inside) = (0, Vec::new(), 0);
     for (j, f) in faces.iter().enumerate() {
         let alone =
             (j == 0 || faces[j - 1].0 != f.0) && (j + 1 == faces.len() || faces[j + 1].0 != f.0);
-        if !alone || !f.0.iter().all(|&v| on_cylinder(v)) {
+        if !f.0.iter().all(|&v| on_cylinder(v)) {
+            continue;
+        }
+        if !alone {
+            // A face inside the mesh, a chord across it, is on no surface: no bit (the labels
+            // are those of the boundary faces).
+            assert_eq!(
+                work.labels[f.1][f.2] & bit,
+                0,
+                "{:?}",
+                f.0.map(|v| work.x[v as usize])
+            );
+            inside += 1;
             continue;
         }
         checked += 1;
@@ -597,6 +609,9 @@ fn a_face_warped_onto_the_surface_carries_the_pass_label() {
         }
     }
     assert!(checked > 0);
+    eprintln!(
+        "{checked} boundary faces and {inside} inner faces with every vertex on the cylinder"
+    );
     assert!(
         missing.is_empty(),
         "{} of {checked} boundary faces on the cylinder have no label bit of its pass, the \
