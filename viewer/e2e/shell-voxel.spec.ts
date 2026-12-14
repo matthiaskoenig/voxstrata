@@ -27,6 +27,7 @@ import { serve, type Served } from '../scripts/serve'
 import { colormaps, sampleColormap, tableStep } from '../src/gpu/colormap'
 import { View } from '../src/gpu/view'
 import { fromPicture, planeBounds, toPicture, type Box3 } from '../src/slice/plane'
+import { DOUBLE_MS } from '../src/ui/view3d'
 import type { Provenance } from '../voxel/store/meta'
 
 /** The value of every image of the fixture: exact in float32 for its small integers. */
@@ -1235,10 +1236,24 @@ test('a_double_tap_in_3d_keeps_the_highlight_of_a_tapped_marker', async ({ brows
     await expect(pinMarker(page, 1)).not.toHaveClass(/\bbehind\b/)
     await page.touchscreen.tap(...(await at([1000, 100, 80])))
     await expect(entry).toHaveClass(/highlighted/)
-    const elsewhere = await at([300, 500, 80])
-    await page.touchscreen.tap(...elsewhere)
-    await page.touchscreen.tap(...elsewhere)
-    await page.waitForTimeout(600)
+    // the double tap sent at once, its taps 100 ms apart by their time stamps: two taps of
+    // page.touchscreen each wait for the page, which a frame on SwiftShader under load held past
+    // DOUBLE_MS, so that they made two single taps
+    const [x, y] = await at([300, 500, 80])
+    const cdp = await context.newCDPSession(page)
+    const start = Date.now() / 1000
+    type Touch = 'touchStart' | 'touchEnd'
+    const touch = (type: Touch, s: number, points: { x: number; y: number }[]) =>
+      cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points, timestamp: start + s })
+    await Promise.all([
+      touch('touchStart', 0, [{ x, y }]),
+      touch('touchEnd', 0.02, []),
+      touch('touchStart', 0.1, [{ x, y }]),
+      touch('touchEnd', 0.12, []),
+    ])
+    await cdp.detach()
+    // past when a single tap's pin would have come, with a margin for its pick
+    await page.waitForTimeout(DOUBLE_MS + 300)
     await expect(entry).toHaveClass(/highlighted/)
     await expect(page.locator('.pin-marker')).toHaveCount(1)
     // the double tap fitted the view: where the point is now

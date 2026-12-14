@@ -165,6 +165,13 @@ export function scene3d(plane: SlicePlane, clip: boolean, side: Side): string {
   return clip ? `3d:${formatSlice(plane)}:${side}` : '3d:off'
 }
 
+/**
+ * A second click or tap within this (ms) and this near (CSS px) makes a double one in a 3D view,
+ * of a mesh or a voxel store: it fits the view and pins nothing.
+ */
+export const DOUBLE_MS = 300
+export const DOUBLE_SLOP = { mouse: 6, touch: 24 }
+
 /** A point of the surface read under the pointer, and how it was seen. */
 export interface Picked {
   um: Vec3

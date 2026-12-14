@@ -36,6 +36,7 @@ import type { OrbitLink } from './orbit-link'
 import { lookBehind } from './marker-looks'
 import { pinKey, type Pin } from './pins'
 import { throttle } from './throttle'
+import { DOUBLE_MS, DOUBLE_SLOP } from './view3d'
 import type { Marker, PanelModel } from './types'
 import type { VoxelShell } from './voxel-shell'
 import ViewMarkers from './ViewMarkers.vue'
@@ -121,9 +122,6 @@ const MARKER_TOUCH = 20
 const BEHIND_PX = 8
 /** The markers' look behind what the view shows follows a changing view this often, ms. */
 const BEHIND_MS = 200
-/** A second click within this (ms) and this near (CSS px) is a double click: it fits, pins none. */
-const DOUBLE_MS = 300
-const DOUBLE_SLOP = { mouse: 6, touch: 24 }
 /** Behind what the 3D view shows, by the key of the point (`pinKey`): the last look at each. */
 let behind = new Map<string, boolean>()
 /** What the markers were placed for last (the view, the canvas, the points), in a word. */
