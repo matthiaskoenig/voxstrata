@@ -47,8 +47,8 @@ switching", amended again 2026-12-14), on all four meshes:
   10 of the 20 rows (all five of the vessels, 0.61 to 0.96 times it) and at most 1.061 times it
   on the others (the polygons at 2: 70 against 66). The owned imbalance of ours is within 0.03
   of PT-Scotch's largest on every row but the 3D lobule at 32 (1.331 against 1.218 to 1.266).
-  Our partitioning takes 24 to 47 times PT-Scotch's time on the 3D meshes (5 to 46 s against
-  0.2 to 1.4 s), the target of 3 times missed on every row.
+  Our partitioning takes 24 to 49 times PT-Scotch's time on the 3D meshes (5 to 48 s against
+  0.2 to 1.5 s), the target of 3 times missed on every row.
 - **The gate's timings ran against an optimized PETSc.** The earlier rounds measured against the
   debug build, whose checks in the distribution dominate their `s` columns and part of their short
   runs (see "Machine and commit").
@@ -223,8 +223,9 @@ Ours are the same in both builds (our partitioner is deterministic and reads onl
 
 ### Partition time
 
-The partition alone on process 0, seconds, against the opt PETSc. Not gated; the target of the
-plan, at most 3 times PT-Scotch's, is missed on every row:
+The partition alone on process 0, seconds, against the opt PETSc, at commit `e2d40d74` (at 8 and
+32 processes again after the review's change in "Review fixes" below). Not gated; the target of
+the plan, at most 3 times PT-Scotch's, is missed on every row:
 
 | Mesh | ours | PT-Scotch | ours / PT-Scotch |
 |---|---|---|---|
@@ -238,6 +239,52 @@ With the opt PETSc PT-Scotch partitions about twice as fast as in Task 4c (the 3
 Task 4c's time (the 3D lobule 7.2 to 22.8 s there, the vessels 15.1 to 50.9 s), with every FM
 pass run to its end. On the vessels it is the most of the `s` column: from 13 s at 2 processes
 to 48 s at 32, against 2 to 3 s for PT-Scotch.
+
+### Review fixes
+
+The review of Tasks 4 to 4e changed the FM's search for the first move that fits the room
+(commit `83de375d`). It walked a side's boundary vertices in order of gain and passed over every
+one too heavy for the room; near a side's bound on a coarse level the room is often one cell,
+and with every pass run to its end that can cost the moves times the boundary. Now each side
+keeps one set per weight class (`floor(log2(weight))`), and the search passes over too heavy
+vertices of the class of the room only. It finds the same vertex, so every partition is
+unchanged bit for bit (the pins, and the halo, cut and imbalances of the rows below).
+
+Entries passed over, the vessels at 8 parts (our partition alone, one process, scratch counters):
+
+| | moves | entries passed over | the most in one pass |
+|---|---:|---:|---:|
+| one set per side (before) | 45,951,523 | 202,440,203 (111,506,764 at a room of one cell) | 3,623,382 (75,680 vertices) |
+| one set per weight class | 45,951,523 | 8,507,646 (none at a room of one cell) | 65,879 (9,827 vertices) |
+
+The time does not drop: the passed-over entries were cheap steps through a set, and the sets per
+class cost more than they save at these sizes. The partition alone, alternating the two builds
+twice on one process (seconds): the vessels 27.2 to 27.3 before and 28.0 to 28.9 after at 8
+parts, 40.7 to 41.3 and 42.0 to 43.1 at 32; the 3D lobule 11.9 to 12.5 and 12.2 to 12.6 at 8,
+18.4 to 19.5 and 19.1 to 19.6 at 32. The change bounds the worst case for larger meshes at 2 to
+4 % now. (A variant which also kept the first entry of each class beside it was slower still,
+up to 5 %.)
+
+The partition times of `partition_compare` at 8 and 32 processes again, the final code, the opt
+PETSc (`partition s`, seconds; the polygons ran at a load of 50):
+
+| Mesh | P | ours, before | ours, after | PT-Scotch | ours / PT-Scotch |
+|---|---:|---:|---:|---:|---:|
+| 2D lobule | 8 | 0.08 | 0.09 | 0.01 | 8 |
+| 2D lobule | 32 | 0.13 | 0.14 | 0.02 | 6 |
+| 3D lobule | 8 | 13.38 | 12.48 | 0.44 | 28 |
+| 3D lobule | 32 | 20.80 | 21.89 | 0.78 | 28 |
+| vessels | 8 | 27.38 | 28.41 | 0.58 | 49 |
+| vessels | 32 | 45.70 | 48.23 | 1.49 | 32 |
+| polygons | 8 | 0.23 | 0.25 | 0.02 | 13 |
+| polygons | 32 | 0.32 | 0.34 | 0.04 | 8 |
+
+A follow-up for liver-scale meshes, not done here: the graph of a set's cells (level 0 of the
+coarsening) holds a copy of the cells' centroids (24 bytes per cell in 3D) and an edge weight
+of one per edge (about 16 bytes per cell), both duplicates of what the input already says.
+Dropping them needs level 0 to read the input's centroids through the set and the edges
+without weights, a change to the graph type and its hot loops, so it waits for a measurement at
+that scale.
 
 ### Short runs at 8 processes
 

@@ -119,7 +119,7 @@ are not part of CI.
   of a short run at 8 processes is 0.98 to 1.05 times PT-Scotch's (the vessels 1.048, within
   the 14 % spread of PT-Scotch's own runs), and every part holds within 1 % of the mean. The
   halo and the imbalances are reported (the halo at most 1.06 times PT-Scotch's largest of 5
-  random states); our partitioning takes 24 to 47 times PT-Scotch's time on the 3D meshes. The
+  random states); our partitioning takes 24 to 49 times PT-Scotch's time on the 3D meshes. The
   switch lands. The timings of the final round ran against an optimized PETSc; the earlier
   rounds' distribution times measure the debug build's checks.
 
