@@ -728,8 +728,16 @@ for (const [name, store] of [
       })
       const stats = await page.evaluate(() => window.voxelEngine?.stats()?.picks)
       const picked = (stats?.run ?? 0) - before
+      const longText = long.map((ms) => ms.toFixed(0)).join(' ') || 'none'
       console.log(
-        `turning, 4 panels (${name}; ${adapter ?? 'no adapter'}): ${median(still).toFixed(1)} ms without the pointer, ${median(moving).toFixed(1)} ms with it moving (median of ${String(moving.length)} frames; ${String(picked)} picks in them, ${String(before - picksBefore)} in the warm-up, at most ${String(stats?.most)} at once; long frames of the page ${long.map((ms) => ms.toFixed(0)).join(' ') || 'none'})`,
+        [
+          `turning, 4 panels (${name}; ${adapter ?? 'no adapter'}):`,
+          `${median(still).toFixed(1)} ms without the pointer,`,
+          `${median(moving).toFixed(1)} ms with it moving`,
+          `(median of ${String(moving.length)} frames; ${String(picked)} picks in them,`,
+          `${String(before - picksBefore)} in the warm-up, at most ${String(stats?.most)} at once;`,
+          `long frames of the page ${longText})`,
+        ].join(' '),
       )
       // the probe picked under the pointer while the view turned, one at a time
       expect(picked).toBeGreaterThan(10)
@@ -858,10 +866,11 @@ for (const [name, store] of [
           lines.map((line) => (line.getAttribute('data-values') ?? '').split(',').length),
         )
         expect(lengths).toEqual(lengths.map(() => grid.times.length))
+        const whole = Date.now() - coursesFrom
+        const level = await page.locator('.course-level').innerText()
         console.log(
-          `courses of 2 points in 4 panels while playing (${name}, ${scene.name}): whole after ${String(
-            Date.now() - coursesFrom,
-          )} ms at most, ${await page.locator('.course-level').innerText()}`,
+          `courses of 2 points in 4 panels while playing (${name}, ${scene.name}): ` +
+            `whole after ${String(whole)} ms at most, ${level}`,
         )
         expect(errors).toEqual([])
         await page.close()

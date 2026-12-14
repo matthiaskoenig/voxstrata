@@ -2,10 +2,11 @@
 // viewer's stores with the metadata the page read (none read again: only the metadata of an array
 // it reads a chunk of), reads the bricks it is asked for (the chunk's bytes, zstd, float32) and
 // hands each back without a copy, so the main thread never decodes; or, asked for a few voxels of
-// a brick (a time course's points), only their values, the brick kept for the next read. The page gives the bricks'
-// buffers back once it has uploaded them (`recycle`), and the worker reads the next bricks into
-// them: the page makes no garbage of 1 MiB a brick, which made its collector run every few frames
-// while playing. A buffer it does not hand on (an absent chunk, an aborted or failed read) it keeps.
+// a brick (a time course's points), only their values, keeping the buffer it read the brick into
+// for the next brick. The page gives the bricks' buffers back once it has uploaded them
+// (`recycle`), and the worker reads the next bricks into them: the page makes no garbage of 1 MiB
+// a brick, which made its collector run every few frames while playing. A buffer it does not hand
+// on (an absent chunk, an aborted or failed read) it keeps.
 import { imageOf, type VoxelMeta } from '../store/meta'
 import { openVoxelStore, type OpenOptions, type VoxelStore } from '../store/open'
 
@@ -93,7 +94,7 @@ export function decoder(
       else if (request.at) {
         const values = Float64Array.from(request.at, (i) => data[i] ?? NaN)
         post({ id: request.id, values }, [values.buffer])
-        // the brick read into stays here, for the next read; one made anew too
+        // the buffer read into stays here, for the next brick; one made anew too
         if (data !== into) keep(data)
       } else {
         handed = data === into

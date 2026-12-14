@@ -27,8 +27,9 @@ import type { SourceCaps, StoreLocation, VoxelSource } from './types'
  */
 export const COURSE_READS = 2048
 /**
- * The times a source's courses read at once, all panels together: the probe shares their decoding
- * workers, and a read of its waits behind these few at most.
+ * The times a source's courses read at once, all panels together. The probe shares their decoding
+ * workers: a read of its may wait behind the bricks of these times, each time's read of every
+ * distinct brick of the points at once (with 8 points in distinct bricks, 32 bricks).
  */
 export const COURSE_IN_FLIGHT = 4
 

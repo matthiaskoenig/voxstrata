@@ -18,9 +18,9 @@
   points of the surface under the pointer (of a voxel store's volume with none there, where the
   ray enters its grid). A point is pinned only on the result: on its mesh, or within the box of a
   voxel store's grid (pins.ts `pointOnSource`). The time of `time` (s, as the URL holds it:
-  `900`) is the output time nearest it, shown once it is written; without one a mesh opens at its first
-  time, a voxel store where its first image shows the most. Playback is one for both kinds
-  (shell-playback.ts), at the session's speed and loop. A result with a perfusion offers its
+  `900`) is the output time nearest it, shown once it is written; without one a mesh opens at
+  its first time, a voxel store where its first image shows the most. Playback is one for both
+  kinds (shell-playback.ts), at the session's speed and loop. A result with a perfusion offers its
   steady pressure as a variable (the same at every time: the time bar does not change it), and the
   probe shows the perfusion at its point; a result with fixed properties offers each as a variable
   the same way (properties.ts). A result with vessel trees shows them in the 3D view as tubes (the
@@ -1218,7 +1218,7 @@ follow(
 )
 /**
  * What went wrong, over the canvases: loading values, looking for new times, the slide, the
- * voxel engine (its bricks, its GPU).
+ * voxel engine (its bricks, its GPU), a voxel store's time courses.
  */
 const stageErrors = computed(() => {
   const tileError = meshShell?.tileError.value

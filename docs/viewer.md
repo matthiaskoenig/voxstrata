@@ -173,17 +173,22 @@ point of its plane under the cursor, in the 3D view the point the click picks; a
 grid's box is refused, "The pinned point is off the grid." Within the box every point is the
 grid's, also where the store holds no value (the probe says "no value" there). The time courses
 of the points are read from the store as the probe's values are, a brick per time and distinct
-brick of the points, none kept, the times nearest the one shown first, four times at once for all
-panels; the plot says "Loading 1 of 3 times" while they arrive. A course load (the points pinned,
-over every variable shown with a time course) reads at most 2048 chunks (`COURSE_READS`): all
-points at one level, the finest written at every written time whose reads (the times written,
-times the distinct bricks of the points at that level, summed over the variables) fit, else the
-coarsest; under the plot "Values from level 1" names it. Many points or variables, or a long run,
-so fall back to a coarser level. Values are "no value" (a gap in the line) where the store holds
-none, at an absent brick and at a time the image is not written at. A new point, variable or
-written time reads the times some point lacks (a store being written its new times only), the
-lines read before staying when the level stays. The cutaway, the Lines bar, edges and tags of a
-voxel store come to that shell in turn; until then the voxel page below has them.
+brick of the points, none kept. Four times are read at once for all panels together, the times
+nearest the one shown first whichever panel they are of, so that every lane fills around the time
+shown before any lane's far times; the plot says "Loading 1 of 3 times" while they arrive,
+counting a time once every lane has it. A course load (the points pinned, over every variable
+shown with a time course) has a budget of 2048 chunk reads (`COURSE_READS`): all points at one
+level, the finest written at every written time whose reads (the times written, times the
+distinct bricks of the points at that level, summed over the variables) fit the budget, else the
+coarsest, which may read more; under the plot "Values from level 1" names it. Many points or
+variables, or a long run, so fall back to a coarser level. Values are "no value" (a gap in the
+line) where the store holds none, at an absent brick and at a time the image is not written at.
+A new point reads its own times alone, a store being written every point's new times; the lines
+read before stay while the level stays, and a new level reads them all again. A read which fails
+ends its course load: the lines stay as far as they came, the failure is said over the views
+("The time course of ged could not be read: ...") and the plot names no level. The cutaway, the
+Lines bar, edges and tags of a voxel store come to that shell in turn; until then the voxel page
+below has them.
 
 [The voxel viewer](viewer/voxel/index.html) (`viewer/voxel/`, its page `viewer/voxel.html`, the
 element `<voxstrata-voxel-viewer>`) shows the `result/5` stores of the voxel engine

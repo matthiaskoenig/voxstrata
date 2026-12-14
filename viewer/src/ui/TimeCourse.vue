@@ -2,10 +2,10 @@
   The time courses of the pinned points: each panel's variable at every written time, in a lane of
   its own (its own values and units) over the one time axis, a line per point in the point's
   colour, as an SVG plot drawn at the size it is shown (no scaled text), with the time shown marked
-  across the lanes; each line says its values (`data-values`). Under it the loading of the courses,
-  once loaded (of a voxel store) the level they are read at. Below it the legend of the points: each with
-  its number, where it is and a button which removes it. A line or an entry hovered (an entry's
-  button focused) highlights its point everywhere.
+  across the lanes; each line says its values (`data-values`). Under it the loading of the
+  courses, once loaded (of a voxel store) the level they are read at. Below it the legend of the
+  points: each with its number, where it is and a button which removes it. A line or an entry
+  hovered (an entry's button focused) highlights its point everywhere.
 -->
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
@@ -86,7 +86,7 @@ const levelHint = computed(() =>
   props.level === 0
     ? 'The values of the finest level of the store'
     : `The values of level ${String(props.level)} of the store: the finest level written at ` +
-      "every time whose reads stay within the time courses' budget",
+      "every time whose reads fit the time courses' budget, else the coarsest",
 )
 /** The plot is drawn (else its note). */
 const drawn = ref(false)

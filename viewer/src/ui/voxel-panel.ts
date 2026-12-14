@@ -1,11 +1,11 @@
 // A view panel of a voxel store: one variable (an image of the store) with its colormap and range,
 // what its canvas shows (VoxelView.vue reports it once the voxel engine has drawn it whole), the
-// probe and the time courses of the pinned points. The probe's value is the store's at the probe's point at
-// the time shown, of the finest level written then (the source's `valueAt`, from the bricks on the
-// host): each new point or time aborts the read before it; a new time drops the value shown at
-// once, a new point, or the store growing, keeps it until the next arrives (of the same time,
-// naming its level). None off the grid, NaN where the store holds no value. Its range needs no
-// read: "Auto, this time" is the stored range of the finest level written at every time, at the
+// probe and the time courses of the pinned points. The probe's value is the store's at the probe's
+// point at the time shown, of the finest level written then (the source's `valueAt`, from the
+// bricks on the host): each new point or time aborts the read before it; a new time drops the value
+// shown at once, a new point, or the store growing, keeps it until the next arrives (of the same
+// time, naming its level). None off the grid, NaN where the store holds no value. Its range needs
+// no read: "Auto, this time" is the stored range of the finest level written at every time, at the
 // time shown, and "Auto, all times" their union (the source's `extent`, from the store's metadata);
 // a store still being written widens it as its times arrive. A low end of a single voxel's few
 // molecules (six decades and more below the high end) reads as the zero it is. Its scale is linear
