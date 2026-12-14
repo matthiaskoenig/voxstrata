@@ -600,7 +600,7 @@ fn select_partitioner(petsc: &Petsc, dm: &Dm, dim: usize) -> Result<String, Mesh
 /// The part of each local cell of `dm` (of dimension `dim`) for `parts` processes, by our
 /// partitioner ([`PARTITIONER`]): the partition process 0 computes for [`Mesh::from_dm`], from
 /// the dual graph of the cells and their centroids. Public so that the time of this step can be
-/// measured alone (`examples/partition_compare.rs`). Not collective, but needs the local
+/// measured alone (`examples/partition_report.rs`). Not collective, but needs the local
 /// coordinates set up ([`Dm::set_up_local_coordinates`]).
 ///
 /// Errors: [`MeshError::Partition`] if the partitioner refuses the cells, or a dimension other

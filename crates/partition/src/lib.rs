@@ -86,8 +86,9 @@ mod kway;
 
 use std::fmt;
 
-/// The default balance bound, the imbalance of 1 % PT-Scotch runs at under PETSc: no part holds
-/// more than `ceil(1.01 * cells / parts)` cells.
+/// The default balance bound, an imbalance of 1 %: no part holds more than
+/// `ceil(1.01 * cells / parts)` cells (the bound of the graph partitioner PETSc used before,
+/// `docs/results/2026-12-13-own-partitioner.md`).
 pub const DEFAULT_BALANCE: f64 = 1.01;
 
 /// The partitioner's name, recorded as the run summary's `partition.partitioner`.

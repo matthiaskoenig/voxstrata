@@ -144,7 +144,7 @@ fn the_name_is_recorded_as_voxstrata_multilevel() {
     assert_eq!(NAME, "voxstrata-multilevel");
 }
 
-/// The default balance is PT-Scotch's under PETSc, 1 %, and holds on a hex grid in 7 parts.
+/// The default balance is 1 %, and holds on a hex grid in 7 parts.
 #[test]
 fn default_balance_is_one_percent() {
     assert_eq!(DEFAULT_BALANCE, 1.01);
