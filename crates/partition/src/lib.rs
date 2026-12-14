@@ -116,7 +116,14 @@ impl fmt::Display for PartitionError {
         match self {
             PartitionError::NoParts => write!(f, "no parts: a partition needs at least one"),
             PartitionError::TooManyParts { parts, cells } => {
-                write!(f, "{parts} parts for {cells} cells: a part would be empty")
+                let cells = match cells {
+                    1 => "1 cell is".to_string(),
+                    _ => format!("{cells} cells are"),
+                };
+                write!(
+                    f,
+                    "{cells} too few for {parts} parts (one per process): a part would be empty"
+                )
             }
             PartitionError::LengthMismatch { centroids, cells } => {
                 write!(f, "{centroids} centroids for a graph of {cells} cells")

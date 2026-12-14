@@ -490,7 +490,10 @@ fn more_processes_than_cells_refused() {
     assert!(e.is_collective());
     assert_eq!(
         e.to_string(),
-        format!("cannot partition the mesh: {size} parts for 1 cells: a part would be empty")
+        format!(
+            "cannot partition the mesh: 1 cell is too few for {size} parts (one per process): a \
+             part would be empty"
+        )
     );
 }
 

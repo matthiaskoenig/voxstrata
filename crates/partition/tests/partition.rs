@@ -255,6 +255,16 @@ fn too_many_parts_refused() {
         matches!(err, PartitionError::TooManyParts { parts: 6, cells: 5 }),
         "{err:?}"
     );
+    assert_eq!(
+        err.to_string(),
+        "5 cells are too few for 6 parts (one per process): a part would be empty"
+    );
+    let one = Csr::from_edges(1, &[]).unwrap();
+    let err = partition(&[[0.0]], &one, 2, DEFAULT_BALANCE).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "1 cell is too few for 2 parts (one per process): a part would be empty"
+    );
 }
 
 #[test]
