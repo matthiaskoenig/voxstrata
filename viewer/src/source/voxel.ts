@@ -399,7 +399,8 @@ export async function openVoxelSource(
       if (closed) return { level }
       const cache = bricksOf()
       const property = meta.properties.some((p) => p.name === image)
-      const times = nearestFirst(written, options.near ?? 0)
+      const asked = options.times && new Set(options.times)
+      const times = nearestFirst(written, options.near ?? 0).filter((t) => asked?.has(t) ?? true)
       if (property) {
         // the same at every time: read once
         const values = await courseSlot(

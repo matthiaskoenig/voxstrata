@@ -181,9 +181,9 @@ times the distinct bricks of the points at that level, summed over the variables
 coarsest; under the plot "Values from level 1" names it. Many points or variables, or a long run,
 so fall back to a coarser level. Values are "no value" (a gap in the line) where the store holds
 none, at an absent brick and at a time the image is not written at. A new point, variable or
-written time loads the courses again, the lines read before staying while it does when the level
-stays. The cutaway, the Lines bar, edges and tags of a voxel store come to that shell in turn;
-until then the voxel page below has them.
+written time reads the times some point lacks (a store being written its new times only), the
+lines read before staying when the level stays. The cutaway, the Lines bar, edges and tags of a
+voxel store come to that shell in turn; until then the voxel page below has them.
 
 [The voxel viewer](viewer/voxel/index.html) (`viewer/voxel/`, its page `viewer/voxel.html`, the
 element `<voxstrata-voxel-viewer>`) shows the `result/5` stores of the voxel engine

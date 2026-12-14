@@ -7,9 +7,11 @@ import { join } from 'node:path'
 import FileSystemStore from '@zarrita/storage/fs'
 import { describe, expect, test, vi } from 'vitest'
 import { ref } from 'vue'
-import { fixtureVoxel } from '../scripts/fixture-voxel'
+import { fixtureVoxel, type VoxelFixture } from '../scripts/fixture-voxel'
+import { serve } from '../scripts/serve'
 import { openVoxelSource } from '../src/source/voxel'
 import { createVoxelPanel } from '../src/ui/voxel-panel'
+import { workers, type Read } from './decode-workers'
 import { DEFAULT_BUDGET, HELD_IN_PART, panelSentences, parseBudget } from '../src/ui/voxel-shell'
 import {
   provenanceOf,
@@ -651,6 +653,57 @@ describe('the panel of a voxel store', () => {
       expect(panel.range).toEqual([1101, 1101 + 49])
       panel.dispose()
     } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('a_store_growing_reads_only_the_new_time_of_each_course', async () => {
+    // a store the engine is writing, ged at its first `times` times; one point pinned
+    const value = (level: number, t: number, x: number, y: number, z: number): number =>
+      1 + level * 1000 + t * 100 + x + 3 * y + 7 * z
+    const writing = (times: number): VoxelFixture => ({
+      grid: { minUm: [0, 0, 0], voxelUm: 10, dims: [16, 16, 8] },
+      times: [0, 60, 120],
+      fields: [{ name: 'ged', levels: 2, value, written: (_level, t) => t < times }],
+    })
+    const dir = await mkdtemp(join(tmpdir(), 'voxstrata-voxel-course-'))
+    const server = await serve(dir)
+    try {
+      await fixtureVoxel(join(dir, 'writing.zarr'), writing(2))
+      const reads: Read[] = []
+      const source = await openVoxelSource(`${server.url}writing.zarr`, {
+        workers: workers(reads),
+      })
+      const panel = createVoxelPanel('field:ged', {
+        source,
+        t: ref(1),
+        scales: {},
+        sample: () => undefined,
+        slice: ref('z:40'),
+        ready: () => false,
+        probe: ref(),
+        pins: ref([{ n: 1, um: [125, 35, 45] }]),
+        courseKeys: () => ['field:ged'],
+      })
+      const line = () => panel.courses['1@125,35,45']?.map((p) => p.value)
+      // voxel (12, 3, 4) of level 0
+      await vi.waitFor(() => {
+        expect(line()).toEqual([50, 150])
+        expect(panel.courseProgress).toBeUndefined()
+      })
+      expect(reads.map((r) => r.t).sort()).toEqual([0, 1])
+      // the engine writes t 2: its brick alone is read, the line grows by it
+      await fixtureVoxel(join(dir, 'writing.zarr'), writing(3))
+      await source.refresh()
+      await vi.waitFor(() => {
+        expect(line()).toEqual([50, 150, 250])
+        expect(panel.courseProgress).toBeUndefined()
+      })
+      expect(reads.map((r) => r.t).sort()).toEqual([0, 1, 2])
+      panel.dispose()
+      source.close()
+    } finally {
+      await server.close()
       await rm(dir, { recursive: true, force: true })
     }
   })

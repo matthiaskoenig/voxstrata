@@ -335,7 +335,7 @@ export interface VoxelSource extends SourceBase {
   ): Promise<{ value: number; level: number } | undefined>
   /**
    * The time course of the variable `key` at `points` (um): its values at every output time
-   * written, each time handed to `onTime` as it arrives (a value per point: NaN off the grid, where
+   * written (or those of `options.times`), each time handed to `onTime` as it arrives (a value per point: NaN off the grid, where
    * the store holds none, and at a time the image is not written at), the times nearest `near`
    * first. One level for all times, `courseLevel`'s over the variables `keys` (default `key`
    * alone: what one course load of the page reads); one brick read per time and distinct brick,
@@ -360,6 +360,12 @@ export interface CourseOptions {
   keys?: string[]
   /** The budget of chunk reads (default `COURSE_READS`). */
   reads?: number
+  /**
+   * The time indices to read (default every time written): those the caller does not hold yet at
+   * the level of the course, so that a store which grows reads its new times alone. The level is
+   * that of every time written all the same.
+   */
+  times?: readonly number[]
 }
 
 /** What the viewer draws: a result on a mesh or a voxel store. */

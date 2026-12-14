@@ -247,9 +247,9 @@ function panelState(key: string, ctx: VoxelPanelContext) {
   const offProbe = source.on('change', probe)
 
   // the time courses of the pinned points: the source's course of all of them at one level, read
-  // anew as the points, the variables of the course load or the times written change. A point's
-  // values read before stay while the next course reads them again, where the level stays: its
-  // line stays whole while a new point's grows. A line grows as its times arrive (shown at most
+  // as the points, the variables of the course load or the times written change, of the times
+  // some point lacks only, where the level stays (a store which grows reads its new times, a new
+  // point its own times; a line already whole stays so). A line grows as its times arrive (shown at most
   // every COURSE_MS), the times nearest the one shown first. A steady variable has none
   const courses = shallowRef<Record<string, CoursePoint[]>>({})
   const courseProgress = ref<[number, number]>()
@@ -306,13 +306,12 @@ function panelState(key: string, ctx: VoxelPanelContext) {
     }
     samples = kept
     courseLevel.value = level
-    /** Whether every time of point `p` is known. */
-    const whole = (p: Pin): boolean => {
-      const values = samples.get(pinKey(p)) ?? []
-      for (let k = 0; k < w; k++) if (values[k] === undefined) return false
-      return true
+    // the times some point lacks: a new point's every time, a store which grew its new times
+    const lacking: number[] = []
+    for (let k = 0; k < w; k++) {
+      if (pins.some((p) => samples.get(pinKey(p))?.[k] === undefined)) lacking.push(k)
     }
-    if (pins.every(whole)) {
+    if (lacking.length === 0) {
       // every point's values there (a point removed): nothing to read
       publishCourses()
       return
@@ -341,7 +340,7 @@ function panelState(key: string, ctx: VoxelPanelContext) {
           publishSoon()
         },
         mine.signal,
-        { near: t.value, keys },
+        { near: t.value, keys, times: lacking },
       )
       // a read which failed leaves the lines as far as they came: no more loading said
       .then(done, (error: unknown) => {
