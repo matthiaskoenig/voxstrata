@@ -152,6 +152,18 @@ test.beforeAll(async () => {
     fields: deep.fields.map((f) => ({ ...f, levels: 3 })),
     properties: (deep.properties ?? []).map((f) => ({ ...f, levels: 3 })),
   })
+  // 120 times on a small grid: courses whose points lie closer than the pointer's targets
+  await fixtureVoxel(join(dir, 'many.zarr'), {
+    grid: { minUm: [0, 0, 0], voxelUm: 10, dims: [16, 16, 4] },
+    times: Array.from({ length: 120 }, (_, t) => 10 * t),
+    fields: [{ name: 'ged', levels: 1, value, units: 'mM' }],
+    // the totals of the run, as the engine writes them (a store without them asks in vain)
+    totals: {
+      time: [0, 1190],
+      series: { 'ged.amount.blood': [0, 1e12] },
+      units: { 'ged.amount.blood': 'mM um^3' },
+    },
+  })
   // a dose: nothing at the first time, the most at the third, less after it
   const dose = fixture(small)
   const peak = [0, 2, 5, 1]
@@ -1055,6 +1067,31 @@ test('a_click_in_3d_pins_the_point_under_it_and_a_point_within_hides', async ({ 
   await expect(pinMarker(page, 1)).toHaveClass(/\bbehind\b/)
   // the engine never ran more than one pick at once, the markers' looks with the probe's
   expect(await page.evaluate(() => window.voxelEngine?.stats()?.picks.most)).toBe(1)
+})
+
+test('a_course_of_many_times_has_one_target_for_the_pointer', async ({ page }) => {
+  // 120 points in the plot's width: the point nearest the pointer is the one target, with its
+  // words; no element per point (thousands, made anew with each line's growth)
+  await open(page, '&slice=z:15&time=600&pins=55,45,15', 'field:ged@60', 'many.zarr')
+  const line = page.locator('.course .line[data-pin="1"]')
+  await expect
+    .poll(async () => (await line.getAttribute('data-values'))?.split(',').length)
+    .toBe(120)
+  await expect(page.locator('.course .point')).toHaveCount(0)
+  // the point of the time shown, marked: the pointer on it
+  const current = line.locator('.current')
+  await expect(current).toHaveAttribute('data-t', '60')
+  const box = await current.boundingBox()
+  if (!box) throw new Error('no point of the time shown')
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  const target = page.locator('.course .point.target')
+  await expect(target).toHaveAttribute('data-t', '60')
+  // voxel (5, 4, 1) at t 60
+  await expect(target).toHaveAttribute('data-value', String(value(0, 60, 5, 4, 1)))
+  await expect(target.locator('title')).toHaveText(/^Point 1, ged at /)
+  await expect(page.locator('.pin-entry[data-pin="1"]')).toHaveClass(/highlighted/)
+  await page.mouse.move(0, 0)
+  await expect(target).toHaveCount(0)
 })
 
 test('a_double_tap_in_3d_keeps_the_highlight_of_a_tapped_marker', async ({ browser }) => {
