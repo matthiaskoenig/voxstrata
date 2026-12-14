@@ -70,11 +70,6 @@ fetch https://gitlab.com/petsc/petsc.git "$PETSC_VERSION" "$SRC/petsc"
 fetch https://github.com/CEED/libCEED.git "$LIBCEED_VERSION" "$SRC/libceed"
 
 check_petsc_package f2cblaslapack.py "f2cblaslapack-${F2CBLASLAPACK_VERSION//./\\.}\.tar\.gz"
-check_petsc_package PTSCOTCH.py "self\.version *= *'${PTSCOTCH_VERSION//./\\.}'"
-check_petsc_package Bison.py "self\.version *= *'${BISON_VERSION//./\\.}'"
 check_petsc_package Mmg.py "self\.version *= *'${MMG_VERSION//./\\.}'"
 fetch_tarball "https://web.cels.anl.gov/projects/petsc/download/externalpackages/f2cblaslapack-$F2CBLASLAPACK_VERSION.tar.gz" "$F2CBLASLAPACK_SHA256"
-fetch_tarball "https://web.cels.anl.gov/projects/petsc/download/externalpackages/scotch-v$PTSCOTCH_VERSION.tar.gz" "$PTSCOTCH_SHA256"
-fetch_tarball "https://ftp.gnu.org/gnu/bison/bison-$BISON_VERSION.tar.gz" "$BISON_SHA256"
 fetch_mmg
-fetch_tarball "https://github.com/westes/flex/releases/download/v$FLEX_VERSION/flex-$FLEX_VERSION.tar.gz" "$FLEX_SHA256"

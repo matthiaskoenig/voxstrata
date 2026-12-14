@@ -36,7 +36,6 @@ What voxstrata links (`deps/versions.env` and `rust-toolchain.toml` pin the vers
 | --- | --- |
 | PETSc | BSD-2-Clause |
 | libCEED | BSD-2-Clause |
-| PT-Scotch (Scotch), native builds only | CeCILL-C |
 | Mmg | LGPL-3.0-or-later |
 | f2cblaslapack (PETSc's C translation of the reference BLAS and LAPACK) | LAPACK's modified BSD license |
 | wasi-libc of wasi-sdk, in `voxstrata.wasm` | MIT (its option; musl MIT, cloudlibc BSD-2-Clause, musl-fts BSD-3-Clause, dlmalloc CC0-1.0) |
@@ -63,8 +62,7 @@ Among the crates, the mesher builds on these three:
 | rstar (R-tree) | MIT OR Apache-2.0 |
 | robust (exact geometric predicates) | MIT OR Apache-2.0 |
 
-bison and flex are build tools of PT-Scotch only and are not linked. MPI, and the compression
-libraries Scotch uses, come from the system.
+MPI comes from the system.
 
 The cell models run on [sbmlsim-core](https://github.com/matthiaskoenig/sbmlsim-core) (MIT).
 Its engine, which the native builds of voxstrata link, links SUNDIALS (BSD-3-Clause) and solves

@@ -98,9 +98,9 @@ bindings of its 3D library, `crates/mmg-sys`, link its static `libmmg3d.a` into 
 PETSc is built without Mmg (no `--with-mmg-dir`; the build scripts check that `petscconf.h` has
 no `PETSC_HAVE_MMG`): the 2D mesher is our own. Both builds compile Mmg themselves (`build_mmg` of
 `scripts/deps/lib.sh`), with the two patches below. Both configure it the same: static libraries,
-`-DUSE_SCOTCH=OFF` (PT-Scotch is not available in wasm, and voxstrata keeps PT-Scotch as its mesh
-partitioner only; Scotch only renumbers in Mmg), no Elas, no VTK, the private headers, no Fortran
-headers (`CMAKE_DISABLE_FIND_PACKAGE_Perl`: their generator is a program of the target, so wasm).
+`-DUSE_SCOTCH=OFF` (no build has Scotch, the mesh is partitioned by `crates/partition`; Scotch only
+renumbers in Mmg), no Elas, no VTK, the private headers, no Fortran headers
+(`CMAKE_DISABLE_FIND_PACKAGE_Perl`: their generator is a program of the target, so wasm).
 Natively the libraries are position independent (Mmg's CMake means to make its static libraries
 so, but compares the strings `ON` as numbers); in wasm they are plain static archives.
 

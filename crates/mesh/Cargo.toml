@@ -15,10 +15,12 @@ vessels = ["dep:vessels"]
 contracts = { path = "../contracts" }
 lobules = { path = "../lobules" }
 mesher = { path = "../mesher" }
+partition = { path = "../partition" }
 petsc = { path = "../petsc" }
 thiserror = "2"
 vessels = { path = "../vessels", optional = true }
 
 [dev-dependencies]
+serde_json = "1"
 test-support = { path = "../test-support" }
 vessels = { path = "../vessels", features = ["fixture"] }

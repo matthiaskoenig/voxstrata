@@ -200,7 +200,7 @@ export interface Simulation {
    * of the run in each phase (s): `setup`, `pressure`, `transport`, `exchange`, `cells` and
    * `output`. `threads` is the count of the threads of the run and where it came from (`default`
    * in the browser: one). `partition` is the partitioner of the mesh and the imbalance of its
-   * processes (in the browser one process: `simple`, imbalances 1).
+   * processes (in the browser one process: `voxstrata-multilevel`, imbalances 1).
    */
   summary(): {
     phases: Record<SimulationPhase, number>;

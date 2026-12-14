@@ -21,9 +21,9 @@ Process 0 meshes the polygons or the lobules alone and tells the other processes
 The mesh becomes a DMPlex held by process 0, with one label per tag on every process, named
 after the tag and with its value on the triangles of an area tag or the edges of an edge tag:
 what PETSc makes of the physical groups of a gmsh file. From there every source takes the same
-way: vertices where the boundary touches itself are split, PT-Scotch partitions the mesh, PETSc
-distributes it and refines it `mesh.refinements` times. The coarse mesh, where the cells live,
-is the mesh of the mesher. A 3D mesh takes the same way with tetrahedra: its labels on the
+way: vertices where the boundary touches itself are split, our own partitioner
+(`voxstrata-multilevel`) partitions the mesh, PETSc distributes it and refines it
+`mesh.refinements` times. The coarse mesh, where the cells live, is the mesh of the mesher. A 3D mesh takes the same way with tetrahedra: its labels on the
 tetrahedra of a volume tag and the faces of a face tag (the vertices where the boundary touches
 itself are split in 2D only).
 

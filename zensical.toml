@@ -77,6 +77,7 @@ nav = [
     { "The cost of the gadoxetate run" = "results/2026-12-vessels-ged-runtime.md" },
     { "Native CPU and GPU performance" = "results/2026-12-performance.md" },
     { "Device transport, coarse solvers and quadrature" = "results/2026-12-performance-followup.md" },
+    { "Our partitioner against PT-Scotch" = "results/2026-12-13-own-partitioner.md" },
     { "Our 2D mesher against Mmg" = "results/2026-12-13-own-mesher-2d.md" },
     { "Cells on dosed slides (deferred)" = "results/m3-dosed-slides.md" },
   ] },

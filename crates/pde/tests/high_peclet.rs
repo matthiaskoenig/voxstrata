@@ -250,7 +250,10 @@ fn failed_steps_are_taken_again() {
 
 /// [`failed_steps_are_taken_again`] on the unit cube of 2 cubes per side refined once: the
 /// fallback of BDF2 on tetrahedra. 2 of the 8 steps do not converge and are taken again with
-/// backward Euler at the full step, each non-negative with its balance closed.
+/// backward Euler, each non-negative with its balance closed. Whether backward Euler converges at
+/// the full step depends on the partition and on which process owns each shared point, with which
+/// the parallel solves differ: on 1, 2 and 3 processes it does for both (on 2, one of them took the
+/// 2 shorter steps before the distribution balanced the shared points).
 #[test]
 fn failed_steps_are_taken_again_3d() {
     let p = Petsc::init(&[]).unwrap();

@@ -1445,7 +1445,9 @@ dependencies = [
  "contracts",
  "lobules",
  "mesher",
+ "partition",
  "petsc",
+ "serde_json",
  "test-support",
  "thiserror",
  "vessels",
@@ -1696,6 +1698,10 @@ dependencies = [
  "smallvec",
  "windows-link",
 ]
+
+[[package]]
+name = "partition"
+version = "0.2.0-rc.2"
 
 [[package]]
 name = "paste"

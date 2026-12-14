@@ -1171,7 +1171,7 @@
           "$ref": "#/$defs/ImbalanceSummary"
         },
         "partitioner": {
-          "description": "The type of PETSc's partitioner, for example `ptscotch` or `simple`.",
+          "description": "The partitioner: `voxstrata-multilevel` (ours), or the type of PETSc's partitioner which\n`-petscpartitioner_type` selects, for example `simple`.",
           "type": "string"
         }
       },

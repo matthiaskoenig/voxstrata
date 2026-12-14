@@ -26,8 +26,7 @@ and fill in its placeholders; its comments explain each setting. The important o
   the toolchain and the build take 4 GB and a store of 2e8 voxels 13 GB, and every node of the
   jobs must see it. Such scratch file systems often have no backup and may be purged when full:
   keep the results you need on the workstation ([Fetching](#fetching-and-viewing-a-run)).
-- `MODULES`: a compiler, the MPI built with it, CMake, GNU m4 (a compute node may lack the login
-  node's), Python 3.9 or later and the CUDA toolkit.
+- `MODULES`: a compiler, the MPI built with it, CMake, Python 3.9 or later and the CUDA toolkit.
   `module avail` lists them. The CUDA toolkit provides `libnvrtc`, which compiles the GPU kernels
   when a run starts; its major version must not be newer than the "CUDA Version" that
   `nvidia-smi` prints on a GPU node (the driver loads the kernels it compiles).
@@ -67,7 +66,7 @@ wasi-sdk is replaced only when `deps/versions.env` names another. Then it submit
 `build.sbatch`, one at a time (`--dependency=singleton`), which needs no network: compute nodes may
 have none. It checks for the tools of the build, then runs:
 
-1. `scripts/deps/build-native.sh opt` with `DEPS_MARCH`: PETSc, PT-Scotch, Mmg and libCEED into
+1. `scripts/deps/build-native.sh opt` with `DEPS_MARCH`: PETSc, Mmg and libCEED into
    `deps/install/native-opt`, with the compilers and MPI of the modules.
 2. `cargo build --release --offline -p voxstrata` into `target/release/voxstrata` of the prefix.
 3. A check that the binary resolves all its libraries, and the removal of the dependencies' build

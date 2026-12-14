@@ -6,9 +6,6 @@
 #include "wrapper.h"
 #include <stddef.h>
 #include <string.h>
-#if defined(PETSC_HAVE_PTSCOTCH)
-  #include <scotch.h>
-#endif
 
 MPI_Comm petsc_sys_comm_self(void) { return PETSC_COMM_SELF; }
 MPI_Comm petsc_sys_comm_world(void) { return MPI_COMM_WORLD; }
@@ -105,16 +102,6 @@ int petsc_sys_mpi_allgather_bytes(const void *data, int count, void *gathered, M
 
 /* PetscFree of an array PETSc allocated for the caller (PetscFree is a macro). */
 PetscErrorCode petsc_sys_free(void *p) { return PetscFree(p); }
-
-/* Resets the random generator of PT-Scotch to its initial (fixed) seed (SCOTCH_randomReset), if
-   PETSc has PT-Scotch. Scotch's generator is global and continues from one partitioning to the
-   next: without a reset, partitioning the same graph again can give another partition. */
-void petsc_sys_ptscotch_random_reset(void)
-{
-#if defined(PETSC_HAVE_PTSCOTCH)
-  SCOTCH_randomReset();
-#endif
-}
 
 /* The index of the operation `op` in PETSc's table of the operations of a vector. */
 VecOperation petsc_sys_vec_operation(petsc_sys_vecop op)

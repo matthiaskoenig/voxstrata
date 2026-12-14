@@ -358,6 +358,12 @@ license = "MIT"
 path = "../../LICENSE"
 checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
 
+[partition.clarify]
+license = "MIT"
+[[partition.clarify.files]]
+path = "../../LICENSE"
+checksum = "9b4452ddb1d6f89f5e50e765e1d5eec8bd845a1333ffc2987e7e296f22ab978b"
+
 [pde.clarify]
 license = "MIT"
 [[pde.clarify.files]]

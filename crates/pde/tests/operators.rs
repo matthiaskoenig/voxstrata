@@ -669,7 +669,13 @@ fn boundary_load_integrates_the_fluxes() {
 #[test]
 fn inverted_element_is_error() {
     let p = Petsc::init(&[]).unwrap();
-    let mesh = load(&p, "inverted_triangle.msh", 0);
+    // PETSc's `simple`: ours refuses more processes than cells, and on 3 processes one is to
+    // have none.
+    let mesh = p
+        .with_option("-petscpartitioner_type", Some("simple"), || {
+            Mesh::load(&p, &scene("inverted_triangle.msh", 2), 0, &mut |_| {})
+        })
+        .unwrap();
     let e = Discretization::new(&mesh, 0, &ceed(), 1).unwrap_err();
     let PdeError::InvertedElement { cell, det } = e else {
         panic!("expected InvertedElement, got {e}");
@@ -950,8 +956,8 @@ fn level_out_of_range_is_error() {
 
 /// The tests `parallel_on_*_processes` run on several processes: operators and assembly on a
 /// distributed mesh (ghost dofs shared between processes, global numbering by owner), and errors
-/// found on some processes only. On 3 processes, `inverted_triangle.msh` (2 cells) leaves one
-/// without cells.
+/// found on some processes only. On 3 processes, `inverted_triangle.msh` (2 cells, distributed by
+/// PETSc's `simple` partitioner) leaves one without cells.
 const PARALLEL_TESTS: [&str; 21] = [
     "simplex_quadrature_degree_preserves_p1_operators",
     "mpi_world_has_the_expected_size",
