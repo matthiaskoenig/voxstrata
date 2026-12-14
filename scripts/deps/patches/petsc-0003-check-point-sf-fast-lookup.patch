@@ -1,0 +1,39 @@
+diff --git a/src/dm/impls/plex/plex.c b/src/dm/impls/plex/plex.c
+index 2afb679..6a7d889 100644
+--- a/src/dm/impls/plex/plex.c
++++ b/src/dm/impls/plex/plex.c
+@@ -10419,6 +10419,7 @@ PetscErrorCode DMPlexCheckPointSF(DM dm, PetscSF pointSF, PetscBool allowExtraRo
+     PetscInt   *ranges, *granges;
+     PetscInt    depth;
+     PetscMPIInt size, n;
++    DMLabel     depthLabel, lookup;
+ 
+     PetscCallMPI(MPI_Comm_size(comm, &size));
+     PetscCall(DMPlexGetDepth(dm, &depth));
+@@ -10427,6 +10428,13 @@ PetscErrorCode DMPlexCheckPointSF(DM dm, PetscSF pointSF, PetscBool allowExtraRo
+     PetscCall(PetscMalloc2(2 * (depth + 1), &ranges, size * 2 * (depth + 1), &granges));
+     for (PetscInt d = 0; d <= depth; ++d) PetscCall(DMPlexGetDepthStratum(dm, d, &ranges[2 * d], &ranges[2 * d + 1]));
+     PetscCallMPI(MPI_Allgather(ranges, n, MPIU_INT, granges, n, MPIU_INT, comm));
++    // Look the depths of the leaves up in a copy of the depth label in its hash form: a stratum held as
++    // an index set which is not a stride (a depth label distributed with the DM) would cost a pass over
++    // the stratum per lookup in a debug build, where ISLocate() verifies again that it is sorted. The
++    // copy leaves the label of the DM as it is.
++    PetscCall(DMPlexGetDepthLabel(dm, &depthLabel));
++    PetscCall(DMLabelDuplicate(depthLabel, &lookup));
++    PetscCall(DMLabelMakeAllInvalid_Internal(lookup));
+     for (l = 0; l < nleaves; ++l) {
+       const PetscInt point  = locals ? locals[l] : l;
+       const PetscInt rpoint = remotes[l].index;
+@@ -10434,10 +10442,11 @@ PetscErrorCode DMPlexCheckPointSF(DM dm, PetscSF pointSF, PetscBool allowExtraRo
+       const PetscInt rdepth = DMPlexGetDepthFromStrata_Private(depth, &granges[rrank * 2 * (depth + 1)], rpoint);
+       PetscInt       pdepth;
+ 
+-      PetscCall(DMPlexGetPointDepth(dm, point, &pdepth));
++      PetscCall(DMLabelGetValue(lookup, point, &pdepth));
+       PetscCheck(rdepth != -1, PETSC_COMM_SELF, PETSC_ERR_PLIB, "Leaf %" PetscInt_FMT " (%" PetscInt_FMT ") was not found on remote rank %" PetscInt_FMT, point, rpoint, rrank);
+       PetscCheck(pdepth == rdepth, PETSC_COMM_SELF, PETSC_ERR_PLIB, "Leaf %" PetscInt_FMT " has depth %" PetscInt_FMT " but remote (%" PetscInt_FMT ", %" PetscInt_FMT ") depth is %" PetscInt_FMT, point, pdepth, rpoint, rrank, rdepth);
+     }
++    PetscCall(DMLabelDestroy(&lookup));
+     PetscCall(PetscFree2(ranges, granges));
+   }
+   PetscFunctionReturn(PETSC_SUCCESS);
