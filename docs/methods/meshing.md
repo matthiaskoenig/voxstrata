@@ -262,9 +262,23 @@ same tagged tetrahedra: a uniform body-centred cubic lattice over the box, whose
 on the planes, cut by one pass per surface in Mmg's order (the planes, then each level set), each
 pass warping the lattice vertices near its cut points onto the surface and filling the cut
 tetrahedra by the paper's stencils. The tagging, its tolerances and the refusal of a mesh of more
-than one piece are those of Mmg's path. The lattice spacing is the one at which the face error
-meets the Hausdorff distance Mmg is given, and so it is uniform: as fine everywhere as at the
-walls, until grading replaces it. A scene chooses it with `"mesher": "own"` in its `mesh` (a
+than one piece are those of Mmg's path. The lattice spacing is uniform, as fine everywhere as at
+the walls, until grading replaces it: the smallest size of the size field divided by
+`sqrt(2.3)`. The factor 2.3 is an estimate of the face error over the chord error `h^2 / (8 r)`
+from the lobule meshes of the stuffing spike, meant to bring the face error within the Hausdorff
+distance Mmg is given; it is not a bound. On `lobule.scene.json` it holds (1.43 um against
+1.67 um at 13.04 um), on `lobules7.scene.json` the factor is 2.9 and it does not (2.08 um
+against 1.67 um; [the measurement](../results/2026-12-14-own-mesher-3d-core.md)). The log says
+whether it held (`StuffReport::accuracy_met`). The face error is the value of the level set at
+points of the boundary faces, not a Euclidean distance.
+
+The lattice has at most 1e7 points natively and 2.8e6 in the browser build, where a finer one is
+refused. The browser cap covers the stuffing alone (its peak of 3 GiB of the 4 GiB of wasm32):
+the steps after it (the DMPlex of the mesh, the flow, the solver) need memory of their own, so a
+lattice near 2.8e6 points can still run the browser build out of memory later in the run. A cap
+for the whole pipeline is left to the integration of the stuffing into the browser build.
+
+A scene chooses the stuffing with `"mesher": "own"` in its `mesh` (a
 `lobules` or a `vessels` source), and the environment variable `VOXSTRATA_MESHER` (`own` or `mmg`)
 overrides the scene for comparisons. Its log names the lattice, the counts of each pass (cut
 points, warped, refused, moved to creases, absorbed and pinned vertices, Steiner points) and the

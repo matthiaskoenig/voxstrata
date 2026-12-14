@@ -38,7 +38,9 @@ pub(super) const BYTES_PER_POINT: f64 = 1150.0;
 /// ending the module out of memory. The wasm32 figures come from a standalone wasip1 command
 /// module which does nothing but stuff; the remaining 1 GiB is assumed to cover what the browser
 /// build holds besides (the scene, PETSc, the thread stacks) until its integration sets a cap
-/// for the whole pipeline.
+/// for the whole pipeline. The cap covers the stuffing alone: the DMPlex of the mesh and the
+/// solver after it need memory of their own, so a lattice near the cap can still run the browser
+/// build out of memory later in the run (`docs/methods/meshing.md`).
 #[cfg(target_pointer_width = "64")]
 const PEAK_BYTES: f64 = 8.6e9;
 #[cfg(not(target_pointer_width = "64"))]
