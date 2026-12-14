@@ -26,12 +26,13 @@ against the Mmg mesher that ships on `main`, before Mmg leaves the 2D mesher.
 
 Measured on hu-gpu: AMD EPYC 7763, 2 x 64 cores, 2 TB, shared with other users. The load average was
 between 1 and 33 during the runs of tasks 3 and 3b (1 to 3 during their final speed run) and between
-34 and 254 during those of the fix wave, against 256 logical CPUs. Every measurement ran under
-`nice -n 10`, pinned to the CPUs 64-79 (meshing) or 64-71 (the FEM runs). PETSc is the shared
-`native-check` build of `main`, with Mmg 5.8.0, for both meshers.
+2 and 254 during those of the fix wave (2 to 12 during its speed runs), against 256 logical CPUs.
+Every measurement ran under `nice -n 10`, pinned to the CPUs 64-79 (meshing) or 64-71 (the FEM
+runs). PETSc is the shared `native-check` build of `main`, with Mmg 5.8.0, for both meshers.
 
-Verdict: **passes**, with the task 3b targets met on every scene. The speed of the final mesher
-against `main` is to be measured again on a quiet machine (see Speed below).
+Verdict: **passes on density, shape, bounds and the FEM spread**, with the task 3b targets met
+on every scene. **The speed gate is in question:** measured on its own, ours is 1.26 to 1.34
+times slower than `main` on `ring1` (see Speed below).
 
 - **Bounds.** Every bound test passes with its bounds unchanged:
   - `tests/mesher.rs` and `tests/lobules.rs`, with `quality_bound`,
@@ -39,12 +40,13 @@ against `main` is to be measured again on a quiet machine (see Speed below).
     `lobule_meshes`;
   - the heavy quality sweeps (rings 0 to 4, the radius limits) and `scale`;
   - `slide_field_examples_mesh` on the three real slide fields.
-- **Speed.** Task 3b's mesher is faster than the shipped mesher, `main`'s `mesher::generate`, on
-  every 2D scene: 0.61 to 0.94 times its time in the final run, 0.61 to 0.95 over three more
-  alternating runs. End to end, `voxstrata mesh` is 2 to 7 % faster. The fix wave's mesher
-  takes 0.95 to 0.98 times task 3b's CPU time. Against `main` it could be timed only on a busy
-  machine (load 34 and more), where it took 0.77 to 1.41 times `main`'s time, and 1.37 to 1.41
-  on `ring1`. The speed gate is to be measured again on a quiet machine; see [Speed](#speed).
+- **Speed: in question.** Task 3b's table gave ours 0.61 to 0.94 times the time of the shipped
+  mesher, `main`'s `mesher::generate`. Measured again after the fix wave at a load of 2 to 12,
+  ours takes 0.69 to 1.06 times `main`'s time on five scenes and 1.26 to 1.34 times on `ring1`,
+  which misses the speed gate there. The fix wave is not the cause (it is 2 % faster than
+  b9c36dc9); task 3b's measurement ran ours alternately with the `mmg` line in one process, and
+  that binary is still 1.5 times faster on the same mesh, for a reason not yet found. See
+  [Speed](#speed).
 - **FEM.** All 16 totals of the run summary of the 2D lobule `spt_flow`, cut to 600 s, lie
   within the spread of two Mmg meshes of neighbouring sizes plus 0.5 percentage points. One
   needs the 0.5 points, by the call below: P at 600 s, as the field (0.212 % against a spread of
@@ -164,32 +166,39 @@ pressure tags, and what the cells exchange and hold, at every output time after 
 
 ## Speed
 
-After the fix wave, hu-gpu was never quiet: every one of its CPUs was busy with other users'
-work (load 34 to 254). Two measurements:
+After the fix wave, measured at a load of 2 to 12 (late at night; earlier runs at a load of 34
+to 254 are left out):
 
-- **CPU time against task 3b.** `mesh2d_compare` at b9c36dc9 (task 3b's mesher, the base of the
-  fix wave) and after the fix wave, 4 alternating runs of each per scene, under `/usr/bin/time`.
-  The fix wave takes 0.950 to 0.978 times the user CPU time of task 3b (the ratio of the
-  medians): `prism2d` 0.950, `500mg_m1` 0.956, `000mg_m1` 0.962, `ring1` 0.972, `281mg_m1` 0.977,
-  `lobules/scene.json` 0.978. The refinement no longer calls `tan` and `atan2`, and lengths no
+- **Against task 3b's mesher.** `mesh2d_compare` built at b9c36dc9 (the same mesher code as task
+  3b's final one, the base of the fix wave) and after the fix wave, alternating: on `ring1` 2.38
+  against 2.33 s, on `500mg_m1` 0.932 against 0.897 s (3 rounds each, every round within 0.01 s).
+  The user CPU time over 4 alternating runs per scene, under load, gives 0.950 to 0.978 for the
+  fix wave on every scene. The refinement no longer calls `tan` and `atan2`, and lengths no
   longer call `hypot`.
-- **Wall time against `main`.** Three alternating rounds of `main`'s example and
-  `mesh2d_compare` (`main` first), each the median of 5. Rounds 1 and 2 ran at a load of 34 to
-  36; round 3, while the load rose to 178, is left out.
+- **Against `main`.** Three alternating rounds of `main`'s example and `mesh2d_compare` (`main`
+  first), each the median of 5 runs:
 
-| scene | ours, round 1 (s) | main, round 1 (s) | ours / main | ours, round 2 (s) | main, round 2 (s) | ours / main |
-| --- | --- | --- | --- | --- | --- | --- |
-| `lobules/scene.json` | 0.2587 | 0.2564 | 1.01 | 0.2548 | 0.2578 | 0.99 |
-| `lobules/ring1.scene.json` | 2.8538 | 2.0177 | 1.41 | 2.7709 | 2.0266 | 1.37 |
-| `slide_fields/000mg_m1/scene.json` | 0.2314 | 0.2701 | 0.86 | 0.2358 | 0.2698 | 0.87 |
-| `slide_fields/281mg_m1/scene.json` | 0.7535 | 0.7264 | 1.04 | 0.7335 | 0.7278 | 1.01 |
-| `slide_fields/500mg_m1/scene.json` | 1.0762 | 0.9972 | 1.08 | 1.0365 | 0.9909 | 1.05 |
-| `lobules3d/prism2d.scene.json` | 0.0388 | 0.0507 | 0.77 | 0.0390 | 0.0504 | 0.77 |
+| scene | ours (s) | main (s) | ours / main, rounds 1 to 3 |
+| --- | --- | --- | --- |
+| `lobules/scene.json` | 0.2381, 0.2223, 0.2217 | 0.2448, 0.2246, 0.2259 | 0.97, 0.99, 0.98 |
+| `lobules/ring1.scene.json` | 2.3538, 2.3322, 2.3284 | 1.8628, 1.7389, 1.7616 | 1.26, 1.34, 1.32 |
+| `slide_fields/000mg_m1/scene.json` | 0.1960, 0.2038, 0.1963 | 0.2538, 0.2349, 0.2392 | 0.77, 0.87, 0.82 |
+| `slide_fields/281mg_m1/scene.json` | 0.6291, 0.6300, 0.6276 | 0.6770, 0.6325, 0.6334 | 0.93, 1.00, 0.99 |
+| `slide_fields/500mg_m1/scene.json` | 0.8977, 0.9199, 0.8967 | 0.9373, 0.8682, 0.8658 | 0.96, 1.06, 1.04 |
+| `lobules3d/prism2d.scene.json` | 0.0341, 0.0341, 0.0343 | 0.0497, 0.0435, 0.0436 | 0.69, 0.79, 0.79 |
 
-- **The busy machine slows ours more than `main`.** On `ring1` ours took 2.77 to 2.85 s, against
-  1.55 s in task 3b's run at a load of 1 to 3; `main` took 2.02 to 2.03 s, against 1.74 s. The
-  CPU time above shows that the fix wave did not cause it. Until the speed gate is measured
-  again on a quiet machine, the ratios below stand for task 3b's mesher only.
+- **Ours is slower than `main` on `ring1` and about as fast on the two larger slide fields.**
+  This misses the design's speed gate on `ring1`.
+- **The fix wave did not cause it, and task 3b's table below does not hold as measured.** The
+  binary of task 3b's measurement (8ef618e5, which meshes each scene alternately with ours and
+  the `mmg` line in one process) still takes 1.56 s on `ring1` today, at the same load, and gives
+  the same mesh (21,462 vertices) as b9c36dc9, whose `mesh2d_compare` meshes with ours alone and
+  takes 2.38 s. `main`'s example takes 1.74 to 1.86 s, as in task 3b's run. Neither PETSc's
+  initialization in the process, the PETSc build linked, nor glibc's malloc thresholds explain
+  the difference (each tried, each 2.32 to 2.39 s). The cause is open.
+- **End to end** (`voxstrata mesh`, the median of 5, while the load rose from 24 to 74), ours took
+  6.23 s on `ring1` against 5.51 s for `main`, 3.10 against 2.80 s on `500mg_m1` and 1.86
+  against 1.46 s on `lobules/scene.json`.
 
 Task 3b (load 1 to 3):
 
