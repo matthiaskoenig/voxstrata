@@ -1112,6 +1112,24 @@ test('a_click_in_3d_pins_the_point_under_it_and_a_point_within_hides', async ({ 
   expect(await page.evaluate(() => window.voxelEngine?.stats()?.picks.most)).toBe(1)
 })
 
+test('a_click_between_the_iso_surfaces_asks_for_a_surface', async ({ page }) => {
+  // even.zarr's iso-surface at 7 is the plane x = 600 um: a click over the grid's top beyond it
+  // meets no surface, and is no point off the grid
+  await open(
+    page,
+    '&view=3d&mode=iso&iso=7&clip=off&cam=640,320,40,-60,35,2500&time=60',
+    'field:ged@1',
+    'even.zarr',
+  )
+  await expect.poll(() => page.evaluate(() => window.voxelEngine?.isoShown(0))).toBe(true)
+  const rect = await page.locator(CANVAS).first().boundingBox()
+  const xy = await page.evaluate(() => window.voxelEngine?.screenOf(0, [1000, 100, 80]))
+  if (!rect || !xy) throw new Error('the point is behind the eye')
+  await page.mouse.click(rect.x + xy[0], rect.y + xy[1])
+  await expect(courseStatus(page)).toHaveText('Click a surface to pin a point.')
+  await expect(page.locator('.pin-marker')).toHaveCount(0)
+})
+
 test('a_course_of_many_times_has_one_target_for_the_pointer', async ({ page }) => {
   // 120 points in the plot's width: the point nearest the pointer is the one target, with its
   // words; no element per point (thousands, made anew with each line's growth)

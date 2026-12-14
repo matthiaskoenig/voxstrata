@@ -76,6 +76,7 @@ import {
   addPin,
   formatPins,
   groundOf,
+  NO_SURFACE,
   offNote,
   pinKey,
   pinsFromUrl,
@@ -700,12 +701,13 @@ function pinAt(uw: [number, number]): void {
 /**
  * A click in the 3D view pins the point of the surface under it (rounded as the URL holds it, on
  * the mesh or the grid; of a voxel store's volume with no surface there, where the ray enters the
- * grid), unless there is none or the most are pinned.
+ * grid), unless there is none or the most are pinned. In the iso mode a click on no surface asks
+ * for one: it may well be over the mesh or the grid, between its surfaces.
  */
 function pinAt3d(picked: Picked | undefined): void {
   const um = picked && pointOnMesh(picked.um, picked.ray, onResult, picked.reach)
   if (!um) {
-    say(offNote(1, ground))
+    say(!picked && mode.value === 'iso' ? NO_SURFACE : offNote(1, ground))
     return
   }
   const next = addPin(points.value, um)

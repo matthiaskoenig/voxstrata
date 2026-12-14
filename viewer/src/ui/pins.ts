@@ -74,6 +74,12 @@ export const OFF_MESH = 'The pinned point is off the mesh.'
 /** The message of a point off the grid of a voxel store. */
 export const OFF_GRID = 'The pinned point is off the grid.'
 
+/**
+ * The message of a click of the 3D view's iso mode on no surface: only a surface (an iso-surface,
+ * a tube) gives a point there, as the probe says, wherever the click was.
+ */
+export const NO_SURFACE = 'Click a surface to pin a point.'
+
 /** What the points of a result lie on: its mesh, or the grid of a voxel store. */
 export type Ground = 'mesh' | 'grid'
 
