@@ -1,6 +1,6 @@
 //! The multilevel recursive bisection: each part range coarsens the graph of its cells, bisects
 //! the coarsest graph, refines the bisection level by level back to the cells, keeps the best of
-//! four such tries (one for a small set), and both sides recurse.
+//! four such tries, and both sides recurse.
 
 use std::collections::{BTreeSet, VecDeque};
 
@@ -11,13 +11,8 @@ use crate::fm::{Fm, Sides};
 /// The seeds of the greedy graph growing on the coarsest graph.
 const SEEDS: usize = 4;
 
-/// The tries of each bisection of a large set, one per seed of the matching order.
+/// The tries of each bisection, one per seed of the matching order.
 const TRIES: u32 = 4;
-
-/// A set takes [`TRIES`] tries if it has more than `max(TRY_FLOOR, cells / TRY_SHARE)` cells,
-/// `cells` those of the mesh, else one.
-const TRY_FLOOR: usize = 2000;
-const TRY_SHARE: usize = 64;
 
 /// The size bounds of the sides of every bisection.
 pub(crate) struct Limits {
@@ -112,7 +107,7 @@ impl<'a, const D: usize> Bisection<'a, D> {
         self.graphs[0].induce(self.centroids, self.adjacency, &set, &mut self.local);
         // (cells outside the bounds, cut) of `self.best`.
         let mut best: Option<(usize, i64)> = None;
-        for seed in 0..tries(n, self.centroids.len()) {
+        for seed in 0..TRIES {
             let score = self.multilevel(k, kl.min(kr), seed, &sides);
             if best.is_none_or(|b| score < b) {
                 best = Some(score);
@@ -192,16 +187,6 @@ impl<'a, const D: usize> Bisection<'a, D> {
             depth += 1;
         }
         depth
-    }
-}
-
-/// The tries of the bisection of a set of `set` cells of a mesh of `cells` cells: [`TRIES`] for
-/// more than `max(TRY_FLOOR, cells / TRY_SHARE)` cells, else the seed 0 alone.
-fn tries(set: usize, cells: usize) -> u32 {
-    if set > (cells / TRY_SHARE).max(TRY_FLOOR) {
-        TRIES
-    } else {
-        1
     }
 }
 
@@ -431,11 +416,13 @@ mod tests {
         assert!(n <= 2 * 64, "{n} vertices, floor 64");
     }
 
-    /// A pass of the 2-way refinement ends after `max(25, n / 100)` moves past its best cut, `n`
-    /// the vertices of its graph: no pass of the first bisection of the 40 x 40 x 40 grid (every
-    /// level of every try) makes more.
+    /// A pass of the 2-way refinement runs until no move is left: no stall ends it early. A
+    /// stall of `max(200, n / 10)` or `max(100, n / 20)` moves past the best cut (`n` the
+    /// vertices of the graph) cost the shipped 3D meshes 3 to 7.5 % of their halo (Task 4e of
+    /// the plan). In the first bisection of the 40 x 40 x 40 grid (every level of every try)
+    /// some pass moves more vertices past its best cut than either stall allows.
     #[test]
-    fn fm_pass_ends_early() {
+    fn fm_pass_runs_to_its_end() {
         let (centroids, csr) = grid_3d(40);
         let cells = centroids.len();
         let limits = Limits {
@@ -445,28 +432,16 @@ mod tests {
         let mut bisection = Bisection::new(&centroids, &csr, &limits);
         bisection.split((0..cells as u32).collect(), 0, 2);
         let tails = &bisection.fm.tails;
+        let stall = |n: usize| (n / 10).max(200);
         let longest = tails.iter().max_by_key(|&&(_, past)| past).unwrap();
-        let over: Vec<_> = tails
-            .iter()
-            .filter(|&&(n, past)| past > (n / 100).max(25))
-            .collect();
+        let past_a_stall = tails.iter().filter(|&&(n, past)| past > stall(n)).count();
         println!(
-            "{} passes, the longest tail {longest:?}, {} over the bound",
-            tails.len(),
-            over.len()
+            "{} passes, the longest tail {longest:?}, {past_a_stall} past a stall",
+            tails.len()
         );
-        assert!(over.is_empty(), "(vertices, moves past the best): {over:?}");
-    }
-
-    /// The four tries run on a set of more than `max(2000, cells / 64)` cells; a smaller set
-    /// takes the seed 0 alone.
-    #[test]
-    fn small_sets_take_one_try() {
-        assert_eq!(tries(2000, 1000), 1);
-        assert_eq!(tries(2001, 2001), TRIES);
-        assert_eq!(tries(2001, 128_000), TRIES);
-        assert_eq!(tries(2001, 128_064), 1);
-        assert_eq!(tries(10_000, 640_000), 1);
-        assert_eq!(tries(10_001, 640_000), TRIES);
+        assert!(
+            past_a_stall > 0,
+            "(vertices, moves past the best): {tails:?}"
+        );
     }
 }
