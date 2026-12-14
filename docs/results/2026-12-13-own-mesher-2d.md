@@ -1,9 +1,10 @@
 # Our 2D mesher against Mmg
 
-Status: 2026-12-13, voxstrata branch `feat/own-mesher`, phase 1 of the own mesher, tasks 3 and 3b
-and the final fix wave. `mesher::generate` now meshes a 2D domain with our own size-driven Delaunay
-refinement (`triangulate`) and local improvement (`improve`), without Mmg. This page measures it
-against the Mmg mesher that ships on `main`, before Mmg leaves the 2D mesher.
+Status: 2026-12-14, voxstrata branch `feat/own-mesher`, phase 1 of the own mesher, tasks 3 and 3b,
+the final fix wave and task 3c. `mesher::generate` now meshes a 2D domain with our own
+size-driven Delaunay refinement (`triangulate`) and local improvement (`improve`), without Mmg.
+This page measures it against the Mmg mesher that ships on `main`, before Mmg leaves the 2D
+mesher.
 
 - **Task 3** (commits `f288f5ed` and `94eb6c63`) took Mmg out of `generate`. Its meshes passed
   every gate, but had 20 to 27 % more vertices than `main`'s and a mean SICN of 0.85. Its rows
@@ -23,16 +24,23 @@ against the Mmg mesher that ships on `main`, before Mmg leaves the 2D mesher.
   there, the 3D mesher failed on the edge spec of seed 1 at a height of 40 um (a boundary face
   10.8 um off the outer surface), which meshes with the platform's values. Every scene measured
   here has no jitter.
+- **Task 3c** (commit `fd5a607c`) makes the size field fast: `Size::at` reads the size from short
+  lists per cell of a grid over the domain instead of searching R-trees on every call. The sizes
+  are the same bit for bit, and so are the meshes (`mesh.json`, `quality.json` and `mesh.vtu` of
+  every scene here are byte for byte those of the fix wave). It also found why the speed after
+  the fix wave disagreed with task 3b's (see [Speed](#speed)).
 
 Measured on hu-gpu: AMD EPYC 7763, 2 x 64 cores, 2 TB, shared with other users. The load average was
 between 1 and 33 during the runs of tasks 3 and 3b (1 to 3 during their final speed run) and between
-2 and 254 during those of the fix wave (2 to 12 during its speed runs), against 256 logical CPUs.
-Every measurement ran under `nice -n 10`, pinned to the CPUs 64-79 (meshing) or 64-71 (the FEM
-runs). PETSc is the shared `native-check` build of `main`, with Mmg 5.8.0, for both meshers.
+2 and 254 during those of the fix wave (2 to 12 during its speed runs), and between 2.0 and 3.4
+during the speed run of task 3c, against 256 logical CPUs. Every measurement ran under
+`nice -n 10`, pinned to the CPUs 64-79 (meshing; 66-79 in task 3c) or 64-71 (the FEM runs). PETSc
+is the shared `native-check` build of `main`, with Mmg 5.8.0, for both meshers, except in task
+3c's speed run, where ours runs with this branch's own build (PETSc without Mmg).
 
-Verdict: **passes on density, shape, bounds and the FEM spread**, with the task 3b targets met
-on every scene. **The speed gate is in question:** measured on its own, ours is 1.26 to 1.34
-times slower than `main` on `ring1` (see Speed below).
+Verdict: **passes on density, shape, bounds, the FEM spread and speed**, with the task 3b
+targets met on every scene. Ours takes 0.26 to 0.37 times the time of `main`'s `generate` on
+every scene, and `voxstrata mesh` end to end 0.70 to 0.94 times `main`'s.
 
 - **Bounds.** Every bound test passes with its bounds unchanged:
   - `tests/mesher.rs` and `tests/lobules.rs`, with `quality_bound`,
@@ -40,13 +48,14 @@ times slower than `main` on `ring1` (see Speed below).
     `lobule_meshes`;
   - the heavy quality sweeps (rings 0 to 4, the radius limits) and `scale`;
   - `slide_field_examples_mesh` on the three real slide fields.
-- **Speed: in question.** Task 3b's table gave ours 0.61 to 0.94 times the time of the shipped
-  mesher, `main`'s `mesher::generate`. Measured again after the fix wave at a load of 2 to 12,
-  ours takes 0.69 to 1.06 times `main`'s time on five scenes and 1.26 to 1.34 times on `ring1`,
-  which misses the speed gate there. The fix wave is not the cause (it is 2 % faster than
-  b9c36dc9); task 3b's measurement ran ours alternately with the `mmg` line in one process, and
-  that binary is still 1.5 times faster on the same mesh, for a reason not yet found. See
-  [Speed](#speed).
+- **Speed.** Against the shipped mesher, `main`'s `mesher::generate`, in separate processes
+  alternating with it, at a load of 2.0 to 3.4: ours takes 0.26 to 0.37 times its time (0.37 on
+  `ring1`, the closest scene). End to end, `voxstrata mesh` takes 0.70 to 0.94 times `main`'s;
+  PETSc's start and the files written, about 0.9 s, are the same in both. Before task 3c, ours
+  took 1.26 to 1.34 times `main`'s time on `ring1` and 0.96 to 1.06 times on `500mg_m1`, and it
+  was slower end to end on the three scenes timed (at a load of 24 to 74). Most of its time went
+  into evaluations of the size field, whose speed depended on how the compiler split the crate
+  into code units. See [Speed](#speed).
 - **FEM.** All 16 totals of the run summary of the 2D lobule `spt_flow`, cut to 600 s, lie
   within the spread of two Mmg meshes of neighbouring sizes plus 0.5 percentage points. One
   needs the 0.5 points, by the call below: P at 600 s, as the field (0.212 % against a spread of
@@ -166,8 +175,72 @@ pressure tags, and what the cells exchange and hold, at every output time after 
 
 ## Speed
 
-After the fix wave, measured at a load of 2 to 12 (late at night; earlier runs at a load of 34
-to 254 are left out):
+### Task 3c
+
+Measured at a load of 2.0 to 3.4 with `speed3c.sh` (see [Reproduce](#reproduce)):
+
+- **The mesher.** For each scene, 5 rounds of two separate processes, `main`'s example first,
+  then `mesh2d_compare`. Each process meshes the scene 5 times and prints the median; the table
+  gives the median of the 5 rounds.
+- **End to end.** 5 alternating runs of `voxstrata mesh` with each build, the median of the wall
+  times. Both run with `CUDA_VISIBLE_DEVICES` empty, as in the earlier runs: without it, Open
+  MPI's hardware probe opens the GPUs of hu-gpu, and every start of either build takes 0.35 s
+  longer.
+
+| scene | ours (s) | main (s) | ours / main | per round, as measured | end to end, ours (s) | end to end, main (s) | end to end, ours / main |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `lobules/scene.json` | 0.0759 | 0.2258 | 0.34 | 0.32 to 0.34 | 1.0714 | 1.2227 | 0.88 |
+| `lobules/ring1.scene.json` | 0.6451 | 1.7437 | 0.37 | 0.37 | 2.4116 | 3.4242 | 0.70 |
+| `slide_fields/000mg_m1/scene.json` | 0.0762 | 0.2432 | 0.31 | 0.30 to 0.36 | 1.0761 | 1.2359 | 0.87 |
+| `slide_fields/281mg_m1/scene.json` | 0.1768 | 0.6437 | 0.27 | 0.27 to 0.28 | 1.4307 | 1.9020 | 0.75 |
+| `slide_fields/500mg_m1/scene.json` | 0.2312 | 0.8780 | 0.26 | 0.26 to 0.29 | 1.5847 | 2.2239 | 0.71 |
+| `lobules3d/prism2d.scene.json` | 0.0149 | 0.0453 | 0.33 | 0.31 to 0.33 | 0.8999 | 0.9532 | 0.94 |
+
+- **Ours is 2.7 to 3.8 times faster than `main`'s `generate` on every scene, and faster end to
+  end.** End to end the margin is smallest on `prism2d`, whose mesh takes 15 ms of a run of 0.9 s.
+- **The meshes did not change.** `voxstrata mesh` writes the same `mesh.json`, `quality.json`
+  and `mesh.vtu`, byte for byte, as the build of the fix wave (7f093141) on all six scenes, and
+  `FIXTURE_HASH` holds. The meshes, the angles and the FEM rows below stand as they are.
+- **Why the measurements after the fix wave disagreed with task 3b's.** Not because task 3b's
+  harness alternated ours with the `mmg` line in one process:
+  - Task 3b's binary (8ef618e5), with the meshers chosen by an environment variable, takes
+    1.57 s on `ring1` with ours alone and the same alternating with the `mmg` line; without
+    PETSc's initialization 1.56 s. The build of 7f093141 takes 2.33 s on the same CPUs.
+  - Built with one code unit per crate (`CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`), 7f093141
+    takes 1.30 s, with fat LTO also 1.30 s, and task 3b's binary 1.34 s. The default release
+    profile splits each crate into 16 code units, and deleting `adapt` (b9c36dc9) changed that
+    split.
+  - In the slow build every phase of `generate` on `ring1` took about twice as long
+    (`triangulate` 0.58 against 0.28 s, `improve` 1.61 against 0.95 s, the quality 0.147 against
+    0.075 s), and so did `Size::at` (2.3 against 1.25 us per call at the vertices of the mesh):
+    the phases spent most of their time in the R-tree searches of the size field.
+  - Ruled out by measurement: page faults (38,000 minor faults per run, the same time with
+    12,000 when glibc's mmap and trim thresholds are raised), transparent huge pages (none
+    used), PETSc's initialization, the placement on the CPUs (the same CPUs, alternating).
+    Hardware counters are not open to users on hu-gpu (`perf_event_paranoid` 4); the profiles
+    are samples by `SIGPROF` (the `pprof` crate) in a throwaway example.
+  - The end-to-end rows of the fix wave were measured under load: at a load of about 8, the
+    build of 7f093141 took 1.21 and 1.24 s on `lobules/scene.json`, `main`'s 1.20 and 1.25 s.
+- **The fix: the size field from a grid.** `Size::at` reads the size from short lists per cell
+  of a uniform grid over the domain: the wall segments of each field and the gap points which
+  can give the size somewhere in the cell, built at the first query in the cell. It takes about
+  0.13 us per call. The sizes are those of the R-trees, bit for bit: the size is a minimum, and a
+  cell leaves out only segments and points which cannot attain it anywhere in the cell. With one
+  code unit the mesher is now only about 10 % faster (`improve` on `ring1` 0.47 against 0.53 s).
+  The grid holds at most 2^18 cells of 56 bytes before they are built, and larger domains get
+  larger cells.
+- **Memory.** `scale` (114,121 vertices, its grid at the cap of 2^18 cells) peaks at 220 MB,
+  against 199 MB with the build of 7f093141, and takes 4.7 s instead of 16.6 s (load about 11).
+- **Where the time goes now** (a sampling profile of 5 meshings of `ring1`): `improve` 81 %, of
+  which its collapses 37 %, sorting its edge lists 22 %, the hash map of its size cache 11 % and
+  `Size::at` (with the builds of the cells) 22 %; `triangulate` 15 %. Ours is well inside the
+  speed gate, so these are left as they are. No threshold of the plan changed: `LONGEST` 1.0,
+  the smallest angle 25 degrees, `LONG` sqrt(2) and `SHORT` 1 / sqrt(2).
+
+### After the fix wave
+
+Measured at a load of 2 to 12 (late at night; earlier runs at a load of 34 to 254 are left out),
+before task 3c:
 
 - **Against task 3b's mesher.** `mesh2d_compare` built at b9c36dc9 (the same mesher code as task
   3b's final one, the base of the fix wave) and after the fix wave, alternating: on `ring1` 2.38
@@ -185,7 +258,7 @@ to 254 are left out):
 | `slide_fields/000mg_m1/scene.json` | 0.1960, 0.2038, 0.1963 | 0.2538, 0.2349, 0.2392 | 0.77, 0.87, 0.82 |
 | `slide_fields/281mg_m1/scene.json` | 0.6291, 0.6300, 0.6276 | 0.6770, 0.6325, 0.6334 | 0.93, 1.00, 0.99 |
 | `slide_fields/500mg_m1/scene.json` | 0.8977, 0.9199, 0.8967 | 0.9373, 0.8682, 0.8658 | 0.96, 1.06, 1.04 |
-| `lobules3d/prism2d.scene.json` | 0.0341, 0.0341, 0.0343 | 0.0497, 0.0435, 0.0436 | 0.69, 0.79, 0.79 |
+| `lobules3d/prism2d.scene.json` | 0.0341, 0.0341, 0.0343 | 0.0497, 0.0435, 0.0436 | 0.69, 0.78, 0.79 |
 
 - **Ours is slower than `main` on `ring1` and about as fast on the two larger slide fields.**
   This misses the design's speed gate on `ring1`.
@@ -195,10 +268,13 @@ to 254 are left out):
   the same mesh (21,462 vertices) as b9c36dc9, whose `mesh2d_compare` meshes with ours alone and
   takes 2.38 s. `main`'s example takes 1.74 to 1.86 s, as in task 3b's run. Neither PETSc's
   initialization in the process, the PETSc build linked, nor glibc's malloc thresholds explain
-  the difference (each tried, each 2.32 to 2.39 s). The cause is open.
+  the difference (each tried, each 2.32 to 2.39 s). Task 3c found the cause: the split of the
+  crate into code units (see above).
 - **End to end** (`voxstrata mesh`, the median of 5, while the load rose from 24 to 74), ours took
   6.23 s on `ring1` against 5.51 s for `main`, 3.10 against 2.80 s on `500mg_m1` and 1.86
   against 1.46 s on `lobules/scene.json`.
+
+### Task 3b and task 3
 
 Task 3b (load 1 to 3):
 
@@ -297,7 +373,7 @@ under 20 or over 140 degrees):
 - **The fix wave changes the meshes slightly.** The vertices change by at most 0.5 % (668 to 671
   on `prism2d`, 3145 to 3153 on `lobules/scene.json`), the mean SICN by at most 0.001, and every
   target still holds.
-- **Our angles spread wider.** Both meshers have 60 to 65 % of their angles between 50 and 70
+- **Our angles spread wider.** Both meshers have 59 to 65 % of their angles between 50 and 70
   degrees. Ours have 1.2 to 3.3 times `main`'s angles between 30 and 40 degrees and 1.5 to 5.8
   times its angles over 90 degrees. Our largest angle is 12 to 28 degrees larger than `main`'s on
   the lobules and the prism; on the real slide fields both meshers reach 120 to 131 degrees.
@@ -482,6 +558,9 @@ The other scripts live in `~/slidesim-work/mesher-fem/` on hu-gpu:
   alternates the two for the times; `cpu-ab.sh` alternates this example at b9c36dc9 and after
   the fix wave under `/usr/bin/time`; `run-fw.sh` reruns ours in the FEM study with the final
   build, and `fem.py` computes the FEM table from the `summary.json` files.
+- Task 3c: `speed3c.sh` alternates `main`'s example and this example, then `voxstrata mesh` with
+  both builds (ours from a copy of this branch at fd5a607c with its own `native-check` build),
+  and `summ.py` takes the medians; its log is `speed3c-2.log`.
 
 Each run goes through `scripts/lib/proc.sh`'s `run_sim`. The FEM tables come from the
 `summary.json` files.
