@@ -173,7 +173,7 @@ step rustdoc env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --qu
 
 mapfile -t shell_scripts < <(git ls-files '*.sh' '*.sbatch')
 mapfile -t python_scripts < <(git ls-files '*.py')
-# Ruff at one version for its lint and its format: a new release must not change either unseen
+# Ruff at one version for its lint and its format: a new release must not change either unseen.
 # The step "Python lint" of .github/workflows/ci.yml pins the same version: keep the two in step.
 ruff=(uvx --from ruff==0.17.6 ruff)
 if [[ "$FAST" == 1 ]]; then
