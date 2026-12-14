@@ -229,42 +229,54 @@ function nearestFirst(count: number, near: number): number[] {
 }
 
 /**
- * Runs tasks at most `n` at once, in the order they were asked for; one whose signal aborts while
- * it waits leaves the queue and rejects.
+ * Runs tasks at most `n` at once, those of the lowest rank first and the first asked for among
+ * those of a rank; one whose signal aborts while it waits leaves the queue and rejects.
  */
 function limiter(n: number) {
   let running = 0
-  const queue: (() => void)[] = []
+  /** The tasks waiting, by rank and then in the order asked for. */
+  const queue: { rank: number; start: () => void }[] = []
   const next = (): void => {
     while (running < n) {
-      const start = queue.shift()
-      if (!start) return
-      start()
+      const task = queue.shift()
+      if (!task) return
+      task.start()
     }
   }
-  return <T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> =>
+  return <T>(task: () => Promise<T>, signal?: AbortSignal, rank = 0): Promise<T> =>
     new Promise<T>((resolve, reject) => {
       const leave = (): void => {
-        const at = queue.indexOf(start)
+        const at = queue.indexOf(waiting)
         if (at >= 0) queue.splice(at, 1)
         reject(signal?.reason as Error)
       }
-      function start(): void {
-        signal?.removeEventListener('abort', leave)
-        running++
-        task()
-          .then(resolve, reject)
-          .finally(() => {
-            running--
-            next()
-          })
+      const waiting = {
+        rank,
+        start(): void {
+          signal?.removeEventListener('abort', leave)
+          running++
+          task()
+            .then(resolve, reject)
+            .finally(() => {
+              running--
+              next()
+            })
+        },
       }
       if (signal?.aborted) {
         reject(signal.reason as Error)
         return
       }
       signal?.addEventListener('abort', leave, { once: true })
-      queue.push(start)
+      // after every task of its rank or a lower one: the first of a higher rank, by bisection
+      let lo = 0
+      let hi = queue.length
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1
+        if ((queue[mid]?.rank ?? 0) <= rank) lo = mid + 1
+        else hi = mid
+      }
+      queue.splice(lo, 0, waiting)
       next()
     })
 }
@@ -333,7 +345,10 @@ export async function openVoxelSource(
   /** The bricks of the probe and the courses, made with the first read. */
   const bricksOf = (): BrickCache =>
     (bricks ??= new BrickCache(store, location, options.workers ? { spawn: options.workers } : {}))
-  /** The times the courses read, a few at once. */
+  /**
+   * The times the courses of all panels read, a few at once: those nearest the time shown when
+   * each course was asked for first, whichever course they are of.
+   */
   const courseSlot = limiter(COURSE_IN_FLIGHT)
 
   const imageOf = (key: string): string => {
@@ -400,9 +415,10 @@ export async function openVoxelSource(
       const cache = bricksOf()
       const property = meta.properties.some((p) => p.name === image)
       const asked = options.times && new Set(options.times)
-      const times = nearestFirst(written, options.near ?? 0).filter((t) => asked?.has(t) ?? true)
+      const near = options.near ?? 0
+      const times = nearestFirst(written, near).filter((t) => asked?.has(t) ?? true)
       if (property) {
-        // the same at every time: read once
+        // the same at every time: read once, as the time shown
         const values = await courseSlot(
           () => cache.valuesAt(image, level, 0, points, signal),
           signal,
@@ -415,6 +431,7 @@ export async function openVoxelSource(
           const values = await courseSlot(
             () => cache.valuesAt(image, level, t, points, signal),
             signal,
+            Math.abs(t - near),
           )
           signal?.throwIfAborted()
           onTime(t, values)

@@ -582,4 +582,36 @@ describe('the time course of pinned points on a voxel store', () => {
     expect(reads.every((r) => r.signal?.aborted)).toBe(true)
     expect(got).toEqual([])
   })
+
+  test('the_courses_of_all_panels_read_the_times_nearest_the_one_shown_first', async () => {
+    // two courses of one source, both from the time shown (2): each one's times queue by their
+    // distance from it, the course asked first first among times alike; so the second course's
+    // time shown is read before the first's far times. A's reads of t 1 to 3 wait (held), so that
+    // the reads after them start one at a time, in the order of the queue
+    const reads: Read[] = []
+    const source = await withWorkers(
+      'course-long.zarr',
+      reads,
+      (brick, t) => brick[0] === 0 && t !== null && t >= 1 && t <= 3,
+    )
+    const a = new AbortController()
+    const b = new AbortController()
+    const first = source.course('field:ged', [[125, 35, 45]], () => undefined, a.signal, {
+      near: 2,
+    })
+    const second = source.course('field:ged', [[725, 35, 45]], () => undefined, b.signal, {
+      near: 2,
+    })
+    // A's t 2, 1, 3 and 0 at once; then, as t 0 is done, one at a time
+    await vi.waitFor(() => {
+      expect(reads).toHaveLength(12)
+    })
+    const named = (r: Read): string => `${r.brick[0] === 0 ? 'A' : 'B'}${String(r.t)}`
+    // FIFO across courses would read A4 and A5 first, and B's time shown after them
+    const order = ['B2', 'B1', 'B3', 'A4', 'B0', 'B4', 'A5', 'B5']
+    expect(reads.slice(COURSE_IN_FLIGHT).map(named)).toEqual(order)
+    await expect(second).resolves.toEqual({ level: 0 })
+    a.abort()
+    await expect(first).rejects.toThrow()
+  })
 })
