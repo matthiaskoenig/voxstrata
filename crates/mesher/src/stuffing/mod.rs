@@ -105,7 +105,7 @@ impl StuffOptions {
     ///
     /// The stuffing's boundary vertices lie on the zero set, so its face error is the chord
     /// error of its boundary faces, estimated at 2.3 times `h^2 / (8 r)` for the spacing `h` on a
-    /// surface of radius `r` ([`FACE_ERROR_OVER_CHORD`], from the spike's lobule meshes). A
+    /// surface of radius `r` (from the spike's lobule meshes). A
     /// domain sets `hausdorff_um` as Mmg's chord bound `s^2 / (8 r)` at the size `s` of its walls
     /// (the lobule and the vessel domains both do). By the estimate the face error is at most
     /// that for `h <= s / sqrt(2.3)`, about `0.66 s`, whatever `r` is: the spacing is the
