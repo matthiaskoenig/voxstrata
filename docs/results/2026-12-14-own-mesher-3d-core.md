@@ -4,25 +4,26 @@ Status: 2026-12-14, voxstrata branch `feat/own-mesher-3d`, phase 2 of the own me
 stuffing core), task 3, the gate of the phase. `mesher::generate_volume` meshes a 3D domain with
 Mmg (the default) or with our own isosurface stuffing (`"mesher": "own"`, `stuff_volume` at the
 spacing of `StuffOptions::for_domain`). This page measures the stuffing against Mmg on the 3D
-lobule scenes. The mesher code measured is that of commit `99395c24`; this task adds tests and
-the comparison example only.
+lobule scenes. Every number on this page is of commit `3d4e9d16` (the meshes, the times, the
+tests and the browser build).
 
-The final review's fix wave then corrected the labels of the stuffing's passes: a face which the
-warping puts on a surface, in a tetrahedron kept whole, now carries the bit of that surface, so
-that a later pass keeps its vertices on it (`a_face_warped_onto_the_surface_carries_the_pass_label`
+An earlier measurement of this page, at commit `99395c24`, came before the final review's fix of
+the stuffing's labels (`3ac331ca`, narrowed to the boundary faces in `3d4e9d16`): a face which
+the warping puts on a surface, in a tetrahedron kept whole, now carries the bit of that surface,
+so that a later pass keeps its vertices on it (`a_face_warped_onto_the_surface_carries_the_pass_label`
 of `crates/mesher/src/stuffing/tests.rs`; without it a cylinder cut by the plane `x = 27` left a
-vertex 1.18 um off the cylinder, an untagged face). The tables below are of the code before it.
-It leaves `tiny` and `FIXTURE_HASH_3D_STUFFING` as they were and changes `lobule` and `lobules7`
-slightly: the same counts and smallest and largest angles, the volume larger by 9e-6 and 3e-6 of
-it, the face error of `lobule` 1.4303 um in place of 1.4302 um (that of `lobules7` unchanged).
-Some edge specs gain a few tetrahedra (seed 2 at 40 um 21, seed 4 at 40 um 11), and the smallest
-angle of seed 2 at 40 um falls from 5.28 to 3.73 degrees.
+vertex 1.18 um off the cylinder, an untagged face). Against that measurement, `tiny` and the
+fixture hash of the prism are the same, and `lobule` and `lobules7` keep their counts and their
+smallest and largest angles; their volumes grow by 9e-6 and 3e-6 of themselves, the face error
+of `lobule` from 1.4302 to 1.4303 um, and some dozens of angles move between bins. Two edge specs
+at 40 um gain tetrahedra (seed 2: 21, seed 4: 11), and the smallest angle of seed 2 falls from
+5.28 to 3.73 degrees.
 
 Measured on hu-gpu: AMD EPYC 7763, 2 x 64 cores, 2 TB, shared with other users, at a load
-average of 8 to 26 against 256 logical CPUs. The runs were pinned to the CPUs 96-99 at
-`nice -n 10`, one mesher at a time. PETSc and Mmg 5.8.0 are this branch's optimised build
-(`scripts/deps/build-native.sh opt`: `-O3 -march=native`, PETSc without debugging), the example
-a release build.
+average of 4 to 29 (over a minute) against 256 logical CPUs during the comparison. The runs were
+pinned to the CPUs 96-99 at `nice -n 10`, one mesher at a time. PETSc and Mmg 5.8.0 are this
+branch's optimised build (`scripts/deps/build-native.sh opt`: `-O3 -march=native`, PETSc
+without debugging), the example a release build.
 
 Verdict: **the gate passes.** In this phase the tags, the creases, the determinism and the
 browser build gate the stuffing; the quality, the counts and the time inform.
@@ -37,7 +38,7 @@ browser build gate the stuffing; the quality, the counts and the time inform.
   (`voxstrata-probe.wasm`, `voxstrata.wasm` with the test exports). Every one meshes
   in both builds with the same counts. Where the vessel axes are the same bit for bit (seeds 0
   and 2 and the lobule), the mesh and its quality are the native ones bit for bit.
-- **Time.** The stuffing takes 1/13 of Mmg's time on `lobule` and `lobules7`, and 1/112 on
+- **Time.** The stuffing takes 1/11 of Mmg's time on `lobule`, 1/10 on `lobules7` and 1/95 on
   `tiny`.
 - **Counts.** It makes 2.9 to 3.0 times Mmg's tetrahedra on `lobule` and `lobules7` (1.04 times
   on `tiny`), at a spacing which meets the face error bound on `tiny` and `lobule` but not on
@@ -57,23 +58,25 @@ of its level sets'.
 
 | Scene | Mesher | h (um) | Vertices | Tetrahedra | Min dihedral (deg) | Max dihedral (deg) | Share all >= 15 deg | Face error (um) | hausdorff_um (um) | Volume (um^3) | Time (s) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| tiny | stuffing | 10.00 | 1 380 | 3 791 | 9.99 | 146.0 | 0.99921 | 0.640 | 1.280 | 215 721 | 0.043 |
-| tiny | Mmg | | 1 023 | 3 659 | 17.66 | 143.7 | 1.00000 | 1.582 | 1.280 | 217 086 | 4.81 |
-| lobule | stuffing | 13.04 | 138 249 | 755 871 | 0.14 | 179.7 | 0.99998 | 1.430 | 1.667 | 1.35283e8 | 5.32 |
-| lobule | Mmg | | 48 168 | 251 069 | 16.57 | 150.7 | 1.00000 | 1.916 | 1.667 | 1.35378e8 | 67.5 |
-| lobules7 | stuffing | 13.04 | 938 832 | 5 289 404 | 0.37 | 179.3 | 0.99999 | 2.083 | 1.667 | 9.57677e8 | 35.6 |
-| lobules7 | Mmg | | 339 558 | 1 810 594 | 4.80 | 161.3 | 1.00000 | 2.805 | 1.667 | 9.58534e8 | 460 |
+| tiny | stuffing | 10.00 | 1 380 | 3 791 | 9.99 | 146.0 | 0.99921 | 0.640 | 1.280 | 215 721 | 0.039 |
+| tiny | Mmg | | 1 023 | 3 659 | 17.66 | 143.7 | 1.00000 | 1.582 | 1.280 | 217 086 | 3.69 |
+| lobule | stuffing | 13.04 | 138 249 | 755 871 | 0.14 | 179.7 | 0.99998 | 1.430 | 1.667 | 1.35285e8 | 4.89 |
+| lobule | Mmg | | 48 168 | 251 069 | 16.57 | 150.7 | 1.00000 | 1.916 | 1.667 | 1.35378e8 | 54.1 |
+| lobules7 | stuffing | 13.04 | 938 832 | 5 289 404 | 0.37 | 179.3 | 0.99999 | 2.083 | 1.667 | 9.57680e8 | 34.6 |
+| lobules7 | Mmg | | 339 558 | 1 810 594 | 4.80 | 161.3 | 1.00000 | 2.805 | 1.667 | 9.58534e8 | 346 |
 
 The times are the median of 3 runs, each a process of its own, the meshers alternating:
 
 | Scene | Stuffing, the 3 runs (s) | Mmg, the 3 runs (s) | Mmg / stuffing (medians) |
 | --- | --- | --- | --- |
-| tiny | 0.039, 0.043, 0.044 | 4.81, 4.48, 5.11 | 112 |
-| lobule | 5.16, 5.32, 5.51 | 57.6, 67.5, 71.0 | 12.7 |
-| lobules7 | 35.6, 36.0, 35.5 | 498, 359, 460 | 12.9 |
+| tiny | 0.040, 0.039, 0.038 | 3.72, 3.69, 3.66 | 95 |
+| lobule | 4.70, 4.89, 5.24 | 49.7, 54.1, 56.0 | 11.0 |
+| lobules7 | 34.4, 35.2, 34.6 | 349, 346, 343 | 10.0 |
 
-From run to run (the range over the largest of the 3), Mmg's times vary by 12 % (`tiny`), 19 %
-(`lobule`) and 28 % (`lobules7`) at this load; the stuffing's by 11 %, 6.4 % and 1.4 %.
+From run to run (the range over the largest of the 3), Mmg's times vary by 1.6 % (`tiny`),
+11 % (`lobule`) and 1.6 % (`lobules7`) at this load; the stuffing's by 3.0 %, 10 % and 2.3 %.
+The earlier measurement, at a load of 8 to 26 and before the fix, had 1/13 for both large
+scenes (Mmg 67.5 and 460 s, the stuffing 5.32 and 35.6 s), with Mmg varying by up to 28 %.
 
 What the stuffing reported (`StuffReport`):
 
@@ -91,20 +94,20 @@ closed):
 | Bin (deg) | tiny stuffing | tiny Mmg | lobule stuffing | lobule Mmg | lobules7 stuffing | lobules7 Mmg |
 | --- | --- | --- | --- | --- | --- | --- |
 | 0-10 | 4 | 0 | 15 | 0 | 54 | 5 |
-| 10-20 | 38 | 1 | 713 | 7 | 2 807 | 54 |
-| 20-30 | 124 | 272 | 9 440 | 899 | 36 760 | 5 690 |
-| 30-40 | 224 | 1 551 | 14 332 | 27 025 | 56 690 | 191 601 |
-| 40-50 | 2 146 | 2 885 | 34 774 | 156 731 | 175 643 | 1 125 638 |
-| 50-60 | 3 891 | 3 460 | 1 595 918 | 296 369 | 12 088 149 | 2 137 386 |
-| 60-70 | 6 457 | 3 491 | 1 313 005 | 322 957 | 8 547 961 | 2 329 620 |
-| 70-80 | 481 | 3 091 | 47 937 | 272 562 | 184 552 | 1 968 378 |
-| 80-90 | 576 | 2 640 | 503 748 | 197 262 | 3 062 989 | 1 432 804 |
-| 90-100 | 8 259 | 1 958 | 977 122 | 128 208 | 7 429 589 | 926 786 |
-| 100-110 | 284 | 1 377 | 21 267 | 70 463 | 81 806 | 505 141 |
-| 110-120 | 114 | 807 | 9 587 | 27 354 | 40 876 | 195 331 |
-| 120-130 | 100 | 339 | 5 593 | 5 877 | 19 769 | 40 602 |
-| 130-140 | 44 | 79 | 1 359 | 664 | 6 992 | 4 302 |
-| 140-150 | 4 | 3 | 374 | 35 | 1 697 | 210 |
+| 10-20 | 38 | 1 | 710 | 7 | 2 808 | 54 |
+| 20-30 | 124 | 272 | 9 444 | 899 | 36 760 | 5 690 |
+| 30-40 | 224 | 1 551 | 14 352 | 27 025 | 56 742 | 191 601 |
+| 40-50 | 2 146 | 2 885 | 34 754 | 156 731 | 175 586 | 1 125 638 |
+| 50-60 | 3 891 | 3 460 | 1 595 917 | 296 369 | 12 088 165 | 2 137 386 |
+| 60-70 | 6 457 | 3 491 | 1 312 978 | 322 957 | 8 547 897 | 2 329 620 |
+| 70-80 | 481 | 3 091 | 47 964 | 272 562 | 184 585 | 1 968 378 |
+| 80-90 | 576 | 2 640 | 503 759 | 197 262 | 3 063 006 | 1 432 804 |
+| 90-100 | 8 259 | 1 958 | 977 101 | 128 208 | 7 429 599 | 926 786 |
+| 100-110 | 284 | 1 377 | 21 273 | 70 463 | 81 771 | 505 141 |
+| 110-120 | 114 | 807 | 9 590 | 27 354 | 40 894 | 195 331 |
+| 120-130 | 100 | 339 | 5 592 | 5 877 | 19 783 | 40 602 |
+| 130-140 | 44 | 79 | 1 361 | 664 | 6 985 | 4 302 |
+| 140-150 | 4 | 3 | 374 | 35 | 1 699 | 210 |
 | 150-160 | 0 | 0 | 37 | 1 | 79 | 14 |
 | 160-170 | 0 | 0 | 3 | 0 | 5 | 2 |
 | 170-180 | 0 | 0 | 2 | 0 | 6 | 0 |
@@ -132,8 +135,8 @@ come from the warped and the cut tetrahedra at the walls and the creases.
 - **Slivers.** The smallest angles (0.14 and 0.37 degrees) and the largest (179.7 and 179.3)
   are crease slivers, as Task 1 found on the lobule. 15 and 54 dihedral angles lie below 10
   degrees, of 4.5 and 31.7 million. Phase 3's improvement is to remove them; it is gated there.
-- **`tiny` takes Mmg 4.8 s** for 3 659 tetrahedra: most of it is Mmg's adaptation of the
-  background box, which does not grow with the domain. The stuffing takes 0.043 s.
+- **`tiny` takes Mmg 3.7 s** for 3 659 tetrahedra: most of it is Mmg's adaptation of the
+  background box, which does not grow with the domain. The stuffing takes 0.039 s.
 
 ## The tests
 
@@ -155,7 +158,7 @@ tests about Mmg itself run on Mmg alone, their names starting with `mmg_`:
 | `domain_of_two_pieces_is_an_error` | pass | pass |
 | `untagged_face_is_an_error` (the cylinder without the tube's surface, the prism without the central vein's) | pass | pass |
 | `an_untagged_face_names_only_a_surface_whose_box_reaches_it` | pass | pass |
-| `ring_1_faces_are_tagged_and_connected` (release) | pass, 36.2 s | pass, 2.3 s |
+| `ring_1_faces_are_tagged_and_connected` (release) | pass, 34.6 s | pass, 2.2 s |
 | `edge_specs_mesh_or_refuse_at_height_40` (release, seeds 0 to 3) | pass, all mesh | pass, all mesh |
 | `edge_specs_mesh_or_refuse_at_height_20` (release, seeds 0 to 3) | pass, all mesh | pass, all mesh |
 
@@ -164,8 +167,8 @@ tests about Mmg itself run on Mmg alone, their names starting with `mmg_`:
   projects its vertices at a crease onto it, so the chord tolerance alone tags every face; the
   test asserts that for the stuffing. Both tag every face with an element of crease tolerance.
 - **The edge specs.** No stuffing run ended in `InvalidMesh` or `UntaggedFace`, and none was
-  refused: all 8 (two heights, seeds 0 to 3) mesh, in 2.3 to 4.4 s each against Mmg's 35 to
-  57 s. The stuffing's smallest angle there is 3.73 to 7.46 degrees, Mmg's 1.60 to 15.1.
+  refused: all 8 (two heights, seeds 0 to 3) mesh, in 2.1 to 4.4 s each against Mmg's 34 to
+  58 s. The stuffing's smallest angle there is 3.73 to 7.46 degrees, Mmg's 1.60 to 15.1.
 - **The browser build.** `stuffing_meshes_the_edge_specs_in_wasm` runs the stuffing in
   `voxstrata-probe.wasm` (the export `voxstrata_mesh_probe`, which meshes a scene as
   `voxstrata mesh` does) and natively (`voxstrata mesh`):
