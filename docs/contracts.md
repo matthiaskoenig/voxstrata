@@ -859,8 +859,8 @@ returns it (the first `step()` returns 1) and `null` when there is none left; th
 `meta.complete` is true, and the simulation stays at the last output time, which `study/1` makes
 `time.end`: `time` is the last of `times`, and `field()` and `cellValues()` return the values of
 the last index. `written` is the number of output times reached so far, as in `result/4` where an
-index `t < written` is complete. `meshQuality()` is the quality report of a generated mesh, `null`
-for a loaded mesh, and `log()` the array `log` (the lines of the steps of the mesher of 3D
+index `t < written` is complete. `meshQuality()` is the quality report of a generated mesh with the
+mesher which made it (`mesher`, as `quality.json` of `voxstrata mesh`), `null` for a loaded mesh, and `log()` the array `log` (the lines of the steps of the mesher of 3D
 lobules and the quality line of a generated mesh).
 `lobuleScene(params, tags)` builds a 2D lobule `scene/1`; the tag names are supplied by the caller
 (the lobule demo uses the area `tissue`, the edges `central_wall`, `portal_wall` and `field_cut`,

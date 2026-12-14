@@ -343,12 +343,14 @@ fn summary_reports_linear_rtol() {
     }
 }
 
-/// `voxstrata run` of the arguments `args` with `VOXSTRATA_THREADS` set to `env`, or not set.
+/// `voxstrata run` of the arguments `args` with `VOXSTRATA_THREADS` set to `env`, or not set,
+/// and with the mesher of the scene (no `VOXSTRATA_MESHER`).
 fn voxstrata_with_threads_env(args: &[String], env: Option<&str>) -> Run {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_voxstrata"));
     cmd.args(args)
         .env_remove("LD_LIBRARY_PATH")
         .env_remove("VOXSTRATA_THREADS")
+        .env_remove("VOXSTRATA_MESHER")
         .env("SBMLSIM_C_CACHE", c_cache());
     if let Some(env) = env {
         cmd.env("VOXSTRATA_THREADS", env);

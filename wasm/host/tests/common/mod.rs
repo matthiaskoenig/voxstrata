@@ -70,6 +70,8 @@ impl Artifacts {
             .args(args)
             // OpenMPI's hwloc probes X displays without this.
             .env("HWLOC_COMPONENTS", "-gl")
+            // The mesher of the scene, as the browser build, which has no environment.
+            .env_remove("VOXSTRATA_MESHER")
             .output()
             .expect("the native voxstrata runs");
         assert!(

@@ -47,6 +47,7 @@ fn run(study: &Path, out: &Path) {
         out.as_os_str(),
     ])
     .env_remove("LD_LIBRARY_PATH")
+    .env_remove("VOXSTRATA_MESHER")
     .env("SBMLSIM_C_CACHE", c_cache())
     .env("VOXSTRATA_THREADS", "1");
     let Run {
