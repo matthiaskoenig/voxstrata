@@ -43,7 +43,6 @@ mod error;
 mod fe;
 mod ksp;
 mod matrix;
-mod metric;
 mod options;
 mod pc;
 mod session;
@@ -73,7 +72,6 @@ pub use ksp::{ConvergedReason, Ksp};
 pub use matrix::{Matrix, ShellOperator};
 #[cfg(feature = "test-counters")]
 pub use matrix::{ThreadedMults, threaded_mults};
-pub use metric::MetricOptions;
 pub use options::{OptionsScope, get as global_option, set_global_reproducible_ptap};
 pub use pc::Pc;
 pub use session::launched_processes;

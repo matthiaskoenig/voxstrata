@@ -43,7 +43,7 @@ voxstrata is built from source: a Rust workspace against PETSc, PT-Scotch, Mmg a
 | PETSc | 3.26.1 | meshes (DMPlex), time stepping (`TS`), Krylov solvers and multigrid (`KSP`, `PC`) |
 | libCEED | 1.1.2 | matrix-free finite element operators and the batched cell QFunctions, CPU backends |
 | PT-Scotch | 7.0.15 | partitioning of the mesh over the processes |
-| Mmg | 5.8.0 | remeshing of the generated meshes to a size field (`DMAdaptMetric`), linked into PETSc |
+| Mmg | 5.8.0 | the 3D lobule meshes (`mmg3d` and its level-set mode), linked statically into voxstrata through `crates/mmg-sys` |
 | f2cblaslapack | 3.8.0.q2 | BLAS and LAPACK for PETSc, in C |
 
 `scripts/deps/build-native.sh <mode>` builds them into `deps/install/native-<mode>`, in one of
@@ -69,8 +69,8 @@ cargo build --workspace              # with native-opt: cargo build --release
 ```
 
 The `voxstrata` binary has an absolute RUNPATH into the installation it was built against
-(`deps/install/native-<mode>/lib`, for PETSc, PT-Scotch and libCEED; Mmg is part of
-`libpetsc.so`): it runs without `env.sh`, but not after `deps/install` is moved or removed.
+(`deps/install/native-<mode>/lib`, for PETSc, PT-Scotch and libCEED; Mmg's 3D library is linked
+statically into it): it runs without `env.sh`, but not after `deps/install` is moved or removed.
 
 For long runs and timings, build the optimized dependencies and a release binary:
 

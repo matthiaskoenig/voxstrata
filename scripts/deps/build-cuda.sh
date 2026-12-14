@@ -81,18 +81,27 @@ if [[ "$component" != ceed ]]; then
     ./configure --prefix="$prefix" --with-cc=mpicc --with-cxx=mpicxx --with-fc=0 \
       --with-debugging=0 --with-shared-libraries=1 --with-make-np="$jobs" \
       --with-blaslapack-lib="$cpu/lib/libf2clapack.a $cpu/lib/libf2cblas.a" \
-      --with-mmg-dir="$cpu" --with-ptscotch-dir="$cpu" \
+      --with-ptscotch-dir="$cpu" \
       COPTFLAGS="$opt" CXXOPTFLAGS="$opt" "${cuda_args[@]}"
     make -j"$jobs" all
     make install
   )
-  # The 3D Mmg bindings read headers relative to PETSC_DIR, including an external Mmg build.
-  [[ -d "$cpu/include/mmg" ]] || { echo "missing Mmg headers in $cpu" >&2; exit 2; }
+  # The 3D Mmg bindings (crates/mmg-sys) read Mmg's headers and link its 3D library relative to
+  # PETSC_DIR: the CPU build's, copied (PETSc itself is built without Mmg).
+  [[ -d "$cpu/include/mmg" && -f "$cpu/lib/libmmg3d.a" ]] ||
+    { echo "missing Mmg's headers or libmmg3d.a in $cpu" >&2; exit 2; }
   cp -a "$cpu/include/mmg" "$prefix/include/"
-  for feature in CUDA MMG PTSCOTCH; do
+  cp -a "$cpu/lib/libmmg3d.a" "$prefix/lib/"
+  [[ -f "$prefix/include/petscconf.h" ]] ||
+    { echo "no petscconf.h in $prefix/include" >&2; exit 1; }
+  for feature in CUDA PTSCOTCH; do
     grep -q "^#define PETSC_HAVE_$feature 1$" "$prefix/include/petscconf.h" ||
       { echo "PETSc lacks $feature" >&2; exit 1; }
   done
+  if grep -q '^#define PETSC_HAVE_MMG ' "$prefix/include/petscconf.h"; then
+    echo "PETSc has Mmg" >&2
+    exit 1
+  fi
   cat > "$prefix/env.sh" <<ENV
 export PETSC_DIR="$prefix"
 export CEED_DIR="$ceed_prefix"

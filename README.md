@@ -46,7 +46,7 @@ on real slides.
 
 ## Build
 
-Build the pinned native dependencies (PETSc with PT-Scotch and Mmg, and libCEED, versions and
+Build the pinned native dependencies (PETSc with PT-Scotch, Mmg and libCEED, versions and
 sha256 in `deps/versions.env`) into `deps/install/native-check` (`-O2` with PETSc's debugging
 checks, for the tests and CI), `native-debug` (`-O0`, for gdb sessions) or `native-opt` (`-O3
 -march=native`, without PETSc's debugging), then voxstrata against them:
@@ -58,8 +58,8 @@ cargo build --workspace              # with native-opt: cargo build --release
 ```
 
 The `voxstrata` binary has an absolute RUNPATH into the installation it was built against
-(`deps/install/native-<mode>/lib`, for PETSc, PT-Scotch and libCEED; Mmg is part of
-`libpetsc.so`): it runs without `env.sh`, but not after `deps/install` is moved or removed.
+(`deps/install/native-<mode>/lib`, for PETSc, PT-Scotch and libCEED; Mmg's 3D library is linked
+statically into it): it runs without `env.sh`, but not after `deps/install` is moved or removed.
 
 ## Test
 
@@ -162,7 +162,7 @@ The native dependencies are linked into voxstrata (`deps/versions.env` pins thei
 - PETSc: BSD-2-Clause.
 - libCEED: BSD-2-Clause.
 - PT-Scotch (Scotch): CeCILL-C.
-- Mmg: LGPL-3.0-or-later, linked statically into PETSc (with the patches of
+- Mmg: LGPL-3.0-or-later, its 3D library linked statically into voxstrata (with the patches of
   `scripts/deps/patches`); voxstrata's build from source is the way to relink it with another or
   a modified Mmg.
 - f2cblaslapack (PETSc's C translation of the reference BLAS and LAPACK): LAPACK's modified BSD

@@ -13,18 +13,17 @@ meant to be.
 
 | Patch | Builds | Upstream |
 | --- | --- | --- |
-| [`petsc-0001-mmg-ptscotch-optional.patch`](#petsc-every-build) | all | to submit (PETSc) |
 | [`mmg-0001-memory-size-on-wasm.patch`](#mmg) | all (changes wasm32 only) | to submit (Mmg) |
 | [`mmg-0002-no-common-symbols.patch`](#mmg) | all | to submit (Mmg) |
 | [`petsc-wasi-0001` to `0005`](#petsc-wasm32-wasip1) | wasm32-wasip1 | 0004 to submit (PETSc bug); the others are wasip1 specific, to submit as a set with a wasip1 port |
 | [`libceed-wasi-0001`, `0002`](#libceed-wasm32-wasip1) | wasm32-wasip1 | to submit with a wasip1 port |
 
-The wasm32-wasip1 build: PETSc v3.26.1 (sequential, MPIUNI, f2cblaslapack, Mmg) and libCEED
-v1.1.2 (`/cpu/self` ref, blocked and opt backends) build as static libraries with wasi-sdk 34.0
-and run under wasmtime 50 and Node 24 (the milestone 0 spike, `spike/petsc-wasm/RESULT.md`; Mmg:
-the milestone 4 spike, `spike/mmg/RESULT.md`). The patches are small source patches and two
-configure patches; everything else is covered by wasi-libc emulation libraries or configure
-options.
+The wasm32-wasip1 build: PETSc v3.26.1 (sequential, MPIUNI, f2cblaslapack, without Mmg), Mmg 5.8.0
+and libCEED v1.1.2 (`/cpu/self` ref, blocked and opt backends) build as static libraries with
+wasi-sdk 34.0 and run under wasmtime 50 and Node 24 (the milestone 0 spike,
+`spike/petsc-wasm/RESULT.md`; Mmg: the milestone 4 spike, `spike/mmg/RESULT.md`). The patches are
+small source patches and two configure patches; everything else is covered by wasi-libc emulation
+libraries or configure options.
 
 ## Compiler and flags
 
@@ -40,7 +39,7 @@ options.
 PETSc and Mmg are compiled with `-D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS
 -D_WASI_EMULATED_GETPID` and linked with the matching `-lwasi-emulated-*` (each one verified
 necessary: without it a `--whole-archive` link of `libpetsc.a` has undefined symbols). libCEED
-needs none; `libmmg.a` needs `signal()` and `getrusage()`, covered by the same libraries.
+needs none; `libmmg3d.a` needs `signal()` and `getrusage()`, covered by the same libraries.
 
 | Library | Needed for |
 | --- | --- |
@@ -68,7 +67,6 @@ The final command is in `build-wasi.sh`:
   COPTFLAGS="-O3 -DNDEBUG -ffp-contract=off -fno-fast-math -msimd128 -ffile-prefix-map=..." \
   LIBS="-lwasi-emulated-signal -lwasi-emulated-process-clocks -lwasi-emulated-getpid" \
   --download-f2cblaslapack=deps/src/f2cblaslapack-3.8.0.q2.tar.gz \
-  --with-mmg-dir=deps/install/wasi \
   --with-shared-libraries=0 --with-x=0 --with-ssl=0 --with-pthread=0 \
   --with-debugging=0 --with-avx512-kernels=0 --with-batch \
   --known-sdot-returns-double=0 --known-snrm2-returns-double=0
@@ -93,16 +91,16 @@ The final command is in `build-wasi.sh`:
 
 ## Mmg
 
-Mmg 5.8.0 (the version of PETSc's `Mmg.py`, LGPL-3.0) is the remesher of `DMAdaptMetric`. Both
-builds compile it themselves (`build_mmg` of `scripts/deps/lib.sh`) and give it to PETSc's
-configure with `--with-mmg-dir`, instead of PETSc's `--download-mmg`: PETSc applies no patches
-to the packages it downloads, and Mmg needs two (below). Both builds configure it the same:
-static libraries, `-DUSE_SCOTCH=OFF` (2D Mmg never uses Scotch; PT-Scotch is not available in
-wasm, and voxstrata keeps PT-Scotch as its mesh partitioner only), no Elas, no VTK, the private
-headers PETSc's adaptor includes, no Fortran headers (`CMAKE_DISABLE_FIND_PACKAGE_Perl`: their
-generator is a program of the target, so wasm). Natively the library is position independent and
-linked into `libpetsc.so` (Mmg's CMake means to make its static libraries position independent,
-but compares the strings `ON` as numbers); in wasm it is a plain static archive.
+Mmg 5.8.0 (the version of PETSc's `Mmg.py`, LGPL-3.0) is the 3D remesher of the mesher: the
+bindings of its 3D library, `crates/mmg-sys`, link its static `libmmg3d.a` into the Rust binaries.
+PETSc is built without Mmg (no `--with-mmg-dir`; the build scripts check that `petscconf.h` has
+no `PETSC_HAVE_MMG`): the 2D mesher is our own. Both builds compile Mmg themselves (`build_mmg` of
+`scripts/deps/lib.sh`), with the two patches below. Both configure it the same: static libraries,
+`-DUSE_SCOTCH=OFF` (PT-Scotch is not available in wasm, and voxstrata keeps PT-Scotch as its mesh
+partitioner only; Scotch only renumbers in Mmg), no Elas, no VTK, the private headers, no Fortran
+headers (`CMAKE_DISABLE_FIND_PACKAGE_Perl`: their generator is a program of the target, so wasm).
+Natively the libraries are position independent (Mmg's CMake means to make its static libraries
+so, but compares the strings `ON` as numbers); in wasm they are plain static archives.
 
 The wasm build uses wasi-sdk's CMake toolchain (`share/cmake/wasi-sdk-p1.cmake`: compilers,
 target, the sysroot for `find_library`) plus `CMAKE_LIBRARY_PATH=/lib/wasm32-wasip1` (relative to
@@ -114,14 +112,8 @@ the separate build replaces both.
 
 | Patch | Reason |
 | --- | --- |
-| `mmg-0001-memory-size-on-wasm.patch` | `MMG5_memSize` (`src/common/tools.c`) asks the system for its physical memory to set Mmg's memory limit (half of it, `MMG5_MEMPERCENT`). It knows macOS, Unix and Windows, not WASI: in wasm it warned "unknown system" on stderr, and Mmg then printed "Maximum memory set to default value: 800 MB." on **stdout**, twice per adaptation and regardless of the verbosity, and capped itself at a silent 800 MB. Under `__wasm32__` the patch returns the 32 bit address space (`SIZE_MAX`, 65536 pages of 64 KiB), the most a wasm32 instance can ever have, and sets `MMG5_MEMPERCENT` (`src/common/mmgcommon_private.h`) to 1 there, so the limit is all of it, 4 GiB less a byte; nothing is printed. Half of it, Mmg's rule for the physical memory of a machine shared with other processes, would hold Mmg to 2 GiB in a memory which is the instance's alone, below what a host allows a page; the memory the host allows is the limit which holds (an allocation past it fails, and Mmg reports the failure). Mmg's own check of its accounting against the limit (`MMG5_CHK_MEM`) therefore never fires in wasm, and its arrays do not shrink their growth to fit under it: past the host's cap a `calloc` or `realloc` fails, which Mmg reports as an error (and prints with `perror` to stderr). The limit is not the address space less what the process already uses: the pages a memory has grown to say nothing of what its allocator has free, so that would refuse what an allocation can still get. A caller can still set a limit with `MMG2D_IPARAM_mem` (PETSc's adaptor does not). `voxstrata_mmg_memory_limit` of `voxstrata-probe.wasm` reads the limit, which `mmg_allows_itself_the_address_space` of `wasm/host/tests/lobule3d.rs` holds to 4 GiB less a byte. Natively nothing changes. Chosen over a PETSc patch of `mmgadapt.c` setting `MMG2D_IPARAM_mem`: that could not silence the first of the two prints, which comes from `MMG2D_Init_mesh` before any parameter can be set, and would leave the stderr warning. |
+| `mmg-0001-memory-size-on-wasm.patch` | `MMG5_memSize` (`src/common/tools.c`) asks the system for its physical memory to set Mmg's memory limit (half of it, `MMG5_MEMPERCENT`). It knows macOS, Unix and Windows, not WASI: in wasm it warned "unknown system" on stderr, and Mmg then printed "Maximum memory set to default value: 800 MB." on **stdout**, twice per adaptation and regardless of the verbosity, and capped itself at a silent 800 MB. Under `__wasm32__` the patch returns the 32 bit address space (`SIZE_MAX`, 65536 pages of 64 KiB), the most a wasm32 instance can ever have, and sets `MMG5_MEMPERCENT` (`src/common/mmgcommon_private.h`) to 1 there, so the limit is all of it, 4 GiB less a byte; nothing is printed. Half of it, Mmg's rule for the physical memory of a machine shared with other processes, would hold Mmg to 2 GiB in a memory which is the instance's alone, below what a host allows a page; the memory the host allows is the limit which holds (an allocation past it fails, and Mmg reports the failure). Mmg's own check of its accounting against the limit (`MMG5_CHK_MEM`) therefore never fires in wasm, and its arrays do not shrink their growth to fit under it: past the host's cap a `calloc` or `realloc` fails, which Mmg reports as an error (and prints with `perror` to stderr). The limit is not the address space less what the process already uses: the pages a memory has grown to say nothing of what its allocator has free, so that would refuse what an allocation can still get. A caller can still set a limit with `MMG3D_IPARAM_mem` (the mesher's `Mmg3dOptions::memory_mb`). `voxstrata_mmg_memory_limit` of `voxstrata-probe.wasm` reads the limit, which `mmg_allows_itself_the_address_space` of `wasm/host/tests/lobule3d.rs` holds to 4 GiB less a byte. Natively nothing changes. Chosen over setting `MMG3D_IPARAM_mem` in every caller (when the 2D mesher was still Mmg's, in PETSc's adaptor `mmgadapt.c`): that could not silence the first of the two prints, which comes from `MMG3D_Init_mesh` before any parameter can be set, and would leave the stderr warning. |
 | `mmg-0002-no-common-symbols.patch` | Mmg adds `-fcommon` to its libraries for clang newer than 10 (`cmake/modules/macros.cmake`). wasm has no common symbols (`int8_t ddb;` in `mmg3d1_delone.c` is a tentative definition: "common symbols are not yet implemented for Wasm"). Mmg 5.8.0 needs no common symbols: gcc 10 and newer compile it with `-fno-common` by default, natively and in the spike's wasm build. The patch drops the flag. |
-
-## PETSc (every build)
-
-| Patch | Reason |
-| --- | --- |
-| `petsc-0001-mmg-ptscotch-optional.patch` | `Mmg.py` requires PT-Scotch, whose package requires an MPI that Scotch's CMake can use, not MPIUNI (the Mmg spike, attempt 1). Mmg uses Scotch only to renumber in mmgs and mmg3d (`USE_SCOTCH`), never in mmg2d. The patch makes PT-Scotch an optional dependency of Mmg and passes `-DUSE_SCOTCH=OFF` to a downloaded Mmg without it; with PT-Scotch present (native) nothing changes. Applied to every build, so that both configure PETSc's Mmg package alike. |
 
 ## Patches of the wasm32-wasip1 build
 
@@ -183,17 +175,19 @@ Not patched, because unreachable or harmless in wasip1:
 
 ```
 WASI_SDK_PATH=~/opt/wasi-sdk scripts/deps/build-wasi.sh
-ls -l deps/install/wasi/lib/{libpetsc.a,libmmg.a,libceed.a}
-scripts/deps/wasi-smoke/run.sh      # Mmg through DMAdaptMetric in wasmtime, silent
+ls -l deps/install/wasi/lib/{libpetsc.a,libmmg3d.a,libceed.a}
+scripts/deps/wasi-smoke/run.sh      # Mmg's 3D library in wasmtime, silent
 spike/petsc-wasm/smoke/run.sh       # PETSc and libCEED in wasmtime and Node
 ```
 
-`scripts/deps/wasi-smoke` adapts the unit square of two triangles to the size 0.1 with Mmg
-(`DMAdaptMetric`, the calls of `crates/petsc/src/metric.rs`), prints the number of cells and fails
-unless it lies in [150, 320] and that line is all the output, on stdout and stderr: Mmg prints
-nothing (mmg-0001). The milestone 0 smoke test checks `VecNorm`, a 1D Laplacian solve with CG +
-Jacobi (50 iterations, LAPACK singular value estimate, `-memory_view`),
-`CeedInit("/cpu/self/opt/blocked")`, `CeedVectorNorm` and the gallery mass operator
+`scripts/deps/wasi-smoke` adapts the unit cube of six tetrahedra to the size 0.1 with Mmg's 3D
+library (`MMG3D_mmg3dlib`, the library `crates/mmg-sys` binds), prints the number of tetrahedra
+and fails unless it lies in [7500, 15000] (11012 with Mmg 5.8.0) and that line is all the
+output, on stdout and stderr: Mmg prints nothing (mmg-0001). It is linked with the stack of 1 MiB
+which Rust gives voxstrata.wasm (clang's default of 64 KiB is too small for mmg3d). The milestone
+0 smoke test checks `VecNorm`, a 1D Laplacian solve with CG + Jacobi (50 iterations, LAPACK
+singular value estimate, `-memory_view`), `CeedInit("/cpu/self/opt/blocked")`, `CeedVectorNorm`
+and the gallery mass operator
 (`Mass1DBuild` + `MassApply`) on [0, 1]. Both runtimes print identical numbers. Additionally,
 linking a trivial `main` with `--whole-archive` of `libpetsc.a` and of `libceed.a` (and
 `--no-gc-sections`) leaves no undefined symbol, so every object of both archives links in wasip1.

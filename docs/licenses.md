@@ -44,12 +44,13 @@ What voxstrata links (`deps/versions.env` and `rust-toolchain.toml` pin the vers
 | the Rust standard library | MIT OR Apache-2.0 (used under MIT), with the notices of its in-tree files and crates |
 | the Rust crates of the build | each its own: the generated notice of `@voxstrata/wasm`, `LICENSE-THIRD-PARTY`, names every crate of `voxstrata.wasm` and of sbmlsim-core's modules with its license and texts ([below](#what-a-release-ships)) |
 
-Mmg, the remesher of the generated meshes, is linked statically into PETSc (natively into
-`libpetsc.so`, in WebAssembly into the module), with the patches of
+Mmg, the remesher of the 3D meshes, is linked statically into voxstrata (its 3D library
+`libmmg3d.a`, through the bindings `crates/mmg-sys`: natively into the binaries, in WebAssembly
+into the module), with the patches of
 [`scripts/deps/patches`](https://github.com/matthiaskoenig/voxstrata/tree/main/scripts/deps/patches).
-The bindings of Mmg's 3D library (`crates/mmg-sys`) bind the same Mmg, linked through PETSc.
-The LGPL lets a recipient relink voxstrata with another or a modified Mmg. A native build is built
-from source (`scripts/deps/build-native.sh`), so its build is the way to do so. A recipient of
+PETSc is built without it; the 2D mesher is voxstrata's own. The LGPL lets a recipient relink
+voxstrata with another or a modified Mmg. A native build is built from source
+(`scripts/deps/build-native.sh`), so its build is the way to do so. A recipient of
 `voxstrata.wasm` in the npm package `@voxstrata/wasm` does it with the release's sources asset
 `voxstrata-sources-<version>.tar`, which holds Mmg's source, the patches, the build scripts and
 the steps ([below](#what-a-release-ships)). voxstrata's own code stays MIT.
@@ -75,8 +76,7 @@ in `@voxstrata/wasm` link neither.
 
 No dependency is under the GPL. voxstrata's own code is MIT in every build (native and in the
 browser, 2D and 3D); a build as a whole is under the licenses of what it links besides, those
-above, which [What a release ships](#what-a-release-ships) sums up per artifact. The 3D meshes
-are cut by the same Mmg.
+above, which [What a release ships](#what-a-release-ships) sums up per artifact.
 
 ## What a release ships
 

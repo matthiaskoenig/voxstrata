@@ -72,8 +72,9 @@ The sources of Mmg in voxstrata.wasm of @voxstrata/wasm $VERSION
 =================================================================
 
 voxstrata.wasm, the WebAssembly module of the npm package @voxstrata/wasm $VERSION (a release of
-voxstrata, https://github.com/matthiaskoenig/voxstrata, tag v$VERSION), links Mmg $MMG_VERSION
-(https://github.com/MmgTools/mmg) statically, through PETSc's DMAdaptMetric. Mmg is under the GNU
+voxstrata, https://github.com/matthiaskoenig/voxstrata, tag v$VERSION), links the 3D library of
+Mmg $MMG_VERSION (https://github.com/MmgTools/mmg) statically, through its bindings
+crates/mmg-sys. Mmg is under the GNU
 Lesser General Public License 3.0 or later (LGPL-3.0.txt, which adds its terms to those of
 GPL-3.0.txt). This archive holds what you need to build voxstrata.wasm again with another or a
 modified Mmg and to use it in place of the package's:
@@ -122,16 +123,16 @@ To build voxstrata.wasm with a changed Mmg:
    - another source: put its tarball (one top directory, as Mmg's releases have) as
      deps/src/mmg-v$MMG_VERSION.tar.gz and set MMG_SHA256 in deps/versions.env to its sha256
      (scripts/deps/fetch.sh refuses a tarball of another sha256). Remove patches which no longer
-     apply. A version of Mmg with another API than $MMG_VERSION may need changes of PETSc's Mmg
-     adaptor or of crates/mmg-sys.
+     apply. A version of Mmg with another API than $MMG_VERSION may need changes of
+     crates/mmg-sys.
 3. Build the wasi dependencies, Mmg among them, into deps/install/wasi:
      WASI_SDK_PATH=~/opt/wasi-sdk scripts/deps/build-wasi.sh
    It fetches the pinned sources of PETSc and libCEED into deps/src (network), applies the
-   patches, builds Mmg (libmmg.a) and PETSc linked with it.
+   patches, builds Mmg (libmmg3d.a among its libraries) and PETSc (without Mmg).
 4. Build voxstrata.wasm against them:
      scripts/wasm/build.sh --browser
-   which writes target/wasm/voxstrata.wasm (and needs network for the first checkout of
-   sbmlsim-core).
+   which links libmmg3d.a into target/wasm/voxstrata.wasm (and needs network for the first
+   checkout of sbmlsim-core).
 5. Use it: replace voxstrata.wasm of the installed package (node_modules/@voxstrata/wasm/
    voxstrata.wasm) with target/wasm/voxstrata.wasm, or pass its bytes as \`voxstrata\` to
    createSimulation (the package's README). The module's exports and imports do not depend on

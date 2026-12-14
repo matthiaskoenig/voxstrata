@@ -11,14 +11,17 @@ use rstar::{PointDistance, RTree};
 
 use crate::{Domain, MesherError, lobule_domain};
 
+mod grid;
+
 /// The cap of the size at a boundary point in units of the width of the gap there (the distance
 /// to the boundary across): 0.4 puts at least two element layers across a gap (the size grows by
 /// [`GRADING`] towards the middle of the gap, `0.4 w + 0.3 w / 2 = 0.55 w`), so that triangles
 /// between two frozen boundaries are not stretched.
 const FEATURE: f64 = 0.4;
 
-/// The growth of the cap with the distance from a gap (dimensionless, size per length): about
-/// Mmg's gradation `hgrad = 1.3`, so that Mmg needs not grade the metric further.
+/// The growth of the cap with the distance from a gap (dimensionless, size per length): a ratio of
+/// about 1.3 between the sizes of neighbouring elements (the gradation `hgrad` Mmg defaults to),
+/// so that the field is graded itself and the refinement needs no grading of its own.
 const GRADING: f64 = 0.3;
 
 /// The smallest cap in units of the smallest size of the field: a gap narrower than
@@ -143,6 +146,8 @@ pub struct Size {
     gaps: Option<RTree<GeomWithData<[f64; 2], f64>>>,
     /// The smallest cap.
     gap_min: f64,
+    /// The lists from which [`Size::at`] reads the size.
+    grid: grid::Grid,
 }
 
 fn sub(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
@@ -153,8 +158,10 @@ fn dot(a: [f64; 2], b: [f64; 2]) -> f64 {
     a[0] * b[0] + a[1] * b[1]
 }
 
+/// By a correctly rounded square root, not `hypot` (libms round it differently).
 fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
-    (b[0] - a[0]).hypot(b[1] - a[1])
+    let d = sub(b, a);
+    dot(d, d).sqrt()
 }
 
 /// Every segment of the rings (closed) and chains of `domain`, zero-length ones left out.
@@ -286,12 +293,14 @@ impl Size {
             .iter()
             .map(|spec| Threshold::new(spec, domain))
             .collect::<Result<Vec<_>, _>>()?;
+        let min = fields.iter().map(|f| f.min).fold(f64::INFINITY, f64::min);
         let mut size = Size {
-            min: fields.iter().map(|f| f.min).fold(f64::INFINITY, f64::min),
+            min,
             max: fields.iter().map(|f| f.max).fold(0.0, f64::max),
             fields,
             gaps: None,
             gap_min: f64::INFINITY,
+            grid: grid::Grid::new(domain, min),
         };
         size.gaps = size.gaps(domain);
         if let Some(gaps) = &size.gaps {
@@ -410,15 +419,20 @@ impl Size {
             .fold(f64::INFINITY, f64::min)
     }
 
-    /// The edge length at `x`.
-    pub fn at(&self, x: [f64; 2]) -> f64 {
+    /// The edge length at `x`, from the R-trees: [`Size::at`] gives the same, up to rstar's own
+    /// rounding in its pruning, from the lists of the grid, faster.
+    fn at_exact(&self, x: [f64; 2]) -> f64 {
         let field = self.field(x);
         let Some(gaps) = &self.gaps else {
             return field;
         };
         // The gap points by distance, until none can give less: every cap is at least
-        // `gap_min` (the slack keeps a point whose distance rounds differently).
+        // `gap_min` (the slack keeps a point whose distance rounds differently). Where even
+        // `gap_min` is no less, no point is visited at all.
         let mut best = field;
+        if self.gap_min > best * (1.0 + 1e-12) {
+            return best;
+        }
         for (g, d2) in gaps.nearest_neighbor_iter_with_distance_2(x) {
             if self.gap_min + GRADING * d2.sqrt() > best * (1.0 + 1e-12) {
                 break;

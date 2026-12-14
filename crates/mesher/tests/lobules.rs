@@ -1,13 +1,11 @@
 //! Tests of the parametric lobules: their geometry, their errors, the relative position between
-//! the walls, and their mesh. nextest runs each test in its own process, so the test which
-//! meshes initializes PETSc once.
+//! the walls, and their mesh.
 
 use std::time::Instant;
 
 use contracts::{HoleSpec, LobuleSize, LobuleSpec, ZonationSpec};
 use lobules::{LobuleError, Lobules};
 use mesher::{Domain, generate, lobule_domain, lobule_size};
-use petsc::Petsc;
 
 type P = [f64; 2];
 
@@ -313,12 +311,11 @@ fn junctions_are_no_gaps() {
 
 #[test]
 fn lobule_meshes() {
-    let petsc = Petsc::init(&[]).unwrap();
     let run = |rings: u32, jitter: f64| {
         let start = Instant::now();
         let l = lobules(rings, jitter, 1);
         let geometry = start.elapsed();
-        let (mesh, quality) = generate(&petsc, &lobule_domain(&l), &lobule_size(&l)).unwrap();
+        let (mesh, quality) = generate(&lobule_domain(&l), &lobule_size(&l)).unwrap();
         eprintln!(
             "rings {rings} jitter {jitter}: geometry {geometry:?}, total {:?}, {quality:?}",
             start.elapsed()
@@ -343,7 +340,6 @@ type Case = (u32, f64, u64, [f64; 2], [f64; 2]);
 /// Meshes every case and asserts the mesher's quality bounds on each: a smallest angle of 20
 /// degrees, a SICN of 0.4 and edge ratios within [0.4, 2.0] against the size field.
 fn assert_quality_sweep(cases: &[Case]) {
-    let petsc = Petsc::init(&[]).unwrap();
     let mut failures = Vec::new();
     for &(rings, jitter, seed, [wall, interior], [centre, corner]) in cases {
         let mut s = spec(rings, jitter, seed);
@@ -355,7 +351,7 @@ fn assert_quality_sweep(cases: &[Case]) {
         s.corner.radius_um = corner;
         let start = Instant::now();
         let l = Lobules::new(&s).unwrap();
-        let (_, q) = generate(&petsc, &lobule_domain(&l), &lobule_size(&l)).unwrap();
+        let (_, q) = generate(&lobule_domain(&l), &lobule_size(&l)).unwrap();
         let [low, high] = q.edge_ratio.unwrap();
         let line = format!(
             "rings {rings} jitter {jitter} seed {seed} wall {wall} interior {interior} centre \

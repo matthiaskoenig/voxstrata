@@ -1,24 +1,23 @@
-//! Tagged polygons to a graded, adapted triangle mesh with the tags.
+//! Tagged polygons to a graded triangle mesh with the tags, by our own Delaunay refinement.
 //!
 //! [`triangulate`] builds a constrained Delaunay triangulation (`spade`) of the rings of the areas
-//! and the edge chains of a [`Domain`], with the boundary already split to the [`Size`], and
-//! keeps the triangles inside the areas; [`adapt`] remeshes it with Mmg through PETSc's
-//! `DMAdaptMetric` to the isotropic metric `1 / h^2` of the size field, the boundary and the
-//! interfaces frozen; [`generate`] does both, improves the elements which Mmg leaves near the
-//! quality bounds, and measures the [`Quality`]. The result is a
-//! [`TaggedMesh`]: vertices, triangles with one area tag each and the tagged edges, which
-//! [`TaggedMesh::to_dm`] turns into a DMPlex with one label per tag.
+//! and the edge chains of a [`Domain`], with the boundary already split to the [`Size`], keeps
+//! the triangles inside the areas and refines them to the size field (off-centres, the boundary
+//! and the interfaces final); [`generate`] then improves it (`improve`: splits and collapses of
+//! the free edges too long or too short for the size, and work on the elements near the quality
+//! bounds) and measures the [`Quality`]. The result is a [`TaggedMesh`]: vertices, triangles with
+//! one area tag each and the tagged edges, which [`TaggedMesh::to_dm`] turns into a DMPlex with
+//! one label per tag.
 //!
-//! Everything but the adaptation is plain Rust with exact predicates, and no step (of the mesher or
-//! of the parts of `spade` and `rstar` it calls) iterates a hash map or set, so the same input
-//! gives the same mesh, bit for bit, on one target. Tag names are data: the mesher knows none.
+//! The 2D mesher is plain Rust with exact predicates, and no step (of the mesher or of the parts
+//! of `spade` and `rstar` it calls) iterates a hash map or set, so the same input gives the same
+//! mesh, bit for bit, on one target. Tag names are data: the mesher knows none.
 //!
 //! The geometry of the parametric ideal lobules lives in the crate `lobules`, free of PETSc;
 //! [`lobule_domain`] and [`lobule_size`] give the domain and the size field of its 2D
 //! [`Lobules`](lobules::Lobules), [`lobule_volume_domain`] the volume domain of its
-//! [`Lobules3d`](lobules::Lobules3d).
+//! [`Lobules3d`](lobules::Lobules3d), which [`generate_volume`] meshes with Mmg.
 
-mod adapt;
 mod domain;
 mod generated;
 mod improve;
@@ -30,9 +29,9 @@ mod tetra;
 mod triangulate;
 mod volume;
 
-pub use adapt::adapt;
 pub use domain::{Domain, MeshTag, lobule_domain};
 pub use generated::{GeneratedMesh, MeshQuality, generated_to_dm};
+use improve::improve;
 pub use mmg::mmg_memory_limit;
 pub use quality::Quality;
 pub use size::{Size, lobule_size};
@@ -44,7 +43,6 @@ pub use triangulate::triangulate;
 pub use volume::{LevelSet, Surface, VolumeDomain, generate_volume, lobule_volume_domain};
 
 use lobules::LobuleError;
-use petsc::Petsc;
 
 /// Why a domain cannot be meshed; coordinates are in um.
 #[derive(Debug, thiserror::Error)]
@@ -161,12 +159,13 @@ pub enum MesherError {
     Petsc(#[from] petsc::Error),
 }
 
-/// [`triangulate`], [`adapt`] (on `PETSC_COMM_SELF`), a local improvement of the elements which
-/// Mmg leaves near the quality bounds (smoothing, edge collapses and flips of free vertices and
-/// edges, each applied only if it improves the worst of the elements it changes, so the worst
-/// element never gets worse; the boundary, the interfaces and the tagged edges stay) and the
-/// [`Quality`] of the result against `size`. Calls no collective on a larger communicator: run
-/// it on one process.
+/// [`triangulate`], then `improve`, then the [`Quality`] of the result against `size`: our own
+/// size-driven Delaunay refinement followed by a local improvement (splits and collapses of the
+/// free edges too long or too short for the size, a smoothing of every free vertex, then
+/// smoothing, collapses and flips around the elements near the quality bounds, each applied only
+/// if the worst of the elements it changes gets no worse or stays within the bounds; the
+/// boundary, the interfaces and the tagged edges stay). Plain Rust: it needs no PETSc and calls
+/// no collective.
 ///
 /// Guaranteed for any input it accepts: every triangle has the area tag of the polygon it lies
 /// in, the triangles of an area cover its polygons exactly (the boundary and the interfaces keep
@@ -184,20 +183,15 @@ pub enum MesherError {
 ///   most `t` there);
 ///
 /// the lobules of any valid spec, polygonized circles and the pixel steps of masks with pixels of
-/// `min / 4` or more are such inputs. These bounds rest on the local improvement lifting the
-/// elements Mmg leaves below them to its margin (`GOOD` of `improve.rs`), which it does not
-/// guarantee: the quality sweeps of the tests check it (`quality_sweep_heavy_*`, rings 1 to 4, in
-/// a release step of `scripts/check.sh`).
+/// `min / 4` or more are such inputs. These bounds rest on the refinement and the improvement
+/// reaching them near the constraints, where the refinement leaves the triangles whose split
+/// point would encroach a constraint; nothing guarantees it, and the quality sweeps of the tests
+/// check it (`quality_sweep_heavy_*`, rings 1 to 4, in a release step of `scripts/check.sh`).
 /// Inputs with sharper corners, narrower gaps, shorter segments or steeper size fields may give
 /// less, which the caller reads from the [`Quality`].
-pub fn generate(
-    petsc: &Petsc,
-    domain: &Domain,
-    size: &Size,
-) -> Result<(TaggedMesh, Quality), MesherError> {
-    let input = triangulate(domain, size)?;
-    let mut mesh = adapt(petsc, &input, size)?;
-    improve::improve(&mut mesh, size);
+pub fn generate(domain: &Domain, size: &Size) -> Result<(TaggedMesh, Quality), MesherError> {
+    let mut mesh = triangulate(domain, size)?;
+    improve(&mut mesh, size);
     let quality = mesh.quality(Some(size))?;
     Ok((mesh, quality))
 }

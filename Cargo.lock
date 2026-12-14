@@ -1391,6 +1391,7 @@ name = "lobules"
 version = "0.2.0-rc.2"
 dependencies = [
  "contracts",
+ "libm",
  "rstar",
  "spade",
  "thiserror",
@@ -1454,7 +1455,9 @@ name = "mesher"
 version = "0.2.0-rc.2"
 dependencies = [
  "contracts",
+ "libm",
  "lobules",
+ "mesh",
  "mmg-sys",
  "petsc",
  "robust",
@@ -1478,7 +1481,6 @@ version = "0.2.0-rc.2"
 dependencies = [
  "bindgen",
  "cc",
- "petsc-sys",
 ]
 
 [[package]]

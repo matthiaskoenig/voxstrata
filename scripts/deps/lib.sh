@@ -21,9 +21,10 @@ apply_patches() { # <name> <dir> <native|wasi>
 
 # Builds Mmg (deps/src/mmg-v$MMG_VERSION.tar.gz, with its patches for `target`) in `build` and
 # installs it into `prefix`, with the C flags `flags` (CMake build type `type`) and the extra
-# CMake arguments that follow. Configured the same on every target: without Scotch (2D Mmg never
-# uses it, and PT-Scotch is not available in wasm), Elas and VTK, with the private headers PETSc's
-# Mmg adaptor includes, without the Fortran headers (whose generator would run a wasm program).
+# CMake arguments that follow, for the 3D bindings of crates/mmg-sys (PETSc is built without
+# Mmg). Configured the same on every target: without Scotch (PT-Scotch is not available in wasm),
+# Elas and VTK, with the private headers, without the Fortran headers (whose generator would run a
+# wasm program).
 build_mmg() { # <native|wasi> <build> <prefix> <Debug|Release> <flags> [cmake args...]
   local target="$1" build="$2" prefix="$3" type="$4" flags="$5"
   shift 5

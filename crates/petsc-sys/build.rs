@@ -21,7 +21,7 @@
 //! PT-Scotch may live outside `PETSC_DIR`.
 //!
 //! wasm32-wasip1 (`deps/install/wasi/env.sh`, see `scripts/wasm/build.sh`) links the static
-//! archives of PETSc and the libraries it needs (`pkg-config --static`: f2cblaslapack, Mmg, the
+//! archives of PETSc and the libraries it needs (`pkg-config --static`: f2cblaslapack and the
 //! wasi-libc emulation libraries listed in `scripts/deps/patches/README.md`), MPI is PETSc's
 //! MPIUNI (one process, its headers in PETSc's), and the shim and the bindings are compiled for
 //! the target with wasi-sdk's clang and sysroot ([`wasi_sdk::wasi_c_flags`]); bindgen also gets
