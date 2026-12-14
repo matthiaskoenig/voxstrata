@@ -1,9 +1,10 @@
 # Our partitioner against PT-Scotch
 
-Status: 2026-12-13, branch `feat/own-partitioner` (spec
+Status: 2026-12-14, branch `feat/own-partitioner` (spec
 `docs/superpowers/specs/2026-12-13-own-partitioner-design.md`, plan
-`docs/superpowers/plans/2026-12-13-own-partitioner.md`, Tasks 4, 4b, 4c and 4d). Our partitioner
-against PT-Scotch on the shipped meshes, before PT-Scotch leaves the build, in four rounds:
+`docs/superpowers/plans/2026-12-13-own-partitioner.md`, Tasks 4, 4b, 4c, 4d and 4e). Our
+partitioner against PT-Scotch on the shipped meshes, before PT-Scotch leaves the build, in five
+rounds:
 - the recursive coordinate bisection refined by Fiduccia-Mattheyses (`voxstrata-rcb-fm`, Task 4,
   "before" at the end);
 - the multilevel recursive bisection with heavy-edge coarsening and a k-way refinement
@@ -12,11 +13,305 @@ against PT-Scotch on the shipped meshes, before PT-Scotch leaves the build, in f
   bisection and the balance of 1 % PT-Scotch runs at (`voxstrata-multilevel`, Task 4c, "with
   tries" below);
 - the same with FM passes which end on a stall, the four tries on large sets only, and the
-  distribution balancing the ownership of shared points for every partitioner (Task 4d, the
-  current code, measured against the amended gate; the crate doc of `crates/partition` states
-  its rules).
+  distribution balancing the ownership of shared points for every partitioner (Task 4d,
+  measured against the amended gate);
+- Task 4c's partitioner again (four tries on every set, FM passes to their end) with Task 4d's
+  shared-point balance (Task 4e, the current code, measured against the gate of 2026-12-14 with
+  an optimized PETSc; the crate doc of `crates/partition` states its rules).
 
 ## Verdict
+
+**The gate of 2026-12-14 passes on all four meshes.** The gate (the spec's "Measuring before
+switching", amended again 2026-12-14), on all four meshes:
+
+- the short-run solve time at 8 processes, the median of 3 calm runs, is at most 1.05 times
+  PT-Scotch's median;
+- the cells per part stay within `ceil(1.01 * cells / parts)`.
+
+| Study | median solve, ours (s) | median solve, PT-Scotch (s) | ours / PT-Scotch | gate |
+|---|---:|---:|---:|---|
+| 2D lobule | 2.63 | 2.69 | 0.978 | passes |
+| 3D lobule | 28.80 | 28.92 | 0.996 | passes |
+| vessels | 190.79 | 182.08 | 1.048 | passes |
+| polygons | 22.52 | 22.68 | 0.993 | passes |
+
+- **The cells per part hold on every row** of the 20 (the most cells of a part of ours against
+  the bound, in the tables of Task 4e; the example asserts it): the closest are the 2D lobule
+  at 32 (187 of 187) and the polygons at 4 (3,480 of 3,483).
+- **The vessels pass by a hair** (1.048): PT-Scotch's own three runs span 14 %, so the ratio is
+  within the noise of this shared machine.
+- **The partitioner is Task 4c's** (four tries on every bisection, every FM pass to its end), with
+  Task 4d's shared-point balance. Neither FM stall rule the plan named kept the halo within 2 %
+  of no stall (up to 7.1 % more on the vessels, 7.5 % on the 3D lobule), so none is used.
+- **Reported, not gated.** The halo total of ours is at most PT-Scotch's largest of 5 states on
+  10 of the 20 rows (all five of the vessels, 0.61 to 0.96 times it) and at most 1.061 times it
+  on the others (the polygons at 2: 70 against 66). The owned imbalance of ours is within 0.03
+  of PT-Scotch's largest on every row but the 3D lobule at 32 (1.331 against 1.218 to 1.266).
+  Our partitioning takes 24 to 47 times PT-Scotch's time on the 3D meshes (5 to 46 s against
+  0.2 to 1.4 s), the target of 3 times missed on every row.
+- **The gate's timings ran against an optimized PETSc.** The earlier rounds measured against the
+  debug build, whose checks in the distribution dominate their `s` columns and part of their short
+  runs (see "Machine and commit").
+
+By the plan, the switch lands: Task 5 (PT-Scotch leaves the build) may start.
+
+## Machine and commit
+
+- hu-gpu: 2 AMD EPYC 7763 (2 x 64 cores, 256 threads), 2 TB of memory, Linux 6.8.0, Open MPI 4.1.6
+  (`mpiexec --oversubscribe --bind-to none`). Shared with other users: the load was 15 to 35 in Task
+  4e's short runs and 10 to 90 during its partition measurements (other tests), 100 to 275
+  during the Task 4d partition measurement and 12 to 25 during its short runs, 3 to 55 in the
+  earlier rounds.
+- Task 4e: the code of commit `e2d40d74` (`fix(partition): four tries on every set and FM passes
+  to their end again`). Task 4d: commit `1d500f55` (`feat(mesh): partition_compare measures
+  PT-Scotch over five random states`). With tries (Task 4c): commit `1c6d7153`. Without tries:
+  commit `2f1462f6`. Before: commit `5e6e944f`. Release builds of our code, PETSc v3.26.1 with
+  PT-Scotch 7.0.15.
+- **The PETSc build.** Task 4e measures against the opt build of `scripts/deps/build-native.sh opt`
+  (`-O3 -march=native`, no debugging), built for the commit's tree; only the stall rules' partition
+  seconds ran against the `native-check` build. Tasks 4 to 4d measured against the `native-check`
+  build of `slidesim-work/deps-check` (`-O2` with PETSc's debugging), whose debug checks are costly:
+  `DMPlexDistributeLabels` and `DMPlexDistributeOverlap` look points up with `ISLocate`, which in a
+  debug build checks the sortedness of the index set again at each lookup, a cost that grows with
+  the square of the points per process. A separate investigation measured: the vessels on 2
+  processes spend 298 s in the distribution and 605 s in the two overlap distributions of a run
+  with the debug build, 2.1 s and 2.2 s with the opt build. **The `s` columns of Tasks 4 to 4d (the 300 s of `Mesh::from_dm` for the vessels on 2
+  processes, the 65 s for the 3D lobule on 2) measure this check, not the distribution**, and so do
+  the setup and, through the overlap, part of the solve times of their short runs; as the cost
+  depends on the points per process, it depends on the partition. Their halo, imbalance and cut
+  columns are unaffected.
+
+## The measurement
+
+`crates/mesh/examples/partition_compare.rs`, run as
+
+```bash
+cargo build --release -p mesh --example partition_compare
+mpiexec --oversubscribe --bind-to none -n $P \
+    target/release/examples/partition_compare testdata/studies/<study>.study.json
+```
+
+for P = 2, 4, 8, 16 and 32. Process 0 meshes the study's scene once; the coarse mesh is then
+distributed and refined at the study's refinements (`Mesh::from_dm`) by our partitioner, and with
+`-petscpartitioner_type ptscotch`. Since Task 4d PT-Scotch distributes 5 times in a row: its
+random generator, global to the process, is reset once before the first, so the first (state 0)
+partitions as in a process of its own and each later one from the state the one before left,
+the same 5 states in every run. Up to Task 4c the generator was reset before each of its
+partitionings: PT-Scotch's columns of the earlier rounds are its state 0. Per distribution:
+
+- **halo total**: the ghost vertices of the finest level, summed over the processes
+  (`Partition::ghost_vertices`), the communication volume of a scatter;
+- **owned imbalance** and **halo imbalance**: `Partition::imbalance`, the most over the fewest
+  owned vertices and halo vertices of the finest level of a process, as the run summary records
+  them (since Task 4d with the shared points balanced, for both partitioners);
+- **edge cut**: the faces of the coarse level between cells of two processes
+  (`Partition::edge_cut`), what the partitioners minimize;
+- **cell imbalance** (since Task 4c): the most coarse cells of a process over their mean;
+- **partition s** (since Task 4c): the time process 0 spends computing the partition alone, on
+  a fresh copy of the coarse mesh before any distribution, from a barrier on: for ours
+  `mesh::partition_cells` (the dual graph and our partitioner), for PT-Scotch
+  `petsc::Partitioner::partition` (PETSc's graph of the cells and PT-Scotch, from its reset
+  generator);
+- **s**: the time process 0 spends in `Mesh::from_dm` from a barrier on: partitioning,
+  distributing and refining. With the opt PETSc of Task 4e it is mostly our serial partitioning
+  on process 0 (the vessels: 13 s on 2 processes, 48 s on 32, against 2 to 3 s with
+  PT-Scotch). In Tasks 4 to 4d, against the debug PETSc, PETSc's debug checks in the
+  distribution dominated it (300 s for the vessels on 2 processes, 6 s on 32; see "Machine and
+  commit"), not the distribution itself.
+
+The meshes, the studies of the docs' examples for the lobules and the polygons:
+
+| Mesh | Study | Coarse cells | Refinements |
+|---|---|---:|---:|
+| 2D lobule | `lobules/spt_batched.study.json` | 5,902 triangles | 1 |
+| 3D lobule | `lobules3d/spt_capacity.study.json` | 251,069 tetrahedra | 0 |
+| vessels | `vessels/vessels_10_ged.study.json` | 553,482 tetrahedra | 0 |
+| polygons | `slide_fields/281mg_m1/spt_batched.study.json` | 13,791 triangles | 1 |
+
+## Task 4e: Task 4c's cut with the shared points balanced
+
+The partitioner of commit `e2d40d74` (`fix(partition): four tries on every set and FM passes to
+their end again`), measured against the gate of 2026-12-14. Against Task 4d:
+
+- **Tries.** The four tries run on every bisection again, as in Task 4c.
+- **FM stall.** None: a pass runs until no move is left, as in Task 4c (the measurement below).
+- **Shared points.** Task 4d's `DMPlexSetPartitionBalance` stays.
+
+The partitioner is thus Task 4c's again: every edge cut of the 20 rows equals Task 4c's (the
+2D lobule at 8: 202, the vessels at 8: 3,633), and so do the test pins (the 10 x 10 x 10 grid in
+6 parts, the bent tube's 136 faces). The halo totals equal Task 4c's too (which process owns a
+shared point does not change how many processes see it); the owned and halo imbalances differ
+by the shared-point balance.
+
+All timings of this round, the stall rules' partition seconds excepted, ran against the opt
+PETSc (`scripts/deps/build-native.sh opt`: `-O3 -march=native`, no debugging), see "Machine and
+commit".
+
+### The stall rule
+
+The plan named `max(200, n / 10)` moves past the best cut of the pass (`n` the vertices of the
+level) and asked to measure it, `max(100, n / 20)` and no stall first, and to take the cheapest
+rule whose halo total is within 2 % of no stall on both the vessels and the 3D lobule at 8 and
+32 processes. Four tries on every set in all three; `partition_compare` of scratch builds (the
+debug `native-check` PETSc, and other tests loaded the machine to 30 to 90, so the seconds are
+rough; the halo and the cut depend on neither):
+
+| Mesh | P | stall rule | halo total | / none | edge cut | partition s | / none |
+|---|---:|---|---:|---:|---:|---:|---:|
+| vessels | 8 | none | 2,047 | 1.000 | 3,633 | 35.34 | 1.00 |
+| vessels | 8 | `max(200, n / 10)` | 2,112 | 1.032 | 3,751 | 11.67 | 0.33 |
+| vessels | 8 | `max(100, n / 20)` | 2,112 | 1.032 | 3,751 | 10.15 | 0.29 |
+| vessels | 32 | none | 7,968 | 1.000 | 14,412 | 50.52 | 1.00 |
+| vessels | 32 | `max(200, n / 10)` | 8,530 | 1.071 | 15,331 | 16.20 | 0.32 |
+| vessels | 32 | `max(100, n / 20)` | 8,538 | 1.072 | 15,346 | 14.27 | 0.28 |
+| 3D lobule | 8 | none | 3,488 | 1.000 | 6,345 | 15.43 | 1.00 |
+| 3D lobule | 8 | `max(200, n / 10)` | 3,751 | 1.075 | 6,732 | 5.40 | 0.35 |
+| 3D lobule | 8 | `max(100, n / 20)` | 3,751 | 1.075 | 6,732 | 4.83 | 0.31 |
+| 3D lobule | 32 | none | 7,626 | 1.000 | 13,273 | 22.99 | 1.00 |
+| 3D lobule | 32 | `max(200, n / 10)` | 7,743 | 1.015 | 13,470 | 7.12 | 0.31 |
+| 3D lobule | 32 | `max(100, n / 20)` | 7,739 | 1.015 | 13,464 | 6.26 | 0.27 |
+
+**Neither stall rule qualifies**: both raise the halo of the vessels at 8 by 3.2 % and at 32 by
+7.1 %, and of the 3D lobule at 8 by 7.5 % (at 32 by 1.5 %). The two rules cut alike: a pass
+which stalls stalls long before either bound. So no stall rule: the FM passes run to their end,
+and our partitioning takes 3 times as long as with a stall.
+
+### The 2D lobule
+
+| P | halo total, ours | halo total, PT-Scotch (5 states) | ours / PT-Scotch's largest | owned imbalance, ours | owned imbalance, PT-Scotch | halo imbalance, ours | halo imbalance, PT-Scotch (state 0) | cell imbalance, ours | cell imbalance, PT-Scotch (state 0) | edge cut, ours | edge cut, PT-Scotch | partition s, ours | partition s, PT-Scotch | ours / PT-Scotch | s, ours | s, PT-Scotch (state 0) | most cells of a part, ours (bound) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 2 | 100 | 100 to 100 | 1.000 | 1.006 | 1.001 to 1.001 | 1.000 | 1.000 | 1.004 | 1.001 | 49 | 49 to 49 | 0.03 | 0.00 | 7.35 | 0.07 | 0.04 | 2,962 (2,981) |
+| 4 | 230 | 218 to 218 | 1.055 | 1.028 | 1.010 to 1.010 | 1.184 | 1.483 | 1.004 | 1.002 | 113 | 107 to 107 | 0.06 | 0.01 | 7.50 | 0.08 | 0.03 | 1,482 (1,491) |
+| 8 | 412 | 344 to 400 | 1.030 | 1.028 | 1.027 to 1.047 | 2.426 | 2.108 | 1.006 | 1.006 | 202 | 168 to 196 | 0.08 | 0.01 | 7.43 | 0.10 | 0.03 | 742 (746) |
+| 16 | 624 | 610 to 624 | 1.000 | 1.078 | 1.073 to 1.122 | 2.239 | 1.982 | 1.003 | 1.006 | 304 | 297 to 304 | 0.11 | 0.02 | 6.13 | 0.13 | 0.04 | 370 (373) |
+| 32 | 998 | 999 to 1,022 | 0.977 | 1.197 | 1.159 to 1.226 | 2.179 | 2.308 | 1.014 | 1.008 | 483 | 483 to 495 | 0.13 | 0.02 | 5.51 | 0.15 | 0.04 | 187 (187) |
+
+### The 3D lobule
+
+| P | halo total, ours | halo total, PT-Scotch (5 states) | ours / PT-Scotch's largest | owned imbalance, ours | owned imbalance, PT-Scotch | halo imbalance, ours | halo imbalance, PT-Scotch (state 0) | cell imbalance, ours | cell imbalance, PT-Scotch (state 0) | edge cut, ours | edge cut, PT-Scotch | partition s, ours | partition s, PT-Scotch | ours / PT-Scotch | s, ours | s, PT-Scotch (state 0) | most cells of a part, ours (bound) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 2 | 1,027 | 1,013 to 1,018 | 1.009 | 1.005 | 1.005 to 1.006 | 1.000 | 1.000 | 1.000 | 1.000 | 1,904 | 1,876 to 1,886 | 5.42 | 0.22 | 24.47 | 6.13 | 0.95 | 125,535 (126,790) |
+| 4 | 2,390 | 2,225 to 2,335 | 1.024 | 1.015 | 1.005 to 1.021 | 1.221 | 1.153 | 1.006 | 1.004 | 4,348 | 4,092 to 4,283 | 8.45 | 0.35 | 23.85 | 9.00 | 0.93 | 63,128 (63,395) |
+| 8 | 3,488 | 3,461 to 3,567 | 0.978 | 1.068 | 1.038 to 1.042 | 1.607 | 1.526 | 1.007 | 1.010 | 6,345 | 6,243 to 6,419 | 13.38 | 0.50 | 26.52 | 14.01 | 1.08 | 31,612 (31,698) |
+| 16 | 5,262 | 4,848 to 5,029 | 1.046 | 1.099 | 1.091 to 1.111 | 2.159 | 2.237 | 1.009 | 1.010 | 9,301 | 8,558 to 8,877 | 17.49 | 0.64 | 27.30 | 18.07 | 1.14 | 15,829 (15,849) |
+| 32 | 7,626 | 7,240 to 7,296 | 1.045 | 1.331 | 1.218 to 1.266 | 2.570 | 3.333 | 1.007 | 1.010 | 13,273 | 12,545 to 12,676 | 20.80 | 0.76 | 27.32 | 21.28 | 1.24 | 7,903 (7,925) |
+
+### The vessels
+
+| P | halo total, ours | halo total, PT-Scotch (5 states) | ours / PT-Scotch's largest | owned imbalance, ours | owned imbalance, PT-Scotch | halo imbalance, ours | halo imbalance, PT-Scotch (state 0) | cell imbalance, ours | cell imbalance, PT-Scotch (state 0) | edge cut, ours | edge cut, PT-Scotch | partition s, ours | partition s, PT-Scotch | ours / PT-Scotch | s, ours | s, PT-Scotch (state 0) | most cells of a part, ours (bound) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 2 | 329 | 372 to 541 | 0.608 | 1.010 | 1.000 to 1.006 | 1.000 | 1.000 | 1.006 | 1.001 | 575 | 653 to 959 | 11.33 | 0.33 | 34.42 | 12.96 | 2.19 | 278,265 (279,509) |
+| 4 | 934 | 1,031 to 1,192 | 0.784 | 1.025 | 1.008 to 1.017 | 2.322 | 2.259 | 1.010 | 1.003 | 1,628 | 1,812 to 2,115 | 20.22 | 0.43 | 46.68 | 21.65 | 1.75 | 139,709 (139,755) |
+| 8 | 2,047 | 2,193 to 2,193 | 0.933 | 1.041 | 1.029 to 1.041 | 2.183 | 1.982 | 1.010 | 1.010 | 3,633 | 3,944 to 3,944 | 27.38 | 0.61 | 45.22 | 29.59 | 1.90 | 69,853 (69,878) |
+| 16 | 4,539 | 4,423 to 4,728 | 0.960 | 1.098 | 1.065 to 1.098 | 3.152 | 2.610 | 1.009 | 1.010 | 8,152 | 7,913 to 8,522 | 44.69 | 0.95 | 46.91 | 42.24 | 2.14 | 34,901 (34,939) |
+| 32 | 7,968 | 7,840 to 8,392 | 0.949 | 1.199 | 1.183 to 1.253 | 5.240 | 5.806 | 1.009 | 1.010 | 14,412 | 14,126 to 15,190 | 45.70 | 1.37 | 33.47 | 47.99 | 2.69 | 17,446 (17,470) |
+
+### The polygons
+
+| P | halo total, ours | halo total, PT-Scotch (5 states) | ours / PT-Scotch's largest | owned imbalance, ours | owned imbalance, PT-Scotch | halo imbalance, ours | halo imbalance, PT-Scotch (state 0) | cell imbalance, ours | cell imbalance, PT-Scotch (state 0) | edge cut, ours | edge cut, PT-Scotch | partition s, ours | partition s, PT-Scotch | ours / PT-Scotch | s, ours | s, PT-Scotch (state 0) | most cells of a part, ours (bound) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 2 | 70 | 66 to 66 | 1.061 | 1.002 | 1.004 to 1.004 | 1.000 | 1.000 | 1.001 | 1.000 | 34 | 32 to 32 | 0.07 | 0.01 | 10.99 | 0.16 | 0.09 | 6,900 (6,965) |
+| 4 | 214 | 214 to 214 | 1.000 | 1.010 | 1.024 to 1.024 | 1.229 | 1.432 | 1.009 | 1.005 | 105 | 105 to 105 | 0.13 | 0.01 | 11.11 | 0.19 | 0.06 | 3,480 (3,483) |
+| 8 | 482 | 465 to 467 | 1.032 | 1.036 | 1.031 to 1.040 | 1.589 | 1.800 | 1.006 | 1.006 | 237 | 228 to 229 | 0.23 | 0.02 | 12.75 | 0.26 | 0.06 | 1,735 (1,742) |
+| 16 | 884 | 846 to 883 | 1.001 | 1.061 | 1.036 to 1.067 | 1.949 | 2.475 | 1.007 | 1.008 | 433 | 415 to 433 | 0.30 | 0.03 | 9.82 | 0.34 | 0.07 | 868 (871) |
+| 32 | 1,460 | 1,383 to 1,433 | 1.019 | 1.107 | 1.097 to 1.124 | 2.849 | 2.569 | 1.007 | 1.007 | 713 | 675 to 700 | 0.32 | 0.04 | 7.97 | 0.37 | 0.08 | 434 (436) |
+
+PT-Scotch's partitions with the opt PETSc are not those of the `native-check` build of the
+earlier rounds, though both are PT-Scotch 7.0.15 from the same random states (the 2D lobule at
+2: halo 100 against 96), presumably from the compiler flags (`-O3 -march=native` against `-O2`).
+Ours are the same in both builds (our partitioner is deterministic and reads only the mesh).
+
+### Partition time
+
+The partition alone on process 0, seconds, against the opt PETSc. Not gated; the target of the
+plan, at most 3 times PT-Scotch's, is missed on every row:
+
+| Mesh | ours | PT-Scotch | ours / PT-Scotch |
+|---|---|---|---|
+| 3D lobule | 5.42 to 20.80 | 0.22 to 0.76 | 24 to 27 |
+| vessels | 11.33 to 45.70 | 0.33 to 1.37 | 33 to 47 |
+| 2D lobule | 0.03 to 0.13 | 0.00 to 0.02 | 6 to 8 |
+| polygons | 0.07 to 0.32 | 0.01 to 0.04 | 8 to 13 |
+
+With the opt PETSc PT-Scotch partitions about twice as fast as in Task 4c (the 3D lobule:
+0.22 to 0.76 s against 0.49 to 1.24 s), while ours, almost all in our own code, takes about
+Task 4c's time (the 3D lobule 7.2 to 22.8 s there, the vessels 15.1 to 50.9 s), with every FM
+pass run to its end. On the vessels it is the most of the `s` column: from 13 s at 2 processes
+to 48 s at 32, against 2 to 3 s for PT-Scotch.
+
+### Short runs at 8 processes
+
+The study copies and command of the earlier rounds (see "Reproduce"), built against the opt
+PETSc, 3 calm runs per study and partitioner, ours and PT-Scotch alternating: a run started at a
+1-minute load below 32 and counted only if the 1- and 5-minute loads at its end were below 48
+(our 8 processes included); all 24 runs met that at the first attempt (the load at the start
+was 14 to 32, at the end at most 35). The phases of `summary.json` in seconds, the solve time
+`pressure + transport + exchange + cells`:
+
+| Study | end (s) | Partitioner | run | load at start | setup | pressure | transport | exchange | cells | solve |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2D lobule | 3,600 | ours | 1 | 25 | 1.42 | 0.13 | 1.93 | 0.03 | 0.35 | 2.45 |
+| | | ours | 2 | 23 | 1.48 | 0.14 | 2.14 | 0.03 | 0.34 | 2.65 |
+| | | ours | 3 | 20 | 1.50 | 0.13 | 2.14 | 0.03 | 0.34 | 2.63 |
+| | | PT-Scotch | 1 | 24 | 1.41 | 0.14 | 2.16 | 0.03 | 0.36 | 2.69 |
+| | | PT-Scotch | 2 | 21 | 1.42 | 0.13 | 2.29 | 0.03 | 0.34 | 2.80 |
+| | | PT-Scotch | 3 | 18 | 1.39 | 0.13 | 2.13 | 0.03 | 0.34 | 2.64 |
+| 3D lobule | 600 | ours | 1 | 22 | 77.50 | 2.74 | 15.72 | 0.52 | 11.47 | 30.44 |
+| | | ours | 2 | 20 | 68.66 | 2.42 | 14.67 | 0.52 | 11.18 | 28.80 |
+| | | ours | 3 | 28 | 76.26 | 2.72 | 13.37 | 0.32 | 11.73 | 28.14 |
+| | | PT-Scotch | 1 | 25 | 65.24 | 2.84 | 15.07 | 0.38 | 10.82 | 29.11 |
+| | | PT-Scotch | 2 | 23 | 62.24 | 2.77 | 14.08 | 0.41 | 11.66 | 28.92 |
+| | | PT-Scotch | 3 | 32 | 62.12 | 2.68 | 13.84 | 0.43 | 11.71 | 28.66 |
+| vessels | 30 | ours | 1 | 32 | 88.04 | 5.70 | 176.19 | 0.67 | 1.69 | 184.24 |
+| | | ours | 2 | 29 | 90.82 | 6.39 | 181.98 | 0.62 | 1.80 | 190.79 |
+| | | ours | 3 | 22 | 90.33 | 6.10 | 183.08 | 0.36 | 1.69 | 191.24 |
+| | | PT-Scotch | 1 | 15 | 70.78 | 6.62 | 177.45 | 0.70 | 1.87 | 186.64 |
+| | | PT-Scotch | 2 | 23 | 54.13 | 6.15 | 173.61 | 0.59 | 1.73 | 182.08 |
+| | | PT-Scotch | 3 | 25 | 56.42 | 5.90 | 156.08 | 0.34 | 1.53 | 163.86 |
+| polygons | 3,600 | ours | 1 | 16 | 2.06 | 0.29 | 18.95 | 0.47 | 3.79 | 23.51 |
+| | | ours | 2 | 15 | 1.98 | 0.27 | 18.08 | 0.45 | 3.71 | 22.52 |
+| | | ours | 3 | 22 | 1.95 | 0.28 | 16.89 | 0.34 | 3.65 | 21.15 |
+| | | PT-Scotch | 1 | 16 | 1.89 | 0.27 | 18.08 | 0.38 | 3.65 | 22.38 |
+| | | PT-Scotch | 2 | 14 | 1.89 | 0.27 | 20.58 | 0.58 | 3.91 | 25.34 |
+| | | PT-Scotch | 3 | 25 | 1.84 | 0.27 | 18.41 | 0.35 | 3.65 | 22.68 |
+
+The gate on the medians:
+
+| Study | median solve, ours | median solve, PT-Scotch | ours / PT-Scotch | gate (at most 1.05) |
+|---|---:|---:|---:|---|
+| 2D lobule | 2.63 | 2.69 | 0.978 | passes |
+| 3D lobule | 28.80 | 28.92 | 0.996 | passes |
+| vessels | 190.79 | 182.08 | 1.048 | passes |
+| polygons | 22.52 | 22.68 | 0.993 | passes |
+
+- **Every mesh passes**, the vessels by a hair: 1.048, where PT-Scotch's own three runs span
+  163.9 to 186.6 s (14 %) and ours 184.2 to 191.2 s. On this shared machine the same work varies
+  by more than the 5 % of the gate on the vessels (see "The vessels' solve" in Task 4d), so the
+  vessels' ratio is within the noise either way.
+- **The opt PETSc changes the picture of the earlier rounds**: the 2D lobule solves in 2.6 s
+  against 6.5 s with the debug build, the 3D lobule in 29 s against 51 s, the vessels in 185 s
+  against 250 s, the pressure solve of the vessels in 6 s against 70 s. The setup holds the
+  meshing (most of it on the 3D meshes) and our partitioning on process 0: 6 to 14 s more than
+  with PT-Scotch on the 3D lobule, 18 to 36 s on the vessels.
+
+## Task 4d: shared points balanced, faster partitioning
+
+The partitioner and distribution of commit `1d500f55`, three changes against Task 4c:
+
+- **Shared points.** Every distribution, ours or PT-Scotch's, sets `DMPlexSetPartitionBalance`:
+  PETSc spreads the points two processes share over them instead of giving each to the process
+  of the higher rank. The owned imbalance follows the cells closer (the 3D lobule at 32
+  processes: 1.370 for ours, 1.203 to 1.253 for PT-Scotch; 1.603 and 1.335 in Task 4c).
+- **FM passes end on a stall**: after `max(25, n / 100)` moves in a row which do not lower the
+  best cut of the pass (`n` the vertices of the level), then the roll back to the best prefix.
+- **Four tries on large sets only**: a set of more than `max(2000, cells / 64)` cells takes the
+  four seeds, a smaller one seed 0 alone.
+
+PT-Scotch is measured over 5 random states per mesh and P (see "The measurement"); its columns
+give the smallest to the largest of the five, except where a state is named (state 0, the state
+of a process of its own, the PT-Scotch of the earlier rounds).
+
+### Verdict under the amended gate
 
 **The amended gate fails: on 15 of the 20 halo rows, and on the solve time of one mesh of
 four, the 2D lobule.**
@@ -82,82 +377,9 @@ The failing halo rows (the 5 others pass: the 3D lobule at 16, the vessels at 2,
   `-log_view`, ours needs 7 % fewer Krylov iterations than PT-Scotch there. See "The vessels'
   solve".
 
-By the stop condition of the plan, PT-Scotch stays (Task 5 does not start), and the results go to
-the user.
-
-## Machine and commit
-
-- hu-gpu: 2 AMD EPYC 7763 (2 x 64 cores, 256 threads), 2 TB of memory, Linux 6.8.0, Open MPI
-  4.1.6 (`mpiexec --oversubscribe --bind-to none`). Shared with other users: the load was 100
-  to 275 during the Task 4d partition measurement and 12 to 25 during its short runs, 3 to 55
-  in the earlier rounds.
-- Task 4d: the code of commit `1d500f55` (`feat(mesh): partition_compare measures PT-Scotch over
-  five random states`). With tries (Task 4c): commit `1c6d7153`. Without tries: commit
-  `2f1462f6`. Before: commit `5e6e944f`. Release builds, PETSc v3.26.1 with PT-Scotch 7.0.15,
-  the shared native build of `slidesim-work/deps-check`.
-
-## The measurement
-
-`crates/mesh/examples/partition_compare.rs`, run as
-
-```bash
-cargo build --release -p mesh --example partition_compare
-mpiexec --oversubscribe --bind-to none -n $P \
-    target/release/examples/partition_compare testdata/studies/<study>.study.json
-```
-
-for P = 2, 4, 8, 16 and 32. Process 0 meshes the study's scene once; the coarse mesh is then
-distributed and refined at the study's refinements (`Mesh::from_dm`) by our partitioner, and with
-`-petscpartitioner_type ptscotch`. Since Task 4d PT-Scotch distributes 5 times in a row: its
-random generator, global to the process, is reset once before the first, so the first (state 0)
-partitions as in a process of its own and each later one from the state the one before left,
-the same 5 states in every run. Up to Task 4c the generator was reset before each of its
-partitionings: PT-Scotch's columns of the earlier rounds are its state 0. Per distribution:
-
-- **halo total**: the ghost vertices of the finest level, summed over the processes
-  (`Partition::ghost_vertices`), the communication volume of a scatter;
-- **owned imbalance** and **halo imbalance**: `Partition::imbalance`, the most over the fewest
-  owned vertices and halo vertices of the finest level of a process, as the run summary records
-  them (since Task 4d with the shared points balanced, for both partitioners);
-- **edge cut**: the faces of the coarse level between cells of two processes
-  (`Partition::edge_cut`), what the partitioners minimize;
-- **cell imbalance** (since Task 4c): the most coarse cells of a process over their mean;
-- **partition s** (since Task 4c): the time process 0 spends computing the partition alone, on
-  a fresh copy of the coarse mesh before any distribution, from a barrier on: for ours
-  `mesh::partition_cells` (the dual graph and our partitioner), for PT-Scotch
-  `petsc::Partitioner::partition` (PETSc's graph of the cells and PT-Scotch, from its reset
-  generator);
-- **s**: the time process 0 spends in `Mesh::from_dm` from a barrier on: partitioning,
-  distributing and refining. Distributing dominates it on the large meshes, for both
-  partitioners alike (300 s for the vessels on 2 processes, 6 s on 32); the difference between
-  the two columns is roughly the time of our serial partitioning on process 0, up to 9 s for the
-  553,482 cells of the vessels.
-
-The meshes, the studies of the docs' examples for the lobules and the polygons:
-
-| Mesh | Study | Coarse cells | Refinements |
-|---|---|---:|---:|
-| 2D lobule | `lobules/spt_batched.study.json` | 5,902 triangles | 1 |
-| 3D lobule | `lobules3d/spt_capacity.study.json` | 251,069 tetrahedra | 0 |
-| vessels | `vessels/vessels_10_ged.study.json` | 553,482 tetrahedra | 0 |
-| polygons | `slide_fields/281mg_m1/spt_batched.study.json` | 13,791 triangles | 1 |
-
-## Task 4d: shared points balanced, faster partitioning
-
-The partitioner and distribution of commit `1d500f55`, three changes against Task 4c:
-
-- **Shared points.** Every distribution, ours or PT-Scotch's, sets `DMPlexSetPartitionBalance`:
-  PETSc spreads the points two processes share over them instead of giving each to the process
-  of the higher rank. The owned imbalance follows the cells closer (the 3D lobule at 32
-  processes: 1.370 for ours, 1.203 to 1.253 for PT-Scotch; 1.603 and 1.335 in Task 4c).
-- **FM passes end on a stall**: after `max(25, n / 100)` moves in a row which do not lower the
-  best cut of the pass (`n` the vertices of the level), then the roll back to the best prefix.
-- **Four tries on large sets only**: a set of more than `max(2000, cells / 64)` cells takes the
-  four seeds, a smaller one seed 0 alone.
-
-PT-Scotch is measured over 5 random states per mesh and P (see "The measurement"); its columns
-give the smallest to the largest of the five, except where a state is named (state 0, the state
-of a process of its own, the PT-Scotch of the earlier rounds).
+By the stop condition of the plan, PT-Scotch stayed (Task 5 did not start), and the results went
+to the user, who replaced the halo rule by the solve time (the spec's "Amended again
+2026-12-14") and asked for Task 4e.
 
 ### The 2D lobule
 
@@ -735,11 +957,12 @@ users (load 5 to 20), so a difference of a few per cent is noise.
 
 ## Reproduce
 
-On hu-gpu, in a tree of commit `1d500f55` (Task 4d; `1c6d7153` with tries, `2f1462f6` without
-tries, `5e6e944f` for "before") with the native dependencies of `scripts/deps/build-native.sh`
-(PT-Scotch included):
+On hu-gpu, in a tree of commit `e2d40d74` (Task 4e; `1d500f55` for Task 4d, `1c6d7153` with
+tries, `2f1462f6` without tries, `5e6e944f` for "before") with the native dependencies of
+`scripts/deps/build-native.sh` (PT-Scotch included; for timings the opt build, Task 4e):
 
 ```bash
+scripts/deps/build-native.sh opt && . deps/install/native-opt/env.sh
 cargo build --release -p mesh --example partition_compare
 cargo build --release -p voxstrata
 for study in lobules/spt_batched lobules3d/spt_capacity vessels/vessels_10_ged \
@@ -753,10 +976,14 @@ done
 
 The meshing of the vessels and of the 3D lobule takes about a minute each on process 0 per run.
 The loop took 31 minutes in Task 4c and 2 hours 7 minutes in Task 4d (5 distributions by
-PT-Scotch instead of one, on a loaded machine: the vessels on 2 processes alone took an hour).
+PT-Scotch instead of one, on a loaded machine, against the debug PETSc: the vessels on 2
+processes alone took an hour), 21 minutes in Task 4e (the opt PETSc).
 
 The short runs: `voxstrata run <study copy> --out <dir> --threads 1 --no-vtu --no-zarr` under
 `mpiexec --oversubscribe --bind-to none -n 8`, with `-- -petscpartitioner_type ptscotch` for
 PT-Scotch, on copies of the studies whose `time.end` is shortened (2D lobule and polygons
 3,600 s, 3D lobule 600 s, vessels 30 s) and whose scene and model are given by absolute path.
-In Task 4d each study ran 3 times per partitioner, ours and PT-Scotch alternating.
+In Task 4d each study ran 3 times per partitioner, ours and PT-Scotch alternating. In Task 4e
+too, against the opt PETSc, each run starting at a 1-minute load below 32 and counted only if
+the 1- and 5-minute loads at its end were below 48 (our 8 processes included); a run outside
+that ran again.
