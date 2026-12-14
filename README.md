@@ -172,8 +172,10 @@ bison and flex are build tools of PT-Scotch only and are not linked. MPI, and th
 libraries Scotch uses, come from the system.
 
 The cell models run on [sbmlsim-core](https://github.com/matthiaskoenig/sbmlsim-core) (MIT),
-whose engine links SUNDIALS and AMD of SuiteSparse (both BSD-3-Clause) and solves its sparse
-linear systems with a sparse direct solver of its own (MIT), so it carries only permissively
-licensed third-party code since its release 0.87.0; its
-[licenses page](https://matthiaskoenig.github.io/sbmlsim-core/licenses/) has the details.
+whose engine links SUNDIALS (BSD-3-Clause) and solves its sparse linear systems with a sparse
+direct solver of its own (MIT, with a port of AMD of SuiteSparse to Rust under BSD-3-Clause), so
+it carries only permissively licensed third-party code. The C of a native cell model holds the
+math functions of its mathlib (MIT, from ARM optimized-routines and from fdlibm, whose notice the
+source carries). Its [licenses page](https://matthiaskoenig.github.io/sbmlsim-core/licenses/) has
+the details.
 voxstrata itself stays MIT.
