@@ -1030,6 +1030,30 @@ test('a_pin_s_course_loads_progressively_and_names_its_level', async ({ page }) 
   await expect(line).toHaveAttribute('data-values', '50,150,250')
 })
 
+test('the_courses_say_how_many_times_every_lane_holds', async ({ page }) => {
+  // two lanes, ged's t 2 and cells.ged's t 1 held back: t 0 is the one time both hold, of 3
+  let release: () => void = () => undefined
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const late = /\/a\.zarr\/fields\/(ged\/0\/c\/2|cells\.ged\/0\/c\/1)\//
+  await page.route(late, async (route) => {
+    await held
+    await route.continue()
+  })
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}a.zarr`)}&budget=64&slice=z:45&time=0` +
+      '&vars=ged,cells.ged&pins=125,35,45',
+  )
+  const lane = (key: string) => page.locator(`.course .lane[data-layer="${key}"] .line`)
+  await expect(lane('field:ged')).toHaveAttribute('data-values', '50,150', { timeout: 30_000 })
+  await expect(lane('cells:ged')).toHaveAttribute('data-values', '50,250')
+  await expect(page.locator('.course-loading')).toHaveText(/^Loading 1 of 3 times/)
+  release()
+  await expect(page.locator('.course-loading')).toHaveCount(0)
+  await expect(page.locator('.course-level')).toHaveText('Values from level 0')
+})
+
 test('a_course_whose_read_failed_says_so_and_names_no_level', async ({ page }) => {
   // ged's bricks of t 1 fail: the course stops, says what failed, and claims no level
   await page.route(/\/a\.zarr\/fields\/ged\/0\/c\/1\//, (route) =>

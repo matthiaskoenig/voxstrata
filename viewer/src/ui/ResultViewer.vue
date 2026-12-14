@@ -1461,8 +1461,14 @@ const courseNote = computed(() => {
   }
   const progress = coursePanels.value.flatMap((p) => (p.courseProgress ? [p.courseProgress] : []))
   if (progress.length === 0) return ''
-  const done = progress.reduce((sum, [d]) => sum + d, 0)
-  const of = progress.reduce((sum, [, n]) => sum + n, 0)
+  // of the times written, those every lane holds: each line of each lane has its point there
+  const of = Math.max(...progress.map(([, n]) => n))
+  const lines = courseSeries.value.flatMap((s) => s.lines)
+  const held = new Uint16Array(of)
+  for (const line of lines) {
+    for (const p of line.points) if (p.t < of) held[p.t] = (held[p.t] ?? 0) + 1
+  }
+  const done = held.filter((n) => n === lines.length).length
   return `Loading ${String(done)} of ${String(of)} times…`
 })
 /**
