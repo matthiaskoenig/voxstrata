@@ -6,7 +6,9 @@
 //!
 //! Starts the threads of the process ([`Threads::from_options`]: `--threads`, else
 //! `VOXSTRATA_THREADS`, else the default), loads the inputs of the study ([`Inputs::load`]: the
-//! study, its scene and its cell model) and makes the [`Simulation`] (every check, the cell model
+//! study, its scene and its cell model; the volume mesher of `VOXSTRATA_MESHER` over the scene's,
+//! [`volume_mesher_env`], which the command reads and checks before anything else) and makes the
+//! [`Simulation`] (every check, the cell model
 //! compiled, the mesh, the maps, the flow, the problems of the fields and the cells; its log, the
 //! steps of the mesher of 3D lobules and the quality of a generated mesh in one line, printed).
 //! Then process 0 removes the outputs `<out>/<field id>_<index>.vtu` and `<out>/cells_<index>.vtu`
@@ -29,7 +31,8 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
-use contracts::Study;
+use contracts::{MesherKind, Study};
+use mesh::MESHER_ENV;
 use petsc::Petsc;
 use simulation::{Inputs, ResultWriter, Simulation, THREADS_ENV, Threads};
 
@@ -44,11 +47,29 @@ pub struct OutputOptions {
     pub no_zarr: bool,
 }
 
+/// The volume mesher which the environment variable `VOXSTRATA_MESHER` names over the scene's
+/// (`own` or `mmg`, [`mesh::mesher_of_env`]), `None` where it is unset. `voxstrata run` and
+/// `voxstrata mesh` read it before anything else, so that a value which names no mesher is an
+/// error of every run, whatever its scene; a valid one applies to a 3D scene the run meshes alone.
+///
+/// Errors: a value other than `own` and `mmg`, which names the variable.
+pub fn volume_mesher_env() -> Result<Option<MesherKind>> {
+    let value = match std::env::var(MESHER_ENV) {
+        Ok(value) => Some(value),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(value)) => {
+            anyhow::bail!("{MESHER_ENV}={value:?} is no mesher: set it to \"own\" or \"mmg\"")
+        }
+    };
+    Ok(mesh::mesher_of_env(value.as_deref())?)
+}
+
 /// Runs the study of the file `study_path` and writes its results into the directory `out` (see
 /// the module documentation) on `threads` threads (`--threads`, if given), for a process started
-/// at `started`. With `pass_counters`, process 0 also writes the work of the solvers per pass of
-/// the driven coupling ([`Simulation::pass_counters`], not a contract) as JSON to that file at
-/// the end: for `driven_run --pass-counters`, never `voxstrata run`. Collective.
+/// at `started`, with the volume mesher of `VOXSTRATA_MESHER` over the scene's
+/// ([`volume_mesher_env`]). With `pass_counters`, process 0 also writes the work of the solvers
+/// per pass of the driven coupling ([`Simulation::pass_counters`], not a contract) as JSON to
+/// that file at the end: for `driven_run --pass-counters`, never `voxstrata run`. Collective.
 pub fn run(
     petsc: &Petsc,
     study_path: &Path,
@@ -87,7 +108,9 @@ pub fn run_with_outputs(
         }
     };
     let threads = Threads::from_options(threads, env.as_deref(), &comm)?;
-    let inputs = Inputs::load(study_path)?;
+    let volume_mesher = volume_mesher_env()?;
+    let mut inputs = Inputs::load(study_path)?;
+    inputs.volume_mesher = volume_mesher;
     // The log of the simulation (the steps of the 3D mesher and the quality of a generated mesh,
     // on process 0) to stdout.
     let mut simulation = Simulation::new(petsc, inputs, threads, started, &mut |line| {

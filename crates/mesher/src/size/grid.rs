@@ -326,6 +326,7 @@ mod tests {
                 map: "zonation".to_string(),
             },
             axial: None,
+            mesher: None,
         };
         let lobules = lobules::Lobules::new(&spec).unwrap();
         let (domain, size) = (lobule_domain(&lobules), lobule_size(&lobules));

@@ -66,7 +66,7 @@ fn run(study: &str) -> Result<(), Box<dyn Error>> {
     let scene = Scene::load(&study.scene)?;
     let refinements = study.mesh.refinements;
 
-    let generated = (comm.rank() == 0).then(|| mesh_serial(&petsc, &scene, &mut |_| {}));
+    let generated = (comm.rank() == 0).then(|| mesh_serial(&petsc, &scene, None, &mut |_| {}));
     // Process 0's outcome on every process: the others would wait for its mesh forever.
     let failed = matches!(generated, Some(Err(_)));
     if comm.max_int(PetscInt::from(failed))? != 0 {
@@ -75,7 +75,7 @@ fn run(study: &str) -> Result<(), Box<dyn Error>> {
             _ => "process 0 cannot make the mesh".into(),
         });
     }
-    let generated = generated.transpose()?.map(|(mesh, _quality)| mesh);
+    let generated = generated.transpose()?.map(|(mesh, _quality, _mesher)| mesh);
 
     let partition_seconds = partition_alone(&petsc, generated.as_ref())?;
     let line = distributed(&petsc, generated.as_ref(), refinements, partition_seconds)?;

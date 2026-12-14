@@ -1005,6 +1005,7 @@ dependencies = [
  "mesher",
  "partition",
  "petsc",
+ "serde",
  "thiserror",
  "vessels",
 ]
@@ -1825,6 +1826,7 @@ dependencies = [
  "ceed",
  "cells",
  "contracts",
+ "lobules",
  "mesh",
  "mesher",
  "petsc",

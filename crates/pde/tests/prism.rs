@@ -72,7 +72,7 @@ fn flow(p: &Petsc, scene: &str, wall_um: f64) -> (Mesh, Flow) {
     let spec = &*spec;
     let mut maps = Maps::default();
     maps.insert_vertices(zonation(spec, scene.dimension));
-    let mesh = Mesh::load(p, &scene, study.mesh.refinements, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(p, &scene, study.mesh.refinements, None, &mut |_| {}).unwrap();
     let flow = Flow::solve(&mesh, study.perfusion.as_ref().unwrap(), &maps, &ceed(), "").unwrap();
     (mesh, flow)
 }

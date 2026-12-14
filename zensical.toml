@@ -79,6 +79,7 @@ nav = [
     { "Device transport, coarse solvers and quadrature" = "results/2026-12-performance-followup.md" },
     { "Our partitioner against PT-Scotch" = "results/2026-12-13-own-partitioner.md" },
     { "Our 2D mesher against Mmg" = "results/2026-12-13-own-mesher-2d.md" },
+    { "Our 3D stuffing core against Mmg" = "results/2026-12-14-own-mesher-3d-core.md" },
     { "Cells on dosed slides (deferred)" = "results/m3-dosed-slides.md" },
   ] },
   { "Development" = "development.md" },

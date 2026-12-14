@@ -973,7 +973,7 @@ mod tests {
                     maps: Vec::new(),
                     slide: None,
                 };
-                let mesh = Mesh::load(&p, &scene, 3, &mut |_| {}).unwrap();
+                let mesh = Mesh::load(&p, &scene, 3, None, &mut |_| {}).unwrap();
                 let ceed = Ceed::new(DEFAULT_RESOURCE).unwrap();
                 let disc = Discretization::hierarchy(&mesh, &ceed, 1, &["vessel_wall"])
                     .unwrap()

@@ -15,6 +15,7 @@
 //!  "threads": {"count": <n>, "source": "cli" | "env" | "default"},
 //!  "partition": {"partitioner": "<type>",
 //!                "imbalance": {"owned_vertices": <ratio> | null, "halo": <ratio> | null}},
+//!  "mesh": {"mesher": "mmg" | "voxstrata-stuffing" | "voxstrata-delaunay" | "external"},
 //!  "perfusion": {"tag_flows": {"<tag>": <um^2/s>},
 //!                "pressure_islands": {"count": <n>, "area_um2": <um^2>}},
 //!  "cells": {"count": <n>, "steps": <n>, "rejected": <n>, "seconds": {"mean": ..., "max": ...},
@@ -61,6 +62,11 @@
 //! processes have as ghosts, once per such process, which it sends); 1 on one process (no halo),
 //! `null` where a process has none and another some. The values of a run depend on the
 //! partition, so on the number of processes, never on the threads.
+//! `mesh` is the mesh of the run ([`MeshSummary`]): `mesher`, the mesher which made it
+//! ([`MesherUsed`]): `mmg` or `voxstrata-stuffing` (our own isosurface stuffing) for a 3D scene,
+//! after `mesh.mesher` of the scene and the environment variable `VOXSTRATA_MESHER` of
+//! `voxstrata run` over it, `voxstrata-delaunay` (our own Delaunay refinement) for a 2D scene, and
+//! `external` for a mesh made outside the run (a gmsh file, or a mesh given to the live API).
 //! `cells` is there for a study with cells: their number, the steps and rejected steps of their
 //! integrators summed over the cells and the run, the time of a process in its cells (s, the mean
 //! over the processes and the largest; the phase `cells` is the largest and the wait of the others
@@ -106,6 +112,7 @@ pub struct Summary {
     pub solver: SolverSummary,
     pub threads: ThreadsSummary,
     pub partition: PartitionSummary,
+    pub mesh: MeshSummary,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub perfusion: Option<PerfusionSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -141,6 +148,40 @@ pub struct PartitionSummary {
     /// `-petscpartitioner_type` selects, for example `simple`.
     pub partitioner: String,
     pub imbalance: ImbalanceSummary,
+}
+
+/// The mesh of the run (see the module documentation).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MeshSummary {
+    pub mesher: MesherUsed,
+}
+
+/// The mesher which made the mesh of a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum MesherUsed {
+    /// Mmg's level-set mode, for a 3D scene.
+    Mmg,
+    /// voxstrata's own isosurface stuffing, for a 3D scene.
+    VoxstrataStuffing,
+    /// voxstrata's own Delaunay refinement, for a 2D scene.
+    VoxstrataDelaunay,
+    /// None in the run: the mesh was made outside it (a gmsh file, or a mesh given to the live
+    /// API).
+    External,
+}
+
+impl MesherUsed {
+    /// Its name, as in the JSON: `mmg`, `voxstrata-stuffing`, `voxstrata-delaunay` or `external`.
+    pub fn name(self) -> &'static str {
+        match self {
+            MesherUsed::Mmg => "mmg",
+            MesherUsed::VoxstrataStuffing => "voxstrata-stuffing",
+            MesherUsed::VoxstrataDelaunay => "voxstrata-delaunay",
+            MesherUsed::External => "external",
+        }
+    }
 }
 
 /// The most over the fewest of a process, over the processes: 1 where all have as many, `None`

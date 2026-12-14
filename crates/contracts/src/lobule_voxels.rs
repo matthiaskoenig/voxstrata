@@ -11,7 +11,8 @@ use crate::study::{CellSolverKind, Coefficient, Condition, Perfusion, Study};
 use crate::voxel::{check_isotropic, check_voxel_um};
 use crate::{
     ContractError, DIFFUSION_RTOL_DOUBLE, DIFFUSION_RTOL_SINGLE, LobuleSpec, MeshSource,
-    PERFUSION_RTOL, Precision, SINGLE_CELLS_RTOL_MIN, Scene, VoxelOptions, check_voxels,
+    MesherKind, PERFUSION_RTOL, Precision, SINGLE_CELLS_RTOL_MIN, Scene, VoxelOptions,
+    check_voxels,
 };
 
 fn invalid(message: String) -> ContractError {
@@ -225,11 +226,14 @@ pub fn isotropic_study(study: &Study) -> Study {
 /// [`SINGLE_CELLS_RTOL_MIN`], else single). Every difference in setup it makes or leaves is
 /// listed in [`LobuleMapping::differences`]: the anisotropy of the perfusion and its size, the
 /// mesh against the voxel edge, the cell solvers, the model's outputs, the solvers' tolerances and
-/// precision, and the raster where the study writes one.
+/// precision, and the raster where the study writes one. The mesh's line names the volume mesher
+/// the finite elements run: `volume_mesher` where given (what `voxstrata run` takes from
+/// `VOXSTRATA_MESHER`), else the scene's.
 pub fn lobule_voxel_study(
     study: &Study,
     scene: &Scene,
     voxel_um: f64,
+    volume_mesher: Option<MesherKind>,
 ) -> Result<LobuleMapping, ContractError> {
     let MeshSource::Lobules(spec) = &scene.mesh else {
         return Err(invalid(format!(
@@ -282,7 +286,7 @@ pub fn lobule_voxel_study(
         ..VoxelOptions::default()
     });
     check_voxels(&mapped, scene)?;
-    let differences = differences(study, scene, spec, voxel_um, precision);
+    let differences = differences(study, scene, spec, voxel_um, precision, volume_mesher);
     Ok(LobuleMapping {
         study: mapped,
         differences,
@@ -300,13 +304,15 @@ fn precision_of(study: &Study) -> Precision {
 }
 
 /// The differences in setup between the finite elements running `study` and the voxel engine
-/// running its mapping at `voxel_um`, in the order of [`LobuleMapping::differences`].
+/// running its mapping at `voxel_um`, in the order of [`LobuleMapping::differences`], the 3D
+/// mesh made by `volume_mesher` where given, else by the scene's.
 fn differences(
     study: &Study,
     scene: &Scene,
     spec: &LobuleSpec,
     voxel_um: f64,
     precision: Precision,
+    volume_mesher: Option<MesherKind>,
 ) -> Vec<SetupDifference> {
     let difference = |key: &str, fem: String, voxel: String, why: &str| SetupDifference {
         key: key.into(),
@@ -350,6 +356,13 @@ fn differences(
     } else {
         "tetrahedra"
     };
+    // The finite elements' mesher: in 3D the one given over the scene's (VOXSTRATA_MESHER of
+    // `voxstrata run`), else the scene's.
+    let mesher = match (scene.dimension, volume_mesher.or(spec.mesher)) {
+        (2, _) => "voxstrata's own Delaunay refinement",
+        (_, Some(MesherKind::Own)) => "voxstrata's own isosurface stuffing",
+        (_, None | Some(MesherKind::Mmg)) => "Mmg",
+    };
     let refinements = match study.mesh.refinements {
         0 => "no uniform refinement".to_string(),
         1 => "1 uniform refinement".to_string(),
@@ -371,7 +384,8 @@ fn differences(
     differences.push(difference(
         "mesh",
         format!(
-            "{elements} of {} um at the vein walls to {} um in the interior, {refinements}",
+            "{elements} of {} um at the vein walls to {} um in the interior by {mesher}, \
+             {refinements}",
             spec.size.wall_um, spec.size.interior_um
         ),
         format!(

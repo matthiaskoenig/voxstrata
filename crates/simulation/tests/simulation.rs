@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use contracts::MesherUsed;
 use mesher::{GeneratedMesh, TaggedMesh, TetMesh};
 use petsc::Petsc;
 use simulation::{Inputs, OnEveryProcess, Simulation, Threads};
@@ -27,11 +28,6 @@ fn c_cache() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("sbmlsim-c-cache");
     // SAFETY: nextest runs each test in its own process; this is the first thing it does.
     unsafe { std::env::set_var("SBMLSIM_C_CACHE", dir) };
-}
-
-/// `summary.json` of `simulation` as `voxstrata run` writes it, without its wall times and threads.
-fn summary_without_run_details(simulation: &Simulation) -> String {
-    test_support::without_run_details(&serde_json::to_string_pretty(simulation.summary()).unwrap())
 }
 
 /// The simulation of `cells_toy/spt` shortened to 4 output times, the last at the end:
@@ -141,7 +137,9 @@ fn first_output_after_the_start_steps() {
 }
 
 /// The linear lobule study (shortened) on the mesh `voxstrata mesh` writes for its scene, read
-/// back from its JSON, has the summary of the run which meshes the scene itself, bitwise.
+/// back from its JSON, has the summary of the run which meshes the scene itself, bitwise, but for
+/// the mesher: our own Delaunay refinement for the run which meshes, `external` for the one given
+/// the mesh.
 #[test]
 fn mesh_override_matches_generated() {
     c_cache();
@@ -164,9 +162,15 @@ fn mesh_override_matches_generated() {
         )
         .unwrap();
         while simulation.next_output().unwrap().is_some() {}
-        (summary_without_run_details(&simulation), log)
+        // The mesher apart, the rest of the summary as text.
+        let mut summary = simulation.summary().clone();
+        let mesher = summary.mesh.mesher;
+        summary.mesh.mesher = MesherUsed::External;
+        let text = serde_json::to_string_pretty(&summary).unwrap();
+        (mesher, test_support::without_run_details(&text), log)
     };
-    let (generated, log) = run(load());
+    let (mesher, generated, log) = run(load());
+    assert_eq!(mesher, MesherUsed::VoxstrataDelaunay);
     // The quality of the generated mesh, to the log only.
     assert_eq!(log.len(), 1, "{log:?}");
     assert!(
@@ -174,11 +178,12 @@ fn mesh_override_matches_generated() {
         "{log:?}"
     );
     let mut inputs = load();
-    let (tagged, _) = mesh::mesh_serial(&petsc, &inputs.scene, &mut |_| {}).unwrap();
+    let (tagged, _, _) = mesh::mesh_serial(&petsc, &inputs.scene, None, &mut |_| {}).unwrap();
     // As `voxstrata mesh` writes `mesh.json` and a reader reads it.
     let json = serde_json::to_string(&tagged).unwrap();
     inputs.mesh = Some(serde_json::from_str(&json).unwrap());
-    let (given, log) = run(inputs);
+    let (mesher, given, log) = run(inputs);
+    assert_eq!(mesher, MesherUsed::External);
     assert_eq!(given, generated);
     assert!(log.is_empty(), "no generated mesh, nothing to log: {log:?}");
 }

@@ -18,6 +18,8 @@ anyhow = "1"
 ceed = { path = "../ceed" }
 cells = { path = "../cells", default-features = false }
 contracts = { path = "../contracts" }
+# For the vessel axes of `voxstrata_mesh_probe` (the feature probe).
+lobules = { path = "../lobules", optional = true }
 mesh = { path = "../mesh", default-features = false }
 mesher = { path = "../mesher" }
 petsc = { path = "../petsc" }
@@ -28,9 +30,10 @@ simulation = { path = "../simulation", default-features = false }
 [features]
 # The exports for the tests of wasm/host: `voxstrata_cells_probe`, the cells of a model alone on
 # the kernel along prescribed paths (`cells::probe`), for the agreement test of the kernel path,
-# and `voxstrata_mmg_memory_limit`, the memory Mmg allows itself. Built into a module of its own
+# `voxstrata_mesh_probe`, the mesh of a scene alone, for the test of the stuffing, and
+# `voxstrata_mmg_memory_limit`, the memory Mmg allows itself. Built into a module of its own
 # (`voxstrata-probe.wasm`, scripts/wasm/build.sh), not into `voxstrata.wasm`.
-probe = []
+probe = ["dep:lobules"]
 
 [profile.release]
 # One codegen unit and LTO: a smaller module.

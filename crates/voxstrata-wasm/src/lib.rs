@@ -51,8 +51,9 @@
 //!   the `k` totals of `totals` in its order, all of them in one call, NaN for the output times
 //!   not reached); and as JSON `meta` (the `ResultMeta`: `written` the output times
 //!   reached, `complete` after the last; it names the groups there as the store does),
-//!   `summary` (`summary.json` of `voxstrata run`), `quality` (of a generated mesh, `null` for a
-//!   mesh of the inputs), `vessels` (`{"trees": [...]}`, the attributes of the group),
+//!   `summary` (`summary.json` of `voxstrata run`), `quality` (of a generated mesh with the mesher
+//!   which made it, `quality.json` of `voxstrata mesh`; `null` for a mesh of the inputs),
+//!   `vessels` (`{"trees": [...]}`, the attributes of the group),
 //!   `properties` and `totals` (`[{name, units, description}]`, the properties with `location`,
 //!   in the order of the store) and `run` (the run information, `contracts::RunInfo`, its phases
 //!   final after the last output); and as UTF-8 text `log`, what the simulation reported (the
@@ -64,9 +65,11 @@
 //!   tests of `wasm/host`): `voxstrata_cells_probe(ptr, len) -> ptr`, the cells of a model alone
 //!   on the kernel along prescribed paths (`cells::probe`) of the JSON `{"probe", "kernel"}`,
 //!   their states and exchanges after each advance as the JSON bytes of an array
-//!   (`voxstrata_array_len`), null with the error (the agreement test of the kernel path); and
-//!   `voxstrata_mmg_memory_limit() -> u32`, the memory Mmg allows itself in bytes
-//!   (`mesher::mmg_memory_limit`), 0 with the error.
+//!   (`voxstrata_array_len`), null with the error (the agreement test of the kernel path);
+//!   `voxstrata_mesh_probe(ptr, len) -> ptr`, the mesh of the scene of the JSON `{"scene"}` as
+//!   `voxstrata mesh` makes it, with the vessel axes of 3D lobules, as the JSON bytes of an array
+//!   (the test of the stuffing in the browser build); and `voxstrata_mmg_memory_limit() -> u32`,
+//!   the memory Mmg allows itself in bytes (`mesher::mmg_memory_limit`), 0 with the error.
 //!
 //! voxstrata prints nothing to stdout or stderr (a panic, a bug, writes its message to stderr and
 //! traps). PETSc is initialized once, at the first `voxstrata_create`, and stays.
@@ -95,7 +98,8 @@ use std::time::Instant;
 use anyhow::{Context, Result, anyhow, bail};
 use cells::KernelLayout;
 use contracts::{MeshSource, Scene, Study};
-use mesher::{GeneratedMesh, MeshQuality};
+use mesh::QualityReport;
+use mesher::GeneratedMesh;
 use petsc::Petsc;
 use serde_json::Value;
 use simulation::{FlowData, Inputs, ResultLayout, Simulation, Threads, VesselData, causes};
@@ -107,7 +111,7 @@ const STUDY: &str = "study.json";
 struct Run {
     simulation: Simulation<'static>,
     layout: ResultLayout,
-    quality: Option<MeshQuality>,
+    quality: Option<QualityReport>,
     log: String,
 }
 
@@ -171,6 +175,8 @@ impl State {
             scene,
             kernel,
             mesh,
+            // The browser build has no environment: the scene alone chooses the mesher.
+            volume_mesher: None,
         };
         let mut log = String::new();
         // The default: one thread, wasm32-wasip1 has no others.
@@ -182,7 +188,7 @@ impl State {
         simulation.check_result_options()?;
         let layout =
             ResultLayout::new(&simulation, Path::new(STUDY))?.expect("one process, process 0");
-        let quality = simulation.mesh().generated().map(|(_, q)| q.clone());
+        let quality = simulation.mesh().quality_report();
         let handle = i32::try_from(self.runs.len()).context("too many simulations")?;
         self.runs.push(Some(Run {
             simulation,
@@ -554,6 +560,74 @@ pub unsafe extern "C" fn voxstrata_cells_probe(ptr: *const u8, len: usize) -> *c
     // SAFETY: the caller's contract.
     let bytes = unsafe { bytes(ptr, len) };
     with_state(|state| match cells_probe(state, bytes) {
+        Ok(json) => {
+            state.array = json;
+            state.array.as_ptr()
+        }
+        Err(e) => {
+            state.array.clear();
+            state.error = causes(&e);
+            std::ptr::null()
+        }
+    })
+}
+
+/// The mesh of the scene of the JSON `bytes` `{"scene"}` (a `scene/1` whose mesh is generated, no
+/// file), made as `voxstrata mesh` makes it (`mesh::mesh_serial` with the mesher the scene names):
+/// the JSON `{"mesh", "quality", "axes"}` (`mesh` the `mesh.json` and `quality` the
+/// `quality.json` of `voxstrata mesh`), or `{"error", "axes"}` with the error as `voxstrata mesh`
+/// prints it. `axes`, for 3D lobules which `lobules::Lobules3d` accepts, is
+/// `{"centrals", "portals"}`, the control points of each vessel's axis, so that a test sees where
+/// the jitter put the vessels in this build; `null` otherwise.
+#[cfg(feature = "probe")]
+fn mesh_probe(state: &mut State, bytes: &[u8]) -> Result<Vec<u8>> {
+    let petsc = state.petsc()?;
+    let mut request: Value = serde_json::from_slice(bytes).context("the request is not JSON")?;
+    let scene = request
+        .get_mut("scene")
+        .map(Value::take)
+        .context("no scene")?;
+    let scene =
+        Scene::from_value(scene, Path::new("scene.json")).context("cannot load the scene")?;
+    no_files(&scene, false)?;
+    let axes = match &scene.mesh {
+        MeshSource::Lobules(spec) if scene.dimension == 3 => {
+            lobules::Lobules3d::new(spec).ok().map(|lobules| {
+                let points = |curves: &[lobules::Curve]| -> Vec<Vec<[f64; 3]>> {
+                    curves.iter().map(|c| c.points().to_vec()).collect()
+                };
+                serde_json::json!({
+                    "centrals": points(lobules.centrals()),
+                    "portals": points(lobules.portals()),
+                })
+            })
+        }
+        _ => None,
+    };
+    let made = mesh::mesh_serial(petsc, &scene, None, &mut |_| {}).context("cannot make the mesh");
+    let json = match made {
+        Ok((mesh, quality, mesher)) => serde_json::json!({
+            "mesh": mesh,
+            "quality": QualityReport { mesher, quality },
+            "axes": axes,
+        }),
+        Err(e) => serde_json::json!({"error": causes(&e), "axes": axes}),
+    };
+    Ok(serde_json::to_vec(&json)?)
+}
+
+/// The mesh of the scene of the request at `ptr` of `len` bytes (see `mesh_probe`): its JSON, as
+/// the bytes of an array ([`voxstrata_array_len`], valid until the next call); null with the
+/// error of a request which is not one. With the feature `probe` only.
+///
+/// # Safety
+/// `ptr` points to `len` readable bytes (any pointer for 0 bytes).
+#[cfg(feature = "probe")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn voxstrata_mesh_probe(ptr: *const u8, len: usize) -> *const u8 {
+    // SAFETY: the caller's contract.
+    let bytes = unsafe { bytes(ptr, len) };
+    with_state(|state| match mesh_probe(state, bytes) {
         Ok(json) => {
             state.array = json;
             state.array.as_ptr()

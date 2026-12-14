@@ -23,11 +23,13 @@ pub fn c_cache() -> PathBuf {
 }
 
 /// [`voxstrata`] with the environment variables `env` (name, value), on one thread unless `env`
-/// sets `VOXSTRATA_THREADS` (the tests run beside each other).
+/// sets `VOXSTRATA_THREADS` (the tests run beside each other), and with the mesher of the scene
+/// unless `env` sets `VOXSTRATA_MESHER`.
 pub fn voxstrata_with_env(args: &[impl AsRef<OsStr>], env: &[(&str, &Path)]) -> Run {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_voxstrata"));
     cmd.args(args)
         .env_remove("LD_LIBRARY_PATH")
+        .env_remove("VOXSTRATA_MESHER")
         .env("SBMLSIM_C_CACHE", c_cache())
         .env("VOXSTRATA_THREADS", "1")
         .envs(env.iter().copied());
@@ -40,7 +42,8 @@ pub fn voxstrata_parallel(ranks: usize, args: &[String]) -> Option<Run> {
 }
 
 /// [`voxstrata_parallel`] with the environment variables `env` (name, value), one thread per
-/// process unless `env` sets `VOXSTRATA_THREADS`.
+/// process unless `env` sets `VOXSTRATA_THREADS`, and the mesher of the scene unless it sets
+/// `VOXSTRATA_MESHER`.
 pub fn voxstrata_parallel_with_env(
     ranks: usize,
     args: &[String],
@@ -53,6 +56,7 @@ pub fn voxstrata_parallel_with_env(
     let mut cmd = mpiexec.command(ranks, env!("CARGO_BIN_EXE_voxstrata"));
     cmd.args(args)
         .env_remove("LD_LIBRARY_PATH")
+        .env_remove("VOXSTRATA_MESHER")
         .env("SBMLSIM_C_CACHE", c_cache())
         .env("VOXSTRATA_THREADS", "1")
         .envs(env.iter().copied());

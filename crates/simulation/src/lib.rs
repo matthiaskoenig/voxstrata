@@ -73,7 +73,7 @@ use anyhow::{Context, Result, bail, ensure};
 use ceed::Ceed;
 use cells::CellModel;
 use contracts::{
-    BuildInfo, CellsSummary, FieldSummary, IslandsSummary, LobuleSpec, MeshSource,
+    BuildInfo, CellsSummary, FieldSummary, IslandsSummary, LobuleSpec, MeshSource, MeshSummary,
     PerfusionSummary, RunInfo, Scene, Slide, SolverSummary, Study, Summary, utc_text,
     without_directories,
 };
@@ -282,12 +282,22 @@ impl<'p> Simulation<'p> {
         let comm = petsc.comm();
         let model = cell_model(&comm, &inputs)?;
         let Inputs {
-            study, scene, mesh, ..
+            study,
+            scene,
+            mesh,
+            volume_mesher,
+            ..
         } = inputs;
         // The dimension of a mesh of the inputs matches the scene's (checked above).
         let mesh = match &mesh {
             Some(generated) => Mesh::from_generated(petsc, Some(generated), study.mesh.refinements),
-            None => Mesh::load(petsc, &scene, study.mesh.refinements, &mut *log),
+            None => Mesh::load(
+                petsc,
+                &scene,
+                study.mesh.refinements,
+                volume_mesher,
+                &mut *log,
+            ),
         }
         .map_err(|e| {
             let everywhere = e.is_collective();
@@ -402,6 +412,9 @@ impl<'p> Simulation<'p> {
             solver: SolverSummary { linear_rtol },
             threads: summary::threads(&threads),
             partition: summary::partition(&partition),
+            mesh: MeshSummary {
+                mesher: mesh.mesher(),
+            },
             perfusion: flow.as_ref().map(|flow| PerfusionSummary {
                 tag_flows: flow.tag_flows().iter().cloned().collect(),
                 pressure_islands: IslandsSummary {
@@ -643,6 +656,7 @@ impl<'p> Simulation<'p> {
             processes: self.comm.size(),
             threads: self.summary.threads,
             partition: self.summary.partition.clone(),
+            mesh: self.summary.mesh.clone(),
             phases: self.summary.phases.clone(),
             started: utc(self.started_at),
             finished: self.finished.then(|| utc(SystemTime::now())),

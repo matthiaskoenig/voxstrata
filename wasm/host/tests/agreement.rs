@@ -232,6 +232,7 @@ fn cell_failure_matches_native() {
         .arg("--out")
         .arg(dir.join("native"))
         .env("HWLOC_COMPONENTS", "-gl")
+        .env_remove("VOXSTRATA_MESHER")
         .output()
         .expect("the native voxstrata runs");
     let stderr = String::from_utf8_lossy(&output.stderr);

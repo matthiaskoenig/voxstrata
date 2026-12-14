@@ -352,6 +352,44 @@
       ],
       "type": "object"
     },
+    "MeshSummary": {
+      "additionalProperties": false,
+      "description": "The mesh of the run (see the module documentation).",
+      "properties": {
+        "mesher": {
+          "$ref": "#/$defs/MesherUsed"
+        }
+      },
+      "required": [
+        "mesher"
+      ],
+      "type": "object"
+    },
+    "MesherUsed": {
+      "description": "The mesher which made the mesh of a run.",
+      "oneOf": [
+        {
+          "const": "mmg",
+          "description": "Mmg's level-set mode, for a 3D scene.",
+          "type": "string"
+        },
+        {
+          "const": "voxstrata-stuffing",
+          "description": "voxstrata's own isosurface stuffing, for a 3D scene.",
+          "type": "string"
+        },
+        {
+          "const": "voxstrata-delaunay",
+          "description": "voxstrata's own Delaunay refinement, for a 2D scene.",
+          "type": "string"
+        },
+        {
+          "const": "external",
+          "description": "None in the run: the mesh was made outside it (a gmsh file, or a mesh given to the live\nAPI).",
+          "type": "string"
+        }
+      ]
+    },
     "PartitionSummary": {
       "additionalProperties": false,
       "description": "How the mesh is split over the processes (see the module documentation).",
@@ -496,6 +534,9 @@
       },
       "type": "object"
     },
+    "mesh": {
+      "$ref": "#/$defs/MeshSummary"
+    },
     "partition": {
       "$ref": "#/$defs/PartitionSummary"
     },
@@ -529,6 +570,7 @@
     "solver",
     "threads",
     "partition",
+    "mesh",
     "phases"
   ],
   "title": "Summary",

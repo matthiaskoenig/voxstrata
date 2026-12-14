@@ -58,7 +58,7 @@ fn tissue_small(p: &Petsc, refinements: u32) -> Mesh {
         maps: Vec::new(),
         slide: None,
     };
-    Mesh::load(p, &scene, refinements, &mut |_| {}).unwrap()
+    Mesh::load(p, &scene, refinements, None, &mut |_| {}).unwrap()
 }
 
 /// `tissue_small` refined twice before it is distributed, so that its coarse level is that of
@@ -690,7 +690,8 @@ fn write_lobule(file: &Path) {
     let p = Petsc::init(&[]).unwrap();
     let scene =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/studies/lobules/scene.json");
-    let (generated, _) = mesh::mesh_serial(&p, &Scene::load(scene).unwrap(), &mut |_| {}).unwrap();
+    let (generated, _, _) =
+        mesh::mesh_serial(&p, &Scene::load(scene).unwrap(), None, &mut |_| {}).unwrap();
     std::fs::write(file, serde_json::to_vec(&generated).unwrap()).unwrap();
 }
 

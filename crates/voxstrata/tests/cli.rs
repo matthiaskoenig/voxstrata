@@ -343,12 +343,14 @@ fn summary_reports_linear_rtol() {
     }
 }
 
-/// `voxstrata run` of the arguments `args` with `VOXSTRATA_THREADS` set to `env`, or not set.
+/// `voxstrata run` of the arguments `args` with `VOXSTRATA_THREADS` set to `env`, or not set,
+/// and with the mesher of the scene (no `VOXSTRATA_MESHER`).
 fn voxstrata_with_threads_env(args: &[String], env: Option<&str>) -> Run {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_voxstrata"));
     cmd.args(args)
         .env_remove("LD_LIBRARY_PATH")
         .env_remove("VOXSTRATA_THREADS")
+        .env_remove("VOXSTRATA_MESHER")
         .env("SBMLSIM_C_CACHE", c_cache());
     if let Some(env) = env {
         cmd.env("VOXSTRATA_THREADS", env);
@@ -461,6 +463,118 @@ fn outputs_equal_across_threads(study: &Path, name: &str, threads: &[usize]) {
             assert!(a == b, "{} differs on {count} threads", path.display());
         }
         assert_eq!(one.1, other.1, "{count} threads");
+    }
+}
+
+/// The mesher which made the mesh of a run, in `summary.json` and the run information of
+/// `result.zarr`: the tracer study of the small 3D lobule on the tiny lobule (wall 16 um, 10 um
+/// high: 2 to 8 s a run in place of 16 s), shortened to two steps, meshed by Mmg (`mmg`), by our
+/// own isosurface stuffing with `VOXSTRATA_MESHER=own` or with `"mesher": "own"` in the scene
+/// (`voxstrata-stuffing`), and by Mmg again where the scene says `own` and `VOXSTRATA_MESHER`
+/// `mmg` (the variable goes over the scene); the 2D lobule of the example studies, unrefined, by
+/// our own Delaunay mesher whatever `VOXSTRATA_MESHER` says (`voxstrata-delaunay`); and the gmsh
+/// mesh of the lobule toy, made outside the run (`external`).
+#[test]
+fn summary_records_the_mesher() {
+    let dir = scratch("summary_records_the_mesher");
+    let short = |doc: &mut Value| {
+        doc["time"]["end"] = Value::from(0.1);
+        doc["time"]["dt"] = Value::from(0.05);
+        doc["time"]["outputs"] = serde_json::json!([0.0, 0.1]);
+    };
+    let lobules3d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/studies/lobules3d");
+    let tiny = variant(&lobules3d.join("small.study.json"), &dir, "tiny", |doc| {
+        short(doc);
+        doc["scene"] = Value::from(lobules3d.join("tiny.scene.json").display().to_string());
+    });
+    // The tiny lobule whose scene asks for our own mesher.
+    let mut scene: Value =
+        serde_json::from_str(&std::fs::read_to_string(lobules3d.join("tiny.scene.json")).unwrap())
+            .unwrap();
+    scene["mesh"]["mesher"] = Value::from("own");
+    let own_scene = dir.join("tiny_own.scene.json");
+    std::fs::write(&own_scene, scene.to_string()).unwrap();
+    let tiny_own = variant(
+        &lobules3d.join("small.study.json"),
+        &dir,
+        "tiny_own",
+        |doc| {
+            short(doc);
+            doc["scene"] = Value::from(own_scene.display().to_string());
+        },
+    );
+    let generated_2d = variant(&lobule_study(), &dir, "lobule_2d", |doc| {
+        short(doc);
+        doc["scene"] = Value::from(lobules("scene.json").display().to_string());
+        doc["mesh"]["refinements"] = Value::from(0);
+    });
+    let toy = variant(&lobule_study(), &dir, "toy", short);
+    for (name, study, env, mesher) in [
+        ("mmg", &tiny, None, "mmg"),
+        ("own", &tiny, Some("own"), "voxstrata-stuffing"),
+        ("scene_own", &tiny_own, None, "voxstrata-stuffing"),
+        ("scene_own_env_mmg", &tiny_own, Some("mmg"), "mmg"),
+        (
+            "lobule_2d",
+            &generated_2d,
+            Some("mmg"),
+            "voxstrata-delaunay",
+        ),
+        ("toy", &toy, None, "external"),
+    ] {
+        let out = dir.join(name);
+        let env: Vec<(&str, &Path)> = env
+            .map(|value| ("VOXSTRATA_MESHER", Path::new(value)))
+            .into_iter()
+            .collect();
+        let run = voxstrata_with_env(&args(study, &out, &[]), &env);
+        assert_success(&run);
+        assert_eq!(
+            summary_json(&out)["mesh"],
+            serde_json::json!({"mesher": mesher}),
+            "{name}"
+        );
+        let run_info: Value = serde_json::from_str(
+            &std::fs::read_to_string(out.join("result.zarr/run/zarr.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            run_info["attributes"]["mesh"],
+            serde_json::json!({"mesher": mesher}),
+            "{name}"
+        );
+    }
+}
+
+/// A value of `VOXSTRATA_MESHER` which names no mesher is an error of every run, checked before
+/// anything else: of a 2D run on a gmsh mesh, which has no mesher to choose, of a study of the
+/// voxel engine, and of `voxstrata mesh`; exit code 1, the message naming the variable, nothing
+/// written.
+#[test]
+fn an_invalid_mesher_variable_fails_every_run() {
+    let dir = scratch("an_invalid_mesher_variable_fails_every_run");
+    let voxels = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testdata/studies/voxels/vessels_10_ged_beads.study.json");
+    let runs = [
+        ("toy", args(&lobule_study(), &dir.join("toy"), &[])),
+        ("voxels", args(&voxels, &dir.join("voxels"), &[])),
+        ("mesh", mesh_args(&lobules("scene.json"), &dir.join("mesh"))),
+    ];
+    for (name, args) in runs {
+        let run = voxstrata_with_env(&args, &[("VOXSTRATA_MESHER", Path::new("stuffing"))]);
+        assert_eq!(
+            run.status.unwrap().code(),
+            Some(1),
+            "{name}: {}",
+            run.stderr
+        );
+        assert!(
+            run.stderr
+                .contains("VOXSTRATA_MESHER=\"stuffing\" is no mesher: set it to \"own\""),
+            "{name}: {}",
+            run.stderr
+        );
+        assert!(!dir.join(name).exists(), "{name}: nothing written");
     }
 }
 
@@ -1364,6 +1478,14 @@ fn mesh_command_writes_mesh_and_quality() {
         serde_json::from_str(&std::fs::read_to_string(out.join("quality.json")).unwrap()).unwrap();
     let min_angle = quality["min_angle_deg"].as_f64().unwrap();
     assert!(min_angle >= 20.0, "{quality}");
+    assert_eq!(quality["mesher"], "voxstrata-delaunay", "{quality}");
+    assert!(
+        run.stdout
+            .lines()
+            .any(|l| l == "mesh: mesher voxstrata-delaunay"),
+        "{}",
+        run.stdout
+    );
     let mesh: mesher::TaggedMesh =
         serde_json::from_str(&std::fs::read_to_string(out.join("mesh.json")).unwrap()).unwrap();
     let mut names: Vec<&str> = mesh.tags.iter().map(|t| t.name.as_str()).collect();

@@ -35,6 +35,7 @@ fn spec(rings: u32, jitter: f64, seed: u64) -> LobuleSpec {
             map: "zonation".to_string(),
         },
         axial: None,
+        mesher: None,
     }
 }
 

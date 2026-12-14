@@ -40,6 +40,7 @@ pub fn spec3(
             height_um: height,
             spacing_um: spacing,
         }),
+        mesher: None,
     }
 }
 

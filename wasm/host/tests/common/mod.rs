@@ -5,10 +5,10 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 use serde_json::Value;
-use voxstrata_host::{Outputs, run};
+use voxstrata_host::{Outputs, mesh_probe, run};
 
 /// The repository.
 pub fn root() -> PathBuf {
@@ -64,14 +64,32 @@ impl Artifacts {
         )
     }
 
-    /// Runs the native `voxstrata` with `args`, on one process.
-    pub fn native(&self, args: &[&Path]) {
-        let output = Command::new(&self.voxstrata_native)
+    /// The mesh of the scene `scene` made by the browser build (`voxstrata_mesh_probe` of
+    /// `voxstrata-probe.wasm`, see [`mesh_probe`]).
+    pub fn mesh_wasm(&self, scene: &Value) -> anyhow::Result<Value> {
+        mesh_probe(
+            &self.probe_wasm,
+            &self.spt_kernel(),
+            &self.mathlib,
+            &scene.to_string(),
+        )
+    }
+
+    /// Runs the native `voxstrata` with `args`, on one process, whatever its exit status.
+    pub fn native_output(&self, args: &[&Path]) -> Output {
+        Command::new(&self.voxstrata_native)
             .args(args)
             // OpenMPI's hwloc probes X displays without this.
             .env("HWLOC_COMPONENTS", "-gl")
+            // The mesher of the scene, as the browser build, which has no environment.
+            .env_remove("VOXSTRATA_MESHER")
             .output()
-            .expect("the native voxstrata runs");
+            .expect("the native voxstrata runs")
+    }
+
+    /// Runs the native `voxstrata` with `args`, on one process: it succeeds.
+    pub fn native(&self, args: &[&Path]) {
+        let output = self.native_output(args);
         assert!(
             output.status.success(),
             "voxstrata {args:?}: {}",

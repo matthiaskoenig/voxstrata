@@ -19,7 +19,9 @@
 //!   entry of `edges` or `faces` (an entity of two tags is two cells), and one cell array per
 //!   edge or face tag, named after it, with the value of the tag in its cells and NaN elsewhere;
 //!   ASCII ([`faces_vtu`]);
-//! - `quality.json`: its [`mesher::MeshQuality`]: in 2D the [`mesher::Quality`] (the numbers of
+//! - `quality.json`: the mesher which made it and its [`mesher::MeshQuality`]
+//!   ([`mesh::QualityReport`], `mesher` first: `mmg`, `voxstrata-stuffing`, `voxstrata-delaunay`,
+//!   or `external` for a gmsh mesh): in 2D the [`mesher::Quality`] (the numbers of
 //!   triangles and vertices, the smallest angle in degrees, the smallest and mean SICN), in 3D
 //!   the [`mesher::TetQuality`] (the numbers of tetrahedra and vertices, the smallest and
 //!   largest dihedral angle in degrees and where the smallest is, the share of the dihedral
@@ -30,27 +32,36 @@
 //!   where it is, the radius and area of the terminal itself, the radius and the meshed face
 //!   area of the bead which stands in for it, and whether the radius cutoff dropped its branch.
 //!
-//! The quality is printed in one line ([`quality_line`]), as a run prints it for a generated
-//! mesh; before it, for 3D lobules, one line per step of the mesher as it ends (see
-//! [`mesher::generate_volume`]), as a run prints them too.
+//! The mesher is printed in one line, `mesh: mesher <name>`, then the quality in one line
+//! ([`quality_line`]), as a run prints it for a generated mesh; before them, for 3D lobules, one
+//! line per step of the mesher as it ends (see [`mesher::generate_volume`]), as a run prints them
+//! too. The volume mesher of a 3D scene is `volume_mesher` where given (`VOXSTRATA_MESHER`),
+//! else the scene's.
 
 use std::fmt::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use contracts::Scene;
-use mesh::Mesh;
+use contracts::{MesherKind, Scene};
+use mesh::{Mesh, QualityReport};
 use mesher::{GeneratedMesh, MeshQuality, MeshTag};
 use petsc::Petsc;
 use simulation::quality_line;
 use simulation::vtu::CellWriter;
 
 /// Writes the mesh of the scene `scene_path` into the directory `out` (created if missing; see
-/// the module documentation) and prints its quality. On one process.
-pub(crate) fn mesh(petsc: &Petsc, scene_path: &Path, out: &Path) -> Result<()> {
+/// the module documentation), a 3D scene meshed with the volume mesher `volume_mesher` where
+/// given, and prints its mesher and its quality. On one process.
+pub(crate) fn mesh(
+    petsc: &Petsc,
+    scene_path: &Path,
+    out: &Path,
+    volume_mesher: Option<MesherKind>,
+) -> Result<()> {
     let scene = Scene::load(scene_path).context("cannot load the scene")?;
-    let (generated, quality) = mesh::mesh_serial(petsc, &scene, &mut |line| println!("{line}"))
-        .context("cannot make the mesh")?;
+    let (generated, quality, mesher) =
+        mesh::mesh_serial(petsc, &scene, volume_mesher, &mut |line| println!("{line}"))
+            .context("cannot make the mesh")?;
     std::fs::create_dir_all(out)
         .with_context(|| format!("cannot create the output directory {}", out.display()))?;
     let write = |name: &str, text: String| {
@@ -58,9 +69,13 @@ pub(crate) fn mesh(petsc: &Petsc, scene_path: &Path, out: &Path) -> Result<()> {
         std::fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))
     };
     write("mesh.json", serde_json::to_string(&generated)? + "\n")?;
+    let report = QualityReport {
+        mesher,
+        quality: quality.clone(),
+    };
     write(
         "quality.json",
-        serde_json::to_string_pretty(&quality)? + "\n",
+        serde_json::to_string_pretty(&report)? + "\n",
     )?;
     let path = out.join("mesh.vtu");
     write_cells(petsc, &generated, &path)
@@ -79,6 +94,7 @@ pub(crate) fn mesh(petsc: &Petsc, scene_path: &Path, out: &Path) -> Result<()> {
         write("terminals.vtu", terminals_vtu(&vessels.rows))?;
         write("vessels.vtp", vessels_vtp(&vessels.segments))?;
     }
+    println!("mesh: mesher {}", mesher.name());
     println!("{}", quality_line(&quality));
     Ok(())
 }

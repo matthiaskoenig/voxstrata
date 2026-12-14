@@ -183,6 +183,8 @@ struct Voxstrata {
     destroy: TypedFunc<i32, ()>,
     /// `voxstrata_cells_probe`, of `voxstrata-probe.wasm` only.
     cells_probe: Option<TypedFunc<(i32, i32), i32>>,
+    /// `voxstrata_mesh_probe`, of `voxstrata-probe.wasm` only.
+    mesh_probe: Option<TypedFunc<(i32, i32), i32>>,
     /// `voxstrata_mmg_memory_limit`, of `voxstrata-probe.wasm` only.
     mmg_memory_limit: Option<TypedFunc<(), i32>>,
 }
@@ -241,19 +243,31 @@ pub fn probe(voxstrata: &Path, kernel_dir: &Path, mathlib: &Path, probe: &str) -
         .with_context(|| format!("cannot read {}", kernel_json.display()))?;
     let request = format!(r#"{{"probe": {probe}, "kernel": {kernel}}}"#);
     let mut host = Host::new(voxstrata, &kernel_dir.join("kernel.wasm"), mathlib, None)?;
-    let result = host.cells_probe(request.as_bytes());
-    let text = |pipe: &MemoryOutputPipe| String::from_utf8_lossy(&pipe.contents()).into_owned();
-    let stderr = text(&host.stderr);
-    result.map_err(|e| {
-        if stderr.is_empty() {
-            e
-        } else {
-            e.context(format!(
-                "voxstrata.wasm wrote to stderr: {}",
-                stderr.trim_end()
-            ))
-        }
-    })
+    let export = host.voxstrata.cells_probe.clone();
+    let result = host.call_json(export, "voxstrata_cells_probe", request.as_bytes());
+    host.with_stderr(result)
+}
+
+/// The mesh of the scene `scene` (the JSON of a `scene/1` whose mesh is generated) in
+/// `voxstrata-probe.wasm` at `voxstrata` (`voxstrata_mesh_probe`, the feature `probe` of
+/// `crates/voxstrata-wasm`), made as `voxstrata mesh` makes it: the JSON `{"mesh", "quality",
+/// "axes"}`, or `{"error", "axes"}` for a scene it cannot mesh (see `crates/voxstrata-wasm`). The
+/// kernel in `kernel_dir` and `mathlib.wasm` at `mathlib` only link the module.
+///
+/// Errors: a module which cannot be read, compiled or linked, a module without the export, a
+/// request voxstrata refuses (its message) and a trap (with what voxstrata wrote to stderr).
+pub fn mesh_probe(
+    voxstrata: &Path,
+    kernel_dir: &Path,
+    mathlib: &Path,
+    scene: &str,
+) -> Result<Value> {
+    let scene: Value = serde_json::from_str(scene).context("the scene is not JSON")?;
+    let request = serde_json::to_vec(&serde_json::json!({ "scene": scene }))?;
+    let mut host = Host::new(voxstrata, &kernel_dir.join("kernel.wasm"), mathlib, None)?;
+    let export = host.voxstrata.mesh_probe.clone();
+    let result = host.call_json(export, "voxstrata_mesh_probe", &request);
+    host.with_stderr(result)
 }
 
 /// The memory Mmg allows itself in `voxstrata-probe.wasm` at `voxstrata`
@@ -633,23 +647,42 @@ impl Host {
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    /// The cells of the probe request `request` (`voxstrata_cells_probe`, see [`probe`]).
-    fn cells_probe(&mut self, request: &[u8]) -> Result<Value> {
-        let cells_probe = self
-            .voxstrata
-            .cells_probe
-            .clone()
-            .context("the module has no voxstrata_cells_probe: use voxstrata-probe.wasm")?;
+    /// The JSON the probe export `function` (named `export`, of `voxstrata-probe.wasm`) gives
+    /// for the request `request` (see [`probe`] and [`mesh_probe`]).
+    fn call_json(
+        &mut self,
+        function: Option<TypedFunc<(i32, i32), i32>>,
+        export: &str,
+        request: &[u8],
+    ) -> Result<Value> {
+        let function = function
+            .with_context(|| format!("the module has no {export}: use voxstrata-probe.wasm"))?;
         let ptr = self.write(request)?;
         let len = i32::try_from(request.len()).context("a request of more than 2 GiB")?;
-        let result = cells_probe.call(&mut self.store, (ptr, len))?;
+        let result = function.call(&mut self.store, (ptr, len))?;
         self.voxstrata.free.call(&mut self.store, (ptr, len))?;
         if result == 0 {
             bail!("{}", self.error()?);
         }
         let len = self.voxstrata.array_len.call(&mut self.store, ())?;
         let bytes = self.read(result, len)?;
-        serde_json::from_slice(&bytes).context("the cells of the probe are not JSON")
+        serde_json::from_slice(&bytes)
+            .with_context(|| format!("the result of {export} is not JSON"))
+    }
+
+    /// `result`, an error with what voxstrata wrote to its stderr (a trap's message).
+    fn with_stderr<T>(&self, result: Result<T>) -> Result<T> {
+        let stderr = String::from_utf8_lossy(&self.stderr.contents()).into_owned();
+        result.map_err(|e| {
+            if stderr.is_empty() {
+                e
+            } else {
+                e.context(format!(
+                    "voxstrata.wasm wrote to stderr: {}",
+                    stderr.trim_end()
+                ))
+            }
+        })
     }
 
     /// The bytes of the array `name` of the simulation `handle` (`voxstrata_array`); an error with
@@ -694,6 +727,9 @@ impl Voxstrata {
             destroy: instance.get_typed_func(&mut *store, "voxstrata_destroy")?,
             cells_probe: instance
                 .get_typed_func(&mut *store, "voxstrata_cells_probe")
+                .ok(),
+            mesh_probe: instance
+                .get_typed_func(&mut *store, "voxstrata_mesh_probe")
                 .ok(),
             mmg_memory_limit: instance
                 .get_typed_func(&mut *store, "voxstrata_mmg_memory_limit")

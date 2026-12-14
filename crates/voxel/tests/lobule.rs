@@ -714,7 +714,7 @@ fn a_flat_grid_s_levels_stay_one_voxel_thick() {
     });
     let study = Study::load(&source).unwrap();
     let scene = Scene::load(&study.scene).unwrap();
-    let mapped = lobule_voxel_study(&study, &scene, 2.5).unwrap().study;
+    let mapped = lobule_voxel_study(&study, &scene, 2.5, None).unwrap().study;
     let mut mapped = serde_json::to_value(&mapped).unwrap();
     mapped["voxel"]["images"] = json!([{"level": 2}]);
     mapped["voxel"]["mri"] = json!({"level": 1, "field_t": 3.0, "agents": [{"field": "S"}]});

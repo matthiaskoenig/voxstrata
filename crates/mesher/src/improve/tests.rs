@@ -453,6 +453,7 @@ fn incremental_passes_equal_full_passes() {
             map: "zonation".to_string(),
         },
         axial: None,
+        mesher: None,
     };
     let lobules = lobules::Lobules::new(&spec).unwrap();
     let (domain, size) = (crate::lobule_domain(&lobules), crate::lobule_size(&lobules));

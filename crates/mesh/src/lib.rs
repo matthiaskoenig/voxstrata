@@ -24,17 +24,26 @@
 //! its order ([`Mesh::gather_vertex_values`], [`Mesh::gather_element_values`]).
 //!
 //! A tag is data from the mesh file or the scene: this crate knows no tag names.
+//!
+//! The mesher of a 3D scene is the volume mesher its source names (`mesh.mesher`, Mmg where it
+//! names none), or the one the caller gives over it (the argument `volume_mesher` of
+//! [`Mesh::load`] and [`mesh_serial`], which `voxstrata` takes from the environment variable
+//! [`MESHER_ENV`]); a 2D scene is meshed by our own Delaunay refinement. This crate reads no
+//! environment. [`Mesh::mesher`] records the mesher which ran, on every process.
 
 use std::cell::OnceCell;
 use std::cmp::max;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use contracts::{ContractError, MeshSource, Polygons, Scene};
+use contracts::{ContractError, MeshSource, MesherKind, MesherUsed, Polygons, Scene};
 use lobules::{LobuleError, Lobules, Lobules3d};
-use mesher::{Domain, GeneratedMesh, MeshQuality, Size, TaggedMesh, TetMesh, generated_to_dm};
+use mesher::{
+    Domain, GeneratedMesh, MeshQuality, Size, TaggedMesh, TetMesh, VolumeMesher, generated_to_dm,
+};
 use petsc::sys::PetscInt;
 use petsc::{Comm, Dm, Petsc, Point};
+use serde::Serialize;
 
 mod canonical;
 mod graph;
@@ -63,6 +72,55 @@ const PARTITIONER_OPTION: &str = "-petscpartitioner_type";
 /// partition, bit for bit, in every run, every time in a run and on every target. Process 0
 /// computes it and PETSc's shell partitioner distributes the cells by it.
 pub const PARTITIONER: &str = partition::NAME;
+
+/// The environment variable of `voxstrata run` and `voxstrata mesh` which names the volume mesher
+/// of a 3D scene, `own` or `mmg`, over the scene's ([`mesher_of_env`]): for comparing the two on
+/// the same scenes.
+pub const MESHER_ENV: &str = "VOXSTRATA_MESHER";
+
+/// The volume mesher which the value `value` of [`MESHER_ENV`] names over the scene's: `own` our
+/// isosurface stuffing, `mmg` Mmg, `None` for no value (the variable unset).
+///
+/// Errors: [`MeshError::Mesher`] for another value, which names the variable and the two values
+/// it takes.
+pub fn mesher_of_env(value: Option<&str>) -> Result<Option<MesherKind>, MeshError> {
+    match value {
+        None => Ok(None),
+        Some("own") => Ok(Some(MesherKind::Own)),
+        Some("mmg") => Ok(Some(MesherKind::Mmg)),
+        Some(other) => Err(MeshError::Mesher {
+            message: format!(
+                "{MESHER_ENV}={other:?} is no mesher: set it to \"own\" (voxstrata's own \
+                 isosurface stuffing) or \"mmg\", or leave it unset for the mesher of the scene"
+            ),
+        }),
+    }
+}
+
+/// The record of the volume mesher `mesher`.
+pub fn mesher_used(mesher: VolumeMesher) -> MesherUsed {
+    match mesher {
+        VolumeMesher::Mmg => MesherUsed::Mmg,
+        VolumeMesher::Stuffing => MesherUsed::VoxstrataStuffing,
+    }
+}
+
+/// Every [`MesherUsed`], in the order of the byte [`Mesh::load`] sends it as.
+const MESHERS: [MesherUsed; 4] = [
+    MesherUsed::Mmg,
+    MesherUsed::VoxstrataStuffing,
+    MesherUsed::VoxstrataDelaunay,
+    MesherUsed::External,
+];
+
+/// The quality of a generated mesh with the mesher which made it: `quality.json` of `voxstrata
+/// mesh` and the quality of the live API, `mesher` first, then the keys of the quality.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct QualityReport {
+    pub mesher: MesherUsed,
+    #[serde(flatten)]
+    pub quality: MeshQuality,
+}
 
 /// A named part of the mesh: a gmsh physical group, or a tag of the mesher.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,6 +221,8 @@ pub struct Mesh {
     vertex_order: OnceCell<canonical::VertexOrder>,
     /// See [`Mesh::partitioner`].
     partitioner: String,
+    /// See [`Mesh::mesher`].
+    mesher: MesherUsed,
 }
 
 /// How a mesh is split over the processes ([`Mesh::partition`]): the partitioner, and over the
@@ -203,8 +263,9 @@ impl Partition {
 
 impl Mesh {
     /// Makes the mesh of `scene`, distributes it over the processes of `petsc` and refines it
-    /// uniformly `refinements` times; `log` gets the progress lines of the mesher on process 0
-    /// (see [`mesh_serial`]). Collective.
+    /// uniformly `refinements` times, a 3D generated source with the volume mesher
+    /// `volume_mesher` where given (else the scene's, see [`mesh_serial`]); `log` gets the
+    /// progress lines of the mesher on process 0. Collective.
     ///
     /// A gmsh source is read by process 0. For a `polygons` or a `lobules` source, process 0
     /// alone meshes the polygons file (with the size field of the scene) or the lobules (2D or
@@ -232,6 +293,7 @@ impl Mesh {
         petsc: &Petsc,
         scene: &Scene,
         refinements: u32,
+        volume_mesher: Option<MesherKind>,
         log: &mut dyn FnMut(&str),
     ) -> Result<Mesh, MeshError> {
         let path = match &scene.mesh {
@@ -240,7 +302,7 @@ impl Mesh {
             | MeshSource::Lobules(_)
             | MeshSource::Vessels(_)
             | MeshSource::Voxels(_) => {
-                return Mesh::generate(petsc, scene, refinements, log);
+                return Mesh::generate(petsc, scene, refinements, volume_mesher, log);
             }
         };
         check_readable(petsc, path)?;
@@ -266,15 +328,20 @@ impl Mesh {
         petsc: &Petsc,
         scene: &Scene,
         refinements: u32,
+        volume_mesher: Option<MesherKind>,
         log: &mut dyn FnMut(&str),
     ) -> Result<Mesh, MeshError> {
         let comm = petsc.comm();
-        let generated = (comm.rank() == 0).then(|| mesh_serial(petsc, scene, log));
-        // The first byte 0 for a mesh, or 1 and the error.
+        let generated = (comm.rank() == 0).then(|| mesh_serial(petsc, scene, volume_mesher, log));
+        // The first byte 0 and the index of the mesher in `MESHERS` for a mesh, or 1 and the
+        // error.
         let mut message = Vec::new();
         if let Some(generated) = &generated {
             match generated {
-                Ok(_) => message.push(0),
+                Ok((_, _, mesher)) => {
+                    let index = MESHERS.iter().position(|m| m == mesher);
+                    message.extend([0, index.expect("every mesher is in MESHERS") as u8]);
+                }
                 Err(e) => {
                     message.push(1);
                     message.extend(e.to_string().into_bytes());
@@ -282,14 +349,21 @@ impl Mesh {
             }
         }
         comm.broadcast_bytes(0, &mut message)?;
-        if let Some((1, text)) = message.split_first() {
-            return Err(MeshError::Mesher {
-                message: String::from_utf8_lossy(text).into_owned(),
-            });
-        }
-        let generated = generated.transpose()?;
+        let mesher = match message.split_first() {
+            Some((1, text)) => {
+                return Err(MeshError::Mesher {
+                    message: String::from_utf8_lossy(text).into_owned(),
+                });
+            }
+            Some((0, &[index])) => MESHERS[usize::from(index)],
+            _ => unreachable!("process 0 sends 0 and a mesher, or 1 and an error"),
+        };
+        let generated = generated
+            .transpose()?
+            .map(|(mesh, quality, _)| (mesh, quality));
         let mut mesh = Mesh::from_generated(petsc, generated.as_ref().map(|g| &g.0), refinements)?;
         mesh.generated = generated;
+        mesh.mesher = mesher;
         Ok(mesh)
     }
 
@@ -388,6 +462,23 @@ impl Mesh {
             element_ids,
             vertex_order: OnceCell::new(),
             partitioner,
+            mesher: MesherUsed::External,
+        })
+    }
+
+    /// The mesher which made the mesh, the same on every process: the one process 0 ran for a
+    /// generated source ([`mesh_serial`]), [`MesherUsed::External`] for a gmsh file and a mesh
+    /// given to [`Mesh::from_generated`].
+    pub fn mesher(&self) -> MesherUsed {
+        self.mesher
+    }
+
+    /// On process 0, the quality of the mesh the mesher made with the mesher
+    /// ([`Mesh::generated`]); `None` on the other processes and for a mesh made outside the run.
+    pub fn quality_report(&self) -> Option<QualityReport> {
+        self.generated.as_ref().map(|(_, quality)| QualityReport {
+            mesher: self.mesher,
+            quality: quality.clone(),
         })
     }
 
@@ -748,13 +839,17 @@ fn check_readable(petsc: &Petsc, path: &Path) -> Result<(), MeshError> {
     }
 }
 
-/// The mesh of the source of `scene` as a [`GeneratedMesh`] of the dimension of the scene, and
-/// its quality, made on this process alone (no collective call; `PETSC_COMM_SELF`): for a gmsh
-/// source the file read and converted ([`TaggedMesh::from_dm`] or [`TetMesh::from_dm`], the
-/// quality without a size field); for a `polygons` source the polygons file meshed with the size
-/// field of the scene, for a `lobules` source the lobules (in 2D [`mesher::generate`] of the
-/// domain and size field of [`plane_domain`], in 3D [`Lobules3d`] and
-/// [`mesher::generate_volume`]; the quality against the size field).
+/// The mesh of the source of `scene` as a [`GeneratedMesh`] of the dimension of the scene, its
+/// quality, and the mesher which made it, made on this process alone (no collective call;
+/// `PETSC_COMM_SELF`): for a gmsh source the file read and converted ([`TaggedMesh::from_dm`] or
+/// [`TetMesh::from_dm`], the quality without a size field, [`MesherUsed::External`]); for a
+/// `polygons` source the polygons file meshed with the size field of the scene, for a `lobules`
+/// source the lobules (in 2D [`mesher::generate`] of the domain and size field of
+/// [`plane_domain`], [`MesherUsed::VoxstrataDelaunay`]; in 3D [`Lobules3d`] and
+/// [`mesher::generate_volume`]; the quality against the size field), and for a `vessels` source
+/// the vessel trees with [`mesher::generate_volume`]. The volume mesher of a 3D source is
+/// `volume_mesher` where given, else the one the scene names (`mesh.mesher`, Mmg where it names
+/// none); a 2D or a gmsh source ignores `volume_mesher`.
 /// `log` gets the progress lines of [`mesher::generate_volume`] (one per step; the 2D mesher
 /// and the reading of a gmsh file give none).
 ///
@@ -767,8 +862,9 @@ fn check_readable(petsc: &Petsc, path: &Path) -> Result<(), MeshError> {
 pub fn mesh_serial(
     petsc: &Petsc,
     scene: &Scene,
+    volume_mesher: Option<MesherKind>,
     log: &mut dyn FnMut(&str),
-) -> Result<(GeneratedMesh, MeshQuality), MeshError> {
+) -> Result<(GeneratedMesh, MeshQuality, MesherUsed), MeshError> {
     let mesher = |message: String| MeshError::Mesher { message };
     match &scene.mesh {
         MeshSource::Gmsh { path } => {
@@ -798,6 +894,7 @@ pub fn mesh_serial(
                 Ok((
                     GeneratedMesh::Tetrahedra(mesh),
                     MeshQuality::Tetrahedra(quality),
+                    MesherUsed::External,
                 ))
             } else {
                 let mesh = TaggedMesh::from_dm(&dm).map_err(cannot)?;
@@ -805,6 +902,7 @@ pub fn mesh_serial(
                 Ok((
                     GeneratedMesh::Triangles(mesh),
                     MeshQuality::Triangles(quality),
+                    MesherUsed::External,
                 ))
             }
         }
@@ -815,6 +913,7 @@ pub fn mesh_serial(
             Ok((
                 GeneratedMesh::Triangles(mesh),
                 MeshQuality::Triangles(quality),
+                MesherUsed::VoxstrataDelaunay,
             ))
         }
         MeshSource::Voxels(spec) => Err(mesher(format!(
@@ -852,7 +951,8 @@ pub fn mesh_serial(
             };
             let trees = vessels::Vessels::new(&set, spec.radius_cutoff_um, bead_um)
                 .map_err(|e| cannot(&e))?;
-            let domain = trees.domain(spec).map_err(|e| cannot(&e))?;
+            let mut domain = trees.domain(spec).map_err(|e| cannot(&e))?;
+            domain.mesher = VolumeMesher::of(volume_mesher.or(spec.mesher));
 
             // What the vessels cost, reported rather than compensated: the volume of the lumina
             // the mesh does not hold, and the terminals which carry no condition of their own.
@@ -1084,17 +1184,20 @@ pub fn mesh_serial(
             Ok((
                 GeneratedMesh::Tetrahedra(mesh),
                 MeshQuality::Tetrahedra(quality),
+                mesher_used(domain.mesher),
             ))
         }
         MeshSource::Lobules(spec) => {
             if scene.dimension == 3 {
                 let lobules = Lobules3d::new(spec).map_err(|e| lobules_error(e.into()))?;
-                let domain = mesher::lobule_volume_domain(&lobules, spec);
+                let mut domain = mesher::lobule_volume_domain(&lobules, spec);
+                domain.mesher = VolumeMesher::of(volume_mesher.or(spec.mesher));
                 let (mesh, quality) =
                     mesher::generate_volume(&domain, log).map_err(lobules_error)?;
                 Ok((
                     GeneratedMesh::Tetrahedra(mesh),
                     MeshQuality::Tetrahedra(quality),
+                    mesher_used(domain.mesher),
                 ))
             } else {
                 let (domain, size) = plane_domain(scene)?;
@@ -1102,6 +1205,7 @@ pub fn mesh_serial(
                 Ok((
                     GeneratedMesh::Triangles(mesh),
                     MeshQuality::Triangles(quality),
+                    MesherUsed::VoxstrataDelaunay,
                 ))
             }
         }

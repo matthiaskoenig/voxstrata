@@ -107,6 +107,7 @@ fn spec(upper_x: f64, radius_cutoff_um: f64, clip: bool) -> VesselSpec {
             bead_um: Some(BEAD),
         },
         clip,
+        mesher: None,
     }
 }
 
