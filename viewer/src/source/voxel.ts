@@ -408,9 +408,7 @@ export async function openVoxelSource(
       const image = imageOf(key)
       const meta = store.meta
       const written = writtenOf(meta)
-      const images = (options.keys ?? [key]).map(imageOf)
-      if (!images.includes(image)) images.push(image)
-      const level = courseLevel(meta, images, points, written, options.reads)
+      const level = options.level ?? courseLevel(meta, [image], points, written, options.reads)
       if (closed) return { level }
       const cache = bricksOf()
       const property = meta.properties.some((p) => p.name === image)

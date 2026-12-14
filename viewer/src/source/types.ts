@@ -335,11 +335,12 @@ export interface VoxelSource extends SourceBase {
   ): Promise<{ value: number; level: number } | undefined>
   /**
    * The time course of the variable `key` at `points` (um): its values at every output time
-   * written (or those of `options.times`), each time handed to `onTime` as it arrives (a value per point: NaN off the grid, where
-   * the store holds none, and at a time the image is not written at), the times nearest `near`
-   * first. One level for all times, `courseLevel`'s over the variables `keys` (default `key`
-   * alone: what one course load of the page reads); one brick read per time and distinct brick,
-   * none kept. Resolves with that level once every time is handed on; an abort rejects.
+   * written, or at those of `options.times`, each time handed to `onTime` as it arrives (a value
+   * per point: NaN off the grid, where the store holds none, and at a time the image is not
+   * written at). The times nearest `near` are read first, also before the farther times of the
+   * source's other courses. One level for all times: `options.level`, else `courseLevel`'s of
+   * `key` at `points`; one brick read per time and distinct brick, none kept. Resolves with that
+   * level once every time is handed on; an abort rejects, and so does a read which failed.
    */
   course(
     key: string,
@@ -356,14 +357,17 @@ export interface VoxelSource extends SourceBase {
 export interface CourseOptions {
   /** The time index whose neighbours are read first (default 0). */
   near?: number
-  /** The variables of one course load, whose reads share the budget (default the course's). */
-  keys?: string[]
-  /** The budget of chunk reads (default `COURSE_READS`). */
+  /**
+   * The level to read at: the caller's over all it reads (a panel's, of every point pinned and
+   * every variable with a course, so that a few points read now fit with the others); default
+   * `courseLevel`'s of the course's own points.
+   */
+  level?: number
+  /** The budget of chunk reads of the default level (default `COURSE_READS`). */
   reads?: number
   /**
-   * The time indices to read (default every time written): those the caller does not hold yet at
-   * the level of the course, so that a store which grows reads its new times alone. The level is
-   * that of every time written all the same.
+   * The time indices to read (default every time written): those the caller lacks at the level
+   * read, so that a store which grows reads its new times alone.
    */
   times?: readonly number[]
 }

@@ -6,12 +6,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import FileSystemStore from '@zarrita/storage/fs'
 import { describe, expect, test, vi } from 'vitest'
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import { fixtureVoxel, type VoxelFixture } from '../scripts/fixture-voxel'
 import { serve } from '../scripts/serve'
 import { openVoxelSource } from '../src/source/voxel'
+import type { Pin, Point } from '../src/ui/pins'
+import type { PanelModel } from '../src/ui/types'
 import { createVoxelPanel } from '../src/ui/voxel-panel'
-import { workers, type Read } from './decode-workers'
+import { workers, type Held, type Read } from './decode-workers'
 import { DEFAULT_BUDGET, HELD_IN_PART, panelSentences, parseBudget } from '../src/ui/voxel-shell'
 import {
   provenanceOf,
@@ -707,4 +709,168 @@ describe('the panel of a voxel store', () => {
       await rm(dir, { recursive: true, force: true })
     }
   })
+})
+
+describe('the time courses of a voxel panel', () => {
+  // ged over 3 times, two bricks along x at level 0 (one at level 1): a point of each
+  const value = (level: number, t: number, x: number, y: number, z: number): number =>
+    1 + level * 1000 + t * 100 + x + 3 * y + 7 * z
+  const A: Point = [125, 35, 45]
+  const B: Point = [725, 35, 45]
+  /** The values at A and B at level 0: voxels (12, 3, 4) and (72, 3, 4). */
+  const AT_A = [0, 1, 2].map((t) => value(0, t, 12, 3, 4))
+  const AT_B = [0, 1, 2].map((t) => value(0, t, 72, 3, 4))
+  const store = (written: (level: number, t: number) => boolean = () => true): VoxelFixture => ({
+    grid: { minUm: [0, 0, 0], voxelUm: 10, dims: [128, 64, 8] },
+    times: [0, 60, 120],
+    fields: [{ name: 'ged', levels: 2, value, units: 'mM', written }],
+  })
+
+  /** A panel of ged in `fixture`, served from a folder of its own; its reads and `course` calls. */
+  async function coursePanel(
+    fixture: VoxelFixture,
+    pins: Pin[],
+    { held, failing }: { held?: Held; failing?: RegExp } = {},
+  ) {
+    const dir = await mkdtemp(join(tmpdir(), 'voxstrata-voxel-courses-'))
+    const server = await serve(dir, {
+      status: (path) => (failing?.test(path) ? 500 : undefined),
+    })
+    await fixtureVoxel(join(dir, 'a.zarr'), fixture)
+    const reads: Read[] = []
+    const source = await openVoxelSource(`${server.url}a.zarr`, {
+      workers: workers(reads, held),
+    })
+    const calls: { points: number[][]; times: readonly number[] | undefined }[] = []
+    const course = source.course.bind(source)
+    source.course = (key, points, onTime, signal, options) => {
+      calls.push({ points: points.map((p) => [...p]), times: options?.times })
+      return course(key, points, onTime, signal, options)
+    }
+    const pinned = ref(pins)
+    const panel = createVoxelPanel('field:ged', {
+      source,
+      t: ref(0),
+      scales: {},
+      sample: () => undefined,
+      slice: ref('z:40'),
+      ready: () => false,
+      probe: ref(),
+      pins: pinned,
+      courseKeys: () => ['field:ged'],
+    })
+    const close = async (): Promise<void> => {
+      panel.dispose()
+      source.close()
+      await server.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+    return { dir, source, panel, pinned, reads, calls, close }
+  }
+
+  /** The values of the line of point `pin`, by its time order. */
+  const line = (panel: PanelModel, pin: Pin): number[] | undefined =>
+    panel.courses[`${String(pin.n)}@${pin.um.join(',')}`]?.map((p) => p.value)
+  /** Each read as `level t brick`, sorted. */
+  const named = (reads: Read[]): string[] =>
+    reads.map((r) => `${String(r.level)} ${String(r.t)} ${r.brick.join(',')}`).sort()
+  const one = { n: 1, um: A }
+  const two = { n: 2, um: B }
+
+  test('adding_a_point_reads_only_its_own_bricks', async () => {
+    const { panel, pinned, reads, calls, close } = await coursePanel(store(), [one])
+    try {
+      await vi.waitFor(() => {
+        expect(line(panel, one)).toEqual(AT_A)
+        expect(panel.courseProgress).toBeUndefined()
+      })
+      expect(named(reads)).toEqual(['0 0 0,0,0', '0 1 0,0,0', '0 2 0,0,0'])
+      reads.length = 0
+      calls.length = 0
+      // the second point: its brick alone at every time; the first's line stays whole meanwhile
+      pinned.value = [one, two]
+      await nextTick()
+      expect(line(panel, one)).toEqual(AT_A)
+      await vi.waitFor(() => {
+        expect(line(panel, two)).toEqual(AT_B)
+        expect(panel.courseProgress).toBeUndefined()
+      })
+      expect(named(reads)).toEqual(['0 0 1,0,0', '0 1 1,0,0', '0 2 1,0,0'])
+      expect(calls).toEqual([{ points: [B], times: [0, 1, 2] }])
+      expect(line(panel, one)).toEqual(AT_A)
+      expect(panel.courseLevel).toBe(0)
+    } finally {
+      await close()
+    }
+  })
+
+  test('a_removed_point_reads_nothing', async () => {
+    const { panel, pinned, reads, calls, close } = await coursePanel(store(), [one, two])
+    try {
+      await vi.waitFor(() => {
+        expect(line(panel, two)).toEqual(AT_B)
+        expect(panel.courseProgress).toBeUndefined()
+      })
+      reads.length = 0
+      calls.length = 0
+      pinned.value = [two]
+      await nextTick()
+      expect(calls).toEqual([])
+      expect(Object.keys(panel.courses)).toEqual(['2@725,35,45'])
+      expect(line(panel, two)).toEqual(AT_B)
+      expect(panel.courseProgress).toBeUndefined()
+      expect(reads).toEqual([])
+    } finally {
+      await close()
+    }
+  })
+
+  test('a_level_change_drops_the_values_read_at_the_other', async () => {
+    // level 0 is not written at the third time: once it is there, the course is level 1's
+    const later = store((_level, t) => t < 2)
+    const { dir, source, panel, reads, close } = await coursePanel(later, [one])
+    try {
+      await vi.waitFor(() => {
+        expect(line(panel, one)).toEqual(AT_A.slice(0, 2))
+        expect(panel.courseProgress).toBeUndefined()
+      })
+      expect(panel.courseLevel).toBe(0)
+      reads.length = 0
+      await fixtureVoxel(
+        join(dir, 'a.zarr'),
+        store((level, t) => level > 0 || t < 2),
+      )
+      await source.refresh()
+      // voxel (6, 1, 2) of level 1 at every time, read again
+      await vi.waitFor(() => {
+        expect(line(panel, one)).toEqual([0, 1, 2].map((t) => value(1, t, 6, 1, 2)))
+        expect(panel.courseProgress).toBeUndefined()
+      })
+      expect(panel.courseLevel).toBe(1)
+      expect(named(reads)).toEqual(['1 0 0,0,0', '1 1 0,0,0', '1 2 0,0,0'])
+    } finally {
+      await close()
+    }
+  })
+
+  test('the_progress_counts_the_times_every_point_holds', async () => {
+    // B added once A's line is whole, B's read of t 2 waiting: two times of three held by both
+    const held: Held = (brick, t) => brick[0] === 1 && t === 2
+    const { panel, pinned, close } = await coursePanel(store(), [one], { held })
+    try {
+      await vi.waitFor(() => {
+        expect(line(panel, one)).toEqual(AT_A)
+        expect(panel.courseProgress).toBeUndefined()
+      })
+      pinned.value = [one, two]
+      await vi.waitFor(() => {
+        expect(line(panel, two)).toEqual(AT_B.slice(0, 2))
+        expect(panel.courseProgress).toEqual([2, 3])
+      })
+      expect(line(panel, one)).toEqual(AT_A)
+    } finally {
+      await close()
+    }
+  })
+
 })

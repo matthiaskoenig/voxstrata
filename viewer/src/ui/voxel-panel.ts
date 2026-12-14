@@ -50,6 +50,11 @@ export interface VoxelPanelContext {
   courseKeys(): string[]
 }
 
+/** A pinned point as a 3D point, um: a 2D store's at z 0. */
+function pointOf(pin: Pin): [number, number, number] {
+  return [pin.um[0], pin.um[1], pin.um[2] ?? 0]
+}
+
 /** A variable the same at every time: the perfusion's and the other properties. */
 export function isSteadyKey(key: string): boolean {
   return key.startsWith('flow:') || key.startsWith('property:')
@@ -246,11 +251,13 @@ function panelState(key: string, ctx: VoxelPanelContext) {
   watch([ctx.probe, t], probe, { immediate: true })
   const offProbe = source.on('change', probe)
 
-  // the time courses of the pinned points: the source's course of all of them at one level, read
-  // as the points, the variables of the course load or the times written change, of the times
-  // some point lacks only, where the level stays (a store which grows reads its new times, a new
-  // point its own times; a line already whole stays so). A line grows as its times arrive (shown at most
-  // every COURSE_MS), the times nearest the one shown first. A steady variable has none
+  // the time courses of the pinned points: the source's course of the points which lack values,
+  // over the times they lack, at the level of all of them (`courseLevel`), read as the points, the
+  // variables with a course or the times written change. A store which grows reads every point's
+  // new times, a new point its own times alone; a line already whole stays so, one of a point
+  // removed goes, and a new level drops what was read at the one before. A line grows as its
+  // times arrive (shown at most every COURSE_MS), the times nearest the one shown first. A
+  // steady variable has none
   const courses = shallowRef<Record<string, CoursePoint[]>>({})
   const courseProgress = ref<[number, number]>()
   /** The level the courses are read at; undefined without points. */
@@ -293,11 +300,9 @@ function panelState(key: string, ctx: VoxelPanelContext) {
       publishCourses()
       return
     }
-    const points = pins.map((p) => [p.um[0], p.um[1], p.um[2] ?? 0] as const)
-    const keys = ctx.courseKeys()
     const w = source.written()
-    const images = [...new Set([...keys, key])].map((k) => source.imageOf(k))
-    const level = courseLevelOf(source.meta, images, points, w)
+    const images = [...new Set([...ctx.courseKeys(), key])].map((k) => source.imageOf(k))
+    const level = courseLevelOf(source.meta, images, pins.map(pointOf), w)
     // what was read at another level, or of a point no longer pinned, goes
     const kept = new Map<string, number[]>()
     for (const p of pins) {
@@ -306,12 +311,20 @@ function panelState(key: string, ctx: VoxelPanelContext) {
     }
     samples = kept
     courseLevel.value = level
-    // the times some point lacks: a new point's every time, a store which grew its new times
-    const lacking: number[] = []
-    for (let k = 0; k < w; k++) {
-      if (pins.some((p) => samples.get(pinKey(p))?.[k] === undefined)) lacking.push(k)
-    }
-    if (lacking.length === 0) {
+    // the points which lack a time, and the times they lack: a new point's every time, a store
+    // which grew every point's new times
+    const lacking = new Set<number>()
+    const reading = pins.filter((p) => {
+      const values = samples.get(pinKey(p))
+      let lacks = false
+      for (let k = 0; k < w; k++) {
+        if (values?.[k] !== undefined) continue
+        lacking.add(k)
+        lacks = true
+      }
+      return lacks
+    })
+    if (reading.length === 0) {
       // every point's values there (a point removed): nothing to read
       publishCourses()
       return
@@ -319,7 +332,7 @@ function panelState(key: string, ctx: VoxelPanelContext) {
     const mine = new AbortController()
     coursing = mine
     publishCourses()
-    const pinKeys = pins.map(pinKey)
+    const readKeys = reading.map(pinKey)
     const done = (): void => {
       if (coursing !== mine) return
       coursing = undefined
@@ -329,10 +342,10 @@ function panelState(key: string, ctx: VoxelPanelContext) {
     source
       .course(
         key,
-        points,
+        reading.map(pointOf),
         (k, values) => {
           if (coursing !== mine) return
-          pinKeys.forEach((pk, i) => {
+          readKeys.forEach((pk, i) => {
             let line = samples.get(pk)
             if (!line) samples.set(pk, (line = []))
             line[k] = values[i] ?? NaN
@@ -340,7 +353,7 @@ function panelState(key: string, ctx: VoxelPanelContext) {
           publishSoon()
         },
         mine.signal,
-        { near: t.value, keys, times: lacking },
+        { near: t.value, level, times: [...lacking].sort((a, b) => a - b) },
       )
       // a read which failed leaves the lines as far as they came: no more loading said
       .then(done, (error: unknown) => {
