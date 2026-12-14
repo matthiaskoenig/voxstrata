@@ -125,6 +125,7 @@ level0 = root["raster/S/0"][meta["written"] - 1]  # [rows, cols], mM
  "solver": {"linear_rtol": ...},
  "threads": {"count": <n>, "source": "cli" | "env" | "default"},
  "partition": {"partitioner": "ptscotch", "imbalance": {"owned_vertices": ..., "halo": ...}},
+ "mesh": {"mesher": "mmg"},
  "perfusion": {"tag_flows": {"<tag>": <um^2/s>},
                "pressure_islands": {"count": <n>, "area_um2": <um^2>}},
  "cells": {"count": <n>, "steps": <n>, "rejected": <n>,
@@ -192,6 +193,11 @@ level0 = root["raster/S/0"][meta["written"] - 1]  # [rows, cols], mM
     (`owned_vertices`) and in its halo (`halo`, the vertices it exchanges with the others in a
     scatter of a vector); 1 on one process, `null` where a process has none and another some. The
     results depend on the partition, so on the number of processes, never on the threads.
+
+`mesh`
+:   The mesher which made the mesh (`mesher`): `mmg` or `voxstrata-stuffing` (our own isosurface
+    stuffing) for a 3D scene, `voxstrata-delaunay` for a 2D one, and `none` for a gmsh mesh,
+    which no mesher made in the run (see [The volume mesher](#the-volume-mesher)).
 
 `perfusion`
 :   With perfusion: the flow through each pressure tag (`tag_flows`, um^2/s, positive into the
@@ -720,6 +726,22 @@ only for a mesh of vessel trees.
 | `terminals.vtu` | for ParaView: the rows of `terminals.json` as points, one vertex cell each, with the point arrays `tree` (0 arterial, 1 portal, 2 venous), `radius_um`, `pressure_Pa`, `flow_um3_per_s`, `unmeshed_branch` and `inside_block`; a value the files do not state is NaN. They are point arrays because `Glyph` carries point data onto the glyph it draws, so `Glyph` coloured by `tree` shows where each tree feeds the tissue and scaled by `radius_um` shows how wide it is there; ASCII |
 | `vessels.vtp` | for ParaView: the four trees as polylines, one two-point line per segment, with the point arrays `radius_um` and `pressure_Pa` (the pressure the tree's graph states at that node, NaN where it states none) and the cell arrays `tree` (3 is the biliary tree) and `meshed` (whether the mesh carved the segment out or the radius cutoff left it to the `porosity` field). `Tube` varying the radius by `radius_um` draws the trees at their true width, at any set size and whether or not the mesh holds them, and colouring that by `pressure_Pa` shows the gradient down the tree; ASCII |
 | `quality.json` | 2D: `triangles`, `vertices`, `min_angle_deg`, `min_sicn`, `mean_sicn`. 3D: `tetrahedra`, `vertices`, `min_dihedral_deg`, `max_dihedral_deg`, `min_dihedral_at` (the centroid of the tetrahedron of the smallest dihedral angle), `dihedral_15_share` (the fraction of the dihedral angles of at least 15 degrees), `components` (the pieces of the mesh, 1 for a generated one) and `wall_deviation` (the largest distance of a vertex of a tagged face from its surface, against the surface's tolerance; null for a gmsh mesh), and for a mesh of vessel trees `vessels` (`union_mm3`, the volume of the whole carved void, the lumina and the terminal beads together; `beads_mm3`, how much of that is tissue the beads take beyond the vessels they stand on; `unmeshed_mm3`, the volume of the vessels the radius cutoff pruned; `below_cutoff`, how many segments those are, and `unreachable`, how many of them the cutoff only cut off from their root; and `terminals`, one entry per inflow or draining tree with its `tree`, `listed` (how many terminals its table lists, which is how many beads it has), `unmeshed_branch` (how many of them end a segment the radius cutoff dropped), `with_face` (how many carry a face of the mesh, which is how many of them are a boundary condition the run actually has), `swallowed` (how many have no tissue where their condition belongs: with beads, how many another lumen covers; with points, how many sit inside a lumen the mesh carved, their own included), `clipped` and `coincident`), which is absent for every other mesh. Both: `edge_ratio`, the smallest and largest ratio of an edge length to the size field (null for a gmsh mesh) |
+
+### The volume mesher
+
+Mmg meshes the volume of a 3D scene (lobules or vessel trees) unless the scene asks for our own
+mesher, isosurface stuffing, with `"mesher": "own"` in its `mesh`
+([The mesher](methods/meshing.md#the-mesher)). The environment variable `VOXSTRATA_MESHER`
+(`own` or `mmg`) overrides the scene, to compare the two on the same scenes; any other value is
+refused. A 2D scene is always meshed by our own Delaunay mesher, whatever the variable says.
+The stuffing prints its own steps: the lattice, a line per cut, the tagging with its face error
+against the accuracy the domain asks for, and the quality:
+
+```bash
+VOXSTRATA_MESHER=own target/debug/voxstrata mesh testdata/studies/lobules3d/small.scene.json --out mesh3d-own
+```
+
+`summary.json` and the run information of `result.zarr` name the mesher which ran (`mesh`).
 
 ## Figures
 

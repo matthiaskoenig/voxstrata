@@ -142,6 +142,7 @@ lengths in um.
 | `size` | `wall_um` (default 5) and `interior_um` (default 20), `0 < wall_um <= interior_um` |
 | `zonation` | `map`, the id of the generated zonation map (0 periportal to 1 pericentral) |
 | `axial` | scenes of dimension 3 only: `height_um` (> 0, default 600), the height of the filled volume, and `spacing_um` (> 0, default 300), the spacing of the control heights at which every vein is displaced by its own seeded jitter, the vessel axes being smooth curves through these points ([Meshing](methods/meshing.md#ideal-lobules)): the heights are `z_k = k H / m`, `k = 0..m`, with `m = max(1, round(height_um / spacing_um))` intervals, so they are `height_um / m` apart (not exactly `spacing_um`), a `spacing_um` above `height_um` gives one interval (the heights 0 and `height_um`), and more than 1000 intervals are refused by the generator, as are vessels whose axes bend with a radius of curvature below their radius plus `2 wall_um` (control heights not far apart compared with the jitter make the axes wander so tightly that the tubes fold); refused in 2D |
+| `mesher` | the mesher: in 3D `mmg` (Mmg's level-set mode, the default) or `own` (voxstrata's own isosurface stuffing; [The mesher](methods/meshing.md#the-mesher)), and the environment variable `VOXSTRATA_MESHER` (`own` or `mmg`) over it; a 2D scene is always meshed by voxstrata's own Delaunay mesher, so `own` is accepted there and `mmg` refused |
 
 The tags (`outer_tag`, `area_tag`, `centre.tag`, `corner.tag`) and `zonation.map` have no
 defaults; the four tags must differ and `zonation.map` must not be the id of an entry of `maps`.
@@ -195,6 +196,7 @@ room. Scenes of dimension 3 only.
 | `terminals` | `beads`, the default, carves each terminal as a sphere whose surface carries the terminal tag; `points` carves nothing for it, so the terminal is a row of `terminals.json` alone and the mesh holds no face of it. `points` with `size.bead_um` is refused, since no bead is carved to give a radius to |
 | `size` | `wall_um`, the element size at the thinnest wall, and `interior_um`, the size far from every vessel; the size in between follows the radius of the nearest vessel and the distance to it. Equal sizes ask for one size everywhere. `bead_um` is the radius of the sphere each terminal is meshed as, at least the terminal's own vessel radius, and it is what sets the element size floor of the whole mesh in place of the thinnest vessel in the file; left out it is `wall_um / 0.8`, the thinnest vessel that wall size can mesh |
 | `clip` | false (the default) refuses bounds that leave a terminal outside, naming how many; true cuts those terminals away instead |
+| `mesher` | the volume mesher, `mmg` (the default) or `own`, as for 3D `lobules`; `VOXSTRATA_MESHER` overrides it |
 
 ```json
 "mesh": {
@@ -775,7 +777,7 @@ made, and again (by a rename) after the end, with the phases of the whole run an
 | `petsc_options` | the PETSc options of the command line (after `--`), every part with a `/` cut to what follows the last `/` |
 | `solver` | the solver settings in effect (`solver` of `summary.json`) |
 | `processes` | the MPI processes |
-| `threads`, `partition` | as in `summary.json` |
+| `threads`, `partition`, `mesh` | as in `summary.json` |
 | `phases` | the wall time of process 0 in each phase, s, final once `finished` is there |
 | `started`, `finished` | UTC, `YYYY-MM-DDTHH:MM:SSZ`; `finished` absent for a run which has not finished (or ended early) |
 
@@ -971,6 +973,9 @@ change with voxstrata, contracts, schema, these docs and its readers together.
   the vertices it exchanges with other processes in a scatter: its ghosts, and its owned vertices
   once per process which has them as ghosts). 1 on one process; `null` where a process has none and
   another some. The values of a run depend on the partition, so on the number of processes.
+- `mesh.mesher`: the mesher which made the mesh of the run: `mmg` or `voxstrata-stuffing` for a
+  3D scene (its `mesh.mesher`, with `VOXSTRATA_MESHER` over it), `voxstrata-delaunay` for a 2D
+  one, `none` for a mesh no mesher made in the run (a gmsh file, or a mesh given to the live API).
 - `perfusion` (with perfusion): the flow through each pressure tag and the pressure islands.
 - `cells` (with cells): the cells' steps, times and step attempts, and the split steps, passes,
   halvings, unconverged and guarded steps and clamped drives of the driven coupling, and per

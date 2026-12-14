@@ -49,7 +49,7 @@ use simulation::vtu::CellWriter;
 /// the module documentation) and prints its quality. On one process.
 pub(crate) fn mesh(petsc: &Petsc, scene_path: &Path, out: &Path) -> Result<()> {
     let scene = Scene::load(scene_path).context("cannot load the scene")?;
-    let (generated, quality) = mesh::mesh_serial(petsc, &scene, &mut |line| println!("{line}"))
+    let (generated, quality, _) = mesh::mesh_serial(petsc, &scene, &mut |line| println!("{line}"))
         .context("cannot make the mesh")?;
     std::fs::create_dir_all(out)
         .with_context(|| format!("cannot create the output directory {}", out.display()))?;

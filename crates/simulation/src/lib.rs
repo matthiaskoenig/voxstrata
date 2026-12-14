@@ -73,7 +73,7 @@ use anyhow::{Context, Result, bail, ensure};
 use ceed::Ceed;
 use cells::CellModel;
 use contracts::{
-    BuildInfo, CellsSummary, FieldSummary, IslandsSummary, LobuleSpec, MeshSource,
+    BuildInfo, CellsSummary, FieldSummary, IslandsSummary, LobuleSpec, MeshSource, MeshSummary,
     PerfusionSummary, RunInfo, Scene, Slide, SolverSummary, Study, Summary, utc_text,
     without_directories,
 };
@@ -402,6 +402,9 @@ impl<'p> Simulation<'p> {
             solver: SolverSummary { linear_rtol },
             threads: summary::threads(&threads),
             partition: summary::partition(&partition),
+            mesh: MeshSummary {
+                mesher: mesh.mesher().name().to_string(),
+            },
             perfusion: flow.as_ref().map(|flow| PerfusionSummary {
                 tag_flows: flow.tag_flows().iter().cloned().collect(),
                 pressure_islands: IslandsSummary {
@@ -643,6 +646,7 @@ impl<'p> Simulation<'p> {
             processes: self.comm.size(),
             threads: self.summary.threads,
             partition: self.summary.partition.clone(),
+            mesh: self.summary.mesh.clone(),
             phases: self.summary.phases.clone(),
             started: utc(self.started_at),
             finished: self.finished.then(|| utc(SystemTime::now())),

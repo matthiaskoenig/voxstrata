@@ -13,7 +13,8 @@ which glibc and wasi-libc round differently. The one exception is the jitter of 
 with the 3D lobules, which takes the platform's sine and cosine: the veins of a jittered scene can
 differ in their last bits between the builds, and so can its whole mesh, since a vein moved by one
 bit can change every later step of the mesher. Lobules in 3D (`dimension: 3`) become a tetrahedral
-volume mesh, cut out of a box by Mmg's level-set mode ([Lobules in 3D](#lobules-in-3d)).
+volume mesh, cut out of a box by Mmg's level-set mode or by our own isosurface stuffing
+([Lobules in 3D](#lobules-in-3d), [The mesher](#the-mesher)).
 
 ## In a run
 
@@ -252,6 +253,31 @@ axes), so its cost grows with the boundary, not with the boundary times the lobu
 Mmg names the mesh it started from (vertices, tetrahedra and the range of the size field) with
 the hint that Mmg stops at half the physical memory (in the browser build, at the memory of the
 page): a mesh too fine fails so, and a coarser size field gives fewer elements.
+
+### The mesher
+
+The steps above are Mmg's, the default. Our own mesher, isosurface stuffing (Labelle and
+Shewchuk, SIGGRAPH 2007; `stuff_volume` of the crate `mesher`), meshes the same domain into the
+same tagged tetrahedra: a uniform body-centred cubic lattice over the box, whose corner layers lie
+on the planes, cut by one pass per surface in Mmg's order (the planes, then each level set), each
+pass warping the lattice vertices near its cut points onto the surface and filling the cut
+tetrahedra by the paper's stencils. The tagging, its tolerances and the refusal of a mesh of more
+than one piece are those of Mmg's path. The lattice spacing is the one at which the face error
+meets the Hausdorff distance Mmg is given, and so it is uniform: as fine everywhere as at the
+walls, until grading replaces it. A scene chooses it with `"mesher": "own"` in its `mesh` (a
+`lobules` or a `vessels` source), and the environment variable `VOXSTRATA_MESHER` (`own` or `mmg`)
+overrides the scene for comparisons. Its log names the lattice, the counts of each pass (cut
+points, warped, refused, moved to creases, absorbed and pinned vertices, Steiner points) and the
+face error against the Hausdorff distance (the lattice and the tagging of `tiny.scene.json`):
+
+```text
+meshing: lattice: 4572 points, 19368 tetrahedra, spacing 10.000 um (0.0 s)
+meshing: tagged: 2372 boundary faces on 10 surfaces; face error 0.640 um against the hausdorff_um 1.280 um (0.1 s)
+```
+
+The run records the mesher which ran in `summary.json` and the run information (`mesh.mesher`:
+`mmg` or `voxstrata-stuffing`; `voxstrata-delaunay` for a 2D scene, which our own Delaunay
+refinement always meshes).
 
 ### Tags and `tol`
 

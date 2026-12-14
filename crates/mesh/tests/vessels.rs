@@ -54,6 +54,7 @@ fn scene(path: &Path, dimension: u8) -> Scene {
                 bead_um: Some(500.0),
             },
             clip: false,
+            mesher: None,
         }),
         maps: Vec::new(),
         slide: None,
@@ -64,7 +65,7 @@ fn scene(path: &Path, dimension: u8) -> Scene {
 fn mesh_serial_meshes_a_vessels_scene() {
     let p = Petsc::init(&[]).unwrap();
     let set = Set::new("mesh");
-    let (generated, quality) = mesh_serial(&p, &scene(&set.0, 3), &mut |_| {}).unwrap();
+    let (generated, quality, _) = mesh_serial(&p, &scene(&set.0, 3), &mut |_| {}).unwrap();
 
     let (GeneratedMesh::Tetrahedra(mesh), MeshQuality::Tetrahedra(quality)) = (generated, quality)
     else {
@@ -140,7 +141,7 @@ fn a_cutoff_above_every_vessel_keeps_the_terminal_table() {
         panic!("a vessels scene");
     };
     spec.radius_cutoff_um = 1e6;
-    let (_, quality) = mesh_serial(&p, &scene, &mut |_| {}).unwrap();
+    let (_, quality, _) = mesh_serial(&p, &scene, &mut |_| {}).unwrap();
     let MeshQuality::Tetrahedra(quality) = quality else {
         panic!("a vessels scene is a tetrahedral mesh");
     };
@@ -205,7 +206,7 @@ fn a_vessels_scene_of_dimension_2_is_refused_by_mesh_serial() {
 fn a_bead_on_a_meshed_branch_takes_no_sleeve_of_its_wall() {
     let p = Petsc::init(&[]).unwrap();
     let set = Set::new("sleeve");
-    let (_, quality) = mesh_serial(&p, &scene(&set.0, 3), &mut |_| {}).unwrap();
+    let (_, quality, _) = mesh_serial(&p, &scene(&set.0, 3), &mut |_| {}).unwrap();
     let MeshQuality::Tetrahedra(quality) = quality else {
         panic!("a vessels scene is a tetrahedral mesh");
     };
@@ -252,7 +253,7 @@ fn a_points_scene_tags_no_terminal_face_and_still_carves_its_walls() {
     let p = Petsc::init(&[]).unwrap();
     let set = Set::new("points");
     let mut lines: Vec<String> = Vec::new();
-    let (generated, quality) = mesh_serial(&p, &points_scene(&set.0), &mut |line| {
+    let (generated, quality, _) = mesh_serial(&p, &points_scene(&set.0), &mut |line| {
         lines.push(line.to_string())
     })
     .unwrap();
@@ -305,7 +306,7 @@ fn a_points_scene_above_every_cutoff_is_the_plain_block() {
     spec.radius_cutoff_um = 1e6;
     spec.size.wall_um = 5000.0;
     spec.size.interior_um = 5000.0;
-    let (generated, quality) = mesh_serial(&p, &scene, &mut |_| {}).unwrap();
+    let (generated, quality, _) = mesh_serial(&p, &scene, &mut |_| {}).unwrap();
     let (GeneratedMesh::Tetrahedra(mesh), MeshQuality::Tetrahedra(quality)) = (generated, quality)
     else {
         panic!("a vessels scene is a tetrahedral mesh");
@@ -347,7 +348,7 @@ fn a_points_scene_says_which_terminals_sit_in_a_carved_lumen() {
     let p = Petsc::init(&[]).unwrap();
     let set = Set::new("points-in-lumen");
     let mut lines: Vec<String> = Vec::new();
-    let (_, quality) = mesh_serial(&p, &points_scene(&set.0), &mut |line| {
+    let (_, quality, _) = mesh_serial(&p, &points_scene(&set.0), &mut |line| {
         lines.push(line.to_string())
     })
     .unwrap();
@@ -393,7 +394,7 @@ fn a_terminal_the_block_cuts_away_is_marked_in_the_table() {
     // The terminals of A, P and V sit at x = 10, 110 and 210 mm; this block loses the last.
     spec.bounds_um = [[-5000.0, -5000.0, -5000.0], [205000.0, 25000.0, 8000.0]];
     spec.clip = true;
-    let (_, quality) = mesh_serial(&p, &scene, &mut |_| {}).unwrap();
+    let (_, quality, _) = mesh_serial(&p, &scene, &mut |_| {}).unwrap();
     let MeshQuality::Tetrahedra(quality) = quality else {
         panic!("a vessels scene is a tetrahedral mesh");
     };
@@ -412,7 +413,7 @@ fn a_carved_wall_carries_the_pressure_of_the_nodes_it_runs_between() {
     // down a tree can be seen at all. The fixture states a pressure for its inflow trees only.
     let p = Petsc::init(&[]).unwrap();
     let set = Set::new("points-segments");
-    let (_, quality) = mesh_serial(&p, &points_scene(&set.0), &mut |_| {}).unwrap();
+    let (_, quality, _) = mesh_serial(&p, &points_scene(&set.0), &mut |_| {}).unwrap();
     let MeshQuality::Tetrahedra(quality) = quality else {
         panic!("a vessels scene is a tetrahedral mesh");
     };

@@ -464,6 +464,66 @@ fn outputs_equal_across_threads(study: &Path, name: &str, threads: &[usize]) {
     }
 }
 
+/// The mesher which made the mesh of a run, in `summary.json` and the run information of
+/// `result.zarr`: the tracer study of the small 3D lobule on the tiny lobule (wall 16 um, 10 um
+/// high: 2 s a run in place of 16 s), shortened to two steps, meshed by Mmg (`mmg`), and by our
+/// own isosurface stuffing with `VOXSTRATA_MESHER=own` (`voxstrata-stuffing`); the 2D lobule of
+/// the example studies, unrefined, by our own Delaunay mesher whatever `VOXSTRATA_MESHER` says
+/// (`voxstrata-delaunay`); and the gmsh mesh of the lobule toy, which no mesher made (`none`).
+#[test]
+fn summary_records_the_mesher() {
+    let dir = scratch("summary_records_the_mesher");
+    let short = |doc: &mut Value| {
+        doc["time"]["end"] = Value::from(0.1);
+        doc["time"]["dt"] = Value::from(0.05);
+        doc["time"]["outputs"] = serde_json::json!([0.0, 0.1]);
+    };
+    let lobules3d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/studies/lobules3d");
+    let tiny = variant(&lobules3d.join("small.study.json"), &dir, "tiny", |doc| {
+        short(doc);
+        doc["scene"] = Value::from(lobules3d.join("tiny.scene.json").display().to_string());
+    });
+    let generated_2d = variant(&lobule_study(), &dir, "lobule_2d", |doc| {
+        short(doc);
+        doc["scene"] = Value::from(lobules("scene.json").display().to_string());
+        doc["mesh"]["refinements"] = Value::from(0);
+    });
+    let toy = variant(&lobule_study(), &dir, "toy", short);
+    for (name, study, env, mesher) in [
+        ("mmg", &tiny, None, "mmg"),
+        ("own", &tiny, Some("own"), "voxstrata-stuffing"),
+        (
+            "lobule_2d",
+            &generated_2d,
+            Some("mmg"),
+            "voxstrata-delaunay",
+        ),
+        ("toy", &toy, None, "none"),
+    ] {
+        let out = dir.join(name);
+        let env: Vec<(&str, &Path)> = env
+            .map(|value| ("VOXSTRATA_MESHER", Path::new(value)))
+            .into_iter()
+            .collect();
+        let run = voxstrata_with_env(&args(study, &out, &[]), &env);
+        assert_success(&run);
+        assert_eq!(
+            summary_json(&out)["mesh"],
+            serde_json::json!({"mesher": mesher}),
+            "{name}"
+        );
+        let run_info: Value = serde_json::from_str(
+            &std::fs::read_to_string(out.join("result.zarr/run/zarr.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            run_info["attributes"]["mesh"],
+            serde_json::json!({"mesher": mesher}),
+            "{name}"
+        );
+    }
+}
+
 /// The phases of a run in `summary.json`, the wall time of process 0 in each: together the time
 /// of the run until it writes the summary. (Not until the process ends: it then still destroys
 /// its objects and finalizes PETSc and MPI, about 0.1 s, which no phase can hold, and which would

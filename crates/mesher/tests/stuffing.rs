@@ -1,6 +1,6 @@
 //! Tests of the volume mesher by isosurface stuffing (`stuff_volume`): its tags and pieces on the
-//! lobule and on the cylinder of `tests/volume.rs`, the refusal of a domain of two pieces, and
-//! its determinism.
+//! lobule and on the cylinder of `tests/volume.rs`, the refusal of a domain of two pieces, its
+//! determinism, and `generate_volume` running it where the domain names it.
 
 mod common;
 
@@ -8,11 +8,11 @@ use std::f64::consts::PI;
 use std::path::Path;
 
 use common::{CYLINDER_HEIGHT, boundary_faces, cylinder, faces_of, hash, radius, tag};
-use contracts::{LobuleSpec, MeshSource, Scene};
+use contracts::{LobuleSpec, MeshSource, MesherKind, Scene};
 use lobules::Lobules3d;
 use mesher::{
-    LevelSet, MesherError, StuffOptions, Surface, TetMesh, VolumeDomain, lobule_volume_domain,
-    stuff_volume, tetrahedron_volume,
+    LevelSet, MesherError, StuffOptions, Surface, TetMesh, VolumeDomain, VolumeMesher,
+    generate_volume, lobule_volume_domain, stuff_volume, tetrahedron_volume,
 };
 
 /// The lobule of the scene `lobule` of the 3D studies (rings 0, R 300 um, height 600 um).
@@ -23,6 +23,37 @@ fn lobule_spec() -> LobuleSpec {
         MeshSource::Lobules(spec) => spec,
         other => panic!("not a lobule scene: {other:?}"),
     }
+}
+
+/// `generate_volume` runs the mesher the domain names. The lobule domain takes it from the
+/// spec's `mesher`: Mmg where it names none or `mmg`, our stuffing for `own`; with the stuffing
+/// the mesh and its quality are those of `stuff_volume` at the spacing of
+/// `StuffOptions::for_domain`, bit for bit (the scene `tiny` of the 3D studies).
+#[test]
+fn generate_volume_runs_the_mesher_the_domain_names() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testdata/studies/lobules3d/tiny.scene.json");
+    let MeshSource::Lobules(mut spec) = Scene::load(path).unwrap().mesh else {
+        panic!("not a lobule scene");
+    };
+    let lobules = Lobules3d::new(&spec).unwrap();
+    for (mesher, expected) in [
+        (None, VolumeMesher::Mmg),
+        (Some(MesherKind::Mmg), VolumeMesher::Mmg),
+        (Some(MesherKind::Own), VolumeMesher::Stuffing),
+    ] {
+        spec.mesher = mesher;
+        assert_eq!(lobule_volume_domain(&lobules, &spec).mesher, expected);
+    }
+    let domain = lobule_volume_domain(&lobules, &spec);
+    let mut lines = Vec::new();
+    let generated = generate_volume(&domain, &mut |line| lines.push(line.to_string())).unwrap();
+    let (mesh, quality, _) =
+        stuff_volume(&domain, &StuffOptions::for_domain(&domain), &mut |_| {}).unwrap();
+    assert!(generated.0 == mesh);
+    assert_eq!(generated.1, quality);
+    // The stuffing's own log: the lattice first.
+    assert!(lines[0].starts_with("meshing: lattice: "), "{lines:?}");
 }
 
 fn total_volume(mesh: &TetMesh) -> f64 {
@@ -121,6 +152,7 @@ fn stuffing_refuses_a_domain_of_two_pieces() {
             surface(Box::new(|x| x[2] - 10.0), 1e-6),
         ],
         background_um: 10.0,
+        mesher: VolumeMesher::Stuffing,
     };
     let e = stuff_volume(&domain, &StuffOptions::for_domain(&domain), &mut |_| {}).unwrap_err();
     let MesherError::Pieces { count, at } = e else {

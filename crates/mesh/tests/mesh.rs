@@ -5,7 +5,7 @@ use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 
 use contracts::{LengthUnit, MeshSource, SCENE_VERSION, Scene, Units};
-use mesh::{CanonicalMesh, Mesh, MeshError, Tag};
+use mesh::{CanonicalMesh, Mesh, MeshError, Mesher, Tag};
 use mesher::{GeneratedMesh, MeshQuality, TaggedMesh};
 use petsc::{Dm, Petsc, Point};
 
@@ -643,6 +643,9 @@ fn from_generated_matches_load_of_the_same_mesh() {
         let generated = Mesh::from_generated(&p, tagged.as_ref(), refinements).unwrap();
         let loaded = Mesh::load(&p, &scene("lobule_toy.msh"), refinements, &mut |_| {}).unwrap();
         assert_eq!(generated.tags(), loaded.tags());
+        // No mesher ran for either: the mesh was given.
+        assert_eq!(generated.mesher(), Mesher::None);
+        assert_eq!(loaded.mesher(), Mesher::None);
         assert_eq!(generated.levels().len(), loaded.levels().len());
         for (g, l) in generated.levels().iter().zip(loaded.levels()) {
             assert_eq!(global_cells(g), global_cells(l));
@@ -681,6 +684,9 @@ fn lobule_scene_loads() {
     );
     let coarse = global_cells(&mesh.levels()[0]);
     assert_eq!(global_cells(mesh.finest()), 4 * coarse);
+    // Our own 2D mesher made it, as every process records.
+    assert_eq!(mesh.mesher(), Mesher::Delaunay);
+    assert_eq!(mesh.mesher().name(), "voxstrata-delaunay");
     // Process 0 meshed, and holds the mesh and its quality.
     assert_eq!(mesh.generated().is_some(), p.comm().rank() == 0);
     if let Some((generated, quality)) = mesh.generated() {

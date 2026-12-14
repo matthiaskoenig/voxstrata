@@ -1,10 +1,11 @@
 use std::path::{Path, PathBuf};
 
 use contracts::{
-    AxialSpec, Bile, Coefficient, Condition, ContractError, Inflow, MeshSource, MriProtocol, Phase,
-    Polygons, Precision, ResultMeta, Scene, Study, Table, TerminalKind, VesselSize, VesselSpec,
-    VoxelOptions, VoxelSpec, VoxelTerminals, check_fem, check_maps, check_voxels, grid_dims,
-    isotropic_study, level_dims, lobule_voxel_study, runs_on_voxels, voxel_field,
+    AxialSpec, Bile, Coefficient, Condition, ContractError, Inflow, MeshSource, MesherKind,
+    MriProtocol, Phase, Polygons, Precision, ResultMeta, Scene, Study, Table, TerminalKind,
+    VesselSize, VesselSpec, VoxelOptions, VoxelSpec, VoxelTerminals, check_fem, check_maps,
+    check_voxels, grid_dims, isotropic_study, level_dims, lobule_voxel_study, runs_on_voxels,
+    voxel_field,
 };
 
 fn data(name: &str) -> PathBuf {
@@ -2330,6 +2331,96 @@ fn dimension_rules_of_the_sources() {
     }
 }
 
+/// `mesh.mesher` of a lobules and a vessels source: absent by default, and then left out again;
+/// `"mmg"` and `"own"` read and written back as given; another value is a parse error which names
+/// it and the two the field takes. The schema has the two values.
+#[test]
+fn scene_mesher_field_round_trips() {
+    let value = json("scene-lobules-3d.json");
+    let scene = Scene::from_value(value.clone(), &data("scene-lobules-3d.json")).unwrap();
+    let MeshSource::Lobules(spec) = &scene.mesh else {
+        panic!("not lobules: {:?}", scene.mesh)
+    };
+    assert_eq!(spec.mesher, None);
+    assert_eq!(serde_json::to_value(&scene).unwrap(), value);
+    for (file, text, kind) in [
+        ("scene-lobules-3d.json", "mmg", MesherKind::Mmg),
+        ("scene-lobules-3d.json", "own", MesherKind::Own),
+        ("scene-vessels.json", "mmg", MesherKind::Mmg),
+        ("scene-vessels.json", "own", MesherKind::Own),
+    ] {
+        let mut value = json(file);
+        value["mesh"]["mesher"] = serde_json::json!(text);
+        let scene = Scene::from_value(value, &data(file)).unwrap();
+        let mesher = match &scene.mesh {
+            MeshSource::Lobules(spec) => spec.mesher,
+            MeshSource::Vessels(spec) => spec.mesher,
+            other => panic!("{file}: {other:?}"),
+        };
+        assert_eq!(mesher, Some(kind), "{file}");
+        let back = serde_json::to_value(&scene.mesh).unwrap();
+        assert_eq!(back["mesher"], serde_json::json!(text), "{file}");
+    }
+    let mut value = json("scene-lobules-3d.json");
+    value["mesh"]["mesher"] = serde_json::json!("gmsh");
+    let e = Scene::from_value(value, &data("scene-lobules-3d.json")).unwrap_err();
+    assert!(matches!(e, ContractError::Parse { .. }), "{e:?}");
+    let e = e.to_string();
+    assert!(
+        e.contains("gmsh") && e.contains("mmg") && e.contains("own"),
+        "{e}"
+    );
+    let schema = contracts::schema_scene();
+    let values: Vec<&str> = (schema["$defs"]["MesherKind"]["oneOf"].as_array())
+        .unwrap()
+        .iter()
+        .map(|v| v["const"].as_str().unwrap())
+        .collect();
+    assert_eq!(values, ["mmg", "own"], "{schema}");
+}
+
+/// A 2D scene is always meshed by voxstrata's own mesher: `mesh.mesher` `"mmg"` there is refused
+/// with a message which names the field, `"own"` is accepted.
+#[test]
+fn mmg_in_a_2d_scene_is_refused() {
+    let mut value = json("scene-lobules.json");
+    assert_eq!(value["dimension"], 2);
+    value["mesh"]["mesher"] = serde_json::json!("mmg");
+    match Scene::from_value(value.clone(), &data("scene-lobules.json")) {
+        Err(ContractError::Invalid(m)) => {
+            assert!(
+                m.contains("mesh.mesher") && m.contains("dimension 2"),
+                "{m}"
+            )
+        }
+        other => panic!("{other:?}"),
+    }
+    value["mesh"]["mesher"] = serde_json::json!("own");
+    let scene = Scene::from_value(value, &data("scene-lobules.json")).unwrap();
+    let MeshSource::Lobules(spec) = &scene.mesh else {
+        panic!("not lobules: {:?}", scene.mesh)
+    };
+    assert_eq!(spec.mesher, Some(MesherKind::Own));
+}
+
+/// The schemas of `summary.json` and of the run information have the mesh of the run: the mesher
+/// which made it, required.
+#[test]
+fn summary_schema_covers_mesh() {
+    for schema in [contracts::schema_summary(), contracts::schema_run()] {
+        assert!(
+            schema["required"]
+                .as_array()
+                .unwrap()
+                .contains(&"mesh".into()),
+            "{schema}"
+        );
+        let mesh = &schema["$defs"]["MeshSummary"];
+        assert_eq!(mesh["required"], serde_json::json!(["mesher"]), "{mesh}");
+        assert_eq!(mesh["additionalProperties"], false, "{mesh}");
+    }
+}
+
 #[test]
 fn the_vessels_study_validates() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/studies/vessels");
@@ -2529,6 +2620,7 @@ fn vessel_spec() -> VesselSpec {
             bead_um: Some(1633.5),
         },
         clip: false,
+        mesher: None,
     }
 }
 

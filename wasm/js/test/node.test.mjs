@@ -139,6 +139,7 @@ test("lobule_runs_in_node", async () => {
   assert.equal(sim.step(), null, "done stays done");
 
   const summary = sim.summary();
+  assert.deepEqual(summary.mesh, { mesher: "voxstrata-delaunay" });
   for (const { id } of fields) {
     const balances = summary.fields[id].mass_balance;
     assert.equal(balances.length, 3);

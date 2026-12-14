@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{MeshSource, PartitionSummary, Scene, SolverSummary, Study, ThreadsSummary};
+use crate::{
+    MeshSource, MeshSummary, PartitionSummary, Scene, SolverSummary, Study, ThreadsSummary,
+};
 
 /// The attributes of the group `run` of `result/4`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -38,6 +40,8 @@ pub struct RunInfo {
     pub threads: ThreadsSummary,
     /// How the mesh is split over the processes (`partition` of the summary).
     pub partition: PartitionSummary,
+    /// The mesher which made the mesh (`mesh` of the summary).
+    pub mesh: MeshSummary,
     /// The wall time of process 0 in each phase so far, s (`phases` of the summary): final once
     /// `finished` is set.
     pub phases: BTreeMap<String, f64>,

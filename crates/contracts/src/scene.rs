@@ -139,6 +139,19 @@ impl MeshSource {
     }
 }
 
+/// The volume mesher of a 3D scene, `mesh.mesher` of a `lobules` or a `vessels` source. Absent,
+/// Mmg meshes the volume. The environment variable `VOXSTRATA_MESHER` (`own` or `mmg`) overrides
+/// the scene. A 2D scene is always meshed by voxstrata's own Delaunay mesher: `own` is accepted
+/// there and `mmg` refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MesherKind {
+    /// Mmg's level-set mode.
+    Mmg,
+    /// voxstrata's own mesher: isosurface stuffing in 3D, Delaunay refinement in 2D.
+    Own,
+}
+
 /// Whether a terminal is carved into the mesh as a bead, or is only a point a study puts its
 /// condition on.
 ///
@@ -190,6 +203,10 @@ pub struct VesselSpec {
     /// bounds instead, because a clipped terminal is a missing boundary condition.
     #[serde(default, skip_serializing_if = "is_false")]
     pub clip: bool,
+    /// The volume mesher: `mmg` (Mmg) or `own` (voxstrata's own isosurface stuffing); the
+    /// environment variable `VOXSTRATA_MESHER` overrides it. Absent: Mmg.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesher: Option<MesherKind>,
 }
 
 /// For `skip_serializing_if`: a flag left at its default is left out again.
@@ -323,6 +340,11 @@ pub struct LobuleSpec {
     /// (default: 600 um high, control heights 300 um apart); not allowed in 2D.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub axial: Option<AxialSpec>,
+    /// The mesher: in 3D `mmg` (Mmg) or `own` (voxstrata's own isosurface stuffing), the
+    /// environment variable `VOXSTRATA_MESHER` over it, absent Mmg; a 2D scene is always meshed
+    /// by voxstrata's own Delaunay mesher (`own` allowed, `mmg` refused).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesher: Option<MesherKind>,
 }
 
 /// The axial extent of 3D lobules: a filled volume of height `height_um`, whose vessels are
@@ -754,6 +776,14 @@ impl Scene {
                 if spec.axial.is_some() && dimension == 2 {
                     return Err(invalid(
                         "mesh.axial is for scenes of dimension 3, this scene has dimension 2"
+                            .to_string(),
+                    ));
+                }
+                if spec.mesher == Some(MesherKind::Mmg) && dimension == 2 {
+                    return Err(invalid(
+                        "mesh.mesher \"mmg\" is for scenes of dimension 3, this scene has \
+                         dimension 2: a 2D scene is always meshed by voxstrata's own mesher \
+                         (leave mesh.mesher out, or set it to \"own\")"
                             .to_string(),
                     ));
                 }

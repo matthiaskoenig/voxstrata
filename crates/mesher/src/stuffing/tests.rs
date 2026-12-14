@@ -10,7 +10,9 @@ use lobules::Lobules3d;
 use super::cut::{Bracket, CutCounts, CutFunction, CutMethod, bisection, guided_evaluations};
 use super::lattice::{self, Lattice};
 use super::{P3, StuffOptions, dist, orient, pass, stuff_volume};
-use crate::{LevelSet, MeshTag, Surface, TetMesh, VolumeDomain, lobule_volume_domain};
+use crate::{
+    LevelSet, MeshTag, Surface, TetMesh, VolumeDomain, VolumeMesher, lobule_volume_domain,
+};
 
 /// The lobule of the scene `lobule` of the 3D studies (rings 0, R 300 um, height 600 um).
 fn lobule_spec() -> LobuleSpec {
@@ -224,6 +226,7 @@ fn half_cylinder() -> VolumeDomain<'static> {
         size: Box::new(|_| 10.0),
         surfaces: planes(3, 20.0),
         background_um: 10.0,
+        mesher: VolumeMesher::Stuffing,
     }
 }
 
@@ -266,6 +269,7 @@ fn cut_through_a_lattice_vertex() {
             size: Box::new(|_| 10.0),
             surfaces: planes(2, 100.0),
             background_um: 10.0,
+            mesher: VolumeMesher::Stuffing,
         };
         let touch = [centre[0], 50.0, 50.0];
         assert_eq!((ball.level_sets[0].value)(touch), 0.0);

@@ -22,6 +22,11 @@
 //! its order ([`Mesh::gather_vertex_values`], [`Mesh::gather_element_values`]).
 //!
 //! A tag is data from the mesh file or the scene: this crate knows no tag names.
+//!
+//! The mesher of a 3D scene is the volume mesher its source names (`mesh.mesher`, Mmg where it
+//! names none), or the one the environment variable [`MESHER_ENV`] names over it
+//! ([`volume_mesher`]); a 2D scene is meshed by our own Delaunay refinement. [`Mesh::mesher`]
+//! records the one which ran, on every process.
 
 use std::cell::OnceCell;
 use std::cmp::max;
@@ -30,7 +35,9 @@ use std::path::{Path, PathBuf};
 
 use contracts::{ContractError, MeshSource, Polygons, Scene};
 use lobules::{LobuleError, Lobules, Lobules3d};
-use mesher::{Domain, GeneratedMesh, MeshQuality, Size, TaggedMesh, TetMesh, generated_to_dm};
+use mesher::{
+    Domain, GeneratedMesh, MeshQuality, Size, TaggedMesh, TetMesh, VolumeMesher, generated_to_dm,
+};
 use petsc::{Comm, Dm, Petsc, Point};
 
 mod canonical;
@@ -60,6 +67,85 @@ pub const PARTITIONER: &str = "ptscotch";
 
 /// The partitioner without [`PARTITIONER`].
 const FALLBACK_PARTITIONER: &str = "simple";
+
+/// The environment variable of the volume mesher, `own` or `mmg`, over the scene's
+/// ([`volume_mesher`]): for comparing the two on the same scenes.
+pub const MESHER_ENV: &str = "VOXSTRATA_MESHER";
+
+/// The mesher which made a mesh ([`Mesh::mesher`]): the record of the run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mesher {
+    /// Mmg, for a 3D scene ([`VolumeMesher::Mmg`]).
+    Mmg,
+    /// Our own isosurface stuffing, for a 3D scene ([`VolumeMesher::Stuffing`]).
+    Stuffing,
+    /// Our own Delaunay refinement, for a 2D scene ([`mesher::generate`]).
+    Delaunay,
+    /// None: the mesh was read from a gmsh file or given ([`Mesh::from_generated`]).
+    None,
+}
+
+impl Mesher {
+    /// Every mesher, in the order of the byte [`Mesh::load`] sends it as.
+    const ALL: [Mesher; 4] = [
+        Mesher::Mmg,
+        Mesher::Stuffing,
+        Mesher::Delaunay,
+        Mesher::None,
+    ];
+
+    /// Its name in the summary of a run: `mmg`, `voxstrata-stuffing`, `voxstrata-delaunay` or
+    /// `none`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Mesher::Mmg => "mmg",
+            Mesher::Stuffing => "voxstrata-stuffing",
+            Mesher::Delaunay => "voxstrata-delaunay",
+            Mesher::None => "none",
+        }
+    }
+}
+
+impl From<VolumeMesher> for Mesher {
+    fn from(mesher: VolumeMesher) -> Mesher {
+        match mesher {
+            VolumeMesher::Mmg => Mesher::Mmg,
+            VolumeMesher::Stuffing => Mesher::Stuffing,
+        }
+    }
+}
+
+/// The volume mesher of a 3D scene: the one `env`, the value of [`MESHER_ENV`], names (`own` our
+/// isosurface stuffing, `mmg` Mmg) over `scene`, the one the scene names; `scene` where `env` is
+/// `None`.
+///
+/// Errors: [`MeshError::Mesher`] for another value of `env`, which names the variable and the two
+/// values it takes.
+pub fn volume_mesher(scene: VolumeMesher, env: Option<&str>) -> Result<VolumeMesher, MeshError> {
+    match env {
+        None => Ok(scene),
+        Some("own") => Ok(VolumeMesher::Stuffing),
+        Some("mmg") => Ok(VolumeMesher::Mmg),
+        Some(other) => Err(MeshError::Mesher {
+            message: format!(
+                "{MESHER_ENV}={other:?} is no mesher: set it to \"own\" (voxstrata's own \
+                 isosurface stuffing) or \"mmg\", or leave it unset for the mesher of the scene"
+            ),
+        }),
+    }
+}
+
+/// [`volume_mesher`] of `scene` with the value of [`MESHER_ENV`] in the environment of the
+/// process.
+fn volume_mesher_of_env(scene: VolumeMesher) -> Result<VolumeMesher, MeshError> {
+    match std::env::var(MESHER_ENV) {
+        Ok(value) => volume_mesher(scene, Some(&value)),
+        Err(std::env::VarError::NotPresent) => volume_mesher(scene, None),
+        Err(std::env::VarError::NotUnicode(value)) => Err(MeshError::Mesher {
+            message: format!("{MESHER_ENV}={value:?} is no mesher: set it to \"own\" or \"mmg\""),
+        }),
+    }
+}
 
 /// A named part of the mesh: a gmsh physical group, or a tag of the mesher.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,6 +234,8 @@ pub struct Mesh {
     vertex_order: OnceCell<canonical::VertexOrder>,
     /// See [`Mesh::partitioner`].
     partitioner: String,
+    /// See [`Mesh::mesher`].
+    mesher: Mesher,
 }
 
 /// How a mesh is split over the processes ([`Mesh::partition`]): the partitioner, and over the
@@ -247,11 +335,15 @@ impl Mesh {
     ) -> Result<Mesh, MeshError> {
         let comm = petsc.comm();
         let generated = (comm.rank() == 0).then(|| mesh_serial(petsc, scene, log));
-        // The first byte 0 for a mesh, or 1 and the error.
+        // The first byte 0 and the index of the mesher in `Mesher::ALL` for a mesh, or 1 and the
+        // error.
         let mut message = Vec::new();
         if let Some(generated) = &generated {
             match generated {
-                Ok(_) => message.push(0),
+                Ok((_, _, mesher)) => {
+                    let index = Mesher::ALL.iter().position(|m| m == mesher);
+                    message.extend([0, index.expect("every mesher is in Mesher::ALL") as u8]);
+                }
                 Err(e) => {
                     message.push(1);
                     message.extend(e.to_string().into_bytes());
@@ -259,14 +351,21 @@ impl Mesh {
             }
         }
         comm.broadcast_bytes(0, &mut message)?;
-        if let Some((1, text)) = message.split_first() {
-            return Err(MeshError::Mesher {
-                message: String::from_utf8_lossy(text).into_owned(),
-            });
-        }
-        let generated = generated.transpose()?;
+        let mesher = match message.split_first() {
+            Some((1, text)) => {
+                return Err(MeshError::Mesher {
+                    message: String::from_utf8_lossy(text).into_owned(),
+                });
+            }
+            Some((0, &[index])) => Mesher::ALL[usize::from(index)],
+            _ => unreachable!("process 0 sends 0 and a mesher, or 1 and an error"),
+        };
+        let generated = generated
+            .transpose()?
+            .map(|(mesh, quality, _)| (mesh, quality));
         let mut mesh = Mesh::from_generated(petsc, generated.as_ref().map(|g| &g.0), refinements)?;
         mesh.generated = generated;
+        mesh.mesher = mesher;
         Ok(mesh)
     }
 
@@ -340,7 +439,15 @@ impl Mesh {
             element_ids,
             vertex_order: OnceCell::new(),
             partitioner,
+            mesher: Mesher::None,
         })
+    }
+
+    /// The mesher which made the mesh, the same on every process: the one process 0 ran for a
+    /// generated source ([`mesh_serial`]), [`Mesher::None`] for a gmsh file and a mesh given to
+    /// [`Mesh::from_generated`].
+    pub fn mesher(&self) -> Mesher {
+        self.mesher
     }
 
     /// The type of the partitioner which distributed the mesh ([`PARTITIONER`] where PETSc has
@@ -575,13 +682,16 @@ fn check_readable(petsc: &Petsc, path: &Path) -> Result<(), MeshError> {
     }
 }
 
-/// The mesh of the source of `scene` as a [`GeneratedMesh`] of the dimension of the scene, and
-/// its quality, made on this process alone (no collective call; `PETSC_COMM_SELF`): for a gmsh
-/// source the file read and converted ([`TaggedMesh::from_dm`] or [`TetMesh::from_dm`], the
-/// quality without a size field); for a `polygons` source the polygons file meshed with the size
-/// field of the scene, for a `lobules` source the lobules (in 2D [`mesher::generate`] of the
-/// domain and size field of [`plane_domain`], in 3D [`Lobules3d`] and
-/// [`mesher::generate_volume`]; the quality against the size field).
+/// The mesh of the source of `scene` as a [`GeneratedMesh`] of the dimension of the scene, its
+/// quality, and the mesher which made it, made on this process alone (no collective call;
+/// `PETSC_COMM_SELF`): for a gmsh source the file read and converted ([`TaggedMesh::from_dm`] or
+/// [`TetMesh::from_dm`], the quality without a size field, [`Mesher::None`]); for a `polygons`
+/// source the polygons file meshed with the size field of the scene, for a `lobules` source the
+/// lobules (in 2D [`mesher::generate`] of the domain and size field of [`plane_domain`],
+/// [`Mesher::Delaunay`]; in 3D [`Lobules3d`] and [`mesher::generate_volume`]; the quality against
+/// the size field), and for a `vessels` source the vessel trees with [`mesher::generate_volume`].
+/// The volume mesher of a 3D source is the one the scene names with [`MESHER_ENV`] over it
+/// ([`volume_mesher`]).
 /// `log` gets the progress lines of [`mesher::generate_volume`] (one per step; the 2D mesher
 /// and the reading of a gmsh file give none).
 ///
@@ -590,12 +700,13 @@ fn check_readable(petsc: &Petsc, path: &Path) -> Result<(), MeshError> {
 /// the scene; [`MeshError::Mesher`] if the polygons file cannot be read, or the mesh cannot be
 /// made (a mesher error, with the path of the polygons or gmsh file, and the place in um), or the
 /// source has no mesh of the dimension of the scene (polygons are 2D), or none at all (a voxel
-/// grid, which the voxel engine runs).
+/// grid, which the voxel engine runs), or for a 3D generated source a value of [`MESHER_ENV`]
+/// which names no mesher.
 pub fn mesh_serial(
     petsc: &Petsc,
     scene: &Scene,
     log: &mut dyn FnMut(&str),
-) -> Result<(GeneratedMesh, MeshQuality), MeshError> {
+) -> Result<(GeneratedMesh, MeshQuality, Mesher), MeshError> {
     let mesher = |message: String| MeshError::Mesher { message };
     match &scene.mesh {
         MeshSource::Gmsh { path } => {
@@ -625,6 +736,7 @@ pub fn mesh_serial(
                 Ok((
                     GeneratedMesh::Tetrahedra(mesh),
                     MeshQuality::Tetrahedra(quality),
+                    Mesher::None,
                 ))
             } else {
                 let mesh = TaggedMesh::from_dm(&dm).map_err(cannot)?;
@@ -632,6 +744,7 @@ pub fn mesh_serial(
                 Ok((
                     GeneratedMesh::Triangles(mesh),
                     MeshQuality::Triangles(quality),
+                    Mesher::None,
                 ))
             }
         }
@@ -642,6 +755,7 @@ pub fn mesh_serial(
             Ok((
                 GeneratedMesh::Triangles(mesh),
                 MeshQuality::Triangles(quality),
+                Mesher::Delaunay,
             ))
         }
         MeshSource::Voxels(spec) => Err(mesher(format!(
@@ -679,7 +793,8 @@ pub fn mesh_serial(
             };
             let trees = vessels::Vessels::new(&set, spec.radius_cutoff_um, bead_um)
                 .map_err(|e| cannot(&e))?;
-            let domain = trees.domain(spec).map_err(|e| cannot(&e))?;
+            let mut domain = trees.domain(spec).map_err(|e| cannot(&e))?;
+            domain.mesher = volume_mesher_of_env(domain.mesher)?;
 
             // What the vessels cost, reported rather than compensated: the volume of the lumina
             // the mesh does not hold, and the terminals which carry no condition of their own.
@@ -911,17 +1026,20 @@ pub fn mesh_serial(
             Ok((
                 GeneratedMesh::Tetrahedra(mesh),
                 MeshQuality::Tetrahedra(quality),
+                Mesher::from(domain.mesher),
             ))
         }
         MeshSource::Lobules(spec) => {
             if scene.dimension == 3 {
                 let lobules = Lobules3d::new(spec).map_err(|e| lobules_error(e.into()))?;
-                let domain = mesher::lobule_volume_domain(&lobules, spec);
+                let mut domain = mesher::lobule_volume_domain(&lobules, spec);
+                domain.mesher = volume_mesher_of_env(domain.mesher)?;
                 let (mesh, quality) =
                     mesher::generate_volume(&domain, log).map_err(lobules_error)?;
                 Ok((
                     GeneratedMesh::Tetrahedra(mesh),
                     MeshQuality::Tetrahedra(quality),
+                    Mesher::from(domain.mesher),
                 ))
             } else {
                 let (domain, size) = plane_domain(scene)?;
@@ -929,6 +1047,7 @@ pub fn mesh_serial(
                 Ok((
                     GeneratedMesh::Triangles(mesh),
                     MeshQuality::Triangles(quality),
+                    Mesher::Delaunay,
                 ))
             }
         }

@@ -1,7 +1,13 @@
 //! The volume mesher: a domain given by level sets in a box to a tagged tetrahedral mesh.
 //!
+//! [`generate_volume`] meshes a domain with the mesher it names, [`VolumeDomain::mesher`]: Mmg
+//! (the default, the steps below) or our own isosurface stuffing
+//! ([`stuff_volume`](crate::stuff_volume) at the spacing of
+//! [`StuffOptions::for_domain`](crate::StuffOptions::for_domain)). Both give the same tagged
+//! [`TetMesh`] with the same tagging, so the rest of a run does not depend on which one ran.
+//!
 //! Mmg's level-set mode cuts the P1 interpolant of the level set on the mesh it is given, so that
-//! mesh must already be as fine as the walls need. [`generate_volume`] therefore
+//! mesh must already be as fine as the walls need. With Mmg, [`generate_volume`] therefore
 //!
 //! 1. builds a Kuhn grid of the box (each cell into six tetrahedra around its main diagonal, the
 //!    same split in every cell): spacing `background_um` in x and y, one cell beyond `bounds` on
@@ -46,12 +52,13 @@
 
 use std::time::Instant;
 
-use contracts::LobuleSpec;
+use contracts::{LobuleSpec, MesherKind};
 use lobules::{Curve, Lobules3d};
 use rstar::RTree;
 use rstar::primitives::{GeomWithData, Rectangle};
 
 use crate::mmg::{MG_PLUS, Mmg3d, Mmg3dOptions};
+use crate::stuffing::{StuffOptions, stuff_volume};
 use crate::tetra::{canonical_tetrahedron, centroid, tetrahedron_faces, volume6};
 use crate::{MeshTag, MesherError, TetMesh, TetQuality};
 
@@ -99,6 +106,28 @@ pub struct LevelSet<'a> {
     pub hausdorff_um: f64,
 }
 
+/// The mesher of a [`VolumeDomain`], which [`generate_volume`] runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VolumeMesher {
+    /// Mmg's level-set mode (see the module).
+    #[default]
+    Mmg,
+    /// Our own isosurface stuffing, [`stuff_volume`] at the spacing of
+    /// [`StuffOptions::for_domain`].
+    Stuffing,
+}
+
+impl VolumeMesher {
+    /// The mesher `mesher` of a scene names (`mesh.mesher` of a 3D source): Mmg where it names
+    /// none.
+    pub fn of(mesher: Option<MesherKind>) -> VolumeMesher {
+        match mesher {
+            None | Some(MesherKind::Mmg) => VolumeMesher::Mmg,
+            Some(MesherKind::Own) => VolumeMesher::Stuffing,
+        }
+    }
+}
+
 /// A domain to mesh into tetrahedra, in um: the part of the box `bounds` where every level set
 /// is positive, which lies inside the box in x and y (a level set is negative on its sides)
 /// and is cut by its bottom and top planes; the element size `size`; the surfaces which bound it,
@@ -118,6 +147,8 @@ pub struct VolumeDomain<'a> {
     /// The spacing (um) of the background grid in x and y, and its largest spacing in z (for the
     /// lobules `interior_um`).
     pub background_um: f64,
+    /// The mesher which [`generate_volume`] runs.
+    pub mesher: VolumeMesher,
 }
 
 /// `Err(MesherError::InvalidDomain)` with `message`.
@@ -404,12 +435,14 @@ pub(crate) fn positive(
     (used, kept)
 }
 
-/// The tetrahedral mesh of `domain` and its quality: see the module for the steps. `log` gets one
-/// line after each step (the background box, the adaptation, each cut, the optimisation, the
-/// tagging, the quality) with its counts and the seconds since the start, `meshing: adapted:
-/// 1234 vertices, 5678 tetrahedra (12.3 s)`.
+/// The tetrahedral mesh of `domain` and its quality, made by the mesher `domain.mesher`: Mmg
+/// ([`VolumeMesher::Mmg`], see the module for the steps) or [`stuff_volume`] at the spacing of
+/// [`StuffOptions::for_domain`] ([`VolumeMesher::Stuffing`], its errors and its log). With Mmg,
+/// `log` gets one line after each step (the background box, the adaptation, each cut, the
+/// optimisation, the tagging, the quality) with its counts and the seconds since the start,
+/// `meshing: adapted: 1234 vertices, 5678 tetrahedra (12.3 s)`.
 ///
-/// Errors: [`MesherError::InvalidDomain`] for parameters which do not fit (see
+/// Errors (with Mmg): [`MesherError::InvalidDomain`] for parameters which do not fit (see
 /// [`VolumeDomain`]), a background grid beyond `u32` indices, a level set which is not negative
 /// on the sides of the box, or one which leaves nothing; [`MesherError::SizeField`] or
 /// [`MesherError::InvalidMesh`] for a size or level-set value which is not finite (and
@@ -419,6 +452,20 @@ pub(crate) fn positive(
 /// face which no surface claims; [`MesherError::Pieces`] for a mesh of more than one piece;
 /// [`MesherError::InvalidTag`] for a tag which cannot become a DMPlex label.
 pub fn generate_volume(
+    domain: &VolumeDomain,
+    log: &mut dyn FnMut(&str),
+) -> Result<(TetMesh, TetQuality), MesherError> {
+    match domain.mesher {
+        VolumeMesher::Mmg => mmg_volume(domain, log),
+        VolumeMesher::Stuffing => {
+            let (mesh, quality, _) = stuff_volume(domain, &StuffOptions::for_domain(domain), log)?;
+            Ok((mesh, quality))
+        }
+    }
+}
+
+/// [`generate_volume`] with Mmg.
+fn mmg_volume(
     domain: &VolumeDomain,
     log: &mut dyn FnMut(&str),
 ) -> Result<(TetMesh, TetQuality), MesherError> {
@@ -786,7 +833,7 @@ fn untagged(domain: &VolumeDomain, surfaces: &[&Surface], face: [P3; 3]) -> Mesh
 /// The background spacing is `interior_um`, the Hausdorff distance the smaller `wall_um^2 /
 /// (8 r)` of the two kinds of tubes (half the tolerance of the larger tube). The tissue is
 /// where both level sets are positive, so the mesh is that of [`Lobules3d::level_set`], their
-/// minimum.
+/// minimum. The mesher is the one `spec.mesher` names ([`VolumeMesher::of`]).
 pub fn lobule_volume_domain<'a>(lobules: &'a Lobules3d, spec: &LobuleSpec) -> VolumeDomain<'a> {
     let mut tags: Vec<MeshTag> = [
         (&spec.area_tag, 3),
@@ -863,5 +910,6 @@ pub fn lobule_volume_domain<'a>(lobules: &'a Lobules3d, spec: &LobuleSpec) -> Vo
         size: Box::new(|x| lobules.size(x)),
         surfaces: vec![plane(0.0), plane(height)],
         background_um: interior,
+        mesher: VolumeMesher::of(spec.mesher),
     }
 }

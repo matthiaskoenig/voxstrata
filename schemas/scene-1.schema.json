@@ -223,6 +223,17 @@
               "format": "double",
               "type": "number"
             },
+            "mesher": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MesherKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The mesher: in 3D `mmg` (Mmg) or `own` (voxstrata's own isosurface stuffing), the\nenvironment variable `VOXSTRATA_MESHER` over it, absent Mmg; a 2D scene is always meshed\nby voxstrata's own Delaunay mesher (`own` allowed, `mmg` refused)."
+            },
             "outer_tag": {
               "description": "Tag of the outer boundary of the domain; no default.",
               "type": "string"
@@ -290,6 +301,17 @@
             "format": {
               "const": "vessels",
               "type": "string"
+            },
+            "mesher": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MesherKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The volume mesher: `mmg` (Mmg) or `own` (voxstrata's own isosurface stuffing); the\nenvironment variable `VOXSTRATA_MESHER` overrides it. Absent: Mmg."
             },
             "path": {
               "description": "Path of the directory holding `graphs/`; relative paths resolve against the directory of\nthe scene file (`Scene::load` stores the absolute path).",
@@ -390,6 +412,21 @@
             "terminals"
           ],
           "type": "object"
+        }
+      ]
+    },
+    "MesherKind": {
+      "description": "The volume mesher of a 3D scene, `mesh.mesher` of a `lobules` or a `vessels` source. Absent,\nMmg meshes the volume. The environment variable `VOXSTRATA_MESHER` (`own` or `mmg`) overrides\nthe scene. A 2D scene is always meshed by voxstrata's own Delaunay mesher: `own` is accepted\nthere and `mmg` refused.",
+      "oneOf": [
+        {
+          "const": "mmg",
+          "description": "Mmg's level-set mode.",
+          "type": "string"
+        },
+        {
+          "const": "own",
+          "description": "voxstrata's own mesher: isosurface stuffing in 3D, Delaunay refinement in 2D.",
+          "type": "string"
         }
       ]
     },

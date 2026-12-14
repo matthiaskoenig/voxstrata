@@ -6,7 +6,7 @@
 use contracts::LobuleSpec;
 #[allow(unused_imports)]
 pub use lobules::testing::{dist3, spec3};
-use mesher::{LevelSet, MeshTag, Surface, TetMesh, VolumeDomain};
+use mesher::{LevelSet, MeshTag, Surface, TetMesh, VolumeDomain, VolumeMesher};
 
 type P3 = [f64; 3];
 
@@ -191,5 +191,6 @@ pub fn cylinder(tube: bool) -> VolumeDomain<'static> {
             },
         ],
         background_um: 20.0,
+        mesher: VolumeMesher::Mmg,
     }
 }

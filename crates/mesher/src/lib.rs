@@ -16,8 +16,8 @@
 //! The geometry of the parametric ideal lobules lives in the crate `lobules`, free of PETSc;
 //! [`lobule_domain`] and [`lobule_size`] give the domain and the size field of its 2D
 //! [`Lobules`](lobules::Lobules), [`lobule_volume_domain`] the volume domain of its
-//! [`Lobules3d`](lobules::Lobules3d), which [`generate_volume`] meshes with Mmg and
-//! [`stuff_volume`] by isosurface stuffing, our own.
+//! [`Lobules3d`](lobules::Lobules3d), which [`generate_volume`] meshes with the
+//! [`VolumeMesher`] the domain names: Mmg, or [`stuff_volume`], isosurface stuffing, our own.
 
 mod domain;
 mod generated;
@@ -43,7 +43,9 @@ pub use tetra::{
     SegmentRow, TerminalReport, TerminalRow, TetMesh, TetQuality, VesselReport, tetrahedron_volume,
 };
 pub use triangulate::triangulate;
-pub use volume::{LevelSet, Surface, VolumeDomain, generate_volume, lobule_volume_domain};
+pub use volume::{
+    LevelSet, Surface, VolumeDomain, VolumeMesher, generate_volume, lobule_volume_domain,
+};
 
 use lobules::LobuleError;
 

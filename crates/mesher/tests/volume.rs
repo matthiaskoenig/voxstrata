@@ -18,7 +18,7 @@ use contracts::LobuleSpec;
 use lobules::{LobuleError, Lobules, Lobules3d, Vessel};
 use mesher::{
     GeneratedMesh, LevelSet, MeshQuality, MesherError, Surface, TaggedMesh, TetMesh, TetQuality,
-    VolumeDomain, generate_volume, lobule_volume_domain,
+    VolumeDomain, VolumeMesher, generate_volume, lobule_volume_domain,
 };
 use petsc::{Dm, Petsc};
 
@@ -159,6 +159,7 @@ fn domain_of_two_pieces_is_an_error() {
         size: Box::new(|_| 5.0),
         surfaces: vec![plane(0.0), plane(10.0)],
         background_um: 10.0,
+        mesher: VolumeMesher::Mmg,
     };
     let e = generate_volume(&domain, &mut |_| {}).unwrap_err();
     let MesherError::Pieces { count, at } = e else {
@@ -904,6 +905,7 @@ fn a_crease_between_two_walls_is_tagged_within_the_crease_tolerance() {
             size: Box::new(|_| H),
             surfaces: vec![plane(0.0), plane(10.0)],
             background_um: 10.0,
+            mesher: VolumeMesher::Mmg,
         }
     };
 

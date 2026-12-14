@@ -44,8 +44,8 @@ pub use result_voxel::{
 pub use run::{BuildInfo, RunInfo, schema_run, utc_text, without_directories};
 pub use scene::{
     AxialSpec, HoleSpec, LengthUnit, LobuleSize, LobuleSpec, MAX_LOBULE_RINGS, MapSpec, MeshSource,
-    SCENE_VERSION, Scene, SizeField, Slide, TerminalKind, Units, VesselSize, VesselSpec,
-    ZonationSpec, schema_scene,
+    MesherKind, SCENE_VERSION, Scene, SizeField, Slide, TerminalKind, Units, VesselSize,
+    VesselSpec, ZonationSpec, schema_scene,
 };
 pub use study::{
     BILE_K_UM2, Bile, BoundarySpec, CellParameter, CellSolverKind, CellsSpec, Coefficient,
@@ -56,8 +56,8 @@ pub use study::{
 };
 pub use summary::{
     Attempts, BalanceSummary, BuildsSummary, CellsSummary, FieldSummary, ImbalanceSummary,
-    InflowSummary, IslandsSummary, PartitionSummary, Passes, PerfusionSummary, Seconds,
-    SolverSummary, Summary, ThreadsSource, ThreadsSummary, schema_summary,
+    InflowSummary, IslandsSummary, MeshSummary, PartitionSummary, Passes, PerfusionSummary,
+    Seconds, SolverSummary, Summary, ThreadsSource, ThreadsSummary, schema_summary,
 };
 pub use voxel::{
     CHUNK, CURVE_TIMES_LIMIT, CtAgent, CtProtocol, DEFAULT_CURVE_DT, DIFFUSION_RTOL_DOUBLE,

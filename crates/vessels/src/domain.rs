@@ -6,7 +6,7 @@
 
 use contracts::{VesselSize, VesselSpec};
 use lobules::MAX_WALL_OVER_RADIUS;
-use mesher::{LevelSet, MeshTag, Surface, VolumeDomain};
+use mesher::{LevelSet, MeshTag, Surface, VolumeDomain, VolumeMesher};
 
 use crate::geometry::Vessels;
 use crate::read::{TreeId, VesselError};
@@ -106,7 +106,7 @@ pub fn bead_radius(size: &VesselSize) -> Result<f64, VesselError> {
 impl Vessels {
     /// The tissue domain of `spec`: its block with every kept lumen and every terminal bead
     /// removed, the beads and the walls tagged, and the element size graded to each surface's
-    /// own radius.
+    /// own radius; its mesher the one `spec.mesher` names ([`VolumeMesher::of`]).
     ///
     /// Errors with [`VesselError::Geometry`] for bounds that are no box, sizes that are not
     /// finite and positive or an `interior_um` below `wall_um`, an interior size more than
@@ -367,6 +367,7 @@ impl Vessels {
             }),
             surfaces: vec![plane(lo[2]), plane(hi[2])],
             background_um: interior_um,
+            mesher: VolumeMesher::of(spec.mesher),
         })
     }
 }

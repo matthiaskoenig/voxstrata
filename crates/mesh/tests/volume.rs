@@ -6,8 +6,8 @@ use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 
 use contracts::{LengthUnit, MeshSource, SCENE_VERSION, Scene, Units};
-use mesh::{Mesh, Tag};
-use mesher::{GeneratedMesh, MeshQuality};
+use mesh::{MESHER_ENV, Mesh, MeshError, Mesher, Tag, volume_mesher};
+use mesher::{GeneratedMesh, MeshQuality, VolumeMesher};
 use petsc::{Dm, Petsc};
 
 fn testdata(path: &str) -> PathBuf {
@@ -56,6 +56,41 @@ fn parallel_on_2_processes() {
     test_support::parallel(2, &PARALLEL_TESTS);
 }
 
+/// `VOXSTRATA_MESHER` over the mesher of the scene: `own` and `mmg` choose ours or Mmg whatever
+/// the scene says, its absence keeps the scene's; another value is refused naming the variable
+/// and the two values it takes. The record names the mesher which ran.
+#[test]
+fn environment_overrides_the_scene_mesher() {
+    assert_eq!(MESHER_ENV, "VOXSTRATA_MESHER");
+    for scene in [VolumeMesher::Mmg, VolumeMesher::Stuffing] {
+        assert_eq!(volume_mesher(scene, None).unwrap(), scene);
+        assert_eq!(
+            volume_mesher(scene, Some("own")).unwrap(),
+            VolumeMesher::Stuffing
+        );
+        assert_eq!(
+            volume_mesher(scene, Some("mmg")).unwrap(),
+            VolumeMesher::Mmg
+        );
+        for bad in ["", "Own", "stuffing", "gmsh"] {
+            let e = volume_mesher(scene, Some(bad)).unwrap_err();
+            assert!(matches!(e, MeshError::Mesher { .. }), "{e:?}");
+            let e = e.to_string();
+            assert!(
+                e.contains(&format!("VOXSTRATA_MESHER={bad:?}"))
+                    && e.contains("own")
+                    && e.contains("mmg"),
+                "{e}"
+            );
+        }
+    }
+    assert_eq!(Mesher::from(VolumeMesher::Mmg).name(), "mmg");
+    assert_eq!(
+        Mesher::from(VolumeMesher::Stuffing).name(),
+        "voxstrata-stuffing"
+    );
+}
+
 /// The small 3D lobule scene meshed on process 0 into tetrahedra and distributed: its volume and
 /// face tags, 8 times the coarse cells after one refinement, the volume of the prism of the
 /// hexagon without its tubes, and the labels on the refined mesh (the 3D twin of
@@ -78,6 +113,11 @@ fn lobule_3d_scene_loads() {
     assert_eq!(mesh.finest().dimension().unwrap(), 3);
     let coarse = global_cells(&mesh.levels()[0]);
     assert_eq!(global_cells(mesh.finest()), 8 * coarse);
+    // The scene names no mesher, so Mmg made it unless the environment says otherwise; every
+    // process records the one process 0 ran.
+    let env = std::env::var(MESHER_ENV).ok();
+    let expected = Mesher::from(volume_mesher(VolumeMesher::Mmg, env.as_deref()).unwrap());
+    assert_eq!(mesh.mesher(), expected);
     let exact = 20.0 * (1.5 * 3f64.sqrt() * 100f64.powi(2) - PI * 15f64.powi(2) - 2.0 * PI * 144.0);
     let v = volume(mesh.finest());
     assert!(
@@ -268,7 +308,10 @@ fn gmsh_3d_is_kept() {
     let mesh = Mesh::load(&p, &scene, 0, &mut |_| {}).unwrap();
     assert_eq!(mesh.tags(), [tag("domain", 3)]);
     assert!(mesh.generated().is_none());
-    let (generated, quality) = mesh::mesh_serial(&p, &scene, &mut |_| {}).unwrap();
+    let (generated, quality, mesher) = mesh::mesh_serial(&p, &scene, &mut |_| {}).unwrap();
+    // A gmsh file is read: no mesher made it.
+    assert_eq!(mesher, Mesher::None);
+    assert_eq!(mesh.mesher(), Mesher::None);
     let (GeneratedMesh::Tetrahedra(tet), MeshQuality::Tetrahedra(quality)) = (generated, quality)
     else {
         panic!("a 3D gmsh mesh read as 2D");

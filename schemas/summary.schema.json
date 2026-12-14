@@ -352,6 +352,20 @@
       ],
       "type": "object"
     },
+    "MeshSummary": {
+      "additionalProperties": false,
+      "description": "The mesh of the run (see the module documentation).",
+      "properties": {
+        "mesher": {
+          "description": "The mesher which made the mesh: `mmg` or `voxstrata-stuffing` in 3D, `voxstrata-delaunay`\nin 2D, `none` for a mesh read or given.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "mesher"
+      ],
+      "type": "object"
+    },
     "PartitionSummary": {
       "additionalProperties": false,
       "description": "How the mesh is split over the processes (see the module documentation).",
@@ -496,6 +510,9 @@
       },
       "type": "object"
     },
+    "mesh": {
+      "$ref": "#/$defs/MeshSummary"
+    },
     "partition": {
       "$ref": "#/$defs/PartitionSummary"
     },
@@ -529,6 +546,7 @@
     "solver",
     "threads",
     "partition",
+    "mesh",
     "phases"
   ],
   "title": "Summary",
