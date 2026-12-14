@@ -1,6 +1,6 @@
 # Installation
 
-voxstrata is built from source: a Rust workspace against PETSc, PT-Scotch, Mmg and libCEED, which
+voxstrata is built from source: a Rust workspace against PETSc, Mmg and libCEED, which
 `scripts/deps/build-native.sh` builds at the versions pinned in `deps/versions.env`.
 
 ## Requirements
@@ -14,8 +14,8 @@ voxstrata is built from source: a Rust workspace against PETSc, PT-Scotch, Mmg a
 - **MPI** with `mpicc` and `mpiexec`, and a C compiler behind `mpicc`: Open MPI
   (`apt install openmpi-bin libopenmpi-dev`) or MPICH (`apt install mpich libmpich-dev`); CI tests
   both. Not the MPICH package of Ubuntu 24.04, whose `mpiexec` runs every process alone.
-- **For the native dependencies**: git, curl, make, cmake, m4, python3, pkg-config and a C++
-  compiler (Mmg's CMake project enables C++). bison and flex are built from pinned tarballs.
+- **For the native dependencies**: git, curl, make, cmake, python3, pkg-config and a C++
+  compiler (Mmg's CMake project enables C++).
 - **[wasi-sdk](https://github.com/WebAssembly/wasi-sdk)**, the version `WASI_SDK_VERSION` of
   `deps/versions.env`: bindgen uses its clang and libclang for the bindings of every target,
   native ones included. It is looked for in `~/opt/wasi-sdk`; set `WASI_SDK_PATH` to its
@@ -42,7 +42,6 @@ voxstrata is built from source: a Rust workspace against PETSc, PT-Scotch, Mmg a
 | --- | --- | --- |
 | PETSc | 3.26.1 | meshes (DMPlex), time stepping (`TS`), Krylov solvers and multigrid (`KSP`, `PC`) |
 | libCEED | 1.1.2 | matrix-free finite element operators and the batched cell QFunctions, CPU backends |
-| PT-Scotch | 7.0.15 | partitioning of the mesh over the processes |
 | Mmg | 5.8.0 | the 3D lobule meshes (`mmg3d` and its level-set mode), linked statically into voxstrata through `crates/mmg-sys` |
 | f2cblaslapack | 3.8.0.q2 | BLAS and LAPACK for PETSc, in C |
 
@@ -69,7 +68,7 @@ cargo build --workspace              # with native-opt: cargo build --release
 ```
 
 The `voxstrata` binary has an absolute RUNPATH into the installation it was built against
-(`deps/install/native-<mode>/lib`, for PETSc, PT-Scotch and libCEED; Mmg's 3D library is linked
+(`deps/install/native-<mode>/lib`, for PETSc and libCEED; Mmg's 3D library is linked
 statically into it): it runs without `env.sh`, but not after `deps/install` is moved or removed.
 
 For long runs and timings, build the optimized dependencies and a release binary:

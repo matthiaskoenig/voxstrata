@@ -93,13 +93,16 @@ prepare petsc
   make PETSC_DIR="$PWD" PETSC_ARCH=arch-wasi -j"$JOBS" all
   make PETSC_DIR="$PWD" PETSC_ARCH=arch-wasi install
 )
-# PETSc without Mmg (the 3D bindings link Mmg themselves).
+# PETSc without PT-Scotch (the mesh is partitioned by crates/partition) and without Mmg (the 3D
+# bindings link Mmg themselves).
 [[ -f "$PREFIX/include/petscconf.h" ]] ||
   { echo "error: no petscconf.h in $PREFIX/include" >&2; exit 1; }
-if grep -q '^#define PETSC_HAVE_MMG ' "$PREFIX/include/petscconf.h"; then
-  echo "error: PETSc in $PREFIX has Mmg" >&2
-  exit 1
-fi
+for package in PTSCOTCH:PT-Scotch MMG:Mmg; do
+  if grep -q "^#define PETSC_HAVE_${package%%:*} " "$PREFIX/include/petscconf.h"; then
+    echo "error: PETSc in $PREFIX has ${package#*:}" >&2
+    exit 1
+  fi
+done
 
 cat > "$PREFIX/env.sh" <<ENV
 export WASI_SDK_PATH="$WASI_SDK_PATH"

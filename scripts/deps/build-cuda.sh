@@ -10,7 +10,7 @@ CUDA_HOST_CXX    Host C++ compiler supported by nvcc (default: g++).
 CUDA_DIR         Toolkit prefix (default: inferred from nvcc on PATH).
 CUDA_PREFIX      GPU installation (default: deps/install/native-cuda).
 CUDA_CEED_DIR    GPU libCEED installation (default: CUDA_PREFIX).
-PETSC_CPU_DIR    Existing build-native.sh opt prefix for Mmg, Scotch, BLAS and LAPACK.
+PETSC_CPU_DIR    Existing build-native.sh opt prefix for Mmg, BLAS and LAPACK.
 DEPS_SRC         Pinned source trees (default: deps/src).
 CUDA_BUILD_DIR   Parent of fresh build trees (default: deps/build/cuda).
 JOBS             Maximum parallel build jobs (default: nproc).
@@ -81,7 +81,6 @@ if [[ "$component" != ceed ]]; then
     ./configure --prefix="$prefix" --with-cc=mpicc --with-cxx=mpicxx --with-fc=0 \
       --with-debugging=0 --with-shared-libraries=1 --with-make-np="$jobs" \
       --with-blaslapack-lib="$cpu/lib/libf2clapack.a $cpu/lib/libf2cblas.a" \
-      --with-ptscotch-dir="$cpu" \
       COPTFLAGS="$opt" CXXOPTFLAGS="$opt" "${cuda_args[@]}"
     make -j"$jobs" all
     make install
@@ -94,18 +93,19 @@ if [[ "$component" != ceed ]]; then
   cp -a "$cpu/lib/libmmg3d.a" "$prefix/lib/"
   [[ -f "$prefix/include/petscconf.h" ]] ||
     { echo "no petscconf.h in $prefix/include" >&2; exit 1; }
-  for feature in CUDA PTSCOTCH; do
-    grep -q "^#define PETSC_HAVE_$feature 1$" "$prefix/include/petscconf.h" ||
-      { echo "PETSc lacks $feature" >&2; exit 1; }
+  grep -q '^#define PETSC_HAVE_CUDA 1$' "$prefix/include/petscconf.h" ||
+    { echo "PETSc lacks CUDA" >&2; exit 1; }
+  # Without PT-Scotch (the mesh is partitioned by crates/partition) and without Mmg.
+  for package in PTSCOTCH:PT-Scotch MMG:Mmg; do
+    if grep -q "^#define PETSC_HAVE_${package%%:*} " "$prefix/include/petscconf.h"; then
+      echo "PETSc has ${package#*:}" >&2
+      exit 1
+    fi
   done
-  if grep -q '^#define PETSC_HAVE_MMG ' "$prefix/include/petscconf.h"; then
-    echo "PETSc has Mmg" >&2
-    exit 1
-  fi
   cat > "$prefix/env.sh" <<ENV
 export PETSC_DIR="$prefix"
 export CEED_DIR="$ceed_prefix"
 export PKG_CONFIG_PATH="$prefix/lib/pkgconfig:$ceed_prefix/lib/pkgconfig\${PKG_CONFIG_PATH:+:\$PKG_CONFIG_PATH}"
-export LD_LIBRARY_PATH="$prefix/lib:$ceed_prefix/lib:$cpu/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$prefix/lib:$ceed_prefix/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
 ENV
 fi
