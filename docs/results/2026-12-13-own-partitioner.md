@@ -67,19 +67,20 @@ By the plan, the switch lands: Task 5 (PT-Scotch leaves the build) may start.
   PT-Scotch over five random states`). With tries (Task 4c): commit `1c6d7153`. Without tries:
   commit `2f1462f6`. Before: commit `5e6e944f`. Release builds of our code, PETSc v3.26.1 with
   PT-Scotch 7.0.15.
-- **The PETSc build.** Task 4e measures against the opt build of `scripts/deps/build-native.sh opt`
-  (`-O3 -march=native`, no debugging), built for the commit's tree; only the stall rules' partition
-  seconds ran against the `native-check` build. Tasks 4 to 4d measured against the `native-check`
-  build of `slidesim-work/deps-check` (`-O2` with PETSc's debugging), whose debug checks are costly:
-  `DMPlexDistributeLabels` and `DMPlexDistributeOverlap` look points up with `ISLocate`, which in a
-  debug build checks the sortedness of the index set again at each lookup, a cost that grows with
-  the square of the points per process. A separate investigation measured: the vessels on 2
-  processes spend 298 s in the distribution and 605 s in the two overlap distributions of a run
-  with the debug build, 2.1 s and 2.2 s with the opt build. **The `s` columns of Tasks 4 to 4d (the 300 s of `Mesh::from_dm` for the vessels on 2
-  processes, the 65 s for the 3D lobule on 2) measure this check, not the distribution**, and so do
-  the setup and, through the overlap, part of the solve times of their short runs; as the cost
-  depends on the points per process, it depends on the partition. Their halo, imbalance and cut
-  columns are unaffected.
+- **The PETSc build.** Task 4e measures against the opt build of `scripts/deps/build-native.sh
+  opt` (`-O3 -march=native`, no debugging), built for the commit's tree; only the stall rules'
+  partition seconds ran against the `native-check` build. Tasks 4 to 4d measured against the
+  `native-check` build of `slidesim-work/deps-check` (`-O2` with PETSc's debugging), whose debug
+  checks are costly: `DMPlexDistributeLabels` and `DMPlexDistributeOverlap` look points up with
+  `ISLocate`, which in a debug build checks the sortedness of the index set again at each lookup,
+  a cost that grows with the square of the points per process. A separate investigation measured:
+  the vessels on 2 processes spend 298 s in the distribution and 605 s in the two overlap
+  distributions of a run with the debug build, 2.1 s and 2.2 s with the opt build. **The `s`
+  columns of Tasks 4 to 4d (the 300 s of `Mesh::from_dm` for the vessels on 2 processes, the 65 s
+  for the 3D lobule on 2) measure this check, not the distribution**, and so do the setup and,
+  through the overlap, part of the solve times of their short runs; as the cost depends on the
+  points per process, it depends on the partition. Their halo, imbalance and cut columns are
+  unaffected.
 
 ## The measurement
 
