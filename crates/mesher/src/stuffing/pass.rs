@@ -94,10 +94,10 @@ pub(super) fn edges(
 }
 
 /// Whether the vertex `q` at `y` (its value then zero) leaves every tetrahedron of `star`
-/// which the pass may keep (one with no negative vertex) positively oriented, exactly. One with
-/// a negative vertex may still lose it to a later warp or absorption and end with every vertex
-/// on the surface; [`fill`] then keeps it only if its centroid is inside, before it asks its
-/// orientation.
+/// which the pass may keep positively oriented, exactly: every one but those with a negative
+/// vertex and no positive one, which the pass drops as they stand. Such a one may still lose its
+/// negative vertices to later warps or absorptions and end with every vertex on the surface;
+/// [`fill`] then keeps it only if its centroid is inside, before it asks its orientation.
 fn keeps_star(
     q: u32,
     y: P3,
@@ -224,7 +224,7 @@ pub(super) fn stuff_pass(
     }
     report.cut_points += cuts.len();
     report.level_set_evaluations += counts.evaluations;
-    report.bisection_fallbacks += counts.fallbacks;
+    report.unbracketed_cuts += counts.unbracketed;
     let find = |cuts: &[Cut], key: (u32, u32)| cuts.binary_search_by_key(&key, |c| c.key).ok();
 
     // Warping, in vertex order.

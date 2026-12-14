@@ -7,7 +7,7 @@ use std::path::Path;
 use contracts::{LobuleSpec, MeshSource, Scene};
 use lobules::Lobules3d;
 
-use super::cut::{CutCounts, CutFunction, CutMethod, bisection, guided_evaluations};
+use super::cut::{Bracket, CutCounts, CutFunction, CutMethod, bisection, guided_evaluations};
 use super::lattice::Lattice;
 use super::{P3, StuffOptions, dist, orient, pass, stuff_volume};
 use crate::{LevelSet, MeshTag, Surface, TetMesh, VolumeDomain, lobule_volume_domain};
@@ -104,7 +104,7 @@ fn illinois_matches_bisection() {
     assert!(cut > 10_000, "{cut} cut edges");
     // Bisection's points, bit for bit, with a fraction of its evaluations.
     assert_eq!(same, cut, "of {cut} cut points");
-    assert_eq!(illinois.fallbacks, 0, "{illinois:?}");
+    assert_eq!(illinois.unbracketed, 0, "{illinois:?}");
     assert!(
         2 * illinois.evaluations <= bisection.evaluations,
         "Illinois {illinois:?}, bisection {bisection:?}"
@@ -350,7 +350,7 @@ fn uses_no_platform_transcendental() {
 }
 
 #[test]
-fn a_slow_cut_falls_back_to_bisection_within_the_evaluations() {
+fn a_slow_cut_is_left_unbracketed_within_the_evaluations() {
     // A level set which steps from 1 to -1e-12 along the edge: the secant lands next to the end
     // of the tiny value each time, and the halvings of the other end take many steps to move
     // it, so the Illinois method does not bracket the zero within the evaluations.
@@ -366,7 +366,7 @@ fn a_slow_cut_falls_back_to_bisection_within_the_evaluations() {
         1.0,
         &mut counts,
     );
-    assert_eq!(counts.fallbacks, 1, "{counts:?}");
+    assert_eq!(counts.unbracketed, 1, "{counts:?}");
     assert!(counts.evaluations <= 60, "{counts:?}");
     let mut alone = CutCounts::default();
     let (u, _) = g.cut(
@@ -462,4 +462,30 @@ fn the_guided_bisection_stays_within_its_bound() {
             );
         }
     }
+}
+
+#[test]
+fn a_step_whose_points_round_onto_the_bracket_still_moves_it() {
+    // The state the review found: an estimate settled inside a bracket still wider than
+    // 2 BRACKET, the points BRACKET either side of it rounding (ties to even) onto the two ends,
+    // so that a step of those two alone would evaluate nothing and come back to the same state.
+    let two = |k: u32| 1.0 / (1u64 << k) as f64;
+    let bracket_width = two(36);
+    let t1 = 0.5 + two(52);
+    let t0 = t1 - two(35) - two(54);
+    let t = t1 - two(36) - two(54);
+    assert_eq!((t - bracket_width, t + bracket_width), (t0, t1));
+    assert!(t1 - t0 > 2.0 * bracket_width);
+    let f = |s: f64| t - s;
+    let mut state = Bracket::new(f(0.0), f(1.0));
+    (state.t0, state.f0, state.t1, state.f1, state.last) = (t0, f(t0), t1, f(t1), t);
+    assert!(state.step(&f, t));
+    assert_eq!(state.evaluations, 1);
+    assert!(state.t1 - state.t0 < t1 - t0);
+    // From there the method ends, with bisection's cut point.
+    let mut counts = CutCounts::default();
+    let x = state.finish(&f, &mut counts);
+    let y = bisection(&f, true, |_| None, &mut CutCounts::default());
+    assert_eq!(x.to_bits(), y.to_bits());
+    assert!(counts.evaluations <= 60, "{counts:?}");
 }

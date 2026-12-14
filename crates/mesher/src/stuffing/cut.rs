@@ -90,12 +90,13 @@ pub(super) struct Cut {
     pub(super) alive: bool,
 }
 
-/// The work of the cut points of a level set: its evaluations and the cut points which fell back
-/// to bisection.
+/// The work of the cut points of a level set: its evaluations, and the cut points whose zero the
+/// Illinois method had not bracketed to `2 BRACKET` when its evaluations ran out (their
+/// bisection is still exactly bisection's, from a wider window).
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct CutCounts {
     pub(super) evaluations: usize,
-    pub(super) fallbacks: usize,
+    pub(super) unbracketed: usize,
 }
 
 impl CutFunction<'_> {
@@ -179,75 +180,139 @@ pub(super) fn bisection(
 /// The zero of `f` on `[0, 1]`, `f(0) = v0` and `f(1) = v1` of opposite signs, neither zero:
 /// bisection's, with the bracket of the Illinois method (see the module).
 fn illinois(f: &dyn Fn(f64) -> f64, v0: f64, v1: f64, counts: &mut CutCounts) -> f64 {
-    let positive_at_0 = v0 > 0.0;
-    // The side of `t = 0`, as bisection decides it (a zero value counts as negative).
-    let first = |v: f64| (v > 0.0) == positive_at_0;
-    // The bracket: f(t0) on the side of 0 (value f0), f(t1) on the other (value f1).
-    let (mut t0, mut f0, mut t1, mut f1) = (0.0f64, v0, 1.0f64, v1);
-    // Which end the last step kept: -1 the upper, 1 the lower, 0 none yet.
-    let mut kept = 0i8;
-    let mut evaluations = 0;
-    // The last point of the secant steps; once a step moves less than `BRACKET`, the two points
-    // `BRACKET` either side of it are evaluated, which bracket the zero there if the estimate
-    // has settled (the far end of a bracket moves only slowly under the Illinois method).
-    let mut last = f64::NAN;
-    // The window of the bisection after: the bracket and BRACKET either side.
-    let window = |t0: f64, t1: f64| (t1 - t0) + 2.0 * BRACKET;
-    while t1 - t0 > 2.0 * BRACKET {
-        // Another evaluation only while the bisection of the window it leaves at worst still
-        // fits the most evaluations; else that bisection takes over (counted).
-        if evaluations + 1 + guided_evaluations(window(t0, t1)) > MAX_EVALUATIONS {
-            counts.fallbacks += 1;
-            break;
+    Bracket::new(v0, v1).finish(f, counts)
+}
+
+/// The bracket of the Illinois method on `[0, 1]`: `f(t0)` on the side of 0 (value `f0`, halved
+/// as the method goes), `f(t1)` on the other (`f1`).
+pub(super) struct Bracket {
+    pub(super) t0: f64,
+    pub(super) f0: f64,
+    pub(super) t1: f64,
+    pub(super) f1: f64,
+    /// Whether `f(0)` is positive.
+    positive_at_0: bool,
+    /// Which end the last evaluation kept: -1 the upper, 1 the lower, 0 none yet.
+    kept: i8,
+    /// The last point of the secant steps: once a step moves less than [`BRACKET`], the points
+    /// `BRACKET` either side of it are evaluated, which bracket the zero there if the estimate
+    /// has settled (the far end of a bracket moves only slowly under the Illinois method).
+    pub(super) last: f64,
+    pub(super) evaluations: usize,
+}
+
+impl Bracket {
+    /// The whole edge, `f(0) = v0` and `f(1) = v1`.
+    pub(super) fn new(v0: f64, v1: f64) -> Bracket {
+        Bracket {
+            t0: 0.0,
+            f0: v0,
+            t1: 1.0,
+            f1: v1,
+            positive_at_0: v0 > 0.0,
+            kept: 0,
+            last: f64::NAN,
+            evaluations: 0,
         }
-        let mut t = t1 - f1 * (t1 - t0) / (f1 - f0);
-        if !(t > t0 && t < t1) {
-            t = 0.5 * (t0 + t1);
+    }
+
+    /// Whether the value `v` is on the side of `t = 0`, as bisection decides it (a zero value
+    /// counts as negative).
+    fn first(&self, v: f64) -> bool {
+        (v > 0.0) == self.positive_at_0
+    }
+
+    /// The window of the bisection after the bracket: the floats `t0 - BRACKET` and
+    /// `t1 + BRACKET` it compares its midpoints with.
+    fn window(&self) -> (f64, f64) {
+        (self.t0 - BRACKET, self.t1 + BRACKET)
+    }
+
+    /// Whether one more evaluation leaves room for the bisection of the window within
+    /// [`MAX_EVALUATIONS`]: its width rounded up by an ulp, so that it is at least the true
+    /// distance of its two floats.
+    fn fits(&self) -> bool {
+        let (below, above) = self.window();
+        self.evaluations + 1 + guided_evaluations((above - below).next_up()) <= MAX_EVALUATIONS
+    }
+
+    /// Evaluates `f` at `t` and moves the end of its side there, halving the value of the other
+    /// end if that one stays a second time.
+    fn take(&mut self, f: &dyn Fn(f64) -> f64, t: f64) {
+        let v = f(t);
+        self.evaluations += 1;
+        if self.first(v) {
+            (self.t0, self.f0) = (t, v);
+            if self.kept == -1 {
+                self.f1 *= 0.5;
+            }
+            self.kept = -1;
+        } else {
+            (self.t1, self.f1) = (t, v);
+            if self.kept == 1 {
+                self.f0 *= 0.5;
+            }
+            self.kept = 1;
         }
-        let settled = (t - last).abs() < BRACKET;
-        last = t;
+    }
+
+    /// The step from the point `t` of the secant, strictly inside the bracket: `t` itself, or
+    /// once the estimate has settled the points [`BRACKET`] either side of it, those strictly
+    /// inside the bracket. If rounding puts both of those on the ends of the bracket, `t` itself,
+    /// so that every step moves the bracket. Each evaluation only while [`Bracket::fits`];
+    /// whether the step evaluated anything.
+    pub(super) fn step(&mut self, f: &dyn Fn(f64) -> f64, t: f64) -> bool {
+        let settled = (t - self.last).abs() < BRACKET;
+        self.last = t;
         let points = if settled {
             [Some(t - BRACKET), Some(t + BRACKET)]
         } else {
             [Some(t), None]
         };
-        for t in points.into_iter().flatten() {
-            if !(t > t0 && t < t1)
-                || evaluations + 1 + guided_evaluations(window(t0, t1)) > MAX_EVALUATIONS
-            {
-                continue;
-            }
-            let v = f(t);
-            evaluations += 1;
-            if first(v) {
-                (t0, f0) = (t, v);
-                if kept == -1 {
-                    f1 *= 0.5;
-                }
-                kept = -1;
-            } else {
-                (t1, f1) = (t, v);
-                if kept == 1 {
-                    f0 *= 0.5;
-                }
-                kept = 1;
+        let before = self.evaluations;
+        for p in points.into_iter().flatten() {
+            if p > self.t0 && p < self.t1 && self.fits() {
+                self.take(f, p);
             }
         }
+        if self.evaluations == before && t > self.t0 && t < self.t1 && self.fits() {
+            self.take(f, t);
+        }
+        self.evaluations > before
     }
-    counts.evaluations += evaluations;
-    let (below, above) = (t0 - BRACKET, t1 + BRACKET);
-    bisection(
-        f,
-        positive_at_0,
-        |t| {
-            if t < below {
-                Some(true)
-            } else if t > above {
-                Some(false)
-            } else {
-                None
+
+    /// The Illinois method from this bracket until it is no wider than `2 BRACKET` or the next
+    /// evaluation would not fit (counted in `counts.unbracketed`), then the bisection of its
+    /// window: the cut point.
+    pub(super) fn finish(mut self, f: &dyn Fn(f64) -> f64, counts: &mut CutCounts) -> f64 {
+        while self.t1 - self.t0 > 2.0 * BRACKET {
+            let (t0, t1, f0, f1) = (self.t0, self.t1, self.f0, self.f1);
+            let mut t = t1 - f1 * (t1 - t0) / (f1 - f0);
+            if !(t > t0 && t < t1) {
+                t = 0.5 * (t0 + t1);
             }
-        },
-        counts,
-    )
+            // A step evaluates nothing only when the next evaluation would not fit.
+            if !self.step(f, t) {
+                counts.unbracketed += 1;
+                break;
+            }
+        }
+        counts.evaluations += self.evaluations;
+        let (below, above) = self.window();
+        let positive_at_0 = self.positive_at_0;
+        bisection(
+            f,
+            positive_at_0,
+            |t| {
+                if t < below {
+                    Some(true)
+                } else if t > above {
+                    Some(false)
+                } else {
+                    None
+                }
+            },
+            counts,
+        )
+    }
 }

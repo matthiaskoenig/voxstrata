@@ -173,8 +173,10 @@ pub struct StuffReport {
     pub cut_points: usize,
     /// The evaluations of the level sets for the cut points.
     pub level_set_evaluations: usize,
-    /// The cut points of a level set which the Illinois method left to bisection.
-    pub bisection_fallbacks: usize,
+    /// The cut points of a level set whose zero the Illinois method had not bracketed to `2^-35`
+    /// of the edge when the most evaluations of a cut point (60) ran out; their bisection, from
+    /// the wider bracket, still gives bisection's cut point bit for bit.
+    pub unbracketed_cuts: usize,
     /// The vertices moved onto a cut point.
     pub warped: usize,
     /// The vertices violated by a cut point which they may not move to (off the surfaces they
@@ -315,7 +317,7 @@ fn check_sides(domain: &VolumeDomain, lattice: &Lattice) -> Result<(), MesherErr
 ///
 /// Errors: [`MesherError::InvalidDomain`] for parameters which do not fit (see [`VolumeDomain`]), a
 /// spacing which is not finite and positive, a lattice of more than the most points (1e7 natively,
-/// 3.7e6 in the browser build), more than 62 level sets, a level set which is not negative on the
+/// 2.9e6 in the browser build), more than 62 level sets, a level set which is not negative on the
 /// sides of the lattice, or a domain the stuffing leaves nothing of; [`MesherError::InvalidMesh`]
 /// for a level set which is not finite at a vertex, or a tetrahedron which the stuffing inverts or
 /// cannot fill; [`MesherError::UntaggedFace`] for a boundary face which no surface claims;
@@ -433,6 +435,12 @@ pub fn stuff_volume(
         .map(|l| l.hausdorff_um)
         .fold(f64::INFINITY, f64::min);
     report.accuracy_met = report.face_error_um <= report.hausdorff_um;
+    // Whether a spacing a step finer (by a layer of the height) would exceed the most points.
+    let at_cap = {
+        let height = domain.bounds[1][2] - domain.bounds[0][2];
+        let finer = height / (height / h + 1.0).round();
+        lattice::points(domain.bounds, finer) > lattice::MAX_LATTICE_POINTS
+    };
     step(
         "tagged",
         format!(
@@ -444,8 +452,11 @@ pub fn stuff_volume(
             report.hausdorff_um,
             if report.accuracy_met {
                 ""
+            } else if at_cap {
+                " (not met: the lattice is at the most points, and a finer one is refused)"
             } else {
-                " (not met: a finer lattice would, see StuffOptions::for_domain)"
+                " (not met at this spacing; the error falls with its square, and \
+                 StuffOptions::for_domain picks the spacing for the domain's sizes)"
             }
         ),
     );

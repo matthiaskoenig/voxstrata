@@ -66,7 +66,7 @@ fn stuffing_tags_the_lobule() {
         report.accuracy_met && report.face_error_um <= report.hausdorff_um,
         "{report:?}"
     );
-    assert_eq!(report.bisection_fallbacks, 0, "{report:?}");
+    assert_eq!(report.unbracketed_cuts, 0, "{report:?}");
 
     let (mesh, quality, report) = stuff_volume(
         &cylinder(true),
@@ -144,6 +144,6 @@ fn stuffing_is_deterministic() {
     let (mut first, mut second) = (first, second);
     first.steps.clear();
     second.steps.clear();
-    // Every count, the refused warps and the fallbacks to bisection among them.
+    // Every count, the refused warps and the unbracketed cut points among them.
     assert_eq!(first, second);
 }

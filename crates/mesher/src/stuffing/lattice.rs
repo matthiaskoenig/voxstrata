@@ -18,10 +18,19 @@ use super::{BOX, P3, Work};
 use crate::MesherError;
 
 /// The peak memory of [`stuff_volume`](super::stuff_volume) per lattice point (bytes), measured
-/// on hu-gpu (release build, `VmHWM`) as the slope between two lattices: 860 on a box the domain
-/// fills (1.0e6 and 3.1e6 points, 0.84 and 2.58 GB), 840 on the lobule (1.0e6 and 3.1e6 points);
-/// the first pass's lattice, its labels and its output are the largest part.
+/// on hu-gpu on a box the domain fills (h 1 um) and on the lobule; the first pass's lattice, its
+/// labels and its output are the largest part.
+///
+/// - Natively (release build, `VmHWM`, the slope between two lattices): 860 on the box (1.0e6
+///   and 3.1e6 points, 816 and 2519 MiB) and 859 on the lobule (1.0e6 and 3.1e6 points, 840 and
+///   2568 MiB).
+/// - In wasm32 (release build under Node, `memory.size` at the end, which is the peak since a
+///   linear memory never shrinks and keeps every reserved capacity): 1064 at 3.59e6 points
+///   (3641 MiB), 1092 at 3.00e6 (3126 MiB), 1088 at 1.0e6 (1043 MiB); 1100 with a margin.
+#[cfg(target_pointer_width = "64")]
 pub(super) const BYTES_PER_POINT: f64 = 860.0;
+#[cfg(not(target_pointer_width = "64"))]
+pub(super) const BYTES_PER_POINT: f64 = 1100.0;
 
 /// The peak memory a lattice may take (bytes): 8.6 GB natively; in the browser build (wasm32, at
 /// most 4 GiB of memory for everything) 3 GiB, so that a finer lattice is refused rather than
@@ -31,7 +40,7 @@ const PEAK_BYTES: f64 = 8.6e9;
 #[cfg(not(target_pointer_width = "64"))]
 const PEAK_BYTES: f64 = 3.0 * 1024.0 * 1024.0 * 1024.0;
 
-/// The most points of a lattice, `PEAK_BYTES / BYTES_PER_POINT`: 1e7 natively, 3.7e6 in the
+/// The most points of a lattice, `PEAK_BYTES / BYTES_PER_POINT`: 1e7 natively, 2.9e6 in the
 /// browser build. A finer lattice is an error of [`Lattice::new`]
 /// ([`MesherError::InvalidDomain`]), and
 /// [`StuffOptions::for_domain`](super::StuffOptions::for_domain) takes the finest spacing within
@@ -88,8 +97,8 @@ impl Lattice {
         let points = count(bounds, h, layers);
         if points > MAX_LATTICE_POINTS {
             return Err(MesherError::InvalidDomain(format!(
-                "a stuffing lattice of spacing {h} um over the bounds {bounds:?} has {points:e} \
-                 points, more than {MAX_LATTICE_POINTS:e}"
+                "a stuffing lattice of spacing {h} um over the bounds {bounds:?} has {points:.3e} \
+                 points, more than {MAX_LATTICE_POINTS:.3e}"
             )));
         }
         let cells = |a: usize| ((hi[a] - lo[a]) / h).ceil() as i64 + 2;
@@ -227,11 +236,13 @@ impl Lattice {
     /// the black edges from `c` to its neighbours across the two faces of its cube through that
     /// edge: the face is on the boundary if one of those centres is outside the lattice.
     fn on_boundary(&self, f: [[i64; 3]; 3]) -> bool {
-        let centres: Vec<[i64; 3]> = f.iter().copied().filter(|c| c[0] & 1 == 1).collect();
-        let [c] = centres[..] else {
+        let centre = |q: &[i64; 3]| q[0] & 1 == 1;
+        if f.iter().filter(|q| centre(q)).count() != 1 {
             return false;
-        };
-        let [k1, k2] = [0, 1].map(|n| *f.iter().filter(|q| q[0] & 1 == 0).nth(n).unwrap());
+        }
+        let c = *f.iter().find(|q| centre(q)).unwrap();
+        let mut corners = f.iter().filter(|q| !centre(q));
+        let (k1, k2) = (*corners.next().unwrap(), *corners.next().unwrap());
         (0..3).filter(|&a| k1[a] == k2[a]).any(|a| {
             let mut neighbour = c;
             neighbour[a] += 2 * (k1[a] - c[a]);
