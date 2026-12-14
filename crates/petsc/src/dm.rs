@@ -716,11 +716,16 @@ impl Partitioner<'_> {
             });
             let points = take_is(is, true)?;
             let (mut start, mut end) = (0, 0);
+            // SAFETY: `section` is the valid section created above; `start` and `end` receive
+            // its chart.
             chk!(unsafe { sys::PetscSectionGetChart(section, &mut start, &mut end) });
             let mut parts = vec![usize::MAX; cells];
             for part in start..end {
                 let (mut dof, mut offset) = (0, 0);
+                // SAFETY: `section` is valid and `part` lies in its chart; `dof` and `offset`
+                // receive the size and the start of the part.
                 chk!(unsafe { sys::PetscSectionGetDof(section, part, &mut dof) });
+                // SAFETY: as for the size above.
                 chk!(unsafe { sys::PetscSectionGetOffset(section, part, &mut offset) });
                 for k in offset..offset + dof {
                     let cell = points.get(k as usize).map(|&c| c as usize);
@@ -743,6 +748,7 @@ impl Partitioner<'_> {
             }
             Ok(parts)
         })();
+        // SAFETY: `section` was created above and is destroyed once, here.
         chk!(unsafe { sys::PetscSectionDestroy(&mut section) });
         parts
     }
