@@ -333,8 +333,33 @@ export interface VoxelSource extends SourceBase {
     um: readonly [number, number, number],
     signal?: AbortSignal,
   ): Promise<{ value: number; level: number } | undefined>
-  /** Ends the reads of `valueAt` and its workers; a later read resolves undefined. */
+  /**
+   * The time course of the variable `key` at `points` (um): its values at every output time
+   * written, each time handed to `onTime` as it arrives (a value per point: NaN off the grid, where
+   * the store holds none, and at a time the image is not written at), the times nearest `near`
+   * first. One level for all times, `courseLevel`'s over the variables `keys` (default `key`
+   * alone: what one course load of the page reads); one brick read per time and distinct brick,
+   * none kept. Resolves with that level once every time is handed on; an abort rejects.
+   */
+  course(
+    key: string,
+    points: readonly (readonly [number, number, number])[],
+    onTime: (t: number, values: Float64Array) => void,
+    signal?: AbortSignal,
+    options?: CourseOptions,
+  ): Promise<{ level: number }>
+  /** Ends the reads of `valueAt` and `course` and their workers; a later read reads nothing. */
   close(): void
+}
+
+/** What a course reads (`VoxelSource.course`). */
+export interface CourseOptions {
+  /** The time index whose neighbours are read first (default 0). */
+  near?: number
+  /** The variables of one course load, whose reads share the budget (default the course's). */
+  keys?: string[]
+  /** The budget of chunk reads (default `COURSE_READS`). */
+  reads?: number
 }
 
 /** What the viewer draws: a result on a mesh or a voxel store. */

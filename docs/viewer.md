@@ -172,8 +172,18 @@ point of the grid as on a mesh ([What it shows](#what-it-shows), Pinned points):
 point of its plane under the cursor, in the 3D view the point the click picks; a point beyond the
 grid's box is refused, "The pinned point is off the grid." Within the box every point is the
 grid's, also where the store holds no value (the probe says "no value" there). The time courses
-of the points, the cutaway, the Lines bar, edges and tags of a voxel store come to that shell in
-turn; until then the voxel page below has them.
+of the points are read from the store as the probe's values are, a brick per time and distinct
+brick of the points, none kept, the times nearest the one shown first, four times at once for all
+panels; the plot says "Loading 1 of 3 times" while they arrive. A course load (the points pinned,
+over every variable shown with a time course) reads at most 2048 chunks (`COURSE_READS`): all
+points at one level, the finest written at every written time whose reads (the times written,
+times the distinct bricks of the points at that level, summed over the variables) fit, else the
+coarsest; under the plot "Values from level 1" names it. Many points or variables, or a long run,
+so fall back to a coarser level. Values are "no value" (a gap in the line) where the store holds
+none, at an absent brick and at a time the image is not written at. A new point, variable or
+written time loads the courses again, the lines read before staying while it does when the level
+stays. The cutaway, the Lines bar, edges and tags of a voxel store come to that shell in turn;
+until then the voxel page below has them.
 
 [The voxel viewer](viewer/voxel/index.html) (`viewer/voxel/`, its page `viewer/voxel.html`, the
 element `<voxstrata-voxel-viewer>`) shows the `result/5` stores of the voxel engine

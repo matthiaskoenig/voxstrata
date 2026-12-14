@@ -1,6 +1,6 @@
 // A view panel of a voxel store: one variable (an image of the store) with its colormap and range,
 // what its canvas shows (VoxelView.vue reports it once the voxel engine has drawn it whole), the
-// probe and the time courses (none yet). The probe's value is the store's at the probe's point at
+// probe and the time courses of the pinned points. The probe's value is the store's at the probe's point at
 // the time shown, of the finest level written then (the source's `valueAt`, from the bricks on the
 // host): each new point or time aborts the read before it; a new time drops the value shown at
 // once, a new point, or the store growing, keeps it until the next arrives (of the same time,
@@ -12,16 +12,21 @@
 // or log as the user chose, else as a sample of its image's values has it (ranges.ts
 // `defaultRange`: log where their bulk spans more than three decades; the sample of the last time
 // written, voxel-sample.ts); a log scale of a range from 0 starts at the bulk's low end
-// (`bulkLow`), three decades below the high end without it. A panel lives in an effect scope of its
-// own: `dispose()` stops it.
+// (`bulkLow`), three decades below the high end without it. The time courses are the source's
+// (`course`): all points at one level, the finest whose reads fit the course budget over the
+// variables of the store's panels, the times nearest the one shown first. A panel lives in an
+// effect scope of its own: `dispose()` stops it.
 import { computed, effectScope, reactive, ref, shallowRef, watch, type Ref } from 'vue'
 import type { ColormapName } from '../gpu/colormap'
 import type { VoxelSource } from '../source/types'
+import { courseLevel as courseLevelOf } from '../source/voxel'
 import { bulkLow, defaultRange, type ValueSample } from '../../voxel/ui/ranges'
 import { allTimesNote, logRange, resolveRange, round3, scaleNote, scaleOf } from './range'
 import type { Scale } from './session'
-import type { Point } from './pins'
+import { pinKey, type Pin, type Point } from './pins'
 import { isAbort } from './frames'
+import { COURSE_MS } from './panel'
+import { throttle } from './throttle'
 import type { CoursePoint, PanelModel } from './types'
 
 /** What the panels of a voxel store share. */
@@ -39,6 +44,10 @@ export interface VoxelPanelContext {
   ready(p: PanelModel, t: number): boolean
   /** The probe's point (on the slice's plane in a 3D store), um; none without a pointer. */
   probe: Readonly<Ref<Point | undefined>>
+  /** The pinned points. */
+  pins: Readonly<Ref<Pin[]>>
+  /** The variables of the store's panels which have a time course: one course load reads them. */
+  courseKeys(): string[]
 }
 
 /** A variable the same at every time: the perfusion's and the other properties. */
@@ -237,6 +246,110 @@ function panelState(key: string, ctx: VoxelPanelContext) {
   watch([ctx.probe, t], probe, { immediate: true })
   const offProbe = source.on('change', probe)
 
+  // the time courses of the pinned points: the source's course of all of them at one level, read
+  // anew as the points, the variables of the course load or the times written change. A point's
+  // values read before stay while the next course reads them again, where the level stays: its
+  // line stays whole while a new point's grows. A line grows as its times arrive (shown at most
+  // every COURSE_MS), the times nearest the one shown first. A steady variable has none
+  const courses = shallowRef<Record<string, CoursePoint[]>>({})
+  const courseProgress = ref<[number, number]>()
+  /** The level the courses are read at; undefined without points. */
+  const courseLevel = ref<number>()
+  /** The values at each point (by `pinKey`) by time index, of `courseLevel`. */
+  let samples = new Map<string, number[]>()
+  let coursing: AbortController | undefined
+
+  /** The lines as far as their times have arrived, and how many times every point has. */
+  function publishCourses(): void {
+    const w = written.value
+    const pins = ctx.pins.value
+    const next: Record<string, CoursePoint[]> = {}
+    let done = 0
+    for (let k = 0; k < w; k++) {
+      if (pins.every((p) => samples.get(pinKey(p))?.[k] !== undefined)) done++
+    }
+    for (const p of pins) {
+      const values = samples.get(pinKey(p)) ?? []
+      const line: CoursePoint[] = []
+      for (let k = 0; k < w; k++) {
+        const value = values[k]
+        if (value !== undefined) line.push({ t: k, time: source.times[k] ?? 0, value })
+      }
+      next[pinKey(p)] = line
+    }
+    courses.value = next
+    courseProgress.value = coursing && done < w ? [done, w] : undefined
+  }
+  const publishSoon = throttle(publishCourses, COURSE_MS)
+
+  function loadCourses(): void {
+    coursing?.abort()
+    coursing = undefined
+    publishSoon.cancel()
+    const pins = ctx.pins.value
+    if (steady || pins.length === 0) {
+      samples = new Map()
+      courseLevel.value = undefined
+      publishCourses()
+      return
+    }
+    const points = pins.map((p) => [p.um[0], p.um[1], p.um[2] ?? 0] as const)
+    const keys = ctx.courseKeys()
+    const w = source.written()
+    const images = [...new Set([...keys, key])].map((k) => source.imageOf(k))
+    const level = courseLevelOf(source.meta, images, points, w)
+    // what was read at another level, or of a point no longer pinned, goes
+    const kept = new Map<string, number[]>()
+    for (const p of pins) {
+      const values = level === courseLevel.value ? samples.get(pinKey(p)) : undefined
+      if (values) kept.set(pinKey(p), values)
+    }
+    samples = kept
+    courseLevel.value = level
+    /** Whether every time of point `p` is known. */
+    const whole = (p: Pin): boolean => {
+      const values = samples.get(pinKey(p)) ?? []
+      for (let k = 0; k < w; k++) if (values[k] === undefined) return false
+      return true
+    }
+    if (pins.every(whole)) {
+      // every point's values there (a point removed): nothing to read
+      publishCourses()
+      return
+    }
+    const mine = new AbortController()
+    coursing = mine
+    publishCourses()
+    const pinKeys = pins.map(pinKey)
+    const done = (): void => {
+      if (coursing !== mine) return
+      coursing = undefined
+      publishSoon.cancel()
+      publishCourses()
+    }
+    source
+      .course(
+        key,
+        points,
+        (k, values) => {
+          if (coursing !== mine) return
+          pinKeys.forEach((pk, i) => {
+            let line = samples.get(pk)
+            if (!line) samples.set(pk, (line = []))
+            line[k] = values[i] ?? NaN
+          })
+          publishSoon()
+        },
+        mine.signal,
+        { near: t.value, keys },
+      )
+      // a read which failed leaves the lines as far as they came: no more loading said
+      .then(done, (error: unknown) => {
+        if (!isAbort(error)) done()
+      })
+  }
+  watch([ctx.pins, written, () => ctx.courseKeys().join()], loadCourses, { immediate: true })
+
   return {
     state: {
       key,
@@ -251,8 +364,9 @@ function panelState(key: string, ctx: VoxelPanelContext) {
       probeValue,
       probeLevel,
       probeReading,
-      courses: shallowRef<Record<string, CoursePoint[]>>({}),
-      courseProgress: undefined as [number, number] | undefined,
+      courses,
+      courseProgress,
+      courseLevel,
       // the ranges come with the store's metadata: nothing to read
       scanning: false,
       drawn,
@@ -270,6 +384,9 @@ function panelState(key: string, ctx: VoxelPanelContext) {
       offProbe()
       probing?.abort()
       probing = undefined
+      coursing?.abort()
+      coursing = undefined
+      publishSoon.cancel()
     },
   }
 }

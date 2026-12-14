@@ -1,11 +1,13 @@
 // The source of a result/5 store (src/source/voxel.ts): its variables in the groups of the FEM
-// viewer, its ranges from the levels' metadata, the times it offers while the engine writes it, and
-// its frame; stores of scripts/fixture-voxel.ts served by scripts/serve.ts.
+// viewer, its ranges from the levels' metadata, the times it offers while the engine writes it, its
+// frame, and the time courses of pinned points (one brick per time and distinct brick, at the
+// finest level written at every time whose reads fit the course budget); stores of
+// scripts/fixture-voxel.ts served by scripts/serve.ts.
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import FileSystemStore from '@zarrita/storage/fs'
-import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import {
   exampleProvenance,
   fixtureVoxel,
@@ -13,7 +15,9 @@ import {
   type VoxelFixture,
 } from '../scripts/fixture-voxel'
 import { serve, type Served } from '../scripts/serve'
-import { openVoxelSource, voxelLayers } from '../src/source/voxel'
+import { COURSE_IN_FLIGHT, courseLevel, openVoxelSource, voxelLayers } from '../src/source/voxel'
+import type { VoxelSource } from '../src/source/types'
+import { workers, type Held, type Read } from './decode-workers'
 
 const TIMES = [0, 60, 120]
 
@@ -95,6 +99,38 @@ const VESSELS: NonNullable<VoxelFixture['vessels']> = {
 /** A store the engine is writing, with the vessel trees. */
 const TREES = (times: number): VoxelFixture => ({ ...WRITING(times), vessels: VESSELS })
 
+/** 128 x 64 x 8 voxels of 10 um from the origin: two bricks along x at level 0, one at level 1. */
+const WIDE: VoxelFixture['grid'] = { minUm: [0, 0, 0], voxelUm: 10, dims: [128, 64, 8] }
+
+/** The images of a course: ged and cells.ged at both levels at every time. */
+const COURSE: VoxelFixture = {
+  grid: WIDE,
+  times: TIMES,
+  fields: [
+    { name: 'ged', levels: 2, value, units: 'mM' },
+    { name: 'cells.ged', levels: 2, value, units: 'mM' },
+  ],
+}
+
+/** Level 0 of ged written at the first time only. */
+const COURSE_EARLY: VoxelFixture = {
+  ...COURSE,
+  fields: [{ name: 'ged', levels: 2, value, written: (level, t) => level > 0 || t === 0 }],
+}
+
+/** Six times, brick (1, 0, 0) of level 0 of ged not written (absent). */
+const COURSE_LONG: VoxelFixture = {
+  grid: WIDE,
+  times: [0, 10, 20, 30, 40, 50],
+  fields: [{ name: 'ged', levels: 2, value, chunk: (level, _t, cx) => level > 0 || cx === 0 }],
+}
+
+/** Two points of level 0's bricks (0, 0, 0) and (1, 0, 0), both in level 1's brick (0, 0, 0). */
+const TWO: [number, number, number][] = [
+  [125, 35, 45],
+  [725, 35, 45],
+]
+
 /** Counts the requests of a source: a fetch wrapper, as `openVoxelSource` takes one. */
 function counting(): { fetch: (request: Request) => Promise<Response>; urls: string[] } {
   const urls: string[] = []
@@ -134,12 +170,26 @@ beforeAll(async () => {
   await fixtureVoxel(join(dir, 'gap-unscheduled.zarr'), GAP(3, RECORD(false)))
   await fixtureVoxel(join(dir, 'gap-unrecorded.zarr'), GAP(3))
   await fixtureVoxel(join(dir, 'gap-unrecorded-writing.zarr'), GAP(2))
+  await fixtureVoxel(join(dir, 'course.zarr'), COURSE)
+  await fixtureVoxel(join(dir, 'course-early.zarr'), COURSE_EARLY)
+  await fixtureVoxel(join(dir, 'course-long.zarr'), COURSE_LONG)
   server = await serve(dir, {
     status: (path) => (failing.delete(path) ? 500 : undefined),
   })
 })
 
+/** The sources whose workers the tests made: closed at the end. */
+const coursed: VoxelSource[] = []
+
+/** The source of the served store `name`, its decoding workers recording their reads. */
+async function withWorkers(name: string, reads: Read[], held?: Held): Promise<VoxelSource> {
+  const source = await openVoxelSource(`${server.url}${name}`, { workers: workers(reads, held) })
+  coursed.push(source)
+  return source
+}
+
 afterAll(async () => {
+  for (const source of coursed) source.close()
   await server.close()
   await rm(dir, { recursive: true, force: true })
 })
@@ -416,5 +466,120 @@ describe('the source of a result/5 store', () => {
     // its inputs are read through the readable
     const study = await record.input('inputs/voxel.study.json')
     expect(await study.text()).toBe('{"version": "study/1"}\n')
+  })
+})
+
+describe('the time course of pinned points on a voxel store', () => {
+  test('a_course_takes_the_finest_level_written_at_every_time', async () => {
+    const { meta } = await openVoxelSource(`${server.url}course.zarr`)
+    expect(courseLevel(meta, ['ged'], [[125, 35, 45]], 3)).toBe(0)
+  })
+
+  test('a_course_over_its_budget_takes_a_coarser_level', async () => {
+    const { meta } = await openVoxelSource(`${server.url}course.zarr`)
+    // level 0: 3 times x 2 bricks, 6 reads; level 1: 3 times x 1 brick
+    expect(courseLevel(meta, ['ged'], TWO, 3, 4)).toBe(1)
+    expect(courseLevel(meta, ['ged'], TWO, 3, 6)).toBe(0)
+    // the reads of every variable count: 12 at level 0, 6 at level 1
+    expect(courseLevel(meta, ['ged', 'cells.ged'], TWO, 3, 6)).toBe(1)
+    // none fits: the coarsest
+    expect(courseLevel(meta, ['ged'], TWO, 3, 2)).toBe(1)
+    // a point off the grid reads nothing; two points in one brick read it once
+    expect(
+      courseLevel(
+        meta,
+        ['ged'],
+        [
+          [125, 35, 45],
+          [5000, 35, 45],
+          [135, 45, 45],
+        ],
+        3,
+        3,
+      ),
+    ).toBe(0)
+  })
+
+  test('a_course_never_takes_a_level_missing_at_a_time', async () => {
+    const { meta } = await openVoxelSource(`${server.url}course-early.zarr`)
+    expect(courseLevel(meta, ['ged'], [[125, 35, 45]], 3)).toBe(1)
+    // only the first time written so far: level 0 is there
+    expect(courseLevel(meta, ['ged'], [[125, 35, 45]], 1)).toBe(0)
+  })
+
+  test('the_course_of_a_pin_reads_every_time', async () => {
+    const reads: Read[] = []
+    const source = await withWorkers('course.zarr', reads)
+    const got: [number, number[]][] = []
+    const { level } = await source.course('field:ged', [[125, 35, 45]], (t, values) => {
+      got.push([t, [...values]])
+    })
+    expect(level).toBe(0)
+    // voxel (12, 3, 4) of level 0 at every time
+    got.sort((a, b) => a[0] - b[0])
+    expect(got).toEqual([
+      [0, [50]],
+      [1, [150]],
+      [2, [250]],
+    ])
+    expect(value(0, 0, 12, 3, 4)).toBe(50)
+    // one brick per time
+    expect(reads.map((r) => [r.image, r.level, r.t, r.brick.join()]).sort()).toEqual([
+      ['ged', 0, 0, '0,0,0'],
+      ['ged', 0, 1, '0,0,0'],
+      ['ged', 0, 2, '0,0,0'],
+    ])
+  })
+
+  test('a_course_reads_each_distinct_brick_once_a_time_and_says_off_and_absent', async () => {
+    const reads: Read[] = []
+    const source = await withWorkers('course-long.zarr', reads)
+    const got = new Map<number, number[]>()
+    const points: [number, number, number][] = [
+      [125, 35, 45],
+      [135, 45, 45],
+      [725, 35, 45],
+      [-5, 35, 45],
+    ]
+    const { level } = await source.course(
+      'field:ged',
+      points,
+      (t, values) => {
+        got.set(t, [...values])
+      },
+      undefined,
+      { reads: 12 },
+    )
+    // 6 times x 2 bricks fit the budget of 12: level 0
+    expect(level).toBe(0)
+    expect([...got.keys()].sort()).toEqual([0, 1, 2, 3, 4, 5])
+    // two points of brick (0, 0, 0), one in the absent brick (1, 0, 0): NaN, one off the grid
+    expect(got.get(3)).toEqual([value(0, 3, 12, 3, 4), value(0, 3, 13, 4, 4), NaN, NaN])
+    expect(reads).toHaveLength(12)
+  })
+
+  test('a_course_reads_the_times_nearest_the_one_shown_first_a_few_at_once', async () => {
+    const reads: Read[] = []
+    const source = await withWorkers('course-long.zarr', reads, () => true)
+    const controller = new AbortController()
+    const got: number[] = []
+    const course = source.course(
+      'field:ged',
+      [[125, 35, 45]],
+      (t) => got.push(t),
+      controller.signal,
+      { near: 3 },
+    )
+    await vi.waitFor(() => {
+      expect(reads).toHaveLength(COURSE_IN_FLIGHT)
+    })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    // 3, then 2 and 4, then 1 (the earlier first at the same distance)
+    expect(reads.map((r) => r.t).sort()).toEqual([1, 2, 3, 4])
+    controller.abort()
+    await expect(course).rejects.toThrow()
+    // aborted in the workers too
+    expect(reads.every((r) => r.signal?.aborted)).toBe(true)
+    expect(got).toEqual([])
   })
 })

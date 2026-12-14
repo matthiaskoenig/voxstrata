@@ -145,6 +145,14 @@ function threePins(grid: Grid): string {
     .join(';')
 }
 
+/**
+ * Two of those points: the pinned points of playback, whose time courses load while it plays (a
+ * brick per time and point of each of the four panels, through the probe's workers).
+ */
+function twoPins(grid: Grid): string {
+  return threePins(grid).split(';').slice(0, 2).join(';')
+}
+
 /** The z position, um, at fraction `f` of the grid's height: as the slice bar takes it. */
 function zAt(grid: Grid, f: number): string {
   return String(Math.round(grid.dims[2] * grid.voxelUm * f * 10) / 10)
@@ -761,12 +769,17 @@ for (const [name, store] of [
     try {
       const url = `${server.url}${store.split('/').at(-1) ?? ''}`
       const grid = await gridOf(url)
-      for (const scene of scenes(grid)) {
+      for (const pinless of scenes(grid)) {
+        const scene = { ...pinless, query: `${pinless.query}&pins=${twoPins(grid)}` }
         const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
         const errors: string[] = []
         page.on('pageerror', (error) => errors.push(String(error)))
         await open(page, baseURL ?? '', url, scene)
         await until(page, 'loaded', 120_000)
+        // two pinned points: their time courses load while playback steps
+        const courses = page.locator('.course .line')
+        await expect(courses).toHaveCount(8)
+        const coursesFrom = Date.now()
         // the shell plays at 2/s by default, in a loop
         expect((await page.evaluate(() => window.voxelEngine?.playback()))?.speed).toBe(PLAY_SPEED)
         await page.getByRole('button', { name: 'Play' }).click()
@@ -816,6 +829,17 @@ for (const [name, store] of [
           await page.mouse.move(0, 0)
         }
         await page.getByRole('button', { name: 'Pause' }).click()
+        // the courses loaded whole, every point at every time
+        await expect(page.locator('.course-loading')).toHaveCount(0, { timeout: 120_000 })
+        const lengths = await courses.evaluateAll((lines) =>
+          lines.map((line) => (line.getAttribute('data-values') ?? '').split(',').length),
+        )
+        expect(lengths).toEqual(lengths.map(() => grid.times.length))
+        console.log(
+          `courses of 2 points in 4 panels while playing (${name}, ${scene.name}): whole after ${String(
+            Date.now() - coursesFrom,
+          )} ms at most, ${await page.locator('.course-level').innerText()}`,
+        )
         expect(errors).toEqual([])
         await page.close()
       }

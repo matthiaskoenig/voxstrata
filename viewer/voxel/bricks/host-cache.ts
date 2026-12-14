@@ -3,11 +3,13 @@
 // (pool.ts: two workers by default, apart from the engine's, so that a probe never waits behind
 // the picture's bricks, nor they behind it). A brick asked for twice while it loads is read once;
 // a read no caller waits for any more is aborted, in its worker too. The value at a point (um) is
-// that of the finest level written at the time, which may be finer than the level drawn.
+// that of the finest level written at the time, which may be finer than the level drawn. The time
+// courses of pinned points read their bricks here too, at a level of their own, without keeping
+// them: a course's hundreds of bricks would push the probe's out.
 import { LruBytes } from '../../src/gpu/lru'
 import { isFolder } from '../../src/source/location'
 import type { StoreLocation } from '../../src/source/types'
-import { BRICK, flatAxis, imageOf } from '../store/meta'
+import { BRICK, flatAxis, imageOf, type VoxelLevel, type VoxelMeta } from '../store/meta'
 import type { VoxelStore } from '../store/open'
 import { DecodePool, type PoolWorker } from './pool'
 
@@ -27,11 +29,47 @@ export interface BrickCacheOptions {
   spawn?: () => PoolWorker
 }
 
-/** A brick being read, and how many callers wait for it. */
+/** A brick being read, how many callers wait for it, and whether one of them keeps it. */
 interface Loading {
   read: Promise<Float32Array | 'absent'>
   controller: AbortController
   waiting: number
+  keep: boolean
+}
+
+/** The voxel of a level at a point: its brick and its index within the brick. */
+export interface VoxelAt {
+  brick: [number, number, number]
+  /** The index of the voxel in its brick's 64^3 values, x fastest. */
+  index: number
+}
+
+/**
+ * The voxel of level `lv` of the grid of `meta` at `um`; undefined off the grid (its edges are on
+ * it). A flat grid (one voxel thick along an axis, `flatAxis`: a 2D lobule's z) has its one layer
+ * whatever `um` along that axis.
+ */
+export function voxelAt(
+  meta: VoxelMeta,
+  lv: VoxelLevel,
+  um: readonly [number, number, number],
+): VoxelAt | undefined {
+  const { minUm, voxelUm, dims } = meta.grid
+  const flat = flatAxis(meta.grid)
+  const shape = lv.shape
+  const at: [number, number, number] = [0, 0, 0]
+  for (let a = 0; a < 3; a++) {
+    if (a === flat) continue
+    const from = (um[a] ?? NaN) - (minUm[a] ?? 0)
+    if (!(from >= 0 && from <= (dims[a] ?? 0) * voxelUm)) return undefined
+    const n = shape[shape.length - 1 - a] ?? 1
+    at[a] = Math.min(n - 1, Math.floor(from / lv.scaleUm))
+  }
+  const [x, y, z] = at.map((i) => i % BRICK) as [number, number, number]
+  return {
+    brick: at.map((i) => Math.floor(i / BRICK)) as [number, number, number],
+    index: (z * BRICK + y) * BRICK + x,
+  }
 }
 
 /** The value at a point and the level it is of. */
@@ -82,9 +120,9 @@ export class BrickCache {
 
   /**
    * The brick (`x`, `y`, `z`) of `level` of image `image` at output time index `t` (`null` for a
-   * property): 64^3 float32, x fastest (the store's `chunk`), or `'absent'`; kept, and read once
-   * however many ask for it at once. An abort rejects this call; the read goes on while another
-   * caller waits for it.
+   * property): 64^3 float32, x fastest (the store's `chunk`), or `'absent'`; kept (unless no
+   * caller asks to `keep` it: a course's), and read once however many ask for it at once. An abort
+   * rejects this call; the read goes on while another caller waits for it.
    */
   get(
     image: string,
@@ -92,6 +130,7 @@ export class BrickCache {
     t: number | null,
     brick: [number, number, number],
     signal?: AbortSignal,
+    keep = true,
   ): Promise<Float32Array | 'absent'> {
     if (signal?.aborted) return Promise.reject(signal.reason as Error)
     const id = `${image}/${String(level)}/${t === null ? '-' : String(t)}/${brick.join(',')}`
@@ -106,7 +145,9 @@ export class BrickCache {
           controller.signal,
         )
         .then((data) => {
-          this.#kept.set(id, data, data === 'absent' ? ABSENT_BYTES : data.byteLength)
+          if (this.#loading.get(id)?.keep) {
+            this.#kept.set(id, data, data === 'absent' ? ABSENT_BYTES : data.byteLength)
+          }
           return data
         })
         .finally(() => {
@@ -114,11 +155,12 @@ export class BrickCache {
         })
       // a read every caller left is aborted: its failure is no one's to hear
       read.catch(() => undefined)
-      loading = { read, controller, waiting: 0 }
+      loading = { read, controller, waiting: 0, keep }
       this.#loading.set(id, loading)
     }
     const shared = loading
     shared.waiting++
+    shared.keep ||= keep
     if (!signal) return shared.read
     return new Promise((resolve, reject) => {
       const abort = (): void => {
@@ -163,22 +205,48 @@ export class BrickCache {
     const level = img.levels.findIndex((l) => l.ranges[field ? t : 0] != null)
     const lv = img.levels[level]
     if (!lv) return undefined
-    const { minUm, voxelUm, dims } = meta.grid
-    const flat = flatAxis(meta.grid)
-    const shape = lv.shape
-    const at: [number, number, number] = [0, 0, 0]
-    for (let a = 0; a < 3; a++) {
-      if (a === flat) continue
-      const from = (um[a] ?? NaN) - (minUm[a] ?? 0)
-      if (!(from >= 0 && from <= (dims[a] ?? 0) * voxelUm)) return undefined
-      const n = shape[shape.length - 1 - a] ?? 1
-      at[a] = Math.min(n - 1, Math.floor(from / lv.scaleUm))
-    }
-    const brick = at.map((i) => Math.floor(i / BRICK)) as [number, number, number]
-    const data = await this.get(image, level, field ? t : null, brick, signal)
+    const at = voxelAt(meta, lv, um)
+    if (!at) return undefined
+    const data = await this.get(image, level, field ? t : null, at.brick, signal)
     if (data === 'absent') return { value: NaN, level }
-    const [x, y, z] = at.map((i) => i % BRICK)
-    return { value: data[((z ?? 0) * BRICK + (y ?? 0)) * BRICK + (x ?? 0)] ?? NaN, level }
+    return { value: data[at.index] ?? NaN, level }
+  }
+
+  /**
+   * The values of image `image` at each of `points` (um) at output time index `t` (unused for a
+   * property), of level `level`: NaN off the grid and where the store holds no value (an absent
+   * brick, a level not written at `t`). Each distinct brick is read once, not kept.
+   */
+  async valuesAt(
+    image: string,
+    level: number,
+    t: number,
+    points: readonly (readonly [number, number, number])[],
+    signal?: AbortSignal,
+  ): Promise<Float64Array> {
+    const meta = this.#store.meta
+    const img = imageOf(meta, image)
+    if (!img) throw new Error(`the store at ${meta.href} has no image ${image}`)
+    const values = new Float64Array(points.length).fill(NaN)
+    const lv = img.levels[level]
+    const field = img.kind === 'field'
+    if (lv?.ranges[field ? t : 0] == null) return values
+    const voxels = points.map((um) => voxelAt(meta, lv, um))
+    const bricks = new Map<string, [number, number, number]>()
+    for (const v of voxels) if (v) bricks.set(v.brick.join(), v.brick)
+    const read = new Map(
+      await Promise.all(
+        [...bricks].map(
+          async ([id, brick]) =>
+            [id, await this.get(image, level, field ? t : null, brick, signal, false)] as const,
+        ),
+      ),
+    )
+    voxels.forEach((v, i) => {
+      const data = v ? read.get(v.brick.join()) : undefined
+      if (v && data instanceof Float32Array) values[i] = data[v.index] ?? NaN
+    })
+    return values
   }
 
   /** Ends the reads and the workers; the bricks kept go. */

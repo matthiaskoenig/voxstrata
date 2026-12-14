@@ -5,7 +5,8 @@
 // slice and in the 3D volume and iso modes, share the time and the camera, and restore from the
 // URL alone; a z slice is the FEM picture (y downwards); a brick that fails is said. A click pins
 // a point of the grid, in um, marked in every panel (hollow off the slice, hidden behind the
-// volume in 3D); one beyond the grid is refused with a note. The play bar
+// volume in 3D); one beyond the grid is refused with a note; its time course loads the time shown
+// first and names the level it is read at. The play bar
 // plays a voxel store as an FEM result, on the voxel engine's clock and plan: at its speed, in a
 // loop, a step only once its time has arrived, slower where the store cannot keep up, said.
 import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -976,6 +977,43 @@ test('a_pin_off_the_grid_is_refused_with_a_note', async ({ page }) => {
   await expect(courseStatus(page)).toHaveText('The pinned point is off the grid.')
   await expect(page.locator('.pin-marker')).toHaveCount(2)
   expect(await heard()).toEqual(['125,35,45;305,205,45'])
+})
+
+test('a_pin_s_course_loads_progressively_and_names_its_level', async ({ page }) => {
+  // the bricks of ged's later times held back: the course reads the time shown first, and says
+  // how far it is
+  let release: () => void = () => undefined
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route(/\/a\.zarr\/fields\/ged\/0\/c\/[12]\//, async (route) => {
+    await held
+    await route.continue()
+  })
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}a.zarr`)}&budget=64&slice=z:45&time=0` +
+      '&pins=125,35,45',
+  )
+  await expect(page.locator('.course-loading')).toHaveText(/^Loading 1 of 3 times/, {
+    timeout: 30_000,
+  })
+  const line = page.locator('.course .lane .line[data-pin="1"]')
+  await expect(line).toHaveAttribute('data-values', '50')
+  release()
+  // voxel (12, 3, 4) of level 0 at every time, and the level said
+  await expect(line).toHaveAttribute('data-values', '50,150,250')
+  await expect(page.locator('.course-loading')).toHaveCount(0)
+  await expect(page.locator('.course-level')).toHaveText('Values from level 0')
+  // a second point: the first's line stays whole while the second's loads
+  await page.unroute(/\/a\.zarr\/fields\/ged\/0\/c\/[12]\//)
+  await settled(page, 'field:ged@0')
+  const { at } = await fittedZ(page)
+  await page.mouse.click(...at([305, 205]))
+  await expect(page.locator('.course .lane .line[data-pin="2"]')).toHaveAttribute(
+    'data-values',
+    [0, 1, 2].map((t) => String(value(0, t, 30, 20, 4))).join(','),
+  )
+  await expect(line).toHaveAttribute('data-values', '50,150,250')
 })
 
 test('a_click_in_3d_pins_the_point_under_it_and_a_point_within_hides', async ({ page }) => {

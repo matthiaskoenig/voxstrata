@@ -3,16 +3,34 @@
 // range, all from the store's metadata (voxel/store/open.ts); the engine reads the bricks through
 // the source's one opened store. A store a run is still writing grows through `refresh()`. The
 // probe reads the value at a point from the bricks on the host (voxel/bricks/host-cache.ts), at
-// the finest level written at the time, through decoding workers of the source's own.
-import { BrickCache } from '../../voxel/bricks/host-cache'
+// the finest level written at the time, through decoding workers of the source's own; a time course
+// of pinned points reads them at one level for all times, the finest whose reads fit the course
+// budget (`COURSE_READS`, docs/viewer.md).
+import { BrickCache, voxelAt } from '../../voxel/bricks/host-cache'
 import type { PoolWorker } from '../../voxel/bricks/pool'
 import { openVoxelStore, type OpenOptions } from '../../voxel/store/open'
-import { flatAxis, type VoxelImage, type VoxelMeta } from '../../voxel/store/meta'
+import {
+  flatAxis,
+  imageOf as imageIn,
+  type VoxelImage,
+  type VoxelMeta,
+} from '../../voxel/store/meta'
 import type { Box3 } from '../slice/plane'
 import { fileTitle } from '../ui/format'
 import type { LayerOption } from '../ui/types'
 import { IN_MEMORY } from './location'
 import type { SourceCaps, StoreLocation, VoxelSource } from './types'
+
+/**
+ * The chunk reads of one course load at most: the written times times the distinct bricks of the
+ * points at a level, summed over the variables (ruling 9 of the viewer-one plan).
+ */
+export const COURSE_READS = 2048
+/**
+ * The times a source's courses read at once, all panels together: the probe shares their decoding
+ * workers, and a read of its waits behind these few at most.
+ */
+export const COURSE_IN_FLIGHT = 4
 
 /** The images of the imaging: the MRI and the CT. */
 const IMAGING = ['mri', 'ct']
@@ -160,6 +178,98 @@ function finestEverywhere(image: VoxelImage, written: number): number | undefine
 }
 
 /**
+ * The level the time courses of `points` (um) read at, for the images `images` over the `written`
+ * first times: the finest written at every time each image is written at, whose reads (those
+ * times, one for a property, times the distinct bricks of the points at that level, summed over
+ * the images) fit `reads`; else the coarsest written at every time. A point off the grid reads
+ * nothing. Where no level is written at every time, the coarsest level (its values NaN where it
+ * is not written).
+ */
+export function courseLevel(
+  meta: VoxelMeta,
+  images: string[],
+  points: readonly (readonly [number, number, number])[],
+  written: number,
+  reads: number = COURSE_READS,
+): number {
+  const found = images.flatMap((name) => imageIn(meta, name) ?? [])
+  if (found.length === 0) return 0
+  const levels = Math.min(...found.map((image) => image.levels.length))
+  let coarsest: number | undefined
+  for (let level = 0; level < levels; level++) {
+    let total = 0
+    let everywhere = true
+    for (const image of found) {
+      const lv = image.levels[level]
+      const times = image.kind === 'property' ? [0] : timesOf(image, written)
+      if (!lv || !times.every((t) => lv.ranges[t] != null)) {
+        everywhere = false
+        break
+      }
+      const bricks = new Set(
+        points.flatMap((um) => {
+          const at = voxelAt(meta, lv, um)
+          return at ? [at.brick.join()] : []
+        }),
+      )
+      total += times.length * bricks.size
+    }
+    if (!everywhere) continue
+    if (total <= reads) return level
+    coarsest = level
+  }
+  return coarsest ?? Math.max(levels - 1, 0)
+}
+
+/** The time indices `0` to `count - 1`, those nearest `near` first (the earlier of two alike). */
+function nearestFirst(count: number, near: number): number[] {
+  return Array.from({ length: count }, (_, t) => t).sort(
+    (a, b) => Math.abs(a - near) - Math.abs(b - near) || a - b,
+  )
+}
+
+/**
+ * Runs tasks at most `n` at once, in the order they were asked for; one whose signal aborts while
+ * it waits leaves the queue and rejects.
+ */
+function limiter(n: number) {
+  let running = 0
+  const queue: (() => void)[] = []
+  const next = (): void => {
+    while (running < n) {
+      const start = queue.shift()
+      if (!start) return
+      start()
+    }
+  }
+  return <T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      const leave = (): void => {
+        const at = queue.indexOf(start)
+        if (at >= 0) queue.splice(at, 1)
+        reject(signal?.reason as Error)
+      }
+      function start(): void {
+        signal?.removeEventListener('abort', leave)
+        running++
+        task()
+          .then(resolve, reject)
+          .finally(() => {
+            running--
+            next()
+          })
+      }
+      if (signal?.aborted) {
+        reject(signal.reason as Error)
+        return
+      }
+      signal?.addEventListener('abort', leave, { once: true })
+      queue.push(start)
+      next()
+    })
+}
+
+/**
  * The dimension of the store of `meta`: 2 where its grid is one voxel thick along z (`flatAxis`,
  * the voxel viewer's one rule of a flat store: a 2D lobule's), shown as a 2D result of the finite
  * elements is; else 3. A store flat along x or y shows in 3D, where its volume and iso views draw
@@ -218,8 +328,13 @@ export async function openVoxelSource(
   let refreshing = Promise.resolve()
   /** The bricks the probe read, made with its first read. */
   let bricks: BrickCache | undefined
-  /** `close()` was called: the probe reads no more. */
+  /** `close()` was called: the probe and the courses read no more. */
   let closed = false
+  /** The bricks of the probe and the courses, made with the first read. */
+  const bricksOf = (): BrickCache =>
+    (bricks ??= new BrickCache(store, location, options.workers ? { spawn: options.workers } : {}))
+  /** The times the courses read, a few at once. */
+  const courseSlot = limiter(COURSE_IN_FLIGHT)
 
   const imageOf = (key: string): string => {
     const name = images.get(key)
@@ -271,8 +386,40 @@ export async function openVoxelSource(
     async valueAt(key, t, um, signal) {
       const image = imageOf(key)
       if (closed) return undefined
-      bricks ??= new BrickCache(store, location, options.workers ? { spawn: options.workers } : {})
-      return bricks.valueAt(image, t, um, signal)
+      return bricksOf().valueAt(image, t, um, signal)
+    },
+    async course(key, points, onTime, signal, options = {}) {
+      signal?.throwIfAborted()
+      const image = imageOf(key)
+      const meta = store.meta
+      const written = writtenOf(meta)
+      const images = (options.keys ?? [key]).map(imageOf)
+      if (!images.includes(image)) images.push(image)
+      const level = courseLevel(meta, images, points, written, options.reads)
+      if (closed) return { level }
+      const cache = bricksOf()
+      const property = meta.properties.some((p) => p.name === image)
+      const times = nearestFirst(written, options.near ?? 0)
+      if (property) {
+        // the same at every time: read once
+        const values = await courseSlot(
+          () => cache.valuesAt(image, level, 0, points, signal),
+          signal,
+        )
+        for (const t of times) onTime(t, values)
+        return { level }
+      }
+      await Promise.all(
+        times.map(async (t) => {
+          const values = await courseSlot(
+            () => cache.valuesAt(image, level, t, points, signal),
+            signal,
+          )
+          signal?.throwIfAborted()
+          onTime(t, values)
+        }),
+      )
+      return { level }
     },
     close() {
       closed = true

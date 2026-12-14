@@ -142,6 +142,8 @@ export interface PanelModel {
   courses: Record<string, CoursePoint[]>
   /** The times of the courses loaded and to load, while they load. */
   courseProgress: [number, number] | undefined
+  /** The level of a voxel store the courses are read at (`courseLevel`); undefined otherwise. */
+  courseLevel?: number | undefined
   /** The range over all times is still being read. */
   scanning: boolean
   /**

@@ -607,6 +607,8 @@ const voxelContext = voxelSource &&
     slice: sceneText,
     ready: (p: PanelModel, time: number) => voxelShell.ready(p, time),
     probe: hoverPoint,
+    pins: points,
+    courseKeys: () => panels.value.filter((p) => !isSteadyKey(p.key)).map((p) => p.key),
   }
 
 /** What the points lie on: the mesh, or the grid of a voxel store. */
@@ -1458,6 +1460,10 @@ const courseNote = computed(() => {
   const of = progress.reduce((sum, [, n]) => sum + n, 0)
   return `Loading ${String(done)} of ${String(of)} times…`
 })
+/** The level of a voxel store the time courses are read at; undefined for a mesh's. */
+const courseLevel = computed(
+  () => coursePanels.value.find((p) => p.courseLevel !== undefined)?.courseLevel,
+)
 /** The tags of the tool bar, those whose outlines are drawn (a mesh's; a voxel store has none). */
 const tagNames = meshShell?.tagNames ?? []
 const tags = meshShell?.tags ?? ref<string[]>([])
@@ -1777,6 +1783,7 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
         :time="source.times[t] ?? 0"
         :span="[source.times[0] ?? 0, source.times[Math.max(written - 1, 0)] ?? 0]"
         :note="courseNote"
+        :level="courseLevel"
         :status="pinNote"
         :ground="ground"
         @unpin="unpin"

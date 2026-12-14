@@ -635,6 +635,8 @@ describe('the panel of a voxel store', () => {
         slice: ref('z:40'),
         ready: () => false,
         probe: ref(),
+        pins: ref([]),
+        courseKeys: () => [],
       })
       expect(panel.rangeMode).toBe('all')
       expect(panel.log).toBe(false)

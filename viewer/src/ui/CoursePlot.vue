@@ -154,11 +154,15 @@ const plot = computed(() => {
             style: line.style,
             data: line.data,
             end: endY === undefined ? undefined : { x: left + innerW + 5, y: endY },
-            path: finite
-              .map(
-                (p, i) =>
-                  `${i === 0 ? 'M' : 'L'}${sx(p.time).toFixed(2)} ${sy(p.value).toFixed(2)}`,
+            // broken where a value is none (NaN: a voxel store's absent brick, or a time its
+            // image is not written at)
+            path: line.points
+              .map((p, i) =>
+                Number.isFinite(p.value)
+                  ? `${i > 0 && Number.isFinite(line.points[i - 1]?.value) ? 'L' : 'M'}${sx(p.time).toFixed(2)} ${sy(p.value).toFixed(2)}`
+                  : '',
               )
+              .filter(Boolean)
               .join(' '),
             // points closer than their size (a voxel store's totals at many times) would bead the
             // line over: there the line alone shows, its points the pointer's targets only
