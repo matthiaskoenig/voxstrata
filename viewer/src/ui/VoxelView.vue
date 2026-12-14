@@ -450,12 +450,16 @@ function clicked(at: [number, number], touch: boolean, now: number): void {
     }
     return
   }
-  // a tap elsewhere ends the highlight of a tap on a marker, in whichever panel it was
-  if (touch && props.highlight !== undefined) {
-    overMarker.value = undefined
-    emit('highlight', undefined)
+  // a tap elsewhere ends the highlight of a tap on a marker, in whichever panel it was: on the
+  // slice at once, in 3D once it pins (the first tap of a double tap ends nothing)
+  const endHighlight = (): void => {
+    if (touch && props.highlight !== undefined) {
+      overMarker.value = undefined
+      emit('highlight', undefined)
+    }
   }
   if (!is3d()) {
+    endHighlight()
     emit('pin', view2d.toUm(at))
     return
   }
@@ -469,7 +473,9 @@ function clicked(at: [number, number], touch: boolean, now: number): void {
     pending = undefined
     lastTap = undefined
     void picked.then((p) => {
-      if (alive && is3d()) emit('pin3d', p)
+      if (!alive || !is3d()) return
+      endHighlight()
+      emit('pin3d', p)
     })
   }, DOUBLE_MS)
 }

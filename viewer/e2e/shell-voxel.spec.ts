@@ -1055,6 +1055,47 @@ test('a_click_in_3d_pins_the_point_under_it_and_a_point_within_hides', async ({ 
   expect(await page.evaluate(() => window.voxelEngine?.stats()?.picks.most)).toBe(1)
 })
 
+test('a_double_tap_in_3d_keeps_the_highlight_of_a_tapped_marker', async ({ browser }) => {
+  // on a touch screen, as the 3D view of a mesh: a tap on a marker highlights it; a double tap
+  // elsewhere pins nothing and ends nothing; a single tap elsewhere pins there and ends it
+  const context = await browser.newContext({
+    viewport: { width: 1400, height: 900 },
+    hasTouch: true,
+  })
+  const page = await context.newPage()
+  try {
+    await open(
+      page,
+      '&view=3d&mode=volume&clip=off&cam=640,320,40,-60,35,2500&time=60&pins=1000,100,80',
+      'field:ged@1',
+      'even.zarr',
+    )
+    const rect = await page.locator(CANVAS).first().boundingBox()
+    if (!rect) throw new Error('no canvas')
+    const at = async (p: Vec3): Promise<[number, number]> => {
+      const xy = await page.evaluate((p) => window.voxelEngine?.screenOf(0, p), p)
+      if (!xy) throw new Error(`${String(p)} is behind the eye`)
+      return [rect.x + xy[0], rect.y + xy[1]]
+    }
+    const entry = page.locator('.pin-entry[data-pin="1"]')
+    await expect(pinMarker(page, 1)).not.toHaveClass(/\bbehind\b/)
+    await page.touchscreen.tap(...(await at([1000, 100, 80])))
+    await expect(entry).toHaveClass(/highlighted/)
+    const elsewhere = await at([300, 500, 80])
+    await page.touchscreen.tap(...elsewhere)
+    await page.touchscreen.tap(...elsewhere)
+    await page.waitForTimeout(600)
+    await expect(entry).toHaveClass(/highlighted/)
+    await expect(page.locator('.pin-marker')).toHaveCount(1)
+    // the double tap fitted the view: where the point is now
+    await page.touchscreen.tap(...(await at([300, 500, 80])))
+    await expect(page.locator('.pin-marker')).toHaveCount(2)
+    await expect(entry).not.toHaveClass(/highlighted/)
+  } finally {
+    await context.close()
+  }
+})
+
 test('a_tap_in_another_panel_takes_the_3d_probe_there', async ({ browser }) => {
   // two panels of the volume on a touch screen. The mouse from one panel to the other at once:
   // one pick in flight at a time. A tap in A, then one in B: the probe is B's, where it tapped
