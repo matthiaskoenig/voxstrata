@@ -93,6 +93,13 @@ four meshes:
 
 The owned and halo imbalance and the time to partition are reported, not gated.
 
+**Amended again 2026-12-14 (user decision, after the fourth round).** On the 2D meshes at 2 and
+4 parts PT-Scotch's random states give only one or two distinct partitions, so the halo range in
+effect asked to match its best partition. The switch now lands if, on all four meshes, the solve
+time of the short run at 8 processes (median of 3 runs each) is within 5 % of PT-Scotch's and the
+cells per part stay within the balance bound. The halo total, the imbalances and the time to
+partition are reported, not gated.
+
 ## Left to the builder
 
 - The FM pass count and the gain bucket structure.

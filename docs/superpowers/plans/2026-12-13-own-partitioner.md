@@ -269,6 +269,34 @@ Report every other column.
 - [ ] **Step 5: Commit** by topic: the balance, the speed, the measurement, the docs.
 - **Stop condition:** if the gate fails, commit everything with the failing rows, report DONE_WITH_CONCERNS, and do not start Task 5.
 
+### Task 4e: The cut of Task 4c with less time (user decision)
+
+Added 2026-12-14 after Task 4d failed the amended gate. Task 4d's two speed changes both cost cut:
+- the size threshold for the tries hurt the 2D meshes, whose sets are almost all small and cheap;
+- the FM stall at `max(25, n / 100)` moves hurt the 3D meshes.
+
+The user approved the gate of the spec's "Amended again 2026-12-14" paragraph.
+
+**Files:** `crates/partition/src/{bisect,fm,lib}.rs`, `crates/partition/tests/partition.rs`, `docs/results/2026-12-13-own-partitioner.md`.
+
+The changes:
+- **Tries.** The four tries run on every bisection again, as in Task 4c. Small sets are cheap to retry.
+- **FM stall.** An FM pass ends after `max(200, n / 10)` consecutive moves that do not lower the best cut of the pass, with `n` the vertices of the level. Before choosing that rule, measure the cut and the time of the stall rules `max(100, n / 20)`, `max(200, n / 10)` and none on the vessels and the 3D lobule at P = 8 and 32. Take the cheapest rule whose halo total is within 2 % of "none" on both meshes, and record the measurement.
+- **Shared points.** Keep Task 4d's shared-point balance.
+
+**The gate, on all four meshes:**
+- the short-run solve time at 8 processes, the median of 3 calm runs (load checked before and after each run), is at most 1.05 times PT-Scotch's median;
+- cells per part stay within `ceil(1.01 * cells / parts)`.
+
+Report the halo total, PT-Scotch's range, the imbalances and the partition times, without gating on them.
+
+- [ ] **Step 1: Update the tests.** Re-pin the partition pins. The bent-tube bound goes back to Task 4c's 140. The FM stall test asserts the chosen rule.
+- [ ] **Step 2: Implement and run** `cargo nextest run -p partition -p mesh -p petsc` and the fast check on hu-gpu.
+- [ ] **Step 3: Measure** the four meshes at P = 2, 4, 8, 16 and 32, then the short runs, 3 calm runs each per partitioner at 8 processes.
+- [ ] **Step 4: Update** the results doc with the final table and the verdict under the gate, keeping the earlier rounds as history.
+- [ ] **Step 5: Commit** by topic.
+- **Stop condition:** if the gate fails, commit everything with the failing rows, report DONE_WITH_CONCERNS, and do not start Task 5.
+
 ### Task 5: PT-Scotch leaves the build
 
 **Files:**
