@@ -32,6 +32,7 @@ import { PickQueue, type VoxelPick } from '../../voxel/gpu/pick-pass'
 import type { PanelView } from '../../voxel/render/engine'
 import type { CameraLink } from './camera'
 import type { OrbitLink } from './orbit-link'
+import { lookBehind } from './marker-looks'
 import { pinKey, type Pin } from './pins'
 import { throttle } from './throttle'
 import type { Marker, PanelModel } from './types'
@@ -105,7 +106,9 @@ const is3d = () => view.value.view !== 'slice'
 const markers = shallowRef<Marker[]>([])
 /** The marker of the probe of another panel, CSS px of the canvas. */
 const cursorMarker = shallowRef<[number, number]>()
-/** A point within this of the slice's plane or the clip's box (um) lies on it: half the URL's 0.1. */
+/**
+ * A point within this of the slice's plane or the clip's box (um) lies on it: half the URL's 0.1.
+ */
 const ON_PLANE = 0.05 + 1e-9
 /**
  * The marker's radius as a target, CSS px: its badge with some room for a mouse, a fingertip for
@@ -322,12 +325,12 @@ function placeMarkers(shown = props.voxel.viewOf(props.panel)): void {
  * changed meanwhile, one more (the throttle's).
  */
 const occlusion = throttle(() => {
-  void lookBehind()
+  void lookAll()
 }, BEHIND_MS)
 let looking = false
 let alive = true
 
-async function lookBehind(): Promise<void> {
+async function lookAll(): Promise<void> {
   const e = props.voxel.engine.value
   if (looking || !e || !is3d()) {
     if (looking) placed = ''
@@ -337,24 +340,28 @@ async function lookBehind(): Promise<void> {
   try {
     const shown = props.voxel.viewOf(props.panel)
     const [w, h] = size()
-    const next = new Map<string, boolean>()
     const pins = props.pins
-    for (const p of pins) {
-      const um = gridPoint(p.um, shown)
-      const at = e.screenOf(props.id, shown, um)
-      if (!at || at[0] < 0 || at[1] < 0 || at[0] >= w || at[1] >= h) continue
-      const seen = await e.pick(props.id, shown, at[0], at[1])
-      if (!alive) return
-      // other points meanwhile: the look of these ends (the new points' is asked for)
-      if (props.pins !== pins) break
-      if (!seen) continue
-      const ahead =
-        (um[0] - seen.um[0]) * seen.ray[0] +
-        (um[1] - seen.um[1]) * seen.ray[1] +
-        (um[2] - seen.um[2]) * seen.ray[2]
-      // `reach` is two px at its depth
-      next.set(pinKey(p), ahead > (BEHIND_PX * seen.reach) / 2)
-    }
+    const next = await lookBehind(
+      pins.map(pinKey),
+      behind,
+      async (k) => {
+        const um = gridPoint(pins[k]?.um ?? [0, 0, 0], shown)
+        const at = e.screenOf(props.id, shown, um)
+        if (!at || at[0] < 0 || at[1] < 0 || at[0] >= w || at[1] >= h) return undefined
+        const seen = await e.pick(props.id, shown, at[0], at[1])
+        if (!seen) return false
+        const ahead =
+          (um[0] - seen.um[0]) * seen.ray[0] +
+          (um[1] - seen.um[1]) * seen.ray[1] +
+          (um[2] - seen.um[2]) * seen.ray[2]
+        // `reach` is two px at its depth
+        return ahead > (BEHIND_PX * seen.reach) / 2
+      },
+      // other points meanwhile, or the view gone: the look of these ends, the points not looked
+      // at keep their state (the new points' look is asked for)
+      () => !alive || props.pins !== pins,
+    )
+    if (!alive) return
     behind = next
   } catch {
     // a pick which failed (the engine counts it): the markers stay as they were
