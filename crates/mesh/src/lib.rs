@@ -24,10 +24,10 @@
 //! A tag is data from the mesh file or the scene: this crate knows no tag names.
 //!
 //! The mesher of a 3D scene is the volume mesher its source names (`mesh.mesher`, Mmg where it
-//! names none), or the one the caller gives over it (the argument `volume_mesher` of [`Mesh::load`] and
-//! [`mesh_serial`], which `voxstrata` takes from the environment variable [`MESHER_ENV`]); a 2D
-//! scene is meshed by our own Delaunay refinement. This crate reads no environment.
-//! [`Mesh::mesher`] records the mesher which ran, on every process.
+//! names none), or the one the caller gives over it (the argument `volume_mesher` of
+//! [`Mesh::load`] and [`mesh_serial`], which `voxstrata` takes from the environment variable
+//! [`MESHER_ENV`]); a 2D scene is meshed by our own Delaunay refinement. This crate reads no
+//! environment. [`Mesh::mesher`] records the mesher which ran, on every process.
 
 use std::cell::OnceCell;
 use std::cmp::max;
