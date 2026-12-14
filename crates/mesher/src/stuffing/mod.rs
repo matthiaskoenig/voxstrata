@@ -64,14 +64,18 @@ type P3 = [f64; 3];
 /// 13.04 um, with a face error of 1.43 um against its `hausdorff_um` of 1.67 um.
 const FACE_ERROR_OVER_CHORD: f64 = 2.3;
 
+/// The label bits of a face: one per surface it was cut by (see [`Work::labels`]).
+type Label = u64;
+
 /// The label bit of the faces on the planes; level set `k` has `PLANES << (k + 1)`.
-const PLANES: u32 = 1;
+const PLANES: Label = 1;
 
 /// The label bit of the faces on the sides of the lattice.
-const BOX: u32 = 1 << 31;
+const BOX: Label = 1 << (Label::BITS - 1);
 
-/// The most level sets: their label bits lie between [`PLANES`] and [`BOX`].
-const MAX_LEVEL_SETS: usize = 30;
+/// The most level sets: one label bit each, between [`PLANES`] and [`BOX`] in the bits of a
+/// [`Label`].
+const MAX_LEVEL_SETS: usize = Label::BITS as usize - 2;
 
 /// The parameters of [`stuff_volume`].
 #[derive(Clone, Debug, PartialEq)]
@@ -109,8 +113,8 @@ impl StuffOptions {
     /// follows the smallest size the lattice sees until it no longer shrinks, so a trough of the
     /// size field narrower than the lattice resolves is not seen. Sizes which are not finite and
     /// positive are left out. Where that spacing would give a lattice of more than the most
-    /// points `stuff_volume` takes (`1e7`), it is the finest within them, and the accuracy is
-    /// not met.
+    /// points `stuff_volume` takes, it is the finest within them, and the accuracy may not be
+    /// met: [`StuffReport::accuracy_met`] says so, from the face error measured on the mesh.
     ///
     /// Phase 4 of our own mesher replaces this with grading.
     pub fn for_domain(domain: &VolumeDomain) -> StuffOptions {
@@ -162,6 +166,8 @@ fn smallest_size(domain: &VolumeDomain, h_target: f64) -> f64 {
 pub struct StuffReport {
     /// The spacing of the lattice (um).
     pub h_um: f64,
+    /// The points of the lattice: the corners and the centres of its cubes, over the box of the
+    /// domain and one cell beyond it on every side.
     pub lattice_points: usize,
     /// The cut points of all passes.
     pub cut_points: usize,
@@ -185,6 +191,17 @@ pub struct StuffReport {
     pub steiner: usize,
     /// The tetrahedra flat on a surface, dropped.
     pub flat: usize,
+    /// The face error of the mesh (um): the largest `|f|` at the centroid and the edge midpoints
+    /// of every boundary face, `f` the smallest of the level sets and the distances to the
+    /// planes (as the isosurface stuffing spike measured it), the error Mmg's Hausdorff distance
+    /// bounds.
+    pub face_error_um: f64,
+    /// The bound the face error is meant to meet: the smallest `hausdorff_um` of the level sets.
+    pub hausdorff_um: f64,
+    /// Whether the face error is at most `hausdorff_um`. It is not where the lattice is coarser
+    /// than [`StuffOptions::for_domain`] would take, or where that spacing is held at the most
+    /// points of a lattice; the log of the tagging says so too.
+    pub accuracy_met: bool,
     /// Each step with its seconds.
     pub steps: Vec<(String, f64)>,
 }
@@ -197,7 +214,7 @@ struct Work {
     tets: Vec<[u32; 4]>,
     /// Per tetrahedron, the label bits of the face opposite each vertex: the bit of the pass
     /// which cut it, [`BOX`] on the sides of the lattice, 0 inside the mesh.
-    labels: Vec<[u32; 4]>,
+    labels: Vec<[Label; 4]>,
 }
 
 /// The vertices of the face of `t` opposite its vertex `i`, ascending.
@@ -239,6 +256,29 @@ fn min_dihedral(p: [P3; 4]) -> f64 {
     dihedral_angles(p).into_iter().fold(f64::INFINITY, f64::min)
 }
 
+/// The face error of the boundary faces `faces` (see [`StuffReport::face_error_um`]).
+fn face_error(domain: &VolumeDomain, vertices: &[P3], faces: &[[u32; 3]]) -> f64 {
+    let [lo, hi] = domain.bounds;
+    let f = |x: P3| {
+        (domain.level_sets.iter())
+            .fold((x[2] - lo[2]).min(hi[2] - x[2]), |v, l| v.min((l.value)(x)))
+    };
+    let mut worst: f64 = 0.0;
+    for face in faces {
+        let p = face.map(|v| vertices[v as usize]);
+        let middle = |a: P3, b: P3| [0, 1, 2].map(|i| 0.5 * (a[i] + b[i]));
+        for x in [
+            centroid(p),
+            middle(p[0], p[1]),
+            middle(p[1], p[2]),
+            middle(p[2], p[0]),
+        ] {
+            worst = worst.max(f(x).abs());
+        }
+    }
+    worst
+}
+
 /// [`MesherError::InvalidDomain`] unless a level set is negative at each corner of the sides of
 /// the lattice in x and y, so that the domain does not reach them (as `generate_volume` checks
 /// its background grid). It looks at the corners only: two level sets which alternate in sign
@@ -273,14 +313,14 @@ fn check_sides(domain: &VolumeDomain, lattice: &Lattice) -> Result<(), MesherErr
 /// exactly. Its quality is measured, not enforced: the creases leave a few slivers which the 3D
 /// improvement (phase 3 of our own mesher) is to remove.
 ///
-/// Errors: [`MesherError::InvalidDomain`] for parameters which do not fit (see
-/// [`VolumeDomain`]), a spacing which is not finite and positive, a lattice of more than `1e7`
-/// points, more than 30 level sets, a level set which is not negative on the sides of the
-/// lattice, or a domain the stuffing leaves nothing of; [`MesherError::InvalidMesh`] for a level
-/// set which is not finite at a vertex, or a tetrahedron which the stuffing inverts or cannot
-/// fill; [`MesherError::UntaggedFace`] for a boundary face which no surface claims;
-/// [`MesherError::Pieces`] for a mesh of more than one piece; [`MesherError::InvalidTag`] for a
-/// tag which cannot become a DMPlex label.
+/// Errors: [`MesherError::InvalidDomain`] for parameters which do not fit (see [`VolumeDomain`]), a
+/// spacing which is not finite and positive, a lattice of more than the most points (1e7 natively,
+/// 3.7e6 in the browser build), more than 62 level sets, a level set which is not negative on the
+/// sides of the lattice, or a domain the stuffing leaves nothing of; [`MesherError::InvalidMesh`]
+/// for a level set which is not finite at a vertex, or a tetrahedron which the stuffing inverts or
+/// cannot fill; [`MesherError::UntaggedFace`] for a boundary face which no surface claims;
+/// [`MesherError::Pieces`] for a mesh of more than one piece; [`MesherError::InvalidTag`] for a tag
+/// which cannot become a DMPlex label.
 pub fn stuff_volume(
     domain: &VolumeDomain,
     options: &StuffOptions,
@@ -343,7 +383,7 @@ pub fn stuff_volume(
     let level_sets: Vec<CutFunction> = (domain.level_sets.iter())
         .map(|l| CutFunction::LevelSet(&*l.value))
         .collect();
-    let mut previous: Vec<(u32, &CutFunction)> = Vec::with_capacity(level_sets.len() + 1);
+    let mut previous: Vec<(Label, &CutFunction)> = Vec::with_capacity(level_sets.len() + 1);
     for (k, g) in std::iter::once(&planes).chain(&level_sets).enumerate() {
         let label = PLANES << k;
         let pass = Pass {
@@ -388,12 +428,25 @@ pub fn stuff_volume(
         tetrahedra.push(t);
     }
     let (faces, face_tags) = tag_faces(domain, &vertices, &tetrahedra)?;
+    report.face_error_um = face_error(domain, &vertices, &faces);
+    report.hausdorff_um = (domain.level_sets.iter())
+        .map(|l| l.hausdorff_um)
+        .fold(f64::INFINITY, f64::min);
+    report.accuracy_met = report.face_error_um <= report.hausdorff_um;
     step(
         "tagged",
         format!(
-            "{} boundary faces on {} surfaces",
+            "{} boundary faces on {} surfaces; face error {:.3} um against the hausdorff_um \
+             {:.3} um{}",
             faces.len(),
-            domain.all_surfaces().count()
+            domain.all_surfaces().count(),
+            report.face_error_um,
+            report.hausdorff_um,
+            if report.accuracy_met {
+                ""
+            } else {
+                " (not met: a finer lattice would, see StuffOptions::for_domain)"
+            }
         ),
     );
     let mesh = TetMesh {

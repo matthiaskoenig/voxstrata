@@ -24,7 +24,7 @@
 use lobules::vector::dot;
 
 use super::cut::CutFunction;
-use super::{P3, dist, face_key, min_dihedral, orient};
+use super::{Label, P3, dist, face_key, min_dihedral, orient};
 
 /// A pinned vertex moves to the crease only if no dihedral angle around it falls below this
 /// (degrees).
@@ -52,9 +52,9 @@ const FLAT_GRADIENT: f64 = 1e-12;
 /// The label bits of the boundary faces gathered at their vertices and edges: the surfaces of
 /// the earlier passes each lies on.
 pub(super) struct Labels {
-    vertex: Vec<u32>,
+    vertex: Vec<Label>,
     /// The edges of the boundary faces, ascending, with their label bits.
-    edge: Vec<((u32, u32), u32)>,
+    edge: Vec<((u32, u32), Label)>,
 }
 
 impl Labels {
@@ -63,11 +63,11 @@ impl Labels {
     pub(super) fn new(
         count: usize,
         tets: &[[u32; 4]],
-        labels: &[[u32; 4]],
+        labels: &[[Label; 4]],
         constrain: bool,
     ) -> Labels {
-        let mut vertex = vec![0u32; count];
-        let mut edge: Vec<((u32, u32), u32)> = Vec::new();
+        let mut vertex: Vec<Label> = vec![0; count];
+        let mut edge: Vec<((u32, u32), Label)> = Vec::new();
         if !constrain {
             return Labels { vertex, edge };
         }
@@ -85,7 +85,7 @@ impl Labels {
             }
         }
         edge.sort_unstable();
-        let mut merged: Vec<((u32, u32), u32)> = Vec::with_capacity(edge.len());
+        let mut merged: Vec<((u32, u32), Label)> = Vec::with_capacity(edge.len());
         for (e, l) in edge {
             match merged.last_mut() {
                 Some((last, bits)) if *last == e => *bits |= l,
@@ -99,7 +99,7 @@ impl Labels {
     }
 
     /// The label bits of the vertex `q`.
-    pub(super) fn of(&self, q: u32) -> u32 {
+    pub(super) fn of(&self, q: u32) -> Label {
         self.vertex[q as usize]
     }
 

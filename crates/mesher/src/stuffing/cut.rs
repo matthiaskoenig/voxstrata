@@ -8,8 +8,10 @@
 //! halvings, the middle of the last cell), found with fewer evaluations:
 //!
 //! 1. the Illinois method (regula falsi which halves the value kept at an end that stays twice in
-//!    a row, so that both ends of the bracket move) brackets the zero to [`BRACKET`] of the edge,
-//!    in about 5 evaluations;
+//!    a row, so that both ends of the bracket move) estimates the zero; once its estimate moves
+//!    less than [`BRACKET`] of the edge, the points that far either side of it are evaluated,
+//!    which bracket the zero to `2 BRACKET` (the far end of the bracket itself moves only
+//!    slowly), usually in 6 to 10 evaluations;
 //! 2. bisection then runs as it would, but takes the sign at a midpoint farther than [`BRACKET`]
 //!    from that bracket from the bracket's side instead of evaluating it, so that it evaluates
 //!    only the ten or so midpoints near the zero.
@@ -17,9 +19,13 @@
 //! The result is bisection's, bit for bit, wherever the level set changes sign once along the
 //! edge but for rounding noise within [`BRACKET`] of the zero: the level sets of the domains
 //! round to about `1e-13` of an edge near their zeros, where bisection's last cells pick among
-//! the noisy signs, and the second step takes exactly the decisions bisection takes there. If the
-//! Illinois method takes more than [`ILLINOIS_STEPS`] evaluations, the cut point is bisection's
-//! alone, counted, so that no cut point takes more than [`MAX_EVALUATIONS`].
+//! the noisy signs, and the second step takes exactly the decisions bisection takes there.
+//!
+//! No cut point takes more than [`MAX_EVALUATIONS`]: the Illinois method stops before an
+//! evaluation after which the bisection of its bracket could no longer fit, by the bound of
+//! [`guided_evaluations`] (12 midpoints for a bracket of `2 BRACKET`, all 44 for the whole edge).
+//! Such a cut point, whose zero the Illinois method had not bracketed yet, is counted; its
+//! bisection is still exactly bisection's.
 //!
 //! Every point is computed from its edge's two end points and a parameter `t`, so a cut point
 //! does not depend on the order in which the edges are visited. A cut point within
@@ -36,14 +42,23 @@ const BISECTION_STEPS: usize = 44;
 /// bisection's last 8 halvings below it.
 const BRACKET: f64 = 1.0 / (1u64 << 36) as f64;
 
-/// The most evaluations of a cut point.
+/// The most evaluations of a level set for one cut point.
 const MAX_EVALUATIONS: usize = 60;
 
-/// The most evaluations of the Illinois method for one cut point. Bisection after it evaluates
-/// at most one midpoint per halving, near the bracket only in the about 12 halvings whose cells
-/// are a few [`BRACKET`] wide or less and in at most one coarser halving whose midpoint happens to
-/// lie that near the zero: at most 16, so that no cut point takes more than [`MAX_EVALUATIONS`].
-const ILLINOIS_STEPS: usize = MAX_EVALUATIONS - 16;
+/// The most midpoints bisection evaluates when it knows the side of every midpoint outside a
+/// window of the width `w` (relative to the edge). Let `m` be the first midpoint it evaluates in
+/// the window. Every later cell lies in a half of `m`'s cell, with `m` as an end, so a later
+/// midpoint of a cell of width `2^-k` lies at least `2^-(k + 1)` from `m`: in the window only if
+/// `2^-(k + 1) <= w`. Those are the halvings `k_min` to the last, at most `44 - k_min` of them,
+/// and `m` itself.
+pub(super) fn guided_evaluations(w: f64) -> usize {
+    let (mut k_min, mut half) = (0, 0.5f64);
+    while k_min < BISECTION_STEPS && half > w {
+        k_min += 1;
+        half *= 0.5;
+    }
+    (1 + BISECTION_STEPS - k_min).min(BISECTION_STEPS)
+}
 
 /// A cut point closer to a plane of the box than this fraction of the spacing is put on it.
 const PLANE_SNAP: f64 = 1e-9;
@@ -117,11 +132,13 @@ impl CutFunction<'_> {
             }
             CutFunction::LevelSet(f) => {
                 let along = |t: f64| f(lerp(a, b, t));
+                let before = counts.evaluations;
                 let t = match method {
                     CutMethod::Illinois => illinois(&along, va, vb, counts),
                     #[cfg(test)]
                     CutMethod::Bisection => bisection(&along, va > 0.0, |_| None, counts),
                 };
+                debug_assert!(counts.evaluations - before <= MAX_EVALUATIONS);
                 (t, lerp(a, b, t))
             }
         };
@@ -137,7 +154,7 @@ impl CutFunction<'_> {
 /// The zero of `f` on `[0, 1]` by bisection to `2^-44`, `f(0)` positive if `positive_at_0` and
 /// `f(1)` of the other sign: the middle of the last cell. A zero value counts as negative. The
 /// side of a midpoint is `known(t)` (true: the side of 0) where that knows it, else evaluated.
-fn bisection(
+pub(super) fn bisection(
     f: &dyn Fn(f64) -> f64,
     positive_at_0: bool,
     known: impl Fn(f64) -> Option<bool>,
@@ -170,30 +187,51 @@ fn illinois(f: &dyn Fn(f64) -> f64, v0: f64, v1: f64, counts: &mut CutCounts) ->
     // Which end the last step kept: -1 the upper, 1 the lower, 0 none yet.
     let mut kept = 0i8;
     let mut evaluations = 0;
-    while t1 - t0 > BRACKET {
-        if evaluations == ILLINOIS_STEPS {
-            counts.evaluations += evaluations;
+    // The last point of the secant steps; once a step moves less than `BRACKET`, the two points
+    // `BRACKET` either side of it are evaluated, which bracket the zero there if the estimate
+    // has settled (the far end of a bracket moves only slowly under the Illinois method).
+    let mut last = f64::NAN;
+    // The window of the bisection after: the bracket and BRACKET either side.
+    let window = |t0: f64, t1: f64| (t1 - t0) + 2.0 * BRACKET;
+    while t1 - t0 > 2.0 * BRACKET {
+        // Another evaluation only while the bisection of the window it leaves at worst still
+        // fits the most evaluations; else that bisection takes over (counted).
+        if evaluations + 1 + guided_evaluations(window(t0, t1)) > MAX_EVALUATIONS {
             counts.fallbacks += 1;
-            return bisection(f, positive_at_0, |_| None, counts);
+            break;
         }
         let mut t = t1 - f1 * (t1 - t0) / (f1 - f0);
         if !(t > t0 && t < t1) {
             t = 0.5 * (t0 + t1);
         }
-        let v = f(t);
-        evaluations += 1;
-        if first(v) {
-            (t0, f0) = (t, v);
-            if kept == -1 {
-                f1 *= 0.5;
-            }
-            kept = -1;
+        let settled = (t - last).abs() < BRACKET;
+        last = t;
+        let points = if settled {
+            [Some(t - BRACKET), Some(t + BRACKET)]
         } else {
-            (t1, f1) = (t, v);
-            if kept == 1 {
-                f0 *= 0.5;
+            [Some(t), None]
+        };
+        for t in points.into_iter().flatten() {
+            if !(t > t0 && t < t1)
+                || evaluations + 1 + guided_evaluations(window(t0, t1)) > MAX_EVALUATIONS
+            {
+                continue;
             }
-            kept = 1;
+            let v = f(t);
+            evaluations += 1;
+            if first(v) {
+                (t0, f0) = (t, v);
+                if kept == -1 {
+                    f1 *= 0.5;
+                }
+                kept = -1;
+            } else {
+                (t1, f1) = (t, v);
+                if kept == 1 {
+                    f0 *= 0.5;
+                }
+                kept = 1;
+            }
         }
     }
     counts.evaluations += evaluations;

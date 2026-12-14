@@ -23,7 +23,7 @@
 
 use super::cut::Cut;
 use super::lattice::black;
-use super::{P3, face_key, min_dihedral, orient};
+use super::{Label, P3, face_key, min_dihedral, orient};
 use crate::MesherError;
 use crate::tetra::centroid;
 
@@ -55,8 +55,27 @@ fn inner(points: &Points, [a, b, c]: [u32; 3], d: P3) -> bool {
     orient([points.at(a), points.at(b), points.at(c), d]) > 0.0
 }
 
-/// A tetrahedron of the output with the label bits of its faces.
-pub(super) type Labelled = ([u32; 4], [u32; 4]);
+/// The tetrahedra of a pass's output with the label bits of their faces, apart, so that the
+/// tetrahedra can be renumbered in place.
+#[derive(Default)]
+pub(super) struct Output {
+    pub(super) tets: Vec<[u32; 4]>,
+    pub(super) labels: Vec<[Label; 4]>,
+}
+
+impl Output {
+    pub(super) fn with_capacity(n: usize) -> Output {
+        Output {
+            tets: Vec::with_capacity(n),
+            labels: Vec::with_capacity(n),
+        }
+    }
+
+    pub(super) fn push(&mut self, t: [u32; 4], l: [Label; 4]) {
+        self.tets.push(t);
+        self.labels.push(l);
+    }
+}
 
 /// Fills the tetrahedron `t` (positively oriented, with the signs `s`, a positive and a negative
 /// vertex at least, the labels `l`) with the stencil of its positive part (see the module), the
@@ -66,18 +85,18 @@ pub(super) type Labelled = ([u32; 4], [u32; 4]);
 pub(super) fn stencil(
     t: [u32; 4],
     s: [i8; 4],
-    l: [u32; 4],
-    label: u32,
+    l: [Label; 4],
+    label: Label,
     pristine: &[Option<[i64; 3]>],
     points: &mut Points,
-    out: &mut Vec<Labelled>,
+    out: &mut Output,
     steiner: &mut usize,
 ) -> Result<(), MesherError> {
     let nl = points.x.len() as u32;
     let cuts = points.cuts;
     // The labels of the faces, in the order of `faces` below (opposite t3, t2, t1, t0).
     let face_labels = [l[3], l[2], l[1], l[0]];
-    let mut labelled: Vec<([u32; 3], u32)> = Vec::new();
+    let mut labelled: Vec<([u32; 3], Label)> = Vec::new();
     let sign_of = |v: u32| s[t.iter().position(|&x| x == v).unwrap()];
     let cut = |a: u32, b: u32| -> u32 {
         let key = (a.min(b), a.max(b));
@@ -249,7 +268,7 @@ pub(super) fn stencil(
         }
     }
     // The labels of a new tetrahedron: those of the polytope's faces among its faces.
-    let label_of = |t: [u32; 4], labelled: &[([u32; 3], u32)]| {
+    let label_of = |t: [u32; 4], labelled: &[([u32; 3], Label)]| {
         [0, 1, 2, 3].map(|i| {
             let f = face_key(t, i);
             (labelled.iter())
@@ -257,7 +276,7 @@ pub(super) fn stencil(
                 .map_or(0, |&(_, l)| l)
         })
     };
-    let surface_triangles = |option: &[[u32; 3]]| -> Vec<([u32; 3], u32)> {
+    let surface_triangles = |option: &[[u32; 3]]| -> Vec<([u32; 3], Label)> {
         (option.iter())
             .map(|tri| {
                 let mut k = *tri;
@@ -270,7 +289,7 @@ pub(super) fn stencil(
         Some((_, cone, option)) => {
             labelled.extend(surface_triangles(&surface_options[option]));
             for c in cone {
-                out.push((c, label_of(c, &labelled)));
+                out.push(c, label_of(c, &labelled));
             }
         }
         None => {
@@ -294,7 +313,7 @@ pub(super) fn stencil(
                     )));
                 }
                 let t = [tri[0], tri[2], tri[1], id];
-                out.push((t, label_of(t, &labelled)));
+                out.push(t, label_of(t, &labelled));
             }
         }
     }

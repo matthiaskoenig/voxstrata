@@ -59,17 +59,23 @@ fn stuffing_tags_the_lobule() {
     }
     assert_eq!(quality.components, 1);
     assert!(quality.wall_deviation.unwrap() <= 1.0, "{quality:?}");
-    // The spacing of the surface accuracy: below the wall size.
+    // The spacing of the surface accuracy: below the wall size, and the face error within the
+    // domain's Hausdorff distance.
     assert!(report.h_um < spec.size.wall_um, "{report:?}");
+    assert!(
+        report.accuracy_met && report.face_error_um <= report.hausdorff_um,
+        "{report:?}"
+    );
     assert_eq!(report.bisection_fallbacks, 0, "{report:?}");
 
-    let (mesh, quality, _) = stuff_volume(
+    let (mesh, quality, report) = stuff_volume(
         &cylinder(true),
         &StuffOptions::for_domain(&cylinder(true)),
         &mut |_| {},
     )
     .unwrap();
     check_tags(&cylinder(true), &mesh);
+    assert!(report.accuracy_met, "{report:?}");
     assert_eq!(quality.components, 1);
     assert!(quality.wall_deviation.unwrap() <= 1.0, "{quality:?}");
     for f in faces_of(&mesh, "tube") {
@@ -134,16 +140,10 @@ fn stuffing_is_deterministic() {
     let (b, _, second) = stuff_volume(&domain, &options, &mut |_| {}).unwrap();
     assert_eq!(hash(&a), hash(&b));
     assert_eq!(a, b);
-    let counts = |r: &mesher::StuffReport| {
-        (
-            r.cut_points,
-            r.warped,
-            r.pinned,
-            r.absorbed,
-            r.to_crease,
-            r.steiner,
-            r.flat,
-        )
-    };
-    assert_eq!(counts(&first), counts(&second));
+    assert_eq!(first.steps.len(), second.steps.len());
+    let (mut first, mut second) = (first, second);
+    first.steps.clear();
+    second.steps.clear();
+    // Every count, the refused warps and the fallbacks to bisection among them.
+    assert_eq!(first, second);
 }

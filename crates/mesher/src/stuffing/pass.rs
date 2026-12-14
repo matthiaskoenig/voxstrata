@@ -25,8 +25,8 @@
 use super::crease::{self, Labels, Pinned};
 use super::cut::{Cut, CutCounts, CutFunction, CutMethod};
 use super::lattice::black;
-use super::stencil::{Labelled, Points, stencil};
-use super::{P3, StuffReport, Work, dist, orient};
+use super::stencil::{Output, Points, stencil};
+use super::{Label, P3, StuffReport, Work, dist, orient};
 use crate::MesherError;
 use crate::tetra::centroid;
 
@@ -42,10 +42,10 @@ pub(super) struct Pass<'a> {
     /// The function to cut.
     pub(super) g: &'a CutFunction<'a>,
     /// The label bit of the faces this pass makes.
-    pub(super) label: u32,
+    pub(super) label: Label,
     /// The functions of the earlier passes with their label bits. With none (the first pass) the
     /// vertices are not constrained.
-    pub(super) previous: &'a [(u32, &'a CutFunction<'a>)],
+    pub(super) previous: &'a [(Label, &'a CutFunction<'a>)],
     /// The z of the planes of the box, onto which cut points very near them are put.
     pub(super) planes: [f64; 2],
     /// The spacing of the lattice.
@@ -54,18 +54,26 @@ pub(super) struct Pass<'a> {
 }
 
 /// The edges of `tets` (vertices ascending), sorted, and the edges of each vertex: those of `v`
-/// are `incident[start[v]..start[v + 1]]` (indices into the edges).
-pub(super) fn edges(count: usize, tets: &[[u32; 4]]) -> (Vec<(u32, u32)>, Vec<usize>, Vec<u32>) {
-    let mut edges: Vec<(u32, u32)> = Vec::with_capacity(6 * tets.len());
-    for t in tets {
-        for a in 0..4 {
-            for b in a + 1..4 {
-                edges.push((t[a].min(t[b]), t[a].max(t[b])));
-            }
+/// are `incident[start[v]..start[v + 1]]` (indices into the edges). Built vertex by vertex from
+/// the tetrahedra around each (`star_start`, `stars`, see `crease::adjacency`), so that no list
+/// of every edge of every tetrahedron, six times the edges, is ever held.
+pub(super) fn edges(
+    tets: &[[u32; 4]],
+    star_start: &[usize],
+    stars: &[u32],
+) -> (Vec<(u32, u32)>, Vec<usize>, Vec<u32>) {
+    let count = star_start.len() - 1;
+    let mut edges: Vec<(u32, u32)> = Vec::new();
+    let mut higher: Vec<u32> = Vec::new();
+    for v in 0..count as u32 {
+        higher.clear();
+        for &i in &stars[star_start[v as usize]..star_start[v as usize + 1]] {
+            higher.extend(tets[i as usize].iter().copied().filter(|&w| w > v));
         }
+        higher.sort_unstable();
+        higher.dedup();
+        edges.extend(higher.iter().map(|&w| (v, w)));
     }
-    edges.sort_unstable();
-    edges.dedup();
     let mut start = vec![0usize; count + 1];
     for &(a, b) in &edges {
         start[a as usize + 1] += 1;
@@ -86,8 +94,10 @@ pub(super) fn edges(count: usize, tets: &[[u32; 4]]) -> (Vec<(u32, u32)>, Vec<us
 }
 
 /// Whether the vertex `q` at `y` (its value then zero) leaves every tetrahedron of `star`
-/// which the pass keeps (one with a positive vertex, or with every vertex on the surface)
-/// positively oriented, exactly.
+/// which the pass may keep (one with no negative vertex) positively oriented, exactly. One with
+/// a negative vertex may still lose it to a later warp or absorption and end with every vertex
+/// on the surface; [`fill`] then keeps it only if its centroid is inside, before it asks its
+/// orientation.
 fn keeps_star(
     q: u32,
     y: P3,
@@ -102,6 +112,48 @@ fn keeps_star(
         let dropped = v.iter().any(|&x| x < 0.0) && !v.iter().any(|&x| x > 0.0);
         dropped || orient(t.map(|w| if w == q { y } else { position[w as usize] })) < 0.0
     })
+}
+
+/// What the stencils do with a tetrahedron.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Fill {
+    /// Nothing of it is on the positive side: dropped.
+    Outside,
+    /// Every vertex on the surface and no volume: dropped, counted.
+    Flat,
+    /// No vertex on the negative side: kept whole.
+    Whole,
+    /// A vertex on either side: filled by `stencil`.
+    Cut,
+    /// Kept (in part or whole) but not positively oriented: an error.
+    Inverted,
+}
+
+/// What to do with a tetrahedron of the vertex signs `s` and the exact orientation `o`
+/// (`orient3d`, negative for a positive volume); `centroid_inside` tells whether its centroid
+/// lies on the positive side, asked only of one with every vertex on the surface. Whether it is
+/// kept is decided before its orientation is asked: a tetrahedron the pass drops may be
+/// inverted, since the warping checks only those it keeps.
+pub(super) fn fill(s: [i8; 4], o: f64, centroid_inside: impl FnOnce() -> bool) -> Fill {
+    let (positive, negative) = (s.contains(&1), s.contains(&-1));
+    if negative && !positive {
+        return Fill::Outside;
+    }
+    if !positive && !negative {
+        if o == 0.0 {
+            return Fill::Flat;
+        }
+        if !centroid_inside() {
+            return Fill::Outside;
+        }
+    }
+    if o >= 0.0 {
+        Fill::Inverted
+    } else if negative {
+        Fill::Cut
+    } else {
+        Fill::Whole
+    }
 }
 
 /// One stuffing pass of `work` (see the module).
@@ -140,9 +192,9 @@ pub(super) fn stuff_pass(
             x[0], x[1], x[2]
         )));
     }
-    let (edges, start, incident) = edges(count, &tets);
-    let incident_of = |q: u32| &incident[start[q as usize]..start[q as usize + 1]];
     let (tet_start, tets_of) = crease::adjacency(count, &tets);
+    let (edges, start, incident) = edges(&tets, &tet_start, &tets_of);
+    let incident_of = |q: u32| &incident[start[q as usize]..start[q as usize + 1]];
     let labels_at = Labels::new(count, &tets, &labels, !pass.previous.is_empty());
 
     // The cut points, in edge order.
@@ -271,49 +323,49 @@ pub(super) fn stuff_pass(
             0
         }
     };
-    let mut out: Vec<Labelled> = Vec::new();
+    // Mostly fewer than the input's: reserved so that it does not double past them.
+    let mut out = Output::with_capacity(tets.len());
     for (&t, &l) in tets.iter().zip(&labels) {
         let s = t.map(sign);
-        if s.contains(&-1) && !s.contains(&1) {
-            continue;
-        }
         let p = t.map(|v| position[v as usize]);
-        let o = orient(p);
-        if o == 0.0 && !s.contains(&1) {
-            // Flat on the surface: nothing of it is inside.
-            report.flat += 1;
-            continue;
-        }
-        if o >= 0.0 {
-            let c = centroid(p);
-            return Err(MesherError::InvalidMesh(format!(
-                "stuffing: warping inverted the tetrahedron at ({}, {}, {}) um (orient3d {o:e})",
-                c[0], c[1], c[2]
-            )));
-        }
-        if !s.contains(&-1) {
-            if s.contains(&1) || g.value(centroid(p)) > 0.0 {
-                out.push((t, l));
+        match fill(s, orient(p), || g.value(centroid(p)) > 0.0) {
+            Fill::Outside => {}
+            Fill::Flat => report.flat += 1,
+            Fill::Whole => out.push(t, l),
+            Fill::Cut => stencil(
+                t,
+                s,
+                l,
+                pass.label,
+                &pristine,
+                &mut points,
+                &mut out,
+                &mut report.steiner,
+            )?,
+            Fill::Inverted => {
+                let c = centroid(p);
+                return Err(MesherError::InvalidMesh(format!(
+                    "stuffing: the tetrahedron at ({}, {}, {}) um is not positively oriented \
+                     after the pass (orient3d {:e})",
+                    c[0],
+                    c[1],
+                    c[2],
+                    orient(p)
+                )));
             }
-            continue;
         }
-        stencil(
-            t,
-            s,
-            l,
-            pass.label,
-            &pristine,
-            &mut points,
-            &mut out,
-            &mut report.steiner,
-        )?;
     }
     let steiner = points.steiner;
+    // What the stencils needed goes before the output is renumbered, to keep the peak of the
+    // memory down (the lattice of the first pass is the largest mesh).
+    drop((
+        tets, labels, tets_of, tet_start, edges, start, incident, labels_at,
+    ));
 
     // Compact: the used points in id order.
     let total = count + cuts.len() + steiner.len();
     let mut index = vec![u32::MAX; total];
-    for (t, _) in &out {
+    for t in &out.tets {
         for &v in t {
             index[v as usize] = 0;
         }
@@ -335,13 +387,13 @@ pub(super) fn stuff_pass(
             }
         }
     }
+    for t in &mut out.tets {
+        *t = t.map(|v| index[v as usize]);
+    }
     Ok(Work {
         x,
         lattice,
-        tets: out
-            .iter()
-            .map(|(t, _)| t.map(|v| index[v as usize]))
-            .collect(),
-        labels: out.iter().map(|&(_, l)| l).collect(),
+        tets: out.tets,
+        labels: out.labels,
     })
 }

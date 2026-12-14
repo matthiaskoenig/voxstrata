@@ -7,7 +7,7 @@ use std::path::Path;
 use contracts::{LobuleSpec, MeshSource, Scene};
 use lobules::Lobules3d;
 
-use super::cut::{CutCounts, CutFunction, CutMethod};
+use super::cut::{CutCounts, CutFunction, CutMethod, bisection, guided_evaluations};
 use super::lattice::Lattice;
 use super::{P3, StuffOptions, dist, orient, pass, stuff_volume};
 use crate::{LevelSet, MeshTag, Surface, TetMesh, VolumeDomain, lobule_volume_domain};
@@ -22,7 +22,8 @@ fn lobule_spec() -> LobuleSpec {
     }
 }
 
-/// FNV-1a over the mesh: the bits of the coordinates, the tetrahedra, the faces and the tags.
+/// FNV-1a over the mesh: coordinates (bits), tetrahedra, faces, tags; the same as `hash` of
+/// `tests/common/mod.rs`, which a unit test cannot reach.
 fn hash(mesh: &TetMesh) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     let mut eat = |x: u64| {
@@ -31,17 +32,21 @@ fn hash(mesh: &TetMesh) -> u64 {
             h = h.wrapping_mul(0x100000001b3);
         }
     };
-    mesh.vertices
-        .iter()
-        .flatten()
-        .for_each(|c| eat(c.to_bits()));
-    mesh.tetrahedra
-        .iter()
-        .flatten()
-        .for_each(|&v| eat(v.into()));
-    for (f, &t) in mesh.faces.iter().zip(&mesh.face_tags) {
+    for v in &mesh.vertices {
+        v.iter().for_each(|c| eat(c.to_bits()));
+    }
+    for (t, &a) in mesh.tetrahedra.iter().zip(&mesh.tetrahedron_tags) {
+        t.iter().for_each(|&v| eat(v.into()));
+        eat(a.into());
+    }
+    for (f, &a) in mesh.faces.iter().zip(&mesh.face_tags) {
         f.iter().for_each(|&v| eat(v.into()));
-        eat(t.into());
+        eat(a.into());
+    }
+    for t in &mesh.tags {
+        t.name.bytes().for_each(|b| eat(b.into()));
+        eat(t.value as u64);
+        eat(t.dim.into());
     }
     h
 }
@@ -57,7 +62,8 @@ fn illinois_matches_bisection() {
     let lattice = Lattice::new(domain.bounds, 20.0).unwrap();
     let h = lattice.h;
     let work = lattice.work();
-    let (edges, _, _) = pass::edges(work.x.len(), &work.tets);
+    let (star_start, stars) = super::crease::adjacency(work.x.len(), &work.tets);
+    let (edges, _, _) = pass::edges(&work.tets, &star_start, &stars);
     let (mut illinois, mut bisection) = (CutCounts::default(), CutCounts::default());
     let (mut cut, mut same) = (0, 0);
     for level_set in &domain.level_sets {
@@ -190,16 +196,11 @@ fn check(domain: &VolumeDomain, mesh: &TetMesh, expected: &[&str]) {
     }
 }
 
-#[test]
-fn cut_through_a_lattice_vertex() {
-    // A plane on a layer of lattice corners (x = 50 at h = 10 from x = -10), the domain the
-    // part of a vertical cylinder of radius 35 beyond it, the plane cut first.
-    let bounds = [[0.0, 0.0, 0.0], [100.0, 100.0, 20.0]];
-    let lattice = Lattice::new(bounds, 10.0).unwrap();
-    assert_eq!(lattice.h, 10.0);
-    assert_eq!(lattice.position([12, 3, 4])[0], 50.0);
+/// The part of a vertical cylinder of radius 35 um around `x = y = 50` beyond the plane
+/// `x = 50`, 20 um high, the plane cut first: tagged `cut`, `wall` and `outer` (the planes).
+fn half_cylinder() -> VolumeDomain<'static> {
     let r = |x: P3| norm([x[0] - 50.0, x[1] - 50.0, 0.0]);
-    let half = VolumeDomain {
+    VolumeDomain {
         tags: vec![
             tag("tissue", 3),
             tag("cut", 2),
@@ -207,7 +208,7 @@ fn cut_through_a_lattice_vertex() {
             tag("outer", 2),
         ],
         volume_tag: 0,
-        bounds,
+        bounds: [[0.0, 0.0, 0.0], [100.0, 100.0, 20.0]],
         level_sets: vec![
             LevelSet {
                 value: Box::new(|x| x[0] - 50.0),
@@ -223,7 +224,16 @@ fn cut_through_a_lattice_vertex() {
         size: Box::new(|_| 10.0),
         surfaces: planes(3, 20.0),
         background_um: 10.0,
-    };
+    }
+}
+
+#[test]
+fn cut_through_a_lattice_vertex() {
+    // A plane on a layer of lattice corners (x = 50 at h = 10 from x = -10).
+    let lattice = Lattice::new(half_cylinder().bounds, 10.0).unwrap();
+    assert_eq!(lattice.h, 10.0);
+    assert_eq!(lattice.position([12, 3, 4])[0], 50.0);
+    let half = half_cylinder();
     let (mesh, quality, _) = stuff_volume(&half, &StuffOptions::new(10.0), &mut |_| {}).unwrap();
     check(&half, &mesh, &["cut", "wall", "outer"]);
     assert!(quality.wall_deviation.unwrap() <= 1.0, "{quality:?}");
@@ -266,31 +276,190 @@ fn cut_through_a_lattice_vertex() {
     }
 }
 
+/// The `.rs` files under `dir`, recursively, sorted.
+fn sources(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            out.extend(sources(&path));
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The uses of the floating-point function `name` in `line`: a method call `.name(` or a path
+/// `f64::name` / `f32::name` (called or passed), `name` a whole word.
+fn uses(line: &str, name: &str) -> bool {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    line.match_indices(name).any(|(at, _)| {
+        let before = &line[..at];
+        let after = line[at + name.len()..].trim_start();
+        let ends = !after.starts_with(word);
+        let method = before.ends_with('.') && after.starts_with('(');
+        let path = before.ends_with("f64::") || before.ends_with("f32::");
+        ends && (method || path)
+    })
+}
+
 #[test]
 fn uses_no_platform_transcendental() {
     // The platform's libm (glibc natively, wasi-libc in the browser build) rounds these
-    // differently; the stuffing takes the `libm` crate's or none. This file is left out: its
-    // test geometry decides nothing of a mesh.
-    let names = ["sin", "cos", "atan2", "tan", "exp", "ln", "powf", "hypot"];
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/stuffing");
-    let mut files: Vec<_> = std::fs::read_dir(&dir)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|e| e == "rs"))
+    // differently; the stuffing takes the `libm` crate's or none. Scanned: every file of the
+    // module but this one, whose test geometry decides nothing of a mesh, and `tetra.rs` up to
+    // its tests, for the dihedral angles the stuffing decides on.
+    let names = [
+        "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "asinh",
+        "acosh", "atanh", "sin_cos", "exp", "exp2", "exp_m1", "ln", "ln_1p", "log", "log2",
+        "log10", "powf", "powi", "cbrt", "hypot",
+    ];
+    assert!(uses("let a = x.asin();", "asin") && !uses("let a = x.asin();", "sin"));
+    assert!(uses("v.iter().map(f64::sin)", "sin") && uses("y.sin ()", "sin"));
+    assert!(!uses("libm::atan2(y, x)", "atan2") && !uses("log(&line)", "log"));
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files: Vec<(std::path::PathBuf, String)> = sources(&src.join("stuffing"))
+        .into_iter()
         .filter(|p| p.file_name().is_some_and(|n| n != "tests.rs"))
+        .map(|p| {
+            let source = std::fs::read_to_string(&p).unwrap();
+            (p, source)
+        })
         .collect();
-    files.sort();
-    assert_eq!(files.len(), 6, "{files:?}");
+    assert!(files.len() >= 6, "{files:?}");
+    let tetra = std::fs::read_to_string(src.join("tetra.rs")).unwrap();
+    let before_tests = tetra.split("#[cfg(test)]").next().unwrap().to_string();
+    assert!(before_tests.contains("fn dihedral_angles"));
+    files.push((src.join("tetra.rs"), before_tests));
     let mut found = Vec::new();
-    for file in &files {
-        let source = std::fs::read_to_string(file).unwrap();
+    for (file, source) in &files {
         for (i, line) in source.lines().enumerate() {
-            for name in names {
-                if line.contains(&format!(".{name}(")) || line.contains(&format!("f64::{name}(")) {
-                    found.push(format!("{}:{}: {}", file.display(), i + 1, line.trim()));
-                }
+            for name in names.iter().filter(|&&name| uses(line, name)) {
+                found.push(format!(
+                    "{}:{}: {name}: {}",
+                    file.display(),
+                    i + 1,
+                    line.trim()
+                ));
             }
         }
     }
     assert!(found.is_empty(), "{found:#?}");
+}
+
+#[test]
+fn a_slow_cut_falls_back_to_bisection_within_the_evaluations() {
+    // A level set which steps from 1 to -1e-12 along the edge: the secant lands next to the end
+    // of the tiny value each time, and the halvings of the other end take many steps to move
+    // it, so the Illinois method does not bracket the zero within the evaluations.
+    let step = |x: P3| if x[0] < 0.3 { 1.0 } else { -1e-12 };
+    let g = CutFunction::LevelSet(&step);
+    let ends = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
+    let mut counts = CutCounts::default();
+    let (t, _) = g.cut(
+        ends,
+        [1.0, -1e-12],
+        CutMethod::Illinois,
+        [-1.0, 1.0],
+        1.0,
+        &mut counts,
+    );
+    assert_eq!(counts.fallbacks, 1, "{counts:?}");
+    assert!(counts.evaluations <= 60, "{counts:?}");
+    let mut alone = CutCounts::default();
+    let (u, _) = g.cut(
+        ends,
+        [1.0, -1e-12],
+        CutMethod::Bisection,
+        [-1.0, 1.0],
+        1.0,
+        &mut alone,
+    );
+    assert_eq!(t.to_bits(), u.to_bits());
+    assert!((t - 0.3).abs() < 1e-13);
+}
+
+#[test]
+fn box_labels_are_the_faces_of_one_tetrahedron() {
+    // The labels from the lattice coordinates against the faces found once in a sort of all.
+    let lattice = Lattice::new([[0.0, 0.0, 0.0], [30.0, 20.0, 20.0]], 10.0).unwrap();
+    let work = lattice.work();
+    let mut faces: Vec<([u32; 3], usize, usize)> = Vec::new();
+    for (k, &t) in work.tets.iter().enumerate() {
+        for i in 0..4 {
+            faces.push((super::face_key(t, i), k, i));
+        }
+    }
+    faces.sort_unstable();
+    let mut on_box = 0;
+    for (j, f) in faces.iter().enumerate() {
+        let alone =
+            (j == 0 || faces[j - 1].0 != f.0) && (j + 1 == faces.len() || faces[j + 1].0 != f.0);
+        assert_eq!(work.labels[f.1][f.2] == super::BOX, alone, "{f:?}");
+        on_box += usize::from(alone);
+    }
+    assert!(on_box > 0);
+}
+
+#[test]
+fn a_lattice_over_the_most_points_is_refused() {
+    let domain = half_cylinder();
+    let e = stuff_volume(&domain, &StuffOptions::new(0.05), &mut |_| {}).unwrap_err();
+    let crate::MesherError::InvalidDomain(m) = &e else {
+        panic!("{e:?}")
+    };
+    assert!(
+        m.contains("stuffing lattice") && m.contains("more than"),
+        "{m}"
+    );
+}
+
+#[test]
+fn a_tetrahedron_is_kept_before_its_orientation_is_asked() {
+    use pass::{Fill, fill};
+    let never =
+        || -> bool { panic!("the centroid of a tetrahedron with a vertex off the surface") };
+    // On the surface, inverted by an earlier move but outside: dropped, not an error.
+    assert_eq!(fill([0; 4], 1.0, || false), Fill::Outside);
+    assert_eq!(fill([0; 4], 1.0, || true), Fill::Inverted);
+    assert_eq!(fill([0; 4], -1.0, || true), Fill::Whole);
+    assert_eq!(fill([0; 4], 0.0, never), Fill::Flat);
+    assert_eq!(fill([-1, 0, 0, 0], 1.0, never), Fill::Outside);
+    assert_eq!(fill([1, 0, 0, 0], -1.0, never), Fill::Whole);
+    assert_eq!(fill([1, -1, 0, 0], -1.0, never), Fill::Cut);
+    assert_eq!(fill([1, -1, 0, 0], 0.0, never), Fill::Inverted);
+}
+
+#[test]
+fn the_guided_bisection_stays_within_its_bound() {
+    // Zeros spread over the edge, windows of several widths around them: bisection evaluates no
+    // more midpoints inside a window than `guided_evaluations` allows.
+    assert_eq!(guided_evaluations(1.0), 44);
+    assert_eq!(guided_evaluations(1.0 / (1u64 << 34) as f64), 12);
+    for i in 1..2000 {
+        let r = (i as f64 * 0.618_033_988_749_894_9).fract();
+        for shift in [2, 10, 20, 34, 40] {
+            let w = 1.0 / (1u64 << shift) as f64;
+            let (lo, hi) = (r - 0.3 * w, r + 0.7 * w);
+            let mut counts = CutCounts::default();
+            let side = |t: f64| if t < r { 1.0 } else { -1.0 };
+            let known = |t: f64| {
+                if t < lo {
+                    Some(true)
+                } else if t > hi {
+                    Some(false)
+                } else {
+                    None
+                }
+            };
+            let t = bisection(&side, true, known, &mut counts);
+            assert!((t - r).abs() < 1e-13);
+            assert!(
+                counts.evaluations <= guided_evaluations(w),
+                "{r} {w}: {counts:?}"
+            );
+        }
+    }
 }

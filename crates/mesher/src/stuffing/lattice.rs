@@ -14,14 +14,30 @@
 //! The points are numbered in doubled integer coordinates, corners all even and centres all
 //! odd: the corners first, x fastest, then the centres.
 
-use super::{BOX, P3, Work, face_key};
+use super::{BOX, P3, Work};
 use crate::MesherError;
 
-/// The most points of a lattice: with its six tetrahedra per point and their labels about
-/// 3 GB, as many as the Mmg path allows its background grid. A finer lattice is an error of
-/// [`Lattice::new`], and [`StuffOptions::for_domain`](super::StuffOptions::for_domain) takes
-/// the finest spacing within it.
-pub(super) const MAX_LATTICE_POINTS: f64 = 1e7;
+/// The peak memory of [`stuff_volume`](super::stuff_volume) per lattice point (bytes), measured
+/// on hu-gpu (release build, `VmHWM`) as the slope between two lattices: 860 on a box the domain
+/// fills (1.0e6 and 3.1e6 points, 0.84 and 2.58 GB), 840 on the lobule (1.0e6 and 3.1e6 points);
+/// the first pass's lattice, its labels and its output are the largest part.
+pub(super) const BYTES_PER_POINT: f64 = 860.0;
+
+/// The peak memory a lattice may take (bytes): 8.6 GB natively; in the browser build (wasm32, at
+/// most 4 GiB of memory for everything) 3 GiB, so that a finer lattice is refused rather than
+/// ending the module out of memory.
+#[cfg(target_pointer_width = "64")]
+const PEAK_BYTES: f64 = 8.6e9;
+#[cfg(not(target_pointer_width = "64"))]
+const PEAK_BYTES: f64 = 3.0 * 1024.0 * 1024.0 * 1024.0;
+
+/// The most points of a lattice, `PEAK_BYTES / BYTES_PER_POINT`: 1e7 natively, 3.7e6 in the
+/// browser build. A finer lattice is an error of [`Lattice::new`]
+/// ([`MesherError::InvalidDomain`]), and
+/// [`StuffOptions::for_domain`](super::StuffOptions::for_domain) takes the finest spacing within
+/// it. Temporary: the sparse, block-wise lattice of phase 5 of our own mesher holds only the
+/// cells near the domain and replaces this cap.
+pub(super) const MAX_LATTICE_POINTS: f64 = PEAK_BYTES / BYTES_PER_POINT;
 
 /// The BCC lattice over a box.
 pub(super) struct Lattice {
@@ -186,27 +202,41 @@ impl Lattice {
     pub(super) fn work(&self) -> Work {
         let coords: Vec<[i64; 3]> = (0..self.len() as u32).map(|id| self.coords(id)).collect();
         let tets = self.tetrahedra();
-        let mut faces: Vec<([u32; 3], usize, usize)> = Vec::with_capacity(4 * tets.len());
-        for (k, t) in tets.iter().enumerate() {
-            for i in 0..4 {
-                faces.push((face_key(*t, i), k, i));
-            }
-        }
-        faces.sort_unstable();
-        let mut labels = vec![[0u32; 4]; tets.len()];
-        for (j, f) in faces.iter().enumerate() {
-            let alone = (j == 0 || faces[j - 1].0 != f.0)
-                && (j + 1 == faces.len() || faces[j + 1].0 != f.0);
-            if alone {
-                labels[f.1][f.2] = BOX;
-            }
-        }
+        let labels = (tets.iter())
+            .map(|t| {
+                let c = t.map(|v| coords[v as usize]);
+                std::array::from_fn(|i| {
+                    let mut others = (0..4).filter(|&j| j != i).map(|j| c[j]);
+                    let f = [0; 3].map(|_| others.next().unwrap());
+                    if self.on_boundary(f) { BOX } else { 0 }
+                })
+            })
+            .collect();
         Work {
             x: coords.iter().map(|&c| self.position(c)).collect(),
             lattice: coords.into_iter().map(Some).collect(),
             tets,
             labels,
         }
+    }
+
+    /// Whether the face of a tetrahedron with the vertices `f` (doubled coordinates) belongs to
+    /// no other tetrahedron of the lattice. A face of two centres and a corner lies between two
+    /// of the four tetrahedra around the black edge of the centres, always both there. A face of
+    /// a centre `c` and two corners, the ends of a cube edge, belongs to the two tetrahedra around
+    /// the black edges from `c` to its neighbours across the two faces of its cube through that
+    /// edge: the face is on the boundary if one of those centres is outside the lattice.
+    fn on_boundary(&self, f: [[i64; 3]; 3]) -> bool {
+        let centres: Vec<[i64; 3]> = f.iter().copied().filter(|c| c[0] & 1 == 1).collect();
+        let [c] = centres[..] else {
+            return false;
+        };
+        let [k1, k2] = [0, 1].map(|n| *f.iter().filter(|q| q[0] & 1 == 0).nth(n).unwrap());
+        (0..3).filter(|&a| k1[a] == k2[a]).any(|a| {
+            let mut neighbour = c;
+            neighbour[a] += 2 * (k1[a] - c[a]);
+            self.id(neighbour).is_none()
+        })
     }
 }
 
