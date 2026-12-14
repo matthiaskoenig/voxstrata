@@ -250,6 +250,10 @@ pub fn partition<const D: usize>(
     if parts > cells {
         return Err(PartitionError::TooManyParts { parts, cells });
     }
+    // One part holds every cell: no bisection and no refinement.
+    if parts == 1 {
+        return Ok(vec![0; cells]);
+    }
     // ceil(log2(parts)), at least 1 so that the division stays finite.
     let levels = parts.next_power_of_two().trailing_zeros().max(1);
     let limits = bisect::Limits {

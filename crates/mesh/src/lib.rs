@@ -556,11 +556,13 @@ fn read(petsc: &Petsc, comm: &Comm, path: &Path) -> petsc::Result<Dm> {
 /// (its other processes have no cells), and returns its type. Collective.
 ///
 /// If the option `-petscpartitioner_type` is set, PETSc's partitioner of that type, from the
-/// options. Else ours ([`PARTITIONER`]): process 0 partitions its cells ([`graph::coarse_graph`],
-/// [`partition::partition`] with [`partition::DEFAULT_BALANCE`]) into one part per process, and
-/// every process hands the partition to PETSc's shell partitioner (process 0 its cells grouped
-/// by their part, the others none). The shell path never reads the options, which would replace
-/// the partition (`-petscpartitioner_type`, `-petscpartitioner_shell_random`).
+/// options. Else ours ([`PARTITIONER`]); on one process there is nothing to distribute, so
+/// nothing is partitioned and only the name is returned. On more processes, process 0
+/// partitions its cells ([`graph::coarse_graph`], [`partition::partition`] with
+/// [`partition::DEFAULT_BALANCE`]) into one part per process, and every process hands the
+/// partition to PETSc's shell partitioner (process 0 its cells grouped by their part, the others
+/// none). The shell path never reads the options, which would replace the partition
+/// (`-petscpartitioner_type`, `-petscpartitioner_shell_random`).
 ///
 /// Errors (on every process, from process 0, before any other collective call):
 /// [`MeshError::Partition`] if our partitioner refuses the mesh, for example for more processes
@@ -575,6 +577,9 @@ fn select_partitioner(petsc: &Petsc, dm: &Dm, dim: usize) -> Result<String, Mesh
     }
     let comm = dm.comm();
     dm.set_up_local_coordinates()?;
+    if comm.size() == 1 {
+        return Ok(PARTITIONER.to_string());
+    }
     let mut parts = Vec::new();
     let mut found = None;
     if comm.rank() == 0 {

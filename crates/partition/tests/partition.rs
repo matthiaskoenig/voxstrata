@@ -165,6 +165,15 @@ fn one_part_is_all_zero() {
     let csr = Csr::from_edges(16, &edges).unwrap();
     let part = partition(&centroids, &csr, 1, DEFAULT_BALANCE).unwrap();
     assert_eq!(part, vec![0; 16]);
+    // Every cell in part 0 whatever the graph and the bound: one cell, cells without edges,
+    // the tightest balance.
+    let one = Csr::from_edges(1, &[]).unwrap();
+    assert_eq!(partition(&[[0.0, 0.0]], &one, 1, 1.0).unwrap(), vec![0]);
+    let islands = Csr::from_edges(16, &[]).unwrap();
+    assert_eq!(
+        partition(&centroids, &islands, 1, 1.0).unwrap(),
+        vec![0; 16]
+    );
 }
 
 #[test]
