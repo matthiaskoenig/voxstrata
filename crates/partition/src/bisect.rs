@@ -416,10 +416,11 @@ mod tests {
         assert!(n <= 2 * 64, "{n} vertices, floor 64");
     }
 
-    /// A pass of the 2-way refinement runs until no move is left: no stall ends it early. A
-    /// stall of `max(200, n / 10)` or `max(100, n / 20)` moves past the best cut (`n` the
-    /// vertices of the graph) cost the shipped 3D meshes 3 to 7.5 % of their halo (Task 4e of
-    /// the plan). Every pass of the first bisection of the 40 x 40 x 40 grid (every level of
+    /// Only a guard: it fails if a break or stall rule is added back into the pick loop of the
+    /// 2-way refinement, which now runs each pass until no move is left. Such a rule (a stall of
+    /// `max(200, n / 10)` or `max(100, n / 20)` moves past the best cut, `n` the vertices of the
+    /// graph) cost the shipped 3D meshes 3 to 7.5 % of their halo (Task 4e of the plan). It
+    /// checks that every pass of the first bisection of the 40 x 40 x 40 grid (every level of
     /// every try) ends with no move left.
     #[test]
     fn fm_pass_runs_to_its_end() {

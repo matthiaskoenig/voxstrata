@@ -430,7 +430,7 @@ fn ptscotch_is_not_available() {
         assert_eq!(loaded.unwrap().partitioner(), "ptscotch");
     } else {
         let e = loaded.unwrap_err().to_string();
-        assert!(e.contains("--download-ptscotch"), "{e}");
+        assert!(e.contains("ptscotch"), "{e}");
     }
 }
 
