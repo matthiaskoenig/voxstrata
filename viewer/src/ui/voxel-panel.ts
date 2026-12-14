@@ -267,27 +267,42 @@ function panelState(key: string, ctx: VoxelPanelContext) {
   const courseError = ref('')
   /** The values at each point (by `pinKey`) by time index, of `courseLevel`. */
   let samples = new Map<string, number[]>()
+  /** The points (by `pinKey`) whose values changed since their lines were made. */
+  const changed = new Set<string>()
   let coursing: AbortController | undefined
 
-  /** The lines as far as their times have arrived, and how many times every point has. */
+  /**
+   * The lines as far as their times have arrived (a line whose values did not change is the one
+   * before: its plot and its `data-values` stay as they are), and how many times every point has.
+   */
   function publishCourses(): void {
     const w = written.value
     const pins = ctx.pins.value
+    const before = courses.value
     const next: Record<string, CoursePoint[]> = {}
+    let same = Object.keys(before).length === pins.length
     let done = 0
     for (let k = 0; k < w; k++) {
       if (pins.every((p) => samples.get(pinKey(p))?.[k] !== undefined)) done++
     }
     for (const p of pins) {
-      const values = samples.get(pinKey(p)) ?? []
+      const pk = pinKey(p)
+      const shown = before[pk]
+      if (shown && !changed.has(pk)) {
+        next[pk] = shown
+        continue
+      }
+      same = false
+      const values = samples.get(pk) ?? []
       const line: CoursePoint[] = []
       for (let k = 0; k < w; k++) {
         const value = values[k]
         if (value !== undefined) line.push({ t: k, time: source.times[k] ?? 0, value })
       }
-      next[pinKey(p)] = line
+      next[pk] = line
     }
-    courses.value = next
+    changed.clear()
+    if (!same) courses.value = next
     courseProgress.value = coursing && done < w ? [done, w] : undefined
   }
   const publishSoon = throttle(publishCourses, COURSE_MS)
@@ -312,6 +327,7 @@ function panelState(key: string, ctx: VoxelPanelContext) {
     for (const p of pins) {
       const values = level === courseLevel.value ? samples.get(pinKey(p)) : undefined
       if (values) kept.set(pinKey(p), values)
+      else changed.add(pinKey(p))
     }
     samples = kept
     courseLevel.value = level
@@ -353,6 +369,7 @@ function panelState(key: string, ctx: VoxelPanelContext) {
             let line = samples.get(pk)
             if (!line) samples.set(pk, (line = []))
             line[k] = values[i] ?? NaN
+            changed.add(pk)
           })
           publishSoon()
         },

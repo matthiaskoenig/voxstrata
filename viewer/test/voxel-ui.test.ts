@@ -787,6 +787,7 @@ describe('the time courses of a voxel panel', () => {
       expect(named(reads)).toEqual(['0 0 0,0,0', '0 1 0,0,0', '0 2 0,0,0'])
       reads.length = 0
       calls.length = 0
+      const first = panel.courses['1@125,35,45']
       // the second point: its brick alone at every time; the first's line stays whole meanwhile
       pinned.value = [one, two]
       await nextTick()
@@ -797,7 +798,8 @@ describe('the time courses of a voxel panel', () => {
       })
       expect(named(reads)).toEqual(['0 0 1,0,0', '0 1 1,0,0', '0 2 1,0,0'])
       expect(calls).toEqual([{ points: [B], times: [0, 1, 2] }])
-      expect(line(panel, one)).toEqual(AT_A)
+      // the first's line not made anew while the second's grew: its plot and words stay
+      expect(panel.courses['1@125,35,45']).toBe(first)
       expect(panel.courseLevel).toBe(0)
     } finally {
       await close()

@@ -13,7 +13,7 @@ import type { PlotLane } from './course-plot'
 import CoursePlot from './CoursePlot.vue'
 import { displayUnits, formatWhere, type TimeUnit } from './format'
 import { pinStyle, type Ground, type Pin } from './pins'
-import type { CourseSeries } from './types'
+import type { CoursePoint, CourseSeries } from './types'
 
 const props = defineProps<{
   /** A lane per panel, in their order, each with a line per pinned point. */
@@ -49,6 +49,17 @@ const emit = defineEmits<{
 }>()
 const pinned = computed(() => props.pins.length > 0)
 
+/**
+ * The values of a line as its `data-values` say them, made once per line: a line which did not
+ * change is the same array (a voxel store's growing courses publish up to 10 times a second).
+ */
+const said = new WeakMap<readonly CoursePoint[], string>()
+function valuesOf(points: readonly CoursePoint[]): string {
+  let text = said.get(points)
+  if (text === undefined) said.set(points, (text = points.map((p) => String(p.value)).join(',')))
+  return text
+}
+
 /** The lanes of the plot: a line per point, once one is pinned. */
 const lanes = computed<PlotLane[]>(() =>
   pinned.value
@@ -63,7 +74,7 @@ const lanes = computed<PlotLane[]>(() =>
           name: `Point ${String(line.n)}`,
           data: {
             'data-pin': String(line.n),
-            'data-values': line.points.map((p) => String(p.value)).join(','),
+            'data-values': valuesOf(line.points),
           },
           points: line.points,
         })),
