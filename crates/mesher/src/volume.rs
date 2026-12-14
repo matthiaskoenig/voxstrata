@@ -458,7 +458,7 @@ pub fn generate_volume(
     match domain.mesher {
         VolumeMesher::Mmg => mmg_volume(domain, log),
         VolumeMesher::Stuffing => {
-            let (mesh, quality, _) = stuff_volume(domain, &StuffOptions::for_domain(domain), log)?;
+            let (mesh, quality, _) = stuff_volume(domain, &StuffOptions::for_domain(domain)?, log)?;
             Ok((mesh, quality))
         }
     }

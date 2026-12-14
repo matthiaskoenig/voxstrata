@@ -195,7 +195,7 @@ fn one(mesher: &str, path: &str) -> Result<(), String> {
     let (mesh, quality, stuffing) = match mesher {
         "own" => {
             domain.mesher = VolumeMesher::Stuffing;
-            let options = StuffOptions::for_domain(&domain);
+            let options = StuffOptions::for_domain(&domain).map_err(|e| e.to_string())?;
             let (mesh, quality, report) =
                 stuff_volume(&domain, &options, &mut |_| {}).map_err(|e| e.to_string())?;
             let stuffing = Stuffing {

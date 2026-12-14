@@ -49,8 +49,12 @@ fn generate_volume_runs_the_mesher_the_domain_names() {
     let domain = lobule_volume_domain(&lobules, &spec);
     let mut lines = Vec::new();
     let generated = generate_volume(&domain, &mut |line| lines.push(line.to_string())).unwrap();
-    let (mesh, quality, _) =
-        stuff_volume(&domain, &StuffOptions::for_domain(&domain), &mut |_| {}).unwrap();
+    let (mesh, quality, _) = stuff_volume(
+        &domain,
+        &StuffOptions::for_domain(&domain).unwrap(),
+        &mut |_| {},
+    )
+    .unwrap();
     assert!(generated.0 == mesh);
     assert_eq!(generated.1, quality);
     // The stuffing's own log: the lattice first.
@@ -83,7 +87,7 @@ fn stuffing_tags_the_lobule() {
     assert_eq!(spec.rings, 0);
     let lobules = Lobules3d::new(&spec).unwrap();
     let domain = lobule_volume_domain(&lobules, &spec);
-    let options = StuffOptions::for_domain(&domain);
+    let options = StuffOptions::for_domain(&domain).unwrap();
     let (mesh, quality, report) = stuff_volume(&domain, &options, &mut |_| {}).unwrap();
     check_tags(&domain, &mesh);
     for name in [&spec.centre.tag, &spec.corner.tag, &spec.outer_tag] {
@@ -102,7 +106,7 @@ fn stuffing_tags_the_lobule() {
 
     let (mesh, quality, report) = stuff_volume(
         &cylinder(true),
-        &StuffOptions::for_domain(&cylinder(true)),
+        &StuffOptions::for_domain(&cylinder(true)).unwrap(),
         &mut |_| {},
     )
     .unwrap();

@@ -614,3 +614,27 @@ fn a_face_warped_onto_the_surface_carries_the_pass_label() {
     check(&domain, &mesh, &["wall", "cut", "outer"]);
 }
 
+/// `StuffOptions::for_domain` checks the domain before it searches for a spacing: a box of no
+/// height is an error (it would search for a lattice of spacing 0 forever), and so is a box whose
+/// volume rounds to zero.
+#[test]
+fn for_domain_refuses_a_box_with_no_lattice() {
+    let mut flat = half_cylinder();
+    flat.bounds[1][2] = flat.bounds[0][2];
+    let e = StuffOptions::for_domain(&flat).unwrap_err();
+    assert!(
+        matches!(&e, crate::MesherError::InvalidDomain(m) if m.contains("are no box")),
+        "{e}"
+    );
+    // And through generate_volume, which takes the spacing from it.
+    let e = crate::generate_volume(&flat, &mut |_| {}).unwrap_err();
+    assert!(matches!(e, crate::MesherError::InvalidDomain(_)), "{e}");
+
+    let mut speck = half_cylinder();
+    speck.bounds = [[0.0; 3], [1e-110; 3]];
+    let e = StuffOptions::for_domain(&speck).unwrap_err();
+    assert!(
+        matches!(&e, crate::MesherError::InvalidDomain(m) if m.contains("holds no stuffing lattice")),
+        "{e}"
+    );
+}

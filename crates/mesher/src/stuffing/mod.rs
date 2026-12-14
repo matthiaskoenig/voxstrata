@@ -24,8 +24,9 @@
 //! strict tagging refuses. The result is tagged by the same `tag_faces` as Mmg's, with the same
 //! tolerances, and refused in more than one piece as there.
 //!
-//! The lattice is uniform: [`StuffOptions::for_domain`] takes the spacing which meets the
-//! domain's surface accuracy at its smallest size, so the interior is as fine as the walls.
+//! The lattice is uniform: [`StuffOptions::for_domain`] takes the spacing meant to meet the
+//! domain's surface accuracy at its smallest size (by an estimate, which
+//! [`StuffReport::accuracy_met`] checks on the mesh), so the interior is as fine as the walls.
 //! Grading (phase 4 of our own mesher) replaces it.
 //!
 //! Determinism: no hash map or set and no randomness; the edges, cut points and faces are sorted
@@ -52,16 +53,18 @@ use pass::{Pass, stuff_pass};
 
 type P3 = [f64; 3];
 
-/// The largest face error of the stuffing over the chord error `h^2 / (8 r)` of the lattice
-/// spacing `h` on a surface of radius `r`, as the isosurface stuffing spike (2026-12-13)
-/// measured it: the largest `|f|` at the centroid and the edge midpoints of every boundary face,
-/// `f` the domain's smallest level set and plane distance, against `hausdorff_um = s^2 / (8 r)`
-/// at the wall size `s` (the lobule domain sets it so with `r` the larger vessel radius). It
-/// was 1.28 on the scene `tiny` at `h = 10` (`s = 16`), 1.78 and 1.99 on `lobule` at `h = 15.8`
-/// and 20 (`s = 20`), 2.25 and 2.26 on `lobules7` at the same spacings, and 2.5 to 2.6 at
-/// `h = 25` (beyond the wall size, where the error grows faster than `h^2`); this is the largest
-/// at `h <= s`, rounded up. On `lobule` the spacing of [`StuffOptions::for_domain`] is then
-/// 13.04 um, with a face error of 1.43 um against its `hausdorff_um` of 1.67 um.
+/// An estimate of the face error of the stuffing over the chord error `h^2 / (8 r)` of the
+/// lattice spacing `h` on a surface of radius `r`, from the lobule meshes of the isosurface
+/// stuffing spike (2026-12-13): the largest `|f|` at the centroid and the edge midpoints of every
+/// boundary face, `f` the domain's smallest level set and plane distance, against
+/// `hausdorff_um = s^2 / (8 r)` at the wall size `s` (the lobule domain sets it so with `r` the
+/// larger vessel radius). The spike measured 1.28 on the scene `tiny` at `h = 10` (`s = 16`),
+/// 1.78 and 1.99 on `lobule` at `h = 15.8` and 20 (`s = 20`), 2.25 and 2.26 on `lobules7` at the
+/// same spacings, and 2.5 to 2.6 at `h = 25`. It is not a bound: on `lobules7` at the spacing
+/// 13.04 um which [`StuffOptions::for_domain`] takes from it, the factor is 2.9 (a face error of
+/// 2.08 um against the `hausdorff_um` of 1.67 um; `docs/results/2026-12-14-own-mesher-3d-core.md`),
+/// while on `lobule` at the same spacing the face error of 1.43 um meets it.
+/// [`StuffReport::accuracy_met`] says for each mesh whether the estimate held.
 const FACE_ERROR_OVER_CHORD: f64 = 2.3;
 
 /// The label bits of a face: one per surface it was cut by (see [`Work::labels`]).
@@ -97,16 +100,19 @@ impl StuffOptions {
         }
     }
 
-    /// The spacing which meets the surface accuracy of `domain`: a face error at most its
-    /// `hausdorff_um`, the bound of Mmg's cut, where the lattice allows.
+    /// The spacing meant to meet the surface accuracy of `domain`, a face error at most its
+    /// `hausdorff_um` (the bound of Mmg's cut), by an estimate which does not always hold.
     ///
     /// The stuffing's boundary vertices lie on the zero set, so its face error is the chord
-    /// error of its boundary faces, measured at about 2.3 times `h^2 / (8 r)` for the spacing
-    /// `h` on a surface of radius `r` (the spike's lobule meshes). A domain sets `hausdorff_um`
-    /// as Mmg's chord bound `s^2 / (8 r)` at the size `s` of its walls (the lobule and the vessel
-    /// domains both do). The face error is at most that for `h <= s / sqrt(2.3)`, about
-    /// `0.66 s`, whatever `r` is: the spacing is the smallest size of the size field over the
-    /// lattice divided by `sqrt(2.3)`.
+    /// error of its boundary faces, estimated at 2.3 times `h^2 / (8 r)` for the spacing `h` on a
+    /// surface of radius `r` ([`FACE_ERROR_OVER_CHORD`], from the spike's lobule meshes). A
+    /// domain sets `hausdorff_um` as Mmg's chord bound `s^2 / (8 r)` at the size `s` of its walls
+    /// (the lobule and the vessel domains both do). By the estimate the face error is at most
+    /// that for `h <= s / sqrt(2.3)`, about `0.66 s`, whatever `r` is: the spacing is the
+    /// smallest size of the size field over the lattice divided by `sqrt(2.3)`. Where the factor
+    /// is larger the accuracy is not met (on `lobules7` it is 2.9);
+    /// [`StuffReport::accuracy_met`] says so, from the face error measured on the mesh. Meeting
+    /// it everywhere is grading's work (phase 4).
     ///
     /// The smallest size is the minimum of `domain.size` at the corners of the lattice inside
     /// the box, at the spacing being chosen: starting from one cell over the box, the spacing
@@ -114,16 +120,27 @@ impl StuffOptions {
     /// size field narrower than the lattice resolves is not seen. Sizes which are not finite and
     /// positive are left out. Where that spacing would give a lattice of more than the most
     /// points `stuff_volume` takes, it is the finest within them, and the accuracy may not be
-    /// met: [`StuffReport::accuracy_met`] says so, from the face error measured on the mesh.
+    /// met either.
     ///
     /// Phase 4 of our own mesher replaces this with grading.
-    pub fn for_domain(domain: &VolumeDomain) -> StuffOptions {
+    ///
+    /// Errors: [`MesherError::InvalidDomain`] for a domain whose parameters do not fit (as
+    /// [`stuff_volume`] checks them), its box among them, or a box too small to hold a lattice.
+    pub fn for_domain(domain: &VolumeDomain) -> Result<StuffOptions, MesherError> {
+        domain.check()?;
         let [lo, hi] = domain.bounds;
         let largest = (0..3).map(|a| hi[a] - lo[a]).fold(0.0, f64::max);
         // The finest spacing within the most points: from the cube root of the volume per point
         // (two per cube), widened until the lattice with its margins fits.
         let volume: f64 = (0..3).map(|a| hi[a] - lo[a]).product();
         let mut finest = libm::cbrt(2.0 * volume / lattice::MAX_LATTICE_POINTS);
+        if !(finest.is_finite() && finest > 0.0) {
+            return Err(MesherError::InvalidDomain(format!(
+                "the box {:?} holds no stuffing lattice: its volume {volume:e} um^3 gives the \
+                 spacing {finest:e} um",
+                domain.bounds
+            )));
+        }
         while lattice::points(domain.bounds, finest) > lattice::MAX_LATTICE_POINTS {
             finest *= 1.01;
         }
@@ -135,7 +152,7 @@ impl StuffOptions {
             }
             h = next;
         }
-        StuffOptions::new(h)
+        Ok(StuffOptions::new(h))
     }
 }
 
