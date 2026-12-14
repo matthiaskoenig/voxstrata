@@ -2,10 +2,10 @@ use std::path::{Path, PathBuf};
 
 use contracts::{
     AxialSpec, Bile, Coefficient, Condition, ContractError, Inflow, MeshSource, MesherKind,
-    MriProtocol, Phase, Polygons, Precision, ResultMeta, Scene, Study, Table, TerminalKind,
-    VesselSize, VesselSpec, VoxelOptions, VoxelSpec, VoxelTerminals, check_fem, check_maps,
-    check_voxels, grid_dims, isotropic_study, level_dims, lobule_voxel_study, runs_on_voxels,
-    voxel_field,
+    MesherUsed, MriProtocol, Phase, Polygons, Precision, ResultMeta, Scene, Study, Table,
+    TerminalKind, VesselSize, VesselSpec, VoxelOptions, VoxelSpec, VoxelTerminals, check_fem,
+    check_maps, check_voxels, grid_dims, isotropic_study, level_dims, lobule_voxel_study,
+    runs_on_voxels, voxel_field,
 };
 
 fn data(name: &str) -> PathBuf {
@@ -2404,7 +2404,7 @@ fn mmg_in_a_2d_scene_is_refused() {
 }
 
 /// The schemas of `summary.json` and of the run information have the mesh of the run: the mesher
-/// which made it, required.
+/// which made it, required, one of the four values.
 #[test]
 fn summary_schema_covers_mesh() {
     for schema in [contracts::schema_summary(), contracts::schema_run()] {
@@ -2418,6 +2418,29 @@ fn summary_schema_covers_mesh() {
         let mesh = &schema["$defs"]["MeshSummary"];
         assert_eq!(mesh["required"], serde_json::json!(["mesher"]), "{mesh}");
         assert_eq!(mesh["additionalProperties"], false, "{mesh}");
+        let values: Vec<&str> = (schema["$defs"]["MesherUsed"]["oneOf"].as_array())
+            .unwrap()
+            .iter()
+            .map(|v| v["const"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            values,
+            [
+                "mmg",
+                "voxstrata-stuffing",
+                "voxstrata-delaunay",
+                "external"
+            ]
+        );
+    }
+    // The name of each value is its JSON.
+    for mesher in [
+        MesherUsed::Mmg,
+        MesherUsed::VoxstrataStuffing,
+        MesherUsed::VoxstrataDelaunay,
+        MesherUsed::External,
+    ] {
+        assert_eq!(serde_json::to_value(mesher).unwrap(), mesher.name());
     }
 }
 
@@ -3449,6 +3472,7 @@ fn the_spt_lobule_study_maps_with_its_differences_listed() {
     assert!(
         mesh.fem.contains("5 um")
             && mesh.fem.contains("20 um")
+            && mesh.fem.contains("by voxstrata's own Delaunay refinement")
             && mesh.fem.contains("1 uniform refinement"),
         "{mesh:?}"
     );

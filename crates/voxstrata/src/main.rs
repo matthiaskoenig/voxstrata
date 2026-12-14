@@ -81,7 +81,9 @@ Output files in DIR, of a 2D scene (triangles) or a 3D scene (tetrahedra):
   faces.vtu     for ParaView: the tagged edges (2D, lines) or faces (3D, triangles) on the points
                 of the mesh, one cell array per edge or face tag, named after it, with the value
                 of the tag in its cells and NaN elsewhere (ASCII)
-  quality.json  2D: the numbers of triangles and vertices, the smallest angle (min_angle_deg),
+  quality.json  the mesher which made the mesh (mesher: mmg, voxstrata-stuffing,
+                voxstrata-delaunay, or external for a gmsh mesh). 2D: the numbers of triangles
+                and vertices, the smallest angle (min_angle_deg),
                 the smallest and mean SICN. 3D: the numbers of tetrahedra and vertices, the
                 smallest and largest dihedral angle (min_dihedral_deg, max_dihedral_deg), the
                 centroid of the tetrahedron of the smallest (min_dihedral_at), the share of the
@@ -89,11 +91,17 @@ Output files in DIR, of a 2D scene (triangles) or a 3D scene (tetrahedra):
                 (components) and for generated lobules the largest distance of a wall vertex
                 from its surface against the tolerance (wall_deviation). For a generated mesh
                 the smallest and largest ratio of an edge length to the size field (edge_ratio)
-The quality is also printed in one line; for 3D lobules after a line per step of the mesher
-(background box, adaptation, each cut, tagging, quality) with its counts and seconds.
+The quality is also printed in one line, after a line naming the mesher (mesh: mesher <name>);
+for 3D lobules after a line per step of the mesher (with Mmg the background box, adaptation,
+each cut, tagging, quality; with our own stuffing the lattice, each cut, tagging, quality) with
+its counts and seconds.
 
 A gmsh mesh is read and converted; tagged polygons and lobules are meshed (the mesh a run
-makes of the scene, before the refinements of the study). Runs on one process.";
+makes of the scene, before the refinements of the study). Runs on one process.
+
+The volume mesher of a 3D scene is mesh.mesher of the scene (mmg, the default, or own, our
+isosurface stuffing); $VOXSTRATA_MESHER (own or mmg) overrides it. Any other value of
+$VOXSTRATA_MESHER is an error, whatever the scene; a 2D or a gmsh scene ignores a valid one.";
 
 #[derive(Debug, Args)]
 struct MeshArgs {
@@ -190,6 +198,11 @@ both cached in $SBMLSIM_C_CACHE (default: $XDG_CACHE_HOME/sbmlsim/c or ~/.cache/
 the voxel engine on a GPU with NVRTC, the model and its coupling in one program, its PTX cached
 in $XDG_CACHE_HOME/voxstrata/nvrtc (or ~/.cache/voxstrata/nvrtc) as the engine's other kernels.
 
+The volume mesher of a 3D scene the run meshes is mesh.mesher of the scene (mmg, the default, or
+own, our isosurface stuffing); $VOXSTRATA_MESHER (own or mmg) overrides it. Any other value of
+$VOXSTRATA_MESHER is an error of every run, whatever the engine and the scene; a valid one
+applies to a 3D scene the run meshes alone. summary.json names the mesher which ran (mesh).
+
 PETSc options after '--' go to PETSc's options database. The solvers of a field take the
 prefix '<field id>_', for example '-oxygen_ksp_monitor' (residuals of the linear solves of the
 field 'oxygen'), '-oxygen_ts_monitor' (its time steps) or '-oxygen_ksp_rtol 1e-8'. Precedence,
@@ -271,6 +284,13 @@ fn main() -> ExitCode {
     };
     match cli.command {
         Command::Run(args) => {
+            // Checked first, whatever runs the study: a value which names no mesher is an error
+            // of every run, not only of one which meshes a volume (the finite elements read it
+            // again where they mesh, `run::run_with_outputs`).
+            if let Err(e) = run::volume_mesher_env() {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
             let on_voxels = contracts::runs_on_voxels(&args.study);
             match engine_of(args.engine, args.voxel_um, on_voxels) {
                 Ok(Engine::Fem) => run_command(&args, started),
@@ -337,6 +357,13 @@ fn engine_of(
 }
 
 fn mesh(args: &MeshArgs) -> ExitCode {
+    let volume_mesher = match run::volume_mesher_env() {
+        Ok(mesher) => mesher,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     let petsc = match Petsc::init(&[]) {
         Ok(petsc) => petsc,
         Err(e) => {
@@ -355,7 +382,7 @@ fn mesh(args: &MeshArgs) -> ExitCode {
         }
         return ExitCode::FAILURE;
     }
-    match mesh_command::mesh(&petsc, &args.scene, &args.out) {
+    match mesh_command::mesh(&petsc, &args.scene, &args.out, volume_mesher) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {}", simulation::causes(&e));

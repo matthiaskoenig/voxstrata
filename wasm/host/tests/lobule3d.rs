@@ -152,6 +152,8 @@ fn lobule_3d_runs_in_the_browser_build() {
         assert_eq!(wasm.meta[key], native.meta[key], "meta.{key}");
     }
     assert_eq!(wasm.meta["dimension"], json!(3));
+    // The mesh of the inputs was made outside the run.
+    assert_eq!(wasm.summary["mesh"], json!({"mesher": "external"}));
     assert_eq!(wasm.meta["complete"], json!(true));
     assert_eq!(wasm.mesh.dimension, 3);
     let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
@@ -179,6 +181,10 @@ fn lobule_3d_runs_in_the_browser_build() {
         own.create_seconds
     );
     assert_eq!(own.quality, read_json(&dir.join("mesh/quality.json")));
+    // Mmg made it, in the summary and in the quality: the scene names no mesher, and the browser
+    // build has no environment to name one.
+    assert_eq!(own.summary["mesh"], json!({"mesher": "mmg"}));
+    assert_eq!(own.quality["mesher"], json!("mmg"));
     assert!(
         own.log.contains("mesh: "),
         "the quality line is logged: {}",

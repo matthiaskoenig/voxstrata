@@ -1094,8 +1094,7 @@
       "description": "The mesh of the run (see the module documentation).",
       "properties": {
         "mesher": {
-          "description": "The mesher which made the mesh: `mmg` or `voxstrata-stuffing` in 3D, `voxstrata-delaunay`\nin 2D, `none` for a mesh read or given.",
-          "type": "string"
+          "$ref": "#/$defs/MesherUsed"
         }
       },
       "required": [
@@ -1114,6 +1113,31 @@
         {
           "const": "own",
           "description": "voxstrata's own mesher: isosurface stuffing in 3D, Delaunay refinement in 2D.",
+          "type": "string"
+        }
+      ]
+    },
+    "MesherUsed": {
+      "description": "The mesher which made the mesh of a run.",
+      "oneOf": [
+        {
+          "const": "mmg",
+          "description": "Mmg's level-set mode, for a 3D scene.",
+          "type": "string"
+        },
+        {
+          "const": "voxstrata-stuffing",
+          "description": "voxstrata's own isosurface stuffing, for a 3D scene.",
+          "type": "string"
+        },
+        {
+          "const": "voxstrata-delaunay",
+          "description": "voxstrata's own Delaunay refinement, for a 2D scene.",
+          "type": "string"
+        },
+        {
+          "const": "external",
+          "description": "None in the run: the mesh was made outside it (a gmsh file, or a mesh given to the live\nAPI).",
           "type": "string"
         }
       ]

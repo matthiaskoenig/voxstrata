@@ -201,8 +201,10 @@ export interface Simulation {
    * `output`. `threads` is the count of the threads of the run and where it came from (`default`
    * in the browser: one). `partition` is the partitioner of the mesh and the imbalance of its
    * processes (in the browser one process: `simple`, imbalances 1). `mesh.mesher` is the mesher
-   * which made the mesh (in the browser, which runs 2D scenes: `voxstrata-delaunay` for a
-   * generated mesh, `none` for a mesh given in `CreateOptions.mesh`).
+   * which made the mesh: for a 3D scene `mmg`, or `voxstrata-stuffing` where the scene's
+   * `mesh.mesher` is `own` (the scene alone chooses in the browser: `VOXSTRATA_MESHER` has no
+   * effect there, the module gets no environment); `voxstrata-delaunay` for a 2D scene;
+   * `external` for a mesh given in `CreateOptions.mesh`.
    */
   summary(): {
     phases: Record<SimulationPhase, number>;
@@ -211,7 +213,7 @@ export interface Simulation {
       partitioner: string;
       imbalance: { owned_vertices: number | null; halo: number | null };
     };
-    mesh: { mesher: "mmg" | "voxstrata-stuffing" | "voxstrata-delaunay" | "none" };
+    mesh: { mesher: "mmg" | "voxstrata-stuffing" | "voxstrata-delaunay" | "external" };
     [key: string]: unknown;
   };
   /**
@@ -219,7 +221,10 @@ export interface Simulation {
    * since a wasm memory never shrinks; at most `CreateOptions.memory.maximumPages` pages.
    */
   readonly memoryBytes: number;
-  /** The quality report of a generated mesh, `null` for a loaded mesh. */
+  /**
+   * The quality report of a generated mesh, `null` for a loaded mesh: `quality.json` of
+   * `voxstrata mesh`, its `mesher` the mesher which made it (as `summary().mesh.mesher`).
+   */
   meshQuality(): object | null;
   /**
    * The steady perfusion, `null` without one. Like `mesh`, the simulation's own arrays, the same

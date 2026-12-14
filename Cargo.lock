@@ -1445,6 +1445,7 @@ dependencies = [
  "lobules",
  "mesher",
  "petsc",
+ "serde",
  "test-support",
  "thiserror",
  "vessels",

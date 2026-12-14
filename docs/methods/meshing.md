@@ -279,6 +279,13 @@ The run records the mesher which ran in `summary.json` and the run information (
 `mmg` or `voxstrata-stuffing`; `voxstrata-delaunay` for a 2D scene, which our own Delaunay
 refinement always meshes).
 
+The stuffing is not yet validated on the vessel domains ([Vessel trees](#vessel-trees)), though
+a `vessels` source takes `"mesher": "own"` too: its uniform lattice is as fine everywhere as the
+thinnest wall needs, which at the sizes of a vessel block runs into the most points of a lattice,
+where the face error the log reports may miss the accuracy. Grading (phase 4 of our own mesher)
+and the vessel acceptance of phase 5 are where it is validated there; until then Mmg is the mesher
+of vessel trees.
+
 ### Tags and `tol`
 
 `centre.tag` and `corner.tag` are the face tags of the vessel walls, `outer_tag` that of the lateral

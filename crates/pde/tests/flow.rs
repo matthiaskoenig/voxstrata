@@ -1693,7 +1693,7 @@ fn flow_on_the_small_lobule_3d() {
     maps.insert_vertices(VertexMap::new(&spec.zonation.map, move |x| {
         lobules.position([x[0], x[1], x[2]])
     }));
-    let mesh = Mesh::load(&p, &scene, 0, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(&p, &scene, 0, None, &mut |_| {}).unwrap();
     let perfusion = study.perfusion.unwrap();
     let flow = Flow::solve(&mesh, &perfusion, &maps, &ceed(), "").unwrap();
     let cells = p

@@ -38,7 +38,7 @@ fn scene(file: &str, dimension: u8) -> Scene {
 }
 
 fn load(p: &Petsc, file: &str, refinements: u32) -> Mesh {
-    Mesh::load(p, &scene(file, 2), refinements, &mut |_| {}).unwrap()
+    Mesh::load(p, &scene(file, 2), refinements, None, &mut |_| {}).unwrap()
 }
 
 fn ceed() -> Ceed {
@@ -711,7 +711,7 @@ fn degree_other_than_one_is_unsupported() {
 #[test]
 fn unit_tetrahedron_discretizes() {
     let p = Petsc::init(&[]).unwrap();
-    let mesh = Mesh::load(&p, &scene("unit_tetrahedron.msh", 3), 0, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(&p, &scene("unit_tetrahedron.msh", 3), 0, None, &mut |_| {}).unwrap();
     let disc = Discretization::new(&mesh, 0, &ceed(), 1).unwrap();
     assert_eq!(disc.dimension(), 3);
     let volume = p

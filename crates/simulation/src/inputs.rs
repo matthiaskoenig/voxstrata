@@ -7,7 +7,7 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow, ensure};
 #[cfg(not(feature = "native"))]
 use cells::KernelLayout;
-use contracts::{Scene, Study, check_cells, check_fem, check_maps};
+use contracts::{MesherKind, Scene, Study, check_cells, check_fem, check_maps};
 use mesher::GeneratedMesh;
 
 use crate::OnEveryProcess;
@@ -35,6 +35,10 @@ pub struct Inputs {
     /// `lobules` source, which is computed from the lobules at the vertices of this mesh. Only
     /// process 0's mesh is used.
     pub mesh: Option<GeneratedMesh>,
+    /// The volume mesher of a 3D scene the run meshes, over the one the scene names
+    /// (`VOXSTRATA_MESHER` of `voxstrata run`); `None`: the scene's. A 2D scene, a gmsh mesh and
+    /// [`Inputs::mesh`] ignore it.
+    pub volume_mesher: Option<MesherKind>,
 }
 
 impl Inputs {
@@ -70,6 +74,7 @@ impl Inputs {
             scene,
             model_sbml,
             mesh: None,
+            volume_mesher: None,
         })
     }
 

@@ -51,8 +51,9 @@
 //!   the `k` totals of `totals` in its order, all of them in one call, NaN for the output times
 //!   not reached); and as JSON `meta` (the `ResultMeta`: `written` the output times
 //!   reached, `complete` after the last; it names the groups there as the store does),
-//!   `summary` (`summary.json` of `voxstrata run`), `quality` (of a generated mesh, `null` for a
-//!   mesh of the inputs), `vessels` (`{"trees": [...]}`, the attributes of the group),
+//!   `summary` (`summary.json` of `voxstrata run`), `quality` (of a generated mesh with the mesher
+//!   which made it, `quality.json` of `voxstrata mesh`; `null` for a mesh of the inputs),
+//!   `vessels` (`{"trees": [...]}`, the attributes of the group),
 //!   `properties` and `totals` (`[{name, units, description}]`, the properties with `location`,
 //!   in the order of the store) and `run` (the run information, `contracts::RunInfo`, its phases
 //!   final after the last output); and as UTF-8 text `log`, what the simulation reported (the
@@ -95,7 +96,8 @@ use std::time::Instant;
 use anyhow::{Context, Result, anyhow, bail};
 use cells::KernelLayout;
 use contracts::{MeshSource, Scene, Study};
-use mesher::{GeneratedMesh, MeshQuality};
+use mesh::QualityReport;
+use mesher::GeneratedMesh;
 use petsc::Petsc;
 use serde_json::Value;
 use simulation::{FlowData, Inputs, ResultLayout, Simulation, Threads, VesselData, causes};
@@ -107,7 +109,7 @@ const STUDY: &str = "study.json";
 struct Run {
     simulation: Simulation<'static>,
     layout: ResultLayout,
-    quality: Option<MeshQuality>,
+    quality: Option<QualityReport>,
     log: String,
 }
 
@@ -171,6 +173,8 @@ impl State {
             scene,
             kernel,
             mesh,
+            // The browser build has no environment: the scene alone chooses the mesher.
+            volume_mesher: None,
         };
         let mut log = String::new();
         // The default: one thread, wasm32-wasip1 has no others.
@@ -182,7 +186,7 @@ impl State {
         simulation.check_result_options()?;
         let layout =
             ResultLayout::new(&simulation, Path::new(STUDY))?.expect("one process, process 0");
-        let quality = simulation.mesh().generated().map(|(_, q)| q.clone());
+        let quality = simulation.mesh().quality_report();
         let handle = i32::try_from(self.runs.len()).context("too many simulations")?;
         self.runs.push(Some(Run {
             simulation,

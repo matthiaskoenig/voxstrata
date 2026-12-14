@@ -16,6 +16,7 @@ contracts = { path = "../contracts" }
 lobules = { path = "../lobules" }
 mesher = { path = "../mesher" }
 petsc = { path = "../petsc" }
+serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 vessels = { path = "../vessels", optional = true }
 

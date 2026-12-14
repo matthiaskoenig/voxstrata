@@ -561,7 +561,7 @@ where it applies:
 | Key | The finite elements | The voxel engine |
 | --- | --- | --- |
 | `perfusion` | anisotropic, `k_along` along the gradient of `direction.map`, `k_across` across it (the demo's 0.0156 and 0.0175 um^2, 11 % apart) | isotropic, `k_across` in every direction: a tensor on a voxel grid needs a wider stencil, whose face flows no longer follow one pressure order, which the upwind sweep relies on |
-| `mesh` | triangles (tetrahedra in 3D) of `size.wall_um` at the vein walls to `size.interior_um` inside, `mesh.refinements` uniform refinements | a uniform grid of `voxel_um`, one voxel thick in 2D, each voxel with its tissue fraction |
+| `mesh` | triangles (tetrahedra in 3D) of `size.wall_um` at the vein walls to `size.interior_um` inside, by the mesher of the scene (in 2D voxstrata's own Delaunay refinement; in 3D Mmg, or voxstrata's own isosurface stuffing for `mesh.mesher` `own`), `mesh.refinements` uniform refinements | a uniform grid of `voxel_um`, one voxel thick in 2D, each voxel with its tissue fraction |
 | `cells.solver` | `batched` (RODAS4 per cell in one kernel) or `engine` (sbmlsim-core per cell) | Rodas3 per tissue voxel |
 | `cells.outputs` | the model's outputs per cell | none: the cells' species states and totals |
 | `solver` | `linear_rtol` (and the PETSc options), in double | its own (`contracts::PERFUSION_RTOL`, `DIFFUSION_RTOL_DOUBLE`, `DIFFUSION_RTOL_SINGLE`): the perfusion to a relative residual of 1e-10, each step's diffusion to 1e-12 in double and 1e-6 in single; on a GPU in the mapped `voxel.precision` (the CPU computes in double) |
@@ -975,7 +975,7 @@ change with voxstrata, contracts, schema, these docs and its readers together.
   another some. The values of a run depend on the partition, so on the number of processes.
 - `mesh.mesher`: the mesher which made the mesh of the run: `mmg` or `voxstrata-stuffing` for a
   3D scene (its `mesh.mesher`, with `VOXSTRATA_MESHER` over it), `voxstrata-delaunay` for a 2D
-  one, `none` for a mesh no mesher made in the run (a gmsh file, or a mesh given to the live API).
+  one, `external` for a mesh made outside the run (a gmsh file, or a mesh given to the live API).
 - `perfusion` (with perfusion): the flow through each pressure tag and the pressure islands.
 - `cells` (with cells): the cells' steps, times and step attempts, and the split steps, passes,
   halvings, unconverged and guarded steps and clamped drives of the driven coupling, and per

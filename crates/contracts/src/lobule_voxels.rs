@@ -11,7 +11,8 @@ use crate::study::{CellSolverKind, Coefficient, Condition, Perfusion, Study};
 use crate::voxel::{check_isotropic, check_voxel_um};
 use crate::{
     ContractError, DIFFUSION_RTOL_DOUBLE, DIFFUSION_RTOL_SINGLE, LobuleSpec, MeshSource,
-    PERFUSION_RTOL, Precision, SINGLE_CELLS_RTOL_MIN, Scene, VoxelOptions, check_voxels,
+    MesherKind, PERFUSION_RTOL, Precision, SINGLE_CELLS_RTOL_MIN, Scene, VoxelOptions,
+    check_voxels,
 };
 
 fn invalid(message: String) -> ContractError {
@@ -350,6 +351,13 @@ fn differences(
     } else {
         "tetrahedra"
     };
+    // The finite elements' mesher, as the scene asks for it (`voxstrata run` may override it in
+    // 3D with VOXSTRATA_MESHER).
+    let mesher = match (scene.dimension, spec.mesher) {
+        (2, _) => "voxstrata's own Delaunay refinement",
+        (_, Some(MesherKind::Own)) => "voxstrata's own isosurface stuffing",
+        (_, None | Some(MesherKind::Mmg)) => "Mmg",
+    };
     let refinements = match study.mesh.refinements {
         0 => "no uniform refinement".to_string(),
         1 => "1 uniform refinement".to_string(),
@@ -371,7 +379,8 @@ fn differences(
     differences.push(difference(
         "mesh",
         format!(
-            "{elements} of {} um at the vein walls to {} um in the interior, {refinements}",
+            "{elements} of {} um at the vein walls to {} um in the interior by {mesher}, \
+             {refinements}",
             spec.size.wall_um, spec.size.interior_um
         ),
         format!(

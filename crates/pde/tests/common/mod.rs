@@ -166,7 +166,7 @@ pub fn fixture_mesh(p: &Petsc, file: &str, refinements: u32) -> Mesh {
         maps: Vec::new(),
         slide: None,
     };
-    Mesh::load(p, &scene, refinements, &mut |_| {}).unwrap()
+    Mesh::load(p, &scene, refinements, None, &mut |_| {}).unwrap()
 }
 
 pub fn ceed() -> Ceed {
@@ -266,7 +266,7 @@ pub fn study(p: &Petsc, path: &str) -> (Study, Mesh, Maps) {
         .join(path);
     let study = Study::load(&path).unwrap();
     let scene = Scene::load(&study.scene).unwrap();
-    let mesh = Mesh::load(p, &scene, study.mesh.refinements, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(p, &scene, study.mesh.refinements, None, &mut |_| {}).unwrap();
     let maps = match &scene.mesh {
         MeshSource::Lobules(spec) if scene.dimension == 3 => {
             let lobules = lobules::Lobules3d::new(spec).unwrap();

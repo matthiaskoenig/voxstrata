@@ -125,9 +125,15 @@ fn mesh_writes_a_3d_lobule() {
     let run = voxstrata(&mesh_args(&studies("lobules3d/small.scene.json"), &out));
     assert_success(&run);
     let lines: Vec<&str> = run.stdout.lines().collect();
-    assert_eq!(lines.len(), MESHER_STEPS.len() + 1, "{}", run.stdout);
+    assert_eq!(lines.len(), MESHER_STEPS.len() + 2, "{}", run.stdout);
     assert!(has_mesher_steps(&lines), "{}", run.stdout);
-    let last = lines[MESHER_STEPS.len()];
+    assert_eq!(
+        lines[MESHER_STEPS.len()],
+        "mesh: mesher mmg",
+        "{}",
+        run.stdout
+    );
+    let last = lines[MESHER_STEPS.len() + 1];
     assert!(
         last.starts_with("mesh: ") && last.contains("tetrahedra"),
         "{}",
@@ -146,6 +152,7 @@ fn mesh_writes_a_3d_lobule() {
         ]
     );
     let quality = read_json(&out.join("quality.json"));
+    assert_eq!(quality["mesher"], "mmg", "{quality}");
     assert_eq!(
         quality["tetrahedra"].as_u64().unwrap() as usize,
         mesh.tetrahedra.len()

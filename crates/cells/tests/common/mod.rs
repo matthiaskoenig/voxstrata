@@ -51,7 +51,7 @@ pub fn mesh(p: &Petsc, file: &str, refinements: u32) -> Mesh {
         maps: Vec::new(),
         slide: None,
     };
-    Mesh::load(p, &scene, refinements, &mut |_| {}).unwrap()
+    Mesh::load(p, &scene, refinements, None, &mut |_| {}).unwrap()
 }
 
 pub fn ceed() -> Ceed {

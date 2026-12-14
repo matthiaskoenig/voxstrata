@@ -56,8 +56,9 @@ pub use study::{
 };
 pub use summary::{
     Attempts, BalanceSummary, BuildsSummary, CellsSummary, FieldSummary, ImbalanceSummary,
-    InflowSummary, IslandsSummary, MeshSummary, PartitionSummary, Passes, PerfusionSummary,
-    Seconds, SolverSummary, Summary, ThreadsSource, ThreadsSummary, schema_summary,
+    InflowSummary, IslandsSummary, MeshSummary, MesherUsed, PartitionSummary, Passes,
+    PerfusionSummary, Seconds, SolverSummary, Summary, ThreadsSource, ThreadsSummary,
+    schema_summary,
 };
 pub use voxel::{
     CHUNK, CURVE_TIMES_LIMIT, CtAgent, CtProtocol, DEFAULT_CURVE_DT, DIFFUSION_RTOL_DOUBLE,

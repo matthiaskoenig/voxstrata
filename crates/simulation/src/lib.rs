@@ -282,12 +282,22 @@ impl<'p> Simulation<'p> {
         let comm = petsc.comm();
         let model = cell_model(&comm, &inputs)?;
         let Inputs {
-            study, scene, mesh, ..
+            study,
+            scene,
+            mesh,
+            volume_mesher,
+            ..
         } = inputs;
         // The dimension of a mesh of the inputs matches the scene's (checked above).
         let mesh = match &mesh {
             Some(generated) => Mesh::from_generated(petsc, Some(generated), study.mesh.refinements),
-            None => Mesh::load(petsc, &scene, study.mesh.refinements, &mut *log),
+            None => Mesh::load(
+                petsc,
+                &scene,
+                study.mesh.refinements,
+                volume_mesher,
+                &mut *log,
+            ),
         }
         .map_err(|e| {
             let everywhere = e.is_collective();
@@ -403,7 +413,7 @@ impl<'p> Simulation<'p> {
             threads: summary::threads(&threads),
             partition: summary::partition(&partition),
             mesh: MeshSummary {
-                mesher: mesh.mesher().name().to_string(),
+                mesher: mesh.mesher(),
             },
             perfusion: flow.as_ref().map(|flow| PerfusionSummary {
                 tag_flows: flow.tag_flows().iter().cloned().collect(),

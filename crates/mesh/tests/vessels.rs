@@ -65,7 +65,7 @@ fn scene(path: &Path, dimension: u8) -> Scene {
 fn mesh_serial_meshes_a_vessels_scene() {
     let p = Petsc::init(&[]).unwrap();
     let set = Set::new("mesh");
-    let (generated, quality, _) = mesh_serial(&p, &scene(&set.0, 3), &mut |_| {}).unwrap();
+    let (generated, quality, _) = mesh_serial(&p, &scene(&set.0, 3), None, &mut |_| {}).unwrap();
 
     let (GeneratedMesh::Tetrahedra(mesh), MeshQuality::Tetrahedra(quality)) = (generated, quality)
     else {
@@ -141,7 +141,7 @@ fn a_cutoff_above_every_vessel_keeps_the_terminal_table() {
         panic!("a vessels scene");
     };
     spec.radius_cutoff_um = 1e6;
-    let (_, quality, _) = mesh_serial(&p, &scene, &mut |_| {}).unwrap();
+    let (_, quality, _) = mesh_serial(&p, &scene, None, &mut |_| {}).unwrap();
     let MeshQuality::Tetrahedra(quality) = quality else {
         panic!("a vessels scene is a tetrahedral mesh");
     };
@@ -187,7 +187,7 @@ fn a_cutoff_above_every_vessel_keeps_the_terminal_table() {
 fn a_vessels_scene_of_dimension_2_is_refused_by_mesh_serial() {
     let p = Petsc::init(&[]).unwrap();
     let set = Set::new("dim2");
-    let Err(e) = mesh_serial(&p, &scene(&set.0, 2), &mut |_| {}) else {
+    let Err(e) = mesh_serial(&p, &scene(&set.0, 2), None, &mut |_| {}) else {
         panic!("a 2D vessels scene is refused");
     };
     let text = e.to_string();
@@ -206,7 +206,7 @@ fn a_vessels_scene_of_dimension_2_is_refused_by_mesh_serial() {
 fn a_bead_on_a_meshed_branch_takes_no_sleeve_of_its_wall() {
     let p = Petsc::init(&[]).unwrap();
     let set = Set::new("sleeve");
-    let (_, quality, _) = mesh_serial(&p, &scene(&set.0, 3), &mut |_| {}).unwrap();
+    let (_, quality, _) = mesh_serial(&p, &scene(&set.0, 3), None, &mut |_| {}).unwrap();
     let MeshQuality::Tetrahedra(quality) = quality else {
         panic!("a vessels scene is a tetrahedral mesh");
     };
@@ -253,7 +253,7 @@ fn a_points_scene_tags_no_terminal_face_and_still_carves_its_walls() {
     let p = Petsc::init(&[]).unwrap();
     let set = Set::new("points");
     let mut lines: Vec<String> = Vec::new();
-    let (generated, quality, _) = mesh_serial(&p, &points_scene(&set.0), &mut |line| {
+    let (generated, quality, _) = mesh_serial(&p, &points_scene(&set.0), None, &mut |line| {
         lines.push(line.to_string())
     })
     .unwrap();
@@ -306,7 +306,7 @@ fn a_points_scene_above_every_cutoff_is_the_plain_block() {
     spec.radius_cutoff_um = 1e6;
     spec.size.wall_um = 5000.0;
     spec.size.interior_um = 5000.0;
-    let (generated, quality, _) = mesh_serial(&p, &scene, &mut |_| {}).unwrap();
+    let (generated, quality, _) = mesh_serial(&p, &scene, None, &mut |_| {}).unwrap();
     let (GeneratedMesh::Tetrahedra(mesh), MeshQuality::Tetrahedra(quality)) = (generated, quality)
     else {
         panic!("a vessels scene is a tetrahedral mesh");
@@ -333,7 +333,7 @@ fn a_point_terminal_outside_the_block_is_refused_without_clip() {
     // 310 mm, is the biliary tree's and is no terminal of the tissue): a block short of 210 mm
     // loses one.
     spec.bounds_um = [[-5000.0, -5000.0, -5000.0], [205000.0, 25000.0, 8000.0]];
-    let error = mesh_serial(&p, &scene, &mut |_| {})
+    let error = mesh_serial(&p, &scene, None, &mut |_| {})
         .unwrap_err()
         .to_string();
     assert!(error.contains("reach outside the bounds"), "{error}");
@@ -348,7 +348,7 @@ fn a_points_scene_says_which_terminals_sit_in_a_carved_lumen() {
     let p = Petsc::init(&[]).unwrap();
     let set = Set::new("points-in-lumen");
     let mut lines: Vec<String> = Vec::new();
-    let (_, quality, _) = mesh_serial(&p, &points_scene(&set.0), &mut |line| {
+    let (_, quality, _) = mesh_serial(&p, &points_scene(&set.0), None, &mut |line| {
         lines.push(line.to_string())
     })
     .unwrap();
@@ -394,7 +394,7 @@ fn a_terminal_the_block_cuts_away_is_marked_in_the_table() {
     // The terminals of A, P and V sit at x = 10, 110 and 210 mm; this block loses the last.
     spec.bounds_um = [[-5000.0, -5000.0, -5000.0], [205000.0, 25000.0, 8000.0]];
     spec.clip = true;
-    let (_, quality, _) = mesh_serial(&p, &scene, &mut |_| {}).unwrap();
+    let (_, quality, _) = mesh_serial(&p, &scene, None, &mut |_| {}).unwrap();
     let MeshQuality::Tetrahedra(quality) = quality else {
         panic!("a vessels scene is a tetrahedral mesh");
     };
@@ -413,7 +413,7 @@ fn a_carved_wall_carries_the_pressure_of_the_nodes_it_runs_between() {
     // down a tree can be seen at all. The fixture states a pressure for its inflow trees only.
     let p = Petsc::init(&[]).unwrap();
     let set = Set::new("points-segments");
-    let (_, quality, _) = mesh_serial(&p, &points_scene(&set.0), &mut |_| {}).unwrap();
+    let (_, quality, _) = mesh_serial(&p, &points_scene(&set.0), None, &mut |_| {}).unwrap();
     let MeshQuality::Tetrahedra(quality) = quality else {
         panic!("a vessels scene is a tetrahedral mesh");
     };
@@ -496,7 +496,7 @@ fn a_beads_scene_names_the_closest_beads_of_two_trees() {
     let set = Set::new("closest-beads");
     let line_of = |scene: &Scene| -> String {
         let mut lines: Vec<String> = Vec::new();
-        mesh_serial(&p, scene, &mut |line| lines.push(line.to_string())).unwrap();
+        mesh_serial(&p, scene, None, &mut |line| lines.push(line.to_string())).unwrap();
         let named: Vec<&String> = (lines.iter())
             .filter(|line| line.contains("the closest beads of two trees"))
             .collect();
