@@ -997,6 +997,8 @@ test('a_pin_s_course_loads_progressively_and_names_its_level', async ({ page }) 
   await expect(page.locator('.course-loading')).toHaveText(/^Loading 1 of 3 times/, {
     timeout: 30_000,
   })
+  // the level is said once the courses are loaded: the note has no room for both
+  await expect(page.locator('.course-level')).toHaveCount(0)
   const line = page.locator('.course .lane .line[data-pin="1"]')
   await expect(line).toHaveAttribute('data-values', '50')
   release()

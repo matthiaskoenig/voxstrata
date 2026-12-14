@@ -2,8 +2,8 @@
   The time courses of the pinned points: each panel's variable at every written time, in a lane of
   its own (its own values and units) over the one time axis, a line per point in the point's
   colour, as an SVG plot drawn at the size it is shown (no scaled text), with the time shown marked
-  across the lanes; each line says its values (`data-values`). Under it the loading of the courses
-  and, of a voxel store, the level they are read at. Below it the legend of the points: each with
+  across the lanes; each line says its values (`data-values`). Under it the loading of the courses,
+  once loaded (of a voxel store) the level they are read at. Below it the legend of the points: each with
   its number, where it is and a button which removes it. A line or an entry hovered (an entry's
   button focused) highlights its point everywhere.
 -->
@@ -167,7 +167,10 @@ function remove(n: number, event: Event): void {
     <div class="course-foot">
       <span class="course-status" role="status">{{ status }}</span>
       <span v-if="!status && drawn && note" class="course-loading">{{ note }}</span>
-      <span v-if="!status && drawn && level !== undefined" class="course-level" :title="levelHint"
+      <span
+        v-else-if="!status && drawn && level !== undefined"
+        class="course-level"
+        :title="levelHint"
         >Values from level {{ level }}</span
       >
       <span v-if="drawn" class="axis-unit">time ({{ unit.name }})</span>
