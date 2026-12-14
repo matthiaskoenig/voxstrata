@@ -41,9 +41,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install system packages
-        # cmake and m4 build PT-Scotch, Mmg and bison (flex and bison come from pinned tarballs);
-        # Mmg's CMake project also needs the C++ compiler of the image.
-        run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y ${{ matrix.mpi-packages }} pkg-config python3 cmake m4
+        # cmake builds Mmg, whose CMake project also needs the C++ compiler of the image.
+        run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y ${{ matrix.mpi-packages }} pkg-config python3 cmake
       - name: Install Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
@@ -147,6 +146,13 @@ jobs:
         run: >-
           uvx --from actionlint-py==1.7.12.25 --with shellcheck-py==0.11.0.1
           actionlint .github/workflows/*.yml
+      - name: Python lint
+        # The ruff steps of scripts/check.sh: the same pin (keep the two in step), the same files.
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          mapfile -t python_scripts < <(git ls-files '*.py')
+          uvx --from ruff==0.17.6 ruff check "${python_scripts[@]}"
+          uvx --from ruff==0.17.6 ruff format --check "${python_scripts[@]}"
       - name: Tests of the Python scripts
         # scripts/render_vtu.py: the slices of tetrahedral meshes, the reader of PETSc's VTU;
         # scripts/calibration/perfusion.py: the fit of the perfusion's totals
@@ -236,7 +242,7 @@ jobs:
       - name: Install system packages
         run: |
           # shellcheck disable=SC2086 # MPI_PACKAGES is a list of packages, one word each
-          sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y $MPI_PACKAGES pkg-config python3 cmake m4
+          sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y $MPI_PACKAGES pkg-config python3 cmake
       - name: Install Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - uses: actions/setup-node@v5

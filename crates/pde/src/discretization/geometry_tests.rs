@@ -81,7 +81,13 @@ fn single_cell_facets_on_empty_ranks() {
             cell_fields: vec![],
         })
     });
-    let mesh = Mesh::from_generated(&p, generated.as_ref(), 0).unwrap();
+    // Our partitioner refuses more processes than cells: PETSc's `simple` leaves the processes
+    // but the first without cells.
+    let mesh = p
+        .with_option("-petscpartitioner_type", Some("simple"), || {
+            Mesh::from_generated(&p, generated.as_ref(), 0)
+        })
+        .unwrap();
     let ceed = Ceed::new(DEFAULT_RESOURCE).unwrap();
     let disc = Discretization::new(&mesh, 0, &ceed, 1).unwrap();
     let second = Discretization::new(&mesh, 0, &ceed, 1).unwrap();

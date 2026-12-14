@@ -54,9 +54,6 @@ int petsc_sys_mpi_allgather_bytes(const void *data, int count, void *gathered, M
 /* PetscFree of an array PETSc allocated for the caller. */
 PetscErrorCode petsc_sys_free(void *p);
 
-/* SCOTCH_randomReset if PETSc has PT-Scotch, else nothing. */
-void petsc_sys_ptscotch_random_reset(void);
-
 /* The operations of a vector which petsc's vector operations replace (`Vector::set_operations`),
    and their VecOperation for VecSetOperation: the index of the operation in PETSc's table of
    them (`struct _VecOps`), of which VecOperation names only a few. */

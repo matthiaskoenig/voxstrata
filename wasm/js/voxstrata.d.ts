@@ -200,10 +200,10 @@ export interface Simulation {
    * of the run in each phase (s): `setup`, `pressure`, `transport`, `exchange`, `cells` and
    * `output`. `threads` is the count of the threads of the run and where it came from (`default`
    * in the browser: one). `partition` is the partitioner of the mesh and the imbalance of its
-   * processes (in the browser one process: `simple`, imbalances 1). `mesh.mesher` is the mesher
-   * which made the mesh: for a 3D scene `mmg`, or `voxstrata-stuffing` where the scene's
-   * `mesh.mesher` is `own` (the scene alone chooses in the browser: `VOXSTRATA_MESHER` has no
-   * effect there, the module gets no environment); `voxstrata-delaunay` for a 2D scene;
+   * processes (in the browser one process: `voxstrata-multilevel`, imbalances 1). `mesh.mesher`
+   * is the mesher which made the mesh: for a 3D scene `mmg`, or `voxstrata-stuffing` where the
+   * scene's `mesh.mesher` is `own` (the scene alone chooses in the browser: `VOXSTRATA_MESHER` has
+   * no effect there, the module gets no environment); `voxstrata-delaunay` for a 2D scene;
    * `external` for a mesh given in `CreateOptions.mesh`.
    */
   summary(): {

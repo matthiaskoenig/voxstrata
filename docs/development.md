@@ -39,7 +39,7 @@ dependencies are in [Installation](installation.md).
 ## Native CUDA build
 
 On a Linux NVIDIA host with the CUDA toolkit, build the optimized native dependencies once.
-The CUDA build reuses their MPI, Mmg, PT-Scotch, BLAS and LAPACK installation. Set
+The CUDA build reuses their MPI, Mmg, BLAS and LAPACK installation. Set
 `CUDA_ARCH` to the GPU's compute capability without the decimal point. This example uses
 an Ada GPU (8.9) and the Debian toolkit with GCC 12 as the nvcc host compiler.
 
@@ -84,8 +84,9 @@ PETSC_OPTIONS="-use_gpu_aware_mpi 0" VOXSTRATA_TEST_CUDA_INTEROP=1 CUDA_VISIBLE_
 ```
 
 `CUDA_PREFIX` selects the GPU installation, `CUDA_BUILD_DIR` its scratch directory, and
-`PETSC_CPU_DIR` the existing CPU installation. Keep that CPU installation available at its
-original path for the shared PT-Scotch libraries. With an existing CUDA-enabled libCEED, set
+`PETSC_CPU_DIR` the existing CPU installation. The GPU installation links its static BLAS and
+LAPACK and copies Mmg's headers and 3D library, so it does not need the CPU installation after
+the build. With an existing CUDA-enabled libCEED, set
 `CUDA_CEED_DIR` to its prefix and run `scripts/deps/build-cuda.sh petsc`. To build libCEED
 alone, run `scripts/deps/build-cuda.sh ceed`. The latter installs into `CUDA_CEED_DIR`,
 which defaults to `CUDA_PREFIX`. The CPU and browser builds keep their own prefixes.
@@ -130,6 +131,9 @@ single commands:
 cargo nextest run --workspace   # one process per test; some start mpiexec
 cargo test --doc --workspace    # doctests, among them compile_fail tests
 ```
+
+Plain `cargo test` fails for a test file which initializes PETSc in more than one test: PETSc
+can be initialized once per process, and only nextest gives each test its own.
 
 The voxel engine's CUDA tests skip without a GPU; on a machine with one, `VOXSTRATA_REQUIRE_CUDA=1`
 makes them fail instead. Before a pull request which touches the engine's GPU code, also run them

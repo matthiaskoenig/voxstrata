@@ -11,9 +11,9 @@
 # used; they make the package's license expression with those of the crates), `source` (a URL),
 # `texts` (files of scripts/licenses/texts) and `about` (what of it voxstrata.wasm holds, and how).
 #
-# None of sbmlsim-core's C libraries is linked: voxstrata.wasm compiles only its crates
-# sbmlsim-abi, sbmlsim-mathlib and sbmlsim-sensitivity (Rust; their notices are in the crate part),
-# not sbmlsim-csolvers with SUNDIALS and AMD of SuiteSparse.
+# sbmlsim-core's C library is not linked: voxstrata.wasm compiles only its crates sbmlsim-abi,
+# sbmlsim-mathlib and sbmlsim-sensitivity (Rust; their notices are in the crate part), not
+# sbmlsim-csolvers with SUNDIALS.
 
 [[entry]]
 name = "PETSc"

@@ -2,8 +2,8 @@
 #SBATCH --job-name=voxstrata-build
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-# Builds the optimized native dependencies (scripts/deps/build-native.sh opt: PETSc, PT-Scotch,
-# Mmg and libCEED into deps/install/native-opt, again only where they changed) and the release
+# Builds the optimized native dependencies (scripts/deps/build-native.sh opt: PETSc, Mmg and
+# libCEED into deps/install/native-opt, again only where they changed) and the release
 # voxstrata CLI, on the CPUs of one node. The CLI needs no CUDA to build: it loads libcuda and
 # libnvrtc when a run starts, so the same binary runs on every GPU of the cluster and on the CPU.
 # Then removes the dependencies' build trees (deps/build), keeping the installation, the sources,
@@ -20,8 +20,8 @@ site_modules
 site_env
 cd "$REPO"
 # The tools of the build (docs/installation.md), on the compute node, which may lack some the
-# login node has (m4, for one): a missing one is named here, not deep in a configure script.
-for tool in mpicc cmake m4 make pkg-config git python3 cargo; do
+# login node has: a missing one is named here, not deep in a configure script.
+for tool in mpicc cmake make pkg-config git python3 cargo; do
   command -v "$tool" >/dev/null ||
     { echo "error: no $tool on $(hostname): add its module to MODULES in $SITE" >&2; exit 2; }
 done
@@ -70,7 +70,7 @@ cargo build --release --locked --offline -p voxstrata -j "$JOBS" || {
 }
 cli_s=$((SECONDS - start))
 
-# The binary finds PETSc, PT-Scotch and libCEED by its RUNPATH, and MPI and the C++ runtime by
+# The binary finds PETSc and libCEED by its RUNPATH, and MPI and the C++ runtime by
 # the modules: every library resolved under them.
 if ldd "$VOXSTRATA_BIN" | grep 'not found'; then
   echo "error: $VOXSTRATA_BIN misses libraries" >&2

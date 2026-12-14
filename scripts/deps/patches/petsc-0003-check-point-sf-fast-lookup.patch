@@ -1,0 +1,55 @@
+diff --git a/src/dm/impls/plex/plex.c b/src/dm/impls/plex/plex.c
+index 2afb679..099d090 100644
+--- a/src/dm/impls/plex/plex.c
++++ b/src/dm/impls/plex/plex.c
+@@ -10419,6 +10419,8 @@ PetscErrorCode DMPlexCheckPointSF(DM dm, PetscSF pointSF, PetscBool allowExtraRo
+     PetscInt   *ranges, *granges;
+     PetscInt    depth;
+     PetscMPIInt size, n;
++    DMLabel     depthLabel, lookup;
++    PetscBool   copy = PETSC_FALSE;
+ 
+     PetscCallMPI(MPI_Comm_size(comm, &size));
+     PetscCall(DMPlexGetDepth(dm, &depth));
+@@ -10427,6 +10429,28 @@ PetscErrorCode DMPlexCheckPointSF(DM dm, PetscSF pointSF, PetscBool allowExtraRo
+     PetscCall(PetscMalloc2(2 * (depth + 1), &ranges, size * 2 * (depth + 1), &granges));
+     for (PetscInt d = 0; d <= depth; ++d) PetscCall(DMPlexGetDepthStratum(dm, d, &ranges[2 * d], &ranges[2 * d + 1]));
+     PetscCallMPI(MPI_Allgather(ranges, n, MPIU_INT, granges, n, MPIU_INT, comm));
++    // A stratum of the depth label held as an index set which is not a stride (a depth label
++    // distributed with the DM) costs a pass over the stratum per lookup in a debug build, where
++    // ISLocate() verifies again that it is sorted. Then look the depths of the leaves up in a copy
++    // of the label in its hash form, which leaves the label of the DM as it is. Strides, as
++    // DMPlexStratify() makes them, are found at once: no copy for them.
++    PetscCall(DMPlexGetDepthLabel(dm, &depthLabel));
++    if (nleaves > 0 && !depthLabel->readonly) {
++      for (PetscInt v = 0; v < depthLabel->numStrata; ++v) {
++        PetscBool stride;
++
++        if (!depthLabel->validIS[v]) {
++          copy = PETSC_FALSE;
++          break;
++        }
++        PetscCall(PetscObjectTypeCompare((PetscObject)depthLabel->points[v], ISSTRIDE, &stride));
++        if (!stride) copy = PETSC_TRUE;
++      }
++    }
++    if (copy) {
++      PetscCall(DMLabelDuplicate(depthLabel, &lookup));
++      PetscCall(DMLabelMakeAllInvalid_Internal(lookup));
++    } else lookup = depthLabel;
+     for (l = 0; l < nleaves; ++l) {
+       const PetscInt point  = locals ? locals[l] : l;
+       const PetscInt rpoint = remotes[l].index;
+@@ -10434,10 +10458,11 @@ PetscErrorCode DMPlexCheckPointSF(DM dm, PetscSF pointSF, PetscBool allowExtraRo
+       const PetscInt rdepth = DMPlexGetDepthFromStrata_Private(depth, &granges[rrank * 2 * (depth + 1)], rpoint);
+       PetscInt       pdepth;
+ 
+-      PetscCall(DMPlexGetPointDepth(dm, point, &pdepth));
++      PetscCall(DMLabelGetValue(lookup, point, &pdepth));
+       PetscCheck(rdepth != -1, PETSC_COMM_SELF, PETSC_ERR_PLIB, "Leaf %" PetscInt_FMT " (%" PetscInt_FMT ") was not found on remote rank %" PetscInt_FMT, point, rpoint, rrank);
+       PetscCheck(pdepth == rdepth, PETSC_COMM_SELF, PETSC_ERR_PLIB, "Leaf %" PetscInt_FMT " has depth %" PetscInt_FMT " but remote (%" PetscInt_FMT ", %" PetscInt_FMT ") depth is %" PetscInt_FMT, point, pdepth, rpoint, rrank, rdepth);
+     }
++    if (copy) PetscCall(DMLabelDestroy(&lookup));
+     PetscCall(PetscFree2(ranges, granges));
+   }
+   PetscFunctionReturn(PETSC_SUCCESS);
