@@ -15,7 +15,10 @@
 //! 3. The stencils, tetrahedron by tetrahedron: one with no negative vertex is kept whole (one
 //!    with every vertex on the surface only if its centroid is positive, and dropped if it is
 //!    flat), one with a positive and a negative vertex is filled by `stencil`.
-//! 4. The vertices used, in the order of their ids (the mesh's, the cut points', the Steiner
+//! 4. The label bit of the pass on every face of a kept tetrahedron whose three vertices lie on
+//!    the surface (a vertex of value zero or a cut point): the stencils' surface polygons, and
+//!    the faces which the warping put on the surface in a tetrahedron kept whole.
+//! 5. The vertices used, in the order of their ids (the mesh's, the cut points', the Steiner
 //!    points'), renumbered.
 //!
 //! The thresholds are the paper's parameters for the best guaranteed smallest dihedral angle
@@ -352,6 +355,25 @@ pub(super) fn stuff_pass(
                     c[2],
                     orient(p)
                 )));
+            }
+        }
+    }
+    // Every face of a kept tetrahedron whose three vertices lie on the surface carries the pass's
+    // bit: the stencils' surface polygons, and the faces the warping put on the surface, which a
+    // whole tetrahedron keeps with its old labels. A later pass reads from the bits which surfaces
+    // a vertex and an edge lie on (`crease::Labels`).
+    let on_surface = |v: u32| {
+        let v = v as usize;
+        if v < count {
+            value[v] == 0.0
+        } else {
+            v < count + cuts.len()
+        }
+    };
+    for (t, l) in out.tets.iter().zip(&mut out.labels) {
+        for (i, bits) in l.iter_mut().enumerate() {
+            if (0..4).filter(|&j| j != i).all(|j| on_surface(t[j])) {
+                *bits |= pass.label;
             }
         }
     }

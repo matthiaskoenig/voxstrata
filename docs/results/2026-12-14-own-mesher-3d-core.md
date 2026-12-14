@@ -7,6 +7,17 @@ spacing of `StuffOptions::for_domain`). This page measures the stuffing against 
 lobule scenes. The mesher code measured is that of commit `99395c24`; this task adds tests and
 the comparison example only.
 
+The final review's fix wave then corrected the labels of the stuffing's passes: a face which the
+warping puts on a surface, in a tetrahedron kept whole, now carries the bit of that surface, so
+that a later pass keeps its vertices on it (`a_face_warped_onto_the_surface_carries_the_pass_label`
+of `crates/mesher/src/stuffing/tests.rs`; without it a cylinder cut by the plane `x = 27` left a
+vertex 1.18 um off the cylinder, an untagged face). The tables below are of the code before it.
+It leaves `tiny` and `FIXTURE_HASH_3D_STUFFING` as they were and changes `lobule` and `lobules7`
+slightly: the same counts and smallest and largest angles, the volume larger by 9e-6 and 3e-6 of
+it, the face error of `lobule` 1.4303 um in place of 1.4302 um (that of `lobules7` unchanged).
+Some edge specs gain a few tetrahedra (seed 2 at 40 um 21, seed 4 at 40 um 11), and the smallest
+angle of seed 2 at 40 um falls from 5.28 to 3.73 degrees.
+
 Measured on hu-gpu: AMD EPYC 7763, 2 x 64 cores, 2 TB, shared with other users, at a load
 average of 8 to 26 against 256 logical CPUs. The runs were pinned to the CPUs 96-99 at
 `nice -n 10`, one mesher at a time. PETSc and Mmg 5.8.0 are this branch's optimised build
@@ -154,7 +165,7 @@ tests about Mmg itself run on Mmg alone, their names starting with `mmg_`:
   test asserts that for the stuffing. Both tag every face with an element of crease tolerance.
 - **The edge specs.** No stuffing run ended in `InvalidMesh` or `UntaggedFace`, and none was
   refused: all 8 (two heights, seeds 0 to 3) mesh, in 2.3 to 4.4 s each against Mmg's 35 to
-  57 s. The stuffing's smallest angle there is 4.96 to 7.46 degrees, Mmg's 1.60 to 15.1.
+  57 s. The stuffing's smallest angle there is 3.73 to 7.46 degrees, Mmg's 1.60 to 15.1.
 - **The browser build.** `stuffing_meshes_the_edge_specs_in_wasm` runs the stuffing in
   `voxstrata-probe.wasm` (the export `voxstrata_mesh_probe`, which meshes a scene as
   `voxstrata mesh` does) and natively (`voxstrata mesh`):
@@ -163,9 +174,9 @@ tests about Mmg itself run on Mmg alone, their names starting with `mmg_`:
 | --- | --- | --- | --- | --- |
 | edge seed 0 | 140 866 | 706 479 | the same bit for bit | the same bit for bit |
 | edge seed 1 | 141 035 | 707 678 | apart by up to 2.8e-14 um | the same counts |
-| edge seed 2 | 139 223 | 698 327 | the same bit for bit | the same bit for bit |
+| edge seed 2 | 139 232 | 698 348 | the same bit for bit | the same bit for bit |
 | edge seed 3 | 136 668 | 685 473 | apart by up to 1.4e-14 um | the same counts |
-| edge seed 4 | 137 764 | 690 898 | apart by up to 7.1e-15 um | the same counts |
+| edge seed 4 | 137 769 | 690 909 | apart by up to 7.1e-15 um | the same counts |
 | lobule | 138 249 | 755 871 | the same bit for bit | the same bit for bit |
 
 The jitter of the vessels still takes the platform's `sin` and `cos` (glibc natively,

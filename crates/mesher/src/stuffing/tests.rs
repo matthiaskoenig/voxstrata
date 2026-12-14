@@ -510,3 +510,107 @@ fn the_cap_is_seen_one_layer_before_it() {
     let built = Lattice::new(bounds, 100.0 / layers).unwrap();
     assert_eq!(built.h, 100.0 / layers);
 }
+
+/// A vertical cylinder of radius 35 um around `x = y = 50`, 20 um high, cut first, then the
+/// plane `x = 27` (the part with `x <= 27` kept), which lies off every layer of the lattice at
+/// `h = 10` (from `x = -10`): tagged `wall` (at the tolerance `wall_tol`), `cut` and `outer`
+/// (the planes, at 1e-6 um).
+fn cylinder_then_plane(wall_tol: f64) -> VolumeDomain<'static> {
+    let r = |x: P3| norm([x[0] - 50.0, x[1] - 50.0, 0.0]);
+    VolumeDomain {
+        tags: vec![
+            tag("tissue", 3),
+            tag("wall", 2),
+            tag("cut", 2),
+            tag("outer", 2),
+        ],
+        volume_tag: 0,
+        bounds: [[0.0, 0.0, 0.0], [100.0, 100.0, 20.0]],
+        level_sets: vec![
+            LevelSet {
+                value: Box::new(move |x| 35.0 - r(x)),
+                surfaces: vec![surface(1, wall_tol, 0, move |x| r(x) - 35.0)],
+                hausdorff_um: 1.0,
+            },
+            LevelSet {
+                value: Box::new(|x| 27.0 - x[0]),
+                surfaces: vec![surface(2, 1e-6, 1, |x| x[0] - 27.0)],
+                hausdorff_um: 1.0,
+            },
+        ],
+        size: Box::new(|_| 10.0),
+        surfaces: planes(3, 20.0),
+        background_um: 10.0,
+        mesher: VolumeMesher::Stuffing,
+    }
+}
+
+/// A face which a pass leaves on its surface carries the pass's label bit, whether the stencil
+/// of a cut tetrahedron made it or the warping put a whole tetrahedron's face there, so that a
+/// later pass knows its vertices lie on the surface (`crease::Labels`) and keeps them there.
+#[test]
+fn a_face_warped_onto_the_surface_carries_the_pass_label() {
+    // The cylinder at the lobule's tolerance of a vessel wall, h^2 / (4 r).
+    let domain = cylinder_then_plane(10.0 * 10.0 / (4.0 * 35.0));
+    let lattice = Lattice::new(domain.bounds, 10.0).unwrap();
+    let h = lattice.h;
+    let [lo, hi] = domain.bounds;
+    let planes = CutFunction::Planes {
+        lo: lo[2],
+        hi: hi[2],
+    };
+    let cylinder = CutFunction::LevelSet(&*domain.level_sets[0].value);
+    let mut report = super::StuffReport::default();
+    let pass = |g, label, previous| pass::Pass {
+        g,
+        label,
+        previous,
+        planes: [lo[2], hi[2]],
+        h,
+        method: CutMethod::Illinois,
+    };
+    let work = lattice.work();
+    let work = pass::stuff_pass(work, &pass(&planes, super::PLANES, &[]), &mut report).unwrap();
+    let bit = super::PLANES << 1;
+    let previous = [(super::PLANES, &planes)];
+    let work = pass::stuff_pass(work, &pass(&cylinder, bit, &previous), &mut report).unwrap();
+    assert!(report.warped > 0, "{report:?}");
+    // The boundary faces, each with its tetrahedron and its place there.
+    let mut faces: Vec<([u32; 3], usize, usize)> = Vec::new();
+    for (k, &t) in work.tets.iter().enumerate() {
+        for i in 0..4 {
+            faces.push((super::face_key(t, i), k, i));
+        }
+    }
+    faces.sort_unstable();
+    let on_cylinder = |v: u32| (domain.level_sets[0].value)(work.x[v as usize]).abs() <= 1e-9;
+    let (mut checked, mut missing) = (0, Vec::new());
+    for (j, f) in faces.iter().enumerate() {
+        let alone =
+            (j == 0 || faces[j - 1].0 != f.0) && (j + 1 == faces.len() || faces[j + 1].0 != f.0);
+        if !alone || !f.0.iter().all(|&v| on_cylinder(v)) {
+            continue;
+        }
+        checked += 1;
+        if work.labels[f.1][f.2] & bit == 0 {
+            missing.push(f.0.map(|v| work.x[v as usize]));
+        }
+    }
+    assert!(checked > 0);
+    assert!(
+        missing.is_empty(),
+        "{} of {checked} boundary faces on the cylinder have no label bit of its pass, the \
+         first at {:?}",
+        missing.len(),
+        missing.first()
+    );
+
+    // So the plane's pass keeps them on the cylinder, and every face is tagged at a strict
+    // tolerance. Without the bit, a vertex warped onto the cylinder by the faces of whole
+    // tetrahedra warped in the plane's pass along an edge off the cylinder, 1.18 um off it
+    // against the tolerance of 0.714 um: an untagged face (planes at x = 26.4 to 27.5 and 72.5 to
+    // 73.6 all failed so).
+    let (mesh, _, _) = stuff_volume(&domain, &StuffOptions::new(10.0), &mut |_| {}).unwrap();
+    check(&domain, &mesh, &["wall", "cut", "outer"]);
+}
+
