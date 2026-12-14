@@ -33,6 +33,7 @@ use std::path::{Path, PathBuf};
 use contracts::{ContractError, MeshSource, Polygons, Scene};
 use lobules::{LobuleError, Lobules, Lobules3d};
 use mesher::{Domain, GeneratedMesh, MeshQuality, Size, TaggedMesh, TetMesh, generated_to_dm};
+use petsc::sys::PetscInt;
 use petsc::{Comm, Dm, Petsc, Point};
 
 mod canonical;
@@ -111,6 +112,9 @@ pub enum MeshError {
     /// Process 0 partitions and tells the others: the same on every process.
     #[error("cannot partition the mesh: {0}")]
     Partition(String),
+    /// The mesh has no cells, on any process. The same on every process.
+    #[error("the mesh has no cells")]
+    Empty,
     #[error(transparent)]
     Petsc(#[from] petsc::Error),
 }
@@ -121,7 +125,8 @@ impl MeshError {
     /// and [`MeshError::Mesher`] (process 0 finds them and tells the others),
     /// [`MeshError::Dimension`] (every process reads the dimension of the same mesh),
     /// [`MeshError::Gather`] and [`MeshError::Distribute`] (the processes agree on them),
-    /// [`MeshError::Partition`] (process 0 partitions and tells the others). After
+    /// [`MeshError::Partition`] (process 0 partitions and tells the others), [`MeshError::Empty`]
+    /// (the processes count the cells together). After
     /// such an error no process waits for another, so a caller may end each process alone. A
     /// PETSc error, or one of reading (the collective read may fail on one process only), may be
     /// on some processes only.
@@ -134,6 +139,7 @@ impl MeshError {
                 | MeshError::Gather(_)
                 | MeshError::Distribute(_)
                 | MeshError::Partition(_)
+                | MeshError::Empty
         )
     }
 }
@@ -291,10 +297,11 @@ impl Mesh {
     /// as the coarse mesh ([`generated_to_dm`]: the DMPlex of its triangles or tetrahedra, one
     /// label per tag, on every process), then [`Mesh::from_dm`]. Collective.
     ///
-    /// Errors: [`MeshError::Petsc`] if process 0's mesh is invalid ([`TaggedMesh::validate`],
-    /// [`TetMesh::validate`]; the same error on every process) or distributing or refining
-    /// fails; [`MeshError::Partition`] (on every process) if the mesh cannot be partitioned
-    /// (see [`Mesh::from_dm`]).
+    /// Errors: [`MeshError::Empty`] (on every process) if process 0's mesh has no cells, before
+    /// any DM is made; [`MeshError::Petsc`] if process 0's mesh is invalid
+    /// ([`TaggedMesh::validate`], [`TetMesh::validate`]; the same error on every process) or
+    /// distributing or refining fails; [`MeshError::Partition`] (on every process) if the mesh
+    /// cannot be partitioned (see [`Mesh::from_dm`]).
     ///
     /// Panics if process 0 has no mesh.
     pub fn from_generated(
@@ -302,7 +309,19 @@ impl Mesh {
         mesh: Option<&GeneratedMesh>,
         refinements: u32,
     ) -> Result<Mesh, MeshError> {
-        let coarse = generated_to_dm(mesh, &petsc.comm())?;
+        let comm = petsc.comm();
+        // Process 0's count on every process: PETSc refuses a DM of no cells with a message of
+        // its interpolation.
+        let cells = match mesh.filter(|_| comm.rank() == 0) {
+            Some(GeneratedMesh::Triangles(m)) => m.triangles.len(),
+            Some(GeneratedMesh::Tetrahedra(m)) => m.tetrahedra.len(),
+            None => 0,
+        };
+        let cells = PetscInt::try_from(cells).expect("a count of cells");
+        if comm.max_int(cells)? == 0 {
+            return Err(MeshError::Empty);
+        }
+        let coarse = generated_to_dm(mesh, &comm)?;
         Mesh::from_dm(petsc, coarse, refinements)
     }
 
@@ -317,12 +336,18 @@ impl Mesh {
     /// ([`Mesh::element_ids`]): the migration star forest of `DMPlexDistribute` carries the
     /// number of each cell to the process and the local cell it becomes.
     ///
-    /// Errors: [`MeshError::Petsc`] if splitting, distributing or refining fails;
+    /// Errors: [`MeshError::Empty`] (on every process) if `coarse` has no cells;
+    /// [`MeshError::Petsc`] if splitting, distributing or refining fails;
     /// [`MeshError::Partition`] (on every process) if our partitioner cannot split the mesh,
     /// for example for more processes than cells; [`MeshError::Distribute`] (on every process)
     /// if the distribution loses cells.
     pub fn from_dm(petsc: &Petsc, coarse: Dm, refinements: u32) -> Result<Mesh, MeshError> {
         let comm = petsc.comm();
+        let local = coarse.height_stratum(0)?.len();
+        let local = PetscInt::try_from(local).expect("a count of points of a DM");
+        if comm.sum_int(local)? == 0 {
+            return Err(MeshError::Empty);
+        }
         let mut coarse = coarse;
         let dim = coarse.dimension()?;
         if dim == 2

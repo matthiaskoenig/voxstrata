@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use contracts::{LengthUnit, MeshSource, SCENE_VERSION, Scene, Units};
 use mesh::{CanonicalMesh, Mesh, MeshError, Tag};
-use mesher::{GeneratedMesh, MeshQuality, TaggedMesh};
+use mesher::{GeneratedMesh, MeshQuality, TaggedMesh, TetMesh};
 use petsc::{Dm, Petsc, Point};
 
 /// The radius in um of the two holes of `tissue_small.msh` (`HOLE_RADIUS` of
@@ -497,6 +497,63 @@ fn more_processes_than_cells_refused() {
     );
 }
 
+/// A DMPlex of dimension 2 without points on `comm`.
+fn empty_plex(comm: &petsc::Comm) -> Dm {
+    let mut raw: petsc::sys::DM = std::ptr::null_mut();
+    // SAFETY: valid arguments; `raw` receives a new DM whose reference `Dm` takes.
+    unsafe {
+        assert_eq!(petsc::sys::DMCreate(comm.as_raw(), &mut raw), 0);
+        assert_eq!(petsc::sys::DMSetType(raw, c"plex".as_ptr()), 0);
+        assert_eq!(petsc::sys::DMSetDimension(raw, 2), 0);
+        assert_eq!(petsc::sys::DMSetCoordinateDim(raw, 2), 0);
+        assert_eq!(petsc::sys::DMPlexSetChart(raw, 0, 0), 0);
+        assert_eq!(petsc::sys::DMSetUp(raw), 0);
+        Dm::from_raw(raw)
+    }
+}
+
+/// A mesh without cells is refused before PETSc meets it, on every process count and with the
+/// same error on every process: a generated mesh of no triangles or no tetrahedra
+/// ([`Mesh::from_generated`]), and a DMPlex of no points ([`Mesh::from_dm`]; on several
+/// processes the partitioner refused it, on one PETSc's refinement).
+#[test]
+fn empty_mesh_is_refused() {
+    let p = Petsc::init(&[]).unwrap();
+    let comm = p.comm();
+    let triangles = GeneratedMesh::Triangles(TaggedMesh {
+        tags: Vec::new(),
+        vertices: Vec::new(),
+        triangles: Vec::new(),
+        triangle_tags: Vec::new(),
+        edges: Vec::new(),
+        edge_tags: Vec::new(),
+    });
+    let tetrahedra = GeneratedMesh::Tetrahedra(TetMesh {
+        tags: Vec::new(),
+        vertices: Vec::new(),
+        tetrahedra: Vec::new(),
+        tetrahedron_tags: Vec::new(),
+        faces: Vec::new(),
+        face_tags: Vec::new(),
+        cell_fields: Vec::new(),
+    });
+    let refused = |loaded: Result<Mesh, MeshError>| {
+        let Err(e) = loaded else {
+            panic!("an empty mesh is loaded");
+        };
+        assert!(matches!(e, MeshError::Empty), "{e:?}");
+        assert!(e.is_collective());
+        assert_eq!(e.to_string(), "the mesh has no cells");
+    };
+    for empty in [&triangles, &tetrahedra] {
+        let mine = (comm.rank() == 0).then_some(empty);
+        refused(Mesh::from_generated(&p, mine, 1));
+    }
+    for refinements in [0, 1] {
+        refused(Mesh::from_dm(&p, empty_plex(&comm), refinements));
+    }
+}
+
 #[test]
 fn local_bounds_cover_the_local_cells() {
     let p = Petsc::init(&[]).unwrap();
@@ -684,7 +741,7 @@ fn coarse_cell_contains_fine_centroids() {
 /// The tests `parallel_on_*_processes` run on several processes: the paths a single process does
 /// not take (the distributed mesh, its partition, reductions over processes, the readability check
 /// of process 0).
-const PARALLEL_TESTS: [&str; 28] = [
+const PARALLEL_TESTS: [&str; 29] = [
     "mpi_world_has_the_expected_size",
     "gathered_vertex_values_follow_canonical_order",
     "vertex_values_follow_the_canonical_mesh",
@@ -713,6 +770,7 @@ const PARALLEL_TESTS: [&str; 28] = [
     "distribution_balances_shared_points",
     "islands_partition_owns_cells",
     "more_processes_than_cells_refused",
+    "empty_mesh_is_refused",
 ];
 
 #[test]
