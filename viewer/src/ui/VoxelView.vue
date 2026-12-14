@@ -15,17 +15,30 @@
   again where the view changes under a resting mouse or the panels' last tap (the shell's `tap`,
   one for all panels): it turned, a new time, drawn whole, or what a pick sees was drawn (the
   tubes, the iso-surfaces); not while a drag turns it (the shell's `turning`), and once at its end.
+  A click without moving pins the point under it (`pin`: the slice's picture point; `pin3d`: what
+  the engine picks there, once no second click follows), a click on a point's marker removes it
+  (`unpin`), a tap on a marker highlights it first. The markers of the pinned points sit where the
+  engine projects them (`screenOf`): on the slice, `off` (hollow) those off its plane; in the 3D
+  view, `off` those in the part the clip removes, and `behind` (hidden) those behind what the view
+  shows there, by a pick at each marker a few times a second while the view changes, one at a
+  time among the engine's picks. The probe's point of another panel (`cursor`) is marked too.
 -->
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { orbitBy, panBy, zoomBy } from '../gpu3d/orbit'
 import { View } from '../gpu/view'
 import { planeBounds, type Box3 } from '../slice/plane'
 import { PickQueue, type VoxelPick } from '../../voxel/gpu/pick-pass'
+import type { PanelView } from '../../voxel/render/engine'
 import type { CameraLink } from './camera'
 import type { OrbitLink } from './orbit-link'
-import type { PanelModel } from './types'
+import { pinKey, type Pin } from './pins'
+import { throttle } from './throttle'
+import type { Marker, PanelModel } from './types'
 import type { VoxelShell } from './voxel-shell'
+import ViewMarkers from './ViewMarkers.vue'
+
+type Vec3 = [number, number, number]
 
 const props = defineProps<{
   voxel: VoxelShell
@@ -45,6 +58,12 @@ const props = defineProps<{
   box: Box3
   /** What the canvas shows, in words (its accessible name). */
   description: string
+  /** The pinned points, by number. */
+  pins: Pin[]
+  /** The number of the point highlighted. */
+  highlight?: number | undefined
+  /** The probe's point in another panel, um: marked here. */
+  cursor?: readonly number[] | undefined
 }>()
 
 const emit = defineEmits<{
@@ -54,6 +73,14 @@ const emit = defineEmits<{
   hover: [um: [number, number] | null]
   /** The probe in the 3D view: what was picked (none: nothing, or away) in the view of `time`. */
   pick: [picked: VoxelPick | null, time: number]
+  /** A click on the slice: its picture's point, um. */
+  pin: [um: [number, number]]
+  /** A click in the 3D view: what the engine picked there (none: nothing). */
+  pin3d: [picked: VoxelPick | undefined]
+  /** A click on the marker of point `n`. */
+  unpin: [n: number]
+  /** The pointer is over the marker of point `n`; undefined: it left it. */
+  highlight: [n: number | undefined]
 }>()
 
 /** The panel's view of the engine. */
@@ -73,6 +100,30 @@ let told = ''
 let pickable = ''
 
 const is3d = () => view.value.view !== 'slice'
+
+/** The markers of the pinned points, CSS px of the canvas. */
+const markers = shallowRef<Marker[]>([])
+/** The marker of the probe of another panel, CSS px of the canvas. */
+const cursorMarker = shallowRef<[number, number]>()
+/** A point within this of the slice's plane or the clip's box (um) lies on it: half the URL's 0.1. */
+const ON_PLANE = 0.05 + 1e-9
+/**
+ * The marker's radius as a target, CSS px: its badge with some room for a mouse, a fingertip for
+ * a touch.
+ */
+const MARKER_HIT = 10
+const MARKER_TOUCH = 20
+/** A marker is behind what the view shows when that is nearer by more than these px. */
+const BEHIND_PX = 8
+/** The markers' look behind what the view shows follows a changing view this often, ms. */
+const BEHIND_MS = 200
+/** A second click within this (ms) and this near (CSS px) is a double click: it fits, pins none. */
+const DOUBLE_MS = 300
+const DOUBLE_SLOP = { mouse: 6, touch: 24 }
+/** Behind what the 3D view shows, by the key of the point (`pinKey`): the last look at each. */
+let behind = new Map<string, boolean>()
+/** What the markers were placed for last (the view, the canvas, the points), in a word. */
+let placed = ''
 
 /** The canvas's size, CSS px. */
 function size(): [number, number] {
@@ -114,6 +165,7 @@ function report(): void {
   // the view as the frame had it: a panel's hold for its sample ends with the time, which no
   // computed sees
   const shown = props.voxel.viewOf(props.panel)
+  placeMarkers(shown)
   const range = `${String(props.range[0])},${String(props.range[1])}`
   const scale = shown.log ? 'log' : 'linear'
   const now = `${props.drawnKey} ${range} ${props.slice} ${scale}`
@@ -145,6 +197,9 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   picks.clear()
+  occlusion.cancel()
+  clearTimeout(pending)
+  alive = false
   letGo()
   observer?.disconnect()
   offFrame?.()
@@ -180,6 +235,134 @@ watch(view, pickAgain)
 watch(props.voxel.turning, (on) => {
   if (!on) pickAgain()
 })
+// the points and the probe's point of another panel: placed at once, not with the next frame
+watch([() => props.pins, () => props.cursor], () => {
+  placeMarkers()
+})
+
+/** The point `um` of a pin or the probe as a point of the grid: a flat store's on its layer. */
+function gridPoint(um: readonly number[], shown: PanelView): Vec3 {
+  return [um[0] ?? NaN, um[1] ?? NaN, um.length > 2 ? (um[2] ?? NaN) : shown.slicePos]
+}
+
+/**
+ * Whether the point `um` is off what the view shows of it: off the slice's plane, or in the part
+ * the clip removes in the 3D view. A flat store's 2D point is on its one layer.
+ */
+function offOf(um: readonly number[], shown: PanelView): boolean {
+  if (um.length < 3) return false
+  if (shown.view === 'slice') return Math.abs((um[shown.axis] ?? NaN) - shown.slicePos) > ON_PLANE
+  const clip = shown.clip
+  if (!clip) return false
+  return [0, 1, 2].some(
+    (a) =>
+      (um[a] ?? NaN) < (clip.min[a] ?? 0) - ON_PLANE ||
+      (um[a] ?? NaN) > (clip.max[a] ?? 0) + ON_PLANE,
+  )
+}
+
+/**
+ * The markers where the engine projects the points in the view it draws now, and the probe's
+ * point of another panel. In the 3D view, a change of the view (or of the points) asks for a
+ * look behind what it shows.
+ */
+function placeMarkers(shown = props.voxel.viewOf(props.panel)): void {
+  const e = props.voxel.engine.value
+  const [w, h] = size()
+  const next: Marker[] = []
+  if (e) {
+    for (const p of props.pins) {
+      const at = e.screenOf(props.id, shown, gridPoint(p.um, shown))
+      if (!at) continue
+      next.push({
+        n: p.n,
+        at,
+        off: offOf(p.um, shown),
+        behind: shown.view !== 'slice' && behind.get(pinKey(p)) === true,
+      })
+    }
+  }
+  const same =
+    next.length === markers.value.length &&
+    next.every((m, k) => {
+      const o = markers.value[k]
+      return (
+        o?.n === m.n &&
+        o.at[0] === m.at[0] &&
+        o.at[1] === m.at[1] &&
+        o.off === m.off &&
+        o.behind === m.behind
+      )
+    })
+  if (!same) markers.value = next
+  const c =
+    e && props.cursor ? e.screenOf(props.id, shown, gridPoint(props.cursor, shown)) : undefined
+  if (c?.[0] !== cursorMarker.value?.[0] || c?.[1] !== cursorMarker.value?.[1])
+    cursorMarker.value = c
+  if (shown.view === 'slice' || props.pins.length === 0) return
+  // what the looks behind depend on: the view, what a pick sees, the canvas, the points
+  const now = [
+    JSON.stringify(shown.orbit ?? null),
+    shown.view,
+    shown.time,
+    JSON.stringify(shown.clip ?? null),
+    pickable,
+    w,
+    h,
+    props.pins.map(pinKey).join(';'),
+  ].join(' ')
+  if (now === placed) return
+  placed = now
+  occlusion()
+}
+
+/**
+ * Whether each marker is behind what the 3D view shows: a pick at its pixel, the engine's picks
+ * one at a time, nearer than its point by more than BEHIND_PX. One look at a time; the view
+ * changed meanwhile, one more (the throttle's).
+ */
+const occlusion = throttle(() => {
+  void lookBehind()
+}, BEHIND_MS)
+let looking = false
+let alive = true
+
+async function lookBehind(): Promise<void> {
+  const e = props.voxel.engine.value
+  if (looking || !e || !is3d()) {
+    if (looking) placed = ''
+    return
+  }
+  looking = true
+  try {
+    const shown = props.voxel.viewOf(props.panel)
+    const [w, h] = size()
+    const next = new Map<string, boolean>()
+    const pins = props.pins
+    for (const p of pins) {
+      const um = gridPoint(p.um, shown)
+      const at = e.screenOf(props.id, shown, um)
+      if (!at || at[0] < 0 || at[1] < 0 || at[0] >= w || at[1] >= h) continue
+      const seen = await e.pick(props.id, shown, at[0], at[1])
+      if (!alive) return
+      // other points meanwhile: the look of these ends (the new points' is asked for)
+      if (props.pins !== pins) break
+      if (!seen) continue
+      const ahead =
+        (um[0] - seen.um[0]) * seen.ray[0] +
+        (um[1] - seen.um[1]) * seen.ray[1] +
+        (um[2] - seen.um[2]) * seen.ray[2]
+      // `reach` is two px at its depth
+      next.set(pinKey(p), ahead > (BEHIND_PX * seen.reach) / 2)
+    }
+    behind = next
+  } catch {
+    // a pick which failed (the engine counts it): the markers stay as they were
+  } finally {
+    looking = false
+  }
+  placeMarkers()
+}
 
 /** The user moved the 2D view here: the others follow. */
 function moved2d(): void {
@@ -205,6 +388,84 @@ let press:
 const TAP_SLOP = 4
 /** Where the mouse is over the canvas, CSS px; none: away. */
 let mouse: [number, number] | undefined
+/** The last click or tap that may become a double one, and the pin it holds back. */
+let lastTap: { time: number; at: [number, number] } | undefined
+let pending: ReturnType<typeof setTimeout> | undefined
+
+/** The number of the marker within `radius` of `at` (CSS px), the nearest one, if any. */
+function markerAt(at: [number, number], radius = MARKER_HIT): number | undefined {
+  let best: number | undefined
+  let bestDistance = radius
+  for (const m of markers.value) {
+    // a marker hidden behind what the view shows is none to click
+    if (m.behind) continue
+    const d = Math.hypot(m.at[0] - at[0], m.at[1] - at[1])
+    if (d <= bestDistance) {
+      best = m.n
+      bestDistance = d
+    }
+  }
+  return best
+}
+
+/** The marker under the mouse, which it highlights. */
+const overMarker = ref<number>()
+function hoverMarker(n: number | undefined): void {
+  if (n === overMarker.value) return
+  overMarker.value = n
+  emit('highlight', n)
+}
+
+/**
+ * A click or a tap without moving at `at`, at `now` (the event's time stamp): on a marker, it
+ * removes its point (a tap highlights it first); else it pins the point there: on the slice at
+ * once (a double click pins and removes it again, as the FEM viewer's slices), in the 3D view what
+ * the engine picks there now, once no second click follows (a double click fits the view).
+ */
+function clicked(at: [number, number], touch: boolean, now: number): void {
+  const near = touch ? DOUBLE_SLOP.touch : DOUBLE_SLOP.mouse
+  const double =
+    lastTap !== undefined &&
+    now - lastTap.time <= DOUBLE_MS &&
+    Math.hypot(at[0] - lastTap.at[0], at[1] - lastTap.at[1]) <= near
+  clearTimeout(pending)
+  pending = undefined
+  lastTap = undefined
+  if (double && is3d()) return
+  const n = markerAt(at, touch ? MARKER_TOUCH : MARKER_HIT)
+  if (n !== undefined) {
+    if (!touch || n === props.highlight) {
+      emit('unpin', n)
+      hoverMarker(undefined)
+    } else {
+      overMarker.value = n
+      emit('highlight', n)
+    }
+    return
+  }
+  // a tap elsewhere ends the highlight of a tap on a marker, in whichever panel it was
+  if (touch && props.highlight !== undefined) {
+    overMarker.value = undefined
+    emit('highlight', undefined)
+  }
+  if (!is3d()) {
+    emit('pin', view2d.toUm(at))
+    return
+  }
+  lastTap = { time: now, at }
+  const e = props.voxel.engine.value
+  // the point is read at once, in the view clicked on, and pinned once no second click follows
+  const picked = e
+    ? e.pick(props.id, props.voxel.viewOf(props.panel), at[0], at[1]).catch(() => undefined)
+    : Promise.resolve(undefined)
+  pending = setTimeout(() => {
+    pending = undefined
+    lastTap = undefined
+    void picked.then((p) => {
+      if (alive && is3d()) emit('pin3d', p)
+    })
+  }, DOUBLE_MS)
+}
 
 /** This panel lets go of the shell's tap and turn it holds (it leaves the 3D view, or the page). */
 function letGo(): void {
@@ -276,7 +537,10 @@ function onPointerMove(event: PointerEvent): void {
     props.voxel.untap()
   }
   if (press?.id !== event.pointerId) {
-    if (event.pointerType === 'mouse') hover(at)
+    if (event.pointerType === 'mouse') {
+      hover(at)
+      hoverMarker(markerAt(at))
+    }
     return
   }
   const [dx, dy] = [at[0] - press.at[0], at[1] - press.at[1]]
@@ -301,11 +565,13 @@ function onPointerMove(event: PointerEvent): void {
 
 function onPointerUp(event: PointerEvent): void {
   if (press?.id !== event.pointerId) return
-  const moved = press.moved
+  const { moved, pan } = press
   const at = point(event)
   // the drag's turn ends: the panels pick again where the probe is (the shell's `turning`)
   if (press.turns) props.voxel.turn(false)
   press = undefined
+  if (!moved && !pan && event.button === 0)
+    clicked(at, event.pointerType !== 'mouse', event.timeStamp)
   if (event.pointerType !== 'mouse') {
     // a touch has no hover: the probe reads where it tapped, the panels' one tap
     if (!moved) {
@@ -335,6 +601,7 @@ function onLeave(event: PointerEvent): void {
   if (event.pointerType !== 'mouse') return
   mouse = undefined
   if (!press) hover(undefined)
+  hoverMarker(undefined)
 }
 
 function onWheel(event: WheelEvent): void {
@@ -364,6 +631,7 @@ function onWheel(event: WheelEvent): void {
       ref="canvas"
       role="img"
       :aria-label="description"
+      :class="{ 'over-marker': overMarker !== undefined }"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
       @pointerup="onPointerUp"
@@ -373,6 +641,7 @@ function onWheel(event: WheelEvent): void {
       @dblclick="fit"
       @contextmenu.prevent
     ></canvas>
+    <ViewMarkers :markers="markers" :highlight="highlight" :cursor="cursorMarker" />
   </div>
 </template>
 
@@ -394,5 +663,9 @@ canvas {
 
 canvas:active {
   cursor: grabbing;
+}
+
+canvas.over-marker {
+  cursor: pointer;
 }
 </style>

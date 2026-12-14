@@ -12,8 +12,9 @@
 // the 2D scene the pointer rests on a panel, so the probe reads with each new time and slice, and
 // playback at the fastest speed runs once more with it resting there (the probe of four panels
 // reads at every step); the
-// 3D scene turns once more with the pointer moving over a panel every frame, so that the probe
-// picks under it (`turning_with_the_pointer_moving_keeps_16_ms`). The gates read the engine
+// 3D scene turns once more with the pointer moving over a panel every frame and three points
+// pinned, so that the probe picks under it and the markers look behind the volume
+// (`turning_with_the_pointer_moving_keeps_16_ms`). The gates read the engine
 // through the shell's test hook `window.voxelEngine` and move the view through the viewer
 // element's attributes, as a page embedding it does.
 import { existsSync } from 'node:fs'
@@ -107,6 +108,7 @@ interface Scene {
 
 /** What a store's root tells the gates: its grid and its output times. */
 interface Grid {
+  minUm: [number, number, number]
   dims: [number, number, number]
   voxelUm: number
   times: number[]
@@ -116,11 +118,31 @@ interface Grid {
 async function gridOf(url: string): Promise<Grid> {
   const meta = JSON.parse(await (await fetch(`${url}/zarr.json`)).text()) as {
     attributes: {
-      voxstrata: { grid: { dims: [number, number, number]; voxel_um: number }; times: number[] }
+      voxstrata: {
+        grid: { min_um: [number, number, number]; dims: [number, number, number]; voxel_um: number }
+        times: number[]
+      }
     }
   }
   const { grid, times } = meta.attributes.voxstrata
-  return { dims: grid.dims, voxelUm: grid.voxel_um, times }
+  return { minUm: grid.min_um, dims: grid.dims, voxelUm: grid.voxel_um, times }
+}
+
+/**
+ * Three points within the grid (`pins=`), at fractions of its box: the pinned points of the
+ * turning with the pointer moving, whose markers every panel places at each frame and looks
+ * behind the volume a few times a second, among the probe's picks.
+ */
+function threePins(grid: Grid): string {
+  const at = (a: 0 | 1 | 2, f: number) =>
+    Math.round((grid.minUm[a] + grid.dims[a] * grid.voxelUm * f) * 10) / 10
+  return [
+    [0.3, 0.4, 0.5],
+    [0.5, 0.5, 0.75],
+    [0.7, 0.6, 0.25],
+  ]
+    .map((p) => p.map((f, a) => at(a as 0 | 1 | 2, f)).join(','))
+    .join(';')
 }
 
 /** The z position, um, at fraction `f` of the grid's height: as the slice bar takes it. */
@@ -644,10 +666,11 @@ for (const [name, store] of [
   ['100 um', STORE_100],
 ] as const) {
   test(`turning_with_the_pointer_moving_keeps_16_ms at ${name}`, async ({ baseURL }) => {
-    // the 3D scene of four volumes turning, as the turning gate has it, with a pointer move over
-    // the first panel every frame: the probe picks under the pointer (one at a time, the latest
-    // position winning), and no frame waits for a pick. The turning without the pointer is
-    // measured in the same page first, for the cost of the picks
+    // the 3D scene of four volumes turning, as the turning gate has it, three points pinned, with
+    // a pointer move over the first panel every frame: the probe picks under the pointer (one at
+    // a time, the latest position winning), the markers follow every frame and look behind the
+    // volume a few times a second among those picks, and no frame waits for a pick. The turning
+    // without the pointer is measured in the same page first, for the cost of the picks
     test.skip(!existsSync(store), `no store at ${store}`)
     test.setTimeout(600_000)
     const server: Served = await serve(dirname(store))
@@ -656,13 +679,17 @@ for (const [name, store] of [
     )
     try {
       const url = `${server.url}${store.split('/').at(-1) ?? ''}`
-      const scene = scenes(await gridOf(url)).find((s) => s.name === '3D')
-      if (!scene) throw new Error('no 3D scene')
+      const grid = await gridOf(url)
+      const turning = scenes(grid).find((s) => s.name === '3D')
+      if (!turning) throw new Error('no 3D scene')
+      const scene = { ...turning, query: `${turning.query}&pins=${threePins(grid)}` }
       const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
       const errors: string[] = []
       page.on('pageerror', (error) => errors.push(String(error)))
       await open(page, baseURL ?? '', url, scene)
       await until(page, 'loaded', 120_000)
+      // every panel marks the three points
+      await expect(page.locator('.pin-marker')).toHaveCount(12)
       await totalsShown(page)
       await turnFrames(page, 'until loaded')
       const still = await turnFrames(page, 90)

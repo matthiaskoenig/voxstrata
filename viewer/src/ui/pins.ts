@@ -2,7 +2,10 @@
 // keeps while it is pinned and which gives it its colour (the categorical palette of theme.css,
 // `--_pin-<n>`, a light and a dark one). A new point takes the lowest number free. In the page's
 // URL they are `?pins=x1,y1;x2,y2` (a 2D result) or `?pins=x1,y1,z1;x2,y2,z2` (a 3D one), in um,
-// rounded to 0.1 um; points of the other dimension are dropped with a note naming them.
+// rounded to 0.1 um; points of the other dimension are dropped with a note naming them. A point is
+// pinned only on the result (`pointOnSource`): on its mesh, or within the box of a voxel store's
+// grid.
+import type { ResultSource } from '../source/types'
 
 /** The most points pinned at once: the size of the palette. */
 export const MAX_PINS = 8
@@ -68,6 +71,41 @@ export function parsePins(text: string | null | undefined): Point[] {
 
 /** The message of a point off the mesh. */
 export const OFF_MESH = 'The pinned point is off the mesh.'
+/** The message of a point off the grid of a voxel store. */
+export const OFF_GRID = 'The pinned point is off the grid.'
+
+/** What the points of a result lie on: its mesh, or the grid of a voxel store. */
+export type Ground = 'mesh' | 'grid'
+
+/** What a result's points lie on: the grid of a voxel store, else the mesh. */
+export function groundOf(source: Pick<ResultSource, 'kind'>): Ground {
+  return source.kind === 'voxel' ? 'grid' : 'mesh'
+}
+
+/** The message of `off` points off the mesh or the grid; empty for none. */
+export function offNote(off: number, ground: Ground = 'mesh'): string {
+  if (off <= 0) return ''
+  if (off === 1) return ground === 'grid' ? OFF_GRID : OFF_MESH
+  return `${String(off)} pinned points are off the ${ground}.`
+}
+
+/**
+ * Whether `um` is a point of `source`, of its dimension: on a mesh where `onMesh` (the shell's
+ * locator of the mesh, which knows the slice's axis) finds it; on a voxel store where it lies
+ * within the box of the grid, its faces included, as the probe reads it. A voxel store pins every
+ * point of its box, also where it holds no value (a lumen, a brick it never wrote): the probe
+ * says "no value" there, and the point's course is empty.
+ */
+export function pointOnSource(
+  source: Pick<ResultSource, 'kind' | 'dimension' | 'box'>,
+  um: readonly number[],
+  onMesh?: (um: readonly number[]) => boolean,
+): boolean {
+  if (um.length !== source.dimension) return false
+  if (source.kind !== 'voxel') return onMesh?.(um) ?? false
+  const { min, max } = source.box
+  return um.every((v, a) => v >= (min[a] ?? 0) && v <= (max[a] ?? 0))
+}
 
 /** The message of a point beyond the most. */
 export function tooMany(dropped?: number): string {
@@ -92,13 +130,15 @@ export function otherDimension(dropped: readonly (readonly number[])[], dimensio
 }
 
 /**
- * The points of a URL's `text` of a result of `dimension` which lie on the mesh (`onMesh`), the
- * first MAX_PINS of them, numbered in their order; `note` says what was dropped, or is empty.
+ * The points of a URL's `text` of a result of `dimension` which lie on the result (`onMesh`: on
+ * its mesh, or its `ground` the grid of a voxel store), the first MAX_PINS of them, numbered in
+ * their order; `note` says what was dropped, or is empty.
  */
 export function pinsFromUrl(
   text: string | null | undefined,
   dimension: 2 | 3,
   onMesh: (um: Point) => boolean,
+  ground: Ground = 'mesh',
 ): { pins: Pin[]; note: string } {
   const parsed = parsePins(text)
   const points = parsed.filter((p) => p.length === dimension)
@@ -110,8 +150,7 @@ export function pinsFromUrl(
     dimension,
   )
   if (wrong) notes.push(wrong)
-  if (off === 1) notes.push(OFF_MESH)
-  if (off > 1) notes.push(`${String(off)} pinned points are off the mesh.`)
+  if (off > 0) notes.push(offNote(off, ground))
   if (on.length > MAX_PINS) notes.push(tooMany(on.length - MAX_PINS))
   return {
     pins: on.slice(0, MAX_PINS).map((um, k) => ({ n: k + 1, um })),

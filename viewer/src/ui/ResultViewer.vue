@@ -16,7 +16,8 @@
   mode `mode` (a mesh: `cutaway`, `iso`, the iso-surfaces of each panel's variable at its levels,
   `iso`, iso.ts, or `volume`; a voxel store: `volume` or `iso`); the probe and new pins are the
   points of the surface under the pointer (of a voxel store's volume with none there, where the
-  ray enters its grid). The time of `time` (s, as the URL holds it: `900`) is
+  ray enters its grid). A point is pinned only on the result: on its mesh, or within the box of a
+  voxel store's grid (pins.ts `pointOnSource`). The time of `time` (s, as the URL holds it: `900`) is
   the output time nearest it, shown once it is written; without one a mesh opens at its first
   time, a voxel store where its first image shows the most. Playback is one for both kinds
   (shell-playback.ts), at the session's speed and loop. A result with a perfusion offers its
@@ -74,10 +75,12 @@ import type { Panel } from './panel'
 import {
   addPin,
   formatPins,
-  OFF_MESH,
+  groundOf,
+  offNote,
   pinKey,
   pinsFromUrl,
   pointOnMesh,
+  pointOnSource,
   otherDimension,
   removePin,
   tooMany,
@@ -606,12 +609,11 @@ const voxelContext = voxelSource &&
     probe: hoverPoint,
   }
 
+/** What the points lie on: the mesh, or the grid of a voxel store. */
+const ground = groundOf(source)
 /** A point is the result's: of the mesh, or within the voxel grid's box. */
 function onResult(um: readonly number[]): boolean {
-  if (meshShell) return meshShell.onMesh(um)
-  if (um.length !== dimension) return false
-  const b = source.box
-  return um.every((v, a) => v >= (b.min[a] ?? 0) && v <= (b.max[a] ?? 0))
+  return pointOnSource(source, um, meshShell?.onMesh)
 }
 /**
  * The points of `text` (the URL's or the host's): those the session holds when it holds these,
@@ -630,12 +632,11 @@ function pinsOf(text: string | undefined): Pin[] {
         dimension,
       ),
     ]
-    if (off === 1) notes.push(OFF_MESH)
-    if (off > 1) notes.push(`${String(off)} pinned points are off the mesh.`)
+    notes.push(offNote(off, ground))
     pinNote.value = notes.filter(Boolean).join(' ')
     return on
   }
-  const { pins, note } = pinsFromUrl(text, dimension, onResult)
+  const { pins, note } = pinsFromUrl(text, dimension, onResult, ground)
   pinNote.value = note
   return pins
 }
@@ -680,13 +681,13 @@ function say(text: string): void {
 }
 
 /**
- * A click on the mesh pins its point (on the slice's plane in 3D), unless it is off the mesh or
- * the most are pinned.
+ * A click on the mesh or the grid pins its point (on the slice's plane in 3D), unless it is off
+ * them or the most are pinned.
  */
 function pinAt(uw: [number, number]): void {
   const um: Point = plane.value ? onPlane(uw, plane.value) : uw
   if (!onResult(um)) {
-    say(OFF_MESH)
+    say(offNote(1, ground))
     return
   }
   const next = addPin(points.value, um)
@@ -696,12 +697,13 @@ function pinAt(uw: [number, number]): void {
 
 /**
  * A click in the 3D view pins the point of the surface under it (rounded as the URL holds it, on
- * the mesh), unless there is none or the most are pinned.
+ * the mesh or the grid; of a voxel store's volume with no surface there, where the ray enters the
+ * grid), unless there is none or the most are pinned.
  */
 function pinAt3d(picked: Picked | undefined): void {
   const um = picked && pointOnMesh(picked.um, picked.ray, onResult, picked.reach)
   if (!um) {
-    say(OFF_MESH)
+    say(offNote(1, ground))
     return
   }
   const next = addPin(points.value, um)
@@ -1640,9 +1642,16 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
               :orbit="orbit"
               :box="source.box"
               :description="describe(p)"
+              :pins="points"
+              :highlight="highlight"
+              :cursor="(is3d ? probe3d?.panel : hoverPanel) === p.key ? undefined : hoverPoint"
               @drawn="p.onDrawn"
               @hover="(um) => onHover(p.key, um)"
               @pick="(picked, time) => onVoxelPick(p.key, picked, time)"
+              @pin="pinAt"
+              @pin3d="pinAt3d"
+              @unpin="unpin"
+              @highlight="(n) => (highlight = n)"
             />
             <span v-if="panels.length > 1" class="view-panel-label" aria-hidden="true">{{
               panelLabel(p.key)
@@ -1738,8 +1747,7 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
         </ul>
       </div>
       <!-- the probe reads the result under the pointer, the time course the points pinned on
-           it: a voxel store's canvas pins no point yet (the plan's Task 9), so its time course is
-           not offered rather than ask for points it cannot take -->
+           it -->
       <ProbeReadout
         :rows="probeRows"
         :um="hoverPoint"
@@ -1761,7 +1769,6 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
         "
       />
       <TimeCourse
-        v-if="!voxelSource"
         :series="courseSeries"
         :unit="unit"
         :pins="points"
@@ -1771,6 +1778,7 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
         :span="[source.times[0] ?? 0, source.times[Math.max(written - 1, 0)] ?? 0]"
         :note="courseNote"
         :status="pinNote"
+        :ground="ground"
         @unpin="unpin"
         @clear="unpin()"
         @highlight="(n) => (highlight = n)"

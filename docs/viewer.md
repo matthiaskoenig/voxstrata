@@ -167,8 +167,13 @@ the cursor keeps the last value until the next. The point is said wherever it li
 grid's box, "no value" where the store holds none there (a vessel's lumen), "Off the grid" beside
 the grid. In the 3D view the probe reads the point the pointer picks ([The 3D view](#the-3d-view),
 Points); in the iso mode only a surface (an iso-surface, a tube) gives one, and the probe asks to
-"Point at a surface". Unlike the mesh's, the other panels do not mark the probed point yet. The pins and their time courses, the cutaway, the Lines bar, edges and tags of a voxel
-store come to that shell in turn; until then the voxel page below has them.
+"Point at a surface". The other panels mark the probed point, as a mesh's do. A click pins a
+point of the grid as on a mesh ([What it shows](#what-it-shows), Pinned points): on the slice the
+point of its plane under the cursor, in the 3D view the point the click picks; a point beyond the
+grid's box is refused, "The pinned point is off the grid." Within the box every point is the
+grid's, also where the store holds no value (the probe says "no value" there). The time courses
+of the points, the cutaway, the Lines bar, edges and tags of a voxel store come to that shell in
+turn; until then the voxel page below has them.
 
 [The voxel viewer](viewer/voxel/index.html) (`viewer/voxel/`, its page `viewer/voxel.html`, the
 element `<voxstrata-voxel-viewer>`) shows the `result/5` stores of the voxel engine
@@ -651,7 +656,7 @@ wall crosses the plane a line, a wall lying in the plane outlined at its border)
 the same plane, the probe and the pinned points. The probe reads the point of the plane under the
 cursor (its x, y and z beside the values); a click pins that 3D point, whose time course is that
 of the point whatever slice is shown later. A pinned point is marked where it lies along the
-slice's axis, faded while it is off the plane. The tags of the cells (the tissue) have no outline
+slice's axis, hollow while it is off the plane (a ring of its colour around its number). The tags of the cells (the tissue) have no outline
 on a slice.
 
 A position beyond the mesh is taken as its bound. The slice at the lowest bound shows the mesh's
@@ -709,7 +714,7 @@ instead of the part below. A 2D result has no switch.
 - **Points.** The probe reads the point of the surface or the cut face under the resting cursor; a
   click pins that point (also at opacity 0), whose time course is that of the 3D point as on the
   slice, and whose marker is drawn where it lies: hidden while the surface is in front of it, and
-  faded while the point lies in the part the clip removes, as a point off the slice is on the
+  hollow while the point lies in the part the clip removes, as a point off the slice is on the
   slice. A click on a marker removes its point; on a phone a tap beside it highlights it, and a
   second tap removes it.
   Of a voxel store the probe reads the point the cursor picks as it moves (or where a touch taps):
@@ -725,7 +730,11 @@ instead of the part below. A 2D result has no switch.
   the last tap of all panels is the probe, so a tap in another panel moves it there. A point
   picked at another time is not shown under the time shown; a new time drops only a point on an
   iso-surface (where the ray enters the grid and the tubes are the same at every time). A pick
-  which fails reads no point, and says why on the console.
+  which fails reads no point, and says why on the console. A click pins the point it picks (once
+  no second click follows: a double click resets the view); a marker is hidden while what the
+  view shows at its pixel lies in front of it (a pick there, a few times a second while the view
+  changes, among the probe's picks one at a time): in the volume mode a point within the kept box
+  is behind the face its ray enters, one on that face seen.
 - **Time** works as on the slice: playing, the time bar and `?time=`; a run which grows (a store
   being written, or a run in the browser) shows each new time in the view the user left.
 

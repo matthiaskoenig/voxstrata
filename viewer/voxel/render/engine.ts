@@ -193,10 +193,10 @@ export interface EngineStats {
   /** The GPU memory of the panels' own passes (iso-surfaces, depth, flow), bytes. */
   panelBytes: number
   /**
-   * The 3D picks (`pick`): those run, the most in flight at once (one: they run in turn), those
-   * which failed and why the last one did.
+   * The 3D picks (`pick`): those run, those in flight now and the most at once (one: they run in
+   * turn), those which failed and why the last one did.
    */
-  picks: { run: number; most: number; failed: number; lastFailure: string }
+  picks: { run: number; inFlight: number; most: number; failed: number; lastFailure: string }
 }
 
 interface PanelGpu {
@@ -572,6 +572,7 @@ export class VoxelEngine {
       panelBytes: this.#panelBytes(),
       picks: {
         run: this.#picks.run,
+        inFlight: this.#picks.inFlight,
         most: this.#picks.most,
         failed: this.#picks.failed,
         lastFailure: this.#picks.lastFailure,

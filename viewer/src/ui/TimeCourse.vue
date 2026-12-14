@@ -11,7 +11,7 @@ import { computed, nextTick, ref } from 'vue'
 import type { PlotLane } from './course-plot'
 import CoursePlot from './CoursePlot.vue'
 import { displayUnits, formatWhere, type TimeUnit } from './format'
-import { pinStyle, type Pin } from './pins'
+import { pinStyle, type Ground, type Pin } from './pins'
 import type { CourseSeries } from './types'
 
 const props = defineProps<{
@@ -32,6 +32,8 @@ const props = defineProps<{
   note: string
   /** Why a point was not pinned, or empty. */
   status: string
+  /** What a click pins points on: the mesh, or the grid of a voxel store. */
+  ground: Ground
 }>()
 
 const emit = defineEmits<{
@@ -146,7 +148,7 @@ function remove(n: number, event: Event): void {
       :time="time"
       :span="span"
       :description="description"
-      :note="pinned ? note : 'Click the mesh to pin points and plot their values over time.'"
+      :note="pinned ? note : `Click the ${ground} to pin points and plot their values over time.`"
       @highlight="(n) => emit('highlight', n)"
     />
     <div class="course-foot">
