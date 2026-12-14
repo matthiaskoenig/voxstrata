@@ -26,8 +26,9 @@ mesher.
   here has no jitter.
 - **Task 3c** (commit `fd5a607c`) makes the size field fast: `Size::at` reads the size from short
   lists per cell of a grid over the domain instead of searching R-trees on every call. The sizes
-  are the same bit for bit, and so are the meshes (`mesh.json`, `quality.json` and `mesh.vtu` of
-  every scene here are byte for byte those of the fix wave). It also found why the speed after
+  equal those of the R-tree search up to rstar's own rounding in its pruning (identical on every
+  tested point), and the meshes are the same (`mesh.json`, `quality.json` and `mesh.vtu` of every
+  scene here are byte for byte those of the fix wave). It also found why the speed after
   the fix wave disagreed with task 3b's (see [Speed](#speed)).
 
 Measured on hu-gpu: AMD EPYC 7763, 2 x 64 cores, 2 TB, shared with other users. The load average was
@@ -51,7 +52,8 @@ every scene, and `voxstrata mesh` end to end 0.70 to 0.94 times `main`'s.
 - **Speed.** Against the shipped mesher, `main`'s `mesher::generate`, in separate processes
   alternating with it, at a load of 2.0 to 3.4: ours takes 0.26 to 0.37 times its time (0.37 on
   `ring1`, the closest scene). End to end, `voxstrata mesh` takes 0.70 to 0.94 times `main`'s;
-  PETSc's start and the files written, about 0.9 s, are the same in both. Before task 3c, ours
+  the rest of a run (PETSc's start, the domain, the quality and the files written), 0.9 to
+  1.8 s depending on the scene, is the same in both. Before task 3c, ours
   took 1.26 to 1.34 times `main`'s time on `ring1` and 0.96 to 1.06 times on `500mg_m1`, and it
   was slower end to end on the three scenes timed (at a load of 24 to 74). Most of its time went
   into evaluations of the size field, whose speed depended on how the compiler split the crate
@@ -184,8 +186,8 @@ Measured at a load of 2.0 to 3.4 with `speed3c.sh` (see [Reproduce](#reproduce))
   gives the median of the 5 rounds.
 - **End to end.** 5 alternating runs of `voxstrata mesh` with each build, the median of the wall
   times. Both run with `CUDA_VISIBLE_DEVICES` empty, as in the earlier runs: without it, Open
-  MPI's hardware probe opens the GPUs of hu-gpu, and every start of either build takes 0.35 s
-  longer.
+  MPI's hardware probe opens the GPUs of hu-gpu, and every start of either build takes about
+  0.3 s longer (0.34 and 0.32 s measured).
 
 | scene | ours (s) | main (s) | ours / main | per round, as measured | end to end, ours (s) | end to end, main (s) | end to end, ours / main |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -208,8 +210,9 @@ Measured at a load of 2.0 to 3.4 with `speed3c.sh` (see [Reproduce](#reproduce))
     PETSc's initialization 1.56 s. The build of 7f093141 takes 2.33 s on the same CPUs.
   - Built with one code unit per crate (`CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`), 7f093141
     takes 1.30 s, with fat LTO also 1.30 s, and task 3b's binary 1.34 s. The default release
-    profile splits each crate into 16 code units, and deleting `adapt` (b9c36dc9) changed that
-    split.
+    profile splits each crate into 16 code units, and deleting `adapt` (b9c36dc9) probably
+    changed that split: the mesher code of this path is the same in 8ef618e5 and b9c36dc9, whose
+    builds take 1.57 and 2.38 s, and with one code unit 7f093141 takes 1.30 s.
   - In the slow build every phase of `generate` on `ring1` took about twice as long
     (`triangulate` 0.58 against 0.28 s, `improve` 1.61 against 0.95 s, the quality 0.147 against
     0.075 s), and so did `Size::at` (2.3 against 1.25 us per call at the vertices of the mesh):
@@ -224,8 +227,12 @@ Measured at a load of 2.0 to 3.4 with `speed3c.sh` (see [Reproduce](#reproduce))
 - **The fix: the size field from a grid.** `Size::at` reads the size from short lists per cell
   of a uniform grid over the domain: the wall segments of each field and the gap points which
   can give the size somewhere in the cell, built at the first query in the cell. It takes about
-  0.13 us per call. The sizes are those of the R-trees, bit for bit: the size is a minimum, and a
-  cell leaves out only segments and points which cannot attain it anywhere in the cell. With one
+  0.13 us per call. The size is a minimum, and a cell leaves out only segments and points which
+  cannot attain it anywhere in the cell, so the grid gives the exact minimum over the candidates
+  of the cell. That equals the R-tree search up to rstar's own rounding in its pruning (in a rare
+  tie near a shared vertex its search may return a segment an ulp farther than the least); the
+  two were identical on every point the tests query, cell borders and a grid at its cap of cells
+  included, and give the same meshes on all six scenes. With one
   code unit the mesher is now only about 10 % faster (`improve` on `ring1` 0.47 against 0.53 s).
   The grid holds at most 2^18 cells of 56 bytes before they are built, and larger domains get
   larger cells.
