@@ -16,9 +16,9 @@
 //! Only `-L` and `-l` of the pkg-config and `mpicc` link lines are used: anything else there is
 //! a compile flag that must not reach the linker.
 //!
-//! If PETSc has PT-Scotch, the shim calls it too, with the include and link flags PETSc records in
-//! `lib/petsc/conf/petscvariables` (`PTSCOTCH_INCLUDE`, `PTSCOTCH_LIB`; `petscvariables.rs`):
-//! PT-Scotch may live outside `PETSC_DIR`.
+//! If PETSc has CUDA, the shim calls it too, with the include and link flags PETSc records in
+//! `lib/petsc/conf/petscvariables` (`CUDA_INCLUDE`, `CUDA_LIB`; `petscvariables.rs`): the toolkit
+//! lives outside `PETSC_DIR`.
 //!
 //! wasm32-wasip1 (`deps/install/wasi/env.sh`, see `scripts/wasm/build.sh`) links the static
 //! archives of PETSc and the libraries it needs (`pkg-config --static`: f2cblaslapack and the
@@ -34,7 +34,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-// Shared with other build scripts, each using part of it.
+// Shared with tests/petscvariables.rs; the build uses part of it.
 #[allow(dead_code)]
 #[path = "petscvariables.rs"]
 mod petscvariables;
@@ -221,11 +221,9 @@ fn main() {
     } else {
         link_native(&petsc_dir);
         let mut include_dirs = include_dirs_native(&petsc_dir);
-        for name in ["PTSCOTCH", "CUDA"] {
-            if let Some(package) = external_package(&petsc_dir, name) {
-                link_package(&package);
-                include_dirs.extend(package.include.include_dirs);
-            }
+        if let Some(package) = external_package(&petsc_dir, "CUDA") {
+            link_package(&package);
+            include_dirs.extend(package.include.include_dirs);
         }
         include_dirs
     };

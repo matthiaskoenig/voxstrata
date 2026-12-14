@@ -612,7 +612,7 @@ pub struct Partitioner<'a> {
 }
 
 impl Partitioner<'_> {
-    /// The partitioner type (`PetscPartitionerGetType`), for example `simple` or `ptscotch`.
+    /// The partitioner type (`PetscPartitionerGetType`), for example `simple` or `shell`.
     pub fn type_name(&self) -> Result<String> {
         let mut name: sys::PetscPartitionerType = null();
         // SAFETY: `name` receives a string of the partitioner, or stays null.
@@ -622,8 +622,10 @@ impl Partitioner<'_> {
     }
 
     /// Sets the partitioner type (`PetscPartitionerSetType`): `simple` (the cells split by their
-    /// number), or a graph partitioner PETSc was built with, for example `ptscotch`. An error if
-    /// PETSc has no such type. Collective.
+    /// number), `shell` ([`Partitioner::set_shell_partition`]), or a graph partitioner PETSc was
+    /// built with (the builds of `scripts/deps` have none). An error if PETSc has no such type;
+    /// the type of a graph partitioner PETSc was built without (`ptscotch`, `parmetis`) is set,
+    /// and the distribution fails with PETSc's error. Collective.
     pub fn set_type(&self, name: &str) -> Result<()> {
         let name = c_string(name, "partitioner type")?;
         // SAFETY: PETSc copies the name.

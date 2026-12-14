@@ -730,58 +730,15 @@ fn shell_partition_refuses_inconsistent_parts() {
     assert_eq!(partitioner.type_name().unwrap(), "shell");
 }
 
-/// The native builds of PETSc have the graph partitioner PT-Scotch (scripts/deps/build-native.sh).
-#[test]
-fn has_external_package() {
-    let p = Petsc::init(&[]).unwrap();
-    assert!(p.has_external_package("ptscotch").unwrap());
-    assert!(p.has_external_package("PTScotch").unwrap());
-    assert!(!p.has_external_package("no_such_package").unwrap());
-    let e = p.has_external_package("a\0b").unwrap_err();
-    assert!(e.message.contains("NUL"), "{e}");
-}
-
-/// The global cell numbers and the local coordinates of a 24 x 24 box mesh distributed by
-/// PT-Scotch, after a reset of its random generator.
-fn ptscotch_partition(p: &Petsc) -> (Vec<sys::PetscInt>, Vec<f64>) {
-    let mut dm = box_mesh(&p.comm(), [24, 24], [1.0, 1.0]);
-    dm.partitioner().unwrap().set_type("ptscotch").unwrap();
-    p.reset_partitioner_random();
-    if let Some(distributed) = dm.distribute(0).unwrap() {
-        dm = distributed;
-    }
-    (
-        dm.cell_numbering().unwrap(),
-        dm.local_coordinates().unwrap(),
-    )
-}
-
-/// After a reset of PT-Scotch's random generator, distributing the same mesh again gives the same
-/// partition.
-#[test]
-fn partitioner_random_reset_repeats_the_partition() {
-    let p = Petsc::init(&[]).unwrap();
-    let first = ptscotch_partition(&p);
-    for _ in 0..2 {
-        // Not assert_eq: the coordinates are long.
-        assert!(
-            ptscotch_partition(&p) == first,
-            "process {}: the partition differs",
-            p.comm().rank()
-        );
-    }
-}
-
 /// The tests `parallel_on_*_processes` run on several processes: points shared between them, and
 /// partitions.
-const PARALLEL_TESTS: [&str; 13] = [
+const PARALLEL_TESTS: [&str; 12] = [
     "mpi_world_has_the_expected_size",
     "barrier_waits_for_every_process",
     "broadcast_bytes_of_the_root",
     "ghost_points_of_a_distributed_mesh",
     "boundary_faces_and_supports",
     "overlap_holds_the_cells_around_the_vertices_of_local_cells",
-    "partitioner_random_reset_repeats_the_partition",
     "point_dofs_sum_over_the_processes",
     "local_to_global_max_takes_the_largest",
     "shell_partition_distributes_as_given",
