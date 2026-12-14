@@ -10,9 +10,10 @@ input, in the native and in the browser build: it decides by exact predicates an
 arithmetic, and takes its few sines, cosines and arc tangents (the lobules' circles, the angles of
 the improvement and the quality) from the pure Rust `libm` crate, not from the platform's libm,
 which glibc and wasi-libc round differently. The one exception is the jitter of the veins, shared
-with the 3D lobules, which takes the platform's sine and cosine: a jittered scene can differ in the
-last bits between the builds. Lobules in 3D (`dimension: 3`) become a tetrahedral volume mesh, cut
-out of a box by Mmg's level-set mode ([Lobules in 3D](#lobules-in-3d)).
+with the 3D lobules, which takes the platform's sine and cosine: the veins of a jittered scene can
+differ in their last bits between the builds, and so can its whole mesh, since a vein moved by one
+bit can change every later step of the mesher. Lobules in 3D (`dimension: 3`) become a tetrahedral
+volume mesh, cut out of a box by Mmg's level-set mode ([Lobules in 3D](#lobules-in-3d)).
 
 ## In a run
 

@@ -194,8 +194,9 @@ pub(crate) fn cells(spec: &LobuleSpec, random: &mut Random) -> Result<Cells, Lob
     let positions: Vec<P> = lattice
         .iter()
         .map(|&(q, r, _)| {
-            // The platform's sine and cosine (see `distance`): a jittered scene can differ in the
-            // last bits between the native and the browser build.
+            // The platform's sine and cosine (see `distance`): the veins of a jittered scene can
+            // differ in their last bits between the native and the browser build, and a vein moved
+            // by one bit can change the whole mesh.
             let rho = spec.jitter * radius * random.uniform().sqrt();
             let angle = TAU * random.uniform();
             [
