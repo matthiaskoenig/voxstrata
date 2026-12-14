@@ -21,7 +21,8 @@
   engine projects them (`screenOf`): on the slice, `off` (hollow) those off its plane; in the 3D
   view, `off` those in the part the clip removes, and `behind` (hidden) those behind what the view
   shows there, by a pick at each marker a few times a second while the view changes, one at a
-  time among the engine's picks. The probe's point of another panel (`cursor`) is marked too.
+  time among the engine's picks and after the probe's (`later`). The probe's point of another
+  panel (`cursor`) is marked too.
 -->
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
@@ -348,7 +349,8 @@ async function lookAll(): Promise<void> {
         const um = gridPoint(pins[k]?.um ?? [0, 0, 0], shown)
         const at = e.screenOf(props.id, shown, um)
         if (!at || at[0] < 0 || at[1] < 0 || at[0] >= w || at[1] >= h) return undefined
-        const seen = await e.pick(props.id, shown, at[0], at[1])
+        // after the probe's and a click's picks: they wait for one look at most
+        const seen = await e.pick(props.id, shown, at[0], at[1], true)
         if (!seen) return false
         const ahead =
           (um[0] - seen.um[0]) * seen.ray[0] +

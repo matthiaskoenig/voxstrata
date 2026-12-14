@@ -743,8 +743,8 @@ instead of the part below. A 2D result has no switch.
   which fails reads no point, and says why on the console. A click pins the point it picks (once
   no second click follows: a double click resets the view); a marker is hidden while what the
   view shows at its pixel lies in front of it (a pick there, a few times a second while the view
-  changes, among the probe's picks one at a time): in the volume mode a point within the kept box
-  is behind the face its ray enters, one on that face seen.
+  changes, among the probe's picks one at a time, the probe's first): in the volume mode a point
+  within the kept box is behind the face its ray enters, one on that face seen.
 - **Time** works as on the slice: playing, the time bar and `?time=`; a run which grows (a store
   being written, or a run in the browser) shows each new time in the view the user left.
 
