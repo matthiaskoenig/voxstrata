@@ -117,6 +117,10 @@ are not part of CI.
   to 0.95), 0.61 to 0.94 times its time on every 2D scene, and all 16 totals of the 2D lobule
   `spt_flow` (600 s) within the spread of two Mmg meshes of neighbouring sizes plus 0.5
   percentage points for spreads near zero (two rows need the allowance).
+- **[Our 3D stuffing core against Mmg](2026-12-14-own-mesher-3d-core.md)**: the volume
+  mesher's isosurface stuffing beside Mmg: the tag, crease and determinism tests pass on both,
+  the browser build meshes the edge specs and the lobule as natively, the stuffing takes 1/13 of
+  Mmg's time with about 3 times its tetrahedra, and its crease slivers are left to phase 3.
 
 The [perfusion parameters](../parameters/m2-perfusion-mouse.md) of the mouse liver lobule, from
 the literature, are the parameters of these runs.
