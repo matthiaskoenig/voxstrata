@@ -102,11 +102,12 @@ and the sha256). The site's build downloads that asset, checks it against the sh
 The viewer loads the mesh, SI at the time shown and its range over all times from the extents,
 with flow data for the enabled pressure lines. A new store is a new release and a new pin.
 
-The current vessel dataset is generated with voxstrata 0.2.0-rc.2 at commit `bbcb31bdc528` and
-sbmlsim-core 0.91.0. Its [data release](https://github.com/matthiaskoenig/voxstrata/releases/tag/example-vessels-ged-bbcb31b)
-records the full 300 s run, validation and checksum. Its values are bit-identical to those of a
-run at `c9b314fc` with sbmlsim-core 0.88.0, whose native crates 0.91.0 changes only in their
-version; its files differ in `run/zarr.json` only. From the dataset of `8e8dbc00eef5` (sbmlsim-core
+The current vessel dataset is generated with voxstrata 0.2.0-rc.2 at commit `2da6eb92eb98` and
+sbmlsim-core 0.91.1. Its [data release](https://github.com/matthiaskoenig/voxstrata/releases/tag/example-vessels-ged-2da6eb9)
+records the full 300 s run, validation and checksum. Its values are bit-identical to those of the
+dataset of `bbcb31bdc528` (sbmlsim-core 0.91.0) and of a run at `c9b314fc` with sbmlsim-core
+0.88.0, whose native crates 0.91.0 and 0.91.1 change only in their version; its files differ in
+`run/zarr.json` only. From the dataset of `8e8dbc00eef5` (sbmlsim-core
 0.88.0) they differ by voxstrata's own changes since then, its own partitioner (#109) giving the
 16 processes another partition: SI by at most 1.5e-3 relatively at the six output times after
 the first. That dataset differed from the one of sbmlsim-core 0.87.0 (`8293b4878a64`) in the last
@@ -1165,10 +1166,10 @@ The page of the vessel tree example with the store of its release, checked again
 pinned in `.github/workflows/docs.yml` (or one of your own from `scripts/examples/vessels_ged.sh`):
 
 ```bash
-release=https://github.com/matthiaskoenig/voxstrata/releases/download/example-vessels-ged-bbcb31b
-curl -fLO "$release/vessels-ged-bbcb31b.result.zarr.tar"
-sha256sum vessels-ged-bbcb31b.result.zarr.tar  # as VESSELS_SHA256 of the workflow
-mkdir -p /tmp/vessels && tar -xf vessels-ged-bbcb31b.result.zarr.tar -C /tmp/vessels
+release=https://github.com/matthiaskoenig/voxstrata/releases/download/example-vessels-ged-2da6eb9
+curl -fLO "$release/vessels-ged-2da6eb9.result.zarr.tar"
+sha256sum vessels-ged-2da6eb9.result.zarr.tar  # as VESSELS_SHA256 of the workflow
+mkdir -p /tmp/vessels && tar -xf vessels-ged-2da6eb9.result.zarr.tar -C /tmp/vessels
 scripts/viewer/bundle.sh target/viewer vessels /tmp/vessels/result.zarr
 # open http://localhost:8000/vessels/
 ```
