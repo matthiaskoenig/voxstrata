@@ -26,21 +26,25 @@ use crate::MesherError;
 ///   2568 MiB).
 /// - In wasm32 (release build under Node, `memory.size` at the end, which is the peak since a
 ///   linear memory never shrinks and keeps every reserved capacity): 1064 at 3.59e6 points
-///   (3641 MiB), 1092 at 3.00e6 (3126 MiB), 1088 at 1.0e6 (1043 MiB); 1100 with a margin.
+///   (3641 MiB), 1092 at 3.00e6 (3126 MiB), 1101 at 2.85e6 (2989 MiB), 1088 at 1.0e6
+///   (1043 MiB); 1150, the largest with a margin of 4 %.
 #[cfg(target_pointer_width = "64")]
 pub(super) const BYTES_PER_POINT: f64 = 860.0;
 #[cfg(not(target_pointer_width = "64"))]
-pub(super) const BYTES_PER_POINT: f64 = 1100.0;
+pub(super) const BYTES_PER_POINT: f64 = 1150.0;
 
 /// The peak memory a lattice may take (bytes): 8.6 GB natively; in the browser build (wasm32, at
 /// most 4 GiB of memory for everything) 3 GiB, so that a finer lattice is refused rather than
-/// ending the module out of memory.
+/// ending the module out of memory. The wasm32 figures come from a standalone wasip1 command
+/// module which does nothing but stuff; the remaining 1 GiB is assumed to cover what the browser
+/// build holds besides (the scene, PETSc, the thread stacks) until its integration sets a cap
+/// for the whole pipeline.
 #[cfg(target_pointer_width = "64")]
 const PEAK_BYTES: f64 = 8.6e9;
 #[cfg(not(target_pointer_width = "64"))]
 const PEAK_BYTES: f64 = 3.0 * 1024.0 * 1024.0 * 1024.0;
 
-/// The most points of a lattice, `PEAK_BYTES / BYTES_PER_POINT`: 1e7 natively, 2.9e6 in the
+/// The most points of a lattice, `PEAK_BYTES / BYTES_PER_POINT`: 1e7 natively, 2.8e6 in the
 /// browser build. A finer lattice is an error of [`Lattice::new`]
 /// ([`MesherError::InvalidDomain`]), and
 /// [`StuffOptions::for_domain`](super::StuffOptions::for_domain) takes the finest spacing within
@@ -67,8 +71,9 @@ pub(super) fn spacing(height: f64, h_target: f64) -> (f64, f64) {
     (height / layers, layers)
 }
 
-/// The points of the lattice of the spacing `h` (from [`spacing`]) over the box `bounds`.
-fn count(bounds: [P3; 2], h: f64, layers: f64) -> f64 {
+/// The points of the lattice of the spacing `h` (from [`spacing`]) with `layers` layers over the
+/// box `bounds`.
+pub(super) fn count(bounds: [P3; 2], h: f64, layers: f64) -> f64 {
     let [lo, hi] = bounds;
     let cells = |a: usize| ((hi[a] - lo[a]) / h).ceil() + 2.0;
     let n = [cells(0), cells(1), layers + 2.0];
@@ -80,6 +85,15 @@ pub(super) fn points(bounds: [P3; 2], h_target: f64) -> f64 {
     let [lo, hi] = bounds;
     let (h, layers) = spacing(hi[2] - lo[2], h_target);
     count(bounds, h, layers)
+}
+
+/// Whether the lattice of one layer more than the one of the spacing `h` over `bounds` (whose
+/// height `h` divides) would have more than [`MAX_LATTICE_POINTS`] points: whether the cap holds
+/// the spacing back.
+pub(super) fn at_cap(bounds: [P3; 2], h: f64) -> bool {
+    let height = bounds[1][2] - bounds[0][2];
+    let finer = (height / h).round() + 1.0;
+    count(bounds, height / finer, finer) > MAX_LATTICE_POINTS
 }
 
 impl Lattice {

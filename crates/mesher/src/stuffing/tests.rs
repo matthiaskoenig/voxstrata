@@ -8,7 +8,7 @@ use contracts::{LobuleSpec, MeshSource, Scene};
 use lobules::Lobules3d;
 
 use super::cut::{Bracket, CutCounts, CutFunction, CutMethod, bisection, guided_evaluations};
-use super::lattice::Lattice;
+use super::lattice::{self, Lattice};
 use super::{P3, StuffOptions, dist, orient, pass, stuff_volume};
 use crate::{LevelSet, MeshTag, Surface, TetMesh, VolumeDomain, lobule_volume_domain};
 
@@ -488,4 +488,21 @@ fn a_step_whose_points_round_onto_the_bracket_still_moves_it() {
     let y = bisection(&f, true, |_| None, &mut CutCounts::default());
     assert_eq!(x.to_bits(), y.to_bits());
     assert!(counts.evaluations <= 60, "{counts:?}");
+}
+
+#[test]
+fn the_cap_is_seen_one_layer_before_it() {
+    // A cube, its spacings height / layers: the finest which the cap allows is at the cap, one
+    // layer coarser is not, and the lattice of that finest spacing is built.
+    let bounds = [[0.0; 3], [100.0; 3]];
+    let fits =
+        |layers: f64| lattice::count(bounds, 100.0 / layers, layers) <= lattice::MAX_LATTICE_POINTS;
+    let mut layers = 1.0;
+    while fits(layers + 1.0) {
+        layers += 1.0;
+    }
+    assert!(lattice::at_cap(bounds, 100.0 / layers));
+    assert!(!lattice::at_cap(bounds, 100.0 / (layers - 1.0)));
+    let built = Lattice::new(bounds, 100.0 / layers).unwrap();
+    assert_eq!(built.h, 100.0 / layers);
 }

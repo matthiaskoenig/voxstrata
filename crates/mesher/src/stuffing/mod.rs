@@ -317,7 +317,7 @@ fn check_sides(domain: &VolumeDomain, lattice: &Lattice) -> Result<(), MesherErr
 ///
 /// Errors: [`MesherError::InvalidDomain`] for parameters which do not fit (see [`VolumeDomain`]), a
 /// spacing which is not finite and positive, a lattice of more than the most points (1e7 natively,
-/// 2.9e6 in the browser build), more than 62 level sets, a level set which is not negative on the
+/// 2.8e6 in the browser build), more than 62 level sets, a level set which is not negative on the
 /// sides of the lattice, or a domain the stuffing leaves nothing of; [`MesherError::InvalidMesh`]
 /// for a level set which is not finite at a vertex, or a tetrahedron which the stuffing inverts or
 /// cannot fill; [`MesherError::UntaggedFace`] for a boundary face which no surface claims;
@@ -436,11 +436,7 @@ pub fn stuff_volume(
         .fold(f64::INFINITY, f64::min);
     report.accuracy_met = report.face_error_um <= report.hausdorff_um;
     // Whether a spacing a step finer (by a layer of the height) would exceed the most points.
-    let at_cap = {
-        let height = domain.bounds[1][2] - domain.bounds[0][2];
-        let finer = height / (height / h + 1.0).round();
-        lattice::points(domain.bounds, finer) > lattice::MAX_LATTICE_POINTS
-    };
+    let at_cap = lattice::at_cap(domain.bounds, h);
     step(
         "tagged",
         format!(
