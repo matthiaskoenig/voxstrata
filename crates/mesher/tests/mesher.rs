@@ -1,5 +1,5 @@
-//! Tests of the mesher: tagged polygons to an adapted, tagged triangle mesh. nextest runs each
-//! test in its own process, so every test which adapts initializes PETSc once.
+//! Tests of the mesher: tagged polygons to a refined, tagged triangle mesh. nextest runs each
+//! test in its own process, so every test which builds a DMPlex initializes PETSc once.
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -106,9 +106,8 @@ fn domain_and_size(p: &Polygons) -> (Domain, Size) {
 }
 
 fn mesh(p: &Polygons) -> (TaggedMesh, mesher::Quality) {
-    let petsc = Petsc::init(&[]).unwrap();
     let (domain, size) = domain_and_size(p);
-    generate(&petsc, &domain, &size).unwrap()
+    generate(&domain, &size).unwrap()
 }
 
 /// FNV-1a over the mesh: coordinates (bits), triangles, tags, edges.
@@ -265,10 +264,9 @@ fn quality_bound() {
 
 #[test]
 fn deterministic() {
-    let petsc = Petsc::init(&[]).unwrap();
     let (domain, size) = domain_and_size(&fixture());
-    let (a, _) = generate(&petsc, &domain, &size).unwrap();
-    let (b, _) = generate(&petsc, &domain, &size).unwrap();
+    let (a, _) = generate(&domain, &size).unwrap();
+    let (b, _) = generate(&domain, &size).unwrap();
     assert!(a == b, "two runs differ");
 }
 
@@ -404,7 +402,7 @@ fn chain_splitting_one_area_keeps_its_tag() {
 fn dm_round_trip() {
     let petsc = Petsc::init(&[]).unwrap();
     let (domain, size) = domain_and_size(&fixture());
-    let (mesh, _) = generate(&petsc, &domain, &size).unwrap();
+    let (mesh, _) = generate(&domain, &size).unwrap();
     let dm = mesh.to_dm(&petsc.comm_self()).unwrap();
     assert!(TaggedMesh::from_dm(&dm).unwrap() == mesh);
 }
@@ -473,24 +471,15 @@ fn peak_memory_kb() -> Option<u64> {
 #[test]
 #[ignore = "large: about 100k vertices"]
 fn scale() {
-    let petsc = Petsc::init(&[]).unwrap();
     let p = scaled(32.0);
     let (domain, size) = domain_and_size(&p);
     let start = Instant::now();
-    let input = triangulate(&domain, &size).unwrap();
-    let cdt = start.elapsed();
-    let adapted = mesher::adapt(&petsc, &input, &size).unwrap();
-    let total = start.elapsed();
-    let q = adapted.quality(Some(&size)).unwrap();
+    let (mesh, q) = generate(&domain, &size).unwrap();
     println!(
-        "scale: input {} vertices {} triangles; output {} vertices {} triangles; \
-         triangulate {:.3} s, total {:.3} s; peak memory {:?} kB; quality {:?}",
-        input.vertices.len(),
-        input.triangles.len(),
+        "scale: {} vertices {} triangles in {:.3} s; peak memory {:?} kB; quality {:?}",
         q.vertices,
         q.triangles,
-        cdt.as_secs_f64(),
-        total.as_secs_f64(),
+        start.elapsed().as_secs_f64(),
         peak_memory_kb(),
         (q.min_angle_deg, q.min_sicn, q.mean_sicn, q.edge_ratio),
     );
@@ -499,10 +488,11 @@ fn scale() {
         "{} vertices",
         q.vertices
     );
-    assert!(q.min_angle_deg >= 20.0);
+    assert!(q.min_angle_deg >= 20.0, "min angle {}", q.min_angle_deg);
+    assert!(q.min_sicn >= 0.4, "min SICN {}", q.min_sicn);
     let [lo, hi] = q.edge_ratio.unwrap();
     assert!(lo >= 0.4 && hi <= 2.0, "edge ratio {lo} to {hi}");
-    assert_rel(tag_length(&adapted, "cut"), 400.0 * 32.0, 1e-12, "cut");
+    assert_rel(tag_length(&mesh, "cut"), 400.0 * 32.0, 1e-12, "cut");
 }
 
 #[test]
@@ -559,7 +549,6 @@ fn steep_size_field_is_meshed() {
     // The size jumps from 2 to 10 um within 0.01 um: sub-edges far longer than the size next to
     // them, which no refinement of the background shortens. The quality is not bounded then, but
     // the meshing ends with the tags and areas intact.
-    let petsc = Petsc::init(&[]).unwrap();
     let p = fixture();
     let domain = Domain::from_polygons(&p).unwrap();
     let spec = SizeField {
@@ -567,7 +556,7 @@ fn steep_size_field_is_meshed() {
         ..size_field()
     };
     let size = Size::new(&spec, &domain).unwrap();
-    let (mesh, q) = generate(&petsc, &domain, &size).unwrap();
+    let (mesh, q) = generate(&domain, &size).unwrap();
     assert_rel(tag_length(&mesh, "cut"), 400.0, 1e-12, "cut");
     let wall = polyline_length(&p.edges[2].points);
     assert_rel(tag_length(&mesh, "wall"), wall, 1e-12, "wall");
@@ -638,7 +627,6 @@ fn narrow_neck_is_resolved() {
         areas: vec![area("tissue", vec![ring.clone()])],
         edges: vec![edge("cut", ring.clone())],
     };
-    let petsc = Petsc::init(&[]).unwrap();
     let domain = Domain::from_polygons(&p).unwrap();
     let spec = SizeField {
         walls: vec![],
@@ -650,7 +638,7 @@ fn narrow_neck_is_resolved() {
         "size {} in the neck",
         size.at([50.0, 20.0])
     );
-    let (mesh, q) = generate(&petsc, &domain, &size).unwrap();
+    let (mesh, q) = generate(&domain, &size).unwrap();
     assert_rel(
         tag_length(&mesh, "cut"),
         polyline_length(&ring),
@@ -707,7 +695,6 @@ fn pixel_steps_are_resolved() {
         .map(|w| dist(w[0], w[1]))
         .fold(f64::INFINITY, f64::min);
     assert_eq!(shortest, 1.25);
-    let petsc = Petsc::init(&[]).unwrap();
     let domain = Domain::from_polygons(&p).unwrap();
     let spec = SizeField {
         min_um: 5.0,
@@ -717,7 +704,7 @@ fn pixel_steps_are_resolved() {
         walls: vec!["wall".to_string()],
     };
     let size = Size::new(&spec, &domain).unwrap();
-    let (mesh, q) = generate(&petsc, &domain, &size).unwrap();
+    let (mesh, q) = generate(&domain, &size).unwrap();
     assert_rel(
         tag_length(&mesh, "wall"),
         polyline_length(&wall),
@@ -734,16 +721,353 @@ fn pixel_steps_are_resolved() {
     assert_quality(&q);
 }
 
+/// The domain of one area `tissue` with the ring `ring` (closed), all of it `cut`, and the
+/// uniform size `h`.
+fn single_area(ring: &[P], h: f64) -> (Domain, Size) {
+    let p = Polygons {
+        areas: vec![area("tissue", vec![ring.to_vec()])],
+        edges: vec![edge("cut", ring.to_vec())],
+    };
+    let domain = Domain::from_polygons(&p).unwrap();
+    let size = Size::new(&uniform(h), &domain).unwrap();
+    (domain, size)
+}
+
+/// The size field of the uniform size `h`.
+fn uniform(h: f64) -> SizeField {
+    SizeField {
+        min_um: h,
+        max_um: h,
+        dist_min_um: 0.0,
+        dist_max_um: 1.0,
+        walls: vec![],
+    }
+}
+
+fn orient(a: P, b: P, c: P) -> f64 {
+    let coord = |p: P| robust::Coord { x: p[0], y: p[1] };
+    robust::orient2d(coord(a), coord(b), coord(c))
+}
+
+/// Whether `x` lies inside the ring `ring` (closed) or on it, by the winding number with exact
+/// orientations against every segment.
+fn in_ring(ring: &[P], x: P) -> bool {
+    let mut winding = 0;
+    for w in ring.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let o = orient(a, b, x);
+        let between = |i: usize| a[i].min(b[i]) <= x[i] && x[i] <= a[i].max(b[i]);
+        if o == 0.0 && between(0) && between(1) {
+            return true;
+        }
+        if a[1] <= x[1] && b[1] > x[1] && o > 0.0 {
+            winding += 1;
+        } else if a[1] > x[1] && b[1] <= x[1] && o < 0.0 {
+            winding -= 1;
+        }
+    }
+    winding != 0
+}
+
+#[test]
+fn refined_triangles_resolve_the_size() {
+    // `triangulate` alone refines the triangles of the areas to the size: the longest edge of
+    // every triangle is at most the size at its centroid, unless the triangle has a constraint
+    // edge longer than that (every constraint of the fixture is tagged), which no refinement
+    // shortens, or lies next to a constraint (its centroid within the size of one), where the
+    // split point would encroach on the constraint and is not inserted. Those are still at most
+    // 1.5 times the size.
+    let (domain, size) = domain_and_size(&fixture());
+    let mesh = triangulate(&domain, &size).unwrap();
+    let mut constraints = mesh.edges.clone();
+    constraints.sort_unstable();
+    // The distance from `x` to the nearest constraint.
+    let to_constraint = |x: P| {
+        mesh.edges
+            .iter()
+            .map(|e| {
+                let (a, b) = (mesh.vertices[e[0] as usize], mesh.vertices[e[1] as usize]);
+                let d = [b[0] - a[0], b[1] - a[1]];
+                let u = ((x[0] - a[0]) * d[0] + (x[1] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]);
+                let u = u.clamp(0.0, 1.0);
+                dist(x, [a[0] + u * d[0], a[1] + u * d[1]])
+            })
+            .fold(f64::INFINITY, f64::min)
+    };
+    let (mut long, mut near) = (Vec::new(), 0);
+    for t in &mesh.triangles {
+        let p = t.map(|v| mesh.vertices[v as usize]);
+        let centroid = [
+            (p[0][0] + p[1][0] + p[2][0]) / 3.0,
+            (p[0][1] + p[1][1] + p[2][1]) / 3.0,
+        ];
+        let h = size.at(centroid);
+        let mut longest = 0.0f64;
+        let mut long_constraint = false;
+        for i in 0..3 {
+            let (u, v) = (t[i], t[(i + 1) % 3]);
+            let length = dist(p[i], p[(i + 1) % 3]);
+            longest = longest.max(length);
+            if length > h && constraints.binary_search(&[u.min(v), u.max(v)]).is_ok() {
+                long_constraint = true;
+            }
+        }
+        if longest <= h || long_constraint {
+            continue;
+        }
+        if longest <= 1.5 * h && to_constraint(centroid) <= h {
+            near += 1;
+        } else {
+            long.push((longest / h, centroid));
+        }
+    }
+    assert!(
+        long.is_empty(),
+        "{} of {} triangles longer than the size away from the constraints, the first {:?}",
+        long.len(),
+        mesh.triangles.len(),
+        long[0]
+    );
+    eprintln!(
+        "{near} of {} triangles longer than the size next to a constraint",
+        mesh.triangles.len()
+    );
+}
+
+#[test]
+fn sharp_corner_terminates() {
+    // A thin wedge 200 um long with a corner of 10 deg: the refinement ends, and splits no angle
+    // of the corner (a split one would be at most 5 deg). The boundary's split points at 10 and
+    // 20 um from the corner give the constrained triangulation a triangle of 9.7 deg, which no
+    // vertex inside improves (every point in reach encroaches on the sides).
+    let half = 5f64.to_radians();
+    let (c, s) = (200.0 * half.cos(), 200.0 * half.sin());
+    let ring = vec![[0.0, 0.0], [c, -s], [c, s], [0.0, 0.0]];
+    let (domain, size) = single_area(&ring, 10.0);
+    let mesh = triangulate(&domain, &size).unwrap();
+    let corner = mesh.vertices.iter().position(|&v| v == [0.0, 0.0]).unwrap() as u32;
+    let at_corner = mesh
+        .triangles
+        .iter()
+        .filter(|t| t.contains(&corner))
+        .count();
+    assert_eq!(at_corner, 1, "triangles at the corner");
+    let q = mesh.quality(None).unwrap();
+    assert!(
+        q.min_angle_deg >= 10.0 * 0.95,
+        "min angle {}",
+        q.min_angle_deg
+    );
+    let again = triangulate(&domain, &size).unwrap();
+    assert_eq!(hash(&mesh), hash(&again));
+}
+
+/// Asserts that no vertex inside (on no tagged edge) lies strictly inside the diametral circle
+/// of a tagged edge.
+fn assert_no_encroachment(mesh: &TaggedMesh) {
+    let mut on = vec![false; mesh.vertices.len()];
+    for e in &mesh.edges {
+        on[e[0] as usize] = true;
+        on[e[1] as usize] = true;
+    }
+    for (v, &x) in mesh.vertices.iter().enumerate().filter(|&(v, _)| !on[v]) {
+        for e in &mesh.edges {
+            let (a, b) = (mesh.vertices[e[0] as usize], mesh.vertices[e[1] as usize]);
+            let inside = (a[0] - x[0]) * (b[0] - x[0]) + (a[1] - x[1]) * (b[1] - x[1]) < 0.0;
+            assert!(!inside, "vertex {v} at {x:?} encroaches on {a:?} to {b:?}");
+        }
+    }
+}
+
+#[test]
+fn refinement_encroaches_on_no_boundary() {
+    // No inserted vertex lies inside the diametral circle of a boundary sub-edge: in a wedge of
+    // 10 deg and in an L with a concave corner under 10 um triangles, and in a five-pointed star
+    // under 7 um triangles (where checking only the faces around the located one lets a vertex
+    // in, which the faces of its insertion cavity catch).
+    let half = 5f64.to_radians();
+    let (c, s) = (200.0 * half.cos(), 200.0 * half.sin());
+    let wedge = vec![[0.0, 0.0], [c, -s], [c, s], [0.0, 0.0]];
+    let l = vec![
+        [0.0, 0.0],
+        [200.0, 0.0],
+        [200.0, 100.0],
+        [100.0, 100.0],
+        [100.0, 200.0],
+        [0.0, 200.0],
+        [0.0, 0.0],
+    ];
+    // The star: points at 100 um, notches at 40 um.
+    let star: Vec<P> = (0..=10)
+        .map(|k| {
+            let a = std::f64::consts::PI * (k % 10) as f64 / 5.0;
+            let r = if k % 2 == 0 { 100.0 } else { 40.0 };
+            [r * a.cos(), r * a.sin()]
+        })
+        .collect();
+    for (ring, h) in [(wedge, 10.0), (l, 10.0), (star, 7.0)] {
+        let (domain, size) = single_area(&ring, h);
+        let mesh = triangulate(&domain, &size).unwrap();
+        assert!(mesh.vertices.len() > ring.len(), "nothing inserted");
+        assert_no_encroachment(&mesh);
+    }
+}
+
+#[test]
+fn refinement_keeps_the_areas_of_an_interface() {
+    // Two squares of 200 um side by side as two areas, their interface tagged, under 10 um
+    // triangles: both sides are refined (vertices strictly inside each square), and each area
+    // keeps exactly its polygon's area.
+    let square = |x0: f64| {
+        vec![
+            [x0, 0.0],
+            [x0 + 200.0, 0.0],
+            [x0 + 200.0, 200.0],
+            [x0, 200.0],
+            [x0, 0.0],
+        ]
+    };
+    let outer = vec![
+        [200.0, 0.0],
+        [400.0, 0.0],
+        [400.0, 200.0],
+        [0.0, 200.0],
+        [0.0, 0.0],
+        [200.0, 0.0],
+    ];
+    let p = Polygons {
+        areas: vec![
+            area("left", vec![square(0.0)]),
+            area("right", vec![square(200.0)]),
+        ],
+        edges: vec![
+            edge("cut", outer),
+            edge("border", vec![[200.0, 0.0], [200.0, 200.0]]),
+        ],
+    };
+    let domain = Domain::from_polygons(&p).unwrap();
+    let size = Size::new(&uniform(10.0), &domain).unwrap();
+    let mesh = triangulate(&domain, &size).unwrap();
+    for (name, x0) in [("left", 0.0), ("right", 200.0)] {
+        let tag = tag_index(&mesh, name);
+        let mut area = 0.0;
+        let mut inside = 0;
+        for (&t, _) in mesh
+            .triangles
+            .iter()
+            .zip(&mesh.triangle_tags)
+            .filter(|&(_, &a)| a == tag)
+        {
+            area += triangle_area(&mesh, t);
+            for v in t {
+                let [x, y] = mesh.vertices[v as usize];
+                assert!((x0..=x0 + 200.0).contains(&x), "{name}: vertex at {x}");
+                if x > x0 && x < x0 + 200.0 && y > 0.0 && y < 200.0 {
+                    inside += 1;
+                }
+            }
+        }
+        assert_rel(area, 40000.0, 1e-12, name);
+        assert!(inside > 0, "{name} not refined");
+    }
+}
+
+#[test]
+fn concave_notch_keeps_the_areas() {
+    // A square of 200 um with a notch 5 um wide and 100 um deep under 20 um triangles: no point
+    // is inserted outside the polygon, so the triangles cover exactly its area.
+    let ring = vec![
+        [0.0, 0.0],
+        [200.0, 0.0],
+        [200.0, 200.0],
+        [102.5, 200.0],
+        [102.5, 100.0],
+        [97.5, 100.0],
+        [97.5, 200.0],
+        [0.0, 200.0],
+        [0.0, 0.0],
+    ];
+    let (domain, size) = single_area(&ring, 20.0);
+    let mesh = triangulate(&domain, &size).unwrap();
+    let total: f64 = mesh
+        .triangles
+        .iter()
+        .map(|&t| triangle_area(&mesh, t))
+        .sum();
+    assert_rel(total, ring_area(&ring), 1e-9, "area");
+    for &v in &mesh.vertices {
+        assert!(in_ring(&ring, v), "vertex {v:?} outside the polygon");
+    }
+}
+
+#[test]
+fn tiny_island_is_meshed() {
+    // An island area of 4 by 4 um inside a square of 400 um, under 20 um triangles: the island
+    // keeps its triangles and its area.
+    let outer = vec![
+        [0.0, 0.0],
+        [400.0, 0.0],
+        [400.0, 400.0],
+        [0.0, 400.0],
+        [0.0, 0.0],
+    ];
+    let island = vec![
+        [198.0, 198.0],
+        [202.0, 198.0],
+        [202.0, 202.0],
+        [198.0, 202.0],
+        [198.0, 198.0],
+    ];
+    let p = Polygons {
+        areas: vec![
+            area("tissue", vec![outer.clone(), island.clone()]),
+            area("island", vec![island.clone()]),
+        ],
+        edges: vec![edge("cut", outer)],
+    };
+    let domain = Domain::from_polygons(&p).unwrap();
+    let size = Size::new(&uniform(20.0), &domain).unwrap();
+    let mesh = triangulate(&domain, &size).unwrap();
+    let (tissue, tag) = (tag_index(&mesh, "tissue"), tag_index(&mesh, "island"));
+    assert!(mesh.triangle_tags.contains(&tissue));
+    let area: f64 = mesh
+        .triangles
+        .iter()
+        .zip(&mesh.triangle_tags)
+        .filter(|&(_, &a)| a == tag)
+        .map(|(&t, _)| triangle_area(&mesh, t))
+        .sum();
+    assert_rel(area, 16.0, 1e-12, "island area");
+}
+
 #[test]
 fn fixture_mesh_is_stable() {
-    // The fixture's mesh, bit for bit, on this target: a change of the mesher, spade, Mmg or the
-    // PETSc build shows here.
+    // The fixture's mesh, bit for bit, on this target: a change of the mesher or of spade shows
+    // here.
     let (mesh, _) = mesh(&fixture());
     assert_eq!(hash(&mesh), FIXTURE_HASH, "{:#018x}", hash(&mesh));
 }
 
-/// The hash of the fixture's mesh (x86_64 Linux, the native PETSc builds).
-const FIXTURE_HASH: u64 = 0xfbe8d8772caefddc;
+/// The hash of the fixture's mesh (x86_64 Linux; the browser build meshes alike, see
+/// `wasm_meshes_2d_as_native` of `wasm/host/tests/agreement.rs`).
+const FIXTURE_HASH: u64 = 0xc862a4e28b2d5dff;
+
+/// The vertices of the fixture's mesh by Mmg (`main`'s `generate`: its triangulation, `adapt`
+/// and its improvement), measured once on hu-gpu (x86_64 Linux, the native PETSc builds of
+/// `main` at b548952e) before Mmg left the 2D mesher.
+const FIXTURE_MMG_VERTICES: usize = 567;
+
+#[test]
+fn fixture_density_matches_mmg() {
+    // Our mesh of the fixture is no denser than Mmg's (within 5 %) and as well shaped.
+    let (_, q) = mesh(&fixture());
+    assert!(
+        q.vertices as f64 <= 1.05 * FIXTURE_MMG_VERTICES as f64,
+        "{} vertices, Mmg {FIXTURE_MMG_VERTICES}",
+        q.vertices
+    );
+    assert!(q.mean_sicn >= 0.92, "mean SICN {}", q.mean_sicn);
+}
 
 #[test]
 fn perturbed_shared_border_is_an_error() {
@@ -791,7 +1115,7 @@ fn tags_are_sorted_and_round_trip() {
     );
     let petsc = Petsc::init(&[]).unwrap();
     let size = Size::new(&size_field(), &domain).unwrap();
-    let (mesh, _) = generate(&petsc, &domain, &size).unwrap();
+    let (mesh, _) = generate(&domain, &size).unwrap();
     let dm = mesh.to_dm(&petsc.comm_self()).unwrap();
     assert!(TaggedMesh::from_dm(&dm).unwrap() == mesh);
 }
@@ -883,7 +1207,7 @@ fn to_dm_has_every_label_on_every_process() {
     assert_eq!(comm.size(), test_support::ranks());
     let (domain, size) = domain_and_size(&fixture());
     let mesh = if comm.rank() == 0 {
-        generate(&petsc, &domain, &size).unwrap().0
+        generate(&domain, &size).unwrap().0
     } else {
         TaggedMesh {
             tags: vec![],

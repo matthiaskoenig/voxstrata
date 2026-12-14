@@ -3,21 +3,19 @@
 //! ([`Mmg3d::cut`]), which splits the mesh into the tetrahedra of the positive side
 //! ([`MG_PLUS`]) and of the negative side ([`MG_MINUS`]).
 //!
-//! Mmg keeps process-wide state: function pointers shared by its 2D and 3D libraries, which
-//! `MMG3D_Init_mesh` and every remeshing set. Every call of Mmg in the mesher (here: init, the
-//! setters, the getters, the remeshings and the free; in [`crate::adapt`]: PETSc's
-//! `DMAdaptMetric`) holds [`lock`]: each public method of [`Mmg3d`] and its `Drop` take it, and
+//! Mmg keeps process-wide state: function pointers which `MMG3D_Init_mesh` and every remeshing
+//! set. Every call of Mmg in the mesher (init, the setters, the getters, the remeshings and the
+//! free, all here) holds [`lock`]: each public method of [`Mmg3d`] and its `Drop` take it, and
 //! the private helpers run under it.
 //!
 //! A failed remeshing leaves Mmg's mesh scaled and unpacked, so [`Mmg3d::adapt`] and
 //! [`Mmg3d::cut`] take the mesh and give it back only on success: after an error there is no
 //! mesh to read.
 //!
-//! Known limitation: each remeshing (`MMG3D_mmg3dlib`, `MMG3D_mmg3dls`, and the 2D one of
-//! `DMAdaptMetric`) installs Mmg's handlers of SIGINT, SIGTERM, SIGSEGV, SIGFPE, SIGILL and
-//! SIGABRT, which print a message and exit the process, and does not restore the previous ones:
-//! after a remeshing a Ctrl-C ends the process through Mmg's handler, not through voxstrata's
-//! own handling.
+//! Known limitation: each remeshing (`MMG3D_mmg3dlib`, `MMG3D_mmg3dls`) installs Mmg's handlers
+//! of SIGINT, SIGTERM, SIGSEGV, SIGFPE, SIGILL and SIGABRT, which print a message and exit the
+//! process, and does not restore the previous ones: after a remeshing a Ctrl-C ends the process
+//! through Mmg's handler, not through voxstrata's own handling.
 
 use std::ptr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -830,13 +828,11 @@ mod tests {
 
     #[test]
     fn mmg_calls_from_threads_are_serialized() {
-        // Mmg's 2D and 3D libraries share global function pointers, which MMG3D_Init_mesh and
-        // every remeshing set: 2D adaptations through PETSc on this thread while threads build,
-        // adapt, read and free 3D meshes, in one process (nextest runs each test in a process of
+        // Mmg's 3D library keeps global function pointers, which MMG3D_Init_mesh and every
+        // remeshing set: threads build, adapt, read and free 3D meshes while this thread meshes a
+        // 2D domain with our own mesher, in one process (nextest runs each test in a process of
         // its own; this test makes the threads share one).
-        let petsc = petsc::Petsc::init(&[]).unwrap();
         let (domain, size) = square();
-        let input = crate::triangulate(&domain, &size).unwrap();
         std::thread::scope(|scope| {
             for _ in 0..3 {
                 scope.spawn(|| {
@@ -856,12 +852,12 @@ mod tests {
                 });
             }
             for _ in 0..4 {
-                let adapted = crate::adapt(&petsc, &input, &size).unwrap();
-                let area: f64 = adapted
+                let (mesh, _) = crate::generate(&domain, &size).unwrap();
+                let area: f64 = mesh
                     .triangles
                     .iter()
                     .map(|t| {
-                        let [a, b, c] = t.map(|v| adapted.vertices[v as usize]);
+                        let [a, b, c] = t.map(|v| mesh.vertices[v as usize]);
                         0.5 * crate::tagged::twice_area(a, b, c)
                     })
                     .sum();

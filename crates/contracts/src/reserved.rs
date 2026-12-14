@@ -1,10 +1,10 @@
 //! Names a tag cannot have: the DMPlex labels PETSc and voxstrata create themselves.
 
 /// The labels PETSc creates on a DMPlex (topology, gmsh's generic sets, boundary markers, ghosts,
-/// output, the boundary and region labels of PETSc's Mmg adaptor) and those voxstrata adds to its
-/// meshes. A tag becomes a label of its name, so a tag of one of these names would write into
-/// PETSc's own label, or be skipped when the labels are read back.
-pub const RESERVED_TAGS: [&str; 12] = [
+/// output) and those voxstrata adds to its meshes. A tag becomes a label of its name, so a tag of
+/// one of these names would write into PETSc's own label, or be skipped when the labels are read
+/// back.
+pub const RESERVED_TAGS: [&str; 10] = [
     "depth",
     "celltype",
     "Cell Sets",
@@ -14,8 +14,6 @@ pub const RESERVED_TAGS: [&str; 12] = [
     "marker",
     "ghost",
     "vtk",
-    "_boundary_",
-    "_regions_",
     "pde_floating",
 ];
 

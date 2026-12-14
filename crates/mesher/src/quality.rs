@@ -42,7 +42,8 @@ impl TaggedMesh {
             for i in 0..3 {
                 let (a, b, c) = (p[i], p[(i + 1) % 3], p[(i + 2) % 3]);
                 let (u, v) = (sub(b, a), sub(c, a));
-                let angle = twice_area(a, b, c).abs().atan2(dot(u, v)).to_degrees();
+                // libm's atan2, not the platform's (see the workspace's libm dependency).
+                let angle = libm::atan2(twice_area(a, b, c).abs(), dot(u, v)).to_degrees();
                 min_angle = min_angle.min(angle);
                 squares += dot(u, u);
                 let (x, y) = (t[i], t[(i + 1) % 3]);
@@ -58,7 +59,8 @@ impl TaggedMesh {
             edges.iter().fold([f64::INFINITY, 0.0], |[lo, hi], e| {
                 let (a, b) = (self.vertices[e[0] as usize], self.vertices[e[1] as usize]);
                 let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-                let ratio = (b[0] - a[0]).hypot(b[1] - a[1]) / size.at(mid);
+                let d = sub(b, a);
+                let ratio = dot(d, d).sqrt() / size.at(mid);
                 [lo.min(ratio), hi.max(ratio)]
             })
         });

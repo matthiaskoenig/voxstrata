@@ -1,32 +1,46 @@
-// Smoke test of Mmg in the wasm32-wasip1 build of PETSc (scripts/deps/build-wasi.sh): the unit
-// square of two triangles adapted by DMAdaptMetric to the isotropic metric of the size 0.1 (the
-// way crates/petsc/src/metric.rs does it), with the boundary refined too. Prints the number of
-// adapted cells and nothing else; fails unless it lies in [150, 320].
-#include <petscdmplex.h>
+// Smoke test of Mmg's 3D library in the wasm32-wasip1 build (scripts/deps/build-wasi.sh): the
+// unit cube of six tetrahedra adapted by MMG3D_mmg3dlib to the constant size 0.1 (the library
+// crates/mmg-sys binds), silent (verbosity -1). Prints the number of adapted tetrahedra and
+// nothing else; fails unless Mmg succeeds and the number lies in [TETS_MIN, TETS_MAX] (11012 with
+// Mmg 5.8.0).
+#include <stdio.h>
 
-int main(int argc, char **argv)
+#include "mmg/mmg3d/libmmg3d.h"
+
+#define TETS_MIN 7500
+#define TETS_MAX 15000
+
+int main(void)
 {
-  const PetscInt  cells[]       = {0, 1, 2, 0, 2, 3};
-  const PetscReal coordinates[] = {0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0};
-  const PetscReal h             = 0.1;
-  DM              dm, adapted;
-  Vec             metric;
-  PetscInt        cStart, cEnd;
+  double   vertices[]   = {0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1};
+  MMG5_int tetrahedra[] = {1, 2, 4, 8, 1, 6, 2, 8, 1, 4, 3, 8, 1, 3, 7, 8, 1, 5, 6, 8, 1, 7, 5, 8};
+  MMG5_pMesh mesh       = NULL;
+  MMG5_pSol  met        = NULL;
+  MMG5_int   np, ne;
 
-  PetscFunctionBeginUser;
-  PetscCall(PetscInitialize(&argc, &argv, NULL, NULL));
-  PetscCall(DMPlexCreateFromCellListPetsc(PETSC_COMM_SELF, 2, 2, 4, 3, PETSC_TRUE, cells, 2, coordinates, &dm));
-  PetscCall(DMPlexMetricSetIsotropic(dm, PETSC_TRUE));
-  PetscCall(DMPlexMetricSetNoSurf(dm, PETSC_FALSE));
-  PetscCall(DMPlexMetricCreate(dm, 0, &metric));
-  PetscCall(VecSet(metric, 1.0 / (h * h)));
-  PetscCall(DMAdaptMetric(dm, metric, NULL, NULL, &adapted));
-  PetscCall(DMPlexGetHeightStratum(adapted, 0, &cStart, &cEnd));
-  PetscCall(PetscPrintf(PETSC_COMM_SELF, "adapted cells %" PetscInt_FMT "\n", cEnd - cStart));
-  PetscCheck(cEnd - cStart >= 150 && cEnd - cStart <= 320, PETSC_COMM_SELF, PETSC_ERR_PLIB, "%" PetscInt_FMT " cells, not in [150, 320]", cEnd - cStart);
-  PetscCall(VecDestroy(&metric));
-  PetscCall(DMDestroy(&adapted));
-  PetscCall(DMDestroy(&dm));
-  PetscCall(PetscFinalize());
+  if (MMG3D_Init_mesh(MMG5_ARG_start, MMG5_ARG_ppMesh, &mesh, MMG5_ARG_ppMet, &met,
+                      MMG5_ARG_end) != 1 ||
+      MMG3D_Set_iparameter(mesh, met, MMG3D_IPARAM_verbose, -1) != 1 ||
+      MMG3D_Set_meshSize(mesh, 8, 6, 0, 0, 0, 0) != 1 ||
+      MMG3D_Set_vertices(mesh, vertices, NULL) != 1 ||
+      MMG3D_Set_tetrahedra(mesh, tetrahedra, NULL) != 1 ||
+      MMG3D_Set_dparameter(mesh, met, MMG3D_DPARAM_hsiz, 0.1) != 1) {
+    fprintf(stderr, "error: cannot set up Mmg's mesh\n");
+    return 1;
+  }
+  if (MMG3D_mmg3dlib(mesh, met) != MMG5_SUCCESS) {
+    fprintf(stderr, "error: MMG3D_mmg3dlib failed\n");
+    return 1;
+  }
+  if (MMG3D_Get_meshSize(mesh, &np, &ne, NULL, NULL, NULL, NULL) != 1) {
+    fprintf(stderr, "error: cannot read Mmg's mesh\n");
+    return 1;
+  }
+  printf("adapted tetrahedra %ld\n", (long)ne);
+  MMG3D_Free_all(MMG5_ARG_start, MMG5_ARG_ppMesh, &mesh, MMG5_ARG_ppMet, &met, MMG5_ARG_end);
+  if (ne < TETS_MIN || ne > TETS_MAX) {
+    fprintf(stderr, "error: %ld tetrahedra, not in [%d, %d]\n", (long)ne, TETS_MIN, TETS_MAX);
+    return 1;
+  }
   return 0;
 }

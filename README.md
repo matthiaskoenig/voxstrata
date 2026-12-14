@@ -46,7 +46,7 @@ on real slides.
 
 ## Build
 
-Build the pinned native dependencies (PETSc with PT-Scotch and Mmg, and libCEED, versions and
+Build the pinned native dependencies (PETSc with PT-Scotch, Mmg and libCEED, versions and
 sha256 in `deps/versions.env`) into `deps/install/native-check` (`-O2` with PETSc's debugging
 checks, for the tests and CI), `native-debug` (`-O0`, for gdb sessions) or `native-opt` (`-O3
 -march=native`, without PETSc's debugging), then voxstrata against them:
@@ -58,8 +58,8 @@ cargo build --workspace              # with native-opt: cargo build --release
 ```
 
 The `voxstrata` binary has an absolute RUNPATH into the installation it was built against
-(`deps/install/native-<mode>/lib`, for PETSc, PT-Scotch and libCEED; Mmg is part of
-`libpetsc.so`): it runs without `env.sh`, but not after `deps/install` is moved or removed.
+(`deps/install/native-<mode>/lib`, for PETSc, PT-Scotch and libCEED; Mmg's 3D library is linked
+statically into it): it runs without `env.sh`, but not after `deps/install` is moved or removed.
 
 ## Test
 
@@ -162,7 +162,7 @@ The native dependencies are linked into voxstrata (`deps/versions.env` pins thei
 - PETSc: BSD-2-Clause.
 - libCEED: BSD-2-Clause.
 - PT-Scotch (Scotch): CeCILL-C.
-- Mmg: LGPL-3.0-or-later, linked statically into PETSc (with the patches of
+- Mmg: LGPL-3.0-or-later, its 3D library linked statically into voxstrata (with the patches of
   `scripts/deps/patches`); voxstrata's build from source is the way to relink it with another or
   a modified Mmg.
 - f2cblaslapack (PETSc's C translation of the reference BLAS and LAPACK): LAPACK's modified BSD
@@ -172,7 +172,10 @@ bison and flex are build tools of PT-Scotch only and are not linked. MPI, and th
 libraries Scotch uses, come from the system.
 
 The cell models run on [sbmlsim-core](https://github.com/matthiaskoenig/sbmlsim-core) (MIT),
-whose engine links SUNDIALS (BSD-3-Clause) and parts of SuiteSparse (KLU and BTF:
-LGPL-2.1-or-later; AMD and COLAMD: BSD-3-Clause); its
-[licenses page](https://matthiaskoenig.github.io/sbmlsim-core/licenses/) has the details.
+whose engine links SUNDIALS (BSD-3-Clause) and solves its sparse linear systems with a sparse
+direct solver of its own (MIT, with a port of AMD of SuiteSparse to Rust under BSD-3-Clause), so
+it carries only permissively licensed third-party code. The C of a native cell model holds the
+math functions of its mathlib (MIT, from ARM optimized-routines and from fdlibm, whose notice the
+source carries). Its [licenses page](https://matthiaskoenig.github.io/sbmlsim-core/licenses/) has
+the details.
 voxstrata itself stays MIT.

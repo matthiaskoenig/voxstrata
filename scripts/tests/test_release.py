@@ -208,6 +208,21 @@ def test_an_rc_goes_to_next_and_a_release_to_latest():
         assert result.stdout == f"{tag}\n", version
 
 
+def test_the_npm_job_publishes_tarballs_by_file_path():
+    # npm reads an argument such as "packages/x.tgz" as the GitHub repository "packages/x.tgz"
+    # (owner/repo shorthand) and runs git ls-remote over ssh, as the npm job of v0.2.0-rc.1 did;
+    # only a path starting with "./" or "/" is a file to npm.
+    workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+    loops = [
+        line for line in workflow.splitlines() if line.strip().startswith("for tgz in ")
+    ]
+    assert len(loops) == 1, loops
+    paths = loops[0].strip().removeprefix("for tgz in ").removesuffix("; do").split()
+    assert len(paths) == 2, paths
+    for path in paths:
+        assert path.strip('"').startswith(("./", "/")), path
+
+
 def git(cwd, *args):
     env = {**os.environ, **GIT_ENV}
     return subprocess.run(

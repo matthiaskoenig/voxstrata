@@ -4,14 +4,12 @@
 //! `mmg_sys_int`, Mmg's integer of indices and counts (`MMG5_int`, a macro in C). The safe
 //! wrapper lives in the mesher (`crates/mesher/src/mmg.rs`).
 //!
-//! Mmg is the one PETSc is built with (`scripts/deps/build-native.sh`,
-//! `scripts/deps/build-wasi.sh`), and this crate links no library of its own: natively
-//! `libpetsc.so` exports Mmg's symbols (it links Mmg statically), in wasm32-wasip1 PETSc's static
-//! link line has `-lmmg` (`pkg-config --static --libs PETSc`). Both come from `petsc-sys`, a
-//! dependency of this crate for that reason alone.
+//! Mmg is built beside PETSc, which is built without it (`scripts/deps/build-native.sh`,
+//! `scripts/deps/build-wasi.sh`), and this crate links its static 3D library `libmmg3d.a` itself
+//! (see `build.rs`).
 //!
-//! Mmg keeps process-wide state (function pointers shared by its 2D and 3D libraries, set by
-//! each remeshing): run one remeshing at a time in a process.
+//! Mmg keeps process-wide state (function pointers set by each remeshing): run one remeshing at
+//! a time in a process.
 
 #![allow(
     non_upper_case_globals,
@@ -22,8 +20,5 @@
     unsafe_op_in_unsafe_fn,
     clippy::all
 )]
-
-// Links PETSc, which carries Mmg (an unused dependency would not be linked).
-use petsc_sys as _;
 
 include!(concat!(env!("OUT_DIR"), "/bindings.rs"));

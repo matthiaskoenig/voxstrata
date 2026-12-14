@@ -201,6 +201,7 @@ function onKey(event: KeyboardEvent): void {
           <select
             v-if="MODES.length > 1"
             v-model="mode"
+            name="mode-3d"
             class="input mode"
             aria-label="3D mode"
             title="What the 3D view shows"
@@ -208,7 +209,7 @@ function onKey(event: KeyboardEvent): void {
             <option v-for="m in MODES" :key="m.value" :value="m.value">{{ m.label }}</option>
           </select>
           <label class="check" title="Cuts the mesh by the slice's plane">
-            <input v-model="clip" type="checkbox" />
+            <input v-model="clip" name="clip" type="checkbox" />
             <span>Clip</span>
           </label>
         </template>
@@ -247,6 +248,7 @@ function onKey(event: KeyboardEvent): void {
           </svg>
         </button>
         <input
+          name="slice"
           class="slider"
           type="range"
           :min="lo"
@@ -262,6 +264,7 @@ function onKey(event: KeyboardEvent): void {
         <label class="where">
           <span class="axis-name">{{ name }}</span>
           <input
+            name="slice-um"
             class="input position"
             type="number"
             :min="lo"

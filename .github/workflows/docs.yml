@@ -189,8 +189,8 @@ jobs:
         # asset of a prerelease of voxstrata, example-vessels-ged-<short sha>. A new store is a new
         # release and a new pin here: the download must have the sha256 pinned.
         env:
-          VESSELS_URL: https://github.com/matthiaskoenig/voxstrata/releases/download/example-vessels-ged-308f3c9/vessels-ged-308f3c9.result.zarr.tar
-          VESSELS_SHA256: 665982414d9ced78b549663028f9c76c98ca68905eecd7ba7018780ff88ffa19
+          VESSELS_URL: https://github.com/matthiaskoenig/voxstrata/releases/download/example-vessels-ged-8e8dbc0/vessels-ged-8e8dbc0.result.zarr.tar
+          VESSELS_SHA256: a283fad774a86b672cccbcd5f8330dc623591fff025e55fedad3b9e327c2fe09
         run: |
           dir="$RUNNER_TEMP/vessels"
           mkdir -p "$dir"

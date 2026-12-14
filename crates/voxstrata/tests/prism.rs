@@ -5,8 +5,8 @@
 //! same study on the 2D lobule: the outlet of a tracer through the central walls and its total mass
 //! (`prism_tracer.study.json`), and the S the cells of the SPT model take up
 //! (`prism_spt.study.json`), at every output within 1 % of the largest magnitude of the 2D values
-//! of it. Each run on one process; each deviation printed as a fraction of its bound, and the time
-//! of each run.
+//! of it (the tracer's mass from the first output after the start). Each run on one process; each
+//! deviation printed as a fraction of its bound, and the time of each run.
 
 mod common;
 
@@ -116,7 +116,11 @@ fn prism_tracer_outlet_matches_2d() {
         &outlet(&planar, "tracer"),
         &outlet(&prism, "tracer"),
     );
-    let mass = |summary: &Value| numbers(&summary["fields"]["tracer"]["total_mass"]);
+    // The mass at the start is no amount of the run: the tracer is 0 inside and 1 on the portal
+    // walls, so the mass is that of the hat functions of the wall vertices, which the wall layers
+    // of the two meshes set (0 in the limit of fine meshes). With the 2D mesher's triangles of the
+    // wall size against the finer wall layer of the 3D mesh it differs by about the bound.
+    let mass = |summary: &Value| numbers(&summary["fields"]["tracer"]["total_mass"])[1..].to_vec();
     let mass = fraction("total mass (mM um^2)", &mass(&planar), &mass(&prism));
     assert!(outlet <= 1.0, "outlet: {outlet:.4} of the bound");
     assert!(mass <= 1.0, "total mass: {mass:.4} of the bound");

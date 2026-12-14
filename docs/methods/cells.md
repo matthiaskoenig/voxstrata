@@ -31,14 +31,18 @@ the amounts they exchanged, their steps and rejected steps. The study chooses th
 ### Engine path
 
 One instance of sbmlsim-core's engine per cell (its `Stepper`): CVODE, or IDA for a model with
-algebraic rules, with KLU, the events and discontinuities of an interval handled as sbmlsim-core's
-`simulate` handles them. The model is translated by sbmlsim-core's C target into point functions
-(initial values, rates, the analytic sparse Jacobian, roots, triggers, event assignments),
-compiled with the system C compiler at the start of the run, cached by the hash of the source and
-the flags, and loaded: native model code, no WebAssembly in a run. The solver memory of a cell
-stays between calls and is reinitialized from the state it is given. This path takes every model
-sbmlsim-core takes and is the reference of the batched path, but for one limitation of the
-driven coupling: a model with events or algebraic rules is refused (below).
+algebraic rules, with the engine's sparse direct solver above 6 states (dense below), the events
+and discontinuities of an interval handled as sbmlsim-core's `simulate` handles them. The model is
+translated by sbmlsim-core's C target into point functions (initial values, rates, the analytic
+sparse Jacobian, roots, triggers, event assignments), compiled with the system C compiler at the
+start of the run, cached by the hash of the source and the flags, and loaded: native model code, no
+WebAssembly in a run. Every math function of the model whose result is not exact (`exp`, `log`,
+`pow`, the trigonometric and hyperbolic functions, `erf`, ...) is that of sbmlsim-core's mathlib,
+which its C target writes into the source of the model (since sbmlsim-core 0.88.0), so a cell
+gives the bits of sbmlsim-core's WebAssembly model on every CPU. The solver memory of a cell stays between calls and is reinitialized from the
+state it is given. This path takes every model sbmlsim-core takes and is the reference of the
+batched path, but for one limitation of the driven coupling: a model with events or algebraic rules
+is refused (below).
 
 ### Batched path
 

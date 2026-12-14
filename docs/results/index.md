@@ -122,6 +122,12 @@ are not part of CI.
   random states); our partitioning takes 24 to 49 times PT-Scotch's time on the 3D meshes. The
   switch lands. The timings of the final round ran against an optimized PETSc; the earlier
   rounds' distribution times measure the debug build's checks.
+- **[Our 2D mesher against Mmg](2026-12-13-own-mesher-2d.md)**: `mesher::generate` without Mmg,
+  by our own Delaunay refinement and local improvement: every quality bound unchanged, Mmg's
+  density and shape (0.99 to 1.02 times the vertices of `main`'s Mmg mesher, a mean SICN of 0.94
+  to 0.95), 0.61 to 0.94 times its time on every 2D scene, and all 16 totals of the 2D lobule
+  `spt_flow` (600 s) within the spread of two Mmg meshes of neighbouring sizes plus 0.5
+  percentage points for spreads near zero (two rows need the allowance).
 
 The [perfusion parameters](../parameters/m2-perfusion-mouse.md) of the mouse liver lobule, from
 the literature, are the parameters of these runs.

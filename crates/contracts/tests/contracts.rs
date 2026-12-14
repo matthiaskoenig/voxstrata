@@ -2119,7 +2119,7 @@ fn result_schema_rejects_what_it_can_express() {
 
 #[test]
 fn reserved_tag_names_are_refused() {
-    for name in ["depth", "_boundary_", "_regions_", "pde_floating"] {
+    for name in ["depth", "marker", "pde_floating"] {
         assert!(contracts::RESERVED_TAGS.contains(&name), "{name}");
     }
     let read = |name: &str| -> serde_json::Value {

@@ -109,6 +109,7 @@ function onSlider(event: Event): void {
       </svg>
     </button>
     <input
+      name="time"
       class="slider"
       type="range"
       min="0"

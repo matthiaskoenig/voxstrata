@@ -707,8 +707,9 @@ fn check_readable(petsc: &Petsc, path: &Path) -> Result<(), MeshError> {
 /// its quality, made on this process alone (no collective call; `PETSC_COMM_SELF`): for a gmsh
 /// source the file read and converted ([`TaggedMesh::from_dm`] or [`TetMesh::from_dm`], the
 /// quality without a size field); for a `polygons` source the polygons file meshed with the size
-/// field of the scene, for a `lobules` source the lobules ([`mesher::generate`] in 2D,
-/// [`Lobules3d`] and [`mesher::generate_volume`] in 3D; the quality against the size field).
+/// field of the scene, for a `lobules` source the lobules (in 2D [`mesher::generate`] of the
+/// domain and size field of [`plane_domain`], in 3D [`Lobules3d`] and
+/// [`mesher::generate_volume`]; the quality against the size field).
 /// `log` gets the progress lines of [`mesher::generate_volume`] (one per step; the 2D mesher
 /// and the reading of a gmsh file give none).
 ///
@@ -762,27 +763,10 @@ pub fn mesh_serial(
                 ))
             }
         }
-        MeshSource::Polygons { path, size } => {
-            if scene.dimension != 2 {
-                return Err(mesher(format!(
-                    "the polygons {} are 2D, but the scene has dimension {}",
-                    path.display(),
-                    scene.dimension
-                )));
-            }
-            let polygons = Polygons::load(path).map_err(|e| match e {
-                // These name the file.
-                ContractError::Io { .. } | ContractError::Parse { .. } => {
-                    mesher(format!("cannot read the polygons: {e}"))
-                }
-                e => mesher(format!("cannot read the polygons {}: {e}", path.display())),
-            })?;
-            let cannot = |e: mesher::MesherError| {
-                mesher(format!("cannot mesh the polygons {}: {e}", path.display()))
-            };
-            let domain = Domain::from_polygons(&polygons).map_err(cannot)?;
-            let size = Size::new(size, &domain).map_err(cannot)?;
-            let (mesh, quality) = mesher::generate(petsc, &domain, &size).map_err(cannot)?;
+        MeshSource::Polygons { path, .. } => {
+            let (domain, size) = plane_domain(scene)?;
+            let (mesh, quality) =
+                mesher::generate(&domain, &size).map_err(|e| polygons_error(path, e))?;
             Ok((
                 GeneratedMesh::Triangles(mesh),
                 MeshQuality::Triangles(quality),
@@ -1058,26 +1042,18 @@ pub fn mesh_serial(
             ))
         }
         MeshSource::Lobules(spec) => {
-            let cannot = |e: mesher::MesherError| match e {
-                // Its own message starts with "lobules: ".
-                mesher::MesherError::Lobules(LobuleError::InvalidLobules(m)) => {
-                    mesher(format!("cannot mesh the lobules: {m}"))
-                }
-                e => mesher(format!("cannot mesh the lobules: {e}")),
-            };
             if scene.dimension == 3 {
-                let lobules = Lobules3d::new(spec).map_err(|e| cannot(e.into()))?;
+                let lobules = Lobules3d::new(spec).map_err(|e| lobules_error(e.into()))?;
                 let domain = mesher::lobule_volume_domain(&lobules, spec);
-                let (mesh, quality) = mesher::generate_volume(&domain, log).map_err(cannot)?;
+                let (mesh, quality) =
+                    mesher::generate_volume(&domain, log).map_err(lobules_error)?;
                 Ok((
                     GeneratedMesh::Tetrahedra(mesh),
                     MeshQuality::Tetrahedra(quality),
                 ))
             } else {
-                let lobules = Lobules::new(spec).map_err(|e| cannot(e.into()))?;
-                let domain = mesher::lobule_domain(&lobules);
-                let size = mesher::lobule_size(&lobules);
-                let (mesh, quality) = mesher::generate(petsc, &domain, &size).map_err(cannot)?;
+                let (domain, size) = plane_domain(scene)?;
+                let (mesh, quality) = mesher::generate(&domain, &size).map_err(lobules_error)?;
                 Ok((
                     GeneratedMesh::Triangles(mesh),
                     MeshQuality::Triangles(quality),
@@ -1085,6 +1061,69 @@ pub fn mesh_serial(
             }
         }
     }
+}
+
+/// The [`Domain`] and the [`Size`] of a 2D scene with a `polygons` or `lobules` source, which
+/// [`mesh_serial`] gives [`mesher::generate`]: the polygons file read with the size field of the
+/// scene, or the lobules of the spec with their own size field.
+///
+/// Errors: [`MeshError::Mesher`] if the polygons file cannot be read or its polygons or size
+/// field cannot be meshed (with the path of the file), if the lobules spec is invalid, or if the
+/// scene is not 2D or has another source.
+pub fn plane_domain(scene: &Scene) -> Result<(Domain, Size), MeshError> {
+    let mesher = |message: String| MeshError::Mesher { message };
+    match &scene.mesh {
+        MeshSource::Polygons { path, size } => {
+            if scene.dimension != 2 {
+                return Err(mesher(format!(
+                    "the polygons {} are 2D, but the scene has dimension {}",
+                    path.display(),
+                    scene.dimension
+                )));
+            }
+            let polygons = Polygons::load(path).map_err(|e| match e {
+                // These name the file.
+                ContractError::Io { .. } | ContractError::Parse { .. } => {
+                    mesher(format!("cannot read the polygons: {e}"))
+                }
+                e => mesher(format!("cannot read the polygons {}: {e}", path.display())),
+            })?;
+            let domain = Domain::from_polygons(&polygons).map_err(|e| polygons_error(path, e))?;
+            let size = Size::new(size, &domain).map_err(|e| polygons_error(path, e))?;
+            Ok((domain, size))
+        }
+        MeshSource::Lobules(spec) if scene.dimension == 2 => {
+            let lobules = Lobules::new(spec).map_err(|e| lobules_error(e.into()))?;
+            Ok((
+                mesher::lobule_domain(&lobules),
+                mesher::lobule_size(&lobules),
+            ))
+        }
+        _ => Err(mesher(format!(
+            "a scene of dimension {} with this mesh source has no 2D domain: only polygons and \
+             2D lobules have one",
+            scene.dimension
+        ))),
+    }
+}
+
+/// A mesher error about the polygons file `path`.
+fn polygons_error(path: &Path, e: mesher::MesherError) -> MeshError {
+    MeshError::Mesher {
+        message: format!("cannot mesh the polygons {}: {e}", path.display()),
+    }
+}
+
+/// A mesher error about the lobules of a scene.
+fn lobules_error(e: mesher::MesherError) -> MeshError {
+    let message = match e {
+        // Its own message starts with "lobules: ".
+        mesher::MesherError::Lobules(LobuleError::InvalidLobules(m)) => {
+            format!("cannot mesh the lobules: {m}")
+        }
+        e => format!("cannot mesh the lobules: {e}"),
+    };
+    MeshError::Mesher { message }
 }
 
 /// The two terminals of different trees whose beads come closest, and the gap between their

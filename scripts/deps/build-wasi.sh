@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Build libCEED (/cpu/self backends), Mmg and PETSc (sequential, f2cblaslapack, Mmg) as static
-# libraries for wasm32-wasip1 with wasi-sdk, into deps/install/wasi.
+# Build libCEED (/cpu/self backends), Mmg (for the 3D bindings of crates/mmg-sys) and PETSc
+# (sequential, f2cblaslapack, without Mmg) as static libraries for wasm32-wasip1 with wasi-sdk,
+# into deps/install/wasi.
 #
 # Usage: WASI_SDK_PATH=~/opt/wasi-sdk scripts/deps/build-wasi.sh
 # JOBS (default: the number of CPUs) bounds the parallel builds.
@@ -86,23 +87,28 @@ prepare petsc
     --with-ar="$AR" --with-ranlib="$RANLIB" \
     CFLAGS+="$TARGET" CPPFLAGS="$EMU_DEFS" COPTFLAGS="$FLAGS" LIBS="$EMU_LIBS" \
     --download-f2cblaslapack="$SRC/f2cblaslapack-$F2CBLASLAPACK_VERSION.tar.gz" \
-    --with-mmg-dir="$PREFIX" \
     --with-shared-libraries=0 --with-x=0 --with-ssl=0 --with-pthread=0 \
     --with-debugging=0 --with-avx512-kernels=0 --with-batch \
     --known-sdot-returns-double=0 --known-snrm2-returns-double=0
   make PETSC_DIR="$PWD" PETSC_ARCH=arch-wasi -j"$JOBS" all
   make PETSC_DIR="$PWD" PETSC_ARCH=arch-wasi install
 )
-grep -q '^#define PETSC_HAVE_MMG 1' "$PREFIX/include/petscconf.h" ||
-  { echo "error: PETSc in $PREFIX has no Mmg" >&2; exit 1; }
+# PETSc without Mmg (the 3D bindings link Mmg themselves).
+[[ -f "$PREFIX/include/petscconf.h" ]] ||
+  { echo "error: no petscconf.h in $PREFIX/include" >&2; exit 1; }
+if grep -q '^#define PETSC_HAVE_MMG ' "$PREFIX/include/petscconf.h"; then
+  echo "error: PETSc in $PREFIX has Mmg" >&2
+  exit 1
+fi
 
 cat > "$PREFIX/env.sh" <<ENV
 export WASI_SDK_PATH="$WASI_SDK_PATH"
 export PETSC_DIR="$PREFIX"
 export CEED_DIR="$PREFIX"
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
-# Link line for an executable using both libraries (order matters for static archives).
-export WASI_PETSC_CEED_LIBS="-L$PREFIX/lib -lpetsc -lmmg -lceed -lf2clapack -lf2cblas $EMU_LIBS -ldl -lm"
+# Link line for an executable using PETSc and libCEED (order matters for static archives).
+# Mmg is not part of it: add -lmmg3d in front of it to link Mmg's 3D library.
+export WASI_PETSC_CEED_LIBS="-L$PREFIX/lib -lpetsc -lceed -lf2clapack -lf2cblas $EMU_LIBS -ldl -lm"
 ENV
-ls -l "$PREFIX/lib/libpetsc.a" "$PREFIX/lib/libmmg.a" "$PREFIX/lib/libceed.a"
+ls -l "$PREFIX/lib/libpetsc.a" "$PREFIX/lib/libmmg3d.a" "$PREFIX/lib/libceed.a"
 echo "built wasm32-wasip1 into $PREFIX"
