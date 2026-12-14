@@ -11,6 +11,8 @@ use rstar::{PointDistance, RTree};
 
 use crate::{Domain, MesherError, lobule_domain};
 
+mod grid;
+
 /// The cap of the size at a boundary point in units of the width of the gap there (the distance
 /// to the boundary across): 0.4 puts at least two element layers across a gap (the size grows by
 /// [`GRADING`] towards the middle of the gap, `0.4 w + 0.3 w / 2 = 0.55 w`), so that triangles
@@ -144,6 +146,8 @@ pub struct Size {
     gaps: Option<RTree<GeomWithData<[f64; 2], f64>>>,
     /// The smallest cap.
     gap_min: f64,
+    /// The lists from which [`Size::at`] reads the size.
+    grid: grid::Grid,
 }
 
 fn sub(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
@@ -289,12 +293,14 @@ impl Size {
             .iter()
             .map(|spec| Threshold::new(spec, domain))
             .collect::<Result<Vec<_>, _>>()?;
+        let min = fields.iter().map(|f| f.min).fold(f64::INFINITY, f64::min);
         let mut size = Size {
-            min: fields.iter().map(|f| f.min).fold(f64::INFINITY, f64::min),
+            min,
             max: fields.iter().map(|f| f.max).fold(0.0, f64::max),
             fields,
             gaps: None,
             gap_min: f64::INFINITY,
+            grid: grid::Grid::new(domain, min),
         };
         size.gaps = size.gaps(domain);
         if let Some(gaps) = &size.gaps {
@@ -413,8 +419,9 @@ impl Size {
             .fold(f64::INFINITY, f64::min)
     }
 
-    /// The edge length at `x`.
-    pub fn at(&self, x: [f64; 2]) -> f64 {
+    /// The edge length at `x`, from the R-trees: [`Size::at`] gives the same from the lists of
+    /// the grid, faster.
+    fn at_exact(&self, x: [f64; 2]) -> f64 {
         let field = self.field(x);
         let Some(gaps) = &self.gaps else {
             return field;
