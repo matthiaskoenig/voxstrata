@@ -2204,10 +2204,12 @@ export class VoxelEngine {
           .then(async () => {
             this.#iso = { level: built, ms: performance.now() - start, key }
             // the panel left the iso view, or the page, meanwhile: its surfaces are given back,
-            // not read
-            if (p.iso !== iso || iso.destroyed) return
+            // not read; asked again after the counts, which it may leave while they are read (a
+            // call, so that the type check does not narrow it across the await)
+            const gone = (): boolean => iso.destroyed
+            if (p.iso !== iso || gone()) return
             const c = await iso.counts()
-            if (iso.destroyed) return
+            if (gone()) return
             p.isoNote =
               c.made > c.drawn || cut
                 ? `iso-surfaces cut at ${String(c.drawn / 3)} triangles: fewer values, or a smaller grid`
