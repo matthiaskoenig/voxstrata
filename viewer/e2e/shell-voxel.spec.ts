@@ -1192,10 +1192,61 @@ test('a_course_whose_read_failed_says_so_and_names_no_level', async ({ page }) =
     'The time course of ged could not be read:',
     { timeout: 30_000 },
   )
+  // the worker's failure said once, its message alone: no "Error: " of its name, nor two
+  const said = (await page.locator('.stage-errors').textContent()) ?? ''
+  expect(said).not.toContain('Error:')
+  expect(said).toMatch(/could not be read: \S.*\.$/)
   await expect(page.locator('.course-loading')).toHaveCount(0)
   await expect(page.locator('.course-level')).toHaveCount(0)
   // the browser logs the failed requests themselves
   errors = errors.filter((e) => !/\b500\b/.test(e))
+})
+
+for (const width of [1400, 900]) {
+  test(`a_pinned_point_s_coordinates_of_five_digits_show_whole at ${String(width)} px`, async ({
+    page,
+  }) => {
+    // three points of a store far from the origin: each entry of the legend says where it is
+    // whole, nothing cut off
+    await page.setViewportSize({ width, height: 900 })
+    await open(
+      page,
+      '&time=0&pins=30125,40035,10045;30705,40695,10295;30005,40005,10005',
+      'field:ged@0',
+      'far.zarr',
+    )
+    const where = page.locator('.pin-where')
+    await expect(where).toHaveText([
+      'Point 1: x 30125.0, y 40035.0, z 10045.0 µm',
+      'Point 2: x 30705.0, y 40695.0, z 10295.0 µm',
+      'Point 3: x 30005.0, y 40005.0, z 10005.0 µm',
+    ])
+    for (let k = 0; k < 3; k++) {
+      const fits = await where
+        .nth(k)
+        .evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight)
+      expect(fits, `point ${String(k + 1)} at ${String(width)} px`).toBe(true)
+    }
+  })
+}
+
+test('a_plot_drawn_anew_without_the_pointer_reads_no_layout', async ({ page }) => {
+  // the courses and the totals grow (each line a plot drawn anew) with no pointer over them: the
+  // plots do not read where they lie on the page (a layout read each time)
+  await page.addInitScript(() => {
+    const w = window as unknown as { plotReads: number }
+    w.plotReads = 0
+    // an svg's own, over the element's it inherits (which it calls)
+    SVGSVGElement.prototype.getBoundingClientRect = function (this: SVGSVGElement) {
+      if (this.parentElement?.classList.contains('plot-box')) w.plotReads++
+      return Element.prototype.getBoundingClientRect.call(this)
+    }
+  })
+  await open(page, '&slice=z:45&time=0&pins=125,35,45;725,35,45', 'field:ged@0')
+  await expect(page.locator('.course .line')).toHaveCount(2, { timeout: 30_000 })
+  await expect(page.getByRole('heading', { name: 'Totals over time' })).toBeVisible()
+  await expect(page.locator('.course-loading')).toHaveCount(0, { timeout: 30_000 })
+  expect(await page.evaluate(() => (window as unknown as { plotReads: number }).plotReads)).toBe(0)
 })
 
 test('a_click_in_3d_pins_the_point_under_it_and_a_point_within_hides', async ({ page }) => {

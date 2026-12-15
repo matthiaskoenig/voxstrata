@@ -604,6 +604,11 @@ const voxelShell = voxelSource
       }),
     })
   : undefined
+/**
+ * The panels have shown a picture: the first is drawn (set below, once the status says so). A
+ * voxel store's totals and courses are read from then on.
+ */
+const pictured = ref(false)
 const voxelContext = voxelSource &&
   voxelShell && {
     source: voxelSource,
@@ -615,6 +620,7 @@ const voxelContext = voxelSource &&
     probe: hoverPoint,
     pins: points,
     courseKeys: () => panels.value.filter((p) => !isSteadyKey(p.key)).map((p) => p.key),
+    pictured,
   }
 
 /** What the points lie on: the mesh, or the grid of a voxel store. */
@@ -1174,8 +1180,6 @@ function follow<T>(
   onBeforeUnmount(() => controller?.abort())
 }
 
-/** The panels have shown a picture: the first is drawn. */
-const pictured = ref(false)
 watch(
   () => status.value.drawn,
   (drawn) => {
@@ -1801,10 +1805,10 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
             ? {
                 inside: !!hoverPoint && onResult(hoverPoint),
                 ...(is3d && mode === 'volume' ? { entry: probe3d?.surface === 'entry' } : {}),
-                ...(is3d && mode === 'iso' ? { iso: true } : {}),
               }
             : undefined
         "
+        :iso="is3d && mode === 'iso'"
         :flow="flowProbe"
         :vessel="
           is3d && (meshSource?.vessels || voxelSource?.caps.vessels)

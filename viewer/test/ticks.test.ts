@@ -73,6 +73,19 @@ describe('the labels at the ends of the lines', () => {
     expect(spreadLabels([0, 1], 10, 0, 50)).toEqual([0, 10])
   })
 
+  test('eight_labels_crowded_at_the_lane_s_bottom_all_stay_apart_within_it', () => {
+    // eight lines ending near the lane's bottom (the mri lane of eight points): every label kept,
+    // a gap apart, within the room
+    const ys = [78, 80, 79, 80, 77, 80, 75, 80]
+    const placed = spreadLabels(ys, 10, 0, 80)
+    expect(placed).toHaveLength(8)
+    const sorted = [...(placed ?? [])].sort((a, b) => a - b)
+    expect(sorted[0]).toBeGreaterThanOrEqual(0)
+    expect(sorted.at(-1)).toBeLessThanOrEqual(80)
+    for (let k = 1; k < sorted.length; k++)
+      expect((sorted[k] ?? 0) - (sorted[k - 1] ?? 0)).toBeGreaterThanOrEqual(10 - 1e-9)
+  })
+
   test('none_when_they_do_not_fit', () => {
     expect(spreadLabels([1, 2, 3], 10, 0, 15)).toBeUndefined()
     expect(spreadLabels([], 10, 0, 15)).toEqual([])

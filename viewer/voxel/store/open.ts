@@ -62,6 +62,11 @@ export interface VoxelStore {
 type Store = zarr.AsyncReadable
 type Root = zarr.Location<Store>
 
+/** What failure `e` says: an error's message (not `Error: ...`), else the thing in words. */
+function messageOf(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
+
 export interface OpenOptions {
   fetch?: RequestFetch | typeof fetch
   /**
@@ -93,7 +98,7 @@ export async function openVoxelStore(
       if (!found) {
         found = zarr.open.v3(at.resolve(path), { kind: 'array' }).catch((e: unknown) => {
           cache?.delete(path)
-          throw error(`cannot open ${path}: ${String(e)}`)
+          throw error(`cannot open ${path}: ${messageOf(e)}`)
         })
         cache?.set(path, found)
       }
@@ -165,7 +170,7 @@ export async function openVoxelStore(
     } catch (e) {
       if (signal?.aborted) throw e
       throw error(
-        `cannot read the chunk ${coords.join(',')} of ${group}/${String(level)}: ${String(e)}`,
+        `cannot read the chunk ${coords.join(',')} of ${group}/${String(level)}: ${messageOf(e)}`,
       )
     }
     return toBrick(got, lv, brick, into)
@@ -205,7 +210,7 @@ export async function openVoxelStore(
     try {
       bytes = await store.get(`/${path}`)
     } catch (e) {
-      throw error(`cannot read ${path}: ${String(e)}`)
+      throw error(`cannot read ${path}: ${messageOf(e)}`)
     }
     if (!bytes) throw error(`${path} is missing`)
     return new Blob([bytes as Uint8Array<ArrayBuffer>], { type: mediaType(path) })
@@ -267,9 +272,7 @@ async function readMeta(
         () => true,
         (e: unknown) => {
           if (zarr.isZarritaError(e, 'NotFoundError')) return false
-          throw error(
-            `the vessel trees cannot be read: ${e instanceof Error ? e.message : String(e)}`,
-          )
+          throw error(`the vessel trees cannot be read: ${messageOf(e)}`)
         },
       ),
   ])
@@ -364,7 +367,7 @@ async function groupAttributes(
     const group = await zarr.open.v3(path === '' ? root : root.resolve(path), { kind: 'group' })
     return group.attrs
   } catch (e) {
-    throw error(`cannot open the group ${path === '' ? '/' : path}: ${String(e)}`)
+    throw error(`cannot open the group ${path === '' ? '/' : path}: ${messageOf(e)}`)
   }
 }
 

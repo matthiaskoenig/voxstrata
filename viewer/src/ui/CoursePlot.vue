@@ -225,8 +225,10 @@ let onTarget = false
  */
 function nearest(): typeof target.value {
   const p = plot.value
+  // no pointer, no target: a plot drawn anew without it reads no layout
+  if (!p || !pointer) return undefined
   const box = svg.value?.getBoundingClientRect()
-  if (!p || !box || !pointer) return undefined
+  if (!box) return undefined
   const [x, y] = [pointer[0] - box.left, pointer[1] - box.top]
   let best: typeof target.value
   let bestD = REACH_PX

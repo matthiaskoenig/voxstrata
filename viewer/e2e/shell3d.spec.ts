@@ -2367,6 +2367,24 @@ test.describe('the iso mode', () => {
     }
   })
 
+  test('the_probe_of_the_iso_mode_asks_for_a_surface_as_a_click_there_does', async ({ page }) => {
+    // beside the surfaces (the canvas's corner, off the mesh) the pointer reads no point: the
+    // probe asks for a surface, in the words a click there answers with
+    await open3d(page, boxUrl, `&cam=${FROM_ABOVE}&clip=off&mode=iso&iso=2,off,off`, '3d:off')
+    await isoDrawn(page, [2])
+    const rect = await page.locator(CANVAS3D).first().boundingBox()
+    if (!rect) throw new Error('no canvas')
+    await page.mouse.move(rect.x + 4, rect.y + 4)
+    await expect(page.locator('.probe-where')).toHaveText('Point at a surface')
+    await page.mouse.click(rect.x + 4, rect.y + 4)
+    await expect(page.locator('.course-status')).toHaveText('Click a surface to pin a point.')
+    await expect(page.locator('.pin-marker')).toHaveCount(0)
+    // the cutaway: the mesh again
+    await modeSelect(page).selectOption('cutaway')
+    await page.mouse.move(rect.x + 5, rect.y + 5)
+    await expect(page.locator('.probe-where')).toHaveText('Point at the mesh')
+  })
+
   test('iso colours are their levels', async ({ page }) => {
     await open3d(page, boxUrl, `&cam=${FROM_ABOVE}&clip=off&mode=iso&iso=2,off,off`, '3d:off')
     await opacitySlider(page).fill('0')

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import FileSystemStore from '@zarrita/storage/fs'
 import { describe, expect, test, vi } from 'vitest'
-import { nextTick, ref } from 'vue'
+import { nextTick, ref, type Ref } from 'vue'
 import { fixtureVoxel, type VoxelFixture } from '../scripts/fixture-voxel'
 import { serve } from '../scripts/serve'
 import { openVoxelSource } from '../src/source/voxel'
@@ -655,6 +655,7 @@ describe('the panel of a voxel store', () => {
         probe: ref(),
         pins: ref([]),
         courseKeys: () => [],
+        pictured: ref(true),
       })
       expect(panel.rangeMode).toBe('all')
       expect(panel.log).toBe(false)
@@ -700,6 +701,7 @@ describe('the panel of a voxel store', () => {
         probe: ref(),
         pins: ref([{ n: 1, um: [125, 35, 45] }]),
         courseKeys: () => ['field:ged'],
+        pictured: ref(true),
       })
       const line = () => panel.courses['1@125,35,45']?.map((p) => p.value)
       // voxel (12, 3, 4) of level 0
@@ -748,7 +750,13 @@ describe('the time courses of a voxel panel', () => {
       held,
       failing,
       before,
-    }: { held?: Held; failing?: RegExp; before?: (path: string) => Promise<void> } = {},
+      pictured = ref(true),
+    }: {
+      held?: Held
+      failing?: RegExp
+      before?: (path: string) => Promise<void>
+      pictured?: Ref<boolean>
+    } = {},
   ) {
     const dir = await mkdtemp(join(tmpdir(), 'voxstrata-voxel-courses-'))
     const server = await serve(dir, {
@@ -777,6 +785,7 @@ describe('the time courses of a voxel panel', () => {
       probe: ref(),
       pins: pinned,
       courseKeys: () => ['field:ged'],
+      pictured,
     })
     const close = async (): Promise<void> => {
       panel.dispose()
@@ -820,6 +829,27 @@ describe('the time courses of a voxel panel', () => {
       // the first's line not made anew while the second's grew: its plot and words stay
       expect(panel.courses['1@125,35,45']).toBe(first)
       expect(panel.courseLevel).toBe(0)
+    } finally {
+      await close()
+    }
+  })
+
+  test('the_courses_wait_for_the_first_picture', async () => {
+    // as the totals do: the panels' first bricks come first, the courses' reads after them; the
+    // course says it loads meanwhile
+    const pictured = ref(false)
+    const { panel, reads, calls, close } = await coursePanel(store(), [one], { pictured })
+    try {
+      await new Promise((done) => setTimeout(done, 200))
+      expect(calls).toEqual([])
+      expect(reads).toEqual([])
+      expect(panel.courseProgress).toEqual([0, 3])
+      pictured.value = true
+      await vi.waitFor(() => {
+        expect(line(panel, one)).toEqual(AT_A)
+        expect(panel.courseProgress).toBeUndefined()
+      })
+      expect(calls).toHaveLength(1)
     } finally {
       await close()
     }

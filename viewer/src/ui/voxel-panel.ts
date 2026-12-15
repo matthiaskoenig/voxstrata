@@ -48,6 +48,11 @@ export interface VoxelPanelContext {
   pins: Readonly<Ref<Pin[]>>
   /** The variables of the store's panels which have a time course: one course load reads them. */
   courseKeys(): string[]
+  /**
+   * The panels have shown their first picture: the courses are read from then on (as the totals
+   * are), so that their reads do not hold up the first picture's bricks.
+   */
+  pictured: Readonly<Ref<boolean>>
 }
 
 /** A pinned point as a 3D point, um: a 2D store's at z 0. */
@@ -257,8 +262,9 @@ function panelState(key: string, ctx: VoxelPanelContext) {
   // new times, a new point its own times alone; a line already whole stays so, one of a point
   // removed goes, and a new level drops what was read at the one before. A line grows as its
   // times arrive (shown at most every COURSE_MS), the times nearest the one shown first. A read
-  // which fails ends its load: the lines stay as far as they came, `courseError` says why. A
-  // steady variable has none
+  // which fails ends its load: the lines stay as far as they came, `courseError` says why. Nothing
+  // is read before the panels' first picture (`pictured`), the course meanwhile loading its
+  // first time. A steady variable has none
   const courses = shallowRef<Record<string, CoursePoint[]>>({})
   const courseProgress = ref<[number, number]>()
   /** The level the courses are read at; undefined without points. */
@@ -320,6 +326,10 @@ function panelState(key: string, ctx: VoxelPanelContext) {
       return
     }
     const w = source.written()
+    if (!ctx.pictured.value) {
+      courseProgress.value = [0, w]
+      return
+    }
     const images = [...new Set([...ctx.courseKeys(), key])].map((k) => source.imageOf(k))
     const level = courseLevelOf(source.meta, images, pins.map(pointOf), w)
     // what was read at another level, or of a point no longer pinned, goes
@@ -384,7 +394,9 @@ function panelState(key: string, ctx: VoxelPanelContext) {
         done()
       })
   }
-  watch([ctx.pins, written, () => ctx.courseKeys().join()], loadCourses, { immediate: true })
+  watch([ctx.pins, written, () => ctx.courseKeys().join(), ctx.pictured], loadCourses, {
+    immediate: true,
+  })
 
   return {
     state: {

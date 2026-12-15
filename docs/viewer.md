@@ -214,17 +214,21 @@ always of the time shown: a new time empties the row until its own value arrives
 the cursor keeps the last value until the next. The point is said wherever it lies within the
 grid's box, "no value" where the store holds none there (a vessel's lumen), "Off the grid" beside
 the grid. In the 3D view the probe reads the point the pointer picks ([The 3D view](#the-3d-view),
-Points); in the iso mode only a surface (an iso-surface, a tube) gives one, and the probe asks to
-"Point at a surface". The other panels mark the probed point, as a mesh's do. A click pins a
-point of the grid as on a mesh ([What it shows](#what-it-shows), Pinned points): on the slice the
-point of its plane under the cursor, in the 3D view the point the click picks; a point beyond the
-grid's box is refused, "The pinned point is off the grid." Within the box every point is the
-grid's, also where the store holds no value (the probe says "no value" there). The time courses
+Points: in the cutaway a point of its faces); in the iso mode only a surface (an iso-surface, a
+tube) gives one, and the probe asks to "Point at a surface". The other panels mark the probed
+point, as a mesh's do. A click pins a point of the grid as on a mesh ([What it shows](#what-it-shows),
+Pinned points): on the slice the point of its plane under the cursor, in the 3D view the point the
+click picks; a point beyond the grid's box is refused, "The pinned point is off the grid", and in
+the iso mode a click on no surface, which may well be over the grid between its surfaces, asks
+for one, "Click a surface to pin a point." Within the box every point is the grid's, also where
+the store holds no value (the probe says "no value" there). The list of the pinned points says
+where each is whole, wrapping between its coordinates where the column is narrow. The time courses
 of the points are read from the store as the probe's values are, a brick per time and distinct
 brick of the points, none kept. Four times are read at once for all panels together, the times
 nearest the one shown first whichever panel they are of, so that every lane fills around the time
 shown before any lane's far times; the plot says "Loading 1 of 3 times" while they arrive,
-counting a time once every lane has it. A course load (the points pinned, over every variable
+counting a time once every lane has it. They are read once the panels have drawn their first
+picture, as the totals are, so that their reads do not hold up its bricks. A course load (the points pinned, over every variable
 shown with a time course) has a budget of 2048 chunk reads (`COURSE_READS`): all points at one
 level, the finest written at every written time whose reads (the times written, times the
 distinct bricks of the points at that level, summed over the variables) fit the budget, else the
@@ -234,9 +238,10 @@ line) where the store holds none, at an absent brick and at a time the image is 
 A new point reads its own times alone, a store being written every point's new times; the lines
 read before stay while the level stays, and a new level reads them all again. A read which fails
 ends its course load: the lines stay as far as they came, the failure is said over the views
-("The time course of ged could not be read: ...") and the plot names no level. The cutaway, the
-Lines bar, edges and tags of a voxel store come to that shell in turn; until then the voxel page
-below has them.
+("The time course of ged could not be read: ...") and the plot names no level. A panel whose
+image is not written at the time shown (an image the study writes at some output times only)
+draws nothing of it and says so, "Not written at this time." The Lines bar, edges and tags of a
+voxel store come to that shell in turn; until then the voxel page below has them.
 
 [The voxel viewer](viewer/voxel/index.html) (`viewer/voxel/`, its page `viewer/voxel.html`, the
 element `<voxstrata-voxel-viewer>`) shows the `result/5` stores of the voxel engine

@@ -91,6 +91,7 @@ function panelOf(source: VoxelSource, t: Ref<number>, probe: Ref<Point | undefin
     probe,
     pins: ref([]),
     courseKeys: () => [],
+    pictured: ref(true),
   })
 }
 

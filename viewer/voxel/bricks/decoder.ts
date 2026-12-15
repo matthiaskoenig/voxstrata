@@ -101,7 +101,9 @@ export function decoder(
         post({ id: request.id, data }, [data.buffer])
       }
     } catch (error) {
-      post({ id: request.id, error: String(error), aborted: controller.signal.aborted })
+      // its message alone, not `Error: ...`: the page says it in a sentence of its own
+      const message = error instanceof Error ? error.message : String(error)
+      post({ id: request.id, error: message, aborted: controller.signal.aborted })
     } finally {
       loads.delete(request.id)
       // a buffer not handed on (an absent chunk, an aborted or failed read) is used again
