@@ -1922,7 +1922,8 @@ test('flow_lines_and_arrows_are_drawn_from_the_store_s_velocity', async ({ page 
   // the speed's range from the velocity's components: |(3, 1, 0.5)| um/s down three decades
   await expect(legend).toHaveAttribute('data-hi', String(Math.hypot(3, 1, 0.5)))
   await expect(legend).toContainText(/Arrows one every \d+/)
-  // the speed's colours of a mesh's arrows (magma from 0.4): its slowest purple red (140, 41, 129), not near black
+  // the speed's colours of a mesh's arrows (magma from 0.4): its slowest purple red
+  // (140, 41, 129), not near black
   const ends = await legend.locator('canvas').evaluate((canvas: HTMLCanvasElement) => {
     const data = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, 1).data ?? []
     return [[...data.slice(0, 3)], [...data.slice(-4, -1)]]
@@ -2265,6 +2266,11 @@ test('see_through_tubes_draw_with_their_pipeline_made_ahead', async ({ page }) =
   await tubesDrawn(page, 2)
   expect(await pipelines(page, true)).toContain('tube layer')
   expect(await pipelines(page, false)).not.toContain('tube layer')
+  // and the layer is drawn: tree A's tube shows over the clear volume, see-through
+  await page.waitForTimeout(300)
+  const png = await shot(page)
+  const tube = pixel(png, await canvasPoint(page, [525, 250, 150]))
+  expect(colourGap(tube, pixel(png, await canvasPoint(page, [525, 350, 150])))).toBeGreaterThan(30)
 })
 
 test('the_cutaway_waits_for_its_pipeline_made_ahead', async ({ page }) => {

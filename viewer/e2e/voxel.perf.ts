@@ -828,6 +828,9 @@ for (const [name, store] of [
         const warmup = await turnFrames(page, 'until loaded')
         const turned = await turnFrames(page, 90)
         const tubes = await page.evaluate(() => window.voxelEngine?.stats()?.tubes ?? 0)
+        // the scene's tubes drawn (and see-through where it asks for them), not a scene without
+        expect(tubes, 'the tubes drawn').toBeGreaterThan(0)
+        if (extra) await expect(page.getByLabel('Vessels opacity')).toHaveValue('0.5')
         console.log(
           [
             `${what} (${name}; ${adapter ?? 'no adapter'}):`,
