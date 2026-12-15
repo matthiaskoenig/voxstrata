@@ -37,6 +37,7 @@ nav = [
     { "Viewer" = "viewer.md" },
     { "Lobule demo" = "demo.md" },
     { "HCC demo" = "hcc-demo.md" },
+    { "Vessel-tree HCC" = "hcc-tree.md" },
   ] },
   { "Methods" = [
     { "Overview" = "methods/index.md" },
