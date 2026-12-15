@@ -1,6 +1,13 @@
 <script setup lang="ts">
-import { computed, reactive, ref, toRaw } from 'vue'
-import { configure, defaults, directions, DAY, resourceOptions } from '../live/hcc'
+import { computed, reactive, ref, toRaw, watch } from 'vue'
+import {
+  configure,
+  defaults,
+  defaultCpuThreads,
+  directions,
+  DAY,
+  resourceOptions,
+} from '../live/hcc'
 import template from '../../../testdata/studies/hcc_browser/4nM.study.json'
 import scene from '../../../testdata/studies/hcc_browser/scene.json'
 import type { useHccRun } from '../live/hcc-run'
@@ -12,9 +19,19 @@ const settings = reactive(structuredClone(defaults))
 const saving = ref(false)
 const saveError = ref('')
 const submitted = ref('')
-const cpuOptions = [1, 2, 4, 8].filter((n) => n <= state.maxCores)
+watch(
+  () => state.settling,
+  (settling) => {
+    if (!settling) settings.resources.cores = defaultCpuThreads(state.maxCores, state.isolated)
+  },
+  { immediate: true },
+)
 const preview = computed(() => {
   try {
+    if (settings.resources.cores > state.maxCores)
+      throw new Error(
+        `The browser reports ${String(state.maxCores)} logical CPUs. Choose at most that many threads.`,
+      )
     return { bytes: configure(settings, template, scene).bytes, error: '' }
   } catch (error) {
     return { bytes: 0, error: String(error) }
@@ -158,20 +175,47 @@ async function download() {
       <fieldset :disabled="state.running || saving || state.settling">
         <label
           >CPU threads
-          <select id="cores" v-model.number="settings.resources.cores" class="input">
-            <option
-              v-for="n in cpuOptions"
-              :key="n"
-              :value="n"
-              :disabled="n > 1 && !state.isolated"
-            >
-              {{ n }}{{ n === 1 ? ' (default)' : '' }}
-            </option>
-          </select>
+          <input
+            id="cores"
+            v-model.number="settings.resources.cores"
+            class="input"
+            type="number"
+            min="1"
+            :max="state.isolated ? state.maxCores : 1"
+            step="1"
+            :disabled="!state.isolated"
+            required
+          />
         </label>
+        <div v-if="state.isolated && state.maxCores > 1" class="presets">
+          <button
+            type="button"
+            class="button small"
+            :disabled="state.maxCores < 8"
+            @click="settings.resources.cores = 8"
+          >
+            8
+          </button>
+          <button
+            id="all-cpus"
+            type="button"
+            class="button small"
+            @click="settings.resources.cores = state.maxCores"
+          >
+            All ({{ state.maxCores }})
+          </button>
+          <button
+            type="button"
+            class="button small"
+            @click="settings.resources.cores = Math.max(1, state.maxCores - 1)"
+          >
+            All but 1
+          </button>
+        </div>
         <p>
-          {{ state.maxCores }} logical CPUs reported by the browser. Transport runs on one thread;
-          extra threads integrate SBML cells.
+          {{ state.maxCores }} logical CPUs reported by the browser. The default is 8 where
+          available. Transport runs on one thread; extra threads integrate SBML cells. More threads
+          do not always run this small grouped model faster.
         </p>
         <p v-if="!state.settling && !state.isolated">
           Parallel workers are unavailable in this page. Simulation uses one CPU thread.
@@ -308,7 +352,7 @@ async function download() {
             <dd>{{ state.configured.resources.gpuMiB }} MiB</dd>
           </template>
           <template v-if="state.runtime">
-            <dt>Active CPU</dt>
+            <dt>Allocated CPU</dt>
             <dd id="active-cores">
               {{ state.runtime.cores }} thread{{ state.runtime.cores === 1 ? '' : 's' }}
             </dd>

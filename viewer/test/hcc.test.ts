@@ -4,6 +4,7 @@ import scene from '../../testdata/studies/hcc_browser/scene.json'
 import study from '../../testdata/studies/hcc_browser/4nM.study.json'
 import {
   configure,
+  defaultCpuThreads,
   record,
   defaults,
   properties,
@@ -60,6 +61,19 @@ test('resource limits reject oversized result arrays before a worker is allocate
   expect(spawn).not.toHaveBeenCalled()
   expect(defaults.resources.resultMiB).toBe(512)
   run.dispose()
+})
+
+test('CPU defaults use eight when available and do not impose an artificial CPU ceiling', () => {
+  expect(defaultCpuThreads(64, true)).toBe(8)
+  expect(defaultCpuThreads(4, true)).toBe(4)
+  expect(defaultCpuThreads(20, false)).toBe(1)
+  expect(
+    configure({ ...defaults, resources: { ...defaults.resources, cores: 64 } }, study, scene)
+      .resources.cores,
+  ).toBe(64)
+  expect(() =>
+    configure({ ...defaults, resources: { ...defaults.resources, cores: 1.5 } }, study, scene),
+  ).toThrow('whole number')
 })
 
 async function sample() {

@@ -13,10 +13,14 @@ export interface HccResources {
   gpuMiB: number
 }
 export const resourceDefaults: HccResources = {
-  cores: 1,
+  cores: 8,
   wasmMiB: 128,
   resultMiB: 512,
   gpuMiB: 128,
+}
+/** Use eight logical CPUs by default, bounded by the browser's available execution resources. */
+export function defaultCpuThreads(available: number, isolated: boolean): number {
+  return isolated ? Math.min(resourceDefaults.cores, Math.max(1, available)) : 1
 }
 export const resourceOptions = {
   wasmMiB: [64, 128, 256, 512],
@@ -65,8 +69,8 @@ export type Study = typeof nativeStudy
 export function configure(settings: HccSettings, template: Study, original: Scene) {
   const { grid, dose, days, flow, pressure, axes, rotation } = settings
   const resources = { ...settings.resources }
-  if (!Number.isInteger(resources.cores) || resources.cores < 1 || resources.cores > 32)
-    throw new Error('Choose between 1 and 32 CPU threads.')
+  if (!Number.isSafeInteger(resources.cores) || resources.cores < 1)
+    throw new Error('Choose a positive whole number of CPU threads.')
   for (const id of ['wasmMiB', 'resultMiB', 'gpuMiB'] as const)
     if (!resourceOptions[id].includes(resources[id])) throw new Error('Invalid memory budget.')
   const scene = structuredClone(original)

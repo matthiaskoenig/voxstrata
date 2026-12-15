@@ -25,9 +25,12 @@ an HCC setting. They are not an HCC calibration.
 | Duration | Simulated time in days. |
 
 Open **Resources** before a run to select CPU threads, the main WebAssembly memory
-limit, the saved-result array budget and the GPU atlas budget. One CPU thread is
-recommended for this small symmetry-reduced model; extra threads parallelize the
-SBML cell groups, while transport remains on one thread. The GPU renders results.
+limit, the saved-result array budget and the GPU atlas budget. The default is eight
+CPU threads, bounded by the browser's reported count and isolation support. Any
+positive thread count up to that reported count can be selected; **All** and
+**All but 1** provide shortcuts. Extra threads parallelize the SBML cell groups,
+while transport remains on one thread. The GPU renders results. A larger allocation
+does not guarantee a shorter run for a small symmetry-reduced model.
 Resource changes apply to the next run. An oversized result is rejected before
 starting a worker. Browser, compiler and extra kernel-worker memory are additional
 to the separate budgets; they are not a cap on the whole browser process.
