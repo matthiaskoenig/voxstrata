@@ -13,6 +13,7 @@ def main() -> None:
     args = parser.parse_args()
     data = json.loads((args.report / "reference.json").read_text())
     rows = data["rows"]
+    plt.rcParams["svg.hashsalt"] = "voxstrata-hcc-exclusive"
     fig, axis = plt.subplots(figsize=(8, 4.5), layout="constrained")
     for key, label, color, style in [
         ("sensitive", "Sensitive", "#db6737", "-"),
@@ -40,7 +41,11 @@ def main() -> None:
     axis.spines[["right", "top"]].set_visible(False)
     axis.grid(alpha=0.2)
     axis.legend(frameon=False, ncol=2)
-    fig.savefig(args.report / "timecourses.svg")
+    svg = args.report / "timecourses.svg"
+    fig.savefig(svg, metadata={"Date": None})
+    svg.write_text(
+        "\n".join(line.rstrip() for line in svg.read_text().splitlines()) + "\n"
+    )
     fig.savefig(args.report / "timecourses.png", dpi=160)
     plt.close(fig)
 
