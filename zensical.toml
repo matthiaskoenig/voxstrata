@@ -36,6 +36,7 @@ nav = [
     { "Example studies" = "examples.md" },
     { "Viewer" = "viewer.md" },
     { "Lobule demo" = "demo.md" },
+    { "HCC demo" = "hcc-demo.md" },
   ] },
   { "Methods" = [
     { "Overview" = "methods/index.md" },

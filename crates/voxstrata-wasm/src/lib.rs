@@ -399,9 +399,8 @@ fn cell_row(simulation: &Simulation, layout: &ResultLayout, name: &str) -> Resul
     Ok(table.iter().skip(k).step_by(names.len()).copied().collect())
 }
 
-/// An error unless the simulation of `scene` reads no file: the browser build has none. With a
-/// mesh in the inputs the mesh source of the scene is not read. A voxel grid is an error too,
-/// with or without a mesh: the voxel engine is not in the browser build.
+/// File-free inputs for the finite-element route. Avascular scenes use VoxelRun instead;
+/// vessel voxel grids require the native engine. A supplied mesh replaces the mesh source.
 fn no_files(scene: &Scene, has_mesh: bool) -> Result<()> {
     let file = match &scene.mesh {
         MeshSource::Avascular { .. } => {

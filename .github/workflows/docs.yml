@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   bundle:
-    # The browser build of the lobule demo (scripts/wasm/build.sh --browser, then bundle.sh):
+    # The browser build of the lobule and HCC demos (build.sh --browser, then bundle.sh):
     # voxstrata.wasm against the wasi dependencies, which the job wasm of ci.yml caches under the
     # same key (built here on a miss), sbmlsim-core's modules and the viewer's build. Nothing of
     # it is committed.
@@ -72,16 +72,16 @@ jobs:
           key: ${{ steps.deps-key.outputs.sbmlsim-js }}
       - name: Build
         run: scripts/wasm/build.sh --browser
-      - name: Bundle the lobule demo
+      - name: Bundle the browser demos
         # the page is the viewer in live mode: bundle.sh builds the viewer beside the modules
         run: |
           npm ci --prefix viewer
           scripts/wasm/bundle.sh bundle
       - uses: actions/upload-artifact@v6
         with:
-          name: lobule-demo
+          name: browser-demos
           # the page's folder: the site's build puts docs/viewer/page.js and page.css in place
-          path: bundle/demo/lobule
+          path: bundle/demo
           retention-days: 7
 
   example:
@@ -292,12 +292,12 @@ jobs:
         # the pages are markdown of docs/ and need nothing of the build of the crates;
         # --strict fails on any warning, such as a link to a page that does not exist
         run: uvx --from zensical==0.1.3 zensical build --clean --strict
-      - name: Add the browser build to the lobule demo
-        # beside the page of docs/demo/lobule, which the build copied to site/demo/lobule
+      - name: Add the browser builds to the demos
+        # beside the pages copied from docs/demo to site/demo
         uses: actions/download-artifact@v7
         with:
-          name: lobule-demo
-          path: site/demo/lobule
+          name: browser-demos
+          path: site/demo
       - name: Add the viewer's pages with their examples
         # into site/viewer, where the build copied the pages of docs/viewer/app, docs/viewer/app3d
         # and docs/viewer/vessels and their page.js and page.css: the viewer's build and the
