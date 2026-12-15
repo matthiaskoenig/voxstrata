@@ -2783,13 +2783,14 @@ test('the_tube_and_volume_pipelines_compile_ahead_and_only_those_drawn', async (
   await openTubes(page, 'volume', '&vars=ged,cells.ged')
   await tubesDrawn(page, 2)
   // the tubes and the volume over them compiled ahead, not in a frame, and the cutaway's faces
-  // and their pressure lines
+  // and their pressure lines and tag outlines
   expect((await pipelines(page, true)).sort()).toEqual([
     'tube layer',
     'tubes',
     'voxel faces',
     'voxel faces lines',
     'voxel faces lumen',
+    'voxel faces tags',
     'voxel volume fs 4',
     'voxel volume fs_others 4',
   ])
