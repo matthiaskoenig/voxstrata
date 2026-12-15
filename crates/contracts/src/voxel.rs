@@ -18,6 +18,24 @@ fn invalid(message: String) -> ContractError {
     ContractError::Invalid(message)
 }
 
+/// A spherical initial profile of a dimensionless parameter governed by an SBML rate rule.
+/// Values replace the model start once, after its initial assignments, before the first output.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InitialState {
+    /// SBML parameter id.
+    pub id: String,
+    /// Centre in physical x, y, z coordinates in um.
+    pub center_um: [f64; 3],
+    /// Radius in um.
+    #[schemars(extend("exclusiveMinimum" = 0))]
+    pub radius_um: f64,
+    /// Value where the voxel centre lies inside or on the sphere.
+    pub inside: f64,
+    /// Value in the rest of the tissue.
+    pub outside: f64,
+}
+
 /// How the terminals of the vessel trees meet the tissue of a voxel grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -337,6 +355,9 @@ pub const DEFAULT_CURVE_DT: f64 = 1.0;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VoxelOptions {
+    /// Spatial starts for dimensionless cell states, at most one per id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub initial_states: Vec<InitialState>,
     /// The edge in um of the voxels of a lobules scene's grid, finite and > 0: required with a
     /// lobules scene, refused with a voxels scene, which sets its edge in `mesh.voxel_um`
     /// ([`check_voxels`]).
@@ -620,6 +641,24 @@ impl VoxelOptions {
         time: &TimeSpec,
         cells: Option<&CellsSpec>,
     ) -> Result<(), ContractError> {
+        let mut ids = HashSet::new();
+        for (i, start) in self.initial_states.iter().enumerate() {
+            if cells.is_none() || start.id.is_empty() || !ids.insert(&start.id) {
+                return Err(invalid(format!(
+                    "voxel.initial_states[{i}] needs cells and a unique nonempty state id"
+                )));
+            }
+            if !(start.radius_um.is_finite()
+                && start.radius_um > 0.0
+                && start.center_um.iter().all(|x| x.is_finite())
+                && start.inside.is_finite()
+                && start.outside.is_finite())
+            {
+                return Err(invalid(format!(
+                    "voxel.initial_states[{i}] needs finite values and radius_um > 0"
+                )));
+            }
+        }
         if let Some(voxel_um) = self.voxel_um {
             check_voxel_um(voxel_um)?;
         }
@@ -995,6 +1034,7 @@ pub(crate) fn format_name(mesh: &MeshSource) -> &'static str {
         MeshSource::Lobules(_) => "lobules",
         MeshSource::Vessels(_) => "vessels",
         MeshSource::Voxels(_) => "voxels",
+        MeshSource::Avascular { .. } => "avascular",
     }
 }
 
@@ -1018,6 +1058,55 @@ pub(crate) fn format_name(mesh: &MeshSource) -> &'static str {
 pub fn check_voxels(study: &Study, scene: &Scene) -> Result<(), ContractError> {
     match &scene.mesh {
         MeshSource::Voxels(spec) => check_voxel_grid(study, spec)?,
+        MeshSource::Avascular {
+            bounds_um,
+            voxel_um,
+        } => {
+            if study.perfusion.is_some()
+                || study.bile.is_some()
+                || study.fields.iter().any(|f| f.advection)
+            {
+                return Err(invalid(
+                    "avascular tissue has no perfusion, bile or advection".into(),
+                ));
+            }
+            if let Some(v) = &study.voxel {
+                if v.voxel_um.is_some() || !v.inflow.is_empty() {
+                    return Err(invalid(
+                        "avascular tissue takes mesh.voxel_um and constant bath boundaries".into(),
+                    ));
+                }
+                check_observation_grid(
+                    v,
+                    bounds_um[0],
+                    *voxel_um,
+                    grid_dims(*bounds_um, *voxel_um)?,
+                )?;
+            }
+            check_voxel_fields(study, |what, tag| {
+                if tag == "bath" {
+                    Ok(())
+                } else {
+                    Err(invalid(format!(
+                        "{what}: avascular tissue has one boundary, 'bath'"
+                    )))
+                }
+            })?;
+            for f in &study.fields {
+                let valid = match &f.boundaries[..] {
+                    [b] => matches!(b.condition, Condition::Dirichlet { value }
+                        if value.is_finite() && value >= 0.0),
+                    _ => false,
+                };
+                if !valid {
+                    return Err(invalid(format!(
+                        "field '{}': give one nonnegative dirichlet concentration on 'bath'",
+                        f.id
+                    )));
+                }
+            }
+            check_unmapped(study)?;
+        }
         MeshSource::Lobules(spec) => {
             crate::check_voxel_lobules(study, spec)?;
             // Their tags are the lobules' rule's.
@@ -1120,6 +1209,14 @@ fn check_voxel_grid(study: &Study, spec: &VoxelSpec) -> Result<(), ContractError
     if let Some(options) = &study.voxel {
         check_observation_grid(options, spec.bounds_um[0], spec.voxel_um, spec.dims()?)?;
     }
+    check_unmapped(study)?;
+    for (n, inflow) in study.voxel.iter().flat_map(|v| &v.inflow).enumerate() {
+        inflow_only(&format!("voxel.inflow[{n}]"), &inflow.tag)?;
+    }
+    Ok(())
+}
+
+fn check_unmapped(study: &Study) -> Result<(), ContractError> {
     for (i, p) in study
         .cells
         .iter()
@@ -1133,9 +1230,6 @@ fn check_voxel_grid(study: &Study, spec: &VoxelSpec) -> Result<(), ContractError
                 p.id
             )));
         }
-    }
-    for (n, inflow) in study.voxel.iter().flat_map(|v| &v.inflow).enumerate() {
-        inflow_only(&format!("voxel.inflow[{n}]"), &inflow.tag)?;
     }
     Ok(())
 }
@@ -1684,13 +1778,23 @@ pub fn runs_on_voxels(study_path: &Path) -> bool {
         return false;
     };
     let scene = crate::resolve(&crate::base_dir(study_path), Path::new(scene));
-    crate::read_json(&scene).is_ok_and(|scene| scene["mesh"]["format"] == "voxels")
+    crate::read_json(&scene).is_ok_and(|scene| {
+        matches!(
+            scene["mesh"]["format"].as_str(),
+            Some("voxels" | "avascular")
+        )
+    })
 }
 
 /// Checks a study against its scene for the finite elements: they run no voxel grid and no bile
 /// phase (`bile`, a field of the bile phase, `cells.volumes.bile`), and the options of the voxel
 /// engine mean nothing to them.
 pub fn check_fem(study: &Study, scene: &Scene) -> Result<(), ContractError> {
+    if let MeshSource::Avascular { .. } = scene.mesh {
+        return Err(invalid(
+            "mesh.format avascular requires the voxel engine".into(),
+        ));
+    }
     if let MeshSource::Voxels(_) = scene.mesh {
         return Err(invalid(
             "mesh.format voxels is a voxel grid, which the voxel engine runs, not the finite \

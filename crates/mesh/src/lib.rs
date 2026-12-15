@@ -301,6 +301,7 @@ impl Mesh {
             MeshSource::Polygons { .. }
             | MeshSource::Lobules(_)
             | MeshSource::Vessels(_)
+            | MeshSource::Avascular { .. }
             | MeshSource::Voxels(_) => {
                 return Mesh::generate(petsc, scene, refinements, volume_mesher, log);
             }
@@ -916,6 +917,9 @@ pub fn mesh_serial(
                 MesherUsed::VoxstrataDelaunay,
             ))
         }
+        MeshSource::Avascular { .. } => Err(mesher(
+            "mesh.format avascular requires the voxel engine".into(),
+        )),
         MeshSource::Voxels(spec) => Err(mesher(format!(
             "cannot mesh the voxel grid of the vessel trees {}: mesh.format voxels is run by the \
              voxel engine, not meshed",

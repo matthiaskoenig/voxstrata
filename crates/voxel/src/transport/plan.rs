@@ -570,6 +570,39 @@ impl CellStorage {
 }
 
 impl PhasePlan {
+    /// Couple every exterior face to a single bath. A boundary face is half a cell
+    /// from its centre, so its diffusive conductance is twice that of an interior face.
+    pub(crate) fn immerse(&mut self) -> Result<(), VoxelError> {
+        debug_assert!(!self.advection && self.boundary_tags.is_empty());
+        // There are no trees. Use the single wavefront of independent tissue cells.
+        self.apart = None;
+        self.boundary_tags.push("bath".into());
+        let [nx, ny, nz] = self.dims;
+        let total = self.faces.len() + 2 * (nx * ny + ny * nz + nx * nz);
+        if total >= NONE as usize {
+            return Err(invalid(format!(
+                "too many transport faces in bath: {total}"
+            )));
+        }
+        for (v, &cell) in self.voxel_cell.iter().enumerate() {
+            for (i, n) in self.grid.ijk(v).into_iter().zip(self.dims) {
+                for exterior in [i == 0, i + 1 == n] {
+                    if exterior {
+                        self.boundary_faces.push(BoundaryFace {
+                            cell,
+                            boundary: 0,
+                            flow: 0.0,
+                            weight: 2.0,
+                            outside: NO_VOXEL,
+                        });
+                    }
+                }
+            }
+        }
+        (self.offsets, self.links) = links(self.tissue_cells, &self.faces, &self.boundary_faces);
+        Ok(())
+    }
+
     /// The plan of the transport of the fields of `problem`'s phase (the blood's, or the bile's)
     /// through `problem` with its steady flows `flow` ([`crate::perfusion::solve`]), advected or
     /// not (`advection`). Its last pass builds the order of the sweep from the pressures of

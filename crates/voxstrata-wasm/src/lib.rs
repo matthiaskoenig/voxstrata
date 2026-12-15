@@ -375,6 +375,9 @@ fn cell_row(simulation: &Simulation, layout: &ResultLayout, name: &str) -> Resul
 /// with or without a mesh: the voxel engine is not in the browser build.
 fn no_files(scene: &Scene, has_mesh: bool) -> Result<()> {
     let file = match &scene.mesh {
+        MeshSource::Avascular { .. } => {
+            bail!("mesh.format avascular requires the native voxel engine")
+        }
         MeshSource::Voxels(_) => bail!(
             "a scene of mesh.format voxels does not run in the browser: the voxel engine is part \
              of the native voxstrata only"

@@ -139,6 +139,29 @@ pub struct PerfusionProblem {
 }
 
 impl PerfusionProblem {
+    /// A box of tissue, with no lumen, flow, pressure boundary or volume source.
+    pub(crate) fn avascular(grid: Grid) -> Result<Self, VoxelError> {
+        Ok(Self {
+            grid,
+            face_g: Default::default(),
+            held_tag: vec![],
+            held: vec![],
+            wall_faces: vec![],
+            wells: Arc::new(Wells::default()),
+            graph: VesselGraph {
+                nodes: vec![],
+                edges: vec![],
+                roots: vec![],
+                terminals: vec![],
+            },
+            root_pa: vec![],
+            fractions: Fractions::from_lumen_samples(vec![0; grid.len()])?,
+            phase: Phase::Blood,
+            volume_source: None,
+            bile: None,
+        })
+    }
+
     /// The perfusion problem of the voxel grid `spec` with the vessel set `raw` and the study's
     /// `perfusion`: its conductivity (`k_across / viscosity`, a constant: the voxel engine takes
     /// no permeability by map and no flow direction) and the pressures of its tags. The scene and

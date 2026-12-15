@@ -412,6 +412,43 @@
             "terminals"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A box of tissue immersed in a bath, without vessels or perfusion.",
+          "properties": {
+            "bounds_um": {
+              "description": "Lower and upper corners of the tissue in um.",
+              "items": {
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "format": {
+              "const": "avascular",
+              "type": "string"
+            },
+            "voxel_um": {
+              "description": "Edge length of a cubic voxel in um.",
+              "exclusiveMinimum": 0,
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "format",
+            "bounds_um",
+            "voxel_um"
+          ],
+          "type": "object"
         }
       ]
     },

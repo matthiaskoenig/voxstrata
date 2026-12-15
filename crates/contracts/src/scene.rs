@@ -124,6 +124,15 @@ pub enum MeshSource {
     /// 3D only.
     #[serde(rename = "voxels")]
     Voxels(VoxelSpec),
+    /// A box of tissue immersed in a bath, without vessels or perfusion.
+    #[serde(rename = "avascular")]
+    Avascular {
+        /// Lower and upper corners of the tissue in um.
+        bounds_um: [[f64; 3]; 2],
+        /// Edge length of a cubic voxel in um.
+        #[schemars(extend("exclusiveMinimum" = 0))]
+        voxel_um: f64,
+    },
 }
 
 impl MeshSource {
@@ -134,7 +143,7 @@ impl MeshSource {
             // The directory holding `graphs/`, not a file.
             MeshSource::Vessels(spec) => Some(&spec.path),
             MeshSource::Voxels(spec) => Some(&spec.path),
-            MeshSource::Lobules(_) => None,
+            MeshSource::Lobules(_) | MeshSource::Avascular { .. } => None,
         }
     }
 }
@@ -762,6 +771,15 @@ impl Scene {
             MeshSource::Vessels(spec) => {
                 spec.path = resolve(&base_dir(origin), &spec.path);
                 spec.validate()?;
+            }
+            MeshSource::Avascular {
+                bounds_um,
+                voxel_um,
+            } => {
+                if dimension != 3 {
+                    return Err(invalid("mesh.format avascular requires dimension 3".into()));
+                }
+                crate::grid_dims(*bounds_um, *voxel_um)?;
             }
             MeshSource::Voxels(_) if dimension != 3 => {
                 return Err(invalid(format!(

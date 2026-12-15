@@ -329,11 +329,19 @@ fn run_solving_to(
         None => (study, None),
     };
     check_voxels(&study, &scene)?;
-    let Some(perfusion) = &study.perfusion else {
-        unreachable!("check_voxels refuses a study without perfusion");
+    let perfusion = || {
+        study
+            .perfusion
+            .as_ref()
+            .expect("checked for perfused grids")
     };
+    let avascular = matches!(scene.mesh, MeshSource::Avascular { .. });
     let options = study.voxel.clone().unwrap_or_default();
     let geometry = match &scene.mesh {
+        MeshSource::Avascular {
+            bounds_um,
+            voxel_um,
+        } => RunScene::Avascular(Grid::new(*bounds_um, *voxel_um)?),
         MeshSource::Voxels(spec) => RunScene::Vessels(spec),
         MeshSource::Lobules(spec) => {
             let voxel_um = (options.voxel_um).expect("check_voxels requires voxel.voxel_um");
@@ -366,6 +374,10 @@ fn run_solving_to(
         Some(spec) => Some(Arc::new(CellModel::load(spec, &study.fields, study_dir)?)),
         None => None,
     };
+    let profiles = match &cell_model {
+        Some(model) => model.profiles(&options.initial_states)?,
+        None => Vec::new(),
+    };
     if let Some(model) = &cell_model {
         observe::check_cell_species(&options, model)?;
     }
@@ -383,7 +395,16 @@ fn run_solving_to(
         options.mri.as_ref().map(|m| m.level),
     )?;
     let mut generated = generating.elapsed().as_secs_f64();
+    let cpu_only = avascular || !profiles.is_empty();
     let on = match device {
+        DeviceChoice::Cuda if cpu_only => {
+            return Err(VoxelError::Contract(ContractError::Invalid(
+                "avascular scenes and voxel.initial_states currently require the CPU".into(),
+            )));
+        }
+        DeviceChoice::Auto if cpu_only => Device::Cpu {
+            threads: threads.count,
+        },
         DeviceChoice::Cuda => Device::Cuda(CudaDevice::open(0)?),
         // Auto falls back to the CPU only where no CUDA device opens, saying why; an error of
         // the solve on a device that opened is the run's.
@@ -442,6 +463,7 @@ fn run_solving_to(
     let mut raw = None;
     let mut lobule = None;
     match &geometry {
+        RunScene::Avascular(_) => {}
         RunScene::Vessels(spec) => raw = Some(VesselTrees::load(&spec.path)?),
         RunScene::Lobules {
             spec, dimension, ..
@@ -454,7 +476,7 @@ fn run_solving_to(
     let model_bytes = cell_model.as_ref().map(|model| model.sbml.as_bytes());
     let vessel_set = match &geometry {
         RunScene::Vessels(spec) => Some(spec.path.as_path()),
-        RunScene::Lobules { .. } => None,
+        RunScene::Lobules { .. } | RunScene::Avascular(_) => None,
     };
     let inputs = provenance::run_inputs(
         study_path,
@@ -471,12 +493,13 @@ fn run_solving_to(
         // store's property, the cells' map); the rest dropped with them.
         let mut zonation: Option<Vec<f32>> = None;
         let problem = match (&geometry, lobule.take()) {
+            (RunScene::Avascular(grid), _) => PerfusionProblem::avascular(*grid)?,
             (RunScene::Vessels(spec), _) => {
                 let trees = raw.as_ref().expect("the trees are read");
-                PerfusionProblem::assemble(spec, perfusion, trees)?
+                PerfusionProblem::assemble(spec, perfusion(), trees)?
             }
             (RunScene::Lobules { spec, .. }, Some(voxels)) => {
-                let problem = PerfusionProblem::assemble_lobule(&voxels, spec, perfusion)?;
+                let problem = PerfusionProblem::assemble_lobule(&voxels, spec, perfusion())?;
                 zonation = Some(voxels.zonation);
                 problem
             }
@@ -490,7 +513,7 @@ fn run_solving_to(
                 let phases = crate::bile::beside(spec, bile, trees, problem)?;
                 (phases.blood, Some((phases.bile, phases.secreting)))
             }
-            (Some(_), RunScene::Lobules { .. }) => {
+            (Some(_), RunScene::Lobules { .. } | RunScene::Avascular(_)) => {
                 unreachable!("check_voxels refuses the bile of a lobules scene")
             }
             (None, _) => (problem, None),
@@ -566,11 +589,14 @@ fn run_solving_to(
         // observation's setup its own.
         let setup = started.elapsed().as_secs_f64() - generated - observation_setup;
 
-        log::info!("voxel run: perfusion");
+        if !avascular {
+            log::info!("voxel run: perfusion");
+        }
         let solving = Instant::now();
         // On a CUDA device the pressures and the conductances stay there after the solve for the
         // transport's flows, which are built there.
         let (solution, on_device) = match &on {
+            Device::Cpu { .. } if avascular => (PerfusionSolution::stationary(grid.len()), None),
             Device::Cuda(gpu) => {
                 let (solution, on_device) =
                     perfusion::solve_on_device(&problem, gpu, precision, perfusion_rtol)?;
@@ -581,10 +607,14 @@ fn run_solving_to(
                 None,
             ),
         };
-        let solve = solving.elapsed().as_secs_f64();
+        let solve = if avascular {
+            0.0
+        } else {
+            solving.elapsed().as_secs_f64()
+        };
         // The tissue's velocities from the solve's faces, the store's properties (12 bytes per
         // voxel until the writer takes them); then the conductances are the solve's alone.
-        let velocities = perfusion::velocities(&problem, &solution.tissue_pa);
+        let velocities = (!avascular).then(|| perfusion::velocities(&problem, &solution.tissue_pa));
         problem.face_g = Default::default();
         let of_phase = |phase: Phase| study.fields.iter().any(|f| f.phase == phase);
         // On a CUDA device the blood's transport flows are built there once from its solve,
@@ -659,9 +689,10 @@ fn run_solving_to(
         let held_property = (!held_tags.is_empty()).then_some(HELD_TAG);
         let zonation_property = zonation.as_ref().map(|_| ZONATION);
         let properties: Vec<String> = (PROPERTIES.iter())
+            .filter(|&&name| !avascular || name != "pressure")
             .chain(&held_property)
             .chain(&zonation_property)
-            .chain(&VELOCITIES)
+            .chain(VELOCITIES.iter().filter(|_| !avascular))
             .chain(bile_properties)
             .map(|p| p.to_string())
             .collect();
@@ -723,6 +754,7 @@ fn run_solving_to(
             geometry: match terminals {
                 Some(VoxelTerminals::Trees) => images::Geometry::Trees,
                 Some(VoxelTerminals::Beads) => images::Geometry::Beads,
+                None if avascular => images::Geometry::Avascular,
                 None => images::Geometry::Lobules,
             },
             keys: &study_keys,
@@ -732,7 +764,7 @@ fn run_solving_to(
             blood_roots: (problem.graph.roots.iter().zip(&problem.root_pa))
                 .map(|(root, &pressure_pa)| {
                     let tag = format!("{}_root", root.tree.letter());
-                    let given = perfusion.boundaries.iter().any(|b| b.tag == tag);
+                    let given = perfusion().boundaries.iter().any(|b| b.tag == tag);
                     let source = if given {
                         images::the_study()
                     } else {
@@ -782,7 +814,7 @@ fn run_solving_to(
         // The velocities first: made with the solves, they are held anyway, and written first
         // they and their weight are freed before the properties made here wait in the queue
         // beside them, and before the plans.
-        for (name, values) in VELOCITIES.iter().zip(velocities) {
+        for (name, values) in VELOCITIES.iter().zip(velocities.into_iter().flatten()) {
             velocity(name, values)?;
         }
         if let Some(velocities) = bile_velocities {
@@ -791,10 +823,12 @@ fn run_solving_to(
             }
         }
         drop(tissue);
-        property(
-            "pressure",
-            solution.tissue_pa.iter().map(|&p| p as f32).collect(),
-        )?;
+        if !avascular {
+            property(
+                "pressure",
+                solution.tissue_pa.iter().map(|&p| p as f32).collect(),
+            )?;
+        }
         property("lumen_fraction", problem.fractions.lumen_values())?;
         property("tissue_fraction", problem.fractions.tissue_values())?;
         if !held_tags.is_empty() {
@@ -834,7 +868,7 @@ fn run_solving_to(
             // The pieces of the trees, which the beads do not simulate, for a viewer's tubes:
             // where the trees are no graph the run can rasterize, the store has none, and the
             // run goes on (the beads need only the terminals).
-            match VesselGraph::rasterize(trees, &grid, perfusion.viscosity, Phase::Blood) {
+            match VesselGraph::rasterize(trees, &grid, perfusion().viscosity, Phase::Blood) {
                 Ok(graph) => {
                     let flows = vec![f64::NAN; graph.nodes.len()];
                     vessels(graph, flows)?;
@@ -878,6 +912,7 @@ fn run_solving_to(
         // The tags of the blood's totals: the terminal mode's of a voxels scene, a lobule's walls.
         let blood_tags: Vec<String> = match terminals {
             Some(terminals) => terminals.tags().map(String::from).into(),
+            None if avascular => vec!["bath".into()],
             None => held_tags.clone(),
         };
         let mut totals = vec![Total {
@@ -952,14 +987,29 @@ fn run_solving_to(
                 .problem
                 .as_ref()
                 .expect("held to its phase's last batch");
-            let lanes = Lanes::of(assembled, &fields, &options, study.time.dt)?;
+            let mut lanes = Lanes::of(assembled, &fields, &options, study.time.dt)?;
+            if avascular {
+                for (lane, field) in lanes.lanes.iter_mut().zip(&fields) {
+                    let contracts::Condition::Dirichlet { value } = field.boundaries[0].condition
+                    else {
+                        unreachable!("check_voxels requires a constant bath");
+                    };
+                    lane.boundaries.push(crate::transport::Boundary {
+                        tag: "bath".into(),
+                        inflow: crate::transport::InflowTable::constant(value),
+                    });
+                }
+            }
             let transport = match &on {
                 Device::Cpu { threads } => {
                     let plan = match phase.plans.iter().find(|(a, _)| *a == spec.advection) {
                         Some((_, plan)) => Arc::clone(plan),
                         None => {
                             let flow = phase.solution.as_ref().expect("held on the CPU");
-                            let plan = PhasePlan::new(assembled, flow, spec.advection)?;
+                            let mut plan = PhasePlan::new(assembled, flow, spec.advection)?;
+                            if avascular {
+                                plan.immerse()?;
+                            }
                             let plan = Arc::new(plan);
                             phase.plans.push((spec.advection, Arc::clone(&plan)));
                             plan
@@ -997,7 +1047,7 @@ fn run_solving_to(
                 let links: Vec<_> = linked.iter().map(|&i| refs[i]).collect();
                 let mut of_batches: Vec<&mut Transport> =
                     transports.iter_mut().map(|b| &mut b.transport).collect();
-                let cells = Cells::new(
+                let mut cells = Cells::new(
                     Arc::clone(model),
                     &mut of_batches,
                     &links,
@@ -1006,6 +1056,9 @@ fn run_solving_to(
                     on.precision_used(precision),
                     zonation.as_deref(),
                 )?;
+                if let Cells::Cpu(cpu) = &mut cells {
+                    cpu.initialize(&profiles);
+                }
                 let setup = generated + building.elapsed().as_secs_f64();
                 Some(CellRun::new(
                     cells,
@@ -1141,6 +1194,7 @@ fn runtimes(
 /// The geometry a run voxelizes: the grid and the vessel set of a voxels scene, or the lobules of
 /// a lobules scene on the grid [`lobule_grid`] makes of them.
 enum RunScene<'a> {
+    Avascular(Grid),
     /// A voxels scene.
     Vessels(&'a VoxelSpec),
     /// A lobules scene of the dimension `dimension` (2 or 3) on `grid`.
@@ -1161,6 +1215,7 @@ impl RunScene<'_> {
     /// ([`VoxelSpec::dims`]).
     fn dims(&self) -> Result<[usize; 3], VoxelError> {
         match self {
+            RunScene::Avascular(grid) => Ok(grid.dims),
             RunScene::Vessels(spec) => Ok(spec.dims()?),
             RunScene::Lobules { grid, .. } => Ok(grid.dims),
         }
@@ -1170,7 +1225,7 @@ impl RunScene<'_> {
     fn voxel_um(&self) -> f64 {
         match self {
             RunScene::Vessels(spec) => spec.voxel_um,
-            RunScene::Lobules { grid, .. } => grid.voxel_um,
+            RunScene::Avascular(grid) | RunScene::Lobules { grid, .. } => grid.voxel_um,
         }
     }
 
@@ -1178,7 +1233,7 @@ impl RunScene<'_> {
     fn terminals(&self) -> Option<VoxelTerminals> {
         match self {
             RunScene::Vessels(spec) => Some(spec.terminals),
-            RunScene::Lobules { .. } => None,
+            RunScene::Avascular(_) | RunScene::Lobules { .. } => None,
         }
     }
 }

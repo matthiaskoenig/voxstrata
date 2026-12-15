@@ -73,6 +73,26 @@ struct Block {
 }
 
 impl CpuCells {
+    /// Apply spatial starts once to the live cells in their grid coordinates.
+    pub(crate) fn initialize(&mut self, profiles: &[(usize, &contracts::InitialState)]) {
+        if profiles.is_empty() {
+            return;
+        }
+        let grid = self.plan().grid;
+        let width = self.model.stored.len() + 1;
+        for (cell, &v) in self.cells.chunks_mut(width).zip(&self.voxels) {
+            let xyz = grid.centre_um(grid.ijk(v as usize));
+            for &(j, start) in profiles {
+                let [x, y, z] = std::array::from_fn(|i| xyz[i] - start.center_um[i]);
+                cell[1 + j] = if x.hypot(y).hypot(z) <= start.radius_um {
+                    start.inside
+                } else {
+                    start.outside
+                };
+            }
+        }
+    }
+
     /// The cells of the tissue cells of the linked fields `lanes`, each the plan of its phase and
     /// its porosity (one per link of `model`, in their order), with the cell model `model` and the
     /// tissue's phases `shares`, on a pool of `threads` threads, each cell's stored states from
