@@ -96,6 +96,35 @@ on the browser and device, grid, number of frames and simulated duration. The sm
 grid choices and a memory limit keep this interactive example bounded. Rendering
 uses WebGPU; the numerical worker runs on the CPU through WebAssembly.
 
+### Measured browser speed
+
+On 15 December 2026, Headless Chrome 159 on Linux with an Intel Core i7-12700
+completed the 168-day, 4 nM convection study at the following median times over
+three runs per grid. Each run saved 336 full-volume frames. The seed used semi-axes
+600, 400 and 500 µm, rotated 30° about z, in the 3 mm box.
+
+| Grid | Voxels | Median wall time | Result array payload |
+| --- | ---: | ---: | ---: |
+| 10³ | 1,000 | 0.162 s | 11.6 MiB |
+| 20³ | 8,000 | 0.374 s | 92.4 MiB |
+| 30³ | 27,000 | 0.857 s | 311.9 MiB |
+
+These are panel times from **Run** to receipt of all frames, including worker
+startup, model compilation, simulation and in-memory result collection. Final
+GPU rendering, ZIP compression and disk writing are separate. The host was shared;
+these measurements are observations, not device-independent performance promises.
+The exact symmetry reduction and uncompressed in-memory output make these timings
+different from native runs that integrate each voxel and write compressed stores.
+
+The measured initial viable volumes were 0.06912, 0.07992 and 0.08000 mm³,
+respectively. This illustrates coarse-grid seed sampling; equal continuous axes
+do not guarantee equal discretized tumor volumes at different resolutions.
+
+[Download all timings](results/hcc-browser/benchmark.csv) or
+[the settings, build provenance and artifact hashes](results/hcc-browser/benchmark.json).
+To repeat the measurement, set **Duration** to 168 days, retain the default seed,
+dose and pressure settings, then run each grid three times and record the panel time.
+
 The pinned generated inputs and their hashes are in
 [`testdata/studies/hcc_browser`](https://github.com/matthiaskoenig/voxstrata/tree/main/testdata/studies/hcc_browser).
 Use the exported settings with the SBML and scene to reproduce a run. Native
