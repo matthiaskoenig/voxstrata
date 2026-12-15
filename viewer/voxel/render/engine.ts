@@ -45,6 +45,11 @@ import { flatAxis, imageOf, levelDims, type VoxelMeta } from '../store/meta'
 import type { VoxelStore } from '../store/open'
 import { planPanel } from './plan'
 
+/** What failure `e` says: an error's message, else the thing in words. */
+function messageOf(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
+
 export interface PanelView {
   store: number
   image: string
@@ -215,6 +220,8 @@ export interface EngineStats {
   tables: number
   /** Why the GPU device was lost, where it was. */
   deviceLost: string | undefined
+  /** Why a pipeline made ahead could not be made (the cutaway's, the tubes'), where one was not. */
+  pipelineFailure: string | undefined
   /** The last iso-surfaces' build: its level and its time on the GPU, ms. */
   iso: { level: number; ms: number; key: string } | undefined
   /** The last flow lines' trace: its level, its time on the GPU (ms) and its vertices. */
@@ -491,6 +498,8 @@ export class VoxelEngine {
    * for its compile.
    */
   #facesWarm = false
+  /** Why a pipeline made ahead could not be made (`EngineStats.pipelineFailure`). */
+  #pipelineFailure: string | undefined
   #flow: { level: number; ms: number; key: string; vertices: number } | undefined
   /** The 3D picks' pass, made at the first; those run, in flight, the most at once, the failed. */
   #pickPass: PickPass | undefined
@@ -565,7 +574,11 @@ export class VoxelEngine {
         this.#dirty = true
       },
       (error: unknown) => {
-        this.#lastFailure = `the cutaway's pipeline: ${String(error)}`
+        // the cutaway's panels draw all the same, the pipeline made in their frame: the failure,
+        // if it is the pipeline's, is the frame's, and the courses wait no longer for a picture
+        this.#facesWarm = true
+        this.#dirty = true
+        this.#pipelineFailure = `the cutaway's pipeline: ${messageOf(error)}`
       },
     )
     Promise.all([
@@ -577,7 +590,7 @@ export class VoxelEngine {
         this.#dirty = true
       },
       (error: unknown) => {
-        this.#lastFailure = `the tubes' pipelines: ${String(error)}`
+        this.#pipelineFailure = `the tubes' pipelines: ${messageOf(error)}`
       },
     )
   }
@@ -629,6 +642,7 @@ export class VoxelEngine {
       lastFailure: this.#lastFailure,
       tables: this.#tables.size,
       deviceLost: this.#deviceLost,
+      pipelineFailure: this.#pipelineFailure,
       iso: this.#iso,
       flow: this.#flow,
       panelBytes: this.#panelBytes(),

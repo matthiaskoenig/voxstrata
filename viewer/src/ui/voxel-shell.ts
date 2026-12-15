@@ -520,9 +520,12 @@ export function useVoxelShell(
       s.failed === 1 ? 'A brick failed to load' : `${String(s.failed)} bricks failed to load`
     const said = s.deviceLost
       ? `The GPU was lost (${s.deviceLost}): reload, with a smaller budget (MiB) where it repeats.`
-      : s.failed > 0
-        ? errorSentence(`${failed}: ${s.lastFailure}`)
-        : ''
+      : [
+          s.pipelineFailure ? errorSentence(`could not make ${s.pipelineFailure}`) : '',
+          s.failed > 0 ? errorSentence(`${failed}: ${s.lastFailure}`) : '',
+        ]
+          .filter(Boolean)
+          .join(' ')
     reported.value = said
     note.value = errorSentence(e.budgetNote)
     // the first picture; or none to come (every brick of the time shown absent) once nothing

@@ -2158,6 +2158,38 @@ test('the_cutaway_waits_for_its_pipeline_made_ahead', async ({ page }) => {
   expect(await pipelines(page, false)).not.toContain('voxel faces')
 })
 
+test('a_cutaway_whose_pipeline_made_ahead_failed_says_so_and_draws', async ({ page }) => {
+  // the cutaway's pipeline made ahead fails (a driver's or a shader's error): said over the
+  // panels; the cutaway draws all the same (its pipeline made in its frame), and the course of a
+  // pin loads, not held for a picture that never comes
+  await page.addInitScript(() => {
+    const proto = GPUDevice.prototype
+    const ahead = Object.getOwnPropertyDescriptor(proto, 'createRenderPipelineAsync')?.value as (
+      this: GPUDevice,
+      d: GPURenderPipelineDescriptor,
+    ) => Promise<GPURenderPipeline>
+    proto.createRenderPipelineAsync = function (this: GPUDevice, d) {
+      return d.label === 'voxel faces'
+        ? Promise.reject(new Error('no pipeline here'))
+        : ahead.call(this, d)
+    }
+  })
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}a.zarr`)}&budget=64&time=0&slice=z:45` +
+      '&view=3d&mode=cutaway&pins=125,35,45',
+  )
+  await expect(page.locator('.stage-errors')).toContainText(
+    "Could not make the cutaway's pipeline: no pipeline here",
+    { timeout: 30_000 },
+  )
+  await settled(page, 'field:ged@0')
+  await expect(page.locator('.course .lane .line[data-pin="1"]')).toHaveAttribute(
+    'data-values',
+    '50,150,250',
+    { timeout: 30_000 },
+  )
+})
+
 test('a_volume_view_without_tubes_keeps_no_multisampled_targets', async ({ page }) => {
   // an iso view (multisampled) of a store without vessels, turned into a volume view: nothing
   // multisampled is drawn there, nothing is kept; no vessel controls
