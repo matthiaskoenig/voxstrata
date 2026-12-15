@@ -904,9 +904,11 @@ fn run_solving_to(
             })?;
         }
         // The domain: the voxels the field covers, tissue held by no bead or vein, where a
-        // viewer draws the boundaries of the field.
-        let inside = (problem.held_tag.par_iter().enumerate())
-            .map(|(v, &t)| u8::from(t == 0 && problem.fractions.tissue(v) > 0.0))
+        // viewer draws the boundaries of the field (no voxel held where the trees hold none).
+        let held = |v: usize| problem.held_tag.get(v).is_some_and(|&t| t != 0);
+        let inside = (0..problem.grid.len())
+            .into_par_iter()
+            .map(|v| u8::from(!held(v) && problem.fractions.tissue(v) > 0.0))
             .collect();
         writer.submit(OutputJob::Domain {
             info: images::domain_info(),
