@@ -179,14 +179,10 @@ export async function openVoxelStore(
   }
 
   async function vesselValues(field: string, t: number): Promise<Float32Array | undefined> {
-    // Cell states and observations also live in fields/, but only transported fields have
-    // lumen values. Older stores without image descriptions still need the array lookup.
+    // Cell states live in fields/ but have no lumen values. Observations can have their
+    // own vessel arrays, and older stores can lack image descriptions.
     const image = imageOf(self.meta, field)
-    if (
-      !self.meta.vessels ||
-      image?.kind !== 'field' ||
-      (image.info && image.info.kind !== 'field')
-    )
+    if (!self.meta.vessels || image?.kind !== 'field' || image.info?.kind === 'cell_state')
       return undefined
     let array: zarr.Array<zarr.DataType, Store>
     try {
