@@ -6,7 +6,9 @@
 // (linear or log) to the colormap. A face on the grid's boundary is lit by a light at the camera
 // as the FEM viewer's surface is (`lit`; Lambert on its normal plus ambient); a cut face, inside
 // the grid, is unlit, its colours those of the legend, as the slice's. Where the store holds no
-// value (NaN) the face is left out: the tubes in a vessel's lumen show through it. The iso-lines
+// value (NaN, a vessel's lumen) the face has the lumen's neutral colour (`lumen`), the same on
+// either theme: a tube cut there draws its cap over it; a lumen without its tube (the vessels as
+// lines, a tree hidden, see-through tubes) reads as a lumen, not as the page behind. The iso-lines
 // of another image (the pressure lines, `fsLines`) are drawn over the faces in a draw of their
 // own, from that image's page table, as the slice's (`lineColour`, lines-style.ts, prepended).
 
@@ -28,6 +30,8 @@ struct Faces {
   range: vec2f,
   // the ambient light, and the diffuse light of a face facing the camera
   light: vec2f,
+  // the colour of a voxel without a value (a vessel's lumen), lit as the face
+  lumen: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> faces: Faces;
@@ -117,7 +121,7 @@ fn fs(in: Out) -> @location(0) vec4f {
   p = clamp(p, faces.gridLo, faces.gridHi - vec3f(inset));
   let s = sampleVoxel(p);
   if (isNan(s.x)) {
-    discard;
+    return vec4f(faces.lumen.rgb * in.light, 1.0);
   }
   let t = normalized(s.x);
   let index = i32(floor(t * 255.0 + 0.5));

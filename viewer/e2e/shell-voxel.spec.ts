@@ -165,6 +165,22 @@ test.beforeAll(async () => {
         : f,
     ),
   })
+  // a lumen at every level: x from 600 to 700 um of ged has no value (NaN)
+  const hollow = fixture()
+  await fixtureVoxel(join(dir, 'hollow.zarr'), {
+    ...hollow,
+    fields: hollow.fields.map((f) =>
+      f.name === 'ged'
+        ? {
+            ...f,
+            value: (level: number, t: number, x: number, y: number, z: number) => {
+              const um = (x + 0.5) * VOXEL_UM * 2 ** level
+              return um >= 600 && um < 700 ? NaN : value(level, t, x, y, z)
+            },
+          }
+        : f,
+    ),
+  })
   await writeFile(join(dir, 'broken.zarr', 'fields', 'ged', '1', 'c', '0', '0', '0', '0'), 'nope')
   // 12 times 10 s apart on a small grid: quick frames on SwiftShader
   const small: [number, number, number] = [80, 70, 30]
@@ -1649,6 +1665,25 @@ test('the_cutaway_of_a_voxel_store_shows_the_faces_the_clip_keeps', async ({ pag
   const face = pixel(slice, [x - rect.x, y - rect.y])
   expect(colourGap(pixel(cut, await canvasPoint(page, [300, 150, 45])), face)).toBeGreaterThan(30)
 })
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`a_cut_lumen_reads_as_a_lumen_not_as_the_page on the ${theme} theme`, async ({ page }) => {
+    // hollow.zarr holds no value of ged at x 600 to 700 um: the cut face z = 45 um seen from
+    // above has the lumen's grey there, not the page's background (white on light, black on dark)
+    await open(
+      page,
+      `&slice=z:45&time=0&view=3d&mode=cutaway&cam=640,320,40,-90,89.4,2400&theme=${theme}`,
+      'field:ged@0',
+      'hollow.zarr',
+    )
+    await page.waitForTimeout(300)
+    const png = await shot(page)
+    const lumen = pixel(png, await canvasPoint(page, [655, 505, 45]))
+    const page_ = pixel(png, [1, 1])
+    expect(colourGap(lumen, [128, 128, 128]), `lumen ${String(lumen)}`).toBeLessThanOrEqual(3)
+    expect(colourGap(lumen, page_)).toBeGreaterThan(40)
+  })
+}
 
 test('the_cutaway_cuts_the_volume_before_the_slice_plane', async ({ page }) => {
   // the plane z = 40 um, the side above kept: the box from z = 40 up, in each 3D mode; the clip

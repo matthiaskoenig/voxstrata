@@ -1,12 +1,12 @@
 // Draws the cutaway of the voxel grid (shaders/faces.wgsl): the faces of the box the clip keeps of
 // the grid, each fragment sampling the atlas at its point as the slice does (slice-pass.ts),
-// coloured by the colormap over the range. Drawn with depth into the 3D view's multisampled target
-// (`ISO_SAMPLES` samples, `ISO_DEPTH`), the vessels' tubes among them: a face hides the tubes
-// inside the box, the tubes in front of it (and in a vessel's lumen, where the face has no value)
-// show. Its depth is set back a little, so that a tube's cap on the cut (the tubes are clipped by
-// the same box) is drawn over the face it lies on. The iso-lines of another image of the store
-// (the pressure lines, `drawLines`) are drawn over the faces, as on a slice. The pipelines are the
-// device's, made once (`warm` ahead of the first cutaway).
+// coloured by the colormap over the range, a voxel without a value (a vessel's lumen) in
+// `LUMEN_COLOUR`. Drawn with depth into the 3D view's multisampled target (`ISO_SAMPLES` samples,
+// `ISO_DEPTH`), the vessels' tubes among them: a face hides the tubes inside the box, the tubes in
+// front of it show. Its depth is set back a little, so that a tube's cap on the cut (the tubes are
+// clipped by the same box) is drawn over the face it lies on. The iso-lines of another image of
+// the store (the pressure lines, `drawLines`) are drawn over the faces, as on a slice. The
+// pipelines are the device's, made once (`warm` ahead of the first cutaway).
 import { HEADLIGHT } from '../../src/gpu/style'
 import { colormaps, COLORMAP_SIZE, type ColormapName } from '../../src/gpu/colormap'
 import {
@@ -52,7 +52,13 @@ export interface FacesLinesFrame {
   dpr?: number
 }
 
-const UNIFORM_BYTES = 64 + 16 * 5 + 16
+const UNIFORM_BYTES = 64 + 16 * 5 + 16 + 16
+
+/**
+ * The colour of a voxel without a value on the faces (a vessel's lumen, RGB 0..1): a neutral grey,
+ * apart from the colormaps' ends and either theme's page.
+ */
+export const LUMEN_COLOUR: readonly [number, number, number] = [0.5, 0.5, 0.5]
 
 export class FacesPass {
   readonly #device: GPUDevice
@@ -128,6 +134,8 @@ export class FacesPass {
     f[37] = frame.range[1]
     f[38] = HEADLIGHT.ambient
     f[39] = HEADLIGHT.diffuse
+    f.set(LUMEN_COLOUR, 40)
+    f[43] = 1
     this.#device.queue.writeBuffer(this.#uniform, 0, data)
     const group0 = this.#device.createBindGroup({
       label: 'voxel faces',

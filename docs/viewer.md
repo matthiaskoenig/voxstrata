@@ -189,9 +189,10 @@ The **cutaway** of a voxel store shows the faces of the box the clip keeps of it
 box cut by the slice's plane, on the side the flip keeps; the whole box with the clip off),
 coloured by the values on them as the slice is: the cut face unlit, its colours those of the
 legend and of the 2D slice there, the faces of the grid's boundary lit by a light at the camera as
-a mesh's surface is. Where the store holds no value (a vessel's lumen) a face has none and the
-tubes in the lumen show through it; the tubes inside the box are hidden by its faces, a tube cut
-by the plane shows its cap there. The volume and the iso-surfaces are cut by the same box. A store
+a mesh's surface is. Where the store holds no value (a vessel's lumen) a face is a neutral grey
+on either theme, so that a lumen without its tube (the vessels as lines, a tree hidden, see-through
+tubes) reads as a lumen; the tubes inside the box are hidden by its faces, a tube cut by the plane
+shows its cap there. The volume and the iso-surfaces are cut by the same box. A store
 one voxel thick along z (a 2D lobule's) is a 2D result: its one layer, no 3D view, its points of x
 and y; one thick along x or y is 3D, its volume and iso-surfaces say that they need more than one
 layer, its cutaway shows it. A store a run still writes grows as
