@@ -1768,9 +1768,9 @@ impl Transport {
     /// diffuse towards the inflow concentration (a Dirichlet boundary, as the finite elements'
     /// beads); those of an outflow do not (the finite elements' natural condition), and roots do
     /// not. The sweep books each face using the same prescribed concentration as transport
-    /// (end value or step mean) or the exiting cell's new value. Diffusion books the flux at the step's
-    /// end ([`Diffusion`]) by its sign: a field diffusing back into an inflow's held voxel leaves
-    /// through it.
+    /// (end value or step mean) or the exiting cell's new value. Diffusion books the flux at the
+    /// step's end ([`Diffusion`]) by its sign: a field diffusing back into an inflow's held voxel
+    /// leaves through it.
     ///
     /// Errors: [`VoxelError::Cuda`] where a copy from a CUDA device fails.
     ///
