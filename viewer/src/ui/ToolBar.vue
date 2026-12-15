@@ -6,7 +6,8 @@
   moving through its items adds nothing, choosing one adds it). Then the opacity of the mesh's
   colours (the tissue's) and the lines over it (edges, of a voxel store its voxels'; the outlines
   of the tags, a voxel store's on a slice and the cutaway's faces only, `tagsOff` elsewhere; with
-  a perfusion, `flow`, the pressure lines and the flow arrows, and the arrows' opacity), the same
+  a perfusion, `flow`, the pressure lines and the flow arrows, and the arrows' opacity; a voxel
+  store's vectors chosen, `vectors`, draw in place of its flow, `flowOff`), the same
   in every panel (a voxel store has no tissue opacity of its own yet; its flow lines are each
   panel's, `flowLines`, a check box each named by its variable; its edges are its
   voxels', on a slice and the cutaway's faces only, `edgesOff` elsewhere), where the view
@@ -46,7 +47,9 @@ const props = defineProps<{
   trees?: { name: string; label: string; colour: string }[] | undefined
   /** A voxel store: no tissue opacity (a mesh's for now), no whole trees. */
   voxel?: boolean
+  /** The vectors a voxel store offers (voxel-flow.ts `vectorLayers`): its velocity, its fluxes. */
   vectors?: { key: string; label: string }[]
+  /** The key of the vectors drawn, empty for none. */
   vector?: string
   /** The flow lines of each panel (a voxel store's with a perfusion): its variable, on or off. */
   flowLines?: PanelChoice<boolean>[] | undefined
@@ -54,6 +57,11 @@ const props = defineProps<{
   edgesOff?: string | undefined
   /** Why the view draws no flow arrows (a voxel store's 3D view): they and their opacity off. */
   arrowsOff?: string | undefined
+  /**
+   * Why the Lines bar draws no flow (a voxel store's vectors chosen draw in its place): its arrows,
+   * their opacity and its flow lines off.
+   */
+  flowOff?: string | undefined
   /** Why the view draws no tag outlines (a voxel store's volume and iso views): their boxes off. */
   tagsOff?: string | undefined
   /** How each voxel panel draws its vessel trees: as tubes or lines, by lumen or tree. */
@@ -378,8 +386,13 @@ function toggleTag(name: string, on: boolean): void {
           <span>Pressure lines</span>
         </label>
         <template v-if="flow">
-          <label class="check" :title="arrowsOff">
-            <input v-model="arrows" name="flow-arrows" type="checkbox" :disabled="!!arrowsOff" />
+          <label class="check" :title="flowOff ?? arrowsOff">
+            <input
+              v-model="arrows"
+              name="flow-arrows"
+              type="checkbox"
+              :disabled="!!flowOff || !!arrowsOff"
+            />
             <span>Flow arrows</span>
           </label>
           <span
@@ -389,11 +402,18 @@ function toggleTag(name: string, on: boolean): void {
             :aria-label="several(flowLines) ? 'Flow lines' : undefined"
           >
             <span v-if="several(flowLines)" class="group-name">Flow lines</span>
-            <label v-for="f in flowLines" :key="f.key" class="check" :data-layer="f.key">
+            <label
+              v-for="f in flowLines"
+              :key="f.key"
+              class="check"
+              :data-layer="f.key"
+              :title="flowOff"
+            >
               <input
                 :name="`flow-lines-${f.key}`"
                 type="checkbox"
                 :checked="f.value"
+                :disabled="!!flowOff"
                 :aria-label="several(flowLines) ? `Flow lines of ${f.label}` : 'Flow lines'"
                 @change="emit('flines', f.key, ($event.target as HTMLInputElement).checked)"
               />
@@ -510,7 +530,7 @@ function toggleTag(name: string, on: boolean): void {
             max="1"
             step="0.05"
             aria-label="Arrows opacity"
-            :disabled="!arrows || !!arrowsOff"
+            :disabled="!arrows || !!arrowsOff || !!flowOff"
           />
           <span class="slider-value">{{ percent(aop) }}</span>
         </span>

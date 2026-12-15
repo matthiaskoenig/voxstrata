@@ -134,6 +134,10 @@ export function flowRange(extents: readonly ([number, number] | undefined)[]): [
 }
 
 export interface VoxelShellOptions {
+  /**
+   * The vectors chosen (`vectors`, voxel-flow.ts `vectorsAt`) at time index `time`, drawn on every
+   * panel in place of the Lines bar's flow; none: the Lines bar's flow.
+   */
   flow?: (time: number) => PanelView['flow']
   /** The GPU atlas's budget, MiB. */
   budget: number
@@ -358,7 +362,6 @@ export function useVoxelShell(
     const kept = is3d && shared.clip.value ? keptBox(box, at, true, shared.side.value) : undefined
     return {
       store: p.store,
-      ...(flow ? { flow } : {}),
       image,
       time,
       view,
@@ -378,6 +381,8 @@ export function useVoxelShell(
       ...(view === 'iso' ? { iso: { levels: options.iso(p) } } : {}),
       ...(kept ? { clip: { min: kept.min, max: kept.max } } : {}),
       ...linesOf(p, view),
+      // the vectors chosen take the place of the Lines bar's flow
+      ...(flow ? { flow } : {}),
       ...(level > 0 ? { coarser: level } : {}),
     }
   }

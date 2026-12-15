@@ -686,7 +686,8 @@ const voxelTagMask = computed(() =>
 )
 /** What the Lines bar draws over voxel panel `p` (voxel-shell.ts `VoxelLines`). */
 function voxelLinesOf(p: PanelModel): VoxelLines {
-  const flowOn = flowShown && (flines.of(p.key) === '1' || arrows.value)
+  // none where the vectors chosen draw in its place or the velocity is zero everywhere
+  const flowOn = flowShown && !flowOff.value && (flines.of(p.key) === '1' || arrows.value)
   return {
     ...(edges.value ? { edges: true } : {}),
     ...(voxelTagMask.value !== 0
@@ -720,6 +721,27 @@ const vectorOptions = computed(() =>
   voxelSource ? vectorLayers(voxelSource.meta, written.value) : [],
 )
 const selectedVector = computed(() => vectorOptions.value.find((v) => v.key === props.vectors))
+/**
+ * A voxel store whose velocity is zero in every voxel (an avascular box in a bath): its flow,
+ * which would draw nothing, is off.
+ */
+const stillFlow =
+  flowShown &&
+  VELOCITY_IMAGES.every((name) => {
+    const range = voxelSource?.extent(`flow:${name}`, 0)
+    return range?.[0] === 0 && range[1] === 0
+  })
+/**
+ * Why the Lines bar draws no flow of a voxel store: the vectors chosen draw in its place, or its
+ * velocity is zero everywhere; else undefined.
+ */
+const flowOff = computed(() =>
+  selectedVector.value
+    ? `The vectors chosen (${selectedVector.value.label}) are drawn in its place`
+    : stillFlow
+      ? 'The fluid velocity is zero throughout the grid: no flow is drawn'
+      : undefined,
+)
 const vectorState = computed(() => vectorsAt(selectedVector.value, t.value, is3d.value))
 const voxelShell = voxelSource
   ? useVoxelShell(voxelSource, shared, {
@@ -1392,7 +1414,11 @@ const flowLegendsShown = computed(() => {
     const step = onPlane && plines.value ? voxelPressure?.step : undefined
     return voxelFlowLegends(
       step,
-      voxelPanels.value.map((p) => ({ key: p.key, flow: voxelShell.flowOf(p) })),
+      // the vectors chosen have their own legend
+      voxelPanels.value.map((p) => ({
+        key: p.key,
+        flow: selectedVector.value ? undefined : voxelShell.flowOf(p),
+      })),
       labelOf,
     )
   }
@@ -1769,7 +1795,6 @@ const tagLegend = computed(() => {
       :flow="flowShown"
       :vectors="vectorOptions"
       :vector="selectedVector?.key ?? ''"
-      @vectors="(value) => emit('vectors', value)"
       :pressure="pressureShown"
       :trees="is3d ? treeChoices : []"
       :voxel="voxelSource !== undefined"
@@ -1782,8 +1807,10 @@ const tagLegend = computed(() => {
       :arrows-off="
         voxelSource && is3d ? 'A voxel store draws its arrows on the 2D slice' : undefined
       "
+      :flow-off="flowOff"
       :tags-off="tagsOff"
       :vessel-looks="is3d ? voxelLooks : undefined"
+      @vectors="(value) => emit('vectors', value)"
       @fit="fitView"
       @flines="(key, on) => flines.set(key, on ? '1' : '0')"
       @vstyle="(key, style) => looks.style.set(key, style)"

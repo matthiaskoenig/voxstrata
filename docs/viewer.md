@@ -161,6 +161,9 @@ It takes the [URL parameters](#url-parameters) of the other pages:
    scale over all written times. Its upper limit is the magnitude bound from the
    component ranges. Substance vectors below 0.1% of that limit are hidden to
    avoid amplifying numerical noise near equilibrium. **Off** hides the overlay.
+   While vectors are chosen they take the place of the **Lines** bar's flow: its
+   flow arrows, their opacity and its flow lines are off until **Vectors** is **Off**.
+   In a bath, whose velocity is zero everywhere, they stay off.
 
 For a store served over HTTP, paste its URL in **Result URL** and choose **Open**.
 The server must support byte ranges, including suffix requests, with HTTP 206

@@ -575,6 +575,11 @@ test('a_phase_image_keeps_its_flux_overlay_in_step_and_reports_zero_velocity', a
   const vectors = page.getByRole('combobox', { name: 'Vectors' })
   await expect(vectors).toHaveValue('flux.S')
   await expect(page.getByRole('heading', { name: 'S flux (mM µm/s)' })).toBeVisible()
+  // the vectors chosen draw in place of the Lines bar's flow, whose legend shows none
+  const flowArrows = page.getByRole('checkbox', { name: 'Flow arrows' })
+  await expect(flowArrows).toBeDisabled()
+  await expect(page.getByRole('checkbox', { name: 'Flow lines' })).toBeDisabled()
+  await expect(page.locator('.flow-legend')).toHaveCount(1)
   await expect(page.locator('.total-name').first()).toHaveText('S in the extracellular fluid')
   const start = await shot(page)
   await page.evaluate(() => window.voxelEngine?.setTime(1))
@@ -589,6 +594,12 @@ test('a_phase_image_keeps_its_flux_overlay_in_step_and_reports_zero_velocity', a
   expect(new URL(page.url()).searchParams.get('vectors')).toBe('velocity')
   await vectors.selectOption('')
   await expect(page.getByText('Fluid velocity is zero', { exact: false })).toHaveCount(0)
+  // the bath's velocity is zero everywhere: the Lines bar's flow stays off, saying why
+  await expect(flowArrows).toBeDisabled()
+  await expect(page.locator('label', { has: flowArrows })).toHaveAttribute(
+    'title',
+    /velocity is zero throughout/,
+  )
 })
 
 test('a_voxel_store_opens_on_its_slice_at_mid_height', async ({ page }) => {
