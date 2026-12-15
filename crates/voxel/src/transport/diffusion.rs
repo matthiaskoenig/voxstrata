@@ -143,6 +143,8 @@ pub enum Preconditioner {
     Jacobi,
     /// One V-cycle of the tissue multigrid of the system from zero.
     VCycle,
+    /// No preconditioner for a direct solve.
+    None,
 }
 
 /// What a step's solve took ([`Diffusion::step`]).

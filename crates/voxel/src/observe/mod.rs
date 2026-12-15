@@ -1166,7 +1166,7 @@ impl Snapshot<'_> {
                         if let Some(first) = plan.first(name, time) {
                             let values = view.as_ref().expect("a CPU view for fluxes").fields
                                 [*field]
-                                .bath_flux(axis);
+                                .avascular_flux(axis);
                             make(name, first, values, ImageWeight::Plain)?;
                         }
                     }

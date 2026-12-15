@@ -305,6 +305,9 @@ impl CpuState {
         h: f64,
     ) -> Result<(), VoxelError> {
         match self {
+            CpuState::Whole(sweep) if plan.channel.is_some() => {
+                return sweep.channel_step(plan, lanes, h);
+            }
             CpuState::Whole(sweep) => pool.install(|| sweep.step(plan, lanes, t, h)),
             CpuState::Parts(parts) => parts.step(t, h)?,
         }
@@ -459,23 +462,25 @@ pub(crate) struct CpuLane<'a> {
 }
 
 impl CpuLane<'_> {
-    /// Signed diffusive flux density at the current state of a bath run, in mM um/s.
+    /// Signed total flux density at the current state of an avascular run, in mM um/s.
     /// Each interior face contributes the same signed flux to the two neighbouring
     /// centres. The boundary faces carry the half-cell conductance from `immerse`.
-    pub(crate) fn bath_flux(&self, axis: usize) -> Vec<f32> {
+    pub(crate) fn avascular_flux(&self, axis: usize) -> Vec<f32> {
         use plan::FaceKind;
         let p = self.plan;
         let lane = self.settings;
         let kind = [FaceKind::TissueX, FaceKind::TissueY, FaceKind::TissueZ][axis];
         let open = TissueCoefficients::of_lane(&p.grid, lane.porosity, lane.diffusion).open;
-        let bath = lane.boundaries[0].inflow.at(0.0);
+
         let mut sum = vec![0.0; p.tissue_cells];
         for face in &p.faces {
             if face.kind == kind {
                 // In an avascular grid all voxels are cells, ordered by voxel index.
                 let lo = face.up.min(face.down) as usize;
                 let hi = face.up.max(face.down) as usize;
-                let q = open * face.weight * (self.value(lo) - self.value(hi));
+                let direction = if face.up as usize == lo { 1.0 } else { -1.0 };
+                let q = open * face.weight * (self.value(lo) - self.value(hi))
+                    + direction * face.flow * self.value(face.up as usize);
                 sum[lo] += q;
                 sum[hi] += q;
             }
@@ -484,12 +489,17 @@ impl CpuLane<'_> {
         let mut exterior = p.boundary_faces.iter();
         for (v, value) in sum.iter_mut().enumerate() {
             for (d, i) in p.grid.ijk(v).into_iter().enumerate() {
+                if p.channel.is_some_and(|c| c.axis != d) {
+                    continue;
+                }
                 for (outside, sign) in [(i == 0, 1.0), (i + 1 == p.dims[d], -1.0)] {
                     if outside {
                         let face = exterior.next().expect("bath face");
                         debug_assert_eq!(face.cell as usize, v);
                         if d == axis {
-                            *value += sign * open * face.weight * (bath - self.value(v));
+                            let outside = lane.boundaries[face.boundary as usize].inflow.at(0.0);
+                            let (adv, diff) = face.solute_rates(open, outside, self.value(v));
+                            *value += sign * (adv + diff);
                         }
                     }
                 }
@@ -777,7 +787,11 @@ impl Transport {
         state: CpuState,
     ) -> Transport {
         let pool = pool.into();
-        let diffusion = pool.install(|| BatchSteps::new(&plan, &lanes).map(Box::new));
+        let diffusion = if plan.channel.is_some() {
+            None
+        } else {
+            pool.install(|| BatchSteps::new(&plan, &lanes).map(Box::new))
+        };
         Transport {
             dt: lanes.dt,
             depth: match state.is_apart() {
@@ -1181,6 +1195,29 @@ impl Transport {
     pub fn diffusion(&self, k: usize) -> Result<Option<DiffusionTally>, VoxelError> {
         self.lane(k);
         match &self.backend {
+            Backend::Cpu { plan, .. } if plan.channel.is_some() => {
+                let lane = &self.lanes[k];
+                let set = self.diffusion_set()?;
+                let Some(class) = set.classes.iter().position(|c| c.lanes.contains(&k)) else {
+                    return Ok(None);
+                };
+                let max = plan
+                    .diffusive_conductances(lane)
+                    .into_iter()
+                    .fold(0.0, f64::max);
+                Ok(Some(DiffusionTally {
+                    class,
+                    method: DiffusionMethod::DirectionalImplicit,
+                    kappa: self.dt * max / plan.storage(0, lane.porosity),
+                    preconditioner: Preconditioner::None,
+                    steps: self.steps,
+                    max_iterations: 0,
+                    mean_iterations: 0.0,
+                    restarts: 0,
+                    floored: 0,
+                    floored_amount: 0.0,
+                }))
+            }
             Backend::Cpu { diffusion, .. } => Ok(diffusion.as_ref().and_then(|d| d.tally(k))),
             Backend::Cuda { state, .. } => state.diffusion(),
         }
@@ -1192,6 +1229,15 @@ impl Transport {
     /// Errors: [`VoxelError::Cuda`] where a copy from the device fails.
     pub fn diffusion_set(&self) -> Result<DiffusionSet, VoxelError> {
         let set = match &self.backend {
+            Backend::Cpu { plan, .. } if plan.channel.is_some() => Some(batch::diffusion_set(
+                plan,
+                &Lanes {
+                    lanes: self.lanes.clone(),
+                    dt: self.dt,
+                    advection: true,
+                    phase: plan.phase,
+                },
+            )),
             Backend::Cpu { diffusion, .. } => diffusion.as_ref().map(|d| d.set().clone()),
             Backend::Cuda { state, .. } => state.diffusion()?.map(|_| {
                 let lane = &self.lanes[0];
@@ -1223,6 +1269,9 @@ impl Transport {
     /// Errors: [`VoxelError::Cuda`] where a copy from the device fails.
     pub fn diffusion_tile(&self) -> Result<usize, VoxelError> {
         match &self.backend {
+            Backend::Cpu { plan, .. } if plan.channel.is_some() => {
+                Ok(usize::from(!self.diffusion_set()?.lanes.is_empty()))
+            }
             Backend::Cpu { diffusion, .. } => {
                 Ok(diffusion.as_ref().map_or(0, |d| d.largest_tile()))
             }

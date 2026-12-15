@@ -124,7 +124,7 @@ pub enum MeshSource {
     /// 3D only.
     #[serde(rename = "voxels")]
     Voxels(VoxelSpec),
-    /// A box of tissue immersed in a bath, without vessels or perfusion.
+    /// A box of tissue without vessels, with a bath or two opposing pressure faces.
     #[serde(rename = "avascular")]
     Avascular {
         /// Lower and upper corners of the tissue in um.

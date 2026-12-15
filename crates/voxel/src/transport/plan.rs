@@ -265,6 +265,8 @@ pub(crate) fn wall_weight(t: f32, theta: f32) -> f64 {
 /// kept, and a cell's row runs over its faces, its well links, then its boundary faces.
 #[derive(Debug, Clone)]
 pub struct PhasePlan {
+    /// The pressure faces of a homogeneous avascular box, when present.
+    pub(crate) channel: Option<contracts::DarcyChannel>,
     /// The cell of each voxel, [`NONE`] for a voxel that is no cell.
     pub(crate) voxel_cell: Vec<u32>,
     /// The number of tissue cells, the first cells.
@@ -569,7 +571,57 @@ impl CellStorage {
     }
 }
 
+impl BoundaryFace {
+    /// Upwind and diffusive solute rates into the tissue, in mM um^3/s.
+    pub(super) fn solute_rates(&self, open: f64, exterior: f64, cell: f64) -> (f64, f64) {
+        (
+            self.flow * if self.flow > 0.0 { exterior } else { cell },
+            open * self.weight * (exterior - cell),
+        )
+    }
+}
+
 impl PhasePlan {
+    /// Couple opposing pressure faces, sealing the other four sides.
+    pub(crate) fn connect_channel(
+        &mut self,
+        channel: contracts::DarcyChannel,
+    ) -> Result<(), VoxelError> {
+        debug_assert!(self.advection && self.boundary_tags.is_empty());
+        self.apart = None;
+        self.channel = Some(channel);
+        self.boundary_tags.extend(channel.tags.map(String::from));
+        let axis = channel.axis;
+        let n = self.dims[axis];
+        let count = self.faces.len() as u64 + 2 * (self.grid.len() / n) as u64;
+        if count >= u64::from(NONE) {
+            return Err(invalid(format!(
+                "too many transport faces in channel: {count}"
+            )));
+        }
+        for (v, &cell) in self.voxel_cell.iter().enumerate() {
+            let i = self.grid.ijk(v)[axis];
+            for (b, edge) in [0, n - 1].into_iter().enumerate() {
+                if i == edge {
+                    self.boundary_faces.push(BoundaryFace {
+                        cell,
+                        boundary: b as u32,
+                        flow: if b == 0 {
+                            channel.face_flow
+                        } else {
+                            -channel.face_flow
+                        },
+                        weight: if channel.reservoirs[b] { 2.0 } else { 0.0 },
+                        outside: NO_VOXEL,
+                    });
+                }
+            }
+        }
+        (self.offsets, self.links) = links(self.tissue_cells, &self.faces, &self.boundary_faces);
+        self.continuity = self.net_outflows();
+        Ok(())
+    }
+
     /// Couple every exterior face to a single bath. A boundary face is half a cell
     /// from its centre, so its diffusive conductance is twice that of an interior face.
     pub(crate) fn immerse(&mut self) -> Result<(), VoxelError> {
@@ -693,6 +745,7 @@ impl PhasePlan {
         }
         let (offsets, links) = links(cells as usize, &faces, &boundary_faces);
         let mut plan = PhasePlan {
+            channel: None,
             voxel_cell,
             tissue_cells,
             dims: problem.grid.dims,

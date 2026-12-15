@@ -37,6 +37,8 @@ pub enum DiffusionMethod {
     /// the tissue multigrid by the class's diffusion number ([`KAPPA_VCYCLE`]), each lane of a
     /// tile solved in turn.
     Cg,
+    /// Direct backward Euler line solves, combining axial advection and diffusion.
+    DirectionalImplicit,
 }
 
 /// What a method's solve of a tile took, per lane of the tile in its order.

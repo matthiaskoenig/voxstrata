@@ -685,6 +685,7 @@ pub fn restart_the_diffusion_once_a_step(transport: &mut Transport) {
 /// ([`crate::cuda::memory::Diffusing`]) do not follow it.
 pub fn force_device_preconditioner(preconditioner: Preconditioner) -> ForcedPreconditioner {
     let forced = match preconditioner {
+        Preconditioner::None => 0,
         Preconditioner::Jacobi => 1,
         Preconditioner::VCycle => 2,
     };

@@ -487,6 +487,10 @@ fn run_solving_to(
         RunScene::Vessels(spec) => Some(spec.path.as_path()),
         RunScene::Lobules { .. } | RunScene::Avascular(_) => None,
     };
+    let channel = match &geometry {
+        RunScene::Avascular(g) => contracts::DarcyChannel::from_study(&study, g.dims, g.voxel_um)?,
+        _ => None,
+    };
     let inputs = provenance::run_inputs(
         study_path,
         &study,
@@ -606,6 +610,9 @@ fn run_solving_to(
         // On a CUDA device the pressures and the conductances stay there after the solve for the
         // transport's flows, which are built there.
         let (solution, on_device) = match &on {
+            Device::Cpu { .. } if channel.is_some() => {
+                (PerfusionSolution::channel(grid, channel.unwrap()), None)
+            }
             Device::Cpu { .. } if avascular => (PerfusionSolution::stationary(grid.len()), None),
             Device::Cuda(gpu) => {
                 let (solution, on_device) =
@@ -617,14 +624,23 @@ fn run_solving_to(
                 None,
             ),
         };
-        let solve = if avascular {
+        let solve = if avascular && channel.is_none() {
             0.0
         } else {
             solving.elapsed().as_secs_f64()
         };
         // The tissue's velocities from the solve's faces, the store's properties (12 bytes per
         // voxel until the writer takes them); then the conductances are the solve's alone.
-        let velocities = if avascular {
+        let velocities = if let Some(c) = channel {
+            std::array::from_fn(|d| {
+                let u = if d == c.axis {
+                    (c.face_flow / grid.voxel_um.powi(2)) as f32
+                } else {
+                    0.0
+                };
+                vec![u; grid.len()]
+            })
+        } else if avascular {
             std::array::from_fn(|_| vec![0.0; grid.len()])
         } else {
             perfusion::velocities(&problem, &solution.tissue_pa)
@@ -703,7 +719,7 @@ fn run_solving_to(
         let held_property = (!held_tags.is_empty()).then_some(HELD_TAG);
         let zonation_property = zonation.as_ref().map(|_| ZONATION);
         let properties: Vec<String> = (PROPERTIES.iter())
-            .filter(|&&name| !avascular || name != "pressure")
+            .filter(|&&name| !avascular || channel.is_some() || name != "pressure")
             .chain(&held_property)
             .chain(&zonation_property)
             .chain(&VELOCITIES)
@@ -837,7 +853,7 @@ fn run_solving_to(
             }
         }
         drop(tissue);
-        if !avascular {
+        if !avascular || channel.is_some() {
             property(
                 "pressure",
                 solution.tissue_pa.iter().map(|&p| p as f32).collect(),
@@ -919,14 +935,30 @@ fn run_solving_to(
             }),
             _ => None,
         };
-        let perfusion_summary =
+        let mut perfusion_summary =
             perfusion_summary(terminals, &problem, &solution, bile_phase.as_ref());
+        if let Some(c) = channel {
+            let q = c.face_flow * (grid.len() / grid.dims[c.axis]) as f64;
+            perfusion_summary.faces = c
+                .tags
+                .into_iter()
+                .enumerate()
+                .map(|(i, tag)| TagFlow {
+                    tag: tag.into(),
+                    pressure_pa: c.pressure_pa[i],
+                    flow_um3_per_s: if i == 0 { q } else { -q },
+                })
+                .collect();
+        }
 
         let stops = stops(&study.time.outputs, study.time.end, study.curve_dt());
         // The tags of the blood's totals: the terminal mode's of a voxels scene, a lobule's walls.
         let blood_tags: Vec<String> = match terminals {
             Some(terminals) => terminals.tags().map(String::from).into(),
-            None if avascular => vec!["bath".into()],
+            None if avascular => channel.map_or_else(
+                || vec!["bath".into()],
+                |c| c.tags.map(String::from).to_vec(),
+            ),
             None => held_tags.clone(),
         };
         let mut totals = vec![Total {
@@ -1004,14 +1036,20 @@ fn run_solving_to(
             let mut lanes = Lanes::of(assembled, &fields, &options, study.time.dt)?;
             if avascular {
                 for (lane, field) in lanes.lanes.iter_mut().zip(&fields) {
-                    let contracts::Condition::Dirichlet { value } = field.boundaries[0].condition
-                    else {
-                        unreachable!("check_voxels requires a constant bath");
-                    };
-                    lane.boundaries.push(crate::transport::Boundary {
-                        tag: "bath".into(),
-                        inflow: crate::transport::InflowTable::constant(value),
-                    });
+                    for tag in &blood_tags {
+                        // A free outlet has no incoming flow or diffusive conductance.
+                        let value = field.boundaries.iter().find(|b| b.tag == *tag).map_or(
+                            0.0,
+                            |b| match b.condition {
+                                contracts::Condition::Dirichlet { value } => value,
+                                _ => unreachable!("constant reservoirs"),
+                            },
+                        );
+                        lane.boundaries.push(crate::transport::Boundary {
+                            tag: tag.clone(),
+                            inflow: crate::transport::InflowTable::constant(value),
+                        });
+                    }
                 }
             }
             let transport = match &on {
@@ -1021,7 +1059,9 @@ fn run_solving_to(
                         None => {
                             let flow = phase.solution.as_ref().expect("held on the CPU");
                             let mut plan = PhasePlan::new(assembled, flow, spec.advection)?;
-                            if avascular {
+                            if let Some(c) = channel {
+                                plan.connect_channel(c)?;
+                            } else if avascular {
                                 plan.immerse()?;
                             }
                             let plan = Arc::new(plan);
@@ -1507,6 +1547,7 @@ fn perfusion_summary(
         nodes: problem.graph.nodes.len(),
         roots,
         held,
+        faces: Vec::new(),
         terminal_flows: (problem.graph.terminals.iter())
             .zip(&solution.terminal_flow)
             .map(|(terminal, &flow_um3_per_s)| TerminalFlow {

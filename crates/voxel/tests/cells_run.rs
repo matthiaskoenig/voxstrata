@@ -1170,3 +1170,132 @@ fn avascular_neighborhoods_refuse_invalid_signals() {
     std::fs::write(path, model).unwrap();
     refuse(&study, "the start of 'f' reads");
 }
+
+#[test]
+fn avascular_channel_uses_signed_darcy_upwind_and_books_both_faces() {
+    let scratch = avascular_dir("channel");
+    let dir = scratch.path();
+    let path = dir.join("study.json");
+    let out = dir.join("run");
+    for (axis, d, sign, porosity) in [("x", 0, 1.0, 0.5), ("y", 1, -1.0, 0.5), ("z", 2, 1.0, 0.25)]
+    {
+        let mut dims = [1; 3];
+        dims[d] = 4;
+        let scene = json!({"version":"scene/1","dimension":3,"units":{"length":"um"},
+            "mesh":{"format":"avascular","bounds_um":[[0,0,0],dims],"voxel_um":1}});
+        std::fs::write(dir.join("scene.json"), scene.to_string()).unwrap();
+        let tags = [format!("{axis}_min"), format!("{axis}_max")];
+        let inlet = usize::from(sign < 0.0);
+        let outlet = 1 - inlet;
+        let study = json!({"version":"study/1","scene":"scene.json",
+            "fields":[{"id":"ged","diffusion":1,"porosity":porosity,"advection":true,
+                "boundaries":[{"tag":tags[inlet],"dirichlet":1}]}],
+            "perfusion":{"viscosity":1,"k_across":1,"boundaries":[
+                {"tag":tags[inlet],"pressure":2},{"tag":tags[outlet],"pressure":0}]},
+            "time":{"dt":1,"end":1,"outputs":[0,1]},"voxel":{"fluxes":["ged"]}});
+        std::fs::write(&path, study.to_string()).unwrap();
+        let summary = run(&path, &out, &RunOptions::new(DeviceChoice::Cpu, Some(1))).unwrap();
+        assert_eq!(summary.perfusion.faces[inlet].flow_um3_per_s, 0.5);
+        assert_eq!(summary.perfusion.faces[outlet].flow_um3_per_s, -0.5);
+        assert_eq!(summary.transport[0].courant, 0.5 / porosity);
+        assert!(worst_residual(&out) < 1e-12);
+        let fields = images(&out)
+            .into_iter()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let storage = Arc::new(FilesystemStore::new(out.join(RESULT_STORE)).unwrap());
+        let property = |name: &str| {
+            let array = Array::open(storage.clone(), &format!("/properties/{name}/0")).unwrap();
+            array
+                .retrieve_array_subset::<Vec<f32>>(&array.subset_all())
+                .unwrap()
+        };
+        let pressure = property("pressure");
+        let velocity = property(&format!("velocity_{axis}"));
+        let into = total(&out, &format!("ged.inflow.{}", tags[inlet]))[1];
+        let outflow = total(&out, &format!("ged.outflow.{}", tags[outlet]))[1];
+        let mut rate = into;
+        for offset in 0..4 {
+            let v = if inlet == 0 { offset } else { 3 - offset };
+            let c = f64::from(fields["ged"][4 + v]);
+            assert_eq!(velocity[v], (0.5 * sign) as f32);
+            assert_eq!(pressure[v], 1.75 - 0.5 * offset as f32);
+            if offset == 0 {
+                assert!((into - (0.5 + 2.0 * porosity * (1.0 - c))).abs() < 1e-7);
+            }
+            // Positive in flow direction. Upwind advection at the outlet
+            // still uses the last interior cell, with no diffusive exchange.
+            let next = if offset == 3 {
+                c
+            } else {
+                f64::from(fields["ged"][4 + if inlet == 0 { v + 1 } else { v - 1 }])
+            };
+            let leaving = 0.5 * c + porosity * (c - next);
+            assert!((rate - leaving - porosity * c).abs() < 1e-7);
+            let flux = fields[&format!("flux.ged.{axis}")][4 + v];
+            assert!((f64::from(flux) - sign * 0.5 * (rate + leaving)).abs() < 1e-7);
+            rate = leaving;
+        }
+        assert!((outflow - rate).abs() < 1e-7);
+    }
+}
+
+#[test]
+fn avascular_channel_matches_single_lane_images_and_balances_in_a_batch() {
+    // All lanes share the pressure solve. The first and third have the same
+    // coefficients. The second has a different diffusion class and porosity.
+    let scratch = avascular_dir("channel-batch");
+    let dir = scratch.path();
+    let path = dir.join("study.json");
+    let out = dir.join("out");
+    let scene = json!({"version":"scene/1","dimension":3,"units":{"length":"um"},
+        "mesh":{"format":"avascular","bounds_um":[[0,0,0],[3,4,2]],"voxel_um":1}});
+    std::fs::write(dir.join("scene.json"), scene.to_string()).unwrap();
+    let fields = [
+        ("a", 0.5, 0.2, 0.0, 1.0),
+        ("b", 2.0, 0.7, 0.3, 1.2),
+        ("c", 0.5, 0.2, 1.0, 0.1),
+    ]
+    .map(|(id, d, phi, initial, inlet)| {
+        json!({
+            "id":id,"diffusion":d,"porosity":phi,"initial":initial,"advection":true,
+            "boundaries":[{"tag":"y_max","dirichlet":inlet},{"tag":"y_min","dirichlet":0.0}]
+        })
+    });
+    let simulate = |lanes: &[Value]| {
+        let ids: Vec<_> = lanes.iter().map(|f| f["id"].as_str().unwrap()).collect();
+        let study = json!({"version":"study/1","scene":"scene.json","fields":lanes,
+            "perfusion":{"viscosity":1,"k_across":1,"boundaries":[
+                {"tag":"y_min","pressure":0},{"tag":"y_max","pressure":2}]},
+            "time":{"dt":0.5,"end":3,"outputs":[0,1,3]},"voxel":{"fluxes":ids}});
+        std::fs::write(&path, study.to_string()).unwrap();
+        let summary = run(&path, &out, &RunOptions::new(DeviceChoice::Cpu, Some(1))).unwrap();
+        assert_eq!(summary.transport_batches.len(), 1);
+        assert_eq!(summary.transport_batches[0].lanes as usize, lanes.len());
+        assert_eq!(
+            summary.transport_batches[0].diffusion_classes.len(),
+            lanes.len().min(2)
+        );
+        assert!(summary.transport.iter().all(|t| t.residual < 1e-12));
+        let fields = images(&out)
+            .into_iter()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let mut amounts = std::collections::BTreeMap::new();
+        for id in ids {
+            for suffix in ["inflow.y_max", "outflow.y_min", "residual"] {
+                let key = format!("{id}.{suffix}");
+                amounts.insert(key.clone(), total(&out, &key));
+            }
+        }
+        (fields, amounts)
+    };
+    let (all, totals) = simulate(&fields);
+    for f in &fields {
+        let (single, amounts) = simulate(std::slice::from_ref(f));
+        for (name, values) in single {
+            assert_eq!(all[&name], values, "{name}");
+        }
+        for (name, values) in amounts {
+            assert_eq!(totals[&name], values, "{name}");
+        }
+    }
+}

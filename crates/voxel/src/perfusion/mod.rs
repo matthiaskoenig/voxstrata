@@ -134,6 +134,27 @@ impl PerfusionSolution {
         }
     }
 
+    /// Exact steady Darcy solution of the homogeneous box. The pressure drop
+    /// spans both exterior half cells. One shared flow per face avoids subtracting
+    /// nearly equal pressure samples; exterior rates are applied by the plan.
+    pub(crate) fn channel(grid: crate::Grid, channel: contracts::DarcyChannel) -> Self {
+        let d = channel.axis;
+        let [lo, hi] = channel.pressure_pa;
+        let mut solution = Self::stationary(grid.len());
+        solution.face_flux = std::array::from_fn(|_| vec![0.0; grid.len()]);
+        for (v, p) in Arc::make_mut(&mut solution.tissue_pa)
+            .iter_mut()
+            .enumerate()
+        {
+            let i = grid.ijk(v)[d];
+            *p = lo + (hi - lo) * ((i as f64 + 0.5) / grid.dims[d] as f64);
+            if i + 1 < grid.dims[d] {
+                solution.face_flux[d][v] = channel.face_flow;
+            }
+        }
+        solution
+    }
+
     /// The flows of the well `w` of `problem` (the problem solved), from its node into each of its
     /// voxels: the voxels in their order (their positions in the whole grid) and the flows
     /// `g (p_node - p_voxel)` of their links ([`crate::Wells::for_each_link`]).

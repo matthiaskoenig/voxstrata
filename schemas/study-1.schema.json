@@ -1360,7 +1360,7 @@
           ]
         },
         "fluxes": {
-          "description": "Avascular fields whose diffusive flux density is written along x, y and z.",
+          "description": "Avascular fields whose total transport flux density is written along x, y and z.",
           "items": {
             "type": "string"
           },

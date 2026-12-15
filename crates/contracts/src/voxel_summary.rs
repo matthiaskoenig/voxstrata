@@ -162,6 +162,10 @@ pub struct VoxelPerfusionSummary {
     /// (`corner.tag`, `centre.tag`); their pressure and the flow out of them into the tissue
     /// around (negative where the blood drains into them).
     pub held: Vec<TagFlow>,
+    /// Opposing pressure faces of an avascular box, ordered by coordinate.
+    /// Flow is positive into the domain. No voxel is held.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub faces: Vec<TagFlow>,
     /// Each terminal of the arterial, portal and venous trees and the flow from its vessel into
     /// the tissue (trees mode; empty with beads and for lobules), in the order of the vessel
     /// set's `T.arrow`: row by row, the trees of a row in the order of its columns.
@@ -435,6 +439,8 @@ pub struct VoxelDiffusionSummary {
 pub enum VoxelDiffusionMethod {
     /// The preconditioned conjugate gradient, each field of a tile of the class solved in turn.
     Cg,
+    /// Direct backward Euler line solves, combining axial advection and diffusion.
+    DirectionalImplicit,
 }
 
 /// The preconditioner of a voxel run's implicit diffusion.
@@ -445,6 +451,8 @@ pub enum VoxelPreconditioner {
     Jacobi,
     /// One V-cycle of the tissue multigrid.
     VCycle,
+    /// No preconditioner for a direct solve.
+    None,
 }
 
 /// The way the sweep of a voxel run on a CUDA device came by the well links of the trees mode,

@@ -1888,21 +1888,96 @@ one-card path may not be slower than this.
 | set 1000 trees, 100 um | 600 of 0.5 s | 8.7 s | 8.1 s | 86.4 s (4.7 s, 81.6 s) | 3.5 s | 107.7 s | 20 610 MiB |
 
 
+## Pressure-driven channels
+
+For a homogeneous avascular box, [a study with two prescribed pressures](../../contracts.md#scene1)
+sets an exact linear Darcy pressure profile. The other four faces are sealed.
+Let the coordinate \(x\) start at the lower end of the chosen axis, with length
+\(L=Nh\), permeability \(K\), dynamic viscosity \(\mu\) and end pressures
+\(p_0,p_L\). The centre pressures, superficial velocity and shared face flow are
+
+\[
+ p_i=p_0+(p_L-p_0)\frac{i+1/2}{N},\qquad
+ u=\frac{K}{\mu}\frac{p_0-p_L}{L},\qquad q=u h^2.
+\]
+
+The velocity in µm/s is volume flow per total area. The pore velocity is
+\(u/\phi\), with \(\phi\) the fixed field porosity. For example, 60 Pa across
+3000 µm with \(K=0.001\) µm² and \(\mu=0.001\) Pa s gives \(u=0.02\) µm/s.
+At \(\phi=0.2\) this is 0.1 µm/s in the fluid. The shared signed \(q\) in µm³/s
+applies at both end faces and every interior face on that axis, including
+for reverse flow. Only pressure and concentration at the exterior face are
+prescribed. Its adjacent tissue voxel keeps its full storage and cell model.
+
+**Implicit transport.** For an interior face, with the positive axis from
+lower to higher coordinates, the single signed solute rate is
+
+\[
+ F=q C_{\rm upwind}+g(C_{\rm low}-C_{\rm high}),\qquad
+ g=D\phi h.
+\]
+
+Use the concentration on the side the fluid comes from. At an inlet this
+is the reservoir concentration. At an outlet this is always the adjacent
+tissue concentration. For diffusion the distance to a reservoir is half a
+voxel, doubling \(g\). An outlet without a reservoir has \(g=0\) there.
+
+Each step first solves diffusion on sealed lines along the two transverse
+axes, then solves advection and diffusion **together** along the pressure
+axis. Each line uses backward Euler and a direct tridiagonal solve. For
+storage \(S=\phi h^3\), one row of the axial solve is
+
+\[
+ S(C_i^{n+1}-C_i^*)=\Delta t(F_{i-1/2}^{n+1}-F_{i+1/2}^{n+1}),
+\]
+
+where \(C^*\) is the state after transverse diffusion. Each interior rate
+acts with opposite signs in adjacent rows. Every boundary contribution is
+booked once, with incoming and outgoing contributions recorded separately.
+Each positive diagonal exceeds the sum of the magnitudes of its off-diagonal
+entries by at least the storage term. The solve preserves nonnegativity.
+
+Transversely uniform data stay uniform, so this case reduces exactly to the
+one-dimensional backward Euler system. A uniform sealed line is skipped
+only on exact equality. Heterogeneous cell exchange can create transverse
+gradients, which are evolved in three dimensions. The directional splitting
+is first order in time. Large steps can miss early exposure even when the
+steady profile is accurate. Refine the time step and the cell split step
+for transient quantities.
+
+**Verification.** For unit concentration at the lower face and zero at
+the upper face, the continuum steady solution at positive flow is
+
+\[
+ C(x)=\frac{\exp(Pe)-\exp(Pe\,x/L)}{\exp(Pe)-1},
+ \qquad Pe=\frac{u L}{\phi D}.
+\]
+
+The zero-flow limit is \(1-x/L\). At \(Pe=3\) the test compares 15, 30, 60
+and 120 voxels against both this continuum limit and the discrete steady
+solution. With \(r=Pe/N\), constant face flux including both half cells gives
+
+\[
+ C_i=A+(1+r/2)(1-A)(1+r)^i,\qquad
+ A=\left(1-\frac{4}{(2+r)^2(1+r)^{N-1}}\right)^{-1}.
+\]
+
+The discrete profiles agree within \(2\times10^{-12}\) in absolute
+concentration. The maximum error against the continuum decreases at first
+order with voxel width, as expected for upwind advection.
+
 ## Avascular flux images
 
 For an avascular field named `S`, `"voxel": {"fluxes":["S"]}` adds
 `flux.S.x`, `flux.S.y` and `flux.S.z` to the time-dependent images in
-`result.zarr`. The fluid is stationary. Its three velocity properties are zero,
-while the substance can diffuse in response to concentration differences.
+`result.zarr`. A six-sided bath uses the same face formula with zero flow
+and fixed concentration on all exterior faces. A pressure channel includes
+both advective and diffusive transport.
 
-The solver evaluates each face rate from the output concentrations. Along an
-axis oriented from lower to higher coordinate, the signed rate on an interior
-face is `Q = D phi h (C_low - C_high)`, using the transport plan's face
-conductance. At the outer surface the bath provides the exterior concentration
-and the distance is half a cell, so the conductance doubles. The centre value
-is `(Q_left + Q_right) / (2 h^2)`. Both rates use the same positive axis.
-This is the diffusive flux density through total area, including the porosity
-factor, in mM um/s (one unit equals 1e-15 mmol per square um per second).
-With no advection this is also the total flux density. A coarse image averages
-the signed components. These vectors show instantaneous transport. Use the
-boundary totals for the accumulated amount entering or leaving the domain.
+The solver evaluates each face rate from the output concentrations. The
+centre value is `(F_left + F_right) / (2 h^2)`. Both rates use the same
+positive axis. The result is flux density per total area in mM um/s
+(one unit equals 1e-15 mmol per square µm per second). Coarse images average
+the signed components. These vectors describe the instantaneous output
+state. Use the boundary totals for accumulated transport over the actual
+substeps, especially when cells exchange solute with the field.

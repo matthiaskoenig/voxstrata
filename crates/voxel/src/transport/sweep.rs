@@ -1122,6 +1122,8 @@ pub(crate) fn inflows_at(lanes: &[Lane], t: f64) -> Vec<f64> {
         .collect()
 }
 
+mod channel;
+
 impl Sweep {
     /// The state of `plan` for `lanes`, each at its initial concentration, its sweep the one
     /// chain ([`super::PhasePlan::order`]), the links on it.

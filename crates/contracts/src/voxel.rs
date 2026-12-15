@@ -18,6 +18,132 @@ fn invalid(message: String) -> ContractError {
     ContractError::Invalid(message)
 }
 
+/// The exact Darcy solution for a homogeneous box with two opposite faces at
+/// fixed pressure. The other four faces are sealed. Ordered low to high coordinate.
+#[derive(Clone, Copy, Debug)]
+pub struct DarcyChannel {
+    pub axis: usize,
+    pub tags: [&'static str; 2],
+    pub pressure_pa: [f64; 2],
+    /// Signed volume flow in um^3/s through one voxel face, positive towards +axis.
+    pub face_flow: f64,
+    /// Which faces also hold concentrations, shared by all fields on the plan.
+    pub reservoirs: [bool; 2],
+}
+
+impl DarcyChannel {
+    /// Resolve and validate pressure and solute boundaries on an avascular grid.
+    pub fn from_study(
+        study: &Study,
+        dims: [usize; 3],
+        h: f64,
+    ) -> Result<Option<Self>, ContractError> {
+        let Some(p) = &study.perfusion else {
+            if study.fields.iter().any(|f| f.advection) {
+                return Err(invalid("avascular advection needs perfusion".into()));
+            }
+            return Ok(None);
+        };
+        let Coefficient::Constant(k) = p.k_across else {
+            return Err(invalid(
+                "avascular perfusion needs constant k_across".into(),
+            ));
+        };
+        if p.direction.is_some()
+            || p.k_along.is_some()
+            || !p.terminal_conductance_total_um3_per_s_pa.is_empty()
+        {
+            return Err(invalid(
+                "avascular perfusion takes no direction, k_along or terminals".into(),
+            ));
+        }
+        let pressures = |tag: &str| {
+            p.boundaries
+                .iter()
+                .find(|b| b.tag == tag)
+                .map(|b| b.pressure)
+        };
+        let pairs = [["x_min", "x_max"], ["y_min", "y_max"], ["z_min", "z_max"]];
+        let (axis, tags, pressure_pa) = pairs
+            .into_iter()
+            .enumerate()
+            .find_map(|(axis, tags)| {
+                let [lo, hi] = tags.map(pressures);
+                (p.boundaries.len() == 2).then_some((axis, tags, [lo?, hi?]))
+            })
+            .ok_or_else(|| {
+                invalid(
+                    "avascular perfusion requires opposite pressure faces \
+                x_min and x_max, y_min and y_max or z_min and z_max"
+                        .into(),
+                )
+            })?;
+        let drop = pressure_pa[0] - pressure_pa[1];
+        let velocity = (k / p.viscosity) * (drop / (dims[axis] as f64 * h));
+        let face_flow = velocity * h.powi(2);
+        let area_faces = dims
+            .iter()
+            .enumerate()
+            .filter(|(d, _)| *d != axis)
+            .map(|(_, n)| *n as f64)
+            .product::<f64>();
+        if !(k > 0.0
+            && p.viscosity > 0.0
+            && (face_flow * area_faces).is_finite()
+            && (velocity as f32).is_finite()
+            && pressure_pa.iter().all(|&x| (x as f32).is_finite()))
+            || (drop != 0.0 && face_flow == 0.0)
+        {
+            return Err(invalid(
+                "invalid or unrepresentable avascular pressure or Darcy flow".into(),
+            ));
+        }
+        let mut common = None;
+        for f in &study.fields {
+            if !f.advection {
+                return Err(invalid(format!(
+                    "field '{}': avascular perfusion requires advection=true",
+                    f.id
+                )));
+            }
+            let reservoirs = tags.map(|tag| f.boundaries.iter().any(|b| b.tag == tag));
+            let valid = f.boundaries.iter().all(|b| {
+                matches!(b.condition,Condition::Dirichlet{value} if value.is_finite() && value>=0.0)
+            });
+            let has_inlet = if drop == 0.0 {
+                reservoirs.contains(&true)
+            } else {
+                reservoirs[usize::from(drop < 0.0)]
+            };
+            if !valid
+                || !has_inlet
+                || reservoirs.iter().filter(|&&b| b).count() != f.boundaries.len()
+            {
+                return Err(invalid(format!(
+                    "field '{}': give a nonnegative dirichlet concentration on the upstream \
+                     pressure face and optionally on the downstream face",
+                    f.id
+                )));
+            }
+            if common
+                .replace(reservoirs)
+                .is_some_and(|old| old != reservoirs)
+            {
+                return Err(invalid(
+                    "avascular fields must use the same reservoir faces".into(),
+                ));
+            }
+        }
+        Ok(Some(Self {
+            axis,
+            tags,
+            pressure_pa,
+            face_flow,
+            reservoirs: common.unwrap_or_default(),
+        }))
+    }
+}
+
 /// A spherical initial profile of a dimensionless parameter governed by an SBML rate rule.
 /// Values replace the model start once, after its initial assignments, before the first output.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -416,7 +542,7 @@ pub struct VoxelOptions {
     /// Read-only signals evaluated between synchronized cell steps on an avascular grid.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub neighborhoods: Vec<Neighborhood>,
-    /// Avascular fields whose diffusive flux density is written along x, y and z.
+    /// Avascular fields whose total transport flux density is written along x, y and z.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fluxes: Vec<String>,
     /// Extra images of dimensionless SBML assignment-rule parameters, evaluated on the CPU.
@@ -1202,21 +1328,17 @@ pub fn check_voxels(study: &Study, scene: &Scene) -> Result<(), ContractError> {
             bounds_um,
             voxel_um,
         } => {
-            if study.perfusion.is_some()
-                || study.bile.is_some()
-                || study.fields.iter().any(|f| f.advection)
-            {
-                return Err(invalid(
-                    "avascular tissue has no perfusion, bile or advection".into(),
-                ));
+            if study.bile.is_some() {
+                return Err(invalid("avascular tissue has no bile".into()));
             }
+            let dims = grid_dims(*bounds_um, *voxel_um)?;
+            let channel = DarcyChannel::from_study(study, dims, *voxel_um)?;
             if let Some(v) = &study.voxel {
                 if v.voxel_um.is_some() || !v.inflow.is_empty() {
                     return Err(invalid(
-                        "avascular tissue takes mesh.voxel_um and constant bath boundaries".into(),
+                        "avascular tissue takes mesh.voxel_um and constant concentration boundaries".into(),
                     ));
                 }
-                let dims = grid_dims(*bounds_um, *voxel_um)?;
                 for (i, n) in v.neighborhoods.iter().enumerate() {
                     if n.radius_um.is_some_and(|r| r / voxel_um >= 128.0) {
                         return Err(invalid(format!(
@@ -1239,26 +1361,30 @@ pub fn check_voxels(study: &Study, scene: &Scene) -> Result<(), ContractError> {
                 }
                 check_observation_grid(v, bounds_um[0], *voxel_um, dims)?;
             }
-            check_voxel_fields(study, |what, tag| {
-                if tag == "bath" {
-                    Ok(())
-                } else {
-                    Err(invalid(format!(
-                        "{what}: avascular tissue has one boundary, 'bath'"
-                    )))
-                }
-            })?;
-            for f in &study.fields {
-                let valid = match &f.boundaries[..] {
-                    [b] => matches!(b.condition, Condition::Dirichlet { value }
+            if channel.is_some() {
+                check_voxel_fields(study, |_, _| Ok(()))?;
+            } else {
+                check_voxel_fields(study, |what, tag| {
+                    if tag == "bath" {
+                        Ok(())
+                    } else {
+                        Err(invalid(format!(
+                            "{what}: avascular tissue has one boundary, 'bath'"
+                        )))
+                    }
+                })?;
+                for f in &study.fields {
+                    let valid = match &f.boundaries[..] {
+                        [b] => matches!(b.condition, Condition::Dirichlet { value }
                         if value.is_finite() && value >= 0.0),
-                    _ => false,
-                };
-                if !valid {
-                    return Err(invalid(format!(
-                        "field '{}': give one nonnegative dirichlet concentration on 'bath'",
-                        f.id
-                    )));
+                        _ => false,
+                    };
+                    if !valid {
+                        return Err(invalid(format!(
+                            "field '{}': give one nonnegative dirichlet concentration on 'bath'",
+                            f.id
+                        )));
+                    }
                 }
             }
             check_unmapped(study)?;
