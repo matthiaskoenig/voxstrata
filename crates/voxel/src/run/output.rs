@@ -29,9 +29,13 @@ pub enum OutputJob {
         /// The weight per voxel of its coarse levels' means (shared, not counted against the
         /// queue: the run holds it anyway), or `None` for the plain mean.
         weight: Option<Arc<[f32]>>,
-        /// The names of the tags of a property of tags ([`Store::write_tags_property`]), its
-        /// weight `None`; `None` for any other property.
-        tags: Option<Vec<String>>,
+    },
+    /// The image `tags/` ([`Store::write_tags`]).
+    Tags {
+        /// Its description.
+        info: ImageInfo,
+        /// The bits of each voxel, bit `k` the `k`-th tag of the store's attributes.
+        bits: Vec<u16>,
     },
     /// The levels of an image of `fields` at an output time ([`Store::write_field_levels`]): a
     /// field's, a cell state's or a signal's, once they have come ([`PendingLevels::wait`]).
@@ -80,7 +84,7 @@ pub enum OutputJob {
 /// ([`Writer::submit`]): four properties of a run (4 bytes per voxel each) wait without holding
 /// the run up. A run submits its velocities first, which it holds from its solves anyway (12
 /// bytes per voxel, 24 with the bile), and then makes each other property (the pressures, the
-/// lumen and tissue fractions, the held tags) once the queue has room for it.
+/// lumen and tissue fractions, the tags) once the queue has room for it.
 pub const QUEUED_BYTES_PER_VOXEL: u64 = 16;
 
 impl OutputJob {
@@ -102,6 +106,7 @@ impl OutputJob {
             OutputJob::Property { values, .. } | OutputJob::Lumen { values, .. } => {
                 size_of_val(values.as_slice())
             }
+            OutputJob::Tags { bits, .. } => size_of_val(bits.as_slice()),
             OutputJob::Vessels { graph, flows } => {
                 size_of_val(graph.nodes.as_slice())
                     + size_of_val(graph.edges.as_slice())
@@ -126,11 +131,8 @@ impl OutputJob {
                 info,
                 values,
                 weight,
-                tags,
-            } => match tags {
-                Some(tags) => store.write_tags_property(&name, &info, &values, &tags),
-                None => store.write_property(&name, &info, &values, weight.as_deref()),
-            },
+            } => store.write_property(&name, &info, &values, weight.as_deref()),
+            OutputJob::Tags { info, bits } => store.write_tags(&info, &bits),
             OutputJob::Image { name, time, levels } => {
                 let first = levels.first();
                 let levels = levels.wait()?;
@@ -403,6 +405,7 @@ mod tests {
             times: vec![0.0],
             fields: vec!["c".into()],
             properties: vec!["p".into()],
+            tags: Vec::new(),
             mri_level: None,
             provenance: None,
         };
@@ -417,7 +420,6 @@ mod tests {
             info: crate::testing::image_info("p"),
             values: vec![1.0; 24],
             weight: None,
-            tags: None,
         }
     }
 

@@ -1144,18 +1144,20 @@ keys stay).
 
 ## result/5
 
-What a viewer reads from a run of the voxel engine: the store `result.zarr`, OME-Zarr 0.5
-multiscale images of the voxel grid on Zarr v3. Its root attributes are `{"voxstrata":
-<VoxelResultMeta>}` (schema `schemas/result-5.schema.json` of the object under `voxstrata`, checked by
-`VoxelResultMeta::check`): `contract` (`result/5`), the `grid` (`min_um`, the lower corner of the box,
-x y z; `voxel_um`; `dims`, the voxels along x, y and z), the output `times` (s, the indices along
-`t` of every field), the names of the images of `fields` and `properties`, in order, and
-`mri_level`, the level of the image `mri` that is the MRI volume (`voxel.mri.level`; given
-exactly with the image, `null` without it; at most the grid's coarsest level), and `provenance`,
-the record of the run (`Provenance`; the key is absent where the writer keeps none). Units: length
-um, time s, pressure Pa, flow um^3/s. A store written before the rename to voxstrata (the old contract
-number, or a root with the old key and no `voxstrata`) is refused by the readers with the message of
-`contracts::PRE_VOXSTRATA_REFUSED`.
+What a viewer reads from a run of the voxel engine: the store `result.zarr`, OME-Zarr 0.5 multiscale
+images of the voxel grid on Zarr v3. Its root attributes are `{"voxstrata": <VoxelResultMeta>}`
+(schema `schemas/result-5.schema.json` of the object under `voxstrata`, checked by
+`VoxelResultMeta::check`): `contract` (`result/5`), the `grid` (`min_um`, the lower corner of the
+box, x y z; `voxel_um`; `dims`, the voxels along x, y and z), the output `times` (s, the indices
+along `t` of every field), the names of the images of `fields` and `properties`, in order, `tags`,
+the names of the tags of the image `tags/` (bit `k` of a voxel the tag `tags[k]`; at most 16
+(`contracts::MAX_TAGS`), each unique, not empty and without `/`; the key is absent for a store
+without the image), and `mri_level`, the level of the image `mri` that is the MRI volume
+(`voxel.mri.level`; given exactly with the image, `null` without it; at most the grid's coarsest
+level), and `provenance`, the record of the run (`Provenance`; the key is absent where the writer
+keeps none). Units: length um, time s, pressure Pa, flow um^3/s. A store written before the rename
+to voxstrata (the old contract number, or a root with the old key and no `voxstrata`) is refused by
+the readers with the message of `contracts::PRE_VOXSTRATA_REFUSED`.
 
 The record `provenance`, one object per section; `ImageInfo` describes one image:
 
@@ -1174,7 +1176,7 @@ The record `provenance`, one object per section; `ImageInfo` describes one image
 | --- | --- |
 | `long_name`, `description` | the name to show and what the image shows |
 | `units` | the units of the values, empty if unitless |
-| `kind` | `field`, `cell_state`, `observation` or `property` |
+| `kind` | `field`, `cell_state`, `observation`, `property` or `tags` (the image `tags/`) |
 | `derivation` | `method`; `inputs` (`{name, compartment, role}`); `parameters` (`{name, value, units, source}`, a source being `{citation, doi}` or `null`); `level` (the pyramid level the values are made at, `null` for level 0) |
 
 | Node | dtype | shape | chunks | Meaning |
@@ -1183,6 +1185,8 @@ The record `provenance`, one object per section; `ImageInfo` describes one image
 | `fields/<name>/<k>` | f32 | `[T, nz_k, ny_k, nx_k]` | `[1, 64, 64, 64]` in shards of `[1, s_z, s_y, s_x]` | level `k` of the field at each output time; NaN until written, and at the output times `voxel.images` writes the image from a coarser level or not at all |
 | `properties/<name>` (a group) | | | | a multiscale image fixed over the run, axes `z, y, x` |
 | `properties/<name>/<k>` | f32 | `[nz_k, ny_k, nx_k]` | `[64, 64, 64]` in shards of `[s_z, s_y, s_x]` | level `k` of the property |
+| `tags` (a group) | | | | where the root names `tags`: the multiscale image of the voxels' tags, fixed over the run, axes `z, y, x` |
+| `tags/<k>` | u8 (at most 8 tags) or u16 | `[nz_k, ny_k, nx_k]` | `[64, 64, 64]` in shards of `[s_z, s_y, s_x]` | level `k` of the tags, fill 0: bit `j` of a voxel set where it carries the tag `tags[j]` of the root; a coarse voxel the OR of its block; the attribute `range` `[0, the OR of all its voxels]` |
 | `vessels/start` | f64 | `[n, 3]` | `2^20` rows | the end of each vessel piece towards its tree's root in um |
 | `vessels/end` | f64 | `[n, 3]` | `2^20` rows | the other end of each piece in um |
 | `vessels/radius` | f64 | `[n]` | `2^20` rows | the radius of each piece in um |
@@ -1194,7 +1198,8 @@ The record `provenance`, one object per section; `ImageInfo` describes one image
 | `inputs/<name>` (a file) | | | | an input file of the run by the name of its copy (`stored` of the record), plain bytes, no Zarr node: the study and the scene with each of their paths cut to its file name and the study's scene and cell model named by their copies (the rest as written; the record's digest is of the original file), with cells the cell model as written, and `study.resolved.json`, the record's `settings` |
 
 The arrays of `vessels` and `totals` store every chunk written, one of NaN alone too, so that a
-reader over HTTP finds each chunk it asks for; the images store no chunk of NaN alone.
+reader over HTTP finds each chunk it asks for; the images store no chunk of their fill value
+alone (NaN, of `tags/` 0).
 
 The images: level 0 is the voxel grid (`nx_0, ny_0, nz_0` the grid's `dims`), each next level halves
 every axis rounding up, and the last level is the first whose image fits one chunk of 64 voxels per
@@ -1214,23 +1219,26 @@ otherwise, as with the shipped studies' 0, 5, 15, 30, 60, 120 and 300 s, the axi
 the output time (scale 1, translation 0) and has no `unit` (OME-NGFF 0.5 makes it optional), so a
 viewer does not show the indices as seconds; the times are those of the root attributes
 (`voxstrata.times`). The arrays' `dimension_names` are their axes; they hold float32 with the fill
-value NaN, the codec `sharding_indexed` (the index at the end with `crc32c`, the chunks of a shard
-in C order), each chunk `bytes` (little endian) and `zstd` level 3; a chunk of NaN alone is not
-stored. A shard holds up to 4 chunks per space axis, no more than the level needs: `s_a = min(256,
-ceil(n_a / 64) * 64)` voxels along the axis `a` of `n_a` voxels of the level, so a small level is
-not padded to 256^3. Each level has the attribute `range`: of a property `[min, max]` of its finite
-values (`null` without one), of a field a list of those per output time, `null` for a time not
-written.
+value NaN (those of `tags/` uint8 or uint16 with the fill value 0), the codec `sharding_indexed`
+(the index at the end with `crc32c`, the chunks of a shard in C order), each chunk `bytes` (little
+endian) and `zstd` level 3; a chunk of the fill value alone is not stored. A shard holds up to 4
+chunks per space axis, no more than the level needs: `s_a = min(256, ceil(n_a / 64) * 64)` voxels
+along the axis `a` of `n_a` voxels of the level, so a small level is not padded to 256^3. Each level
+has the attribute `range`: of a property `[min, max]` of its finite values (`null` without one), of
+a field a list of those per output time, `null` for a time not written.
 
 The properties of a run: `pressure`, the steady pressure of the tissue (Pa, NaN in a voxel that
 holds no tissue or is closed off); `lumen_fraction` and `tissue_fraction`, the share of each voxel
-the vessels' lumen and the tissue fill; in the beads mode and for lobules `held_tag`, the tag of
-the voxels held at a pressure, 0 none and `k` the `k`-th name of the group's attribute `tags`
-(the beads' `A_terminal`, `P_terminal`, `V_terminal`; a lobule's `portal_wall`, `central_wall`);
-for lobules `zonation`, a voxel's position from 0 on the portal walls to 1 at the central vein
-(NaN in a voxel without a cell: no tissue, or held by a vein), the map of the cells' tables. Each
-coarse level of these is the plain mean.
-A 2D lobule's store is one voxel thick at every level; a lobule's has no `vessels`.
+the vessels' lumen and the tissue fill; for lobules `zonation`, a voxel's position from 0 on the
+portal walls to 1 at the central vein (NaN in a voxel without a cell: no tissue, or held by a vein),
+the map of the cells' tables. Each coarse level of these is the plain mean. A 2D lobule's store is
+one voxel thick at every level; a lobule's has no `vessels`. In the beads mode and for lobules the
+store has the image `tags/` and the root its `tags`: the held boundary each voxel lies in, bit `k -
+1` for the `k`-th (the beads' `A_terminal`, `P_terminal`, `V_terminal`; a lobule's portal walls and
+central walls, its scene's `corner.tag` and `centre.tag`), and for lobules the outer cut, the
+scene's `outer_tag` (a voxel with tissue held by no vein whose face borders a voxel of no tissue
+held by no vein or the grid's side; in 2D along x and y only, in 3D the slab's bottom and top too).
+A coarse voxel is the OR of its block, so a tag of a voxel shows at every level.
 Avascular results include `velocity_x`, `velocity_y` and `velocity_z` in um/s.
 In a bath they are zero. A channel writes the superficial Darcy velocity and
 `pressure` in Pa at voxel centres. The optional time-dependent `flux.<id>.<axis>` images contain the signed
@@ -1240,13 +1248,13 @@ components of total substance flux density through tissue. For example,
 [Open the result in the viewer](viewer.md#open-a-voxel-result-and-show-vectors) to
 overlay the vectors on a field or cell fraction.
 
-For perfused tissue, `velocity_x`, `velocity_y` and `velocity_z`, the tissue's Darcy velocity along each axis at
-the voxel's centre (um/s, positive along the axis: the mean of the flows through the voxel's two
-faces along the axis over a face's area `h^2`; NaN outside the tissue and in a held voxel, a
-bead's or a vein's); and with the study's `bile` `pressure_bile`, the bile's steady pressure (Pa,
-NaN where the bile has no tissue), and `velocity_bile_x`, `velocity_bile_y` and
-`velocity_bile_z`, the bile's Darcy velocity. Each coarse level of a velocity is the mean
-weighted by `tissue_fraction`; of `pressure_bile` the plain mean.
+For perfused tissue, `velocity_x`, `velocity_y` and `velocity_z`, the tissue's Darcy velocity along
+each axis at the voxel's centre (um/s, positive along the axis: the mean of the flows through the
+voxel's two faces along the axis over a face's area `h^2`; NaN outside the tissue and in a held
+voxel, a bead's or a vein's); and with the study's `bile` `pressure_bile`, the bile's steady
+pressure (Pa, NaN where the bile has no tissue), and `velocity_bile_x`, `velocity_bile_y` and
+`velocity_bile_z`, the bile's Darcy velocity. Each coarse level of a velocity is the mean weighted
+by `tissue_fraction`; of `pressure_bile` the plain mean.
 
 The fields of a run are the study's, by their `id` (none may be named `start`, `end`, `radius`,
 `tree` or `flow`, the arrays of `vessels` beside which `vessels/<field>` lies): the concentration

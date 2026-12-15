@@ -87,6 +87,11 @@
           "const": "property",
           "description": "A property of the tissue, fixed over the run.",
           "type": "string"
+        },
+        {
+          "const": "tags",
+          "description": "The tags of the voxels, fixed over the run: the image `tags/`, a bit per tag of the\nroot's `tags` in each voxel.",
+          "type": "string"
         }
       ]
     },

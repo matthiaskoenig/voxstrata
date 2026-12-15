@@ -124,6 +124,41 @@ fn the_slab_s_top_voxels_are_partial() {
 }
 
 #[test]
+fn the_slab_s_outer_cut_takes_its_bottom_and_top() {
+    // The 75 um slab at 10 um: every free voxel of its bottom and top layers is on the outer cut
+    // (the faces along z count in 3D), and one between them only beside the outside along x or
+    // y; no held voxel and no voxel without tissue is.
+    let voxels = voxelize(&slab(), 3, 10.0).unwrap();
+    let grid = voxels.grid;
+    let [nx, ny, nz] = grid.dims;
+    let outside = |v: usize| voxels.held_tag[v] == 0 && voxels.fractions.tissue(v) == 0.0;
+    let mut layers = [0usize; 2];
+    for v in 0..grid.len() {
+        let [i, j, k] = grid.ijk(v);
+        if !free(&voxels, v) {
+            assert!(!voxels.outer_cut[v], "voxel {:?}", grid.ijk(v));
+            continue;
+        }
+        let lateral = (i == 0 || j == 0 || i + 1 == nx || j + 1 == ny)
+            || [v - 1, v + 1, v - nx, v + nx].into_iter().any(outside);
+        let end = k == 0 || k + 1 == nz;
+        assert_eq!(
+            voxels.outer_cut[v],
+            end || lateral,
+            "voxel {:?}",
+            grid.ijk(v)
+        );
+        if end {
+            layers[usize::from(k > 0)] += 1;
+        }
+    }
+    assert!(
+        layers.iter().all(|&n| n > 1000),
+        "{layers:?} free voxels at the bottom and top"
+    );
+}
+
+#[test]
 fn a_top_layer_under_half_tissue_is_held_and_zoned_at_the_slab_s_height() {
     // A slab of 72 um at 10 um: 8 layers, the top one's centres at 75 um, above the tissue's
     // top (its samples at 71.25 um alone below it: a quarter of tissue). The top layer's
@@ -578,7 +613,6 @@ fn run_mapped_lobule(study: &Path, out: &Path) -> (VoxelSummary, BTreeMap<String
             "pressure",
             "lumen_fraction",
             "tissue_fraction",
-            "held_tag",
             "zonation",
             "velocity_x",
             "velocity_y",
@@ -586,11 +620,12 @@ fn run_mapped_lobule(study: &Path, out: &Path) -> (VoxelSummary, BTreeMap<String
         ])
     );
     assert!(store.join("properties/zonation/0/zarr.json").is_file());
-    let held = json(&store.join("properties/held_tag/zarr.json"));
     assert_eq!(
-        held["attributes"]["tags"],
-        json!(["portal_wall", "central_wall"])
+        meta["tags"],
+        json!(["portal_wall", "central_wall", "field_cut"])
     );
+    assert!(store.join("tags/0/zarr.json").is_file());
+    assert!(!store.join("properties/held_tag").exists());
     assert!(!store.join("vessels").exists());
     // The record: the study's file as given, the mapped study resolved, no vessel set.
     let record = &meta["provenance"];
@@ -649,6 +684,71 @@ fn a_mapped_lobule_study_without_cells_steps_at_its_dt() {
         totals(&dir.join("out"))["time"],
         [0.0, 10.0, 20.0, 30.0, 40.0]
     );
+}
+
+#[test]
+fn a_lobule_store_has_its_walls_and_outer_cut_as_tags() {
+    // The 2D lobule's SPT fields without cells over 10 s at 10 um: its store's image `tags/` has
+    // the scene's tags, the portal walls (`corner.tag`) bit 0, the central walls (`centre.tag`)
+    // bit 1 and its outer cut (`outer_tag`) bit 2: bits 0 and 1 are the veins each voxel's centre
+    // lies in, bit 2 the free voxels (tissue, no vein) beside the grid's side in x or y or
+    // beside a voxel of no tissue and no vein. The store has no `properties/held_tag`.
+    let dir = studies::scratch("lobule", "tags");
+    let study = lobule_study(&dir, "spt_batched.study.json", |study| {
+        study.as_object_mut().unwrap().remove("cells");
+        study["time"]["end"] = Value::from(10.0);
+        study["time"]["dt"] = Value::from(10.0);
+        study["time"]["outputs"] = json!([0.0, 10.0]);
+    });
+    let options = RunOptions {
+        voxel_um: Some(10.0),
+        ..RunOptions::new(DeviceChoice::Cpu, Some(2))
+    };
+    let out = dir.join("out");
+    run(&study, &out, &options).unwrap();
+    let store = out.join(RESULT_STORE);
+    let meta = &json(&store.join("zarr.json"))["attributes"]["voxstrata"];
+    let spec = flat();
+    assert_eq!(
+        meta["tags"],
+        json!([spec.corner.tag, spec.centre.tag, spec.outer_tag])
+    );
+    assert!(!store.join("properties/held_tag").exists());
+    let names: Vec<&str> = (meta["properties"].as_array().unwrap().iter())
+        .map(|p| p.as_str().unwrap())
+        .collect();
+    assert!(!names.contains(&"held_tag"), "{names:?}");
+    let group = json(&store.join("tags/zarr.json"));
+    assert_eq!(group["attributes"]["voxstrata"]["kind"], "tags");
+
+    let voxels = voxelize(&spec, 2, 10.0).unwrap();
+    let grid = voxels.grid;
+    let tags = Array::open(Arc::new(FilesystemStore::new(&store).unwrap()), "/tags/0").unwrap();
+    assert_eq!(tags.shape(), [1, grid.dims[1] as u64, grid.dims[0] as u64]);
+    let bits: Vec<u8> = tags.retrieve_array_subset(&tags.subset_all()).unwrap();
+    let (_, tissue) = zarr_level(&out, "properties/tissue_fraction/0");
+    let [nx, ny, _] = grid.dims;
+    let outside = |v: usize| voxels.held_tag[v] == 0 && voxels.fractions.tissue(v) == 0.0;
+    let mut cut = 0;
+    for (v, &b) in bits.iter().enumerate() {
+        assert_eq!(b & 0b11, voxels.held_tag[v], "voxel {:?}", grid.ijk(v));
+        assert_eq!(b & !0b111, 0, "voxel {:?}: {b}", grid.ijk(v));
+        let [i, j, _] = grid.ijk(v);
+        let beside = (i == 0 || j == 0 || i + 1 == nx || j + 1 == ny)
+            || [(i > 0, v.wrapping_sub(1)), (i + 1 < nx, v + 1)]
+                .into_iter()
+                .chain([(j > 0, v.wrapping_sub(nx)), (j + 1 < ny, v + nx)])
+                .any(|(within, w)| within && outside(w));
+        let expected = free(&voxels, v) && beside;
+        assert_eq!(b & 0b100 != 0, expected, "voxel {:?}", grid.ijk(v));
+        if b & 0b100 != 0 {
+            assert!(tissue[v] > 0.0, "voxel {:?}", grid.ijk(v));
+            cut += 1;
+        }
+    }
+    // The hexagon's border of six sides of 300 um less the portal veins at its corners: a voxel
+    // of 10 um per step along the longer axis of each side, some 130 of them.
+    assert!((100..200).contains(&cut), "{cut} voxels of the outer cut");
 }
 
 #[test]

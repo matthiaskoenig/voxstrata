@@ -563,8 +563,7 @@ export interface FlatOptions {
  * um, every level one voxel thick (100 x 80 x 1, 50 x 40 x 1); the field `S` (mM) of
  * [`flatValue`] at the times 0 and 60 s, NaN outside a hexagon around the grid's centre (its
  * circumradius 0.4 of the grid's width, its corners on the x axis) as the tissue of a lobule, the
- * properties `zonation` and `held_tag` (2 within 0.04 of the width of the centre), the totals of S
- * at its portal walls and no vessels.
+ * property `zonation`, the totals of S at its portal walls and no vessels.
  */
 export function flatFixture(options: FlatOptions = {}): VoxelFixture {
   const [nx, ny] = options.dims ?? [100, 80]
@@ -599,11 +598,6 @@ export function flatFixture(options: FlatOptions = {}): VoxelFixture {
         levels,
         value: (level, x, y) =>
           inside(level, x, y) ? Math.min(1, fromCentre(level, x, y) / radius) : NaN,
-      },
-      {
-        name: 'held_tag',
-        levels,
-        value: (level, x, y) => (fromCentre(level, x, y) < 0.04 * nx ? 2 : 0),
       },
     ],
     totals: {

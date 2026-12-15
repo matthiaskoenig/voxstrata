@@ -361,8 +361,9 @@ perfusion: 11 iterations, residual 1.747e-12, imbalance 4.489e-13 (tolerance 1.0
 
 The lobule is voxelized at that edge (a 2D lobule one voxel thick), its portal veins held at
 their pressure and the fields' concentrations, its central veins at theirs; the cells' tables
-over the zonation take each voxel's own value. The store has the properties `held_tag` (the
-portal and the central walls) and `zonation` and no vessels; the totals count what enters at the
+over the zonation take each voxel's own value. The store has the property `zonation`, the image
+`tags` (a bit per tag: the portal walls, the central walls and the outer cut, `portal_wall`,
+`central_wall` and `field_cut` of this scene) and no vessels; the totals count what enters at the
 portal walls and leaves at the central ones (`<id>.inflow.portal_wall`,
 `<id>.outflow.central_wall`). A 2D lobule's totals and flows are those of its layer one voxel
 thick (mM*um^3, um^3/s): divided by `--voxel-um` they are the finite elements' per um of

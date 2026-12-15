@@ -181,8 +181,9 @@ printed first. It writes in DIR:
   result.zarr             the store result/5 (Zarr v3, OME-Zarr 0.5 multiscale images in shards,
                           zstd), each image a pyramid of levels down to one chunk of 64^3
                           voxels: the properties pressure (Pa), lumen_fraction, tissue_fraction,
-                          with beads and for lobules held_tag (the bead or the vein each voxel
-                          lies in, its attribute tags their names), for lobules zonation; at the
+                          for lobules zonation; with beads and for lobules the image tags (a bit
+                          per tag of the root's tags: the bead or the vein each voxel lies in, a
+                          lobule's outer cut; uint8, a coarse voxel the OR of its block); at the
                           output times and from the levels voxel.images chooses (default every
                           output time from level 0) the images fields/<field> (mM), with cells
                           fields/cells.<state> (stored species in mM or dimensionless rate-rule

@@ -14,7 +14,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use voxel::VoxelError;
 use voxel::cells::ModelInfo;
-use voxel::provenance::images::{Geometry, RunContext, StudyKeys, cell_state_info, property_info};
+use voxel::provenance::images::{
+    Geometry, RunContext, StudyKeys, cell_state_info, property_info, tags_info,
+};
 use voxel::provenance::{
     RESOLVED_STUDY, command_line, engine_record, infrastructure, input_file, run_inputs,
     stored_name, vessel_set,
@@ -815,8 +817,8 @@ fn the_mri_says_where_its_signal_comes_from() {
 #[test]
 fn every_image_of_a_store_has_its_description() {
     // The bile study with cells, MRI and CT at 1000 um, and set 10 with beads (the bead tags):
-    // every field and property of each store has its description, valid by its schema, with a
-    // name, units and a paragraph of what it is.
+    // every field and property of each store and the beads' image tags/ has its description,
+    // valid by its schema, with a name, units and a paragraph of what it is.
     let dir = scratch("provenance", "every-image");
     let trees = observed_bile_run(&dir.join("trees"), true);
     let beads_dir = dir.join("beads");
@@ -833,7 +835,9 @@ fn every_image_of_a_store_has_its_description() {
         let (_, meta) = root_attributes(out);
         let fields = meta.fields.iter().map(|f| (format!("fields/{f}"), f));
         let properties = (meta.properties.iter()).map(|p| (format!("properties/{p}"), p));
-        for (path, name) in fields.chain(properties) {
+        let tags = "tags".to_string();
+        let image_tags = (!meta.tags.is_empty()).then(|| (tags.clone(), &tags));
+        for (path, name) in fields.chain(properties).chain(image_tags) {
             let info = description(out, &path);
             assert!(!info.long_name.is_empty(), "{path}");
             assert!(!info.description.is_empty(), "{path}");
@@ -843,7 +847,8 @@ fn every_image_of_a_store_has_its_description() {
                 "mri" => (ImageKind::Observation, ""),
                 "ct" => (ImageKind::Observation, "HU"),
                 "pressure" | "pressure_bile" => (ImageKind::Property, "Pa"),
-                "lumen_fraction" | "tissue_fraction" | "held_tag" => (ImageKind::Property, ""),
+                "lumen_fraction" | "tissue_fraction" => (ImageKind::Property, ""),
+                "tags" => (ImageKind::Tags, ""),
                 name if name.starts_with("velocity") => (ImageKind::Property, "um/s"),
                 name if name.starts_with("cells.") => (ImageKind::CellState, "mM"),
                 name => panic!("an image {name} the test does not know"),
@@ -924,7 +929,7 @@ fn every_image_of_a_store_has_its_description() {
         "pressure_bile",
         "velocity_bile_z",
         "tissue_fraction",
-        "held_tag",
+        "tags",
     ] {
         assert!(seen.iter().any(|s| s == name), "{name} not among {seen:?}");
     }
@@ -986,8 +991,9 @@ fn a_shipped_study_says_where_its_agent_enters_and_what_drives_its_blood() {
 
 #[test]
 fn a_property_of_no_description_is_an_error() {
-    // A name of no property of a run's store, a property of the bile of a study without it, or
-    // one of beads or lobules of a trees run: an error, not a panic.
+    // A name of no property of a run's store (`held_tag`, now the image tags/), a property of
+    // the bile of a study without it, or one of lobules of a trees run, and the tags of a trees
+    // run, which has none: an error, not a panic.
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../testdata/studies/voxels/vessels_10_ged_trees.study.json");
     let study = Study::load(path).unwrap();
@@ -1008,6 +1014,9 @@ fn a_property_of_no_description_is_an_error() {
         assert!(matches!(error, VoxelError::Store(_)), "{error}");
         assert!(error.to_string().contains(name), "{error}");
     }
+    let error = tags_info(&context, &["A_root".into()]).unwrap_err();
+    assert!(matches!(error, VoxelError::Store(_)), "{error}");
+    assert!(error.to_string().contains("no tags"), "{error}");
 }
 
 #[test]

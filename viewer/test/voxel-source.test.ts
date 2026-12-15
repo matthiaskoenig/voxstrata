@@ -478,11 +478,7 @@ describe('the source of a result/5 store', () => {
       [3, 1, 16, 16],
       [3, 1, 8, 8],
     ])
-    expect(source.layers().map((l) => l.key)).toEqual([
-      'field:S',
-      'property:zonation',
-      'property:held_tag',
-    ])
+    expect(source.layers().map((l) => l.key)).toEqual(['field:S', 'property:zonation'])
   })
 
   test('a_store_flat_along_x_is_three_dimensional', async () => {

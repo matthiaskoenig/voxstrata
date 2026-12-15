@@ -916,6 +916,7 @@ fn result_voxel_meta_takes_the_mri_level() {
         times: vec![0.0, 60.0],
         fields: fields.iter().map(|f| f.to_string()).collect(),
         properties: vec!["pressure".into()],
+        tags: Vec::new(),
         mri_level,
         provenance: None,
     };
@@ -5442,6 +5443,7 @@ fn a_result_voxel_meta_with_provenance_round_trips() {
         times: vec![0.0, 60.0],
         fields: vec!["ged".into()],
         properties: vec!["pressure".into()],
+        tags: Vec::new(),
         mri_level: None,
         provenance: None,
     };
@@ -5475,6 +5477,7 @@ fn a_provenance_without_vessels_round_trips() {
         times: vec![0.0, 60.0],
         fields: vec!["ged".into()],
         properties: vec!["pressure".into()],
+        tags: Vec::new(),
         mri_level: None,
         provenance: Some(provenance),
     };
@@ -5488,6 +5491,81 @@ fn a_provenance_without_vessels_round_trips() {
     assert!(validator.is_valid(&json), "{json}");
     let back: contracts::VoxelResultMeta = serde_json::from_value(json).unwrap();
     assert_eq!(back, meta);
+}
+
+/// The root attributes of a `result/5` store of a small grid with the tags `tags`.
+fn tagged_voxel_meta(tags: &[&str]) -> contracts::VoxelResultMeta {
+    contracts::VoxelResultMeta {
+        contract: contracts::RESULT_VOXEL_CONTRACT.into(),
+        grid: contracts::GridMeta {
+            min_um: [0.0; 3],
+            voxel_um: 10.0,
+            dims: [128, 64, 8],
+        },
+        times: vec![0.0],
+        fields: vec!["S".into()],
+        properties: vec!["pressure".into()],
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        mri_level: None,
+        provenance: None,
+    }
+}
+
+/// The names of the tags of a store's image `tags/` ride in the root attributes, bit `k` the tag
+/// `tags[k]`: they round trip and validate against the schema, and a store without tags has no
+/// key `tags`.
+#[test]
+fn a_result_voxel_meta_with_tags_round_trips() {
+    let validator = jsonschema::validator_for(&contracts::schema_result_voxel()).unwrap();
+    let plain = tagged_voxel_meta(&[]);
+    plain.check().unwrap();
+    let json = serde_json::to_value(&plain).unwrap();
+    assert!(json.get("tags").is_none(), "{json}");
+    assert!(validator.is_valid(&json), "{json}");
+    let back: contracts::VoxelResultMeta = serde_json::from_value(json).unwrap();
+    assert_eq!(back, plain);
+
+    let meta = tagged_voxel_meta(&["portal_wall", "central_wall", "field_cut"]);
+    meta.check().unwrap();
+    let json = serde_json::to_value(&meta).unwrap();
+    assert_eq!(
+        json["tags"],
+        serde_json::json!(["portal_wall", "central_wall", "field_cut"])
+    );
+    assert!(validator.is_valid(&json), "{json}");
+    let back: contracts::VoxelResultMeta = serde_json::from_value(json).unwrap();
+    assert_eq!(back, meta);
+    assert_eq!(contracts::MAX_TAGS, 16);
+}
+
+/// A tag is the name of a bit of the store's image `tags/`, which a viewer shows by name: an
+/// empty name, one holding `/` and one named twice are refused naming it.
+#[test]
+fn a_tag_name_with_a_slash_is_refused() {
+    for (tags, says) in [
+        (&["portal/wall"][..], "'portal/wall'"),
+        (&["portal_wall", ""][..], "''"),
+        (&["portal_wall", "portal_wall"][..], "named twice"),
+    ] {
+        let e = tagged_voxel_meta(tags).check().unwrap_err().to_string();
+        assert!(e.contains("tags") && e.contains(says), "{tags:?}: {e}");
+    }
+}
+
+/// The image `tags/` holds a bit per tag in at most 16 bits: 16 tags are taken, 17 refused by the
+/// check and by the schema.
+#[test]
+fn seventeen_tags_are_refused() {
+    let names: Vec<String> = (0..17).map(|k| format!("tag_{k}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let validator = jsonschema::validator_for(&contracts::schema_result_voxel()).unwrap();
+    let sixteen = tagged_voxel_meta(&names[..16]);
+    sixteen.check().unwrap();
+    assert!(validator.is_valid(&serde_json::to_value(&sixteen).unwrap()));
+    let seventeen = tagged_voxel_meta(&names);
+    let e = seventeen.check().unwrap_err().to_string();
+    assert!(e.contains("17 tags") && e.contains("at most 16"), "{e}");
+    assert!(!validator.is_valid(&serde_json::to_value(&seventeen).unwrap()));
 }
 
 /// An image description with its sources round trips and validates against its schema
@@ -5584,6 +5662,7 @@ fn a_pre_voxstrata_voxel_meta_is_refused() {
         times: vec![0.0],
         fields: vec![],
         properties: vec![],
+        tags: Vec::new(),
         mri_level: None,
         provenance: None,
     };

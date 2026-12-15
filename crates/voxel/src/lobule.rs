@@ -30,6 +30,12 @@
 //!   pressure and the concentration drop from `v`'s centre to the wall, through `v`'s tissue.
 //! - **Zonation.** Each voxel's zonation is the lobules' relative position at its centre (0 on
 //!   the portal walls, 1 on the central walls), as the finite elements sample the zonation map.
+//! - **Outer cut.** A free voxel (some tissue, held by no vein) lies on the outer cut, where the
+//!   tissue of the lobules is cut off (the scene's `outer_tag`), when one of its faces borders
+//!   the outside of the lobules: a voxel of no tissue held by no vein (past the outer border), or
+//!   no voxel (the grid's side).
+//!   In 2D only the faces along x and y count, the geometry being the same at every `z`; in 3D
+//!   the slab's bottom and top count too, as the finite elements tag them `outer_tag`.
 //!
 //! Every vein must hold a voxel beside the tissue, or its wall would hold no voxel and no blood
 //! would cross it: a voxel edge too coarse for a vein's radius, or a portal vein at a corner of
@@ -80,6 +86,9 @@ pub struct LobuleVoxels {
     /// The relative position between the walls at each voxel's centre, 0 on the portal walls and
     /// 1 on the central walls ([`lobules::Lobules::position`]).
     pub zonation: Vec<f32>,
+    /// Whether each voxel lies on the outer cut (see the module): a free voxel with a face
+    /// beside the grid's side or beside a voxel of no tissue held by no vein.
+    pub outer_cut: Vec<bool>,
 }
 
 /// The geometry of the lobules of a scene of either dimension.
@@ -301,14 +310,41 @@ impl LobuleVoxels {
                 spec.centre.radius_um
             ))));
         }
+        let outer_cut = outer_cut(&grid, &fractions, &held_tag, dimension);
         Ok(LobuleVoxels {
             grid,
             fractions,
             held_tag,
             wall_faces,
             zonation,
+            outer_cut,
         })
     }
+}
+
+/// Whether each voxel of `grid` lies on the outer cut: a free voxel (some tissue of `fractions`,
+/// not held by `held_tag`) with a face beside the grid's side or beside a voxel of no tissue
+/// that no vein holds; the faces along z only in 3D (`dimension` 3). On the threads of the
+/// rayon pool it is called in.
+fn outer_cut(grid: &Grid, fractions: &Fractions, held_tag: &[u8], dimension: u8) -> Vec<bool> {
+    let dims = grid.dims;
+    let axes = if dimension == 3 { 3 } else { 2 };
+    let stride = [1, dims[0], dims[0] * dims[1]];
+    let outside = |v: usize| held_tag[v] == 0 && fractions.tissue(v) == 0.0;
+    (0..grid.len())
+        .into_par_iter()
+        .map(|v| {
+            if held_tag[v] != 0 || fractions.tissue(v) == 0.0 {
+                return false;
+            }
+            let ijk = grid.ijk(v);
+            (0..axes).any(|a| {
+                let below = ijk[a] == 0 || outside(v - stride[a]);
+                let above = ijk[a] + 1 == dims[a] || outside(v + stride[a]);
+                below || above
+            })
+        })
+        .collect()
 }
 
 /// The wall faces of the free voxels of `grid` (some tissue of `fractions`, not held by

@@ -725,6 +725,15 @@
       ],
       "description": "What the run was made of and on: the record of the run. Absent (`None`) where the writer\nkeeps no record."
     },
+    "tags": {
+      "description": "The names of the tags of the image `tags/`, at most 16 ([`MAX_TAGS`]): bit `k` of a\nvoxel's value is the tag `tags[k]`. Empty (absent from the JSON) for a store without the\nimage.",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 16,
+      "type": "array",
+      "uniqueItems": true
+    },
     "times": {
       "description": "The output times in s, strictly increasing: the indices along `t` of every field.",
       "items": {

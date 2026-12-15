@@ -8,7 +8,9 @@ use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
-use contracts::{GridMeta, RESULT_VOXEL_CONTRACT, VoxelOptions, VoxelResultMeta};
+use contracts::{
+    GridMeta, ImageInfo, ImageKind, RESULT_VOXEL_CONTRACT, VoxelOptions, VoxelResultMeta,
+};
 use rayon::ThreadPoolBuilder;
 use serde_json::{Value, json};
 use vessels::TreeId;
@@ -62,6 +64,7 @@ fn meta(grid: &Grid, times: &[f64], fields: &[&str], properties: &[&str]) -> Vox
         times: times.to_vec(),
         fields: fields.iter().map(|s| s.to_string()).collect(),
         properties: properties.iter().map(|s| s.to_string()).collect(),
+        tags: Vec::new(),
         mri_level: None,
         provenance: None,
     }
@@ -1079,6 +1082,8 @@ fn the_store_does_not_depend_on_the_writer_threads() {
         files
     });
     assert!(stores[0].len() > 10, "{} files", stores[0].len());
+    // The beads' tags (A_terminal, P_terminal, V_terminal) among them, a byte per voxel.
+    assert!(stores[0].contains_key("tags/0/zarr.json"), "no image tags/");
     assert_eq!(
         stores[0].keys().collect::<Vec<_>>(),
         stores[1].keys().collect::<Vec<_>>()
@@ -1153,7 +1158,6 @@ fn an_output_error_in_the_background_fails_the_run() {
         info: image_info("p"),
         values: values.clone(),
         weight: None,
-        tags: None,
     };
     let after = writer.submit(job).unwrap_err();
     let finished = writer.finish().unwrap_err();
@@ -1200,53 +1204,146 @@ fn an_output_error_in_the_background_fails_a_run() {
     eprintln!("{error}");
 }
 
+/// The description of the image `tags/` of a test.
+fn tags_info() -> ImageInfo {
+    ImageInfo {
+        kind: ImageKind::Tags,
+        ..image_info("tags")
+    }
+}
+
+/// The root attributes of a store of `grid` without fields and properties, with the tags `tags`.
+fn tagged(grid: &Grid, tags: &[&str]) -> VoxelResultMeta {
+    VoxelResultMeta {
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        ..meta(grid, &[0.0], &[], &[])
+    }
+}
+
 #[test]
-fn a_property_of_tags_carries_their_names() {
-    // A property of tags (a run's held_tag) is a property whose group names its tags in the
-    // attribute `tags`, a voxel's value 0 none and k the k-th; a value of no tag, and no tags at
-    // all, are refused before anything is written. A plain property has no attribute `tags`.
-    let out = scratch("tags");
-    let grid = grid([4, 3, 1]);
-    let values = per_voxel(&grid, |[i, _, _]| [0.0, 1.0, 2.0, 0.0][i]);
-    let tags = ["portal_wall".to_string(), "central_wall".to_string()];
+fn the_tags_image_is_written_with_its_names_and_or_coarsened() {
+    // The tags of a grid of 128 x 64 x 8 voxels, two of them: bit k of a voxel is the tag
+    // `tags[k]` of the root attributes, a byte per voxel (at most 8 tags), each coarse voxel the
+    // OR of its block, fill 0, and each level's range [0, OR of all its voxels].
+    let out = scratch("tags-image");
+    let grid = grid([128, 64, 8]);
+    let mut bits = vec![0u16; grid.len()];
+    bits[grid.index([3, 4, 5])] = 1;
+    bits[grid.index([100, 10, 2])] = 3;
+    bits[grid.index([101, 10, 2])] = 2;
     on_threads(1, || {
-        let meta = meta(&grid, &[], &[], &["held_tag", "p"]);
+        let meta = tagged(&grid, &["portal_wall", "central_wall"]);
         let mut store = create(&out, &grid, &meta, &[]).unwrap();
-        let info = image_info("held_tag");
-        let mut beyond = values.clone();
-        beyond[1] = 3.0;
-        let error = store
-            .write_tags_property("held_tag", &info, &beyond, &tags)
-            .unwrap_err();
-        assert!(error.to_string().contains("value 3 is no tag"), "{error}");
-        let error = store
-            .write_tags_property("held_tag", &info, &values, &[])
-            .unwrap_err();
-        assert!(error.to_string().contains("at least one"), "{error}");
-        store
-            .write_tags_property("held_tag", &info, &values, &tags)
-            .unwrap();
-        store
-            .write_property("p", &image_info("p"), &values, None)
-            .unwrap();
+        store.write_tags(&tags_info(), &bits).unwrap();
         store.finish().unwrap();
     });
-    let group = |name: &str| -> serde_json::Value {
-        let path = out
-            .join(RESULT_STORE)
-            .join("properties")
-            .join(name)
-            .join("zarr.json");
-        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
-    };
+    let root = zarr_json(&out, "");
     assert_eq!(
-        group("held_tag")["attributes"]["tags"],
-        serde_json::json!(["portal_wall", "central_wall"])
+        root["attributes"]["voxstrata"]["tags"],
+        json!(["portal_wall", "central_wall"])
     );
-    assert!(group("p")["attributes"].get("tags").is_none());
-    let array = open(&out, "/properties/held_tag/0");
-    let stored: Vec<f32> = array.retrieve_array_subset(&array.subset_all()).unwrap();
-    assert_eq!(stored, values);
+    let group = zarr_json(&out, "tags");
+    assert_eq!(group["attributes"]["voxstrata"]["kind"], "tags");
+    let multiscale = &group["attributes"]["ome"]["multiscales"][0];
+    assert_eq!(multiscale["name"], "tags");
+    assert_eq!(multiscale["datasets"].as_array().unwrap().len(), 2);
+    for level in 0..2 {
+        let array = zarr_json(&out, &format!("tags/{level}"));
+        assert_eq!(array["data_type"], "uint8", "level {level}");
+        assert_eq!(array["fill_value"], 0, "level {level}");
+        assert_eq!(array["dimension_names"], json!(["z", "y", "x"]));
+        assert_eq!(array["attributes"]["range"], json!([0, 3]), "level {level}");
+    }
+    let (shape, level_0) = read::<u8>(&out, "/tags/0");
+    assert_eq!(shape, [8, 64, 128]);
+    let expected: Vec<u8> = bits.iter().map(|&b| b as u8).collect();
+    assert_eq!(level_0, expected);
+    let (shape, level_1) = read::<u8>(&out, "/tags/1");
+    assert_eq!(shape, [4, 32, 64]);
+    let coarse = Grid::new([[0.0; 3], [640.0, 320.0, 40.0]], 10.0).unwrap();
+    let at = |ijk: [usize; 3]| level_1[coarse.index(ijk)];
+    assert_eq!(at([1, 2, 2]), 1);
+    assert_eq!(at([50, 5, 1]), 3);
+    assert_eq!(level_1.iter().filter(|&&b| b != 0).count(), 2);
+    assert_eq!(
+        multiscale::or_levels(grid.dims, &bits)
+            .iter()
+            .map(Vec::len)
+            .collect::<Vec<_>>(),
+        [64 * 32 * 4]
+    );
+}
+
+#[test]
+fn nine_tags_take_uint16() {
+    // Past 8 tags a voxel's bits take two bytes: bit 8, the ninth tag, kept at every level.
+    let out = scratch("tags-uint16");
+    let grid = grid([4, 3, 2]);
+    let names: Vec<String> = (0..9).map(|k| format!("tag_{k}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut bits = vec![0u16; grid.len()];
+    bits[grid.index([1, 2, 1])] = 1 << 8;
+    bits[grid.index([3, 0, 0])] = 1 | 1 << 4;
+    on_threads(1, || {
+        let meta = tagged(&grid, &names);
+        let mut store = create(&out, &grid, &meta, &[]).unwrap();
+        store.write_tags(&tags_info(), &bits).unwrap();
+        store.finish().unwrap();
+    });
+    let array = zarr_json(&out, "tags/0");
+    assert_eq!(array["data_type"], "uint16");
+    assert_eq!(array["attributes"]["range"], json!([0, 256 | 17]));
+    let (_, level_0) = read::<u16>(&out, "/tags/0");
+    assert_eq!(level_0, bits);
+}
+
+#[test]
+fn a_store_without_tags_has_no_tags_group_and_no_tags_key() {
+    // A store whose attributes name no tags has no image `tags/` and no key `tags`, and takes
+    // none: a store with tags refuses bits of no tag, bits not one per voxel, a description of
+    // another kind, a second image, and does not finish without its image.
+    let out = scratch("no-tags");
+    let grid = grid([4, 3, 2]);
+    let bits = vec![0u16; grid.len()];
+    on_threads(1, || {
+        let mut store = create(&out, &grid, &meta(&grid, &[0.0], &[], &[]), &[]).unwrap();
+        let e = store.write_tags(&tags_info(), &bits).unwrap_err();
+        assert!(e.to_string().contains("no tags"), "{e}");
+        store.finish().unwrap();
+    });
+    assert!(!out.join(RESULT_STORE).join("tags").exists());
+    let root = zarr_json(&out, "");
+    assert!(
+        root["attributes"]["voxstrata"].get("tags").is_none(),
+        "{root}"
+    );
+
+    let refused = scratch("tags-refused");
+    on_threads(1, || {
+        let meta = tagged(&grid, &["portal_wall", "central_wall"]);
+        let store = create(&refused, &grid, &meta, &[]).unwrap();
+        let e = store.finish().unwrap_err();
+        assert!(
+            e.to_string().contains("tags") && e.to_string().contains("not written"),
+            "{e}"
+        );
+        let mut store = create(&refused, &grid, &meta, &[]).unwrap();
+        let mut beyond = bits.clone();
+        beyond[grid.index([2, 1, 1])] = 4;
+        let e = store.write_tags(&tags_info(), &beyond).unwrap_err();
+        assert!(
+            e.to_string().contains("bit 2") && e.to_string().contains("[2, 1, 1]"),
+            "{e}"
+        );
+        let e = store.write_tags(&tags_info(), &bits[1..]).unwrap_err();
+        assert!(e.to_string().contains("23 values for 24 voxels"), "{e}");
+        let e = store.write_tags(&image_info("tags"), &bits).unwrap_err();
+        assert!(e.to_string().contains("kind"), "{e}");
+        store.write_tags(&tags_info(), &bits).unwrap();
+        let e = store.write_tags(&tags_info(), &bits).unwrap_err();
+        assert!(e.to_string().contains("written twice"), "{e}");
+        store.finish().unwrap();
+    });
 }
 
 /// A new store holds `voxstrata` with the contract `result/5` and no old key.

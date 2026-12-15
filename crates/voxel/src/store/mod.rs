@@ -2,8 +2,9 @@
 //! images of the voxel grid on Zarr v3.
 //!
 //! - The root attributes are `{"voxstrata": <contracts::VoxelResultMeta>}`: the contract, the grid,
-//!   the output times, the names of the fields and of the properties and, for a run, its record
-//!   (`provenance`), its runtimes and its end added as it finishes ([`Store::finish_with`]).
+//!   the output times, the names of the fields, of the properties and of the tags and, for a run,
+//!   its record (`provenance`), its runtimes and its end added as it finishes
+//!   ([`Store::finish_with`]).
 //! - `inputs/<name>`: plain files beside the Zarr nodes, which a Zarr reader ignores: the input
 //!   files of a run, by name ([`Store::create`]).
 //! - `fields/<name>` (axes `t, z, y, x`) and `properties/<name>` (`z, y, x`) are multiscale image
@@ -17,14 +18,19 @@
 //!   ([`multiscale`]). Each array is in chunks of 64^3 voxels (one time each), in shards of up to
 //!   4 chunks per space axis, the whole chunks the level needs where fewer
 //!   ([`multiscale::shard_dims`]), the chunks of a shard in C order, zstd level 3 within; a
-//!   chunk of NaN alone is not stored. The arrays' dimension names are their axes. Each image
-//!   group has the attribute `voxstrata`, the description of its image
+//!   chunk of the fill value alone is not stored. The arrays' dimension names are their axes.
+//!   Each image group has the attribute `voxstrata`, the description of its image
 //!   ([`contracts::ImageInfo`]: its name for people, units, what it shows and how its values
 //!   come about), given as the group is made; [`Store::finish`] refuses a store with an image
 //!   group without one. Each level's
 //!   attribute `range` is `[min, max]` of its finite values (`null` without one); a field's is
 //!   a list of those per output time, `null` for a time not written. An image is written at an
 //!   output time from a level on to the coarsest, or not at all ([`OutputPlan`]).
+//! - `tags` (axes `z, y, x`), where the root names tags: the multiscale image of the voxels'
+//!   tags ([`Store::write_tags`]), its levels those of a property but of `uint8` (at most 8 tags)
+//!   or `uint16` (at most [`contracts::MAX_TAGS`]), fill 0: bit `k` of a voxel is the tag
+//!   `voxstrata.tags[k]` of the root, a coarse voxel the OR of its block
+//!   ([`multiscale::or_levels`]), each level's `range` `[0, the OR of all its voxels]`.
 //! - `vessels/{start, end, radius, tree, flow}`: per vessel piece of the trees' graph its end
 //!   points (um, `[n, 3]`), its radius (um), its tree (u8, an index into the attribute `trees`
 //!   of the group `vessels`, the letters of the trees in the order of their first piece) and
@@ -48,7 +54,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use contracts::{
-    ContractError, GridMeta, INPUTS_DIR, ImageInfo, RuntimesRecord, VoxelOptions, VoxelResultMeta,
+    ContractError, GridMeta, INPUTS_DIR, ImageInfo, ImageKind, MAX_TAGS, RuntimesRecord,
+    VoxelOptions, VoxelResultMeta,
 };
 use rayon::prelude::*;
 use serde_json::{Map, Value, json};
@@ -66,6 +73,10 @@ use contracts::CHUNK;
 
 /// The name of the store in the output directory.
 pub const RESULT_STORE: &str = "result.zarr";
+
+/// The image of the voxels' tags ([`Store::write_tags`]), its group `tags/` beside `fields/` and
+/// `properties/`.
+pub const TAGS: &str = "tags";
 
 /// The zstd level of every array.
 const ZSTD_LEVEL: i32 = 3;
@@ -206,9 +217,9 @@ struct Field {
     written: Vec<bool>,
 }
 
-/// The writer of a `result/5` store ([`Store::create`]): its properties, fields, vessels and
-/// totals are written by the calls of their names, and [`Store::finish`] checks that every
-/// property its attributes name has been.
+/// The writer of a `result/5` store ([`Store::create`]): its properties, tags, fields, vessels
+/// and totals are written by the calls of their names, and [`Store::finish`] checks that every
+/// property its attributes name has been, and its tags where they name some.
 #[derive(Debug)]
 pub struct Store {
     dir: PathBuf,
@@ -217,6 +228,8 @@ pub struct Store {
     meta: VoxelResultMeta,
     fields: Vec<Field>,
     properties_written: Vec<bool>,
+    /// Whether the image `tags/` is written.
+    tags_written: bool,
     /// The vessel pieces once the vessels are written, and per field the output times of its
     /// lumen concentrations written.
     vessels: Option<Vessels>,
@@ -315,6 +328,7 @@ impl Store {
             meta: meta.clone(),
             fields: Vec::new(),
             properties_written: vec![false; meta.properties.len()],
+            tags_written: false,
             vessels: None,
             totals_written: false,
         };
@@ -331,7 +345,8 @@ impl Store {
         store.group("/fields", Map::new())?;
         store.group("/properties", Map::new())?;
         for name in &meta.fields {
-            let image = store.image(&format!("/fields/{name}"), name, true, &fields[name], None)?;
+            let image =
+                store.image::<f32>(&format!("/fields/{name}"), name, true, &fields[name])?;
             let times = meta.times.len();
             let field = Field {
                 name: name.clone(),
@@ -362,46 +377,6 @@ impl Store {
         values: &[f32],
         weight: Option<&[f32]>,
     ) -> Result<(), VoxelError> {
-        self.write_property_tagged(name, info, values, weight, None)
-    }
-
-    /// Writes the property `name` of tags from its value per voxel `values` as
-    /// [`Store::write_property`] writes a property without a weight, its group's attribute `tags`
-    /// the tags' names: a voxel's value 0 is none, `k` the tag `tags[k - 1]`.
-    ///
-    /// Errors: those of [`Store::write_property`]; [`VoxelError::Store`] for no tags, and for a
-    /// value of level 0 that is not one of `0..=tags.len()`.
-    pub fn write_tags_property(
-        &mut self,
-        name: &str,
-        info: &ImageInfo,
-        values: &[f32],
-        tags: &[String],
-    ) -> Result<(), VoxelError> {
-        let path = format!("/properties/{name}");
-        if tags.is_empty() {
-            return Err(error(&path, "a property of tags names at least one"));
-        }
-        if let Some(value) =
-            (values.iter()).find(|&&v| !(v >= 0.0 && v <= tags.len() as f32 && v.fract() == 0.0))
-        {
-            return Err(error(
-                &path,
-                format!("a voxel's value {value} is no tag of {tags:?} and not 0"),
-            ));
-        }
-        self.write_property_tagged(name, info, values, None, Some(tags))
-    }
-
-    /// [`Store::write_property`], the group's attribute `tags` the names `tags` where given.
-    fn write_property_tagged(
-        &mut self,
-        name: &str,
-        info: &ImageInfo,
-        values: &[f32],
-        weight: Option<&[f32]>,
-        tags: Option<&[String]>,
-    ) -> Result<(), VoxelError> {
         let path = format!("/properties/{name}");
         let Some(index) = self.meta.properties.iter().position(|p| p == name) else {
             return Err(VoxelError::Store(format!(
@@ -413,7 +388,7 @@ impl Store {
             return Err(error(&path, "the property is written twice"));
         }
         self.check_values(&path, values, weight)?;
-        let mut image = self.image(&path, name, false, info, tags)?;
+        let mut image = self.image::<f32>(&path, name, false, info)?;
         let coarse = multiscale::coarse_levels(&image.dims, values, weight, 1);
         let levels: Vec<&[f32]> = (std::iter::once(values))
             .chain(coarse.iter().map(Vec::as_slice))
@@ -426,6 +401,83 @@ impl Store {
             store_metadata(array).map_err(|e| error(&format!("{path}/{level}"), e))?;
         }
         self.properties_written[index] = true;
+        Ok(())
+    }
+
+    /// Writes the image `tags/` from the bits of each voxel `bits` (in the order of
+    /// [`Grid::index`]), bit `k` the tag `tags[k]` of the attributes, with its description
+    /// `info` (of the kind [`ImageKind::Tags`]) as its group's attribute `voxstrata`: its levels
+    /// those of a property, of `uint8` for at most 8 tags and of `uint16` for more, fill 0,
+    /// each coarse voxel the OR of its block ([`multiscale::or_levels`]), each level's
+    /// attribute `range` `[0, the OR of all its voxels]`.
+    ///
+    /// Errors: [`VoxelError::Store`] for attributes that name no tags, an image written before,
+    /// a description of another kind, `bits` not of a value per voxel, a bit of no tag (naming
+    /// the first voxel that has one), and where the store cannot be written.
+    pub fn write_tags(&mut self, info: &ImageInfo, bits: &[u16]) -> Result<(), VoxelError> {
+        let path = format!("/{TAGS}");
+        let tags = &self.meta.tags;
+        if tags.is_empty() {
+            return Err(error(&path, "the attributes name no tags"));
+        }
+        if self.tags_written {
+            return Err(error(&path, "the image is written twice"));
+        }
+        if info.kind != ImageKind::Tags {
+            return Err(error(
+                &path,
+                format!("its description is of the kind {:?}, not Tags", info.kind),
+            ));
+        }
+        let n = self.grid.len();
+        if bits.len() != n {
+            return Err(error(
+                &path,
+                format!("{} values for {n} voxels", bits.len()),
+            ));
+        }
+        // `MAX_TAGS` (16) tags hold every bit of a u16.
+        let known = u16::MAX >> (u16::BITS as usize - tags.len().min(MAX_TAGS));
+        if let Some(v) = bits.par_iter().position_first(|&b| b & !known != 0) {
+            let bit = (bits[v] & !known).trailing_zeros();
+            return Err(error(
+                &path,
+                format!(
+                    "voxel {:?} has the bit {bit}, of no tag of {tags:?}",
+                    self.grid.ijk(v)
+                ),
+            ));
+        }
+        let coarse = multiscale::or_levels(self.grid.dims, bits);
+        let levels: Vec<&[u16]> = (std::iter::once(bits))
+            .chain(coarse.iter().map(Vec::as_slice))
+            .collect();
+        let ors: Vec<u16> = (levels.iter())
+            .map(|level| level.par_iter().copied().reduce(|| 0, |a, b| a | b))
+            .collect();
+        let mut image = if tags.len() <= 8 {
+            let image = self.image::<u8>(&path, TAGS, false, info)?;
+            for (k, level) in levels.iter().enumerate() {
+                let bytes: Vec<u8> = level.par_iter().map(|&b| b as u8).collect();
+                store_shards(&image.levels[k], image.dims[k], None, &bytes)
+                    .map_err(|e| error(&format!("{path}/{k}"), e))?;
+            }
+            image
+        } else {
+            let image = self.image::<u16>(&path, TAGS, false, info)?;
+            for (k, level) in levels.iter().enumerate() {
+                store_shards(&image.levels[k], image.dims[k], None, level)
+                    .map_err(|e| error(&format!("{path}/{k}"), e))?;
+            }
+            image
+        };
+        for ((array, or), level) in image.levels.iter_mut().zip(ors).zip(0..) {
+            array
+                .attributes_mut()
+                .insert("range".into(), json!([0, or]));
+            store_metadata(array).map_err(|e| error(&format!("{path}/{level}"), e))?;
+        }
+        self.tags_written = true;
         Ok(())
     }
 
@@ -705,8 +757,9 @@ impl Store {
 
     /// Ends the writing.
     ///
-    /// Errors: [`VoxelError::Store`] naming a property of the attributes not written, and an
-    /// image group of the store without its description, the attribute `voxstrata` read back
+    /// Errors: [`VoxelError::Store`] naming a property of the attributes not written, the image
+    /// `tags/` not written where the attributes name tags, and an image group of the store
+    /// without its description, the attribute `voxstrata` read back
     /// as a [`contracts::ImageInfo`].
     pub fn finish(self) -> Result<(), VoxelError> {
         self.check_written()
@@ -730,8 +783,9 @@ impl Store {
         self.write_root()
     }
 
-    /// Checks that every property of the attributes is written and that every image group of
-    /// the store has its description, read back from the store.
+    /// Checks that every property of the attributes is written, and the image `tags/` where they
+    /// name tags, and that every image group of the store has its description, read back from
+    /// the store.
     fn check_written(&self) -> Result<(), VoxelError> {
         if let Some(i) = self.properties_written.iter().position(|w| !w) {
             return Err(VoxelError::Store(format!(
@@ -740,9 +794,17 @@ impl Store {
                 self.meta.properties[i]
             )));
         }
+        if !self.meta.tags.is_empty() && !self.tags_written {
+            return Err(VoxelError::Store(format!(
+                "{}: the image {TAGS} of the attributes' tags {:?} is not written",
+                self.dir.display(),
+                self.meta.tags
+            )));
+        }
         let fields = self.meta.fields.iter().map(|f| format!("/fields/{f}"));
         let properties = (self.meta.properties.iter()).map(|p| format!("/properties/{p}"));
-        for path in fields.chain(properties) {
+        let tags = (!self.meta.tags.is_empty()).then(|| format!("/{TAGS}"));
+        for path in fields.chain(properties).chain(tags) {
             let group = Group::open(self.storage.clone(), &path).map_err(|e| error(&path, e))?;
             let described = (group.attributes().get("voxstrata"))
                 .map(|info| serde_json::from_value::<ImageInfo>(info.clone()));
@@ -809,15 +871,14 @@ impl Store {
     }
 
     /// Makes the multiscale image group `path` named `name` with its description `info` (the
-    /// attribute `voxstrata`) and the arrays of its levels, with the time axis of the output times
-    /// for a field (`time`).
-    fn image(
+    /// attribute `voxstrata`) and the arrays of its levels, of the element `T` and its fill
+    /// value, with the time axis of the output times for a field (`time`).
+    fn image<T: Element>(
         &self,
         path: &str,
         name: &str,
         time: bool,
         info: &ImageInfo,
-        tags: Option<&[String]>,
     ) -> Result<Image, VoxelError> {
         let dims = contracts::level_dims(self.grid.dims);
         let space = [("z", 2), ("y", 1), ("x", 0)];
@@ -867,9 +928,6 @@ impl Store {
             }]}),
         );
         attributes.insert("voxstrata".into(), json!(info));
-        if let Some(tags) = tags {
-            attributes.insert("tags".into(), json!(tags));
-        }
         self.group(path, attributes)?;
 
         let times = self.meta.times.len() as u64;
@@ -892,7 +950,7 @@ impl Store {
                     chunk.insert(0, 1);
                     names.insert(0, "t");
                 }
-                let array = ArrayBuilder::new(shape, shard, data_type::float32(), f32::NAN)
+                let array = T::builder(shape, shard)
                     .subchunk_shape(chunk)
                     .bytes_to_bytes_codecs(vec![Arc::new(ZstdCodec::new(ZSTD_LEVEL, false))])
                     .dimension_names(Some(names))
@@ -948,27 +1006,45 @@ impl Store {
     }
 }
 
-/// An element of the arrays of `vessels` and `totals`: its data type and fill value.
-trait Element: zarrs::array::Element + Copy {
+/// An element of the arrays of the store: its data type and fill value (NaN for a float, 0 for
+/// an integer).
+trait Element: zarrs::array::Element + Copy + Send + Sync {
+    /// The fill value.
+    const FILL: Self;
+
     /// A builder of an array of the element of shape `shape` and chunks `chunk`.
     fn builder(shape: Vec<u64>, chunk: Vec<u64>) -> ArrayBuilder;
 }
 
 impl Element for f32 {
+    const FILL: f32 = f32::NAN;
+
     fn builder(shape: Vec<u64>, chunk: Vec<u64>) -> ArrayBuilder {
-        ArrayBuilder::new(shape, chunk, data_type::float32(), f32::NAN)
+        ArrayBuilder::new(shape, chunk, data_type::float32(), Self::FILL)
     }
 }
 
 impl Element for f64 {
+    const FILL: f64 = f64::NAN;
+
     fn builder(shape: Vec<u64>, chunk: Vec<u64>) -> ArrayBuilder {
-        ArrayBuilder::new(shape, chunk, data_type::float64(), f64::NAN)
+        ArrayBuilder::new(shape, chunk, data_type::float64(), Self::FILL)
     }
 }
 
 impl Element for u8 {
+    const FILL: u8 = 0;
+
     fn builder(shape: Vec<u64>, chunk: Vec<u64>) -> ArrayBuilder {
-        ArrayBuilder::new(shape, chunk, data_type::uint8(), 0u8)
+        ArrayBuilder::new(shape, chunk, data_type::uint8(), Self::FILL)
+    }
+}
+
+impl Element for u16 {
+    const FILL: u16 = 0;
+
+    fn builder(shape: Vec<u64>, chunk: Vec<u64>) -> ArrayBuilder {
+        ArrayBuilder::new(shape, chunk, data_type::uint16(), Self::FILL)
     }
 }
 
@@ -1035,11 +1111,11 @@ fn store_levels(
 /// bytes are those of a write of the whole subset, which took 0.94 s for a level of 2e8
 /// voxels on 32 threads where this takes 0.55 s, the copies and the encodings of the shards
 /// then running one after the other.
-fn store_shards(
+fn store_shards<T: Element>(
     array: &Array<FilesystemStore>,
     [nx, ny, nz]: [usize; 3],
     time: Option<usize>,
-    values: &[f32],
+    values: &[T],
 ) -> Result<(), zarrs::array::ArrayError> {
     let [sx, sy, sz] = multiscale::shard_dims([nx, ny, nz]);
     let shards: Vec<[usize; 3]> = (0..nz.div_ceil(sz))
@@ -1050,7 +1126,7 @@ fn store_shards(
     let threads = rayon::current_num_threads();
     let options = codec_options().with_concurrent_target(threads.div_ceil(shards.len()).max(1));
     shards.par_iter().try_for_each(|&[i, j, k]| {
-        let mut shard = vec![f32::NAN; sx * sy * sz];
+        let mut shard = vec![T::FILL; sx * sy * sz];
         let (x0, y0, z0) = (i * sx, j * sy, k * sz);
         let w = sx.min(nx - x0);
         for z in 0..sz.min(nz - z0) {

@@ -2,15 +2,15 @@
 
 !!! success "Implemented"
 
-    `result/5` is written with the properties of a run (pressure, lumen and tissue fractions,
-    the held voxels' tags, for a lobule its zonation, the tissue's Darcy velocities, with the bile
-    phase the bile's pressure and velocities), each field's concentration in the blood at every
-    output time, with cells the concentration of each species state the cells store, with MRI
-    and CT their images, the vessel pieces with their flows and the fields' lumen concentrations
-    (none for a lobule), and the totals at every curve time, the regions' among them
-    (`crates/voxel/src/store/`). The voxel viewer reads the pyramids, a flat store of a 2D lobule
-    in its slice view ([Viewer](../../viewer.md#the-voxel-viewer)). The contract itself, key by
-    key, is on the page [Contracts](../../contracts.md#result5).
+    `result/5` is written with the properties of a run (pressure, lumen and tissue fractions, for a
+    lobule its zonation, the tissue's Darcy velocities, with the bile phase the bile's pressure and
+    velocities), with beads and for a lobule the tags of its voxels, each field's concentration in
+    the blood at every output time, with cells the concentration of each species state the cells
+    store, with MRI and CT their images, the vessel pieces with their flows and the fields' lumen
+    concentrations (none for a lobule), and the totals at every curve time, the regions' among them
+    (`crates/voxel/src/store/`). The voxel viewer reads the pyramids, a flat store of a 2D lobule in
+    its slice view ([Viewer](../../viewer.md#the-voxel-viewer)). The contract itself, key by key, is
+    on the page [Contracts](../../contracts.md#result5).
 
 A voxel run writes `<out>/result.zarr` and `<out>/summary.json`. One field at one time is large
 (about 6 GB in single precision for a liver at 20 um), so a reader never holds a field in memory:
@@ -24,11 +24,12 @@ follow OME-Zarr 0.5, the next-generation file format of the Open Microscopy Envi
 ([Moore et al. 2021](#references); [Moore et al. 2023](#references); [OME-NGFF 0.5](#references)):
 
 - the root attributes `voxstrata` hold the contract (`result/5`), the grid (`min_um`, `voxel_um`,
-  `dims`), the output times, the names of the fields and properties, `mri_level`, the level
-  of the image `mri` that is the MRI volume (`null` without MRI), and `provenance`, the record
-  of the run ([The record of a run](#the-record-of-a-run)); a store written before the rename (the
-  contract of the old number, or a root with the old key and no `voxstrata`) is refused by the
-  readers with the message of `contracts::PRE_VOXSTRATA_REFUSED`;
+  `dims`), the output times, the names of the fields and properties, the names of the tags of the
+  image `tags/` where it has one ([Tags](#tags)), `mri_level`, the level of the image `mri` that is
+  the MRI volume (`null` without MRI), and `provenance`, the record of the run ([The record of a
+  run](#the-record-of-a-run)); a store written before the rename (the contract of the old number, or
+  a root with the old key and no `voxstrata`) is refused by the readers with the message of
+  `contracts::PRE_VOXSTRATA_REFUSED`;
 - `inputs/` holds the run's input files as plain files, which a Zarr reader ignores and a viewer
   fetches by their URL: the study and its scene with their paths cut to their file names, with
   cells the cell model as written, and `study.resolved.json`, the study as the run loaded it;
@@ -52,13 +53,12 @@ follow OME-Zarr 0.5, the next-generation file format of the Open Microscopy Envi
   `tissue_fraction` are zero and one respectively. Its static `velocity_x`,
   `velocity_y` and `velocity_z` in um/s are zero in a bath. A [pressure channel](transport.md#pressure-driven-channels)
   writes the superficial Darcy velocity and the centre pressure `pressure` in Pa.
-- for perfused tissue the properties are `pressure`, `lumen_fraction` and `tissue_fraction`; with beads and for a
-  lobule `held_tag`, the tag of the held voxels, 0 none and \(k\) the \(k\)-th name of its group's
-  attribute `tags` (`A_terminal`, `P_terminal`, `V_terminal` of the beads; `portal_wall`,
-  `central_wall` of a lobule's veins); for a lobule `zonation`, its position from 0 at the portal
-  field to 1 at the central vein (NaN without tissue), the map of the cells' tables
-  ([Geometry](geometry.md#lobules)); then the velocities and, with the bile, its pressure and
-  velocities;
+- for perfused tissue the properties are `pressure`, `lumen_fraction` and `tissue_fraction`; for a
+  lobule `zonation`, its position from 0 at the portal field to 1 at the central vein (NaN without
+  tissue), the map of the cells' tables ([Geometry](geometry.md#lobules)); then the velocities and,
+  with the bile, its pressure and velocities;
+- with beads and for a lobule, `tags` (axes `z, y, x`) is the image of the voxels' tags, a bit
+  per tag, of `uint8` or `uint16` with fill value 0 ([Tags](#tags));
 - a 2D lobule is one voxel thick, and so is every level of its images (their `z` extent 1);
 - `vessels/` holds the pieces of the trees' graph (end points, radius, tree, flow) for a viewer's
   tubes and, per field, `vessels/<field>`: the concentration in each piece's lumen at every
@@ -222,6 +222,35 @@ without `voxel.mri`, `ct` without `voxel.ct`, `cells.<state>` of a state the cel
 store), an output time not in `time.outputs`, times not strictly increasing or a level above
 the coarsest, before it reads the vessel set.
 
+## Tags
+
+Some voxels carry a tag beside their values: the voxels a bead holds at its tree's pressure, the
+voxels of a lobule's portal and central veins, the lobule's outer cut. A viewer outlines them and
+filters by them, as it does the tags of a mesh. The store holds them in one image, `tags/`, whose
+voxels are bit masks: bit \(k\) of a voxel is set where it carries the tag `tags[k]` of the root
+attributes, so a voxel may carry several tags at once.
+
+- **With beads**, the tags are the beads' `A_terminal`, `P_terminal` and `V_terminal`, bits 0 to
+  2: the voxels whose centre lies in a bead of the arterial, the portal or the venous tree.
+- **For a lobule**, the tags are its scene's `corner.tag` (the portal walls, bit 0) and
+  `centre.tag` (the central walls, bit 1), the voxels whose centre lies in a portal or a central
+  vein, and its `outer_tag` (bit 2), the outer cut, where the tissue of the lobules is cut off:
+  a free voxel (some tissue, held by no vein) one of whose faces borders a voxel of no tissue
+  held by no vein (past the lobules' outer border) or the grid's side. A 2D lobule counts the
+  faces along x and y only, its geometry being the same at every \(z\); a 3D slab counts its
+  bottom and top too, which the finite elements tag `outer_tag` as well
+  ([Geometry](geometry.md#lobules)).
+- **The trees** have no tags, and their store has no `tags/` and no `tags` in its root.
+
+At most 16 tags fit (`contracts::MAX_TAGS`): the levels are of `uint8` for up to 8 tags, a byte
+per voxel, and of `uint16` for more. The fill value is 0, no tag, so a chunk without a tag is not
+stored. The levels are those of every image, but a coarse voxel is the OR of the bits of its
+block, not a mean: a tag carried by any voxel of the block is carried by the coarse voxel, so a
+thin wall of tagged voxels stays visible at every level, at the price of outlines that thicken
+with the level. Each level's `range` is `[0, m]`, \(m\) the OR of all its voxels, the tags the
+level carries at all (the same at every level). The description of the image (`voxstrata`) has
+the kind `tags`.
+
 ## Chunks and shards
 
 Each level is stored in chunks of \(64^3\) voxels at one time, the unit a reader fetches (one
@@ -232,8 +261,9 @@ sharding codec](#references)): one file per shard, with the chunks in C order an
 their offsets at its end, protected by a crc32c checksum. A shard holds up to 4 chunks along
 each space axis, 256 voxels, or the whole chunks its level needs where it is smaller,
 \(\min(256, \lceil n / 64 \rceil \cdot 64)\) voxels along an axis of \(n\) voxels, so the
-shards of a small coarse level do not reach far past its extent. Chunks of NaN alone are not
-stored. Each level carries its range (`[min, max]` per output time for a field), which gives a
+shards of a small coarse level do not reach far past its extent. Chunks of the fill value alone
+(NaN, of the tags 0) are not stored. Each level carries its range (`[min, max]` per output time
+for a field), which gives a
 viewer the colour range of all times without reading the data. The writer writes a level shard by
 shard, in parallel: each shard's values are copied out of the level into a buffer of their own (up
 to 64 MiB, 256^3 `float` values, NaN beyond the level) and encoded and written on their own, up to
