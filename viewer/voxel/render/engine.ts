@@ -339,8 +339,11 @@ const WANTED_KEPT = 256
 /** The frames after the first drawn by which the tubes are drawn, whatever arrived (1 s at 60 Hz). */
 const TUBES_AFTER_FRAMES = 60
 
-/** The tubes' pipelines the voxel viewer draws with: opaque tubes only (no caps, picks, layer). */
-const TUBE_PIPELINES = ['opaque'] as const
+/**
+ * The tubes' pipelines the voxel viewer draws with: opaque tubes and the see-through ones' layer
+ * over the frame (no caps, picks or solids).
+ */
+const TUBE_PIPELINES = ['opaque', 'composite'] as const
 
 /** The levels a moving volume draws coarser than at rest; playback draws at most as many. */
 export const MOVING_LEVELS = 2

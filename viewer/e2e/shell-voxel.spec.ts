@@ -2123,6 +2123,7 @@ test('the_tube_and_volume_pipelines_compile_ahead_and_only_those_drawn', async (
   // the tubes and the volume over them compiled ahead, not in a frame, and the cutaway's faces
   // and their pressure lines
   expect((await pipelines(page, true)).sort()).toEqual([
+    'tube layer',
     'tubes',
     'voxel faces',
     'voxel faces lines',
@@ -2135,6 +2136,17 @@ test('the_tube_and_volume_pipelines_compile_ahead_and_only_those_drawn', async (
   // nor any pipeline of the tubes the voxel engine does not draw with
   for (const unused of ['tubes pick', 'tubes solids', 'tube layer', 'tube caps', 'tubes depth'])
     expect(now).not.toContain(unused)
+})
+
+test('see_through_tubes_draw_with_their_pipeline_made_ahead', async ({ page }) => {
+  // the vessels at half their opacity: their layer over the frame is drawn with the pipeline made
+  // ahead, none made in a frame
+  await recordPipelines(page)
+  await page.setViewportSize({ width: 480, height: 320 })
+  await openTubes(page, 'volume', '&vop=0.5')
+  await tubesDrawn(page, 2)
+  expect(await pipelines(page, true)).toContain('tube layer')
+  expect(await pipelines(page, false)).not.toContain('tube layer')
 })
 
 test('the_cutaway_waits_for_its_pipeline_made_ahead', async ({ page }) => {

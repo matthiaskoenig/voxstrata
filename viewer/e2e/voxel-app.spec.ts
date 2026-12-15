@@ -590,6 +590,7 @@ test('the_tube_and_volume_pipelines_compile_ahead_and_only_those_drawn', async (
   // the tubes and the volume over them compiled ahead, not in a frame, and the engine's cutaway
   // (the one viewer's default 3D mode)
   expect(labels(true).sort()).toEqual([
+    'tube layer',
     'tubes',
     'voxel faces',
     'voxel faces lines',
