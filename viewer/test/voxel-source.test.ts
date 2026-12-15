@@ -11,7 +11,6 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import {
   exampleProvenance,
   fixtureVoxel,
-  GED_INFO,
   flatFixture,
   type VoxelFixture,
 } from '../scripts/fixture-voxel'
@@ -342,41 +341,39 @@ describe('the source of a result/5 store', () => {
     expect(writing.complete()).toBe(false)
   })
 
-  test('the_phase_of_voxel_totals_comes_from_the_field_even_with_pressure', async () => {
-    const extracellular = 'ged in the extracellular fluid'
-    for (const [name, tag, info, label] of [
-      ['channel', 'x_min', { ...GED_INFO, long_name: extracellular }, extracellular],
-      ['lobule', 'portal_wall', GED_INFO, undefined],
-      ['legacy-bath', 'bath', undefined, extracellular],
-    ] as const) {
-      const folder = `${name}.zarr`
-      await fixtureVoxel(join(dir, folder), {
-        grid: GRID,
-        times: TIMES,
-        fields: [{ name: 'ged', levels: 1, value, ...(info ? { info } : {}) }],
-        properties: tag === 'bath' ? [] : [{ name: 'pressure', levels: 1, value: () => 30 }],
-        totals: {
-          time: TIMES,
-          series: {
-            'ged.amount.blood': [0, 1, 2],
-            'region.core.ged.mean.blood': [0, 0.1, 0.2],
-            [`ged.inflow.${tag}`]: [0, 1, 2],
-          },
+  test('a_voxel_store_s_totals_are_named_as_their_writer_names_them', async () => {
+    // the engine names each total in words as the run means it (an avascular box's blood phase
+    // is its extracellular fluid, its key `blood` kept): the viewer shows the names as written
+    const folder = 'named-totals.zarr'
+    await fixtureVoxel(join(dir, folder), {
+      grid: GRID,
+      times: TIMES,
+      fields: [{ name: 'ged', levels: 1, value }],
+      properties: [],
+      totals: {
+        time: TIMES,
+        series: {
+          'ged.amount.blood': [0, 1, 2],
+          'region.core.ged.mean.blood': [0, 0.1, 0.2],
+          'ged.inflow.bath': [0, 1, 2],
         },
-      })
-      const source = await openVoxelSource(`${server.url}${folder}`)
-      try {
-        const totals = await source.totals?.()
-        const amount = totals?.series.find((s) => s.name === 'ged.amount.blood')
-        expect(amount?.label, name).toBe(label)
-        expect(Array.from(amount?.values ?? [])).toEqual([0, 1, 2])
-        const regional = totals?.series.find((s) => s.name === 'region.core.ged.mean.blood')
-        expect(regional?.label, name).toBe(
-          label ? 'ged mean in the extracellular fluid (core)' : undefined,
-        )
-      } finally {
-        source.close()
-      }
+        longNames: {
+          'ged.amount.blood': 'ged in the extracellular fluid',
+          'region.core.ged.mean.blood': 'ged mean in the extracellular fluid (core)',
+        },
+      },
+    })
+    const source = await openVoxelSource(`${server.url}${folder}`)
+    try {
+      const totals = await source.totals?.()
+      const label = (name: string) => totals?.series.find((s) => s.name === name)?.label
+      expect(label('ged.amount.blood')).toBe('ged in the extracellular fluid')
+      expect(label('region.core.ged.mean.blood')).toBe('ged mean in the extracellular fluid (core)')
+      expect(label('ged.inflow.bath')).toBe('ged in through bath')
+      const amount = totals?.series.find((s) => s.name === 'ged.amount.blood')
+      expect(Array.from(amount?.values ?? [])).toEqual([0, 1, 2])
+    } finally {
+      source.close()
     }
   })
 

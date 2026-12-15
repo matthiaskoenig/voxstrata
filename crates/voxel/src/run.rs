@@ -35,7 +35,7 @@ use crate::observe::{self, Observation};
 use crate::perfusion::{self, PerfusionSolution};
 use crate::problem::terminal_tree;
 use crate::provenance::{self, images};
-use crate::store::{OutputPlan, RESULT_STORE, Store, Total};
+use crate::store::{OutputPlan, RESULT_STORE, Store, Total, TotalWords};
 use crate::transport::batch::{Lanes, batches};
 use crate::transport::{DeviceFlows, PhasePlan, Transport};
 use crate::{CudaDevice, Device, Grid, PerfusionProblem, VesselGraph, VoxelError, host};
@@ -1007,6 +1007,7 @@ fn run_solving_to(
         };
         let mut totals = vec![Total {
             name: "time".into(),
+            long_name: "time".into(),
             units: "s".into(),
             description: "the times of the time courses: the output and the curve times".into(),
             values: stops.iter().map(|s| s.t).collect(),
@@ -1180,6 +1181,15 @@ fn run_solving_to(
             blood_tags: &blood_tags,
             vessels: vessel_rows,
             observation: observation.as_ref(),
+            // the lumen of the pieces the transports carry, the trees': none with beads, for a
+            // lobule or in an avascular box, whose blood phase is the extracellular fluid
+            words: TotalWords {
+                extracellular: avascular,
+                lumen: [
+                    vessel_rows.is_some(),
+                    vessel_rows.is_some_and(|rows| rows.bile > 0),
+                ],
+            },
         };
         let stepped = steps(&run, transports, cells, &writer)?;
         if let Device::Cuda(gpu) = &on {

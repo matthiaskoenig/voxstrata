@@ -17,7 +17,6 @@ import {
 } from '../../voxel/store/meta'
 import type { Box3 } from '../slice/plane'
 import { fileTitle } from '../ui/format'
-import { totalLabel } from '../ui/totals'
 import type { LayerOption } from '../ui/types'
 import { IN_MEMORY } from './location'
 import type { SourceCaps, StoreLocation, VoxelSource } from './types'
@@ -452,43 +451,7 @@ export async function openVoxelSource(
       if (!completeOf(store.meta)) return { time: new Float64Array(), series: [] }
       const totals = await store.totals()
       signal?.throwIfAborted()
-      // Avascular fields use the blood storage key even in pressure-driven channels.
-      // Keep that key for selection and use the field's native phase for display.
-      const extracellular = new Set(
-        store.meta.fields
-          .filter((f) => f.info?.long_name === `${f.name} in the extracellular fluid`)
-          .map((f) => f.name),
-      )
-      // Older bath stores may have no field descriptions.
-      if (!properties.has('pressure')) {
-        for (const s of totals.series) {
-          const field = /^([^.]+)\.inflow\.bath$/.exec(s.name)?.[1]
-          if (field) extracellular.add(field)
-        }
-      }
-      if (!extracellular.size) return totals
-      return {
-        ...totals,
-        series: totals.series.map((s) => {
-          const field = /^(?:region\.[^.]+\.)?([^.]+)\./.exec(s.name)?.[1]
-          if (!field || !extracellular.has(field)) return s
-          const amount = /\.(?:amount|mean)\.blood$/.test(s.name)
-          return {
-            ...s,
-            ...(amount
-              ? { label: totalLabel(s.name).replace('in the blood', 'in the extracellular fluid') }
-              : {}),
-            description: s.description
-              .replaceAll("the tissue's blood", 'the extracellular fluid')
-              .replaceAll(
-                'the blood, the lumen and the cells',
-                'the extracellular fluid and the cells',
-              )
-              .replaceAll('the blood and the lumen', 'the extracellular fluid')
-              .replaceAll("the lumen of the blood's trees", 'the vessel lumen'),
-          }
-        }),
-      }
+      return totals
     },
     // an abort rejects, as every read of a source does, never throws
     record: (signal) =>

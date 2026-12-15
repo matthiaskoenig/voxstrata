@@ -237,7 +237,9 @@ held on all six exterior faces, half a voxel from the adjacent centres. Every vo
 starts at the field's `initial` concentration. The bath affects the tissue through diffusion
 from the first transport step. Omit `perfusion`, `bile` and `voxel.inflow` and keep
 `advection` false. The existing `blood` field phase, volume link and totals keys refer to
-extracellular fluid in this geometry. The field porosity stays fixed as cell states evolve.
+extracellular fluid in this geometry; the totals' long names and descriptions say so (`ged in the
+extracellular fluid`), and there are no totals of a lumen. The field porosity stays fixed as cell
+states evolve.
 The run skips the pressure solve, omits pressure and writes three zero velocity
 components. Substance transport can still be nonzero. Use `voxel.fluxes` to save
 [diffusive flux vectors](methods/voxel/transport.md#avascular-flux-images).
@@ -1329,13 +1331,15 @@ trees.
 
 `totals` holds the time courses of the run at the output times and the curve times (every
 `voxel.curve_dt` from 0, and `time.end`), merged in ascending order, each time once,
-`totals/time`; each with the attributes `units` and `description`. Per
-field `<id>`, in this order (amounts in mM um^3):
+`totals/time`; each with the attributes `long_name` (the total in plain English as the run means
+it, which a viewer shows: `ged in the blood`, `ged out through V root`, in an avascular box `ged in
+the extracellular fluid`), `units` and `description`. Per field `<id>`, in this order (amounts in
+mM um^3):
 
 | Name | Meaning |
 | --- | --- |
 | `<id>.amount.blood` | the amount of the field in the blood of the tissue; `<id>.amount.bile`, in the bile, for a field of the bile phase |
-| `<id>.amount.lumen` | the amount in the lumen of the trees of the field's phase, A, P and V or B (0 with beads) |
+| `<id>.amount.lumen` | the amount in the lumen of the trees of the field's phase, A, P and V or B; only where the transport carries a lumen (the trees mode): none with beads, for a lobule and in an avascular box |
 | `<id>.inflow.<tag>`, `<id>.outflow.<tag>` | per tag of the field's phase, the amount that entered and left through it since time 0: of the blood the tags of the terminal mode (`A_terminal`, `P_terminal`, `V_terminal` with beads; `A_root`, `P_root`, `V_root` with trees, the roots of a tree summed), of the bile `B_root`, whose inflow is 0 and whose outflow is the excreted amount; every tag has its columns, 0 throughout where it has no bead or root (a tree that does not enter the box) |
 | `<id>.continuity` | the amount the compensation of the flows' continuity residual added since time 0 (negative where it removed; [Transport](methods/voxel/transport.md#precision-balance-and-determinism)) |
 | `<id>.residual` | the balance `amount - amount(0) - inflow + outflow - continuity` over all tags, relative to `amount(0) + inflow` (absolute where that is 0), the amount being that in the field's phase, the lumen and, for a field whose link closes a law of the cell model, the cells (`<id>.amount.cells`, at time 0 too) and every other linked field of the law (its amounts, inflow, outflow and continuity times the ratio of their coefficients in the law), units `1`: rounding alone, below 1e-13 in double in the runs measured (4.2e-14 on set 10 trees at 200 um over 10 s; with the cells 1.9e-16 on set 10 at 1000 um over 60 s, 1.4e-16 with the SPT model's two fields over 600 s), growing with the voxels and the steps; less, for a field whose linked species is in no law, the amount the cells gave it (`<id>.exchanged.cells`); none for a linked field whose link does not close its law (its closing field's counts it) |
@@ -1364,7 +1368,7 @@ With `voxel.regions`, `voxel.mri` or `voxel.ct`, after every field's totals, per
 | Name | Meaning |
 | --- | --- |
 | `region.<r>.<id>.amount.blood` | the amount of the field in the blood of the region's voxels; `region.<r>.<id>.amount.bile`, in the bile, for a field of the bile phase |
-| `region.<r>.<id>.amount.lumen` | the amount in the lumen of the vessel pieces of the field's phase (A, P and V, or B) lying in the region's voxels (a voxel's own pieces, those whose midpoint lies in it); for `all` with the pieces outside the box too, which lie in no region |
+| `region.<r>.<id>.amount.lumen` | the amount in the lumen of the vessel pieces of the field's phase (A, P and V, or B) lying in the region's voxels (a voxel's own pieces, those whose midpoint lies in it); for `all` with the pieces outside the box too, which lie in no region; like `.mean.lumen` only where the transport carries a lumen (the trees mode) |
 | `region.<r>.<id>.amount.cells` | for each field of a link of the blood phase which closes its law only: the field's amount in the hepatocytes of the region's voxels, the species of that law in `cells.volumes.cells` each weighted by its coefficient over the closing species' (the concentration the MRI and the CT see there); unlike `<id>.amount.cells` without the species in a compartment of a fixed size (the bile, the intestinal lumen), which are no cells |
 | `region.<r>.<id>.mean.blood`, `.mean.lumen`, `.mean.cells` | the amount over the compartment's volume in the region (the blood volume of its voxels, the lumen volume of its pieces, the cell volume `(1 - porosity - bile.fraction) * tissue_fraction` of its voxels with a cell), in mM; NaN where the volume is 0; `.mean.bile` over the bile volume for a field of the bile phase |
 

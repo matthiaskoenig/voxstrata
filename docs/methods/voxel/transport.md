@@ -1537,7 +1537,7 @@ of each voxel, with its coarse levels, and in the trees mode the concentration i
 each vessel piece (NaN in the pieces of the other phase's trees) to the store's writer, which
 writes them on threads of its own while the transport steps on ([Result
 store](store.md#writing-while-the-transport-steps)); the totals are the amounts in the field's
-phase (`<id>.amount.blood` or `<id>.amount.bile`), in the lumen of its phase's trees and, for the
+phase (`<id>.amount.blood` or `<id>.amount.bile`), with trees in the lumen of its phase's trees and, for the
 field of the cells, in the cells, the amount that entered and left through each tag of its phase
 since time 0 (the roots of a tree summed; of the bile `B_root`, whose outflow is the excreted
 amount), the continuity amount and the balance

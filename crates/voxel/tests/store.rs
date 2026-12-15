@@ -869,6 +869,7 @@ fn totals_are_time_courses_over_their_time() {
     let grid = grid([2, 2, 2]);
     let total = |name: &str, units: &str, values: &[f64]| Total {
         name: name.to_string(),
+        long_name: format!("{name} in words"),
         units: units.to_string(),
         description: format!("the {name}"),
         values: values.to_vec(),
@@ -913,7 +914,11 @@ fn totals_are_time_courses_over_their_time() {
     let attributes = &zarr_json(&out, "totals/ged.amount")["attributes"];
     assert_eq!(
         *attributes,
-        json!({"units": "mM um^3", "description": "the ged.amount"})
+        json!({
+            "long_name": "ged.amount in words",
+            "units": "mM um^3",
+            "description": "the ged.amount"
+        })
     );
 }
 
@@ -1505,13 +1510,28 @@ fn a_new_store_holds_voxstrata_and_result_5() {
 
 /// The FNV-1a hash of the store of the run in `out` (`result.zarr`): every file by its path in
 /// the order of the paths and its bytes, but the inputs (`inputs/`, the scene naming the vessel
-/// set by its absolute path), the domain (`domain/` and the root's `domain`, written since the
-/// pin was taken) and in the root's metadata the record's sections that differ from checkout to
-/// checkout or from run to run ([`common::without_run_details`], the engine with its commit and
-/// the input files with their hashes).
+/// set by its absolute path), what was written since the pin was taken (the domain, `domain/`
+/// and the root's `domain`; each total's `long_name`, the line of its attributes taken out) and
+/// in the root's metadata the record's sections that differ from checkout to checkout or from
+/// run to run ([`common::without_run_details`], the engine with its commit and the input files
+/// with their hashes).
 fn store_hash(out: &Path) -> u64 {
     let mut files = files(&out.join(RESULT_STORE));
     files.retain(|path, _| !path.starts_with("inputs/") && !path.starts_with("domain/"));
+    for (path, bytes) in files.iter_mut() {
+        if path.starts_with("totals/") && path.ends_with("/zarr.json") && path != "totals/zarr.json"
+        {
+            let text = String::from_utf8(bytes.clone()).unwrap();
+            let line = (text.lines())
+                .find(|l| l.starts_with("    \"long_name\": \""))
+                .unwrap_or_else(|| panic!("{path} has no long_name"));
+            assert!(
+                line.len() > "    \"long_name\": \"\",".len(),
+                "{path}: {line}"
+            );
+            *bytes = text.replacen(&format!("{line}\n"), "", 1).into_bytes();
+        }
+    }
     let root = files.get_mut("zarr.json").expect("the root's metadata");
     let mut doc: Value = serde_json::from_slice(&common::without_run_details(root)).unwrap();
     let record = (doc["attributes"]["voxstrata"]["provenance"].as_object_mut())
@@ -1557,4 +1577,10 @@ fn a_batched_run_writes_today_s_store() {
         MAIN_S_TREES_1000_STORE,
         "the store of set 10 trees at 1000 um"
     );
+    // its totals' names in words, as the run means them: the trees carry a lumen
+    let long_name =
+        |name: &str| zarr_json(&out, &format!("totals/{name}"))["attributes"]["long_name"].clone();
+    assert_eq!(long_name("ged.amount.blood"), "ged in the blood");
+    assert_eq!(long_name("ged.amount.lumen"), "ged in the lumen");
+    assert_eq!(long_name("ged.outflow.V_root"), "ged out through V root");
 }

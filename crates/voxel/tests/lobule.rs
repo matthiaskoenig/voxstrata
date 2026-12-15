@@ -866,6 +866,18 @@ fn a_lobule_store_has_its_walls_and_outer_cut_as_tags() {
     // The hexagon's border of six sides of 300 um less the portal veins at its corners: a voxel
     // of 10 um per step along the longer axis of each side, some 130 of them.
     assert!((100..200).contains(&cut), "{cut} voxels of the outer cut");
+    // A lobule has no vessel trees: its totals have no amount in a lumen, which would read 0.
+    let totals = json(&store.join("totals/zarr.json"));
+    let names = totals["attributes"]["names"].as_array().unwrap();
+    assert!(
+        names
+            .iter()
+            .any(|n| n.as_str().unwrap().ends_with(".amount.blood"))
+    );
+    assert!(
+        !names.iter().any(|n| n.as_str().unwrap().contains("lumen")),
+        "{names:?}"
+    );
 }
 
 #[test]

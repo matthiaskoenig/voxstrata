@@ -64,14 +64,14 @@ follow OME-Zarr 0.5, the next-generation file format of the Open Microscopy Envi
   tubes and, per field, `vessels/<field>`: the concentration in each piece's lumen at every
   output time (`[T, n]`, NaN in the beads mode, which does not transport the trees); a lobule,
   which has no trees, has no `vessels/`;
-- `totals/` holds the time courses at the curve times `totals/time` (every `voxel.curve_dt`
-  and `time.end`): per field the amounts in the blood and in the lumen, the amount that entered
-  and left through each tag, the continuity amount and the balance residual
-  ([Transport](transport.md#in-a-run)); with cells the field's amount in the cells, in its
-  balance, and each stored species' amount in them (`cells.<state>.amount`,
-  [Cell models](cells.md)); with regions, MRI or CT per region (`all`, the whole grid, first)
-  the amounts and the mean concentrations in each compartment, the mean MRI signal and the mean
-  attenuation (`region.<r>.*`, [Observation](observation.md#region-curves)).
+- `totals/` holds the time courses at the curve times `totals/time` (every `voxel.curve_dt` and
+  `time.end`), each with its name in words (`long_name`): per field the amounts in the blood and,
+  with trees, in the lumen, the amount that entered and left through each tag, the continuity amount
+  and the balance residual ([Transport](transport.md#in-a-run)); with cells the field's amount in
+  the cells, in its balance, and each stored species' amount in them (`cells.<state>.amount`, [Cell
+  models](cells.md)); with regions, MRI or CT per region (`all`, the whole grid, first) the amounts
+  and the mean concentrations in each compartment, the mean MRI signal and the mean attenuation
+  (`region.<r>.*`, [Observation](observation.md#region-curves)).
 
 ## The record of a run
 

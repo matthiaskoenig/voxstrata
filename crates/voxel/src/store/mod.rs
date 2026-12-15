@@ -54,7 +54,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use contracts::{
-    ContractError, GridMeta, INPUTS_DIR, ImageInfo, ImageKind, MAX_TAGS, RuntimesRecord,
+    ContractError, GridMeta, INPUTS_DIR, ImageInfo, ImageKind, MAX_TAGS, Phase, RuntimesRecord,
     VoxelOptions, VoxelResultMeta,
 };
 use rayon::prelude::*;
@@ -195,12 +195,63 @@ impl OutputPlan {
 pub struct Total {
     /// The name, a node of the store (no `/`); `time` is the times of the others.
     pub name: String,
+    /// The name to show, in plain English, as the run means it (`ged in the extracellular
+    /// fluid` for the amount `ged.amount.blood` of an avascular box).
+    pub long_name: String,
     /// The units of the values.
     pub units: String,
     /// What the values are.
     pub description: String,
     /// The values, one per time.
     pub values: Vec<f64>,
+}
+
+/// What the totals of a run call the places they count, as the run's geometry means them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TotalWords {
+    /// Whether the blood phase is the extracellular fluid of an avascular box: its totals keep
+    /// the key `blood` and are worded `the extracellular fluid`.
+    pub extracellular: bool,
+    /// Whether each phase's fields have a lumen, the blood's and the bile's in that order: those
+    /// of the trees' pieces the transport carries (the trees mode); none with beads, for a
+    /// lobule and in an avascular box, whose totals then have no amount in the lumen.
+    pub lumen: [bool; 2],
+}
+
+impl TotalWords {
+    /// The phase `phase` in words, after `in the`: `blood`, `extracellular fluid` or `bile`.
+    pub fn phase(&self, phase: Phase) -> &'static str {
+        match phase {
+            Phase::Blood if self.extracellular => "extracellular fluid",
+            Phase::Blood => "blood",
+            Phase::Bile => "bile",
+        }
+    }
+
+    /// The tissue's share of the phase `phase` in words: `the tissue's blood`, `the
+    /// extracellular fluid` or `the tissue's bile`.
+    pub fn tissue(&self, phase: Phase) -> String {
+        match phase {
+            Phase::Blood if self.extracellular => "the extracellular fluid".into(),
+            _ => format!("the tissue's {}", self.phase(phase)),
+        }
+    }
+
+    /// Whether the fields of the phase `phase` have a lumen.
+    pub fn has_lumen(&self, phase: Phase) -> bool {
+        self.lumen[match phase {
+            Phase::Blood => 0,
+            Phase::Bile => 1,
+        }]
+    }
+}
+
+/// A tag's name in words (`B_root` as `B root`), as a total's long name has it.
+pub fn tag_words(tag: &str) -> String {
+    tag.split('_')
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The levels of one image, the arrays `<group>/<k>`.
@@ -784,7 +835,8 @@ impl Store {
     }
 
     /// Writes the time courses `totals`, one of them `time` (s) and each of the others a value
-    /// per time, as `totals/*`.
+    /// per time, as `totals/*`, each with the attributes `long_name`, `units` and
+    /// `description`.
     ///
     /// Errors: [`VoxelError::Store`] without a total `time`, for a total of another length than
     /// `time` or named twice or holding `/`, for totals written before, and where the store
@@ -828,7 +880,11 @@ impl Store {
         attributes.insert("names".into(), json!(names));
         self.group("/totals", attributes)?;
         for total in totals {
-            let attributes = json!({"units": total.units, "description": total.description});
+            let attributes = json!({
+                "long_name": total.long_name,
+                "units": total.units,
+                "description": total.description,
+            });
             let path = format!("/totals/{}", total.name);
             self.rows(&path, &[len as u64], &total.values, Some(attributes))?;
         }

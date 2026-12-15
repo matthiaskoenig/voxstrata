@@ -140,6 +140,8 @@ test.beforeAll(async () => {
       time: [0, 60, 120],
       series: { 'S.amount.blood': [0, 1, 1], 'S.inflow.bath': [0, 1, 1] },
       units: { 'S.amount.blood': 'mM um^3', 'S.inflow.bath': 'mM um^3' },
+      // as the engine names a bath's totals: its blood phase is the extracellular fluid
+      longNames: { 'S.amount.blood': 'S in the extracellular fluid' },
     },
   })
   // the values alike at every level (a gradient along x in um, the highest at x = 0): a moving

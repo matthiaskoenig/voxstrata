@@ -991,6 +991,66 @@ fn an_avascular_box_has_every_voxel_in_its_domain_and_no_tags() {
 }
 
 #[test]
+fn an_avascular_box_s_totals_name_its_extracellular_fluid_and_have_no_lumen() {
+    // A box of tissue has no vessels: its field's totals keep the key of the blood phase but
+    // name and describe the extracellular fluid it is, and it has no amount in a lumen, which
+    // would read 0 throughout; with a region, nor have the region's curves.
+    let scratch = avascular_dir("avascular-totals");
+    let dir = scratch.path();
+    let mut study = avascular_study(dir);
+    study["cells"] = Value::Null;
+    study["voxel"] =
+        json!({"regions": [{"id": "core", "min_um": [-3, 0, 6], "max_um": [3, 6, 12]}]});
+    study["time"] = json!({"dt":1,"end":1,"outputs":[0,1]});
+    let path = dir.join("study.json");
+    std::fs::write(&path, study.to_string()).unwrap();
+    let out = dir.join("run");
+    run(&path, &out, &RunOptions::new(DeviceChoice::Cpu, Some(1))).unwrap();
+    let store = out.join(RESULT_STORE);
+    let attributes = |name: &str| -> Value {
+        let path = store.join("totals").join(name).join("zarr.json");
+        serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap()["attributes"]
+            .clone()
+    };
+    let group: Value =
+        serde_json::from_slice(&std::fs::read(store.join("totals/zarr.json")).unwrap()).unwrap();
+    let names: Vec<&str> = (group["attributes"]["names"].as_array().unwrap().iter())
+        .map(|n| n.as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"ged.amount.blood"), "{names:?}");
+    assert!(names.contains(&"region.core.ged.mean.blood"), "{names:?}");
+    assert!(!names.iter().any(|n| n.contains("lumen")), "{names:?}");
+    let amount = attributes("ged.amount.blood");
+    assert_eq!(amount["long_name"], "ged in the extracellular fluid");
+    assert_eq!(
+        amount["description"],
+        "the amount of ged in the extracellular fluid"
+    );
+    let residual = attributes("ged.residual");
+    assert_eq!(residual["long_name"], "ged balance residual");
+    let words = residual["description"].as_str().unwrap();
+    assert!(
+        words.ends_with("the amount is that in the extracellular fluid"),
+        "{words}"
+    );
+    assert_eq!(
+        attributes("region.core.ged.mean.blood")["long_name"],
+        "ged mean in the extracellular fluid (core)"
+    );
+    assert_eq!(
+        attributes("ged.inflow.bath")["long_name"],
+        "ged in through bath"
+    );
+    for name in &names {
+        let text = attributes(name).to_string();
+        assert!(
+            !text.contains("blood") && !text.contains("lumen"),
+            "{name}: {text}"
+        );
+    }
+}
+
+#[test]
 fn avascular_bad_inputs_are_refused_before_the_run() {
     let scratch = avascular_dir("avascular-errors");
     let dir = scratch.path();

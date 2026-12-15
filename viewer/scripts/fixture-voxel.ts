@@ -21,6 +21,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import FileSystemStore from '@zarrita/storage/fs'
 import * as zarr from 'zarrita'
+import { totalLabel } from '../src/ui/totals'
 import type { ImageInfo, Provenance } from '../voxel/store/meta'
 
 export type Vec3 = [number, number, number]
@@ -87,8 +88,17 @@ export interface VoxelFixture {
    * (`inside`), a coarse voxel inside where a voxel of its block is, of `levels` levels.
    */
   domain?: { inside: (x: number, y: number, z: number) => boolean; levels: number }
-  /** `time` and the time courses by name, each with its units where `units` names them. */
-  totals?: { time: number[]; series: Record<string, number[]>; units?: Record<string, string> }
+  /**
+   * `time` and the time courses by name, each with its units where `units` names them and its
+   * name in words (`long_name`) as `longNames` names it, else as the engine words a total of the
+   * blood (`totalLabel`).
+   */
+  totals?: {
+    time: number[]
+    series: Record<string, number[]>
+    units?: Record<string, string>
+    longNames?: Record<string, string>
+  }
   /** The edge of a chunk (default 64). */
   chunk?: number
   /** The contract in the root's attributes (default `result/5`). */
@@ -465,7 +475,10 @@ async function writeTotals(root: Root, totals: NonNullable<VoxelFixture['totals'
       'float64',
       [n],
       Float64Array.from(totals.series[name] ?? []),
-      ...(totals.units?.[name] !== undefined ? [{ units: totals.units[name] }] : []),
+      {
+        long_name: totals.longNames?.[name] ?? totalLabel(name),
+        ...(totals.units?.[name] !== undefined ? { units: totals.units[name] } : {}),
+      },
     )
   }
 }

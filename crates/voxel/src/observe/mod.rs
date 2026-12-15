@@ -51,7 +51,7 @@ use crate::provenance::images::{
     self, Sourced, StudyKeys, cells_r1_source, contract_default, the_study, ziemian_2021,
 };
 use crate::reduce::{Accumulator, Neumaier};
-use crate::store::{OutputPlan, Total};
+use crate::store::{OutputPlan, Total, TotalWords, tag_words};
 use crate::transport::{PendingLevels, Transport};
 use crate::{Fractions, Grid, PerfusionProblem, VoxelError};
 
@@ -277,12 +277,110 @@ struct CellsOf {
     outputs: Vec<String>,
 }
 
-/// A time course of the curves: its name, units and description.
+/// A time course of the curves: its name, units and what it is of.
 #[derive(Debug, Clone)]
 struct Column {
     name: String,
     units: &'static str,
-    description: String,
+    of: ColumnOf,
+}
+
+/// What a time course of the curves is of, in the region `region`.
+#[derive(Debug, Clone)]
+enum ColumnOf {
+    /// The amount (`mean` false) or the mean concentration of the field `id` of `phase` in a
+    /// compartment.
+    Field {
+        region: String,
+        id: String,
+        phase: Phase,
+        place: Place,
+        mean: bool,
+    },
+    /// The mean MRI signal.
+    Mri { region: String },
+    /// The mean CT attenuation.
+    Ct { region: String },
+}
+
+/// A compartment a field's curve counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// The tissue's share of the field's phase.
+    Tissue,
+    /// The lumen of the phase's pieces lying in the region.
+    Lumen,
+    /// The hepatocytes.
+    Cells,
+}
+
+impl Column {
+    /// Its total of `values`, named and described as `words` say the run means its places
+    /// ([`TotalWords`]); `None` for a curve of a lumen the run has not.
+    fn total(&self, values: Vec<f64>, words: &TotalWords) -> Option<Total> {
+        let (long_name, description) = match &self.of {
+            ColumnOf::Field {
+                region,
+                id,
+                phase,
+                place,
+                mean,
+            } => {
+                if *place == Place::Lumen && !words.has_lumen(*phase) {
+                    return None;
+                }
+                let (short, of) = match (place, phase) {
+                    (Place::Tissue, _) => (words.phase(*phase).to_string(), words.tissue(*phase)),
+                    (Place::Lumen, Phase::Blood) => (
+                        "lumen".to_string(),
+                        "the lumen of the pieces of A, P and V lying in it".to_string(),
+                    ),
+                    (Place::Lumen, Phase::Bile) => (
+                        "lumen".to_string(),
+                        "the lumen of the pieces of B lying in it".to_string(),
+                    ),
+                    (Place::Cells, _) => (
+                        "cells".to_string(),
+                        "the hepatocytes (its law's species in cells.volumes.cells)".to_string(),
+                    ),
+                };
+                let at = tag_words(region);
+                if *mean {
+                    (
+                        format!("{id} mean in the {short} ({at})"),
+                        format!(
+                            "the mean concentration of {id} in {of} of the region {region}, its \
+                             amount over its volume (NaN without one)"
+                        ),
+                    )
+                } else {
+                    let long_name = match place {
+                        Place::Cells => format!("{id} held by the cells ({at})"),
+                        _ => format!("{id} in the {short} ({at})"),
+                    };
+                    (
+                        long_name,
+                        format!("the amount of {id} in {of} of the region {region}"),
+                    )
+                }
+            }
+            ColumnOf::Mri { region } => (
+                format!("MRI signal ({})", tag_words(region)),
+                format!("the mean MRI signal of the voxels of the region {region} with a signal"),
+            ),
+            ColumnOf::Ct { region } => (
+                format!("CT attenuation ({})", tag_words(region)),
+                format!("the mean CT attenuation of the voxels of the region {region} with one"),
+            ),
+        };
+        Some(Total {
+            name: self.name.clone(),
+            long_name,
+            units: self.units.into(),
+            description,
+            values,
+        })
+    }
 }
 
 /// The observation of a run ([`Observation::new`]), see the module documentation.
@@ -570,58 +668,51 @@ impl Observation {
     /// MRI signal and the mean attenuation.
     fn make_columns(&self) -> Vec<Column> {
         let mut columns = Vec::new();
-        let column = |name: String, units: &'static str, description: String| Column {
-            name,
-            units,
-            description,
-        };
         for r in self.regions.ids() {
             for field in &self.fields {
                 let id = &field.id;
-                let compartments: &[&str] = match (field.phase, field.cells.is_some()) {
-                    (Phase::Blood, true) => &["blood", "lumen", "cells"],
-                    (Phase::Blood, false) => &["blood", "lumen"],
-                    (Phase::Bile, _) => &["bile", "lumen"],
+                let places: &[(&str, Place)] = match (field.phase, field.cells.is_some()) {
+                    (Phase::Blood, true) => &[
+                        ("blood", Place::Tissue),
+                        ("lumen", Place::Lumen),
+                        ("cells", Place::Cells),
+                    ],
+                    (Phase::Blood, false) => &[("blood", Place::Tissue), ("lumen", Place::Lumen)],
+                    (Phase::Bile, _) => &[("bile", Place::Tissue), ("lumen", Place::Lumen)],
                 };
-                let of = |c: &str| match (c, field.phase) {
-                    ("blood", _) => "the tissue's blood",
-                    ("bile", _) => "the tissue's bile",
-                    ("lumen", Phase::Blood) => "the lumen of the pieces of A, P and V lying in it",
-                    ("lumen", Phase::Bile) => "the lumen of the pieces of B lying in it",
-                    _ => "the hepatocytes (its law's species in cells.volumes.cells)",
-                };
-                for c in compartments {
-                    columns.push(column(
-                        format!("region.{r}.{id}.amount.{c}"),
-                        "mM um^3",
-                        format!("the amount of {id} in {} of the region {r}", of(c)),
-                    ));
-                }
-                for c in compartments {
-                    columns.push(column(
-                        format!("region.{r}.{id}.mean.{c}"),
-                        "mM",
-                        format!(
-                            "the mean concentration of {id} in {} of the region {r}, its amount \
-                             over its volume (NaN without one)",
-                            of(c)
-                        ),
-                    ));
+                for (units, what, mean) in [("mM um^3", "amount", false), ("mM", "mean", true)] {
+                    for &(c, place) in places {
+                        columns.push(Column {
+                            name: format!("region.{r}.{id}.{what}.{c}"),
+                            units,
+                            of: ColumnOf::Field {
+                                region: r.to_string(),
+                                id: id.clone(),
+                                phase: field.phase,
+                                place,
+                                mean,
+                            },
+                        });
+                    }
                 }
             }
             if self.mri.is_some() {
-                columns.push(column(
-                    format!("region.{r}.mri"),
-                    "1",
-                    format!("the mean MRI signal of the voxels of the region {r} with a signal"),
-                ));
+                columns.push(Column {
+                    name: format!("region.{r}.mri"),
+                    units: "1",
+                    of: ColumnOf::Mri {
+                        region: r.to_string(),
+                    },
+                });
             }
             if self.ct.is_some() {
-                columns.push(column(
-                    format!("region.{r}.ct"),
-                    "HU",
-                    format!("the mean CT attenuation of the voxels of the region {r} with one"),
-                ));
+                columns.push(Column {
+                    name: format!("region.{r}.ct"),
+                    units: "HU",
+                    of: ColumnOf::Ct {
+                        region: r.to_string(),
+                    },
+                });
             }
         }
         columns
@@ -643,15 +734,12 @@ impl Observation {
     }
 
     /// The totals of the curves `curves`, the values of [`Snapshot::curves`] at each stop, a
-    /// time course per name of [`Observation::names`].
-    pub fn totals(&self, curves: &[Vec<f64>]) -> Vec<Total> {
+    /// time course per name of [`Observation::names`] but those of a lumen the run has not
+    /// (with beads, for a lobule, in an avascular box), each named and described as `words` say
+    /// the run means its places.
+    pub fn totals(&self, curves: &[Vec<f64>], words: &TotalWords) -> Vec<Total> {
         (self.columns.iter().enumerate())
-            .map(|(i, c)| Total {
-                name: c.name.clone(),
-                units: c.units.into(),
-                description: c.description.clone(),
-                values: curves.iter().map(|values| values[i]).collect(),
-            })
+            .filter_map(|(i, c)| c.total(curves.iter().map(|values| values[i]).collect(), words))
             .collect()
     }
 

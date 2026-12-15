@@ -492,8 +492,12 @@ async function readTotals(
         )
       }
       const a = array.attrs as Record<string, unknown>
+      if (typeof a.long_name !== 'string' || a.long_name === '') {
+        throw error(`totals/${name} has no long_name, its name in words`)
+      }
       return {
         name,
+        label: a.long_name,
         units: typeof a.units === 'string' ? a.units : '',
         description: typeof a.description === 'string' ? a.description : '',
         values,
