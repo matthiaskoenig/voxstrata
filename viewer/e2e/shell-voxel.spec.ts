@@ -1826,6 +1826,14 @@ test('flow_lines_and_arrows_are_drawn_from_the_store_s_velocity', async ({ page 
   // the speed's range from the velocity's components: |(3, 1, 0.5)| um/s down three decades
   await expect(legend).toHaveAttribute('data-hi', String(Math.hypot(3, 1, 0.5)))
   await expect(legend).toContainText(/Arrows one every \d+/)
+  // the speed's colours of a mesh's arrows (magma from 0.4): its slowest purple red (140, 41, 129), not near black
+  const ends = await legend.locator('canvas').evaluate((canvas: HTMLCanvasElement) => {
+    const data = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, 1).data ?? []
+    return [[...data.slice(0, 3)], [...data.slice(-4, -1)]]
+  })
+  const slowest = sampleColormap(colormaps.magma, 0.4).map(Math.round)
+  expect(colourGap(ends[0] ?? [], slowest)).toBeLessThanOrEqual(1)
+  expect(Math.max(...(ends[0] ?? []))).toBeGreaterThan(120)
   await expect(page.locator('.stage-notice', { hasText: 'perfusion' })).toHaveCount(0)
   // the flow lines off in the Lines bar: the URL says so (`0`, as `plines`), the arrows stay
   await page.getByRole('checkbox', { name: 'Flow lines' }).uncheck()

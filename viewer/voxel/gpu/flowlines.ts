@@ -2,7 +2,8 @@
 // through the atlas from seeds, both ways, each step a segment of a buffer drawn as lines coloured
 // by the speed. `trace` runs again where the seeds, the level or the bricks change; `draw` only
 // draws. The arrows (arrows.ts) share the shader and the drawing.
-import { colormaps, COLORMAP_SIZE, type ColormapName } from '../../src/gpu/colormap'
+import { COLORMAP_SIZE } from '../../src/gpu/colormap'
+import { SPEED_COLORMAP } from '../../src/gpu3d/arrows'
 import { PREMULTIPLIED } from '../../src/gpu/mesh-pass'
 import { ATLAS_WGSL, type Atlas, type PageTable } from './atlas'
 import { ISO_DEPTH, ISO_SAMPLES } from './iso-pass'
@@ -14,13 +15,12 @@ export type VelocityTables = [PageTable, PageTable, PageTable]
 /** The flow's uniform (flowlines.wgsl `Flow`). */
 export const FLOW_BYTES = 64
 
-/** The flow lines' and arrows' frame: the camera and the speed's colours. */
+/** The flow lines' and arrows' frame: the camera and the speed's range. */
 export interface FlowFrame {
   viewProj: Float32Array
-  /** The speed's range, um/s. */
+  /** The speed's range, um/s: its colours from the slowest to the fastest (`SPEED_COLORMAP`). */
   range: [number, number]
   log: boolean
-  colormap: ColormapName
   /** Their opacity, 0 to 1 (the arrows'); none: opaque. */
   opacity?: number
 }
@@ -96,7 +96,7 @@ export class SegmentDrawer {
   readonly #pipeline: GPURenderPipeline
   readonly #depthPipeline: GPURenderPipeline
   readonly #uniform: GPUBuffer
-  readonly #colormaps = new Map<ColormapName, GPUTexture>()
+  #speed: GPUTexture | undefined
 
   constructor(device: GPUDevice, format: GPUTextureFormat) {
     this.#device = device
@@ -137,24 +137,27 @@ export class SegmentDrawer {
     })
   }
 
-  #colormap(name: ColormapName): GPUTexture {
-    let texture = this.#colormaps.get(name)
-    if (!texture) {
-      texture = this.#device.createTexture({
-        label: `voxel flow colormap ${name}`,
+  /**
+   * The speed's colours (gpu3d/arrows.ts `SPEED_COLORMAP`: magma from 0.4, red, to 1, light
+   * yellow, as a mesh's arrows): the slowest flow is no near-black line on the dark theme.
+   */
+  #colormap(): GPUTexture {
+    this.#speed ??= (() => {
+      const texture = this.#device.createTexture({
+        label: 'voxel flow colours',
         size: [COLORMAP_SIZE, 1],
         format: 'rgba8unorm',
         usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
       })
       this.#device.queue.writeTexture(
         { texture },
-        colormaps[name] as Uint8Array<ArrayBuffer>,
+        SPEED_COLORMAP as Uint8Array<ArrayBuffer>,
         { bytesPerRow: COLORMAP_SIZE * 4 },
         [COLORMAP_SIZE, 1],
       )
-      this.#colormaps.set(name, texture)
-    }
-    return texture
+      return texture
+    })()
+    return this.#speed
   }
 
   /** Draws `count` vertices of `segments` (a line list) into `pass`. */
@@ -184,7 +187,7 @@ export class SegmentDrawer {
         entries: [
           { binding: 0, resource: { buffer: this.#uniform } },
           { binding: 1, resource: { buffer: segments } },
-          { binding: 2, resource: this.#colormap(frame.colormap).createView() },
+          { binding: 2, resource: this.#colormap().createView() },
         ],
       }),
     )
@@ -193,7 +196,7 @@ export class SegmentDrawer {
 
   destroy(): void {
     this.#uniform.destroy()
-    for (const t of this.#colormaps.values()) t.destroy()
+    this.#speed?.destroy()
   }
 }
 

@@ -990,7 +990,7 @@ export class VoxelEngine {
     const from = Math.max(...names.map((name) => isoLevel(meta, name, time, FLOW_BRICKS)))
     const level = this.#wholeLevel(tables, from)
     if (level === undefined) return
-    const frame = { viewProj, range: flow.range, log: true, colormap: 'magma' as const }
+    const frame = { viewProj, range: flow.range, log: true }
     if (flow.lines) {
       p.flowLines ??= new FlowLines(this.device, this.atlas, this.#format)
       const key = JSON.stringify([view.store, names, time, cutoff, level, view.axis, view.slicePos])

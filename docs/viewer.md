@@ -364,9 +364,9 @@ The layers over a panel, from the panel's menu and boxes:
 - **Flow**: the flow lines of the tissue's Darcy velocity (the store's `velocity_x`, `velocity_y`
   and `velocity_z`), traced on the GPU by RK4 through the bricks both ways from 16 x 16 seeds on the
   slice plane (the panel's axis and its plane, set in every view), until they leave the tissue;
-  coloured by the speed (log, `magma`). On a slice, **arrows** show the velocity's part in the
-  plane on a grid of 28 px, their length by the speed. A store written before the velocities were
-  stored turns the flow off and says so.
+  coloured by the speed (log, magma from 0.4). On a slice, **arrows** show the velocity's part in
+  the plane on a grid of 28 px, their length by the speed. A store written before the velocities
+  were stored turns the flow off and says so.
 - **Cut** in a volume or iso view: what lies before the panel's plane along its axis is cut away,
   so the inside shows; the panel's slider moves the plane.
 

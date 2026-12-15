@@ -88,8 +88,8 @@ export interface VoxelFlowLegendText {
 
 /**
  * The legend of the flow of a voxel panel (`voxel/render/engine.ts`, `flowlines.wgsl`): the lines
- * and the arrows coloured by the log of the speed over `range` (magma); an arrow 0.9 of the
- * spacing long times 0.25 + 0.75 of the speed's place in its plane on that log scale.
+ * and the arrows coloured by the log of the speed over `range` (magma from 0.4); an arrow 0.9 of
+ * the spacing long times 0.25 + 0.75 of the speed's place in its plane on that log scale.
  */
 export function voxelFlowLegend(flow: VoxelFlowDrawn): VoxelFlowLegendText {
   const [lo, hi] = flow.range

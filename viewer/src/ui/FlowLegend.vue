@@ -8,13 +8,13 @@
   velocity, their length of the speed in the plane, their colour of the whole speed). Without a
   scale (the speed 0 everywhere) it says there are none. `panel` names the panel it is of where
   the panels' arrows differ. A voxel panel's flow lines and arrows (`voxel`): the colour bar of
-  the speed (magma, on the log scale of its range), its ends and its middle, and the arrows' grid
+  the speed (magma from 0.4 to 1, on the log scale of its range), its ends and its middle, and the arrows' grid
   and length (flow-arrows.ts `voxelFlowLegend`).
 -->
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { ArrowScale } from '../flow/reference-speed'
-import { colormaps, COLORMAP_SIZE } from '../gpu/colormap'
+import { COLORMAP_SIZE } from '../gpu/colormap'
 import { SPEED_COLORMAP } from '../gpu3d/arrows'
 import { arrowLegend, voxelFlowLegend, type ArrowsWhere, type VoxelFlowDrawn } from './flow-arrows'
 import { displayUnits, formatQuantity } from './format'
@@ -64,11 +64,11 @@ watch(
   },
   { flush: 'post' },
 )
-// the voxel engine colours its flow by the whole of magma
+// the voxel engine colours its flow lines and arrows as a mesh's arrows (magma from 0.4)
 watch(
   voxelBar,
   (canvas) => {
-    paint(canvas, colormaps.magma)
+    paint(canvas, SPEED_COLORMAP)
   },
   { flush: 'post' },
 )
