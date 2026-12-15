@@ -38,6 +38,8 @@ const props = defineProps<{
   slideNote?: { short: string; full: string } | undefined
   /** Whether the view draws a perfusion: its lines, arrows and their opacity are shown. */
   flow?: boolean
+  /** Whether the pressure lines are offered: with a perfusion; a voxel store's with its pressure. */
+  pressure?: boolean
   /** The vessel trees of the view, their names and swatches (CSS): none, no controls of them. */
   trees?: { name: string; label: string; colour: string }[] | undefined
   /** A voxel store: no edges and no tissue opacity (they are a mesh's for now), no whole trees. */
@@ -52,7 +54,9 @@ const props = defineProps<{
   vesselLooks?: PanelChoice<{ style: VesselStyle; colour: VesselColour }>[] | undefined
 }>()
 /** The lines over the values the view offers: the edges, the tags, the perfusion's. */
-const hasLines = computed(() => !props.voxel || props.tagNames.length > 0 || props.flow)
+const hasLines = computed(
+  () => !props.voxel || props.tagNames.length > 0 || props.flow || props.pressure,
+)
 /** Each panel's control names its variable where there are several. */
 const several = (list: readonly unknown[] | undefined) => (list?.length ?? 0) > 1
 const hasSlide = computed(() => props.slideName !== undefined)
@@ -365,12 +369,12 @@ function toggleTag(name: string, on: boolean): void {
           <span class="swatch" :style="{ background: swatch(name) }"></span>
           <span>{{ readable(name) }}</span>
         </label>
+        <label v-if="pressure" class="check">
+          <input v-model="plines" name="pressure-lines" type="checkbox" />
+          <span class="swatch swatch-pressure"></span>
+          <span>Pressure lines</span>
+        </label>
         <template v-if="flow">
-          <label class="check">
-            <input v-model="plines" name="pressure-lines" type="checkbox" />
-            <span class="swatch swatch-pressure"></span>
-            <span>Pressure lines</span>
-          </label>
           <label class="check" :title="arrowsOff">
             <input v-model="arrows" name="flow-arrows" type="checkbox" :disabled="!!arrowsOff" />
             <span>Flow arrows</span>

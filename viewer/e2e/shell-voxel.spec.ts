@@ -1848,13 +1848,26 @@ test('pressure_lines_and_flow_on_one_slice_draw_both', async ({ page }) => {
 })
 
 test('a_store_without_velocities_turns_flow_off_with_a_note', async ({ page }) => {
-  // a run before the velocities were stored: no flow controls, a note of what the URL asked for,
-  // nothing traced
-  await open(page, '&arrows=1&flines=1&plines=1&time=0', 'field:ged@0', 'still.zarr')
-  for (const name of ['Pressure lines', 'Flow arrows', 'Flow lines']) {
+  // a run before the velocities were stored: its pressure lines as the voxel page drew them, no
+  // flow controls, a note of the flow the URL asked for, nothing traced
+  await open(page, '&plines=1&time=0', 'field:ged@0', 'still.zarr')
+  await expect(page.getByRole('checkbox', { name: 'Pressure lines' })).toBeChecked()
+  await expect
+    .poll(() => page.evaluate(() => window.voxelEngine?.residentImages() ?? []))
+    .toContain('pressure')
+  for (const name of ['Flow arrows', 'Flow lines']) {
     await expect(page.getByRole('checkbox', { name })).toHaveCount(0)
   }
-  await expect(page.locator('.stage-notice', { hasText: 'holds no perfusion' })).toHaveCount(1)
+  await expect(page.locator('.stage-notice')).toHaveCount(0)
+  // the host asks for the flow later: said then, the pressure not said to be missing
+  await page.evaluate(() => {
+    const element = document.querySelector('voxstrata-viewer')
+    element?.setAttribute('arrows', '1')
+    element?.setAttribute('flines', '1')
+  })
+  const said = page.locator('.stage-notice', { hasText: 'holds no velocity' })
+  await expect(said).toHaveCount(1)
+  await expect(said).not.toContainText('pressure')
   expect((await engineStats(page))?.flow).toBeUndefined()
 })
 

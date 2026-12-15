@@ -137,6 +137,7 @@ import { scaleOf } from './range'
 import { defaultTime } from '../../voxel/ui/ranges'
 import type { VoxelPick } from '../../voxel/gpu/pick-pass'
 import { treeMask } from '../../voxel/gpu/vessel-pass'
+import { VELOCITY_IMAGES } from '../../voxel/render/engine'
 import { probeAtNewTime, voxelPickTold, type Probe3d } from './probe3d'
 import VoxelView from './VoxelView.vue'
 import { vectorLayers, vectorsAt } from './voxel-flow'
@@ -303,7 +304,16 @@ const notice3d = ref<Record<string, readonly string[]>>({})
 const is3d = computed(() => view.value === '3d' && !!plane.value)
 
 /** The controls of the perfusion: of a result with one, in the 2D and the 3D view alike. */
-const flowShown = meshSource ? meshSource.flow !== undefined : source.caps.flow
+const flowShown = meshSource
+  ? meshSource.flow !== undefined
+  : VELOCITY_IMAGES.every((name) => source.layers().some((l) => l.key === `flow:${name}`))
+/**
+ * The pressure lines' control: of a result with a perfusion; of a voxel store with its pressure,
+ * also of a run before the velocities were stored.
+ */
+const pressureShown = meshSource
+  ? flowShown
+  : source.layers().some((l) => l.key === `flow:${PRESSURE_IMAGE}`)
 /** Reports a choice of the 3D view as the address holds it. */
 function report(name: Param3d, text: string): void {
   if (name === 'view') emit('view', text)
@@ -506,7 +516,7 @@ const panelKeys = () => selected.value.filter(hasPanel)
 // the perfusion over the view: its pressure lines and flow arrows, a voxel store's flow lines of
 // each panel (of a result with a perfusion; one without ignores them), the legend's key of them
 const { plines, arrows, aop, flines } = useFlowView(
-  () => (flowShown ? props : {}),
+  () => (flowShown || pressureShown ? props : {}),
   (name, text) => {
     report(name, text)
   },
@@ -637,10 +647,10 @@ const meshShell = meshSource
   : undefined
 /**
  * The pressure lines of a voxel store: about 12 round levels over its pressure's range
- * (pressure-levels.ts `niceLevels`), and their step; none without a perfusion.
+ * (pressure-levels.ts `niceLevels`), and their step; none without its pressure.
  */
 const voxelPressure = (() => {
-  const range = voxelSource?.caps.flow ? voxelSource.extent(`flow:${PRESSURE_IMAGE}`, 0) : undefined
+  const range = pressureShown ? voxelSource?.extent(`flow:${PRESSURE_IMAGE}`, 0) : undefined
   return range && range[1] > range[0] ? niceLevels(range[0], range[1], PRESSURE_LEVELS) : undefined
 })()
 /** The trees `vessels.shown` shows, a bit per tree of the store's. */
@@ -649,7 +659,7 @@ const shownMask = computed(() => treeMask(vessels.shown.value, vesselTrees))
 function voxelLinesOf(p: PanelModel): VoxelLines {
   const flowOn = flowShown && (flines.of(p.key) === '1' || arrows.value)
   return {
-    ...(flowShown && plines.value && voxelPressure ? { pressure: voxelPressure.levels } : {}),
+    ...(pressureShown && plines.value && voxelPressure ? { pressure: voxelPressure.levels } : {}),
     ...(flowOn
       ? { flow: { lines: flines.of(p.key) === '1', arrows: arrows.value, arrowOpacity: aop.value } }
       : {}),
@@ -1367,7 +1377,7 @@ const flowLegendsShown = computed(() => {
 const stageNotices = computed(() =>
   [
     ...Object.values(urlNotes.value),
-    noFlowNote,
+    noFlowNote.value,
     ...panelNotices.value,
     ...voxelNotices.value,
     voxelShell ? budget.note : '',
@@ -1375,16 +1385,24 @@ const stageNotices = computed(() =>
   ].filter(Boolean),
 )
 /**
- * What a voxel store without a perfusion (its pressure and velocity: a run before they were
- * stored) says where the URL asks for its pressure lines or flow: none are drawn, nor offered.
+ * What a voxel store without the velocity (a run before it was stored) says where the host asks
+ * for its flow, and one without its pressure where it asks for the pressure lines: none drawn,
+ * nor offered.
  */
-const noFlowNote =
-  voxelSource &&
-  !voxelSource.caps.flow &&
-  (props.plines === '1' || props.arrows === '1' || (props.flines ?? '').includes('1'))
-    ? 'The store holds no perfusion (its pressure and velocity; a run before they were stored): ' +
-      'no pressure lines or flow are drawn.'
-    : ''
+const noFlowNote = computed(() => {
+  if (!voxelSource) return ''
+  const flow = props.arrows === '1' || (props.flines ?? '').split(';').includes('1')
+  return [
+    !flowShown && flow
+      ? 'The store holds no velocity (a run before it was stored): no flow is drawn.'
+      : '',
+    !pressureShown && props.plines === '1'
+      ? 'The store holds no pressure: no pressure lines are drawn.'
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+})
 /**
  * What the voxel panels say of their pictures (held in part by the atlas at rest, a cut
  * iso-surface), each once, with the variables of the panels which say it when others do not.
@@ -1681,6 +1699,7 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
       :vectors="vectorOptions"
       :vector="selectedVector?.key ?? ''"
       @vectors="(value) => emit('vectors', value)"
+      :pressure="pressureShown"
       :trees="is3d ? treeChoices : []"
       :voxel="voxelSource !== undefined"
       :flow-lines="voxelFlowLines"

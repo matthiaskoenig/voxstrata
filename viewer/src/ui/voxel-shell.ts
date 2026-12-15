@@ -253,9 +253,11 @@ export function useVoxelShell(
   /** The flow each panel draws, by its id: a new record only where it changed. */
   const flows = shallowRef<ReadonlyMap<number, VoxelFlowDrawn>>(new Map())
   /** The flow's speed range: of the velocity's components, where the store has them. */
-  const speeds = source.caps.flow
+  const speeds = VELOCITY_IMAGES.every((name) => imageOf(source.meta, name))
     ? flowRange(VELOCITY_IMAGES.map((name) => source.extent(`flow:${name}`, 0)))
     : undefined
+  /** The store has the pressure, whose iso-lines the pressure lines are. */
+  const hasPressure = imageOf(source.meta, PRESSURE_IMAGE) !== undefined
   const box = gridBox(source.meta)
   const extinction = defaultExtinction(source.meta.grid)
   /** The plane of the slice view of a flat store: its one layer's middle. */
@@ -381,7 +383,7 @@ export function useVoxelShell(
     const drawn = options.lines(p)
     const is3d = view !== 'slice'
     const onPlane = view === 'slice' || view === 'faces'
-    const pressure = onPlane && source.caps.flow ? drawn.pressure : undefined
+    const pressure = onPlane && hasPressure ? drawn.pressure : undefined
     const flow = speeds ? drawn.flow : undefined
     const arrows = flow?.arrows === true && !is3d
     const vessels = is3d && source.caps.vessels ? drawn.vessels : undefined
