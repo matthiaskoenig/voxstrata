@@ -335,6 +335,40 @@ mod solver {
             })
         }
 
+        /// The parameter at index `k` in the kernel layout, for a local point.
+        pub fn parameter(&self, point: usize, k: usize) -> f64 {
+            self.parameters[point * self.n_parameters + k]
+        }
+
+        /// Evaluate assignment rules with the current extracellular concentrations.
+        /// After the second transport half-step these differ from the paths that
+        /// drove the cell advance. At t = 0 they may differ from the SBML defaults.
+        pub fn outputs_at(&mut self, values: &[[f64; 2]], out: &mut Vec<f64>) -> Result<()> {
+            self.poison.check()?;
+            crate::model::check_advance(
+                self.elements.len(),
+                self.drives.species.len(),
+                self.t,
+                self.t,
+                &[("path values", values.len())],
+            )?;
+            crate::model::check_path(values)?;
+            self.write_drives(self.t / self.time_unit_s, values);
+            self.outputs(out);
+            Ok(())
+        }
+
+        fn write_drives(&mut self, model_time: f64, path: &[[f64; 2]]) {
+            let (np, nb) = (self.n_parameters, self.drives.species.len());
+            let mut values = Vec::new();
+            for i in 0..self.elements.len() {
+                let p = &mut self.parameters[i * np..(i + 1) * np];
+                let cell = &path[i * nb..(i + 1) * nb];
+                self.drives
+                    .write(p, cell, model_time, self.time_unit_s, &mut values);
+            }
+        }
+
         /// The advance of every cell; a failure an error of the first element which failed.
         fn advance_local(
             &mut self,
@@ -344,11 +378,7 @@ mod solver {
             exchange: &mut [f64],
         ) -> Result<CellStats> {
             let n = self.elements.len();
-            let (ns, nb, np) = (
-                self.state_ids.len(),
-                self.drives.species.len(),
-                self.n_parameters,
-            );
+            let (ns, nb) = (self.state_ids.len(), self.drives.species.len());
             check_driven_advance(n, nb, t0, t1, path, exchange)?;
             let (m0, m1) = (t0 / self.time_unit_s, t1 / self.time_unit_s);
             // Every cell which has not failed starts at t0, with the step it ended the last
@@ -361,14 +391,9 @@ mod solver {
             }
             // The state of each cell with the accumulators at 0, the paths into the parameters.
             self.next.copy_from_slice(&self.states);
-            let mut values = Vec::new();
+            self.write_drives(m0, path);
             for i in 0..n {
-                let y = &mut self.next[i * ns..(i + 1) * ns];
-                let p = &mut self.parameters[i * np..(i + 1) * np];
-                let cell = &path[i * nb..(i + 1) * nb];
-                self.drives
-                    .write(p, cell, m0, self.time_unit_s, &mut values);
-                self.drives.reset(y);
+                self.drives.reset(&mut self.next[i * ns..(i + 1) * ns]);
             }
             self.counts.fill(0.0);
             let context = [m1, self.rtol, self.atol, H_MIN, f64::from(MAX_ATTEMPTS)];
