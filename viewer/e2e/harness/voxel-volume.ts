@@ -90,12 +90,6 @@ export interface VoxelVolumeHarness {
     clip?: { min: Vec3; max: Vec3 },
   ): Promise<{ picks: (VoxelPick | null)[]; corner: VoxelPick | null; eye: Vec3 }>
   /**
-   * A pointer swept over `pickIso`'s sphere through a `PickQueue`: 10 positions asked in one
-   * frame, then 10 more while that frame's pick is in flight. The most picks in flight at once,
-   * the picks run, those told (each with its position), the first frame's last position and the
-   * last one, and a pick at the last position alone.
-   */
-  /**
    * RGBA bytes of the cutaway of the grid of 128 x 64 x 64 voxels of 1 um of the linear field (row
    * 0 at y = 0 seen from above, at z = 0 seen from the side), cut by the plane z = `cut` with the
    * side `side` of it kept, coloured over the range 1 to 89 (viridis): seen from straight above
@@ -109,6 +103,12 @@ export interface VoxelVolumeHarness {
   }): Promise<number[]>
   /** RGBA bytes of the slice z = `z` of the cutaway's grid seen from straight above, as `faces`. */
   facesSlice(z: number): Promise<number[]>
+  /**
+   * A pointer swept over `pickIso`'s sphere through a `PickQueue`: 10 positions asked in one
+   * frame, then 10 more while that frame's pick is in flight. The most picks in flight at once,
+   * the picks run, those told (each with its position), the first frame's last position and the
+   * last one, and a pick at the last position alone.
+   */
   sweep(): Promise<{
     most: number
     runs: number
