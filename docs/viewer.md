@@ -216,13 +216,14 @@ grid's box, "no value" where the store holds none there (a vessel's lumen), "Off
 the grid. In the 3D view the probe reads the point the pointer picks ([The 3D view](#the-3d-view),
 Points: in the cutaway a point of its faces); in the iso mode only a surface (an iso-surface, a
 tube) gives one, and the probe asks to "Point at a surface". The other panels mark the probed
-point, as a mesh's do. A click pins a point of the grid as on a mesh ([What it shows](#what-it-shows),
-Pinned points): on the slice the point of its plane under the cursor, in the 3D view the point the
-click picks; a point beyond the grid's box is refused, "The pinned point is off the grid", and in
-the iso mode a click on no surface, which may well be over the grid between its surfaces, asks
-for one, "Click a surface to pin a point." Within the box every point is the grid's, also where
-the store holds no value (the probe says "no value" there). The list of the pinned points says
-where each is whole, wrapping between its coordinates where the column is narrow. The time courses
+point, as a mesh's do. A click pins a point of the grid as on a mesh
+([What it shows](#what-it-shows), Pinned points): on the slice the point of its plane under the
+cursor, in the 3D view the point the click picks; a point beyond the grid's box is refused, "The
+pinned point is off the grid", and in the iso mode a click on no surface, which may well be over
+the grid between its surfaces, asks for one, "Click a surface to pin a point." Within the box
+every point is the grid's, also where the store holds no value (the probe says "no value" there).
+The list of the pinned points says where each is whole, wrapping between its coordinates where
+the column is narrow. The time courses
 of the points are read from the store as the probe's values are, a brick per time and distinct
 brick of the points, none kept. Four times are read at once for all panels together, the times
 nearest the one shown first whichever panel they are of, so that every lane fills around the time

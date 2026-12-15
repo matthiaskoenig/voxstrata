@@ -75,8 +75,9 @@ export interface VoxelVolumeHarness {
    */
   pickTubes(at: Vec3[]): Promise<(VoxelPick | null)[]>
   /**
-   * Picks at the pixels of the points `at` (um) of the cutaway of `pickTubes`' grid and tubes, seen
-   * from straight above, the side below z = `cut` kept: its faces opaque, the tubes clipped by them.
+   * Picks at the pixels of the points `at` (um) of the cutaway of `pickTubes`' grid and tubes,
+   * seen from straight above, the side below z = `cut` kept: its faces opaque, the tubes clipped
+   * by them.
    */
   pickCutaway(at: Vec3[], cut: number): Promise<(VoxelPick | null)[]>
   /**

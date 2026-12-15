@@ -8,8 +8,8 @@
 // the ray is there. The cutaway's faces are that box's surface, opaque: a pixel picks where its
 // ray enters it (a `face`), unless a tube lies before it (or on it: a tube's cap on the cut); a
 // tube behind it, inside the box, is hidden. It runs on pointer moves only, never per frame,
-// outside the frames: no frame waits for it. `PickQueue` runs a pointer's picks one at a time, the latest position asked
-// winning.
+// outside the frames: no frame waits for it. `PickQueue` runs a pointer's picks one at a time,
+// the latest position asked winning.
 import { DEPTH_FORMAT, PICK_FORMAT, PICKED } from '../../src/gpu3d/surface-pass'
 import { warmTubes } from '../../src/gpu3d/tubes'
 import { eye, FOV_Y, project, unproject, type Orbit, type Vec3 } from '../../src/gpu3d/orbit'
