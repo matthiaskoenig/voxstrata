@@ -352,6 +352,29 @@ describe('voxel store', () => {
     expect(await store.vesselValues('mri', 0)).toBeUndefined()
   })
 
+  test('only_transport_fields_request_lumen_values', async () => {
+    await fixtureVoxel(join(dir, 'cells.zarr'), {
+      ...RECORDED,
+      fields: [
+        ...RECORDED.fields,
+        { name: 'cells.state', levels: 1, value, info: { ...GED_INFO, kind: 'cell_state' } },
+      ],
+    })
+    const requests: string[] = []
+    const store = await openVoxelStore(`${server.url}cells.zarr`, {
+      fetch: (request: Request) => {
+        requests.push(request.url)
+        return fetch(request)
+      },
+    })
+    requests.length = 0
+    expect(await store.vesselValues('cells.state', 0)).toBeUndefined()
+    expect(await store.vesselValues('mri', 0)).toBeUndefined()
+    expect(await store.vesselValues('pressure', 0)).toBeUndefined()
+    expect(requests).toEqual([])
+    expect(await store.vesselValues('ged', 0)).toEqual(new Float32Array([0, 0.1]))
+  })
+
   test('the_totals_read_over_their_own_times', async () => {
     const store = await openVoxelStore(url)
     const totals = await store.totals()
