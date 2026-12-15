@@ -2772,9 +2772,10 @@ test('a_budget_which_is_none_is_said_and_the_default_used', async ({ page }) => 
   }
 })
 
-test('the_tool_bar_offers_no_edges_or_tissue_opacity_of_a_voxel_store', async ({ page }) => {
+test('the_tool_bar_offers_its_voxels_edges_off_and_no_tissue_opacity', async ({ page }) => {
+  // a voxel store's edges are its voxels' (off at first); it has no tissue opacity
   await open(page)
-  await expect(page.getByRole('checkbox', { name: 'Edges' })).toHaveCount(0)
+  await expect(page.getByRole('checkbox', { name: 'Edges' })).not.toBeChecked()
   await expect(page.getByLabel('Tissue opacity')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Fit view' })).toBeVisible()
 })
