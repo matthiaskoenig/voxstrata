@@ -43,7 +43,7 @@ to the separate budgets; they are not a cap on the whole browser process.
 Open **Memory limits** to adjust the main WebAssembly, saved-result and GPU atlas
 budgets. Selecting 60³ automatically raises the main and result budgets to 1 GiB
 each. The default 28-day exclusive run saves about 742 MiB of arrays on that grid;
-longer runs may require fewer snapshots or a smaller grid. The 60³ option contains
+longer browser runs may require a shorter duration or a smaller grid. The 60³ option contains
 216,000 independent tissue patches and resolves the initial boundary more finely.
 
 Parallel cells require cross-origin isolation. The demo's folder-scoped service
@@ -82,6 +82,9 @@ fills the specified extent. Resistant patches occupy the central core and sensit
 patches form the surrounding shell in both cases. Geometry is independent of the
 random seed; that seed controls subsequent stochastic events. Boundaries remain
 voxelized, so finer grids represent curved edges more accurately.
+Each exclusive site is a representative tissue patch. Refinement changes its
+event volume, noise and the distance advanced by a division. Use the same grid
+for dose comparisons; spatial growth requires calibration at the chosen patch scale.
 
 Tumor shape anisotropy and transport anisotropy are separate settings. These controls
 change the initial shape. This example uses isotropic diffusion and homogeneous
@@ -160,6 +163,23 @@ Reproduce the reference after building the browser engine:
 node scripts/examples/hcc_exclusive_report.mjs testdata/studies/hcc_browser_exclusive /datam2/builds/hcc-exclusive-report
 uv run --no-project --with matplotlib python scripts/examples/hcc_exclusive_plot.py /datam2/builds/hcc-exclusive-report
 ```
+
+### 50 µm browser verification
+
+A complete 28-day exclusive run at 60³ (216,000 voxels) finished in **723.9 s**
+(12.1 min) on an Intel Core i7-12700, with eight workers out of 20 available logical
+CPUs. This single local measurement used seed 42, the one-hour event interval,
+4 nM convection and burden-preserving initialization. Simulator memory peaked at
+622.3 MiB; 30 saved frames occupied 741.6 MiB of arrays. Numerical simulation took
+721.8 s, with loading, setup and capture accounting for the rest. Final GPU rendering
+and ZIP creation are excluded. The serial 3D transport solve dominates after clearance.
+
+The run accepted 818 events and reduced viable tumor volume from 0.0809 to
+0.0270 mm³. Its final fluid and drug residuals were 3.662e-4 µm³ and
+-9.479e-7 mM µm³. Browser execution reported no errors.
+[Inputs, hardware, runtime and balance measurements](results/hcc-exclusive/benchmark-50um.json)
+are archived. To repeat this measurement, select 60³ and keep the remaining default
+settings, including eight CPU threads. Different hardware and browser loads affect runtime.
 
 ## Computation and reproducibility
 

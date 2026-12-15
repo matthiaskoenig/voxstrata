@@ -77,6 +77,10 @@ const timings = computed(() => {
     : []
 })
 const mib = (bytes: number) => (bytes / 1024 ** 2).toFixed(1)
+const outputRate = computed(() => {
+  const rate = state.written / (state.seconds || 1)
+  return rate.toFixed(rate > 0 && rate < 1 ? 3 : 1)
+})
 const localTime = (iso: string) => new Date(iso).toLocaleString()
 const changed = computed(() => state.written > 0 && submitted.value !== JSON.stringify(settings))
 function start() {
@@ -370,7 +374,7 @@ async function download() {
           <dt>Frames</dt>
           <dd>{{ state.written }} / {{ state.total }}</dd>
           <dt>Output rate</dt>
-          <dd>{{ (state.written / (state.seconds || 1)).toFixed(1) }} frames/s</dd>
+          <dd>{{ outputRate }} frames/s</dd>
           <dt>Result arrays</dt>
           <dd>{{ mib(state.bytes) }} MiB / {{ state.configured?.resources.resultMiB }} MiB</dd>
           <template v-if="state.configured">
