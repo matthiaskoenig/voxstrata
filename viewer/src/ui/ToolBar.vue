@@ -38,7 +38,7 @@ const props = defineProps<{
   slideNote?: { short: string; full: string } | undefined
   /** Whether the view draws a perfusion: its lines, arrows and their opacity are shown. */
   flow?: boolean
-  /** Whether the pressure lines are offered: with a perfusion; a voxel store's with its pressure. */
+  /** Whether the pressure lines are offered: with a perfusion; a voxel store's with pressure. */
   pressure?: boolean
   /** The vessel trees of the view, their names and swatches (CSS): none, no controls of them. */
   trees?: { name: string; label: string; colour: string }[] | undefined

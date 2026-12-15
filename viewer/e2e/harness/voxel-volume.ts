@@ -282,7 +282,9 @@ async function cutGrid(gpu: GPUDevice, shownAtlas: Atlas): Promise<PageTable> {
           data[(z * 64 + y) * 64 + x] = fields.linear([bx * 64 + x + 0.5, y + 0.5, z + 0.5])
         }
     // put as the engine puts a brick: through a staging buffer, flushed to its slot
-    if (!(await put(shownAtlas, made, 0, [bx, 0, 0], data))) throw new Error('the atlas is full')
+    if (!(await put(shownAtlas, made, 0, [bx, 0, 0], data))) {
+      throw new Error(`brick ${String(bx)} found no slot or no free staging buffer in the atlas`)
+    }
   }
   cutTable = made
   return made
