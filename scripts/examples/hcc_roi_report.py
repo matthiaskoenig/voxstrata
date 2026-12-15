@@ -19,6 +19,8 @@ from pathlib import Path
 
 import numpy as np
 import zarr
+from hcc_roi_summary import plot_summary
+from hcc_roi_totals import add_totals
 from hcc_tree_report import (
     CATEGORIES,
     FRACTIONS,
@@ -26,7 +28,6 @@ from hcc_tree_report import (
     SIDECARS,
     add_image,
     block_sum,
-    plot,
     replay,
     sha256,
 )
@@ -280,7 +281,7 @@ def enrich(root, run, summary):
     return rows
 
 
-def report(run, output, global_store):
+def report(run, output, global_store, delivery_csv=None):
     summary = json.loads((run / "roi-summary.json").read_text())
     source = zarr.open_group(global_store, mode="r")
     outer = source.attrs["voxstrata"]
@@ -321,7 +322,7 @@ def report(run, output, global_store):
         writer = csv.DictWriter(stream, fieldnames=rows[0], lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
-    plot(rows, output / "summary.png")
+    plot_summary(output / "timecourse.csv", output / "summary.png", delivery_csv)
     provenance = {
         "script_sha256": sha256(Path(__file__)),
         "shared_helper_sha256": sha256(Path(__file__).with_name("hcc_tree_report.py")),
@@ -342,6 +343,7 @@ def report(run, output, global_store):
         ),
     }
     (store / "hcc-roi.json").write_text(json.dumps(provenance, indent=2) + "\n")
+    add_totals(output)
     return rows
 
 
@@ -350,7 +352,8 @@ if __name__ == "__main__":
     parser.add_argument("run", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--global-store", type=Path, required=True)
+    parser.add_argument("--delivery-csv", type=Path)
     args = parser.parse_args()
     # Limit simultaneous shard encodes on large hosts. Never hold a time series in memory.
     with zarr.config.set({"async.concurrency": 4}):
-        report(args.run, args.output, args.global_store)
+        report(args.run, args.output, args.global_store, args.delivery_csv)

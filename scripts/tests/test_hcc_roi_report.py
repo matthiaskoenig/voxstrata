@@ -124,6 +124,14 @@ def test_replay_and_subsample(tmp_path):
     )
     assert rows[-1]["viable_mm3"] == pytest.approx(1.4 * 0.05**3)
     assert rows[-1]["blood_lenvatinib_nM"] == pytest.approx(2)
+    totals = root["totals"]
+    keys = ("viable", "sensitive", "resistant", "dead", "vacant", "retained")
+    assert totals.attrs["names"] == [f"region.ROI.{k}_volume" for k in keys]
+    for key in keys:
+        series = totals[f"region.ROI.{key}_volume"]
+        assert series.attrs["units"] == "mm^3"
+        assert series.chunks == (len(rows),)
+        np.testing.assert_equal(series[:], [r[key + "_mm3"] for r in rows])
     assert [r["events"] for r in rows] == [0, 1, 0]
     assert np.fromfile(run / "exclusive/0/cell_id.u32", dtype="<u4")[0] == 1
     (run / "exclusive/2/cell_id.u32").write_bytes(bytes(20))
@@ -232,3 +240,33 @@ def test_fraction_planes_use_exact_times_absolute_centres_and_lumen_mask(tmp_pat
     root["fields/cells.f_voxel_dead/0"][2, 1, 1, 2] = 0.4
     with pytest.raises(ValueError, match="Invalid exclusive fractions"):
         read_planes(root, 0.2)
+
+
+def test_exposure_distinguishes_sparse_roi_samples_from_whole_box():
+    import matplotlib.pyplot as plt
+    from hcc_roi_summary import exposure
+
+    roi = [
+        {"time_s": 0, "day": 0, "blood_lenvatinib_nM": 0},
+        {"time_s": 21600, "day": 0.25, "blood_lenvatinib_nM": 6},
+    ]
+    delivery = [
+        {"time_s": 1800 * i, "blood_mean_nM": 13 if i == 4 else 0} for i in range(13)
+    ]
+    fig, ax = plt.subplots()
+    try:
+        exposure(ax, roi, delivery)
+        box, samples = ax.lines
+        assert box.get_label() == "Whole box · every 30 min"
+        assert box.get_linestyle() == "-"
+        assert box.get_xdata()[4] == pytest.approx(2 / 24)
+        assert box.get_ydata()[4] == 13
+        assert samples.get_label() == "ROI · saved snapshots"
+        assert samples.get_linestyle() == "None"
+        assert samples.get_marker() == "o"
+        np.testing.assert_equal(samples.get_xdata(), [0, 0.25])
+        np.testing.assert_equal(samples.get_ydata(), [0, 6])
+        with pytest.raises(ValueError, match="half-hourly"):
+            exposure(ax, roi, delivery[::2])
+    finally:
+        plt.close(fig)
