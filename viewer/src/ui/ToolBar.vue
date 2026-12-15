@@ -382,7 +382,7 @@ function toggleTag(name: string, on: boolean): void {
           <span
             v-if="flowLines?.length"
             class="check-group"
-            role="group"
+            :role="several(flowLines) ? 'group' : undefined"
             :aria-label="several(flowLines) ? 'Flow lines' : undefined"
           >
             <span v-if="several(flowLines)" class="group-name">Flow lines</span>
@@ -858,7 +858,6 @@ function toggleTag(name: string, on: boolean): void {
 
 .look {
   padding: 0 2px 0 6px;
-  field-sizing: content;
 }
 
 /* a pressure line as the canvas draws it: white on a soft dark halo */

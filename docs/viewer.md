@@ -1127,37 +1127,37 @@ chunks load beside it). A page embeds it as the viewer's page does:
 ```
 
 Its attributes (and properties of the same names) are `result` and `slide`, URLs relative to the
-page, `budget`, the atlas of a voxel store in MiB (as `?budget=` takes it), `vars`, the
-variables shown (as `?vars=` takes them), `pins`, the pinned points (as `?pins=` takes them),
-`slice`, the slice of a 3D result (as `?slice=` takes it), `time`, the time shown (as `?time=`
-takes it), `view`, `mode`, `cam`, `clip`, `side` and `iso`, the 3D view, `plines`,
-`arrows` and `aop`, the perfusion drawn, `trees`, `vop` and `wtrees`, the vessel trees, `flines`,
-`vstyle` and `vcolour`, a voxel store's flow lines and vessels per panel (as the parameters of the
-same names take them), and `theme`; `live="<url>"`, the folder of the lobule demo's bundle, puts it in live mode, with
+page, `budget`, the atlas of a voxel store in MiB (as `?budget=` takes it), `vars`, the variables
+shown (as `?vars=` takes them), `pins`, the pinned points (as `?pins=` takes them), `slice`, the
+slice of a 3D result (as `?slice=` takes it), `time`, the time shown (as `?time=` takes it), `view`,
+`mode`, `cam`, `clip`, `side` and `iso`, the 3D view, `plines`, `arrows` and `aop`, the perfusion
+drawn, `trees`, `vop` and `wtrees`, the vessel trees, `flines`, `vstyle` and `vcolour`, a voxel
+store's flow lines and vessels per panel (as the parameters of the same names take them), and
+`theme`; `live="<url>"`, the folder of the lobule demo's bundle, puts it in live mode, with
 `workers`, the kernel workers at first. It fires `open`, with the URL in `detail[0]`, when a store
 is opened from its own form, `vars`, with the variables in `detail[0]`, when the user changes them
-(and once at first when `vars` names variables the store does not have), `pins`, with the points
-in `detail[0]` as `pins` takes them (empty: none), when the user pins or removes one (and once at
-first when points of `pins` are dropped), `slice`, with the slice in `detail[0]`, when the user
-moves it (and once at first when `slice` was beyond the mesh or no slice), and `time`, with the
-time in `detail[0]` as `time` takes it, when the user moves the time or pauses (and once at first
-when `time` was no output time: the one shown, or empty for none), and `view`, `mode`, `cam`,
-`clip`, `side`, `iso`, `plines`, `arrows`, `aop`, `trees`, `vop`, `wtrees`, `flines`, `vstyle`
-and `vcolour`, each with its value in `detail[0]` as its attribute takes it, when the user chooses
-the view, the mode, the clip or its side, moves the camera (`cam` empty: the default view), sets an
-iso level (`iso` also when the mode opening again sets levels to the default), switches the
-pressure lines or the flow arrows or sets the arrows' opacity, chooses the vessel trees or their
-opacity, or a voxel panel's flow lines or vessels; `cam` and `iso` empty also when another store opens (unless the page gives them with
-it); and once at first for a value it does not know (the one shown). Points, slices, times and
-views the page sets are shown without one.
-The element holds the viewer in an open shadow root: the page's styles do not reach it and its
-styles do not leave it, but for the colours, which it reads from the public tokens of sbmlsim-web
-(`--sbmlsim-bg`, `--sbmlsim-fg`, `--sbmlsim-accent` and the others of `viewer/src/theme.css`), so
-that a page which themes those themes the viewer too. It follows the page's `color-scheme`. It fills
-the height its page gives it; narrower than 720 px (its own width) it stacks the toolbar, the mesh,
-the slice bar of a 3D result, the time bar and the legend with the probe, and needs the height they
-take, so that a page leaves its height free there, as the viewer's page does. All panels of a viewer
-draw with one WebGPU device, which the viewers of a page share.
+(and once at first when `vars` names variables the store does not have), `pins`, with the points in
+`detail[0]` as `pins` takes them (empty: none), when the user pins or removes one (and once at first
+when points of `pins` are dropped), `slice`, with the slice in `detail[0]`, when the user moves it
+(and once at first when `slice` was beyond the mesh or no slice), and `time`, with the time in
+`detail[0]` as `time` takes it, when the user moves the time or pauses (and once at first when
+`time` was no output time: the one shown, or empty for none), and `view`, `mode`, `cam`, `clip`,
+`side`, `iso`, `plines`, `arrows`, `aop`, `trees`, `vop`, `wtrees`, `flines`, `vstyle` and
+`vcolour`, each with its value in `detail[0]` as its attribute takes it, when the user chooses the
+view, the mode, the clip or its side, moves the camera (`cam` empty: the default view), sets an iso
+level (`iso` also when the mode opening again sets levels to the default), switches the pressure
+lines or the flow arrows or sets the arrows' opacity, chooses the vessel trees or their opacity, or
+a voxel panel's flow lines or vessels; `cam` and `iso` empty also when another store opens (unless
+the page gives them with it); and once at first for a value it does not know (the one shown).
+Points, slices, times and views the page sets are shown without one. The element holds the viewer in
+an open shadow root: the page's styles do not reach it and its styles do not leave it, but for the
+colours, which it reads from the public tokens of sbmlsim-web (`--sbmlsim-bg`, `--sbmlsim-fg`,
+`--sbmlsim-accent` and the others of `viewer/src/theme.css`), so that a page which themes those
+themes the viewer too. It follows the page's `color-scheme`. It fills the height its page gives it;
+narrower than 720 px (its own width) it stacks the toolbar, the mesh, the slice bar of a 3D result,
+the time bar and the legend with the probe, and needs the height they take, so that a page leaves
+its height free there, as the viewer's page does. All panels of a viewer draw with one WebGPU
+device, which the viewers of a page share.
 
 ## Slides
 
