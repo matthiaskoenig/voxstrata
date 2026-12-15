@@ -18,7 +18,8 @@
 // (`turning_with_the_pointer_moving_keeps_16_ms`). The cutaway (`view=3d&mode=cutaway`: the faces
 // of the box the clip keeps, the tubes among them), the 3D view's default, has its first picture
 // gated as the volume's, and turns in a scene of four panels of its own
-// (`turning_the_cutaway_of_four_panels_keeps_16_ms`). The gates read the engine
+// (`turning_the_cutaway_of_four_panels_keeps_16_ms`); so do four volumes with the vessels at half
+// their opacity (`turning_see_through_tubes_of_four_panels_keeps_16_ms`). The gates read the engine
 // through the shell's test hook `window.voxelEngine` and move the view through the viewer
 // element's attributes, as a page embedding it does.
 import { existsSync } from 'node:fs'
@@ -784,52 +785,69 @@ for (const [name, store] of [
   ['200 um', STORE_200],
   ['100 um', STORE_100],
 ] as const) {
-  test(`turning_the_cutaway_of_four_panels_keeps_16_ms at ${name}`, async ({ baseURL }) => {
-    // the 3D scene's four panels in the cutaway: the faces of the box below the plane at
-    // mid-height, the tubes among them, turning a step a frame (its warm-up, then 90 frames)
-    test.skip(!existsSync(store), `no store at ${store}`)
-    test.setTimeout(600_000)
-    const server: Served = await serve(dirname(store))
-    const { browser, adapter, hardware } = await launchChromium(
-      `${baseURL ?? ''}/e2e/harness/slice.html`,
-    )
-    try {
-      const url = `${server.url}${store.split('/').at(-1) ?? ''}`
-      const grid = await gridOf(url)
-      const turning = scenes(grid).find((s) => s.name === '3D')
-      if (!turning) throw new Error('no 3D scene')
-      const scene = { ...turning, query: turning.query.replace('mode=volume', 'mode=cutaway') }
-      const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
-      const errors: string[] = []
-      page.on('pageerror', (error) => errors.push(String(error)))
-      await open(page, baseURL ?? '', url, scene)
-      await expect(page.getByLabel('3D mode')).toHaveValue('cutaway')
-      await until(page, 'loaded', 120_000)
-      await totalsShown(page)
-      const warmup = await turnFrames(page, 'until loaded')
-      const turned = await turnFrames(page, 90)
-      const tubes = await page.evaluate(() => window.voxelEngine?.stats()?.tubes ?? 0)
-      console.log(
-        [
-          `turning the cutaway, 4 panels (${name}; ${adapter ?? 'no adapter'}):`,
-          `${median(turned).toFixed(1)} ms (median of ${String(turned.length)} frames),`,
-          `warm-up p90 ${percentile(warmup, 0.9).toFixed(1)} ms of ${String(warmup.length)};`,
-          `${String(tubes)} tubes`,
-        ].join(' '),
+  // the 3D scene's four panels in the cutaway (the faces of the box below the plane at mid-height,
+  // the tubes among them), and as volumes with the tubes at half their opacity (their layer
+  // composited over the volume), turning a step a frame (its warm-up, then 90 frames)
+  for (const { gate, mode, extra, what } of [
+    {
+      gate: 'turning_the_cutaway_of_four_panels_keeps_16_ms',
+      mode: 'cutaway',
+      extra: '',
+      what: 'turning the cutaway, 4 panels',
+    },
+    {
+      gate: 'turning_see_through_tubes_of_four_panels_keeps_16_ms',
+      mode: 'volume',
+      extra: '&vop=0.5',
+      what: 'turning 4 volumes, tubes at 50 %',
+    },
+  ]) {
+    test(`${gate} at ${name}`, async ({ baseURL }) => {
+      test.skip(!existsSync(store), `no store at ${store}`)
+      test.setTimeout(600_000)
+      const server: Served = await serve(dirname(store))
+      const { browser, adapter, hardware } = await launchChromium(
+        `${baseURL ?? ''}/e2e/harness/slice.html`,
       )
-      if (hardware) {
-        expect
-          .soft(percentile(warmup, 0.9), "the cutaway's warm-up")
-          .toBeLessThan(TURN_WARMUP_P90_MS)
-        expect.soft(median(turned), 'turning the cutaway, 4 panels').toBeLessThan(TURN_MS)
+      try {
+        const url = `${server.url}${store.split('/').at(-1) ?? ''}`
+        const grid = await gridOf(url)
+        const turning = scenes(grid).find((s) => s.name === '3D')
+        if (!turning) throw new Error('no 3D scene')
+        const scene = {
+          ...turning,
+          query: `${turning.query.replace('mode=volume', `mode=${mode}`)}${extra}`,
+        }
+        const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+        const errors: string[] = []
+        page.on('pageerror', (error) => errors.push(String(error)))
+        await open(page, baseURL ?? '', url, scene)
+        await expect(page.getByLabel('3D mode')).toHaveValue(mode)
+        await until(page, 'loaded', 120_000)
+        await totalsShown(page)
+        const warmup = await turnFrames(page, 'until loaded')
+        const turned = await turnFrames(page, 90)
+        const tubes = await page.evaluate(() => window.voxelEngine?.stats()?.tubes ?? 0)
+        console.log(
+          [
+            `${what} (${name}; ${adapter ?? 'no adapter'}):`,
+            `${median(turned).toFixed(1)} ms (median of ${String(turned.length)} frames),`,
+            `warm-up p90 ${percentile(warmup, 0.9).toFixed(1)} ms of ${String(warmup.length)};`,
+            `${String(tubes)} tubes`,
+          ].join(' '),
+        )
+        if (hardware) {
+          expect.soft(percentile(warmup, 0.9), `${what}, warm-up`).toBeLessThan(TURN_WARMUP_P90_MS)
+          expect.soft(median(turned), what).toBeLessThan(TURN_MS)
+        }
+        expect(errors).toEqual([])
+        await page.close()
+      } finally {
+        await browser.close()
+        await server.close()
       }
-      expect(errors).toEqual([])
-      await page.close()
-    } finally {
-      await browser.close()
-      await server.close()
-    }
-  })
+    })
+  }
 }
 
 test('flow_lines_from_256_seeds_take_under_200_ms', async ({ baseURL }) => {
