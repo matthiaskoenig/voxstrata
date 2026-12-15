@@ -255,11 +255,22 @@ impl Scheduler {
         if integrals.len() != self.patches.len() {
             return Err("missing voxel hazard clocks");
         }
+        self.finish_tick_with(|i| integrals[i])
+    }
+
+    /// Read increments directly from the solver's arrays. Liver, vacancy
+    /// and lumen slots have no races and need no clock reads here.
+    pub fn finish_tick_with(
+        &mut self,
+        increments: impl Fn(usize) -> [f64; 6],
+    ) -> Result<(), &'static str> {
         let mut proposals = Vec::new();
-        for (i, &[s_birth, s_death, s_switch, r_birth, r_death, clear]) in
-            integrals.iter().enumerate()
-        {
-            let state = self.patches[i].state;
+        for (i, patch) in self.patches.iter().enumerate() {
+            let state = patch.state;
+            if matches!(state, Liver | Vacant) {
+                continue;
+            }
+            let [s_birth, s_death, s_switch, r_birth, r_death, clear] = increments(i);
             let (division, death, switch) = match state {
                 Sensitive => (s_birth, s_death, s_switch),
                 Resistant => (r_birth, r_death, 0.),

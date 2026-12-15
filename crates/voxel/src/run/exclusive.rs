@@ -32,7 +32,7 @@ pub(super) struct ExclusiveRun {
     scheduler: Scheduler,
     clocks: [usize; 6],
     previous: Vec<Vec<f64>>,
-    codes: Vec<u8>,
+    pub(super) codes: Vec<u8>,
     events: BufWriter<File>,
     dir: PathBuf,
 }
@@ -45,7 +45,7 @@ fn invalid(message: &str) -> VoxelError {
     VoxelError::Cells(format!("voxel.exclusive: {message}"))
 }
 
-fn clocks(model: &CellModel) -> Result<[usize; 6], VoxelError> {
+pub(super) fn clocks(model: &CellModel) -> Result<[usize; 6], VoxelError> {
     let mut indices = [0; 6];
     for (index, id) in indices.iter_mut().zip(CLOCKS) {
         *index = model
@@ -73,6 +73,19 @@ impl ExclusiveRun {
         // Cells::stored marks voxels without a tissue cell by NaN. Use the
         // actual transport layout so no lumen slot can acquire a patch.
         let tissue = previous[clocks[0]].iter().map(|x| !x.is_nan()).collect();
+        let run = Self::from_grid(options, grid, tissue, clocks, previous, out)?;
+        run.update(cells)?;
+        Ok(run)
+    }
+
+    pub(super) fn from_grid(
+        options: &ExclusiveOptions,
+        grid: Grid,
+        tissue: Vec<bool>,
+        clocks: [usize; 6],
+        previous: Vec<Vec<f64>>,
+        out: &Path,
+    ) -> Result<Self, VoxelError> {
         let scheduler = Scheduler::new(grid.dims, grid.voxel_um, tissue, options, grid.min_um)
             .map_err(invalid)?;
         let codes = scheduler
@@ -90,16 +103,14 @@ impl ExclusiveRun {
         fs::create_dir(&dir).map_err(store)?;
         let events = BufWriter::new(File::create_new(out.join("exclusive.jsonl")).map_err(store)?);
         fs::write(dir.join("version"), "exclusive/1\n").map_err(store)?;
-        let run = Self {
+        Ok(Self {
             scheduler,
             clocks,
             previous,
             codes,
             events,
             dir,
-        };
-        run.update(cells)?;
-        Ok(run)
+        })
     }
 
     fn update(&self, cells: &mut Cells) -> Result<(), VoxelError> {
@@ -113,24 +124,27 @@ impl ExclusiveRun {
     }
 
     pub(super) fn advance(&mut self, cells: &mut Cells, end: f64) -> Result<(), VoxelError> {
+        self.accept(cells.stored()?, end)?;
+        if !self.scheduler.events.is_empty() {
+            self.update(cells)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn accept(&mut self, next: Vec<Vec<f64>>, end: f64) -> Result<(), VoxelError> {
         let expected = (self.scheduler.tick + 1) as f64 * self.scheduler.step_s;
         if (end - expected).abs() > 1e-9 * self.scheduler.step_s {
             return Err(invalid("unaligned native event clock"));
         }
-        let next = cells.stored()?;
-        let increments: Vec<_> = (0..self.codes.len())
-            .map(|i| self.clocks.map(|k| next[k][i] - self.previous[k][i]))
-            .collect();
-        self.previous = next;
         self.scheduler.events.clear();
-        self.scheduler.finish_tick(&increments).map_err(invalid)?;
+        self.scheduler
+            .finish_tick_with(|i| self.clocks.map(|k| next[k][i] - self.previous[k][i]))
+            .map_err(invalid)?;
+        self.previous = next;
         for event in &self.scheduler.events {
             self.codes[event.target] = event.to;
             serde_json::to_writer(&mut self.events, event).map_err(store)?;
             self.events.write_all(b"\n").map_err(store)?;
-        }
-        if !self.scheduler.events.is_empty() {
-            self.update(cells)?;
         }
         Ok(())
     }
@@ -138,10 +152,21 @@ impl ExclusiveRun {
     /// The same x-fastest layout as the tissue fraction, integer lineage IDs
     /// preserved losslessly even above the exact range of f32 images.
     pub(super) fn snapshot(&mut self, index: usize) -> Result<(), VoxelError> {
+        self.snapshot_with_lineage(index, true)
+    }
+
+    pub(super) fn snapshot_with_lineage(
+        &mut self,
+        index: usize,
+        lineage: bool,
+    ) -> Result<(), VoxelError> {
         self.events.flush().map_err(store)?;
         let dir = self.dir.join(index.to_string());
         fs::create_dir(&dir).map_err(store)?;
         fs::write(dir.join("state.u8"), &self.codes).map_err(store)?;
+        if !lineage {
+            return Ok(());
+        }
         let patches = &self.scheduler.patches;
         let mut bytes = Vec::with_capacity(8 * patches.len());
         let mut write = |name: &str, value: fn(&voxel_core::exclusive::Patch) -> u32| {

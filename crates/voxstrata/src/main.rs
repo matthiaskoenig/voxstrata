@@ -60,6 +60,24 @@ enum Command {
         after_help = RUN_HELP
     )]
     Run(RunArgs),
+    /// Run one-way cellular response on a finer region of a vessel study.
+    RunRoi {
+        /// The roi/1 configuration file.
+        config: PathBuf,
+        /// Completed global result.zarr containing physical midpoint exposures.
+        #[arg(long)]
+        exposure: PathBuf,
+        /// A new or empty destination directory.
+        #[arg(long, required_unless_present = "check")]
+        out: Option<PathBuf>,
+        #[arg(long, value_enum, default_value = "auto")]
+        device: DeviceArg,
+        #[arg(long)]
+        threads: Option<NonZeroUsize>,
+        /// Validate inputs and memory requirements without allocating the response grid.
+        #[arg(long)]
+        check: bool,
+    },
     /// Write the mesh of a scene/1 and its quality.
     #[command(
         override_usage = "voxstrata mesh <SCENE> --out <DIR>",
@@ -300,6 +318,39 @@ fn main() -> ExitCode {
                 Ok(Engine::Voxel { map_at }) => voxel_command(&args, map_at),
                 Err(message) => {
                     eprintln!("error: {message}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Command::RunRoi {
+            config,
+            exposure,
+            out,
+            device,
+            threads,
+            check,
+        } => {
+            if petsc::launched_processes().unwrap_or(1) > 1 {
+                eprintln!("error: run-roi takes one process");
+                return ExitCode::FAILURE;
+            }
+            let mut options =
+                voxel::run::RunOptions::new(device.into(), threads.map(NonZeroUsize::get));
+            options.command = std::env::args_os()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            match voxel::run::roi::run(
+                &config,
+                &exposure,
+                out.as_deref().filter(|_| !check),
+                &options,
+            ) {
+                Ok(summary) => {
+                    println!("{summary}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("error: {error}");
                     ExitCode::FAILURE
                 }
             }

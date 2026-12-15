@@ -1107,13 +1107,13 @@ const RADIX_KEYS_PER_TILE: u64 = 16;
 /// saturating at `u64::MAX`. The pool rounds the sum of all its buffers up to its step, once,
 /// so a part is not rounded up to it alone: the run's check of all its parts at once
 /// ([`ensure_run_fits`]) rounds their sum.
-fn pool_bytes(buffers: &[u64]) -> u64 {
+pub(crate) fn pool_bytes(buffers: &[u64]) -> u64 {
     granule_bytes(buffers).max(POOL_CHUNK)
 }
 
 /// `bytes` rounded up to the pool's step ([`POOL_CHUNK`]), at least one step, saturating at
 /// `u64::MAX`.
-fn in_chunks(bytes: u64) -> u64 {
+pub(crate) fn in_chunks(bytes: u64) -> u64 {
     (bytes.checked_next_multiple_of(POOL_CHUNK))
         .unwrap_or(u64::MAX)
         .max(POOL_CHUNK)

@@ -27,6 +27,7 @@
 pub mod coupling;
 mod cpu;
 mod gpu;
+pub(crate) use gpu::driven::DrivenGpu;
 pub mod model;
 mod neighborhood;
 
@@ -571,7 +572,7 @@ pub(super) fn check_map<'a>(
 /// compartment, which it sizes.
 ///
 /// Errors: [`VoxelError::Contract`] naming the shares.
-fn check_shares(model: &CellModel, shares: PhaseShares) -> Result<(), VoxelError> {
+pub(crate) fn check_shares(model: &CellModel, shares: PhaseShares) -> Result<(), VoxelError> {
     let PhaseShares { blood, bile } = shares;
     if !(bile.is_finite() && (0.0..1.0).contains(&bile)) {
         return Err(invalid(format!(

@@ -3,6 +3,7 @@
 
 mod exclusive;
 pub mod output;
+pub mod roi;
 mod steps;
 mod transport;
 

@@ -622,6 +622,26 @@ pub struct Inflow {
 /// and without cells.
 pub const DEFAULT_CURVE_DT: f64 = 1.0;
 
+/// A one-way response grid driven by a separate result/5 blood field.
+/// The study scene is the global vessel geometry. Only the cellular grid
+/// uses these bounds and this voxel edge.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RoiSpec {
+    #[schemars(extend("const" = "roi/1"))]
+    pub version: String,
+    /// Relative to the configuration file.
+    pub study: std::path::PathBuf,
+    pub bounds_um: [[f64; 3]; 2],
+    #[schemars(extend("exclusiveMinimum" = 0))]
+    pub voxel_um: f64,
+    pub field: String,
+}
+
+pub fn schema_roi() -> serde_json::Value {
+    serde_json::to_value(schemars::schema_for!(RoiSpec)).expect("schema is JSON")
+}
+
 /// How patch clearance affects the transported phase.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
