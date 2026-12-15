@@ -33,7 +33,7 @@ test.afterEach(() => {
   expect(errors).toEqual([])
 })
 
-async function open(page: Page, field: 'linear' | 'decades' = 'linear'): Promise<void> {
+async function open(page: Page, field: 'linear' | 'decades' | 'holed' = 'linear'): Promise<void> {
   await page.goto('/e2e/harness/voxel-slice.html')
   await page.waitForFunction(() => 'slice' in window)
   await page.evaluate((f) => window.slice.init(f), field)
@@ -249,10 +249,59 @@ test('voxel_edges_are_drawn_at_the_level_drawn', async ({ page }) => {
   // level 1 alone: its voxels of 2 um, 16 px at 8 px per um, their edges every 16 px
   await page.evaluate(() => window.slice.upload(1, [0, 0, 0]))
   expectEdges(await zoomed(page, 8), 16, 8)
-  // level 0 drawn: the 1 um grid at 8 px a voxel, its edges every 8 px
+  // level 0 drawn: the 1 um grid at 8 px a voxel, its edges every 8 px; at 4 px a voxel, the
+  // least width drawn, every 4 px
   await page.evaluate(() => window.slice.upload(0, [0, 0, 0]))
   await page.evaluate(() => window.slice.upload(0, [1, 0, 0]))
   expectEdges(await zoomed(page, 8), 8, 8)
+  expectEdges(await zoomed(page, 4), 4, 4)
+})
+
+test('voxel_edges_against_no_value_lie_on_the_valued_side', async ({ page }) => {
+  // the 1 um grid at 6.3 px a voxel (its borders anywhere within a pixel), with no value from
+  // x = 62 to 64 um: every border has exactly one edge pixel on a pixel with a value, those against
+  // the hole too (where the pixel over the border has its centre in the hole, the one beside it on
+  // the valued side), and the hole none
+  await open(page, 'holed')
+  await page.evaluate(() => window.slice.upload(0, [0, 0, 0]))
+  await page.evaluate(() => window.slice.upload(0, [1, 0, 0]))
+  const pxPerUm = 6.3
+  const { plain, edged } = await zoomed(page, pxPerUm)
+  const kind = edgesOf(plain, edged)
+  const valued = (j: number, c: number) => plain[4 * ((63 - j) * 64 + c) + 3] === 255
+  // the screen position of x (or y) um, px from the picture's left (top)
+  const at = (um: number, centre: number) => 32 + (um - centre) * pxPerUm
+  const offBorder = (j: number) => {
+    const y = 32 + (j + 0.5 - 32) / pxPerUm
+    return Math.abs(y - Math.round(y)) * pxPerUm >= 1.5
+  }
+  let rows = 0
+  for (let j = 0; j < 64; j++) {
+    if (!offBorder(j)) continue
+    rows++
+    for (let c = 0; c < 64; c++) {
+      const where = `pixel ${String(c)}, ${String(j)}`
+      expect(kind[j]?.[c], where).not.toBe('other')
+      if (!valued(j, c)) expect(edged[4 * ((63 - j) * 64 + c) + 3], where).toBe(0)
+    }
+    // the borders with a voxel with a value on a side (not x = 63, inside the hole)
+    for (const x of [59, 60, 61, 62, 64, 65, 66, 67, 68, 69]) {
+      const b = at(x, 64)
+      const near = [Math.floor(b - 1), Math.floor(b), Math.floor(b + 1)].filter(
+        (c) => c >= 0 && c < 64 && Math.abs(c + 0.5 - b) < 1 && valued(j, c),
+      )
+      const drawn = near.filter((c) => kind[j]?.[c] === 'edge')
+      expect(drawn, `border x ${String(x)} in row ${String(j)}`).toHaveLength(1)
+    }
+    // away from every border: the value's colour
+    for (let c = 0; c < 64; c++) {
+      const x = 64 + (c + 0.5 - 32) / pxPerUm
+      if (Math.abs(x - Math.round(x)) * pxPerUm >= 1) {
+        expect(kind[j]?.[c], `pixel ${String(c)}, ${String(j)}`).toBe('same')
+      }
+    }
+  }
+  expect(rows).toBeGreaterThan(20)
 })
 
 test('voxel_edges_are_hidden_below_4_px', async ({ page }) => {
@@ -269,6 +318,36 @@ test('voxel_edges_are_hidden_below_4_px', async ({ page }) => {
   for (const pxPerUm of [2, 3, 2.5]) {
     const { plain, edged } = await zoomed(page, pxPerUm)
     expect(edged, `${String(pxPerUm)} px a voxel`).toEqual(plain)
+  }
+})
+
+test('pressure_lines_stop_where_the_field_falls_back_to_the_nearest_voxel', async ({ page }) => {
+  // the lines of the field with no value from x = 62 to 64 um, at 2 px per um: beside the hole
+  // (x 61.5 to 62 and 64 to 64.5 um, the pixels 123 and 128) the sample is its nearest voxel's,
+  // a step at each voxel's border, not the field: no line there (before, short dashes along the
+  // voxels' borders), and the lines elsewhere as before
+  await open(page, 'holed')
+  await page.evaluate(() => window.slice.upload(0, [0, 0, 0]))
+  await page.evaluate(() => window.slice.upload(0, [1, 0, 0]))
+  const levels = [34, 36, 38, 40, 42, 44, 46, 48]
+  const alpha = await page.evaluate(
+    (levels) => window.slice.lines({ axis: 2, positionUm: 3.5, width: 256, height: 128, levels }),
+    levels,
+  )
+  for (let r = 0; r < 128; r++)
+    for (const x of [123, 128]) {
+      expect(alpha[r * 256 + x], `pixel ${String(x)}, row ${String(r)}`).toBe(0)
+    }
+  // each level's line elsewhere, away from the hole
+  for (const level of levels) {
+    let hits = 0
+    for (let r = 0; r < 128; r++)
+      for (let x = 0; x < 256; x++) {
+        if (x > 118 && x < 133) continue
+        const v = linear([(x + 0.5) / 2, (127 - r + 0.5) / 2, 3.5])
+        if ((alpha[r * 256 + x] ?? 0) > 128 && Math.abs(v - level) < 0.5) hits++
+      }
+    expect(hits, `level ${String(level)}`).toBeGreaterThan(20)
   }
 })
 

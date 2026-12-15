@@ -94,7 +94,7 @@ fn fs(in: Out) -> @location(0) vec4f {
   if (slice.edges == 1u) {
     let uv = inPlane();
     colour = withVoxelEdges(
-      colour, p, dpx, dpy, uv.x, uv.y, s.y, slice.edgeColour, slice.edgeMinPx,
+      colour, p, dpx, dpy, uv.x, uv.y, s.y, slice.edgeColour, slice.edgeMinPx, false,
     );
   }
   return vec4f(colour, 1.0);
@@ -110,7 +110,8 @@ fn fsLines(in: Out) -> @location(0) vec4f {
   if (slice.axis == 0u) { p.x = slice.position; }
   else if (slice.axis == 1u) { p.y = slice.position; }
   else { p.z = slice.position; }
-  let c = lineColour(sampleVoxel(p).x);
+  let s = sampleAtlas(p);
+  let c = lineColour(s.x, s.z);
   if (!(c.a > 0.0)) {
     discard;
   }

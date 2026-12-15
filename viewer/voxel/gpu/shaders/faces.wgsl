@@ -147,90 +147,91 @@ fn fs(in: Out) -> @location(0) vec4f {
   if (faces.edges == 1u) {
     let u = (in.axis + 1u) % 3u;
     let v = (in.axis + 2u) % 3u;
-    colour = withVoxelEdges(colour, p, dpx, dpy, u, v, s.y, faces.edgeColour, faces.edgeMinPx);
+    colour = withVoxelEdges(
+      colour, p, dpx, dpy, u, v, s.y, faces.edgeColour, faces.edgeMinPx, true,
+    );
   }
   return vec4f(colour, 1.0);
 }
 
 @fragment
 fn fsLines(in: Out) -> @location(0) vec4f {
-  let c = lineColour(sampleVoxel(onFace(in)).x);
+  let s = sampleAtlas(onFace(in));
+  let c = lineColour(s.x, s.z);
   if (!(c.a > 0.0)) {
     discard;
   }
   return c;
 }
 
-// The most voxels a lumen's floor is looked for along a ray: past them, the floor is where it
+// The most cells a lumen's floor is looked for in along a ray: past them, the floor is where it
 // stopped.
-const LUMEN_STEPS: u32 = 512u;
+const LUMEN_STEPS: u32 = 256u;
 
-// The value of voxel `iv` of level `L` from the finest level from `L` up which holds its brick (in
-// a coarser one, the voxel which holds it): x the value (NaN where the store holds none), y 0
-// where no level holds its brick yet, else 1.
-fn heldVoxel(L: u32, iv: vec3i) -> vec2f {
-  for (var l = L; l < vtab.levels; l++) {
+// The largest cell holding `x` (um) whose voxels all draw nothing, from the coarsest level down to
+// `L`: an absent brick, or a voxel without a value (a coarser level has no value only where none
+// of its finer voxels has, the means the store writes); else the voxel of level `L`. Its low
+// corner (xyz, um) and its edge (w, um).
+fn emptyCell(x: vec3f, L: u32) -> vec4f {
+  for (var i = 0u; i < vtab.levels - L; i++) {
+    let l = vtab.levels - 1u - i;
     let d = vtab.dims[l];
-    let c = clamp(iv >> vec3u(l - L), vec3i(0), vec3i(d.xyz) - vec3i(1));
+    let size = vtab.voxelUm * f32(1u << l);
+    let c = clamp(vec3i(floor((x - vtab.minUm) / size)), vec3i(0), vec3i(d.xyz) - vec3i(1));
     let b = vec3u(c) / BRICK;
     let nb = (d.xyz + vec3u(BRICK - 1u)) / BRICK;
     let entry = pages[d.w + b.x + nb.x * (b.y + nb.y * b.z)];
     if (entry == ABSENT) {
-      return vec2f(nanValue(), 1.0);
+      let brick = size * f32(BRICK);
+      return vec4f(vtab.minUm + vec3f(b) * brick, brick);
     }
-    if (entry != NOT_RESIDENT) {
-      return vec2f(texel(slotOrigin(entry), c - vec3i(b * BRICK)), 1.0);
+    if (entry != NOT_RESIDENT && isNan(texel(slotOrigin(entry), c - vec3i(b * BRICK)))) {
+      return vec4f(vtab.minUm + vec3f(c) * size, size);
     }
   }
-  return vec2f(nanValue(), 0.0);
+  let h = vtab.voxelUm * f32(1u << L);
+  return vec4f(vtab.minUm + floor((x - vtab.minUm) / h) * h, h);
 }
 
 // The floor of the lumen under `p` (um, a point of a face without a value) as the eye sees it: the
 // first point along the eye's ray through `p` in a voxel of level `L` with a value (or of which no
-// level is held yet), voxel by voxel; else where the ray leaves the box drawn, or where the march
-// stopped. At least a quarter of a voxel behind the face, so that a tube's cap on the face (as
-// near as the face) is drawn over it.
+// level is held yet), the voxel just past the face first; else where the ray leaves the box drawn,
+// or where the march stopped. Empty space is crossed a cell at a time, the largest about the ray
+// (`emptyCell`: whole coarse voxels and absent bricks in one step). At least a quarter of a voxel
+// behind the face, so that a tube's cap on the face (as near as the face) is drawn over it.
 fn lumenFloor(p: vec3f, L: u32) -> vec3f {
   let d = normalize(p - faces.eye);
   let lo = max(faces.lo, faces.gridLo);
   let hi = min(faces.hi, faces.gridHi);
   let h = vtab.voxelUm * f32(1u << L);
-  // in voxels of the level, from the grid's low corner; the voxel just past the face
-  let q = (p - vtab.minUm) / h;
-  var iv = vec3i(floor(q + d * 1e-3));
-  // along the ray (um): to the next border of a voxel on each axis, and between two
-  var next = vec3f(1e30);
-  var across = vec3f(1e30);
   var exit = 1e30;
   for (var a = 0u; a < 3u; a++) {
     if (abs(d[a]) > 1e-6) {
-      let border = select(f32(iv[a]), f32(iv[a] + 1), d[a] > 0.0);
-      next[a] = (border - q[a]) * h / d[a];
-      across[a] = h / abs(d[a]);
       exit = min(exit, (select(lo[a], hi[a], d[a] > 0.0) - p[a]) / d[a]);
     }
   }
-  let step = vec3i(sign(d));
   let least = 0.25 * h;
+  // a step into the next cell past a border, along the ray (um)
+  let nudge = 1e-3 * h;
   var t = 0.0;
   for (var k = 0u; k < LUMEN_STEPS; k++) {
-    var a = 0u;
-    if (next.y < next[a]) {
-      a = 1u;
-    }
-    if (next.z < next[a]) {
-      a = 2u;
-    }
-    t = next[a];
     if (t >= exit) {
       return p + d * max(exit, least);
     }
-    iv[a] += step[a];
-    next[a] += across[a];
-    let held = heldVoxel(L, iv);
+    let x = p + d * (t + nudge);
+    let held = heldVoxel(L, vec3i(floor((x - vtab.minUm) / h)));
     if (held.y == 0.0 || !isNan(held.x)) {
       return p + d * max(t, least);
     }
+    // past the empty cell about `x`: where the ray leaves it
+    let cell = emptyCell(x, L);
+    var out = 1e30;
+    for (var a = 0u; a < 3u; a++) {
+      if (abs(d[a]) > 1e-6) {
+        out = min(out, (select(cell[a], cell[a] + cell.w, d[a] > 0.0) - p[a]) / d[a]);
+      }
+    }
+    t = max(out, t + nudge);
   }
   return p + d * max(t, least);
 }

@@ -50,11 +50,13 @@ export function linesUniform(
 }
 
 /**
- * The lines' uniform at `@group(0) @binding(2)` and `lineColour(v)`: the colour (non-premultiplied
- * RGBA) of a pixel of value `v` (called in uniform control flow: it takes `fwidth(v)`), its core
- * over its halo, each where the value lies within half its width (in pixels, by the value's
- * screen-space change) of a level, antialiased over one pixel; alpha 0 away from every level and
- * where `v` is NaN.
+ * The lines' uniform at `@group(0) @binding(2)` and `lineColour(v, exact)`: the colour
+ * (non-premultiplied RGBA) of a pixel of value `v` (called in uniform control flow: it takes
+ * `fwidth(v)`), its core over its halo, each where the value lies within half its width (in
+ * pixels, by the value's screen-space change) of a level, antialiased over one pixel; alpha 0 away
+ * from every level, where `v` is NaN, and where `v` is not the field's between voxels (`exact` 0,
+ * atlas.wgsl `sampleAtlas`: the nearest voxel's beside a voxel without a value, a step at each
+ * voxel's border whose change is no gradient), there or at a pixel beside it.
  */
 export const LINES_WGSL = /* wgsl */ `
 struct Lines {
@@ -69,9 +71,11 @@ struct Lines {
 
 @group(0) @binding(2) var<uniform> lines: Lines;
 
-fn lineColour(v: f32) -> vec4f {
-  // the value's change per pixel, in uniform control flow before any branch
+fn lineColour(v: f32, exact: f32) -> vec4f {
+  // the value's change per pixel, and whether the samples about the pixel are all the field's, in
+  // uniform control flow before any branch
   let w = fwidth(v);
+  let steps = fwidth(exact) > 0.0 || exact < 0.5;
   var d = 3.4e38;
   for (var k = 0u; k < min(lines.count, 32u); k++) {
     d = min(d, abs(v - lines.levels[k / 4u][k % 4u]));
@@ -81,7 +85,7 @@ fn lineColour(v: f32) -> vec4f {
   let core = lines.colour.a * clamp(0.5 * lines.widthPx + 0.5 - px, 0.0, 1.0);
   let around = lines.halo.a * clamp(0.5 * lines.haloPx + 0.5 - px, 0.0, 1.0);
   let a = core + around * (1.0 - core);
-  if (!(a > 0.0) || isNan(v)) {
+  if (!(a > 0.0) || isNan(v) || steps) {
     return vec4f(0.0);
   }
   return vec4f((lines.colour.rgb * core + lines.halo.rgb * around * (1.0 - core)) / a, a);

@@ -303,6 +303,36 @@ test.beforeAll(async () => {
       ),
     },
   })
+  // a lumen above the plane z = 160 um only (z 160 to 200 um, y 200 to 300 um, x from 150 um),
+  // tissue below it, and in the tissue's first voxel under the plane a thin vessel of tree A
+  // (z = 155 um): a cut at z = 160 lies on the voxels' border, its face samples the lumen above it
+  const rim = fixture(small)
+  await fixtureVoxel(join(dir, 'rim.zarr'), {
+    ...rim,
+    fields: rim.fields.map((f) =>
+      f.name === 'ged'
+        ? {
+            ...f,
+            value: (level: number, t: number, x: number, y: number, z: number) => {
+              const size = VOXEL_UM * 2 ** level
+              const at = (i: number) => (i + 0.5) * size
+              const lumen = at(x) >= 150 && at(y) >= 200 && at(y) < 300 && at(z) >= 160
+              return lumen && at(z) < 200 ? NaN : value(level, t, x, y, z)
+            },
+          }
+        : f,
+    ),
+    vessels: {
+      start: [150, 250, 155],
+      end: [800, 250, 155],
+      radius: [2],
+      tree: [0],
+      trees: ['A', 'P', 'V', 'B'],
+      values: Object.fromEntries(
+        ['ged', 'ged_bile', 'cells.ged', 'mri'].map((name) => [name, () => 1e9]),
+      ),
+    },
+  })
   // the same vessels over a field the store holds no chunk of: nothing but the tubes
   const empty = fixture(small)
   await fixtureVoxel(join(dir, 'tubes-only.zarr'), {
@@ -1680,9 +1710,17 @@ const colourGap = (a: number[], b: number[]): number =>
  * Whether the border between two voxels at `a` and `b` (um, the points on either side of it nearest
  * it, on the screen across it) is drawn as an edge in `edged`, against `plain` without edges: of
  * the pixels between them, one has the edge colour (style.ts `EDGE_STYLE`) over its colour, the
- * others are the same.
+ * others are the same; `antialiased` (the cutaway's faces): the edge colour's ink over them adds
+ * up to one pixel's, within a quarter.
  */
-async function edgeBetween(page: Page, plain: PNG, edged: PNG, a: Vec3, b: Vec3): Promise<string> {
+async function edgeBetween(
+  page: Page,
+  plain: PNG,
+  edged: PNG,
+  a: Vec3,
+  b: Vec3,
+  antialiased = false,
+): Promise<string> {
   const [p, q] = [await canvasPoint(page, a), await canvasPoint(page, b)]
   const [r, g, bl, alpha] = EDGE_STYLE.colour
   const ink = [r, g, bl].map((c) => 255 * c * alpha)
@@ -1708,6 +1746,16 @@ async function edgeBetween(page: Page, plain: PNG, edged: PNG, a: Vec3, b: Vec3)
   }
   const edges = kinds.filter((k) => k === 'edge').length
   if (kinds.every((k) => k === 'same')) return 'none'
+  if (antialiased) {
+    // the share of the edge colour's ink on each pixel, from its green (the field's colours have
+    // green), added up
+    let share = 0
+    for (const at of [...seen].map((s) => s.split(',').map(Number) as [number, number])) {
+      const [u, e] = [pixel(plain, at), pixel(edged, at)]
+      share += (1 - e[1] / Math.max(1, u[1])) / alpha
+    }
+    return Math.abs(share - 1) < 0.25 ? 'edge' : `ink ${share.toFixed(2)}: ${kinds.join(' ')}`
+  }
   return edges === 1 && kinds.every((k) => k === 'edge' || k === 'same') ? 'edge' : kinds.join(' ')
 }
 
@@ -1719,12 +1767,12 @@ test('the_edges_switch_draws_the_grid_on_slices_and_cut_faces', async ({ page })
   await open(page, '&slice=z:45&time=0', 'field:ged@0')
   const edges = page.getByRole('checkbox', { name: 'Edges' })
   await expect(edges).not.toBeChecked()
-  const across = async (plain: PNG, edged: PNG, z: number) => [
+  const across = async (plain: PNG, edged: PNG, z: number, antialiased = false) => [
     // the border x = 400 um and y = 300 um
-    await edgeBetween(page, plain, edged, [397, 305, z], [403, 305, z]),
-    await edgeBetween(page, plain, edged, [405, 297, z], [405, 303, z]),
+    await edgeBetween(page, plain, edged, [397, 305, z], [403, 305, z], antialiased),
+    await edgeBetween(page, plain, edged, [405, 297, z], [405, 303, z], antialiased),
     // a voxel's middle
-    await edgeBetween(page, plain, edged, [403, 305, z], [407, 305, z]),
+    await edgeBetween(page, plain, edged, [403, 305, z], [407, 305, z], antialiased),
   ]
   const drawn = async () => {
     await page.waitForTimeout(300)
@@ -1764,7 +1812,7 @@ test('the_edges_switch_draws_the_grid_on_slices_and_cut_faces', async ({ page })
   )
   const face = await drawn()
   await edges.check()
-  expect(await across(face, await drawn(), 45)).toEqual(['edge', 'edge', 'none'])
+  expect(await across(face, await drawn(), 45, true)).toEqual(['edge', 'edge', 'none'])
   await expect(note).toHaveCount(0)
   await open(
     page,
@@ -1901,6 +1949,31 @@ test('a_cut_lumen_hides_what_lies_under_its_floor', async ({ page }) => {
   }
   expect(like(TAG_COLOURS.A_terminal), "tree A's line in its lumen").toBeGreaterThan(20)
   expect(like(TAG_COLOURS.V_terminal), "tree V's line under the lumen").toBe(0)
+})
+
+test('a_cut_on_a_voxel_border_shows_no_tissue_through_its_lumen', async ({ page }) => {
+  // rim.zarr cut at z = 160 um, the voxels' border: the face samples the lumen above the cut, grey,
+  // while the box kept begins with tissue; tree A's line in that tissue, 5 um under the cut, is
+  // hidden by it, not seen through the grey
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}rim.zarr`)}&budget=64&time=0&slice=z:160` +
+      '&view=3d&mode=cutaway&cam=400,350,150,-90,89.4,1000&vstyle=lines&vcolour=tree',
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await expect.poll(async () => (await engineStats(page))?.vessels, { timeout: 30_000 }).toBe(1)
+  await settled(page, 'field:ged@0')
+  await page.waitForTimeout(300)
+  const png = await shot(page)
+  let grey = 0
+  let red = 0
+  for (let i = 0; i < png.width * png.height; i++) {
+    const p = [png.data[4 * i] ?? 0, png.data[4 * i + 1] ?? 0, png.data[4 * i + 2] ?? 0]
+    if (colourGap(p, [128, 128, 128]) <= 3) grey++
+    // the thin line's red over the grey (no colour of the field is that red)
+    if ((p[0] ?? 0) - Math.max(p[1] ?? 0, p[2] ?? 0) > 20) red++
+  }
+  expect(grey, 'the lumen above the cut').toBeGreaterThan(1000)
+  expect(red, "tree A's line under the cut").toBe(0)
 })
 
 test('the_edges_box_says_why_a_volume_or_iso_view_draws_none', async ({ page }) => {

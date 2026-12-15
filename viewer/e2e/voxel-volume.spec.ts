@@ -5,6 +5,7 @@
 // at a vessel's tube, a clip box hides what lies outside it, and a tube halfway down a grid of
 // 200 um shows through the volume at the default opacity. The cutaway's faces (a grid of 128 x 64
 // x 64 voxels cut at z = 45) show the slice's colours on the cut and keep the side asked for.
+import { EDGE_STYLE } from '../src/gpu/style'
 import { expect, test, type Page } from '@playwright/test'
 import { defaultExtinction } from '../voxel/ui/ranges'
 
@@ -454,6 +455,49 @@ test('the_cut_face_shows_the_plane_s_values', async ({ page }) => {
   const corner = (x: number, y: number) => slice.slice(4 * (y * 128 + x), 4 * (y * 128 + x) + 3)
   const [low, high] = [corner(1, 1), corner(126, 62)]
   expect(Math.max(...low.map((c, k) => Math.abs(c - (high[k] ?? 0))))).toBeGreaterThan(40)
+})
+
+test('cut_face_edges_are_antialiased', async ({ page }) => {
+  // the cut face z = 45 seen from above at 6.5 px per um: the borders of the 1 um voxels lie on a
+  // pixel's edge (x even) or on a pixel's centre (x odd). Each border's edge carries the ink of one
+  // pixel in all (style.ts EDGE_STYLE over the face's colour), over the pixels about it: on a
+  // pixel's edge half on each side, not all on one; so that, turned, a line does not jump from
+  // pixel to pixel
+  await open(page, 'linear')
+  const draw = (edges: boolean) =>
+    page.evaluate(
+      (edges) =>
+        window.voxelVolume.faces({ cut: 45, side: 'below', view: 'above', pxPerUm: 6.5, edges }),
+      edges,
+    )
+  const [plain, edged] = [await draw(false), await draw(true)]
+  const pxPerUm = 6.5
+  const x0 = 64 - 64 / pxPerUm
+  const y0 = 32 - 32 / pxPerUm
+  /** The share of the edge's ink on pixel (c, j): 0 none, 1 all of it. */
+  const ink = (c: number, j: number) => {
+    const i = 4 * (j * 128 + c)
+    const shares = [0, 1, 2]
+      .filter((k) => (plain[i + k] ?? 0) > 40)
+      .map((k) => 1 - (edged[i + k] ?? 0) / (plain[i + k] ?? 1))
+    return shares.reduce((a, b) => a + b, 0) / shares.length / EDGE_STYLE.colour[3]
+  }
+  let rows = 0
+  for (let j = 0; j < 64; j++) {
+    const y = y0 + (j + 0.5) / pxPerUm
+    if (Math.abs(y - Math.round(y)) * pxPerUm < 2) continue
+    rows++
+    for (let x = Math.ceil(x0) + 1; x < x0 + 128 / pxPerUm - 1; x++) {
+      const b = (x - x0) * pxPerUm
+      const about = [-2, -1, 0, 1].map((d) => Math.floor(b) + d)
+      const shares = about.map((c) => ink(c, j))
+      const sum = shares.reduce((a, s) => a + s, 0)
+      const where = `border x ${String(x)} in row ${String(j)}: ${shares.map((s) => s.toFixed(2)).join(' ')}`
+      expect(Math.abs(sum - 1), where).toBeLessThan(0.25)
+      if (x % 2 === 0) expect(Math.max(...shares), where).toBeLessThan(0.65)
+    }
+  }
+  expect(rows).toBeGreaterThanOrEqual(15)
 })
 
 test('the_kept_side_follows_side', async ({ page }) => {

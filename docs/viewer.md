@@ -250,29 +250,34 @@ it, from coarser levels elsewhere.").
 
 The **Lines** bar of a voxel store offers **Edges** (off at first, apart from a mesh's edges): the
 borders of the voxels of the level drawn, 1 device px wide in the mesh edges' colour, on the 2D
-slice and on the cutaway's faces. Where the voxels of that level are under 4 device px across on the
-screen (as a large store fitted, whose level is chosen at about a voxel a px), there are none, and
-the notes over the panels say so: `Voxel edges hidden: voxels under 4 px at level 2.` They show
-zoomed in to 4 px a voxel of the finest level or more (a coarser level which stands in for one still
-loading draws its own, wider grid). With its `pressure` the bar offers **Pressure lines**, the
-iso-lines of the store's `pressure` on the 2D slice and on the cutaway's faces at about twelve round
-values of its range, white over a soft dark halo (their step in the legend, as a mesh's); one with
-the velocity's `velocity_x`, `velocity_y` and `velocity_z` **Flow arrows** on the slice with their
-opacity (**Arrows**), and **Flow lines** per panel (a box each, named by its variable where there
-are several): lines of the tissue's Darcy velocity traced from 16 x 16 seeds on the slice's plane,
-in the 2D slice and in the 3D view, both coloured by the speed as a mesh's arrows (magma from 0.4,
-red, to its light yellow: the slowest flow is no dark line on the dark theme). The legend of the
-flow gives the colour bar of the speed (log, from the largest speed the velocity's components allow
-down three decades) and the arrows' spacing at the view's zoom; one legend for the panels alike, one
-per panel named where they differ. A store written before the velocities were stored offers its
-pressure lines alone, and says so where the URL asks for the flow. In the 3D view a store with
-vessel trees offers them as a mesh does (**Vessel trees**, a box with its swatch each, and their
-opacity, **Vessels**; no whole trees: they are cut by the grid's box), and per panel how it draws
-them: as **Tubes** of their radii or as **Lines**, coloured **By lumen** (the lumen concentration of
-the panel's field, by its colour range; a piece without a value by its tree) or **By tree**.
-See-through tubes (an opacity below 1) blend their nearest layer over the picture, as a mesh's do.
-The lumen values are read and decoded by the bricks' workers, off the page's thread. The tags of a
-voxel store come to that shell in turn; until then the voxel page below has them.
+slice (crisp) and on the cutaway's faces (antialiased, so that they do not jump from pixel to pixel
+as the view turns); in the volume and iso views the box is disabled and says why. Every border of a
+voxel with a value has its line, those against a lumen too (on the valued side); a lumen has none.
+Where the voxels of the level the view wants are under 4 device px across on the screen (as a large
+store fitted, whose level is chosen at about a voxel a px; in the cutaway, nowhere on its faces as
+wide), there are none, and the notes over the panels say so: `Voxel edges hidden: voxels under 4 px
+at level 2.` They show zoomed in to 4 px a voxel of that level or more (where a coarser level stands
+in for one still loading, its own, wider grid). With its `pressure` the bar offers **Pressure
+lines**, the iso-lines of the store's `pressure` on the 2D slice and on the cutaway's faces at about
+twelve round values of its range (none beside a voxel the pressure has no value in: the value there
+is that voxel's neighbour's, a step at each voxel's border, not the field), white over a soft dark
+halo (their step in the legend, as a mesh's); one with the velocity's `velocity_x`, `velocity_y` and
+`velocity_z` **Flow arrows** on the slice with their opacity (**Arrows**), and **Flow lines** per
+panel (a box each, named by its variable where there are several): lines of the tissue's Darcy
+velocity traced from 16 x 16 seeds on the slice's plane, in the 2D slice and in the 3D view, both
+coloured by the speed as a mesh's arrows (magma from 0.4, red, to its light yellow: the slowest flow
+is no dark line on the dark theme). The legend of the flow gives the colour bar of the speed (log,
+from the largest speed the velocity's components allow down three decades) and the arrows' spacing
+at the view's zoom; one legend for the panels alike, one per panel named where they differ. A store
+written before the velocities were stored offers its pressure lines alone, and says so where the URL
+asks for the flow. In the 3D view a store with vessel trees offers them as a mesh does (**Vessel
+trees**, a box with its swatch each, and their opacity, **Vessels**; no whole trees: they are cut by
+the grid's box), and per panel how it draws them: as **Tubes** of their radii or as **Lines**,
+coloured **By lumen** (the lumen concentration of the panel's field, by its colour range; a piece
+without a value by its tree) or **By tree**. See-through tubes (an opacity below 1) blend their
+nearest layer over the picture, as a mesh's do. The lumen values are read and decoded by the bricks'
+workers, off the page's thread. The tags of a voxel store come to that shell in turn; until then the
+voxel page below has them.
 
 [The voxel viewer](viewer/voxel/index.html) (`viewer/voxel/`, its page `viewer/voxel.html`, the
 element `<voxstrata-voxel-viewer>`) shows the `result/5` stores of the voxel engine

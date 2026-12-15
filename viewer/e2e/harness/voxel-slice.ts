@@ -15,7 +15,7 @@ type Vec3 = [number, number, number]
 const DIMS: Vec3 = [128, 64, 8]
 
 export interface SliceHarness {
-  init(field: 'linear' | 'decades'): Promise<void>
+  init(field: 'linear' | 'decades' | 'holed'): Promise<void>
   upload(level: number, brick: Vec3, absent?: boolean): Promise<boolean>
   /**
    * The plane drawn in value mode: per pixel its value and level, row 0 at the picture's bottom
@@ -44,7 +44,10 @@ export interface SliceHarness {
     pxPerUm?: number
     edges?: boolean
   }): Promise<number[]>
-  /** Only the iso-lines of `levels` of the field, drawn over a clear picture: alpha per pixel. */
+  /**
+   * Only the iso-lines of `levels` of the field, drawn over a clear picture: alpha per pixel (row 0
+   * at the picture's bottom).
+   */
   lines(view: {
     axis: 0 | 1 | 2
     positionUm: number
@@ -65,9 +68,12 @@ let atlas: Atlas | undefined
 let table: PageTable | undefined
 let field: (p: Vec3) => number = () => 0
 
+const linear = (p: Vec3) => 1 + 0.5 * p[0] + 0.25 * p[1] + 0.125 * p[2]
 const fields = {
-  linear: (p: Vec3) => 1 + 0.5 * p[0] + 0.25 * p[1] + 0.125 * p[2],
+  linear,
   decades: (p: Vec3) => 10 ** Math.floor(p[0] / 32),
+  // the linear field with no value from x = 62 to 64 um (a lumen across the plane), at both levels
+  holed: (p: Vec3) => (p[0] >= 62 && p[0] < 64 ? NaN : linear(p)),
 }
 
 /**

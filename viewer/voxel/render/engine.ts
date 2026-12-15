@@ -8,8 +8,8 @@ import type { ColormapName } from '../../src/gpu/colormap'
 import {
   defaultOrbit,
   eye,
-  FOV_Y,
   projMatrix,
+  unproject,
   viewMatrix,
   type Orbit,
   type Vec3,
@@ -425,10 +425,103 @@ export function flatNote(v: Pick<PanelView, 'view' | 'axis'>, meta: VoxelMeta | 
  * its canvas, under `EDGE_MIN_PX`; '' where it draws them (or is not asked to).
  */
 export function edgeNote(v: Pick<PanelView, 'view' | 'edges'>, level: number, px: number): string {
-  if (v.edges !== true || (v.view !== 'slice' && v.view !== 'faces') || px >= EDGE_MIN_PX) {
+  // within a thousandth, as the shader tests it: a whole 4 px draws
+  if (v.edges !== true || (v.view !== 'slice' && v.view !== 'faces') || px >= EDGE_MIN_PX * 0.999) {
     return ''
   }
   return `voxel edges hidden: voxels under ${String(EDGE_MIN_PX)} px at level ${String(level)}`
+}
+
+/** The points across each face, and across the canvas, `largestOnFaces` measures at: 9 x 9. */
+const SAMPLES = 9
+
+/**
+ * The width on the screen (device px, of a canvas of `width` x `height`, under `viewProj`) of a
+ * voxel of `um` on the faces of `box` turned towards the eye `e`, at the largest over points on
+ * the canvas: a grid of points of each face, and where the rays through a grid of the canvas's
+ * points (`through(nx, ny)`, a point of the ray through the canvas's point at -1 to 1 across and
+ * up) meet the box first. At a point, the spacing of the borders of each of the face's two axes
+ * across the screen (as the edges' shader measures it: the projected area of a voxel's face over
+ * the projected length of the other axis's step), the narrower of the two. Infinite with the eye
+ * within the box, or where no point of a face is on the canvas (nothing to measure).
+ */
+export function largestOnFaces(
+  viewProj: Float32Array,
+  box: Box3,
+  e: Vec3,
+  through: (nx: number, ny: number) => Vec3,
+  um: number,
+  width: number,
+  height: number,
+): number {
+  const inside = [0, 1, 2].every((a) => e[a as 0] > box.min[a as 0] && e[a as 0] < box.max[a as 0])
+  if (inside) return Infinity
+  const m = viewProj
+  /** Device px of `x` from the canvas's centre, and whether it is on the canvas; none behind. */
+  const screen = (x: Vec3): { px: [number, number]; on: boolean } | undefined => {
+    const c = [0, 1, 3].map(
+      (r) =>
+        (m[r] ?? 0) * x[0] + (m[4 + r] ?? 0) * x[1] + (m[8 + r] ?? 0) * x[2] + (m[12 + r] ?? 0),
+    )
+    const w = c[2] ?? 0
+    if (!(w > 0)) return undefined
+    const [nx, ny] = [(c[0] ?? 0) / w, (c[1] ?? 0) / w]
+    return { px: [(nx * width) / 2, (ny * height) / 2], on: Math.abs(nx) <= 1 && Math.abs(ny) <= 1 }
+  }
+  /** The faces turned towards the eye: their normal's axis and plane. */
+  const faces: { a: number; plane: number }[] = []
+  for (let a = 0; a < 3; a++) {
+    if (e[a as 0] < box.min[a as 0]) faces.push({ a, plane: box.min[a as 0] })
+    if (e[a as 0] > box.max[a as 0]) faces.push({ a, plane: box.max[a as 0] })
+  }
+  const within = (x: Vec3, a: number) =>
+    [0, 1, 2].every(
+      (b) => b === a || (x[b as 0] >= box.min[b as 0] && x[b as 0] <= box.max[b as 0]),
+    )
+  let best = 0
+  /** The narrower border spacing at `x` on the face normal to `a`, where `x` is on the canvas. */
+  const measure = (x: Vec3, a: number): void => {
+    const at = screen(x)
+    if (!at?.on) return
+    const step = (b: number) => {
+      const y: Vec3 = [x[0], x[1], x[2]]
+      y[b as 0] += um
+      const to = screen(y)
+      return to && ([to.px[0] - at.px[0], to.px[1] - at.px[1]] as const)
+    }
+    const [su, sv] = [step((a + 1) % 3), step((a + 2) % 3)]
+    if (!su || !sv) return
+    const area = Math.abs(su[0] * sv[1] - su[1] * sv[0])
+    best = Math.max(best, Math.min(area / Math.hypot(...sv), area / Math.hypot(...su)))
+  }
+  const f = (i: number) => i / (SAMPLES - 1)
+  for (const { a, plane } of faces) {
+    const [u, v] = [(a + 1) % 3, (a + 2) % 3]
+    for (let i = 0; i < SAMPLES; i++)
+      for (let j = 0; j < SAMPLES; j++) {
+        const x: Vec3 = [0, 0, 0]
+        x[a as 0] = plane
+        x[u as 0] = box.min[u as 0] + (box.max[u as 0] - box.min[u as 0]) * f(i)
+        x[v as 0] = box.min[v as 0] + (box.max[v as 0] - box.min[v as 0]) * f(j)
+        measure(x, a)
+      }
+  }
+  for (let i = 0; i < SAMPLES; i++)
+    for (let j = 0; j < SAMPLES; j++) {
+      const q = through(2 * f(i) - 1, 2 * f(j) - 1)
+      const d = [0, 1, 2].map((a) => q[a as 0] - e[a as 0])
+      let hit: { x: Vec3; a: number; t: number } | undefined
+      for (const { a, plane } of faces) {
+        const da = d[a] ?? 0
+        if (da === 0) continue
+        const t = (plane - e[a as 0]) / da
+        const x = [0, 1, 2].map((b) => e[b as 0] + (d[b] ?? 0) * t) as Vec3
+        x[a as 0] = plane
+        if (t > 0 && within(x, a) && (!hit || t < hit.t)) hit = { x, a, t }
+      }
+      if (hit) measure(hit.x, hit.a)
+    }
+  return best > 0 ? best : Infinity
 }
 
 /** The images panel view `v` draws over its own: the flow's velocity, the lines' image. */
@@ -1881,7 +1974,7 @@ export class VoxelEngine {
           range: view.range,
           log: view.log,
           colormap: view.colormap,
-          edges: view.edges === true,
+          edges: view.edges === true && p.edgeNote === '',
         })
         const lines = view.lines
         const linesTable = lines && this.table(view.store, lines.image, view.time)
@@ -2196,7 +2289,7 @@ export class VoxelEngine {
           colormap: view.colormap,
           toEye,
           eye: e,
-          edges: view.edges === true,
+          edges: view.edges === true && p.edgeNote === '',
         })
         // the pressure lines over the faces and the lumens
         const lines = view.lines
@@ -2263,11 +2356,11 @@ export class VoxelEngine {
     return tubes
   }
 
-  /** What a 3D view of `view` keeps of the grid (um): its box, cut by the cutaway's. */
   /**
-   * The width of a voxel of `level` of `view`'s image on `canvas` at the largest, device px: on a
-   * slice its width; in 3D that of one facing the eye at the nearest point of the box drawn
-   * (`#keptBox`; the eye within it: infinite).
+   * The width of a voxel of `level` of `view`'s image on `canvas` at the largest, device px, as the
+   * edges' shader measures it (the spacing of the borders across the screen, the narrower of a
+   * face's two axes): on a slice its width; in the cutaway the largest over points of the faces of
+   * the box drawn turned towards the eye, on the canvas (`largestOnFaces`).
    */
   #largestVoxel(view: PanelView, level: number, canvas: { width: number; height: number }): number {
     const store = this.stores[view.store]
@@ -2277,24 +2370,16 @@ export class VoxelEngine {
     if (view.view === 'slice') {
       return um / this.sliceZoom(store.meta, view.axis, view.camera, width, height).umPerPixel
     }
+    const viewProj = this.viewProj(view, width, height)
+    if (!viewProj) return 0
     const o = this.#orbitOf(store.meta, view, width, height)
-    const e = eye(o)
-    const forward = [0, 1, 2].map((a) => (o.target[a as 0] - e[a as 0]) / o.distance) as Vec3
-    const { min, max } = this.#keptBox(view)
-    let nearest = Infinity
-    for (let k = 0; k < 8; k++) {
-      const corner = [0, 1, 2].map((a) => ((k >> a) & 1 ? max[a as 0] : min[a as 0])) as Vec3
-      const depth = [0, 1, 2].reduce(
-        (d, a) => d + (corner[a as 0] - e[a as 0]) * forward[a as 0],
-        0,
-      )
-      nearest = Math.min(nearest, depth)
-    }
-    if (nearest <= 0) return Infinity
-    // px per um at depth 1 along the view: the projection's
-    return (um * height) / (2 * Math.tan(FOV_Y / 2) * nearest)
+    const grid = gridBox(store.meta)
+    const aspect = width / Math.max(1, height)
+    const through = (nx: number, ny: number) => unproject(o, aspect, grid, [nx, ny, 0.5])
+    return largestOnFaces(viewProj, this.#keptBox(view), eye(o), through, um, width, height)
   }
 
+  /** What a 3D view of `view` keeps of the grid (um): its box, cut by the cutaway's. */
   #keptBox(view: PanelView): Box3 {
     const store = this.stores[view.store]
     const grid: Box3 = store ? gridBox(store.meta) : { min: [0, 0, 0], max: [0, 0, 0] }

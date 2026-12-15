@@ -94,12 +94,16 @@ export interface VoxelVolumeHarness {
    * 0 at y = 0 seen from above, at z = 0 seen from the side), cut by the plane z = `cut` with the
    * side `side` of it kept, coloured over the range 1 to 89 (viridis): seen from straight above
    * (`above`, a pixel per voxel column) or from the side (`side`: from y below 0, x to the right
-   * and z up, a pixel per um), the faces on the grid's boundary lit by a light at the camera.
+   * and z up, a pixel per um), the faces on the grid's boundary lit by a light at the camera. From
+   * above at `pxPerUm` (none: a pixel per voxel column, the whole grid): its part about the grid's
+   * centre; with the voxels' edges where `edges`.
    */
   faces(options: {
     cut: number
     side: 'below' | 'above'
     view: 'above' | 'side'
+    pxPerUm?: number
+    edges?: boolean
   }): Promise<number[]>
   /** RGBA bytes of the slice z = `z` of the cutaway's grid seen from straight above, as `faces`. */
   facesSlice(z: number): Promise<number[]>
@@ -548,7 +552,7 @@ window.voxelVolume = {
     const corner = (await pickAt(picks, scene, [1, 1])) ?? null
     return { picks: out, corner, eye: eye(orbit) }
   },
-  async faces({ cut, side, view }) {
+  async faces({ cut, side, view, pxPerUm, edges }) {
     if (!device || !atlas) throw new Error('init first')
     const gpu = device
     const shown = await cutGrid(gpu, atlas)
@@ -556,7 +560,11 @@ window.voxelVolume = {
       side === 'below'
         ? { min: [0, 0, 0], max: [CUT[0], CUT[1], cut] }
         : { min: [0, 0, cut], max: [...CUT] }
-    const viewProj = view === 'above' ? orthoFromAbove([0, 0, 0], CUT, 1) : fromTheSide(CUT)
+    const zoom = pxPerUm ?? 1
+    // from above: the part of W x H px about the grid's centre, at `zoom` px per um
+    const from: Vec3 = [CUT[0] / 2 - W / 2 / zoom, CUT[1] / 2 - H / 2 / zoom, 0]
+    const viewProj =
+      view === 'above' ? orthoFromAbove(from, [W / zoom, H / zoom, CUT[2]], 1) : fromTheSide(CUT)
     const toEye: Vec3 = view === 'above' ? [0, 0, 1] : [0, -1, 0]
     // the views are orthographic: an eye far along `toEye`, its rays all but parallel
     const far = [0, 1, 2].map((a) => (CUT[a] ?? 0) / 2 + (toEye[a] ?? 0) * 1e6) as Vec3
@@ -598,6 +606,7 @@ window.voxelVolume = {
         colormap: 'viridis',
         toEye,
         eye: far,
+        edges: edges === true,
       })
       p.end()
     })
