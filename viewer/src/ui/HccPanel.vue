@@ -165,7 +165,7 @@ async function download() {
               :value="n"
               :disabled="n > 1 && !state.isolated"
             >
-              {{ n }}{{ n === 1 ? ' (recommended)' : '' }}
+              {{ n }}{{ n === 1 ? ' (default)' : '' }}
             </option>
           </select>
         </label>
@@ -291,19 +291,27 @@ async function download() {
           <dd>{{ state.seconds.toFixed(3) }} s</dd>
           <dt>Frames</dt>
           <dd>{{ state.written }} / {{ state.total }}</dd>
-          <dt>Frame rate</dt>
+          <dt>Output rate</dt>
           <dd>{{ (state.written / (state.seconds || 1)).toFixed(1) }} frames/s</dd>
           <dt>Result arrays</dt>
-          <dd>{{ mib(state.bytes) }} MiB</dd>
+          <dd>{{ mib(state.bytes) }} MiB / {{ state.configured?.resources.resultMiB }} MiB</dd>
           <template v-if="state.configured">
             <dt>Grid</dt>
             <dd>{{ state.configured.grid }}³ · 3 mm cube</dd>
             <dt>Requested CPU</dt>
-            <dd>{{ state.configured.resources.cores }} threads</dd>
+            <dd>
+              {{ state.configured.resources.cores }} thread{{
+                state.configured.resources.cores === 1 ? '' : 's'
+              }}
+            </dd>
+            <dt>GPU atlas budget</dt>
+            <dd>{{ state.configured.resources.gpuMiB }} MiB</dd>
           </template>
           <template v-if="state.runtime">
             <dt>Active CPU</dt>
-            <dd id="active-cores">{{ state.runtime.cores }} threads</dd>
+            <dd id="active-cores">
+              {{ state.runtime.cores }} thread{{ state.runtime.cores === 1 ? '' : 's' }}
+            </dd>
             <dt>WASM memory</dt>
             <dd>
               {{ mib(state.runtime.memoryBytes) }} MiB /

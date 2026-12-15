@@ -36,7 +36,7 @@ Parallel cells require cross-origin isolation. The demo's folder-scoped service
 worker enables it on static hosts. When unavailable, the controls offer one thread;
 the runtime also reports any worker-start failure and the actual thread count.
 
-**Run information** shows start/end times, progress, wall time, frame rate,
+**Run information** shows start/end times, progress, wall time, output-frame throughput,
 measured WebAssembly memory and result-array bytes, requested/active CPU threads,
 the number of distinct SBML cell groups and actual pooled calls. It separates
 module loading, model preparation, numerical integration and snapshot capture.
