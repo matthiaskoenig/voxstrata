@@ -27,7 +27,7 @@ import {
 } from '../scripts/fixture-voxel'
 import { serve, type Served } from '../scripts/serve'
 import { colormaps, sampleColormap, tableStep } from '../src/gpu/colormap'
-import { EDGE_STYLE, TAG_COLOURS, tagColour } from '../src/gpu/style'
+import { EDGE_STYLE, TAG_COLOURS, TAG_HALO, tagColour } from '../src/gpu/style'
 import { View } from '../src/gpu/view'
 import { fromPicture, planeBounds, toPicture, type Box3 } from '../src/slice/plane'
 import { DOUBLE_MS } from '../src/ui/view3d'
@@ -1975,7 +1975,9 @@ test('the_tag_filters_list_the_store_s_tags', async ({ page }) => {
 
 test('a_store_without_tags_filters_by_the_vessel_trees', async ({ page }) => {
   // a.zarr has vessel trees and no tags: no tag in the Lines bar; in 3D its filters are the
-  // trees, a check box each, and the legend lists the trees shown with their swatches
+  // trees, a check box each. The legend lists the trees shown with their swatches where the
+  // tubes take those colours (by tree), not where they are coloured by their lumen (each piece of
+  // a.zarr has a value), nor where the vessels are not drawn (at an opacity of 0)
   await open(page, '&slice=z:45&time=0', 'field:ged@0')
   await expect(page.locator('.control-lines input[name^="line-"]')).toHaveCount(0)
   await expect(page.getByRole('list', { name: 'Outlines' })).toHaveCount(0)
@@ -1984,6 +1986,9 @@ test('a_store_without_tags_filters_by_the_vessel_trees', async ({ page }) => {
   const group = page.getByRole('group', { name: 'Vessel trees' })
   await expect(group.getByRole('checkbox')).toHaveCount(4)
   const legend = page.getByRole('list', { name: 'Vessel trees' })
+  await settled(page, 'field:ged@0')
+  await expect(legend).toHaveCount(0)
+  await page.getByLabel('Vessel colour').selectOption('tree')
   const names = ['Arterial', 'Portal', 'Venous', 'Biliary']
   await expect(legend.getByRole('listitem')).toHaveText(names)
   const swatches = await legend
@@ -1995,6 +2000,8 @@ test('a_store_without_tags_filters_by_the_vessel_trees', async ({ page }) => {
   expect(swatches).toEqual(boxes)
   await group.getByRole('checkbox').first().uncheck()
   await expect(legend.getByRole('listitem')).toHaveText(names.slice(1))
+  await page.getByRole('slider', { name: 'Vessels opacity' }).fill('0')
+  await expect(legend).toHaveCount(0)
 })
 
 test('the_cutaway_of_a_voxel_store_shows_the_faces_the_clip_keeps', async ({ page }) => {
@@ -2800,6 +2807,45 @@ test('the_tube_and_volume_pipelines_compile_ahead_and_only_those_drawn', async (
   // nor any pipeline of the tubes the voxel engine does not draw with
   for (const unused of ['tubes pick', 'tubes solids', 'tube layer', 'tube caps', 'tubes depth'])
     expect(now).not.toContain(unused)
+})
+
+test('the_slice_s_tag_outlines_compile_ahead', async ({ page }) => {
+  // a store with tags opened on its 2D slice: the outlines' pipeline is made ahead, as the
+  // store opens, none in a frame; the outlines are drawn with it
+  await recordPipelines(page)
+  await open(page, '&slice=z:45&time=0', 'field:ged@0', 'tagged.zarr')
+  expect(await pipelines(page, true)).toContain('voxel slice tags')
+  expect(await pipelines(page, false)).not.toContain('voxel slice tags')
+  await page.waitForTimeout(300)
+  const png = await shot(page)
+  expect(pixelsOf(png, tagColour('portal_wall', TAGGED))).toBeGreaterThan(100)
+})
+
+test.describe('at 2 device px per CSS px', () => {
+  test.use({ deviceScaleFactor: 2 })
+
+  test('the_tag_outlines_scale_with_the_device_pixel_ratio', async ({ page }) => {
+    // tagged.zarr's slice on a screen of 2 device px per CSS px: across the portal block's border
+    // x = 200 um, the outline's line is 4 device px wide (2 CSS px, style.ts `TAG_LINE_WIDTH`)
+    // in the tag's colour, its halo (`TAG_HALO`) dark on both sides of it
+    await open(page, '&slice=z:45&time=0', 'field:ged@0', 'tagged.zarr')
+    await page.waitForTimeout(300)
+    const png = await shot(page)
+    const portal = tagColour('portal_wall', TAGGED)
+    const halo = TAG_HALO.colour.slice(0, 3).map((c) => Math.round(255 * c))
+    const [x, y] = await canvasPoint(page, [200, 300, 45])
+    const scale = png.width / ((await page.locator(CANVAS).first().boundingBox())?.width ?? 1)
+    expect(scale).toBe(2)
+    const row = Array.from({ length: 25 }, (_, k) => pixel(png, [scale * x - 12 + k, scale * y]))
+    const lined = row.filter((c) => colourGap(c, portal) <= 3).length
+    expect(lined).toBeGreaterThanOrEqual(3)
+    expect(lined).toBeLessThanOrEqual(4)
+    const on = row.map((c) => colourGap(c, portal) <= 3)
+    const first = on.indexOf(true)
+    const last = on.lastIndexOf(true)
+    expect(colourGap(row[first - 2] ?? [], halo)).toBeLessThanOrEqual(3)
+    expect(colourGap(row[last + 2] ?? [], halo)).toBeLessThanOrEqual(3)
+  })
 })
 
 test('see_through_tubes_draw_with_their_pipeline_made_ahead', async ({ page }) => {

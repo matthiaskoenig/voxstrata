@@ -96,14 +96,25 @@ describe('tagColour', () => {
     }
   })
 
-  it('takes the other tags of a mesh in the order of their names', () => {
-    // the same mesh, its tags in another order: the same colours
+  it('gives the other tags of a mesh the same colours in any order', () => {
     const one = ['wall', 'tissue', 'portal_wall']
     const two = ['portal_wall', 'tissue', 'wall']
     for (const name of one) expect(tagColour(name, one)).toEqual(tagColour(name, two))
-    // a tag alone takes the first colour, as the first of its mesh
-    expect(tagColour('tissue', ['tissue'])).toEqual(tagColour('tissue', one))
     expect(tagColour('wall', one)).not.toEqual(tagColour('tissue', one))
+  })
+
+  it('keeps an other tag s colour whatever the other tags beside it', () => {
+    // a tag's colour is its name's own, not its rank among the tags of its mesh: a voxel store,
+    // which has no tags of the cells, and the finite elements' mesh of the same scene, which has,
+    // outline it alike, unless two names of one of them ask for the same colour
+    const names = ['tissue', 'wall', 'necrotic', 'inlet', 'upper', 'surviving', 'custom_cut']
+    const alone = names.map((name) => tagColour(name, [name]))
+    expect(new Set(alone.map(String)).size).toBeGreaterThan(1)
+    for (const [k, name] of names.entries())
+      for (const [m, other] of names.entries()) {
+        if (String(alone[m]) === String(alone[k])) continue
+        expect(tagColour(name, [other, name]), `${name} beside ${other}`).toEqual(alone[k])
+      }
   })
 })
 

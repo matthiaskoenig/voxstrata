@@ -259,7 +259,7 @@ export class FacesPass {
       })
       this.#tags = { uniform, group }
     }
-    this.#device.queue.writeBuffer(this.#tags.uniform, 0, tagsUniform(frame, true))
+    this.#device.queue.writeBuffer(this.#tags.uniform, 0, tagsUniform(frame))
     let group1 = this.#groups.get(table)
     if (!group1) {
       group1 = this.#atlas.bindGroup(this.#layouts[1], table)

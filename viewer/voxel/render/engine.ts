@@ -94,8 +94,9 @@ export interface PanelView {
   /**
    * The outlines of the store's tags (its tags image, `TAGS_IMAGE`) on a slice and on the
    * cutaway's faces: those of `shown` (a bit per tag, bit k the store's tag k), each in its colour
-   * (`colours[k]`, sRGB bytes: style.ts `tagColour`), a line 1.5 device px wide on each border of
-   * the plane between two voxels whose bits of a tag shown differ (tags-style.ts).
+   * (`colours[k]`, sRGB bytes: style.ts `tagColour`), in a mesh's outline (style.ts `tagStyles`,
+   * times the device px per CSS px) on each border of the plane between two voxels whose bits of a
+   * tag shown differ (tags-style.ts).
    */
   tags?: { shown: number; colours: [number, number, number][] }
   /**
@@ -263,6 +264,11 @@ interface PanelGpu {
   /** What the vessels were last set of (their key), and the key being read. */
   vesselsKey: string
   vesselsPending: string
+  /**
+   * Some of the vessels last set are coloured by their tree: all of them (by tree), or a piece
+   * without a lumen value (by lumen).
+   */
+  treeColoured: boolean
   /** Something of this panel alone changed (its vessels): it draws again. */
   stale: boolean
   /** The vessel pieces the last frame drew (as lines or tubes), and the tubes. */
@@ -531,6 +537,23 @@ export function largestOnFaces(
   return best > 0 ? best : Infinity
 }
 
+/** Whether every value of `values` is finite (one pass, kept per array: a time's values). */
+const finiteKept = new WeakMap<Float32Array, boolean>()
+function allFinite(values: Float32Array): boolean {
+  let all = finiteKept.get(values)
+  if (all === undefined) {
+    all = true
+    for (const v of values) {
+      if (v - v !== 0) {
+        all = false
+        break
+      }
+    }
+    finiteKept.set(values, all)
+  }
+  return all
+}
+
 /**
  * The images panel view `v` draws over its own: the flow's velocity or flux, the lines' image, the
  * tags image of the outlines.
@@ -636,6 +659,12 @@ export class VoxelEngine {
   #facesWarm = false
   /** The cutaway's pipelines could not be made, ahead nor at once: no faces are drawn. */
   #facesBroken = false
+  /**
+   * The slice's tags' pipeline: made ahead as the first store with tags is added (none: not yet
+   * asked for), ready (`'ready'`) or not to be made (`'broken'`); a slice draws its tags' outlines
+   * once it is ready, so that no frame waits for its compile.
+   */
+  #sliceTags: 'making' | 'ready' | 'broken' | undefined
   /** Why a pipeline made ahead could not be made (`EngineStats.pipelineFailure`). */
   #pipelineFailure: string | undefined
   #flow: { level: number; ms: number; key: string; vertices: number } | undefined
@@ -781,8 +810,33 @@ export class VoxelEngine {
     const index = this.stores.length
     this.stores.push(store)
     this.#pool.register(index, at, store.meta)
+    if (store.meta.tags && this.#sliceTags === undefined) this.#warmSliceTags()
     this.#dirty = true
     return index
+  }
+
+  /**
+   * Compiles the slice's tags' pipeline ahead (the faces' is made with the faces'); made at once
+   * where that fails, and where it cannot be made, said, the slices drawn without their outlines.
+   */
+  #warmSliceTags(): void {
+    this.#sliceTags = 'making'
+    void SlicePass.warmTags(this.device, this.#format)
+      .then(
+        () => 'ready' as const,
+        () =>
+          this.#madeAtOnce(() => {
+            SlicePass.makeTags(this.device, this.#format)
+          }).then((failed) => {
+            if (failed === undefined) return 'ready' as const
+            this.#pipelineFailure = `the tags' outlines' pipeline: ${failed}`
+            return 'broken' as const
+          }),
+      )
+      .then((state) => {
+        this.#sliceTags = state
+        this.#dirty = true
+      })
   }
 
   stats(): EngineStats {
@@ -870,6 +924,14 @@ export class VoxelEngine {
     return p ? [p.canvas.width, p.canvas.height] : undefined
   }
 
+  /**
+   * Whether panel `id`'s vessels, as last set, take their trees' colours (all by tree, or a piece
+   * without a lumen value): the trees' swatches say what they are.
+   */
+  treeColoured(id: number): boolean {
+    return this.#panels.get(id)?.treeColoured ?? false
+  }
+
   /** The level panel `id` draws now. */
   levelOf(id: number): number | undefined {
     return this.#panels.get(id)?.level
@@ -897,6 +959,7 @@ export class VoxelEngine {
       drewBricks: false,
       refine: false,
       linesWithin: 0,
+      treeColoured: false,
       drawn: { pieces: 0, tubes: 0, resolved: false },
       tubesShown: false,
       last: '',
@@ -2014,7 +2077,7 @@ export class VoxelEngine {
             dpr: devicePixelRatio,
           })
         }
-        const tags = view.tags
+        const tags = this.#sliceTags === 'ready' ? view.tags : undefined
         const tagsTable = tags && this.table(view.store, TAGS_IMAGE, 0)
         if (tags && tagsTable) {
           p.slice.drawTags(pass, {
@@ -2025,6 +2088,7 @@ export class VoxelEngine {
             finest: Math.min(finest, tagsTable.levels.length - 1),
             shown: tags.shown,
             colours: tags.colours,
+            dpr: devicePixelRatio,
           })
         }
         this.#drawFlow(p, view, pass, viewProj, false)
@@ -2352,6 +2416,7 @@ export class VoxelEngine {
             finest: Math.min(finest, tagsTable.levels.length - 1),
             shown: tags.shown,
             colours: tags.colours,
+            dpr: devicePixelRatio,
           })
         }
       }
@@ -2472,6 +2537,7 @@ export class VoxelEngine {
     const apply = (v: Vessels | undefined, lumenValues: Float32Array | undefined) => {
       p.vesselsPending = ''
       p.vesselsKey = key
+      p.treeColoured = v !== undefined && (!lumen || !lumenValues || !allFinite(lumenValues))
       const colours = (order?: Uint32Array) =>
         v && pieceColours(v, lumenValues, view.range, view.log, view.colormap, order)
       if (drawn.style === 'tubes') {

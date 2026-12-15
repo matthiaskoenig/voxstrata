@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { PNG } from 'pngjs'
-import { EDGE_STYLE } from '../src/gpu/style'
+import { EDGE_STYLE, TAG_HALO, TAG_LINE_WIDTH } from '../src/gpu/style'
 import { fixtureVoxel, flatFixture, flatValue } from '../scripts/fixture-voxel'
 import { serve, type Served } from '../scripts/serve'
 
@@ -351,36 +351,83 @@ test('pressure_lines_stop_where_the_field_falls_back_to_the_nearest_voxel', asyn
   }
 })
 
+type Rgb = [number, number, number]
+
+/**
+ * The tags of the harness's grid (`pattern`) uploaded at level 0 (bricks 0 and 1 along x) and the
+ * values with them; with `coarse`, the tags' brick 1 at level 1 only (level 1's one brick).
+ */
+async function tagged(
+  page: Page,
+  pattern: 'blocks' | 'seam' = 'blocks',
+  coarse = false,
+): Promise<void> {
+  await open(page)
+  for (const x of [0, 1]) {
+    const b: Vec3 = [x, 0, 0]
+    await page.evaluate((b) => window.slice.upload(0, b), b)
+    if (x === 0 || !coarse) {
+      await page.evaluate(({ b, pattern }) => window.slice.uploadTags(0, b, pattern), {
+        b,
+        pattern,
+      })
+    }
+  }
+  if (coarse) {
+    await page.evaluate((pattern) => window.slice.uploadTags(1, [0, 0, 0], pattern), pattern)
+  }
+}
+
+/** The plane z = 3.5 um drawn `width` x `height` px about its centre at `px` per um. */
+async function drawn(
+  page: Page,
+  view: {
+    width: number
+    height: number
+    px: number
+    tags?: { shown: number; colours: Rgb[]; dpr?: number }
+    tagsOnly?: boolean
+    panPx?: number
+  },
+): Promise<number[]> {
+  return page.evaluate(
+    (view) =>
+      window.slice.colours({
+        axis: 2,
+        positionUm: 3.5,
+        width: view.width,
+        height: view.height,
+        range: [0, 200],
+        log: false,
+        colormap: 'grey',
+        pxPerUm: view.px,
+        ...(view.tags ? { tags: view.tags } : {}),
+        ...(view.tagsOnly ? { tagsOnly: true } : {}),
+        ...(view.panPx !== undefined ? { panPx: view.panPx } : {}),
+      }),
+    view,
+  )
+}
+
+/** The halo's colour of a tag outline, sRGB bytes (style.ts `TAG_HALO`). */
+const HALO_RGB = TAG_HALO.colour.slice(0, 3).map((c) => Math.round(255 * c)) as Rgb
+
 test('a_tag_is_outlined_where_its_bit_changes', async ({ page }) => {
   // a block of bit 0 (x 40 to 56 um, y 20 to 36 um, every z) in a tags image on the grid, the
   // plane z = 3.5 um at 4 px per um about its centre (x 32 to 96 um, y 16 to 48 um, y downwards):
-  // a line 1.5 px wide on the block's border in the tag's colour (its pixels within 0.75 px of
-  // it), every other pixel the value's colour, as without the tags
-  await open(page)
-  for (const x of [0, 1]) {
-    await page.evaluate((b) => window.slice.upload(0, b), [x, 0, 0] as [number, number, number])
-    await page.evaluate((b) => window.slice.uploadTags(0, b), [x, 0, 0] as [number, number, number])
-  }
+  // the mesh's outline (style.ts `tagStyles`) on the block's border, centred on it: its line 2 px
+  // wide in the tag's colour over a halo 4 px wide; every pixel past the halo the value's colour,
+  // as without the tags
+  await tagged(page)
   const [W, H, PX] = [256, 128, 4]
-  const portal: [number, number, number] = [255, 110, 110]
-  const draw = (tags?: { shown: number; colours: [number, number, number][] }) =>
-    page.evaluate(
-      (view) =>
-        window.slice.colours({
-          axis: 2,
-          positionUm: 3.5,
-          width: view.W,
-          height: view.H,
-          range: [0, 200],
-          log: false,
-          colormap: 'grey',
-          pxPerUm: view.PX,
-          ...(view.tags ? { tags: view.tags } : {}),
-        }),
-      { W, H, PX, tags },
-    )
-  const plain = await draw()
-  const outlined = await draw({ shown: 1, colours: [portal, [110, 198, 255]] })
+  const portal: Rgb = [255, 110, 110]
+  const plain = await drawn(page, { width: W, height: H, px: PX })
+  const outlined = await drawn(page, {
+    width: W,
+    height: H,
+    px: PX,
+    tags: { shown: 1, colours: [portal, [110, 198, 255]] },
+  })
   /** Pixel (`c`, `j`) of `rgba` (row 0 the top, as on the screen). */
   const at = (rgba: number[], c: number, j: number) => {
     const i = 4 * ((H - 1 - j) * W + c)
@@ -389,60 +436,139 @@ test('a_tag_is_outlined_where_its_bit_changes', async ({ page }) => {
   // the pixel's centre in um, and its distance (px) from the block's border along x and y
   const um = (c: number, j: number) => [64 + (c + 0.5 - W / 2) / PX, 32 + (j + 0.5 - H / 2) / PX]
   let lined = 0
+  let haloed = 0
   for (let j = 0; j < H; j++)
     for (let c = 0; c < W; c++) {
       const [x = 0, y = 0] = um(c, j)
       const dx = Math.min(Math.abs(x - 40), Math.abs(x - 56)) * PX
       const dy = Math.min(Math.abs(y - 20), Math.abs(y - 36)) * PX
-      const alongY = y > 20.5 && y < 35.5
-      const alongX = x > 40.5 && x < 55.5
+      // along a side, 3 px or more from the block's corners: the line's or the halo's
+      const alongY = y > 20.75 && y < 35.25
+      const alongX = x > 40.75 && x < 55.25
+      const d = Math.min(alongY ? dx : Infinity, alongX ? dy : Infinity)
       const where = `pixel ${String(c)}, ${String(j)}`
-      if ((dx < 0.75 && alongY) || (dy < 0.75 && alongX)) {
+      const far = Math.min(Math.hypot(Math.min(dx, 99), Math.min(dy, 99)), dx, dy)
+      if (d === 0.5) {
         expect(at(outlined, c, j), where).toEqual(portal)
         lined++
-      } else if (Math.min(dx, dy) > 1.5 || (!alongY && dy > 1.5) || (!alongX && dx > 1.5)) {
+      } else if (d === 1.5) {
+        expect(at(outlined, c, j), where).toEqual(HALO_RGB)
+        haloed++
+      } else if (Math.min(dx, dy) > 2.5 && far > 2.5) {
         expect(at(outlined, c, j), where).toEqual(at(plain, c, j))
       }
     }
-  // two pixels across each side (a border on a pixel's edge): 2 x (60 + 60) + 2 x (60 + 60)
-  expect(lined).toBe(480)
+  // two pixels across each side (a border on a pixel's edge), on 58 rows or columns, and the
+  // halo's two beside them
+  expect(lined).toBe(4 * 2 * 58)
+  expect(haloed).toBe(4 * 2 * 58)
   // the inside the value's colour: grey over 0 to 200 at (48, 28) um
   const inside = at(outlined, 4 * (48 - 32), 4 * (28 - 16))
   expect(inside).toEqual(at(plain, 4 * (48 - 32), 4 * (28 - 16)))
-  expect(inside).not.toEqual(portal)
   // a tag not shown, or shown and carried by no voxel: no outline
-  expect(await draw({ shown: 0, colours: [portal, [110, 198, 255]] })).toEqual(plain)
-  expect(await draw({ shown: 2, colours: [portal, [110, 198, 255]] })).toEqual(plain)
+  for (const shown of [0, 2]) {
+    const tags = { shown, colours: [portal, [110, 198, 255]] as Rgb[] }
+    expect(await drawn(page, { width: W, height: H, px: PX, tags })).toEqual(plain)
+  }
   // a block on the grid's side (x 0 to 8 um, y 40 to 56 um) at 4.302734375 px per um, 600 px
-  // wide about the plane's centre: the grid's side x = 0 at 24.625 px, the first pixel drawn 25,
-  // its centre 0.875 px inside, further than half the line from the border: the line lies inside
-  // the grid there, its width on the block's first pixels (none of it past the plane)
+  // wide about the plane's centre: the grid's side x = 0 at 24.625 px, the first pixel drawn 25;
+  // the outline lies wholly inside the grid there, its halo from the side on (none of it past the
+  // plane), its line 2 px inside
   const px = 4.302734375
-  const side = await page.evaluate(
-    ({ c, px }) =>
-      window.slice.colours({
-        axis: 2,
-        positionUm: 3.5,
-        width: 600,
-        height: 256,
-        range: [0, 200],
-        log: false,
-        colormap: 'grey',
-        pxPerUm: px,
-        tags: { shown: 1, colours: [c] },
-      }),
-    { c: portal, px },
-  )
+  const side = await drawn(page, {
+    width: 600,
+    height: 256,
+    px,
+    tags: { shown: 1, colours: [portal] },
+    tagsOnly: true,
+  })
   // pixel (`c`, `j`), row j from the top: y = 32 + (j + 0.5 - 128) / px um
   const rgba = (c: number, j: number) => {
     const i = 4 * ((256 - 1 - j) * 600 + c)
     return [side[i] ?? 0, side[i + 1] ?? 0, side[i + 2] ?? 0, side[i + 3] ?? 0]
   }
-  for (let j = 168; j < 226; j++) {
-    expect(rgba(24, j)[3], `row ${String(j)}`).toBe(0)
-    expect(rgba(25, j), `row ${String(j)}`).toEqual([...portal, 255])
-    expect(rgba(26, j).slice(0, 3), `row ${String(j)}`).not.toEqual(portal)
+  for (let j = 182; j < 218; j++) {
+    const row = `row ${String(j)}`
+    expect(rgba(24, j)[3], row).toBe(0)
+    // the halo's first pixel whole; the line's middle on 26.625 px
+    expect(rgba(25, j)[3], row).toBe(255)
+    expect(rgba(26, j).slice(0, 3), row).toEqual(portal)
+    const ink = [25, 26, 27, 28, 29].reduce((sum, c) => sum + (rgba(c, j)[3] ?? 0) / 255, 0)
+    expect(ink, row).toBeCloseTo(TAG_HALO.width - 0.375, 1)
   }
+})
+
+test('a_tag_outline_keeps_the_mesh_s_width_and_halo_at_any_phase', async ({ page }) => {
+  // the block's outline alone over a clear picture at 4.302734375 px per um (its borders at every
+  // phase of the pixels), panned by quarters of a px, at 1 and 2 device px per CSS px: across
+  // each side of the block, the line's ink adds up to its width (style.ts `TAG_LINE_WIDTH`) and
+  // the halo's to its (`TAG_HALO`), in device px, centred on the border
+  await tagged(page)
+  const red: Rgb = [255, 0, 0]
+  const [W, H, PX] = [300, 160, 4.302734375]
+  const h = TAG_HALO.colour[0]
+  for (const dpr of [1, 2])
+    for (const panPx of [0, 0.25, 0.5, 0.75]) {
+      const rgba = await drawn(page, {
+        width: W,
+        height: H,
+        px: PX,
+        tags: { shown: 1, colours: [red], dpr },
+        tagsOnly: true,
+        panPx,
+      })
+      // (alpha, the line's share) of pixel (c, j), row j from the top: as blended over clear,
+      // red = line + h (alpha - line)
+      const ink = (c: number, j: number) => {
+        const i = 4 * ((H - 1 - j) * W + c)
+        const a = (rgba[i + 3] ?? 0) / 255
+        return [a, ((rgba[i] ?? 0) / 255 - h * a) / (1 - h)] as const
+      }
+      // the screen's x of x um and y of y um
+      const sx = (x: number) => W / 2 + (x - 64) * PX + panPx
+      const sy = (y: number) => H / 2 + (y - 32) * PX
+      const sides: { at: number; across: (k: number) => readonly [number, number] }[] = [
+        ...[40, 56].map((x) => ({ at: sx(x), across: (k: number) => ink(k, Math.floor(sy(28))) })),
+        ...[20, 36].map((y) => ({ at: sy(y), across: (k: number) => ink(Math.floor(sx(48)), k) })),
+      ]
+      for (const { at, across } of sides) {
+        const where = `dpr ${String(dpr)}, pan ${String(panPx)} px, side at ${at.toFixed(3)} px`
+        let [line, halo, moment] = [0, 0, 0]
+        for (let k = Math.floor(at) - 12; k <= Math.floor(at) + 12; k++) {
+          const [a, l] = across(k)
+          line += l
+          halo += a
+          moment += a * (k + 0.5)
+        }
+        expect(line, `${where}: the line`).toBeCloseTo(TAG_LINE_WIDTH * dpr, 1)
+        expect(halo, `${where}: the halo`).toBeCloseTo(TAG_HALO.width * dpr, 1)
+        expect(Math.abs(moment / halo - at), `${where}: centred`).toBeLessThan(0.1)
+      }
+    }
+})
+
+test('a_tag_neighbour_held_coarser_is_compared_at_its_level', async ({ page }) => {
+  // tags at x = 62 and x = 65 um, either side of the bricks' border x = 64 um; brick 1 of the
+  // tags at level 1 only (its level 0 not loaded): level 1's voxels of 62 to 64 and of 64 to 66
+  // um both carry the tag, so the border x = 64 um is no border of it at level 1. Fine voxel 63
+  // (no tag) beside the coarse voxel of 64 to 66 (the tag) is no change of it either: no outline
+  // there; the fine borders x = 62 and 63 um of brick 0 have theirs
+  await tagged(page, 'seam', true)
+  const [W, H, PX] = [128, 64, 8]
+  const rgba = await drawn(page, {
+    width: W,
+    height: H,
+    px: PX,
+    tags: { shown: 1, colours: [[255, 0, 0]] },
+    tagsOnly: true,
+  })
+  // the row through y = 28 um (row j from the top: y = 32 + (j + 0.5 - 32) / 8 um), its columns
+  // x = 64 + (c + 0.5 - 64) / 8 um
+  const j = Math.floor(H / 2 + (28 - 32) * PX)
+  const alpha = (c: number) => rgba[4 * ((H - 1 - j) * W + c) + 3] ?? 0
+  for (let c = 59; c <= 68; c++) expect(alpha(c), `column ${String(c)}, x = 64 um`).toBe(0)
+  expect(alpha(48), 'the border x = 62 um').toBeGreaterThan(200)
+  expect(alpha(55), 'the border x = 63 um').toBeGreaterThan(200)
 })
 
 // A flat store, as the voxel engine writes for a 2D lobule (scripts/fixture-voxel.ts, flatFixture:

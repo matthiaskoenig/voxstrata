@@ -1685,7 +1685,8 @@ const tagsOff = computed(() =>
 )
 /**
  * The tag legend: the tags outlined (a mesh's, a voxel store's where its view draws them); of a
- * voxel store without tags, in the 3D view, the vessel trees shown, its filters there.
+ * voxel store without tags, in the 3D view, the vessel trees shown, its filters there, where the
+ * vessels drawn take their trees' colours.
  */
 const tagLegend = computed(() => {
   if (tagNames.length > 0 || !voxelSource || !is3d.value) {
@@ -1695,10 +1696,13 @@ const tagLegend = computed(() => {
       entries: drawn.map((name) => ({ name, label: readable(name), colour: swatch(name) })),
     }
   }
+  // the trees' colours where the vessels drawn take them (by tree, or a piece without a lumen
+  // value), not where they are coloured by their lumen nor where none are drawn
   const shown = vessels.shown.value
+  const drawn = vessels.opacity.value > 0 && voxelShell?.treeColoured.value === true
   return {
     label: 'Vessel trees',
-    entries: treeChoices.filter((tree) => shown.includes(tree.name)),
+    entries: drawn ? treeChoices.filter((tree) => shown.includes(tree.name)) : [],
   }
 })
 </script>

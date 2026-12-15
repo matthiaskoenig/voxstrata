@@ -19,11 +19,12 @@ export interface SliceHarness {
   init(field: 'linear' | 'decades' | 'holed'): Promise<void>
   upload(level: number, brick: Vec3, absent?: boolean): Promise<boolean>
   /**
-   * The tags image's brick of `level` (level 0's voxels of x 40 to 55, y 20 to 35, and of x 0 to
-   * 7, y 40 to 55, on the grid's side, every z carry bit 0; a coarse voxel the OR of its block):
-   * its bits as the engine streams them, float32.
+   * The tags image's brick of `level`, its bits as the engine streams them (float32), a coarse
+   * voxel the OR of its block; `blocks`: level 0's voxels of x 40 to 55, y 20 to 35, and of x 0 to
+   * 7, y 40 to 55, on the grid's side, every z carry bit 0; `seam`: those of x 62 and x 65, y 20
+   * to 35, every z, on either side of the border x = 64 of the bricks along x.
    */
-  uploadTags(level: number, brick: Vec3): Promise<boolean>
+  uploadTags(level: number, brick: Vec3, pattern?: 'blocks' | 'seam'): Promise<boolean>
   /**
    * The plane drawn in value mode: per pixel its value and level, row 0 at the picture's bottom
    * (the plane's high y across z, its low z across x and y).
@@ -50,8 +51,15 @@ export interface SliceHarness {
     colormap: ColormapName
     pxPerUm?: number
     edges?: boolean
-    /** The outlines of the tags of `shown` (a bit per tag), in their colours (sRGB bytes). */
-    tags?: { shown: number; colours: [number, number, number][] }
+    /**
+     * The outlines of the tags of `shown` (a bit per tag), in their colours (sRGB bytes), at `dpr`
+     * device px per CSS px (default 1).
+     */
+    tags?: { shown: number; colours: [number, number, number][]; dpr?: number }
+    /** Only the outlines, over a clear picture (none of the slice's colours). */
+    tagsOnly?: boolean
+    /** The camera moved this many px to the right of the plane's centre (a sub-pixel pan). */
+    panPx?: number
   }): Promise<number[]>
   /**
    * Only the iso-lines of `levels` of the field, drawn over a clear picture: alpha per pixel (row 0
@@ -96,10 +104,12 @@ function wholePlane(
   width: number,
   height: number,
   pxPerUm?: number,
+  panPx = 0,
 ): Float32Array {
   const [u, v] = planeAxes(axis)
+  const px = pxPerUm ?? width / (DIMS[u] ?? 1)
   const centre = toPicture([(DIMS[u] ?? 0) / 2, (DIMS[v] ?? 0) / 2], axis)
-  return orthoForCamera(axis, centre, pxPerUm ?? width / (DIMS[u] ?? 1), width, height)
+  return orthoForCamera(axis, [centre[0] - panPx / px, centre[1]], px, width, height)
 }
 
 /** Draws into an offscreen texture of `format`, reads its rows back, the picture's bottom first. */
@@ -160,14 +170,16 @@ window.slice = {
     table = new PageTable(device, 'slice', [{ dims: DIMS }, { dims: [64, 32, 4] }], [0, 0, 0], 1)
     tagTable = new PageTable(device, 'tags', [{ dims: DIMS }, { dims: [64, 32, 4] }], [0, 0, 0], 1)
   },
-  async uploadTags(level, brick) {
+  async uploadTags(level, brick, pattern = 'blocks') {
     if (!atlas || !tagTable) throw new Error('init first')
     const l = tagTable.levels[level]
     if (!l) throw new Error('no level')
     const h = 2 ** level
     const data = new Float32Array(64 ** 3).fill(NaN)
     const tagged = (x: number, y: number) =>
-      (x >= 40 && x < 56 && y >= 20 && y < 36) || (x < 8 && y >= 40 && y < 56)
+      pattern === 'seam'
+        ? (x === 62 || x === 65) && y >= 20 && y < 36
+        : (x >= 40 && x < 56 && y >= 20 && y < 36) || (x < 8 && y >= 40 && y < 56)
     for (let z = 0; z < 64; z++)
       for (let y = 0; y < 64; y++)
         for (let x = 0; x < 64; x++) {
@@ -230,19 +242,21 @@ window.slice = {
     if (!device || !atlas || !table) throw new Error('init first')
     const shown = table
     const pass = new SlicePass(device, atlas, 'rgba8unorm', 'colour')
-    const viewProj = wholePlane(view.axis, view.width, view.height, view.pxPerUm)
+    const viewProj = wholePlane(view.axis, view.width, view.height, view.pxPerUm, view.panPx)
     const bytes = await draw('rgba8unorm', view.width, view.height, 4, (p) => {
-      pass.draw(p, {
-        table: shown,
-        axis: view.axis,
-        positionUm: view.positionUm,
-        viewProj,
-        finest: 0,
-        range: view.range,
-        log: view.log,
-        colormap: view.colormap,
-        edges: view.edges === true,
-      })
+      if (!view.tagsOnly) {
+        pass.draw(p, {
+          table: shown,
+          axis: view.axis,
+          positionUm: view.positionUm,
+          viewProj,
+          finest: 0,
+          range: view.range,
+          log: view.log,
+          colormap: view.colormap,
+          edges: view.edges === true,
+        })
+      }
       if (view.tags && tagTable) {
         pass.drawTags(p, {
           table: tagTable,
@@ -252,6 +266,7 @@ window.slice = {
           finest: 0,
           shown: view.tags.shown,
           colours: view.tags.colours,
+          dpr: view.tags.dpr ?? 1,
         })
       }
     })

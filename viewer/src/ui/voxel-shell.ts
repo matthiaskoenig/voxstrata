@@ -183,6 +183,11 @@ export interface VoxelShell {
   trouble: Readonly<Ref<string>>
   /** What the engine says of its budget, where the GPU holds less than asked for. */
   note: Readonly<Ref<string>>
+  /**
+   * Some panel draws its vessels in their trees' colours, as of the last frame: by tree, or a
+   * piece without a lumen value by lumen (`VoxelEngine.treeColoured`).
+   */
+  treeColoured: Readonly<Ref<boolean>>
   /** What panel `p` says of its picture (`panelSentences`), as of the last frame. */
   sentencesOf(p: PanelModel): readonly string[]
   /**
@@ -251,6 +256,7 @@ export function useVoxelShell(
   const reported = ref('')
   const trouble = computed(() => failure.value || reported.value)
   const note = ref('')
+  const treeColoured = ref(false)
   const firstPicture = ref(false)
   /** What each panel says of its picture, by its id: a new record only where it changed. */
   const sentences = shallowRef<ReadonlyMap<number, readonly string[]>>(new Map())
@@ -537,6 +543,9 @@ export function useVoxelShell(
           .join(' ')
     reported.value = said
     note.value = errorSentence(e.budgetNote)
+    treeColoured.value = options
+      .panels()
+      .some((p) => views.get(idOf(p))?.vessels !== undefined && e.treeColoured(idOf(p)))
     // the first picture; or none to come (every brick of the time shown absent) once nothing
     // more loads
     if (!firstPicture.value && (s.firstPicture ?? s.firstSettled) !== undefined) {
@@ -698,6 +707,7 @@ export function useVoxelShell(
     firstPicture,
     trouble,
     note,
+    treeColoured,
     sentencesOf: (p) => sentences.value.get(idOf(p)) ?? [],
     flowOf: (p) => flows.value.get(idOf(p)),
     tap(id, at) {

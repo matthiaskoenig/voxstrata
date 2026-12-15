@@ -5,6 +5,13 @@
 // (`drawLines`) and the outlines of the tags (`drawTags`, of the tags image's table).
 import { colormaps, COLORMAP_SIZE, type ColormapName } from '../../src/gpu/colormap'
 import { EDGE_MIN_PX, EDGE_STYLE } from '../../src/gpu/style'
+import {
+  bindGroupLayout,
+  pipelineLayout,
+  renderPipeline,
+  renderPipelineAsync,
+  shaderModule,
+} from '../../src/gpu/compiled'
 import { ATLAS_WGSL, Atlas, type PageTable } from './atlas'
 import { LINES_BYTES, LINES_WGSL, linesUniform, PRESSURE_LOOK, type LinesLook } from './lines-style'
 import { TAGS_BYTES, TAGS_WGSL, tagsUniform, type TagsLook } from './tags-style'
@@ -57,12 +64,69 @@ export interface TagsFrame extends TagsLook {
   finest: number
 }
 
+/** The bind group layouts of the slice's tags: the plane's uniform and the tags'; the atlas. */
+function tagsLayouts(device: GPUDevice): [GPUBindGroupLayout, GPUBindGroupLayout] {
+  return [
+    bindGroupLayout(device, {
+      label: 'voxel slice tags',
+      entries: [
+        {
+          binding: 0,
+          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+          buffer: { type: 'uniform' },
+        },
+        { binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+      ],
+    }),
+    Atlas.layout(device, GPUShaderStage.FRAGMENT),
+  ]
+}
+
+/**
+ * The tags' pipeline of a slice into targets of `format`: the outlines blended over the slice.
+ * The device's, made once: ahead (`SlicePass.warmTags`) where a store has tags.
+ */
+function tagsDescriptor(device: GPUDevice, format: GPUTextureFormat): GPURenderPipelineDescriptor {
+  const module = shaderModule(device, {
+    label: 'voxel slice tags',
+    code: ATLAS_WGSL + LINES_WGSL + TAGS_WGSL + edgesCode + sliceCode,
+  })
+  return {
+    label: 'voxel slice tags',
+    layout: pipelineLayout(device, { bindGroupLayouts: tagsLayouts(device) }),
+    vertex: { module, entryPoint: 'vs' },
+    fragment: {
+      module,
+      entryPoint: 'fsTags',
+      targets: [
+        {
+          format,
+          blend: {
+            color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' },
+            alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+          },
+        },
+      ],
+    },
+    primitive: { topology: 'triangle-list' },
+  }
+}
+
 export class SlicePass {
+  /** Compiles the tags' pipeline into `format` ahead, off a frame's path (a store with tags). */
+  static async warmTags(device: GPUDevice, format: GPUTextureFormat): Promise<void> {
+    await renderPipelineAsync(device, tagsDescriptor(device, format))
+  }
+
+  /** Makes the tags' pipeline of `warmTags` at once (where the one made ahead failed). */
+  static makeTags(device: GPUDevice, format: GPUTextureFormat): void {
+    renderPipeline(device, tagsDescriptor(device, format))
+  }
+
   readonly #device: GPUDevice
   readonly #atlas: Atlas
   readonly #pipeline: GPURenderPipeline
   #linesPipeline: GPURenderPipeline | undefined
-  #tagsPipeline: GPURenderPipeline | undefined
   readonly #module: GPUShaderModule
   readonly #format: GPUTextureFormat
   readonly #uniform: GPUBuffer
@@ -210,26 +274,9 @@ export class SlicePass {
   drawTags(pass: GPURenderPassEncoder, frame: TagsFrame): void {
     if (this.#value || frame.shown === 0) return
     const { table } = frame
-    this.#tagsPipeline ??= this.#device.createRenderPipeline({
-      label: 'voxel slice tags',
-      layout: 'auto',
-      vertex: { module: this.#module, entryPoint: 'vs' },
-      fragment: {
-        module: this.#module,
-        entryPoint: 'fsTags',
-        targets: [
-          {
-            format: this.#format,
-            blend: {
-              color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' },
-              alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
-            },
-          },
-        ],
-      },
-      primitive: { topology: 'triangle-list' },
-    })
-    const pipeline = this.#tagsPipeline
+    // the one made ahead (`warmTags`), else made now
+    const pipeline = renderPipeline(this.#device, tagsDescriptor(this.#device, this.#format))
+    const layouts = tagsLayouts(this.#device)
     this.#tags ??= {
       uniform: this.#device.createBuffer({
         label: 'voxel slice tags',
@@ -245,10 +292,10 @@ export class SlicePass {
     }
     table.sync(this.#device, frame.finest, this.#atlas.axes[0], this.#atlas.axes[1])
     this.#device.queue.writeBuffer(this.#tags.slice, 0, this.#planeData(frame))
-    this.#device.queue.writeBuffer(this.#tags.uniform, 0, tagsUniform(frame, false))
+    this.#device.queue.writeBuffer(this.#tags.uniform, 0, tagsUniform(frame))
     const group0 = this.#device.createBindGroup({
       label: 'voxel slice tags',
-      layout: pipeline.getBindGroupLayout(0),
+      layout: layouts[0],
       entries: [
         { binding: 0, resource: { buffer: this.#tags.slice } },
         { binding: 3, resource: { buffer: this.#tags.uniform } },
@@ -258,7 +305,7 @@ export class SlicePass {
     pass.setBindGroup(0, group0)
     let group1 = this.#tagsGroups.get(table)
     if (!group1) {
-      group1 = this.#atlas.bindGroup(pipeline.getBindGroupLayout(1), table)
+      group1 = this.#atlas.bindGroup(layouts[1], table)
       this.#tagsGroups.set(table, group1)
     }
     pass.setBindGroup(1, group1)
