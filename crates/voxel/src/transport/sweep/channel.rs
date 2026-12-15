@@ -7,15 +7,6 @@ use crate::VoxelError;
 use crate::reduce::Accumulator;
 use crate::transport::{TissueCoefficients, invalid};
 
-/// Thomas factors shared by all parallel lines of one lane. Row i of the
-/// eliminated system reads u_i = rhs_i + next_i * u_{i+1}.
-struct Row {
-    previous: f64,
-    inverse: f64,
-    next: f64,
-    source: f64,
-}
-
 impl Sweep {
     pub(in crate::transport) fn channel_step(
         &mut self,
@@ -24,83 +15,20 @@ impl Sweep {
         dt: f64,
     ) -> Result<(), VoxelError> {
         let channel = plan.channel.expect("pressure faces");
-        let axis = channel.axis;
         let width = lanes.len();
         for (k, lane) in lanes.iter().enumerate() {
             let g = TissueCoefficients::of_lane(&plan.grid, lane.porosity, lane.diffusion).open;
             let storage = plan.storage(0, lane.porosity);
-            let scale = dt / storage;
             let concentrations = [0, 1].map(|i| lane.boundaries[i].inflow.at(0.0));
-            for d in [(axis + 1) % 3, (axis + 2) % 3, axis] {
-                let axial = d == axis;
-                let n = plan.dims[d];
-                if !axial && (n == 1 || g == 0.0) {
-                    continue;
-                }
-                let q = if axial { channel.face_flow } else { 0.0 };
-                let reservoir = channel
-                    .reservoirs
-                    .map(|r| if axial && r { 2.0 * g } else { 0.0 });
-                let mut factors = Vec::with_capacity(n);
-                let mut remaining = 1.0;
-                for i in 0..n {
-                    // Inflow from the lower and upper neighbours. The outflow on
-                    // the diagonal equals total inflow by discrete continuity.
-                    let left = scale * (if i == 0 { reservoir[0] } else { g } + q.max(0.0));
-                    let right = scale * (if i + 1 == n { reservoir[1] } else { g } + (-q).max(0.0));
-                    let mut source = 0.0;
-                    if i == 0 {
-                        source += left * concentrations[0];
-                    }
-                    if i + 1 == n {
-                        source += right * concentrations[1];
-                    }
-                    // remaining = 1 - previous row's next, without cancellation.
-                    let reduced = 1.0 + left * remaining;
-                    let pivot = reduced + right;
-                    if !(pivot.is_finite() && source.is_finite()) {
-                        return Err(invalid(format!(
-                            "channel coefficients overflow for '{}'",
-                            lane.field
-                        )));
-                    }
-                    remaining = reduced / pivot;
-                    factors.push(Row {
-                        previous: left,
-                        inverse: pivot.recip(),
-                        next: right / pivot,
-                        source,
-                    });
-                }
-                let stride = width * plan.dims[..d].iter().product::<usize>();
-                for block in self.u.chunks_exact_mut(n * stride) {
-                    for start in (k..stride).step_by(width) {
-                        // Only the exact nullspace of a sealed line may be skipped.
-                        if !axial && (1..n).all(|i| block[start + i * stride] == block[start]) {
-                            continue;
-                        }
-                        let mut previous = 0.0;
-                        for (i, row) in factors.iter().enumerate() {
-                            let value = &mut block[start + i * stride];
-                            previous =
-                                (*value + row.source + row.previous * previous) * row.inverse;
-                            *value = previous;
-                        }
-                        let mut next = 0.0;
-                        for (i, row) in factors.iter().enumerate().rev() {
-                            let value = &mut block[start + i * stride];
-                            *value += row.next * next;
-                            next = *value;
-                            if !next.is_finite() {
-                                return Err(invalid(format!(
-                                    "channel solution overflow for '{}'",
-                                    lane.field
-                                )));
-                            }
-                        }
-                    }
-                }
+            voxel_core::ChannelStep {
+                dims: plan.dims,
+                channel,
+                conductance: g,
+                storage,
+                concentrations,
             }
+            .advance(&mut self.u, width, k, dt)
+            .map_err(|why| invalid(format!("{why} for '{}'", lane.field)))?;
             // Each open face is booked once at the axial implicit state.
             for (f, face) in plan.boundary_faces.iter().enumerate() {
                 let c = self.u[face.cell as usize * width + k];

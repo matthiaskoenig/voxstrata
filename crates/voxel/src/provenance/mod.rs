@@ -4,8 +4,6 @@
 //! and its CUDA devices, read where the run runs; and the description of each image of the store
 //! ([`images`]).
 
-#[cfg(test)]
-mod git;
 mod host;
 pub mod images;
 
@@ -37,20 +35,7 @@ pub const RESOLVED_STUDY: &str = "study.resolved.json";
 /// (`None` outside a git checkout), its build profile and its Rust compiler. The engine is always
 /// built with CUDA: it loads the driver and NVRTC at run time, where they are.
 pub fn engine_record() -> EngineRecord {
-    let commit = Some(env!("VOXEL_COMMIT")).filter(|c| !c.is_empty());
-    let dirty = match env!("VOXEL_DIRTY") {
-        "true" => Some(true),
-        "false" => Some(false),
-        _ => None,
-    };
-    EngineRecord {
-        version: env!("CARGO_PKG_VERSION").to_string(),
-        commit: commit.map(str::to_string),
-        dirty,
-        profile: env!("VOXEL_PROFILE").to_string(),
-        rustc: env!("VOXEL_RUSTC").to_string(),
-        cuda: true,
-    }
+    voxel_core::engine_record(true)
 }
 
 /// The machine a run runs on: the host's name, operating system, kernel, CPU, cores and memory,

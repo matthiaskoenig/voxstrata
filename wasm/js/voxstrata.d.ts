@@ -373,3 +373,36 @@ export function createKernelPool(options: KernelPoolOptions): Promise<KernelPool
  * reject with an `Error` (see the top of this file).
  */
 export function createSimulation(options: CreateOptions): Promise<Simulation>;
+
+/** One passive extracellular solute and independent SBML cells on an avascular
+ * Darcy channel. Give two pressure faces (equal for diffusion alone), at most
+ * 30 voxels per axis. All volume arrays are copies with x varying fastest. */
+export interface VoxelSimulation {
+  readonly times: Float64Array;
+  /** Current time in seconds. */
+  readonly time: number;
+  /** Advance to the next output, starting at index zero. Returns null after the final output. */
+  step(): number | null;
+  field(id: string): Float64Array;
+  /** A cell output named in voxel.cell_outputs. */
+  cellValues(id: string): Float64Array;
+  /** The build metadata of the WebAssembly engine. */
+  buildInfo(): {
+    version: string;
+    commit: string | null;
+    dirty: boolean | null;
+    profile: string;
+    rustc: string;
+    cuda: false;
+  };
+  /** The study with contract defaults applied and directory names removed. */
+  resolvedStudy(): object;
+  /** Pressure in Pa or a component of Darcy velocity in um/s. */
+  property(id: "pressure" | "vx" | "vy" | "vz"): Float64Array;
+  /** Mean of the two signed face flux densities in mM um/s. */
+  flux(id: string, axis: 0 | 1 | 2): Float64Array;
+  free(): void;
+}
+
+/** Call step() once before reading the initial volume. */
+export function createVoxelSimulation(options: CreateOptions): Promise<VoxelSimulation>;

@@ -577,6 +577,97 @@ class Simulation {
  * @returns {Promise<import("./voxstrata.d.ts").Simulation>}
  */
 export async function createSimulation(options) {
+  if (options?.scene?.mesh?.format === "avascular") {
+    throw new Error("use createVoxelSimulation for avascular tissue");
+  }
+  return start(options, Simulation);
+}
+
+/**
+ * A homogeneous avascular channel (see VoxelSimulation in voxstrata.d.ts).
+ * @param {import("./voxstrata.d.ts").CreateOptions} options
+ * @returns {Promise<import("./voxstrata.d.ts").VoxelSimulation>}
+ */
+export async function createVoxelSimulation(options) {
+  if (options?.scene?.mesh?.format !== "avascular") {
+    throw new Error("createVoxelSimulation requires an avascular scene");
+  }
+  return start(options, VoxelSimulation);
+}
+
+class VoxelSimulation {
+  #instance;
+  #handle;
+  #pool;
+
+  constructor(instance, handle, pool) {
+    this.#instance = instance;
+    this.#handle = handle;
+    this.#pool = pool;
+  }
+
+  #live() {
+    if (!this.#instance) throw new Error("the voxel simulation was freed");
+    if (this.#instance.trap) throw this.#instance.unusable();
+    return this.#instance;
+  }
+
+  #array(name) {
+    return new Float64Array(this.#live().array(this.#handle, name));
+  }
+
+  get times() {
+    return this.#array("time");
+  }
+
+  get time() {
+    return this.#live().call("voxstrata_time", this.#handle);
+  }
+
+  step() {
+    const instance = this.#live();
+    const index = instance.call("voxstrata_next_output", this.#handle);
+    if (index === -2) throw new Error(instance.error());
+    return index === -1 ? null : index;
+  }
+
+  field(id) {
+    return this.#array(`fields/${id}`);
+  }
+
+  cellValues(id) {
+    return this.#array(`cells/${id}`);
+  }
+
+  buildInfo() {
+    return this.#live().json(this.#handle, "build");
+  }
+
+  resolvedStudy() {
+    return this.#live().json(this.#handle, "study");
+  }
+
+  property(id) {
+    return this.#array(`properties/${id}`);
+  }
+
+  flux(id, axis) {
+    return this.#array(`flux/${id}/${axis}`);
+  }
+
+  free() {
+    if (!this.#instance) return;
+    try {
+      if (!this.#instance.trap) this.#instance.call("voxstrata_destroy", this.#handle);
+    } finally {
+      this.#instance = null;
+      this.#pool?.release();
+      this.#pool = null;
+    }
+  }
+}
+
+async function start(options, Run) {
   if (options === null || typeof options !== "object") {
     throw new TypeError("createSimulation needs its options");
   }
@@ -608,7 +699,7 @@ export async function createSimulation(options) {
   // released again when this simulation is freed or cannot be created. `null` is no pool.
   const held = pool === undefined || pool === null ? null : holdPool(pool);
   try {
-    return await create(options, maximumPages, cells, held);
+    return await create(options, maximumPages, cells, held, Run);
   } catch (error) {
     held?.release();
     throw error;
@@ -616,7 +707,7 @@ export async function createSimulation(options) {
 }
 
 /** The rest of `createSimulation`, with the checked options and the held pool `held`. */
-async function create(options, maximumPages, cells, held) {
+async function create(options, maximumPages, cells, held, Run) {
   const { voxstrata, compiler, mathlib, sbml, scene, study, mesh } = options;
   const voxstrataModule = await toModule(voxstrata, "voxstrata.wasm");
   // The memory voxstrata imports and the kernel works in: created here, capped at maximumPages.
@@ -684,11 +775,12 @@ async function create(options, maximumPages, cells, held) {
 
   const request = { scene, study };
   if (kernel) request.kernel = kernel.description;
+  if (Run === VoxelSimulation) request.sbml = sbml;
   if (mesh !== undefined) request.mesh = mesh;
   const bytes = new TextEncoder().encode(JSON.stringify(request));
   const ptr = instance.write(bytes);
   const handle = instance.call("voxstrata_create", ptr, bytes.length);
   instance.release(ptr, bytes.length);
   if (handle < 0) throw new Error(instance.error());
-  return new Simulation(instance, handle, held);
+  return new Run(instance, handle, held);
 }

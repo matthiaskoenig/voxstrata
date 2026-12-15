@@ -26,10 +26,11 @@
 //! - `voxstrata_alloc(len) -> ptr`, `voxstrata_free(ptr, len)`: memory for the caller's bytes
 //!   (the inputs, the name of an array).
 //! - `voxstrata_create(ptr, len) -> i32`: the simulation of the JSON
-//!   `{"scene", "study", "kernel", "mesh"?}` (`scene` a `scene/1`, `study` a `study/1`, `kernel`
+//!   `{"scene", "study", "kernel", "mesh"?, "sbml"?}` (`scene` a `scene/1`, `study` a `study/1`, `kernel`
 //!   the `kernel.json` of the cell model, required with `cells`, `mesh` a `mesh.json`): its
 //!   handle (>= 0), or -1 with the error. Every check, the mesh, the maps, the flow and the setup
-//!   of the fields and the cells (`simulation::Simulation::new`).
+//!   of the fields and the cells (`simulation::Simulation::new`). Avascular channels
+//!   use `voxel::VoxelRun` and also require the original SBML text in `sbml`.
 //! - `voxstrata_next_output(h) -> i32`: steps to the next output time and gives its index (the
 //!   first is at `times[0]`; it steps only when `times[0]` is later than the start, and at 0 it is
 //!   the initial state, without a step), -1 when there is none left (without a step: the last
@@ -37,7 +38,9 @@
 //! - `voxstrata_time(h) -> f64`: the time the simulation reached (s).
 //! - `voxstrata_array(h, name_ptr, name_len) -> ptr` and `voxstrata_array_len() -> u32`: the bytes
 //!   of the array `name` now, valid until the next call of `voxstrata_array`; the pointer 0 with
-//!   the error for a name there is none of. The arrays are those of `result/4`
+//!   the error for a name there is none of. Avascular channels expose `time`, x-fastest
+//!   f64 volumes (`fields/<id>`, `cells/<id>`, `flux/<id>/<axis>` and `properties/<id>`)
+//!   and JSON `build` and `study`. The finite element arrays are those of `result/4`
 //!   (`docs/contracts.md`), little endian: `time` (f64), `mesh/vertices` (f64, `[V, d]` of a
 //!   scene of dimension `d`, 2 or 3), `mesh/cells` (u32, `[N, d + 1]`: triangles or
 //!   tetrahedra), `mesh/element` (u64), `mesh/tags/<name>` (u32, a tag of the cells),
@@ -91,6 +94,8 @@
 //! (`scripts/deps/patches/mmg-0001-memory-size-on-wasm.patch`), so the cap of the host is the
 //! limit which holds for it too.
 
+mod voxel;
+
 use std::cell::RefCell;
 use std::path::Path;
 use std::time::Instant;
@@ -115,11 +120,16 @@ struct Run {
     log: String,
 }
 
+enum Engine {
+    Mesh(Box<Run>),
+    Voxel(Box<voxel::VoxelRun>),
+}
+
 #[derive(Default)]
 struct State {
     petsc: Option<&'static Petsc>,
     /// The simulations, by their handles; `None` once destroyed.
-    runs: Vec<Option<Run>>,
+    runs: Vec<Option<Engine>>,
     error: String,
     array: Vec<u8>,
 }
@@ -143,7 +153,7 @@ impl State {
         Ok(petsc)
     }
 
-    fn run(&mut self, handle: i32) -> Result<&mut Run> {
+    fn run(&mut self, handle: i32) -> Result<&mut Engine> {
         usize::try_from(handle)
             .ok()
             .and_then(|h| self.runs.get_mut(h))
@@ -169,6 +179,20 @@ impl State {
             .context("the mesh is not a mesh.json")?;
         let study = Study::from_value(study, Path::new(STUDY)).context("cannot load the study")?;
         let scene = Scene::from_value(scene, &study.scene).context("cannot load the scene")?;
+        let handle = i32::try_from(self.runs.len()).context("too many simulations")?;
+        if matches!(scene.mesh, MeshSource::Avascular { .. }) {
+            anyhow::ensure!(mesh.is_none(), "avascular tissue takes no generated mesh");
+            let sbml = take("sbml").context("missing voxel SBML")?;
+            let run = voxel::VoxelRun::new(
+                petsc,
+                scene,
+                study,
+                kernel.context("missing SBML kernel")?,
+                sbml.as_str().context("expected SBML text")?,
+            )?;
+            self.runs.push(Some(Engine::Voxel(Box::new(run))));
+            return Ok(handle);
+        }
         no_files(&scene, mesh.is_some())?;
         let inputs = Inputs {
             study,
@@ -189,19 +213,21 @@ impl State {
         let layout =
             ResultLayout::new(&simulation, Path::new(STUDY))?.expect("one process, process 0");
         let quality = simulation.mesh().quality_report();
-        let handle = i32::try_from(self.runs.len()).context("too many simulations")?;
-        self.runs.push(Some(Run {
+        self.runs.push(Some(Engine::Mesh(Box::new(Run {
             simulation,
             layout,
             quality,
             log,
-        }));
+        }))));
         Ok(handle)
     }
 
     /// Steps the simulation `handle` to its next output time: its index, `None` at the end.
     fn next_output(&mut self, handle: i32) -> Result<Option<usize>> {
-        let run = self.run(handle)?;
+        let run = match self.run(handle)? {
+            Engine::Mesh(run) => run,
+            Engine::Voxel(run) => return run.next_output(),
+        };
         let index = run.simulation.next_output()?;
         if let Some(index) = index {
             let meta = &mut run.layout.meta;
@@ -213,7 +239,10 @@ impl State {
 
     /// The bytes of the array `name` of the simulation `handle` (see the crate documentation).
     fn array(&mut self, handle: i32, name: &str) -> Result<Vec<u8>> {
-        let run = self.run(handle)?;
+        let run = match self.run(handle)? {
+            Engine::Mesh(run) => run,
+            Engine::Voxel(run) => return run.array(name),
+        };
         let simulation = &run.simulation;
         let layout = &run.layout;
         let mesh = &layout.canonical;
@@ -376,12 +405,11 @@ fn cell_row(simulation: &Simulation, layout: &ResultLayout, name: &str) -> Resul
 fn no_files(scene: &Scene, has_mesh: bool) -> Result<()> {
     let file = match &scene.mesh {
         MeshSource::Avascular { .. } => {
-            bail!("mesh.format avascular requires the native voxel engine")
+            bail!("avascular tissue has no finite element mesh")
         }
-        MeshSource::Voxels(_) => bail!(
-            "a scene of mesh.format voxels does not run in the browser: the voxel engine is part \
-             of the native voxstrata only"
-        ),
+        MeshSource::Voxels(_) => {
+            bail!("a scene of mesh.format voxels needs the native vessel voxel engine")
+        }
         _ if has_mesh => None,
         MeshSource::Gmsh { path } => Some(("the gmsh mesh", path)),
         MeshSource::Polygons { path, .. } => Some(("the polygons", path)),
@@ -474,9 +502,10 @@ pub extern "C" fn voxstrata_next_output(handle: i32) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn voxstrata_time(handle: i32) -> f64 {
     with_state(|state| {
-        state
-            .run(handle)
-            .map_or(f64::NAN, |run| run.simulation.time())
+        state.run(handle).map_or(f64::NAN, |run| match run {
+            Engine::Mesh(run) => run.simulation.time(),
+            Engine::Voxel(run) => run.time,
+        })
     })
 }
 
