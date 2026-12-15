@@ -1,10 +1,12 @@
 // What a worker of the decode pool does (decode.worker.ts), apart from the worker: opens the
 // viewer's stores with the metadata the page read (none read again: only the metadata of an array
 // it reads a chunk of), reads the bricks it is asked for (the chunk's bytes, zstd, float32) and
-// hands each back without a copy, so the main thread never decodes. The page gives the bricks'
-// buffers back once it has uploaded them (`recycle`), and the worker reads the next bricks into
-// them: the page makes no garbage of 1 MiB a brick, which made its collector run every few frames
-// while playing. A buffer it does not hand on (an absent chunk, an aborted or failed read) it keeps.
+// hands each back without a copy, so the main thread never decodes; or, asked for a few voxels of
+// a brick (a time course's points), only their values, keeping the buffer it read the brick into
+// for the next brick. The page gives the bricks' buffers back once it has uploaded them
+// (`recycle`), and the worker reads the next bricks into them: the page makes no garbage of 1 MiB
+// a brick, which made its collector run every few frames while playing. A buffer it does not hand
+// on (an absent chunk, an aborted or failed read) it keeps.
 import { imageOf, type VoxelMeta } from '../store/meta'
 import { openVoxelStore, type OpenOptions, type VoxelStore } from '../store/open'
 
@@ -18,12 +20,15 @@ export type WorkerRequest =
       level: number
       time: number
       brick: [number, number, number]
+      /** The voxels wanted, by their index in the brick: their values only are handed back. */
+      at?: number[]
     }
   | { type: 'abort'; id: number }
   | { type: 'recycle'; brick: Float32Array }
 
 export type WorkerReply =
   | { id: number; data: Float32Array }
+  | { id: number; values: Float64Array }
   | { id: number; absent: true }
   | { id: number; error: string; aborted?: boolean }
 
@@ -86,7 +91,12 @@ export function decoder(
         into,
       )
       if (data === 'absent') post({ id: request.id, absent: true })
-      else {
+      else if (request.at) {
+        const values = Float64Array.from(request.at, (i) => data[i] ?? NaN)
+        post({ id: request.id, values }, [values.buffer])
+        // the buffer read into stays here, for the next brick; one made anew too
+        if (data !== into) keep(data)
+      } else {
         handed = data === into
         post({ id: request.id, data }, [data.buffer])
       }

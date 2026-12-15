@@ -4,13 +4,17 @@ import {
   addPin,
   formatPins,
   MAX_PINS,
+  OFF_GRID,
+  OFF_MESH,
   parsePins,
   pinsFromUrl,
   pinStyle,
   pointOnMesh,
+  pointOnSource,
   removePin,
   type Pin,
 } from '../src/ui/pins'
+import type { Box3 } from '../src/slice/plane'
 import { contrast, deltaE, pairsOf, paletteTokens } from './palette'
 
 const pin = (n: number, x = 10 * n, y = 20 * n): Pin => ({ n, um: [x, y] })
@@ -194,5 +198,48 @@ describe('a point picked on the surface of a 3D mesh', () => {
   test('none_beyond_its_reach', () => {
     expect(pointOnMesh([300, 300, 610], [0, 0, -1], onMesh, 2)).toBeUndefined()
     expect(pointOnMesh([300, 300, 610], [0, 0, -1], onMesh, 20)).toEqual([300, 300, 600])
+  })
+})
+
+describe('a point of a voxel store', () => {
+  // the grid of the e2e fixture: 128 x 64 x 8 voxels of 10 um
+  const box: Box3 = { min: [0, 0, 0], max: [1280, 640, 80] }
+  const grid = { kind: 'voxel' as const, dimension: 3 as const, box }
+
+  test('a_point_inside_the_grid_is_on_a_voxel_source', () => {
+    expect(pointOnSource(grid, [125, 35, 45])).toBe(true)
+    // its faces are the grid's, as the probe reads them
+    expect(pointOnSource(grid, [0, 0, 0])).toBe(true)
+    expect(pointOnSource(grid, [1280, 640, 80])).toBe(true)
+    // a flat store's points are 2D, within its box in x and y
+    const flat = {
+      kind: 'voxel' as const,
+      dimension: 2 as const,
+      box: { min: box.min, max: [1280, 640, 0] } satisfies Box3,
+    }
+    expect(pointOnSource(flat, [125, 35])).toBe(true)
+  })
+
+  test('a_point_past_the_grid_is_off_it', () => {
+    expect(pointOnSource(grid, [1280.1, 35, 45])).toBe(false)
+    expect(pointOnSource(grid, [125, -0.1, 45])).toBe(false)
+    expect(pointOnSource(grid, [125, 35, 80.1])).toBe(false)
+    expect(pointOnSource(grid, [NaN, 35, 45])).toBe(false)
+    // a point of the other dimension is none of the store's
+    expect(pointOnSource(grid, [125, 35])).toBe(false)
+    // the note of the URL's points says the grid
+    const off = pinsFromUrl('125,35,45;2000,35,45', 3, (um) => pointOnSource(grid, um), 'grid')
+    expect(off.pins).toEqual([{ n: 1, um: [125, 35, 45] }])
+    expect(off.note).toBe(OFF_GRID)
+    expect(OFF_GRID).toBe('The pinned point is off the grid.')
+    const two = pinsFromUrl('-1,0,0;2000,35,45', 3, (um) => pointOnSource(grid, um), 'grid')
+    expect(two.note).toBe('2 pinned points are off the grid.')
+  })
+
+  test('a_mesh_source_asks_its_mesh', () => {
+    const mesh = { kind: 'store' as const, dimension: 2 as const, box }
+    expect(pointOnSource(mesh, [1, 2], ([x]) => (x ?? -1) >= 0)).toBe(true)
+    expect(pointOnSource(mesh, [-1, 2], ([x]) => (x ?? -1) >= 0)).toBe(false)
+    expect(pinsFromUrl('-1,2', 2, () => false).note).toBe(OFF_MESH)
   })
 })

@@ -1,8 +1,10 @@
 <!--
   The markers over a panel's canvas: the numbered badge of each pinned point, in its colour,
-  ringed light on dark so that it reads on any colour of a map (highlighted larger; on a slice
-  `off` its plane, faded; in 3D `behind` the surface, not shown), and the cross of the probe of
-  another panel. Places are CSS px of the canvas; the canvas's own pointer handling hits them.
+  ringed light on dark so that it reads on any colour of a map (highlighted larger; `off` the
+  plane of a slice, or in the part the clip removes in 3D, hollow: a ring of its colour around
+  its number, the map seen through it; in 3D `behind` the surface, not shown), and the cross of
+  the probe of another panel. Places are CSS px of the canvas; the canvas's own pointer handling
+  hits them.
 -->
 <script setup lang="ts">
 import { pinStyle } from './pins'
@@ -87,13 +89,20 @@ defineProps<{
   transform: scale(1.3);
 }
 
-/* a 3D point off the plane of the slice: where it lies along the slice's axis, faded */
-.pin-marker.off {
-  opacity: 0.45;
+/* a 3D point off the plane of the slice (or clipped away): where it lies along the slice's axis,
+   hollow, its number light on dark over the map */
+.pin-marker.off .ring {
+  fill: none;
+  stroke: var(--pin);
+  stroke-width: 2.5;
 }
 
-.pin-marker.off.highlighted {
-  opacity: 1;
+.pin-marker.off text {
+  fill: rgb(255 255 255);
+  stroke: rgb(15 15 15 / 85%);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  paint-order: stroke;
 }
 
 /* a 3D point behind the surface of the 3D view */

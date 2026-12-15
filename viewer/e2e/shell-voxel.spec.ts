@@ -3,7 +3,10 @@
 // voxel store opens as a 3D FEM result does, on its slice at mid-height, its images the chips of
 // the FEM viewer's variables; its panels draw through the one voxel engine of the page in the 2D
 // slice and in the 3D volume and iso modes, share the time and the camera, and restore from the
-// URL alone; a z slice is the FEM picture (y downwards); a brick that fails is said. The play bar
+// URL alone; a z slice is the FEM picture (y downwards); a brick that fails is said. A click pins
+// a point of the grid, in um, marked in every panel (hollow off the slice, hidden behind the
+// volume in 3D); one beyond the grid is refused with a note; its time course loads the time shown
+// first and names the level it is read at. The play bar
 // plays a voxel store as an FEM result, on the voxel engine's clock and plan: at its speed, in a
 // loop, a step only once its time has arrived, slower where the store cannot keep up, said.
 import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -24,6 +27,7 @@ import { serve, type Served } from '../scripts/serve'
 import { colormaps, sampleColormap, tableStep } from '../src/gpu/colormap'
 import { View } from '../src/gpu/view'
 import { fromPicture, planeBounds, toPicture, type Box3 } from '../src/slice/plane'
+import { DOUBLE_MS } from '../src/ui/view3d'
 import type { Provenance } from '../voxel/store/meta'
 
 /** The value of every image of the fixture: exact in float32 for its small integers. */
@@ -148,6 +152,18 @@ test.beforeAll(async () => {
     times: Array.from({ length: 6 }, (_, t) => 10 * t),
     fields: deep.fields.map((f) => ({ ...f, levels: 3 })),
     properties: (deep.properties ?? []).map((f) => ({ ...f, levels: 3 })),
+  })
+  // 120 times on a small grid: courses whose points lie closer than the pointer's targets
+  await fixtureVoxel(join(dir, 'many.zarr'), {
+    grid: { minUm: [0, 0, 0], voxelUm: 10, dims: [16, 16, 4] },
+    times: Array.from({ length: 120 }, (_, t) => 10 * t),
+    fields: [{ name: 'ged', levels: 1, value, units: 'mM' }],
+    // the totals of the run, as the engine writes them (a store without them asks in vain)
+    totals: {
+      time: [0, 1190],
+      series: { 'ged.amount.blood': [0, 1e12] },
+      units: { 'ged.amount.blood': 'mM um^3' },
+    },
   })
   // a dose: nothing at the first time, the most at the third, less after it
   const dose = fixture(small)
@@ -340,14 +356,14 @@ test('a_voxel_store_opens_on_its_slice_at_mid_height', async ({ page }) => {
 test('four_panels_at_1400_x_900_keep_their_legends_within_the_side_panel', async ({ page }) => {
   // four legends with their iso levels and the probe: the side panel scrolls on its own where they
   // are taller than it (the page does not), and the last legend scrolled to lies whole within it,
-  // the time bar still on the page; no time course is offered (a voxel canvas pins no point yet)
+  // the time bar still on the page; the time course is offered below them, asking for points
   await page.setViewportSize({ width: 1400, height: 900 })
   await open(
     page,
     '&view=3d&mode=iso&vars=ged,cells.ged,ged_bile,mri',
     ['field:ged@2', 'cells:ged@2', 'field:ged_bile@2', 'imaging:mri@2'].join(' '),
   )
-  await expect(page.getByRole('region', { name: 'Time course' })).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Time course' })).toHaveCount(1)
   // the iso mode reads a surface only
   await expect(page.getByText('Point at a surface')).toBeVisible()
   await page.locator('.legends > *').last().scrollIntoViewIfNeeded()
@@ -371,6 +387,72 @@ test('four_panels_at_1400_x_900_keep_their_legends_within_the_side_panel', async
   expect(box.last[1]).toBeLessThanOrEqual(box.side[1] ?? 0)
   expect(box.side[1]).toBeLessThanOrEqual(900)
   expect(box.slider).toBeLessThanOrEqual(900)
+})
+
+test('a_legend_s_info_button_follows_its_name_also_where_it_wraps', async ({ page }) => {
+  // the `i` follows the end of a legend's name on the name's last line: ged's title given room
+  // for its whole name on one line, cells.ged's too little for `cells.ged (mM)` with its `i`
+  // (the wider of `cells.ged` and `(mM) i`), so that it wraps whatever the fonts' widths
+  await page.setViewportSize({ width: 900, height: 900 })
+  await open(page, '&vars=ged,cells.ged', 'field:ged@2 cells:ged@2')
+  const places = await page.evaluate(async () => {
+    const root = document.querySelector('voxstrata-viewer')?.shadowRoot ?? document
+    const legends = [...root.querySelectorAll('.legend')]
+    const parts = legends.map((legend) => {
+      const title = legend.querySelector<HTMLElement>('.title')
+      const name = legend.querySelector('.heading')
+      const units = legend.querySelector('.units')
+      const button = legend.querySelector('.info-button')
+      const label = name?.firstChild
+      if (!title || !name || !units || !button || !label) throw new Error('no title parts')
+      return { title, name, units, button, label }
+    })
+    // the widths of the name, its units and the `i` (with its margin), on one line
+    const widths = parts.map(({ title, units, button, label }) => {
+      title.style.flex = 'none'
+      title.style.width = 'max-content'
+      const range = document.createRange()
+      range.selectNodeContents(label)
+      const width = (rects: DOMRectList) => [...rects].reduce((sum, r) => sum + r.width, 0)
+      const margin = parseFloat(getComputedStyle(button).marginLeft)
+      return {
+        label: width(range.getClientRects()),
+        units: width(units.getClientRects()),
+        button: button.getBoundingClientRect().width + margin,
+      }
+    })
+    const [ged, cells] = widths
+    const [gedTitle, cellsTitle] = parts.map((p) => p.title)
+    if (!ged || !cells || !gedTitle || !cellsTitle) throw new Error('not two legends')
+    gedTitle.style.width = `${String(ged.label + ged.units + ged.button + 4)}px`
+    cellsTitle.style.width = `${String(Math.max(cells.label, cells.units + cells.button) + 4)}px`
+    await new Promise(requestAnimationFrame)
+    return parts.map(({ name, button }) => {
+      const range = document.createRange()
+      range.selectNodeContents(name)
+      const boxes = [...range.getClientRects()]
+      // the boxes of the name's last line: its end, and its middle
+      const bottom = Math.max(...boxes.map((r) => r.bottom))
+      const last = boxes.filter((r) => r.bottom > bottom - 2)
+      const end = Math.max(...last.map((r) => r.right))
+      const middle = (Math.min(...last.map((r) => r.top)) + bottom) / 2
+      const b = button.getBoundingClientRect()
+      return {
+        name: name.textContent.trim(),
+        lines: new Set(boxes.map((r) => Math.round(r.bottom))).size,
+        gap: b.left - end,
+        middle: (b.top + b.bottom) / 2 - middle,
+      }
+    })
+  })
+  expect(places.map((p) => p.name)).toEqual(['ged (mM)', 'cells.ged (mM)'])
+  // ged's on one line, cells.ged's wrapped: `(mM)` and the `i` on its second
+  expect(places.map((p) => p.lines)).toEqual([1, 2])
+  for (const p of places) {
+    expect(p.gap).toBeGreaterThanOrEqual(0)
+    expect(p.gap).toBeLessThanOrEqual(8)
+    expect(Math.abs(p.middle)).toBeLessThanOrEqual(4)
+  }
 })
 
 test('the_variables_of_a_voxel_store_are_chips_grouped_as_for_fem', async ({ page }) => {
@@ -536,14 +618,20 @@ test('a_z_slice_is_drawn_as_the_fem_picture_with_y_down', async ({ page }) => {
 })
 
 /**
- * The first panel's canvas on the page and its fitted z slice: the page point of a point of the
- * plane (um), and the plane's point (um) of a page point.
+ * A panel's canvas on the page (the first's by default) and its fitted z slice: the page point of
+ * a point of the plane (um), and the plane's point (um) of a page point.
  */
-async function fittedZ(page: Page) {
-  const rect = await page.locator(CANVAS).first().boundingBox()
+async function fittedZ(page: Page, panel = 0) {
+  const canvas = page.locator(CANVAS).nth(panel)
+  const rect = await canvas.boundingBox()
   if (!rect) throw new Error('no canvas')
+  // the canvas's size in whole CSS px, as the viewer fits the picture to it
+  const { width, height } = await canvas.evaluate((c) => ({
+    width: c.clientWidth,
+    height: c.clientHeight,
+  }))
   const view = new View()
-  view.setSize({ width: rect.width, height: rect.height, dpr: 1 })
+  view.setSize({ width, height, dpr: 1 })
   view.setBounds(planeBounds(BOX, 2))
   return {
     rect,
@@ -800,11 +888,417 @@ test('a_resting_pointer_reads_a_tube_once_the_tubes_are_drawn', async ({ page })
   await expect(probe.locator('.probe-surface')).toHaveText('')
 })
 
+/** The `pins` events of the viewer element from now on, as its host hears them. */
+async function hearPins(page: Page): Promise<() => Promise<string[]>> {
+  const element = page.locator('voxstrata-viewer')
+  await element.evaluate((e) => {
+    const heard: string[] = []
+    e.addEventListener('pins', (event) => heard.push((event as CustomEvent<[string]>).detail[0]))
+    ;(e as HTMLElement & { heard?: string[] }).heard = heard
+  })
+  return () => element.evaluate((e) => (e as HTMLElement & { heard?: string[] }).heard ?? [])
+}
+
+/** The marker of point `n` in panel `panel`. */
+const pinMarker = (page: Page, n: number, panel = 0): Locator =>
+  page
+    .locator('.view-panel')
+    .nth(panel)
+    .locator(`.pin-marker[data-pin="${String(n)}"]`)
+
+/** The centre of `marker` on the page. */
+async function centreOf(marker: Locator): Promise<[number, number]> {
+  const box = await marker.boundingBox()
+  if (!box) throw new Error('no marker')
+  return [box.x + box.width / 2, box.y + box.height / 2]
+}
+
+/** Whether a marker is off its slice: hollow, its badge not filled. */
+const hollow = (marker: Locator): Promise<string> =>
+  marker.locator('.ring').evaluate((ring) => getComputedStyle(ring).fill)
+
+const courseStatus = (page: Page): Locator => page.locator('.course-status[role="status"]')
+
+test('a_click_pins_a_point_in_um', async ({ page }) => {
+  await open(page, '&slice=z:45&time=60', 'field:ged@1')
+  // the time course is offered, and asks for points
+  await expect(page.locator('.course .plot-note')).toHaveText(
+    'Click the grid to pin points and plot their values over time.',
+  )
+  const heard = await hearPins(page)
+  const { at } = await fittedZ(page)
+  // over the voxel (12, 3, 4) at its centre: the point of the plane z = 45 um there
+  await page.mouse.click(...at([125, 35]))
+  await expect.poll(heard).toEqual(['125,35,45'])
+  await expect(page).toHaveURL(/[?&]pins=125,35,45(&|$)/)
+  await expect(page.getByRole('list', { name: 'Pinned points' })).toContainText(
+    'x 125.0, y 35.0, z 45.0 µm',
+  )
+  // its marker where it was clicked, on the slice
+  const marker = pinMarker(page, 1)
+  await expect(page.locator('.pin-marker')).toHaveCount(1)
+  await expect(marker).not.toHaveClass(/\boff\b/)
+  const [x, y] = await centreOf(marker)
+  expect(x).toBeCloseTo(at([125, 35])[0], 0)
+  expect(y).toBeCloseTo(at([125, 35])[1], 0)
+  // a second point takes the next number; a click on a marker removes its point
+  await page.mouse.click(...at([305, 205]))
+  await expect.poll(heard).toEqual(['125,35,45', '125,35,45;305,205,45'])
+  await expect(page.locator('.pin-marker')).toHaveCount(2)
+  await page.mouse.click(x, y)
+  await expect(page.locator('.pin-marker')).toHaveCount(1)
+  await expect(pinMarker(page, 2)).toHaveCount(1)
+  await expect.poll(heard).toEqual(['125,35,45', '125,35,45;305,205,45', '305,205,45'])
+})
+
+test('pins_from_the_url_show_their_markers_on_the_slice', async ({ page }) => {
+  await open(
+    page,
+    '&slice=z:45&time=60&vars=ged,cells.ged&pins=125,35,45;305,205,45',
+    'field:ged@1 cells:ged@1',
+  )
+  await expect(page.locator('.pin-marker')).toHaveCount(4)
+  // each panel marks both points where they are on its own canvas
+  for (const panel of [0, 1]) {
+    const { at } = await fittedZ(page, panel)
+    for (const [n, um] of [
+      [1, [125, 35]],
+      [2, [305, 205]],
+    ] as const) {
+      const marker = pinMarker(page, n, panel)
+      await expect(marker).not.toHaveClass(/\boff\b/)
+      const [x, y] = await centreOf(marker)
+      expect(x).toBeCloseTo(at([...um])[0], 0)
+      expect(y).toBeCloseTo(at([...um])[1], 0)
+    }
+  }
+  // the pointer over a marker highlights its point in every panel and in the list
+  await page.mouse.move(...(await centreOf(pinMarker(page, 2))))
+  await expect(pinMarker(page, 2, 1)).toHaveClass(/highlighted/)
+  await expect(page.locator('.pin-entry[data-pin="2"]')).toHaveClass(/highlighted/)
+  // the probe's point elsewhere: the other panel marks it, the panel under the pointer does not
+  const first = await fittedZ(page, 0)
+  const second = await fittedZ(page, 1)
+  await page.mouse.move(...first.at([645, 335]))
+  const cursor = page.locator('.view-panel').nth(1).locator('.cursor-marker')
+  await expect(cursor).toHaveCount(1)
+  await expect(page.locator('.view-panel').nth(0).locator('.cursor-marker')).toHaveCount(0)
+  const [cx, cy] = await centreOf(cursor)
+  expect(cx).toBeCloseTo(second.at([645, 335])[0], -0.5)
+  expect(cy).toBeCloseTo(second.at([645, 335])[1], -0.5)
+  // a pan moves the markers with the picture, in both panels
+  const before = await centreOf(pinMarker(page, 1, 1))
+  await page.mouse.down()
+  await page.mouse.move(first.at([645, 335])[0] + 60, first.at([645, 335])[1] + 30, { steps: 5 })
+  await page.mouse.up()
+  await expect
+    .poll(async () => (await centreOf(pinMarker(page, 1, 1)))[0] - before[0])
+    .toBeCloseTo(60, 0)
+  expect((await centreOf(pinMarker(page, 1, 1)))[1] - before[1]).toBeCloseTo(30, 0)
+  // the URL's points were the user's: none told back
+  expect(new URL(page.url()).searchParams.get('pins')).toBe('125,35,45;305,205,45')
+})
+
+test('a_pin_off_the_slice_is_drawn_hollow', async ({ page }) => {
+  await open(page, '&slice=z:45&time=60&pins=125,35,45;305,205,25', 'field:ged@1')
+  const { at } = await fittedZ(page)
+  const on = pinMarker(page, 1)
+  const off = pinMarker(page, 2)
+  await expect(on).not.toHaveClass(/\boff\b/)
+  // off the plane: where it lies along the slice's axis, hollow
+  await expect(off).toHaveClass(/\boff\b/)
+  const [x, y] = await centreOf(off)
+  expect(x).toBeCloseTo(at([305, 205])[0], 0)
+  expect(y).toBeCloseTo(at([305, 205])[1], 0)
+  expect(await hollow(off)).toBe('none')
+  expect(await hollow(on)).not.toBe('none')
+  // the slice moved to the second point: it is on it, the first off
+  await page.getByLabel('Slice position, µm').fill('25')
+  await page.getByLabel('Slice position, µm').press('Enter')
+  await expect(viewer(page)).toHaveAttribute('data-drawn-slice', 'z:25')
+  await expect(on).toHaveClass(/\boff\b/)
+  await expect(off).not.toHaveClass(/\boff\b/)
+
+  // in the 3D view: a point in the part the clip removes is hollow too (the clip keeps z <= 45)
+  await open(
+    page,
+    '&view=3d&mode=volume&slice=z:45&clip=on&side=below&cam=640,320,40,-60,35,2500&time=60' +
+      '&pins=125,35,25;125,35,65',
+    'field:ged@1',
+  )
+  await expect(pinMarker(page, 1)).not.toHaveClass(/\boff\b/)
+  await expect(pinMarker(page, 2)).toHaveClass(/\boff\b/)
+  const rect = await page.locator(CANVAS).first().boundingBox()
+  const xy = await page.evaluate(() => window.voxelEngine?.screenOf(0, [125, 35, 65]))
+  if (!rect || !xy) throw new Error('the point is behind the eye')
+  const [mx, my] = await centreOf(pinMarker(page, 2))
+  expect(mx).toBeCloseTo(rect.x + xy[0], 0)
+  expect(my).toBeCloseTo(rect.y + xy[1], 0)
+})
+
+test('a_pin_off_the_grid_is_refused_with_a_note', async ({ page }) => {
+  // the URL's point beyond the grid (1280 um along x) is dropped, said, and leaves the address
+  await open(page, '&slice=z:45&time=60&pins=125,35,45;2000,35,45', 'field:ged@1')
+  await expect(page.locator('.pin-marker')).toHaveCount(1)
+  await expect(courseStatus(page)).toHaveText('The pinned point is off the grid.')
+  await expect(page).toHaveURL(/[?&]pins=125,35,45(&|$)/)
+  // a click beside the grid on the canvas pins nothing, and says why
+  const heard = await hearPins(page)
+  const { rect, at } = await fittedZ(page)
+  const inside = ([x, y]: [number, number]) =>
+    x > rect.x + 2 && x < rect.x + rect.width - 2 && y > rect.y + 2 && y < rect.y + rect.height - 2
+  const beside = [at([-20, 35]), at([125, -20]), at([1300, 35]), at([125, 660])].find(inside)
+  if (!beside) throw new Error('the grid fills the canvas')
+  await page.mouse.click(...at([305, 205]))
+  await expect(page.locator('.pin-marker')).toHaveCount(2)
+  await expect(courseStatus(page)).toHaveText('')
+  await page.mouse.click(...beside)
+  await expect(courseStatus(page)).toHaveText('The pinned point is off the grid.')
+  await expect(page.locator('.pin-marker')).toHaveCount(2)
+  expect(await heard()).toEqual(['125,35,45;305,205,45'])
+})
+
+test('a_pin_s_course_loads_progressively_and_names_its_level', async ({ page }) => {
+  // the bricks of ged's later times held back: the course reads the time shown first, and says
+  // how far it is
+  let release: () => void = () => undefined
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route(/\/a\.zarr\/fields\/ged\/0\/c\/[12]\//, async (route) => {
+    await held
+    await route.continue()
+  })
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}a.zarr`)}&budget=64&slice=z:45&time=0` +
+      '&pins=125,35,45',
+  )
+  await expect(page.locator('.course-loading')).toHaveText(/^Loading 1 of 3 times/, {
+    timeout: 30_000,
+  })
+  // the level is said once the courses are loaded: the note has no room for both
+  await expect(page.locator('.course-level')).toHaveCount(0)
+  const line = page.locator('.course .lane .line[data-pin="1"]')
+  await expect(line).toHaveAttribute('data-values', '50')
+  release()
+  // voxel (12, 3, 4) of level 0 at every time, and the level said
+  await expect(line).toHaveAttribute('data-values', '50,150,250')
+  await expect(page.locator('.course-loading')).toHaveCount(0)
+  await expect(page.locator('.course-level')).toHaveText('Values from level 0')
+  // a second point: the first's line stays whole while the second's loads
+  await page.unroute(/\/a\.zarr\/fields\/ged\/0\/c\/[12]\//)
+  await settled(page, 'field:ged@0')
+  const { at } = await fittedZ(page)
+  await page.mouse.click(...at([305, 205]))
+  await expect(page.locator('.course .lane .line[data-pin="2"]')).toHaveAttribute(
+    'data-values',
+    [0, 1, 2].map((t) => String(value(0, t, 30, 20, 4))).join(','),
+  )
+  await expect(line).toHaveAttribute('data-values', '50,150,250')
+})
+
+test('the_courses_say_how_many_times_every_lane_holds', async ({ page }) => {
+  // two lanes, ged's t 2 and cells.ged's t 1 held back: t 0 is the one time both hold, of 3
+  let release: () => void = () => undefined
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const late = /\/a\.zarr\/fields\/(ged\/0\/c\/2|cells\.ged\/0\/c\/1)\//
+  await page.route(late, async (route) => {
+    await held
+    await route.continue()
+  })
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}a.zarr`)}&budget=64&slice=z:45&time=0` +
+      '&vars=ged,cells.ged&pins=125,35,45',
+  )
+  const lane = (key: string) => page.locator(`.course .lane[data-layer="${key}"] .line`)
+  await expect(lane('field:ged')).toHaveAttribute('data-values', '50,150', { timeout: 30_000 })
+  await expect(lane('cells:ged')).toHaveAttribute('data-values', '50,250')
+  await expect(page.locator('.course-loading')).toHaveText(/^Loading 1 of 3 times/)
+  release()
+  await expect(page.locator('.course-loading')).toHaveCount(0)
+  await expect(page.locator('.course-level')).toHaveText('Values from level 0')
+})
+
+test('a_course_whose_read_failed_says_so_and_names_no_level', async ({ page }) => {
+  // ged's bricks of t 1 fail: the course stops, says what failed, and claims no level
+  await page.route(/\/a\.zarr\/fields\/ged\/0\/c\/1\//, (route) =>
+    route.fulfill({ status: 500, body: 'no' }),
+  )
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}a.zarr`)}&budget=64&slice=z:45&time=0` +
+      '&pins=125,35,45',
+  )
+  await expect(page.locator('.stage-errors')).toContainText(
+    'The time course of ged could not be read:',
+    { timeout: 30_000 },
+  )
+  await expect(page.locator('.course-loading')).toHaveCount(0)
+  await expect(page.locator('.course-level')).toHaveCount(0)
+  // the browser logs the failed requests themselves
+  errors = errors.filter((e) => !/\b500\b/.test(e))
+})
+
+test('a_click_in_3d_pins_the_point_under_it_and_a_point_within_hides', async ({ page }) => {
+  // the volume seen from above and aside: a click on its top face pins the point where the ray
+  // enters the grid; a point halfway down the grid, away from the tubes, lies behind that face,
+  // its marker hidden
+  await open(
+    page,
+    '&view=3d&mode=volume&clip=off&cam=640,320,40,-60,35,2500&time=60&pins=900,100,40',
+    'field:ged@1',
+    'even.zarr',
+  )
+  const rect = await page.locator(CANVAS).first().boundingBox()
+  if (!rect) throw new Error('no canvas')
+  const at = async (p: Vec3): Promise<[number, number]> => {
+    const xy = await page.evaluate((p) => window.voxelEngine?.screenOf(0, p), p)
+    if (!xy) throw new Error(`${String(p)} is behind the eye`)
+    return [rect.x + xy[0], rect.y + xy[1]]
+  }
+  await expect(pinMarker(page, 1)).toHaveClass(/\bbehind\b/)
+  const heard = await hearPins(page)
+  await page.mouse.click(...(await at([1000, 100, 80])))
+  await expect.poll(async () => (await heard()).length).toBe(1)
+  const [, second] = (await heard())[0]?.split(';') ?? []
+  const point = (second ?? '').split(',').map(Number)
+  expect(point[2]).toBe(80)
+  expect(Math.abs((point[0] ?? NaN) - 1000)).toBeLessThanOrEqual(VOXEL_UM)
+  expect(Math.abs((point[1] ?? NaN) - 100)).toBeLessThanOrEqual(VOXEL_UM)
+  // on the face it was clicked on: seen, where it was clicked
+  const marker = pinMarker(page, 2)
+  await expect(marker).toHaveCount(1)
+  await expect(marker).not.toHaveClass(/\bbehind\b/)
+  const [x, y] = await centreOf(marker)
+  const want = await at(point as Vec3)
+  expect(x).toBeCloseTo(want[0], 0)
+  expect(y).toBeCloseTo(want[1], 0)
+  await expect(pinMarker(page, 1)).toHaveClass(/\bbehind\b/)
+  // the engine never ran more than one pick at once, the markers' looks with the probe's
+  expect(await page.evaluate(() => window.voxelEngine?.stats()?.picks.most)).toBe(1)
+})
+
+test('a_click_between_the_iso_surfaces_asks_for_a_surface', async ({ page }) => {
+  // even.zarr's iso-surface at 7 is the plane x = 600 um: a click over the grid's top beyond it
+  // meets no surface, and is no point off the grid
+  await open(
+    page,
+    '&view=3d&mode=iso&iso=7&clip=off&cam=640,320,40,-60,35,2500&time=60',
+    'field:ged@1',
+    'even.zarr',
+  )
+  await expect.poll(() => page.evaluate(() => window.voxelEngine?.isoShown(0))).toBe(true)
+  const rect = await page.locator(CANVAS).first().boundingBox()
+  const xy = await page.evaluate(() => window.voxelEngine?.screenOf(0, [1000, 100, 80]))
+  if (!rect || !xy) throw new Error('the point is behind the eye')
+  await page.mouse.click(rect.x + xy[0], rect.y + xy[1])
+  await expect(courseStatus(page)).toHaveText('Click a surface to pin a point.')
+  await expect(page.locator('.pin-marker')).toHaveCount(0)
+})
+
+test('a_course_of_many_times_has_one_target_for_the_pointer', async ({ page }) => {
+  // 120 points in the plot's width: the point nearest the pointer is the one target, with its
+  // words; no element per point (thousands, made anew with each line's growth)
+  await open(page, '&slice=z:15&time=600&pins=55,45,15', 'field:ged@60', 'many.zarr')
+  const line = page.locator('.course .line[data-pin="1"]')
+  await expect
+    .poll(async () => (await line.getAttribute('data-values'))?.split(',').length)
+    .toBe(120)
+  await expect(page.locator('.course .point')).toHaveCount(0)
+  // the point of the time shown, marked: the pointer on it
+  const current = line.locator('.current')
+  await expect(current).toHaveAttribute('data-t', '60')
+  const box = await current.boundingBox()
+  if (!box) throw new Error('no point of the time shown')
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  const target = page.locator('.course .point.target')
+  await expect(target).toHaveAttribute('data-t', '60')
+  // voxel (5, 4, 1) at t 60
+  await expect(target).toHaveAttribute('data-value', String(value(0, 60, 5, 4, 1)))
+  await expect(target.locator('title')).toHaveText(/^Point 1, ged at /)
+  const entry = page.locator('.pin-entry[data-pin="1"]')
+  await expect(entry).toHaveClass(/highlighted/)
+  // on the target itself (a pixel on: the line's own point is under it), then off the plot: the
+  // highlight ends with the target
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
+  await page.mouse.move(x + 1, y)
+  await expect(entry).toHaveClass(/highlighted/)
+  await page.mouse.move(0, 0)
+  await expect(target).toHaveCount(0)
+  await expect(entry).not.toHaveClass(/highlighted/)
+  // the same into the plot's empty margin, away from every point
+  const plot = await page.locator('.course .plot-box svg').boundingBox()
+  if (!plot) throw new Error('no plot')
+  await page.mouse.move(x, y)
+  await page.mouse.move(x + 1, y)
+  await expect(entry).toHaveClass(/highlighted/)
+  await page.mouse.move(plot.x + 2, y)
+  await expect(target).toHaveCount(0)
+  await expect(entry).not.toHaveClass(/highlighted/)
+})
+
+test('a_double_tap_in_3d_keeps_the_highlight_of_a_tapped_marker', async ({ browser }) => {
+  // on a touch screen, as the 3D view of a mesh: a tap on a marker highlights it; a double tap
+  // elsewhere pins nothing and ends nothing; a single tap elsewhere pins there and ends it
+  const context = await browser.newContext({
+    viewport: { width: 1400, height: 900 },
+    hasTouch: true,
+  })
+  const page = await context.newPage()
+  try {
+    await open(
+      page,
+      '&view=3d&mode=volume&clip=off&cam=640,320,40,-60,35,2500&time=60&pins=1000,100,80',
+      'field:ged@1',
+      'even.zarr',
+    )
+    const rect = await page.locator(CANVAS).first().boundingBox()
+    if (!rect) throw new Error('no canvas')
+    const at = async (p: Vec3): Promise<[number, number]> => {
+      const xy = await page.evaluate((p) => window.voxelEngine?.screenOf(0, p), p)
+      if (!xy) throw new Error(`${String(p)} is behind the eye`)
+      return [rect.x + xy[0], rect.y + xy[1]]
+    }
+    const entry = page.locator('.pin-entry[data-pin="1"]')
+    await expect(pinMarker(page, 1)).not.toHaveClass(/\bbehind\b/)
+    await page.touchscreen.tap(...(await at([1000, 100, 80])))
+    await expect(entry).toHaveClass(/highlighted/)
+    // the double tap sent at once, its taps 100 ms apart by their time stamps: two taps of
+    // page.touchscreen each wait for the page, which a frame on SwiftShader under load held past
+    // DOUBLE_MS, so that they made two single taps
+    const [x, y] = await at([300, 500, 80])
+    const cdp = await context.newCDPSession(page)
+    const start = Date.now() / 1000
+    type Touch = 'touchStart' | 'touchEnd'
+    const touch = (type: Touch, s: number, points: { x: number; y: number }[]) =>
+      cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points, timestamp: start + s })
+    await Promise.all([
+      touch('touchStart', 0, [{ x, y }]),
+      touch('touchEnd', 0.02, []),
+      touch('touchStart', 0.1, [{ x, y }]),
+      touch('touchEnd', 0.12, []),
+    ])
+    await cdp.detach()
+    // past when a single tap's pin would have come, with a margin for its pick
+    await page.waitForTimeout(DOUBLE_MS + 300)
+    await expect(entry).toHaveClass(/highlighted/)
+    await expect(page.locator('.pin-marker')).toHaveCount(1)
+    // the double tap fitted the view: where the point is now
+    await page.touchscreen.tap(...(await at([300, 500, 80])))
+    await expect(page.locator('.pin-marker')).toHaveCount(2)
+    await expect(entry).not.toHaveClass(/highlighted/)
+  } finally {
+    await context.close()
+  }
+})
+
 test('a_tap_in_another_panel_takes_the_3d_probe_there', async ({ browser }) => {
   // two panels of the volume on a touch screen. The mouse from one panel to the other at once:
-  // one pick in flight at a time. A tap in A, then one in B: the probe is B's, where it tapped. B
-  // turned by a finger: B picks again at its tap once the turn ends, and A, whose tap is no longer
-  // the probe, never picks again. Two panels of SwiftShader's volumes through a dozen pictures:
+  // one pick in flight at a time. A tap in A, then one in B: the probe is B's, where it tapped
+  // (each tap pins its point too; cleared, so that the markers' looks pick nothing). B turned by
+  // a finger: B picks again at its tap once the turn ends, and A, whose tap is no longer the
+  // probe, never picks again. Two panels of SwiftShader's volumes through a dozen pictures:
   // more than a minute on a loaded machine
   test.setTimeout(120_000)
   const context = await browser.newContext({
@@ -863,6 +1357,11 @@ test('a_tap_in_another_panel_takes_the_3d_probe_there', async ({ browser }) => {
     await page.touchscreen.tap(ra.x + tapA[0], ra.y + tapA[1])
     await expect.poll(() => under(0, tapA)).toBe(true)
     await page.touchscreen.tap(rb.x + tapB[0], rb.y + tapB[1])
+    await expect.poll(() => under(1, tapB)).toBe(true)
+    await expect(page.locator('.pin-marker')).toHaveCount(4)
+    await page.getByRole('button', { name: 'Clear' }).click()
+    await expect(page.locator('.pin-marker')).toHaveCount(0)
+    await expect.poll(async () => (await stats())?.inFlight).toBe(0)
     await expect.poll(() => under(1, tapB)).toBe(true)
     const before = (await stats())?.run ?? 0
     const held = await probePoint(page)

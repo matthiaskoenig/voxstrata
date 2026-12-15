@@ -1,11 +1,12 @@
 // The 3D pick of the voxel engine: where a ray enters the box a volume view keeps (`rayEntry`), the
-// queue of a pointer's picks (`PickQueue`), and what the probe keeps of a pick told
+// queue of a pointer's picks (`PickQueue`), the engine's turns of its picks (`PickTurns`: the
+// markers' looks after the probe's), and what the probe keeps of a pick told
 // (src/ui/probe3d.ts): a pick of another time is never shown, a new time drops only a pick on an
 // iso-surface.
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Vec3 } from '../src/gpu3d/orbit'
 import { probeAtNewTime, voxelPickTold, type Probe3d } from '../src/ui/probe3d'
-import { PickQueue, rayEntry, type VoxelPick } from '../voxel/gpu/pick-pass'
+import { PickQueue, PickTurns, rayEntry, type VoxelPick } from '../voxel/gpu/pick-pass'
 
 const BOX = { min: [0, 0, 0] as Vec3, max: [100, 50, 20] as Vec3 }
 
@@ -188,5 +189,49 @@ describe('the probe of a voxel store in the 3D view', () => {
     const fem: Probe3d = { um: [1, 1, 1], panel: 'u' }
     expect(probeAtNewTime(fem)).toBe(fem)
     expect(probeAtNewTime(undefined)).toBeUndefined()
+  })
+})
+
+describe("the turns of the engine's picks", () => {
+  test('a_pick_asked_for_later_waits_for_every_other_asked_meanwhile', async () => {
+    const turns = new PickTurns()
+    const order: string[] = []
+    let running = 0
+    let most = 0
+    const pick = (name: string) => async () => {
+      most = Math.max(most, ++running)
+      order.push(name)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      running--
+      return name
+    }
+    // a marker's look runs; three more looks and then the probe's pick are asked meanwhile
+    const all = [
+      turns.run(pick('look 1'), true),
+      turns.run(pick('look 2'), true),
+      turns.run(pick('look 3'), true),
+      turns.run(pick('probe 1')),
+      turns.run(pick('look 4'), true),
+      turns.run(pick('probe 2')),
+    ]
+    expect(await Promise.all(all)).toEqual([
+      'look 1',
+      'look 2',
+      'look 3',
+      'probe 1',
+      'look 4',
+      'probe 2',
+    ])
+    // the probe's picks wait for the look running only, then in the order asked
+    expect(order).toEqual(['look 1', 'probe 1', 'probe 2', 'look 2', 'look 3', 'look 4'])
+    expect(most).toBe(1)
+  })
+
+  test('a_pick_which_fails_lets_the_next_run', async () => {
+    const turns = new PickTurns()
+    const failed = turns.run(() => Promise.reject(new Error('lost')))
+    const next = turns.run(() => Promise.resolve(2))
+    await expect(failed).rejects.toThrow('lost')
+    expect(await next).toBe(2)
   })
 })

@@ -18,7 +18,7 @@ export interface PoolWorker {
 const decodeWorker = (): PoolWorker => new DecodeWorker()
 
 interface Pending {
-  resolve: (data: Float32Array | 'absent') => void
+  resolve: (data: Float32Array | Float64Array | 'absent') => void
   reject: (error: Error) => void
   worker: number
 }
@@ -88,6 +88,22 @@ export class DecodePool {
   }
 
   load(k: BrickKey, signal: AbortSignal): Promise<Float32Array | 'absent'> {
+    return this.#request(k, signal) as Promise<Float32Array | 'absent'>
+  }
+
+  /**
+   * The values of the voxels `at` (their indices in the brick) of brick `k`, or `'absent'`: the
+   * brick stays in its worker, only these values come to the page.
+   */
+  values(k: BrickKey, at: number[], signal: AbortSignal): Promise<Float64Array | 'absent'> {
+    return this.#request(k, signal, at) as Promise<Float64Array | 'absent'>
+  }
+
+  #request(
+    k: BrickKey,
+    signal: AbortSignal,
+    at?: number[],
+  ): Promise<Float32Array | Float64Array | 'absent'> {
     const id = this.#next++
     let w = 0
     for (let i = 1; i < this.#busy.length; i++)
@@ -112,6 +128,7 @@ export class DecodePool {
         level: k.level,
         time: k.time,
         brick: [k.x, k.y, k.z],
+        ...(at ? { at } : {}),
       }
       worker.postMessage(request)
     })
@@ -139,6 +156,7 @@ export class DecodePool {
     this.#pending.delete(reply.id)
     this.#busy[w] = Math.max(0, (this.#busy[w] ?? 0) - 1)
     if ('data' in reply) p.resolve(reply.data)
+    else if ('values' in reply) p.resolve(reply.values)
     else if ('absent' in reply) p.resolve('absent')
     else p.reject(new Error(reply.error))
   }

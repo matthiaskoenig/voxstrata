@@ -32,7 +32,7 @@ import { Atlas, atlasBudget, MAX_LEVELS, NOT_RESIDENT, ABSENT, PageTable } from 
 import { Arrows } from '../gpu/arrows'
 import { FlowLines, FLOW_STEPS, type VelocityTables } from '../gpu/flowlines'
 import { ISO_DEPTH, ISO_SAMPLES, IsoPass, MAX_ISO_BRICKS } from '../gpu/iso-pass'
-import { PickPass, pickAt, type VoxelPick } from '../gpu/pick-pass'
+import { PickPass, PickTurns, pickAt, type VoxelPick } from '../gpu/pick-pass'
 import { multiply, orthoForCamera, planeAxes } from '../gpu/plane'
 import { SlicePass } from '../gpu/slice-pass'
 import { pieceColours, piecesWithin, VesselPass } from '../gpu/vessel-pass'
@@ -193,10 +193,10 @@ export interface EngineStats {
   /** The GPU memory of the panels' own passes (iso-surfaces, depth, flow), bytes. */
   panelBytes: number
   /**
-   * The 3D picks (`pick`): those run, the most in flight at once (one: they run in turn), those
-   * which failed and why the last one did.
+   * The 3D picks (`pick`): those run, those in flight now and the most at once (one: they run in
+   * turn), those which failed and why the last one did.
    */
-  picks: { run: number; most: number; failed: number; lastFailure: string }
+  picks: { run: number; inFlight: number; most: number; failed: number; lastFailure: string }
 }
 
 interface PanelGpu {
@@ -444,8 +444,8 @@ export class VoxelEngine {
   /** The 3D picks' pass, made at the first; those run, in flight, the most at once, the failed. */
   #pickPass: PickPass | undefined
   readonly #picks = { run: 0, inFlight: 0, most: 0, failed: 0, lastFailure: '' }
-  /** The last pick asked: the next runs once it has ended (the pick pass reads one at a time). */
-  #lastPick: Promise<unknown> = Promise.resolve()
+  /** The picks' turns: one at a time, the markers' looks after the others. */
+  readonly #pickTurns = new PickTurns()
   /** Destroyed: no pick runs, and one in flight picks nothing. */
   #destroyed = false
 
@@ -572,6 +572,7 @@ export class VoxelEngine {
       panelBytes: this.#panelBytes(),
       picks: {
         run: this.#picks.run,
+        inFlight: this.#picks.inFlight,
         most: this.#picks.most,
         failed: this.#picks.failed,
         lastFailure: this.#picks.lastFailure,
@@ -1018,13 +1019,20 @@ export class VoxelEngine {
    * volume view, where the ray enters the box the view keeps of the grid; none in a slice view,
    * where the pixel shows nothing to pick, or before the panel is attached, or on a lost GPU. One
    * pass of a single texel outside the frames, read back: no frame waits for it. The picks of all
-   * panels run in turn, one at a time; one which fails is counted (`stats().picks`) and throws.
+   * panels run in turn, one at a time, in the order asked, but that a pick asked for `later` (one
+   * no one waits on at once: a marker's look behind the view) waits for every other one asked
+   * meanwhile, so that the probe waits for the one running at most. One which fails is counted
+   * (`stats().picks`) and throws.
    */
-  pick(id: number, view: PanelView, x: number, y: number): Promise<VoxelPick | undefined> {
+  pick(
+    id: number,
+    view: PanelView,
+    x: number,
+    y: number,
+    later = false,
+  ): Promise<VoxelPick | undefined> {
     if (view.view === 'slice' || this.#gone()) return Promise.resolve(undefined)
-    const turn = this.#lastPick.then(() => this.#pickNow(id, view, x, y))
-    this.#lastPick = turn.catch(() => undefined)
-    return turn
+    return this.#pickTurns.run(() => this.#pickNow(id, view, x, y), later)
   }
 
   async #pickNow(

@@ -2,17 +2,18 @@
   The time courses of the pinned points: each panel's variable at every written time, in a lane of
   its own (its own values and units) over the one time axis, a line per point in the point's
   colour, as an SVG plot drawn at the size it is shown (no scaled text), with the time shown marked
-  across the lanes. Below it the legend of the points: each with its number, where it is and a
-  button which removes it. A line or an entry hovered (an entry's button focused) highlights its
-  point everywhere.
+  across the lanes; each line says its values (`data-values`). Under it the loading of the
+  courses, once loaded (of a voxel store) the level they are read at. Below it the legend of the
+  points: each with its number, where it is and a button which removes it. A line or an entry
+  hovered (an entry's button focused) highlights its point everywhere.
 -->
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import type { PlotLane } from './course-plot'
 import CoursePlot from './CoursePlot.vue'
 import { displayUnits, formatWhere, type TimeUnit } from './format'
-import { pinStyle, type Pin } from './pins'
-import type { CourseSeries } from './types'
+import { pinStyle, type Ground, type Pin } from './pins'
+import type { CoursePoint, CourseSeries } from './types'
 
 const props = defineProps<{
   /** A lane per panel, in their order, each with a line per pinned point. */
@@ -30,8 +31,12 @@ const props = defineProps<{
   span: [number, number]
   /** The loading of the time courses, or empty. */
   note: string
+  /** The level of a voxel store the courses are read at; undefined for a mesh's. */
+  level?: number | undefined
   /** Why a point was not pinned, or empty. */
   status: string
+  /** What a click pins points on: the mesh, or the grid of a voxel store. */
+  ground: Ground
 }>()
 
 const emit = defineEmits<{
@@ -43,6 +48,17 @@ const emit = defineEmits<{
   highlight: [n: number | undefined]
 }>()
 const pinned = computed(() => props.pins.length > 0)
+
+/**
+ * The values of a line as its `data-values` say them, made once per line: a line which did not
+ * change is the same array (a voxel store's growing courses publish up to 10 times a second).
+ */
+const said = new WeakMap<readonly CoursePoint[], string>()
+function valuesOf(points: readonly CoursePoint[]): string {
+  let text = said.get(points)
+  if (text === undefined) said.set(points, (text = points.map((p) => String(p.value)).join(',')))
+  return text
+}
 
 /** The lanes of the plot: a line per point, once one is pinned. */
 const lanes = computed<PlotLane[]>(() =>
@@ -56,11 +72,21 @@ const lanes = computed<PlotLane[]>(() =>
           mark: String(line.n),
           style: pinStyle(line.n),
           name: `Point ${String(line.n)}`,
-          data: { 'data-pin': String(line.n) },
+          data: {
+            'data-pin': String(line.n),
+            'data-values': valuesOf(line.points),
+          },
           points: line.points,
         })),
       }))
     : [],
+)
+/** What the level of the courses is, in words. */
+const levelHint = computed(() =>
+  props.level === 0
+    ? 'The values of the finest level of the store'
+    : `The values of level ${String(props.level)} of the store: the finest level written at ` +
+      "every time whose reads fit the time courses' budget, else the coarsest",
 )
 /** The plot is drawn (else its note). */
 const drawn = ref(false)
@@ -146,12 +172,18 @@ function remove(n: number, event: Event): void {
       :time="time"
       :span="span"
       :description="description"
-      :note="pinned ? note : 'Click the mesh to pin points and plot their values over time.'"
+      :note="pinned ? note : `Click the ${ground} to pin points and plot their values over time.`"
       @highlight="(n) => emit('highlight', n)"
     />
     <div class="course-foot">
       <span class="course-status" role="status">{{ status }}</span>
       <span v-if="!status && drawn && note" class="course-loading">{{ note }}</span>
+      <span
+        v-else-if="!status && drawn && level !== undefined"
+        class="course-level"
+        :title="levelHint"
+        >Values from level {{ level }}</span
+      >
       <span v-if="drawn" class="axis-unit">time ({{ unit.name }})</span>
     </div>
     <ul v-if="pinned" ref="legend" class="pins" aria-label="Pinned points">
@@ -236,7 +268,8 @@ function remove(n: number, event: Event): void {
 }
 
 .course-status,
-.course-loading {
+.course-loading,
+.course-level {
   overflow: hidden;
   min-width: 0;
   text-overflow: ellipsis;

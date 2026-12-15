@@ -17,9 +17,7 @@ import { openVoxelSource } from '../src/source/voxel'
 import type { VoxelSource } from '../src/source/types'
 import type { Point } from '../src/ui/pins'
 import { createVoxelPanel } from '../src/ui/voxel-panel'
-import { decoder, type WorkerReply, type WorkerRequest } from '../voxel/bricks/decoder'
-import type { PoolWorker } from '../voxel/bricks/pool'
-import { openVoxelStore } from '../voxel/store/open'
+import { workers, type Held, type Read } from './decode-workers'
 
 /** The value of every voxel: exact in float32 for its small integers. */
 const value = (level: number, t: number, x: number, y: number, z: number): number =>
@@ -44,58 +42,6 @@ const HOLES: VoxelFixture = {
 const EARLY: VoxelFixture = {
   ...ALL,
   fields: [{ name: 'ged', levels: 2, value, written: (level, t) => level > 0 || t === 0 }],
-}
-
-/** A chunk read by a worker: its image, level, time and brick, and its signal. */
-interface Read {
-  image: string
-  level: number
-  t: number | null
-  brick: [number, number, number]
-  signal: AbortSignal | undefined
-}
-
-/** Which chunks wait until aborted: by their brick and time index. */
-type Held = (brick: [number, number, number], t: number | null) => boolean
-
-/**
- * The decoding workers of a source, in the test's thread: each reads the chunks of its store as
- * decode.worker.ts does, recorded in `reads`; a chunk `held` says waits until aborted. `spawned`
- * counts the workers made.
- */
-function workers(reads: Read[], held: Held = () => false, spawned = { count: 0 }) {
-  return (): PoolWorker => {
-    spawned.count++
-    const worker: PoolWorker = {
-      onmessage: null,
-      onerror: null,
-      postMessage(request: WorkerRequest) {
-        void handle(request)
-      },
-      terminate: () => undefined,
-    }
-    const { handle } = decoder(
-      (reply: WorkerReply) => {
-        // a worker's reply arrives as a message: after the request's turn
-        setTimeout(() => worker.onmessage?.({ data: reply } as MessageEvent<WorkerReply>))
-      },
-      async (source, options) => {
-        const store = await openVoxelStore(source, options)
-        const chunk = store.chunk.bind(store)
-        store.chunk = (image, level, t, brick, signal, into) => {
-          reads.push({ image, level, t, brick, signal })
-          if (!held(brick, t)) return chunk(image, level, t, brick, signal, into)
-          return new Promise((_, reject) => {
-            signal?.addEventListener('abort', () => {
-              reject(new Error('aborted'))
-            })
-          })
-        }
-        return store
-      },
-    )
-    return worker
-  }
 }
 
 let dir: string
@@ -143,6 +89,8 @@ function panelOf(source: VoxelSource, t: Ref<number>, probe: Ref<Point | undefin
     slice: ref('z:40'),
     ready: () => false,
     probe,
+    pins: ref([]),
+    courseKeys: () => [],
   })
 }
 

@@ -12,8 +12,10 @@
 // the 2D scene the pointer rests on a panel, so the probe reads with each new time and slice, and
 // playback at the fastest speed runs once more with it resting there (the probe of four panels
 // reads at every step); the
-// 3D scene turns once more with the pointer moving over a panel every frame, so that the probe
-// picks under it (`turning_with_the_pointer_moving_keeps_16_ms`). The gates read the engine
+// 3D scene turns once more with the pointer moving over a panel every frame and eight points
+// pinned, so that the probe picks under it, the markers look behind the volume and the time
+// courses are drawn
+// (`turning_with_the_pointer_moving_keeps_16_ms`). The gates read the engine
 // through the shell's test hook `window.voxelEngine` and move the view through the viewer
 // element's attributes, as a page embedding it does.
 import { existsSync } from 'node:fs'
@@ -107,6 +109,7 @@ interface Scene {
 
 /** What a store's root tells the gates: its grid and its output times. */
 interface Grid {
+  minUm: [number, number, number]
   dims: [number, number, number]
   voxelUm: number
   times: number[]
@@ -116,11 +119,39 @@ interface Grid {
 async function gridOf(url: string): Promise<Grid> {
   const meta = JSON.parse(await (await fetch(`${url}/zarr.json`)).text()) as {
     attributes: {
-      voxstrata: { grid: { dims: [number, number, number]; voxel_um: number }; times: number[] }
+      voxstrata: {
+        grid: { min_um: [number, number, number]; dims: [number, number, number]; voxel_um: number }
+        times: number[]
+      }
     }
   }
   const { grid, times } = meta.attributes.voxstrata
-  return { dims: grid.dims, voxelUm: grid.voxel_um, times }
+  return { minUm: grid.min_um, dims: grid.dims, voxelUm: grid.voxel_um, times }
+}
+
+/**
+ * `n` points within the grid (`pins=`, at most 8), at fractions of its box: the pinned points of
+ * the turning with the pointer moving (all 8: the most a page pins), whose markers every panel
+ * places at each frame and looks behind the volume a few times a second after the probe's picks,
+ * and of playback (2), whose time courses load while it plays (a brick per time and point of
+ * each of the four panels, through the probe's workers).
+ */
+function pinsAt(grid: Grid, n: number): string {
+  const at = (a: 0 | 1 | 2, f: number) =>
+    Math.round((grid.minUm[a] + grid.dims[a] * grid.voxelUm * f) * 10) / 10
+  return [
+    [0.3, 0.4, 0.5],
+    [0.5, 0.5, 0.75],
+    [0.7, 0.6, 0.25],
+    [0.2, 0.2, 0.5],
+    [0.8, 0.8, 0.5],
+    [0.4, 0.7, 0.3],
+    [0.6, 0.3, 0.6],
+    [0.5, 0.5, 0.5],
+  ]
+    .slice(0, n)
+    .map((p) => p.map((f, a) => at(a as 0 | 1 | 2, f)).join(','))
+    .join(';')
 }
 
 /** The z position, um, at fraction `f` of the grid's height: as the slice bar takes it. */
@@ -644,10 +675,11 @@ for (const [name, store] of [
   ['100 um', STORE_100],
 ] as const) {
   test(`turning_with_the_pointer_moving_keeps_16_ms at ${name}`, async ({ baseURL }) => {
-    // the 3D scene of four volumes turning, as the turning gate has it, with a pointer move over
-    // the first panel every frame: the probe picks under the pointer (one at a time, the latest
-    // position winning), and no frame waits for a pick. The turning without the pointer is
-    // measured in the same page first, for the cost of the picks
+    // the 3D scene of four volumes turning, as the turning gate has it, eight points pinned, with
+    // a pointer move over the first panel every frame: the probe picks under the pointer (one at
+    // a time, the latest position winning), the markers follow every frame and look behind the
+    // volume a few times a second among those picks, and no frame waits for a pick. The turning
+    // without the pointer is measured in the same page first, for the cost of the picks
     test.skip(!existsSync(store), `no store at ${store}`)
     test.setTimeout(600_000)
     const server: Served = await serve(dirname(store))
@@ -656,13 +688,17 @@ for (const [name, store] of [
     )
     try {
       const url = `${server.url}${store.split('/').at(-1) ?? ''}`
-      const scene = scenes(await gridOf(url)).find((s) => s.name === '3D')
-      if (!scene) throw new Error('no 3D scene')
+      const grid = await gridOf(url)
+      const turning = scenes(grid).find((s) => s.name === '3D')
+      if (!turning) throw new Error('no 3D scene')
+      const scene = { ...turning, query: `${turning.query}&pins=${pinsAt(grid, 8)}` }
       const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
       const errors: string[] = []
       page.on('pageerror', (error) => errors.push(String(error)))
       await open(page, baseURL ?? '', url, scene)
       await until(page, 'loaded', 120_000)
+      // every panel marks the eight points
+      await expect(page.locator('.pin-marker')).toHaveCount(32)
       await totalsShown(page)
       await turnFrames(page, 'until loaded')
       const still = await turnFrames(page, 90)
@@ -670,17 +706,47 @@ for (const [name, store] of [
       const picksBefore = await page.evaluate(() => window.voxelEngine?.stats()?.picks.run ?? 0)
       await turnFrames(page, 'until loaded', true)
       const before = await page.evaluate(() => window.voxelEngine?.stats()?.picks.run ?? 0)
+      // the main thread's long frames (over 50 ms of its work) while the pointer moves: what the
+      // GPU's frame times cannot see (the probe's every value drew the time courses anew)
+      await page.evaluate(() => {
+        const long: number[] = []
+        const observer = new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) long.push(entry.duration)
+        })
+        observer.observe({ type: 'long-animation-frame' })
+        Object.assign(window, { longFrames: { long, observer } })
+      })
       const moving = await turnFrames(page, 90, true)
+      const long = await page.evaluate(() => {
+        const { long, observer } = (
+          window as unknown as {
+            longFrames: { long: number[]; observer: PerformanceObserver }
+          }
+        ).longFrames
+        observer.disconnect()
+        return long
+      })
       const stats = await page.evaluate(() => window.voxelEngine?.stats()?.picks)
       const picked = (stats?.run ?? 0) - before
+      const longText = long.map((ms) => ms.toFixed(0)).join(' ') || 'none'
       console.log(
-        `turning, 4 panels (${name}; ${adapter ?? 'no adapter'}): ${median(still).toFixed(1)} ms without the pointer, ${median(moving).toFixed(1)} ms with it moving (median of ${String(moving.length)} frames; ${String(picked)} picks in them, ${String(before - picksBefore)} in the warm-up, at most ${String(stats?.most)} at once)`,
+        [
+          `turning, 4 panels (${name}; ${adapter ?? 'no adapter'}):`,
+          `${median(still).toFixed(1)} ms without the pointer,`,
+          `${median(moving).toFixed(1)} ms with it moving`,
+          `(median of ${String(moving.length)} frames; ${String(picked)} picks in them,`,
+          `${String(before - picksBefore)} in the warm-up, at most ${String(stats?.most)} at once;`,
+          `long frames of the page ${longText})`,
+        ].join(' '),
       )
       // the probe picked under the pointer while the view turned, one at a time
       expect(picked).toBeGreaterThan(10)
       expect(stats?.most).toBe(1)
       if (hardware) {
         expect.soft(median(moving), 'turning, 4 panels, the pointer moving').toBeLessThan(TURN_MS)
+        expect
+          .soft(long.length, 'long frames of the page, the pointer moving')
+          .toBeLessThanOrEqual(1)
       }
       expect(errors).toEqual([])
       await page.close()
@@ -734,12 +800,17 @@ for (const [name, store] of [
     try {
       const url = `${server.url}${store.split('/').at(-1) ?? ''}`
       const grid = await gridOf(url)
-      for (const scene of scenes(grid)) {
+      for (const pinless of scenes(grid)) {
+        const scene = { ...pinless, query: `${pinless.query}&pins=${pinsAt(grid, 2)}` }
         const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
         const errors: string[] = []
         page.on('pageerror', (error) => errors.push(String(error)))
         await open(page, baseURL ?? '', url, scene)
         await until(page, 'loaded', 120_000)
+        // two pinned points: their time courses load while playback steps
+        const courses = page.locator('.course .line')
+        await expect(courses).toHaveCount(8)
+        const coursesFrom = Date.now()
         // the shell plays at 2/s by default, in a loop
         expect((await page.evaluate(() => window.voxelEngine?.playback()))?.speed).toBe(PLAY_SPEED)
         await page.getByRole('button', { name: 'Play' }).click()
@@ -789,6 +860,18 @@ for (const [name, store] of [
           await page.mouse.move(0, 0)
         }
         await page.getByRole('button', { name: 'Pause' }).click()
+        // the courses loaded whole, every point at every time
+        await expect(page.locator('.course-loading')).toHaveCount(0, { timeout: 120_000 })
+        const lengths = await courses.evaluateAll((lines) =>
+          lines.map((line) => (line.getAttribute('data-values') ?? '').split(',').length),
+        )
+        expect(lengths).toEqual(lengths.map(() => grid.times.length))
+        const whole = Date.now() - coursesFrom
+        const level = await page.locator('.course-level').innerText()
+        console.log(
+          `courses of 2 points in 4 panels while playing (${name}, ${scene.name}): ` +
+            `whole after ${String(whole)} ms at most, ${level}`,
+        )
         expect(errors).toEqual([])
         await page.close()
       }

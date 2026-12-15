@@ -46,7 +46,7 @@ import { pinKey, type Pin } from './pins'
 import { scaleOf } from './range'
 import { throttle } from './throttle'
 import type { MeshValues } from './types'
-import { scene3d, type Picked, type Side } from './view3d'
+import { DOUBLE_MS, DOUBLE_SLOP, scene3d, type Picked, type Side } from './view3d'
 import type { Marker } from './types'
 import ViewMarkers from './ViewMarkers.vue'
 
@@ -141,9 +141,6 @@ const MARKER_HIT = 10
 const MARKER_TOUCH = 20
 /** CSS px a press may move and still be a click. */
 const CLICK_SLOP = 4
-/** A second click or tap within this (ms) and this near (CSS px) makes a double one. */
-const DOUBLE_MS = 300
-const DOUBLE_SLOP = { mouse: 6, touch: 24 }
 /**
  * The probe reads the point under the mouse once it rests this long, ms: a pick per move would
  * draw the picks of a frame at each one.

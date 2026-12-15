@@ -97,7 +97,10 @@ export interface ViewerStatus {
 export interface Marker {
   n: number
   at: [number, number]
-  /** A 3D point off the plane of the slice. */
+  /**
+   * A 3D point off the plane of the slice; in the 3D view, in the part the clip removes. Drawn
+   * hollow.
+   */
   off?: boolean
   /** A 3D point hidden behind the surface of the 3D view. */
   behind?: boolean
@@ -142,6 +145,10 @@ export interface PanelModel {
   courses: Record<string, CoursePoint[]>
   /** The times of the courses loaded and to load, while they load. */
   courseProgress: [number, number] | undefined
+  /** The level of a voxel store the courses are read at (`courseLevel`); undefined otherwise. */
+  courseLevel?: number | undefined
+  /** Why a voxel store's courses stopped short (a read failed), in its own words; '' or none. */
+  courseError?: string | undefined
   /** The range over all times is still being read. */
   scanning: boolean
   /**

@@ -16,10 +16,11 @@
   mode `mode` (a mesh: `cutaway`, `iso`, the iso-surfaces of each panel's variable at its levels,
   `iso`, iso.ts, or `volume`; a voxel store: `volume` or `iso`); the probe and new pins are the
   points of the surface under the pointer (of a voxel store's volume with none there, where the
-  ray enters its grid). The time of `time` (s, as the URL holds it: `900`) is
-  the output time nearest it, shown once it is written; without one a mesh opens at its first
-  time, a voxel store where its first image shows the most. Playback is one for both kinds
-  (shell-playback.ts), at the session's speed and loop. A result with a perfusion offers its
+  ray enters its grid). A point is pinned only on the result: on its mesh, or within the box of a
+  voxel store's grid (pins.ts `pointOnSource`). The time of `time` (s, as the URL holds it:
+  `900`) is the output time nearest it, shown once it is written; without one a mesh opens at
+  its first time, a voxel store where its first image shows the most. Playback is one for both
+  kinds (shell-playback.ts), at the session's speed and loop. A result with a perfusion offers its
   steady pressure as a variable (the same at every time: the time bar does not change it), and the
   probe shows the perfusion at its point; a result with fixed properties offers each as a variable
   the same way (properties.ts). A result with vessel trees shows them in the 3D view as tubes (the
@@ -74,10 +75,13 @@ import type { Panel } from './panel'
 import {
   addPin,
   formatPins,
-  OFF_MESH,
+  groundOf,
+  NO_SURFACE,
+  offNote,
   pinKey,
   pinsFromUrl,
   pointOnMesh,
+  pointOnSource,
   otherDimension,
   removePin,
   tooMany,
@@ -604,14 +608,15 @@ const voxelContext = voxelSource &&
     slice: sceneText,
     ready: (p: PanelModel, time: number) => voxelShell.ready(p, time),
     probe: hoverPoint,
+    pins: points,
+    courseKeys: () => panels.value.filter((p) => !isSteadyKey(p.key)).map((p) => p.key),
   }
 
+/** What the points lie on: the mesh, or the grid of a voxel store. */
+const ground = groundOf(source)
 /** A point is the result's: of the mesh, or within the voxel grid's box. */
 function onResult(um: readonly number[]): boolean {
-  if (meshShell) return meshShell.onMesh(um)
-  if (um.length !== dimension) return false
-  const b = source.box
-  return um.every((v, a) => v >= (b.min[a] ?? 0) && v <= (b.max[a] ?? 0))
+  return pointOnSource(source, um, meshShell?.onMesh)
 }
 /**
  * The points of `text` (the URL's or the host's): those the session holds when it holds these,
@@ -630,12 +635,11 @@ function pinsOf(text: string | undefined): Pin[] {
         dimension,
       ),
     ]
-    if (off === 1) notes.push(OFF_MESH)
-    if (off > 1) notes.push(`${String(off)} pinned points are off the mesh.`)
+    notes.push(offNote(off, ground))
     pinNote.value = notes.filter(Boolean).join(' ')
     return on
   }
-  const { pins, note } = pinsFromUrl(text, dimension, onResult)
+  const { pins, note } = pinsFromUrl(text, dimension, onResult, ground)
   pinNote.value = note
   return pins
 }
@@ -680,13 +684,13 @@ function say(text: string): void {
 }
 
 /**
- * A click on the mesh pins its point (on the slice's plane in 3D), unless it is off the mesh or
- * the most are pinned.
+ * A click on the mesh or the grid pins its point (on the slice's plane in 3D), unless it is off
+ * them or the most are pinned.
  */
 function pinAt(uw: [number, number]): void {
   const um: Point = plane.value ? onPlane(uw, plane.value) : uw
   if (!onResult(um)) {
-    say(OFF_MESH)
+    say(offNote(1, ground))
     return
   }
   const next = addPin(points.value, um)
@@ -696,12 +700,14 @@ function pinAt(uw: [number, number]): void {
 
 /**
  * A click in the 3D view pins the point of the surface under it (rounded as the URL holds it, on
- * the mesh), unless there is none or the most are pinned.
+ * the mesh or the grid; of a voxel store's volume with no surface there, where the ray enters the
+ * grid), unless there is none or the most are pinned. In the iso mode a click on no surface asks
+ * for one: it may well be over the mesh or the grid, between its surfaces.
  */
 function pinAt3d(picked: Picked | undefined): void {
   const um = picked && pointOnMesh(picked.um, picked.ray, onResult, picked.reach)
   if (!um) {
-    say(OFF_MESH)
+    say(!picked && mode.value === 'iso' ? NO_SURFACE : offNote(1, ground))
     return
   }
   const next = addPin(points.value, um)
@@ -1212,7 +1218,7 @@ follow(
 )
 /**
  * What went wrong, over the canvases: loading values, looking for new times, the slide, the
- * voxel engine (its bricks, its GPU).
+ * voxel engine (its bricks, its GPU), a voxel store's time courses.
  */
 const stageErrors = computed(() => {
   const tileError = meshShell?.tileError.value
@@ -1225,6 +1231,11 @@ const stageErrors = computed(() => {
       aboutError.value,
       tileError ? errorSentence(tileError) : '',
       voxelShell?.trouble.value ?? '',
+      ...panels.value.map((p) => {
+        if (!p.courseError) return ''
+        const what = `the time course of ${labelOf(p.key)}`
+        return errorSentence(`${what} could not be read: ${p.courseError}`)
+      }),
     ]),
   ].filter(Boolean)
 })
@@ -1452,10 +1463,33 @@ const courseNote = computed(() => {
   }
   const progress = coursePanels.value.flatMap((p) => (p.courseProgress ? [p.courseProgress] : []))
   if (progress.length === 0) return ''
-  const done = progress.reduce((sum, [d]) => sum + d, 0)
-  const of = progress.reduce((sum, [, n]) => sum + n, 0)
+  // of the times written, those every lane holds: each line of each lane has its point there
+  const of = Math.max(...progress.map(([, n]) => n))
+  const lines = courseSeries.value.flatMap((s) => s.lines)
+  const held = new Uint16Array(of)
+  for (const line of lines) {
+    for (const p of line.points) if (p.t < of) held[p.t] = (held[p.t] ?? 0) + 1
+  }
+  const done = held.filter((n) => n === lines.length).length
   return `Loading ${String(done)} of ${String(of)} times…`
 })
+/**
+ * The time axis of the time courses: the written times' first and last, s. One array until they
+ * change: a new one at each render (each value the probe reads) drew the plot anew.
+ */
+const courseSpan = computed<[number, number]>(() => [
+  source.times[0] ?? 0,
+  source.times[Math.max(written.value - 1, 0)] ?? 0,
+])
+/**
+ * The level of a voxel store the time courses are read at; undefined for a mesh's, and where a
+ * course stopped short (a read failed): its values are not all of that level's times.
+ */
+const courseLevel = computed(() =>
+  coursePanels.value.some((p) => p.courseError)
+    ? undefined
+    : coursePanels.value.find((p) => p.courseLevel !== undefined)?.courseLevel,
+)
 /** The tags of the tool bar, those whose outlines are drawn (a mesh's; a voxel store has none). */
 const tagNames = meshShell?.tagNames ?? []
 const tags = meshShell?.tags ?? ref<string[]>([])
@@ -1640,9 +1674,16 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
               :orbit="orbit"
               :box="source.box"
               :description="describe(p)"
+              :pins="points"
+              :highlight="highlight"
+              :cursor="(is3d ? probe3d?.panel : hoverPanel) === p.key ? undefined : hoverPoint"
               @drawn="p.onDrawn"
               @hover="(um) => onHover(p.key, um)"
               @pick="(picked, time) => onVoxelPick(p.key, picked, time)"
+              @pin="pinAt"
+              @pin3d="pinAt3d"
+              @unpin="unpin"
+              @highlight="(n) => (highlight = n)"
             />
             <span v-if="panels.length > 1" class="view-panel-label" aria-hidden="true">{{
               panelLabel(p.key)
@@ -1738,8 +1779,7 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
         </ul>
       </div>
       <!-- the probe reads the result under the pointer, the time course the points pinned on
-           it: a voxel store's canvas pins no point yet (the plan's Task 9), so its time course is
-           not offered rather than ask for points it cannot take -->
+           it -->
       <ProbeReadout
         :rows="probeRows"
         :um="hoverPoint"
@@ -1761,16 +1801,17 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
         "
       />
       <TimeCourse
-        v-if="!voxelSource"
         :series="courseSeries"
         :unit="unit"
         :pins="points"
         :highlight="highlight"
         :t="t"
         :time="source.times[t] ?? 0"
-        :span="[source.times[0] ?? 0, source.times[Math.max(written - 1, 0)] ?? 0]"
+        :span="courseSpan"
         :note="courseNote"
+        :level="courseLevel"
         :status="pinNote"
+        :ground="ground"
         @unpin="unpin"
         @clear="unpin()"
         @highlight="(n) => (highlight = n)"

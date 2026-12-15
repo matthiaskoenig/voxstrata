@@ -242,7 +242,7 @@ Each with its cost; the spec's **(call)**s are taken as written.
 - Test: `viewer/test/pins.test.ts`, `viewer/e2e/shell-voxel.spec.ts`
 
 **Interfaces:**
-- Produces: `pointOnSource(source: ResultSource, um: readonly number[]): boolean` (mesh: `locate`; voxel: inside the grid's box and not `absent` at level `L*`); the message `OFF_GRID = 'The pinned point is off the grid.'` beside `OFF_MESH`.
+- Produces: `pointOnSource(source: ResultSource, um: readonly number[]): boolean` (mesh: `locate`; voxel: inside the grid's box, as the probe; absent bricks read as no value, not as off the grid (ruling V9-a)); the message `OFF_GRID = 'The pinned point is off the grid.'` beside `OFF_MESH`.
 
 - [ ] **Step 1: Write the failing tests:** `pins.test.ts`: `a_point_inside_the_grid_is_on_a_voxel_source`, `a_point_past_the_grid_is_off_it`. e2e: `a_click_pins_a_point_in_um` (click over voxel (12, 3) on `z:45`: `pins` event `125,35,45`); `pins_from_the_url_show_their_markers_on_the_slice`; `a_pin_off_the_slice_is_drawn_hollow` (`Marker.off`); `a_pin_off_the_grid_is_refused_with_a_note` (`OFF_GRID`).
 - [ ] **Step 2: Run** them; Expected: FAIL.

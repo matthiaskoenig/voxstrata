@@ -244,6 +244,40 @@ export async function pickAt(
 }
 
 /**
+ * The engine's picks, one at a time (the pick pass reads one texel at a time): in the order asked,
+ * but that one asked for `later` (no one waits on it at once: a marker's look behind the view)
+ * waits for every other asked meanwhile, so that the probe's pick waits for the one running at
+ * most.
+ */
+export class PickTurns {
+  readonly #waiting: { now: (() => void)[]; later: (() => void)[] } = { now: [], later: [] }
+  #running = false
+
+  /** Runs `task` in its turn; its result, or its failure. */
+  run<T>(task: () => Promise<T>, later = false): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      this.#waiting[later ? 'later' : 'now'].push(() => {
+        task()
+          .then(resolve, reject)
+          .finally(() => {
+            this.#running = false
+            this.#next()
+          })
+      })
+      this.#next()
+    })
+  }
+
+  #next(): void {
+    if (this.#running) return
+    const start = this.#waiting.now.shift() ?? this.#waiting.later.shift()
+    if (!start) return
+    this.#running = true
+    start()
+  }
+}
+
+/**
  * The picks of a pointer: at most one in flight, the latest position asked winning. The asks of a
  * frame are one pick, run at the next animation frame; those while a pick runs wait for it, and
  * then only the last of them runs. Every pick run is told (`told`, with the position it was
