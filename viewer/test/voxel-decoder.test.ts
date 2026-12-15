@@ -171,7 +171,7 @@ describe('the decoding workers', () => {
         fields: [{ name: 'S', levels: 1, value: () => 1 }],
         tags: {
           names: ['portal_wall', 'central_wall'],
-          kinds: ['boundary', 'boundary'],
+          kinds: ['region', 'region'],
           levels: 1,
           bits: (x, y, z) => (x === 3 && y === 4 && z === 1 ? 3 : 0),
         },

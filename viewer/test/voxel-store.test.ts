@@ -25,7 +25,9 @@ import {
   type Provenance,
   provenanceOf,
   TAGS_IMAGE,
+  DOMAIN_IMAGE,
 } from '../voxel/store/meta'
+import { workerMeta } from '../voxel/bricks/pool'
 import { inputUrlOf, openVoxelStore } from '../voxel/store/open'
 
 /** An analytic field: exact in float32 for the small integers it takes. */
@@ -85,6 +87,8 @@ const TAGGED: VoxelFixture = {
     levels: 2,
     bits: tagBits(3),
   },
+  // the voxels the field covers: those of x 70 on
+  domain: { inside: (x) => x >= 70, levels: 2 },
 }
 const NINE_TAGS = Array.from({ length: 9 }, (_, k) => `tag_${String(k)}`)
 const WIDE: VoxelFixture = {
@@ -415,6 +419,32 @@ describe('voxel store', () => {
     const plain = await openVoxelStore(url)
     expect(plain.meta.tags).toBeUndefined()
     expect(imageOf(plain.meta, TAGS_IMAGE)).toBeUndefined()
+  })
+
+  test('the_domain_of_a_store_is_read_as_a_mask', async () => {
+    // the image domain/ (uint8, 1 where the field has a value) read as a property's, its bricks
+    // float32; a brick of no voxel inside absent; the worker's metadata keeps it
+    const store = await openVoxelStore(`${server.url}tagged.zarr`)
+    const domain = store.meta.domain
+    expect(domain?.kind).toBe('property')
+    expect(domain?.levels.map((l) => [l.shape, l.ranges])).toEqual([
+      [[8, 20, 130], [[0, 1]]],
+      [[4, 10, 65], [[0, 1]]],
+    ])
+    expect(imageOf(store.meta, DOMAIN_IMAGE)).toBe(domain)
+    expect(await store.chunk(DOMAIN_IMAGE, 0, null, [0, 0, 0])).toBe('absent')
+    const inside = await store.chunk(DOMAIN_IMAGE, 0, null, [1, 0, 0])
+    if (!(inside instanceof Float32Array)) throw new Error('no data')
+    expect(inside[(2 * 64 + 10) * 64 + (69 - 64)]).toBe(0)
+    expect(inside[(2 * 64 + 10) * 64 + (70 - 64)]).toBe(1)
+    // level 1: x 35 holds fine x 70
+    const coarse = await store.chunk(DOMAIN_IMAGE, 1, null, [0, 0, 0])
+    if (!(coarse instanceof Float32Array)) throw new Error('no data')
+    expect(coarse[(1 * 64 + 2) * 64 + 34]).toBe(0)
+    expect(coarse[(1 * 64 + 2) * 64 + 35]).toBe(1)
+    expect(workerMeta(store.meta).domain?.levels).toEqual(domain?.levels)
+    const plain = await openVoxelStore(url)
+    expect(plain.meta.domain).toBeUndefined()
   })
 
   test('a_store_whose_tags_lack_a_kind_is_refused_naming_it', async () => {

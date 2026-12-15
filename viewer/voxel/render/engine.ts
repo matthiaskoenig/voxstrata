@@ -43,7 +43,14 @@ import { VesselTubes } from '../gpu/vessel-tubes'
 import { Kept } from './kept'
 import { makeTubes, warmTubes } from '../../src/gpu3d/tubes'
 import { VolumePass, type VolumeFrame } from '../gpu/volume-pass'
-import { flatAxis, imageOf, levelDims, TAGS_IMAGE, type VoxelMeta } from '../store/meta'
+import {
+  DOMAIN_IMAGE,
+  flatAxis,
+  imageOf,
+  levelDims,
+  TAGS_IMAGE,
+  type VoxelMeta,
+} from '../store/meta'
 import type { VoxelStore } from '../store/open'
 import { planPanel } from './plan'
 
@@ -96,9 +103,9 @@ export interface PanelView {
    * cutaway's faces: those of `shown` (a bit per tag, bit k the store's tag k), each in its colour
    * (`colours[k]`, sRGB bytes: style.ts `tagColour`), in a mesh's outline (style.ts `tagStyles`,
    * times the device px per CSS px) on each border of the plane between two voxels whose bits of a
-   * tag shown differ; those of `boundary` (the store's boundary tags, a bit each) only where the
-   * view's image ends there, one of the two voxels holding a value and the other none
-   * (tags-style.ts).
+   * tag shown differ; those of `boundary` (the store's boundary tags, a bit each) where the
+   * store's domain ends (`DOMAIN_IMAGE`, the same for every view), the boundary the finite
+   * elements draw (tags-style.ts).
    */
   tags?: { shown: number; colours: [number, number, number][]; boundary: number }
   /**
@@ -569,13 +576,15 @@ function overlaysOf(v: PanelView): string[] {
 }
 
 /**
- * The images panel view `v` draws over its plane (a slice, the cutaway's faces): the lines' image
- * and the tags image of the outlines shown.
+ * The images panel view `v` draws over its plane (a slice, the cutaway's faces): the lines' image,
+ * the tags image of the outlines shown and, with boundary tags among them, the store's domain,
+ * loaded with the tags whatever image the view draws.
  */
 function planeOverlaysOf(v: PanelView): string[] {
   return [
     ...(v.lines ? [v.lines.image] : []),
     ...(v.tags && v.tags.shown !== 0 ? [TAGS_IMAGE] : []),
+    ...(v.tags && (v.tags.shown & v.tags.boundary) !== 0 ? [DOMAIN_IMAGE] : []),
   ]
 }
 
@@ -1710,7 +1719,9 @@ export class VoxelEngine {
           ? ['the flow']
           : []),
         ...(left.some((k) => k.image === view.lines?.image) ? ['the lines'] : []),
-        ...(left.some((k) => k.image === TAGS_IMAGE) ? ['the tag outlines'] : []),
+        ...(left.some((k) => k.image === TAGS_IMAGE || k.image === DOMAIN_IMAGE)
+          ? ['the tag outlines']
+          : []),
       ]
       overlayNotes.set(
         id,
@@ -2081,6 +2092,8 @@ export class VoxelEngine {
         }
         const tags = this.#sliceTags === 'ready' ? view.tags : undefined
         const tagsTable = tags && this.table(view.store, TAGS_IMAGE, 0)
+        // the store's domain, where its boundary tags are drawn (none: none of them)
+        const domain = tags && this.table(view.store, DOMAIN_IMAGE, 0)
         if (tags && tagsTable) {
           p.slice.drawTags(pass, {
             table: tagsTable,
@@ -2090,8 +2103,8 @@ export class VoxelEngine {
             finest: Math.min(finest, tagsTable.levels.length - 1),
             shown: tags.shown,
             colours: tags.colours,
-            boundary: tags.boundary,
-            values: table,
+            boundary: domain ? tags.boundary : 0,
+            domain: domain ?? tagsTable,
             dpr: devicePixelRatio,
           })
         }
@@ -2414,14 +2427,15 @@ export class VoxelEngine {
         // the tags' outlines over them
         const tags = view.tags
         const tagsTable = tags && this.table(view.store, TAGS_IMAGE, 0)
+        const domain = tags && this.table(view.store, DOMAIN_IMAGE, 0)
         if (tags && tagsTable) {
           p.faces.drawTags(pass, {
             table: tagsTable,
             finest: Math.min(finest, tagsTable.levels.length - 1),
             shown: tags.shown,
             colours: tags.colours,
-            boundary: tags.boundary,
-            values: table,
+            boundary: domain ? tags.boundary : 0,
+            domain: domain ?? tagsTable,
             dpr: devicePixelRatio,
           })
         }

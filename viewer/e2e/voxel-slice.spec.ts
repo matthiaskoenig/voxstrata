@@ -33,10 +33,7 @@ test.afterEach(() => {
   expect(errors).toEqual([])
 })
 
-async function open(
-  page: Page,
-  field: 'linear' | 'decades' | 'holed' | 'cut' = 'linear',
-): Promise<void> {
+async function open(page: Page, field: 'linear' | 'decades' | 'holed' = 'linear'): Promise<void> {
   await page.goto('/e2e/harness/voxel-slice.html')
   await page.waitForFunction(() => 'slice' in window)
   await page.evaluate((f) => window.slice.init(f), field)
@@ -364,9 +361,15 @@ async function tagged(
   page: Page,
   pattern: 'blocks' | 'seam' | 'skin' = 'blocks',
   coarse = false,
-  field: 'linear' | 'cut' = 'linear',
+  domain?: 'cut' | 'vein',
 ): Promise<void> {
-  await open(page, field)
+  await open(page)
+  if (domain) {
+    for (const x of [0, 1]) {
+      const b: Vec3 = [x, 0, 0]
+      await page.evaluate(({ b, domain }) => window.slice.uploadDomain(0, b, domain), { b, domain })
+    }
+  }
   for (const x of [0, 1]) {
     const b: Vec3 = [x, 0, 0]
     await page.evaluate((b) => window.slice.upload(0, b), b)
@@ -576,10 +579,11 @@ test('a_tag_neighbour_held_coarser_is_compared_at_its_level', async ({ page }) =
 })
 
 test('a_boundary_tag_is_outlined_once_where_the_field_ends', async ({ page }) => {
-  // the field ends at x = 60 um (no value before it) and the layer of voxels of x 60 to 61 um, y 24
-  // to 40 um, carries the tag (an outer cut): as a boundary of the field, it is outlined once, on
-  // the border x = 60 um where the field ends, not on its side towards the field (x = 61 um) nor
-  // across its ends (y = 24 and 40 um); as a region of voxels, on its whole border
+  // the store's domain ends at x = 60 um (the voxels the field covers: none before it), whatever
+  // the image drawn (here one with a value everywhere, as a pressure), and the layer of voxels of x
+  // 60 to 61 um, y 24 to 40 um, carries the tag (an outer cut): as a boundary of the field, it is
+  // outlined once, on the border x = 60 um where the domain ends, not on its side towards the
+  // field (x = 61 um) nor across its ends (y = 24 and 40 um); as a region, on its whole border
   await tagged(page, 'skin', false, 'cut')
   const [W, H, PX] = [256, 192, 8]
   const draw = (boundary: number) =>
@@ -613,6 +617,43 @@ test('a_boundary_tag_is_outlined_once_where_the_field_ends', async ({ page }) =>
   expect(near(region, col(61), middle, 'x'), 'x = 61 um, as a region').toBe(255)
   for (const y of [24, 40])
     expect(near(region, col(60.5), row(y), 'y'), `y = ${String(y)}`).toBe(255)
+})
+
+test('a_wall_is_outlined_where_it_meets_the_field', async ({ page }) => {
+  // a vein: the block x 40 to 56 um, y 20 to 36 um carries the tag and lies outside the domain,
+  // the tissue (the domain) from x = 44 um on around it, nothing before (the vein reaches past the
+  // tissue): as a boundary, it is outlined where it meets the tissue (its side x = 56 um, its
+  // sides y = 20 and 36 um from x = 44 um on), not past the tissue (its side x = 40 um, its sides
+  // y = 20 and 36 um before x = 44 um); as a region, on its whole border
+  await tagged(page, 'blocks', false, 'vein')
+  const [W, H, PX] = [256, 192, 4]
+  const draw = (boundary: number) =>
+    drawn(page, {
+      width: W,
+      height: H,
+      px: PX,
+      tags: { shown: 1, colours: [[255, 0, 0]], boundary },
+      tagsOnly: true,
+    })
+  const alpha = (rgba: number[], c: number, j: number) => rgba[4 * ((H - 1 - j) * W + c) + 3] ?? 0
+  const col = (x: number) => Math.round(W / 2 + (x - 64) * PX)
+  const row = (y: number) => Math.round(H / 2 + (y - 32) * PX)
+  const across = (rgba: number[], c: number, j: number, along: 'x' | 'y') =>
+    Math.max(...[-1, 0].map((k) => (along === 'x' ? alpha(rgba, c + k, j) : alpha(rgba, c, j + k))))
+  const quiet = (rgba: number[], c: number, j: number, along: 'x' | 'y') =>
+    [-4, -3, -2, -1, 0, 1, 2, 3]
+      .map((k) => (along === 'x' ? alpha(rgba, c + k, j) : alpha(rgba, c, j + k)))
+      .reduce((a, b) => a + b, 0)
+  const wall = await draw(1)
+  expect(across(wall, col(56), row(28), 'x'), 'x = 56 um, towards the tissue').toBe(255)
+  expect(quiet(wall, col(40), row(28), 'x'), 'x = 40 um, past the tissue').toBe(0)
+  for (const y of [20, 36]) {
+    expect(across(wall, col(50), row(y), 'y'), `y = ${String(y)} um at x = 50`).toBe(255)
+    expect(quiet(wall, col(41), row(y), 'y'), `y = ${String(y)} um at x = 41`).toBe(0)
+  }
+  const region = await draw(0)
+  expect(across(region, col(40), row(28), 'x'), 'x = 40 um, as a region').toBe(255)
+  expect(across(region, col(41), row(20), 'y'), 'y = 20 um at x = 41, as a region').toBe(255)
 })
 
 // A flat store, as the voxel engine writes for a 2D lobule (scripts/fixture-voxel.ts, flatFixture:

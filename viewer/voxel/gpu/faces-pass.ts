@@ -68,8 +68,8 @@ export interface FacesLinesFrame {
 /** The outlines of the tags over the faces (`drawTags`): the tags image's table, the tags shown. */
 export interface FacesTagsFrame extends TagsLook {
   table: PageTable
-  /** The table of the faces' image: where its field ends, a boundary tag's outline. */
-  values: PageTable
+  /** The store's domain's table: where the field ends, a boundary tag's outline. */
+  domain: PageTable
   /** The finest level to draw. */
   finest: number
 }
@@ -90,7 +90,7 @@ export class FacesPass {
   readonly #uniform: GPUBuffer
   readonly #colormaps = new Map<ColormapName, GPUTexture>()
   readonly #groups = new WeakMap<PageTable, GPUBindGroup>()
-  /** The faces' images' tables as the tags' outlines' second table. */
+  /** The domains' tables as the tags' outlines' second table. */
   readonly #valueGroups = new WeakMap<PageTable, GPUBindGroup>()
   /** The lines' uniform and bind group, made at the first lines. */
   #lines: { uniform: GPUBuffer; group: GPUBindGroup } | undefined
@@ -247,6 +247,7 @@ export class FacesPass {
     if (frame.shown === 0) return
     const { table } = frame
     table.sync(this.#device, frame.finest, this.#atlas.axes[0], this.#atlas.axes[1])
+    frame.domain.sync(this.#device, frame.finest, this.#atlas.axes[0], this.#atlas.axes[1])
     if (!this.#tags) {
       const uniform = this.#device.createBuffer({
         label: 'voxel faces tags',
@@ -269,10 +270,10 @@ export class FacesPass {
       group1 = this.#atlas.bindGroup(this.#layouts[1], table)
       this.#groups.set(table, group1)
     }
-    let group2 = this.#valueGroups.get(frame.values)
+    let group2 = this.#valueGroups.get(frame.domain)
     if (!group2) {
-      group2 = this.#atlas.tableBindGroup(tagsLayouts(this.#device)[2], frame.values)
-      this.#valueGroups.set(frame.values, group2)
+      group2 = this.#atlas.tableBindGroup(tagsLayouts(this.#device)[2], frame.domain)
+      this.#valueGroups.set(frame.domain, group2)
     }
     pass.setPipeline(renderPipeline(this.#device, tagsDescriptor(this.#device, this.#format)))
     pass.setBindGroup(0, this.#tags.group)
@@ -321,7 +322,7 @@ function linesLayouts(device: GPUDevice): [GPUBindGroupLayout, GPUBindGroupLayou
 
 /**
  * The bind group layouts of the faces' tags: the faces' uniforms and the tags'; the atlas with the
- * tags image's table; the table of the faces' image.
+ * tags image's table; the domain's table.
  */
 function tagsLayouts(
   device: GPUDevice,

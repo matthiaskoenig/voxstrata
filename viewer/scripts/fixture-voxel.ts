@@ -82,6 +82,11 @@ export interface VoxelFixture {
   properties?: PropertyFixture[]
   vessels?: VesselsFixture
   tags?: TagsFixture
+  /**
+   * The domain (the image `domain/`, the root's `domain`): the voxels of level 0 the field covers
+   * (`inside`), a coarse voxel inside where a voxel of its block is, of `levels` levels.
+   */
+  domain?: { inside: (x: number, y: number, z: number) => boolean; levels: number }
   /** `time` and the time courses by name, each with its units where `units` names them. */
   totals?: { time: number[]; series: Record<string, number[]>; units?: Record<string, string> }
   /** The edge of a chunk (default 64). */
@@ -178,6 +183,7 @@ export async function fixtureVoxel(dir: string, fixture: VoxelFixture): Promise<
         properties: (fixture.properties ?? []).map((p) => p.name),
         mri_level: fixture.mriLevel ?? null,
         ...(fixture.tags ? { tags: fixture.tags.names, tag_kinds: fixture.tags.kinds } : {}),
+        ...(fixture.domain ? { domain: true } : {}),
         ...(fixture.provenance ? { provenance: fixture.provenance } : {}),
       },
     },
@@ -279,7 +285,14 @@ export async function fixtureVoxel(dir: string, fixture: VoxelFixture): Promise<
       }
     }
   }
-  if (fixture.tags) await writeTags(store, fixture, edge)
+  if (fixture.tags) {
+    await writeBits(store, fixture, edge, 'tags', fixture.tags, fixture.tags.names.length > 8)
+  }
+  if (fixture.domain) {
+    const { inside, levels } = fixture.domain
+    const mask = { levels, bits: (x: number, y: number, z: number) => (inside(x, y, z) ? 1 : 0) }
+    await writeBits(store, fixture, edge, 'domain', { ...mask, info: DOMAIN_INFO }, false)
+  }
   if (fixture.vessels) await writeVessels(store, fixture)
   if (fixture.totals) await writeTotals(store, fixture.totals)
 }
@@ -329,23 +342,30 @@ export function tagLevels(
   return out
 }
 
-async function writeTags(root: Root, fixture: VoxelFixture, edge: number): Promise<void> {
-  const tags = fixture.tags
-  if (!tags) return
-  const group = root.resolve('tags')
+/**
+ * Writes the image `name` of a bit mask per voxel (the tags', the domain's): `levels` levels of
+ * `bits` at level 0, a coarse voxel the OR of its block, uint16 where `wide` else uint8, fill 0
+ * (a chunk of no bit not written), each level's range [0, OR of all], described by `info`.
+ */
+async function writeBits(
+  root: Root,
+  fixture: VoxelFixture,
+  edge: number,
+  name: string,
+  mask: { levels: number; bits: (x: number, y: number, z: number) => number; info?: ImageInfo },
+  wide: boolean,
+): Promise<void> {
+  const group = root.resolve(name)
   await zarr.create(group, {
     attributes: {
       ome: {
         version: '0.5',
-        multiscales: [
-          { name: 'tags', axes: axes(false), datasets: datasets(fixture, tags.levels, false) },
-        ],
+        multiscales: [{ name, axes: axes(false), datasets: datasets(fixture, mask.levels, false) }],
       },
-      ...(tags.info ? { voxstrata: tags.info } : {}),
+      ...(mask.info ? { voxstrata: mask.info } : {}),
     },
   })
-  const wide = tags.names.length > 8
-  const levels = tagLevels(fixture.grid.dims, tags.levels, tags.bits)
+  const levels = tagLevels(fixture.grid.dims, mask.levels, mask.bits)
   for (const [level, values] of levels.entries()) {
     const dims = levelDims(fixture.grid.dims, level)
     const or = values.reduce((a, b) => a | b, 0)
@@ -657,6 +677,15 @@ export const MRI_INFO: ImageInfo = {
   },
 }
 
+/** The description of a domain image (crates/voxel/src/provenance/images.rs, abridged). */
+export const DOMAIN_INFO: ImageInfo = {
+  long_name: 'Domain',
+  units: '',
+  kind: 'domain',
+  description: "The voxels the run's field covers, 1 in a voxel with a value and 0 elsewhere.",
+  derivation: { method: 'The voxels of the scene.', inputs: [], parameters: [], level: null },
+}
+
 /** The description of a lobule's tags image (crates/voxel/src/provenance/images.rs, abridged). */
 export const LOBULE_TAGS_INFO: ImageInfo = {
   long_name: 'Walls and outer cut',
@@ -686,6 +715,12 @@ export interface FlatOptions {
   times?: number[]
   /** The levels of each image (default 2): a flat grid's stay one voxel thick. */
   levels?: number
+  /**
+   * The images a run writes beside `S` (default none): `pressure`, with a value in the veins
+   * (each its wall's) and in the tissue, `tissue_fraction`, 0 past the tissue, and the field
+   * `mri`, a signal past the tissue too and none in the veins.
+   */
+  images?: boolean
 }
 
 /**
@@ -750,6 +785,16 @@ export function flatFixture(options: FlatOptions = {}): VoxelFixture {
         value: (level, t, x, y) => (tissue(level, x, y) ? flatValue(level, t, x, y) : NaN),
         units: 'mM',
       },
+      ...(options.images
+        ? [
+            {
+              name: 'mri',
+              levels,
+              value: (level: number, _t: number, x: number, y: number) =>
+                vein(level, x, y) > 0 ? NaN : tissue(level, x, y) ? 0.5 : 0.2,
+            },
+          ]
+        : []),
     ],
     properties: [
       {
@@ -758,6 +803,25 @@ export function flatFixture(options: FlatOptions = {}): VoxelFixture {
         value: (level, x, y) =>
           tissue(level, x, y) ? Math.min(1, fromCentre(level, x, y) / radius) : NaN,
       },
+      ...(options.images
+        ? [
+            {
+              name: 'pressure',
+              levels,
+              value: (level: number, x: number, y: number) => {
+                const held = vein(level, x, y)
+                if (held > 0) return held === 1 ? 400 : 0
+                return tissue(level, x, y) ? 400 * (1 - fromCentre(level, x, y) / radius) : NaN
+              },
+              units: 'Pa',
+            },
+            {
+              name: 'tissue_fraction',
+              levels,
+              value: (level: number, x: number, y: number) => (tissue(level, x, y) ? 1 : 0),
+            },
+          ]
+        : []),
     ],
     tags: {
       names: ['portal_wall', 'central_wall', 'field_cut'],
@@ -766,6 +830,7 @@ export function flatFixture(options: FlatOptions = {}): VoxelFixture {
       bits,
       info: LOBULE_TAGS_INFO,
     },
+    domain: { inside: (x, y) => tissue(0, x, y), levels },
     totals: {
       time: [0, 30, 60],
       series: {

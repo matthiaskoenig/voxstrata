@@ -1101,6 +1101,8 @@ async function lobulesStore(dir: string): Promise<string> {
         return side ? 4 : 0
       },
     },
+    // the voxels the field covers: all but the veins'
+    domain: { inside: (x, y) => vein(x, y) < 0, levels: 3 },
     totals: {
       time: [0],
       series: { 'ged.amount.blood': [0] },

@@ -77,6 +77,13 @@ export interface VoxelMeta {
    */
   tags?: { names: string[]; kinds: TagKind[]; image: VoxelImage }
   /**
+   * Its domain, where it has one (every run of the engine writes it, the root's
+   * `voxstrata.domain`): the image `domain/` of the voxels the run's field covers (1, else 0),
+   * read as a property's (`DOMAIN_IMAGE` by `imageOf`; its chunks of uint8 as float32). A boundary
+   * tag is outlined where it ends.
+   */
+  domain?: VoxelImage
+  /**
    * The record of the run, its sections as written; a section of a shape other than its contract's
    * is left out, the others kept. Undefined where the store has none.
    */
@@ -213,7 +220,7 @@ export interface ImageInfo {
   long_name: string
   /** Empty for a unitless quantity. */
   units: string
-  kind: 'field' | 'cell_state' | 'observation' | 'property' | 'tags'
+  kind: 'field' | 'cell_state' | 'observation' | 'property' | 'tags' | 'domain'
   description: string
   derivation: Derivation
 }
@@ -246,6 +253,12 @@ export interface Source {
   doi: string | null
 }
 
+/**
+ * The name of the domain image (`domain/`, docs/methods/voxel/store.md "Domain") among the images
+ * (`imageOf`): no field or property of a store is named so.
+ */
+export const DOMAIN_IMAGE = 'domain'
+
 /** The most tags a store holds (`contracts::MAX_TAGS`): a bit each of a uint16. */
 export const MAX_TAGS = 16
 
@@ -259,11 +272,13 @@ export const TAGS_IMAGE = 'tags'
 export const BRICK = 64
 
 /**
- * The image `name` of the store, field or property, or its tags image (`TAGS_IMAGE`); undefined
+ * The image `name` of the store, field or property, or its tags image (`TAGS_IMAGE`) or domain
+ * (`DOMAIN_IMAGE`); undefined
  * where it has none.
  */
 export function imageOf(meta: VoxelMeta, name: string): VoxelImage | undefined {
   if (name === TAGS_IMAGE) return meta.tags?.image
+  if (name === DOMAIN_IMAGE) return meta.domain
   return meta.fields.find((f) => f.name === name) ?? meta.properties.find((p) => p.name === name)
 }
 
@@ -309,6 +324,8 @@ export function rootMeta(
   tags: string[]
   /** The kind of each tag (`voxstrata.tag_kinds`), in their order. */
   tagKinds: TagKind[]
+  /** Whether the store has its domain (`voxstrata.domain`, the image `domain/`). */
+  domain: boolean
   provenance: Partial<Provenance> | undefined
 } {
   const before = preVoxstrataContract(attrs)
@@ -345,6 +362,13 @@ export function rootMeta(
   }
   const mri = s.mri_level
   const tags = s.tags === undefined ? [] : names('tags')
+  const tagKinds = tagKindsOf(s.tag_kinds, tags.length, error)
+  if (tagKinds.includes('boundary') && s.domain !== true) {
+    throw error(
+      'the root attribute voxstrata.tag_kinds names a boundary tag without the domain ' +
+        '(domain/), where it is drawn',
+    )
+  }
   return {
     grid: { minUm, voxelUm, dims },
     times,
@@ -352,7 +376,8 @@ export function rootMeta(
     properties: names('properties'),
     mriLevel: typeof mri === 'number' ? mri : null,
     tags,
-    tagKinds: tagKindsOf(s.tag_kinds, tags.length, error),
+    tagKinds,
+    domain: s.domain === true,
     provenance: provenanceOf(s.provenance),
   }
 }
@@ -498,7 +523,7 @@ const SECTIONS: { [K in keyof Provenance]: Shape } = {
 const IMAGE_INFO = object({
   long_name: str,
   units: str,
-  kind: oneOf('field', 'cell_state', 'observation', 'property', 'tags'),
+  kind: oneOf('field', 'cell_state', 'observation', 'property', 'tags', 'domain'),
   description: str,
   derivation: object({
     method: str,

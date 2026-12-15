@@ -16,7 +16,7 @@ type Vec3 = [number, number, number]
 const DIMS: Vec3 = [128, 64, 8]
 
 export interface SliceHarness {
-  init(field: 'linear' | 'decades' | 'holed' | 'cut'): Promise<void>
+  init(field: 'linear' | 'decades' | 'holed'): Promise<void>
   upload(level: number, brick: Vec3, absent?: boolean): Promise<boolean>
   /**
    * The tags image's brick of `level`, its bits as the engine streams them (float32), a coarse
@@ -26,6 +26,12 @@ export interface SliceHarness {
    * 60, y 24 to 39, every z, the layer beside the field's end at x = 60 um (the field `cut`).
    */
   uploadTags(level: number, brick: Vec3, pattern?: 'blocks' | 'seam' | 'skin'): Promise<boolean>
+  /**
+   * The domain's brick of `level` (1 in a voxel the field covers; a coarse voxel inside where a
+   * voxel of its block is): `cut`, level 0's voxels of x 60 on; `vein`, those of x 44 on but the
+   * block of `uploadTags`' `blocks` (x 40 to 55, y 20 to 35, a vein reaching past the tissue).
+   */
+  uploadDomain(level: number, brick: Vec3, pattern: 'cut' | 'vein'): Promise<boolean>
   /**
    * The plane drawn in value mode: per pixel its value and level, row 0 at the picture's bottom
    * (the plane's high y across z, its low z across x and y).
@@ -91,6 +97,7 @@ let device: GPUDevice | undefined
 let atlas: Atlas | undefined
 let table: PageTable | undefined
 let tagTable: PageTable | undefined
+let domainTable: PageTable | undefined
 let field: (p: Vec3) => number = () => 0
 
 const linear = (p: Vec3) => 1 + 0.5 * p[0] + 0.25 * p[1] + 0.125 * p[2]
@@ -99,8 +106,6 @@ const fields = {
   decades: (p: Vec3) => 10 ** Math.floor(p[0] / 32),
   // the linear field with no value from x = 62 to 64 um (a lumen across the plane), at both levels
   holed: (p: Vec3) => (p[0] >= 62 && p[0] < 64 ? NaN : linear(p)),
-  // the linear field from x = 60 um on, none before it (past the tissue's cut)
-  cut: (p: Vec3) => (p[0] >= 60 ? linear(p) : NaN),
 }
 
 /**
@@ -178,6 +183,33 @@ window.slice = {
     field = fields[kind]
     table = new PageTable(device, 'slice', [{ dims: DIMS }, { dims: [64, 32, 4] }], [0, 0, 0], 1)
     tagTable = new PageTable(device, 'tags', [{ dims: DIMS }, { dims: [64, 32, 4] }], [0, 0, 0], 1)
+    domainTable = new PageTable(
+      device,
+      'domain',
+      [{ dims: DIMS }, { dims: [64, 32, 4] }],
+      [0, 0, 0],
+      1,
+    )
+  },
+  async uploadDomain(level, brick, pattern) {
+    if (!atlas || !domainTable) throw new Error('init first')
+    const l = domainTable.levels[level]
+    if (!l) throw new Error('no level')
+    const h = 2 ** level
+    const data = new Float32Array(64 ** 3).fill(NaN)
+    const inside = (x: number, y: number) =>
+      pattern === 'cut' ? x >= 60 : x >= 44 && !(x >= 40 && x < 56 && y >= 20 && y < 36)
+    for (let z = 0; z < 64; z++)
+      for (let y = 0; y < 64; y++)
+        for (let x = 0; x < 64; x++) {
+          const g: Vec3 = [brick[0] * 64 + x, brick[1] * 64 + y, brick[2] * 64 + z]
+          if (g[0] >= l.dims[0] || g[1] >= l.dims[1] || g[2] >= l.dims[2]) continue
+          let any = 0
+          for (let i = 0; i < h; i++)
+            for (let j = 0; j < h; j++) if (inside(g[0] * h + i, g[1] * h + j)) any = 1
+          data[(z * 64 + y) * 64 + x] = any
+        }
+    return put(atlas, domainTable, level, brick, data)
   },
   async uploadTags(level, brick, pattern = 'blocks') {
     if (!atlas || !tagTable) throw new Error('init first')
@@ -254,8 +286,10 @@ window.slice = {
     const shown = table
     const pass = new SlicePass(device, atlas, 'rgba8unorm', 'colour')
     const viewProj = wholePlane(view.axis, view.width, view.height, view.pxPerUm, view.panPx)
-    // the slice's table synced as its draw syncs it, the tags' outlines reading its field
-    shown.sync(device, 0, atlas.axes[0], atlas.axes[1])
+    // the domain's table synced as the engine syncs it, the tags' outlines reading it
+    const domain = domainTable
+    if (!domain) throw new Error('init first')
+    domain.sync(device, 0, atlas.axes[0], atlas.axes[1])
     const bytes = await draw('rgba8unorm', view.width, view.height, 4, (p) => {
       if (!view.tagsOnly) {
         pass.draw(p, {
@@ -281,7 +315,7 @@ window.slice = {
           colours: view.tags.colours,
           dpr: view.tags.dpr ?? 1,
           boundary: view.tags.boundary ?? 0,
-          values: shown,
+          domain,
         })
       }
     })

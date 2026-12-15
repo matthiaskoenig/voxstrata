@@ -27,6 +27,7 @@ const KINDS: Record<ImageInfo['kind'], string> = {
   observation: 'observation',
   property: 'property',
   tags: 'tags',
+  domain: 'domain',
 }
 
 /** The sources of the parameters, each once, numbered by their first use. */

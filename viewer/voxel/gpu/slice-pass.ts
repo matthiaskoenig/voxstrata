@@ -57,11 +57,11 @@ export interface LinesFrame {
 
 /**
  * The outlines of the tags on a slice: the tags image's table, the tags shown, their colours; the
- * table of the image the slice draws (`values`: where its field ends, a boundary tag's outline).
+ * store's domain's table (`domain`: where the field ends, a boundary tag's outline).
  */
 export interface TagsFrame extends TagsLook {
   table: PageTable
-  values: PageTable
+  domain: PageTable
   axis: 0 | 1 | 2
   positionUm: number
   viewProj: Float32Array
@@ -70,7 +70,7 @@ export interface TagsFrame extends TagsLook {
 
 /**
  * The bind group layouts of the slice's tags: the plane's uniform and the tags'; the atlas with
- * the tags image's table; the table of the slice's image.
+ * the tags image's table; the domain's table.
  */
 function tagsLayouts(
   device: GPUDevice,
@@ -302,6 +302,7 @@ export class SlicePass {
       }),
     }
     table.sync(this.#device, frame.finest, this.#atlas.axes[0], this.#atlas.axes[1])
+    frame.domain.sync(this.#device, frame.finest, this.#atlas.axes[0], this.#atlas.axes[1])
     this.#device.queue.writeBuffer(this.#tags.slice, 0, this.#planeData(frame))
     this.#device.queue.writeBuffer(this.#tags.uniform, 0, tagsUniform(frame))
     const group0 = this.#device.createBindGroup({
@@ -320,10 +321,10 @@ export class SlicePass {
       this.#tagsGroups.set(table, group1)
     }
     pass.setBindGroup(1, group1)
-    let group2 = this.#valueGroups.get(frame.values)
+    let group2 = this.#valueGroups.get(frame.domain)
     if (!group2) {
-      group2 = this.#atlas.tableBindGroup(layouts[2], frame.values)
-      this.#valueGroups.set(frame.values, group2)
+      group2 = this.#atlas.tableBindGroup(layouts[2], frame.domain)
+      this.#valueGroups.set(frame.domain, group2)
     }
     pass.setBindGroup(2, group2)
     pass.draw(6)

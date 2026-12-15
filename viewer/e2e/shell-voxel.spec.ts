@@ -414,6 +414,10 @@ test.beforeAll(async () => {
   })
   // a small one: 16 x 16 x 1 voxels of 10 um
   await fixtureVoxel(join(dir, 'flat16.zarr'), flatFixture({ dims: [16, 16] }))
+  // the same lobule with the images every run writes beside its fields: its pressure (a value in
+  // the veins too), its tissue's fraction (0 past the tissue) and an MRI signal (one past the
+  // tissue too, none in the veins)
+  await fixtureVoxel(join(dir, 'lobule.zarr'), flatFixture({ images: true }))
   await fixtureVoxel(join(dir, 'flat-x.zarr'), fixture([1, 64, 8]))
   // a field whose bulk lies from 0.1 to 0.5 but one voxel, far from the vessels, at 1e-40 at
   // every time (as set 100 at 100 um): its stored ranges span 40 decades at each time
@@ -1994,6 +1998,38 @@ test('a_boundary_tag_is_outlined_once_where_the_field_ends', async ({ page }) =>
   const [, at] = await canvasPoint(page, [555, 50, 5])
   const first = column.indexOf(1) + top
   expect(Math.abs(first + 1 - at), `the line about y = 50 um (${String(at)} px)`).toBeLessThan(2)
+})
+
+test('the_walls_are_outlined_alike_on_every_panel', async ({ page }) => {
+  // lobule.zarr's boundaries come from its domain, not from the image a panel draws: on `S`, on
+  // `pressure` (a value in the veins too), on `tissue_fraction` (0 past the tissue) and on `mri`
+  // (a signal past the tissue, none in the veins) the pixels of each tag's colour are the same
+  const names = ['portal_wall', 'central_wall', 'field_cut']
+  const masks: Record<string, string> = {}
+  for (const [vars, drawn] of [
+    ['S', 'field:S@0'],
+    ['pressure', 'flow:pressure'],
+    ['tissue_fraction', 'property:tissue_fraction'],
+    ['mri', 'imaging:mri@0'],
+  ] as const) {
+    await open(page, `&time=0&vars=${vars}`, drawn, 'lobule.zarr')
+    await page.waitForTimeout(300)
+    const png = await shot(page)
+    masks[vars] = names
+      .map((name) => {
+        const colour = tagColour(name, names)
+        const on: number[] = []
+        for (let i = 0; i < png.width * png.height; i++) {
+          const c = [png.data[4 * i] ?? 0, png.data[4 * i + 1] ?? 0, png.data[4 * i + 2] ?? 0]
+          if (colourGap(c, colour) <= 3) on.push(i)
+        }
+        return `${name} ${String(on.length)}: ${on.join(',')}`
+      })
+      .join('\n')
+  }
+  // each tag outlined on S
+  for (const counts of (masks.S ?? '').split('\n')) expect(counts).not.toMatch(/ 0:/)
+  for (const vars of ['pressure', 'tissue_fraction', 'mri']) expect(masks[vars], vars).toBe(masks.S)
 })
 
 test('a_store_without_tags_filters_by_the_vessel_trees', async ({ page }) => {
@@ -3616,6 +3652,12 @@ test('a_flat_store_opens_as_a_2d_result', async ({ page }) => {
   await expect(page.locator('.stage-notice')).toHaveCount(0)
   const png = await shot(page)
   const background = pixel(png, [1, 1])
+  // fitted about the canvas's middle: the grid's centre (80, 80) um there, in screen terms
+  const rect0 = await page.locator(CANVAS).first().boundingBox()
+  if (!rect0) throw new Error('no canvas')
+  const [cx, cy] = await canvasPoint(page, [80, 80, 5])
+  expect(Math.abs(cx - rect0.width / 2)).toBeLessThanOrEqual(1)
+  expect(Math.abs(cy - rect0.height / 2)).toBeLessThanOrEqual(1)
   // a voxel of tissue (x 50 um, y 80 um), beside the central vein in the middle
   const [tx, ty] = await canvasPoint(page, [55, 85, 5])
   expect(colourGap(pixel(png, [tx, ty]), background)).toBeGreaterThan(16)

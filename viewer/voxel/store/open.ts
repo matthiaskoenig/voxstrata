@@ -16,6 +16,7 @@ import {
   imageOf,
   levelMeta,
   rootMeta,
+  DOMAIN_IMAGE,
   TAGS_IMAGE,
   type VoxelImage,
   type VoxelLevel,
@@ -36,7 +37,8 @@ export interface VoxelStore {
    * property): 64^3 float32, x fastest, NaN past the grid's edge; `'absent'` where the store holds
    * no data there (an all-NaN chunk is not written). The tags image (`TAGS_IMAGE`) reads as a
    * property, its bits of uint8 or uint16 as float32, `'absent'` where no voxel of the brick has a
-   * tag (a chunk of the fill 0 is not written). Read into `into` where given (a brick of
+   * tag (a chunk of the fill 0 is not written); the domain (`DOMAIN_IMAGE`) alike, its 1 and 0.
+   * Read into `into` where given (a brick of
    * 64^3 float32 to be used again: the decoding workers' buffers), else into a new brick. Rejects
    * naming the image where it fails.
    */
@@ -167,8 +169,10 @@ export async function openVoxelStore(
     const img = imageOf(self.meta, name)
     const lv = img?.levels[level]
     if (!img || !lv) throw error(`no level ${String(level)} of ${name}`)
-    const tags = img === self.meta.tags?.image
-    const path = `${groupOf(img.kind, name, tags)}/${String(level)}`
+    const domain = img === self.meta.domain
+    // a mask of bits (the tags', the domain's), not values
+    const tags = img === self.meta.tags?.image || domain
+    const path = `${domain ? DOMAIN_IMAGE : groupOf(img.kind, name, tags)}/${String(level)}`
     const array = await openArray(path)
     if (tags ? !array.is('uint8') && !array.is('uint16') : !array.is('float32')) {
       throw error(`${path} is ${array.dtype}, not ${tags ? 'uint8 or uint16' : 'float32'}`)
@@ -251,8 +255,9 @@ async function readMeta(
     name: string,
     kind: 'field' | 'property',
     tags = false,
+    at?: string,
   ): Promise<VoxelImage> => {
-    const group = groupOf(kind, name, tags)
+    const group = at ?? groupOf(kind, name, tags)
     const ga = await groupAttributes(root, group, error)
     const datasets = multiscaleDatasets(ga, group, error)
     let units: string | undefined
@@ -278,11 +283,13 @@ async function readMeta(
       ...(info !== undefined ? { info } : {}),
     }
   }
-  const [fields, properties, tags, vessels] = await Promise.all([
+  const [fields, properties, tags, domain, vessels] = await Promise.all([
     Promise.all(head.fields.map((n) => image(n, 'field'))),
     Promise.all(head.properties.map((n) => image(n, 'property'))),
     // the tags' bits, fixed as a property: where the root names tags
     head.tags.length > 0 ? image(TAGS_IMAGE, 'property', true) : undefined,
+    // the voxels the field covers, fixed as a property: where the root says the store has it
+    head.domain ? image(DOMAIN_IMAGE, 'property', true, DOMAIN_IMAGE) : undefined,
     // whether the store has the vessel trees, and their names: their group's metadata alone; a
     // group not there is none, any other failure (a server's error, the network) no answer,
     // which fails the opening rather than hide the trees for the page's life
@@ -309,6 +316,7 @@ async function readMeta(
     mriLevel: head.mriLevel,
     ...vessels,
     ...(tags ? { tags: { names: head.tags, kinds: head.tagKinds, image: tags } } : {}),
+    ...(domain ? { domain } : {}),
     ...(head.provenance !== undefined ? { provenance: head.provenance } : {}),
   }
 }

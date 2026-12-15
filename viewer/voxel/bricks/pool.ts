@@ -187,7 +187,7 @@ export class DecodePool {
 
 /**
  * The metadata a worker reads bricks by: the grid, the times and the images' levels (the tags
- * image's with them, and the tags' names), without the record of the run and the images'
+ * image's and the domain's with them, and the tags' names), without the record of the run and the images'
  * descriptions, which it never reads (each worker would hold a copy).
  */
 export function workerMeta(meta: VoxelMeta): VoxelMeta {
@@ -209,5 +209,6 @@ export function workerMeta(meta: VoxelMeta): VoxelMeta {
     ...(meta.tags
       ? { tags: { names: meta.tags.names, kinds: meta.tags.kinds, image: image(meta.tags.image) } }
       : {}),
+    ...(meta.domain ? { domain: image(meta.domain) } : {}),
   }
 }
