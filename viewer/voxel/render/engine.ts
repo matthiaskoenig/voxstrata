@@ -610,19 +610,23 @@ export class VoxelEngine {
   }
 
   /**
-   * Runs `make` (pipelines made at once) in an error scope of the device: why they could not be
-   * made (the validation's message, or what it threw), or none.
+   * Runs `make` (pipelines made at once) in error scopes of the device of every kind: why they
+   * could not be made (the first error's message, the innermost scope's first, or what it threw),
+   * or none.
    */
   async #madeAtOnce(make: () => void): Promise<string | undefined> {
-    this.device.pushErrorScope('validation')
+    // every kind of error the device reports, a driver's (internal) or the memory's as well as
+    // the validation's: no invalid pipeline is drawn unsaid
+    const filters: GPUErrorFilter[] = ['out-of-memory', 'internal', 'validation']
+    for (const filter of filters) this.device.pushErrorScope(filter)
     let thrown: string | undefined
     try {
       make()
     } catch (error) {
       thrown = messageOf(error)
     }
-    const error = await this.device.popErrorScope()
-    return thrown ?? error?.message
+    const errors = await Promise.all(filters.map(() => this.device.popErrorScope()))
+    return thrown ?? errors.find((e) => e !== null)?.message
   }
 
   /**

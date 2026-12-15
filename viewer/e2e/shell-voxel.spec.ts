@@ -2403,12 +2403,35 @@ test('the_cutaway_waits_for_its_pipeline_made_ahead', async ({ page }) => {
 
 /**
  * The pipeline `label` made ahead fails (a driver's or a shader's error); `broken`: made at once,
- * it is no pipeline either (a validation error).
+ * it is no pipeline either (a validation error); `'internal'`: made at once, the driver reports an
+ * internal error in the error scope of that kind.
  */
-async function pipelineFails(page: Page, label: string, broken = false): Promise<void> {
+async function pipelineFails(
+  page: Page,
+  label: string,
+  broken: boolean | 'internal' = false,
+): Promise<void> {
   await page.addInitScript(
     ({ label, broken }) => {
       const proto = GPUDevice.prototype
+      // the error scopes open: a pipeline of `label` made at once in an 'internal' one fails there
+      const scopes: { filter: GPUErrorFilter; failed: boolean }[] = []
+      const push = Object.getOwnPropertyDescriptor(proto, 'pushErrorScope')?.value as (
+        this: GPUDevice,
+        filter: GPUErrorFilter,
+      ) => undefined
+      const pop = Object.getOwnPropertyDescriptor(proto, 'popErrorScope')?.value as (
+        this: GPUDevice,
+      ) => Promise<GPUError | null>
+      proto.pushErrorScope = function (this: GPUDevice, filter) {
+        scopes.push({ filter, failed: false })
+        push.call(this, filter)
+      }
+      proto.popErrorScope = function (this: GPUDevice) {
+        const scope = scopes.pop()
+        const popped = pop.call(this)
+        return scope?.failed ? popped.then(() => new GPUInternalError('the driver failed')) : popped
+      }
       const ahead = Object.getOwnPropertyDescriptor(proto, 'createRenderPipelineAsync')?.value as (
         this: GPUDevice,
         d: GPURenderPipelineDescriptor,
@@ -2424,9 +2447,13 @@ async function pipelineFails(page: Page, label: string, broken = false): Promise
       }
       proto.createRenderPipeline = function (this: GPUDevice, d) {
         const fragment = d.fragment
+        if (broken === 'internal' && d.label === label) {
+          const internal = [...scopes].reverse().find((scope) => scope.filter === 'internal')
+          if (internal) internal.failed = true
+        }
         return now.call(
           this,
-          broken && d.label === label && fragment
+          broken === true && d.label === label && fragment
             ? { ...d, fragment: { ...fragment, entryPoint: 'none_such' } }
             : d,
         )
@@ -2479,6 +2506,25 @@ test('a_cutaway_whose_pipeline_cannot_be_made_says_so', async ({ page }) => {
   )
   // the browser's own report of the broken pipeline's shader
   errors = errors.filter((e) => !/none_such|pipeline/i.test(e))
+})
+
+test('a_cutaway_whose_pipeline_fails_in_the_driver_says_so', async ({ page }) => {
+  // made ahead it fails; made at once the driver reports an internal error (not a validation's):
+  // said over the panels, the panel drawn without its faces, the course of a pin loads
+  await pipelineFails(page, 'voxel faces', 'internal')
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}a.zarr`)}&budget=64&time=0&slice=z:45` +
+      '&view=3d&mode=cutaway&pins=125,35,45',
+  )
+  await expect(page.locator('.stage-errors')).toContainText(
+    "Could not make the cutaway's pipeline: the driver failed",
+    { timeout: 30_000 },
+  )
+  await expect(page.locator('.course .lane .line[data-pin="1"]')).toHaveAttribute(
+    'data-values',
+    '50,150,250',
+    { timeout: 30_000 },
+  )
 })
 
 test('tubes_whose_pipelines_made_ahead_failed_draw_with_them_made_at_once', async ({ page }) => {
