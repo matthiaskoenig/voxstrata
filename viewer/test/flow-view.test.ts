@@ -97,7 +97,7 @@ describe('the perfusion in the URL', () => {
     )
     expect(keys.map((key) => view.flines.of(key))).toEqual(['0', '1', '0'])
     // what it does not take: off, said, and the address as shown, every panel's
-    expect(notes.flines).toBe("A panel's flow lines yes is none of 1, 0: 0 is shown.")
+    expect(notes.flines).toBe("A panel's flow lines yes is none of 1, 0: off is shown.")
     expect(reported).toEqual([['flines', '0;1;0']])
     view.flines.set('field:ged', '1')
     expect(reported.at(-1)).toEqual(['flines', '1;1;0'])

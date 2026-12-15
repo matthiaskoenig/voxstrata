@@ -110,6 +110,8 @@ export interface PanelParam<T extends string> {
   values: readonly T[]
   /** The value of a panel the URL gives none of (an empty entry). */
   fallback: T
+  /** The fallback in words where a note says it is shown (`off`); none: the value itself. */
+  fallbackName?: string
   /** What a value the view does not take is said of (`A panel's flow lines`). */
   what: string
 }
@@ -140,7 +142,8 @@ export function perPanelNote<T extends string>(
     .filter((part) => part !== '' && !(param.values as readonly string[]).includes(part))
     .map(
       (part) =>
-        `${param.what} ${part} is none of ${param.values.join(', ')}: ${param.fallback} is shown.`,
+        `${param.what} ${part} is none of ${param.values.join(', ')}: ` +
+        `${param.fallbackName ?? param.fallback} is shown.`,
     )
   if (parts.length > n && parts.slice(n).some((part) => part.trim() !== '')) {
     notes.push(
