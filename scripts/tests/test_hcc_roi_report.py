@@ -205,3 +205,30 @@ def test_pyramid_preserves_volume_through_odd_levels():
     c = halve(b)
     assert c.shape == (2, 1, 1)
     assert c.sum() == a.sum()
+
+
+def test_fraction_planes_use_exact_times_absolute_centres_and_lumen_mask(tmp_path):
+    from hcc_roi_fractions import read_planes
+
+    root = zarr.open_group(tmp_path / "slices", mode="w")
+    root.attrs["voxstrata"] = {
+        "grid": {"dims": [3, 2, 2], "voxel_um": 50, "min_um": [39000, 41000, 3000]},
+        "times": [0, 3600, 604800, 2419200],
+    }
+    theta = np.ones((2, 2, 3), dtype="f4")
+    theta[1, 0, 1] = 0
+    theta[1, 1, 2] = 0.5
+    root.create_array("properties/tissue_fraction/0", data=theta)
+    for phase, frame in (("sensitive", 0), ("resistant", 2), ("dead", 3)):
+        a = np.zeros((4, 2, 2, 3), dtype="f4")
+        a[frame, 1, 1, 2] = 0.4
+        root.create_array("fields/cells.f_voxel_" + phase + "/0", data=a)
+    planes, meta = read_planes(root, 0.2)
+    assert meta["extent_mm"] == [39, 39.15, 41, 41.1]
+    assert meta["z_center_mm"] == 3.075
+    assert meta["frame_indices"] == [0, 2, 3]
+    assert planes["dead"].mask[2, 0, 1]
+    np.testing.assert_allclose(planes["resistant"][:, 1, 2], [0, 0.4, 0])
+    root["fields/cells.f_voxel_dead/0"][2, 1, 1, 2] = 0.4
+    with pytest.raises(ValueError, match="Invalid exclusive fractions"):
+        read_planes(root, 0.2)
