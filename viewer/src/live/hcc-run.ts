@@ -2,8 +2,9 @@ import { reactive, shallowRef } from 'vue'
 import { openVoxelSource } from '../source/voxel'
 import type { VoxelSource } from '../source/types'
 import {
-  configure,
+  previewRun,
   type HccInputs,
+  type HccDiagnostics,
   type HccMessage,
   type HccRequest,
   type HccRuntime,
@@ -11,8 +12,6 @@ import {
 } from './hcc'
 import { hccStore } from './hcc-store'
 import { settleIsolation } from './isolation'
-import template from '../../../testdata/studies/hcc_browser/4nM.study.json'
-import scene from '../../../testdata/studies/hcc_browser/scene.json'
 import HccWorker from './hcc.worker?worker'
 
 interface Runner {
@@ -27,6 +26,9 @@ export function useHccRun(base: URL, spawn?: () => Runner) {
   type Phase = 'ready' | 'loading' | 'setup' | 'running' | 'complete' | 'stopped' | 'failed'
   const initial = {
     written: 0,
+    eventCount: 0,
+    counts: [] as number[],
+    balance: null as HccDiagnostics['balance'] | null,
     total: 0,
     time: 0,
     seconds: 0,
@@ -98,7 +100,7 @@ export function useHccRun(base: URL, spawn?: () => Runner) {
     Object.assign(state, initial)
     state.configured = structuredClone(settings)
     try {
-      configure(settings, template, scene)
+      previewRun(settings)
     } catch (error) {
       state.error = String(error)
       state.phase = 'failed'
@@ -151,7 +153,14 @@ export function useHccRun(base: URL, spawn?: () => Runner) {
           case 'frame': {
             if (!output || data.index !== state.written)
               throw new Error('Out-of-order voxel output.')
-            output.append(data.index, data.images)
+            output.append(data.index, data.images, data.diagnostics)
+            if (data.diagnostics) {
+              for (const ids of Object.values(data.diagnostics.lineage))
+                state.bytes += ids.byteLength
+              state.counts = data.diagnostics.counts
+              state.eventCount += data.diagnostics.events.length
+              state.balance = data.diagnostics.balance
+            }
             for (const image of Object.values(data.images)) state.bytes += image.byteLength
             state.time = times[data.index] ?? 0
             if (data.index === 0) state.initial = data.volume

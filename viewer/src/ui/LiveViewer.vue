@@ -88,6 +88,12 @@ const skip = new URLSearchParams(location.search).get('coi') === '0'
 const hcc = props.scene === 'hcc' ? useHccRun(base) : undefined
 const runs = hcc ? undefined : useLiveRuns(base, requested, skip)
 const source = computed(() => hcc?.source.value ?? runs?.source.value)
+const runVars = computed(() => {
+  if (!hcc) return props.vars
+  const continuous = hcc.state.configured?.model === 'continuous'
+  const requested = props.vars ?? 'cells.state,lenvatinib'
+  return continuous ? requested.replace('cells.state', 'cells.f_voxel_resistant') : requested
+})
 if (runs) emit('run', runs.liveRun)
 const note = computed(() => {
   if (!hcc) return runs?.state.note
@@ -144,7 +150,7 @@ onBeforeUnmount(() => {
         :key="generation"
         :source="source"
         :budget="hcc?.state.configured ? String(hcc.state.configured.resources.gpuMiB) : undefined"
-        :vars="vars"
+        :vars="runVars"
         :pins="pins"
         :slice="slice"
         :view="view"

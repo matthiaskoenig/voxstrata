@@ -1,21 +1,22 @@
 <script setup lang="ts">
 import { computed, reactive, ref, toRaw, watch } from 'vue'
 import {
-  configure,
+  previewRun,
   defaults,
+  categories,
+  eventMinutes,
   defaultCpuThreads,
   directions,
   DAY,
   resourceOptions,
 } from '../live/hcc'
-import template from '../../../testdata/studies/hcc_browser/4nM.study.json'
-import scene from '../../../testdata/studies/hcc_browser/scene.json'
 import type { useHccRun } from '../live/hcc-run'
 import { archive } from '../live/hcc-store'
 
 const props = defineProps<{ run: ReturnType<typeof useHccRun> }>()
 const state = props.run.state
 const settings = reactive(structuredClone(defaults))
+const exclusive = computed(() => settings.model === 'exclusive')
 const saving = ref(false)
 const saveError = ref('')
 const submitted = ref('')
@@ -32,7 +33,7 @@ const preview = computed(() => {
       throw new Error(
         `The browser reports ${String(state.maxCores)} logical CPUs. Choose at most that many threads.`,
       )
-    return { bytes: configure(settings, template, scene).bytes, error: '' }
+    return { bytes: previewRun(settings).bytes, error: '' }
   } catch (error) {
     return { bytes: 0, error: String(error) }
   }
@@ -92,6 +93,8 @@ async function download() {
 <template>
   <form
     id="hcc"
+    :data-model="settings.model"
+    :data-events="state.eventCount"
     :data-written="state.written"
     :data-complete="state.complete"
     :data-running="state.running"
@@ -107,6 +110,17 @@ async function download() {
   >
     <fieldset :disabled="state.running || saving || state.settling">
       <legend>Simulation</legend>
+      <label
+        >Model<select id="model" v-model="settings.model" class="input">
+          <option value="exclusive">Exclusive</option>
+          <option value="continuous">Continuous</option>
+        </select></label
+      >
+      <p v-if="exclusive">
+        Each voxel holds one tissue state. Division, resistance, death and clearance occur as
+        discrete events.
+      </p>
+      <p v-else>Each voxel can contain a continuous mixture of tumor and liver tissue.</p>
       <label
         >Grid
         <select id="grid" v-model="settings.grid" class="input">
@@ -129,9 +143,12 @@ async function download() {
       <label
         >Transport<select id="flow" v-model="settings.flow" class="input">
           <option value="convection">Convection</option>
-          <option value="diffusion">Diffusion only</option>
+          <option value="diffusion">{{ exclusive ? 'No imposed flow' : 'Diffusion only' }}</option>
         </select></label
       >
+      <p v-if="exclusive && settings.flow === 'diffusion'">
+        Both faces have equal pressure. Local changes in fluid volume can still drive flow.
+      </p>
       <label v-if="settings.flow === 'convection'"
         >ΔP (Pa)<input
           id="pressure"
@@ -240,15 +257,50 @@ async function download() {
         </label>
         <p v-if="!preview.error">Estimated result arrays: {{ mib(preview.bytes) }} MiB.</p>
         <p v-else role="alert">{{ preview.error }}</p>
+
         <p>
-          Separate budgets for the main simulator, saved arrays and rendering. Browser, compiler and
-          extra worker memory are additional. GPU rendering does not accelerate the numerical
-          simulation.
+          Separate budgets for the main simulator, saved arrays and rendering. Event logs, browser,
+          compiler and extra worker memory are additional. GPU rendering does not accelerate the
+          numerical simulation.
         </p>
       </fieldset>
     </details>
     <fieldset :disabled="state.running || saving || state.settling">
       <legend>Initial tumor</legend>
+      <template v-if="exclusive">
+        <label class="stack"
+          >Initialization
+          <select id="initialization" v-model="settings.initialization" class="input">
+            <option value="burden">Preserve burden</option>
+            <option value="dense">Dense extent</option>
+          </select>
+        </label>
+        <p>
+          {{
+            settings.initialization === 'burden'
+              ? 'Connected tumor patches occupy about 20% of sites in the ellipsoid, matching the original tumor volume up to voxel rounding.'
+              : 'Every site in the ellipsoid starts as tumor, roughly five times the original tumor volume.'
+          }}
+        </p>
+        <label
+          >Random seed<input
+            id="seed"
+            v-model.number="settings.seed"
+            class="input"
+            type="number"
+            min="0"
+            max="4294967295"
+            required
+        /></label>
+        <label
+          >Event interval
+          <select id="event-minutes" v-model="settings.eventMinutes" class="input">
+            <option v-for="minutes in eventMinutes" :key="minutes" :value="minutes">
+              {{ minutes }} min
+            </option>
+          </select>
+        </label>
+      </template>
       <div class="axes">
         <span v-for="axis in directions" :key="axis" class="label">{{ axis }}</span>
         <span class="wide">Semiaxes (µm)</span>
@@ -282,6 +334,7 @@ async function download() {
       </div>
       <p>Centered ellipsoid, rotated in x, y, z order. Equal axes give a sphere.</p>
     </fieldset>
+    <p v-if="preview.error" class="input-error" role="alert">{{ preview.error }}</p>
     <div class="actions">
       <button
         id="run"
@@ -318,6 +371,14 @@ async function download() {
           No voxel center lies inside the seed. Increase the semiaxes or grid resolution.
         </p>
       </template>
+      <dl v-if="state.counts.length" id="patch-counts">
+        <template v-for="(category, i) in categories" :key="i">
+          <dt>{{ category.label }}</dt>
+          <dd>{{ state.counts[i]?.toLocaleString() }} voxels</dd>
+        </template>
+        <dt>Events</dt>
+        <dd>{{ state.eventCount.toLocaleString() }}</dd>
+      </dl>
       <details v-if="state.startedAt" id="run-info" open>
         <summary>Run information</summary>
         <dl>
@@ -340,6 +401,26 @@ async function download() {
           <dt>Result arrays</dt>
           <dd>{{ mib(state.bytes) }} MiB / {{ state.configured?.resources.resultMiB }} MiB</dd>
           <template v-if="state.configured">
+            <dt>Model</dt>
+            <dd>{{ state.configured.model }}</dd>
+            <template v-if="state.configured.model === 'exclusive'">
+              <dt>Random seed</dt>
+              <dd>{{ state.configured.seed }}</dd>
+              <dt>Event interval</dt>
+              <dd>{{ state.configured.eventMinutes }} min</dd>
+              <dt>Initialization</dt>
+              <dd>
+                {{
+                  state.configured.initialization === 'dense' ? 'Dense extent' : 'Preserve burden'
+                }}
+              </dd>
+              <template v-if="state.balance">
+                <dt>Fluid residual</dt>
+                <dd>{{ state.balance.fluidResidual.toExponential(3) }} µm³</dd>
+                <dt>Drug residual</dt>
+                <dd>{{ state.balance.soluteResidual.toExponential(3) }} mM µm³</dd>
+              </template>
+            </template>
             <dt>Grid</dt>
             <dd>{{ state.configured.grid }}³ · 3 mm cube</dd>
             <dt>Requested CPU</dt>
@@ -384,10 +465,7 @@ async function download() {
           >
         </dl>
         <p v-if="state.runtime?.fallback" role="status">{{ state.runtime.fallback }}</p>
-        <p>
-          Phase timings exclude final GPU rendering and ZIP creation. Distinct cells share exactly
-          identical initial states and drug exposure.
-        </p>
+        <p>Phase timings exclude final GPU rendering and ZIP creation.</p>
       </details>
       <p v-if="state.error || saveError" role="alert">{{ state.error || saveError }}</p>
       <button
@@ -462,6 +540,9 @@ label,
   align-items: center;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+.stack {
+  grid-template-columns: minmax(0, 1fr);
+}
 .presets {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
@@ -483,6 +564,15 @@ progress {
 progress {
   height: 8px;
 }
+@container voxstrata-viewer (min-width:1100px) {
+  .actions {
+    position: sticky;
+    bottom: 0;
+    background: var(--_bg);
+    padding-block: 8px;
+    z-index: 1;
+  }
+}
 .button[aria-pressed='true'] {
   color: var(--_accent);
   border-color: var(--_accent);
@@ -499,6 +589,9 @@ p {
   font-size: var(--_font-size-small);
   line-height: 1.4;
   overflow-wrap: anywhere;
+}
+#resources[open] ~ .input-error {
+  display: none;
 }
 [role='alert'] {
   color: var(--_error);

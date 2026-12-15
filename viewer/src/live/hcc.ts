@@ -1,9 +1,11 @@
 // The controls change a copy of the archived native study. All reaction parameters,
 // species, tissue fractions and time integration settings come from that study and its SBML.
 import type { EngineRecord, InputFile, SimulationRecord } from '../../voxel/store/meta'
-import type { KernelPoolStats } from '../../../wasm/js/voxstrata'
-import type nativeStudy from '../../../testdata/studies/hcc_browser/4nM.study.json'
-import type nativeScene from '../../../testdata/studies/hcc_browser/scene.json'
+import type { KernelPoolStats, VoxelSimulation } from '../../../wasm/js/voxstrata'
+import exclusiveStudy from '../../../testdata/studies/hcc_browser_exclusive/4nM.study.json'
+import exclusiveScene from '../../../testdata/studies/hcc_browser_exclusive/scene.json'
+import nativeStudy from '../../../testdata/studies/hcc_browser/4nM.study.json'
+import nativeScene from '../../../testdata/studies/hcc_browser/scene.json'
 
 export type Vec3 = [number, number, number]
 export interface HccResources {
@@ -24,7 +26,7 @@ export function defaultCpuThreads(available: number, isolated: boolean): number 
 }
 export const resourceOptions = {
   wasmMiB: [64, 128, 256, 512],
-  resultMiB: [32, 64, 128, 256, 512],
+  resultMiB: [32, 64, 128, 256, 512, 1024],
   gpuMiB: [32, 64, 128, 256],
 }
 export interface HccRuntime {
@@ -40,6 +42,10 @@ export interface HccRuntime {
   poolStats: KernelPoolStats | null
 }
 export interface HccSettings {
+  model: 'continuous' | 'exclusive'
+  initialization: 'burden' | 'dense'
+  seed: number
+  eventMinutes: number
   grid: number
   dose: number
   days: number
@@ -50,7 +56,11 @@ export interface HccSettings {
   resources: HccResources
 }
 export const defaults: HccSettings = {
-  grid: 10,
+  model: 'exclusive',
+  initialization: 'burden',
+  seed: exclusiveStudy.voxel.exclusive.seed,
+  eventMinutes: exclusiveStudy.voxel.exclusive.step_s / 60,
+  grid: 20,
   dose: 4,
   days: 28,
   flow: 'convection',
@@ -63,11 +73,36 @@ export const DAY = 86400
 export const directions = ['x', 'y', 'z'] as const
 export const DRUG = 'lenvatinib'
 export const properties = ['pressure', ...directions.map((axis) => 'velocity_' + axis)]
-export type Scene = typeof nativeScene
-export type Study = typeof nativeStudy
+export type Scene = typeof nativeScene | typeof exclusiveScene
+export type Study = typeof nativeStudy | typeof exclusiveStudy
+export const eventMinutes = [15, 30, 60, 120, 180, 360]
+export const categories = [
+  { label: 'Liver', color: '#657486', hidden: true },
+  { label: 'Sensitive', color: '#25b6ac', hidden: false },
+  { label: 'Resistant', color: '#f59c3e', hidden: false },
+  { label: 'Dead', color: '#ab81dc', hidden: false },
+  { label: 'Vacant', color: '#a7dafa', hidden: false },
+]
+
+export const lineageIds = ['cell_id', 'parent']
+export interface HccDiagnostics {
+  lineage: Record<string, Uint32Array>
+  time: number
+  balance: ReturnType<VoxelSimulation['balance']>
+  events: ReturnType<VoxelSimulation['events']>
+  counts: number[]
+}
+
+export function previewRun(settings: HccSettings) {
+  return settings.model === 'exclusive'
+    ? configure(settings, exclusiveStudy, exclusiveScene)
+    : configure(settings, nativeStudy, nativeScene)
+}
 
 export function configure(settings: HccSettings, template: Study, original: Scene) {
   const { grid, dose, days, flow, pressure, axes, rotation } = settings
+  if (!Number.isInteger(days) || days < 1 || days > 168)
+    throw new Error('Choose a whole number of days from 1 to 168.')
   const resources = { ...settings.resources }
   if (!Number.isSafeInteger(resources.cores) || resources.cores < 1)
     throw new Error('Choose a positive whole number of CPU threads.')
@@ -84,27 +119,67 @@ export function configure(settings: HccSettings, template: Study, original: Scen
   study.time.end = days * DAY
   study.time.outputs = [...study.time.outputs.filter((t) => t < study.time.end), study.time.end]
 
-  const initial_states = study.voxel.initial_states.map(({ id, center_um, inside, outside }) => ({
-    id,
-    center_um,
-    inside,
-    outside,
-    semiaxes_um: axes,
-    rotation_deg: rotation,
-  }))
+  const exclusive = settings.model === 'exclusive'
+  const hasEvents = 'exclusive' in study.voxel
+  if (exclusive !== hasEvents) throw new Error('The selected model and study do not match.')
+  const voxel = study.voxel
+  if ('exclusive' in voxel) {
+    if (grid === 30 && resources.wasmMiB < 128)
+      throw new Error('Choose at least 128 MiB of WASM memory for 30³ exclusive voxels.')
+    if (!Number.isInteger(settings.seed) || settings.seed < 0 || settings.seed > 0xffffffff)
+      throw new Error('Choose a whole number from 0 to 4294967295 as the seed.')
+    if (!eventMinutes.includes(settings.eventMinutes))
+      throw new Error('Choose an event interval from the list.')
+    const step_s = settings.eventMinutes * 60
+    voxel.exclusive = {
+      ...voxel.exclusive,
+      seed: settings.seed,
+      step_s,
+      tumor_fraction: settings.initialization === 'dense' ? 1 : voxel.exclusive.tumor_fraction,
+      semiaxes_um: axes,
+      rotation_deg: rotation,
+    }
+    study.cells.split_step = step_s
+    study.time.dt = step_s / 2
+    // Keep the first six-hour snapshot and extend the daily cadence on longer runs.
+    study.time.outputs = [0, DAY / 4, ...Array.from({ length: days }, (_, i) => (i + 1) * DAY)]
+  }
+  const configuredVoxel =
+    'initial_states' in voxel
+      ? {
+          ...voxel,
+          initial_states: voxel.initial_states.map(({ id, center_um, inside, outside }) => ({
+            id,
+            center_um,
+            inside,
+            outside,
+            semiaxes_um: axes,
+            rotation_deg: rotation,
+          })),
+        }
+      : voxel
+  const cellImages = [...voxel.cell_outputs]
+  if (exclusive)
+    cellImages.push('state', 'clone', 'parent', 'cell_id', 'birth_s', 'phi_cells', 'phi_debris')
+  const steady = exclusive ? [] : properties
   const fields = [
     DRUG,
-    ...study.voxel.cell_outputs.map((id) => 'cells.' + id),
+    ...(exclusive ? properties : []),
+    ...cellImages.map((id) => 'cells.' + id),
     ...directions.map((axis) => 'flux.' + DRUG + '.' + axis),
   ]
-  const bytes = 4 * grid ** 3 * (properties.length + fields.length * study.time.outputs.length)
+  // The result/5 images use float32. Keep exact lineage separately, even above 2^24.
+  const timedArrays = fields.length + (exclusive ? lineageIds.length : 0)
+  const bytes = 4 * grid ** 3 * (steady.length + timedArrays * study.time.outputs.length)
   if (bytes > resources.resultMiB * 1024 ** 2)
     throw new Error(
       `The result needs ${(bytes / 1024 ** 2).toFixed(1)} MiB, exceeding the ${String(resources.resultMiB)} MiB budget. Increase it or choose a smaller grid or shorter run.`,
     )
   return {
     scene,
-    study: { ...study, voxel: { ...study.voxel, initial_states } },
+    study: { ...study, voxel: configuredVoxel },
+    steady,
+    cellImages,
     fields,
     bytes,
     resources,
@@ -161,6 +236,7 @@ export type HccMessage =
       type: 'frame'
       index: number
       volume: number
+      diagnostics?: HccDiagnostics
       images: Record<string, Float32Array>
       runtime?: HccRuntime
     }

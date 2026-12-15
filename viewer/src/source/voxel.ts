@@ -36,7 +36,7 @@ export const COURSE_IN_FLIGHT = 4
 
 /** The images of the imaging: the MRI and the CT. */
 const IMAGING = ['mri', 'ct']
-/** The properties of the steady perfusion: the pressure and the velocity's components. */
+/** The images of the perfusion: the pressure and the velocity's components. */
 const FLOW = ['pressure', 'velocity_x', 'velocity_y', 'velocity_z']
 /** The prefix of the images of the cells (`cells.ged`). */
 const CELLS = 'cells.'
@@ -46,13 +46,16 @@ type Kind = LayerOption['kind']
 /** The variable of an image: `ged` the field, `cells.ged` the cells', `mri` the imaging, ... */
 function kindOf(image: VoxelImage): Kind {
   if (IMAGING.includes(image.name)) return 'imaging'
+  if (FLOW.includes(image.name)) return 'flow'
   if (image.kind === 'field') return image.name.startsWith(CELLS) ? 'cells' : 'field'
-  return FLOW.includes(image.name) ? 'flow' : 'property'
+  return 'property'
 }
 
 /** The key of an image's variable: `field:ged`, `cells:ged`, `imaging:mri`, `flow:pressure`. */
 function keyOf(image: VoxelImage): string {
-  const kind = kindOf(image)
+  // The flow: key denotes a steady property. Timed pressure and velocity stay
+  // in the flow menu, with field keys for playback, probes and courses.
+  const kind = image.kind === 'field' && FLOW.includes(image.name) ? 'field' : kindOf(image)
   return `${kind}:${kind === 'cells' ? image.name.slice(CELLS.length) : image.name}`
 }
 
@@ -333,7 +336,7 @@ export async function openVoxelSource(
     edges: true,
     // no tag image of a store is read yet
     tags: false,
-    flow: FLOW.every((name) => properties.has(name)),
+    flow: FLOW.every((name) => imageIn(meta, name)),
     vessels: meta.vessels,
     slide: false,
     levels: true,

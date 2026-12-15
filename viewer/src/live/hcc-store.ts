@@ -1,11 +1,20 @@
 // One uncompressed Zarr v3 chunk per image and output. A browser grid fits in
 // one viewer brick. Keep the actual n³ samples, pad to 64³ only as each is read.
 import type { ImageInfo, Provenance } from '../../voxel/store/meta'
-import { DRUG, encode, properties, type HccInputs, type HccRuntime, type Vec3 } from './hcc'
+import {
+  DRUG,
+  encode,
+  categories,
+  lineageIds,
+  type HccDiagnostics,
+  type HccInputs,
+  type HccRuntime,
+  type Vec3,
+} from './hcc'
 
 type Range = [number, number] | null
 
-function imageInfo(name: string): ImageInfo {
+function imageInfo(name: string, timed: boolean): ImageInfo {
   const axis = name.slice(-1)
   function info(
     kind: ImageInfo['kind'],
@@ -32,15 +41,19 @@ function imageInfo(name: string): ImageInfo {
     )
   if (name === 'pressure')
     return info(
-      'property',
+      timed ? 'field' : 'property',
       'Interstitial pressure',
       'Pa',
-      'Steady fluid pressure at voxel centers.',
-      'Linear pressure profile between opposite faces of a homogeneous Darcy channel.',
+      timed
+        ? 'Fluid pressure at voxel centers at this output.'
+        : 'Steady fluid pressure at voxel centers.',
+      timed
+        ? 'Darcy flow with local fluid exchange from changes in mobile volume.'
+        : 'Linear pressure profile between opposite faces of a homogeneous Darcy channel.',
     )
   if (name.startsWith('velocity_'))
     return info(
-      'property',
+      timed ? 'field' : 'property',
       'Interstitial Darcy velocity along ' + axis,
       'um/s',
       'Superficial fluid velocity along +' + axis + '.',
@@ -60,6 +73,40 @@ function imageInfo(name: string): ImageInfo {
     resistant: 'Resistant tumor',
     dead: 'Retained dead tumor',
     liver: 'Background liver',
+    vacant: 'Replacement fluid',
+  }
+  const id = name.slice(6)
+  const snapshots: Record<string, string> = {
+    state: 'Exclusive tissue state',
+    clone: 'Founder clone ID, inherited at division and mutation',
+    parent: 'Parent cell ID (0 for a founder or empty site)',
+    cell_id: 'Cell ID (0 for an empty site)',
+    birth_s: 'Birth time in seconds (0 for an initial or empty site)',
+    phi_cells: 'Living cell fraction',
+    phi_debris: 'Retained debris fraction',
+    phi_mobile: 'Mobile fluid fraction',
+    I_lvn: 'Lenvatinib inhibition',
+  }
+  const snapshot = snapshots[id]
+  if (snapshot)
+    return info(
+      'cell_state',
+      snapshot,
+      id === 'birth_s' ? 's' : '',
+      id === 'state' ? categories.map((c, i) => String(i) + ' = ' + c.label).join(', ') : snapshot,
+      lineageIds.includes(id)
+        ? 'Float32 preview. Exact unsigned integer IDs are stored in diagnostics/' + id + '.'
+        : 'Exclusive patch model at the selected output time.',
+    )
+  if (id.startsWith('is_')) {
+    const label = names[id.slice(3)] ?? id
+    return info(
+      'cell_state',
+      label + ' indicator',
+      '',
+      '1 for ' + label.toLowerCase() + ', 0 otherwise.',
+      'SBML state indicator at the selected output time.',
+    )
   }
   const population = names[name.replace('cells.f_voxel_', '')] ?? name
   return info(
@@ -72,7 +119,17 @@ function imageInfo(name: string): ImageInfo {
 }
 
 export function hccStore(
-  { scene, study, fields, engine, settings, simulation, files, resources }: HccInputs,
+  {
+    scene,
+    study,
+    fields,
+    steady: properties,
+    engine,
+    settings,
+    simulation,
+    files,
+    resources,
+  }: HccInputs,
   started = new Date(),
 ) {
   const h = scene.mesh.voxel_um
@@ -161,9 +218,16 @@ export function hccStore(
         ],
       },
     ]
-    const info = imageInfo(name)
+    const info = imageInfo(name, timed)
+    const display =
+      name === 'cells.state'
+        ? { categories }
+        : ['cells.parent', 'cells.clone', 'cells.cell_id', 'cells.birth_s'].includes(name)
+          ? { nearest: true }
+          : undefined
     group(path, {
       voxstrata: info,
+      display,
       ome: { version: '0.5', multiscales: [{ name, axes, datasets }] },
     })
     const ranges = Array<Range>(timed ? times.length : 1).fill(null)
@@ -177,6 +241,13 @@ export function hccStore(
       chunk_key_encoding: { name: 'default', configuration: { separator: '/' } },
       fill_value: 'NaN',
       codecs: [{ name: 'bytes', configuration: { endian: 'little' } }],
+    }
+    const id = name.slice('cells.'.length)
+    if (name.startsWith('cells.') && lineageIds.includes(id)) {
+      files.set(
+        '/diagnostics/' + id + '/zarr.json',
+        encode({ ...array, data_type: 'uint32', fill_value: 0 }),
+      )
     }
     return {
       name,
@@ -210,6 +281,15 @@ export function hccStore(
   }
   group('/fields')
   group('/properties')
+  if ('exclusive' in study.voxel)
+    group('/diagnostics', {
+      version: study.voxel.exclusive.version,
+      categories,
+      time_unit: 's',
+      volume_unit: 'um3',
+      solute_unit: 'mM um3',
+      voxel_order: 'x-fastest',
+    })
   const images = [
     ...fields.map((name) => image(name, true)),
     ...properties.map((name) => image(name, false)),
@@ -218,7 +298,19 @@ export function hccStore(
     files,
     // Use the AsyncReadable interface, not a second copy of the output arrays.
     reader: { get: (key: string) => Promise.resolve(files.get(key)) },
-    append(index: number, frame: Record<string, Float32Array>) {
+    append(index: number, frame: Record<string, Float32Array>, diagnostics?: HccDiagnostics) {
+      if (diagnostics) {
+        const { lineage, ...report } = diagnostics
+        files.set('/diagnostics/' + String(index) + '.json', encode(report))
+        for (const id of lineageIds) {
+          const ids = lineage[id]
+          if (ids?.length !== n ** 3) throw new Error('Missing or incomplete lineage array ' + id)
+          files.set(
+            '/diagnostics/' + id + '/c/' + String(index) + '/0/0/0',
+            new Uint8Array(ids.buffer, ids.byteOffset, ids.byteLength),
+          )
+        }
+      }
       for (const img of images) if (index === 0 || img.timed) img.append(index, frame[img.name])
     },
     publish(elapsed?: number, runtime?: HccRuntime | null, status?: string) {

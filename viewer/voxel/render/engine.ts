@@ -77,9 +77,9 @@ export interface PanelView {
   lines?: { image: string; levels: number[] }
   /** The iso view's levels of the image. */
   iso?: { levels: number[] }
-  /** Steady velocity or instantaneous substance flux, as lines or slice arrows. */
+  /** Fluid velocity or instantaneous substance flux, as lines or slice arrows. */
   flow?: {
-    /** Timed flux components in x, y, z order. Omit for steady velocity properties. */
+    /** Timed vector components in x, y, z order. Omit for steady velocity properties. */
     components?: [string, string, string]
     lines: boolean
     arrows: boolean
@@ -703,6 +703,7 @@ export class VoxelEngine {
         img.levels.map((l) => ({ dims: levelDims(l) })),
         s.meta.grid.minUm,
         s.meta.grid.voxelUm,
+        img.display,
       )
       this.#tables.set(key, table)
     }
@@ -1077,6 +1078,10 @@ export class VoxelEngine {
         view.vessels?.style === 'tubes' && panel.tubesShown
           ? this.#prepareTubes(panel, view, viewProj)
           : undefined
+      const labels =
+        view.view === 'volume' && imageOf(store.meta, view.image)?.display?.categories
+          ? this.table(view.store, view.image, t)
+          : undefined
       return await pickAt(
         picks,
         {
@@ -1089,6 +1094,7 @@ export class VoxelEngine {
           ...(tubes ? { tubes } : {}),
           kept: this.#keptBox(view),
           entry: view.view === 'volume',
+          ...(labels ? { labels: { atlas: this.atlas, table: labels } } : {}),
         },
         [(x * width) / clientWidth, (y * height) / clientHeight],
       )

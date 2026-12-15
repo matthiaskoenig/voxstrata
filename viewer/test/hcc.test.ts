@@ -4,9 +4,11 @@ import scene from '../../testdata/studies/hcc_browser/scene.json'
 import study from '../../testdata/studies/hcc_browser/4nM.study.json'
 import {
   configure,
+  previewRun,
+  categories,
   defaultCpuThreads,
   record,
-  defaults,
+  defaults as exclusiveDefaults,
   properties,
   DAY,
   type HccMessage,
@@ -16,6 +18,8 @@ import { archive, hccStore } from '../src/live/hcc-store'
 import { useHccRun } from '../src/live/hcc-run'
 import { openVoxelSource } from '../src/source/voxel'
 import { vectorLayers } from '../src/ui/voxel-flow'
+
+const defaults = { ...exclusiveDefaults, model: 'continuous' as const, grid: 10 }
 
 test('matched dose and pressure studies keep the archived cadence and whole-voxel outputs', () => {
   const { study: diffusion, scene: grid } = configure(
@@ -31,6 +35,7 @@ test('matched dose and pressure studies keep the archived cadence and whole-voxe
   expect(diffusion.time.end).toBe(2 * DAY)
   expect(diffusion.cells).toEqual(study.cells)
   expect(diffusion.voxel.cell_outputs).toEqual(study.voxel.cell_outputs)
+  if (!('initial_states' in diffusion.voxel)) throw new Error('missing continuous profiles')
   for (const initial of diffusion.voxel.initial_states) {
     expect(initial).not.toHaveProperty('radius_um')
     expect(initial.semiaxes_um).toEqual(defaults.axes)
@@ -224,4 +229,118 @@ test('stop terminates the worker, a rerun clears the old output, and stale messa
     complete: true,
   })
   run.dispose()
+})
+
+test('exclusive model retains physical event time independently of saved outputs', () => {
+  const inputs = previewRun(exclusiveDefaults)
+  expect(inputs.scene.mesh.voxel_um).toBe(150)
+  expect(inputs.study.voxel).toMatchObject({
+    exclusive: { version: 'exclusive/1', seed: 42, step_s: 3600, tumor_fraction: 0.2 },
+  })
+  expect(inputs.study.voxel).not.toHaveProperty('initial_states')
+  expect(inputs.study.time.outputs.slice(0, 3)).toEqual([0, DAY / 4, DAY])
+  expect(inputs.study.time.outputs).toHaveLength(30)
+  expect(inputs.bytes).toBe(4 * 20 ** 3 * (inputs.fields.length + 2) * 30)
+  expect(inputs.steady).toEqual([])
+  expect(inputs.fields).toEqual(
+    expect.arrayContaining([
+      ...properties,
+      'cells.state',
+      'cells.clone',
+      'cells.parent',
+      'cells.cell_id',
+      'cells.phi_mobile',
+      'cells.is_dead',
+      'cells.is_vacant',
+    ]),
+  )
+  const dense = previewRun({
+    ...exclusiveDefaults,
+    days: 50,
+    eventMinutes: 30,
+    seed: 7,
+    initialization: 'dense',
+  })
+  expect(dense.study.voxel).toMatchObject({
+    exclusive: { seed: 7, step_s: 1800, tumor_fraction: 1 },
+  })
+  expect(dense.study.cells.split_step).toBe(1800)
+  expect(dense.study.time.dt).toBe(900)
+  expect(dense.study.time.outputs.slice(0, 30)).toEqual(inputs.study.time.outputs)
+  expect(dense.study.time.outputs.at(-1)).toBe(50 * DAY)
+  expect(() => previewRun({ ...exclusiveDefaults, seed: -1 })).toThrow('seed')
+  expect(() => previewRun({ ...exclusiveDefaults, eventMinutes: 7 })).toThrow('interval')
+})
+
+test('exclusive archive retains categories, events and timed perfusion in the flow menu', async () => {
+  const inputs = previewRun({ ...exclusiveDefaults, grid: 10, days: 1 })
+  const {
+    inputs: { engine },
+  } = await sample()
+  const output = hccStore(await record(inputs, '<sbml/>', '{}', engine, inputs.study))
+  const balance = {
+    fluidIn: 0,
+    fluidOut: 0,
+    fluidStored: 1,
+    fluidResidual: 0,
+    soluteIn: 0,
+    soluteOut: 0,
+    soluteStored: 0,
+    soluteResidual: 0,
+    biomassAdded: 0,
+    healthyExported: 0,
+    debrisCleared: 0,
+  }
+  const event = {
+    time: 7200,
+    appliedS: 7200,
+    source: 3,
+    target: 3,
+    from: 1,
+    to: 2,
+    clone: 4,
+    cellId: 4,
+    previousId: 4,
+    parentId: 0,
+  }
+  inputs.study.time.outputs.forEach((time, i) => {
+    const images = Object.fromEntries(
+      inputs.fields.map((name) => [
+        name,
+        new Float32Array(1000).fill(name === 'cells.state' ? 0 : i),
+      ]),
+    )
+    output.append(i, images, {
+      time,
+      lineage: { cell_id: new Uint32Array(1000).fill(2 ** 24 + 1), parent: new Uint32Array(1000) },
+      counts: [1000, 0, 0, 0, 0],
+      events: i === 1 ? [event] : [],
+      balance,
+    })
+  })
+  output.publish(1)
+  const files = unzipSync(new Uint8Array(await (await archive(output.files)).arrayBuffer()))
+  const ids = files['result.zarr/diagnostics/cell_id/c/1/0/0/0']
+  expect(ids && new Uint32Array(Uint8Array.from(ids).buffer)[0]).toBe(2 ** 24 + 1)
+  expect(
+    JSON.parse(new TextDecoder().decode(files['result.zarr/diagnostics/1.json'])),
+  ).toMatchObject({ balance, events: [event] })
+  const source = await openVoxelSource({
+    get: (key: string) => Promise.resolve(files['result.zarr' + key]),
+  })
+  expect(source.meta.fields.find((img) => img.name === 'cells.state')?.display?.categories).toEqual(
+    categories,
+  )
+  expect(source.meta.properties).toEqual([])
+  expect(source.caps.flow).toBe(true)
+  expect(vectorLayers(source.meta, 3)[0]?.bounds).toEqual([
+    0,
+    Math.hypot(1, 1, 1),
+    Math.hypot(2, 2, 2),
+  ])
+  expect(await source.valueAt('field:pressure', 2, [450, 750, 1050])).toEqual({
+    value: 2,
+    level: 0,
+  })
+  source.close()
 })

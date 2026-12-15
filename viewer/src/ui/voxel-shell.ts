@@ -254,7 +254,10 @@ export function useVoxelShell(
     const sampleAt = sampleTimeOf(image)
     const plane = shared.plane.value
     const is3d = shared.view.value === '3d' && plane !== undefined
-    const view: PanelView['view'] = !is3d ? 'slice' : shared.mode.value === 'iso' ? 'iso' : 'volume'
+    const info = imageOf(source.meta, image)?.display
+    // An iso-surface between two category IDs has no physical meaning.
+    const iso = shared.mode.value === 'iso' && !info?.categories && !info?.nearest
+    const view: PanelView['view'] = !is3d ? 'slice' : iso ? 'iso' : 'volume'
     const at = plane ?? flatPlane
     const cam = camera.value
     const flow = options.flow?.(time)

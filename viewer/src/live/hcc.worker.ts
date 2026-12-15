@@ -1,6 +1,8 @@
 import type { KernelPool, VoxelSimulation } from '../../../wasm/js/voxstrata'
 import {
   configure,
+  categories,
+  lineageIds,
   record,
   directions,
   DRUG,
@@ -25,6 +27,8 @@ async function run({ base, settings }: HccRequest) {
   }
   const compile = async (name: string) => WebAssembly.compile(await (await get(name)).arrayBuffer())
   const text = async (name: string) => (await get(name)).text()
+  const exclusive = settings.model === 'exclusive'
+  const asset = (name: string) => text((exclusive ? 'exclusive/' : '') + name)
   const url = new URL('voxstrata.mjs', base).href
   const [library, voxstrata, compiler, mathlib, sbml, composition, study, scene] =
     await Promise.all([
@@ -32,10 +36,10 @@ async function run({ base, settings }: HccRequest) {
       compile('voxstrata.wasm'),
       compile('compiler.wasm'),
       compile('mathlib.wasm'),
-      text('hcc_lenvatinib.xml'),
-      text('composition.json'),
-      text('4nM.study.json'),
-      text('scene.json'),
+      asset(exclusive ? 'hcc_exclusive.xml' : 'hcc_lenvatinib.xml'),
+      asset('composition.json'),
+      asset('4nM.study.json'),
+      asset('scene.json'),
     ])
   const loaded = performance.now()
   send({ type: 'phase', phase: 'setup' })
@@ -107,24 +111,45 @@ async function run({ base, settings }: HccRequest) {
         throw new Error('Unexpected voxel output time.')
       const images: Record<string, Float32Array> = { [DRUG]: Float32Array.from(sim.field(DRUG)) }
       // Integrate the two viable populations before rounding any image to float32.
+      const lineage: Record<string, Uint32Array> = {}
       let viable = 0
-      for (const id of inputs.study.voxel.cell_outputs) {
+      for (const id of inputs.cellImages) {
         const values = sim.cellValues(id)
+        if (exclusive && lineageIds.includes(id)) lineage[id] = Uint32Array.from(values)
         if (id === 'f_voxel_sensitive' || id === 'f_voxel_resistant') {
           for (const value of values) viable += value
         }
         images['cells.' + id] = Float32Array.from(values)
       }
       const volume = (viable * inputs.scene.mesh.voxel_um ** 3) / 1e9
-      if (index === 0) images.pressure = Float32Array.from(sim.property('pressure'))
+      if (exclusive || index === 0) images.pressure = Float32Array.from(sim.property('pressure'))
       directions.forEach((axis, i) => {
-        if (index === 0) images['velocity_' + axis] = Float32Array.from(sim.property(`v${axis}`))
+        if (exclusive || index === 0)
+          images['velocity_' + axis] = Float32Array.from(sim.property(`v${axis}`))
         images['flux.' + DRUG + '.' + axis] = Float32Array.from(sim.flux(DRUG, i as 0 | 1 | 2))
       })
+      const counts = categories.map(() => 0)
+      if (exclusive) {
+        for (const code of images['cells.state'] ?? []) {
+          const n = counts[code]
+          if (n === undefined) throw new Error('Invalid HCC state code.')
+          counts[code] = n + 1
+        }
+      }
+      const diagnostics = exclusive
+        ? { time: sim.time, lineage, counts, events: sim.events(), balance: sim.balance() }
+        : undefined
       captureMs += performance.now() - after
       send(
-        { type: 'frame', index, volume, images, runtime: runtime() },
-        Object.values(images).map((data) => data.buffer),
+        {
+          type: 'frame',
+          index,
+          volume,
+          images,
+          runtime: runtime(),
+          ...(diagnostics ? { diagnostics } : {}),
+        },
+        [...Object.values(images), ...Object.values(lineage)].map((data) => data.buffer),
       )
       index++
     }
