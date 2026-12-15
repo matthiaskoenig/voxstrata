@@ -143,6 +143,7 @@ onBeforeUnmount(() => {
         v-if="source && !viewError"
         :key="generation"
         :source="source"
+        :budget="hcc?.state.configured ? String(hcc.state.configured.resources.gpuMiB) : undefined"
         :vars="vars"
         :pins="pins"
         :slice="slice"

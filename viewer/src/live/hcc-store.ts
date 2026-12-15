@@ -1,7 +1,7 @@
 // One uncompressed Zarr v3 chunk per image and output. A browser grid fits in
 // one viewer brick. Keep the actual n³ samples, pad to 64³ only as each is read.
 import type { ImageInfo, Provenance } from '../../voxel/store/meta'
-import { DRUG, encode, properties, type HccInputs, type Vec3 } from './hcc'
+import { DRUG, encode, properties, type HccInputs, type HccRuntime, type Vec3 } from './hcc'
 
 type Range = [number, number] | null
 
@@ -72,7 +72,7 @@ function imageInfo(name: string): ImageInfo {
 }
 
 export function hccStore(
-  { scene, study, fields, engine, settings, simulation, files }: HccInputs,
+  { scene, study, fields, engine, settings, simulation, files, resources }: HccInputs,
   started = new Date(),
 ) {
   const h = scene.mesh.voxel_um
@@ -221,11 +221,29 @@ export function hccStore(
     append(index: number, frame: Record<string, Float32Array>) {
       for (const img of images) if (index === 0 || img.timed) img.append(index, frame[img.name])
     },
-    publish(elapsed?: number) {
+    publish(elapsed?: number, runtime?: HccRuntime | null, status?: string) {
+      if (runtime) {
+        provenance.run.threads = runtime.cores
+        files.set(
+          '/inputs/runtime.json',
+          encode({ resources, actual: runtime, status, wall_seconds: elapsed ?? null }),
+        )
+        writeRoot()
+      }
       if (elapsed !== undefined) {
         provenance.run.ended_utc = new Date().toISOString()
         provenance.runtimes = {
-          phases: { total: elapsed },
+          phases: {
+            ...(runtime
+              ? {
+                  module_loading: runtime.loadMs / 1000,
+                  model_setup: runtime.setupMs / 1000,
+                  numerical_simulation: runtime.simulationMs / 1000,
+                  snapshot_capture: runtime.captureMs / 1000,
+                }
+              : {}),
+            total: elapsed,
+          },
           batches: [],
           host_peak_bytes: null,
           device_peak_bytes: [],

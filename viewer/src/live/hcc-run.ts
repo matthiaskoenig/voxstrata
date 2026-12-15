@@ -1,8 +1,18 @@
 import { reactive, shallowRef } from 'vue'
 import { openVoxelSource } from '../source/voxel'
 import type { VoxelSource } from '../source/types'
-import type { HccMessage, HccRequest, HccSettings } from './hcc'
+import {
+  configure,
+  type HccInputs,
+  type HccMessage,
+  type HccRequest,
+  type HccRuntime,
+  type HccSettings,
+} from './hcc'
 import { hccStore } from './hcc-store'
+import { settleIsolation } from './isolation'
+import template from '../../../testdata/studies/hcc_browser/4nM.study.json'
+import scene from '../../../testdata/studies/hcc_browser/scene.json'
 import HccWorker from './hcc.worker?worker'
 
 interface Runner {
@@ -12,7 +22,9 @@ interface Runner {
   terminate(): void
 }
 
-export function useHccRun(base: URL, spawn: () => Runner = () => new HccWorker()) {
+export function useHccRun(base: URL, spawn?: () => Runner) {
+  const createWorker = spawn ?? (() => new HccWorker())
+  type Phase = 'ready' | 'loading' | 'setup' | 'running' | 'complete' | 'stopped' | 'failed'
   const initial = {
     written: 0,
     total: 0,
@@ -24,13 +36,33 @@ export function useHccRun(base: URL, spawn: () => Runner = () => new HccWorker()
     running: false,
     complete: false,
     error: '',
+    phase: 'ready' as Phase,
+    startedAt: '',
+    endedAt: '',
+    runtime: null as HccRuntime | null,
+    inputs: null as HccInputs | null,
+    configured: null as HccSettings | null,
   }
-  const state = reactive({ ...initial })
+  const state = reactive({
+    ...initial,
+    settling: !spawn,
+    isolated: globalThis.crossOriginIsolated,
+    maxCores: Math.max(1, navigator.hardwareConcurrency || 1),
+  })
   const source = shallowRef<VoxelSource>()
   let output: ReturnType<typeof hccStore> | undefined
   let worker: Runner | undefined
   let ticker: ReturnType<typeof setInterval> | undefined
   let startTime = 0
+  let disposed = false
+  if (!spawn) {
+    const skip = new URLSearchParams(location.search).get('coi') === '0'
+    void settleIsolation(new URL('coi.js', base), skip).then((isolated) => {
+      if (disposed) return
+      state.isolated = isolated
+      state.settling = false
+    })
+  }
 
   function stop() {
     if (!worker) return
@@ -39,34 +71,53 @@ export function useHccRun(base: URL, spawn: () => Runner = () => new HccWorker()
     worker.terminate()
     worker = undefined
     state.running = false
-    output?.publish(state.complete ? state.seconds : undefined)
+    state.endedAt = new Date().toISOString()
+    state.phase = state.error ? 'failed' : state.complete ? 'complete' : 'stopped'
+    output?.publish(state.complete ? state.seconds : undefined, state.runtime, state.phase)
     const last = source.value
     void last?.refresh().catch((error: unknown) => {
       if (source.value === last) state.error = String(error)
     })
   }
 
-  function dispose() {
+  function clearSource() {
     stop()
     source.value?.close()
     source.value = undefined
     output = undefined
   }
 
+  function dispose() {
+    disposed = true
+    clearSource()
+  }
+
   function run(settings: HccSettings) {
-    dispose()
+    if (disposed || state.settling) return
+    clearSource()
     Object.assign(state, initial)
+    state.configured = structuredClone(settings)
+    try {
+      configure(settings, template, scene)
+    } catch (error) {
+      state.error = String(error)
+      state.phase = 'failed'
+      return
+    }
     const started = new Date()
+    state.startedAt = started.toISOString()
     startTime = performance.now()
     let current: Runner
     try {
-      current = spawn()
+      current = createWorker()
     } catch (error) {
       state.error = String(error)
+      state.phase = 'failed'
       return
     }
     worker = current
     state.running = true
+    state.phase = 'loading'
     ticker = setInterval(() => {
       state.seconds = (performance.now() - startTime) / 1000
     }, 200)
@@ -83,11 +134,16 @@ export function useHccRun(base: URL, spawn: () => Runner = () => new HccWorker()
     current.onmessage = ({ data }) => {
       if (worker !== current) return
       try {
+        if ('runtime' in data) state.runtime = data.runtime
         switch (data.type) {
+          case 'phase':
+            state.phase = data.phase
+            break
           case 'error':
             fail(data.message)
             break
           case 'inputs':
+            state.inputs = data.inputs
             output = hccStore(data.inputs, started)
             times = data.inputs.study.time.outputs
             state.total = times.length
@@ -104,7 +160,7 @@ export function useHccRun(base: URL, spawn: () => Runner = () => new HccWorker()
             // Re-read ranges at most four times a second, plus the final frame on stop.
             if (performance.now() - updated < 250) break
             updated = performance.now()
-            output.publish()
+            output.publish(undefined, state.runtime, state.phase)
             if (data.index === 0) {
               const store = output
               void openVoxelSource(store.reader)

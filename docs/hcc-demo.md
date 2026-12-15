@@ -24,6 +24,26 @@ an HCC setting. They are not an HCC calibration.
 | Pressure difference | Pressure drop across the x faces in Pa for convection. |
 | Duration | Simulated time in days. |
 
+Open **Resources** before a run to select CPU threads, the main WebAssembly memory
+limit, the saved-result array budget and the GPU atlas budget. One CPU thread is
+recommended for this small symmetry-reduced model; extra threads parallelize the
+SBML cell groups, while transport remains on one thread. The GPU renders results.
+Resource changes apply to the next run. An oversized result is rejected before
+starting a worker. Browser, compiler and extra kernel-worker memory are additional
+to the separate budgets; they are not a cap on the whole browser process.
+
+Parallel cells require cross-origin isolation. The demo's folder-scoped service
+worker enables it on static hosts. When unavailable, the controls offer one thread;
+the runtime also reports any worker-start failure and the actual thread count.
+
+**Run information** shows start/end times, progress, wall time, frame rate,
+measured WebAssembly memory and result-array bytes, requested/active CPU threads,
+the number of distinct SBML cell groups and actual pooled calls. It separates
+module loading, model preparation, numerical integration and snapshot capture.
+Final rendering and ZIP creation are separate. The archive includes the requested
+resources and measured execution in `inputs/resources.json` and `inputs/runtime.json`,
+and the standard run provenance records the actual CPU thread count and phase times.
+
 The seed is centered in the box. In its rotated coordinates it contains a voxel if
 the voxel center satisfies
 
@@ -100,7 +120,7 @@ uses WebGPU; the numerical worker runs on the CPU through WebAssembly.
 
 On 15 December 2026, Headless Chrome 159 on Linux with an Intel Core i7-12700
 completed the 168-day, 4 nM convection study at the following median times over
-three runs per grid. Each run saved 336 full-volume frames. The seed used semi-axes
+three runs per grid, using one simulation thread. Each run saved 336 full-volume frames. The seed used semi-axes
 600, 400 and 500 µm, rotated 30° about z, in the 3 mm box.
 
 | Grid | Voxels | Median wall time | Result array payload |

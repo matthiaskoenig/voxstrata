@@ -1,10 +1,40 @@
 // The controls change a copy of the archived native study. All reaction parameters,
 // species, tissue fractions and time integration settings come from that study and its SBML.
 import type { EngineRecord, InputFile, SimulationRecord } from '../../voxel/store/meta'
+import type { KernelPoolStats } from '../../../wasm/js/voxstrata'
 import type nativeStudy from '../../../testdata/studies/hcc_browser/4nM.study.json'
 import type nativeScene from '../../../testdata/studies/hcc_browser/scene.json'
 
 export type Vec3 = [number, number, number]
+export interface HccResources {
+  cores: number
+  wasmMiB: number
+  resultMiB: number
+  gpuMiB: number
+}
+export const resourceDefaults: HccResources = {
+  cores: 1,
+  wasmMiB: 128,
+  resultMiB: 512,
+  gpuMiB: 128,
+}
+export const resourceOptions = {
+  wasmMiB: [64, 128, 256, 512],
+  resultMiB: [32, 64, 128, 256, 512],
+  gpuMiB: [32, 64, 128, 256],
+}
+export interface HccRuntime {
+  loadMs: number
+  setupMs: number
+  simulationMs: number
+  captureMs: number
+  totalMs: number
+  cores: number
+  fallback: string | null
+  memoryBytes: number
+  groupedCells: number
+  poolStats: KernelPoolStats | null
+}
 export interface HccSettings {
   grid: number
   dose: number
@@ -13,6 +43,7 @@ export interface HccSettings {
   pressure: number
   axes: Vec3
   rotation: Vec3
+  resources: HccResources
 }
 export const defaults: HccSettings = {
   grid: 10,
@@ -22,6 +53,7 @@ export const defaults: HccSettings = {
   pressure: 60,
   axes: [600, 400, 500],
   rotation: [0, 0, 30],
+  resources: resourceDefaults,
 }
 export const DAY = 86400
 export const directions = ['x', 'y', 'z'] as const
@@ -32,6 +64,11 @@ export type Study = typeof nativeStudy
 
 export function configure(settings: HccSettings, template: Study, original: Scene) {
   const { grid, dose, days, flow, pressure, axes, rotation } = settings
+  const resources = { ...settings.resources }
+  if (!Number.isInteger(resources.cores) || resources.cores < 1 || resources.cores > 32)
+    throw new Error('Choose between 1 and 32 CPU threads.')
+  for (const id of ['wasmMiB', 'resultMiB', 'gpuMiB'] as const)
+    if (!resourceOptions[id].includes(resources[id])) throw new Error('Invalid memory budget.')
   const scene = structuredClone(original)
   scene.mesh.voxel_um = 3000 / grid
   const study = structuredClone(template)
@@ -57,9 +94,17 @@ export function configure(settings: HccSettings, template: Study, original: Scen
     ...directions.map((axis) => 'flux.' + DRUG + '.' + axis),
   ]
   const bytes = 4 * grid ** 3 * (properties.length + fields.length * study.time.outputs.length)
-  if (bytes > 512 * 1024 ** 2)
-    throw new Error('The output exceeds 512 MiB. Choose a smaller grid or shorter run.')
-  return { scene, study: { ...study, voxel: { ...study.voxel, initial_states } }, fields, bytes }
+  if (bytes > resources.resultMiB * 1024 ** 2)
+    throw new Error(
+      `The result needs ${(bytes / 1024 ** 2).toFixed(1)} MiB, exceeding the ${String(resources.resultMiB)} MiB budget. Increase it or choose a smaller grid or shorter run.`,
+    )
+  return {
+    scene,
+    study: { ...study, voxel: { ...study.voxel, initial_states } },
+    fields,
+    bytes,
+    resources,
+  }
 }
 
 export type HccInputs = ReturnType<typeof configure> & {
@@ -98,6 +143,7 @@ export async function record(
   }
   files.set('/inputs/study.resolved.json', encode(settings))
   files.set('/inputs/composition.json', encode(composition))
+  files.set('/inputs/resources.json', encode(inputs.resources))
   return { ...inputs, files, engine, settings, simulation }
 }
 export interface HccRequest {
@@ -105,7 +151,14 @@ export interface HccRequest {
   settings: HccSettings
 }
 export type HccMessage =
-  | { type: 'inputs'; inputs: HccInputs }
-  | { type: 'frame'; index: number; volume: number; images: Record<string, Float32Array> }
-  | { type: 'done' }
+  | { type: 'phase'; phase: 'loading' | 'setup' | 'running' }
+  | { type: 'inputs'; inputs: HccInputs; runtime?: HccRuntime }
+  | {
+      type: 'frame'
+      index: number
+      volume: number
+      images: Record<string, Float32Array>
+      runtime?: HccRuntime
+    }
+  | { type: 'done'; runtime?: HccRuntime }
   | { type: 'error'; message: string }

@@ -2,7 +2,15 @@ import { unzipSync } from 'fflate'
 import { expect, test, vi } from 'vitest'
 import scene from '../../testdata/studies/hcc_browser/scene.json'
 import study from '../../testdata/studies/hcc_browser/4nM.study.json'
-import { configure, record, defaults, properties, DAY, type HccMessage } from '../src/live/hcc'
+import {
+  configure,
+  record,
+  defaults,
+  properties,
+  DAY,
+  type HccMessage,
+  type HccRuntime,
+} from '../src/live/hcc'
 import { archive, hccStore } from '../src/live/hcc-store'
 import { useHccRun } from '../src/live/hcc-run'
 import { openVoxelSource } from '../src/source/voxel'
@@ -34,6 +42,24 @@ test('matched dose and pressure studies keep the archived cadence and whole-voxe
   expect(() => configure({ ...defaults, grid: 100 }, study, scene)).toThrow('512 MiB')
   expect(study.perfusion.boundaries[0]?.pressure).toBe(60)
   expect(scene.mesh.voxel_um).toBe(100)
+})
+
+test('resource limits reject oversized result arrays before a worker is allocated', () => {
+  const limited = {
+    ...defaults,
+    grid: 30,
+    days: 168,
+    resources: { ...defaults.resources, resultMiB: 32 },
+  }
+  expect(() => configure(limited, study, scene)).toThrow('311.9 MiB')
+  const spawn = vi.fn()
+  const run = useHccRun(new URL('https://example.test/'), spawn)
+  run.run(limited)
+  expect(run.state.phase).toBe('failed')
+  expect(run.state.running).toBe(false)
+  expect(spawn).not.toHaveBeenCalled()
+  expect(defaults.resources.resultMiB).toBe(512)
+  run.dispose()
 })
 
 async function sample() {
@@ -85,9 +111,23 @@ test('live result/5 grows, samples x fastest, and reopens from the exported ZIP'
     level: 0,
   })
   output.append(1, frame(1))
-  output.publish(0.27)
+  const runtime: HccRuntime = {
+    loadMs: 20,
+    setupMs: 30,
+    simulationMs: 70,
+    captureMs: 80,
+    totalMs: 210,
+    cores: 2,
+    fallback: null,
+    memoryBytes: 5000000,
+    groupedCells: 14,
+    poolStats: { calls: 10, pooled: 10, local: 0, points: 140, seconds: 0.06 },
+  }
+  output.publish(0.27, runtime, 'complete')
   await source.refresh()
   expect(source.complete()).toBe(true)
+  expect(source.meta.provenance?.run?.threads).toBe(2)
+  expect(source.meta.provenance?.runtimes?.phases.numerical_simulation).toBe(0.07)
   expect(source.extent('field:lenvatinib', 'all')).toEqual([0, 1999])
   const values: number[] = []
   await source.course('field:lenvatinib', [point], (i, v) => {
@@ -97,6 +137,11 @@ test('live result/5 grows, samples x fastest, and reopens from the exported ZIP'
   expect(vectorLayers(source.meta, 2).map((v) => v.key)).toEqual(['velocity', 'flux.lenvatinib'])
   source.close()
   const files = unzipSync(new Uint8Array(await (await archive(output.files)).arrayBuffer()))
+  const execution = JSON.parse(
+    new TextDecoder().decode(files['result.zarr/inputs/runtime.json']),
+  ) as { actual: HccRuntime }
+  expect(execution.actual).toEqual(runtime)
+  expect(files['result.zarr/inputs/resources.json']).toBeDefined()
   expect(new TextDecoder().decode(files['result.zarr/inputs/hcc_lenvatinib.xml'])).toBe('<sbml/>')
   const reopened = await openVoxelSource({
     get: (key: string) => Promise.resolve(files['result.zarr' + key]),

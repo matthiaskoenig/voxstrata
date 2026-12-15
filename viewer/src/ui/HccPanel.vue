@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, reactive, ref, toRaw } from 'vue'
-import { defaults, directions, DAY } from '../live/hcc'
+import { configure, defaults, directions, DAY, resourceOptions } from '../live/hcc'
+import template from '../../../testdata/studies/hcc_browser/4nM.study.json'
+import scene from '../../../testdata/studies/hcc_browser/scene.json'
 import type { useHccRun } from '../live/hcc-run'
 import { archive } from '../live/hcc-store'
 
@@ -10,12 +12,39 @@ const settings = reactive(structuredClone(defaults))
 const saving = ref(false)
 const saveError = ref('')
 const submitted = ref('')
-const status = computed(() => {
-  if (state.error) return 'Failed'
-  if (state.complete) return 'Complete'
-  if (state.running) return state.written ? 'Running' : 'Starting'
-  return submitted.value ? 'Stopped' : 'Ready'
+const cpuOptions = [1, 2, 4, 8].filter((n) => n <= state.maxCores)
+const preview = computed(() => {
+  try {
+    return { bytes: configure(settings, template, scene).bytes, error: '' }
+  } catch (error) {
+    return { bytes: 0, error: String(error) }
+  }
 })
+const labels = {
+  ready: 'Ready',
+  loading: 'Loading modules',
+  setup: 'Preparing SBML model',
+  running: 'Simulating',
+  complete: 'Complete',
+  stopped: 'Stopped',
+  failed: 'Failed',
+}
+const status = computed(() =>
+  state.error ? 'Failed' : state.settling ? 'Preparing browser' : labels[state.phase],
+)
+const timings = computed(() => {
+  const t = state.runtime
+  return t
+    ? ([
+        ['Load modules', t.loadMs],
+        ['Prepare model', t.setupMs],
+        ['Numerical simulation', t.simulationMs],
+        ['Capture results', t.captureMs],
+      ] as const)
+    : []
+})
+const mib = (bytes: number) => (bytes / 1024 ** 2).toFixed(1)
+const localTime = (iso: string) => new Date(iso).toLocaleString()
 const changed = computed(() => state.written > 0 && submitted.value !== JSON.stringify(settings))
 function start() {
   submitted.value = JSON.stringify(settings)
@@ -54,9 +83,12 @@ async function download() {
     :data-error="state.error"
     :data-initial-mm3="state.initial"
     :data-current-mm3="state.current"
+    :data-cores="state.runtime?.cores ?? 0"
+    :data-memory="state.runtime?.memoryBytes ?? 0"
+    :data-pooled="state.runtime?.poolStats?.pooled ?? 0"
     @submit.prevent="start"
   >
-    <fieldset :disabled="state.running || saving">
+    <fieldset :disabled="state.running || saving || state.settling">
       <legend>Simulation</legend>
       <label
         >Grid
@@ -117,7 +149,61 @@ async function download() {
       </div>
       <p>Lenvatinib enters at x = 0. The opposite face is held at 0 nM.</p>
     </fieldset>
-    <fieldset :disabled="state.running || saving">
+    <details id="resources">
+      <summary>
+        Resources · {{ settings.resources.cores }} CPU thread{{
+          settings.resources.cores === 1 ? '' : 's'
+        }}
+      </summary>
+      <fieldset :disabled="state.running || saving || state.settling">
+        <label
+          >CPU threads
+          <select id="cores" v-model.number="settings.resources.cores" class="input">
+            <option
+              v-for="n in cpuOptions"
+              :key="n"
+              :value="n"
+              :disabled="n > 1 && !state.isolated"
+            >
+              {{ n }}{{ n === 1 ? ' (recommended)' : '' }}
+            </option>
+          </select>
+        </label>
+        <p>
+          {{ state.maxCores }} logical CPUs reported by the browser. Transport runs on one thread;
+          extra threads integrate SBML cells.
+        </p>
+        <p v-if="!state.settling && !state.isolated">
+          Parallel workers are unavailable in this page. Simulation uses one CPU thread.
+        </p>
+        <label
+          >WASM limit
+          <select id="wasm-memory" v-model.number="settings.resources.wasmMiB" class="input">
+            <option v-for="n in resourceOptions.wasmMiB" :key="n" :value="n">{{ n }} MiB</option>
+          </select>
+        </label>
+        <label
+          >Results budget
+          <select id="result-memory" v-model.number="settings.resources.resultMiB" class="input">
+            <option v-for="n in resourceOptions.resultMiB" :key="n" :value="n">{{ n }} MiB</option>
+          </select>
+        </label>
+        <label
+          >GPU atlas budget
+          <select id="gpu-memory" v-model.number="settings.resources.gpuMiB" class="input">
+            <option v-for="n in resourceOptions.gpuMiB" :key="n" :value="n">{{ n }} MiB</option>
+          </select>
+        </label>
+        <p v-if="!preview.error">Estimated result arrays: {{ mib(preview.bytes) }} MiB.</p>
+        <p v-else role="alert">{{ preview.error }}</p>
+        <p>
+          Separate budgets for the main simulator, saved arrays and rendering. Browser, compiler and
+          extra worker memory are additional. GPU rendering does not accelerate the numerical
+          simulation.
+        </p>
+      </fieldset>
+    </details>
+    <fieldset :disabled="state.running || saving || state.settling">
       <legend>Initial tumor</legend>
       <div class="axes">
         <span v-for="axis in directions" :key="axis" class="label">{{ axis }}</span>
@@ -153,7 +239,13 @@ async function download() {
       <p>Centered ellipsoid, rotated in x, y, z order. Equal axes give a sphere.</p>
     </fieldset>
     <div class="actions">
-      <button id="run" class="button primary" :disabled="state.running || saving">Run</button>
+      <button
+        id="run"
+        class="button primary"
+        :disabled="state.running || saving || state.settling || !!preview.error"
+      >
+        Run
+      </button>
       <button id="stop" type="button" class="button" :disabled="!state.running" @click="run.stop">
         Stop
       </button>
@@ -182,6 +274,69 @@ async function download() {
           No voxel center lies inside the seed. Increase the semiaxes or grid resolution.
         </p>
       </template>
+      <details v-if="state.startedAt" id="run-info" open>
+        <summary>Run information</summary>
+        <dl>
+          <dt>Started</dt>
+          <dd>
+            <time :datetime="state.startedAt">{{ localTime(state.startedAt) }}</time>
+          </dd>
+          <template v-if="state.endedAt"
+            ><dt>Ended</dt>
+            <dd>
+              <time :datetime="state.endedAt">{{ localTime(state.endedAt) }}</time>
+            </dd></template
+          >
+          <dt>Wall time</dt>
+          <dd>{{ state.seconds.toFixed(3) }} s</dd>
+          <dt>Frames</dt>
+          <dd>{{ state.written }} / {{ state.total }}</dd>
+          <dt>Frame rate</dt>
+          <dd>{{ (state.written / (state.seconds || 1)).toFixed(1) }} frames/s</dd>
+          <dt>Result arrays</dt>
+          <dd>{{ mib(state.bytes) }} MiB</dd>
+          <template v-if="state.configured">
+            <dt>Grid</dt>
+            <dd>{{ state.configured.grid }}³ · 3 mm cube</dd>
+            <dt>Requested CPU</dt>
+            <dd>{{ state.configured.resources.cores }} threads</dd>
+          </template>
+          <template v-if="state.runtime">
+            <dt>Active CPU</dt>
+            <dd id="active-cores">{{ state.runtime.cores }} threads</dd>
+            <dt>WASM memory</dt>
+            <dd>
+              {{ mib(state.runtime.memoryBytes) }} MiB /
+              {{ state.configured?.resources.wasmMiB }} MiB
+            </dd>
+            <dt>SBML groups</dt>
+            <dd>{{ state.runtime.groupedCells }} distinct cells</dd>
+            <template v-for="[label, ms] in timings" :key="label"
+              ><dt>{{ label }}</dt>
+              <dd>{{ (ms / 1000).toFixed(3) }} s</dd></template
+            >
+            <template v-if="state.runtime.poolStats"
+              ><dt>Pooled calls</dt>
+              <dd>
+                {{ state.runtime.poolStats.pooled }} pooled ·
+                {{ state.runtime.poolStats.local }} local
+              </dd></template
+            >
+          </template>
+          <template v-if="state.inputs"
+            ><dt>Engine</dt>
+            <dd>
+              {{ state.inputs.engine.version }} ·
+              {{ state.inputs.engine.commit?.slice(0, 8) ?? 'unknown commit' }}
+            </dd></template
+          >
+        </dl>
+        <p v-if="state.runtime?.fallback" role="status">{{ state.runtime.fallback }}</p>
+        <p>
+          Phase timings exclude final GPU rendering and ZIP creation. Distinct cells share exactly
+          identical initial states and drug exposure.
+        </p>
+      </details>
       <p v-if="state.error || saveError" role="alert">{{ state.error || saveError }}</p>
       <button
         v-if="state.complete"
@@ -200,6 +355,29 @@ async function download() {
   </form>
 </template>
 <style scoped>
+details {
+  min-width: 0;
+}
+summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+details[open] > summary {
+  margin-bottom: 12px;
+}
+dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 6px 10px;
+  margin: 12px 0;
+}
+dt {
+  color: var(--muted);
+}
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 form {
   display: grid;
   gap: 14px;

@@ -107,3 +107,57 @@ test('stop cancels a run and a zero-dose diffusion control can start afterward',
     Number(await form.getAttribute('data-initial-mm3')),
   )
 })
+
+test('resource limits and two-thread execution report actual runtime data', async ({ page }) => {
+  test.skip(await page.evaluate(() => navigator.hardwareConcurrency < 2), 'needs two logical CPUs')
+  await page.goto(`${served?.url ?? ''}demo/hcc/`)
+  await expect(page.locator('#run')).toBeEnabled()
+  expect(await page.evaluate(() => crossOriginIsolated)).toBe(true)
+  await page.locator('#resources > summary').click()
+  await page.locator('#grid').selectOption('30')
+  await page.locator('#days').fill('168')
+  await page.locator('#result-memory').selectOption('32')
+  await expect(page.locator('#run')).toBeDisabled()
+  await expect(page.locator('#resources [role="alert"]')).toContainText('311.9 MiB')
+  await page.locator('#grid').selectOption('10')
+  await page.locator('#days').fill('28')
+  await page.locator('#cores').selectOption('2')
+  await page.locator('#wasm-memory').selectOption('64')
+  await page.locator('#gpu-memory').selectOption('32')
+  await page.locator('#run').click()
+  const form = page.locator('#hcc')
+  await expect(form).toHaveAttribute('data-complete', 'true', { timeout: 90_000 })
+  await expect(form).toHaveAttribute('data-error', '')
+  await expect(form).toHaveAttribute('data-cores', '2')
+  expect(Number(await form.getAttribute('data-pooled'))).toBeGreaterThan(0)
+  expect(Number(await form.getAttribute('data-memory'))).toBeGreaterThan(0)
+  expect(Number(await form.getAttribute('data-memory'))).toBeLessThanOrEqual(64 * 1024 ** 2)
+  expect(Number(await form.getAttribute('data-current-mm3'))).toBeCloseTo(0.02384896, 7)
+  await expect(page.locator('#run-info')).toContainText('Numerical simulation')
+  await expect(page.locator('#run-info')).toContainText('WASM memory')
+  await expect(page.locator('[data-drawn]').first()).toHaveAttribute('data-drawn', /@195/, {
+    timeout: 60_000,
+  })
+  const downloading = page.waitForEvent('download')
+  await page.locator('#download').click()
+  const path = await (await downloading).path()
+  if (!path) throw new Error('result archive was not saved')
+  const files = unzipSync(await readFile(path))
+  const runtime = JSON.parse(
+    new TextDecoder().decode(files['result.zarr/inputs/runtime.json']),
+  ) as { actual: { cores: number; memoryBytes: number }; resources: { wasmMiB: number } }
+  expect(runtime.actual.cores).toBe(2)
+  expect(runtime.resources.wasmMiB).toBe(64)
+  const metadata = JSON.parse(new TextDecoder().decode(files['result.zarr/zarr.json'])) as {
+    attributes: { voxstrata: { provenance: { run: { threads: number } } } }
+  }
+  expect(metadata.attributes.voxstrata.provenance.run.threads).toBe(2)
+})
+
+test('without isolation the page offers one CPU thread and explains why', async ({ page }) => {
+  await page.goto(`${served?.url ?? ''}demo/hcc/?coi=0`)
+  await expect(page.locator('#run')).toBeEnabled()
+  await page.locator('#resources > summary').click()
+  await expect(page.locator('#resources')).toContainText('Parallel workers are unavailable')
+  await expect(page.locator('#cores option[value="2"]')).toBeDisabled()
+})
