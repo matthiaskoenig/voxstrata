@@ -1,0 +1,43 @@
+{
+  "schema": "voxstrata.composition/1",
+  "id": "hcc_vascular",
+  "basis": "whole_voxel",
+  "voxel_compartment": "Vvoxel",
+  "identities": {
+    "liver_background": {
+      "description": "Living background liver patch.",
+      "organ": "liver", "phenotype": ["background"], "viability": "viable"
+    },
+    "hcc_sensitive": {
+      "description": "Viable HCC patch sensitive to lenvatinib.",
+      "organ": "liver", "population": "hcc", "lineage": "hepatocellular",
+      "phenotype": ["malignant"], "viability": "viable",
+      "responses": {"lenvatinib": "sensitive"}
+    },
+    "hcc_resistant": {
+      "description": "Viable resistant HCC patch that may still die at high inhibition.",
+      "organ": "liver", "population": "hcc", "lineage": "hepatocellular",
+      "phenotype": ["malignant"], "viability": "viable",
+      "responses": {"lenvatinib": "resistant"}
+    },
+    "hcc_retained_dead": {
+      "description": "Retained material from either tumor phenotype.",
+      "organ": "liver", "population": "hcc", "lineage": "hepatocellular",
+      "phenotype": ["tumor_derived"], "viability": "retained_dead"
+    }
+  },
+  "pools": [
+    {"id": "fluid", "kind": "group"},
+    {"id": "vascular", "kind": "group", "parent": "fluid"},
+    {"id": "porous_blood", "kind": "material", "parent": "vascular", "phase_key": "blood", "fraction_symbol": "f_voxel_blood"},
+    {"id": "vessel_lumen", "kind": "material", "parent": "vascular", "phase_key": "blood", "fraction_symbol": "f_voxel_lumen"},
+    {"id": "replacement_fluid", "kind": "material", "parent": "fluid", "phase_key": "interstitial_fluid", "fraction_symbol": "f_voxel_vacant"},
+    {"id": "tissue", "kind": "group"},
+    {"id": "background_liver", "kind": "material", "parent": "tissue", "phase_key": "cell", "identity": "liver_background", "fraction_symbol": "f_voxel_liver"},
+    {"id": "tumor_derived", "kind": "group", "parent": "tissue"},
+    {"id": "viable_tumor", "kind": "group", "parent": "tumor_derived"},
+    {"id": "sensitive", "kind": "material", "parent": "viable_tumor", "phase_key": "cell", "identity": "hcc_sensitive", "fraction_symbol": "f_voxel_sensitive"},
+    {"id": "resistant", "kind": "material", "parent": "viable_tumor", "phase_key": "cell", "identity": "hcc_resistant", "fraction_symbol": "f_voxel_resistant"},
+    {"id": "dead", "kind": "material", "parent": "tumor_derived", "phase_key": "necrotic_material", "identity": "hcc_retained_dead", "fraction_symbol": "f_voxel_dead"}
+  ]
+}
