@@ -309,7 +309,14 @@ iso-surfaces' buffers keep their own bound of 128 MiB. Where the atlas cannot ho
 wanted, a panel's flow and pressure lines come before its own image's bricks of each level (not
 before another panel's), so its image's finest bricks give way first, and the panel says when
 the flow or the lines are held only in part. A frame never
-waits for data, and neither the frame's cost nor the memory held grows with the store. While the
+waits for data, and neither the frame's cost nor the memory held grows with the store. Nor does
+a frame wait for an upload. A brick is copied into one of up to 32 staging buffers, each the
+size of one brick and mapped in the page, made as the bricks need them. The frame's bricks are
+then copied to their slots on the GPU, in one submit before the frame draws.
+`queue.writeTexture` is not used: Chromium sends its data through the command buffer, which cost
+the page about 0.8 ms a brick and could hold it up for many milliseconds when the GPU process
+fell behind. When every staging buffer is still in use by the GPU, the remaining bricks wait for
+a later frame. While the
 camera moves, the volume draws two levels coarser, over the tubes resolved into the canvas, a ray a
 pixel: a pixel's ray ends at the nearest of its samples, so a tube's outline may show a halo one
 pixel wide while the view moves (at rest a ray over each sample of a tube's outline, so that an

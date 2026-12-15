@@ -11,6 +11,7 @@ import { acquireDevice } from '../../src/gpu/device'
 import { eye, PITCH_LIMIT, projMatrix, viewMatrix, type Orbit } from '../../src/gpu3d/orbit'
 import type { Box3 } from '../../src/slice/plane'
 import { Atlas, PageTable } from '../../voxel/gpu/atlas'
+import { put } from './atlas-put'
 import { IsoPass, ISO_DEPTH, ISO_SAMPLES } from '../../voxel/gpu/iso-pass'
 import {
   PickPass,
@@ -32,7 +33,7 @@ const H = 64
 
 export interface VoxelVolumeHarness {
   init(field: 'linear' | 'constant'): Promise<void>
-  upload(level: number, brick: Vec3, absent?: boolean): boolean
+  upload(level: number, brick: Vec3, absent?: boolean): Promise<boolean>
   /** RGBA bytes per pixel, row 0 at y = 0. */
   colours(options: {
     mode: 'composite' | 'mip'
@@ -267,7 +268,7 @@ async function sphereIso(gpu: GPUDevice, shownAtlas: Atlas): Promise<{ iso: IsoP
       for (let x = 0; x < 64; x++) {
         data[(z * 64 + y) * 64 + x] = Math.hypot(x + 0.5 - 32, y + 0.5 - 32, z + 0.5 - 32)
       }
-  shownAtlas.upload(table, 0, [0, 0, 0], data, 0)
+  await put(shownAtlas, table, 0, [0, 0, 0], data)
   const iso = new IsoPass(gpu, shownAtlas, 'rgba8unorm')
   iso.build(table, [20], 0, [[0, 0, 0]])
   await gpu.queue.onSubmittedWorkDone()
@@ -304,9 +305,9 @@ window.voxelVolume = {
     field = fields[kind]
     table = new PageTable(device, 'volume', [{ dims: DIMS }], [0, 0, 0], 1)
   },
-  upload(level, brick, absent = false) {
+  async upload(level, brick, absent = false) {
     if (!atlas || !table) throw new Error('init first')
-    if (absent) return atlas.upload(table, level, brick, 'absent', 0)
+    if (absent) return put(atlas, table, level, brick, 'absent')
     const data = new Float32Array(64 ** 3).fill(NaN)
     for (let z = 0; z < 64; z++)
       for (let y = 0; y < 64; y++)
@@ -315,7 +316,7 @@ window.voxelVolume = {
           if (g[0] >= DIMS[0] || g[1] >= DIMS[1] || g[2] >= DIMS[2]) continue
           data[(z * 64 + y) * 64 + x] = field([g[0] + 0.5, g[1] + 0.5, g[2] + 0.5])
         }
-    return atlas.upload(table, level, brick, data, 0)
+    return put(atlas, table, level, brick, data)
   },
   async colours(options) {
     if (!device || !atlas || !table) throw new Error('init first')
@@ -393,7 +394,7 @@ window.voxelVolume = {
         const data = ones.slice()
         // NaN past the grid's top (z 100 to 127 of the second layer of bricks)
         if (brick[2] === 1) data.fill(NaN, (DEEP[2] - 64) * 64 * 64)
-        atlas.upload(deep, 0, brick, data, 0)
+        await put(atlas, deep, 0, brick, data)
       }
     }
     return tubesUnderVolume(

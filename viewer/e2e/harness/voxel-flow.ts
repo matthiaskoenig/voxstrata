@@ -4,6 +4,7 @@
 // arrows (voxel/gpu/arrows.ts) on a plane, read back.
 import { acquireDevice } from '../../src/gpu/device'
 import { Atlas, PageTable } from '../../voxel/gpu/atlas'
+import { put } from './atlas-put'
 import { Arrows } from '../../voxel/gpu/arrows'
 import { FlowLines, type VelocityTables } from '../../voxel/gpu/flowlines'
 
@@ -56,7 +57,7 @@ window.voxelFlow = {
               const inside = bx * 64 + x + 0.5 < nanFromX
               data[(z * 64 + y) * 64 + x] = inside ? (velocity[a] ?? 0) : NaN
             }
-        atlas.upload(table, 0, [bx, 0, 0], data, 0)
+        await put(atlas, table, 0, [bx, 0, 0], data)
       }
     }
     tables = made

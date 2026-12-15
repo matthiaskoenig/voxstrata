@@ -4,6 +4,7 @@
 // some levels, its vertices read back.
 import { acquireDevice } from '../../src/gpu/device'
 import { Atlas, PageTable } from '../../voxel/gpu/atlas'
+import { put } from './atlas-put'
 import { IsoPass } from '../../voxel/gpu/iso-pass'
 
 type Vec3 = [number, number, number]
@@ -46,7 +47,7 @@ window.voxelIso = {
             data[(z * 64 + y) * 64 + x] =
               g[0] + 0.5 < nanFromX ? linear([g[0] + 0.5, g[1] + 0.5, g[2] + 0.5]) : NaN
           }
-      atlas.upload(table, 0, [bx, 0, 0], data, 0)
+      await put(atlas, table, 0, [bx, 0, 0], data)
     }
     pass = new IsoPass(device, atlas, 'rgba8unorm', capacity)
   },
