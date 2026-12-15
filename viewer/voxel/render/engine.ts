@@ -904,6 +904,7 @@ export class VoxelEngine {
     p.vessels.destroy()
     p.tubes?.destroy()
     p.iso?.destroy()
+    delete p.iso
     p.faces?.destroy()
     this.#dropTargets(p)
     p.flowLines?.destroy()
@@ -2198,23 +2199,24 @@ export class VoxelEngine {
         iso.build(table, values, level, bricks.slice(0, MAX_ISO_BRICKS))
         const built = level
         const cut = bricks.length > MAX_ISO_BRICKS
-        this.device.queue.onSubmittedWorkDone().then(
-          () => {
+        this.device.queue
+          .onSubmittedWorkDone()
+          .then(async () => {
             this.#iso = { level: built, ms: performance.now() - start, key }
-            // the panel left the iso view meanwhile: its surfaces are given back, not read
-            if (p.iso !== iso) return
-            return iso.counts().then((c) => {
-              p.isoNote =
-                c.made > c.drawn || cut
-                  ? `iso-surfaces cut at ${String(c.drawn / 3)} triangles: fewer values, or a smaller grid`
-                  : ''
-              this.#dirty = true
-            })
-          },
-          (error: unknown) => {
-            this.#lastFailure = `the iso-surfaces: ${String(error)}`
-          },
-        )
+            // the panel left the iso view, or the page, meanwhile: its surfaces are given back,
+            // not read
+            if (p.iso !== iso || iso.destroyed) return
+            const c = await iso.counts()
+            if (iso.destroyed) return
+            p.isoNote =
+              c.made > c.drawn || cut
+                ? `iso-surfaces cut at ${String(c.drawn / 3)} triangles: fewer values, or a smaller grid`
+                : ''
+            this.#dirty = true
+          })
+          .catch((error: unknown) => {
+            if (!iso.destroyed) this.#lastFailure = `the iso-surfaces: ${String(error)}`
+          })
       }
     }
     const encoder = this.device.createCommandEncoder({ label: 'voxel iso frame' })

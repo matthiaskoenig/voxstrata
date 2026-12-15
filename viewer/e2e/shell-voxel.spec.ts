@@ -1976,6 +1976,43 @@ test('a_cut_on_a_voxel_border_shows_no_tissue_through_its_lumen', async ({ page 
   expect(red, "tree A's line under the cut").toBe(0)
 })
 
+test('removing_a_panel_while_its_iso_surfaces_build_reads_nothing_given_back', async ({ page }) => {
+  // the GPU's work done told 1 s late while the time steps: the iso-surfaces of the next time
+  // are still building when the panel of cells.ged is removed; their counts are not read from
+  // its buffers given back (the browser would log their use while destroyed)
+  await page.addInitScript(() => {
+    const proto = GPUQueue.prototype
+    const done = Object.getOwnPropertyDescriptor(proto, 'onSubmittedWorkDone')?.value as (
+      this: GPUQueue,
+    ) => Promise<undefined>
+    proto.onSubmittedWorkDone = function (this: GPUQueue) {
+      const held = (window as unknown as { holdWork?: number }).holdWork ?? 0
+      const work = done.call(this)
+      return held > 0
+        ? work.then(
+            () =>
+              new Promise<undefined>((ok) =>
+                setTimeout(() => {
+                  ok(undefined)
+                }, held),
+              ),
+          )
+        : work
+    }
+  })
+  await open(page, '&vars=ged,cells.ged&view=3d&mode=iso&iso=300&time=0', 'field:ged@0 cells:ged@0')
+  await page.evaluate(() => Object.assign(window, { holdWork: 1000 }))
+  await timeSlider(page).press('ArrowRight')
+  await page.waitForTimeout(250)
+  await page
+    .locator('.chip[data-layer="cells:ged"]')
+    .getByRole('button', { name: /Remove/ })
+    .click()
+  await page.waitForTimeout(1500)
+  await page.evaluate(() => Object.assign(window, { holdWork: 0 }))
+  await settled(page, 'field:ged@1')
+})
+
 test('the_edges_box_says_why_a_volume_or_iso_view_draws_none', async ({ page }) => {
   // the voxels' edges are drawn on the slice and the cutaway's faces: in the volume and iso views
   // the box is disabled and says so, in the cutaway it is not
