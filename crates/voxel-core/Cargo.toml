@@ -8,3 +8,5 @@ publish = false
 
 [dependencies]
 contracts = { path = "../contracts" }
+serde = { version = "1", features = ["derive"] }
+libm.workspace = true

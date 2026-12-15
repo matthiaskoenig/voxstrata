@@ -340,6 +340,12 @@ mod solver {
             self.parameters[point * self.n_parameters + k]
         }
 
+        /// Replace one externally managed parameter between cell advances.
+        /// The caller resolves the index against the checked kernel layout.
+        pub fn set_parameter(&mut self, point: usize, k: usize, value: f64) {
+            self.parameters[point * self.n_parameters + k] = value;
+        }
+
         /// Evaluate assignment rules with the current extracellular concentrations.
         /// After the second transport half-step these differ from the paths that
         /// drove the cell advance. At t = 0 they may differ from the SBML defaults.

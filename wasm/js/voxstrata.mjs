@@ -650,6 +650,14 @@ class VoxelSimulation {
     return this.#array(`cells/${id}`);
   }
 
+  events() {
+    return this.#live().json(this.#handle, "events");
+  }
+
+  balance() {
+    return this.#live().json(this.#handle, "balance");
+  }
+
   buildInfo() {
     return this.#live().json(this.#handle, "build");
   }

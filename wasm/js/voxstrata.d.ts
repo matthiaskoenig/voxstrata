@@ -374,7 +374,40 @@ export function createKernelPool(options: KernelPoolOptions): Promise<KernelPool
  */
 export function createSimulation(options: CreateOptions): Promise<Simulation>;
 
-/** One passive extracellular solute and independent SBML cells on an avascular
+/** Exclusive patch transition, time in seconds and zero-based x-fastest voxel indices.
+ * IDs are stable and one-based. Zero means absent. */
+export interface VoxelEvent {
+  /** Proposed time in the race. A new cell's birth_s has this value. */
+  time: number;
+  /** End of the synchronous tick when the change takes effect. */
+  appliedS: number;
+  source: number;
+  target: number;
+  from: number;
+  to: number;
+  clone: number;
+  cellId: number;
+  previousId: number;
+  parentId: number;
+}
+
+/** Cumulative boundary budgets and current storage in um³ (solute in mM um³).
+ * Residual = stored - initial - inflow + outflow. */
+export interface VoxelBalance {
+  biomassAdded: number;
+  healthyExported: number;
+  debrisCleared: number;
+  fluidIn: number;
+  fluidOut: number;
+  fluidStored: number;
+  fluidResidual: number;
+  soluteIn: number;
+  soluteOut: number;
+  soluteStored: number;
+  soluteResidual: number;
+}
+
+/** One passive extracellular solute and SBML cells on an avascular
  * Darcy channel. Give two pressure faces (equal for diffusion alone), at most
  * 30 voxels per axis. All volume arrays are copies with x varying fastest. */
 export interface VoxelSimulation {
@@ -390,6 +423,10 @@ export interface VoxelSimulation {
   field(id: string): Float64Array;
   /** A cell output named in voxel.cell_outputs. */
   cellValues(id: string): Float64Array;
+  /** Exclusive mode only. Accepted transitions since the preceding output. */
+  events(): VoxelEvent[];
+  /** Exclusive mode only. Integrated material and flux accounting. */
+  balance(): VoxelBalance;
   /** The build metadata of the WebAssembly engine. */
   buildInfo(): {
     version: string;

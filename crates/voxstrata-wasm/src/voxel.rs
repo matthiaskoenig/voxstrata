@@ -1,8 +1,13 @@
-//! Homogeneous Darcy channels with a passive extracellular solute. With no
-//! uptake, uniform initial concentration and uniform face data, all transverse
+//! Darcy channels with a passive extracellular solute. With no
+//! uptake, uniform volumes, initial concentration and face data, all transverse
 //! lines are identical. Cells with the same axial coordinate and initial
 //! conditions therefore see exactly the same history. Integrate each once,
 //! expanding to x-fastest volumes only when the host requests a snapshot.
+//! Exclusive dynamics instead integrate every point independently because
+//! discrete events change the local storage and fluid movement.
+
+mod exclusive;
+use exclusive::ExclusiveRun;
 
 use std::collections::BTreeMap;
 
@@ -14,6 +19,7 @@ use voxel_core::{ChannelStep, split_end};
 
 pub(super) struct VoxelRun {
     pub time: f64,
+    exclusive: Option<ExclusiveRun>,
     resolved: Vec<u8>,
     schedule: TimeSpec,
     next: usize,
@@ -198,6 +204,35 @@ impl VoxelRun {
             );
             common.push((id.clone(), litres));
         }
+        let exclusive = if let Some(options) = &options.exclusive {
+            ensure!(
+                !spec.parameters.iter().any(|p| p.id == "state_code"),
+                "state_code is managed by the exclusive engine"
+            );
+            let perfusion = study.perfusion.as_ref().context("missing perfusion")?;
+            let Coefficient::Constant(k) = perfusion.k_across else {
+                bail!("exclusive channels require constant permeability")
+            };
+            let grid = voxel_core::exclusive::Grid {
+                dims,
+                h,
+                channel,
+                concentrations,
+                porosity: phi,
+                diffusion: coefficients.diffusion,
+                mobility: k / perfusion.viscosity,
+            };
+            Some(ExclusiveRun::new(
+                grid,
+                field.initial,
+                options,
+                bounds_um[0],
+                &spec.volumes.blood,
+                &kernel,
+            )?)
+        } else {
+            None
+        };
         let profiles = options.initial_states;
         for p in &profiles {
             ensure!(
@@ -225,6 +260,16 @@ impl VoxelRun {
                     let xyz = [x, y, z];
                     let center =
                         std::array::from_fn(|d| bounds_um[0][d] + (xyz[d] as f64 + 0.5) * h);
+                    if let Some(run) = &exclusive {
+                        let i = indices.len();
+                        let mut changes = common.clone();
+                        changes.push(("state_code".into(), run.state(i)));
+                        centroids.push(center);
+                        parameters.push(changes);
+                        indices.push(i);
+                        axial.push(xyz[axis]);
+                        continue;
+                    }
                     let inside: Vec<_> = regions.iter().map(|r| r.contains(center)).collect();
                     let key = (xyz[axis], inside);
                     indices.push(*distinct.entry(key).or_insert_with_key(|(i, mask)| {
@@ -255,6 +300,7 @@ impl VoxelRun {
         }
         Ok(Self {
             time: 0.0,
+            exclusive,
             resolved,
             schedule: study.time,
             next: 0,
@@ -286,6 +332,12 @@ impl VoxelRun {
         let Some(&stop) = self.schedule.outputs.get(self.next) else {
             return Ok(None);
         };
+        if let Some(run) = &mut self.exclusive {
+            run.advance(&mut self.cells, stop, &mut self.outputs)?;
+            self.time = stop;
+            self.next += 1;
+            return Ok(Some(self.next - 1));
+        }
         let mut exchange = vec![0.0; self.axial.len()];
         while self.time < stop {
             let end = split_end(self.time, stop, self.split);
@@ -354,6 +406,11 @@ impl VoxelRun {
             self.next > 0,
             "step to the first output before reading a snapshot"
         );
+        if let Some(run) = &self.exclusive
+            && let Some(data) = run.array(name, &self.field)?
+        {
+            return Ok(data);
+        }
         let channel = self.transport.channel;
         let area = self.h.powi(2);
         let value: Box<dyn Fn(usize, usize) -> f64 + '_> = match name {

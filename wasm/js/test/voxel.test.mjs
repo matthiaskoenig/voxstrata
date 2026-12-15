@@ -148,3 +148,105 @@ test("pooled voxel cells match one thread bit for bit within the WASM cap", asyn
   }
   await assert.rejects(createVoxelSimulation({ ...options, memory: { maximumPages: 1 } }), /maximumPages/);
 });
+
+async function exclusiveInputs() {
+  const dir = "testdata/studies/hcc_browser_exclusive";
+  const { voxstrata, compiler, mathlib } = await inputs();
+  const scene = await readJson(`${dir}/scene.json`);
+  const study = await readJson(`${dir}/4nM.study.json`);
+  const sbml = await readFile(join(ROOT, dir, "hcc_exclusive.xml"), "utf8");
+  return { scene, study, sbml, voxstrata, compiler, mathlib };
+}
+
+test("SBML death and clearance agree with the native exclusive transport reference", async () => {
+  const options = await exclusiveInputs();
+  const { study, scene } = options;
+  scene.mesh.voxel_um = 500;
+  Object.assign(study.voxel.exclusive, {
+    rotation_deg: [0, 0, 0],
+    semiaxes_um: [600, 600, 600],
+    tumor_fraction: 1,
+    resistant_fraction: 0,
+  });
+  // Force the transition sequence of voxel-core's exclusive_clearance_reference
+  // with the actual SBML hazard integrals. Timing within a tick does not
+  // change its end-of-tick mobile volumes.
+  for (const p of study.cells.parameters) {
+    if (p.id === "kg_tumor") p.value = 0;
+    if (p.id === "kd_tumor" || p.id === "k_clear_tumor") p.value = 100;
+  }
+  study.time.end = 7200;
+  study.time.outputs = [0, 3600, 7200];
+  const sim = await createVoxelSimulation(options);
+  try {
+    assert.equal(sim.groupedCells, 216);
+    assert.equal(sim.step(), 0);
+    assert.equal(sim.cellValues("state")[86], 1);
+    assert.deepEqual(sim.events(), []);
+    assert.equal(sim.step(), 1);
+    assert.equal(sim.events().length, 8);
+    assert.ok(sim.events().every((e) => e.time > 0 && e.time < 3600 && e.appliedS === 3600));
+    assert.equal(sim.cellValues("state")[86], 3);
+    assert.equal(sim.cellValues("phi_debris")[86], 0.8);
+    assert.equal(sim.cellValues("phi_mobile")[86], 0.2);
+    assert.equal(sim.step(), 2);
+    assert.equal(sim.events().length, 8);
+    assert.ok(sim.events().every((e) => e.from === 3 && e.to === 4 && e.cellId === 0));
+    assert.equal(sim.cellValues("state")[86], 4);
+    assert.equal(sim.cellValues("phi_mobile")[86], 1);
+    assert.equal(sim.cellValues("phi_cells")[86], 0);
+    assert.equal(sim.cellValues("phi_debris")[86], 0);
+    assert.equal(sim.cellValues("f_voxel_liver")[86], 0);
+    assert.equal(sim.cellValues("f_voxel_vacant")[86], 0.8);
+    assert.equal(sim.balance().debrisCleared, 8e8);
+    assert.equal(sim.balance().fluidStored, 6.2e9);
+    assert.ok(Math.abs(sim.balance().fluidResidual) < 1e-4);
+    assert.ok(Math.abs(sim.balance().soluteResidual) < 1e-6);
+    assert.ok(Math.abs(sim.field("lenvatinib")[86] - 1.997982927152183e-6) < 1e-16);
+    assert.ok(Math.abs(sim.property("pressure")[86] + 36.18597645692361) < 1e-9);
+    assert.ok(Math.abs(sim.property("vy")[86] - 0.0353650317334288) < 1e-10);
+    assert.ok(Math.abs(sim.flux("lenvatinib", 0)[86] - 2.565858115057944e-7) < 1e-16);
+  } finally {
+    sim.free();
+  }
+});
+
+test("exclusive history depends on seed and physical steps, independent of snapshots and workers", async () => {
+  const options = await exclusiveInputs();
+  const { study, scene } = options;
+  scene.mesh.voxel_um = 300;
+  study.voxel.exclusive.tumor_fraction = 1;
+  study.time.end = 86400;
+  async function run(outputs, pool = null) {
+    study.time.outputs = outputs;
+    const sim = await createVoxelSimulation({ ...options, pool });
+    try {
+      const events = [];
+      while (sim.step() !== null) events.push(...sim.events());
+      const state = sim.cellValues("state");
+      const clone = sim.cellValues("clone");
+      const mobile = sim.cellValues("phi_mobile");
+      const cells = sim.cellValues("phi_cells");
+      const debris = sim.cellValues("phi_debris");
+      for (let i = 0; i < state.length; ++i) {
+        assert.equal(mobile[i] + cells[i] + debris[i], 1);
+        assert.equal(clone[i] === 0, state[i] === 0 || state[i] === 4);
+      }
+      return { events, state, clone, mobile, drug: sim.field("lenvatinib"), budget: sim.balance() };
+    } finally {
+      sim.free();
+    }
+  }
+  const sparse = await run([0, 86400]);
+  assert.ok(sparse.events.length > 0);
+  const pool = await createKernelPool({ workers: 1, minPoints: 1, chunk: 1, spawn: nodeSpawn() });
+  try {
+    assert.deepEqual(await run([0, 3600, 21600, 86400], pool), sparse);
+    assert.equal(pool.stats().pooled, 24);
+  } finally {
+    pool.terminate();
+  }
+  study.voxel.exclusive.seed++;
+  assert.notDeepEqual((await run([0, 86400])).events, sparse.events);
+  await assert.rejects(run([0, 225, 86400]), /aligned/);
+});

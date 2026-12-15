@@ -1,0 +1,173 @@
+use super::*;
+use contracts::DarcyChannel;
+
+fn grid(n: usize, drop: f64) -> Grid {
+    let h = 3000. / n as f64;
+    Grid {
+        dims: [n; 3],
+        h,
+        porosity: 0.2,
+        diffusion: 100.,
+        mobility: 1.,
+        channel: DarcyChannel {
+            axis: 0,
+            tags: ["x_min", "x_max"],
+            pressure_pa: [drop, 0.],
+            face_flow: drop * h * h / 3000.,
+            reservoirs: [true, true],
+        },
+        concentrations: [4e-6, 0.],
+    }
+}
+
+fn options() -> ExclusiveOptions {
+    ExclusiveOptions {
+        version: "exclusive/1".into(),
+        seed: 42,
+        step_s: 3600.,
+        tumor_fraction: 1.,
+        resistant_fraction: 0.,
+        center_um: [1500.; 3],
+        semiaxes_um: [600.; 3],
+        rotation_deg: [0.; 3],
+    }
+}
+
+#[test]
+fn mobile_volume_changes_preserve_constant_concentration_and_boundary_balance() {
+    for drop in [-60., 0., 60.] {
+        let c = 4e-6;
+        let mut g = grid(6, drop);
+        g.concentrations = [c; 2];
+        let mut t = Transport::new(g, c).unwrap();
+        let initial = t.balance.fluid_stored;
+        let mut mobile = vec![g.porosity; g.len()];
+        for (i, f) in [(86, 1.), (87, 1.), (87, 0.2), (86, 0.2)] {
+            mobile[i] = f;
+            t.step(1800., &mobile).unwrap();
+            assert!(t.concentration.iter().all(|v| (v - c).abs() < 2e-17));
+            let b = t.balance;
+            assert!(b.solute_residual.abs() < 1e-6);
+            assert!(b.fluid_residual.abs() < 1e-4);
+            assert!((b.solute_stored - c * b.fluid_stored).abs() < 1e-6);
+        }
+        assert!((t.balance.fluid_stored - initial).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn exclusive_clearance_reference() {
+    // Shared with the Node SBML test. Kill all sensitive cells, then clear
+    // all debris. The event times differ with rates but no new patch can
+    // act in the same interval. Transport depends only on the accepted set.
+    let g = grid(6, 60.);
+    let mut run = Exclusive::new(g, 0., &options(), [0.; 3]).unwrap();
+    let clocks = vec![[0., 100., 0., 0., 0., 100.]; g.len()];
+    run.begin_tick().unwrap();
+    run.finish_tick(&clocks).unwrap();
+    assert_eq!(run.events.len(), 8);
+    assert_eq!(run.patches.iter().filter(|v| v.state == Dead).count(), 8);
+    assert_eq!(run.transport.balance.debris_cleared, 0.);
+    run.begin_tick().unwrap();
+    run.finish_tick(&clocks).unwrap();
+    assert_eq!(run.patches.iter().filter(|v| v.state == Vacant).count(), 8);
+    assert_eq!(run.transport.balance.debris_cleared, 8e8);
+    assert_eq!(run.transport.balance.fluid_stored, 6.2e9);
+    assert!(run.transport.balance.fluid_residual.abs() < 1e-4);
+    assert!(run.transport.balance.solute_residual.abs() < 1e-6);
+    let t = &run.transport;
+    assert!((t.concentration[86] - 1.997982927152183e-6).abs() < 1e-16);
+    assert!((t.pressure[86] + 36.18597645692361).abs() < 1e-9);
+    assert!((t.flux[86][0] - 2.565858115057944e-7).abs() < 1e-16);
+    assert!(t.velocity[86][1] > 0.);
+}
+
+#[test]
+fn two_parents_one_target_and_phenotype_switch_keep_lineage() {
+    let mut g = grid(3, 0.);
+    g.dims = [3, 1, 1];
+    let mut o = options();
+    o.tumor_fraction = 0.;
+    let mut run = Exclusive::new(g, 0., &o, [0.; 3]).unwrap();
+    for i in [0, 2] {
+        run.patches[i].state = Sensitive;
+        run.patches[i].clone_id = i as u32 + 1;
+    }
+    run.begin_tick().unwrap();
+    run.finish_tick(&[[600., 0., 0., 0., 0., 0.]; 3]).unwrap();
+    assert_eq!(run.events.len(), 1);
+    let event = run.events[0];
+    assert_eq!(event.target, 1);
+    assert_eq!(event.previous_id, 2);
+    assert_eq!(event.cell_id, 4);
+    let parent = run.patches[event.source];
+    assert_eq!(event.parent_id, parent.cell_id);
+    assert_eq!(event.clone, parent.clone_id);
+    assert_eq!(run.transport.balance.biomass_added, 8e8);
+    assert_eq!(run.transport.balance.healthy_exported, 8e8);
+    let before = run.patches[1];
+    run.begin_tick().unwrap();
+    run.finish_tick(&[[0., 0., 100., 0., 0., 0.]; 3]).unwrap();
+    assert_eq!(
+        run.patches[1],
+        Patch {
+            state: Resistant,
+            ..before
+        }
+    );
+}
+
+#[test]
+fn variable_porosity_transient_refines_and_stays_positive() {
+    let g = grid(5, 60.);
+    let mut mobile = vec![0.2; g.len()];
+    mobile[62] = 1.;
+    let solve = |steps: usize| {
+        let mut t = Transport::new(g, 0.).unwrap();
+        t.step(100., &mobile).unwrap();
+        for _ in 0..steps {
+            t.step(1800. / steps as f64, &mobile).unwrap();
+        }
+        assert!(t.concentration.iter().all(|&v| (0.0..=4e-6).contains(&v)));
+        assert!(t.balance.solute_residual.abs() < 1e-6);
+        t.concentration
+    };
+    let reference = solve(128);
+    let error = |n| {
+        solve(n)
+            .iter()
+            .zip(&reference)
+            .map(|(x, y)| (x - y).abs())
+            .sum::<f64>()
+    };
+    assert!(error(8) < error(4));
+    assert!(error(16) < error(8));
+}
+
+#[test]
+fn the_two_stage_event_clock_converges_under_step_refinement() {
+    // All patches are independent here. Equal hazards for death and
+    // clearance give an Erlang(2) time to vacancy. A patch cannot take
+    // both transitions during one tick, a bias which vanishes as dt -> 0.
+    let mut g = grid(16, 0.);
+    g.concentrations = [0.; 2];
+    let mut opt = options();
+    opt.semiaxes_um = [3000.; 3];
+    let mut errors = Vec::new();
+    let exact = 1. - 3. * (-2.0_f64).exp();
+    for steps in [1, 2, 4, 16] {
+        opt.step_s = 3600. / steps as f64;
+        let mut run = Exclusive::new(g, 0., &opt, [0.; 3]).unwrap();
+        let increment = 2. / steps as f64;
+        let clocks = vec![[0., increment, 0., 0., 0., increment]; g.len()];
+        for _ in 0..steps {
+            run.begin_tick().unwrap();
+            run.finish_tick(&clocks).unwrap();
+        }
+        let fraction =
+            run.patches.iter().filter(|v| v.state == Vacant).count() as f64 / g.len() as f64;
+        errors.push((fraction - exact).abs());
+    }
+    assert!(errors.windows(2).all(|p| p[1] < p[0]), "{errors:?}");
+    assert!(errors[3] < 0.05, "{errors:?}");
+}
