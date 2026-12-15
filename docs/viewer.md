@@ -310,13 +310,12 @@ wanted, a panel's flow and pressure lines come before its own image's bricks of 
 before another panel's), so its image's finest bricks give way first, and the panel says when
 the flow or the lines are held only in part. A frame never
 waits for data, and neither the frame's cost nor the memory held grows with the store. Nor does
-a frame wait for an upload: a brick goes to the atlas through one of 32 staging buffers of a
-brick, mapped in the page (its values copied in, then a copy on the GPU to its slot, the frame's
-bricks in one submit before it draws), not through `queue.writeTexture`, which Chromium copies
-through the command buffer's transfer buffer: that took about 0.8 ms a brick of the page's time
-and, where the GPU process had not yet emptied the buffer, held the page up to 19 ms a brick (the
-frames between playback's steps at 10/s late on an RTX 4090). Where every staging buffer is
-still on its way back from the GPU, the bricks left wait for a later frame. While the
+a frame wait for an upload. A brick is copied into one of 32 staging buffers, each the size of
+one brick and mapped in the page. The frame's bricks are then copied to their slots on the GPU,
+in one submit before the frame draws. `queue.writeTexture` is not used: Chromium sends its data
+through the command buffer, which cost the page about 0.8 ms a brick and could hold it up for
+many milliseconds when the GPU process fell behind. When every staging buffer is still in use by
+the GPU, the remaining bricks wait for a later frame. While the
 camera moves, the volume draws two levels coarser, over the tubes resolved into the canvas, a ray a
 pixel: a pixel's ray ends at the nearest of its samples, so a tube's outline may show a halo one
 pixel wide while the view moves (at rest a ray over each sample of a tube's outline, so that an
