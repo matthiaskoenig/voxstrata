@@ -244,12 +244,13 @@ attributes, so a voxel may carry several tags at once.
 
 Each tag has its kind, the root's `tag_kinds` (a list as long as `tags`, in its order), which says
 what its voxels are and so how a viewer outlines them. A **boundary** tag marks the voxels on one
-side of a boundary of the field, the boundary lying where the field ends, between a voxel with a
-value and one without: a lobule's walls (the voxels of its veins, which hold no value of the field)
-and its outer cut (the layer of tissue on the cut, beside voxels of no tissue). A viewer draws it
-there, once, where the finite elements tag their facets, not on the side of the outer cut's layer
-towards the tissue. A **region** tag marks a set of voxels whose border is its outline: a bead, its
-voxels with values on every side.
+side of a boundary of the field, the boundary lying where the store's domain ends
+([Domain](#domain)): a lobule's walls (the voxels of its veins, outside the domain) and its outer
+cut (the layer of tissue on the cut, inside it). A viewer draws it there, once, where the finite
+elements tag their facets, whatever image it shows, not on the side of the outer cut's layer towards
+the tissue nor on a vein's part past the tissue. A **region** tag marks a set of voxels whose border
+is its outline: a bead, its voxels with tissue on every side. A store with boundary tags has its
+domain.
 
 At most 16 tags fit (`contracts::MAX_TAGS`): the levels are of `uint8` for up to 8 tags, a byte per
 voxel, and of `uint16` for more. A run of the engine writes at most 8: it builds the bits of a voxel
@@ -261,6 +262,21 @@ not a mean: a tag carried by any voxel of the block is carried by the coarse vox
 of tagged voxels stays visible at every level, at the price of outlines that thicken with the level.
 Each level's `range` is `[0, m]`, \(m\) the OR of all its voxels, the tags the level carries at all
 (the same at every level). The description of the image (`voxstrata`) has the kind `tags`.
+
+## Domain
+
+Every run writes its domain, the image `domain/` (axes `z, y, x`, of `uint8`, the root's `domain`
+true): 1 in each voxel its field covers, a voxel of tissue held by no bead or vein, where every
+field of the blood holds a value (and `zonation` for a lobule), 0 elsewhere (no tissue, a vein's or
+a bead's voxel). It is the same for every image, as the boundaries of the field are: a viewer draws
+a boundary tag where it ends ([Tags](#tags)), not where the image it shows ends, which differs from
+image to image (the `pressure` holds a value in a held vein too, the `tissue_fraction` and an MRI
+signal past the tissue). Its levels are those of every image, a coarse voxel 1 where a voxel of its
+block is, as a coarse field's mean holds a value where a voxel of its block does: the domain of a
+coarse level is where its coarse fields hold values, so that a boundary drawn from that level lies
+where the coarse picture's values end. Each level's `range` is `[0, m]`, \(m\) its largest value.
+The fill value is 0, so a chunk wholly outside is not stored. The description of the image
+(`voxstrata`) has the kind `domain`.
 
 ## Chunks and shards
 

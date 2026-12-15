@@ -827,6 +827,16 @@ fn a_lobule_store_has_its_walls_and_outer_cut_as_tags() {
     assert!(!names.contains(&"held_tag"), "{names:?}");
     let group = json(&store.join("tags/zarr.json"));
     assert_eq!(group["attributes"]["voxstrata"]["kind"], "tags");
+    // its domain, where the boundaries are drawn: the voxels its field covers, with a cell (some
+    // tissue, held by no vein), as `zonation` has a value
+    assert_eq!(meta["domain"], true);
+    let (_, zonation) = zarr_level(&out, "properties/zonation/0");
+    let domain = Array::open(Arc::new(FilesystemStore::new(&store).unwrap()), "/domain/0").unwrap();
+    let inside: Vec<u8> = domain.retrieve_array_subset(&domain.subset_all()).unwrap();
+    assert_eq!(inside.len(), zonation.len());
+    for (v, &d) in inside.iter().enumerate() {
+        assert_eq!(d == 1, zonation[v].is_finite(), "voxel {v}");
+    }
 
     let voxels = voxelize(&spec, 2, 10.0).unwrap();
     let grid = voxels.grid;

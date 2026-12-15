@@ -92,6 +92,11 @@
           "const": "tags",
           "description": "The tags of the voxels, fixed over the run: the image `tags/`, a bit per tag of the\nroot's `tags` in each voxel.",
           "type": "string"
+        },
+        {
+          "const": "domain",
+          "description": "The domain of the run's field, fixed over the run: the image `domain/`, 1 in a voxel the\nfield covers and 0 elsewhere.",
+          "type": "string"
         }
       ]
     },

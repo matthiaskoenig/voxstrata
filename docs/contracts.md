@@ -1158,7 +1158,9 @@ the names of the tags of the image `tags/` (bit `k` of a voxel the tag `tags[k]`
 without the image; a run of the engine writes at most 8, the bits of a byte, and refuses more),
 `tag_kinds`, the kind of each tag in the order of `tags`, `boundary` (the voxels on one side of a
 boundary of the field, outlined where the field ends: a lobule's walls and outer cut) or `region` (a
-set of voxels outlined on its border: a bead); as long as `tags` (`TagKind`), absent with it, and
+set of voxels outlined on its border: a bead); as long as `tags` (`TagKind`), absent with it, a
+boundary tag only in a store with its domain; `domain`, true where the store has the image `domain/`
+of the voxels its field covers (every run of the engine writes it; the key absent where false); and
 `mri_level`, the level of the image `mri` that is the MRI volume (`voxel.mri.level`; given exactly
 with the image, `null` without it; at most the grid's coarsest level), and `provenance`, the record
 of the run (`Provenance`; the key is absent where the writer keeps none). Units: length um, time s,
@@ -1183,7 +1185,7 @@ The record `provenance`, one object per section; `ImageInfo` describes one image
 | --- | --- |
 | `long_name`, `description` | the name to show and what the image shows |
 | `units` | the units of the values, empty if unitless |
-| `kind` | `field`, `cell_state`, `observation`, `property` or `tags` (the image `tags/`) |
+| `kind` | `field`, `cell_state`, `observation`, `property`, `tags` (the image `tags/`) or `domain` (the image `domain/`) |
 | `derivation` | `method`; `inputs` (`{name, compartment, role}`); `parameters` (`{name, value, units, source}`, a source being `{citation, doi}` or `null`); `level` (the pyramid level the values are made at, `null` for level 0) |
 
 | Node | dtype | shape | chunks | Meaning |
@@ -1194,6 +1196,8 @@ The record `provenance`, one object per section; `ImageInfo` describes one image
 | `properties/<name>/<k>` | f32 | `[nz_k, ny_k, nx_k]` | `[64, 64, 64]` in shards of `[s_z, s_y, s_x]` | level `k` of the property |
 | `tags` (a group) | | | | where the root names `tags`: the multiscale image of the voxels' tags, fixed over the run, axes `z, y, x` |
 | `tags/<k>` | u8 (at most 8 tags) or u16 | `[nz_k, ny_k, nx_k]` | `[64, 64, 64]` in shards of `[s_z, s_y, s_x]` | level `k` of the tags, fill 0: bit `j` of a voxel set where it carries the tag `tags[j]` of the root; a coarse voxel the OR of its block; the attribute `range` `[0, the OR of all its voxels]` |
+| `domain` (a group) | | | | where the root's `domain` is true: the multiscale image of the voxels the run's field covers, fixed over the run, axes `z, y, x` |
+| `domain/<k>` | u8 | `[nz_k, ny_k, nx_k]` | `[64, 64, 64]` in shards of `[s_z, s_y, s_x]` | level `k` of the domain, fill 0: 1 in a voxel of tissue held by no bead or vein (where the fields of the blood hold a value), 0 elsewhere; a coarse voxel 1 where a voxel of its block is; the attribute `range` `[0, its largest value]` |
 | `vessels/start` | f64 | `[n, 3]` | `2^20` rows | the end of each vessel piece towards its tree's root in um |
 | `vessels/end` | f64 | `[n, 3]` | `2^20` rows | the other end of each piece in um |
 | `vessels/radius` | f64 | `[n]` | `2^20` rows | the radius of each piece in um |
@@ -1206,7 +1210,7 @@ The record `provenance`, one object per section; `ImageInfo` describes one image
 
 The arrays of `vessels` and `totals` store every chunk written, one of NaN alone too, so that a
 reader over HTTP finds each chunk it asks for; the images store no chunk of their fill value
-alone (NaN, of `tags/` 0).
+alone (NaN, of `tags/` and `domain/` 0).
 
 The images: level 0 is the voxel grid (`nx_0, ny_0, nz_0` the grid's `dims`), each next level halves
 every axis rounding up, and the last level is the first whose image fits one chunk of 64 voxels per
@@ -1226,13 +1230,14 @@ otherwise, as with the shipped studies' 0, 5, 15, 30, 60, 120 and 300 s, the axi
 the output time (scale 1, translation 0) and has no `unit` (OME-NGFF 0.5 makes it optional), so a
 viewer does not show the indices as seconds; the times are those of the root attributes
 (`voxstrata.times`). The arrays' `dimension_names` are their axes; they hold float32 with the fill
-value NaN (those of `tags/` uint8 or uint16 with the fill value 0), the codec `sharding_indexed`
-(the index at the end with `crc32c`, the chunks of a shard in C order), each chunk `bytes` (little
-endian) and `zstd` level 3; a chunk of the fill value alone is not stored. A shard holds up to 4
-chunks per space axis, no more than the level needs: `s_a = min(256, ceil(n_a / 64) * 64)` voxels
-along the axis `a` of `n_a` voxels of the level, so a small level is not padded to 256^3. Each level
-has the attribute `range`: of a property `[min, max]` of its finite values (`null` without one), of
-a field a list of those per output time, `null` for a time not written.
+value NaN (those of `tags/` uint8 or uint16, those of `domain/` uint8, with the fill value 0), the
+codec `sharding_indexed` (the index at the end with `crc32c`, the chunks of a shard in C order),
+each chunk `bytes` (little endian) and `zstd` level 3; a chunk of the fill value alone is not
+stored. A shard holds up to 4 chunks per space axis, no more than the level needs: `s_a = min(256,
+ceil(n_a / 64) * 64)` voxels along the axis `a` of `n_a` voxels of the level, so a small level is
+not padded to 256^3. Each level has the attribute `range`: of a property `[min, max]` of its finite
+values (`null` without one), of a field a list of those per output time, `null` for a time not
+written.
 
 The properties of a run: `pressure`, the steady pressure of the tissue (Pa, NaN in a voxel that
 holds no tissue or is closed off); `lumen_fraction` and `tissue_fraction`, the share of each voxel

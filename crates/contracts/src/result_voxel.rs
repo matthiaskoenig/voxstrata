@@ -68,6 +68,11 @@ pub struct VoxelResultMeta {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = MAX_TAGS))]
     pub tag_kinds: Vec<TagKind>,
+    /// Whether the store has its domain, the image `domain/` of the voxels the field covers
+    /// (where it holds a value), a viewer's boundary of the field ([`TagKind::Boundary`]). Every
+    /// run of the engine writes it; false (absent from the JSON) for a store without it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub domain: bool,
     /// The level of the image `fields/mri` that is the MRI volume (its voxel `2^m` voxels of the
     /// grid on a side), one of the grid's levels ([`crate::level_dims`]); `None` (`null`) without
     /// the image.
@@ -85,7 +90,7 @@ impl VoxelResultMeta {
     /// holding `/` (a name is a node of the store), no field named as an array of the vessel
     /// pieces (`start`, `end`, `radius`, `tree`, `flow`), beside which `vessels/<field>` holds
     /// its lumen concentrations, the names of the tags alike and at most [`MAX_TAGS`] of them,
-    /// a kind each (`tag_kinds`),
+    /// a kind each (`tag_kinds`), a boundary tag only beside the domain (`domain`),
     /// an `mri_level` exactly beside the image `mri`, at most the
     /// coarsest level of the grid, and in a record (`provenance`) input files named by file names
     /// ([`is_file_name`]), each with a SHA-256 of 64 lowercase hex digits and, where it is
@@ -164,6 +169,13 @@ impl VoxelResultMeta {
                 self.tag_kinds.len(),
                 self.tags.len()
             )));
+        }
+        if !self.domain && self.tag_kinds.contains(&TagKind::Boundary) {
+            return Err(invalid(
+                "tag_kinds: a boundary tag without the store's domain (domain true, the image \
+                 domain/), where the field ends and the boundary is drawn"
+                    .into(),
+            ));
         }
         // A field's lumen concentrations are `vessels/<field>`, beside the pieces' arrays.
         if let Some(name) = (self.fields.iter()).find(|f| VESSEL_ARRAYS.contains(&f.as_str())) {
@@ -543,6 +555,9 @@ pub enum ImageKind {
     /// The tags of the voxels, fixed over the run: the image `tags/`, a bit per tag of the
     /// root's `tags` in each voxel.
     Tags,
+    /// The domain of the run's field, fixed over the run: the image `domain/`, 1 in a voxel the
+    /// field covers and 0 elsewhere.
+    Domain,
 }
 
 /// The description of one image of the store.
@@ -629,6 +644,7 @@ mod tests {
             provenance: None,
             tags: Vec::new(),
             tag_kinds: Vec::new(),
+            domain: false,
             mri_level: None,
         }
     }

@@ -78,6 +78,10 @@ pub const RESULT_STORE: &str = "result.zarr";
 /// `properties/`.
 pub const TAGS: &str = "tags";
 
+/// The image of the run's domain ([`Store::write_domain`]), its group `domain/` beside `tags/`:
+/// the voxels its field covers.
+pub const DOMAIN: &str = "domain";
+
 /// The zstd level of every array.
 const ZSTD_LEVEL: i32 = 3;
 
@@ -230,6 +234,8 @@ pub struct Store {
     properties_written: Vec<bool>,
     /// Whether the image `tags/` is written.
     tags_written: bool,
+    /// Whether the image `domain/` is written.
+    domain_written: bool,
     /// The vessel pieces once the vessels are written, and per field the output times of its
     /// lumen concentrations written.
     vessels: Option<Vessels>,
@@ -329,6 +335,7 @@ impl Store {
             fields: Vec::new(),
             properties_written: vec![false; meta.properties.len()],
             tags_written: false,
+            domain_written: false,
             vessels: None,
             totals_written: false,
         };
@@ -491,6 +498,67 @@ impl Store {
             store_metadata(array).map_err(|e| error(&format!("{path}/{level}"), e))?;
         }
         self.tags_written = true;
+        Ok(())
+    }
+
+    /// Writes the image `domain/` from `inside`, 1 in each voxel the run's field covers and 0
+    /// elsewhere (in the order of [`Grid::index`]), with its description `info` (of the kind
+    /// [`ImageKind::Domain`]) as its group's attribute `voxstrata`: its levels those of a
+    /// property, of `uint8`, fill 0, each coarse voxel inside where a voxel of its block is (the
+    /// OR of its block, [`multiscale::or_levels`], as a coarse field's mean holds a value where a
+    /// voxel of its block does), each level's attribute `range` `[0, its largest value]`.
+    ///
+    /// Errors: [`VoxelError::Store`] for attributes that name no domain, an image written before,
+    /// a description of another kind, `inside` not of a value per voxel, a value but 0 and 1
+    /// (naming the first voxel that has one), and where the store cannot be written.
+    pub fn write_domain(&mut self, info: &ImageInfo, inside: &[u8]) -> Result<(), VoxelError> {
+        let path = format!("/{DOMAIN}");
+        if !self.meta.domain {
+            return Err(error(&path, "the attributes name no domain"));
+        }
+        if self.domain_written {
+            return Err(error(&path, "the image is written twice"));
+        }
+        if info.kind != ImageKind::Domain {
+            return Err(error(
+                &path,
+                format!("its description is of the kind {:?}, not Domain", info.kind),
+            ));
+        }
+        let n = self.grid.len();
+        if inside.len() != n {
+            return Err(error(
+                &path,
+                format!("{} values for {n} voxels", inside.len()),
+            ));
+        }
+        if let Some(v) = inside.par_iter().position_first(|&b| b > 1) {
+            return Err(error(
+                &path,
+                format!(
+                    "voxel {:?} has the value {}, not 0 or 1",
+                    self.grid.ijk(v),
+                    inside[v]
+                ),
+            ));
+        }
+        let coarse = multiscale::or_levels(self.grid.dims, inside);
+        let levels: Vec<&[u8]> = (std::iter::once(inside))
+            .chain(coarse.iter().map(Vec::as_slice))
+            .collect();
+        let mut image = self.image::<u8>(&path, DOMAIN, false, info)?;
+        for (k, level) in levels.iter().enumerate() {
+            store_shards(&image.levels[k], image.dims[k], None, level, |b| b)
+                .map_err(|e| error(&format!("{path}/{k}"), e))?;
+        }
+        for ((array, level), k) in image.levels.iter_mut().zip(&levels).zip(0..) {
+            let most = level.par_iter().copied().max().unwrap_or(0);
+            array
+                .attributes_mut()
+                .insert("range".into(), json!([0, most]));
+            store_metadata(array).map_err(|e| error(&format!("{path}/{k}"), e))?;
+        }
+        self.domain_written = true;
         Ok(())
     }
 
@@ -814,10 +882,17 @@ impl Store {
                 self.meta.tags
             )));
         }
+        if self.meta.domain && !self.domain_written {
+            return Err(VoxelError::Store(format!(
+                "{}: the image {DOMAIN} the attributes name is not written",
+                self.dir.display()
+            )));
+        }
         let fields = self.meta.fields.iter().map(|f| format!("/fields/{f}"));
         let properties = (self.meta.properties.iter()).map(|p| format!("/properties/{p}"));
         let tags = (!self.meta.tags.is_empty()).then(|| format!("/{TAGS}"));
-        for path in fields.chain(properties).chain(tags) {
+        let domain = self.meta.domain.then(|| format!("/{DOMAIN}"));
+        for path in fields.chain(properties).chain(tags).chain(domain) {
             let group = Group::open(self.storage.clone(), &path).map_err(|e| error(&path, e))?;
             let described = (group.attributes().get("voxstrata"))
                 .map(|info| serde_json::from_value::<ImageInfo>(info.clone()));

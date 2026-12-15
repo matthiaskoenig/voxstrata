@@ -113,6 +113,8 @@ const BILE_PROPERTIES: [&str; 4] = [
 ///   and `tissue_fraction` (each voxel's share, 1), for a lobule `zonation` (0 on the portal
 ///   walls to 1 at the central vein, NaN in a voxel without a cell: no tissue, or held by a
 ///   vein), every coarse level the plain mean;
+/// - the image `domain/` ([`Store::write_domain`]): 1 in each voxel the fields of the blood
+///   cover (tissue held by no bead or vein), 0 elsewhere, every coarse level the OR of its block;
 /// - with beads and for a lobule the image `tags/` ([`Store::write_tags`]), a bit per tag of the
 ///   root's `tags`: the held voxels' (a bead's `A_terminal`, `P_terminal`, `V_terminal`, a
 ///   lobule's `corner.tag` and `centre.tag`) and a lobule's outer cut (its `outer_tag`), every
@@ -795,6 +797,7 @@ fn run_solving_to(
             properties,
             tags: store_tags.clone(),
             tag_kinds,
+            domain: true,
             mri_level: options.mri.as_ref().map(|m| m.level),
             provenance: Some(record),
         };
@@ -900,6 +903,15 @@ fn run_solving_to(
                 bits,
             })?;
         }
+        // The domain: the voxels the field covers, tissue held by no bead or vein, where a
+        // viewer draws the boundaries of the field.
+        let inside = (problem.held_tag.par_iter().enumerate())
+            .map(|(v, &t)| u8::from(t == 0 && problem.fractions.tissue(v) > 0.0))
+            .collect();
+        writer.submit(OutputJob::Domain {
+            info: images::domain_info(),
+            inside,
+        })?;
         if let Some(zonation) = &zonation {
             // The zonation where the voxel holds a cell (tissue and no vein), as the cells read
             // it; NaN elsewhere.

@@ -30,6 +30,13 @@ pub enum OutputJob {
         /// queue: the run holds it anyway), or `None` for the plain mean.
         weight: Option<Arc<[f32]>>,
     },
+    /// The image `domain/` ([`Store::write_domain`]).
+    Domain {
+        /// Its description.
+        info: ImageInfo,
+        /// 1 in each voxel the run's field covers, 0 elsewhere.
+        inside: Vec<u8>,
+    },
     /// The image `tags/` ([`Store::write_tags`]).
     Tags {
         /// Its description.
@@ -108,6 +115,7 @@ impl OutputJob {
                 size_of_val(values.as_slice())
             }
             OutputJob::Tags { bits, .. } => size_of_val(bits.as_slice()),
+            OutputJob::Domain { inside, .. } => size_of_val(inside.as_slice()),
             OutputJob::Vessels { graph, flows } => {
                 size_of_val(graph.nodes.as_slice())
                     + size_of_val(graph.edges.as_slice())
@@ -134,6 +142,7 @@ impl OutputJob {
                 weight,
             } => store.write_property(&name, &info, &values, weight.as_deref()),
             OutputJob::Tags { info, bits } => store.write_tags(&info, &bits),
+            OutputJob::Domain { info, inside } => store.write_domain(&info, &inside),
             OutputJob::Image { name, time, levels } => {
                 let first = levels.first();
                 let levels = levels.wait()?;
@@ -408,6 +417,7 @@ mod tests {
             properties: vec!["p".into()],
             tags: Vec::new(),
             tag_kinds: Vec::new(),
+            domain: false,
             mri_level: None,
             provenance: None,
         };

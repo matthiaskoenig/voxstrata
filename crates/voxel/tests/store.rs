@@ -66,6 +66,7 @@ fn meta(grid: &Grid, times: &[f64], fields: &[&str], properties: &[&str]) -> Vox
         properties: properties.iter().map(|s| s.to_string()).collect(),
         tags: Vec::new(),
         tag_kinds: Vec::new(),
+        domain: false,
         mri_level: None,
         provenance: None,
     }
@@ -1282,6 +1283,110 @@ fn the_tags_image_is_written_with_its_names_and_or_coarsened() {
             .collect::<Vec<_>>(),
         [64 * 32 * 4]
     );
+}
+
+/// The description of the image `domain/` of a test.
+fn domain_info() -> ImageInfo {
+    ImageInfo {
+        kind: ImageKind::Domain,
+        ..image_info("domain")
+    }
+}
+
+#[test]
+fn the_domain_image_is_written_as_a_mask_or_coarsened() {
+    // The domain of a grid of 128 x 64 x 8 voxels, the voxels its field covers: a byte per voxel,
+    // 1 inside, 0 (the fill) outside, each coarse voxel inside where a voxel of its block is,
+    // each level's range [0, 1]; the root says the store has it.
+    let out = scratch("domain-image");
+    let grid = grid([128, 64, 8]);
+    let inside: Vec<u8> = (0..grid.len())
+        .map(|v| u8::from(grid.ijk(v)[0] >= 61))
+        .collect();
+    on_threads(1, || {
+        let meta = VoxelResultMeta {
+            domain: true,
+            ..meta(&grid, &[0.0], &[], &[])
+        };
+        let mut store = create(&out, &grid, &meta, &[]).unwrap();
+        store.write_domain(&domain_info(), &inside).unwrap();
+        store.finish().unwrap();
+    });
+    assert_eq!(
+        zarr_json(&out, "")["attributes"]["voxstrata"]["domain"],
+        true
+    );
+    let group = zarr_json(&out, "domain");
+    assert_eq!(group["attributes"]["voxstrata"]["kind"], "domain");
+    for level in 0..2 {
+        let array = zarr_json(&out, &format!("domain/{level}"));
+        assert_eq!(array["data_type"], "uint8", "level {level}");
+        assert_eq!(array["fill_value"], 0, "level {level}");
+        assert_eq!(array["attributes"]["range"], json!([0, 1]), "level {level}");
+    }
+    let (shape, level_0) = read::<u8>(&out, "/domain/0");
+    assert_eq!(shape, [8, 64, 128]);
+    assert_eq!(level_0, inside);
+    // level 1: x 61 lies in the block of coarse x 30, which is inside
+    let (_, level_1) = read::<u8>(&out, "/domain/1");
+    let coarse = Grid::new([[0.0; 3], [640.0, 320.0, 40.0]], 10.0).unwrap();
+    for (v, &d) in level_1.iter().enumerate() {
+        assert_eq!(d, u8::from(coarse.ijk(v)[0] >= 30), "{:?}", coarse.ijk(v));
+    }
+}
+
+#[test]
+fn a_domain_named_and_not_written_or_not_a_mask_is_refused() {
+    let grid = grid([4, 3, 2]);
+    let named = VoxelResultMeta {
+        domain: true,
+        ..meta(&grid, &[0.0], &[], &[])
+    };
+    on_threads(1, || {
+        let store = create(&scratch("domain-missing"), &grid, &named, &[]).unwrap();
+        let e = store.finish().unwrap_err().to_string();
+        assert!(e.contains("domain") && e.contains("not written"), "{e}");
+        let mut store = create(&scratch("domain-two"), &grid, &named, &[]).unwrap();
+        let mut inside = vec![1u8; grid.len()];
+        inside[5] = 2;
+        let e = store
+            .write_domain(&domain_info(), &inside)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("domain") && e.contains("2"), "{e}");
+        let plain = meta(&grid, &[0.0], &[], &[]);
+        let mut store = create(&scratch("domain-unnamed"), &grid, &plain, &[]).unwrap();
+        let e = (store.write_domain(&domain_info(), &vec![1u8; grid.len()]))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("domain"), "{e}");
+    });
+}
+
+#[test]
+fn a_bead_store_s_domain_is_where_its_field_has_values() {
+    // A CPU run of set 10 with beads at 1000 um over 10 s: its domain is the voxels its field
+    // covers, where `ged` holds a value (tissue, held by no bead), at the first output time.
+    let dir = scratch("beads-domain");
+    let study = common::studies::shipped_study(&dir, "beads", 1000.0, |study| {
+        study["time"]["end"] = Value::from(10.0);
+        study["time"]["outputs"] = json!([0.0, 10.0]);
+    });
+    let out = dir.join("out");
+    run(&study, &out, &RunOptions::new(DeviceChoice::Cpu, Some(2))).unwrap();
+    assert_eq!(
+        zarr_json(&out, "")["attributes"]["voxstrata"]["domain"],
+        true
+    );
+    let (shape, domain) = read::<u8>(&out, "/domain/0");
+    let (_, ged) = read::<f32>(&out, "/fields/ged/0");
+    let n = domain.len();
+    assert_eq!(n as u64, shape.iter().product::<u64>());
+    let inside = domain.iter().filter(|&&d| d == 1).count();
+    assert!(inside > 0 && inside < n, "{inside} of {n} voxels inside");
+    for (v, &d) in domain.iter().enumerate() {
+        assert_eq!(d == 1, ged[v].is_finite(), "voxel {v}");
+    }
 }
 
 #[test]

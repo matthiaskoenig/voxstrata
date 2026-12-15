@@ -918,6 +918,7 @@ fn result_voxel_meta_takes_the_mri_level() {
         properties: vec!["pressure".into()],
         tags: Vec::new(),
         tag_kinds: Vec::new(),
+        domain: false,
         mri_level,
         provenance: None,
     };
@@ -5483,6 +5484,7 @@ fn a_result_voxel_meta_with_provenance_round_trips() {
         properties: vec!["pressure".into()],
         tags: Vec::new(),
         tag_kinds: Vec::new(),
+        domain: false,
         mri_level: None,
         provenance: None,
     };
@@ -5518,6 +5520,7 @@ fn a_provenance_without_vessels_round_trips() {
         properties: vec!["pressure".into()],
         tags: Vec::new(),
         tag_kinds: Vec::new(),
+        domain: false,
         mri_level: None,
         provenance: Some(provenance),
     };
@@ -5547,6 +5550,7 @@ fn tagged_voxel_meta(tags: &[&str]) -> contracts::VoxelResultMeta {
         properties: vec!["pressure".into()],
         tags: tags.iter().map(|t| t.to_string()).collect(),
         tag_kinds: vec![contracts::TagKind::Boundary; tags.len()],
+        domain: !tags.is_empty(),
         mri_level: None,
         provenance: None,
     }
@@ -5615,6 +5619,31 @@ fn the_tags_have_a_kind_each() {
     json["tag_kinds"][0] = serde_json::json!("surface");
     assert!(!validator.is_valid(&json), "{json}");
     assert!(serde_json::from_value::<contracts::VoxelResultMeta>(json).is_err());
+}
+
+/// A store whose tags include a boundary of the field has its domain, the image `domain/` of the
+/// voxels the field covers, where the boundary is drawn: `domain` true rides in the JSON (absent
+/// where false), and boundary tags without it are refused naming both.
+#[test]
+fn a_store_with_boundary_tags_has_its_domain() {
+    let validator = jsonschema::validator_for(&contracts::schema_result_voxel()).unwrap();
+    let mut meta = tagged_voxel_meta(&["portal_wall", "central_wall", "field_cut"]);
+    meta.check().unwrap();
+    let json = serde_json::to_value(&meta).unwrap();
+    assert_eq!(json["domain"], serde_json::json!(true));
+    assert!(validator.is_valid(&json), "{json}");
+    let back: contracts::VoxelResultMeta = serde_json::from_value(json).unwrap();
+    assert_eq!(back, meta);
+    meta.domain = false;
+    let e = meta.check().unwrap_err().to_string();
+    assert!(e.contains("domain") && e.contains("boundary"), "{e}");
+    // regions need none; a store of no tags has its domain all the same, as every run writes it
+    meta.tag_kinds = vec![contracts::TagKind::Region; 3];
+    meta.check().unwrap();
+    assert!(serde_json::to_value(&meta).unwrap().get("domain").is_none());
+    let mut plain = tagged_voxel_meta(&[]);
+    plain.domain = true;
+    plain.check().unwrap();
 }
 
 /// A tag is the name of a bit of the store's image `tags/`, which a viewer shows by name: an
@@ -5743,6 +5772,7 @@ fn a_pre_voxstrata_voxel_meta_is_refused() {
         properties: vec![],
         tags: Vec::new(),
         tag_kinds: Vec::new(),
+        domain: false,
         mri_level: None,
         provenance: None,
     };

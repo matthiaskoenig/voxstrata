@@ -702,6 +702,10 @@
       "description": "The contract, exactly `result/5`.",
       "type": "string"
     },
+    "domain": {
+      "description": "Whether the store has its domain, the image `domain/` of the voxels the field covers\n(where it holds a value), a viewer's boundary of the field ([`TagKind::Boundary`]). Every\nrun of the engine writes it; false (absent from the JSON) for a store without it.",
+      "type": "boolean"
+    },
     "fields": {
       "description": "The names of the images `fields/<name>`, which change over time, in order: the study's\nfields, then with cells `cells.<state>` per species state the cells store, then `mri` and\n`ct` where the study has those protocols.",
       "items": {

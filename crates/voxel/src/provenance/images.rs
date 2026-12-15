@@ -1132,6 +1132,29 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
     Ok(info)
 }
 
+/// The description of the image `domain/` of a run: the voxels its field covers, a voxel of
+/// tissue held by no bead or vein, where every field of the blood holds a value.
+pub fn domain_info() -> ImageInfo {
+    ImageInfo {
+        long_name: "Domain".into(),
+        units: String::new(),
+        kind: ImageKind::Domain,
+        description: "The voxels the run's field covers: 1 in a voxel of tissue held by no bead \
+                      or vein, where the fields of the blood hold a value, 0 elsewhere. A \
+                      coarse voxel is 1 where a voxel of its block is, as a coarse field's mean \
+                      holds a value where a voxel of its block does."
+            .into(),
+        derivation: Derivation {
+            method: "A voxel is in the domain where its tissue fraction is above 0 and no bead \
+                     or vein holds it (docs/methods/voxel/store.md, \"Domain\")."
+                .into(),
+            inputs: Vec::new(),
+            parameters: Vec::new(),
+            level: None,
+        },
+    }
+}
+
 /// The description of the image `tags/` of a run of the geometry of `run` whose tags are `tags`
 /// (the root's `tags`, bit `k` the tag `tags[k]`): the beads' (`A_terminal`, `P_terminal`,
 /// `V_terminal`), or a lobule's portal walls, central walls and outer cut (the scene's
