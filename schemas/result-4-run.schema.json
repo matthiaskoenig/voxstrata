@@ -407,6 +407,80 @@
       ],
       "type": "object"
     },
+    "ExclusiveOptions": {
+      "additionalProperties": false,
+      "description": "Exclusive HCC patches with SBML hazards and a fixed physical event clock.",
+      "properties": {
+        "center_um": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "resistant_fraction": {
+          "format": "double",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "rotation_deg": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "seed": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "semiaxes_um": {
+          "items": {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "step_s": {
+          "exclusiveMinimum": 0,
+          "format": "double",
+          "type": "number"
+        },
+        "tumor_fraction": {
+          "format": "double",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "version": {
+          "const": "exclusive/1",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "seed",
+        "step_s",
+        "tumor_fraction",
+        "resistant_fraction",
+        "center_um",
+        "semiaxes_um"
+      ],
+      "type": "object"
+    },
     "FaceAxis": {
       "description": "The normal of a positive grid face.",
       "enum": [
@@ -2299,6 +2373,17 @@
             "number",
             "null"
           ]
+        },
+        "exclusive": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExclusiveOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Opt-in exclusive patch dynamics, currently executed by the browser engine."
         },
         "fluxes": {
           "description": "Avascular fields whose total transport flux density is written along x, y and z.",

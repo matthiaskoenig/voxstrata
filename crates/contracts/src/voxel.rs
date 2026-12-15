@@ -599,6 +599,67 @@ pub struct Inflow {
 /// and without cells.
 pub const DEFAULT_CURVE_DT: f64 = 1.0;
 
+/// Exclusive HCC patches with SBML hazards and a fixed physical event clock.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExclusiveOptions {
+    #[schemars(extend("const" = "exclusive/1"))]
+    pub version: String,
+    pub seed: u32,
+    #[schemars(extend("exclusiveMinimum" = 0))]
+    pub step_s: f64,
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub tumor_fraction: f64,
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub resistant_fraction: f64,
+    pub center_um: [f64; 3],
+    #[schemars(extend("items" = {"type":"number", "exclusiveMinimum":0}))]
+    pub semiaxes_um: [f64; 3],
+    #[serde(default)]
+    pub rotation_deg: [f64; 3],
+}
+
+impl ExclusiveOptions {
+    fn validate(&self, time: &TimeSpec, cells: Option<&CellsSpec>) -> Result<(), ContractError> {
+        let aligned = |t: f64| {
+            let n = t / self.step_s;
+            n.is_finite() && (n - n.round()).abs() <= 1e-9
+        };
+        if self.version != "exclusive/1"
+            || !self.step_s.is_finite()
+            || self.step_s <= 0.0
+            || !self.tumor_fraction.is_finite()
+            || !(0.0..=1.0).contains(&self.tumor_fraction)
+            || !self.resistant_fraction.is_finite()
+            || !(0.0..=1.0).contains(&self.resistant_fraction)
+            || !self
+                .center_um
+                .iter()
+                .chain(&self.rotation_deg)
+                .all(|x| x.is_finite())
+            || !self.semiaxes_um.iter().all(|x| x.is_finite() && *x > 0.0)
+        {
+            return Err(invalid("voxel.exclusive needs exclusive/1, finite geometry, positive step_s and fractions in [0,1]".into()));
+        }
+        let Some(cells) = cells else {
+            return Err(invalid(
+                "voxel.exclusive requires an SBML cell model".into(),
+            ));
+        };
+        if time.adaptive
+            || time.outputs.first() != Some(&0.0)
+            || !aligned(time.end)
+            || !time.outputs.iter().all(|&t| aligned(t))
+            || (cells.split_step - self.step_s).abs() > 1e-9
+            || (time.dt - self.step_s / 2.0).abs() > 1e-9
+            || time.dt <= 0.0
+        {
+            return Err(invalid("voxel.exclusive requires fixed steps, output zero, output/end times aligned with step_s, cells.split_step=step_s and time.dt=step_s/2".into()));
+        }
+        Ok(())
+    }
+}
+
 /// The options of the voxel engine (`voxel` of a study), for a scene of `format: "voxels"` or
 /// `"lobules"`: the finite elements refuse them ([`check_fem`]), and a study with them runs on
 /// the voxel engine ([`runs_on_voxels`]).
@@ -611,6 +672,9 @@ pub const DEFAULT_CURVE_DT: f64 = 1.0;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VoxelOptions {
+    /// Opt-in exclusive patch dynamics, currently executed by the browser engine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclusive: Option<ExclusiveOptions>,
     /// Read-only signals evaluated between synchronized cell steps on an avascular grid.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub neighborhoods: Vec<Neighborhood>,
@@ -906,6 +970,12 @@ impl VoxelOptions {
         time: &TimeSpec,
         cells: Option<&CellsSpec>,
     ) -> Result<(), ContractError> {
+        if let Some(exclusive) = &self.exclusive {
+            exclusive.validate(time, cells)?;
+            if !self.neighborhoods.is_empty() || !self.initial_states.is_empty() {
+                return Err(invalid("voxel.exclusive owns its cellular state map and cannot combine with initial_states or neighborhoods".into()));
+            }
+        }
         let mut targets = HashSet::new();
         for (i, n) in self.neighborhoods.iter().enumerate() {
             let at = format!("voxel.neighborhoods[{i}]");
@@ -1389,6 +1459,13 @@ pub(crate) fn format_name(mesh: &MeshSource) -> &'static str {
 /// ([`check_observation_grid`]); cell parameters which are numbers (a voxel grid has no map to
 /// tabulate them over).
 pub fn check_voxels(study: &Study, scene: &Scene) -> Result<(), ContractError> {
+    if !matches!(scene.mesh, MeshSource::Avascular { .. })
+        && study.voxel.as_ref().is_some_and(|v| v.exclusive.is_some())
+    {
+        return Err(invalid(
+            "voxel.exclusive requires an avascular scene".into(),
+        ));
+    }
     if !matches!(scene.mesh, MeshSource::Avascular { .. })
         && study.voxel.as_ref().is_some_and(|v| !v.fluxes.is_empty())
     {
