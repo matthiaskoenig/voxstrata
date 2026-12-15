@@ -829,6 +829,12 @@ the nearest source tissue must lie within two source voxel widths. The run recor
 count and maximum distance in `roi-summary.json`.
 
 The response grid samples the original vessel geometry to determine its own tissue fractions.
+Within the initial ellipsoid, the seed starts at the tissue voxel closest to its centre by
+normalized ellipsoidal radius. Ties follow x-fastest index order. The tumor fraction applies to
+the tissue component reachable through shared faces inside the ellipsoid, and the resistant
+fraction to the resulting tumor. Other tissue islands start as liver. The `seed` entry in
+`roi-summary.json` records the anchor, component size, excluded island and voxel counts, and
+the excluded tissue volume in µm³.
 The source supplies all flow and transport. Cell events have no effect on the source.
 The response `result/5` stores the prescribed concentration and the regional tissue and lumen
 fractions. The `exclusive/` snapshots contain identity states at each output and lineage arrays

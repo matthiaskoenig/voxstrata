@@ -130,10 +130,60 @@ fn grow(t: &Lattice, allowed: &[bool], radii: &[f64], start: usize, count: usize
     indices
 }
 
+/// Geometry of the tissue component selected for a regional seed. Counts
+/// refer to candidate voxel centres inside the analytic ellipsoid, before
+/// applying the study's tumor and resistant fractions.
+#[derive(Debug, Default, Serialize)]
+pub struct RegionSeed {
+    pub anchor_ijk: Option<[usize; 3]>,
+    pub component_voxels: usize,
+    pub excluded_components: usize,
+    pub excluded_voxels: usize,
+    pub excluded_tissue_um3: f64,
+}
+
+impl RegionSeed {
+    /// Flood only through eligible faces. Other components stay ordinary
+    /// liver tissue, and the lattice used for later divisions is untouched.
+    fn select(&mut self, t: &Lattice, allowed: &mut [bool], start: usize, tissue: &[f32]) {
+        self.anchor_ijk = Some(t.coordinates(start));
+        let mut remaining = allowed.to_vec();
+        let mut queue = VecDeque::new();
+        // Visit the anchor first, then count any remaining islands once.
+        for seed in std::iter::once(start).chain(0..allowed.len()) {
+            if !remaining[seed] {
+                continue;
+            }
+            let keep = seed == start;
+            if !keep {
+                self.excluded_components += 1;
+            }
+            remaining[seed] = false;
+            queue.push_back(seed);
+            while let Some(i) = queue.pop_front() {
+                if keep {
+                    self.component_voxels += 1;
+                } else {
+                    allowed[i] = false;
+                    self.excluded_voxels += 1;
+                    self.excluded_tissue_um3 += f64::from(tissue[i]) * t.h.powi(3);
+                }
+                for j in t.neighbors(i) {
+                    if remaining[j] {
+                        remaining[j] = false;
+                        queue.push_back(j);
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn initialize(
     t: &Lattice,
     options: &ExclusiveOptions,
     min: [f64; 3],
+    region_seed: Option<(&[f32], &mut RegionSeed)>,
 ) -> Result<Vec<Patch>, &'static str> {
     let region = InitialState {
         id: String::new(),
@@ -171,20 +221,33 @@ fn initialize(
     if options.tumor_fraction == 0. {
         return Ok(patches);
     }
-    let count =
-        (allowed.iter().filter(|&&b| b).count() as f64 * options.tumor_fraction).round() as usize;
+    let start = nearest.ok_or("the seed contains no voxel centers")?;
+    let connected = region_seed.is_some();
+    let eligible = if let Some((tissue, selection)) = region_seed {
+        selection.select(t, &mut allowed, start, tissue);
+        selection.component_voxels
+    } else {
+        allowed.iter().filter(|&&b| b).count()
+    };
+    let count = (eligible as f64 * options.tumor_fraction).round() as usize;
     if count == 0 {
         return Err("no seeded tumor voxels at this grid resolution");
     }
-    let start = nearest.ok_or("the seed contains no voxel centers")?;
-    let tumor = grow(t, &allowed, &radii, start, count);
-    if tumor.len() != count {
-        return Err("the seed is not face connected at this grid resolution");
+    // A fully occupied component is already face connected by construction.
+    if !connected || count != eligible {
+        let tumor = grow(t, &allowed, &radii, start, count);
+        if tumor.len() != count {
+            return Err("the seed is not face connected at this grid resolution");
+        }
+        allowed.fill(false);
+        for i in tumor {
+            allowed[i] = true;
+        }
     }
-    allowed.fill(false);
-    for &i in &tumor {
-        patches[i].state = Sensitive;
-        allowed[i] = true;
+    for (patch, &seeded) in patches.iter_mut().zip(&allowed) {
+        if seeded {
+            patch.state = Sensitive;
+        }
     }
     let resistant = (count as f64 * options.resistant_fraction).round() as usize;
     for i in grow(t, &allowed, &radii, start, resistant) {
@@ -230,6 +293,43 @@ impl Scheduler {
         options: &ExclusiveOptions,
         min_um: [f64; 3],
     ) -> Result<Self, &'static str> {
+        Self::build(dims, h, tissue, options, min_um, None)
+    }
+
+    /// Initialize on the tissue component containing the nearest eligible
+    /// centre by normalized ellipsoidal radius. Ties use x-fastest order.
+    /// Both initial fractions refer to this connected region.
+    pub fn new_in_region(
+        dims: [usize; 3],
+        h: f64,
+        tissue: &[f32],
+        options: &ExclusiveOptions,
+        min_um: [f64; 3],
+    ) -> Result<(Self, RegionSeed), &'static str> {
+        if tissue.iter().any(|v| !(0.0..=1.0).contains(v)) {
+            return Err("invalid tissue fraction");
+        }
+        let mut selection = RegionSeed::default();
+        let mask = tissue.iter().map(|&v| v > 0.).collect();
+        let scheduler = Self::build(
+            dims,
+            h,
+            mask,
+            options,
+            min_um,
+            Some((tissue, &mut selection)),
+        )?;
+        Ok((scheduler, selection))
+    }
+
+    fn build(
+        dims: [usize; 3],
+        h: f64,
+        tissue: Vec<bool>,
+        options: &ExclusiveOptions,
+        min_um: [f64; 3],
+        region_seed: Option<(&[f32], &mut RegionSeed)>,
+    ) -> Result<Self, &'static str> {
         let n = tissue.len();
         if n == 0
             || n >= u32::MAX as usize
@@ -239,7 +339,7 @@ impl Scheduler {
         }
         let lattice = Lattice { dims, h, tissue };
         Ok(Self {
-            patches: initialize(&lattice, options, min_um)?,
+            patches: initialize(&lattice, options, min_um, region_seed)?,
             lattice,
             events: Vec::new(),
             tick: 0,

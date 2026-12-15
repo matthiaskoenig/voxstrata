@@ -73,21 +73,19 @@ impl ExclusiveRun {
         // Cells::stored marks voxels without a tissue cell by NaN. Use the
         // actual transport layout so no lumen slot can acquire a patch.
         let tissue = previous[clocks[0]].iter().map(|x| !x.is_nan()).collect();
-        let run = Self::from_grid(options, grid, tissue, clocks, previous, out)?;
+        let scheduler = Scheduler::new(grid.dims, grid.voxel_um, tissue, options, grid.min_um)
+            .map_err(invalid)?;
+        let run = Self::from_scheduler(scheduler, clocks, previous, out)?;
         run.update(cells)?;
         Ok(run)
     }
 
-    pub(super) fn from_grid(
-        options: &ExclusiveOptions,
-        grid: Grid,
-        tissue: Vec<bool>,
+    pub(super) fn from_scheduler(
+        scheduler: Scheduler,
         clocks: [usize; 6],
         previous: Vec<Vec<f64>>,
         out: &Path,
     ) -> Result<Self, VoxelError> {
-        let scheduler = Scheduler::new(grid.dims, grid.voxel_um, tissue, options, grid.min_um)
-            .map_err(invalid)?;
         let codes = scheduler
             .patches
             .iter()

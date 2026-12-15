@@ -255,3 +255,49 @@ fn pure_lumen_is_neither_a_founder_nor_a_division_target() {
     assert!(run.events.is_empty());
     assert_eq!(run.patches[1].cell_id, 0);
 }
+
+#[test]
+fn masked_ellipsoid_keeps_the_central_tissue_component() {
+    let mut o = options();
+    o.center_um = [3.5, 0.5, 0.5];
+    o.semiaxes_um = [4., 1., 1.];
+    o.resistant_fraction = 0.25;
+    let tissue = [0.125, 0., 1., 1., 1., 0.25, 0., 0.5];
+    // Ordinary seeding remains strict.
+    assert!(matches!(
+        Scheduler::new(
+            [8, 1, 1],
+            1.,
+            tissue.iter().map(|&v| v > 0.).collect(),
+            &o,
+            [0.; 3]
+        ),
+        Err("the seed is not face connected at this grid resolution")
+    ));
+    let (run, seed) = Scheduler::new_in_region([8, 1, 1], 1., &tissue, &o, [0.; 3]).unwrap();
+    assert_eq!(seed.anchor_ijk, Some([3, 0, 0]));
+    assert_eq!(seed.component_voxels, 4);
+    assert_eq!(seed.excluded_components, 2);
+    assert_eq!(seed.excluded_voxels, 2);
+    assert_eq!(seed.excluded_tissue_um3, 0.625);
+    for i in [0, 7] {
+        assert_eq!(run.patches[i].state, Liver);
+        assert_eq!(run.patches[i].cell_id, i as u32 + 1);
+        assert_eq!(run.patches[i].clone_id, 0);
+    }
+    for i in [1, 6] {
+        assert_eq!(run.patches[i].cell_id, 0);
+    }
+    for i in [2, 4, 5] {
+        assert_eq!(run.patches[i].state, Sensitive);
+    }
+    assert_eq!(run.patches[3].state, Resistant);
+    o.tumor_fraction = 0.5;
+    let (partial, _) = Scheduler::new_in_region([8, 1, 1], 1., &tissue, &o, [0.; 3]).unwrap();
+    assert_eq!(
+        partial.patches.iter().filter(|p| p.clone_id != 0).count(),
+        2
+    );
+    assert_eq!(partial.patches[2].state, Sensitive);
+    assert_eq!(partial.patches[3].state, Resistant);
+}

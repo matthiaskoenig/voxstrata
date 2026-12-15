@@ -16,6 +16,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Instant;
 use vessels::VesselTrees;
+use voxel_core::exclusive::Scheduler;
 
 use super::{
     RunOptions,
@@ -354,14 +355,12 @@ fn execute(
         &fractions.lumen_values(),
         None,
     )?;
-    let mut exclusive = ExclusiveRun::from_grid(
-        event,
-        grid,
-        tissue.iter().map(|&v| v > 0.).collect(),
-        clocks,
-        vec![vec![0.; n]; 6],
-        out,
-    )?;
+    let (scheduler, seed) =
+        Scheduler::new_in_region(grid.dims, grid.voxel_um, &tissue, event, grid.min_um)
+            .map_err(invalid)?;
+    summary["seed"] = json!(seed);
+    eprintln!("ROI seed {}", summary["seed"]);
+    let mut exclusive = ExclusiveRun::from_scheduler(scheduler, clocks, vec![vec![0.; n]; 6], out)?;
     let mut values = vec![0.; n];
     let mut index = 0;
     for tick in 0..=ticks {
@@ -420,4 +419,41 @@ fn execute(
     )
     .map_err(store)?;
     Ok(summary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires VOXSTRATA_ROI_TREE pointing to Rectangle_quad_1000 and 4 GiB free memory"]
+    fn full_resolution_vessel_seed() {
+        let path = std::env::var_os("VOXSTRATA_ROI_TREE").expect("VOXSTRATA_ROI_TREE");
+        let raw = VesselTrees::load(Path::new(&path)).unwrap();
+        let (capsules, bile) = crate::graph::lumen_capsules(&raw).unwrap();
+        let grid = Grid::new([[39000., 41000., 3000.], [61000., 59000., 17000.]], 50.).unwrap();
+        let tissue = Fractions::new(&grid, &capsules, &bile, true).tissue_values();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/studies/hcc_tree/4nM.study.json");
+        let (study, _) = Study::read(path).unwrap();
+        let event = study.voxel.unwrap().exclusive.unwrap();
+        let (scheduler, seed) =
+            Scheduler::new_in_region(grid.dims, grid.voxel_um, &tissue, &event, grid.min_um)
+                .unwrap();
+        eprintln!("ROI seed {}", json!(seed));
+        assert!(seed.excluded_voxels > 0);
+        let mut tumor = 0;
+        let mut resistant = 0;
+        for (patch, theta) in scheduler.patches.iter().zip(tissue) {
+            assert_eq!(patch.cell_id == 0, theta == 0.);
+            tumor += usize::from(patch.clone_id > 0);
+            resistant += usize::from(patch.state == voxel_core::exclusive::State::Resistant);
+        }
+        assert_eq!(tumor, seed.component_voxels);
+        assert_eq!(
+            resistant,
+            (tumor as f64 * event.resistant_fraction).round() as usize
+        );
+        assert_eq!(scheduler.patches.len(), 44352000);
+    }
 }
