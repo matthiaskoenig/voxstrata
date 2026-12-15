@@ -27,7 +27,7 @@ import {
 } from '../scripts/fixture-voxel'
 import { serve, type Served } from '../scripts/serve'
 import { colormaps, sampleColormap, tableStep } from '../src/gpu/colormap'
-import { TAG_COLOURS } from '../src/gpu/style'
+import { EDGE_STYLE, TAG_COLOURS } from '../src/gpu/style'
 import { View } from '../src/gpu/view'
 import { fromPicture, planeBounds, toPicture, type Box3 } from '../src/slice/plane'
 import { DOUBLE_MS } from '../src/ui/view3d'
@@ -1675,6 +1675,107 @@ async function canvasPoint(page: Page, p: Vec3, panel = 0): Promise<[number, num
 /** The largest difference of the channels of two colours. */
 const colourGap = (a: number[], b: number[]): number =>
   Math.max(...a.map((v, c) => Math.abs(v - (b[c] ?? 0))))
+
+/**
+ * Whether the border between two voxels at `a` and `b` (um, the points on either side of it nearest
+ * it, on the screen across it) is drawn as an edge in `edged`, against `plain` without edges: of
+ * the pixels between them, one has the edge colour (style.ts `EDGE_STYLE`) over its colour, the
+ * others are the same.
+ */
+async function edgeBetween(page: Page, plain: PNG, edged: PNG, a: Vec3, b: Vec3): Promise<string> {
+  const [p, q] = [await canvasPoint(page, a), await canvasPoint(page, b)]
+  const [r, g, bl, alpha] = EDGE_STYLE.colour
+  const ink = [r, g, bl].map((c) => 255 * c * alpha)
+  const steps = Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]))
+  const seen = new Set<string>()
+  const kinds: string[] = []
+  for (let k = 0; k <= steps; k++) {
+    const at: [number, number] = [
+      Math.round(p[0] + ((q[0] - p[0]) * k) / steps),
+      Math.round(p[1] + ((q[1] - p[1]) * k) / steps),
+    ]
+    if (seen.has(String(at))) continue
+    seen.add(String(at))
+    const [u, e] = [pixel(plain, at), pixel(edged, at)]
+    const over = u.map((c, i) => c * (1 - alpha) + (ink[i] ?? 0))
+    kinds.push(
+      colourGap(u, e) <= 1
+        ? 'same'
+        : colourGap(e, over) <= 2
+          ? 'edge'
+          : `${String(u)}>${String(e)}`,
+    )
+  }
+  const edges = kinds.filter((k) => k === 'edge').length
+  if (kinds.every((k) => k === 'same')) return 'none'
+  return edges === 1 && kinds.every((k) => k === 'edge' || k === 'same') ? 'edge' : kinds.join(' ')
+}
+
+test('the_edges_switch_draws_the_grid_on_slices_and_cut_faces', async ({ page }) => {
+  // a.zarr's voxels of 10 um on the slice z = 45 um, fitted (about 7 px a voxel at level 0): the
+  // Edges switch, off at first on a voxel store, draws the borders of the voxels of the level
+  // drawn, 1 px wide, the voxels' insides their colours; on the cut face of the cutaway seen from
+  // close above the same; seen from far, its voxels under 4 px, none, and the stage says why
+  await open(page, '&slice=z:45&time=0', 'field:ged@0')
+  const edges = page.getByRole('checkbox', { name: 'Edges' })
+  await expect(edges).not.toBeChecked()
+  const across = async (plain: PNG, edged: PNG, z: number) => [
+    // the border x = 400 um and y = 300 um
+    await edgeBetween(page, plain, edged, [397, 305, z], [403, 305, z]),
+    await edgeBetween(page, plain, edged, [405, 297, z], [405, 303, z]),
+    // a voxel's middle
+    await edgeBetween(page, plain, edged, [403, 305, z], [407, 305, z]),
+  ]
+  const drawn = async () => {
+    await page.waitForTimeout(300)
+    return shot(page)
+  }
+  const plain = await drawn()
+  await edges.check()
+  expect(await across(plain, await drawn(), 45)).toEqual(['edge', 'edge', 'none'])
+  await edges.uncheck()
+  expect(await across(plain, await drawn(), 45)).toEqual(['none', 'none', 'none'])
+  const note = page.locator('.stage-notice').filter({ hasText: 'edges' })
+  const hidden = /^Voxel edges hidden: voxels under 4 px at level \d\.$/
+  await expect(note).toHaveCount(0)
+  // zoomed out on the slice until its voxels are under 4 px: none, said; said no more once off
+  await edges.check()
+  const canvas = page.locator(CANVAS).first()
+  const box = await canvas.boundingBox()
+  if (!box) throw new Error('no canvas')
+  await expect
+    .poll(
+      async () => {
+        const [clientX, clientY] = [box.x + box.width / 2, box.y + box.height / 2]
+        await canvas.dispatchEvent('wheel', { clientX, clientY, deltaY: 200 })
+        return note.count()
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(1)
+  await expect(note).toHaveText(hidden)
+  await edges.uncheck()
+  await expect(note).toHaveCount(0)
+  // the cutaway seen from 600 um above its cut face, then from 30 000 um
+  await open(
+    page,
+    '&slice=z:45&time=0&view=3d&mode=cutaway&cam=400,300,45,-90,89.4,600',
+    'field:ged@0',
+  )
+  const face = await drawn()
+  await edges.check()
+  expect(await across(face, await drawn(), 45)).toEqual(['edge', 'edge', 'none'])
+  await expect(note).toHaveCount(0)
+  await open(
+    page,
+    '&slice=z:45&time=0&view=3d&mode=cutaway&cam=400,300,45,-90,89.4,30000',
+    'field:ged@0',
+  )
+  await edges.check()
+  await expect(note).toHaveText(hidden)
+  await edges.uncheck()
+  await expect(note).toHaveCount(0)
+})
 
 test('the_cutaway_of_a_voxel_store_shows_the_faces_the_clip_keeps', async ({ page }) => {
   // the 2D slice z = 45, then the 3D cutaway seen from straight above with the side below z = 45

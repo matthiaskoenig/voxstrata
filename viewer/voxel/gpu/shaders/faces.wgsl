@@ -3,9 +3,10 @@
 // index, wound counterclockwise seen from outside (the faces turned away are culled). Each
 // fragment samples the atlas (atlas.wgsl, prepended) at its point, as the slice does (the
 // coordinate along the face's normal exactly the face's), and maps the value through the range
-// (linear or log) to the colormap. A face on the grid's boundary is lit by a light at the camera
-// as the FEM viewer's surface is (`lit`; Lambert on its normal plus ambient); a cut face, inside
-// the grid, is unlit, its colours those of the legend, as the slice's. Where the
+// (linear or log) to the colormap, with the edges of the voxels of the level drawn where `edges`
+// (`withVoxelEdges`, edges.wgsl, prepended). A face on the grid's boundary is lit by a light at
+// the camera as the FEM viewer's surface is (`lit`; Lambert on its normal plus ambient); a cut
+// face, inside the grid, is unlit, its colours those of the legend, as the slice's. Where the
 // store holds no value (NaN, a vessel's lumen) the face is left out (`fs`), and the lumen is drawn
 // in its own pipeline (`fsLumen`): its neutral colour (`lumen`), the same on either theme, at the
 // depth of its floor (`lumenFloor`, where the eye's ray meets a voxel with a value), so that what
@@ -24,9 +25,11 @@ struct Faces {
   lit: u32,
   // the grid's box, um: the points sampled lie within it
   gridLo: vec3f,
-  pad2: f32,
+  // a voxel's least width on the screen with its edges, device px
+  edgeMinPx: f32,
   gridHi: vec3f,
-  pad3: f32,
+  // the voxels' edges drawn (1) or not
+  edges: u32,
   // the unit vector towards the camera, the light's direction
   toEye: vec3f,
   pad0: f32,
@@ -38,6 +41,8 @@ struct Faces {
   // the eye, um: the floors of the lumens lie along its rays
   eye: vec3f,
   pad1: f32,
+  // the voxels' edges' colour, RGBA
+  edgeColour: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> faces: Faces;
@@ -128,6 +133,9 @@ fn onFace(in: Out) -> vec3f {
 
 @fragment
 fn fs(in: Out) -> @location(0) vec4f {
+  // the change of the point a px across and down the screen (here, in uniform control flow)
+  let dpx = dpdx(in.world);
+  let dpy = dpdy(in.world);
   let p = onFace(in);
   let s = sampleVoxel(p);
   if (isNan(s.x)) {
@@ -135,7 +143,13 @@ fn fs(in: Out) -> @location(0) vec4f {
   }
   let t = normalized(s.x);
   let index = i32(floor(t * 255.0 + 0.5));
-  return vec4f(textureLoad(colormap, vec2i(index, 0), 0).rgb * in.light, 1.0);
+  var colour = textureLoad(colormap, vec2i(index, 0), 0).rgb * in.light;
+  if (faces.edges == 1u) {
+    let u = (in.axis + 1u) % 3u;
+    let v = (in.axis + 2u) % 3u;
+    colour = withVoxelEdges(colour, p, dpx, dpy, u, v, s.y, faces.edgeColour, faces.edgeMinPx);
+  }
+  return vec4f(colour, 1.0);
 }
 
 @fragment

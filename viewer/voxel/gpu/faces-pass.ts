@@ -1,7 +1,7 @@
 // Draws the cutaway of the voxel grid (shaders/faces.wgsl): the faces of the box the clip keeps of
 // the grid, each fragment sampling the atlas at its point as the slice does (slice-pass.ts),
-// coloured by the colormap over the range; a voxel without a value (a vessel's lumen) in
-// `LUMEN_COLOUR`, at the depth of the lumen's floor. Drawn with depth
+// coloured by the colormap over the range, the voxels' edges over it where asked; a voxel without a
+// value (a vessel's lumen) in `LUMEN_COLOUR`, at the depth of the lumen's floor. Drawn with depth
 // into the 3D view's multisampled target (`ISO_SAMPLES` samples, `ISO_DEPTH`), before the vessels'
 // tubes and lines and the flow: a face hides the tubes inside the box, the tubes in front of it
 // show, and so does what lies in a lumen, over its grey, not what lies under its floor. Its depth
@@ -9,7 +9,7 @@
 // drawn over the face it lies on. The iso-lines of another image of the store (the pressure lines,
 // `drawLines`) are drawn over the faces and the lumens, as on a slice. The pipelines are the
 // device's, made once (`warm` ahead of the first cutaway).
-import { HEADLIGHT } from '../../src/gpu/style'
+import { EDGE_MIN_PX, EDGE_STYLE, HEADLIGHT } from '../../src/gpu/style'
 import { colormaps, COLORMAP_SIZE, type ColormapName } from '../../src/gpu/colormap'
 import {
   bindGroupLayout,
@@ -22,6 +22,7 @@ import type { Box3 } from '../../src/slice/plane'
 import { ATLAS_WGSL, Atlas, type PageTable } from './atlas'
 import { ISO_DEPTH, ISO_SAMPLES } from './iso-pass'
 import { LINES_BYTES, LINES_WGSL, linesUniform, PRESSURE_LOOK, type LinesLook } from './lines-style'
+import edgesCode from './shaders/edges.wgsl?raw'
 import facesCode from './shaders/faces.wgsl?raw'
 
 export interface FacesFrame {
@@ -41,6 +42,11 @@ export interface FacesFrame {
   toEye?: [number, number, number]
   /** The eye, um: the floors of the lumens lie along its rays. */
   eye: [number, number, number]
+  /**
+   * The edges of the voxels of the level drawn over the colours (`EDGE_STYLE`'s colour, 1 device
+   * px wide), where a voxel is `EDGE_MIN_PX` device px across or more; default none.
+   */
+  edges?: boolean
 }
 
 /** The iso-lines of an image over the faces (`drawLines`): its table, levels and look. */
@@ -56,7 +62,7 @@ export interface FacesLinesFrame {
   dpr?: number
 }
 
-const UNIFORM_BYTES = 64 + 16 * 5 + 16 + 16 + 16
+const UNIFORM_BYTES = 64 + 16 * 5 + 16 + 16 + 16 + 16
 
 /**
  * The colour of a voxel without a value on the faces (a vessel's lumen, RGB 0..1): a neutral grey,
@@ -138,10 +144,12 @@ export class FacesPass {
     f.set(box.max, 20)
     u[23] = frame.toEye ? 1 : 0
     f.set(table.minUm, 24)
+    f[27] = EDGE_MIN_PX
     f.set(
       table.minUm.map((m, a) => m + (dims[a] ?? 0) * table.voxelUm),
       28,
     )
+    u[31] = frame.edges === true ? 1 : 0
     f.set(frame.toEye ?? [0, 0, 1], 32)
     f[36] = frame.range[0]
     f[37] = frame.range[1]
@@ -150,6 +158,7 @@ export class FacesPass {
     f.set(LUMEN_COLOUR, 40)
     f[43] = 1
     f.set(frame.eye, 44)
+    f.set(EDGE_STYLE.colour, 48)
     this.#device.queue.writeBuffer(this.#uniform, 0, data)
     const group0 = this.#device.createBindGroup({
       label: 'voxel faces',
@@ -250,9 +259,12 @@ function linesLayouts(device: GPUDevice): [GPUBindGroupLayout, GPUBindGroupLayou
   ]
 }
 
-/** The faces' shader module (atlas.wgsl and the lines' code prepended). */
+/** The faces' shader module (atlas.wgsl, the lines' code and the edges' prepended). */
 function facesModule(device: GPUDevice): GPUShaderModule {
-  return shaderModule(device, { label: 'voxel faces', code: ATLAS_WGSL + LINES_WGSL + facesCode })
+  return shaderModule(device, {
+    label: 'voxel faces',
+    code: ATLAS_WGSL + LINES_WGSL + edgesCode + facesCode,
+  })
 }
 
 /**

@@ -567,7 +567,8 @@ function moveTime(next: number): void {
   if (!playing.value) emit('time', timeText())
 }
 const opacity = ref(1)
-const edges = toRef(session, 'edges')
+// a voxel store's edges are its voxels' at the level drawn, off at first (session.ts)
+const edges = toRef(session, voxelSource ? 'voxelEdges' : 'edges')
 const playing = ref(false)
 // playing ends the wait for a time asked for; pausing reports the time playback stopped at
 watch(playing, (on) => {
@@ -659,6 +660,7 @@ const shownMask = computed(() => treeMask(vessels.shown.value, vesselTrees))
 function voxelLinesOf(p: PanelModel): VoxelLines {
   const flowOn = flowShown && (flines.of(p.key) === '1' || arrows.value)
   return {
+    ...(edges.value ? { edges: true } : {}),
     ...(pressureShown && plines.value && voxelPressure ? { pressure: voxelPressure.levels } : {}),
     ...(flowOn
       ? { flow: { lines: flines.of(p.key) === '1', arrows: arrows.value, arrowOpacity: aop.value } }

@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { PNG } from 'pngjs'
+import { EDGE_STYLE } from '../src/gpu/style'
 import { fixtureVoxel, flatFixture, flatValue } from '../scripts/fixture-voxel'
 import { serve, type Served } from '../scripts/serve'
 
@@ -159,6 +160,116 @@ test('pressure_lines_on_a_slice_lie_on_the_level_set', async ({ page }) => {
       if (px > 3) expect(a, `pixel ${String(x)}, ${String(y)}`).toBe(0)
     }
   for (const [level, n] of hits) expect(n, `level ${String(level)}`).toBeGreaterThan(50)
+})
+
+/**
+ * A part of the plane z = 3.5 um about its centre at `pxPerUm`, 64 x 64 px, drawn without and with
+ * the voxels' edges (grey over 0 to 64).
+ */
+async function zoomed(page: Page, pxPerUm: number): Promise<{ plain: number[]; edged: number[] }> {
+  const draw = (edges: boolean) =>
+    page.evaluate(
+      ({ pxPerUm, edges }) =>
+        window.slice.colours({
+          axis: 2,
+          positionUm: 3.5,
+          width: 64,
+          height: 64,
+          range: [0, 64],
+          log: false,
+          colormap: 'grey',
+          pxPerUm,
+          edges,
+        }),
+      { pxPerUm, edges },
+    )
+  return { plain: await draw(false), edged: await draw(true) }
+}
+
+/**
+ * Per pixel of a 64 x 64 picture (row 0 its top, as on the screen): whether `edged` has the edge
+ * colour over `plain`'s (style.ts `EDGE_STYLE`, over the value's colour), the same colour, or
+ * another.
+ */
+function edgesOf(plain: number[], edged: number[]): ('edge' | 'same' | 'other')[][] {
+  const [r, g, b, a] = EDGE_STYLE.colour
+  const edge = [r, g, b].map((c) => 255 * c * a)
+  return Array.from({ length: 64 }, (_, j) =>
+    Array.from({ length: 64 }, (_, c) => {
+      // the harness's row 0 is the picture's bottom
+      const i = 4 * ((63 - j) * 64 + c)
+      const p = [0, 1, 2].map((k) => plain[i + k] ?? 0)
+      const e = [0, 1, 2].map((k) => edged[i + k] ?? 0)
+      if (e.every((v, k) => v === p[k])) return 'same'
+      const over = p.map((v, k) => v * (1 - a) + (edge[k] ?? 0))
+      return e.every((v, k) => Math.abs(v - (over[k] ?? 0)) <= 1.5) ? 'edge' : 'other'
+    }),
+  )
+}
+
+/**
+ * The edges of `zoomed`'s picture at `period` px a voxel, its borders on the picture's px 0,
+ * `period`, ...: a line 1 px wide on every border inside it, on one of the two pixels beside it,
+ * every other pixel its value's colour (the field's at the pixel's centre, linear between voxel
+ * centres: exact).
+ */
+function expectEdges(
+  { plain, edged }: { plain: number[]; edged: number[] },
+  period: number,
+  pxPerUm: number,
+): void {
+  const kind = edgesOf(plain, edged)
+  const near = (k: number) => k % period === 0 || k % period === period - 1
+  for (let j = 0; j < 64; j++)
+    for (let c = 0; c < 64; c++) {
+      const at = `pixel ${String(c)}, ${String(j)}`
+      expect(kind[j]?.[c], at).not.toBe('other')
+      if (!near(c) && !near(j)) {
+        expect(kind[j]?.[c], at).toBe('same')
+        // the plane's point of the pixel's centre: 8 um x 8 um about (64, 32), y downwards
+        const x = 64 + (c + 0.5 - 32) / pxPerUm
+        const y = 32 + (j + 0.5 - 32) / pxPerUm
+        const grey = Math.round((255 * linear([x, y, 3.5])) / 64)
+        const i = 4 * ((63 - j) * 64 + c)
+        expect(Math.abs((edged[i] ?? 0) - grey), at).toBeLessThanOrEqual(1)
+      }
+    }
+  // across a row and down a column in the middle of the voxels: one pixel of each inner border
+  for (let m = period / 2; m < 64; m += period)
+    for (let k = period; k < 64; k += period) {
+      const across = [kind[m]?.[k - 1], kind[m]?.[k]].filter((x) => x === 'edge')
+      const down = [kind[k - 1]?.[m], kind[k]?.[m]].filter((x) => x === 'edge')
+      expect(across, `border x ${String(k)} in row ${String(m)}`).toHaveLength(1)
+      expect(down, `border y ${String(k)} in column ${String(m)}`).toHaveLength(1)
+    }
+}
+
+test('voxel_edges_are_drawn_at_the_level_drawn', async ({ page }) => {
+  await open(page)
+  // level 1 alone: its voxels of 2 um, 16 px at 8 px per um, their edges every 16 px
+  await page.evaluate(() => window.slice.upload(1, [0, 0, 0]))
+  expectEdges(await zoomed(page, 8), 16, 8)
+  // level 0 drawn: the 1 um grid at 8 px a voxel, its edges every 8 px
+  await page.evaluate(() => window.slice.upload(0, [0, 0, 0]))
+  await page.evaluate(() => window.slice.upload(0, [1, 0, 0]))
+  expectEdges(await zoomed(page, 8), 8, 8)
+})
+
+test('voxel_edges_are_hidden_below_4_px', async ({ page }) => {
+  await open(page)
+  // level 1 alone at 2.5 px per um: its voxels 5 px across, edged
+  await page.evaluate(() => window.slice.upload(1, [0, 0, 0]))
+  const five = await zoomed(page, 2.5)
+  const coarse = edgesOf(five.plain, five.edged)
+  expect(coarse.flat().filter((k) => k === 'edge').length).toBeGreaterThan(64)
+  expect(coarse.flat().filter((k) => k === 'other')).toHaveLength(0)
+  // level 0 drawn at 2 and 3 px a voxel: no edge
+  await page.evaluate(() => window.slice.upload(0, [0, 0, 0]))
+  await page.evaluate(() => window.slice.upload(0, [1, 0, 0]))
+  for (const pxPerUm of [2, 3, 2.5]) {
+    const { plain, edged } = await zoomed(page, pxPerUm)
+    expect(edged, `${String(pxPerUm)} px a voxel`).toEqual(plain)
+  }
 })
 
 // A flat store, as the voxel engine writes for a 2D lobule (scripts/fixture-voxel.ts, flatFixture:

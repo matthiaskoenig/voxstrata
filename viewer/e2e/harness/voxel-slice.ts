@@ -1,8 +1,8 @@
 // The page of the slices' end-to-end test (e2e/voxel-slice.spec.ts): an atlas with one page table
 // on a grid of 128 x 64 x 8 voxels of 1 um (two levels), bricks filled from a field of the position,
 // and a slice pass (voxel/gpu/slice-pass.ts) drawing a plane face on into an offscreen target, as
-// the viewer draws it (the FEM viewer's picture: y downwards across z, z upwards across x and y),
-// read back.
+// the viewer draws it (the FEM viewer's picture: y downwards across z, z upwards across x and y;
+// the whole plane, or a part of it zoomed in, with the voxels' edges or without), read back.
 import { acquireDevice } from '../../src/gpu/device'
 import type { ColormapName } from '../../src/gpu/colormap'
 import { Atlas, PageTable } from '../../voxel/gpu/atlas'
@@ -28,7 +28,11 @@ export interface SliceHarness {
     height: number
     finest: number
   }): Promise<{ values: number[]; levels: number[] }>
-  /** The plane drawn in colour mode: RGBA bytes per pixel (row 0 at the picture's bottom). */
+  /**
+   * The plane drawn in colour mode: RGBA bytes per pixel (row 0 at the picture's bottom); the
+   * whole plane, or at `pxPerUm` its part around the plane's centre; with the voxels' edges where
+   * `edges`.
+   */
   colours(view: {
     axis: 0 | 1 | 2
     positionUm: number
@@ -37,6 +41,8 @@ export interface SliceHarness {
     range: [number, number]
     log: boolean
     colormap: ColormapName
+    pxPerUm?: number
+    edges?: boolean
   }): Promise<number[]>
   /** Only the iso-lines of `levels` of the field, drawn over a clear picture: alpha per pixel. */
   lines(view: {
@@ -66,12 +72,18 @@ const fields = {
 
 /**
  * The view-projection of the plane normal to `axis` filling a target of `width` px across its u:
- * the whole plane, its picture as the viewer's.
+ * the whole plane, its picture as the viewer's; at `pxPerUm` (none: the whole plane's) about the
+ * plane's centre.
  */
-function wholePlane(axis: 0 | 1 | 2, width: number, height: number): Float32Array {
+function wholePlane(
+  axis: 0 | 1 | 2,
+  width: number,
+  height: number,
+  pxPerUm?: number,
+): Float32Array {
   const [u, v] = planeAxes(axis)
   const centre = toPicture([(DIMS[u] ?? 0) / 2, (DIMS[v] ?? 0) / 2], axis)
-  return orthoForCamera(axis, centre, width / (DIMS[u] ?? 1), width, height)
+  return orthoForCamera(axis, centre, pxPerUm ?? width / (DIMS[u] ?? 1), width, height)
 }
 
 /** Draws into an offscreen texture of `format`, reads its rows back, the picture's bottom first. */
@@ -181,7 +193,7 @@ window.slice = {
     if (!device || !atlas || !table) throw new Error('init first')
     const shown = table
     const pass = new SlicePass(device, atlas, 'rgba8unorm', 'colour')
-    const viewProj = wholePlane(view.axis, view.width, view.height)
+    const viewProj = wholePlane(view.axis, view.width, view.height, view.pxPerUm)
     const bytes = await draw('rgba8unorm', view.width, view.height, 4, (p) => {
       pass.draw(p, {
         table: shown,
@@ -192,6 +204,7 @@ window.slice = {
         range: view.range,
         log: view.log,
         colormap: view.colormap,
+        edges: view.edges === true,
       })
     })
     return [...new Uint8Array(bytes)]

@@ -1,7 +1,8 @@
 // A slice of the voxel grid: an axis-aligned plane over the grid's extent, each fragment sampling
 // the atlas (atlas.wgsl, prepended) at its position. Value mode writes the value and the level
-// drawn (r, g); colour mode maps the value through the range (linear or log) to the colormap, NaN to
-// the background colour.
+// drawn (r, g); colour mode maps the value through the range (linear or log) to the colormap, NaN
+// to the background colour, with the edges of the voxels of the level drawn where `edges`
+// (`withVoxelEdges`, edges.wgsl, prepended).
 
 struct Slice {
   viewProj: mat4x4f,
@@ -13,6 +14,10 @@ struct Slice {
   logMode: u32,
   valueMode: u32,
   nanColour: vec4f,
+  // the voxels' edges: their colour (RGBA), drawn (1) or not, a voxel's least width, device px
+  edgeColour: vec4f,
+  edges: u32,
+  edgeMinPx: f32,
 }
 
 @group(0) @binding(0) var<uniform> slice: Slice;
@@ -59,8 +64,18 @@ fn normalized(v: f32) -> f32 {
   return clamp((v - lo) / (hi - lo), 0.0, 1.0);
 }
 
+// The plane's two axes, after its normal.
+fn inPlane() -> vec2u {
+  if (slice.axis == 0u) { return vec2u(1u, 2u); }
+  if (slice.axis == 1u) { return vec2u(0u, 2u); }
+  return vec2u(0u, 1u);
+}
+
 @fragment
 fn fs(in: Out) -> @location(0) vec4f {
+  // the change of the point a px across and down the screen (here, in uniform control flow)
+  let dpx = dpdx(in.world);
+  let dpy = dpdy(in.world);
   // the position along the plane's normal is exactly the plane's (no interpolation error there)
   var p = in.world;
   if (slice.axis == 0u) { p.x = slice.position; }
@@ -75,7 +90,14 @@ fn fs(in: Out) -> @location(0) vec4f {
   }
   let t = normalized(s.x);
   let index = i32(floor(t * 255.0 + 0.5));
-  return vec4f(textureLoad(colormap, vec2i(index, 0), 0).rgb, 1.0);
+  var colour = textureLoad(colormap, vec2i(index, 0), 0).rgb;
+  if (slice.edges == 1u) {
+    let uv = inPlane();
+    colour = withVoxelEdges(
+      colour, p, dpx, dpy, uv.x, uv.y, s.y, slice.edgeColour, slice.edgeMinPx,
+    );
+  }
+  return vec4f(colour, 1.0);
 }
 
 // The iso-lines of an image on the slice (pressure lines): drawn in a pass of their own over the

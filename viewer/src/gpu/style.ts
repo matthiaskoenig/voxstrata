@@ -1,11 +1,18 @@
-// The look of the line layers: the mesh edges, and the outline colours of the tags; the light and
-// the walls' tint of the 3D view. Apart from the renderers (no shaders here), so that the legend
-// and the tests can use them.
+// The look of the line layers: the mesh edges (and the voxels'), and the outline colours of the
+// tags; the light and the walls' tint of the 3D view. Apart from the renderers (no shaders here),
+// so that the legend and the tests can use them.
 import type { Mesh } from '../source/types'
 import type { LineStyle } from './line-pass'
 
 /** The mesh edges: a thin dark line, faded out where the triangles get small on screen. */
 export const EDGE_STYLE: LineStyle = { colour: [0, 0, 0, 0.3], width: 1, extend: 0, fade: [3, 6] }
+
+/**
+ * The least width of a voxel on the screen, device px, whose edges a voxel store's slice and cut
+ * faces draw (in `EDGE_STYLE`'s colour, 1 device px wide): a grid finer than that would hide the
+ * values under it.
+ */
+export const EDGE_MIN_PX = 4
 
 /**
  * The edges of a slice of tetrahedra: those of the mesh edges, faded out also where their cuts

@@ -248,10 +248,16 @@ output times only) draws nothing of it and says so, "Not written at this time." 
 holds only in part also says the level it is drawn from ("Drawn from level 0 where the budget holds
 it, from coarser levels elsewhere.").
 
-The **Lines** bar of a voxel store with its `pressure` offers **Pressure lines**, the iso-lines of
-the store's `pressure` on the 2D slice and on the cutaway's faces at about twelve round values of
-its range, white over a soft dark halo (their step in the legend, as a mesh's); one with the
-velocity's `velocity_x`, `velocity_y` and `velocity_z` **Flow arrows** on the slice with their
+The **Lines** bar of a voxel store offers **Edges** (off at first, apart from a mesh's edges): the
+borders of the voxels of the level drawn, 1 device px wide in the mesh edges' colour, on the 2D
+slice and on the cutaway's faces. Where the voxels of that level are under 4 device px across on the
+screen (as a large store fitted, whose level is chosen at about a voxel a px), there are none, and
+the notes over the panels say so: `Voxel edges hidden: voxels under 4 px at level 2.` They show
+zoomed in to 4 px a voxel of the finest level or more (a coarser level which stands in for one still
+loading draws its own, wider grid). With its `pressure` the bar offers **Pressure lines**, the
+iso-lines of the store's `pressure` on the 2D slice and on the cutaway's faces at about twelve round
+values of its range, white over a soft dark halo (their step in the legend, as a mesh's); one with
+the velocity's `velocity_x`, `velocity_y` and `velocity_z` **Flow arrows** on the slice with their
 opacity (**Arrows**), and **Flow lines** per panel (a box each, named by its variable where there
 are several): lines of the tissue's Darcy velocity traced from 16 x 16 seeds on the slice's plane,
 in the 2D slice and in the 3D view, both coloured by the speed as a mesh's arrows (magma from 0.4,
@@ -265,8 +271,8 @@ opacity, **Vessels**; no whole trees: they are cut by the grid's box), and per p
 them: as **Tubes** of their radii or as **Lines**, coloured **By lumen** (the lumen concentration of
 the panel's field, by its colour range; a piece without a value by its tree) or **By tree**.
 See-through tubes (an opacity below 1) blend their nearest layer over the picture, as a mesh's do.
-The lumen values are read and decoded by the bricks' workers, off the page's thread. Edges and tags
-of a voxel store come to that shell in turn; until then the voxel page below has them.
+The lumen values are read and decoded by the bricks' workers, off the page's thread. The tags of a
+voxel store come to that shell in turn; until then the voxel page below has them.
 
 [The voxel viewer](viewer/voxel/index.html) (`viewer/voxel/`, its page `viewer/voxel.html`, the
 element `<voxstrata-voxel-viewer>`) shows the `result/5` stores of the voxel engine
@@ -623,10 +629,10 @@ store's `result.zarr` without a server.
   the high end (`log over 3 decades`). The sample is the image's coarsest level at the last time
   written, so the same whatever time the session opened at; a store being written takes it again
   at its newest time.
-- **The session**: looping, the edges and each variable's colormap, range mode and scale (log or
-  linear, once switched) stay as they were set when another store opens or another live run
-  starts (a fixed range starts again from the new store's first frame: its values were those of
-  the other store's).
+- **The session**: looping, the edges (a mesh's and a voxel store's apart) and each variable's
+  colormap, range mode and scale (log or linear, once switched) stay as they were set when another
+  store opens or another live run starts (a fixed range starts again from the new store's first
+  frame: its values were those of the other store's).
 - **Lines**: the edges of the mesh (on at first) and the outlines of the edge tags (the portal
   and central veins of a lobule), each a toggle; with a perfusion, the **Pressure lines** and the
   **Flow arrows**, and the **Arrows opacity** beside them

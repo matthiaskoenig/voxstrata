@@ -8,11 +8,13 @@ import type { ColormapName } from '../../src/gpu/colormap'
 import {
   defaultOrbit,
   eye,
+  FOV_Y,
   projMatrix,
   viewMatrix,
   type Orbit,
   type Vec3,
 } from '../../src/gpu3d/orbit'
+import { EDGE_MIN_PX } from '../../src/gpu/style'
 import { View, type Camera } from '../../src/gpu/view'
 import { fromPicture, planeBounds, type Box3 } from '../../src/slice/plane'
 import { isFolder } from '../../src/source/location'
@@ -89,6 +91,12 @@ export interface PanelView {
    * on the cutaway's faces.
    */
   lines?: { image: string; levels: number[] }
+  /**
+   * The edges of the voxels of the level drawn on a slice and on the cutaway's faces (style.ts
+   * `EDGE_STYLE`'s colour, 1 device px wide), where a voxel is `EDGE_MIN_PX` device px across or
+   * more; where none is, none, said (`edgeNote`).
+   */
+  edges?: boolean
   /** The iso view's levels of the image. */
   iso?: { levels: number[] }
   /**
@@ -290,6 +298,8 @@ interface PanelGpu {
   isoNote: string
   /** Why the panel's view draws nothing of its store (`flatNote`), or ''. */
   flatNote: string
+  /** Why the panel's view draws no voxel edges though asked to (`edgeNote`), or ''. */
+  edgeNote: string
   /** What of the flow and the lines the atlas holds only in part (`#order`), or ''. */
   overlayNote: string
   /**
@@ -407,6 +417,18 @@ export function flatNote(v: Pick<PanelView, 'view' | 'axis'>, meta: VoxelMeta | 
   }
   const what = v.view === 'iso' ? 'iso-surfaces need' : 'the volume view needs'
   return `${what} more than one layer, and this store is one voxel thick along ${along}: the slice view shows it`
+}
+
+/**
+ * Why panel view `v` draws no voxel edges though asked to (`edges`, on a slice or the cutaway's
+ * faces): the voxels of the level it draws, `level`, are `px` device px across at the largest on
+ * its canvas, under `EDGE_MIN_PX`; '' where it draws them (or is not asked to).
+ */
+export function edgeNote(v: Pick<PanelView, 'view' | 'edges'>, level: number, px: number): string {
+  if (v.edges !== true || (v.view !== 'slice' && v.view !== 'faces') || px >= EDGE_MIN_PX) {
+    return ''
+  }
+  return `voxel edges hidden: voxels under ${String(EDGE_MIN_PX)} px at level ${String(level)}`
 }
 
 /** The images panel view `v` draws over its own: the flow's velocity, the lines' image. */
@@ -772,6 +794,7 @@ export class VoxelEngine {
       isoShown: false,
       isoNote: '',
       flatNote: '',
+      edgeNote: '',
       overlayNote: '',
       restCut: 0,
       flowKey: '',
@@ -1720,6 +1743,9 @@ export class VoxelEngine {
     this.#release(p, view)
     p.drawn = { pieces: 0, tubes: 0, resolved: false }
     p.flatNote = flatNote(view, this.stores[view.store]?.meta)
+    p.edgeNote = view.edges
+      ? edgeNote(view, finest, this.#largestVoxel(view, finest, p.canvas))
+      : ''
     if (p.flatNote !== '') {
       // a volume or iso-surfaces of one layer would show a faint sheet: nothing (the panel says
       // why)
@@ -1855,6 +1881,7 @@ export class VoxelEngine {
           range: view.range,
           log: view.log,
           colormap: view.colormap,
+          edges: view.edges === true,
         })
         const lines = view.lines
         const linesTable = lines && this.table(view.store, lines.image, view.time)
@@ -2019,11 +2046,13 @@ export class VoxelEngine {
 
   /**
    * What panel `id`'s layers have to say: why it draws nothing of a flat store (`flatNote`), a cut
-   * iso-surface, a flow or lines held in part.
+   * iso-surface, why it draws no voxel edges (`edgeNote`), a flow or lines held in part.
    */
   notesOf(id: number): string[] {
     const p = this.#panels.get(id)
-    return [p?.flatNote ?? '', p?.isoNote ?? '', p?.overlayNote ?? ''].filter((n) => n !== '')
+    return [p?.flatNote ?? '', p?.isoNote ?? '', p?.edgeNote ?? '', p?.overlayNote ?? ''].filter(
+      (n) => n !== '',
+    )
   }
 
   /** `notesOf`, in one clause. */
@@ -2165,6 +2194,7 @@ export class VoxelEngine {
           colormap: view.colormap,
           toEye,
           eye: e,
+          edges: view.edges === true,
         })
         // the pressure lines over the faces and the lumens
         const lines = view.lines
@@ -2232,6 +2262,37 @@ export class VoxelEngine {
   }
 
   /** What a 3D view of `view` keeps of the grid (um): its box, cut by the cutaway's. */
+  /**
+   * The width of a voxel of `level` of `view`'s image on `canvas` at the largest, device px: on a
+   * slice its width; in 3D that of one facing the eye at the nearest point of the box drawn
+   * (`#keptBox`; the eye within it: infinite).
+   */
+  #largestVoxel(view: PanelView, level: number, canvas: { width: number; height: number }): number {
+    const store = this.stores[view.store]
+    if (!store) return 0
+    const um = store.meta.grid.voxelUm * 2 ** level
+    const { width, height } = canvas
+    if (view.view === 'slice') {
+      return um / this.sliceZoom(store.meta, view.axis, view.camera, width, height).umPerPixel
+    }
+    const o = this.#orbitOf(store.meta, view, width, height)
+    const e = eye(o)
+    const forward = [0, 1, 2].map((a) => (o.target[a as 0] - e[a as 0]) / o.distance) as Vec3
+    const { min, max } = this.#keptBox(view)
+    let nearest = Infinity
+    for (let k = 0; k < 8; k++) {
+      const corner = [0, 1, 2].map((a) => ((k >> a) & 1 ? max[a as 0] : min[a as 0])) as Vec3
+      const depth = [0, 1, 2].reduce(
+        (d, a) => d + (corner[a as 0] - e[a as 0]) * forward[a as 0],
+        0,
+      )
+      nearest = Math.min(nearest, depth)
+    }
+    if (nearest <= 0) return Infinity
+    // px per um at depth 1 along the view: the projection's
+    return (um * height) / (2 * Math.tan(FOV_Y / 2) * nearest)
+  }
+
   #keptBox(view: PanelView): Box3 {
     const store = this.stores[view.store]
     const grid: Box3 = store ? gridBox(store.meta) : { min: [0, 0, 0], max: [0, 0, 0] }

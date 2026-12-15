@@ -1,9 +1,12 @@
 // Draws a slice of the voxel grid (shaders/slice.wgsl): an axis-aligned plane through the atlas,
-// in colour (the colormap over the range) or as values (the value and the level drawn, for the
-// tests; the probe reads the bricks on the host, voxel/bricks/host-cache.ts).
+// in colour (the colormap over the range, the voxels' edges over it where asked) or as values (the
+// value and the level drawn, for the tests; the probe reads the bricks on the host,
+// voxel/bricks/host-cache.ts).
 import { colormaps, COLORMAP_SIZE, type ColormapName } from '../../src/gpu/colormap'
+import { EDGE_MIN_PX, EDGE_STYLE } from '../../src/gpu/style'
 import { ATLAS_WGSL, Atlas, type PageTable } from './atlas'
 import { LINES_BYTES, LINES_WGSL, linesUniform, PRESSURE_LOOK, type LinesLook } from './lines-style'
+import edgesCode from './shaders/edges.wgsl?raw'
 import sliceCode from './shaders/slice.wgsl?raw'
 
 export interface SliceFrame {
@@ -19,9 +22,14 @@ export interface SliceFrame {
   colormap: ColormapName
   /** The colour of NaN (no data), RGBA 0..1; default transparent. */
   nanColour?: [number, number, number, number]
+  /**
+   * The edges of the voxels of the level drawn over the colours (`EDGE_STYLE`'s colour, 1 device
+   * px wide), where a voxel is `EDGE_MIN_PX` device px across or more; default none.
+   */
+  edges?: boolean
 }
 
-const UNIFORM_BYTES = 64 + 16 + 16 + 16 + 16
+const UNIFORM_BYTES = 64 + 16 + 16 + 16 + 16 + 16 + 16
 
 /** The iso-lines of an image on a slice: its table, the levels, the colour and width. */
 export interface LinesFrame {
@@ -59,7 +67,7 @@ export class SlicePass {
     this.#value = mode === 'value'
     const module = device.createShaderModule({
       label: 'voxel slice',
-      code: ATLAS_WGSL + LINES_WGSL + sliceCode,
+      code: ATLAS_WGSL + LINES_WGSL + edgesCode + sliceCode,
     })
     this.#module = module
     this.#format = format
@@ -106,7 +114,7 @@ export class SlicePass {
   /** The plane's uniform of `frame` (value mode as the pass's). */
   #planeData(
     frame: Pick<SliceFrame, 'table' | 'axis' | 'positionUm' | 'viewProj'> &
-      Partial<Pick<SliceFrame, 'range' | 'log' | 'nanColour'>>,
+      Partial<Pick<SliceFrame, 'range' | 'log' | 'nanColour' | 'edges'>>,
   ): ArrayBuffer {
     const { table } = frame
     const dims = table.levels[0]?.dims ?? [1, 1, 1]
@@ -126,6 +134,9 @@ export class SlicePass {
     u[26] = frame.log ? 1 : 0
     u[27] = this.#value ? 1 : 0
     f.set(frame.nanColour ?? [0, 0, 0, 0], 28)
+    f.set(EDGE_STYLE.colour, 32)
+    u[36] = frame.edges === true && !this.#value ? 1 : 0
+    f[37] = EDGE_MIN_PX
     return data
   }
 
