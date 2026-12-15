@@ -271,7 +271,7 @@ let cutTable: PageTable | undefined
 /** The range the cutaway and its slice are coloured over: the linear field's on the grid. */
 const CUT_RANGE: [number, number] = [1, 89]
 
-function cutGrid(gpu: GPUDevice, shownAtlas: Atlas): PageTable {
+async function cutGrid(gpu: GPUDevice, shownAtlas: Atlas): Promise<PageTable> {
   if (cutTable) return cutTable
   const made = new PageTable(gpu, 'cutaway', [{ dims: CUT }], [0, 0, 0], 1)
   for (const bx of [0, 1]) {
@@ -281,7 +281,8 @@ function cutGrid(gpu: GPUDevice, shownAtlas: Atlas): PageTable {
         for (let x = 0; x < 64; x++) {
           data[(z * 64 + y) * 64 + x] = fields.linear([bx * 64 + x + 0.5, y + 0.5, z + 0.5])
         }
-    shownAtlas.upload(made, 0, [bx, 0, 0], data, 0)
+    // put as the engine puts a brick: through a staging buffer, flushed to its slot
+    if (!(await put(shownAtlas, made, 0, [bx, 0, 0], data))) throw new Error('the atlas is full')
   }
   cutTable = made
   return made
@@ -548,7 +549,7 @@ window.voxelVolume = {
   async faces({ cut, side, view }) {
     if (!device || !atlas) throw new Error('init first')
     const gpu = device
-    const shown = cutGrid(gpu, atlas)
+    const shown = await cutGrid(gpu, atlas)
     const box: Box3 =
       side === 'below'
         ? { min: [0, 0, 0], max: [CUT[0], CUT[1], cut] }
@@ -602,7 +603,7 @@ window.voxelVolume = {
   },
   async facesSlice(z) {
     if (!device || !atlas) throw new Error('init first')
-    const shown = cutGrid(device, atlas)
+    const shown = await cutGrid(device, atlas)
     const pass = new SlicePass(device, atlas, 'rgba8unorm', 'colour')
     const viewProj = orthoForPlane(2, [0, 0, 0], CUT, 1)
     const bytes = await draw('rgba8unorm', 4, (p) => {
