@@ -599,11 +599,13 @@ class VoxelSimulation {
   #instance;
   #handle;
   #pool;
+  #groupedCells;
 
-  constructor(instance, handle, pool) {
+  constructor(instance, handle, pool, groupedCells) {
     this.#instance = instance;
     this.#handle = handle;
     this.#pool = pool;
+    this.#groupedCells = groupedCells;
   }
 
   #live() {
@@ -614,6 +616,15 @@ class VoxelSimulation {
 
   #array(name) {
     return new Float64Array(this.#live().array(this.#handle, name));
+  }
+
+  get memoryBytes() {
+    return this.#live().memory.buffer.byteLength;
+  }
+
+  get groupedCells() {
+    this.#live();
+    return this.#groupedCells;
   }
 
   get times() {
@@ -733,6 +744,8 @@ async function create(options, maximumPages, cells, held, Run) {
 
   const wasi = new Wasi();
   let bound = null;
+  // The voxel engine initializes one kernel point per group of equivalent cells.
+  let groupedCells = 0;
   /** The advance of the pool once it is attached. */
   let pooled = null;
   const kernelCall = (name) => {
@@ -743,7 +756,10 @@ async function create(options, maximumPages, cells, held, Run) {
     env: { memory: wasmMemory },
     wasi_snapshot_preview1: wasi.imports,
     voxstrata_kernel: {
-      init: (n, parameters, state) => kernelCall("init")(n, parameters, state),
+      init: (n, parameters, state) => {
+        groupedCells = n;
+        return kernelCall("init")(n, parameters, state);
+      },
       advance: (n, state, parameters, control, counts, context, scratch) =>
         pooled
           ? pooled(n, state, parameters, control, counts, context, scratch)
@@ -782,5 +798,5 @@ async function create(options, maximumPages, cells, held, Run) {
   const handle = instance.call("voxstrata_create", ptr, bytes.length);
   instance.release(ptr, bytes.length);
   if (handle < 0) throw new Error(instance.error());
-  return new Run(instance, handle, held);
+  return new Run(instance, handle, held, groupedCells);
 }

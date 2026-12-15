@@ -4,7 +4,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { createVoxelSimulation } from "../voxstrata.mjs";
+import { nodeSpawn } from "./node-worker.mjs";
+import { createKernelPool, createVoxelSimulation } from "../voxstrata.mjs";
 import { ROOT, readJson } from "./artifacts.mjs";
 
 async function inputs() {
@@ -113,4 +114,37 @@ test("zero pressure drop gives pure diffusion and invalid voxel studies fail ear
   study.cells.parameters.pop();
   study.voxel.initial_states[0].id = "kg_tumor";
   await assert.rejects(createVoxelSimulation(options), /dimensionless parameter/);
+});
+
+
+test("pooled voxel cells match one thread bit for bit within the WASM cap", async () => {
+  const options = await inputs();
+  const memory = { maximumPages: 1024 };
+  const pool = await createKernelPool({ workers: 1, minPoints: 1, chunk: 1, spawn: nodeSpawn() });
+  let local, parallel;
+  try {
+    local = await createVoxelSimulation({ ...options, memory });
+    parallel = await createVoxelSimulation({ ...options, memory, pool });
+    // The rotated seed spans x = 3..6, with a second group on each such plane.
+    assert.equal(parallel.groupedCells, 14);
+    while (local.step() !== null) {
+      assert.notEqual(parallel.step(), null);
+      assert.equal(parallel.time, local.time);
+      for (const id of options.study.voxel.cell_outputs) {
+        assert.deepEqual(parallel.cellValues(id), local.cellValues(id));
+      }
+      assert.deepEqual(parallel.field("lenvatinib"), local.field("lenvatinib"));
+      assert.ok(parallel.memoryBytes > 0 && parallel.memoryBytes <= memory.maximumPages * 65536);
+    }
+    assert.equal(parallel.step(), null);
+    const stats = pool.stats();
+    assert.ok(stats.pooled > 0);
+    assert.equal(stats.local, 0);
+    assert.equal(stats.points, stats.pooled * parallel.groupedCells);
+  } finally {
+    local?.free();
+    parallel?.free();
+    pool.terminate();
+  }
+  await assert.rejects(createVoxelSimulation({ ...options, memory: { maximumPages: 1 } }), /maximumPages/);
 });

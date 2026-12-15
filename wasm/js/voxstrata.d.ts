@@ -378,6 +378,10 @@ export function createSimulation(options: CreateOptions): Promise<Simulation>;
  * Darcy channel. Give two pressure faces (equal for diffusion alone), at most
  * 30 voxels per axis. All volume arrays are copies with x varying fastest. */
 export interface VoxelSimulation {
+  /** Bytes of the main simulation's linear memory. Excludes compiler and pool workers. */
+  readonly memoryBytes: number;
+  /** Number of distinct SBML points for this grid and these initial profiles. */
+  readonly groupedCells: number;
   readonly times: Float64Array;
   /** Current time in seconds. */
   readonly time: number;
