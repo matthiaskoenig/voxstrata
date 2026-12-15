@@ -500,6 +500,56 @@ test('cut_face_edges_are_antialiased', async ({ page }) => {
   expect(rows).toBeGreaterThanOrEqual(15)
 })
 
+test('cut_face_edges_against_a_lumen_carry_one_pixel_of_ink_at_every_phase', async ({ page }) => {
+  // the cut face z = 45 of the grid with no value from x = 62 to 64 um (its lumen, grey), seen
+  // from above at zooms which put the lumen's two borders at different phases of the pixels: the
+  // ink of each border's line, all on the side with values, adds up to one pixel's at each zoom,
+  // not between a half and one as the pixels over the border fall in the lumen or not
+  await open(page, 'linear')
+  for (const pxPerUm of [6.3, 6.5, 6.7, 7.1]) {
+    const draw = (edges: boolean) =>
+      page.evaluate(
+        ({ pxPerUm, edges }) =>
+          window.voxelVolume.faces({
+            cut: 45,
+            side: 'below',
+            view: 'above',
+            pxPerUm,
+            edges,
+            holed: true,
+          }),
+        { pxPerUm, edges },
+      )
+    const [plain, edged] = [await draw(false), await draw(true)]
+    const x0 = 64 - 64 / pxPerUm
+    const y0 = 32 - 32 / pxPerUm
+    const ink = (c: number, j: number) => {
+      const i = 4 * (j * 128 + c)
+      const shares = [0, 1, 2]
+        .filter((k) => (plain[i + k] ?? 0) > 40)
+        .map((k) => 1 - (edged[i + k] ?? 0) / (plain[i + k] ?? 1))
+      // a pixel drawn in none (the page through the lumen's grey, a dark colour): no ink
+      if (shares.length === 0) return 0
+      return shares.reduce((a, b) => a + b, 0) / shares.length / EDGE_STYLE.colour[3]
+    }
+    let rows = 0
+    for (let j = 0; j < 64; j++) {
+      const y = y0 + (j + 0.5) / pxPerUm
+      if (Math.abs(y - Math.round(y)) * pxPerUm < 2.5) continue
+      rows++
+      for (const x of [62, 64]) {
+        const b = (x - x0) * pxPerUm
+        const about = [-3, -2, -1, 0, 1, 2].map((d) => Math.floor(b) + d)
+        const shares = about.map((c) => ink(c, j))
+        const sum = shares.reduce((a, s) => a + s, 0)
+        const where = `${String(pxPerUm)} px per um, border x ${String(x)} in row ${String(j)}: ${shares.map((s) => s.toFixed(2)).join(' ')}`
+        expect(Math.abs(sum - 1), where).toBeLessThan(0.15)
+      }
+    }
+    expect(rows).toBeGreaterThanOrEqual(10)
+  }
+})
+
 test('the_kept_side_follows_side', async ({ page }) => {
   // seen from the side (a row per um of z): the side above z = 45 kept shows its faces from z = 45
   // up, nothing below; the side below the opposite

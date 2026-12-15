@@ -94,7 +94,7 @@ fn fs(in: Out) -> @location(0) vec4f {
   if (slice.edges == 1u) {
     let uv = inPlane();
     colour = withVoxelEdges(
-      colour, p, dpx, dpy, uv.x, uv.y, s.y, slice.edgeColour, slice.edgeMinPx, false,
+      colour, p, dpx, dpy, uv.x, uv.y, s.y, slice.edgeColour, slice.edgeMinPx, false, false,
     );
   }
   return vec4f(colour, 1.0);

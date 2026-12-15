@@ -333,6 +333,45 @@ test.beforeAll(async () => {
       ),
     },
   })
+  // a shaft: a grid 64 x 64 voxels wide and 640 deep, ged without a value from z = 400 to 6000 um
+  // over all of it (its chunks there not written), tissue below and above; in the shaft, 5300 um
+  // under a cut at z = 5900 um (530 voxels, past the most cells a lumen's floor is looked for in),
+  // a thin vessel of tree A at z = 600 um
+  const shaft = fixture([64, 64, 640])
+  const hollowAt = (um: number) => um >= 400 && um < 6000
+  await fixtureVoxel(join(dir, 'shaft.zarr'), {
+    ...shaft,
+    times: [0],
+    totals: {
+      time: [0],
+      series: { 'ged.amount.blood': [0] },
+      units: { 'ged.amount.blood': 'mM um^3' },
+    },
+    fields: shaft.fields.map((f) =>
+      f.name === 'ged'
+        ? {
+            ...f,
+            value: (level: number, t: number, x: number, y: number, z: number) =>
+              hollowAt((z + 0.5) * VOXEL_UM * 2 ** level) ? NaN : value(level, t, x, y, z),
+            chunk: (level: number, _t: number, _cx: number, _cy: number, cz: number) => {
+              const edge = 64 * VOXEL_UM * 2 ** level
+              return !(hollowAt(cz * edge) && hollowAt((cz + 1) * edge - 1))
+            },
+          }
+        : { ...f, chunk: () => false },
+    ),
+    properties: [],
+    vessels: {
+      start: [0, 320, 600],
+      end: [640, 320, 600],
+      radius: [2],
+      tree: [0],
+      trees: ['A', 'P', 'V', 'B'],
+      values: Object.fromEntries(
+        ['ged', 'ged_bile', 'cells.ged', 'mri'].map((name) => [name, () => 1e9]),
+      ),
+    },
+  })
   // the same vessels over a field the store holds no chunk of: nothing but the tubes
   const empty = fixture(small)
   await fixtureVoxel(join(dir, 'tubes-only.zarr'), {
@@ -1974,6 +2013,31 @@ test('a_cut_on_a_voxel_border_shows_no_tissue_through_its_lumen', async ({ page 
   }
   expect(grey, 'the lumen above the cut').toBeGreaterThan(1000)
   expect(red, "tree A's line under the cut").toBe(0)
+})
+
+test('a_lumen_deeper_than_the_march_shows_what_lies_in_it', async ({ page }) => {
+  // shaft.zarr cut at z = 5900 um, seen from above, its vessels as lines by tree: the lumen's floor
+  // lies 5500 um down, past 256 voxels, found across the chunks the store does not hold in a step
+  // each; tree A's line 5300 um down in the lumen shows over its grey (cut short at 256 voxels,
+  // the floor would hide it)
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}shaft.zarr`)}&budget=64&time=0&slice=z:5900` +
+      '&view=3d&mode=cutaway&cam=320,320,5900,-90,89.4,1500&vstyle=lines&vcolour=tree',
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await expect.poll(async () => (await engineStats(page))?.vessels, { timeout: 30_000 }).toBe(1)
+  await settled(page, 'field:ged@0')
+  await page.waitForTimeout(300)
+  const png = await shot(page)
+  let grey = 0
+  let red = 0
+  for (let i = 0; i < png.width * png.height; i++) {
+    const p = [png.data[4 * i] ?? 0, png.data[4 * i + 1] ?? 0, png.data[4 * i + 2] ?? 0]
+    if (colourGap(p, [128, 128, 128]) <= 3) grey++
+    if ((p[0] ?? 0) - Math.max(p[1] ?? 0, p[2] ?? 0) > 20) red++
+  }
+  expect(grey, 'the lumen').toBeGreaterThan(10_000)
+  expect(red, "tree A's line in the lumen").toBeGreaterThan(20)
 })
 
 test('removing_a_panel_while_its_iso_surfaces_build_reads_nothing_given_back', async ({ page }) => {
