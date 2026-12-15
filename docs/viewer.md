@@ -419,6 +419,10 @@ the [reference runs](#the-reference-runs) of set 10: `bile-200um` at 200 um and 
 
 The iso values changed (best of 3, 200 ms) take 80 ms at 200 um and 79 ms at 100 um, two iso
 panels clipped at mid-height: the clip leaves few enough bricks for the finest level at 200 um.
+Four panels in the cutaway turning (`view=3d&mode=cutaway`, the faces of the box below the plane
+at mid-height and the tubes among them; bound 16 ms a frame, its warm-up's 90th percentile 60 ms)
+take 7.8 to 8.5 ms a frame at 200 and at 100 um on an RTX 4090 (2026-12-15, the median of three
+runs 8.1 ms at 200 um and 8.4 ms at 100 um), their warm-up 7 to 9 ms.
 The gate logs the range requests of each new time (a brick each, and a shard's index the first
 time it is read): the 2D scene's new time 120 s reads some 350 of either run.
 
