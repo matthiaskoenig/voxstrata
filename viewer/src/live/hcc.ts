@@ -78,10 +78,10 @@ export type Study = typeof nativeStudy | typeof exclusiveStudy
 export const eventMinutes = [15, 30, 60, 120, 180, 360]
 export const categories = [
   { label: 'Liver', color: '#657486', hidden: true },
-  { label: 'Sensitive', color: '#25b6ac', hidden: false },
-  { label: 'Resistant', color: '#f59c3e', hidden: false },
-  { label: 'Dead', color: '#ab81dc', hidden: false },
-  { label: 'Vacant', color: '#a7dafa', hidden: false },
+  { label: 'Sensitive', color: '#db6737', hidden: false },
+  { label: 'Resistant', color: '#674692', hidden: false },
+  { label: 'Dead', color: '#494949', hidden: false },
+  { label: 'Cleared', color: '#a7dafa', hidden: true },
 ]
 
 export const lineageIds = ['cell_id', 'parent']
