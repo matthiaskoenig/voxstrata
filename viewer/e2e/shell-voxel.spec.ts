@@ -1903,6 +1903,23 @@ test('a_cut_lumen_hides_what_lies_under_its_floor', async ({ page }) => {
   expect(like(TAG_COLOURS.V_terminal), "tree V's line under the lumen").toBe(0)
 })
 
+test('the_edges_box_says_why_a_volume_or_iso_view_draws_none', async ({ page }) => {
+  // the voxels' edges are drawn on the slice and the cutaway's faces: in the volume and iso views
+  // the box is disabled and says so, in the cutaway it is not
+  await open(page, '&view=3d&mode=volume&time=0', 'field:ged@0')
+  const edges = page.getByRole('checkbox', { name: 'Edges' })
+  const why = "A voxel store draws its edges on the 2D slice and the cutaway's faces"
+  for (const mode of ['volume', 'iso']) {
+    await page.getByLabel('3D mode').selectOption(mode)
+    await expect(edges, mode).toBeDisabled()
+    await expect(page.locator('label.check', { has: edges })).toHaveAttribute('title', why)
+  }
+  await page.getByLabel('3D mode').selectOption('cutaway')
+  await expect(edges).toBeEnabled()
+  await page.getByRole('radio', { name: '2D slice' }).click()
+  await expect(edges).toBeEnabled()
+})
+
 test('see_through_lines_in_a_cut_lumen_blend_over_its_grey', async ({ page }) => {
   // lumens.zarr's vessels as lines at half their opacity, in the cut lumen on the light theme:
   // tree A's line half over the lumen's grey, not over the page's white

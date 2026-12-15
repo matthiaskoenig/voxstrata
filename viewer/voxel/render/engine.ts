@@ -2108,6 +2108,8 @@ export class VoxelEngine {
         this.device.queue.onSubmittedWorkDone().then(
           () => {
             this.#iso = { level: built, ms: performance.now() - start, key }
+            // the panel left the iso view meanwhile: its surfaces are given back, not read
+            if (p.iso !== iso) return
             return iso.counts().then((c) => {
               p.isoNote =
                 c.made > c.drawn || cut

@@ -1705,6 +1705,11 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
       :trees="is3d ? treeChoices : []"
       :voxel="voxelSource !== undefined"
       :flow-lines="voxelFlowLines"
+      :edges-off="
+        voxelSource && is3d && mode !== 'cutaway'
+          ? 'A voxel store draws its edges on the 2D slice and the cutaway\'s faces'
+          : undefined
+      "
       :arrows-off="
         voxelSource && is3d ? 'A voxel store draws its arrows on the 2D slice' : undefined
       "

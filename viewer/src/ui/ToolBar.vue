@@ -7,7 +7,8 @@
   colours (the tissue's) and the lines over it (edges, of a voxel store its voxels'; the outlines
   of the tags; with a perfusion, `flow`, the pressure lines and the flow arrows, and the arrows'
   opacity), the same in every panel (a voxel store has no tissue opacity of its own yet; its flow
-  lines are each panel's, `flowLines`, a check box each named by its variable), where the view
+  lines are each panel's, `flowLines`, a check box each named by its variable; its edges are its
+  voxels', on a slice and the cutaway's faces only, `edgesOff` elsewhere), where the view
   shows vessel trees the trees shown (a check box with its swatch each), whether whole (a mesh's),
   and their opacity (a voxel store's panels each draw them as tubes or lines, coloured by their
   lumen or their tree: `vesselLooks`, a pair of lists each), a fit of the view, and, under a result
@@ -48,6 +49,8 @@ const props = defineProps<{
   vector?: string
   /** The flow lines of each panel (a voxel store's with a perfusion): its variable, on or off. */
   flowLines?: PanelChoice<boolean>[] | undefined
+  /** Why the view draws no edges (a voxel store's volume and iso views): the box off. */
+  edgesOff?: string | undefined
   /** Why the view draws no flow arrows (a voxel store's 3D view): they and their opacity off. */
   arrowsOff?: string | undefined
   /** How each voxel panel draws its vessel trees: as tubes or lines, by lumen or tree. */
@@ -351,8 +354,8 @@ function toggleTag(name: string, on: boolean): void {
     <div class="control control-lines">
       <span class="label">Lines</span>
       <div class="checks">
-        <label class="check">
-          <input v-model="edges" name="edges" type="checkbox" />
+        <label class="check" :title="edgesOff">
+          <input v-model="edges" name="edges" type="checkbox" :disabled="!!edgesOff" />
           <span>Edges</span>
         </label>
         <label v-for="name in tagNames" :key="name" class="check">
