@@ -371,7 +371,12 @@ fn run_solving_to(
     let generating = Instant::now();
     let study_dir = study_path.parent().unwrap_or(Path::new(""));
     let cell_model = match &study.cells {
-        Some(spec) => Some(Arc::new(CellModel::load(spec, &study.fields, study_dir)?)),
+        Some(spec) => Some(Arc::new(CellModel::load_with_outputs(
+            spec,
+            &study.fields,
+            study_dir,
+            &options.cell_outputs,
+        )?)),
         None => None,
     };
     let profiles = match &cell_model {
@@ -395,11 +400,12 @@ fn run_solving_to(
         options.mri.as_ref().map(|m| m.level),
     )?;
     let mut generated = generating.elapsed().as_secs_f64();
-    let cpu_only = avascular || !profiles.is_empty();
+    let cpu_only = avascular || !profiles.is_empty() || !options.cell_outputs.is_empty();
     let on = match device {
         DeviceChoice::Cuda if cpu_only => {
             return Err(VoxelError::Contract(ContractError::Invalid(
-                "avascular scenes and voxel.initial_states currently require the CPU".into(),
+                "avascular scenes, voxel.initial_states and voxel.cell_outputs require the CPU"
+                    .into(),
             )));
         }
         DeviceChoice::Auto if cpu_only => Device::Cpu {

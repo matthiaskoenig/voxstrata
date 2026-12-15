@@ -36,12 +36,13 @@ model's compartments are the voxel's phases in units of the voxel's volume \(H =
 \(\theta\) the tissue fraction). In litres these are the voxel's \(\phi\, \theta\, H\), \((1 - \phi
 - \beta)\, \theta\, H\) and \(\beta\, \theta\, H\) times \(10^{-15}\) L per um^3
 (`voxel::cells::LITRES_PER_UM3`, the one conversion). The shares give the concentrations of those
-litres because every rate of the model is homogeneous of degree 1 in its compartments' sizes and
+litres because each extensive rate is homogeneous of degree 1 in its compartments' sizes and
 amounts: scaling both by \(c\) scales the rate of each species by \(c\) and leaves its
-concentrations. The gadoxetate model is: each rate law is proportional to `Vli` (the uptake
+concentrations unchanged. A dimensionless fraction and its rate both have degree zero.
+The gadoxetate model is: each rate law is proportional to `Vli` (the uptake
 `GEDIM_OATP1B1` and `GEDIM_OATP1B3`, the export `GEDEX2PL` and the excretion `GEDEX`). The load of a
 cell model checks it from the form of the math, not from values at a point: the compartments and the
-amounts are of degree 1, the parameters of degree 0, a product adds its factors' degrees, a sum, a
+amounts are of degree 1, ordinary parameters of degree 0, a product adds its factors' degrees, a sum, a
 maximum or the pieces of a `piecewise` take the one degree of their terms, a comparison takes two
 sides of one degree, any other function terms of degree 0. It refuses a reaction's rate of another
 degree than 1 (a rate rule's of another than its state's), naming the reaction, so a threshold on an
@@ -62,9 +63,20 @@ and in the check above, of every degree: a reaction it switches off (the SPT mod
 set by the study is a point parameter, its value the study's, and is checked by its form: a rate
 it multiplies must be of degree 1 whatever its value.
 
+**Whole-voxel reference.** An optional SBML compartment
+[`cells.volumes.voxel`](../../contracts.md#voxel-volumes-and-outputs) or the conventional
+`Vvoxel` represents the entire cube, including any lumen. Its normalized size is one on
+the CPU and CUDA. An initial assignment may size a compartment or extensive input
+proportionally to this reference. The loader checks degree one with the whole voxel as
+the only extensive input, then divides the initial value by the reference size in litres.
+For example, a volume of 0.1 times `Vvoxel` stays 0.1 internally. Its physical volume is
+1e-10 L at 100 um and 8e-10 L at 200 um. Transport supplies the sizes of the linked
+phases. An explicit reference binding checks initial phase ratios against the tissue
+shares before multiplication by the tissue fraction.
+
 **The start.** The engine starts every voxel from the model's start at its default sizes, a
 species at that concentration in its compartment of the voxel and any other state at that value.
-A start which read a compartment's size or an amount, directly or through other starts and
+Apart from the reference scaling above, a start which read a compartment's size or an amount, directly or through other starts and
 assignment rules, would start the voxel elsewhere than the model at the voxel's sizes (an amount
 of the hepatocytes set to twice the plasma's volume, a parameter or a compartment set from a
 volume), so the load refuses it, naming the start and what it reads. Allowed are a species'
@@ -96,7 +108,7 @@ reads it, directly or through an assignment rule, is refused at load, naming the
 reads (every voxel starts from one start). An assignment rule which reads it is evaluated per
 voxel and is allowed.
 
-A species of any other compartment sits in a compartment of a fixed size, the model's default in
+A species in an independent auxiliary compartment sits in a compartment of a fixed size, the model's default in
 litres in every voxel, which the engine gives the model as that many litres over the voxel's,
 \(V / (H \cdot 10^{-15})\): the plain model's bile `ged_bi` in `Vbi` = 1 L and its intestinal
 lumen `ged_lumen` in `Vlumen` = 0.1 L. Their images `cells.ged_bi` and `cells.ged_lumen`

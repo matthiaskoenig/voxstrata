@@ -89,6 +89,26 @@ impl<'a> View<'a> {
         })
     }
 
+    /// An assignment rule at the current stored states and transported field values.
+    pub(super) fn output(&self, index: usize) -> Result<Vec<f32>, crate::VoxelError> {
+        let cells = self.cells.expect("cell outputs require cells");
+        let lanes = cells
+            .model()
+            .links
+            .iter()
+            .map(|link| {
+                let i = self
+                    .of
+                    .fields
+                    .iter()
+                    .position(|f| f.id == link.field)
+                    .expect("a field for each link");
+                self.fields[i]
+            })
+            .collect::<Vec<_>>();
+        cells.output(index, &lanes)
+    }
+
     /// Whether the voxel `v` is held.
     fn held_voxel(&self, v: usize) -> bool {
         self.of.held.get(v).is_some_and(|&b| b != 0)

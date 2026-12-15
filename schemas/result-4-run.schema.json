@@ -2103,6 +2103,13 @@
         "cells": {
           "description": "The compartment of the hepatocytes, the rest of the tissue: `1 - porosity`, with bile\n`1 - porosity - bile.fraction`.",
           "type": "string"
+        },
+        "voxel": {
+          "description": "Optional whole voxel compartment. Its physical volume is voxel_um^3 times 1e-15 L.\nThe voxel engine uses this as its unit of volume, including in partially filled voxels.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -2115,6 +2122,13 @@
       "additionalProperties": false,
       "description": "The options of the voxel engine (`voxel` of a study), for a scene of `format: \"voxels\"` or\n`\"lobules\"`: the finite elements refuse them ([`check_fem`]), and a study with them runs on\nthe voxel engine ([`runs_on_voxels`]).\n\nWhere the voxel engine takes its conditions from: pressures from `perfusion.boundaries` by\nthe tags of [`VoxelTerminals`] (a lobules scene: its portal and central walls); the inflow\nconcentration of a field from its `inflow` table for the tag, or else from the field's\nconstant `dirichlet` boundary on that tag. The step of the transport is the study's\n`time.dt`, at any length (its diffusion is implicit).",
       "properties": {
+        "cell_outputs": {
+          "description": "Extra images of dimensionless SBML assignment-rule parameters, evaluated on the CPU.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "ct": {
           "anyOf": [
             {

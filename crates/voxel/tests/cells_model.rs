@@ -256,6 +256,13 @@ fn the_bile_variant_conserves_ged_ext_ged_and_ged_bi_in_one_law() {
     );
 }
 
+fn close(ours: f64, theirs: f64, what: &str) {
+    assert!(
+        (ours - theirs).abs() <= 1e-15 * theirs.abs(),
+        "{what}: {ours:e}, not {theirs:e}"
+    );
+}
+
 #[test]
 fn compartments_are_shares_of_the_voxel_and_their_litres_are_physical() {
     // A voxel of 100 um (1e6 um^3, 1e-9 L) of tissue 0.8, blood 0.15 and bile 0.005: the model's
@@ -270,12 +277,6 @@ fn compartments_are_shares_of_the_voxel_and_their_litres_are_physical() {
     let (spec, dir) = bile_cells();
     let model = CellModel::load(&spec, &fields(), &dir).unwrap();
     let state = |id: &str| model.source.state_ids.iter().position(|s| s == id).unwrap();
-    let close = |ours: f64, theirs: f64, what: &str| {
-        assert!(
-            (ours - theirs).abs() <= 1e-15 * theirs.abs(),
-            "{what}: {ours:e}, not {theirs:e}"
-        );
-    };
     let cells_share = 1.0 - 0.15 - 0.005;
     for (id, share, litres) in [
         ("ged_ext", 0.15 * t, 1.2e-10),
@@ -348,6 +349,52 @@ fn a_rate_not_homogeneous_in_the_volumes_is_refused_naming_it() {
             && message.contains("homogeneous of degree 1"),
         "{message}"
     );
+}
+
+#[test]
+fn voxel_reference_scales_auxiliary_volumes_and_extensive_inputs() {
+    let model_xml = inline_model(
+        &[("Vb", 1.0), ("Vc", 1.0), ("Vvoxel", 4.0), ("Vaux", 1.0)],
+        &[("S", "Vb", 0.0), ("P", "Vaux", 1.0)],
+        &[(&["S"], &["P"])],
+        &format!(
+            r#"<listOfInitialAssignments>
+            <initialAssignment symbol="Vaux"><math {MATH}>
+                <apply><times/><cn>0.1</cn><ci>Vvoxel</ci></apply>
+            </math></initialAssignment>
+            <initialAssignment symbol="k"><math {MATH}>
+                <apply><times/><cn>2</cn><ci>Vvoxel</ci></apply>
+            </math></initialAssignment>
+        </listOfInitialAssignments>"#
+        ),
+    )
+    .replace("<ci>k</ci><ci>Vb</ci>", "<ci>k</ci>");
+    let model = load_inline("relative", &model_xml, Vec::new()).unwrap();
+    let state = model
+        .source
+        .state_ids
+        .iter()
+        .position(|id| id == "P")
+        .unwrap();
+    for h in [100.0_f64, 200.0] {
+        let volume = h.powi(3);
+        let point: Vec<f64> = model.point(SHARES, 1.0, volume, &[]).collect();
+        for (id, value) in [("Vvoxel", 1.0), ("Vaux", 0.1), ("k", 2.0)] {
+            let at = model
+                .source
+                .parameter_ids
+                .iter()
+                .position(|p| p == id)
+                .unwrap();
+            close(point[at], value, id);
+            close(physical(point[at], volume), value * volume * 1e-15, id);
+        }
+        close(
+            voxel::cells::size(&model, SHARES, state, 1.0, volume),
+            0.1,
+            "Vaux",
+        );
+    }
 }
 
 /// The kinetic law of [`inline_model`]'s first reaction, `k Vb S`, in MathML.
@@ -544,6 +591,7 @@ fn load_inline(
             field: "ged".into(),
         }],
         volumes: VolumeLink {
+            voxel: None,
             blood: "Vb".into(),
             cells: "Vc".into(),
             bile: None,
@@ -789,6 +837,7 @@ fn the_load_refuses_a_spec_check_voxel_cells_refuses_in_its_words() {
             2
         ],
         volumes: VolumeLink {
+            voxel: None,
             blood: "Vb".into(),
             cells: "Vc".into(),
             bile: None,
@@ -955,6 +1004,7 @@ fn load_two_links(name: &str, sbml: &str) -> Result<CellModel, VoxelError> {
         model: PathBuf::from("model.xml"),
         species: vec![link("S", "ged"), link("B", "ged_bile")],
         volumes: VolumeLink {
+            voxel: None,
             blood: "Vb".into(),
             cells: "Vc".into(),
             bile: Some("Vbi".into()),

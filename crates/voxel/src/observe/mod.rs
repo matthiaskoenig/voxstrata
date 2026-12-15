@@ -132,7 +132,9 @@ fn cell_images(model: &CellModel) -> Vec<(String, usize, ImageWeight)> {
                 CellCompartment::Blood => ImageWeight::Blood,
                 CellCompartment::Cells => ImageWeight::Cells,
                 CellCompartment::Bile => ImageWeight::Bile,
-                CellCompartment::Fixed(_) | CellCompartment::None => ImageWeight::Plain,
+                CellCompartment::Fixed(_)
+                | CellCompartment::Relative(_)
+                | CellCompartment::None => ImageWeight::Plain,
             };
             (format!("cells.{}", model.source.state_ids[k]), j, weight)
         })
@@ -145,6 +147,7 @@ fn cell_images(model: &CellModel) -> Vec<(String, usize, ImageWeight)> {
 pub fn image_names(options: &VoxelOptions, model: Option<&CellModel>) -> Vec<String> {
     let cells = model.into_iter().flat_map(cell_images);
     (cells.map(|(name, _, _)| name))
+        .chain(options.cell_outputs.iter().map(|id| format!("cells.{id}")))
         .chain(options.mri.as_ref().map(|_| "mri".to_string()))
         .chain(options.ct.as_ref().map(|_| "ct".to_string()))
         .collect()
@@ -188,6 +191,7 @@ fn place(compartment: CellCompartment) -> &'static str {
         CellCompartment::Cells => "the cells",
         CellCompartment::Bile => "the bile, cells.volumes.bile",
         CellCompartment::Fixed(_) => "a compartment of a fixed size",
+        CellCompartment::Relative(_) => "a compartment proportional to the voxel",
         CellCompartment::None => "no compartment",
     }
 }
@@ -265,6 +269,7 @@ struct CellsOf {
     /// The images of their species states: the name, the place among the stored states and the
     /// weight.
     images: Vec<(String, usize, ImageWeight)>,
+    outputs: Vec<String>,
 }
 
 /// A time course of the curves: its name, units and description.
@@ -373,6 +378,11 @@ impl Observation {
                 Some(CellsOf {
                     porosity: fields[field].porosity,
                     images: cell_images(model),
+                    outputs: options
+                        .cell_outputs
+                        .iter()
+                        .map(|id| format!("cells.{id}"))
+                        .collect(),
                 })
             }
             None => None,
@@ -637,6 +647,7 @@ impl Observation {
     pub fn images(&self) -> Vec<String> {
         let cells = self.cells.iter().flat_map(|c| c.images.iter());
         (cells.map(|(name, _, _)| name.clone()))
+            .chain(self.cells.iter().flat_map(|c| c.outputs.iter().cloned()))
             .chain(self.mri.as_ref().map(|_| "mri".to_string()))
             .chain(self.ct.as_ref().map(|_| "ct".to_string()))
             .collect()
@@ -981,7 +992,8 @@ impl Observation {
                 ));
             }
             Now::Cuda(Box::new(gpu::DeviceView::new(self, fields, cells)?))
-        } else if self.takes_curves() {
+        } else if self.takes_curves() || self.cells.as_ref().is_some_and(|c| !c.outputs.is_empty())
+        {
             // The view of the transports and the cells on the CPU where the study has regions,
             // MRI or CT; the cells' images alone need none.
             Now::Cpu(Some(cpu::View::new(self, fields, cells)?))
@@ -1143,6 +1155,15 @@ impl Snapshot<'_> {
                             make(name, first, values, *weight)
                         })?;
                     }
+                    for (i, name) in cells_of.outputs.iter().enumerate() {
+                        if let Some(first) = plan.first(name, time) {
+                            let values = view
+                                .as_ref()
+                                .expect("a CPU view for cell outputs")
+                                .output(i)?;
+                            make(name, first, values, ImageWeight::Plain)?;
+                        }
+                    }
                 }
                 for (mri, present) in [(true, of.mri.is_some()), (false, of.ct.is_some())] {
                     let name = if mri { "mri" } else { "ct" };
@@ -1203,6 +1224,7 @@ mod tests {
             ct_agents: None,
             mri_level: None,
             cells: Some(CellsOf {
+                outputs: Vec::new(),
                 porosity,
                 images: Vec::new(),
             }),

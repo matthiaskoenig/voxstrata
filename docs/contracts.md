@@ -467,6 +467,7 @@ The options of the engine, `voxel`, all optional:
 | --- | --- |
 | `voxel_um` | the edge in um of the voxels of a `lobules` scene's grid, finite and > 0: required with a lobules scene, refused with a voxels scene, which sets it in `mesh.voxel_um` |
 | `precision` | the precision of the states and kernels on a GPU, `single` (default) or `double`; the CPU, the reference, always computes in double, and the sums of amounts and balances are double on both |
+| `cell_outputs` | optional list of distinct dimensionless assignment-rule parameters to write as images on the CPU. See [Voxel volumes and outputs](#voxel-volumes-and-outputs) |
 | `initial_states` | optional list of spherical starts for dimensionless SBML states, one per id. See [Spatial cell starts](#spatial-cell-starts) |
 | `inflow` | the inflow concentration of a field at an inflow tag over time, `[{"tag", "field", "points"}]`: at most one table per tag and field, the field one of the study's, `points` `[time s, concentration mM]` pairs, at least one, the times finite, >= 0 and strictly increasing, the concentrations finite and >= 0; piecewise linear between the points, constant before the first and after the last. Without a table the field's constant `dirichlet` boundary on the tag gives it |
 | `images` | the images of the result written at each output time and the level each is written from, `[{"images", "times", "level"}]`: `images` a list of at least one of the run's images (a field id, `mri` where `mri` is given, `ct` where `ct` is, `cells.<state>` with `cells`, the state one the cells store; absent, every image), `times` at least one output time, each one of `time.outputs`, strictly increasing (absent, every output time), `level` the finest level written (default 0, at most the coarsest level of the grid). Image `i` at output time `t` is written from the least `level` of the entries that hold both to the coarsest level; no entry holds them, it is not written at `t` (NaN, its ranges `null`). `mri` and `ct` from at most `mri.level`. Empty (default): every image at every output time from level 0 |
@@ -524,10 +525,36 @@ is closed by one of its links, its first of the blood phase, else its first
 The voxel engine integrates the cells by Rodas3 and writes their totals (their amounts per species
 and each closing field's amount in them, the `totals` of [result/5](#result5)). Images
 `cells.<state>` hold stored species concentrations and dimensionless rate-rule parameter
-values at each output time. Only species contribute to amount totals. Assignment-rule
-outputs are unavailable. So `cells.solver` where it is `engine` and a non-empty `cells.outputs` are not run, as are
+values at each output time. Only species contribute to amount totals. Use `voxel.cell_outputs` for
+assignment-rule images. The finite element options `cells.solver` where it is `engine` and a non-empty `cells.outputs` are not run, as are
 `result.raster` and the finite elements' `solver` and `mesh` options: a run lists those its study
 names in one line on stderr.
+
+### Voxel volumes and outputs
+
+Use `cells.volumes.voxel` to bind a whole-voxel SBML compartment. For example,
+`"volumes": {"voxel":"Vvoxel","blood":"Vext","cells":"Vli"}` uses `Vext` for
+extracellular fluid and `Vli` for the cellular volume. The whole compartment is the
+reference volume and adds no storage. The voxel engine sets it to one, so each phase
+size is a fraction of that volume. For a cube of side 100 um, multiply normalized
+volumes, amounts and extensive rates by 1e-9 to recover litres, amounts and rates
+per physical voxel. Fractions, concentrations and their time derivatives stay unchanged.
+
+With an explicit binding, initial assignments such as `Vext = phi_ext * Vvoxel`
+and `Vli = (1 - phi_ext) * Vvoxel` must reproduce the transport shares after applying
+`cells.parameters`. Set `phi_ext` to the field porosity in this example. When the binding
+is omitted, a compartment named `Vvoxel` is recognized automatically and the study's
+phase shares override the model defaults. Auxiliary volumes and extensive inputs may
+have initial assignments proportional to the whole voxel. Independent auxiliary
+compartments retain their default size in litres.
+
+On the CPU, `"voxel": {"cell_outputs":["f_voxel_liver","f_voxel_dead"]}` writes
+`cells.f_voxel_liver` and `cells.f_voxel_dead` at each output time. Each id must name an
+SBML parameter with `units="dimensionless"` and an assignment rule of degree zero under
+volume scaling. The evaluator uses the current states and linked fields and follows
+dependencies between rules. For example, `V_dead = Vli * f_dead` and
+`f_voxel_dead = V_dead / Vvoxel` convert a cellular fraction into a whole-voxel
+fraction. These additional images have no effect on integration or amount totals.
 
 ### Spatial cell starts
 
@@ -676,7 +703,7 @@ field of the blood phase. `voxel.ct` takes agents of the blood phase alone.
 | `time_unit_s` | seconds per time unit of the model (> 0) |
 | `areas` | the area tags of the mesh which hold cells (default all) |
 | `species` | the model species exchanged with fields: `{"species": <model id>, "field": <field id>}`; the voxel engine takes any number of links per phase, at least one to a field of the blood phase, each field and each species in one link, the field's phase deciding the compartment the species lives in; the fields of the blood phase it links share one porosity |
-| `volumes` | the compartments of the model: the finite elements set per element `blood` to the porosity, `cells` to one minus the porosity (only their ratio matters to the species of these two; a species of another compartment, such as the bile, keeps the model's default size of its compartment); `bile` (optional, the voxel engine alone, with the study's `bile`), the model's bile compartment, to `bile.fraction`, required where a species is linked to a field of the bile phase. The voxel engine gives the model its compartments in units of the voxel's volume `h^3` (blood `phi t`, cells `(1 - phi - beta) t`, bile `beta t` of the tissue fraction `t`, another compartment its default litres over the voxel's `h^3 1e-15` L), which give the concentrations of the compartments in litres because it refuses a model whose rates are not homogeneous of degree 1 in its compartments' sizes and amounts |
+| `volumes` | the compartments of the model: the finite elements set per element `blood` to the porosity, `cells` to one minus the porosity (only their ratio matters to the species of these two; a species of another compartment, such as the bile, keeps the model's default size of its compartment); `bile` (optional, the voxel engine alone, with the study's `bile`), the model's bile compartment, to `bile.fraction`, required where a species is linked to a field of the bile phase. The voxel engine gives the model its compartments in units of the voxel's volume `h^3` (blood `phi t`, cells `(1 - phi - beta) t`, bile `beta t` of the tissue fraction `t`, an independent auxiliary compartment its default litres over the voxel's `h^3 1e-15` L), which give the concentrations of the compartments in litres because it refuses a model whose extensive rates are not homogeneous of degree 1 in its compartment sizes and amounts. Optional `voxel` names the whole-voxel compartment. See [Voxel volumes and outputs](#voxel-volumes-and-outputs) |
 | `parameters` | model parameters set per element: `id` and `value` (a coefficient, averaged over the element's tissue); `replace` sets `value` of the replacement where the element mean of `map` is above `above` |
 | `split_step` | the split step of the coupling (s, > 0, at least `time.dt`) |
 | `rtol`, `atol` | tolerances of the cell solver, each above 0 (default 1e-6 and 1e-9); the finite elements take `atol` for the amounts per element, the voxel engine as a concentration in mM: its integrator's absolute tolerance is `atol` times the lesser of the shares of the blood and the hepatocytes, `min(phi, 1 - phi - beta)`, the same in every voxel, so the error control does not depend on the voxel's size: a phase of the share `s` in a voxel of the tissue fraction `t` is held to the concentration `atol min(phi, 1 - phi - beta) / (s t)`, at most `atol / t` in the blood and the hepatocytes, and `atol min(..) / (beta t)` in the bile, whose share the minimum leaves out (3e-8 mM at the defaults) |

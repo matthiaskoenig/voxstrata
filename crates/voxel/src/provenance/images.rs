@@ -421,15 +421,29 @@ pub fn cell_state_info(
     keys: &StudyKeys,
 ) -> ImageInfo {
     if let Some(parameter) = model.parameters.get(state) {
+        let derived = keys
+            .0
+            .pointer("/voxel/cell_outputs")
+            .and_then(Value::as_array)
+            .is_some_and(|ids| ids.iter().any(|id| id == state));
+        let kind = if derived {
+            "assignment-rule output"
+        } else {
+            "rate-rule state"
+        };
         return ImageInfo {
             long_name: parameter.name.clone().unwrap_or_else(|| state.to_string()),
             units: String::new(),
             kind: ImageKind::CellState,
-            description: format!("Dimensionless rate-rule state {state} per tissue voxel."),
+            description: format!("Dimensionless {kind} {state} per tissue voxel."),
             derivation: Derivation {
-                method: "SBML initial value with any voxel.initial_states override, then \
+                method: if derived {
+                    "SBML assignment rule evaluated at the output time."
+                } else {
+                    "SBML initial value with any voxel.initial_states override, then \
                          Rodas3 integration coupled to transport by operator splitting."
-                    .into(),
+                }
+                .into(),
                 inputs: coupling
                     .species
                     .iter()

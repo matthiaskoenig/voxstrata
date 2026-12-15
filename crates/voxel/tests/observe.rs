@@ -786,7 +786,7 @@ fn a_cell_state_is_weighted_by_its_compartment() {
                 match model.compartment[k] {
                     CellCompartment::Cells | CellCompartment::Bile => ImageWeight::Cells,
                     CellCompartment::Blood => ImageWeight::Blood,
-                    CellCompartment::Fixed(_) => ImageWeight::Plain,
+                    CellCompartment::Fixed(_) | CellCompartment::Relative(_) => ImageWeight::Plain,
                     CellCompartment::None => panic!("{name} is no species"),
                 }
             }
