@@ -1505,12 +1505,13 @@ fn a_new_store_holds_voxstrata_and_result_5() {
 
 /// The FNV-1a hash of the store of the run in `out` (`result.zarr`): every file by its path in
 /// the order of the paths and its bytes, but the inputs (`inputs/`, the scene naming the vessel
-/// set by its absolute path) and in the root's metadata the record's sections that differ from
-/// checkout to checkout or from run to run ([`common::without_run_details`], the engine with its
-/// commit and the input files with their hashes).
+/// set by its absolute path), the domain (`domain/` and the root's `domain`, written since the
+/// pin was taken) and in the root's metadata the record's sections that differ from checkout to
+/// checkout or from run to run ([`common::without_run_details`], the engine with its commit and
+/// the input files with their hashes).
 fn store_hash(out: &Path) -> u64 {
     let mut files = files(&out.join(RESULT_STORE));
-    files.retain(|path, _| !path.starts_with("inputs/"));
+    files.retain(|path, _| !path.starts_with("inputs/") && !path.starts_with("domain/"));
     let root = files.get_mut("zarr.json").expect("the root's metadata");
     let mut doc: Value = serde_json::from_slice(&common::without_run_details(root)).unwrap();
     let record = (doc["attributes"]["voxstrata"]["provenance"].as_object_mut())
@@ -1518,6 +1519,13 @@ fn store_hash(out: &Path) -> u64 {
     for section in ["engine", "simulation"] {
         assert!(record.remove(section).is_some(), "no section {section}");
     }
+    // its key out, the others kept in their order
+    let meta = doc["attributes"]["voxstrata"].as_object_mut().unwrap();
+    assert_eq!(
+        meta.shift_remove("domain"),
+        Some(Value::Bool(true)),
+        "a run writes its domain"
+    );
     *root = serde_json::to_vec(&doc).unwrap();
     let fnv = |hash: u64, bytes: &[u8]| {
         (bytes.iter()).fold(hash, |h, &b| {
@@ -1537,8 +1545,9 @@ const MAIN_S_TREES_1000_STORE: u64 = 0x8fce_9b87_2d9f_2038;
 #[test]
 fn a_batched_run_writes_today_s_store() {
     // The shipped study of set 10 trees at 1000 um on the CPU, its field a batch of one lane:
-    // every file of its store has main's bytes, but the summary (beside the store) and the
-    // record's sections that differ from run to run or checkout to checkout.
+    // every file of its store has main's bytes, but the summary (beside the store), its domain
+    // (written since) and the record's sections that differ from run to run or checkout to
+    // checkout.
     let dir = scratch("batched-run");
     let study = common::studies::shipped_study(&dir, "trees", 1000.0, |_| {});
     let out = dir.join("out");
