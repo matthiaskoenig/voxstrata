@@ -272,6 +272,26 @@ test('exclusive model retains physical event time independently of saved outputs
   expect(() => previewRun({ ...exclusiveDefaults, eventMinutes: 7 })).toThrow('interval')
 })
 
+test('50 micrometer exclusive grids preserve voxel scaling and enforce memory budgets', () => {
+  const fine = {
+    ...exclusiveDefaults,
+    grid: 60,
+    resources: { ...exclusiveDefaults.resources, wasmMiB: 1024, resultMiB: 1024 },
+  }
+  const inputs = previewRun(fine)
+  expect(inputs.scene.mesh.voxel_um).toBe(50)
+  expect(inputs.bytes).toBe(777600000)
+  expect(inputs.study.voxel).toMatchObject({
+    exclusive: { semiaxes_um: exclusiveDefaults.axes, tumor_fraction: 0.2 },
+  })
+  expect(() => previewRun({ ...fine, resources: { ...fine.resources, wasmMiB: 512 } })).toThrow(
+    'at least 1024 MiB',
+  )
+  expect(() => previewRun({ ...fine, resources: { ...fine.resources, resultMiB: 512 } })).toThrow(
+    '741.6 MiB',
+  )
+})
+
 test('exclusive archive retains categories, events and timed perfusion in the flow menu', async () => {
   const inputs = previewRun({ ...exclusiveDefaults, grid: 10, days: 1 })
   const {

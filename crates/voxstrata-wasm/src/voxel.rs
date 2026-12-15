@@ -53,8 +53,8 @@ impl VoxelRun {
         };
         let dims = contracts::grid_dims(bounds_um, h)?;
         ensure!(
-            dims.iter().all(|&n| n <= 30),
-            "browser grids support up to 30 voxels per axis"
+            dims.iter().all(|&n| n <= 60),
+            "browser grids support up to 60 voxels per axis"
         );
         contracts::check_voxels(&study, &scene)?;
         contracts::check_voxel_cells(&study)?;

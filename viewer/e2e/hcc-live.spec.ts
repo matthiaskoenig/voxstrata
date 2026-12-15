@@ -99,7 +99,7 @@ test('stop cancels a run and a zero-dose diffusion control can start afterward',
   await expect(page.locator('#run')).toBeEnabled()
   await page.locator('#grid').selectOption('10')
   await page.locator('#days').fill('1')
-  await page.locator('#dose').fill('0')
+  await page.locator('#dose').press('Home')
   await page.locator('#flow').selectOption('diffusion')
   await page.locator('#run').click()
   const form = page.locator('#hcc')
@@ -163,22 +163,25 @@ test('without isolation the page offers one CPU thread and explains why', async 
   await page.goto(`${served?.url ?? ''}demo/hcc/?coi=0`)
   await expect(page.locator('#run')).toBeEnabled()
   await page.locator('#resources > summary').click()
-  await expect(page.locator('#resources')).toContainText('Parallel workers are unavailable')
+  await expect(page.locator('#hcc')).toContainText('Parallel workers are unavailable')
   await expect(page.locator('#cores')).toBeDisabled()
   await expect(page.locator('#cores')).toHaveValue('1')
   await expect(page.locator('#cores')).toHaveAttribute('max', '1')
 })
 
-test('default CPU allocation and the All shortcut use the reported CPU count', async ({ page }) => {
+test('one CPU thread control shows and accepts the available CPU count', async ({ page }) => {
   await page.goto(`${served?.url ?? ''}demo/hcc/`)
   await expect(page.locator('#run')).toBeEnabled()
   await page.locator('#model').selectOption('continuous')
   await page.locator('#grid').selectOption('10')
   const available = await page.evaluate(() => navigator.hardwareConcurrency || 1)
-  await page.locator('#resources > summary').click()
+  await expect(page.locator('#cpu-available')).toContainText(
+    `${String(available)} logical CPUs available`,
+  )
+  await expect(page.getByRole('spinbutton', { name: 'CPU threads', exact: true })).toHaveCount(1)
   await expect(page.locator('#cores')).toHaveValue(String(Math.min(8, available)))
   await expect(page.locator('#cores')).toHaveAttribute('max', String(available))
-  if (available > 1) await page.locator('#all-cpus').click()
+  await page.locator('#cores').fill(String(available))
   await expect(page.locator('#cores')).toHaveValue(String(available))
   await page.locator('#run').click()
   const form = page.locator('#hcc')
@@ -186,6 +189,38 @@ test('default CPU allocation and the All shortcut use the reported CPU count', a
   await expect(form).toHaveAttribute('data-error', '')
   await expect(form).toHaveAttribute('data-cores', String(available))
   expect(Number(await form.getAttribute('data-current-mm3'))).toBeCloseTo(0.02384896, 7)
+})
+
+test('lenvatinib concentration is an accessible slider with its current dose', async ({ page }) => {
+  await page.goto(`${served?.url ?? ''}demo/hcc/`)
+  const slider = page.getByRole('slider', { name: 'Lenvatinib inlet' })
+  await expect(slider).toHaveValue('4')
+  await slider.press('ArrowLeft')
+  await expect(slider).toHaveValue('3.9')
+  await expect(page.locator('output[for="dose"]')).toHaveText('3.9 nM')
+  await slider.press('End')
+  await expect(slider).toHaveValue('40')
+  await slider.press('Home')
+  await expect(slider).toHaveValue('0')
+})
+
+test('50 micrometer voxels run and render a 60 cubed grid', async ({ page }) => {
+  await page.goto(`${served?.url ?? ''}demo/hcc/`)
+  await expect(page.locator('#run')).toBeEnabled()
+  await page.locator('#grid').selectOption('60')
+  await page.locator('#days').fill('1')
+  await page.locator('#resources > summary').click()
+  await expect(page.locator('#wasm-memory')).toHaveValue('1024')
+  await expect(page.locator('#result-memory')).toHaveValue('1024')
+  await page.locator('#run').click()
+  await expect(page.locator('#hcc')).toHaveAttribute('data-complete', 'true', { timeout: 90000 })
+  await expect(page.locator('#hcc')).toHaveAttribute('data-error', '')
+  await expect(page.locator('#hcc')).toHaveAttribute('data-written', '3')
+  await expect(page.locator('[data-drawn]').first()).toHaveAttribute('data-drawn', /@2/, {
+    timeout: 60000,
+  })
+  expect(Number(await page.locator('#hcc').getAttribute('data-current-mm3'))).toBeGreaterThan(0)
+  expect(Number(await page.locator('#hcc').getAttribute('data-memory'))).toBeLessThan(1024 ** 3)
 })
 
 test('exclusive HCC has categorical states, conservative phases and exact lineage export', async ({
@@ -230,7 +265,7 @@ test('exclusive HCC has categorical states, conservative phases and exact lineag
         .length,
     ).toBeLessThanOrEqual(1)
   }
-  expect(counts).toEqual([7969, 1, 10, 9, 11])
+  expect(counts).toEqual([7968, 1, 10, 10, 11])
   expect(files['result.zarr/diagnostics/cell_id/c/29/0/0/0']).toBeDefined()
   expect(files['result.zarr/diagnostics/parent/c/29/0/0/0']).toBeDefined()
   const final = JSON.parse(new TextDecoder().decode(files['result.zarr/diagnostics/29.json'])) as {
@@ -241,4 +276,42 @@ test('exclusive HCC has categorical states, conservative phases and exact lineag
   // Flow is timed, including phase-volume replacement flow, rather than a static property copy.
   expect(files['result.zarr/fields/velocity_x/0/c/29/0/0/0']).toBeDefined()
   expect(files['result.zarr/fields/flux.lenvatinib.x/0/c/29/0/0/0']).toBeDefined()
+})
+
+test('initial tumor is a rounded ellipsoid with a centered resistant core', async ({ page }) => {
+  await page.goto(`${served?.url ?? ''}demo/hcc/`)
+  await page.locator('#grid').selectOption('30')
+  await page.locator('#days').fill('1')
+  for (const [axis, radius] of [
+    ['x', '900'],
+    ['y', '600'],
+    ['z', '750'],
+  ] as const)
+    await page.locator('#radius-' + axis).fill(radius)
+  await page.locator('#run').click()
+  await expect(page.locator('#hcc')).toHaveAttribute('data-complete', 'true', { timeout: 90000 })
+  await expect(page.locator('#hcc')).toHaveAttribute('data-error', '')
+  const downloading = page.waitForEvent('download')
+  await page.locator('#download').click()
+  const path = await (await downloading).path()
+  if (!path) throw new Error('result archive was not saved')
+  const files = unzipSync(await readFile(path))
+  const bytes = files['result.zarr/fields/cells.state/0/c/0/0/0/0']
+  if (!bytes) throw new Error('missing initial state image')
+  const states = new Float32Array(Uint8Array.from(bytes).buffer)
+  const radii: number[][] = [[], [], []]
+  const angle = Math.PI / 6
+  for (let i = 0; i < states.length; i++) {
+    const x = ((i % 30) + 0.5) * 100 - 1500
+    const y = ((Math.floor(i / 30) % 30) + 0.5) * 100 - 1500
+    const z = (Math.floor(i / 900) + 0.5) * 100 - 1500
+    const u = x * Math.cos(angle) + y * Math.sin(angle)
+    const v = -x * Math.sin(angle) + y * Math.cos(angle)
+    const radius = (u / 900) ** 2 + (v / 600) ** 2 + (z / 750) ** 2
+    radii[states[i] ?? 0]?.push(radius)
+  }
+  const [healthy = [], sensitive = [], resistant = []] = radii
+  expect(resistant.length).toBeGreaterThan(0)
+  expect(Math.max(...resistant)).toBeLessThanOrEqual(Math.min(...sensitive) + 1e-12)
+  expect(Math.max(...sensitive)).toBeLessThanOrEqual(Math.min(...healthy) + 1e-12)
 })

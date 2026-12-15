@@ -34,6 +34,76 @@ fn options() -> ExclusiveOptions {
 }
 
 #[test]
+fn ellipsoidal_initialization_keeps_a_rounded_boundary_and_centered_resistant_core() {
+    for n in [20, 30, 60] {
+        for fraction in [0.2, 1.] {
+            let mut opt = options();
+            opt.tumor_fraction = fraction;
+            opt.resistant_fraction = 0.35;
+            opt.semiaxes_um = [900., 600., 750.];
+            opt.rotation_deg = [0., 0., 30.];
+            let region = InitialState {
+                id: String::new(),
+                center_um: opt.center_um,
+                inside: 1.,
+                outside: 0.,
+                shape: InitialShape::Ellipsoid {
+                    semiaxes_um: opt.semiaxes_um,
+                    rotation_deg: Some(opt.rotation_deg),
+                },
+            }
+            .region();
+            let run = Exclusive::new(grid(n, 60.), 0., &opt, [0.; 3]).unwrap();
+            let mut radii = [Vec::new(), Vec::new(), Vec::new()];
+            let mut eligible = 0;
+            for (i, patch) in run.patches.iter().enumerate() {
+                let center = run
+                    .transport
+                    .grid
+                    .coordinates(i)
+                    .map(|p| (p as f64 + 0.5) * run.transport.grid.h);
+                let r = region.normalized_radius(center);
+                eligible += usize::from(r <= 1.);
+                radii[patch.state as usize].push(r);
+            }
+            let [healthy, sensitive, resistant] = radii;
+            let count = (eligible as f64 * fraction).round() as usize;
+            assert_eq!(sensitive.len() + resistant.len(), count);
+            assert_eq!(
+                resistant.len(),
+                (count as f64 * opt.resistant_fraction).round() as usize
+            );
+            let max = |r: &[f64]| r.iter().copied().fold(0., f64::max);
+            let min = |r: &[f64]| r.iter().copied().fold(f64::INFINITY, f64::min);
+            assert!(max(&resistant) <= min(&sensitive) + 1e-12);
+            assert!(max(&sensitive) <= min(&healthy) + 1e-12);
+            // Both the core and its complete tumor remain face connected.
+            for states in [&[Resistant][..], &[Sensitive, Resistant][..]] {
+                let indices: Vec<_> = run
+                    .patches
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| states.contains(&p.state))
+                    .map(|(i, _)| i)
+                    .collect();
+                let mut seen = vec![false; run.patches.len()];
+                let mut queue = VecDeque::from([indices[0]]);
+                seen[indices[0]] = true;
+                while let Some(i) = queue.pop_front() {
+                    for j in run.transport.neighbors(i) {
+                        if !seen[j] && states.contains(&run.patches[j].state) {
+                            seen[j] = true;
+                            queue.push_back(j);
+                        }
+                    }
+                }
+                assert_eq!(seen.into_iter().filter(|v| *v).count(), indices.len());
+            }
+        }
+    }
+}
+
+#[test]
 fn mobile_volume_changes_preserve_constant_concentration_and_boundary_balance() {
     for drop in [-60., 0., 60.] {
         let c = 4e-6;

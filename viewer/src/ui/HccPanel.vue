@@ -9,6 +9,8 @@ import {
   directions,
   DAY,
   resourceOptions,
+  gridSizes,
+  minimumWasmMiB,
 } from '../live/hcc'
 import type { useHccRun } from '../live/hcc-run'
 import { archive } from '../live/hcc-store'
@@ -20,6 +22,19 @@ const exclusive = computed(() => settings.model === 'exclusive')
 const saving = ref(false)
 const saveError = ref('')
 const submitted = ref('')
+watch(
+  () => settings.model,
+  (model) => {
+    if (model === 'continuous' && settings.grid > 30) settings.grid = 30
+  },
+)
+watch(
+  () => settings.grid,
+  (grid) => {
+    settings.resources.wasmMiB = Math.max(settings.resources.wasmMiB, minimumWasmMiB(grid))
+    if (grid > 40) settings.resources.resultMiB = Math.max(settings.resources.resultMiB, 1024)
+  },
+)
 watch(
   () => state.settling,
   (settling) => {
@@ -124,7 +139,7 @@ async function download() {
       <label
         >Grid
         <select id="grid" v-model="settings.grid" class="input">
-          <option v-for="n in [10, 20, 30]" :key="n" :value="n">
+          <option v-for="n in gridSizes" :key="n" :value="n" :disabled="!exclusive && n > 30">
             {{ n }}³ · {{ 3000 / n }} µm
           </option>
         </select>
@@ -159,84 +174,42 @@ async function download() {
           step="any"
           required
       /></label>
+      <label class="dose-label" for="dose">
+        Lenvatinib inlet <output for="dose">{{ settings.dose }} nM</output>
+      </label>
+      <input
+        id="dose"
+        v-model.number="settings.dose"
+        type="range"
+        min="0"
+        max="40"
+        step="0.1"
+        :aria-valuetext="String(settings.dose) + ' nM'"
+      />
+      <div class="dose-scale" aria-hidden="true"><span>0 nM</span><span>40 nM</span></div>
+      <p>Lenvatinib enters at x = 0. The opposite face is held at 0 nM.</p>
       <label
-        >Inlet (nM)<input
-          id="dose"
-          v-model.number="settings.dose"
+        >CPU threads
+        <input
+          id="cores"
+          v-model.number="settings.resources.cores"
           class="input"
           type="number"
-          min="0"
-          step="any"
+          min="1"
+          :max="state.isolated ? state.maxCores : 1"
+          step="1"
+          :disabled="!state.isolated"
           required
-      /></label>
-      <div class="presets">
-        <button
-          v-for="dose in [0, 0.4, 4, 40]"
-          :key="dose"
-          type="button"
-          class="button small"
-          :aria-pressed="dose === settings.dose"
-          @click="settings.dose = dose"
-        >
-          {{ dose }}
-        </button>
-      </div>
-      <p>Lenvatinib enters at x = 0. The opposite face is held at 0 nM.</p>
+        />
+      </label>
+      <p id="cpu-available">{{ state.maxCores }} logical CPUs available.</p>
+      <p v-if="!state.settling && !state.isolated">
+        Parallel workers are unavailable in this page. Simulation uses one CPU thread.
+      </p>
     </fieldset>
     <details id="resources">
-      <summary>
-        Resources · {{ settings.resources.cores }} CPU thread{{
-          settings.resources.cores === 1 ? '' : 's'
-        }}
-      </summary>
+      <summary>Memory limits</summary>
       <fieldset :disabled="state.running || saving || state.settling">
-        <label
-          >CPU threads
-          <input
-            id="cores"
-            v-model.number="settings.resources.cores"
-            class="input"
-            type="number"
-            min="1"
-            :max="state.isolated ? state.maxCores : 1"
-            step="1"
-            :disabled="!state.isolated"
-            required
-          />
-        </label>
-        <div v-if="state.isolated && state.maxCores > 1" class="presets">
-          <button
-            type="button"
-            class="button small"
-            :disabled="state.maxCores < 8"
-            @click="settings.resources.cores = 8"
-          >
-            8
-          </button>
-          <button
-            id="all-cpus"
-            type="button"
-            class="button small"
-            @click="settings.resources.cores = state.maxCores"
-          >
-            All ({{ state.maxCores }})
-          </button>
-          <button
-            type="button"
-            class="button small"
-            @click="settings.resources.cores = Math.max(1, state.maxCores - 1)"
-          >
-            All but 1
-          </button>
-        </div>
-        <p>
-          {{ state.maxCores }} logical CPUs reported by the browser. The default is 8 where
-          available. Transport runs on one thread; extra threads integrate SBML cells. More threads
-          do not always run this small grouped model faster.
-        </p>
-        <p v-if="!state.settling && !state.isolated">
-          Parallel workers are unavailable in this page. Simulation uses one CPU thread.
-        </p>
         <label
           >WASM limit
           <select id="wasm-memory" v-model.number="settings.resources.wasmMiB" class="input">
@@ -278,8 +251,8 @@ async function download() {
         <p>
           {{
             settings.initialization === 'burden'
-              ? 'Connected tumor patches occupy about 20% of sites in the ellipsoid, matching the original tumor volume up to voxel rounding.'
-              : 'Every site in the ellipsoid starts as tumor, roughly five times the original tumor volume.'
+              ? 'A smaller centered ellipsoid preserves the original tumor volume up to voxel rounding. Resistant cells form its central core.'
+              : 'Every site in the ellipsoid starts as tumor, roughly five times the original tumor volume. Resistant cells form its central core.'
           }}
         </p>
         <label
@@ -533,7 +506,6 @@ legend {
 }
 label,
 .actions,
-.presets,
 .axes {
   display: grid;
   gap: 6px;
@@ -543,8 +515,18 @@ label,
 .stack {
   grid-template-columns: minmax(0, 1fr);
 }
-.presets {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+.dose-label output {
+  text-align: right;
+}
+.dose-scale {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: var(--_font-size-small);
+}
+#dose {
+  width: 100%;
+  margin: 0;
 }
 .axes {
   grid-template-columns: repeat(3, minmax(0, 1fr));

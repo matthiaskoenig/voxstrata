@@ -19,10 +19,10 @@ an HCC setting. They are not an HCC calibration.
 | Setting | Meaning |
 | --- | --- |
 | Model | Exclusive HCC by default, or the original continuous reference. |
-| Grid | 10, 20 or 30 voxels along each side of the 3 mm tissue box; the exclusive default is 20. This changes resolution and voxel volume, not the physical box. |
+| Grid | 10, 20, 30, 40 or 60 voxels along each side of the 3 mm tissue box (300, 150, 100, 75 or 50 µm); the exclusive default is 20. The continuous reference supports up to 30. This changes resolution and voxel volume, not the physical box. |
 | Tumor axes | Three independent semi-axis lengths in µm. Equal lengths initialize a sphere. Unequal lengths initialize an ellipsoid. |
 | Rotation | Right-handed rotations about x, then y, then z, in degrees. |
-| Dose | Constant lenvatinib concentration at the supply face in nM. |
+| Dose | Slider for constant lenvatinib concentration at the supply face, from 0 to 40 nM in 0.1 nM steps. The current value appears above the slider. |
 | Flow | Matched diffusion or pressure-driven convection. Both use the same solute boundaries. |
 | Pressure difference | Pressure drop across the x faces in Pa for convection. |
 | Duration | Simulated time in days. |
@@ -30,17 +30,21 @@ an HCC setting. They are not an HCC calibration.
 | Event interval | Fixed physical event clock in minutes, independent of the saved output schedule. Smaller intervals improve the splitting approximation. |
 | Initialization | Preserve tumor burden with connected clones, or fill the ellipsoid densely. Dense initialization has a larger tumor volume. |
 
-Open **Resources** before a run to select CPU threads, the main WebAssembly memory
-limit, the saved-result array budget and the GPU atlas budget. The default is eight
+One **CPU threads** field selects the worker count, with the available logical CPU
+count displayed below it. The default is eight
 CPU threads, bounded by the browser's reported count and isolation support. Any
-positive thread count up to that reported count can be selected; **All** and
-**All but 1** provide shortcuts. Extra threads parallelize the SBML cell groups,
+positive thread count up to that reported count can be selected. Extra threads parallelize the SBML cell groups,
 while transport remains on one thread. The GPU renders results. The exclusive
 model stores independent cellular histories; only the continuous reference uses
 the axial symmetry reduction. A larger allocation does not guarantee a shorter run.
 Resource changes apply to the next run. An oversized result is rejected before
 starting a worker. Browser, compiler and extra kernel-worker memory are additional
 to the separate budgets; they are not a cap on the whole browser process.
+Open **Memory limits** to adjust the main WebAssembly, saved-result and GPU atlas
+budgets. Selecting 60³ automatically raises the main and result budgets to 1 GiB
+each. The default 28-day exclusive run saves about 742 MiB of arrays on that grid;
+longer runs may require fewer snapshots or a smaller grid. The 60³ option contains
+216,000 independent tissue patches and resolves the initial boundary more finely.
 
 Parallel cells require cross-origin isolation. The demo's folder-scoped service
 worker enables it on static hosts. When unavailable, the controls offer one thread;
@@ -70,6 +74,14 @@ continuous volume, keep the product of the three semi-axis lengths constant.
 Voxel-center sampling introduces resolution-dependent changes in the discretized
 seed volume. Use the measured initial tumor volume when comparing runs, and refine
 the grid when a thin axis is represented by too few voxels.
+
+Exclusive initialization fills sites outward from the center in ellipsoidal
+distance, keeping the seed face connected. Preserving burden gives a smaller
+rounded ellipsoid with the same axis proportions and rotation. Dense initialization
+fills the specified extent. Resistant patches occupy the central core and sensitive
+patches form the surrounding shell in both cases. Geometry is independent of the
+random seed; that seed controls subsequent stochastic events. Boundaries remain
+voxelized, so finer grids represent curved edges more accurately.
 
 Tumor shape anisotropy and transport anisotropy are separate settings. These controls
 change the initial shape. This example uses isotropic diffusion and homogeneous
@@ -132,8 +144,8 @@ The continuous reference still evolves fractions within its fixed original seed.
 
 For seed 42, the default 20³, 28-day, 4 nM convection run starts with 30
 viable tumor patches (0.081 mm³). It ends with 1 sensitive, 10 resistant,
-9 retained-dead and 11 cleared patches after 32 accepted events. Viable tumor
-volume is 0.0297 mm³; retained dead volume is 0.0243 mm³. This is one
+10 retained-dead and 11 cleared patches after 34 accepted events. Viable tumor
+volume is 0.0297 mm³; retained dead volume is 0.027 mm³. This is one
 illustrative stochastic realization, not a population prediction.
 
 ![Exclusive HCC tissue volume time courses](results/hcc-exclusive/timecourses.svg)

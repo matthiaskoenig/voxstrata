@@ -25,7 +25,7 @@ export function defaultCpuThreads(available: number, isolated: boolean): number 
   return isolated ? Math.min(resourceDefaults.cores, Math.max(1, available)) : 1
 }
 export const resourceOptions = {
-  wasmMiB: [64, 128, 256, 512],
+  wasmMiB: [64, 128, 256, 512, 1024],
   resultMiB: [32, 64, 128, 256, 512, 1024],
   gpuMiB: [32, 64, 128, 256],
 }
@@ -76,6 +76,9 @@ export const properties = ['pressure', ...directions.map((axis) => 'velocity_' +
 export type Scene = typeof nativeScene | typeof exclusiveScene
 export type Study = typeof nativeStudy | typeof exclusiveStudy
 export const eventMinutes = [15, 30, 60, 120, 180, 360]
+export const gridSizes = [10, 20, 30, 40, 60]
+export const minimumWasmMiB = (grid: number) =>
+  grid > 40 ? 1024 : grid > 30 ? 256 : grid >= 30 ? 128 : 64
 export const categories = [
   { label: 'Liver', color: '#657486', hidden: true },
   { label: 'Sensitive', color: '#db6737', hidden: false },
@@ -124,8 +127,11 @@ export function configure(settings: HccSettings, template: Study, original: Scen
   if (exclusive !== hasEvents) throw new Error('The selected model and study do not match.')
   const voxel = study.voxel
   if ('exclusive' in voxel) {
-    if (grid === 30 && resources.wasmMiB < 128)
-      throw new Error('Choose at least 128 MiB of WASM memory for 30³ exclusive voxels.')
+    const minimum = minimumWasmMiB(grid)
+    if (resources.wasmMiB < minimum)
+      throw new Error(
+        `Choose at least ${String(minimum)} MiB of WASM memory for ${String(grid)}³ exclusive voxels.`,
+      )
     if (!Number.isInteger(settings.seed) || settings.seed < 0 || settings.seed > 0xffffffff)
       throw new Error('Choose a whole number from 0 to 4294967295 as the seed.')
     if (!eventMinutes.includes(settings.eventMinutes))

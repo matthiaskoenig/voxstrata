@@ -8,7 +8,8 @@ pub use transport::{Balance, Grid, Transport};
 
 use contracts::{ExclusiveOptions, InitialShape, InitialState};
 use serde::Serialize;
-use std::collections::VecDeque;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, VecDeque};
 
 pub const CLOCKS: [&str; 6] = [
     "integral_hazard_sensitive_divide",
@@ -72,24 +73,22 @@ fn uniform(seed: u32, tick: u64, source: usize, lane: u64) -> f64 {
     ((bits >> 12) as f64 + 0.5) / ((1u64 << 52) as f64)
 }
 
-/// Breadth-first expansion keeps each sampled region face connected.
-/// Vary traversal within a shell to avoid a fixed directional preference.
-fn grow(t: &Transport, allowed: &[bool], start: usize, count: usize, seed: u32) -> Vec<usize> {
+/// Expand in ellipsoidal distance, keeping every prefix face connected.
+/// Positive finite radius bits have the same ordering as the radii themselves.
+fn grow(t: &Transport, allowed: &[bool], radii: &[f64], start: usize, count: usize) -> Vec<usize> {
     let mut visited = vec![false; allowed.len()];
-    let mut queue = VecDeque::from([start]);
+    let mut queue = BinaryHeap::from([Reverse((radii[start].to_bits(), start))]);
     visited[start] = true;
     let mut indices = Vec::new();
-    while let Some(i) = queue.pop_front() {
+    while let Some(Reverse((_, i))) = queue.pop() {
         if indices.len() == count {
             break;
         }
         indices.push(i);
-        let mut neighbors = t.neighbors(i);
-        neighbors.sort_by(|&a, &b| uniform(seed, 0, a, 4).total_cmp(&uniform(seed, 0, b, 4)));
-        for j in neighbors {
+        for j in t.neighbors(i) {
             if allowed[j] && !visited[j] {
                 visited[j] = true;
-                queue.push_back(j);
+                queue.push(Reverse((radii[j].to_bits(), j)));
             }
         }
     }
@@ -114,15 +113,15 @@ fn initialize(
     .region();
     let n = t.grid.len();
     let mut allowed = vec![false; n];
+    let mut radii = vec![0.; n];
     let mut nearest = None;
     let mut best = f64::INFINITY;
     for (i, accept) in allowed.iter_mut().enumerate() {
         let coords = t.grid.coordinates(i);
         let center = std::array::from_fn(|d| min[d] + (coords[d] as f64 + 0.5) * t.grid.h);
-        *accept = region.contains(center);
-        let distance: f64 = (0..3)
-            .map(|d| (center[d] - options.center_um[d]).powi(2))
-            .sum();
+        let distance = region.normalized_radius(center);
+        radii[i] = distance;
+        *accept = distance <= 1.;
         if *accept && distance < best {
             nearest = Some(i);
             best = distance;
@@ -143,7 +142,7 @@ fn initialize(
         return Err("no seeded tumor voxels at this grid resolution");
     }
     let start = nearest.ok_or("the seed contains no voxel centers")?;
-    let tumor = grow(t, &allowed, start, count, options.seed);
+    let tumor = grow(t, &allowed, &radii, start, count);
     if tumor.len() != count {
         return Err("the seed is not face connected at this grid resolution");
     }
@@ -153,8 +152,7 @@ fn initialize(
         allowed[i] = true;
     }
     let resistant = (count as f64 * options.resistant_fraction).round() as usize;
-    let founder = tumor[(uniform(options.seed, 0, start, 5) * count as f64) as usize];
-    for i in grow(t, &allowed, founder, resistant, options.seed) {
+    for i in grow(t, &allowed, &radii, start, resistant) {
         patches[i].state = Resistant;
     }
     // A founder clone is a connected component of one initial phenotype.

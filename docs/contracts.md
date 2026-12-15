@@ -1014,7 +1014,7 @@ scope. The ordinary native CLI rejects this option until its adapter is implemen
 For avascular voxel studies, `createVoxelSimulation(options)` uses the same WASM,
 compiler, mathlib, SBML, scene and study options. It supports a uniform channel with
 opposite pressure faces, one passive extracellular solute and independent SBML cells,
-with at most 30 voxels per axis. Equal pressures give the matched diffusion control.
+with at most 60 voxels per axis. Equal pressures give the matched diffusion control.
 It rejects unsupported settings rather than approximating vessel networks or coupled
 uptake. See the [HCC browser simulation](hcc-demo.md).
 

@@ -222,15 +222,20 @@ impl InitialState {
 
 impl InitialRegion {
     pub fn contains(&self, xyz: [f64; 3]) -> bool {
+        self.normalized_radius(xyz) <= 1.0
+    }
+
+    /// Distance from the center in ellipsoid coordinates; the boundary is one.
+    pub fn normalized_radius(&self, xyz: [f64; 3]) -> f64 {
         let [x, y, z] = std::array::from_fn(|i| xyz[i] - self.center[i]);
         let [a, b, c] = self.axes;
         if a == b && b == c {
-            return x.hypot(y).hypot(z) <= a;
+            return x.hypot(y).hypot(z) / a;
         }
         let [u, v, w] = self.local.map_or([x, y, z], |rows| {
             rows.map(|[i, j, k]| i * x + j * y + k * z)
         });
-        (u / a).hypot(v / b).hypot(w / c) <= 1.0
+        (u / a).hypot(v / b).hypot(w / c)
     }
 }
 

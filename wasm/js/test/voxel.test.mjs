@@ -99,8 +99,8 @@ test("zero pressure drop gives pure diffusion and invalid voxel studies fail ear
   } finally {
     sim.free();
   }
-  scene.mesh.voxel_um = 75;
-  await assert.rejects(createVoxelSimulation(options), /30 voxels/);
+  scene.mesh.voxel_um = 3000 / 61;
+  await assert.rejects(createVoxelSimulation(options), /60 voxels/);
   scene.mesh.voxel_um = 300;
   study.fields[0].decay = 1;
   await assert.rejects(createVoxelSimulation(options), /decay/);
