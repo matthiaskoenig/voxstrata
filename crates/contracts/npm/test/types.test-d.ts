@@ -5,6 +5,7 @@ import type {
   FeatureCollection,
   ImageInfo,
   ResultMeta,
+  RoiSpec,
   RunInfo,
   Scene,
   Study,
@@ -17,6 +18,7 @@ import {
   POLYGONS,
   RESULT_FEM,
   RESULT_VOXEL,
+  ROI,
   SCENE,
   STUDY,
   VOXEL_SUMMARY,
@@ -60,9 +62,10 @@ const voxelOld: typeof RESULT_VOXEL = 'result/3'; // voxstrata-rename: keep
 const fem: typeof RESULT_FEM = 'result/4';
 // @ts-expect-error: an older FEM format is not RESULT_FEM
 const femOld: typeof RESULT_FEM = 'result/2'; // voxstrata-rename: keep
-const others: ['scene/1', 'study/1', 'polygons/1', 'voxel-summary/3'] = [
+const others: ['scene/1', 'study/1', 'roi/1', 'polygons/1', 'voxel-summary/3'] = [
   SCENE,
   STUDY,
+  ROI,
   POLYGONS,
   VOXEL_SUMMARY,
 ];
@@ -74,6 +77,7 @@ type Roots = [
   FeatureCollection,
   ImageInfo,
   ResultMeta,
+  RoiSpec,
   RunInfo,
   Scene,
   Study,

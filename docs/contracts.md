@@ -1,9 +1,9 @@
 # Contracts
 
-voxstrata reads three versioned contracts and writes four more. Each has one Rust definition
-(serde, crate `contracts`) and a JSON Schema generated from it. It reads `scene/1`, `polygons/1`
-and `study/1` (`schemas/scene-1.schema.json`, `schemas/polygons-1.schema.json` and
-`schemas/study-1.schema.json`), and writes `result/4` (`schemas/result-4.schema.json`) and
+voxstrata reads four versioned contracts and writes four more. Each has one Rust definition
+(serde, crate `contracts`) and a JSON Schema generated from it. It reads `scene/1`, `polygons/1`,
+`study/1` and `roi/1` (`schemas/scene-1.schema.json`, `schemas/polygons-1.schema.json`,
+`schemas/study-1.schema.json` and `schemas/roi-1.schema.json`). It writes `result/4` (`schemas/result-4.schema.json`) and
 `summary.json` (`schemas/summary.schema.json`) of a run of the finite elements, and `result/5`
 (`schemas/result-5.schema.json`, its images' descriptions `schemas/image-info.schema.json`) and
 `voxel-summary/3` (`schemas/voxel-summary-3.schema.json`) of a run of the voxel engine (including scenes of
@@ -805,6 +805,34 @@ field of the blood phase. `voxel.ct` takes agents of the blood phase alone.
 
 The linked fields and the maps named by `parameters` must exist (checked with the study); the
 `outputs` are checked against the compiled model at the start of the run.
+
+## roi/1
+
+The native command `voxstrata run-roi roi.json --exposure global/result.zarr --out response`
+runs a cellular response in a region of a completed vessel simulation. The npm package
+exports the type `RoiSpec` and the format constant `ROI`. Replace `--out response` with
+`--check` to validate the configuration and estimate device memory before allocating the region.
+
+| Key | Meaning |
+| --- | --- |
+| `version` | Exactly `roi/1`. |
+| `study` | Path to the `study/1` response file, relative to this configuration. It uses the original global scene and a `fixed_vascular` exclusive cell model. |
+| `field` | Name of the single prescribed blood concentration in mM. |
+| `bounds_um` | Lower and upper XYZ corners of the region in global coordinates, both inside the source grid. |
+| `voxel_um` | Positive edge length of the response voxels, at most the source voxel edge length. |
+
+The cell-free source must contain a frame at every event interval midpoint and every
+response output time. The solver holds the midpoint concentration fixed during each interval.
+It samples the output frames at their own times. Sampling uses trilinear weights multiplied by
+the source tissue fractions and normalized over the contributors. If the total weight is zero,
+the nearest source tissue must lie within two source voxel widths. The run records the fallback
+count and maximum distance in `roi-summary.json`.
+
+The response grid samples the original vessel geometry to determine its own tissue fractions.
+The source supplies all flow and transport. Cell events have no effect on the source.
+The response `result/5` stores the prescribed concentration and the regional tissue and lumen
+fractions. The `exclusive/` snapshots contain identity states at each output and lineage arrays
+at the first and last outputs. The intervening lineage changes are in `exclusive.jsonl`.
 
 ## result/4
 
