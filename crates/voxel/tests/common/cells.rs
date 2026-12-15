@@ -210,6 +210,7 @@ pub fn inline_model_linking(
             })
             .collect(),
         volumes: VolumeLink {
+            voxel: None,
             blood: "Vb".into(),
             cells: "Vc".into(),
             bile: bile.map(String::from),
@@ -483,6 +484,7 @@ pub fn spt_cells() -> (CellsSpec, PathBuf) {
         model: PathBuf::from("../../models/spt_liver_cell.xml"),
         species: vec![link("S_ext", "S"), link("P_ext", "P")],
         volumes: VolumeLink {
+            voxel: None,
             blood: "Vext".into(),
             cells: "Vli".into(),
             bile: None,

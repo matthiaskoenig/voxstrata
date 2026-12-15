@@ -73,6 +73,71 @@ struct Block {
 }
 
 impl CpuCells {
+    /// Evaluate one assignment image at the live state, with linked species in the same
+    /// normalized amounts as the integrator. Each worker reuses one scratch point.
+    pub(crate) fn output(
+        &self,
+        index: usize,
+        lanes: &[crate::transport::CpuLane<'_>],
+    ) -> Result<Vec<f32>, VoxelError> {
+        use sbmlsim_ir::Symbol;
+        let model = &self.model;
+        let output = &model.outputs[index];
+        let plan = self.plan();
+        let volume = plan.grid.voxel_volume_um3();
+        let mapped = model.mapped_count();
+        self.pool.install(|| {
+            plan.voxel_cell
+                .par_iter()
+                .enumerate()
+                .map_init(
+                    || (output.initial.clone(), vec![0.0; model.species.len()]),
+                    |(p, y), (v, &c)| {
+                        let Some(stored) = self.stored(v as u64) else {
+                            return Ok(f32::NAN);
+                        };
+                        let c = c as usize;
+                        let values = &self.mapped[c * mapped..(c + 1) * mapped];
+                        let tissue = f64::from(plan.fractions.tissue(v));
+                        for (&i, value) in output.point.iter().zip(model.point(
+                            self.shares,
+                            tissue,
+                            volume,
+                            values,
+                        )) {
+                            p[i] = value;
+                        }
+                        for (&k, &value) in model.stored.iter().zip(stored) {
+                            y[k] = value;
+                        }
+                        for (link, lane) in model.links.iter().zip(lanes) {
+                            y[link.state] = lane.value(c) * lane.storage(c) / volume;
+                        }
+                        for rule in &output.rules {
+                            let value = sbmlsim_ir::eval::eval(&rule.expr, &|s| match s {
+                                Symbol::Param(i) => p[i as usize],
+                                Symbol::State(i) => y[i as usize],
+                                _ => f64::NAN,
+                            });
+                            match rule.target {
+                                Symbol::Param(i) => p[i as usize] = value,
+                                Symbol::State(i) => y[i as usize] = value,
+                                _ => unreachable!("a rule sets a state or parameter"),
+                            }
+                        }
+                        let value = as_value(p[output.target]);
+                        if !value.is_finite() {
+                            return Err(super::invalid(format!(
+                                "voxel.cell_outputs[{index}] is not finite at voxel {v}"
+                            )));
+                        }
+                        Ok(value)
+                    },
+                )
+                .collect()
+        })
+    }
+
     /// Apply spatial starts once to the live cells in their grid coordinates.
     pub(crate) fn initialize(&mut self, profiles: &[(usize, &contracts::InitialState)]) {
         if profiles.is_empty() {

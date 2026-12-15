@@ -90,6 +90,7 @@ pub fn linear_spec(parameters: Vec<CellParameter>) -> CellsSpec {
             field: "a".to_string(),
         }],
         volumes: VolumeLink {
+            voxel: None,
             blood: "Vext".to_string(),
             cells: "Vli".to_string(),
             bile: None,
@@ -149,6 +150,7 @@ pub fn spt_spec(solver: CellSolverKind) -> CellsSpec {
             })
             .to_vec(),
         volumes: VolumeLink {
+            voxel: None,
             blood: "Vext".to_string(),
             cells: "Vli".to_string(),
             bile: None,

@@ -157,9 +157,9 @@ export function totalLabel(name: string): string {
  * The total `name` in words for a hint line: its whole name (which a legend may cut) and its
  * description, the name alone when the store has none.
  */
-export function totalHint(name: string, description: string): string {
+export function totalHint(name: string, description: string, label = totalLabel(name)): string {
   const what = description.trim()
-  return what === '' ? totalLabel(name) : `${totalLabel(name)}: ${what}`
+  return what === '' ? label : `${label}: ${what}`
 }
 
 /** The totals shown at first: the amounts of the fields, else the first total. */
@@ -279,7 +279,7 @@ export function totalLanes(totals: Totals, shown: readonly ShownTotal[]): PlotLa
         n: s.n,
         mark: totalLetter(s.n),
         style: totalStyle(s.n),
-        name: totalLabel(total.name),
+        name: total.label ?? totalLabel(total.name),
         data: { 'data-total': total.name },
         points: Array.from({ length: n(total) }, (_, t) => ({
           t,

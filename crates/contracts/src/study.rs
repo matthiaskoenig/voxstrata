@@ -610,6 +610,10 @@ pub struct SpeciesLink {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VolumeLink {
+    /// Optional whole voxel compartment. Its physical volume is voxel_um^3 times 1e-15 L.
+    /// The voxel engine uses this as its unit of volume, including in partially filled voxels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voxel: Option<String>,
     /// The compartment of the blood, the porosity of the tissue.
     pub blood: String,
     /// The compartment of the hepatocytes, the rest of the tissue: `1 - porosity`, with bile

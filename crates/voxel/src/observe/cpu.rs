@@ -18,7 +18,7 @@ pub(super) struct View<'a> {
     of: &'a Observation,
     /// Per field its lane of its batch's transport: the concentration and the storage of each
     /// cell.
-    fields: Vec<CpuLane<'a>>,
+    pub(super) fields: Vec<CpuLane<'a>>,
     /// The cells, where the study has them.
     cells: Option<&'a CpuCells>,
     /// Per field and group of its phase's lumen map the amount and the volume of the group's
@@ -87,6 +87,26 @@ impl<'a> View<'a> {
             cells,
             groups,
         })
+    }
+
+    /// An assignment rule at the current stored states and transported field values.
+    pub(super) fn output(&self, index: usize) -> Result<Vec<f32>, crate::VoxelError> {
+        let cells = self.cells.expect("cell outputs require cells");
+        let lanes = cells
+            .model()
+            .links
+            .iter()
+            .map(|link| {
+                let i = self
+                    .of
+                    .fields
+                    .iter()
+                    .position(|f| f.id == link.field)
+                    .expect("a field for each link");
+                self.fields[i]
+            })
+            .collect::<Vec<_>>();
+        cells.output(index, &lanes)
     }
 
     /// Whether the voxel `v` is held.

@@ -1886,3 +1886,23 @@ one-card path may not be slower than this.
 | set 10 beads, 100 um | 1200 of 0.25 s | 2.1 s | 5.3 s | 108.5 s (3.2 s, 105.4 s) | 5.8 s | 123.1 s | 17 870 MiB |
 | set 10 trees, 200 um | 1200 of 0.25 s | 0.7 s | 1.2 s | 33.9 s (0.8 s, 33.1 s) | 0.6 s | 36.7 s | 2798 MiB |
 | set 1000 trees, 100 um | 600 of 0.5 s | 8.7 s | 8.1 s | 86.4 s (4.7 s, 81.6 s) | 3.5 s | 107.7 s | 20 610 MiB |
+
+
+## Avascular flux images
+
+For an avascular field named `S`, `"voxel": {"fluxes":["S"]}` adds
+`flux.S.x`, `flux.S.y` and `flux.S.z` to the time-dependent images in
+`result.zarr`. The fluid is stationary. Its three velocity properties are zero,
+while the substance can diffuse in response to concentration differences.
+
+The solver evaluates each face rate from the output concentrations. Along an
+axis oriented from lower to higher coordinate, the signed rate on an interior
+face is `Q = D phi h (C_low - C_high)`, using the transport plan's face
+conductance. At the outer surface the bath provides the exterior concentration
+and the distance is half a cell, so the conductance doubles. The centre value
+is `(Q_left + Q_right) / (2 h^2)`. Both rates use the same positive axis.
+This is the diffusive flux density through total area, including the porosity
+factor, in mM um/s (one unit equals 1e-15 mmol per square um per second).
+With no advection this is also the total flux density. A coarse image averages
+the signed components. These vectors show instantaneous transport. Use the
+boundary totals for the accumulated amount entering or leaving the domain.

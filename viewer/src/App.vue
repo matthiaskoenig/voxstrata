@@ -57,6 +57,7 @@ const props = defineProps<{
   plines?: string
   arrows?: string
   aop?: string
+  vectors?: string
   /** The vessel trees shown in the 3D view (`A,V`; `none`), and their opacity (`0.5`). */
   trees?: string
   vop?: string
@@ -101,6 +102,7 @@ const emit = defineEmits<{
   plines: [plines: string]
   arrows: [arrows: string]
   aop: [aop: string]
+  vectors: [value: string]
   /** The user chose the vessel trees shown or their opacity, as `trees` and `vop` take them. */
   trees: [trees: string]
   vop: [vop: string]
@@ -211,7 +213,7 @@ function onIso(next: string): void {
  * The perfusion drawn and the vessel trees shown (flow-view.ts, vessels.ts): kept as stores open
  * and runs start, each as its attribute and its event take it.
  */
-const KEPT = ['plines', 'arrows', 'aop', 'trees', 'vop', 'wtrees'] as const
+const KEPT = ['vectors', 'plines', 'arrows', 'aop', 'trees', 'vop', 'wtrees'] as const
 type Kept = (typeof KEPT)[number]
 const kept = reactive<Record<Kept, string | undefined>>(
   Object.fromEntries(KEPT.map((name) => [name, props[name]])) as Record<Kept, string | undefined>,

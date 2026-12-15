@@ -30,7 +30,8 @@ struct Flow {
   // the arrows along u and v
   nu: u32,
   nv: u32,
-  pad: vec2u,
+  cutoff: f32,
+  pad: u32,
 }
 
 @group(0) @binding(0) var<uniform> flow: Flow;
@@ -108,7 +109,7 @@ fn velocityAt(p: vec3f) -> vec4f {
 fn directionAt(p: vec3f, sign: f32) -> vec4f {
   let v = velocityAt(p);
   let speed = length(v.xyz);
-  if (v.w == 0.0 || !(speed > 0.0)) {
+  if (v.w == 0.0 || !(speed > 0.0) || speed < flow.cutoff) {
     return vec4f(0.0);
   }
   return vec4f(sign * v.xyz / speed, 1.0);
@@ -194,7 +195,7 @@ fn arrows(@builtin(global_invocation_id) gid: vec3u) {
   inPlane[ua] = v[ua];
   inPlane[va] = v[va];
   let speed = length(inPlane);
-  if (v.w == 0.0 || !(speed > 0.0)) {
+  if (v.w == 0.0 || !(speed > 0.0) || speed < flow.cutoff) {
     for (var k = 0u; k < 6u; k++) {
       lines[o + k] = STOPPED;
     }

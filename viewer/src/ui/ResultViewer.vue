@@ -130,6 +130,7 @@ import { defaultTime } from '../../voxel/ui/ranges'
 import type { VoxelPick } from '../../voxel/gpu/pick-pass'
 import { probeAtNewTime, voxelPickTold, type Probe3d } from './probe3d'
 import VoxelView from './VoxelView.vue'
+import { vectorLayers, vectorsAt } from './voxel-flow'
 
 const props = defineProps<{
   source: ResultSource
@@ -161,6 +162,7 @@ const props = defineProps<{
   plines?: string | undefined
   arrows?: string | undefined
   aop?: string | undefined
+  vectors?: string | undefined
   /** The vessel trees shown in the 3D view (`A,V`; `none`); else all. */
   trees?: string | undefined
   /** The opacity of the vessel trees, 0 to 1; else 1. */
@@ -194,6 +196,7 @@ const emit = defineEmits<{
   plines: [plines: string]
   arrows: [arrows: string]
   aop: [aop: string]
+  vectors: [value: string]
   /** The user chose the vessel trees shown or their opacity: as `trees` and `vop` take them. */
   trees: [trees: string]
   vop: [vop: string]
@@ -585,9 +588,15 @@ const meshShell = meshSource
   : undefined
 /** The atlas's budget of a voxel store, MiB, and what to say of a `budget` which is none. */
 const budget = parseBudget(props.budget)
+const vectorOptions = computed(() =>
+  voxelSource ? vectorLayers(voxelSource.meta, written.value) : [],
+)
+const selectedVector = computed(() => vectorOptions.value.find((v) => v.key === props.vectors))
+const vectorState = computed(() => vectorsAt(selectedVector.value, t.value, is3d.value))
 const voxelShell = voxelSource
   ? useVoxelShell(voxelSource, shared, {
       budget: budget.value,
+      flow: (time) => vectorsAt(selectedVector.value, time, is3d.value).flow,
       panels: () => panels.value,
       iso: (p) => isoOf(p),
       scaleKnown: (p) => (p as VoxelPanel).scaleKnown,
@@ -1547,6 +1556,9 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
       :slide-name="meshShell?.slideName.value"
       :slide-note="meshShell?.slideNote.value"
       :flow="flowShown"
+      :vectors="vectorOptions"
+      :vector="selectedVector?.key ?? ''"
+      @vectors="(value) => emit('vectors', value)"
       :trees="is3d ? treeChoices : []"
       :voxel="voxelSource !== undefined"
       @fit="fitView"
@@ -1764,6 +1776,11 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
           :hint="optionOf(p.key)?.hint"
           :info="imageInfoOf(p.key)"
           @iso="(k, slot) => editIso(p.key, k, slot)"
+        />
+        <p v-if="vectorState.note" role="status" class="vector-note">{{ vectorState.note }}</p>
+        <FlowLegend
+          v-if="vectorState.flow && selectedVector"
+          :voxel="{ ...vectorState.flow, label: selectedVector.label, units: selectedVector.units }"
         />
         <FlowLegend
           v-for="legend in flowLegendsShown"

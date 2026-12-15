@@ -399,6 +399,23 @@ pub fn field_info(field: &FieldSpec, run: &RunContext) -> ImageInfo {
     }
 }
 
+/// A signed component of an avascular field's flux density at an output time.
+pub fn flux_info(field: &FieldSpec, run: &RunContext, axis: &str) -> ImageInfo {
+    let mut info = field_info(field, run);
+    let id = &field.id;
+    info.long_name = format!("Diffusive flux density of {id} along {axis}");
+    info.units = "mM um/s".into();
+    info.kind = ImageKind::Observation;
+    info.description = format!(
+        "Total flux density of {id} along +{axis}. Transport is purely diffusive.          Coarse levels average signed components."
+    );
+    info.derivation.method = format!(
+        "Mean of the signed {axis} face rates divided by face area. Each rate is          D porosity h times the low minus high concentration, doubled on a bath face          at distance h/2. Evaluated at the output state."
+    );
+    info.derivation.inputs = vec![input(id, None, "extracellular concentration")];
+    info
+}
+
 /// The units of an image of a species of the units `units` ([`crate::cells::SpeciesInfo`]):
 /// `mM` for `mmole/litre`, else `units` as they are; empty where unknown.
 fn species_units(units: Option<&str>) -> String {
@@ -421,15 +438,29 @@ pub fn cell_state_info(
     keys: &StudyKeys,
 ) -> ImageInfo {
     if let Some(parameter) = model.parameters.get(state) {
+        let derived = keys
+            .0
+            .pointer("/voxel/cell_outputs")
+            .and_then(Value::as_array)
+            .is_some_and(|ids| ids.iter().any(|id| id == state));
+        let kind = if derived {
+            "assignment-rule output"
+        } else {
+            "rate-rule state"
+        };
         return ImageInfo {
             long_name: parameter.name.clone().unwrap_or_else(|| state.to_string()),
             units: String::new(),
             kind: ImageKind::CellState,
-            description: format!("Dimensionless rate-rule state {state} per tissue voxel."),
+            description: format!("Dimensionless {kind} {state} per tissue voxel."),
             derivation: Derivation {
-                method: "SBML initial value with any voxel.initial_states override, then \
+                method: if derived {
+                    "SBML assignment rule evaluated at the output time."
+                } else {
+                    "SBML initial value with any voxel.initial_states override, then \
                          Rodas3 integration coupled to transport by operator splitting."
-                    .into(),
+                }
+                .into(),
                 inputs: coupling
                     .species
                     .iter()
@@ -878,6 +909,20 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
         Geometry::Trees | Geometry::Avascular => "",
     };
     let velocity = |phase: Phase, axis: &str| {
+        if geometry == Geometry::Avascular {
+            return ImageInfo {
+                long_name: format!("Extracellular fluid velocity along {axis}"),
+                units: "um/s".into(),
+                kind: ImageKind::Property,
+                description: format!("Fluid velocity along +{axis} in stationary tissue."),
+                derivation: Derivation {
+                    method: "Zero by construction in the avascular diffusion model.".into(),
+                    inputs: Vec::new(),
+                    parameters: Vec::new(),
+                    level: None,
+                },
+            };
+        }
         let of = phase_name(phase);
         let pressure = pressure_of(phase);
         ImageInfo {

@@ -371,7 +371,12 @@ fn run_solving_to(
     let generating = Instant::now();
     let study_dir = study_path.parent().unwrap_or(Path::new(""));
     let cell_model = match &study.cells {
-        Some(spec) => Some(Arc::new(CellModel::load(spec, &study.fields, study_dir)?)),
+        Some(spec) => Some(Arc::new(CellModel::load_with_outputs(
+            spec,
+            &study.fields,
+            study_dir,
+            &options.cell_outputs,
+        )?)),
         None => None,
     };
     let profiles = match &cell_model {
@@ -395,11 +400,12 @@ fn run_solving_to(
         options.mri.as_ref().map(|m| m.level),
     )?;
     let mut generated = generating.elapsed().as_secs_f64();
-    let cpu_only = avascular || !profiles.is_empty();
+    let cpu_only = avascular || !profiles.is_empty() || !options.cell_outputs.is_empty();
     let on = match device {
         DeviceChoice::Cuda if cpu_only => {
             return Err(VoxelError::Contract(ContractError::Invalid(
-                "avascular scenes and voxel.initial_states currently require the CPU".into(),
+                "avascular scenes, voxel.initial_states and voxel.cell_outputs require the CPU"
+                    .into(),
             )));
         }
         DeviceChoice::Auto if cpu_only => Device::Cpu {
@@ -450,7 +456,9 @@ fn run_solving_to(
         voxels,
         fields: study.fields.len(),
         cells: cell_model.as_ref().map(|model| model.stored.len()),
-        observation: cell_model.is_some() || observe::observes(&options),
+        observation: cell_model.is_some()
+            || !options.fluxes.is_empty()
+            || observe::observes(&options),
         bile: study.bile.is_some(),
         vcycle,
         zonation: matches!(geometry, RunScene::Lobules { .. }),
@@ -537,20 +545,21 @@ fn run_solving_to(
         // fields of both phases, from the blood's problem's grid and tissue and each phase's
         // vessel pieces.
         let observing = Instant::now();
-        let observation = if cell_model.is_some() || observe::observes(&options) {
-            log::info!("voxel run: observation: setup");
-            let model = cell_model.as_deref();
-            let bile = bile_problem.as_ref();
-            Some(Observation::new(
-                &problem,
-                bile,
-                &options,
-                &study.fields,
-                model,
-            )?)
-        } else {
-            None
-        };
+        let observation =
+            if cell_model.is_some() || !options.fluxes.is_empty() || observe::observes(&options) {
+                log::info!("voxel run: observation: setup");
+                let model = cell_model.as_deref();
+                let bile = bile_problem.as_ref();
+                Some(Observation::new(
+                    &problem,
+                    bile,
+                    &options,
+                    &study.fields,
+                    model,
+                )?)
+            } else {
+                None
+            };
         let observation_setup = observing.elapsed().as_secs_f64();
         // The way the flows on a CUDA device come by the well links, as the early check chooses.
         let mut links = VoxelWellLinks::Bins;
@@ -614,7 +623,11 @@ fn run_solving_to(
         };
         // The tissue's velocities from the solve's faces, the store's properties (12 bytes per
         // voxel until the writer takes them); then the conductances are the solve's alone.
-        let velocities = (!avascular).then(|| perfusion::velocities(&problem, &solution.tissue_pa));
+        let velocities = if avascular {
+            std::array::from_fn(|_| vec![0.0; grid.len()])
+        } else {
+            perfusion::velocities(&problem, &solution.tissue_pa)
+        };
         problem.face_g = Default::default();
         let of_phase = |phase: Phase| study.fields.iter().any(|f| f.phase == phase);
         // On a CUDA device the blood's transport flows are built there once from its solve,
@@ -692,7 +705,7 @@ fn run_solving_to(
             .filter(|&&name| !avascular || name != "pressure")
             .chain(&held_property)
             .chain(&zonation_property)
-            .chain(VELOCITIES.iter().filter(|_| !avascular))
+            .chain(&VELOCITIES)
             .chain(bile_properties)
             .map(|p| p.to_string())
             .collect();
@@ -814,7 +827,7 @@ fn run_solving_to(
         // The velocities first: made with the solves, they are held anyway, and written first
         // they and their weight are freed before the properties made here wait in the queue
         // beside them, and before the plans.
-        for (name, values) in VELOCITIES.iter().zip(velocities.into_iter().flatten()) {
+        for (name, values) in VELOCITIES.iter().zip(velocities) {
             velocity(name, values)?;
         }
         if let Some(velocities) = bile_velocities {
@@ -1437,7 +1450,18 @@ fn descriptions(
         let ct = o.ct_info().map(|info| ("ct".to_string(), info));
         mri.into_iter().chain(ct)
     });
-    fields.chain(cells).chain(signals).collect()
+    let fluxes = study.voxel.iter().flat_map(|v| &v.fluxes).flat_map(|id| {
+        let f = study
+            .fields
+            .iter()
+            .find(|f| f.id == *id)
+            .expect("a validated field");
+        observe::flux_names(id)
+            .into_iter()
+            .zip(["x", "y", "z"])
+            .map(move |(name, axis)| (name, images::flux_info(f, run, axis)))
+    });
+    fields.chain(fluxes).chain(cells).chain(signals).collect()
 }
 
 /// The tag of the root of `tree` in the trees mode, where a graph has roots: `A_root`, `P_root`,

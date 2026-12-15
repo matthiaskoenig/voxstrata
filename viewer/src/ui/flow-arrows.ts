@@ -63,6 +63,8 @@ export function arrowLegend(scale: ArrowScale, where: ArrowsWhere): ArrowLegendT
 
 /** The flow a voxel panel draws: its lines, its arrows, and the speed's range of their colour. */
 export interface VoxelFlowDrawn {
+  label?: string
+  units?: string
   /** The speeds of the colour's ends, um/s: a slower or faster speed of the end's colour. */
   range: [number, number]
   lines: boolean
@@ -91,6 +93,21 @@ export interface VoxelFlowLegendText {
  */
 export function voxelFlowLegend(flow: VoxelFlowDrawn): VoxelFlowLegendText {
   const [lo, hi] = flow.range
+  if (flow.label) {
+    const title = flow.label
+    const notes = [
+      flow.arrows
+        ? 'Arrows show the in-plane direction and magnitude.'
+        : 'Lines trace the instantaneous vector field.',
+      'Colour shows magnitude on a log scale across all times.',
+    ]
+    if (flow.units !== 'um/s') notes.push('Vectors below the scale are hidden.')
+    return {
+      title,
+      notes,
+      ticks: [lo, Math.sqrt(lo * hi), hi].map((x, i) => ({ at: i / 2, text: formatNumber(x) })),
+    }
+  }
   const title = flow.lines ? (flow.arrows ? 'Flow lines and arrows' : 'Flow lines') : 'Flow arrows'
   const notes = ['Colour log of the speed']
   if (flow.arrows) {

@@ -355,6 +355,12 @@ pub const DEFAULT_CURVE_DT: f64 = 1.0;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VoxelOptions {
+    /// Avascular fields whose diffusive flux density is written along x, y and z.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fluxes: Vec<String>,
+    /// Extra images of dimensionless SBML assignment-rule parameters, evaluated on the CPU.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cell_outputs: Vec<String>,
     /// Spatial starts for dimensionless cell states, at most one per id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub initial_states: Vec<InitialState>,
@@ -642,6 +648,22 @@ impl VoxelOptions {
         cells: Option<&CellsSpec>,
     ) -> Result<(), ContractError> {
         let mut ids = HashSet::new();
+        for (i, id) in self.fluxes.iter().enumerate() {
+            if !fields.iter().any(|f| f.id == *id) || !ids.insert(id) {
+                return Err(invalid(format!(
+                    "voxel.fluxes[{i}] must name a unique field of the study, got '{id}'"
+                )));
+            }
+        }
+        let mut ids = HashSet::new();
+        for (i, id) in self.cell_outputs.iter().enumerate() {
+            if cells.is_none() || id.is_empty() || !ids.insert(id) {
+                return Err(invalid(format!(
+                    "voxel.cell_outputs[{i}] needs cells and a unique nonempty assignment id"
+                )));
+            }
+        }
+        let mut ids = HashSet::new();
         for (i, start) in self.initial_states.iter().enumerate() {
             if cells.is_none() || start.id.is_empty() || !ids.insert(&start.id) {
                 return Err(invalid(format!(
@@ -768,6 +790,10 @@ impl VoxelOptions {
                     self.mri.is_some()
                 } else if name == "ct" {
                     self.ct.is_some()
+                } else if let Some(component) = name.strip_prefix("flux.") {
+                    component.rsplit_once('.').is_some_and(|(id, axis)| {
+                        matches!(axis, "x" | "y" | "z") && self.fluxes.iter().any(|f| f == id)
+                    })
                 } else if let Some(state) = name.strip_prefix("cells.") {
                     cells.is_some() && !state.is_empty()
                 } else {
@@ -1056,6 +1082,11 @@ pub(crate) fn format_name(mesh: &MeshSource) -> &'static str {
 /// ([`check_observation_grid`]); cell parameters which are numbers (a voxel grid has no map to
 /// tabulate them over).
 pub fn check_voxels(study: &Study, scene: &Scene) -> Result<(), ContractError> {
+    if !matches!(scene.mesh, MeshSource::Avascular { .. })
+        && study.voxel.as_ref().is_some_and(|v| !v.fluxes.is_empty())
+    {
+        return Err(invalid("voxel.fluxes requires an avascular scene".into()));
+    }
     match &scene.mesh {
         MeshSource::Voxels(spec) => check_voxel_grid(study, spec)?,
         MeshSource::Avascular {
@@ -1819,6 +1850,15 @@ pub fn check_fem(study: &Study, scene: &Scene) -> Result<(), ContractError> {
             "field '{}': the finite elements have no bile phase",
             f.id
         )));
+    }
+    if study
+        .cells
+        .as_ref()
+        .is_some_and(|c| c.volumes.voxel.is_some())
+    {
+        return Err(invalid(
+            "cells.volumes.voxel requires the voxel engine".into(),
+        ));
     }
     if study
         .cells

@@ -358,6 +358,7 @@ fn study_start_checks() {
         (
             CellsSpec {
                 volumes: VolumeLink {
+                    voxel: None,
                     blood: "Vb".into(),
                     cells: "Vli".into(),
                     bile: None,
@@ -369,6 +370,7 @@ fn study_start_checks() {
         (
             CellsSpec {
                 volumes: VolumeLink {
+                    voxel: None,
                     blood: "Vext".into(),
                     cells: "k".into(),
                     bile: None,

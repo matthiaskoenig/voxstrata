@@ -1211,6 +1211,7 @@ fn program(model: &CellModel) -> Result<(String, String, Vec<String>), VoxelErro
         linked[link.state] = 1;
     }
     let compartment = |k: usize| match model.compartment[k] {
+        CellCompartment::Relative(share) => (5, share),
         CellCompartment::None => (0, 0.0),
         CellCompartment::Blood => (1, 0.0),
         CellCompartment::Cells => (2, 0.0),
@@ -1230,6 +1231,7 @@ fn program(model: &CellModel) -> Result<(String, String, Vec<String>), VoxelErro
         ("CELL_STORED_N", stored.len()),
         ("CELL_P", model.source.parameter_ids.len()),
         ("CELL_BILE", usize::from(model.bile)),
+        ("CELL_RELATIVE_N", model.relative.len()),
         ("CELL_FIXED_N", model.fixed.len()),
         ("CELL_LINKS", model.links.len()),
         ("CELL_UNLAWED", unlawed as usize),
@@ -1317,6 +1319,11 @@ fn program(model: &CellModel) -> Result<(String, String, Vec<String>), VoxelErro
         "CELL_PARAMETER_MAPPED",
         &ints(&mut mapped_of.into_iter()),
     );
+    let relative = doubles(
+        &mut model.relative.iter().copied(),
+        "a voxel-relative input",
+    )?;
+    constants += &array("double", "CELL_RELATIVE", &relative);
     let litres = doubles(
         &mut model.fixed.iter().copied(),
         "a fixed compartment's size",

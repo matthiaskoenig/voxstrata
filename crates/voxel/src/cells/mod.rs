@@ -583,6 +583,20 @@ fn check_shares(model: &CellModel, shares: PhaseShares) -> Result<(), VoxelError
              the tissue: their sum must be below 1"
         )));
     }
+    if let Some(expected) = model.voxel_shares {
+        let actual = [blood, shares.cells(), bile];
+        for (i, ratio) in expected.into_iter().enumerate() {
+            if let Some(share) = ratio
+                && (actual[i] - share).abs() > 1e-12 * share
+            {
+                return Err(invalid(format!(
+                    "cells.volumes.voxel: the SBML initial share of '{}' is {share}, but the \
+                     transport gives {}. Check field porosity, bile fraction and cells.parameters",
+                    model.source.parameter_ids[i], actual[i]
+                )));
+            }
+        }
+    }
     if model.bile && bile == 0.0 {
         return Err(invalid(format!(
             "the cell model's bile compartment '{}' (cells.volumes.bile) is the bile's share of \
@@ -821,6 +835,7 @@ pub fn size(model: &CellModel, shares: PhaseShares, k: usize, tissue: f64, volum
         CellCompartment::Cells => shares.cells() * tissue,
         CellCompartment::Bile => shares.bile * tissue,
         CellCompartment::Fixed(litres) => fixed_size(litres, volume_um3),
+        CellCompartment::Relative(share) => share,
         CellCompartment::None => 1.0,
     }
 }

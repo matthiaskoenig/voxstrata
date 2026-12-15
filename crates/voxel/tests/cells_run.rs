@@ -796,6 +796,7 @@ fn avascular_study(dir: &Path) -> Value {
 <sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
 <model id="decay">
 <listOfCompartments>
+    <compartment id="Vvoxel" size="1e-9" constant="true"/>
     <compartment id="Vb" size="1" constant="true"/>
     <compartment id="Vc" size="1" constant="true"/>
 </listOfCompartments>
@@ -804,10 +805,31 @@ fn avascular_study(dir: &Path) -> Value {
              boundaryCondition="false" constant="false"/>
 </listOfSpecies>
 <listOfParameters>
+    <parameter id="phi" value="0.15" constant="true"/>
+    <parameter id="occupied" units="litre" constant="false"/>
+    <parameter id="fraction" units="dimensionless" constant="false"/>
+    <parameter id="response" units="dimensionless" constant="false"/>
     <parameter id="f" value="0.7" units="dimensionless" constant="false"/>
     <parameter id="remaining" units="dimensionless" constant="false"/>
 </listOfParameters>
+<listOfInitialAssignments>
+    <initialAssignment symbol="Vb"><math xmlns="http://www.w3.org/1998/Math/MathML">
+        <apply><times/><ci>phi</ci><ci>Vvoxel</ci></apply>
+    </math></initialAssignment>
+    <initialAssignment symbol="Vc"><math xmlns="http://www.w3.org/1998/Math/MathML">
+        <apply><times/><apply><minus/><cn>1</cn><ci>phi</ci></apply><ci>Vvoxel</ci></apply>
+    </math></initialAssignment>
+</listOfInitialAssignments>
 <listOfRules>
+    <assignmentRule variable="occupied"><math xmlns="http://www.w3.org/1998/Math/MathML">
+        <apply><times/><ci>Vc</ci><ci>f</ci></apply>
+    </math></assignmentRule>
+    <assignmentRule variable="fraction"><math xmlns="http://www.w3.org/1998/Math/MathML">
+        <apply><divide/><ci>occupied</ci><ci>Vvoxel</ci></apply>
+    </math></assignmentRule>
+    <assignmentRule variable="response"><math xmlns="http://www.w3.org/1998/Math/MathML">
+        <apply><divide/><ci>S</ci><apply><plus/><cn>1</cn><ci>S</ci></apply></apply>
+    </math></assignmentRule>
     <rateRule variable="f"><math xmlns="http://www.w3.org/1998/Math/MathML">
         <apply><minus/><ci>f</ci></apply>
     </math></rateRule>
@@ -827,10 +849,10 @@ fn avascular_study(dir: &Path) -> Value {
         "fields":[{"id":"ged","diffusion":1,"porosity":0.2,
             "boundaries":[{"tag":"bath","dirichlet":1}]}],
         "cells":{"model":"model.xml","time_unit_s":1,"split_step":1,
-            "species":[{"species":"S","field":"ged"}],"volumes":{"blood":"Vb","cells":"Vc"},
-            "parameters":[]},
+            "species":[{"species":"S","field":"ged"}],"volumes":{"blood":"Vb","cells":"Vc","voxel":"Vvoxel"},
+            "parameters":[{"id":"phi","value":0.2}]},
         "time":{"dt":0.5,"end":2,"outputs":[0,1,2]},
-        "voxel":{"initial_states":[{"id":"f","center_um":[0,3,9],"radius_um":2,
+        "voxel":{"fluxes":["ged"],"cell_outputs":["fraction","response"],"initial_states":[{"id":"f","center_um":[0,3,9],"radius_um":2,
             "inside":0.5,"outside":0}]}
     })
 }
@@ -858,7 +880,29 @@ fn avascular_profiles_and_diffusion_use_all_tissue_voxels() {
         let fields = images(&out);
         assert_eq!(fields[0].0, "cells.f");
         assert_eq!(fields[0].1.len(), 3 * 27);
-        assert_eq!(fields[1].0, "ged");
+        assert_eq!(fields[1].0, "cells.fraction");
+        assert_eq!(fields[2].0, "cells.response");
+        assert_eq!(fields[6].0, "ged");
+        let storage = Arc::new(FilesystemStore::new(out.join(RESULT_STORE)).unwrap());
+        for (i, (axis, stride)) in [("x", 1), ("y", 3), ("z", 9)].into_iter().enumerate() {
+            let path = format!("/properties/velocity_{axis}/0");
+            let velocity = Array::open(storage.clone(), &path).unwrap();
+            let values: Vec<f32> = velocity
+                .retrieve_array_subset(&velocity.subset_all())
+                .unwrap();
+            assert_eq!(values, vec![0.0; 27]);
+            let (name, q) = &fields[3 + i];
+            assert_eq!(name, &format!("flux.ged.{axis}"));
+            // At time zero only the bath contributes. The twofold face conductance
+            // and the average of both faces give D phi / h = 0.1 mM um/s.
+            assert_eq!(q[13 - stride], 0.1);
+            assert_eq!(q[13], 0.0);
+            assert_eq!(q[13 + stride], -0.1);
+            let low = 27 + 13 - stride;
+            let c = &fields[6].1;
+            let expected = 0.05 * (2.0 * (1.0 - c[low]) + c[low] - c[low + stride]);
+            assert!((q[low] - expected).abs() < 1e-7);
+        }
         for (t, values) in fields[0].1.as_chunks::<27>().0.iter().enumerate() {
             for (v, &value) in values.iter().enumerate() {
                 if [4, 10, 12, 13, 14, 16, 22].contains(&v) {
@@ -868,7 +912,11 @@ fn avascular_profiles_and_diffusion_use_all_tissue_voxels() {
                 }
             }
         }
-        let drug = &fields[1].1;
+        let drug = &fields[6].1;
+        for (i, &x) in drug.iter().enumerate() {
+            assert!((fields[1].1[i] - 0.8 * fields[0].1[i]).abs() < 1e-6);
+            assert!((fields[2].1[i] - x / (1.0 + x)).abs() < 1e-6);
+        }
         assert!(drug[..27].iter().all(|&x| x == 0.0));
         assert!(drug[27..].iter().all(|&x| x > 0.0 && x < 1.0));
         assert!(drug[27] > drug[27 + 13]);
@@ -916,6 +964,22 @@ fn avascular_bad_inputs_are_refused_before_the_run() {
     assert!(err.contains("require the CPU"), "{err}");
     let profile = &study["voxel"]["initial_states"][0];
     for (key, value, reason) in [
+        (
+            "/cells/volumes/voxel",
+            json!("Vb"),
+            "independent compartment",
+        ),
+        ("/voxel/fluxes", json!(["ged", "ged"]), "unique field"),
+        ("/voxel/fluxes", json!(["unknown"]), "unique field"),
+        ("/cells/parameters/0/value", json!(0.3), "initial share"),
+        (
+            "/voxel/cell_outputs",
+            json!(["fraction", "fraction"]),
+            "unique",
+        ),
+        ("/voxel/cell_outputs/0", json!("occupied"), "dimensionless"),
+        ("/voxel/cell_outputs/0", json!("f"), "assignment rule"),
+        ("/voxel/cell_outputs/0", json!("unknown"), "assignment rule"),
         ("/voxel/initial_states", json!([profile, profile]), "unique"),
         ("/voxel/initial_states/0/id", json!("S"), "rate rule"),
         ("/voxel/initial_states/0/id", json!("unknown"), "rate rule"),

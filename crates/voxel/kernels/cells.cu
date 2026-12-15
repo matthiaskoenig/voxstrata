@@ -141,6 +141,8 @@ __device__ __forceinline__ double cell_size(const Cells& a, int j, double t) {
             return CELL_FIXED[j] / (a.volume * CELL_LITRES_PER_UM3);
         case 4:
             return a.bile * t;
+        case 5:
+            return CELL_FIXED[j];
         default:
             return 1.0;
     }
@@ -234,6 +236,9 @@ __device__ __forceinline__ Counted couple_cell(const Cells& a, u64 s, float t32)
     p[1] = (REAL)((1.0 - a.blood - a.bile) * t);
     int next = 2;
     if (CELL_BILE) p[next++] = (REAL)(a.bile * t);
+    for (int i = 0; i < CELL_RELATIVE_N; i++) {
+        p[next++] = (REAL)CELL_RELATIVE[i];
+    }
     for (int f = 0; f < CELL_FIXED_N; f++) {
         p[next++] = (REAL)(CELL_FIXED_LITRES[f] / (a.volume * CELL_LITRES_PER_UM3));
     }

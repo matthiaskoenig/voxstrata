@@ -111,6 +111,32 @@ let deepHeld = Promise.resolve()
 test.beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'voxstrata-shell-voxel-'))
   await fixtureVoxel(join(dir, 'a.zarr'), fixture())
+  // An unchanged cell fraction under a flux that reverses direction, then vanishes.
+  const axes = ['x', 'y', 'z']
+  await fixtureVoxel(join(dir, 'bath.zarr'), {
+    grid: { minUm: [0, 0, 0], voxelUm: VOXEL_UM, dims: [32, 32, 8] },
+    times: [0, 60, 120],
+    fields: [
+      { name: 'cells.f', levels: 2, value: (_level, _t, x) => x / 32 },
+      ...axes.map((axis) => ({
+        name: `flux.S.${axis}`,
+        levels: 2,
+        units: 'mM um/s',
+        value: (_level: number, t: number) => (axis === 'x' ? ([1, -1, 0][t] ?? 0) : 0),
+      })),
+    ],
+    properties: axes.map((axis) => ({
+      name: `velocity_${axis}`,
+      levels: 2,
+      units: 'um/s',
+      value: () => 0,
+    })),
+    totals: {
+      time: [0, 60, 120],
+      series: { 'S.amount.blood': [0, 1, 1], 'S.inflow.bath': [0, 1, 1] },
+      units: { 'S.amount.blood': 'mM um^3', 'S.inflow.bath': 'mM um^3' },
+    },
+  })
   // the values alike at every level (a gradient along x in um, the highest at x = 0): a moving
   // view's coarser levels draw the volume as at rest
   const even = fixture()
@@ -338,6 +364,27 @@ function pixel(png: PNG, [x, y]: [number, number]): [number, number, number] {
 }
 
 const timeSlider = (page: Page): Locator => page.getByRole('slider', { name: 'Time' })
+
+test('a_phase_image_keeps_its_flux_overlay_in_step_and_reports_zero_velocity', async ({ page }) => {
+  await open(page, '&vars=cells.f&vectors=flux.S&time=0', 'cells:f@0', 'bath.zarr')
+  const vectors = page.getByRole('combobox', { name: 'Vectors' })
+  await expect(vectors).toHaveValue('flux.S')
+  await expect(page.getByRole('heading', { name: 'S flux (mM µm/s)' })).toBeVisible()
+  await expect(page.locator('.total-name').first()).toHaveText('S in the extracellular fluid')
+  const start = await shot(page)
+  await page.evaluate(() => window.voxelEngine?.setTime(1))
+  await settled(page, 'cells:f@1')
+  // Only the vector direction changes between these times.
+  await expect.poll(async () => !(await shot(page)).data.equals(start.data)).toBe(true)
+  await page.evaluate(() => window.voxelEngine?.setTime(2))
+  await settled(page, 'cells:f@2')
+  await expect(page.getByText('S flux is zero', { exact: false })).toBeVisible()
+  await vectors.selectOption('velocity')
+  await expect(page.getByText('Fluid velocity is zero', { exact: false })).toBeVisible()
+  expect(new URL(page.url()).searchParams.get('vectors')).toBe('velocity')
+  await vectors.selectOption('')
+  await expect(page.getByText('Fluid velocity is zero', { exact: false })).toHaveCount(0)
+})
 
 test('a_voxel_store_opens_on_its_slice_at_mid_height', async ({ page }) => {
   await open(page)

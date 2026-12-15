@@ -451,6 +451,29 @@ export async function openVoxelSource(
       if (!completeOf(store.meta)) return { time: new Float64Array(), series: [] }
       const totals = await store.totals()
       signal?.throwIfAborted()
+      // Bath studies use the blood storage slot for extracellular fluid. Keep
+      // the result/5 keys for selection, but give the plotted amounts their phase.
+      if (
+        !properties.has('pressure') &&
+        totals.series.some((s) => s.name.endsWith('.inflow.bath'))
+      ) {
+        return {
+          ...totals,
+          series: totals.series.map((s) => {
+            const field = /^([^.]+)\.amount\.blood$/.exec(s.name)?.[1]
+            return {
+              ...s,
+              ...(field ? { label: `${field} in the extracellular fluid` } : {}),
+              description: s.description
+                .replaceAll("the tissue's blood", 'the extracellular fluid')
+                .replaceAll(
+                  'the blood, the lumen and the cells',
+                  'the extracellular fluid and the cells',
+                ),
+            }
+          }),
+        }
+      }
       return totals
     },
     // an abort rejects, as every read of a source does, never throws

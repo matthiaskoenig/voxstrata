@@ -138,6 +138,8 @@ export interface Property {
 /** A total of the run over the output times (`totals/<name>`). */
 export interface Total {
   name: string
+  /** Display name where the physical phase differs from the stored key. */
+  label?: string
   units: string
   description: string
   /** `[T]` one value per output time, NaN for those not reached. */

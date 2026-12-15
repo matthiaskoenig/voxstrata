@@ -78,8 +78,14 @@ export interface PanelView {
   lines?: { image: string; levels: number[] }
   /** The iso view's levels of the image. */
   iso?: { levels: number[] }
-  /** The flow of the store's velocity: lines from seeds on the slice plane, arrows on a slice. */
-  flow?: { lines: boolean; arrows: boolean; range: [number, number] }
+  /** Steady velocity or instantaneous substance flux, as lines or slice arrows. */
+  flow?: {
+    /** Timed flux components in x, y, z order. Omit for steady velocity properties. */
+    components?: [string, string, string]
+    lines: boolean
+    arrows: boolean
+    range: [number, number]
+  }
   /** The cutaway: the box kept of the volume, the iso-surfaces and the tubes, um. */
   clip?: { min: Vec3; max: Vec3 }
   /**
@@ -362,7 +368,8 @@ export function flatNote(v: Pick<PanelView, 'view' | 'axis'>, meta: VoxelMeta | 
 /** The images panel view `v` draws over its own: the flow's velocity, the lines' image. */
 function overlaysOf(v: PanelView): string[] {
   const names: string[] = []
-  if (v.flow && (v.flow.lines || v.flow.arrows)) names.push(...VELOCITY_IMAGES)
+  if (v.flow && (v.flow.lines || v.flow.arrows))
+    names.push(...(v.flow.components ?? VELOCITY_IMAGES))
   if (v.lines) names.push(v.lines.image)
   return names
 }
@@ -820,10 +827,13 @@ export class VoxelEngine {
     }
     if (view.coarser) ({ keys, finest } = coarsened(keys, finest, view.image, view.coarser))
     if (view.flow && (view.flow.lines || view.flow.arrows)) {
-      for (const name of VELOCITY_IMAGES) {
+      for (const name of view.flow.components ?? VELOCITY_IMAGES) {
         if (!imageOf(meta, name)) continue
         keys.push(
-          ...wantedForIso(meta, name, 0, FLOW_BRICKS).map((k) => ({ ...k, store: view.store })),
+          ...wantedForIso(meta, name, view.time, FLOW_BRICKS).map((k) => ({
+            ...k,
+            store: view.store,
+          })),
         )
       }
     }
@@ -856,7 +866,10 @@ export class VoxelEngine {
 
   /** The velocity's tables of panel `view`'s store, where it has one. */
   #velocity(view: PanelView): VelocityTables | undefined {
-    const tables = VELOCITY_IMAGES.map((name) => this.table(view.store, name, 0))
+    const fields = view.flow?.components
+    const tables = (fields ?? VELOCITY_IMAGES).map((name) =>
+      this.table(view.store, name, fields ? view.time : 0),
+    )
     const [x, y, z] = tables
     return x && y && z ? [x, y, z] : undefined
   }
@@ -878,13 +891,16 @@ export class VoxelEngine {
     const tables = flow && this.#velocity(view)
     if (!flow || !store || !tables) return
     const meta = store.meta
-    const from = isoLevel(meta, VELOCITY_IMAGES[0], 0, FLOW_BRICKS)
+    const names = flow.components ?? VELOCITY_IMAGES
+    const time = flow.components ? view.time : 0
+    const cutoff = flow.components ? flow.range[0] : 0
+    const from = Math.max(...names.map((name) => isoLevel(meta, name, time, FLOW_BRICKS)))
     const level = this.#wholeLevel(tables, from)
     if (level === undefined) return
     const frame = { viewProj, range: flow.range, log: true, colormap: 'magma' as const }
     if (flow.lines) {
       p.flowLines ??= new FlowLines(this.device, this.atlas, this.#format)
-      const key = JSON.stringify([view.store, level, view.axis, view.slicePos])
+      const key = JSON.stringify([view.store, names, time, cutoff, level, view.axis, view.slicePos])
       if (key !== p.flowKey) {
         p.flowKey = key
         const box = gridBox(meta)
@@ -902,7 +918,7 @@ export class VoxelEngine {
         // a step of half the level's voxel: about a voxel's worth of line per two steps
         const stepUm = 0.5 * meta.grid.voxelUm * 2 ** level
         const start = performance.now()
-        p.flowLines.trace(tables, level, seeds, FLOW_STEPS, stepUm)
+        p.flowLines.trace(tables, level, seeds, FLOW_STEPS, stepUm, cutoff)
         this.device.queue.onSubmittedWorkDone().then(
           () => {
             this.#flow = {
@@ -938,6 +954,8 @@ export class VoxelEngine {
         view.slicePos,
         origin,
         spacing,
+        names,
+        time,
         flow.range,
       ])
       if (key !== p.arrowsKey) {
@@ -948,6 +966,7 @@ export class VoxelEngine {
           { axis: view.axis, positionUm: view.slicePos, origin, spacingUm: spacing, counts },
           flow.range,
           true,
+          cutoff,
         )
       }
       p.arrows.draw(pass, frame)
@@ -1353,7 +1372,9 @@ export class VoxelEngine {
     for (const [id, { keys, view }] of overlaid) {
       const left = keys.filter((k) => cut.has(brickId(k)))
       const what = [
-        ...(left.some((k) => VELOCITY_IMAGES.some((v) => v === k.image)) ? ['the flow'] : []),
+        ...(left.some((k) => (view.flow?.components ?? VELOCITY_IMAGES).some((v) => v === k.image))
+          ? ['the flow']
+          : []),
         ...(left.some((k) => k.image === view.lines?.image) ? ['the lines'] : []),
       ]
       overlayNotes.set(

@@ -32,6 +32,8 @@ const props = defineProps<{
   trees?: { name: string; label: string; colour: string }[] | undefined
   /** A voxel store: no edges and no tissue opacity (they are a mesh's for now). */
   voxel?: boolean
+  vectors?: { key: string; label: string }[]
+  vector?: string
 }>()
 /** The lines over the values the view offers: the edges, the tags, the perfusion's. */
 const hasLines = computed(() => !props.voxel || props.tagNames.length > 0 || props.flow)
@@ -59,7 +61,10 @@ const percent = (v: number, signed = false) => {
   return `${signed && n > 0 ? '+' : ''}${n < 0 ? '\u2212' : ''}${String(Math.abs(n))}\u00a0%`
 }
 
-const emit = defineEmits<{ fit: [] }>()
+const emit = defineEmits<{
+  vectors: [value: string]
+  fit: []
+}>()
 
 /** The variables not shown: those Add offers, and each chip's list besides its own. */
 const others = computed(() => props.layers.filter((l) => !selected.value.includes(l.key)))
@@ -426,6 +431,19 @@ function toggleTag(name: string, on: boolean): void {
           <span class="slider-value">{{ percent(aop) }}</span>
         </span>
       </label>
+      <label v-if="vectors?.length" class="control">
+        <span class="label">Vectors</span>
+        <select
+          class="input vector-select"
+          :value="vector"
+          @change="emit('vectors', ($event.target as HTMLSelectElement).value)"
+        >
+          <option value="">Off</option>
+          <option v-for="layer of vectors" :key="layer.key" :value="layer.key">
+            {{ layer.label }}
+          </option>
+        </select>
+      </label>
       <div class="control control-fit">
         <span class="label" aria-hidden="true">&nbsp;</span>
         <button type="button" class="button" @click="emit('fit')">Fit view</button>
@@ -511,6 +529,11 @@ function toggleTag(name: string, on: boolean): void {
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+}
+
+.vector-select {
+  max-width: 24ch;
+  height: var(--_control-height);
 }
 
 .control-vars {
