@@ -390,16 +390,44 @@ test('four_panels_at_1400_x_900_keep_their_legends_within_the_side_panel', async
 })
 
 test('a_legend_s_info_button_follows_its_name_also_where_it_wraps', async ({ page }) => {
-  // at 900 px `cells.ged (mM)` wraps beside the legend's controls: its `i` follows the end of the
-  // name, on its last line, as it does `ged (mM)` on its one line
+  // the `i` follows the end of a legend's name on the name's last line: ged's title given room
+  // for its whole name on one line, cells.ged's too little for `cells.ged (mM)` with its `i`
+  // (the wider of `cells.ged` and `(mM) i`), so that it wraps whatever the fonts' widths
   await page.setViewportSize({ width: 900, height: 900 })
   await open(page, '&vars=ged,cells.ged', 'field:ged@2 cells:ged@2')
-  const places = await page.evaluate(() => {
+  const places = await page.evaluate(async () => {
     const root = document.querySelector('voxstrata-viewer')?.shadowRoot ?? document
-    return [...root.querySelectorAll('.legend')].map((legend) => {
+    const legends = [...root.querySelectorAll('.legend')]
+    const parts = legends.map((legend) => {
+      const title = legend.querySelector<HTMLElement>('.title')
       const name = legend.querySelector('.heading')
+      const units = legend.querySelector('.units')
       const button = legend.querySelector('.info-button')
-      if (!name || !button) throw new Error('no name or no info button')
+      const label = name?.firstChild
+      if (!title || !name || !units || !button || !label) throw new Error('no title parts')
+      return { title, name, units, button, label }
+    })
+    // the widths of the name, its units and the `i` (with its margin), on one line
+    const widths = parts.map(({ title, units, button, label }) => {
+      title.style.flex = 'none'
+      title.style.width = 'max-content'
+      const range = document.createRange()
+      range.selectNodeContents(label)
+      const width = (rects: DOMRectList) => [...rects].reduce((sum, r) => sum + r.width, 0)
+      const margin = parseFloat(getComputedStyle(button).marginLeft)
+      return {
+        label: width(range.getClientRects()),
+        units: width(units.getClientRects()),
+        button: button.getBoundingClientRect().width + margin,
+      }
+    })
+    const [ged, cells] = widths
+    const [gedTitle, cellsTitle] = parts.map((p) => p.title)
+    if (!ged || !cells || !gedTitle || !cellsTitle) throw new Error('not two legends')
+    gedTitle.style.width = `${String(ged.label + ged.units + ged.button + 4)}px`
+    cellsTitle.style.width = `${String(Math.max(cells.label, cells.units + cells.button) + 4)}px`
+    await new Promise(requestAnimationFrame)
+    return parts.map(({ name, button }) => {
       const range = document.createRange()
       range.selectNodeContents(name)
       const boxes = [...range.getClientRects()]
