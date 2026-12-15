@@ -72,6 +72,7 @@ export interface PlayedState {
 }
 
 export interface VoxelShellOptions {
+  flow?: (time: number) => PanelView['flow']
   /** The GPU atlas's budget, MiB. */
   budget: number
   /** The panels, in their order. */
@@ -256,9 +257,11 @@ export function useVoxelShell(
     const view: PanelView['view'] = !is3d ? 'slice' : shared.mode.value === 'iso' ? 'iso' : 'volume'
     const at = plane ?? flatPlane
     const cam = camera.value
+    const flow = options.flow?.(time)
     const kept = is3d && shared.clip.value ? keptBox(box, at, true, shared.side.value) : undefined
     return {
       store: p.store,
+      ...(flow ? { flow } : {}),
       image,
       time,
       view,

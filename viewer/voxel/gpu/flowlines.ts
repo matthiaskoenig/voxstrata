@@ -256,6 +256,7 @@ export class FlowLines {
     seeds: Float32Array,
     steps: number,
     stepUm: number,
+    cutoff = 0,
   ): void {
     const device = this.#device
     const n = Math.floor(seeds.length / 3)
@@ -284,6 +285,7 @@ export class FlowLines {
     const data = new ArrayBuffer(FLOW_BYTES)
     const u = new Uint32Array(data)
     const f = new Float32Array(data)
+    f[14] = cutoff
     u[0] = level
     u[1] = 2 * half
     u[2] = n

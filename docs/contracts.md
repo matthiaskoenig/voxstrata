@@ -1157,6 +1157,8 @@ in um/s. The optional time-dependent `flux.<id>.<axis>` images contain the signe
 components of total substance flux density through tissue. For example,
 `"voxel": {"fluxes":["lenvatinib"]}` requests all three components. With
 `voxel.images`, schedule the three components at the same times and levels.
+[Open the result in the viewer](viewer.md#open-a-voxel-result-and-show-vectors) to
+overlay the vectors on a field or cell fraction.
 
 For perfused tissue, `velocity_x`, `velocity_y` and `velocity_z`, the tissue's Darcy velocity along each axis at
 the voxel's centre (um/s, positive along the axis: the mean of the flows through the voxel's two

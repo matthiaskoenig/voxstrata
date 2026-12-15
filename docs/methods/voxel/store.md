@@ -42,10 +42,17 @@ follow OME-Zarr 0.5, the next-generation file format of the Open Microscopy Envi
   show the indices as seconds; the times are those of the root attributes `voxstrata.times`;
   each image group's attribute `voxstrata` is its description
   ([The description of an image](#the-description-of-an-image));
-- the fields are the study's by their ids, then with cells `cells.<state>` per species state the
-  cells store, then with `voxel.mri` the image `mri` and with `voxel.ct` the image `ct`
-  ([Observation](observation.md));
-- the properties are `pressure`, `lumen_fraction` and `tissue_fraction`; with beads and for a
+- the fields include the study's concentrations, the cells' stored concentrations and
+  dimensionless states as `cells.<state>`, requested dimensionless assignment rules
+  as `cells.<id>`, and any MRI or CT images ([Observation](observation.md)).
+  Each field in `voxel.fluxes` adds three signed images `flux.<id>.x`, `flux.<id>.y`
+  and `flux.<id>.z` in mM um/s. The [viewer](../../viewer.md#open-a-voxel-result-and-show-vectors)
+  reads them as a vector at each output time.
+- avascular tissue has no pressure image. Its properties `lumen_fraction` and
+  `tissue_fraction` are zero and one respectively. Its static `velocity_x`,
+  `velocity_y` and `velocity_z` in um/s are all zero, even during
+  [substance diffusion](transport.md#avascular-flux-images).
+- for perfused tissue the properties are `pressure`, `lumen_fraction` and `tissue_fraction`; with beads and for a
   lobule `held_tag`, the tag of the held voxels, 0 none and \(k\) the \(k\)-th name of its group's
   attribute `tags` (`A_terminal`, `P_terminal`, `V_terminal` of the beads; `portal_wall`,
   `central_wall` of a lobule's veins); for a lobule `zonation`, its position from 0 at the portal

@@ -78,7 +78,7 @@ const entries = computed(() =>
     return [
       {
         ...s,
-        label: totalLabel(s.name),
+        label: total.label ?? totalLabel(s.name),
         description: total.description,
         value: value !== undefined && Number.isFinite(value) ? value : undefined,
         units: total.units,
@@ -114,12 +114,12 @@ function focusLeft(event: FocusEvent): void {
 /** What the total highlighted in the legend or the plot is; empty while none is. */
 const legendHint = computed(() => {
   const entry = entries.value.find((e) => e.n === highlight.value)
-  return entry ? totalHint(entry.name, entry.description) : ''
+  return entry ? totalHint(entry.name, entry.description, entry.label) : ''
 })
 /** What the total pointed at in the choice is; that the choice is full, else empty. */
 const choiceHint = computed(() => {
   const total = totals.value.find((t) => t.name === pointed.value)
-  if (total) return totalHint(total.name, total.description)
+  if (total) return totalHint(total.name, total.description, total.label)
   return full.value ? `At most ${String(MAX_TOTALS)} at once.` : ''
 })
 /** The id of the element of a total's description, for `aria-describedby`. */
@@ -163,7 +163,7 @@ const isShown = (name: string) => chosen.value.find((s) => s.name === name)
           :key="total.name"
           class="check"
           :data-total="total.name"
-          :title="totalHint(total.name, total.description)"
+          :title="totalHint(total.name, total.description, total.label)"
           @mouseenter="pointed = total.name"
           @focusin="pointed = total.name"
         >
@@ -175,7 +175,7 @@ const isShown = (name: string) => chosen.value.find((s) => s.name === name)
             :aria-describedby="descriptionId(total.name)"
             @change="toggle(total.name)"
           />
-          <span class="check-name">{{ totalLabel(total.name) }}</span>
+          <span class="check-name">{{ total.label ?? totalLabel(total.name) }}</span>
           <span
             v-if="isShown(total.name)"
             class="badge"

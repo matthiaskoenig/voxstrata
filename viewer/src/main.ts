@@ -34,11 +34,15 @@ const EXAMPLE_VIEW = [
   'plines',
   'arrows',
   'aop',
+  'vectors',
   'trees',
   'vop',
   'wtrees',
 ] as const
-if (params.get('result')) {
+// The hosted example can also serve as a local folder picker.
+const picker = params.get('open') === '1' && !params.get('result') && !viewer.hasAttribute('live')
+if (picker) viewer.removeAttribute('result')
+if (picker || params.get('result')) {
   for (const name of EXAMPLE_VIEW) viewer.removeAttribute(name)
 }
 for (const name of [
@@ -58,6 +62,7 @@ for (const name of [
   'plines',
   'arrows',
   'aop',
+  'vectors',
   'trees',
   'vop',
   'wtrees',
@@ -115,6 +120,7 @@ for (const name of [
   'plines',
   'arrows',
   'aop',
+  'vectors',
   'trees',
   'vop',
   'wtrees',

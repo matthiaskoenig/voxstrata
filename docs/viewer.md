@@ -1,6 +1,7 @@
 # Viewer
 
 [Open the viewer](viewer/app/index.html){ .md-button .md-button--primary }
+[Open your result](viewer/app/index.html?open=1){ .md-button }
 [Open the 3D example](viewer/app3d/index.html){ .md-button }
 [Open the vessel tree example](viewer/vessels/index.html){ .md-button }
 [Open the voxel viewer](viewer/voxel/index.html){ .md-button }
@@ -139,6 +140,43 @@ It takes the [URL parameters](#url-parameters) of the other pages:
 [vessels-close]: viewer/vessels/index.html?cam=14000,16000,10500,-45,50,60000
 [vessels-60]: viewer/vessels/index.html?time=60&vars=ged,SI
 [vessels-slice]: viewer/vessels/index.html?view=2d&slice=y:50000&vars=SI
+
+## Open a voxel result and show vectors
+
+1. [Open your result](viewer/app/index.html?open=1) in a browser with WebGPU.
+   In Chrome or Edge, choose **Open folder** and select the run's **result.zarr**
+   directory. Keep its subdirectories together. The viewer reads the files locally.
+2. Select a scalar image in **Variables**. For example, `cells.f_voxel_sensitive`
+   shows the fraction of the whole voxel occupied by sensitive cells. **Add**
+   places another image beside it at the same time and slice.
+3. Choose **Vectors** independently of the scalar image. **Fluid velocity** shows
+   the steady velocity in µm/s. In avascular tissue it is zero, so a message replaces
+   the arrows. A field such as **lenvatinib flux** shows the instantaneous transport
+   of that substance in mM µm/s. To save these vectors in a diffusion run, include
+   `"voxel": {"fluxes":["lenvatinib"]}` in its study. See
+   [Avascular flux images](methods/voxel/transport.md#avascular-flux-images).
+4. In **2D** the arrows show the direction and relative magnitude in the slice.
+   In **3D** the lines follow the instantaneous vectors from the slice plane.
+   Colour shows the full magnitude on a log scale. Each vector field keeps one
+   scale over all written times. Its upper limit is the magnitude bound from the
+   component ranges. Substance vectors below 0.1% of that limit are hidden to
+   avoid amplifying numerical noise near equilibrium. **Off** hides the overlay.
+
+For a store served over HTTP, paste its URL in **Result URL** and choose **Open**.
+The server must support byte ranges, including suffix requests, with HTTP 206
+responses. For a different origin, enable CORS and allow `Range` in the
+`OPTIONS` preflight. From a voxstrata checkout, the provided server handles both.
+Serve just the run directory to limit the files available to the browser.
+
+```bash
+python3 scripts/serve_zarr.py /path/to/run 8765
+```
+
+Open `http://127.0.0.1:8765/result.zarr` in the viewer. A URL can also select
+the scalar, time in seconds and overlay. For example, append
+`?result=http://127.0.0.1:8765/result.zarr&vars=cells.f_voxel_sensitive&time=225&vectors=flux.lenvatinib`
+to the viewer page for a study with those images. Use `vectors=velocity` for the
+fluid instead. Local folder access stays in that browser session.
 
 ## The voxel viewer
 
@@ -929,6 +967,8 @@ tetrahedra is resampled and drawn in about 65 ms (the gate is 500 ms). These are
 
 The viewer's pages (`viewer/app/`, `viewer/app3d/` and `viewer/vessels/`) take:
 
+- `?open=1` opens the [URL and folder picker](viewer/app/index.html?open=1) on an
+  example page. A `?result=` URL takes precedence.
 - `?result=<url>`: the store to open instead of the page's example, its `result.zarr`, absolute or
   relative to the page, which opens without the view of the example (its variables and its time),
   at its first time on its first variable unless the other parameters say otherwise. A store of
@@ -986,6 +1026,9 @@ The viewer's pages (`viewer/app/`, `viewer/app3d/` and `viewer/vessels/`) take:
   without it 1. `?wtrees=1`: the whole trees, not cut by the mesh's box. Choosing them updates
   these; a tree the result has not, or an opacity outside 0 to 1, is left out with a note (all the
   trees shown when it names none the result has). A result without vessel trees ignores them.
+- `?vectors=velocity` or `?vectors=flux.<field>` selects the voxel
+  [vector overlay](#open-a-voxel-result-and-show-vectors) for all panels. Without it
+  the overlay is off. Choosing **Vectors** updates the URL.
 - `?plines=1` and `?arrows=1`: the pressure lines and the flow arrows of a perfusion on, in the
   2D and the 3D view ([Pressure lines and flow arrows](#pressure-lines-and-flow-arrows)), `0` or
   none off; switching them updates it (`0` once switched off, so that a page whose viewer has them

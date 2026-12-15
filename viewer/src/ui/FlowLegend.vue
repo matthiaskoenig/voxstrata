@@ -17,7 +17,7 @@ import type { ArrowScale } from '../flow/reference-speed'
 import { colormaps, COLORMAP_SIZE } from '../gpu/colormap'
 import { SPEED_COLORMAP } from '../gpu3d/arrows'
 import { arrowLegend, voxelFlowLegend, type ArrowsWhere, type VoxelFlowDrawn } from './flow-arrows'
-import { formatQuantity } from './format'
+import { displayUnits, formatQuantity } from './format'
 
 const props = defineProps<{
   /** The step of the pressure lines drawn, Pa; none: none drawn. */
@@ -83,7 +83,10 @@ const place = (k: number, at: number, ticks = legend.value?.ticks) => {
 </script>
 
 <template>
-  <section class="flow-legend" :aria-label="panel ? `Perfusion of ${panel}` : 'Perfusion'">
+  <section
+    class="flow-legend"
+    :aria-label="voxel?.label ? 'Vectors' : panel ? `Perfusion of ${panel}` : 'Perfusion'"
+  >
     <p v-if="lines !== undefined" class="pressure-lines" :data-step="String(lines)">
       <span class="line" aria-hidden="true"></span>
       <span>Pressure lines every {{ spacing }}</span>
@@ -140,12 +143,14 @@ const place = (k: number, at: number, ticks = legend.value?.ticks) => {
       class="arrow-legend"
       :data-lo="String(voxel.range[0])"
       :data-hi="String(voxel.range[1])"
-      aria-label="Legend of the flow speed"
+      :aria-label="voxel.label ?? 'Legend of the flow speed'"
     >
       <h2 class="heading">
         {{ voxelLegend.title
         }}<span class="units">
-          (µm/s)<template v-if="panel">, {{ panel }}</template></span
+          ({{ displayUnits(voxel.units ?? 'um/s') }})<template v-if="panel"
+            >, {{ panel }}</template
+          ></span
         >
       </h2>
       <div class="bar-box">
