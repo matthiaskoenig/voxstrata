@@ -125,12 +125,17 @@ def test_replay_and_subsample(tmp_path):
     assert rows[-1]["viable_mm3"] == pytest.approx(1.4 * 0.05**3)
     assert rows[-1]["blood_lenvatinib_nM"] == pytest.approx(2)
     totals = root["totals"]
+    time = totals["time"]
+    assert time.attrs["units"] == "s"
+    assert time.dtype == np.dtype("float64")
+    assert time.chunks == (len(rows),)
+    np.testing.assert_equal(time[:], [0, 3600, 7200])
     keys = ("viable", "sensitive", "resistant", "dead", "vacant", "retained")
     assert totals.attrs["names"] == [f"region.ROI.{k}_volume" for k in keys]
     for key in keys:
         series = totals[f"region.ROI.{key}_volume"]
         assert series.attrs["units"] == "mm^3"
-        assert series.chunks == (len(rows),)
+        assert series.shape == series.chunks == time.shape
         np.testing.assert_equal(series[:], [r[key + "_mm3"] for r in rows])
     assert [r["events"] for r in rows] == [0, 1, 0]
     assert np.fromfile(run / "exclusive/0/cell_id.u32", dtype="<u4")[0] == 1
