@@ -18,7 +18,7 @@ pub(super) struct View<'a> {
     of: &'a Observation,
     /// Per field its lane of its batch's transport: the concentration and the storage of each
     /// cell.
-    fields: Vec<CpuLane<'a>>,
+    pub(super) fields: Vec<CpuLane<'a>>,
     /// The cells, where the study has them.
     cells: Option<&'a CpuCells>,
     /// Per field and group of its phase's lumen map the amount and the volume of the group's

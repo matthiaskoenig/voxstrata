@@ -2149,6 +2149,13 @@
             "null"
           ]
         },
+        "fluxes": {
+          "description": "Avascular fields whose diffusive flux density is written along x, y and z.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "images": {
           "description": "The images of the store written at each output time and the finest level each is\nwritten from ([`ImageOutput`]): image `i` at output time `t` from the least `level` of\nthe entries that hold both, to the coarsest level; no entry holds them, not written at\n`t` (NaN, its ranges `null`). Empty (default): every image at every output time from\nlevel 0. `mri` and `ct` from at most `mri.level`, so the MRI volume is there wherever\n`mri` is written.",
           "items": {

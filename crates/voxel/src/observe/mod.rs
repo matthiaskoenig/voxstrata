@@ -105,6 +105,10 @@ pub struct Signals {
     pub ct: Option<Vec<f64>>,
 }
 
+pub(crate) fn flux_names(id: &str) -> [String; 3] {
+    ["x", "y", "z"].map(|axis| format!("flux.{id}.{axis}"))
+}
+
 /// Whether the study's `voxel` options ask for an observation: regions, MRI or CT.
 pub fn observes(options: &VoxelOptions) -> bool {
     !options.regions.is_empty() || options.mri.is_some() || options.ct.is_some()
@@ -147,6 +151,7 @@ fn cell_images(model: &CellModel) -> Vec<(String, usize, ImageWeight)> {
 pub fn image_names(options: &VoxelOptions, model: Option<&CellModel>) -> Vec<String> {
     let cells = model.into_iter().flat_map(cell_images);
     (cells.map(|(name, _, _)| name))
+        .chain(options.fluxes.iter().flat_map(|id| flux_names(id)))
         .chain(options.cell_outputs.iter().map(|id| format!("cells.{id}")))
         .chain(options.mri.as_ref().map(|_| "mri".to_string()))
         .chain(options.ct.as_ref().map(|_| "ct".to_string()))
@@ -283,6 +288,8 @@ struct Column {
 /// The observation of a run ([`Observation::new`]), see the module documentation.
 #[derive(Debug)]
 pub struct Observation {
+    /// The study field index and names of its three requested flux images.
+    fluxes: Vec<(usize, [String; 3])>,
     /// The grid.
     grid: Grid,
     /// The voxels' fractions, the problem's.
@@ -496,7 +503,13 @@ impl Observation {
             Default::default()
         };
         let regions = Regions::new(&grid, &options.regions);
+        let fluxes = options
+            .fluxes
+            .iter()
+            .map(|id| Ok((field_of("voxel.fluxes", id)?, flux_names(id))))
+            .collect::<Result<Vec<_>, VoxelError>>()?;
         let mut observation = Observation {
+            fluxes,
             grid,
             fractions: fractions.clone(),
             held: problem.held_tag.clone(),
@@ -647,6 +660,11 @@ impl Observation {
     pub fn images(&self) -> Vec<String> {
         let cells = self.cells.iter().flat_map(|c| c.images.iter());
         (cells.map(|(name, _, _)| name.clone()))
+            .chain(
+                self.fluxes
+                    .iter()
+                    .flat_map(|(_, names)| names.iter().cloned()),
+            )
             .chain(self.cells.iter().flat_map(|c| c.outputs.iter().cloned()))
             .chain(self.mri.as_ref().map(|_| "mri".to_string()))
             .chain(self.ct.as_ref().map(|_| "ct".to_string()))
@@ -992,7 +1010,9 @@ impl Observation {
                 ));
             }
             Now::Cuda(Box::new(gpu::DeviceView::new(self, fields, cells)?))
-        } else if self.takes_curves() || self.cells.as_ref().is_some_and(|c| !c.outputs.is_empty())
+        } else if self.takes_curves()
+            || !self.fluxes.is_empty()
+            || self.cells.as_ref().is_some_and(|c| !c.outputs.is_empty())
         {
             // The view of the transports and the cells on the CPU where the study has regions,
             // MRI or CT; the cells' images alone need none.
@@ -1141,6 +1161,16 @@ impl Snapshot<'_> {
                     let made = of.image_levels(values, weight, first);
                     each(image(name, weight, PendingLevels::ready(first, made)))
                 };
+                for (field, names) in &of.fluxes {
+                    for (axis, name) in names.iter().enumerate() {
+                        if let Some(first) = plan.first(name, time) {
+                            let values = view.as_ref().expect("a CPU view for fluxes").fields
+                                [*field]
+                                .bath_flux(axis);
+                            make(name, first, values, ImageWeight::Plain)?;
+                        }
+                    }
+                }
                 if let (Some(cells_of), Some(cells)) = (&of.cells, self.cells) {
                     let states: Vec<usize> = (cells_of.images.iter())
                         .filter(|(name, _, _)| plan.first(name, time).is_some())
@@ -1211,6 +1241,7 @@ mod tests {
             dims: [66, 1, 1],
         };
         Observation {
+            fluxes: Vec::new(),
             grid,
             fractions: Fractions::from_lumen_samples(lumen).unwrap(),
             held: Vec::new(),

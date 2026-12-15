@@ -852,7 +852,7 @@ fn avascular_study(dir: &Path) -> Value {
             "species":[{"species":"S","field":"ged"}],"volumes":{"blood":"Vb","cells":"Vc","voxel":"Vvoxel"},
             "parameters":[{"id":"phi","value":0.2}]},
         "time":{"dt":0.5,"end":2,"outputs":[0,1,2]},
-        "voxel":{"cell_outputs":["fraction","response"],"initial_states":[{"id":"f","center_um":[0,3,9],"radius_um":2,
+        "voxel":{"fluxes":["ged"],"cell_outputs":["fraction","response"],"initial_states":[{"id":"f","center_um":[0,3,9],"radius_um":2,
             "inside":0.5,"outside":0}]}
     })
 }
@@ -882,7 +882,27 @@ fn avascular_profiles_and_diffusion_use_all_tissue_voxels() {
         assert_eq!(fields[0].1.len(), 3 * 27);
         assert_eq!(fields[1].0, "cells.fraction");
         assert_eq!(fields[2].0, "cells.response");
-        assert_eq!(fields[3].0, "ged");
+        assert_eq!(fields[6].0, "ged");
+        let storage = Arc::new(FilesystemStore::new(out.join(RESULT_STORE)).unwrap());
+        for (i, (axis, stride)) in [("x", 1), ("y", 3), ("z", 9)].into_iter().enumerate() {
+            let path = format!("/properties/velocity_{axis}/0");
+            let velocity = Array::open(storage.clone(), &path).unwrap();
+            let values: Vec<f32> = velocity
+                .retrieve_array_subset(&velocity.subset_all())
+                .unwrap();
+            assert_eq!(values, vec![0.0; 27]);
+            let (name, q) = &fields[3 + i];
+            assert_eq!(name, &format!("flux.ged.{axis}"));
+            // At time zero only the bath contributes. The twofold face conductance
+            // and the average of both faces give D phi / h = 0.1 mM um/s.
+            assert_eq!(q[13 - stride], 0.1);
+            assert_eq!(q[13], 0.0);
+            assert_eq!(q[13 + stride], -0.1);
+            let low = 27 + 13 - stride;
+            let c = &fields[6].1;
+            let expected = 0.05 * (2.0 * (1.0 - c[low]) + c[low] - c[low + stride]);
+            assert!((q[low] - expected).abs() < 1e-7);
+        }
         for (t, values) in fields[0].1.as_chunks::<27>().0.iter().enumerate() {
             for (v, &value) in values.iter().enumerate() {
                 if [4, 10, 12, 13, 14, 16, 22].contains(&v) {
@@ -892,7 +912,7 @@ fn avascular_profiles_and_diffusion_use_all_tissue_voxels() {
                 }
             }
         }
-        let drug = &fields[3].1;
+        let drug = &fields[6].1;
         for (i, &x) in drug.iter().enumerate() {
             assert!((fields[1].1[i] - 0.8 * fields[0].1[i]).abs() < 1e-6);
             assert!((fields[2].1[i] - x / (1.0 + x)).abs() < 1e-6);
@@ -949,6 +969,8 @@ fn avascular_bad_inputs_are_refused_before_the_run() {
             json!("Vb"),
             "independent compartment",
         ),
+        ("/voxel/fluxes", json!(["ged", "ged"]), "unique field"),
+        ("/voxel/fluxes", json!(["unknown"]), "unique field"),
         ("/cells/parameters/0/value", json!(0.3), "initial share"),
         (
             "/voxel/cell_outputs",

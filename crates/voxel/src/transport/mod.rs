@@ -454,11 +454,51 @@ pub(crate) struct CpuLane<'a> {
     lane: usize,
     /// The plan of the batch's phase.
     pub(crate) plan: &'a PhasePlan,
-    /// The lane's porosity.
-    porosity: f64,
+    /// The lane's coefficients and boundary values.
+    settings: &'a Lane,
 }
 
 impl CpuLane<'_> {
+    /// Signed diffusive flux density at the current state of a bath run, in mM um/s.
+    /// Each interior face contributes the same signed flux to the two neighbouring
+    /// centres. The boundary faces carry the half-cell conductance from `immerse`.
+    pub(crate) fn bath_flux(&self, axis: usize) -> Vec<f32> {
+        use plan::FaceKind;
+        let p = self.plan;
+        let lane = self.settings;
+        let kind = [FaceKind::TissueX, FaceKind::TissueY, FaceKind::TissueZ][axis];
+        let open = TissueCoefficients::of_lane(&p.grid, lane.porosity, lane.diffusion).open;
+        let bath = lane.boundaries[0].inflow.at(0.0);
+        let mut sum = vec![0.0; p.tissue_cells];
+        for face in &p.faces {
+            if face.kind == kind {
+                // In an avascular grid all voxels are cells, ordered by voxel index.
+                let lo = face.up.min(face.down) as usize;
+                let hi = face.up.max(face.down) as usize;
+                let q = open * face.weight * (self.value(lo) - self.value(hi));
+                sum[lo] += q;
+                sum[hi] += q;
+            }
+        }
+        // Follow the order of PhasePlan::immerse, including both faces of a unit axis.
+        let mut exterior = p.boundary_faces.iter();
+        for (v, value) in sum.iter_mut().enumerate() {
+            for (d, i) in p.grid.ijk(v).into_iter().enumerate() {
+                for (outside, sign) in [(i == 0, 1.0), (i + 1 == p.dims[d], -1.0)] {
+                    if outside {
+                        let face = exterior.next().expect("bath face");
+                        debug_assert_eq!(face.cell as usize, v);
+                        if d == axis {
+                            *value += sign * open * face.weight * (bath - self.value(v));
+                        }
+                    }
+                }
+            }
+        }
+        let area = p.grid.voxel_um.powi(2);
+        sum.into_iter().map(|q| (q / (2.0 * area)) as f32).collect()
+    }
+
     /// The concentration of the lane at the cell `c` in mM.
     #[inline]
     pub(crate) fn value(&self, c: usize) -> f64 {
@@ -468,7 +508,7 @@ impl CpuLane<'_> {
     /// The storage of the cell `c` in um^3 for the lane's porosity ([`PhasePlan::storage`]).
     #[inline]
     pub(crate) fn storage(&self, c: usize) -> f64 {
-        self.plan.storage(c, self.porosity)
+        self.plan.storage(c, self.settings.porosity)
     }
 }
 
@@ -1078,14 +1118,13 @@ impl Transport {
     ///
     /// Where `k` is no lane of the batch.
     pub(crate) fn cpu_lane(&self, k: usize) -> Option<CpuLane<'_>> {
-        let porosity = self.lane(k).porosity;
         match &self.backend {
             Backend::Cpu { state, plan, .. } => Some(CpuLane {
                 rows: state.rows(),
                 lanes: state.lanes(),
                 lane: k,
                 plan,
-                porosity,
+                settings: self.lane(k),
             }),
             Backend::Cuda { .. } => None,
         }

@@ -235,7 +235,9 @@ starts at the field's `initial` concentration. The bath affects the tissue throu
 from the first transport step. Omit `perfusion`, `bile` and `voxel.inflow` and keep
 `advection` false. The existing `blood` field phase, volume link and totals keys refer to
 extracellular fluid in this geometry. The field porosity stays fixed as cell states evolve.
-The run skips the pressure solve and writes no pressure or velocity images.
+The run skips the pressure solve, omits pressure and writes three zero velocity
+components. Substance transport can still be nonzero. Use `voxel.fluxes` to save
+[diffusive flux vectors](methods/voxel/transport.md#avascular-flux-images).
 
 **`voxels`**: the vascular trees of a liver over a regular grid of cubic voxels, which the voxel
 engine runs (`voxstrata run` sends a study of such a scene to it; the finite elements and
@@ -467,6 +469,7 @@ The options of the engine, `voxel`, all optional:
 | --- | --- |
 | `voxel_um` | the edge in um of the voxels of a `lobules` scene's grid, finite and > 0: required with a lobules scene, refused with a voxels scene, which sets it in `mesh.voxel_um` |
 | `precision` | the precision of the states and kernels on a GPU, `single` (default) or `double`; the CPU, the reference, always computes in double, and the sums of amounts and balances are double on both |
+| `fluxes` | optional list of distinct field ids for avascular tissue. Writes `flux.<id>.x`, `flux.<id>.y` and `flux.<id>.z` at each output time in mM um/s |
 | `cell_outputs` | optional list of distinct dimensionless assignment-rule parameters to write as images on the CPU. See [Voxel volumes and outputs](#voxel-volumes-and-outputs) |
 | `initial_states` | optional list of spherical starts for dimensionless SBML states, one per id. See [Spatial cell starts](#spatial-cell-starts) |
 | `inflow` | the inflow concentration of a field at an inflow tag over time, `[{"tag", "field", "points"}]`: at most one table per tag and field, the field one of the study's, `points` `[time s, concentration mM]` pairs, at least one, the times finite, >= 0 and strictly increasing, the concentrations finite and >= 0; piecewise linear between the points, constant before the first and after the last. Without a table the field's constant `dirichlet` boundary on the tag gives it |
@@ -1149,7 +1152,13 @@ for lobules `zonation`, a voxel's position from 0 on the portal walls to 1 at th
 (NaN in a voxel without a cell: no tissue, or held by a vein), the map of the cells' tables. Each
 coarse level of these is the plain mean.
 A 2D lobule's store is one voxel thick at every level; a lobule's has no `vessels`.
-Then `velocity_x`, `velocity_y` and `velocity_z`, the tissue's Darcy velocity along each axis at
+Avascular results include zero `velocity_x`, `velocity_y` and `velocity_z` properties
+in um/s. The optional time-dependent `flux.<id>.<axis>` images contain the signed
+components of total substance flux density through tissue. For example,
+`"voxel": {"fluxes":["lenvatinib"]}` requests all three components. With
+`voxel.images`, schedule the three components at the same times and levels.
+
+For perfused tissue, `velocity_x`, `velocity_y` and `velocity_z`, the tissue's Darcy velocity along each axis at
 the voxel's centre (um/s, positive along the axis: the mean of the flows through the voxel's two
 faces along the axis over a face's area `h^2`; NaN outside the tissue and in a held voxel, a
 bead's or a vein's); and with the study's `bile` `pressure_bile`, the bile's steady pressure (Pa,

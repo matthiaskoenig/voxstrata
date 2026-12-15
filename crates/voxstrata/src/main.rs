@@ -147,7 +147,9 @@ Output files in DIR:
                           transport, exchange, cells and output
   pressure.vtu            with perfusion: the pressure, point data 'pressure.Pa'
   velocity.vtu            with perfusion: the Darcy velocity (um/s), the point vector 'velocity'
-  result.zarr             the store result/4 for viewers (Zarr v3, zstd): the finest mesh
+  result.zarr             result/5 on voxels: grid properties and time-dependent images
+                          including any requested fluxes. For finite elements, result/4:
+                          the finest mesh
                           (triangles or tetrahedra, with its tagged cells and facets), and per
                           output time every field at its vertices, the values of the cells and
                           the range of each; written by process 0 as the output times are
