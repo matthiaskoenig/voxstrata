@@ -2,12 +2,11 @@
 // voxel is on the cutaway's faces (`largestOnFaces`): as the edges' shader measures it, so that the
 // note and the picture agree.
 import { describe, expect, test } from 'vitest'
-import { eye, projMatrix, unproject, viewMatrix, type Orbit } from '../src/gpu3d/orbit'
+import { eye, FOV_Y, projMatrix, unproject, viewMatrix, type Orbit } from '../src/gpu3d/orbit'
 import { multiply } from '../voxel/gpu/plane'
 import type { Box3 } from '../src/slice/plane'
 import { edgeNote, largestOnFaces } from '../voxel/render/engine'
 
-const FOV_Y = Math.PI / 6
 const box: Box3 = { min: [0, 0, 0], max: [1000, 1000, 400] }
 
 /** `largestOnFaces` of `box` from `o` on a canvas of `width` x `height`, a voxel of `um`. */
