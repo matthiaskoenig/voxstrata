@@ -3,6 +3,7 @@
 // tests; the probe reads the bricks on the host, voxel/bricks/host-cache.ts).
 import { colormaps, COLORMAP_SIZE, type ColormapName } from '../../src/gpu/colormap'
 import { ATLAS_WGSL, Atlas, type PageTable } from './atlas'
+import { LINES_BYTES, LINES_WGSL, linesUniform, PRESSURE_LOOK, type LinesLook } from './lines-style'
 import sliceCode from './shaders/slice.wgsl?raw'
 
 export interface SliceFrame {
@@ -21,10 +22,6 @@ export interface SliceFrame {
 }
 
 const UNIFORM_BYTES = 64 + 16 + 16 + 16 + 16
-/** The iso-lines' uniform: colour, count and width, 32 levels. */
-const LINES_BYTES = 16 + 16 + 32 * 4
-/** The most levels of iso-lines on a slice. */
-export const MAX_LINE_LEVELS = 32
 
 /** The iso-lines of an image on a slice: its table, the levels, the colour and width. */
 export interface LinesFrame {
@@ -33,12 +30,12 @@ export interface LinesFrame {
   positionUm: number
   viewProj: Float32Array
   finest: number
-  /** The values whose level sets are drawn (at most `MAX_LINE_LEVELS`). */
+  /** The values whose level sets are drawn (at most lines-style.ts `MAX_LINE_LEVELS`). */
   levels: number[]
-  /** RGBA 0..1; default a dark grey, mostly opaque. */
-  colour?: [number, number, number, number]
-  /** The lines' width, px; default 1.5. */
-  widthPx?: number
+  /** Their look (default the pressure lines', white over a dark halo), its widths CSS px. */
+  look?: LinesLook
+  /** Device px per CSS px; default 1. */
+  dpr?: number
 }
 
 export class SlicePass {
@@ -60,7 +57,10 @@ export class SlicePass {
     this.#device = device
     this.#atlas = atlas
     this.#value = mode === 'value'
-    const module = device.createShaderModule({ label: 'voxel slice', code: ATLAS_WGSL + sliceCode })
+    const module = device.createShaderModule({
+      label: 'voxel slice',
+      code: ATLAS_WGSL + LINES_WGSL + sliceCode,
+    })
     this.#module = module
     this.#format = format
     this.#pipeline = device.createRenderPipeline({
@@ -156,14 +156,7 @@ export class SlicePass {
     const pipeline = this.#linesPipeline
     table.sync(this.#device, frame.finest, this.#atlas.axes[0], this.#atlas.axes[1])
     this.#device.queue.writeBuffer(this.#linesSlice, 0, this.#planeData(frame))
-    const data = new ArrayBuffer(LINES_BYTES)
-    const f = new Float32Array(data)
-    const u = new Uint32Array(data)
-    f.set(frame.colour ?? [0.08, 0.08, 0.1, 0.85], 0)
-    const levels = frame.levels.slice(0, MAX_LINE_LEVELS)
-    u[4] = levels.length
-    f[5] = frame.widthPx ?? 1.5
-    f.set(levels, 8)
+    const data = linesUniform(frame.levels, frame.look ?? PRESSURE_LOOK, frame.dpr ?? 1)
     this.#device.queue.writeBuffer(this.#linesUniform, 0, data)
     const group0 = this.#device.createBindGroup({
       label: 'voxel slice lines',

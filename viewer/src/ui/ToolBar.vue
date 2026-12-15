@@ -6,16 +6,26 @@
   moving through its items adds nothing, choosing one adds it). Then the opacity of the mesh's
   colours (the tissue's) and the lines over it (edges, the outlines of the tags; with a
   perfusion, `flow`, the pressure lines and the flow arrows, and the arrows' opacity), the same in
-  every panel (a voxel store has no edges or tissue opacity of its own yet), where the view shows
-  vessel trees the trees shown (a check box with its swatch each), whether whole, and their
-  opacity, a fit of the view, and, under a result with a slide, the slide (its name, shown or not,
-  its brightness, contrast and opacity) on a row of its own. The colormap and the range of each
-  panel are in its legend.
+  every panel (a voxel store has no edges or tissue opacity of its own yet; its flow lines are
+  each panel's, `flowLines`, a check box each named by its variable), where the view shows vessel
+  trees the trees shown (a check box with its swatch each), whether whole (a mesh's), and their
+  opacity (a voxel store's panels each draw them as tubes or lines, coloured by their lumen or
+  their tree: `vesselLooks`, a pair of lists each), a fit of the view, and, under a result with a
+  slide, the slide (its name, shown or not, its brightness, contrast and opacity) on a row of its
+  own. The colormap and the range of each panel are in its legend.
 -->
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { displayUnits, readable } from './format'
 import type { LayerOption } from './types'
+import type { VesselColour, VesselStyle } from './vessels'
+
+/** A choice of a panel: its variable's key and name, and its value. */
+export interface PanelChoice<T> {
+  key: string
+  label: string
+  value: T
+}
 
 const props = defineProps<{
   layers: LayerOption[]
@@ -30,13 +40,21 @@ const props = defineProps<{
   flow?: boolean
   /** The vessel trees of the view, their names and swatches (CSS): none, no controls of them. */
   trees?: { name: string; label: string; colour: string }[] | undefined
-  /** A voxel store: no edges and no tissue opacity (they are a mesh's for now). */
+  /** A voxel store: no edges and no tissue opacity (they are a mesh's for now), no whole trees. */
   voxel?: boolean
   vectors?: { key: string; label: string }[]
   vector?: string
+  /** The flow lines of each panel (a voxel store's with a perfusion): its variable, on or off. */
+  flowLines?: PanelChoice<boolean>[] | undefined
+  /** Why the view draws no flow arrows (a voxel store's 3D view): they and their opacity off. */
+  arrowsOff?: string | undefined
+  /** How each voxel panel draws its vessel trees: as tubes or lines, by lumen or tree. */
+  vesselLooks?: PanelChoice<{ style: VesselStyle; colour: VesselColour }>[] | undefined
 }>()
 /** The lines over the values the view offers: the edges, the tags, the perfusion's. */
 const hasLines = computed(() => !props.voxel || props.tagNames.length > 0 || props.flow)
+/** Each panel's control names its variable where there are several. */
+const several = (list: readonly unknown[] | undefined) => (list?.length ?? 0) > 1
 const hasSlide = computed(() => props.slideName !== undefined)
 
 /** The keys of the variables shown, in the order of their panels. */
@@ -64,6 +82,11 @@ const percent = (v: number, signed = false) => {
 const emit = defineEmits<{
   vectors: [value: string]
   fit: []
+  /** The user switched the flow lines of the panel of `key`. */
+  flines: [key: string, on: boolean]
+  /** The user chose how the panel of `key` draws its vessels. */
+  vstyle: [key: string, style: VesselStyle]
+  vcolour: [key: string, colour: VesselColour]
 }>()
 
 /** The variables not shown: those Add offers, and each chip's list besides its own. */
@@ -348,10 +371,28 @@ function toggleTag(name: string, on: boolean): void {
             <span class="swatch swatch-pressure"></span>
             <span>Pressure lines</span>
           </label>
-          <label class="check">
-            <input v-model="arrows" name="flow-arrows" type="checkbox" />
+          <label class="check" :title="arrowsOff">
+            <input v-model="arrows" name="flow-arrows" type="checkbox" :disabled="!!arrowsOff" />
             <span>Flow arrows</span>
           </label>
+          <span
+            v-if="flowLines?.length"
+            class="check-group"
+            role="group"
+            :aria-label="several(flowLines) ? 'Flow lines' : undefined"
+          >
+            <span v-if="several(flowLines)" class="group-name">Flow lines</span>
+            <label v-for="f in flowLines" :key="f.key" class="check" :data-layer="f.key">
+              <input
+                :name="`flow-lines-${f.key}`"
+                type="checkbox"
+                :checked="f.value"
+                :aria-label="several(flowLines) ? `Flow lines of ${f.label}` : 'Flow lines'"
+                @change="emit('flines', f.key, ($event.target as HTMLInputElement).checked)"
+              />
+              <span>{{ several(flowLines) ? f.label : 'Flow lines' }}</span>
+            </label>
+          </span>
         </template>
       </div>
     </div>
@@ -377,10 +418,46 @@ function toggleTag(name: string, on: boolean): void {
           <span class="swatch" :style="{ background: tree.colour }"></span>
           <span>{{ tree.label }}</span>
         </label>
-        <label class="check" title="The trees beyond the mesh's box too">
+        <label v-if="!voxel" class="check" title="The trees beyond the mesh's box too">
           <input v-model="wholeTrees" name="whole-trees" type="checkbox" />
           <span>Whole trees</span>
         </label>
+        <span
+          v-for="v in vesselLooks"
+          :key="v.key"
+          class="vessel-look"
+          :data-layer="v.key"
+          role="group"
+          :aria-label="several(vesselLooks) ? `Vessels of ${v.label}` : 'Vessels'"
+        >
+          <span v-if="several(vesselLooks)" class="group-name">{{ v.label }}</span>
+          <select
+            :name="`vessel-style-${v.key}`"
+            class="input look"
+            :value="v.value.style"
+            :aria-label="several(vesselLooks) ? `Vessel style of ${v.label}` : 'Vessel style'"
+            title="The vessels as tubes of their radii, or as lines"
+            @change="
+              emit('vstyle', v.key, ($event.target as HTMLSelectElement).value as VesselStyle)
+            "
+          >
+            <option value="tubes">Tubes</option>
+            <option value="lines">Lines</option>
+          </select>
+          <select
+            :name="`vessel-colour-${v.key}`"
+            class="input look"
+            :value="v.value.colour"
+            :aria-label="several(vesselLooks) ? `Vessel colour of ${v.label}` : 'Vessel colour'"
+            title="Coloured by their lumen concentration of the panel's variable, or by tree"
+            @change="
+              emit('vcolour', v.key, ($event.target as HTMLSelectElement).value as VesselColour)
+            "
+          >
+            <option value="lumen">By lumen</option>
+            <option value="tree">By tree</option>
+          </select>
+        </span>
       </div>
     </div>
     <!-- how the picture looks: wraps as one, so that no slider is left on a row alone -->
@@ -426,7 +503,7 @@ function toggleTag(name: string, on: boolean): void {
             max="1"
             step="0.05"
             aria-label="Arrows opacity"
-            :disabled="!arrows"
+            :disabled="!arrows || !!arrowsOff"
           />
           <span class="slider-value">{{ percent(aop) }}</span>
         </span>
@@ -734,6 +811,11 @@ function toggleTag(name: string, on: boolean): void {
   margin: 0;
 }
 
+/* a check box the view takes no part of (a voxel store's arrows in 3D) */
+.check:has(input:disabled) {
+  color: var(--_fg-soft);
+}
+
 .slide-name {
   overflow: hidden;
   max-width: 28ch;
@@ -751,6 +833,28 @@ function toggleTag(name: string, on: boolean): void {
   font-size: 0.9em;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* the flow lines of several panels, and the vessels' looks of a panel: a name, then the controls */
+.check-group,
+.vessel-look {
+  display: inline-flex;
+  gap: 4px 10px;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.vessel-look {
+  gap: 6px;
+}
+
+.group-name {
+  color: var(--_fg-soft);
+}
+
+.look {
+  padding: 0 2px 0 6px;
+  field-sizing: content;
 }
 
 /* a pressure line as the canvas draws it: white on a soft dark halo */

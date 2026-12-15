@@ -3,6 +3,7 @@
 // by the speed. `trace` runs again where the seeds, the level or the bricks change; `draw` only
 // draws. The arrows (arrows.ts) share the shader and the drawing.
 import { colormaps, COLORMAP_SIZE, type ColormapName } from '../../src/gpu/colormap'
+import { PREMULTIPLIED } from '../../src/gpu/mesh-pass'
 import { ATLAS_WGSL, type Atlas, type PageTable } from './atlas'
 import { ISO_DEPTH, ISO_SAMPLES } from './iso-pass'
 import flowCode from './shaders/flowlines.wgsl?raw'
@@ -20,10 +21,12 @@ export interface FlowFrame {
   range: [number, number]
   log: boolean
   colormap: ColormapName
+  /** Their opacity, 0 to 1 (the arrows'); none: opaque. */
+  opacity?: number
 }
 
 const DRAW_SHADER = /* wgsl */ `
-struct Draw { viewProj: mat4x4f, range: vec2f, logMode: u32, pad: u32 }
+struct Draw { viewProj: mat4x4f, range: vec2f, logMode: u32, opacity: f32 }
 @group(0) @binding(0) var<uniform> frame: Draw;
 @group(0) @binding(1) var<storage, read> segments: array<vec4f>;
 @group(0) @binding(2) var colormap: texture_2d<f32>;
@@ -50,7 +53,8 @@ fn normalized(v: f32) -> f32 {
 @fragment
 fn fs(in: Out) -> @location(0) vec4f {
   let index = i32(floor(normalized(in.speed) * 255.0 + 0.5));
-  return vec4f(textureLoad(colormap, vec2i(index, 0), 0).rgb, 1.0);
+  // premultiplied, at the opacity
+  return vec4f(textureLoad(colormap, vec2i(index, 0), 0).rgb, 1.0) * frame.opacity;
 }
 `
 
@@ -115,7 +119,7 @@ export class SegmentDrawer {
         label: depth ? 'voxel flow draw with depth' : 'voxel flow draw',
         layout: pipelineLayout,
         vertex: { module, entryPoint: 'vs' },
-        fragment: { module, entryPoint: 'fs', targets: [{ format }] },
+        fragment: { module, entryPoint: 'fs', targets: [{ format, blend: PREMULTIPLIED }] },
         primitive: { topology: 'line-list' },
         ...(depth
           ? {
@@ -161,7 +165,7 @@ export class SegmentDrawer {
     frame: FlowFrame,
     depth = false,
   ): void {
-    if (count === 0) return
+    if (count === 0 || (frame.opacity ?? 1) <= 0) return
     const data = new ArrayBuffer(80)
     const f = new Float32Array(data)
     const u = new Uint32Array(data)
@@ -169,6 +173,7 @@ export class SegmentDrawer {
     f[16] = frame.range[0]
     f[17] = frame.range[1]
     u[18] = frame.log ? 1 : 0
+    f[19] = frame.opacity ?? 1
     this.#device.queue.writeBuffer(this.#uniform, 0, data)
     const pipeline = depth ? this.#depthPipeline : this.#pipeline
     pass.setPipeline(pipeline)

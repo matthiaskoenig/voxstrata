@@ -36,7 +36,7 @@ import { ISO_DEPTH, ISO_SAMPLES, IsoPass, MAX_ISO_BRICKS } from '../gpu/iso-pass
 import { PickPass, PickTurns, pickAt, type VoxelPick } from '../gpu/pick-pass'
 import { multiply, orthoForCamera, planeAxes } from '../gpu/plane'
 import { SlicePass } from '../gpu/slice-pass'
-import { pieceColours, piecesWithin, VesselPass } from '../gpu/vessel-pass'
+import { ALL_TREES, pieceColours, piecesWithin, VesselPass } from '../gpu/vessel-pass'
 import { VesselTubes } from '../gpu/vessel-tubes'
 import { Kept } from './kept'
 import { warmTubes } from '../../src/gpu3d/tubes'
@@ -79,25 +79,38 @@ export interface PanelView {
    * at that time (`onCoarseBrick`), whatever time the view draws.
    */
   sample?: number
-  /** A slice's iso-lines of an image of the same store (the pressure lines) at `levels`. */
+  /**
+   * The iso-lines of an image of the same store (the pressure lines) at `levels`, on a slice and
+   * on the cutaway's faces.
+   */
   lines?: { image: string; levels: number[] }
   /** The iso view's levels of the image. */
   iso?: { levels: number[] }
-  /** Steady velocity or instantaneous substance flux, as lines or slice arrows. */
+  /**
+   * Steady velocity or instantaneous substance flux: lines from seeds on the slice plane, arrows on
+   * a slice (at `arrowOpacity`, none: opaque).
+   */
   flow?: {
     /** Timed flux components in x, y, z order. Omit for steady velocity properties. */
     components?: [string, string, string]
     lines: boolean
     arrows: boolean
     range: [number, number]
+    arrowOpacity?: number
   }
   /** The cutaway: the box kept of the faces, the volume, the iso-surfaces and the tubes, um. */
   clip?: { min: Vec3; max: Vec3 }
   /**
-   * The vessels of a volume or iso view (none: not drawn): as tubes of their radii or as lines,
-   * coloured by their lumen concentration of the image (where the store has it) or by tree.
+   * The vessels of a 3D view (none: not drawn): as tubes of their radii or as lines, coloured by
+   * their lumen concentration of the image (where the store has it) or by tree; of the trees
+   * `trees` shows (a bit per tree of the store, `ALL_TREES` every one), at `opacity`.
    */
-  vessels?: { style: 'tubes' | 'lines'; colour: 'lumen' | 'tree' }
+  vessels?: {
+    style: 'tubes' | 'lines'
+    colour: 'lumen' | 'tree'
+    trees: number
+    opacity: number
+  }
   /**
    * Playback's levels: the view draws this many levels coarser than at rest (none: 0, no coarser
    * than the image's coarsest), and wants no finer bricks.
@@ -171,6 +184,11 @@ export interface EngineStats {
   brickRate: number | undefined
   /** When the first frame with a brick resident drew, ms after the engine was made. */
   firstPicture: number | undefined
+  /**
+   * When the first frame drew with nothing more to load, ms after the engine was made: its
+   * picture whole, with bricks or without (every brick of the time shown absent).
+   */
+  firstSettled: number | undefined
   /** The bytes of the atlas on the GPU. */
   atlasBytes: number
   /** Bricks on the GPU. */
@@ -253,6 +271,8 @@ interface PanelGpu {
   iso?: IsoPass
   /** The faces of the cutaway, made at the panel's first. */
   faces?: FacesPass
+  /** The spacing of the arrows last built, um; none without arrows. */
+  arrowSpacing?: number
   /** What the iso-surfaces were last built of; the table and the level they show. */
   isoKey: string
   isoTable?: string
@@ -301,6 +321,13 @@ const VESSEL_VALUES_KEPT = 40
  * of them at 10/s and a little (2.3 MB each for the 576 000 pieces of set 10 000).
  */
 const TUBE_COLOURS_KEPT = 12
+/**
+ * The pieces whose tubes' colours are worked out at a time ahead (`#colourAhead`): well under a
+ * millisecond; and the time an idle period must have left for another part, ms.
+ */
+const COLOUR_PART = 32_768
+const COLOUR_IDLE_MS = 2
+
 /** The frames a page table not wanted is kept (about 2 s at 60 frames a second). */
 const TABLE_FRAMES_KEPT = 120
 
@@ -420,6 +447,8 @@ export class VoxelEngine {
   readonly #brickMs: number[] = []
   readonly #made = performance.now()
   #firstPicture: number | undefined
+  /** When the first frame drew with nothing more to load (`EngineStats.firstSettled`). */
+  #firstSettled: number | undefined
   #dirty = true
   /** A camera moved in the last frame. */
   #moving = false
@@ -454,6 +483,11 @@ export class VoxelEngine {
 
   /** The pipelines of the tubes and of the volume over them are made (`#warm`). */
   #tubesWarm = false
+  /**
+   * The cutaway's pipeline is made (`#warm`): its panels draw once it is, so that no frame waits
+   * for its compile.
+   */
+  #facesWarm = false
   #flow: { level: number; ms: number; key: string; vertices: number } | undefined
   /** The 3D picks' pass, made at the first; those run, in flight, the most at once, the failed. */
   #pickPass: PickPass | undefined
@@ -522,9 +556,15 @@ export class VoxelEngine {
    */
   #warm(): void {
     // the cutaway's faces, the default 3D view: their pipeline, apart from the tubes'
-    FacesPass.warm(this.device, this.#format).catch((error: unknown) => {
-      this.#lastFailure = `the cutaway's pipeline: ${String(error)}`
-    })
+    FacesPass.warm(this.device, this.#format).then(
+      () => {
+        this.#facesWarm = true
+        this.#dirty = true
+      },
+      (error: unknown) => {
+        this.#lastFailure = `the cutaway's pipeline: ${String(error)}`
+      },
+    )
     Promise.all([
       warmTubes(this.device, this.#format, TUBE_PIPELINES),
       VolumePass.warm(this.device, this.#format),
@@ -573,6 +613,7 @@ export class VoxelEngine {
       brickMs: [...this.#brickMs],
       brickRate: this.#scheduler.rate,
       firstPicture: this.#firstPicture,
+      firstSettled: this.#firstSettled,
       atlasBytes: this.atlas.bytes,
       resident: this.atlas.used,
       loading: this.#scheduler.loading + this.#arrived.length,
@@ -645,6 +686,11 @@ export class VoxelEngine {
   /** The level panel `id` draws now. */
   levelOf(id: number): number | undefined {
     return this.#panels.get(id)?.level
+  }
+
+  /** The spacing of panel `id`'s arrows at its view's zoom, um; none where it draws none. */
+  arrowSpacing(id: number): number | undefined {
+    return this.#panels.get(id)?.arrowSpacing
   }
 
   attach(id: number, canvas: HTMLCanvasElement): void {
@@ -830,6 +876,19 @@ export class VoxelEngine {
       )
       finest = keys.reduce((m, k) => Math.min(m, k.level), Infinity)
       if (!Number.isFinite(finest)) finest = 0
+      // the lines' image on the cutaway's faces, after the image's own bricks
+      const lines = view.view === 'faces' && view.lines && imageOf(meta, view.lines.image)
+      if (view.lines && lines) {
+        const lineTime = lines.kind === 'property' ? 0 : view.time
+        const more = wantedForVolume(
+          { eye: eye(orbit), heightPx: height, surfaceOf: this.#keptBox(view) },
+          meta,
+          view.lines.image,
+          view.time,
+          256,
+        )
+        extra.push(...more.map((k) => ({ ...k, store: view.store, time: lineTime })))
+      }
     }
     keys = [...keys.map((k) => ({ ...k, store: view.store, time })), ...extra]
     // a view whose image's sample is still to come (`sample`): the image's coarsest level whole
@@ -975,6 +1034,7 @@ export class VoxelEngine {
         time,
         flow.range,
       ])
+      p.arrowSpacing = spacing
       if (key !== p.arrowsKey) {
         p.arrowsKey = key
         p.arrows.build(
@@ -986,7 +1046,7 @@ export class VoxelEngine {
           cutoff,
         )
       }
-      p.arrows.draw(pass, frame)
+      p.arrows.draw(pass, { ...frame, opacity: flow.arrowOpacity ?? 1 })
     }
   }
 
@@ -1550,7 +1610,8 @@ export class VoxelEngine {
       const moving = now < p.movingUntil
       if (moving) anyMoving = true
       const key = JSON.stringify([view, p.canvas.width, p.canvas.height, finest, moving, playing])
-      if (view.held) continue
+      // its range waits for its sample; the cutaway for its pipeline (made ahead, at once)
+      if (view.held || (view.view === 'faces' && !this.#facesWarm)) continue
       const plan = planPanel(p, {
         unchanged: !p.stale && key === p.last,
         volume: view.view === 'volume',
@@ -1588,9 +1649,9 @@ export class VoxelEngine {
           }
           // the tubes, left out of the first picture; and where none comes (every brick of the
           // time shown absent, a store of vessels only) once nothing more is loading
-          if (resident || (this.#scheduler.loading === 0 && this.#arrived.length === 0)) {
-            this.#openTubes()
-          }
+          const settled = this.#scheduler.loading === 0 && this.#arrived.length === 0
+          if (settled) this.#firstSettled ??= now - this.#made
+          if (resident || settled) this.#openTubes()
         },
         (error: unknown) => {
           this.#inFlight--
@@ -1661,9 +1722,45 @@ export class VoxelEngine {
     // a slice, or a volume without tubes, draws nothing multisampled
     if (!tubes) this.#dropTargets(p)
     // moving, the tubes are resolved into the canvas and the volume drawn over them there, a ray a
-    // pixel (as without tubes); at rest into their multisampled target, a ray over each sample
-    const resolved = moving && tubes !== undefined
-    if (tubes && table && viewProj) {
+    // pixel (as without tubes); at rest into their multisampled target, a ray over each sample.
+    // See-through, they hide nothing of the volume: it is drawn whole into their target, and their
+    // nearest layer over it at their opacity
+    const seeThrough = tubes?.seeThrough === true
+    const resolved = moving && tubes !== undefined && !seeThrough
+    if (tubes && seeThrough && table && viewProj) {
+      tubes.encodeLayer(encoder, p.canvas.width, p.canvas.height)
+      this.#beginMultisampled(encoder, p, undefined, true).end()
+      const targets = p.targets
+      if (targets) {
+        const over = encoder.beginRenderPass({
+          label: 'voxel volume under see-through tubes',
+          colorAttachments: [
+            { view: targets.colour.createView(), loadOp: 'load', storeOp: 'store' },
+          ],
+        })
+        p.volume.draw(over, { ...volumeFrame(table, viewProj), depth: targets.depth })
+        over.end()
+        const layer = encoder.beginRenderPass({
+          label: 'voxel see-through tubes',
+          colorAttachments: [
+            {
+              view: targets.colour.createView(),
+              resolveTarget: canvas,
+              loadOp: 'load',
+              storeOp: 'discard',
+            },
+          ],
+          depthStencilAttachment: {
+            view: targets.depth.createView(),
+            depthLoadOp: 'load',
+            depthStoreOp: 'discard',
+          },
+        })
+        tubes.encode(layer)
+        layer.end()
+      }
+      p.drawn = { pieces: tubes.pieces, tubes: tubes.count, resolved: false }
+    } else if (tubes && table && viewProj) {
       const first = this.#beginMultisampled(encoder, p, resolved ? canvas : undefined, true)
       tubes.encode(first)
       first.end()
@@ -1718,13 +1815,14 @@ export class VoxelEngine {
             viewProj,
             finest: Math.min(finest, linesTable.levels.length - 1),
             levels: lines.levels,
+            dpr: devicePixelRatio,
           })
         }
         this.#drawFlow(p, view, pass, viewProj, false)
       } else {
         if (!tubes) {
           if (this.#linesFor(p, view)) {
-            p.vessels.draw(pass, viewProj, this.#keptBox(view))
+            p.vessels.draw(pass, viewProj, this.#keptBox(view), false, view.vessels?.opacity)
             p.drawn.pieces = p.linesWithin
           }
           p.volume.draw(pass, volumeFrame(table, viewProj))
@@ -1809,6 +1907,10 @@ export class VoxelEngine {
       p.vessels.set(undefined, undefined)
       p.vesselsKey = ''
     }
+    if (view.view !== 'faces' && p.faces) {
+      p.faces.destroy()
+      delete p.faces
+    }
     if (view.view !== 'iso' && p.iso) {
       p.iso.destroy()
       delete p.iso
@@ -1826,6 +1928,7 @@ export class VoxelEngine {
     if (!(view.flow?.arrows && view.view === 'slice') && p.arrows) {
       p.arrows.destroy()
       delete p.arrows
+      delete p.arrowSpacing
       p.arrowsKey = ''
     }
   }
@@ -1940,6 +2043,9 @@ export class VoxelEngine {
       }
     }
     const encoder = this.device.createCommandEncoder({ label: 'voxel iso frame' })
+    // see-through tubes' layer first, in a pass of its own
+    const tubes = viewProj && store ? this.#tubesFor(p, view, viewProj) : undefined
+    tubes?.encodeLayer(encoder, p.canvas.width, p.canvas.height)
     const pass = this.#beginMultisampled(encoder, p, p.context.getCurrentTexture().createView())
     // the surfaces of the table shown now only: an older time's or image's are not drawn while
     // the new ones load (nor ever for a time the image is not written at)
@@ -1956,13 +2062,12 @@ export class VoxelEngine {
           ...(view.clip ? { clip: view.clip } : {}),
         })
       }
-      const tubes = this.#tubesFor(p, view, viewProj)
       if (tubes) {
         tubes.encode(pass)
         p.drawn = { pieces: tubes.pieces, tubes: tubes.count, resolved: false }
       }
       if (this.#linesFor(p, view)) {
-        p.vessels.draw(pass, viewProj, this.#keptBox(view), true)
+        p.vessels.draw(pass, viewProj, this.#keptBox(view), true, view.vessels?.opacity)
         p.drawn.pieces = p.linesWithin
       }
       p.tubesShown = p.drawn.tubes > 0
@@ -1987,6 +2092,9 @@ export class VoxelEngine {
   ): void {
     const store = this.stores[view.store]
     const encoder = this.device.createCommandEncoder({ label: 'voxel faces frame' })
+    // see-through tubes' layer first, in a pass of its own
+    const tubes = viewProj && store ? this.#tubesFor(p, view, viewProj) : undefined
+    tubes?.encodeLayer(encoder, p.canvas.width, p.canvas.height)
     const pass = this.#beginMultisampled(encoder, p, p.context.getCurrentTexture().createView())
     if (viewProj && store) {
       if (table) {
@@ -2005,14 +2113,24 @@ export class VoxelEngine {
           colormap: view.colormap,
           toEye,
         })
+        // the pressure lines over them
+        const lines = view.lines
+        const linesTable = lines && this.table(view.store, lines.image, view.time)
+        if (lines && linesTable) {
+          p.faces.drawLines(pass, {
+            table: linesTable,
+            finest: Math.min(finest, linesTable.levels.length - 1),
+            levels: lines.levels,
+            dpr: devicePixelRatio,
+          })
+        }
       }
-      const tubes = this.#tubesFor(p, view, viewProj)
       if (tubes) {
         tubes.encode(pass)
         p.drawn = { pieces: tubes.pieces, tubes: tubes.count, resolved: false }
       }
       if (this.#linesFor(p, view)) {
-        p.vessels.draw(pass, viewProj, this.#keptBox(view), true)
+        p.vessels.draw(pass, viewProj, this.#keptBox(view), true, view.vessels?.opacity)
         p.drawn.pieces = p.linesWithin
       }
       p.tubesShown = p.drawn.tubes > 0
@@ -2028,7 +2146,10 @@ export class VoxelEngine {
    */
   #tubesFor(p: PanelGpu, view: PanelView, viewProj: Float32Array): VesselTubes | undefined {
     const store = this.stores[view.store]
-    if (view.vessels?.style !== 'tubes' || !store) return undefined
+    const drawn = view.vessels
+    if (drawn?.style !== 'tubes' || drawn.trees === 0 || drawn.opacity <= 0 || !store) {
+      return undefined
+    }
     // none until their pipelines are made (a frame never waits for a compile), nor made before
     // the first picture (the volume alone, at once; the tubes, their runs worked out on the CPU,
     // after it)
@@ -2049,6 +2170,8 @@ export class VoxelEngine {
       orbit: this.#orbitOf(store.meta, view, width, height),
       viewport: [width, height],
       ...(view.clip ? { clip: view.clip } : {}),
+      trees: view.vessels?.trees ?? ALL_TREES,
+      opacity: view.vessels?.opacity ?? 1,
     })
     return tubes
   }
@@ -2066,7 +2189,7 @@ export class VoxelEngine {
 
   /** Whether panel `p` draws its vessels as lines with `view` (and has some). */
   #linesFor(p: PanelGpu, view: PanelView): boolean {
-    if (view.vessels?.style !== 'lines') return false
+    if (view.vessels?.style !== 'lines' || view.vessels.opacity <= 0) return false
     this.#vesselsFor(p, view)
     return p.vessels.count > 0
   }
@@ -2112,8 +2235,8 @@ export class VoxelEngine {
         }
         tubes.set(v, grid, v && coloured(v))
       } else {
-        p.vessels.set(v, colours())
-        p.linesWithin = v ? piecesWithin(v, grid) : 0
+        p.vessels.set(v, colours(), drawn.trees)
+        p.linesWithin = v ? piecesWithin(v, grid, drawn.trees) : 0
       }
     }
     // read already (playback reads the values of the times ahead): set in the frame that draws
@@ -2141,11 +2264,18 @@ export class VoxelEngine {
     )
   }
 
-  /** What panel's vessels drawn with `view` are of: the store, the style, the colours' inputs. */
+  /**
+   * What panel's vessels drawn with `view` are of: the store, the style, the colours' inputs, and
+   * of lines the trees shown (the tubes show them, and their opacity, as they are drawn).
+   */
   #vesselsKey(view: PanelView): string {
     const drawn = view.vessels
-    // the panel's own inputs joined, the vessels' choices by their JSON (a small object)
-    const parts = [String(view.store), JSON.stringify(drawn ?? null)]
+    const parts = [
+      String(view.store),
+      drawn?.style ?? '',
+      drawn?.colour ?? '',
+      drawn?.style === 'lines' ? String(drawn.trees) : '',
+    ]
     if (drawn?.colour === 'lumen') {
       const [lo, hi] = view.range
       parts.push(view.image, String(view.time), `${String(lo)},${String(hi)}`, String(view.log))
@@ -2156,7 +2286,9 @@ export class VoxelEngine {
 
   /**
    * The tubes' colours of panel `p`'s vessels drawn with `view` (a time ahead), worked out once
-   * their vessels and lumen values have arrived and the page is idle (a frame keeps its time).
+   * their vessels and lumen values have arrived, while the page is idle: a part at a time
+   * (`COLOUR_PART` pieces) for as long as each idle period lasts, so that no frame (a step's, at
+   * 10/s) waits for the whole (576 000 pieces of set 10 000).
    */
   #colourAhead(p: PanelGpu, view: PanelView): void {
     const tubes = p.tubes
@@ -2167,25 +2299,38 @@ export class VoxelEngine {
     if (this.#colouring.has(key) || this.#tubeColours.has(key)) return
     this.#colouring.add(key)
     const values = this.#lumenOf(view)
-    const idle = (fn: () => void) => {
+    const idle = (fn: (deadline?: IdleDeadline) => void) => {
       if (typeof requestIdleCallback === 'function') requestIdleCallback(fn, { timeout: 250 })
       else setTimeout(fn, 0)
     }
     Promise.all([vessels.promise, values.promise]).then(
       ([v, lumenValues]) => {
-        idle(() => {
+        if (!v) {
           this.#colouring.delete(key)
-          if (!v || this.#tubeColours.has(key)) return
-          const colours = pieceColours(
-            v,
-            lumenValues,
-            view.range,
-            view.log,
-            view.colormap,
-            tubes.order(v),
-          )
-          this.#tubeColours.set(key, colours, this.#frames)
-        })
+          return
+        }
+        const order = tubes.order(v)
+        const out = new Uint32Array(order.length)
+        let from = 0
+        const part = (deadline?: IdleDeadline) => {
+          if (this.#destroyed || this.#tubeColours.has(key)) {
+            this.#colouring.delete(key)
+            return
+          }
+          // a part at least, more while the idle period lasts
+          do {
+            const to = Math.min(out.length, from + COLOUR_PART)
+            pieceColours(v, lumenValues, view.range, view.log, view.colormap, order, out, from, to)
+            from = to
+          } while (from < out.length && (deadline?.timeRemaining() ?? 0) > COLOUR_IDLE_MS)
+          if (from < out.length) {
+            idle(part)
+            return
+          }
+          this.#colouring.delete(key)
+          this.#tubeColours.set(key, out, this.#frames)
+        }
+        idle(part)
       },
       () => this.#colouring.delete(key),
     )
@@ -2197,7 +2342,7 @@ export class VoxelEngine {
 
   /**
    * The vessels' lumen values of `view`'s image at its time (none for a property: they are stored
-   * per field over time): read once, the last few kept.
+   * per field over time): read once, in a decoding worker, the last few kept.
    */
   #lumenOf(view: PanelView): Read<Float32Array | undefined> {
     const key = this.#lumenKey(view)
@@ -2205,8 +2350,9 @@ export class VoxelEngine {
     if (kept) return kept
     const store = this.stores[view.store]
     const field = store && imageOf(store.meta, view.image)?.kind === 'field'
+    // read and decoded in a decoding worker: none of it on the page's thread
     const values = read(
-      field ? store.vesselValues(view.image, view.time) : Promise.resolve(undefined),
+      field ? this.#pool.lumen(view.store, view.image, view.time) : Promise.resolve(undefined),
     )
     this.#vesselValues.set(key, values, this.#frames)
     return values

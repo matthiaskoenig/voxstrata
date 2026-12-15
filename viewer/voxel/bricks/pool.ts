@@ -1,5 +1,6 @@
-// The pool of decoding workers (decode.worker.ts): each brick to the worker with the fewest loads
-// in flight; an aborted load is cancelled in its worker too. The workers are the page's, or of a
+// The pool of decoding workers (decode.worker.ts): each brick (and each read of the vessels' lumen
+// values) to the worker with the fewest loads in flight; an aborted load is cancelled in its worker
+// too. The workers are the page's, or of a
 // test's own (`spawn`: the decoder in its thread).
 import type { BrickKey } from './key'
 import type { VoxelImage, VoxelMeta } from '../store/meta'
@@ -99,15 +100,37 @@ export class DecodePool {
     return this.#request(k, signal, at) as Promise<Float64Array | 'absent'>
   }
 
+  /**
+   * The lumen values of the vessels' pieces of `field` of store `store` at time index `time`, read
+   * and decoded in a worker; none where the store holds none.
+   */
+  lumen(store: number, field: string, time: number): Promise<Float32Array | undefined> {
+    const id = this.#next++
+    const w = this.#idlest()
+    const worker = this.#workers[w]
+    if (!worker) return Promise.reject(new Error('the decode pool has no worker'))
+    this.#busy[w] = (this.#busy[w] ?? 0) + 1
+    return new Promise<Float32Array | Float64Array | 'absent'>((resolve, reject) => {
+      this.#pending.set(id, { resolve, reject, worker: w })
+      worker.postMessage({ type: 'lumen', id, store, field, time } satisfies WorkerRequest)
+    }).then((data) => (data instanceof Float32Array ? data : undefined))
+  }
+
+  /** The worker with the fewest loads in flight. */
+  #idlest(): number {
+    let w = 0
+    for (let i = 1; i < this.#busy.length; i++)
+      if ((this.#busy[i] ?? 0) < (this.#busy[w] ?? 0)) w = i
+    return w
+  }
+
   #request(
     k: BrickKey,
     signal: AbortSignal,
     at?: number[],
   ): Promise<Float32Array | Float64Array | 'absent'> {
     const id = this.#next++
-    let w = 0
-    for (let i = 1; i < this.#busy.length; i++)
-      if ((this.#busy[i] ?? 0) < (this.#busy[w] ?? 0)) w = i
+    const w = this.#idlest()
     const worker = this.#workers[w]
     if (!worker) return Promise.reject(new Error('the decode pool has no worker'))
     this.#busy[w] = (this.#busy[w] ?? 0) + 1
@@ -182,5 +205,6 @@ export function workerMeta(meta: VoxelMeta): VoxelMeta {
     properties: meta.properties.map(image),
     mriLevel: meta.mriLevel,
     vessels: meta.vessels,
+    ...(meta.trees ? { trees: meta.trees } : {}),
   }
 }

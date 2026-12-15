@@ -4,8 +4,9 @@
 // (`ISO_SAMPLES` samples, `ISO_DEPTH`), the vessels' tubes among them: a face hides the tubes
 // inside the box, the tubes in front of it (and in a vessel's lumen, where the face has no value)
 // show. Its depth is set back a little, so that a tube's cap on the cut (the tubes are clipped by
-// the same box) is drawn over the face it lies on. The pipeline is the device's, made once
-// (`warm` ahead of the first cutaway).
+// the same box) is drawn over the face it lies on. The iso-lines of another image of the store
+// (the pressure lines, `drawLines`) are drawn over the faces, as on a slice. The pipelines are the
+// device's, made once (`warm` ahead of the first cutaway).
 import { HEADLIGHT } from '../../src/gpu/style'
 import { colormaps, COLORMAP_SIZE, type ColormapName } from '../../src/gpu/colormap'
 import {
@@ -18,6 +19,7 @@ import {
 import type { Box3 } from '../../src/slice/plane'
 import { ATLAS_WGSL, Atlas, type PageTable } from './atlas'
 import { ISO_DEPTH, ISO_SAMPLES } from './iso-pass'
+import { LINES_BYTES, LINES_WGSL, linesUniform, PRESSURE_LOOK, type LinesLook } from './lines-style'
 import facesCode from './shaders/faces.wgsl?raw'
 
 export interface FacesFrame {
@@ -37,6 +39,19 @@ export interface FacesFrame {
   toEye?: [number, number, number]
 }
 
+/** The iso-lines of an image over the faces (`drawLines`): its table, levels and look. */
+export interface FacesLinesFrame {
+  table: PageTable
+  /** The finest level to draw. */
+  finest: number
+  /** The values whose level sets are drawn (at most lines-style.ts `MAX_LINE_LEVELS`). */
+  levels: number[]
+  /** Their look (default the pressure lines'), its widths CSS px. */
+  look?: LinesLook
+  /** Device px per CSS px; default 1. */
+  dpr?: number
+}
+
 const UNIFORM_BYTES = 64 + 16 * 5 + 16
 
 export class FacesPass {
@@ -47,6 +62,8 @@ export class FacesPass {
   readonly #uniform: GPUBuffer
   readonly #colormaps = new Map<ColormapName, GPUTexture>()
   readonly #groups = new WeakMap<PageTable, GPUBindGroup>()
+  /** The lines' uniform and bind group, made at the first lines. */
+  #lines: { uniform: GPUBuffer; group: GPUBindGroup } | undefined
 
   constructor(device: GPUDevice, atlas: Atlas, format: GPUTextureFormat) {
     this.#device = device
@@ -60,9 +77,12 @@ export class FacesPass {
     })
   }
 
-  /** Compiles the pipeline of faces drawn into `format` ahead, off the frame's path. */
+  /** Compiles the pipelines of faces and their lines into `format` ahead, off a frame's path. */
   static async warm(device: GPUDevice, format: GPUTextureFormat): Promise<void> {
-    await renderPipelineAsync(device, facesDescriptor(device, format))
+    await Promise.all([
+      renderPipelineAsync(device, facesDescriptor(device, format)),
+      renderPipelineAsync(device, linesDescriptor(device, format)),
+    ])
   }
 
   #colormap(name: ColormapName): GPUTexture {
@@ -128,8 +148,49 @@ export class FacesPass {
     pass.draw(36)
   }
 
+  /**
+   * Draws the iso-lines of `frame.table`'s image over the faces `draw` drew last into `pass` (the
+   * same box and camera): after `draw`, in the same pass.
+   */
+  drawLines(pass: GPURenderPassEncoder, frame: FacesLinesFrame): void {
+    if (frame.levels.length === 0) return
+    const { table } = frame
+    table.sync(this.#device, frame.finest, this.#atlas.axes[0], this.#atlas.axes[1])
+    if (!this.#lines) {
+      const uniform = this.#device.createBuffer({
+        label: 'voxel faces lines',
+        size: LINES_BYTES,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      })
+      const group = this.#device.createBindGroup({
+        label: 'voxel faces lines',
+        layout: linesLayouts(this.#device)[0],
+        entries: [
+          { binding: 0, resource: { buffer: this.#uniform } },
+          { binding: 2, resource: { buffer: uniform } },
+        ],
+      })
+      this.#lines = { uniform, group }
+    }
+    this.#device.queue.writeBuffer(
+      this.#lines.uniform,
+      0,
+      linesUniform(frame.levels, frame.look ?? PRESSURE_LOOK, frame.dpr ?? 1),
+    )
+    let group1 = this.#groups.get(table)
+    if (!group1) {
+      group1 = this.#atlas.bindGroup(this.#layouts[1], table)
+      this.#groups.set(table, group1)
+    }
+    pass.setPipeline(renderPipeline(this.#device, linesDescriptor(this.#device, this.#format)))
+    pass.setBindGroup(0, this.#lines.group)
+    pass.setBindGroup(1, group1)
+    pass.draw(36)
+  }
+
   destroy(): void {
     this.#uniform.destroy()
+    this.#lines?.uniform.destroy()
     for (const t of this.#colormaps.values()) t.destroy()
   }
 }
@@ -149,9 +210,65 @@ function facesLayouts(device: GPUDevice): [GPUBindGroupLayout, GPUBindGroupLayou
   ]
 }
 
+/** The bind group layouts of the faces' lines: the faces' uniforms and the lines'; the atlas. */
+function linesLayouts(device: GPUDevice): [GPUBindGroupLayout, GPUBindGroupLayout] {
+  const both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT
+  return [
+    bindGroupLayout(device, {
+      label: 'voxel faces lines',
+      entries: [
+        { binding: 0, visibility: both, buffer: { type: 'uniform' } },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+      ],
+    }),
+    Atlas.layout(device, GPUShaderStage.FRAGMENT),
+  ]
+}
+
+/** The faces' shader module (atlas.wgsl and the lines' code prepended). */
+function facesModule(device: GPUDevice): GPUShaderModule {
+  return shaderModule(device, { label: 'voxel faces', code: ATLAS_WGSL + LINES_WGSL + facesCode })
+}
+
+/**
+ * The faces' lines' pipeline into targets of `format`, as the faces': blended over them, at a
+ * depth a little nearer than theirs (set back less), not written, so that they lie on the faces
+ * and under what is in front of them.
+ */
+function linesDescriptor(device: GPUDevice, format: GPUTextureFormat): GPURenderPipelineDescriptor {
+  const module = facesModule(device)
+  return {
+    label: 'voxel faces lines',
+    layout: pipelineLayout(device, { bindGroupLayouts: linesLayouts(device) }),
+    vertex: { module, entryPoint: 'vs' },
+    fragment: {
+      module,
+      entryPoint: 'fsLines',
+      targets: [
+        {
+          format,
+          blend: {
+            color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' },
+            alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+          },
+        },
+      ],
+    },
+    primitive: { topology: 'triangle-list', cullMode: 'back', frontFace: 'ccw' },
+    depthStencil: {
+      format: ISO_DEPTH,
+      depthWriteEnabled: false,
+      depthCompare: 'less-equal',
+      depthBias: 2,
+      depthBiasSlopeScale: 0.5,
+    },
+    multisample: { count: ISO_SAMPLES },
+  }
+}
+
 /** The faces' pipeline into targets of `format`: `ISO_SAMPLES` samples, `ISO_DEPTH` depth. */
 function facesDescriptor(device: GPUDevice, format: GPUTextureFormat): GPURenderPipelineDescriptor {
-  const module = shaderModule(device, { label: 'voxel faces', code: ATLAS_WGSL + facesCode })
+  const module = facesModule(device)
   return {
     label: 'voxel faces',
     layout: pipelineLayout(device, { bindGroupLayouts: facesLayouts(device) }),

@@ -20,6 +20,7 @@ import {
   DEFAULT_BUDGET,
   HELD_IN_PART,
   NOT_WRITTEN,
+  drawnFrom,
   panelSentences,
   parseBudget,
 } from '../src/ui/voxel-shell'
@@ -616,6 +617,21 @@ describe('the budget of the atlas', () => {
     expect(panelSentences(2, [], false, false)).toEqual([NOT_WRITTEN, HELD_IN_PART])
     expect(panelSentences(0, [], true, false)).toEqual([NOT_WRITTEN])
     expect(panelSentences(0, [], false, true)).toEqual([])
+  })
+
+  test('a_panel_held_in_part_says_the_level_it_is_drawn_from', () => {
+    expect(drawnFrom(1)).toBe(
+      'Drawn from level 1 where the budget holds it, from coarser levels elsewhere.',
+    )
+    expect(panelSentences(46, [], false, true, 1)).toEqual([HELD_IN_PART, drawnFrom(1)])
+    expect(panelSentences(46, [], false, false, 0)).toEqual([
+      NOT_WRITTEN,
+      HELD_IN_PART,
+      drawnFrom(0),
+    ])
+    // whole, or playing (playback's note says it): no level said
+    expect(panelSentences(0, [], false, true, 1)).toEqual([])
+    expect(panelSentences(46, [], true, true, 1)).toEqual([])
   })
 
   test('a_budget_which_is_no_number_of_mib_above_0_is_said_and_the_default_used', () => {

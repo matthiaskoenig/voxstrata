@@ -8,7 +8,9 @@
 // volume in 3D); one beyond the grid is refused with a note; its time course loads the time shown
 // first and names the level it is read at. The play bar
 // plays a voxel store as an FEM result, on the voxel engine's clock and plan: at its speed, in a
-// loop, a step only once its time has arrived, slower where the store cannot keep up, said.
+// loop, a step only once its time has arrived, slower where the store cannot keep up, said. The
+// Lines bar draws the pressure lines and the flow on a slice, and the vessel trees in 3D: per
+// panel as tubes or lines, by their lumen or tree, the trees shown at their opacity.
 import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -210,6 +212,42 @@ test.beforeAll(async () => {
       { name: 'early', levels: 2, value, written: (_level, t) => t === 0, units: 'mM' },
     ],
   })
+  // two straight vessels along x in the plane z = 150 um, of pieces in a line: of radius 20 um at
+  // y = 250 um (tree A; x 150, 400, 650, 1000 and 1200 um, past the grid's 800, its last piece
+  // wholly outside), their lumen far above any value of the field; and of 10 um at y = 450 um
+  // (tree V; x 150, 300, 450 and 650 um), the lumen of its first piece below the field's values,
+  // of its second none, of its third far above (`voxel-app.spec.ts`'s tubes.zarr)
+  const tubes = (values: (t: number, i: number) => number) => ({
+    start: [150, 400, 650, 1000, 150, 300, 450].flatMap((x, i) => [x, i < 4 ? 250 : 450, 150]),
+    end: [400, 650, 1000, 1200, 300, 450, 650].flatMap((x, i) => [x, i < 4 ? 250 : 450, 150]),
+    radius: [20, 20, 20, 20, 10, 10, 10],
+    tree: [0, 0, 0, 0, 2, 2, 2],
+    trees: ['A', 'P', 'V', 'B'],
+    values: Object.fromEntries(
+      ['ged', 'ged_bile', 'cells.ged', 'mri'].map((name) => [name, values]),
+    ),
+  })
+  await fixtureVoxel(join(dir, 'tubes.zarr'), {
+    ...fixture(small),
+    vessels: tubes((_t, i) => (i === 4 ? 0 : i === 5 ? NaN : 1e9)),
+  })
+  // the same vessels over a field the store holds no chunk of: nothing but the tubes
+  const empty = fixture(small)
+  await fixtureVoxel(join(dir, 'tubes-only.zarr'), {
+    ...empty,
+    fields: empty.fields.map((f) => (f.name === 'ged' ? { ...f, chunk: () => false } : f)),
+    vessels: tubes(() => 1e9),
+  })
+  // a run before the velocities were stored: its pressure alone
+  const still = fixture(small)
+  await fixtureVoxel(join(dir, 'still.zarr'), {
+    ...still,
+    properties: (still.properties ?? []).filter((p) => !p.name.startsWith('velocity')),
+  })
+  // a store without vessels
+  const plain = fixture(small)
+  delete plain.vessels
+  await fixtureVoxel(join(dir, 'plain.zarr'), plain)
   // a 2D lobule's store, one voxel thick along z and without vessels; a store one voxel thick
   // along x
   await fixtureVoxel(join(dir, 'flat.zarr'), flatFixture())
@@ -1640,26 +1678,516 @@ test('the_slice_bar_moves_the_cut_of_a_volume', async ({ page }) => {
   })
 })
 
-test('the_cutaway_cuts_the_tubes', async ({ page }) => {
-  // the cut at x = 400 um, the side above kept, seen from straight above in the volume mode: tree
-  // A's tube (along y = x / 2 at z = 40) shows beyond the cut, and nothing of it (nor of the
-  // volume) before it
+// the Lines bar of a voxel store: the pressure lines and the flow on a slice, the vessel trees in
+// 3D (the voxel page's tests, on the shell's controls)
+
+/** The straight vessels of tubes.zarr: their axis's y (um), their radius (um). */
+const TUBES = [
+  { y: 250, radius: 20 },
+  { y: 450, radius: 10 },
+] as const
+
+/**
+ * Opens `store` (tubes.zarr) in the 3D view's `mode` seen from straight above its plane z = 150
+ * um, the clip off, `query` beside; ged's colours pinned far above its values (Fixed, 1e6 to 2e6),
+ * so that its volume is clear and its iso-surfaces none.
+ */
+async function openTubes(
+  page: Page,
+  mode: 'volume' | 'iso' | 'cutaway',
+  query = '',
+  store = 'tubes.zarr',
+): Promise<void> {
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}${store}`)}&budget=64&time=0&slice=z:150` +
+      `&view=3d&mode=${mode}&clip=off&cam=400,350,150,-90,89.4,1000${query}`,
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await page.getByLabel('Range of ged', { exact: true }).selectOption('fixed')
+  await page.getByLabel('Range minimum of ged').fill('1000000')
+  await page.getByLabel('Range maximum of ged').fill('2000000')
+  await page.getByLabel('Range maximum of ged').press('Enter')
+  await expect(viewer(page)).toHaveAttribute('data-drawn-range', /^1000000,2000000/)
+}
+
+/** The engine's stats. */
+const engineStats = (page: Page) => page.evaluate(() => window.voxelEngine?.stats())
+
+/** Waits until the first panel draws `tubes` tubes, and has drawn them with nothing loading. */
+async function tubesDrawn(page: Page, tubes: number): Promise<void> {
+  await expect.poll(async () => (await engineStats(page))?.tubes, { timeout: 30_000 }).toBe(tubes)
+  const frames = (await engineStats(page))?.frames ?? 0
+  await expect
+    .poll(
+      async () => {
+        const s = await engineStats(page)
+        return (s?.frames ?? 0) > frames && s?.loading === 0
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true)
+}
+
+/**
+ * The width (px) of the tube across the line on the screen from `a` to `b` (um, both beside it),
+ * and that line's px per um: the pixels whose colour lies nearer the tube's middle than the
+ * background's, sampled at a quarter of a px.
+ */
+async function widthAcross(
+  page: Page,
+  png: PNG,
+  a: Vec3,
+  b: Vec3,
+): Promise<{ px: number; pxPerUm: number; middle: [number, number, number] }> {
+  const [p, q] = [await canvasPoint(page, a), await canvasPoint(page, b)]
+  const length = Math.hypot(q[0] - p[0], q[1] - p[1])
+  const at = (t: number): [number, number] => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]
+  const background = pixel(png, at(0))
+  const middle = pixel(png, at(0.5))
+  const contrast = colourDistance(middle, background)
+  expect(contrast).toBeGreaterThan(60)
+  const n = Math.ceil(length * 4)
+  let inside = 0
+  for (let k = 0; k <= n; k++) {
+    if (colourDistance(pixel(png, at(k / n)), background) > contrast / 2) inside++
+  }
+  return {
+    px: (inside / (n + 1)) * length,
+    pxPerUm: length / Math.hypot(...b.map((v, i) => v - (a[i] ?? 0))),
+    middle,
+  }
+}
+
+const colourDistance = (a: number[], b: number[]) =>
+  Math.hypot((a[0] ?? 0) - (b[0] ?? 0), (a[1] ?? 0) - (b[1] ?? 0), (a[2] ?? 0) - (b[2] ?? 0))
+
+/** The largest difference from `background` of the pixels within `r` px of `p`. */
+function mostDifferent(png: PNG, p: [number, number], background: number[], r: number): number {
+  let most = 0
+  for (let dy = -r; dy <= r; dy++)
+    for (let dx = -r; dx <= r; dx++) {
+      most = Math.max(most, colourGap(pixel(png, [p[0] + dx, p[1] + dy]), background))
+    }
+  return most
+}
+
+test('pressure_lines_are_drawn_on_a_slice', async ({ page }) => {
+  // the pressure's iso-lines over ged's slice: switched on by the URL, its bricks resident, the
+  // legend's step of the lines; switched off in the Lines bar, the URL says so
+  await open(page, '&plines=1&time=0', 'field:ged@0')
+  const lines = page.getByRole('checkbox', { name: 'Pressure lines' })
+  await expect(lines).toBeChecked()
+  await expect
+    .poll(() => page.evaluate(() => window.voxelEngine?.residentImages() ?? []))
+    .toContain('pressure')
+  // pressure 400 + x over x of 0 to 127 voxels: round levels 10 Pa apart
+  await expect(page.locator('.flow-legend .pressure-lines')).toHaveAttribute('data-step', '10')
+  await lines.uncheck()
+  await expect(page).toHaveURL(/[?&]plines=0(&|$)/)
+  await expect(page.locator('.flow-legend')).toHaveCount(0)
+})
+
+test('pressure_lines_are_drawn_on_the_cutaway_s_faces', async ({ page }) => {
+  // the cut face z = 45 um seen from straight above: pressure 400 + x (x the voxel's index, of
+  // 10 um) has its level 410 at x = 105 um, drawn white over the face's colour; 50 um beside it
+  // the face is as without the lines
   await open(
     page,
-    '&slice=x:400&side=above&time=0&view=3d&mode=volume&cam=640,320,40,-90,89.4,2400',
+    '&slice=z:45&time=0&view=3d&mode=cutaway&cam=640,320,40,-90,89.4,2400',
     'field:ged@0',
   )
+  await page.waitForTimeout(300)
+  const plain = await shot(page)
+  await page.getByRole('checkbox', { name: 'Pressure lines' }).check()
   await expect
-    .poll(() => page.evaluate(() => window.voxelEngine?.stats()?.tubes ?? 0), { timeout: 30_000 })
-    .toBeGreaterThan(0)
+    .poll(() => page.evaluate(() => window.voxelEngine?.residentImages() ?? []))
+    .toContain('pressure')
   await settled(page, 'field:ged@0')
   await page.waitForTimeout(300)
+  const lined = await shot(page)
+  const on = await canvasPoint(page, [105, 205, 45])
+  const off = await canvasPoint(page, [155, 205, 45])
+  expect(colourGap(pixel(lined, on), pixel(plain, on))).toBeGreaterThan(40)
+  expect(colourGap(pixel(lined, off), pixel(plain, off))).toBeLessThanOrEqual(3)
+  await expect(page.locator('.flow-legend .pressure-lines')).toHaveAttribute('data-step', '10')
+})
+
+test('flow_lines_and_arrows_are_drawn_from_the_store_s_velocity', async ({ page }) => {
+  // 16 x 16 seeds on the plane, lines traced through the velocity's bricks once they arrived; the
+  // arrows on the slice; the legend of the speed beside them
+  await open(page, '&arrows=1&flines=1&time=0', 'field:ged@0')
+  await expect
+    .poll(async () => (await engineStats(page))?.flow?.vertices ?? 0, { timeout: 30_000 })
+    .toBeGreaterThan(0)
+  await expect(page.getByRole('checkbox', { name: 'Flow lines' })).toBeChecked()
+  await expect(page.getByRole('checkbox', { name: 'Flow arrows' })).toBeChecked()
+  const legend = page.getByRole('region', { name: 'Legend of the flow speed' })
+  await expect(legend).toContainText('Flow lines and arrows')
+  // the speed's range from the velocity's components: |(3, 1, 0.5)| um/s down three decades
+  await expect(legend).toHaveAttribute('data-hi', String(Math.hypot(3, 1, 0.5)))
+  await expect(legend).toContainText(/Arrows one every \d+/)
+  await expect(page.locator('.stage-notice', { hasText: 'perfusion' })).toHaveCount(0)
+  // the flow lines off in the Lines bar: the URL forgets them, the arrows stay
+  await page.getByRole('checkbox', { name: 'Flow lines' }).uncheck()
+  await expect(page).not.toHaveURL(/[?&]flines=/)
+  await expect(legend).toContainText('Flow arrows')
+})
+
+test('pressure_lines_and_flow_on_one_slice_draw_both', async ({ page }) => {
+  await open(page, '&plines=1&flines=1&time=0', 'field:ged@0')
+  await expect
+    .poll(async () => (await engineStats(page))?.flow?.vertices ?? 0, { timeout: 30_000 })
+    .toBeGreaterThan(0)
+  await expect
+    .poll(() => page.evaluate(() => window.voxelEngine?.residentImages() ?? []))
+    .toContain('pressure')
+  await expect(page.getByRole('region', { name: 'Legend of the flow speed' })).toContainText(
+    'Flow lines',
+  )
+  await expect(page.locator('.flow-legend .pressure-lines')).toHaveCount(1)
+})
+
+test('a_store_without_velocities_turns_flow_off_with_a_note', async ({ page }) => {
+  // a run before the velocities were stored: no flow controls, a note of what the URL asked for,
+  // nothing traced
+  await open(page, '&arrows=1&flines=1&plines=1&time=0', 'field:ged@0', 'still.zarr')
+  for (const name of ['Pressure lines', 'Flow arrows', 'Flow lines']) {
+    await expect(page.getByRole('checkbox', { name })).toHaveCount(0)
+  }
+  await expect(page.locator('.stage-notice', { hasText: 'holds no perfusion' })).toHaveCount(1)
+  expect((await engineStats(page))?.flow).toBeUndefined()
+})
+
+test('one_panel_s_flow_leaves_another_panel_s_image_its_bricks', async ({ page }) => {
+  // an atlas of 16 MiB, fewer bricks than both slices and the flow's velocity want: the flow's
+  // bricks come after the other panel's image, so mri keeps every brick it wants, and the flow
+  // of ged is drawn (at a coarser level whole) and said to be held in part
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}gap.zarr`)}&budget=16` +
+      '&vars=mri,ged&flines=;1&time=0&slice=z:150',
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await expect
+    .poll(async () => (await engineStats(page))?.flow?.vertices ?? 0, { timeout: 30_000 })
+    .toBeGreaterThan(0)
+  await settled(page, 'imaging:mri@0 field:ged@0')
+  expect(await page.evaluate(() => window.voxelEngine?.cutOf(0))).toBe(0)
+  await expect(page.locator('.stage-notice', { hasText: 'the flow' })).toContainText('ged')
+})
+
+test('the_flow_and_the_lines_keep_their_bricks_when_the_panels_fill_the_budget', async ({
+  page,
+}) => {
+  // an atlas of 16 MiB, fewer bricks than the panels' images and the flow's velocity want together
+  // (as at 100 um with 256 MiB): the flow's bricks and the lines' before the images' finest, so
+  // the flow is drawn (at the finest level whole) and the lines too; the panels say what of
+  // their pictures is left out
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}gap.zarr`)}&budget=16` +
+      '&vars=ged,mri,early,cells.ged&plines=1&flines=1;;;&arrows=1&time=0&slice=z:150',
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await expect
+    .poll(async () => (await engineStats(page))?.flow?.vertices ?? 0, { timeout: 30_000 })
+    .toBeGreaterThan(0)
+  await expect
+    .poll(() => page.evaluate(() => window.voxelEngine?.residentImages() ?? []))
+    .toContain('pressure')
+  await expect(page.locator('.stage-notice', { hasText: 'budget' }).first()).toBeVisible()
+})
+
+test('the_lines_of_a_panel_s_own_image_are_not_said_to_be_held_in_part', async ({ page }) => {
+  // a slice of pressure with the pressure's lines, in an atlas of 2 MiB: its own bricks left out
+  // are its image's, said with its level; the lines are not said to be held in part
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}gap.zarr`)}&budget=2` +
+      '&vars=pressure&plines=1&time=0&slice=z:150',
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await settled(page, 'flow:pressure')
+  expect(await page.evaluate(() => window.voxelEngine?.cutOf(0))).toBeGreaterThan(0)
+  await expect(page.locator('.stage-notice', { hasText: /drawn from level/i })).toHaveCount(1)
+  await expect(page.locator('.stage-notice', { hasText: 'the lines' })).toHaveCount(0)
+})
+
+test('a_panel_says_the_level_it_is_drawn_from_and_a_time_its_image_is_not_written_at', async ({
+  page,
+}) => {
+  // deep.zarr held in part: the level its picture is drawn from, beside the budget's sentence
+  await openDeep(page)
+  await expect(page.locator('.stage-notice', { hasText: HELD_IN_PART })).toHaveCount(1)
+  await expect(
+    page.locator('.stage-notice', { hasText: /drawn from level 0 where the budget holds it/i }),
+  ).toHaveCount(1)
+  // `early` is written at the first time alone (`voxel-app.spec.ts`'s flow.zarr): at the second
+  // its panel says so, and draws nothing of it
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}gap.zarr`)}&budget=64&vars=early,ged&time=60`,
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await expect(page.locator('.stage-notice', { hasText: /not written at this time/i })).toHaveText(
+    'early: Not written at this time.',
+  )
+})
+
+test('the_vessels_are_drawn_coloured_by_the_lumen_concentration', async ({ page }) => {
+  // the 3D view's tubes, as the Lines bar has them by default: tubes, by the lumen; they join
+  // the picture after its first frame
+  await open(page, '&view=3d&mode=volume&clip=off&time=0', 'field:ged@0')
+  await expect.poll(async () => (await engineStats(page))?.vessels, { timeout: 30_000 }).toBe(2)
+  await expect(page.getByLabel('Vessel style', { exact: true })).toHaveValue('tubes')
+  await expect(page.getByLabel('Vessel colour', { exact: true })).toHaveValue('lumen')
+})
+
+for (const mode of ['volume', 'iso'] as const) {
+  test(`the_vessels_are_tubes_of_their_radius in the ${mode} view`, async ({ page }) => {
+    await openTubes(page, mode)
+    await tubesDrawn(page, 2)
+    await page.waitForTimeout(300)
+    const png = await shot(page)
+    // across the middle of each vessel's second piece
+    for (const { y, radius } of TUBES) {
+      const beside = 3 * radius
+      const { px, pxPerUm, middle } = await widthAcross(
+        page,
+        png,
+        [525, y - beside, 150],
+        [525, y + beside, 150],
+      )
+      expect(pxPerUm).toBeGreaterThan(0.2)
+      expect(Math.abs(px - 2 * radius * pxPerUm)).toBeLessThanOrEqual(2)
+      // lit, by its lumen: the top of viridis, yellow
+      expect(middle[0]).toBeGreaterThan(150)
+      expect(middle[2]).toBeLessThan(100)
+    }
+    // tree V piece by piece, up to the joints: the bottom of viridis (purple), the tree's blue
+    // where the piece has no lumen value, the top of viridis (yellow); no piece's colour runs into
+    // its neighbour's
+    for (const x of [160, 225, 290]) {
+      const purple = pixel(png, await canvasPoint(page, [x, 450, 150]))
+      expect(purple[0]).toBeLessThan(110)
+      expect(purple[1]).toBeLessThan(40)
+      expect(purple[2]).toBeLessThan(120)
+    }
+    for (const x of [310, 375, 440]) {
+      const blue = pixel(png, await canvasPoint(page, [x, 450, 150]))
+      expect(blue[0]).toBeLessThan(100)
+      expect(blue[2]).toBeGreaterThan(150)
+    }
+    for (const x of [460, 550, 640]) {
+      const yellow = pixel(png, await canvasPoint(page, [x, 450, 150]))
+      expect(yellow[0]).toBeGreaterThan(150)
+      expect(yellow[2]).toBeLessThan(100)
+    }
+    // the pieces drawn: those which reach into the grid
+    expect((await engineStats(page))?.vessels).toBe(6)
+  })
+}
+
+test('the_tubes_are_coloured_by_tree_or_drawn_as_lines_or_not_at_all', async ({ page }) => {
+  await openTubes(page, 'volume', '&vcolour=tree')
+  await tubesDrawn(page, 2)
+  await page.waitForTimeout(300)
   const png = await shot(page)
-  const background = pixel(png, [1, 1])
-  const kept = pixel(png, await canvasPoint(page, [500, 250, 40]))
-  const removed = pixel(png, await canvasPoint(page, [300, 150, 40]))
-  expect(colourGap(kept, background)).toBeGreaterThan(60)
-  expect(colourGap(removed, background)).toBeLessThan(8)
+  // tree A red, tree V blue
+  const a = pixel(png, await canvasPoint(page, [400, 250, 150]))
+  const v = pixel(png, await canvasPoint(page, [400, 450, 150]))
+  expect(a[0]).toBeGreaterThan(150)
+  expect(a[2]).toBeLessThan(120)
+  expect(v[2]).toBeGreaterThan(150)
+  expect(v[0]).toBeLessThan(120)
+  await expect(page.getByLabel('Vessel colour', { exact: true })).toHaveValue('tree')
+  // lines in the Lines bar, then no tree at all; kept in the URL
+  const style = page.getByLabel('Vessel style', { exact: true })
+  await expect(style).toHaveValue('tubes')
+  await style.selectOption('lines')
+  await expect
+    .poll(async () => {
+      const s = await engineStats(page)
+      return [s?.tubes, s?.vessels]
+    })
+    .toEqual([0, 6])
+  await expect(page).toHaveURL(/[?&]vstyle=lines(&|$)/)
+  for (const tree of ['A', 'P', 'V', 'B']) {
+    await page.locator(`.control-vessels [data-tree="${tree}"] input`).uncheck()
+  }
+  await expect.poll(async () => (await engineStats(page))?.vessels).toBe(0)
+  await expect(page).toHaveURL(/[?&]trees=none(&|$)/)
+  // the URL alone shows the same again
+  await page.reload()
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await expect(page.getByLabel('Vessel style', { exact: true })).toHaveValue('lines')
+  await expect(page.locator('.control-vessels [data-tree="A"] input')).not.toBeChecked()
+  await settled(page, 'field:ged@0')
+  expect((await engineStats(page))?.vessels).toBe(0)
+})
+
+test('the_trees_filter_and_fade_the_voxel_tubes', async ({ page }) => {
+  // opaque tubes of both trees, then tree A alone at half its opacity: tree V's pixels are the
+  // background's, tree A's blended halfway between its opaque colour and the background
+  await openTubes(page, 'volume')
+  await tubesDrawn(page, 2)
+  await page.waitForTimeout(300)
+  const opaque = await shot(page)
+  const onA = await canvasPoint(page, [525, 250, 150])
+  const onV = await canvasPoint(page, [550, 450, 150])
+  const background = pixel(opaque, await canvasPoint(page, [525, 350, 150]))
+  expect(colourGap(pixel(opaque, onA), background)).toBeGreaterThan(60)
+  expect(colourGap(pixel(opaque, onV), background)).toBeGreaterThan(60)
+  await openTubes(page, 'volume', '&trees=A&vop=0.5')
+  await tubesDrawn(page, 2)
+  await page.waitForTimeout(300)
+  const faded = await shot(page)
+  expect(colourGap(pixel(faded, onV), background)).toBeLessThanOrEqual(2)
+  const half = pixel(opaque, onA).map((c, k) => (c + (background[k] ?? 0)) / 2)
+  expect(colourGap(pixel(faded, onA), half)).toBeLessThanOrEqual(2)
+  await expect(page.getByLabel('Vessels opacity')).toHaveValue('0.5')
+  await expect(page.locator('.control-vessels [data-tree="V"] input')).not.toBeChecked()
+})
+
+test('the_tubes_are_drawn_where_the_time_shown_has_no_brick', async ({ page }) => {
+  // every brick of the field absent: no first picture of bricks, the tubes drawn all the same
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}tubes-only.zarr`)}&budget=64&time=0` +
+      '&view=3d&mode=volume&clip=off',
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await expect.poll(async () => (await engineStats(page))?.tubes, { timeout: 30_000 }).toBe(2)
+  expect((await engineStats(page))?.resident).toBe(0)
+})
+
+test('a_course_where_every_brick_is_absent_loads_and_shows_its_gaps', async ({ page }) => {
+  // no brick of ged is written: no first picture of bricks comes, and the courses wait no longer
+  // than until nothing more loads, then show no value at any time
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}tubes-only.zarr`)}&budget=64&time=0` +
+      '&slice=z:150&pins=400,350,150',
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  const line = page.locator('.course .lane .line[data-pin="1"]')
+  await expect(line).toHaveAttribute('data-values', 'NaN,NaN,NaN', { timeout: 30_000 })
+  await expect(page.locator('.course-loading')).toHaveCount(0)
+})
+
+/** Every render pipeline the page makes, by label, made at once or ahead (`pipelines`). */
+async function recordPipelines(page: Page, delayed = ''): Promise<void> {
+  await page.addInitScript((delayed) => {
+    const made: { label: string; ahead: boolean }[] = []
+    ;(window as unknown as { pipelines: typeof made }).pipelines = made
+    const proto = GPUDevice.prototype
+    const now = Object.getOwnPropertyDescriptor(proto, 'createRenderPipeline')?.value as (
+      this: GPUDevice,
+      d: GPURenderPipelineDescriptor,
+    ) => GPURenderPipeline
+    const ahead = Object.getOwnPropertyDescriptor(proto, 'createRenderPipelineAsync')?.value as (
+      this: GPUDevice,
+      d: GPURenderPipelineDescriptor,
+    ) => Promise<GPURenderPipeline>
+    proto.createRenderPipeline = function (this: GPUDevice, d) {
+      made.push({ label: d.label ?? '', ahead: false })
+      return now.call(this, d)
+    }
+    proto.createRenderPipelineAsync = function (this: GPUDevice, d) {
+      made.push({ label: d.label ?? '', ahead: true })
+      const pipeline = ahead.call(this, d)
+      // the pipeline `delayed` made ahead comes 2 s late: as on a slow machine
+      return d.label === delayed
+        ? pipeline.then(
+            (p) =>
+              new Promise((done) => {
+                setTimeout(() => {
+                  done(p)
+                }, 2000)
+              }),
+          )
+        : pipeline
+    }
+  }, delayed)
+}
+
+/** The labels of the pipelines made ahead (`ahead`) or at once. */
+async function pipelines(page: Page, ahead: boolean): Promise<string[]> {
+  const made = await page.evaluate(
+    () => (window as unknown as { pipelines: { label: string; ahead: boolean }[] }).pipelines,
+  )
+  return made.filter((m) => m.ahead === ahead).map((m) => m.label)
+}
+
+test('the_tube_and_volume_pipelines_compile_ahead_and_only_those_drawn', async ({ page }) => {
+  await recordPipelines(page)
+  // a small page: the test is of the pipelines, and SwiftShader takes seconds a frame for two
+  // volumes of 1280 x 720 on a busy machine
+  await page.setViewportSize({ width: 480, height: 320 })
+  await openTubes(page, 'volume', '&vars=ged,cells.ged')
+  await tubesDrawn(page, 2)
+  // the tubes and the volume over them compiled ahead, not in a frame, and the cutaway's faces
+  // and their pressure lines
+  expect((await pipelines(page, true)).sort()).toEqual([
+    'tubes',
+    'voxel faces',
+    'voxel faces lines',
+    'voxel volume fs 4',
+    'voxel volume fs_others 4',
+  ])
+  const now = await pipelines(page, false)
+  expect(now).not.toContain('tubes')
+  expect(now.filter((l) => l.startsWith('voxel volume fs'))).toEqual(['voxel volume fs 1'])
+  // nor any pipeline of the tubes the voxel engine does not draw with
+  for (const unused of ['tubes pick', 'tubes solids', 'tube layer', 'tube caps', 'tubes depth'])
+    expect(now).not.toContain(unused)
+})
+
+test('the_cutaway_waits_for_its_pipeline_made_ahead', async ({ page }) => {
+  // the cutaway's pipeline made ahead comes late: its first frame waits for it, not compiling
+  // it at once in a frame
+  await recordPipelines(page, 'voxel faces')
+  await open(page, '&view=3d&mode=cutaway&time=0', 'field:ged@0')
+  expect(await pipelines(page, true)).toContain('voxel faces')
+  expect(await pipelines(page, false)).not.toContain('voxel faces')
+})
+
+test('a_volume_view_without_tubes_keeps_no_multisampled_targets', async ({ page }) => {
+  // an iso view (multisampled) of a store without vessels, turned into a volume view: nothing
+  // multisampled is drawn there, nothing is kept; no vessel controls
+  await open(page, '&view=3d&mode=iso&iso=300&time=0', 'field:ged@0', 'plain.zarr')
+  await expect.poll(async () => (await engineStats(page))?.iso?.level, { timeout: 30_000 }).toBe(0)
+  await expect(page.locator('.control-vessels')).toHaveCount(0)
+  await page.getByLabel('3D mode').selectOption('volume')
+  await expect.poll(async () => (await engineStats(page))?.panelBytes, { timeout: 10_000 }).toBe(0)
+})
+
+test('the_cutaway_cuts_the_tubes', async ({ page }) => {
+  // the cut at x = 400 um, the side above kept, seen from straight above in the volume mode:
+  // what lies at x < 400 is cut away, every tube too, and as lines the vessels' lines
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}tubes.zarr`)}&budget=64&time=0&slice=x:400` +
+      '&side=above&view=3d&mode=volume&cam=400,350,150,-90,89.4,1000',
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await page.getByLabel('Range of ged', { exact: true }).selectOption('fixed')
+  await page.getByLabel('Range minimum of ged').fill('1000000')
+  await page.getByLabel('Range maximum of ged').fill('2000000')
+  await page.getByLabel('Range maximum of ged').press('Enter')
+  await tubesDrawn(page, 2)
+  await page.waitForTimeout(300)
+  let png = await shot(page)
+  const background = pixel(png, await canvasPoint(page, [400, 350, 150]))
+  for (const { y } of TUBES) {
+    const kept = pixel(png, await canvasPoint(page, [500, y, 150]))
+    const cut = pixel(png, await canvasPoint(page, [300, y, 150]))
+    expect(colourGap(kept, background), `kept at y ${String(y)}`).toBeGreaterThan(60)
+    expect(colourGap(cut, background), `cut at y ${String(y)}`).toBeLessThan(8)
+  }
+  await page.getByLabel('Vessel style', { exact: true }).selectOption('lines')
+  await expect.poll(async () => (await engineStats(page))?.vessels).toBe(6)
+  await tubesDrawn(page, 0)
+  png = await shot(page)
+  for (const { y } of TUBES) {
+    const kept = await canvasPoint(page, [500, y, 150])
+    const cut = await canvasPoint(page, [300, y, 150])
+    expect(mostDifferent(png, kept, background, 2), `kept at y ${String(y)}`).toBeGreaterThan(60)
+    expect(mostDifferent(png, cut, background, 2), `cut at y ${String(y)}`).toBeLessThan(8)
+  }
 })
 
 test('an_iso_view_left_frees_its_buffers', async ({ page }) => {
@@ -1714,10 +2242,18 @@ test('an_iso_panel_builds_its_surfaces_at_the_finest_whole_level', async ({ page
       if (colourGap(pixel(png, [x, y]), background) > 40) shown++
     }
   expect(shown / ((png.width / 2) * (png.height / 2))).toBeGreaterThan(0.02)
-  // the values typed in: the surfaces built again
-  await page.evaluate(() =>
-    document.querySelector('voxstrata-viewer')?.setAttribute('iso', '200,off,off'),
-  )
+  // the panel's iso fields: 300 and 500 from the URL, the third of the range's default; a value
+  // typed in, the others emptied (none), the surfaces built again
+  const level = (k: number) => page.getByLabel(`Iso level ${String(k)} of ged`, { exact: true })
+  await expect(level(1)).toHaveValue('300')
+  await expect(level(2)).toHaveValue('500')
+  await level(1).fill('200')
+  await level(1).press('Enter')
+  for (const k of [2, 3]) {
+    await level(k).fill('')
+    await level(k).press('Enter')
+  }
+  await expect(page).toHaveURL(/[?&]iso=200,off,off(&|$)/)
   await expect
     .poll(async () => (await stats())?.iso?.key ?? '', { timeout: 30_000 })
     .toContain('[200]')

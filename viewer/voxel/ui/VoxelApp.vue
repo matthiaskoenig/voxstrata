@@ -22,6 +22,7 @@ import { pictureSign, toPicture } from '../../src/slice/plane'
 import type { BrickKey } from '../bricks/key'
 import type { Totals } from '../../src/source/types'
 import { planeAxes } from '../gpu/plane'
+import { ALL_TREES } from '../gpu/vessel-pass'
 import { aheadAt, nextTime, PlaybackClock, timesAhead } from './playback'
 import {
   defaultExtinction,
@@ -254,7 +255,9 @@ function viewOf(panel: PanelState): PanelView {
 function vesselsOf(panel: PanelState): Pick<PanelView, 'vessels'> {
   const style = panel.vessels ?? 'tubes'
   if (panel.view === 'slice' || style === 'none') return {}
-  return { vessels: { style, colour: panel.vesselColour ?? 'lumen' } }
+  return {
+    vessels: { style, colour: panel.vesselColour ?? 'lumen', trees: ALL_TREES, opacity: 1 },
+  }
 }
 
 /** The pressure lines' levels: evenly inside the default range of their image. */

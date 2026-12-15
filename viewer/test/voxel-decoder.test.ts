@@ -1,7 +1,8 @@
 // The decoding workers' part (voxel/bricks/decoder.ts) on a store of the test's own: a brick's
 // buffer given back (`recycle`) is the one the next brick is read into and handed on, moved; one
 // not handed on (an absent chunk, an aborted or a failed read) is kept for the next; a read of a
-// few voxels (a time course's) hands on their values only and keeps the brick. And the
+// few voxels (a time course's) hands on their values only and keeps the brick; the vessels' lumen
+// values of a field at a time are read and handed on, moved. And the
 // metadata a worker gets (pool.ts `workerMeta`): no record of the run, no descriptions.
 import { describe, expect, test } from 'vitest'
 import { decoder, RECYCLED_KEPT, type WorkerReply } from '../voxel/bricks/decoder'
@@ -43,6 +44,9 @@ function fakeStore(): VoxelStore {
         })
       return Promise.resolve((into ?? new Float32Array(BRICK)).fill(7))
     },
+    // the lumen values of `data`'s pieces at each time; none of the other fields
+    vesselValues: (field, t) =>
+      Promise.resolve(field === 'data' ? Float32Array.of(t, t + 1, t + 2) : undefined),
   } as VoxelStore
 }
 
@@ -63,6 +67,18 @@ function start() {
 }
 
 describe('the decoding workers', () => {
+  test('the_vessels_lumen_values_are_read_and_handed_on_moved', async () => {
+    const { d, replies } = start()
+    await d.handle({ type: 'lumen', id: 41, store: 0, field: 'data', time: 2 })
+    const got = replies.at(-1)
+    const reply = got?.reply
+    expect(reply && 'data' in reply ? [...reply.data] : undefined).toEqual([2, 3, 4])
+    expect(got?.transfer.length).toBe(1)
+    // a field whose values the store does not hold: none
+    await d.handle({ type: 'lumen', id: 42, store: 0, field: 'absent', time: 0 })
+    expect(replies.at(-1)?.reply).toEqual({ id: 42, absent: true })
+  })
+
   test('a_brick_given_back_is_the_one_the_next_brick_is_read_into_and_moved', async () => {
     const { d, load } = start()
     const given = new Float32Array(BRICK)

@@ -59,6 +59,8 @@ export interface VoxelMeta {
   mriLevel: number | null
   /** Whether the store has the vessel trees (`vessels/`). */
   vessels: boolean
+  /** The names of its vessel trees (the attribute `trees` of `vessels/`), where it has them. */
+  trees?: string[]
   /**
    * The record of the run, its sections as written; a section of a shape other than its contract's
    * is left out, the others kept. Undefined where the store has none.

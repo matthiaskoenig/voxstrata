@@ -132,7 +132,12 @@ export async function openVoxelStore(
     const before = self.meta
     // the vessel trees are written with the grid, before any output time: not asked for again
     // (a store without them would answer each poll with a 404)
-    const next = await readMeta(fresh, href, opener(fresh), error, { vessels: before.vessels })
+    const next = await readMeta(fresh, href, opener(fresh), error, {
+      vessels: {
+        vessels: before.vessels,
+        ...(before.trees ? { trees: before.trees } : {}),
+      },
+    })
     if (JSON.stringify(next) === JSON.stringify(before)) return false
     const shape = (m: VoxelMeta) =>
       JSON.stringify([
@@ -228,8 +233,8 @@ async function readMeta(
   known: {
     /** The root's attributes, as read before. */
     attributes?: Record<string, unknown> | undefined
-    /** Whether the store has the vessel trees, as read before. */
-    vessels?: boolean
+    /** Whether the store has the vessel trees and their names, as read before. */
+    vessels?: Pick<VoxelMeta, 'vessels' | 'trees'>
   } = {},
 ): Promise<VoxelMeta> {
   const head = rootMeta(known.attributes ?? (await groupAttributes(root, '', error)), error)
@@ -264,14 +269,19 @@ async function readMeta(
   const [fields, properties, vessels] = await Promise.all([
     Promise.all(head.fields.map((n) => image(n, 'field'))),
     Promise.all(head.properties.map((n) => image(n, 'property'))),
-    // whether the store has the vessel trees: their group's metadata alone; a group not there
-    // is none, any other failure (a server's error, the network) no answer, which fails the
-    // opening rather than hide the trees for the page's life
+    // whether the store has the vessel trees, and their names: their group's metadata alone; a
+    // group not there is none, any other failure (a server's error, the network) no answer,
+    // which fails the opening rather than hide the trees for the page's life
     known.vessels ??
       zarr.open.v3(root.resolve('vessels'), { kind: 'group' }).then(
-        () => true,
+        (group): Pick<VoxelMeta, 'vessels' | 'trees'> => {
+          const trees: unknown = group.attrs.trees
+          const named =
+            Array.isArray(trees) && trees.every((t): t is string => typeof t === 'string')
+          return { vessels: true, ...(named ? { trees } : {}) }
+        },
         (e: unknown) => {
-          if (zarr.isZarritaError(e, 'NotFoundError')) return false
+          if (zarr.isZarritaError(e, 'NotFoundError')) return { vessels: false }
           throw error(`the vessel trees cannot be read: ${messageOf(e)}`)
         },
       ),
@@ -283,7 +293,7 @@ async function readMeta(
     fields,
     properties,
     mriLevel: head.mriLevel,
-    vessels,
+    ...vessels,
     ...(head.provenance !== undefined ? { provenance: head.provenance } : {}),
   }
 }

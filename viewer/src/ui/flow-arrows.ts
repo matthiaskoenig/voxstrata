@@ -145,6 +145,8 @@ export interface FlowLegendOf {
   arrows: ArrowsOfPanel | undefined
   /** The panel's name, where the panels' arrows differ. */
   panel: string | undefined
+  /** A voxel panel's flow lines and arrows (`voxelFlowLegend`). */
+  voxel?: VoxelFlowDrawn | undefined
 }
 
 /**
@@ -169,4 +171,30 @@ export function flowLegends(
   }
   if (lines === undefined && drawn.length === 0) return []
   return [{ key: 'all', lines, arrows: drawn[0]?.arrows, panel: undefined }]
+}
+
+/**
+ * The legends of the flow of a voxel store's panels (`VoxelFlowDrawn`, none: no flow): one, or one
+ * per panel which draws a flow (named by `label`) where their flows differ (lines or arrows, the
+ * arrows' spacing, the speeds); the pressure lines' step `lines` (Pa; none: none drawn) in the
+ * first. None where nothing is drawn.
+ */
+export function voxelFlowLegends(
+  lines: number | undefined,
+  panels: readonly { key: string; flow: VoxelFlowDrawn | undefined }[],
+  label: (key: string) => string,
+): FlowLegendOf[] {
+  const drawn = panels.filter((p) => p.flow !== undefined)
+  const distinct = new Set(drawn.map((p) => JSON.stringify(p.flow)))
+  if (distinct.size > 1) {
+    return drawn.map((p, k) => ({
+      key: p.key,
+      lines: k === 0 ? lines : undefined,
+      arrows: undefined,
+      panel: label(p.key),
+      voxel: p.flow,
+    }))
+  }
+  if (lines === undefined && drawn.length === 0) return []
+  return [{ key: 'all', lines, arrows: undefined, panel: undefined, voxel: drawn[0]?.flow }]
 }

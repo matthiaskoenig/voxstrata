@@ -16,7 +16,8 @@
 // pinned, so that the probe picks under it, the markers look behind the volume and the time
 // courses are drawn
 // (`turning_with_the_pointer_moving_keeps_16_ms`). The cutaway (`view=3d&mode=cutaway`: the faces
-// of the box the clip keeps, the tubes among them) turns in a scene of four panels of its own
+// of the box the clip keeps, the tubes among them), the 3D view's default, has its first picture
+// gated as the volume's, and turns in a scene of four panels of its own
 // (`turning_the_cutaway_of_four_panels_keeps_16_ms`). The gates read the engine
 // through the shell's test hook `window.voxelEngine` and move the view through the viewer
 // element's attributes, as a page embedding it does.
@@ -108,7 +109,7 @@ const FOUR = 'ged,cells.ged,ged_bile,mri'
 
 /** A gates' scene: its name and the query of the shell's page. */
 interface Scene {
-  name: '2D' | '3D' | 'iso'
+  name: '2D' | '3D' | 'iso' | 'cutaway'
   query: string
 }
 
@@ -626,6 +627,23 @@ for (const [name, store] of [
         await page.close()
       }
 
+      // the cutaway, the 3D view's default: its first picture, its faces drawn once their pipeline
+      // (made ahead while the store opens) is made
+      {
+        const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+        const errors: string[] = []
+        page.on('pageerror', (error) => errors.push(String(error)))
+        const cutaway: Scene = {
+          name: 'cutaway',
+          query: `vars=${FOUR}&time=${String(grid.times[OPEN_TIME])}&slice=z:${zAt(grid, 0.5)}&view=3d&mode=cutaway`,
+        }
+        await open(page, baseURL ?? '', url, cutaway)
+        gate(cutaway.name, await firstPicture(page), FIRST_PICTURE_MS, 'first picture')
+        await until(page, 'loaded', 120_000)
+        expect(errors).toEqual([])
+        await page.close()
+      }
+
       // iso-surfaces: two panels in the iso mode, their level's bricks loaded; then new values of
       // the first panel on the resident bricks, from the change to the surfaces built (best of 3)
       const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
@@ -965,14 +983,27 @@ test('playback_of_118_000_tubes_steps_within_a_frame', async ({ baseURL }) => {
       { timeout: 120_000 },
     )
     await until(page, 'loaded', 120_000)
+    // the page's long tasks while it plays: the lumen values of each time read and decoded in the
+    // decoding workers, not on the page's thread (there 180 to 230 ms a time)
+    await page.evaluate(() => {
+      const w = window as unknown as { longTasks: number[] }
+      w.longTasks = []
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) w.longTasks.push(entry.duration)
+      }).observe({ type: 'longtask' })
+    })
     await page.getByRole('button', { name: 'Play' }).click()
     await watchSteps(page, PLAY_WARMUP_STEPS, 120_000, true)
     const played = await watchSteps(page, PLAY_STEPS + 1, 120_000)
     const most = Math.max(...played.frames)
+    const longest = await page.evaluate(() =>
+      Math.max(0, ...(window as unknown as { longTasks: number[] }).longTasks),
+    )
     console.log(
-      `118 000 tubes at ${String(PLAY_SPEED)}/s (${adapter ?? 'no adapter'}): the longest frame ${most.toFixed(1)} ms of ${String(played.frames.length)}, ${String(await page.evaluate(() => window.voxelEngine?.stats()?.tubes))} tubes`,
+      `118 000 tubes at ${String(PLAY_SPEED)}/s (${adapter ?? 'no adapter'}): the longest frame ${most.toFixed(1)} ms of ${String(played.frames.length)}, the longest task ${longest.toFixed(0)} ms, ${String(await page.evaluate(() => window.voxelEngine?.stats()?.tubes))} tubes`,
     )
     if (hardware) expect(most, 'the longest frame while playing').toBeLessThan(TUBES_STEP_MS)
+    if (hardware) expect(longest, 'the longest task while playing').toBeLessThan(TUBES_STEP_MS)
     expect(errors).toEqual([])
   } finally {
     await browser.close()

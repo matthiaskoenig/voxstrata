@@ -2,7 +2,7 @@
 // constants of the length and the grid. Their state in the URL: flow-view.test.ts.
 import { describe, expect, test } from 'vitest'
 import { arrowScale } from '../src/flow/reference-speed'
-import { arrowLegend, flowLegends, voxelFlowLegend } from '../src/ui/flow-arrows'
+import { arrowLegend, flowLegends, voxelFlowLegend, voxelFlowLegends } from '../src/ui/flow-arrows'
 
 describe('the legend of the flow arrows', () => {
   test('its_ticks_are_0_a_tenth_of_the_reference_speed_and_at_least_it_on_the_log_scale', () => {
@@ -94,6 +94,36 @@ describe('the legends of the perfusion of the panels', () => {
       { key: 'all', lines: 50, arrows: undefined, panel: undefined },
     ])
     expect(flowLegends(undefined, [{ key: 'S', arrows: undefined }], label)).toEqual([])
+  })
+
+  test('a_voxel_store_s_one_for_the_panels_alike_else_one_per_panel_named', () => {
+    const flow = { range: [0.01, 10] as [number, number], lines: true, arrows: true, spacing: 80 }
+    expect(
+      voxelFlowLegends(
+        250,
+        [
+          { key: 'S', flow },
+          { key: 'P', flow: { ...flow } },
+        ],
+        label,
+      ),
+    ).toEqual([{ key: 'all', lines: 250, arrows: undefined, panel: undefined, voxel: flow }])
+    const lines = { ...flow, arrows: false, spacing: undefined }
+    expect(
+      voxelFlowLegends(
+        250,
+        [
+          { key: 'S', flow },
+          { key: 'P', flow: undefined },
+          { key: 'Q', flow: lines },
+        ],
+        label,
+      ),
+    ).toEqual([
+      { key: 'S', lines: 250, arrows: undefined, panel: 'panel S', voxel: flow },
+      { key: 'Q', lines: undefined, arrows: undefined, panel: 'panel Q', voxel: lines },
+    ])
+    expect(voxelFlowLegends(undefined, [{ key: 'S', flow: undefined }], label)).toEqual([])
   })
 
   test('one_per_panel_named_where_their_arrows_differ', () => {

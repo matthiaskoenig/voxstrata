@@ -84,6 +84,31 @@ describe('the perfusion in the URL', () => {
     expect(view.plines.value).toBe(false)
   })
 
+  test('the_flow_lines_are_a_switch_of_each_panel_in_panel_order', async () => {
+    const params = reactive<{ flines?: string }>({ flines: ';1;yes' })
+    const keys = ['field:ged', 'field:mri', 'flow:pressure']
+    const reported: [string, string][] = []
+    const notes: Record<string, string> = {}
+    const view = useFlowView(
+      () => params,
+      (name, text) => reported.push([name, text]),
+      (name, note) => (notes[name] = note),
+      () => keys,
+    )
+    expect(keys.map((key) => view.flines.of(key))).toEqual(['', '1', ''])
+    // what it does not take: off, said, and the address as shown
+    expect(notes.flines).toBe("A panel's flow lines yes is none of 1: off is shown.")
+    expect(reported).toEqual([['flines', ';1']])
+    view.flines.set('field:ged', '1')
+    expect(reported.at(-1)).toEqual(['flines', '1;1'])
+    expect(notes.flines).toBe('')
+    view.flines.set('field:mri', '')
+    expect(reported.at(-1)).toEqual(['flines', '1'])
+    params.flines = ';;1'
+    await nextTick()
+    expect(keys.map((key) => view.flines.of(key))).toEqual(['', '', '1'])
+  })
+
   test('a_value_given_at_first_which_the_view_does_not_take_is_told_and_said', () => {
     const reported: string[] = []
     const notes: Record<string, string> = {}
@@ -98,6 +123,7 @@ describe('the perfusion in the URL', () => {
       plines: 'The pressure lines yes are neither 1 nor 0: they are off.',
       arrows: '',
       aop: "The arrows' opacity 2 is not a share from 0 to 1: they are opaque.",
+      flines: '',
     })
     // the user's choice ends the note of its own parameter
     view.aop.value = 0.5

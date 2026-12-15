@@ -209,6 +209,8 @@ window.slice = {
         viewProj,
         finest: 0,
         levels: view.levels,
+        // the core alone, 1.5 px wide: where the lines lie, not the halo the viewer draws them on
+        look: { colour: [0.08, 0.08, 0.1, 0.85], widthPx: 1.5, halo: [0, 0, 0, 0], haloPx: 0 },
       })
     })
     const rgba = new Uint8Array(bytes)

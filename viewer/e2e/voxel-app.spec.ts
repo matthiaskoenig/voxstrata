@@ -592,6 +592,7 @@ test('the_tube_and_volume_pipelines_compile_ahead_and_only_those_drawn', async (
   expect(labels(true).sort()).toEqual([
     'tubes',
     'voxel faces',
+    'voxel faces lines',
     'voxel volume fs 4',
     'voxel volume fs_others 4',
   ])

@@ -25,7 +25,10 @@
   probe shows the perfusion at its point; a result with fixed properties offers each as a variable
   the same way (properties.ts). A result with vessel trees shows them in the 3D view as tubes (the
   trees shown, `trees`, and their opacity, `vop`: vessels.ts), and the probe the tree and radius
-  of the tube under the pointer.
+  of the tube under the pointer. A voxel store's Lines bar draws the iso-lines of its pressure on
+  a slice (`plines`), the flow of its velocity (each panel's flow lines, `flines`, and the arrows
+  on a slice, `arrows` at `aop`), and its vessel trees in 3D, each panel's as tubes or lines
+  (`vstyle`) coloured by their lumen or tree (`vcolour`).
 -->
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, toRef, watch } from 'vue'
@@ -60,7 +63,8 @@ import {
 import { flowAt } from './flow'
 import FlowLegend from './FlowLegend.vue'
 import { useFlowView, type FlowParam } from './flow-view'
-import { flowLegends } from './flow-arrows'
+import { niceLevels } from '../flow/pressure-levels'
+import { flowLegends, voxelFlowLegends } from './flow-arrows'
 import { isAbort } from './frames'
 import { panelGrid } from './layout'
 import { meshPlayback, useMeshShell } from './mesh-shell'
@@ -106,7 +110,7 @@ import type {
   ViewerStatus,
 } from './types'
 import { formatVars, parseVars, selectionOf } from './vars'
-import { vesselView } from './vessels'
+import { panelVessels, vesselView } from './vessels'
 import { treeColour, treeLabel } from '../gpu3d/tubes'
 import {
   parseClip,
@@ -122,10 +126,17 @@ import {
   type View,
 } from './view3d'
 import { createVoxelPanel, isSteadyKey, voxelDrawnKey, type VoxelPanel } from './voxel-panel'
-import { parseBudget, useVoxelShell } from './voxel-shell'
+import {
+  parseBudget,
+  PRESSURE_IMAGE,
+  PRESSURE_LEVELS,
+  useVoxelShell,
+  type VoxelLines,
+} from './voxel-shell'
 import { scaleOf } from './range'
 import { defaultTime } from '../../voxel/ui/ranges'
 import type { VoxelPick } from '../../voxel/gpu/pick-pass'
+import { treeMask } from '../../voxel/gpu/vessel-pass'
 import { probeAtNewTime, voxelPickTold, type Probe3d } from './probe3d'
 import VoxelView from './VoxelView.vue'
 import { vectorLayers, vectorsAt } from './voxel-flow'
@@ -167,6 +178,11 @@ const props = defineProps<{
   vop?: string | undefined
   /** The whole vessel trees (`1`), else cut by the mesh's box. */
   wtrees?: string | undefined
+  /** A voxel store's flow lines of each panel (`1;;1`, in the panels' order). */
+  flines?: string | undefined
+  /** How each voxel panel draws its vessels (`tubes;;lines`) and colours them (`;tree`). */
+  vstyle?: string | undefined
+  vcolour?: string | undefined
 }>()
 const emit = defineEmits<{
   status: [status: ViewerStatus]
@@ -199,6 +215,10 @@ const emit = defineEmits<{
   trees: [trees: string]
   vop: [vop: string]
   wtrees: [wtrees: string]
+  /** The user chose a voxel panel's flow lines or how it draws its vessels, as those take them. */
+  flines: [flines: string]
+  vstyle: [vstyle: string]
+  vcolour: [vcolour: string]
 }>()
 
 const source = props.source
@@ -237,7 +257,18 @@ if (box && props.slice !== undefined && sliceText.value !== props.slice) {
 
 // the 3D view of a 3D result: the view, its mode, the clip and its side, the camera
 type Param3d =
-  'view' | 'mode' | 'cam' | 'clip' | 'side' | 'iso' | 'trees' | 'vop' | 'wtrees' | FlowParam
+  | 'view'
+  | 'mode'
+  | 'cam'
+  | 'clip'
+  | 'side'
+  | 'iso'
+  | 'trees'
+  | 'vop'
+  | 'wtrees'
+  | 'vstyle'
+  | 'vcolour'
+  | FlowParam
 const view = ref<View>(parseView(props.view).value)
 const mode = ref<Mode3d>(parseMode(props.mode).value)
 const clip = ref(parseClip(props.clip).value)
@@ -271,17 +302,8 @@ const orbit = box ? new OrbitLink(defaultView, parseOrbit(props.cam, box)) : und
 const notice3d = ref<Record<string, readonly string[]>>({})
 const is3d = computed(() => view.value === '3d' && !!plane.value)
 
-// the perfusion over the view: its pressure lines and flow arrows (of a result with a perfusion;
-// one without ignores them), the legend's key of them
-const { plines, arrows, aop } = useFlowView(
-  () => (meshSource?.flow ? props : {}),
-  (name, text) => {
-    report(name, text)
-  },
-  noteOf,
-)
 /** The controls of the perfusion: of a result with one, in the 2D and the 3D view alike. */
-const flowShown = meshSource?.flow !== undefined
+const flowShown = meshSource ? meshSource.flow !== undefined : source.caps.flow
 /** Reports a choice of the 3D view as the address holds it. */
 function report(name: Param3d, text: string): void {
   if (name === 'view') emit('view', text)
@@ -295,10 +317,18 @@ function report(name: Param3d, text: string): void {
   else if (name === 'plines') emit('plines', text)
   else if (name === 'arrows') emit('arrows', text)
   else if (name === 'aop') emit('aop', text)
+  else if (name === 'flines') emit('flines', text)
+  else if (name === 'vstyle') emit('vstyle', text)
+  else if (name === 'vcolour') emit('vcolour', text)
   else emit('side', text)
 }
-// the vessel trees of the 3D view: those shown and their opacity, in the address
-const vesselTrees = meshSource?.vessels?.trees ?? []
+// the vessel trees of the 3D view: those shown and their opacity, in the address (a voxel store's:
+// the names of its trees, read with its metadata)
+const vesselTrees = meshSource
+  ? (meshSource.vessels?.trees ?? [])
+  : voxelSource?.meta.vessels
+    ? (voxelSource.meta.trees ?? [])
+    : []
 const vessels = vesselView(
   vesselTrees,
   () => ({ trees: props.trees, vop: props.vop, wtrees: props.wtrees }),
@@ -471,6 +501,29 @@ if (props.vars !== undefined && formatVars(selected.value, layers.value) !== pro
   emit('vars', formatVars(selected.value, layers.value))
 }
 
+/** The keys of the panels, in their order. */
+const panelKeys = () => selected.value.filter(hasPanel)
+// the perfusion over the view: its pressure lines and flow arrows, a voxel store's flow lines of
+// each panel (of a result with a perfusion; one without ignores them), the legend's key of them
+const { plines, arrows, aop, flines } = useFlowView(
+  () => (flowShown ? props : {}),
+  (name, text) => {
+    report(name, text)
+  },
+  noteOf,
+  panelKeys,
+)
+/** How each panel of a voxel store with vessel trees draws them (`vstyle`, `vcolour`). */
+const looks = panelVessels(
+  () =>
+    voxelSource && vesselTrees.length > 0
+      ? { vstyle: props.vstyle, vcolour: props.vcolour }
+      : { vstyle: undefined, vcolour: undefined },
+  panelKeys,
+  report,
+  noteOf,
+)
+
 // what the panels share; looping and the edges are the session's (they stay for the next store)
 const session = useSession()
 const t = ref(0)
@@ -582,6 +635,36 @@ const meshShell = meshSource
       is3d,
     })
   : undefined
+/**
+ * The pressure lines of a voxel store: about 12 round levels over its pressure's range
+ * (pressure-levels.ts `niceLevels`), and their step; none without a perfusion.
+ */
+const voxelPressure = (() => {
+  const range = voxelSource?.caps.flow ? voxelSource.extent(`flow:${PRESSURE_IMAGE}`, 0) : undefined
+  return range && range[1] > range[0] ? niceLevels(range[0], range[1], PRESSURE_LEVELS) : undefined
+})()
+/** The trees `vessels.shown` shows, a bit per tree of the store's. */
+const shownMask = computed(() => treeMask(vessels.shown.value, vesselTrees))
+/** What the Lines bar draws over voxel panel `p` (voxel-shell.ts `VoxelLines`). */
+function voxelLinesOf(p: PanelModel): VoxelLines {
+  const flowOn = flowShown && (flines.of(p.key) === '1' || arrows.value)
+  return {
+    ...(flowShown && plines.value && voxelPressure ? { pressure: voxelPressure.levels } : {}),
+    ...(flowOn
+      ? { flow: { lines: flines.of(p.key) === '1', arrows: arrows.value, arrowOpacity: aop.value } }
+      : {}),
+    ...(vesselTrees.length > 0
+      ? {
+          vessels: {
+            style: looks.style.of(p.key),
+            colour: looks.colour.of(p.key),
+            trees: shownMask.value,
+            opacity: vessels.opacity.value,
+          },
+        }
+      : {}),
+  }
+}
 /** The atlas's budget of a voxel store, MiB, and what to say of a `budget` which is none. */
 const budget = parseBudget(props.budget)
 const vectorOptions = computed(() =>
@@ -595,6 +678,7 @@ const voxelShell = voxelSource
       flow: (time) => vectorsAt(selectedVector.value, time, is3d.value).flow,
       panels: () => panels.value,
       iso: (p) => isoOf(p),
+      lines: (p) => voxelLinesOf(p),
       scaleKnown: (p) => (p as VoxelPanel).scaleKnown,
       played: () => ({
         speed: speed.value,
@@ -773,8 +857,6 @@ const isoSlotsOf = (p: PanelModel): IsoSlot[] =>
 function isoOf(p: PanelModel): number[] {
   return isoLevels(isoSlotsOf(p))
 }
-/** The keys of the panels, in their order. */
-const panelKeys = () => selected.value.filter(hasPanel)
 /** The levels as the URL holds them. */
 const isoText = () => formatIso(panelKeys().map(slotsOf))
 /** The levels as the address holds them: the host's, or the last reported. */
@@ -1255,6 +1337,16 @@ const pressureLinesDrawn = computed(() =>
  * differ; the pressure lines' step in the first.
  */
 const flowLegendsShown = computed(() => {
+  if (voxelShell) {
+    // a voxel store's pressure lines are drawn on a slice and on the cutaway's faces
+    const onPlane = !is3d.value || mode.value === 'cutaway'
+    const step = onPlane && plines.value ? voxelPressure?.step : undefined
+    return voxelFlowLegends(
+      step,
+      voxelPanels.value.map((p) => ({ key: p.key, flow: voxelShell.flowOf(p) })),
+      labelOf,
+    )
+  }
   if (!meshShell) return []
   const step = is3d.value
     ? pressureLinesDrawn.value?.step
@@ -1275,12 +1367,24 @@ const flowLegendsShown = computed(() => {
 const stageNotices = computed(() =>
   [
     ...Object.values(urlNotes.value),
+    noFlowNote,
     ...panelNotices.value,
     ...voxelNotices.value,
     voxelShell ? budget.note : '',
     voxelShell?.note.value ?? '',
   ].filter(Boolean),
 )
+/**
+ * What a voxel store without a perfusion (its pressure and velocity: a run before they were
+ * stored) says where the URL asks for its pressure lines or flow: none are drawn, nor offered.
+ */
+const noFlowNote =
+  voxelSource &&
+  !voxelSource.caps.flow &&
+  (props.plines === '1' || props.arrows === '1' || (props.flines ?? '').includes('1'))
+    ? 'The store holds no perfusion (its pressure and velocity; a run before they were stored): ' +
+      'no pressure lines or flow are drawn.'
+    : ''
 /**
  * What the voxel panels say of their pictures (held in part by the atlas at rest, a cut
  * iso-surface), each once, with the variables of the panels which say it when others do not.
@@ -1497,6 +1601,26 @@ const courseLevel = computed(() =>
     ? undefined
     : coursePanels.value.find((p) => p.courseLevel !== undefined)?.courseLevel,
 )
+/** The flow lines of each panel of a voxel store with a perfusion, as the tool bar offers them. */
+const voxelFlowLines = computed(() =>
+  voxelSource && flowShown
+    ? voxelPanels.value.map((p) => ({
+        key: p.key,
+        label: labelOf(p.key),
+        value: flines.of(p.key) === '1',
+      }))
+    : undefined,
+)
+/** How each panel of a voxel store with vessel trees draws them, as the tool bar offers it. */
+const voxelLooks = computed(() =>
+  voxelSource && vesselTrees.length > 0
+    ? voxelPanels.value.map((p) => ({
+        key: p.key,
+        label: labelOf(p.key),
+        value: { style: looks.style.of(p.key), colour: looks.colour.of(p.key) },
+      }))
+    : undefined,
+)
 /** The tags of the tool bar, those whose outlines are drawn (a mesh's; a voxel store has none). */
 const tagNames = meshShell?.tagNames ?? []
 const tags = meshShell?.tags ?? ref<string[]>([])
@@ -1559,7 +1683,15 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
       @vectors="(value) => emit('vectors', value)"
       :trees="is3d ? treeChoices : []"
       :voxel="voxelSource !== undefined"
+      :flow-lines="voxelFlowLines"
+      :arrows-off="
+        voxelSource && is3d ? 'A voxel store draws its arrows on the 2D slice' : undefined
+      "
+      :vessel-looks="is3d ? voxelLooks : undefined"
       @fit="fitView"
+      @flines="(key, on) => flines.set(key, on ? '1' : '')"
+      @vstyle="(key, style) => looks.style.set(key, style)"
+      @vcolour="(key, colour) => looks.colour.set(key, colour)"
     />
     <div
       ref="stage"
@@ -1785,6 +1917,7 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
           :lines="legend.lines"
           :arrows="legend.arrows"
           :panel="legend.panel"
+          :voxel="legend.voxel"
         />
         <ul v-if="tagsShown.length" class="tags" aria-label="Outlines">
           <li v-for="name in tagsShown" :key="name">

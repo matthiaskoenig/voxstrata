@@ -243,8 +243,28 @@ read before stay while the level stays, and a new level reads them all again. A 
 ends its course load: the lines stay as far as they came, the failure is said over the views
 ("The time course of ged could not be read: ...") and the plot names no level. A panel whose
 image is not written at the time shown (an image the study writes at some output times only)
-draws nothing of it and says so, "Not written at this time." The Lines bar, edges and tags of a
-voxel store come to that shell in turn; until then the voxel page below has them.
+draws nothing of it and says so, "Not written at this time." A panel the atlas holds only in part
+also says the level it is drawn from ("Drawn from level 0 where the budget holds it, from coarser
+levels elsewhere.").
+
+The **Lines** bar of a voxel store with a perfusion (its `pressure` and the velocity's
+`velocity_x`, `velocity_y` and `velocity_z`) offers **Pressure lines**, the iso-lines of the
+store's `pressure` on the 2D slice and on the cutaway's faces at about twelve round values of its
+range, white over a soft dark halo (their step in the legend, as a mesh's), **Flow arrows** on the slice with their opacity (**Arrows**), and **Flow
+lines** per panel (a box each, named by its variable where there are several): lines of the
+tissue's Darcy velocity traced from 16 x 16 seeds on the slice's plane, in the 2D slice and in the
+3D view. The legend of the flow gives the colour bar of the speed (log, from the largest speed
+the velocity's components allow down three decades) and the arrows' spacing at the view's zoom;
+one legend for the panels alike, one per panel named where they differ. A store written before
+the velocities were stored offers none of them, and says so where the URL asks for them. In the 3D
+view a store with vessel trees offers them as a mesh does (**Vessel trees**, a box with its swatch
+each, and their opacity, **Vessels**; no whole trees: they are cut by the grid's box), and per
+panel how it draws them: as **Tubes** of their radii or as **Lines**, coloured **By lumen** (the
+lumen concentration of the panel's field, by its colour range; a piece without a value by its
+tree) or **By tree**. See-through tubes (an opacity below 1) blend their nearest layer over the
+picture, as a mesh's do. The lumen values are read and decoded by the bricks' workers, off the
+page's thread. Edges and tags of a voxel store come to that shell in turn; until then the voxel
+page below has them.
 
 [The voxel viewer](viewer/voxel/index.html) (`viewer/voxel/`, its page `viewer/voxel.html`, the
 element `<voxstrata-voxel-viewer>`) shows the `result/5` stores of the voxel engine
@@ -338,7 +358,8 @@ says why beside its link.
 The layers over a panel, from the panel's menu and boxes:
 
 - **Pressure lines** on a slice: the iso-lines of `pressure` (or `pressure_bile`) at twelve values
-  inside its range, drawn over the slice, a pixel and a half wide at any zoom.
+  inside its range, drawn over the slice white over a soft dark halo (as a mesh's), of the same
+  width at any zoom.
 - **Flow**: the flow lines of the tissue's Darcy velocity (the store's `velocity_x`, `velocity_y`
   and `velocity_z`), traced on the GPU by RK4 through the bricks both ways from 16 x 16 seeds on the
   slice plane (the panel's axis and its plane, set in every view), until they leave the tissue;
@@ -1051,10 +1072,15 @@ The viewer's pages (`viewer/app/`, `viewer/app3d/` and `viewer/vessels/`) take:
   [vector overlay](#open-a-voxel-result-and-show-vectors) for all panels. Without it
   the overlay is off. Choosing **Vectors** updates the URL.
 - `?plines=1` and `?arrows=1`: the pressure lines and the flow arrows of a perfusion on, in the
-  2D and the 3D view ([Pressure lines and flow arrows](#pressure-lines-and-flow-arrows)), `0` or
-  none off; switching them updates it (`0` once switched off, so that a page whose viewer has them
-  on keeps them off). `?aop=0.5`: the opacity of the arrows, 0 to 1 (1 without it). A result
-  without a perfusion ignores them.
+  2D and the 3D view ([Pressure lines and flow arrows](#pressure-lines-and-flow-arrows); a voxel
+  store's on the 2D slice and the cutaway's faces, its arrows on the slice), `0` or none off; switching them updates it (`0` once switched off, so
+  that a page whose viewer has them on keeps them off). `?aop=0.5`: the opacity of the arrows, 0
+  to 1 (1 without it). A result without a perfusion ignores them (a voxel store says so).
+- `?flines=1;;1`, `?vstyle=tubes;;lines` and `?vcolour=;tree`: per panel of a voxel store, in
+  the panels' order (`;` between them, nothing for the default): its flow lines (`1` on), how it
+  draws its vessel trees (`tubes` or `lines`) and what colours them (`lumen` or `tree`); without
+  them no flow lines, tubes by the lumen. A panel removed or moved takes its value with it, and
+  choosing them updates these. A value none of those is shown as the default, with a note.
 - `?time=960`: the time shown, in s of the result: the output time nearest it (the earlier of two
   as near), a time before the first or after the last the run's first or last; without it, or
   with one which is no number, the first. A store still written shows its last written time until
@@ -1063,8 +1089,9 @@ The viewer's pages (`viewer/app/`, `viewer/app3d/` and `viewer/vessels/`) take:
   chosen with the toggle of this documentation, else the system's.
 
 A value of `?view=`, `?mode=`, `?cam=`, `?clip=`, `?side=`, `?iso=`, `?trees=`, `?vop=`,
-`?wtrees=`, `?plines=`, `?arrows=` or `?aop=` which the viewer does not know is said in a note
-over the panels and shown as the default; the URL then says what is shown.
+`?wtrees=`, `?plines=`, `?arrows=`, `?aop=`, `?flines=`, `?vstyle=` or `?vcolour=` which the
+viewer does not know is said in a note over the panels and shown as the default; the URL then says
+what is shown.
 
 A store which cannot be opened is reported with the reason, beside a field for another URL; one
 opened from that field opens as one of `?result=` (without the view of the page's example) and goes
@@ -1098,8 +1125,9 @@ page, `budget`, the atlas of a voxel store in MiB (as `?budget=` takes it), `var
 variables shown (as `?vars=` takes them), `pins`, the pinned points (as `?pins=` takes them),
 `slice`, the slice of a 3D result (as `?slice=` takes it), `time`, the time shown (as `?time=`
 takes it), `view`, `mode`, `cam`, `clip`, `side` and `iso`, the 3D view, `plines`,
-`arrows` and `aop`, the perfusion drawn (as the parameters of the same names take them), and
-`theme`; `live="<url>"`, the folder of the lobule demo's bundle, puts it in live mode, with
+`arrows` and `aop`, the perfusion drawn, `trees`, `vop` and `wtrees`, the vessel trees, `flines`,
+`vstyle` and `vcolour`, a voxel store's flow lines and vessels per panel (as the parameters of the
+same names take them), and `theme`; `live="<url>"`, the folder of the lobule demo's bundle, puts it in live mode, with
 `workers`, the kernel workers at first. It fires `open`, with the URL in `detail[0]`, when a store
 is opened from its own form, `vars`, with the variables in `detail[0]`, when the user changes them
 (and once at first when `vars` names variables the store does not have), `pins`, with the points
@@ -1108,11 +1136,12 @@ first when points of `pins` are dropped), `slice`, with the slice in `detail[0]`
 moves it (and once at first when `slice` was beyond the mesh or no slice), and `time`, with the
 time in `detail[0]` as `time` takes it, when the user moves the time or pauses (and once at first
 when `time` was no output time: the one shown, or empty for none), and `view`, `mode`, `cam`,
-`clip`, `side`, `iso`, `plines`, `arrows` and `aop`, each with its value in `detail[0]` as its
-attribute takes it, when the user chooses the view, the mode, the clip or its side, moves the
-camera (`cam` empty: the default view), sets an iso level (`iso` also when the mode opening again
-sets levels to the default), switches the pressure lines or the flow arrows or sets the arrows'
-opacity; `cam` and `iso` empty also when another store opens (unless the page gives them with
+`clip`, `side`, `iso`, `plines`, `arrows`, `aop`, `trees`, `vop`, `wtrees`, `flines`, `vstyle`
+and `vcolour`, each with its value in `detail[0]` as its attribute takes it, when the user chooses
+the view, the mode, the clip or its side, moves the camera (`cam` empty: the default view), sets an
+iso level (`iso` also when the mode opening again sets levels to the default), switches the
+pressure lines or the flow arrows or sets the arrows' opacity, chooses the vessel trees or their
+opacity, or a voxel panel's flow lines or vessels; `cam` and `iso` empty also when another store opens (unless the page gives them with
 it); and once at first for a value it does not know (the one shown). Points, slices, times and
 views the page sets are shown without one.
 The element holds the viewer in an open shadow root: the page's styles do not reach it and its
