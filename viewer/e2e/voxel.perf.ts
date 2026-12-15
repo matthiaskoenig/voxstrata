@@ -24,7 +24,10 @@
 // cut face (`the_voxels_edges_keep_the_slice_move_and_the_cutaway_turning`). A cutaway whose cut
 // face holds no value over most of it (a ball of tissue in a box without values, made for the
 // gate), so that most of its pixels are lumens whose floors are looked for along the view's rays
-// (`turning_a_cutaway_mostly_without_values_keeps_16_ms`). The gates read the engine
+// (`turning_a_cutaway_mostly_without_values_keeps_16_ms`). A store with tags (veins as lumens,
+// their walls and the box's outer cut tagged, made for the gate), their outlines drawn as they are
+// at first: the slice moved, and the cutaway turned over its cut face
+// (`tag_outlines_keep_the_slice_move_and_the_cutaway_turning`). The gates read the engine
 // through the shell's test hook `window.voxelEngine` and move the view through the viewer
 // element's attributes, as a page embedding it does.
 import { existsSync } from 'node:fs'
@@ -1048,6 +1051,137 @@ test('turning_a_cutaway_mostly_without_values_keeps_16_ms', async ({ baseURL }) 
       }
       expect(errors).toEqual([])
       await page.close()
+    } finally {
+      await browser.close()
+      await server.close()
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+/**
+ * A store of lobules with tags: 384 x 384 x 96 voxels of 10 um, three levels, the four images of
+ * the scenes with no value in the veins (vertical cylinders of 120 um radius every 960 um, as
+ * lumens) and the tags of a lobule (`portal_wall` the voxels of every other vein, `central_wall`
+ * those of the rest, `field_cut` the box's outer layer), its tags image's coarse levels the OR of
+ * their blocks.
+ */
+async function lobulesStore(dir: string): Promise<string> {
+  const dims: [number, number, number] = [384, 384, 96]
+  const voxelUm = 10
+  /** The vein of voxel (x, y) of level 0 (its index, x then y), or -1. */
+  const vein = (x: number, y: number) => {
+    const [i, j] = [Math.round(x / 96), Math.round(y / 96)]
+    return Math.hypot(x + 0.5 - 96 * i, y + 0.5 - 96 * j) < 12 ? i + 5 * j : -1
+  }
+  const field = (name: string): FieldFixture => ({
+    name,
+    levels: 3,
+    units: 'mM',
+    value: (level, _t, x, y) => {
+      const f = 2 ** level
+      // a coarse voxel without a value where its block's first voxel has none (near enough)
+      return vein(x * f, y * f) >= 0 ? NaN : 0.1 + (0.4 * x * f) / dims[0]
+    },
+  })
+  const store = join(dir, 'lobules.zarr')
+  await fixtureVoxel(store, {
+    grid: { minUm: [0, 0, 0], voxelUm, dims },
+    times: [0],
+    fields: ['ged', 'cells.ged', 'ged_bile', 'mri'].map(field),
+    tags: {
+      names: ['portal_wall', 'central_wall', 'field_cut'],
+      levels: 3,
+      bits: (x, y, z) => {
+        const v = vein(x, y)
+        if (v >= 0) return v % 2 === 0 ? 1 : 2
+        const side = [x, y, z].some((c, a) => c === 0 || c === (dims[a] ?? 0) - 1)
+        return side ? 4 : 0
+      },
+    },
+    totals: {
+      time: [0],
+      series: { 'ged.amount.blood': [0] },
+      units: { 'ged.amount.blood': 'mM um^3' },
+    },
+  })
+  return store
+}
+
+test('tag_outlines_keep_the_slice_move_and_the_cutaway_turning', async ({ baseURL }) => {
+  // the lobules' four panels with their tags outlined (all of them, as at first): the 2D slices
+  // fitted, then zoomed in two steps, the slice moved; the cutaway seen from above the middle of
+  // its cut face, turned
+  test.setTimeout(900_000)
+  const dir = await mkdtemp(join(tmpdir(), 'voxstrata-perf-lobules-'))
+  try {
+    const started = performance.now()
+    const store = await lobulesStore(dir)
+    console.log(`the lobules' store made in ${((performance.now() - started) / 1000).toFixed(1)} s`)
+    const server: Served = await serve(dirname(store))
+    const { browser, adapter, hardware } = await launchChromium(
+      `${baseURL ?? ''}/e2e/harness/slice.html`,
+    )
+    try {
+      const url = `${server.url}lobules.zarr`
+      const grid = await gridOf(url)
+      const [slice] = scenes(grid, 0)
+      if (!slice) throw new Error('no scene')
+      const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+      const errors: string[] = []
+      page.on('pageerror', (error) => errors.push(String(error)))
+      await open(page, baseURL ?? '', url, slice)
+      await until(page, 'loaded', 120_000)
+      await expect(page.getByRole('list', { name: 'Outlines' }).getByRole('listitem')).toHaveText([
+        'portal wall',
+        'central wall',
+        'field cut',
+      ])
+      const canvas = page.locator('.voxel-view canvas').first()
+      const box = await canvas.boundingBox()
+      if (!box) throw new Error('no canvas')
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      for (let k = 0; k < 2; k++) await page.mouse.wheel(0, -200)
+      await until(page, 'loaded', 120_000)
+      const moved = await moveSlice(page, zAt(grid, 1 / 3))
+      console.log(
+        `slice move with the tags' outlines (2D; ${adapter ?? 'no adapter'}): first frame ${moved.first.toFixed(1)} ms, full ${moved.full.toFixed(1)} ms`,
+      )
+      if (hardware) {
+        expect
+          .soft(moved.first, 'slice move with the outlines, first frame')
+          .toBeLessThan(SLICE_COARSE_MS)
+        expect.soft(moved.full, 'slice move with the outlines, full').toBeLessThan(SLICE_FULL_MS)
+      }
+      await page.close()
+
+      const middle = ([0, 1, 2] as const).map(
+        (a) => grid.minUm[a] + (grid.dims[a] * grid.voxelUm) / 2,
+      )
+      const turning = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+      turning.on('pageerror', (error) => errors.push(String(error)))
+      await open(turning, baseURL ?? '', url, {
+        name: 'cutaway',
+        query:
+          slice.query.replace('view=2d', 'view=3d&mode=cutaway') +
+          `&cam=${middle.map((v) => v.toFixed(1)).join(',')},-60,50,6000`,
+      })
+      await until(turning, 'loaded', 120_000)
+      await expect(turning.getByRole('list', { name: 'Outlines' })).toBeVisible()
+      const warmup = await turnFrames(turning, 'until loaded')
+      const turned = await turnFrames(turning, 90)
+      console.log(
+        `turning the cutaway with the tags' outlines, 4 panels (${adapter ?? 'no adapter'}): ${median(turned).toFixed(1)} ms (median of ${String(turned.length)} frames), warm-up p90 ${percentile(warmup, 0.9).toFixed(1)} ms of ${String(warmup.length)}`,
+      )
+      if (hardware) {
+        expect
+          .soft(percentile(warmup, 0.9), 'with the outlines, warm-up')
+          .toBeLessThan(TURN_WARMUP_P90_MS)
+        expect.soft(median(turned), 'turning the cutaway with the outlines').toBeLessThan(TURN_MS)
+      }
+      expect(errors).toEqual([])
+      await turning.close()
     } finally {
       await browser.close()
       await server.close()
