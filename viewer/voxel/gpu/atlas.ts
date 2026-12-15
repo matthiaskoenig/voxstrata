@@ -17,6 +17,12 @@ export const MAX_LEVELS = 12
  * upload while the GPU copies those of the frames before.
  */
 export const STAGING_BRICKS = 32
+/**
+ * What `Atlas.upload` did with a brick: `'put'`, or why it waits for a later frame: `'staging'`
+ * (every staging buffer is still in use by the GPU) or `'full'` (every slot holds a brick drawn in
+ * the frame).
+ */
+export type Upload = 'put' | 'staging' | 'full'
 /** The bytes of the uniform `VoxelTable`. */
 const TABLE_UNIFORM_BYTES = 32 + 16 * MAX_LEVELS
 
@@ -224,14 +230,11 @@ export class Atlas {
   }
 
   /**
-   * Puts a brick in the atlas (`'absent'`: marks it absent, no slot), drawn in `frame`; false where
-   * every slot holds a brick drawn in `frame`, or every staging buffer is on its way back from the
-   * GPU (the brick waits for a later frame: the frame never waits for the GPU). Its values go to a
-   * staging buffer mapped in the page, and to its slot with the frame's other bricks at `flush`.
-   * Not `queue.writeTexture`: Chromium copies its data through the command buffer's transfer
-   * buffer, about 0.8 ms a brick in the page, and where the GPU process had not yet emptied it the
-   * page waited for it (up to 19 ms a brick on an RTX 4090, the frames between playback's steps
-   * late).
+   * Puts a brick in the atlas (`'absent'`: marks it absent, no slot), drawn in `frame`. Its values
+   * go to a staging buffer mapped in the page, and to its slot at `flush`; not through
+   * `queue.writeTexture`, whose copy through Chromium's command buffer could hold the page up.
+   * A brick that finds no staging buffer or no slot waits for a later frame (`Upload`): the frame
+   * never waits for the GPU. A brick of other than 64^3 values is an error that takes nothing.
    */
   upload(
     table: PageTable,
@@ -239,21 +242,24 @@ export class Atlas {
     brick: [number, number, number],
     data: Float32Array | 'absent',
     frame: number,
-  ): boolean {
+  ): Upload {
     if (data === 'absent') {
       table.set(level, brick, ABSENT)
-      return true
+      return 'put'
     }
     // the engine gives a brick's buffer back to the decoding workers once uploaded (moved, empty
     // here after): one read again would upload nothing
     if (data.byteLength === 0) {
       throw new Error('a brick given back to the decoding workers is uploaded again')
     }
+    if (data.length !== BRICK ** 3) {
+      throw new Error(`a brick of ${String(data.length)} values, not 64^3`)
+    }
     const buffer = this.#free.at(-1)
-    if (!buffer) return false
+    if (!buffer) return 'staging'
     const id = Atlas.id(table, level, brick)
     const { slot, evicted } = this.#slots.acquire(id, frame)
-    if (slot < 0) return false
+    if (slot < 0) return 'full'
     this.#free.pop()
     if (evicted !== undefined) {
       const owner = this.#owners.get(evicted)
@@ -270,7 +276,7 @@ export class Atlas {
     new Float32Array(buffer.getMappedRange()).set(data)
     this.#pending.push({ buffer, origin })
     table.set(level, brick, slot)
-    return true
+    return 'put'
   }
 
   /**

@@ -1,6 +1,6 @@
 // A brick put in an atlas by a test page as the engine's frames put it (voxel/render/engine.ts):
-// uploaded, then flushed to its slot; where every staging buffer is on its way back from the GPU,
-// again in the next frames.
+// uploaded, then flushed to its slot; where every staging buffer is still in use by the GPU,
+// again in the next frames. A full atlas (every slot drawn in the frame) is said at once.
 import type { Atlas, PageTable } from '../../voxel/gpu/atlas'
 
 /** The frames a brick waits at most for a staging buffer. */
@@ -16,11 +16,12 @@ export async function put(
   frame = 0,
 ): Promise<boolean> {
   for (let k = 0; ; k++) {
-    if (atlas.upload(table, level, brick, data, frame)) {
+    const done = atlas.upload(table, level, brick, data, frame)
+    if (done === 'put') {
       atlas.flush()
       return true
     }
-    if (k >= FRAMES) return false
-    await new Promise((done) => requestAnimationFrame(done))
+    if (done === 'full' || k >= FRAMES) return false
+    await new Promise((resolve) => requestAnimationFrame(resolve))
   }
 }

@@ -1441,42 +1441,46 @@ export class VoxelEngine {
     // copied it) or dropped goes back to the decoding workers
     const start = performance.now()
     const uploadMs = this.#moving || playing ? 6 : 14
-    while (this.#arrived.length > 0 && performance.now() - start < uploadMs) {
-      const next = this.#arrived.shift()
-      if (!next) break
-      this.#arrivedIds.delete(brickId(next.k))
-      // an image's coarsest brick: a sample of its values (`onCoarseBrick`), read before its
-      // buffer goes back
-      const meta = this.stores[next.k.store]?.meta
-      const levels = meta && imageOf(meta, next.k.image)?.levels.length
-      if (this.onCoarseBrick && levels !== undefined && next.k.level === levels - 1)
-        this.onCoarseBrick(next.k, next.data)
-      const table = fitIds.has(brickId(next.k))
-        ? this.table(next.k.store, next.k.image, next.k.time)
-        : undefined
-      if (!table) {
+    try {
+      while (this.#arrived.length > 0 && performance.now() - start < uploadMs) {
+        const next = this.#arrived.shift()
+        if (!next) break
+        this.#arrivedIds.delete(brickId(next.k))
+        // an image's coarsest brick: a sample of its values (`onCoarseBrick`), read before its
+        // buffer goes back
+        const meta = this.stores[next.k.store]?.meta
+        const levels = meta && imageOf(meta, next.k.image)?.levels.length
+        if (this.onCoarseBrick && levels !== undefined && next.k.level === levels - 1)
+          this.onCoarseBrick(next.k, next.data)
+        const table = fitIds.has(brickId(next.k))
+          ? this.table(next.k.store, next.k.image, next.k.time)
+          : undefined
+        if (!table) {
+          if (next.data !== 'absent') this.#pool.recycle(next.data)
+          continue
+        }
+        if (
+          this.atlas.upload(
+            table,
+            next.k.level,
+            [next.k.x, next.k.y, next.k.z],
+            next.data,
+            this.#frames,
+          ) !== 'put'
+        ) {
+          this.#arrived.unshift(next)
+          this.#arrivedIds.add(brickId(next.k))
+          break
+        }
         if (next.data !== 'absent') this.#pool.recycle(next.data)
-        continue
+        // the panels draw again for a brick of what they show, not for one of a time ahead
+        if (now.has(table.key)) this.#dirty = true
       }
-      if (
-        !this.atlas.upload(
-          table,
-          next.k.level,
-          [next.k.x, next.k.y, next.k.z],
-          next.data,
-          this.#frames,
-        )
-      ) {
-        this.#arrived.unshift(next)
-        this.#arrivedIds.add(brickId(next.k))
-        break
-      }
-      if (next.data !== 'absent') this.#pool.recycle(next.data)
-      // the panels draw again for a brick of what they show, not for one of a time ahead
-      if (now.has(table.key)) this.#dirty = true
+    } finally {
+      // the frame's bricks to their slots, before the panels draw them (also where an upload
+      // or the coarse brick's sample threw: no table points at a slot whose copy waits)
+      this.atlas.flush()
     }
-    // the frame's bricks to their slots, before the panels draw them
-    this.atlas.flush()
     // the tables of the views mark themselves used too (their bricks may all be absent)
     for (const v of views.values()) {
       const meta = this.stores[v.store]?.meta

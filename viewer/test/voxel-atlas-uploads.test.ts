@@ -28,7 +28,7 @@ interface Copy {
 function fakeDevice() {
   const staging: FakeBuffer[] = []
   /** The staging buffers asked to map again, in order. */
-  const mapping: { buffer: FakeBuffer; done: () => void }[] = []
+  const mapping: { buffer: FakeBuffer; done: () => void; fail: () => void }[] = []
   const submits: Copy[][] = []
   const device = {
     limits: { maxBufferSize: 2 ** 32 },
@@ -56,12 +56,16 @@ function fakeDevice() {
         mapAsync() {
           if (this.state !== 'unmapped') throw new Error(`${this.label} maps twice`)
           this.state = 'pending'
-          return new Promise<void>((resolve) => {
+          return new Promise<void>((resolve, reject) => {
             mapping.push({
               buffer: this,
               done: () => {
                 this.state = 'mapped'
                 resolve()
+              },
+              fail: () => {
+                this.state = 'unmapped'
+                reject(new Error('AbortError: the buffer was destroyed'))
               },
             })
           })
@@ -128,7 +132,7 @@ describe("the atlas's uploads", () => {
     // 4 slots, along x: slot k at x 64 k
     const atlas = await Atlas.create(device, 4 * 1024 ** 2)
     const table = new PageTable(device, 't', [{ dims: [128, 64, 64] }], [0, 0, 0], 1)
-    expect(atlas.upload(table, 0, [1, 0, 0], brick(7), 1)).toBe(true)
+    expect(atlas.upload(table, 0, [1, 0, 0], brick(7), 1)).toBe('put')
     const slot = table.get(0, [1, 0, 0])
     expect(slot).not.toBe(NOT_RESIDENT)
     // nothing goes to the GPU before the flush
@@ -154,7 +158,7 @@ describe("the atlas's uploads", () => {
     const { device, submits } = fakeDevice()
     const atlas = await Atlas.create(device, 4 * 1024 ** 2)
     const table = new PageTable(device, 't', [{ dims: [256, 64, 64] }], [0, 0, 0], 1)
-    for (const x of [0, 1, 2]) expect(atlas.upload(table, 0, [x, 0, 0], brick(x), 1)).toBe(true)
+    for (const x of [0, 1, 2]) expect(atlas.upload(table, 0, [x, 0, 0], brick(x), 1)).toBe('put')
     atlas.flush()
     expect(submits).toHaveLength(1)
     expect(submits[0]?.map((c) => c.values[0])).toEqual([0, 1, 2])
@@ -167,18 +171,18 @@ describe("the atlas's uploads", () => {
     const atlas = await Atlas.create(device, 2 * 1024 ** 2)
     expect(staging).toHaveLength(2)
     const table = new PageTable(device, 't', [{ dims: [192, 64, 64] }], [0, 0, 0], 1)
-    expect(atlas.upload(table, 0, [0, 0, 0], brick(1), 1)).toBe(true)
-    expect(atlas.upload(table, 0, [1, 0, 0], brick(2), 1)).toBe(true)
+    expect(atlas.upload(table, 0, [0, 0, 0], brick(1), 1)).toBe('put')
+    expect(atlas.upload(table, 0, [1, 0, 0], brick(2), 1)).toBe('put')
     atlas.flush()
     // both staging buffers wait for the GPU's copies: the next brick waits, and the bricks
     // resident keep their slots
-    expect(atlas.upload(table, 0, [2, 0, 0], brick(3), 2)).toBe(false)
+    expect(atlas.upload(table, 0, [2, 0, 0], brick(3), 2)).toBe('staging')
     expect(table.get(0, [2, 0, 0])).toBe(NOT_RESIDENT)
     expect(atlas.has(table, 0, [0, 0, 0]) && atlas.has(table, 0, [1, 0, 0])).toBe(true)
     // one comes back: the brick goes, in place of the least recently drawn
     mapping[0]?.done()
     await settle()
-    expect(atlas.upload(table, 0, [2, 0, 0], brick(3), 2)).toBe(true)
+    expect(atlas.upload(table, 0, [2, 0, 0], brick(3), 2)).toBe('put')
     expect(atlas.has(table, 0, [0, 0, 0])).toBe(false)
     atlas.flush()
     expect(submits[1]?.map((c) => c.values[0])).toEqual([3])
@@ -188,11 +192,106 @@ describe("the atlas's uploads", () => {
     const { device, mapping } = fakeDevice()
     const atlas = await Atlas.create(device, 1024 ** 2)
     const table = new PageTable(device, 't', [{ dims: [64, 64, 64] }], [0, 0, 0], 1)
-    expect(atlas.upload(table, 0, [0, 0, 0], brick(1), 1)).toBe(true)
+    expect(atlas.upload(table, 0, [0, 0, 0], brick(1), 1)).toBe('put')
     atlas.flush()
     atlas.destroy()
     mapping[0]?.done()
     await settle()
-    expect(atlas.upload(table, 0, [0, 0, 0], brick(1), 2)).toBe(false)
+    expect(atlas.upload(table, 0, [0, 0, 0], brick(1), 2)).toBe('staging')
+  })
+
+  test('a_full_atlas_takes_no_staging_buffer', async () => {
+    const { device, mapping, submits } = fakeDevice()
+    // 2 slots, 2 staging buffers
+    const atlas = await Atlas.create(device, 2 * 1024 ** 2)
+    const table = new PageTable(device, 't', [{ dims: [192, 64, 64] }], [0, 0, 0], 1)
+    expect(atlas.upload(table, 0, [0, 0, 0], brick(1), 1)).toBe('put')
+    atlas.flush()
+    mapping[0]?.done()
+    await settle()
+    // two staging buffers free again, one slot free: the brick drawn in frame 2 takes it; the
+    // first brick is drawn in frame 2 too
+    expect(atlas.upload(table, 0, [1, 0, 0], brick(2), 2)).toBe('put')
+    atlas.touch(table, 0, [0, 0, 0], 2)
+    // both slots drawn in frame 2: full; the one staging buffer left stays free
+    expect(atlas.upload(table, 0, [2, 0, 0], brick(3), 2)).toBe('full')
+    expect(table.get(0, [2, 0, 0])).toBe(NOT_RESIDENT)
+    expect(atlas.upload(table, 0, [2, 0, 0], brick(3), 3)).toBe('put')
+    atlas.flush()
+    expect(submits[1]?.map((c) => c.values[0])).toEqual([2, 3])
+  })
+
+  test('a_brick_of_the_wrong_length_is_an_error_that_takes_nothing', async () => {
+    const { device, submits } = fakeDevice()
+    const atlas = await Atlas.create(device, 2 * 1024 ** 2)
+    const table = new PageTable(device, 't', [{ dims: [128, 64, 64] }], [0, 0, 0], 1)
+    for (const n of [BRICK_VALUES + 1, BRICK_VALUES - 64]) {
+      expect(() => atlas.upload(table, 0, [0, 0, 0], new Float32Array(n), 1)).toThrow(/64\^3/)
+      expect(table.get(0, [0, 0, 0])).toBe(NOT_RESIDENT)
+      expect(atlas.has(table, 0, [0, 0, 0])).toBe(false)
+    }
+    // both staging buffers and both slots still there
+    expect(atlas.upload(table, 0, [0, 0, 0], brick(1), 1)).toBe('put')
+    expect(atlas.upload(table, 0, [1, 0, 0], brick(2), 1)).toBe('put')
+    atlas.flush()
+    expect(submits[0]?.map((c) => c.values[0])).toEqual([1, 2])
+  })
+
+  test('a_map_that_fails_leaves_its_buffer_out_and_no_rejection_unhandled', async () => {
+    const unhandled: unknown[] = []
+    const seen = (reason: unknown) => unhandled.push(reason)
+    process.on('unhandledRejection', seen)
+    try {
+      const { device, mapping } = fakeDevice()
+      const atlas = await Atlas.create(device, 1024 ** 2)
+      const table = new PageTable(device, 't', [{ dims: [64, 64, 64] }], [0, 0, 0], 1)
+      expect(atlas.upload(table, 0, [0, 0, 0], brick(1), 1)).toBe('put')
+      atlas.flush()
+      // the device lost (or the atlas destroyed) while the buffer maps again
+      mapping[0]?.fail()
+      await settle()
+      await settle()
+      expect(unhandled).toEqual([])
+      expect(atlas.upload(table, 0, [0, 0, 0], brick(1), 2)).toBe('staging')
+    } finally {
+      process.off('unhandledRejection', seen)
+    }
+  })
+
+  test('two_frames_writing_one_slot_copy_in_frame_order', async () => {
+    const { device, mapping, submits } = fakeDevice()
+    // one slot: frame 2's brick takes frame 1's slot
+    const atlas = await Atlas.create(device, 1024 ** 2)
+    const table = new PageTable(device, 't', [{ dims: [128, 64, 64] }], [0, 0, 0], 1)
+    expect(atlas.upload(table, 0, [0, 0, 0], brick(1), 1)).toBe('put')
+    atlas.flush()
+    mapping[0]?.done()
+    await settle()
+    expect(atlas.upload(table, 0, [1, 0, 0], brick(2), 2)).toBe('put')
+    atlas.flush()
+    expect(table.get(0, [0, 0, 0])).toBe(NOT_RESIDENT)
+    expect(table.get(0, [1, 0, 0])).toBe(0)
+    // one submit a frame, in frame order, to the same origin: the newer values land last
+    expect(submits.map((s) => s.map((c) => [c.values[0], ...c.origin]))).toEqual([
+      [[1, 0, 0, 0]],
+      [[2, 0, 0, 0]],
+    ])
+  })
+
+  test('a_brick_already_in_the_atlas_goes_again_to_its_own_slot', async () => {
+    const { device, mapping, submits } = fakeDevice()
+    const atlas = await Atlas.create(device, 2 * 1024 ** 2)
+    const table = new PageTable(device, 't', [{ dims: [128, 64, 64] }], [0, 0, 0], 1)
+    expect(atlas.upload(table, 0, [1, 0, 0], brick(1), 1)).toBe('put')
+    const slot = table.get(0, [1, 0, 0])
+    atlas.flush()
+    mapping[0]?.done()
+    await settle()
+    expect(atlas.upload(table, 0, [1, 0, 0], brick(5), 2)).toBe('put')
+    atlas.flush()
+    expect(table.get(0, [1, 0, 0])).toBe(slot)
+    expect(atlas.used).toBe(1)
+    expect(submits.map((s) => s.map((c) => c.values[0]))).toEqual([[1], [5]])
+    expect(submits[1]?.[0]?.origin).toEqual(submits[0]?.[0]?.origin)
   })
 })
