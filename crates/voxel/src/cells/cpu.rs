@@ -558,6 +558,12 @@ impl CpuCells {
         })
     }
 
+    pub(crate) fn set_identity(&mut self, codes: &[u8]) {
+        for (&voxel, value) in self.voxels.iter().zip(&mut self.mapped) {
+            *value = f64::from(codes[voxel as usize]);
+        }
+    }
+
     /// Per mapped parameter its value per voxel, NaN where the voxel holds no cell
     /// ([`super::Cells::mapped_values`]).
     pub(crate) fn mapped_values(&self) -> Vec<Vec<f64>> {

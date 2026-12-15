@@ -407,6 +407,21 @@
       ],
       "type": "object"
     },
+    "ExclusiveCoupling": {
+      "description": "How patch clearance affects the transported phase.",
+      "oneOf": [
+        {
+          "const": "dynamic",
+          "description": "Vacancies fill with mobile fluid and drive a transient Darcy correction.",
+          "type": "string"
+        },
+        {
+          "const": "fixed_vascular",
+          "description": "Perfused blood volume and vessel flows stay fixed. Vacancies are extravascular.",
+          "type": "string"
+        }
+      ]
+    },
     "ExclusiveOptions": {
       "additionalProperties": false,
       "description": "Exclusive HCC patches with SBML hazards and a fixed physical event clock.",
@@ -419,6 +434,9 @@
           "maxItems": 3,
           "minItems": 3,
           "type": "array"
+        },
+        "coupling": {
+          "$ref": "#/$defs/ExclusiveCoupling"
         },
         "resistant_fraction": {
           "format": "double",
@@ -2383,7 +2401,7 @@
               "type": "null"
             }
           ],
-          "description": "Opt-in exclusive patch dynamics, currently executed by the browser engine."
+          "description": "Opt-in exclusive patch dynamics, with a specified transport coupling."
         },
         "fluxes": {
           "description": "Avascular fields whose total transport flux density is written along x, y and z.",

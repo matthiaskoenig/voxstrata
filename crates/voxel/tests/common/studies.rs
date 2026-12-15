@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// An empty directory for the test `name` of the test binary `binary`, under the target's
 /// temporary directory.
@@ -63,4 +63,19 @@ pub fn shipped_named_study(
     let path = dir.join(format!("{name}.study.json"));
     std::fs::write(&path, study.to_string()).unwrap();
     path
+}
+
+/// Two hourly steps of the shipped tree model, with the original geometry,
+/// clocks and initial founder distribution.
+pub fn exclusive_tree(dose_nm: u32) -> Value {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/studies/hcc_tree");
+    let mut study: Value = serde_json::from_slice(
+        &std::fs::read(fixture.join(format!("{dose_nm}nM.study.json"))).unwrap(),
+    )
+    .unwrap();
+    study["scene"] = json!(fixture.join("scene.json"));
+    study["cells"]["model"] = json!(fixture.join("hcc_vascular.xml"));
+    study["time"]["end"] = json!(7200.);
+    study["time"]["outputs"] = json!([0., 3600., 7200.]);
+    study
 }

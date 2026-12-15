@@ -62,13 +62,14 @@ pub use summary::{
 };
 pub use voxel::{
     BlockedFace, CHUNK, CURVE_TIMES_LIMIT, CtAgent, CtProtocol, DEFAULT_CURVE_DT,
-    DIFFUSION_RTOL_DOUBLE, DIFFUSION_RTOL_SINGLE, DarcyChannel, ExclusiveOptions, FaceAxis,
-    GADOXETATE_R1_CELLS, ImageOutput, Inflow, InitialRegion, InitialShape, InitialState, MriAgent,
-    MriProtocol, Neighborhood, NeighborhoodOperator, PERFUSION_RTOL, Precision, REGIONS_LIMIT,
-    SINGLE_CELLS_RTOL_MIN, Shares, VoxelField, VoxelOptions, VoxelRegion, VoxelSpec,
-    VoxelTerminals, ZIEMIAN_2021_BILE_R1, ZIEMIAN_2021_BLOOD_R1, check_bile, check_cells_precision,
-    check_fem, check_observation_grid, check_voxel_bile, check_voxel_cells, check_voxel_perfusion,
-    check_voxels, grid_dims, level_dims, runs_on_voxels, voxel_field,
+    DIFFUSION_RTOL_DOUBLE, DIFFUSION_RTOL_SINGLE, DarcyChannel, ExclusiveCoupling,
+    ExclusiveOptions, FaceAxis, GADOXETATE_R1_CELLS, ImageOutput, Inflow, InitialRegion,
+    InitialShape, InitialState, MriAgent, MriProtocol, Neighborhood, NeighborhoodOperator,
+    PERFUSION_RTOL, Precision, REGIONS_LIMIT, SINGLE_CELLS_RTOL_MIN, Shares, VoxelField,
+    VoxelOptions, VoxelRegion, VoxelSpec, VoxelTerminals, ZIEMIAN_2021_BILE_R1,
+    ZIEMIAN_2021_BLOOD_R1, check_bile, check_cells_precision, check_fem, check_observation_grid,
+    check_voxel_bile, check_voxel_cells, check_voxel_perfusion, check_voxels, grid_dims,
+    level_dims, runs_on_voxels, voxel_field,
 };
 pub use voxel_summary::{
     BileTerminalFlow, DeviceChoice, DeviceSummary, TagFlow, TerminalFlow, VOXEL_SUMMARY_VERSION,

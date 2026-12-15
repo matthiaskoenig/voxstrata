@@ -65,3 +65,15 @@ fn exclusive_validates_probabilities_and_version() {
         assert!(load(value).is_err(), "accepted invalid {field}");
     }
 }
+
+#[test]
+fn vascular_coupling_cannot_run_as_a_dynamic_channel() {
+    let mut study = input();
+    study["voxel"]["exclusive"]["coupling"] = json!("fixed_vascular");
+    let scene: Scene = serde_json::from_str(include_str!(
+        "../../../testdata/studies/hcc_browser_exclusive/scene.json"
+    ))
+    .unwrap();
+    let err = check_voxels(&load(study).unwrap(), &scene).unwrap_err();
+    assert!(err.to_string().contains("fixed_vascular"));
+}

@@ -604,10 +604,29 @@ pub struct Inflow {
 /// and without cells.
 pub const DEFAULT_CURVE_DT: f64 = 1.0;
 
+/// How patch clearance affects the transported phase.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExclusiveCoupling {
+    /// Vacancies fill with mobile fluid and drive a transient Darcy correction.
+    #[default]
+    Dynamic,
+    /// Perfused blood volume and vessel flows stay fixed. Vacancies are extravascular.
+    FixedVascular,
+}
+
+impl ExclusiveCoupling {
+    fn is_dynamic(&self) -> bool {
+        *self == Self::Dynamic
+    }
+}
+
 /// Exclusive HCC patches with SBML hazards and a fixed physical event clock.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExclusiveOptions {
+    #[serde(default, skip_serializing_if = "ExclusiveCoupling::is_dynamic")]
+    pub coupling: ExclusiveCoupling,
     #[schemars(extend("const" = "exclusive/1"))]
     pub version: String,
     pub seed: u32,
@@ -677,7 +696,7 @@ impl ExclusiveOptions {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VoxelOptions {
-    /// Opt-in exclusive patch dynamics, currently executed by the browser engine.
+    /// Opt-in exclusive patch dynamics, with a specified transport coupling.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exclusive: Option<ExclusiveOptions>,
     /// Read-only signals evaluated between synchronized cell steps on an avascular grid.
@@ -1464,12 +1483,23 @@ pub(crate) fn format_name(mesh: &MeshSource) -> &'static str {
 /// ([`check_observation_grid`]); cell parameters which are numbers (a voxel grid has no map to
 /// tabulate them over).
 pub fn check_voxels(study: &Study, scene: &Scene) -> Result<(), ContractError> {
-    if !matches!(scene.mesh, MeshSource::Avascular { .. })
-        && study.voxel.as_ref().is_some_and(|v| v.exclusive.is_some())
-    {
-        return Err(invalid(
-            "voxel.exclusive requires an avascular scene".into(),
-        ));
+    if let Some(exclusive) = study.voxel.as_ref().and_then(|v| v.exclusive.as_ref()) {
+        match (&scene.mesh, exclusive.coupling) {
+            (MeshSource::Avascular { .. }, ExclusiveCoupling::Dynamic) => (),
+            (MeshSource::Voxels(spec), ExclusiveCoupling::FixedVascular)
+                if spec.terminals == VoxelTerminals::Trees && study.bile.is_none() => (),
+            _ => return Err(invalid("voxel.exclusive requires an avascular scene for dynamic coupling or a vessel-tree scene without bile for fixed_vascular coupling".into())),
+        }
+        if study
+            .cells
+            .iter()
+            .flat_map(|c| &c.parameters)
+            .any(|p| p.id == "state_code")
+        {
+            return Err(invalid(
+                "voxel.exclusive owns cells parameter state_code".into(),
+            ));
+        }
     }
     if !matches!(scene.mesh, MeshSource::Avascular { .. })
         && study.voxel.as_ref().is_some_and(|v| !v.fluxes.is_empty())
