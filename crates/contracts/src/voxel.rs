@@ -584,6 +584,24 @@ pub enum Precision {
     Double,
 }
 
+/// How the transport samples the prescribed concentration of incoming blood.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InflowSampling {
+    /// Evaluate each table at the end of the transport step (default).
+    #[default]
+    StepEnd,
+    /// Integrate the piecewise-linear table over each step and divide by its
+    /// duration. Vessel trees only. Every table must cover the entire run.
+    StepMean,
+}
+
+impl InflowSampling {
+    fn is_step_end(&self) -> bool {
+        *self == Self::StepEnd
+    }
+}
+
 /// The concentration of a field at an inflow tag over time: piecewise linear between the points,
 /// constant before the first and after the last.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -643,6 +661,12 @@ pub struct ExclusiveOptions {
     pub rotation_deg: [f64; 3],
 }
 
+/// Both transport halves of one cell split must consist of whole steps.
+fn whole_transport_halves(split: f64, dt: f64) -> bool {
+    let k = (split / (2.0 * dt)).round();
+    k >= 1.0 && (split - 2.0 * k * dt).abs() <= 1e-9 * split.abs()
+}
+
 impl ExclusiveOptions {
     fn validate(&self, time: &TimeSpec, cells: Option<&CellsSpec>) -> Result<(), ContractError> {
         let aligned = |t: f64| {
@@ -675,10 +699,11 @@ impl ExclusiveOptions {
             || !aligned(time.end)
             || !time.outputs.iter().all(|&t| aligned(t))
             || (cells.split_step - self.step_s).abs() > 1e-9
-            || (time.dt - self.step_s / 2.0).abs() > 1e-9
-            || time.dt <= 0.0
+            || !whole_transport_halves(self.step_s, time.dt)
+            || (self.coupling == ExclusiveCoupling::Dynamic
+                && (time.dt - self.step_s / 2.0).abs() > 1e-9)
         {
-            return Err(invalid("voxel.exclusive requires fixed steps, output zero, output/end times aligned with step_s, cells.split_step=step_s and time.dt=step_s/2".into()));
+            return Err(invalid("voxel.exclusive requires fixed steps, output zero, output/end times aligned with step_s, cells.split_step=step_s and time.dt=step_s/2 (fixed_vascular also allows an integer number of transport steps per half)".into()));
         }
         Ok(())
     }
@@ -720,6 +745,9 @@ pub struct VoxelOptions {
     /// The precision of the states on a GPU, `single` (default) or `double`.
     #[serde(default)]
     pub precision: Precision,
+    /// Sampling of tabulated inflows, default step_end.
+    #[serde(default, skip_serializing_if = "InflowSampling::is_step_end")]
+    pub inflow_sampling: InflowSampling,
     /// Inflow concentrations over time, at most one per tag and field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inflow: Vec<Inflow>,
@@ -1093,6 +1121,11 @@ impl VoxelOptions {
             }
             check_curve_times(curve_dt, time.end)?;
         }
+        if self.inflow_sampling == InflowSampling::StepMean && self.inflow.is_empty() {
+            return Err(invalid(
+                "voxel.inflow_sampling step_mean needs voxel.inflow tables".into(),
+            ));
+        }
         let mut pairs = HashSet::new();
         for (n, inflow) in self.inflow.iter().enumerate() {
             let at = format!(
@@ -1120,6 +1153,15 @@ impl VoxelOptions {
             }
             if inflow.points.is_empty() {
                 return Err(invalid(format!("{at}: points must not be empty")));
+            }
+            if self.inflow_sampling == InflowSampling::StepMean
+                && (inflow.points[0][0] != 0.
+                    || inflow.points[inflow.points.len() - 1][0] < time.end)
+            {
+                return Err(invalid(format!(
+                    "{at}: step_mean needs a table from time 0 through time.end ({} s)",
+                    time.end
+                )));
             }
             for &[t, c] in &inflow.points {
                 if !(t.is_finite() && t >= 0.0 && c.is_finite() && c >= 0.0) {
@@ -1483,6 +1525,16 @@ pub(crate) fn format_name(mesh: &MeshSource) -> &'static str {
 /// ([`check_observation_grid`]); cell parameters which are numbers (a voxel grid has no map to
 /// tabulate them over).
 pub fn check_voxels(study: &Study, scene: &Scene) -> Result<(), ContractError> {
+    if study
+        .voxel
+        .as_ref()
+        .is_some_and(|v| v.inflow_sampling == InflowSampling::StepMean)
+        && !matches!(&scene.mesh, MeshSource::Voxels(spec) if spec.terminals == VoxelTerminals::Trees)
+    {
+        return Err(invalid(
+            "voxel.inflow_sampling step_mean requires vessel trees".into(),
+        ));
+    }
     if let Some(exclusive) = study.voxel.as_ref().and_then(|v| v.exclusive.as_ref()) {
         match (&scene.mesh, exclusive.coupling) {
             (MeshSource::Avascular { .. }, ExclusiveCoupling::Dynamic) => (),
@@ -1964,9 +2016,7 @@ pub fn check_voxel_cells(study: &Study) -> Result<(), ContractError> {
         ));
     }
     let (s, dt) = (cells.split_step, study.time.dt);
-    let k = (s / (2.0 * dt)).round();
-    // Written as a negation so that a NaN split step is refused too.
-    if !(k >= 1.0 && (s - 2.0 * k * dt).abs() <= 1e-9 * s.abs()) {
+    if !whole_transport_halves(s, dt) {
         return Err(invalid(format!(
             "cells.split_step ({s}) must be an even multiple of time.dt ({dt}): the cells run \
              between two halves of whole transport steps"

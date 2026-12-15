@@ -744,6 +744,21 @@
       ],
       "type": "object"
     },
+    "InflowSampling": {
+      "description": "How the transport samples the prescribed concentration of incoming blood.",
+      "oneOf": [
+        {
+          "const": "step_end",
+          "description": "Evaluate each table at the end of the transport step (default).",
+          "type": "string"
+        },
+        {
+          "const": "step_mean",
+          "description": "Integrate the piecewise-linear table over each step and divide by its\nduration. Vessel trees only. Every table must cover the entire run.",
+          "type": "string"
+        }
+      ]
+    },
     "InitialState": {
       "anyOf": [
         {
@@ -1537,6 +1552,10 @@
             "$ref": "#/$defs/Inflow"
           },
           "type": "array"
+        },
+        "inflow_sampling": {
+          "$ref": "#/$defs/InflowSampling",
+          "description": "Sampling of tabulated inflows, default step_end."
         },
         "initial_states": {
           "description": "Spatial starts for dimensionless cell states, at most one per id.",

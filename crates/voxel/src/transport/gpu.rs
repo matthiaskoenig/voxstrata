@@ -1882,7 +1882,8 @@ impl<R: Real> DeviceTransport for Sweep<R> {
                 let k = hf * 2f32.powi(fixed.e);
                 self.step_host[0] = u64::from(hf.to_bits()) | u64::from(k.to_bits()) << 32;
                 for (b, boundary) in boundaries.iter().enumerate() {
-                    let [start, end] = [t, t + h].map(|t| boundary.inflow.at(t) as f32);
+                    let start = boundary.inflow.at(t) as f32;
+                    let end = boundary.inflow.for_step(t, h) as f32;
                     self.step_host[head + b] = u64::from(start.to_bits());
                     self.step_host[head + n + b] = u64::from(end.to_bits());
                 }
@@ -1891,7 +1892,7 @@ impl<R: Real> DeviceTransport for Sweep<R> {
                 self.step_host[0] = h.to_bits();
                 for (b, boundary) in boundaries.iter().enumerate() {
                     self.step_host[head + b] = boundary.inflow.at(t).to_bits();
-                    self.step_host[head + n + b] = boundary.inflow.at(t + h).to_bits();
+                    self.step_host[head + n + b] = boundary.inflow.for_step(t, h).to_bits();
                 }
             }
         }
