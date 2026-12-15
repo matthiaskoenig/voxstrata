@@ -82,11 +82,12 @@
         <a id="roi" href="?run=roi">Tumour region</a>
         <a id="global" href="?run=global">Full liver box</a>
         <a href="reports/pk.png" target="_blank">Plasma profiles</a>
+        <a href="reports/delivery.png" target="_blank">Drug delivery</a>
         <a href="reports/roi/summary.png" target="_blank">Tumour volumes</a>
       </nav>
       <p id="context">
-        50 µm cellular grid · Drug sampled from 500 µm transport · Full vessel
-        trees
+        50 µm cellular grid · Drug sampled from 500 µm transport · Local vessel
+        context
       </p>
     </header>
     <voxstrata-viewer
@@ -96,7 +97,7 @@
       vars="cells.state,lenvatinib"
       budget="768"
       trees="A,P,V"
-      wtrees="1"
+      wtrees="0"
       vop="0.45"
       clip="on"
       slice="z:10000"
@@ -112,7 +113,8 @@
         viewer.setAttribute("vars", "lenvatinib");
         viewer.setAttribute("vectors", "flux.lenvatinib");
         viewer.setAttribute("arrows", "1");
-        viewer.setAttribute("mode", "cutaway");
+        viewer.setAttribute("mode", "volume");
+        viewer.setAttribute("wtrees", "1");
         viewer.setAttribute("time", "7200");
         document.getElementById("context").textContent =
           "500 µm vascular transport · Fixed perfusion · Arterial and portal plasma inputs";

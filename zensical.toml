@@ -38,6 +38,7 @@ nav = [
     { "Lobule demo" = "demo.md" },
     { "HCC demo" = "hcc-demo.md" },
     { "Vessel-tree HCC" = "hcc-tree.md" },
+    { "Daily PK and 50 µm HCC" = "hcc-pk-tree.md" },
   ] },
   { "Methods" = [
     { "Overview" = "methods/index.md" },
