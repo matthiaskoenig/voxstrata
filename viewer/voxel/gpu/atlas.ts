@@ -13,8 +13,9 @@ export const ABSENT = 0xfffffffe
 /** The levels a table holds at most (the uniform's array). */
 export const MAX_LEVELS = 12
 /**
- * The atlas's staging buffers, a brick each (never more than its slots): the bricks a frame can
- * upload while the GPU copies those of the frames before.
+ * The atlas's staging buffers at most, a brick each (never more than its slots): the bricks a
+ * frame can upload while the GPU copies those of the frames before. They are made as bricks need
+ * them, not with the atlas: 32 at once took 33 to 53 ms of the engine's start.
  */
 export const STAGING_BRICKS = 32
 /**
@@ -155,8 +156,10 @@ export class Atlas {
     string,
     { table: PageTable; level: number; brick: [number, number, number] }
   >()
-  /** Every staging buffer, mapped or on its way back from the GPU. */
+  /** Every staging buffer made, mapped or on its way back from the GPU. */
   readonly #staging: GPUBuffer[] = []
+  /** The staging buffers the atlas makes at most. */
+  readonly #stagingMost: number
   /** The staging buffers mapped in the page, free for a brick. */
   readonly #free: GPUBuffer[] = []
   /** The bricks put since the last flush: their staging buffers and their slots' origins. */
@@ -168,16 +171,22 @@ export class Atlas {
     this.texture = texture
     this.axes = axes
     this.#slots = new SlotAllocator(axes[0] * axes[1] * axes[2])
-    for (let i = 0; i < Math.min(STAGING_BRICKS, this.#slots.slots); i++) {
-      const buffer = device.createBuffer({
-        label: `voxel atlas staging ${String(i)}`,
-        size: BRICK_BYTES,
-        usage: GPUBufferUsage.MAP_WRITE | GPUBufferUsage.COPY_SRC,
-        mappedAtCreation: true,
-      })
-      this.#staging.push(buffer)
-      this.#free.push(buffer)
-    }
+    this.#stagingMost = Math.min(STAGING_BRICKS, this.#slots.slots)
+  }
+
+  /** A staging buffer mapped in the page: a free one, else a new one while fewer are made. */
+  #stagingBuffer(): GPUBuffer | undefined {
+    const free = this.#free.at(-1)
+    if (free || this.#destroyed || this.#staging.length >= this.#stagingMost) return free
+    const buffer = this.device.createBuffer({
+      label: `voxel atlas staging ${String(this.#staging.length)}`,
+      size: BRICK_BYTES,
+      usage: GPUBufferUsage.MAP_WRITE | GPUBufferUsage.COPY_SRC,
+      mappedAtCreation: true,
+    })
+    this.#staging.push(buffer)
+    this.#free.push(buffer)
+    return buffer
   }
 
   /**
@@ -255,7 +264,7 @@ export class Atlas {
     if (data.length !== BRICK ** 3) {
       throw new Error(`a brick of ${String(data.length)} values, not 64^3`)
     }
-    const buffer = this.#free.at(-1)
+    const buffer = this.#stagingBuffer()
     if (!buffer) return 'staging'
     const id = Atlas.id(table, level, brick)
     const { slot, evicted } = this.#slots.acquire(id, frame)

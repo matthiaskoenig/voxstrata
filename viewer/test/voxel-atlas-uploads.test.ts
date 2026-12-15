@@ -154,6 +154,25 @@ describe("the atlas's uploads", () => {
     expect(submits).toHaveLength(1)
   })
 
+  test('the_staging_buffers_are_made_as_bricks_need_them', async () => {
+    const { device, staging, mapping } = fakeDevice()
+    // making 32 mapped buffers at once took 33 to 53 ms of the engine's start (hu-gpu)
+    const atlas = await Atlas.create(device, 4 * 1024 ** 2)
+    expect(staging).toHaveLength(0)
+    const table = new PageTable(device, 't', [{ dims: [256, 64, 64] }], [0, 0, 0], 1)
+    expect(atlas.upload(table, 0, [0, 0, 0], brick(1), 1)).toBe('put')
+    expect(staging).toHaveLength(1)
+    expect(atlas.upload(table, 0, [1, 0, 0], brick(2), 1)).toBe('put')
+    expect(staging).toHaveLength(2)
+    atlas.flush()
+    for (const m of mapping) m.done()
+    await settle()
+    // the two back from the GPU serve the next bricks: none made
+    expect(atlas.upload(table, 0, [2, 0, 0], brick(3), 2)).toBe('put')
+    expect(atlas.upload(table, 0, [3, 0, 0], brick(4), 2)).toBe('put')
+    expect(staging).toHaveLength(2)
+  })
+
   test('the_bricks_of_a_frame_go_in_one_submit', async () => {
     const { device, submits } = fakeDevice()
     const atlas = await Atlas.create(device, 4 * 1024 ** 2)
@@ -169,14 +188,14 @@ describe("the atlas's uploads", () => {
     const { device, staging, mapping, submits } = fakeDevice()
     // 2 slots: 2 staging buffers at most (never more than the atlas holds)
     const atlas = await Atlas.create(device, 2 * 1024 ** 2)
-    expect(staging).toHaveLength(2)
     const table = new PageTable(device, 't', [{ dims: [192, 64, 64] }], [0, 0, 0], 1)
     expect(atlas.upload(table, 0, [0, 0, 0], brick(1), 1)).toBe('put')
     expect(atlas.upload(table, 0, [1, 0, 0], brick(2), 1)).toBe('put')
     atlas.flush()
-    // both staging buffers wait for the GPU's copies: the next brick waits, and the bricks
-    // resident keep their slots
+    // both staging buffers wait for the GPU's copies: the next brick waits (no third buffer
+    // made), and the bricks resident keep their slots
     expect(atlas.upload(table, 0, [2, 0, 0], brick(3), 2)).toBe('staging')
+    expect(staging).toHaveLength(2)
     expect(table.get(0, [2, 0, 0])).toBe(NOT_RESIDENT)
     expect(atlas.has(table, 0, [0, 0, 0]) && atlas.has(table, 0, [1, 0, 0])).toBe(true)
     // one comes back: the brick goes, in place of the least recently drawn
