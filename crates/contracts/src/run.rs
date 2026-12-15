@@ -159,7 +159,7 @@ impl Scene {
             }
             MeshSource::Vessels(spec) => spec.path = file_name(&spec.path),
             MeshSource::Voxels(spec) => spec.path = file_name(&spec.path),
-            MeshSource::Lobules(_) => {}
+            MeshSource::Lobules(_) | MeshSource::Avascular { .. } => {}
         }
         for map in &mut scene.maps {
             map.path = file_name(&map.path);

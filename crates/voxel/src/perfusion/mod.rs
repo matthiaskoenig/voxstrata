@@ -115,6 +115,25 @@ impl VolumeSource {
 }
 
 impl PerfusionSolution {
+    /// No pressure gradient or flow. The CPU sweep uses the equal pressures only for ordering.
+    pub(crate) fn stationary(voxels: usize) -> Self {
+        Self {
+            tissue_pa: vec![0.0; voxels].into(),
+            node_pa: vec![],
+            face_flux: Default::default(),
+            edge_flow: vec![],
+            held_flow: vec![],
+            root_flow: vec![],
+            terminal_flow: vec![],
+            iterations: 0,
+            residual: 0.0,
+            imbalance: 0.0,
+            imbalance_tolerance: 0.0,
+            volume_source: None,
+            well_links: None,
+        }
+    }
+
     /// The flows of the well `w` of `problem` (the problem solved), from its node into each of its
     /// voxels: the voxels in their order (their positions in the whole grid) and the flows
     /// `g (p_node - p_voxel)` of their links ([`crate::Wells::for_each_link`]).

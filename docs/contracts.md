@@ -6,8 +6,8 @@ and `study/1` (`schemas/scene-1.schema.json`, `schemas/polygons-1.schema.json` a
 `schemas/study-1.schema.json`), and writes `result/4` (`schemas/result-4.schema.json`) and
 `summary.json` (`schemas/summary.schema.json`) of a run of the finite elements, and `result/5`
 (`schemas/result-5.schema.json`, its images' descriptions `schemas/image-info.schema.json`) and
-`voxel-summary/3` (`schemas/voxel-summary-3.schema.json`) of a run of the voxel engine (a scene of
-`mesh.format` `voxels`). slideviz writes `scene/1` and `polygons/1` against a copy of the schema,
+`voxel-summary/3` (`schemas/voxel-summary-3.schema.json`) of a run of the voxel engine (including scenes of
+`mesh.format` `voxels` and `avascular`). slideviz writes `scene/1` and `polygons/1` against a copy of the schema,
 which its tests validate the files against. Unknown keys are errors in all of them. Readers
 outside this repository take the schemas, their types and golden stores from npm
 ([The packages](#the-packages)).
@@ -46,9 +46,9 @@ the tissue.
 | Key | Meaning |
 | --- | --- |
 | `version` | exactly `scene/1` |
-| `dimension` | 2 or 3; the solvers take triangles in 2D and tetrahedra in 3D. A scene of dimension 3 takes a `gmsh`, `lobules`, `vessels` or `voxels` mesh (not `polygons`) and no `maps`; `voxels` is 3D only |
+| `dimension` | 2 or 3; the solvers take triangles in 2D and tetrahedra in 3D. A scene of dimension 3 takes a `gmsh`, `lobules`, `vessels`, `avascular` or `voxels` mesh and no `maps`. Both `avascular` and `voxels` require 3D |
 | `units.length` | `um`, the only unit of the mesh coordinates |
-| `mesh` | where the mesh comes from, by `format`: `gmsh`, `polygons`, `lobules` or `vessels`, or the voxel grid of the voxel engine, `voxels`; see below |
+| `mesh` | where the mesh comes from, by `format`: `gmsh`, `polygons`, `lobules` or `vessels`, or a regular voxel grid, `voxels` or `avascular`; see below |
 | `maps` | raster maps over the tissue (optional), see below |
 | `slide` | optional `{name, um_per_px}`: the slide whose um frame the scene uses, see below |
 
@@ -217,6 +217,26 @@ pressures and its inflow concentrations; `vessel_wall`, the lateral surface of t
 `interior_um` more than 64 times the smallest size the field asks for: the first leaves faces the
 mesher cannot tag, the second a background grid it cannot adapt down from.
 
+**`avascular`** defines a 3D tissue box in a constant bath. The following mesh gives a
+30 x 30 x 30 grid of cubic voxels. All 27,000 voxels contain tissue.
+
+```json
+{
+  "format": "avascular",
+  "bounds_um": [[0, 0, 0], [3000, 3000, 3000]],
+  "voxel_um": 100
+}
+```
+
+The same grid rules apply as for `voxels` below. Each field needs one boundary such as
+`"boundaries": [{"tag": "bath", "dirichlet": 0.000004}]`. The concentration in mM is
+held on all six exterior faces, half a voxel from the adjacent centres. Every voxel
+starts at the field's `initial` concentration. The bath affects the tissue through diffusion
+from the first transport step. Omit `perfusion`, `bile` and `voxel.inflow` and keep
+`advection` false. The existing `blood` field phase, volume link and totals keys refer to
+extracellular fluid in this geometry. The field porosity stays fixed as cell states evolve.
+The run skips the pressure solve and writes no pressure or velocity images.
+
 **`voxels`**: the vascular trees of a liver over a regular grid of cubic voxels, which the voxel
 engine runs (`voxstrata run` sends a study of such a scene to it; the finite elements and
 `voxstrata mesh` refuse it). The source is a vessel set as for `vessels`. Each voxel is tissue
@@ -322,7 +342,7 @@ solvers.
 | `time` | `end` (s), `dt` (s, the first step if adaptive), `adaptive` (default false), `outputs` (s, required: at least one time, strictly increasing, the first >= 0 and the last equal to `end`; output index 0 is the state at the first time, the initial state when it is 0) |
 | `mesh` | `refinements`: the number of uniform refinements of the scene's mesh (default 0) |
 | `result` | optional: `raster` `{um_per_px, origin_um, levels}` also writes the fields as the raster pyramid of [`result/4`](#result4): `um_per_px` > 0 and finite, `origin_um` (finite, default the lower corner of the mesh's bounding box), `levels` >= 1; 2D only (an error with a 3D scene) |
-| `voxel` | optional, a scene of `mesh.format` `voxels` only (the finite elements refuse it): the options of the voxel engine, see [The voxel engine](#the-voxel-engine) |
+| `voxel` | optional for `voxels` and `avascular`, required to run `lobules` on the voxel engine: the options of the voxel engine, see [The voxel engine](#the-voxel-engine) |
 | `solver` | `linear_rtol`: the relative tolerance of the linear solves of the transport, in (0, 1), default 1e-10 (the residual of each solve reduced by it; with fixed steps the time integration has no error estimate to derive it from, so the study sets it; `-ksp_rtol` in `petsc_options` overrides it); `petsc_options`: a PETSc options string of the field's solvers, written **without** the field's prefix, which the solver adds, for example `-ksp_type cg -pc_type jacobi` or `-ts_bdf_order 1`. An option here which no solver of any field reads ends the run at the first output after the start time, where the fields have taken their first steps, and is named, so a name which carries the prefix already, a misspelt name, a name of another field and an option of a solver these options did not build cannot pass unnoticed. The one string is given to every field, and an option any field reads has reached the study. The options after `--` on the command line do carry the prefix, and override these |
 
 ### Coefficients
@@ -396,7 +416,7 @@ terminal pressures, which already give the liver's flows.
 
 ### The voxel engine
 
-A study of a `voxels` scene, or a study with a `voxel` section, runs on the voxel engine, on one
+A study of a `voxels` or `avascular` scene, or a study with a `voxel` section, runs on the voxel engine, on one
 process without PETSc ([Usage](usage.md), `contracts::runs_on_voxels`); a study of a `lobules`
 scene runs there with a `voxel` section ([Lobules on the voxel
 engine](#lobules-on-the-voxel-engine)). Before it reads the vessel set or touches the outputs of
@@ -447,6 +467,7 @@ The options of the engine, `voxel`, all optional:
 | --- | --- |
 | `voxel_um` | the edge in um of the voxels of a `lobules` scene's grid, finite and > 0: required with a lobules scene, refused with a voxels scene, which sets it in `mesh.voxel_um` |
 | `precision` | the precision of the states and kernels on a GPU, `single` (default) or `double`; the CPU, the reference, always computes in double, and the sums of amounts and balances are double on both |
+| `initial_states` | optional list of spherical starts for dimensionless SBML states, one per id. See [Spatial cell starts](#spatial-cell-starts) |
 | `inflow` | the inflow concentration of a field at an inflow tag over time, `[{"tag", "field", "points"}]`: at most one table per tag and field, the field one of the study's, `points` `[time s, concentration mM]` pairs, at least one, the times finite, >= 0 and strictly increasing, the concentrations finite and >= 0; piecewise linear between the points, constant before the first and after the last. Without a table the field's constant `dirichlet` boundary on the tag gives it |
 | `images` | the images of the result written at each output time and the level each is written from, `[{"images", "times", "level"}]`: `images` a list of at least one of the run's images (a field id, `mri` where `mri` is given, `ct` where `ct` is, `cells.<state>` with `cells`, the state one the cells store; absent, every image), `times` at least one output time, each one of `time.outputs`, strictly increasing (absent, every output time), `level` the finest level written (default 0, at most the coarsest level of the grid). Image `i` at output time `t` is written from the least `level` of the entries that hold both to the coarsest level; no entry holds them, it is not written at `t` (NaN, its ranges `null`). `mri` and `ct` from at most `mri.level`. Empty (default): every image at every output time from level 0 |
 | `curve_dt` | the step in s of the time courses of the totals (amounts, inflow, outflow), finite and > 0, default 1 and with `cells` their `split_step`, giving at most a million curve times over `time.end` (the end among them; the error names the least step); with `cells` a whole multiple of `cells.split_step` (to 1e-9 relative), else curve times would cut the split steps and the cells run more often; the transport stops at each, the step before it shortened to it |
@@ -501,11 +522,34 @@ linked species of the model sits in the compartment of its field's phase, `cells
 is closed by one of its links, its first of the blood phase, else its first
 ([Cells](methods/voxel/cells.md#coupling-strang-splitting)), on the CPU and on a CUDA device alike.
 The voxel engine integrates the cells by Rodas3 and writes their totals (their amounts per species
-and each closing field's amount in them, the `totals` of [result/5](#result5)) and its species
-states per voxel at every output time (the images `cells.<state>`); the model's other outputs do not
-come. So `cells.solver` where it is `engine` and a non-empty `cells.outputs` are not run, as are
+and each closing field's amount in them, the `totals` of [result/5](#result5)). Images
+`cells.<state>` hold stored species concentrations and dimensionless rate-rule parameter
+values at each output time. Only species contribute to amount totals. Assignment-rule
+outputs are unavailable. So `cells.solver` where it is `engine` and a non-empty `cells.outputs` are not run, as are
 `result.raster` and the finite elements' `solver` and `mesh` options: a run lists those its study
 names in one line on stderr.
+
+### Spatial cell starts
+
+Use `voxel.initial_states` to replace the initial values of selected SBML parameters
+governed by rate rules. Each parameter must declare `units="dimensionless"`. The engine
+evaluates the model's initial assignments first, then applies these overrides once
+before the initial output. It does not recompute other initial values from the overrides.
+All entries use physical x, y, z coordinates in um. A voxel gets `inside` when its centre
+lies inside or on the sphere and `outside` otherwise. Values and coordinates must be
+finite and the radius positive.
+
+```json
+{
+  "initial_states": [
+    {"id": "fraction", "center_um": [1500, 1500, 1500], "radius_um": 500,
+     "inside": 0.2, "outside": 0.0}
+  ]
+}
+```
+
+Spatial starts and avascular scenes require the CPU. The default `--device auto` selects
+the CPU for either, and an explicit `--device cuda` is refused.
 
 ### Lobules on the voxel engine
 
@@ -1098,9 +1142,10 @@ finer than that, and at every level where `voxel.images` does not write the imag
 chunk is stored, the values read NaN and the range is `null`. Without `voxel.images` every image
 has every level at every output time.
 
-After the study's fields, with cells, an image `cells.<state>` per species state the cells store,
-in the order of the model's states: the state's concentration in its compartment at every output
-time (mM in the model's units, NaN in a voxel without a cell: a held one, no tissue), each coarse
+After the study's fields, the engine writes `cells.<state>` for each stored species and
+dimensionless rate-rule parameter, in model order. Parameter images contain the state value
+at each output, averaged over finite values at coarser levels. Species images contain the
+concentration in the corresponding compartment at every output time (mM in the model's units, NaN in a voxel without a cell: a held one, no tissue), each coarse
 level weighted by the compartment's volume in the voxels (the hepatocytes `(1 - porosity -
 bile.fraction) * tissue_fraction`, the blood `porosity * tissue_fraction`, the voxel's bile
 `cells.volumes.bile` `bile.fraction * tissue_fraction`; plain for a compartment of a fixed size,

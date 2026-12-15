@@ -788,3 +788,157 @@ fn a_field_linked_in_no_law_balances_with_the_cells_exchange() {
     assert_eq!(summary.transport[0].residual, worst);
     assert!(worst > 0.0, "a residual computed, not one of nothing");
 }
+
+/// A dimensionless rate-rule parameter decays in every voxel. The sphere includes the six
+/// face neighbours of the centre but excludes the edge and corner neighbours.
+fn avascular_study(dir: &Path) -> Value {
+    let model = r#"<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+<model id="decay">
+<listOfCompartments>
+    <compartment id="Vb" size="1" constant="true"/>
+    <compartment id="Vc" size="1" constant="true"/>
+</listOfCompartments>
+<listOfSpecies>
+    <species id="S" compartment="Vb" initialConcentration="0" hasOnlySubstanceUnits="false"
+             boundaryCondition="false" constant="false"/>
+</listOfSpecies>
+<listOfParameters>
+    <parameter id="f" value="0.7" units="dimensionless" constant="false"/>
+    <parameter id="remaining" units="dimensionless" constant="false"/>
+</listOfParameters>
+<listOfRules>
+    <rateRule variable="f"><math xmlns="http://www.w3.org/1998/Math/MathML">
+        <apply><minus/><ci>f</ci></apply>
+    </math></rateRule>
+    <assignmentRule variable="remaining"><math xmlns="http://www.w3.org/1998/Math/MathML">
+        <apply><minus/><cn>1</cn><ci>f</ci></apply>
+    </math></assignmentRule>
+</listOfRules>
+</model></sbml>"#;
+    std::fs::write(dir.join("model.xml"), model).unwrap();
+    let scene = json!({
+        "version":"scene/1", "dimension":3,"units":{"length":"um"},
+        "mesh":{"format":"avascular","bounds_um":[[-3,0,6],[3,6,12]],"voxel_um":2}
+    });
+    std::fs::write(dir.join("scene.json"), scene.to_string()).unwrap();
+    json!({
+        "version":"study/1", "scene":"scene.json",
+        "fields":[{"id":"ged","diffusion":1,"porosity":0.2,
+            "boundaries":[{"tag":"bath","dirichlet":1}]}],
+        "cells":{"model":"model.xml","time_unit_s":1,"split_step":1,
+            "species":[{"species":"S","field":"ged"}],"volumes":{"blood":"Vb","cells":"Vc"},
+            "parameters":[]},
+        "time":{"dt":0.5,"end":2,"outputs":[0,1,2]},
+        "voxel":{"initial_states":[{"id":"f","center_um":[0,3,9],"radius_um":2,
+            "inside":0.5,"outside":0}]}
+    })
+}
+
+#[test]
+fn avascular_profiles_and_diffusion_use_all_tissue_voxels() {
+    let dir = dir("avascular");
+    let path = dir.join("study.json");
+    let study = avascular_study(&dir);
+    std::fs::write(&path, study.to_string()).unwrap();
+    let out = dir.join("run");
+    let mut previous = None;
+    for threads in [1, 3] {
+        let summary = run(
+            &path,
+            &out,
+            &RunOptions::new(DeviceChoice::Cpu, Some(threads)),
+        )
+        .unwrap();
+        assert_eq!(summary.grid.dims, [3; 3]);
+        assert_eq!(summary.phases.perfusion, 0.0);
+        assert!(summary.perfusion.held.is_empty());
+        assert_eq!(summary.transport[0].courant, 0.0);
+        assert!(worst_residual(&out) < 1e-12);
+        let fields = images(&out);
+        assert_eq!(fields[0].0, "cells.f");
+        assert_eq!(fields[0].1.len(), 3 * 27);
+        assert_eq!(fields[1].0, "ged");
+        for (t, values) in fields[0].1.as_chunks::<27>().0.iter().enumerate() {
+            for (v, &value) in values.iter().enumerate() {
+                if [4, 10, 12, 13, 14, 16, 22].contains(&v) {
+                    assert!((f64::from(value) - 0.5 * (-(t as f64)).exp()).abs() < 1e-6);
+                } else {
+                    assert_eq!(value, 0.0);
+                }
+            }
+        }
+        let drug = &fields[1].1;
+        assert!(drug[..27].iter().all(|&x| x == 0.0));
+        assert!(drug[27..].iter().all(|&x| x > 0.0 && x < 1.0));
+        assert!(drug[27] > drug[27 + 13]);
+        assert_eq!(drug[27], drug[27 + 26]);
+        if let Some(first) = previous {
+            assert_eq!(first, fields);
+        }
+        previous = Some(fields);
+    }
+}
+
+#[test]
+fn avascular_bath_is_half_a_cell_from_each_exterior_centre() {
+    let dir = dir("avascular-bath");
+    let mut study = avascular_study(&dir);
+    let scene = json!({
+        "version":"scene/1", "dimension":3,"units":{"length":"um"},
+        "mesh":{"format":"avascular","bounds_um":[[0,0,0],[1,1,1]],"voxel_um":1}
+    });
+    std::fs::write(dir.join("scene.json"), scene.to_string()).unwrap();
+    study["cells"] = Value::Null;
+    study["voxel"] = Value::Null;
+    study["time"] = json!({"dt":1,"end":1,"outputs":[0,1]});
+    let path = dir.join("study.json");
+    std::fs::write(&path, study.to_string()).unwrap();
+    let out = dir.join("run");
+    run(&path, &out, &RunOptions::new(DeviceChoice::Cpu, Some(1))).unwrap();
+    // Six faces with D dt / h^2 = 1 and distance h/2. Backward Euler gives 12/(1+12).
+    assert_eq!(images(&out)[0].1, vec![0.0, 12.0 / 13.0]);
+}
+
+#[test]
+fn avascular_bad_inputs_are_refused_before_the_run() {
+    let dir = dir("avascular-errors");
+    let study = avascular_study(&dir);
+    let path = dir.join("study.json");
+    std::fs::write(&path, study.to_string()).unwrap();
+    let err = run(
+        &path,
+        &dir.join("run"),
+        &RunOptions::new(DeviceChoice::Cuda, Some(1)),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("require the CPU"), "{err}");
+    let profile = &study["voxel"]["initial_states"][0];
+    for (key, value, reason) in [
+        ("/voxel/initial_states", json!([profile, profile]), "unique"),
+        ("/voxel/initial_states/0/id", json!("S"), "rate rule"),
+        ("/voxel/initial_states/0/id", json!("unknown"), "rate rule"),
+        (
+            "/voxel/initial_states/0/id",
+            json!("remaining"),
+            "rate rule",
+        ),
+        ("/voxel/initial_states/0/radius_um", json!(0), "radius_um"),
+        ("/fields/0/boundaries/0/tag", json!("artery"), "bath"),
+        ("/fields/0/boundaries", json!([]), "bath"),
+        ("/fields/0/boundaries/0/dirichlet", json!(-1), "nonnegative"),
+    ] {
+        let mut bad = study.clone();
+        *bad.pointer_mut(key).unwrap() = value;
+        std::fs::write(&path, bad.to_string()).unwrap();
+        let err = run(
+            &path,
+            &dir.join("run"),
+            &RunOptions::new(DeviceChoice::Cpu, Some(1)),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains(reason), "{key}: {err}");
+    }
+}

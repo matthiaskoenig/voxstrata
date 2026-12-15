@@ -156,10 +156,11 @@ Files <field id>_<index>.vtu, cells_<index>.vtu, pressure.vtu and velocity.vtu o
 in DIR are removed first for enabled formats, result.zarr whole. Disabling a format preserves
 its existing files. With both formats disabled only summary.json is written.
 
-A study whose scene has mesh.format voxels, or which has a voxel section, runs on the voxel
+A study with mesh.format voxels or avascular, or with a voxel section, runs on the voxel
 engine, on one process, without PETSc (no PETSc options, --no-vtu or --no-zarr), on the device
-of --device (auto: a CUDA device where one opens, else the CPU). So does a lobule study (a scene
-of mesh.format lobules) of the finite elements with --engine voxel --voxel-um UM, mapped to
+of --device (auto: a CUDA device where one opens, else the CPU). Avascular scenes and spatial
+starts (voxel.initial_states) run on the CPU only. A lobule study (mesh.format lobules) of
+the finite elements runs on the voxel engine with --engine voxel --voxel-um UM, mapped to
 voxels of UM um: the differences of the mapping from the finite elements' run (an anisotropic
 perfusion made isotropic, the mesh, the cell and the linear solvers, the model's outputs) are
 printed first. It writes in DIR:
@@ -182,8 +183,8 @@ printed first. It writes in DIR:
                           lies in, its attribute tags their names), for lobules zonation; at the
                           output times and from the levels voxel.images chooses (default every
                           output time from level 0) the images fields/<field> (mM), with cells
-                          fields/cells.<state> (each species state of the cells, mM in its
-                          compartment), with mri fields/mri (the signal, its level mri_level of
+                          fields/cells.<state> (stored species in mM or dimensionless rate-rule
+                          parameters), with mri fields/mri (the signal, its level mri_level of
                           the root attributes the MRI volume) and with ct fields/ct (HU); the
                           vessel pieces (the blood's trees, then with bile B's) with their flow
                           and per field their lumen's concentration (NaN in the other phase's
@@ -453,16 +454,24 @@ fn voxel_command(args: &RunArgs, map_at: Option<f64>) -> ExitCode {
                 Some(contracts::VoxelWellLinks::Bins) => " (well links from the bins)",
                 None => "",
             };
-            println!(
-                "perfusion: {} iterations{}, residual {:.3e}, imbalance {:.3e} (tolerance \
-                 {:.3e}); {device} in {precision} precision, {threads} thread{}",
-                p.iterations,
-                way(p.well_links),
-                p.residual,
-                p.imbalance,
-                p.imbalance_tolerance,
-                if threads == 1 { "" } else { "s" }
-            );
+            let avascular = p.terminals.is_none() && p.held.is_empty();
+            if avascular {
+                println!(
+                    "avascular diffusion, {device} in {precision} precision, {threads} thread{}",
+                    if threads == 1 { "" } else { "s" }
+                );
+            } else {
+                println!(
+                    "perfusion: {} iterations{}, residual {:.3e}, imbalance {:.3e} (tolerance \
+                     {:.3e}); {device} in {precision} precision, {threads} thread{}",
+                    p.iterations,
+                    way(p.well_links),
+                    p.residual,
+                    p.imbalance,
+                    p.imbalance_tolerance,
+                    if threads == 1 { "" } else { "s" }
+                );
+            }
             if let Some(b) = &p.bile {
                 println!(
                     "bile: {} iterations{}, residual {:.3e}, imbalance {:.3e} (tolerance \
@@ -508,7 +517,11 @@ fn voxel_command(args: &RunArgs, map_at: Option<f64>) -> ExitCode {
                     "transport of {} ({}, {coupling}, {} lane{}): {} steps of {:.3e} s, sweep \
                      depth {}{order}{}{passes}",
                     b.fields.join(", "),
-                    spelled(serde_json::json!(b.phase)),
+                    if avascular {
+                        "extracellular fluid".into()
+                    } else {
+                        spelled(serde_json::json!(b.phase))
+                    },
                     b.lanes,
                     if b.lanes == 1 { "" } else { "s" },
                     b.steps,

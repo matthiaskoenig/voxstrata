@@ -617,6 +617,50 @@
       ],
       "type": "object"
     },
+    "InitialState": {
+      "additionalProperties": false,
+      "description": "A spherical initial profile of a dimensionless parameter governed by an SBML rate rule.\nValues replace the model start once, after its initial assignments, before the first output.",
+      "properties": {
+        "center_um": {
+          "description": "Centre in physical x, y, z coordinates in um.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "id": {
+          "description": "SBML parameter id.",
+          "type": "string"
+        },
+        "inside": {
+          "description": "Value where the voxel centre lies inside or on the sphere.",
+          "format": "double",
+          "type": "number"
+        },
+        "outside": {
+          "description": "Value in the rest of the tissue.",
+          "format": "double",
+          "type": "number"
+        },
+        "radius_um": {
+          "description": "Radius in um.",
+          "exclusiveMinimum": 0,
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "center_um",
+        "radius_um",
+        "inside",
+        "outside"
+      ],
+      "type": "object"
+    },
     "MeshOptions": {
       "additionalProperties": false,
       "properties": {
@@ -1216,6 +1260,13 @@
           "description": "Inflow concentrations over time, at most one per tag and field.",
           "items": {
             "$ref": "#/$defs/Inflow"
+          },
+          "type": "array"
+        },
+        "initial_states": {
+          "description": "Spatial starts for dimensionless cell states, at most one per id.",
+          "items": {
+            "$ref": "#/$defs/InitialState"
           },
           "type": "array"
         },

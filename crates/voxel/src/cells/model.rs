@@ -220,6 +220,8 @@ pub struct ModelInfo {
 /// A parameter of an SBML model as its file declares it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParameterInfo {
+    /// SBML units, where explicitly declared.
+    pub units: Option<String>,
     /// Its `name`, where it has one.
     pub name: Option<String>,
     /// Its `value`, where it has one.
@@ -295,6 +297,7 @@ impl ModelInfo {
         let parameters = (list("listOfParameters"))
             .filter_map(|p| {
                 let info = ParameterInfo {
+                    units: attribute(p, "units"),
                     name: attribute(p, "name"),
                     value: p.attribute("value").and_then(|v| v.parse().ok()),
                 };
@@ -351,6 +354,38 @@ fn references(element: roxmltree::Node) -> Vec<String> {
 }
 
 impl CellModel {
+    /// Whether a stored state is an explicitly dimensionless SBML parameter.
+    pub(crate) fn dimensionless(&self, k: usize) -> bool {
+        !self.species[k]
+            && self
+                .info
+                .parameters
+                .get(&self.source.state_ids[k])
+                .is_some_and(|p| p.units.as_deref() == Some("dimensionless"))
+    }
+
+    /// Resolve profile ids against the stored states, before any device or output setup.
+    pub(crate) fn profiles<'a>(
+        &self,
+        starts: &'a [contracts::InitialState],
+    ) -> Result<Vec<(usize, &'a contracts::InitialState)>, VoxelError> {
+        starts
+            .iter()
+            .map(|start| {
+                let matches = |&k: &usize| {
+                    self.source.state_ids[k] == start.id && self.dimensionless(k)
+                };
+                let Some(j) = self.stored.iter().position(matches) else {
+                    return Err(refused(format!(
+                        "voxel.initial_states: '{}' must be a dimensionless parameter with a rate rule",
+                        start.id
+                    )));
+                };
+                Ok((j, start))
+            })
+            .collect()
+    }
+
     /// The cell model of `spec`, its SBML model relative to `study_dir`, its links to the fields
     /// `fields` of the study (each link's phase its field's): the CUDA source of the model with
     /// the point parameters `[volumes.blood, volumes.cells, volumes.bile (where given), the fixed

@@ -66,6 +66,8 @@ impl StudyKeys {
 /// How the blood of a run meets its tissue, which the descriptions of its properties tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Geometry {
+    /// A box of tissue immersed in a bath, with no flow.
+    Avascular,
     /// A voxels scene whose trees are simulated: the vessel pieces carved and joined to the
     /// tissue by the wells of their terminals.
     Trees,
@@ -263,11 +265,20 @@ fn constant(coefficient: &Coefficient) -> Option<f64> {
 pub fn field_info(field: &FieldSpec, run: &RunContext) -> ImageInfo {
     let (study, keys) = (run.study, run.keys);
     let id = field.id.as_str();
-    let phase = phase_name(field.phase);
+    let bath = run.geometry == Geometry::Avascular;
+    let phase = if bath {
+        "extracellular fluid"
+    } else {
+        phase_name(field.phase)
+    };
     let at = keys.field(id);
     let (place, carrier, share) = match field.phase {
         Phase::Blood => (
-            "the blood of the tissue's sinusoids",
+            if bath {
+                "the extracellular fluid"
+            } else {
+                "the blood of the tissue's sinusoids"
+            },
             "the blood's perfusion",
             constant(&field.porosity).map(|phi| {
                 let what = "a field fills all its tissue, the porosity 1";
@@ -310,6 +321,11 @@ pub fn field_info(field: &FieldSpec, run: &RunContext) -> ImageInfo {
          diffusion, backward Euler, solved by the conjugate gradient \
          (docs/methods/voxel/transport.md)."
     );
+    if bath {
+        method = "Finite-volume diffusion with a constant bath at the six outer faces, \
+            half a voxel from the adjacent centres. Backward Euler with conjugate gradients."
+            .into();
+    }
     let mut inputs = Vec::new();
     if field.advection {
         inputs.push(input(
@@ -330,7 +346,9 @@ pub fn field_info(field: &FieldSpec, run: &RunContext) -> ImageInfo {
             continue;
         };
         let tag = &boundary.tag;
-        let role = if inflows.iter().any(|i| &i.tag == tag) {
+        let role = if bath {
+            "the concentration held on all six outer faces"
+        } else if inflows.iter().any(|i| &i.tag == tag) {
             "the concentration held at the inflow, which voxel.inflow's table at the tag \
              replaces: the transport takes the table"
         } else {
@@ -402,6 +420,26 @@ pub fn cell_state_info(
     coupling: &CellsSpec,
     keys: &StudyKeys,
 ) -> ImageInfo {
+    if let Some(parameter) = model.parameters.get(state) {
+        return ImageInfo {
+            long_name: parameter.name.clone().unwrap_or_else(|| state.to_string()),
+            units: String::new(),
+            kind: ImageKind::CellState,
+            description: format!("Dimensionless rate-rule state {state} per tissue voxel."),
+            derivation: Derivation {
+                method: "SBML initial value with any voxel.initial_states override, then \
+                         Rodas3 integration coupled to transport by operator splitting."
+                    .into(),
+                inputs: coupling
+                    .species
+                    .iter()
+                    .map(|link| input(&link.field, None, &link.species))
+                    .collect(),
+                parameters: vec![of_study("split step", coupling.split_step, "s")],
+                level: None,
+            },
+        };
+    }
     let species = model.species.get(state);
     let name = species.and_then(|s| s.name.as_deref());
     let compartment = species.map_or("", |s| s.compartment.as_str());
@@ -782,12 +820,13 @@ fn bile_parameters(bile: &Bile, keys: &StudyKeys) -> Vec<Parameter> {
 pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelError> {
     let refused =
         |why: &str| VoxelError::Store(format!("the property '{name}' has no description: {why}"));
-    let perfusion = (run.study.perfusion.as_ref()).ok_or_else(|| refused("no perfusion"))?;
+    let perfusion = run.study.perfusion.as_ref();
     let of_bile = || (run.study.bile.as_ref()).ok_or_else(|| refused("the study has no bile"));
     let geometry = run.geometry;
     let beads = geometry == Geometry::Beads;
     let fraction = |what: &str, description: String| {
         let method = match geometry {
+            Geometry::Avascular => "Every voxel contains tissue and has no vessel lumen.",
             Geometry::Beads => {
                 "The beads mode carves no lumen: every voxel is tissue, its lumen \
                  fraction 0 and its tissue fraction 1 \
@@ -820,7 +859,7 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
             derivation: Derivation {
                 method: method.into(),
                 inputs: Vec::new(),
-                parameters: (!beads)
+                parameters: (!beads && geometry != Geometry::Avascular)
                     .then(|| Parameter {
                         name: "samples per voxel".into(),
                         value: 64.0,
@@ -836,7 +875,7 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
     let held = match geometry {
         Geometry::Beads => " and in a voxel a bead holds",
         Geometry::Lobules => " and in a voxel a vein holds",
-        Geometry::Trees => "",
+        Geometry::Trees | Geometry::Avascular => "",
     };
     let velocity = |phase: Phase, axis: &str| {
         let of = phase_name(phase);
@@ -869,9 +908,10 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
     let rtol = run.perfusion_rtol;
     let unknowns = match geometry {
         Geometry::Trees => "the voxels and the nodes",
-        Geometry::Beads | Geometry::Lobules => "the voxels",
+        Geometry::Beads | Geometry::Lobules | Geometry::Avascular => "the voxels",
     };
     let carried = match geometry {
+        Geometry::Avascular => String::new(),
         Geometry::Beads => {
             "held at the pressures of the beads at the terminals of A, P and V (held_tag)"
                 .to_string()
@@ -910,7 +950,10 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
                     None,
                     "the share of each voxel the blood flows through",
                 )],
-                parameters: blood_parameters(perfusion, &run.blood_roots),
+                parameters: blood_parameters(
+                    perfusion.ok_or_else(|| refused("no perfusion"))?,
+                    &run.blood_roots,
+                ),
                 level: None,
             },
         },
@@ -948,6 +991,7 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
         "lumen_fraction" => fraction(
             "Lumen fraction",
             match geometry {
+                Geometry::Avascular => "The vessel lumen fraction is zero throughout the tissue.",
                 Geometry::Beads => {
                     "The share of each voxel the lumen of the vessels fills: \
                      none, the beads mode carves no lumen."

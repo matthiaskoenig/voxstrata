@@ -122,11 +122,11 @@ pub fn check_cell_species(options: &VoxelOptions, model: &CellModel) -> Result<(
     Ok(())
 }
 
-/// The images of the species states the cells of `model` store: the name `cells.<state>`, the
+/// Images of stored species and dimensionless parameters: the name `cells.<state>`, the
 /// place among the stored states and the weight of the coarse levels.
 fn cell_images(model: &CellModel) -> Vec<(String, usize, ImageWeight)> {
     (model.stored.iter().enumerate())
-        .filter(|&(_, &k)| model.species[k])
+        .filter(|&(_, &k)| model.species[k] || model.dimensionless(k))
         .map(|(j, &k)| {
             let weight = match model.compartment[k] {
                 CellCompartment::Blood => ImageWeight::Blood,
@@ -141,7 +141,7 @@ fn cell_images(model: &CellModel) -> Vec<(String, usize, ImageWeight)> {
 
 /// The names of the images of a run's store besides the fields' with the options `options` and
 /// the cell model `model`, in order, as [`Observation::images`] gives them: `cells.<state>` per
-/// species state the cells store, then `mri` and `ct` where the study has them.
+/// stored species or dimensionless parameter, then `mri` and `ct` where the study has them.
 pub fn image_names(options: &VoxelOptions, model: Option<&CellModel>) -> Vec<String> {
     let cells = model.into_iter().flat_map(cell_images);
     (cells.map(|(name, _, _)| name))
@@ -633,7 +633,7 @@ impl Observation {
     }
 
     /// The names of the images of the store besides the fields', in order: `cells.<state>` per
-    /// species state the cells store, then `mri` and `ct` where the study has them.
+    /// stored species or dimensionless parameter, then `mri` and `ct` where the study has them.
     pub fn images(&self) -> Vec<String> {
         let cells = self.cells.iter().flat_map(|c| c.images.iter());
         (cells.map(|(name, _, _)| name.clone()))
