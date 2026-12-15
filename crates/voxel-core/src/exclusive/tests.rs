@@ -301,3 +301,29 @@ fn masked_ellipsoid_keeps_the_central_tissue_component() {
     assert_eq!(partial.patches[2].state, Sensitive);
     assert_eq!(partial.patches[3].state, Resistant);
 }
+
+#[test]
+#[cfg(feature = "parallel")]
+fn parallel_proposals_preserve_each_event_and_lineage() {
+    let mut options = options();
+    options.center_um = [64., 64., 2.];
+    options.semiaxes_um = [61., 53., 6.];
+    options.resistant_fraction = 0.3;
+    let new = || Scheduler::new([128, 128, 4], 1., vec![true; 65536], &options, [0.; 3]).unwrap();
+    let mut reference = new();
+    let mut parallel = new();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap();
+    for _ in 0..6 {
+        let increments = |i: usize| [4., 0.1 + 0.01 * (i % 13) as f64, 0.15, 3., 0.2, 1.3];
+        reference.finish_tick_with(increments).unwrap();
+        pool.install(|| parallel.finish_tick_parallel(increments))
+            .unwrap();
+        assert_eq!(reference.patches, parallel.patches);
+        assert_eq!(reference.events, parallel.events);
+        assert_eq!(reference.next_id, parallel.next_id);
+    }
+    assert!(reference.events.iter().any(|e| e.source != e.target));
+}

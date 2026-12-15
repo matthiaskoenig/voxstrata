@@ -56,6 +56,19 @@ fn response_samples_global_field_without_changing_it() {
     assert_eq!(summary["grid"]["min_um"], json!([46000., 46000., 6000.]));
     assert_eq!(summary["voxel_volume_um3"], 125000000.);
     assert_eq!(summary["ticks"], 2);
+    let phases = &summary["phases_s"];
+    let sum: f64 = [
+        "setup",
+        "midpoint_sampling",
+        "sbml_with_transfers",
+        "scheduler_with_events",
+        "output",
+    ]
+    .iter()
+    .map(|name| phases[name].as_f64().unwrap())
+    .sum();
+    assert!(sum <= phases["total"].as_f64().unwrap() + 1e-9);
+    assert_eq!(phases["total"], summary["elapsed_s"]);
     assert_eq!(fs::read(&source).unwrap(), before);
     for i in 0..3 {
         let frame = out.join(format!("exclusive/{i}"));

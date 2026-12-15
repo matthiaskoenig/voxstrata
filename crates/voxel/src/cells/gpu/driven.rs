@@ -93,7 +93,8 @@ impl DrivenGpu {
         exposure: &[f64],
         t: f64,
         end: f64,
-    ) -> Result<Vec<Vec<f64>>, VoxelError> {
+        next: &mut [Vec<f64>],
+    ) -> Result<(), VoxelError> {
         let stream = self.device.stream();
         let n = self.grid.len();
         let labels: Vec<f64> = codes.par_iter().map(|&code| f64::from(code)).collect();
@@ -138,15 +139,13 @@ impl DrivenGpu {
                 counts[0] as i32,
             ));
         }
-        (0..6)
-            .map(|j| {
-                download(
-                    &self.device,
-                    &self.y,
-                    j * n..(j + 1) * n,
-                    "ROI hazard clocks",
-                )
-            })
-            .collect()
+        // Reuse two generations of host clocks. A fresh allocation for every
+        // readback would fault in several GiB of pages on the calling thread.
+        for (j, clock) in next.iter_mut().enumerate() {
+            stream
+                .memcpy_dtoh(&self.y.slice.slice(j * n..(j + 1) * n), clock)
+                .map_err(|e| cuda_error("ROI hazard clocks", e))?;
+        }
+        self.device.synchronize()
     }
 }

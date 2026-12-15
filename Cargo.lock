@@ -2585,6 +2585,7 @@ version = "0.2.0-rc.2"
 dependencies = [
  "contracts",
  "libm",
+ "rayon",
  "serde",
 ]
 

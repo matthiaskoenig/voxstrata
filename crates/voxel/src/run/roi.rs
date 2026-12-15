@@ -361,29 +361,43 @@ fn execute(
     summary["seed"] = json!(seed);
     eprintln!("ROI seed {}", summary["seed"]);
     let mut exclusive = ExclusiveRun::from_scheduler(scheduler, clocks, vec![vec![0.; n]; 6], out)?;
+    // The scheduler swaps these with its previous generation after each race.
+    let mut next = vec![vec![0.; n]; 6];
     let mut values = vec![0.; n];
     let mut index = 0;
+    let setup = started.elapsed().as_secs_f64();
+    let (mut sampling, mut sbml, mut scheduling, mut output) = (0., 0., 0., 0.);
     for tick in 0..=ticks {
         let end = tick as f64 * event.step_s;
         if tick > 0 {
             let start = (tick - 1) as f64 * event.step_s;
+            let phase = Instant::now();
             sampler.sample(&source.frame((start + end) * 0.5)?, &mut values);
-            let next = solver.step(Step {
-                model: &model,
-                grid,
-                shares,
-                tissue: &tissue,
-                exposure: &values,
-                codes: &exclusive.codes,
-                start,
-                end,
-            })?;
-            exclusive.accept(next, end)?;
+            sampling += phase.elapsed().as_secs_f64();
+            let phase = Instant::now();
+            solver.step(
+                Step {
+                    model: &model,
+                    grid,
+                    shares,
+                    tissue: &tissue,
+                    exposure: &values,
+                    codes: &exclusive.codes,
+                    start,
+                    end,
+                },
+                &mut next,
+            )?;
+            sbml += phase.elapsed().as_secs_f64();
+            let phase = Instant::now();
+            exclusive.accept(&mut next, end)?;
+            scheduling += phase.elapsed().as_secs_f64();
         }
         if times
             .get(index)
             .is_some_and(|&t| (t - end).abs() <= 1e-9 * event.step_s)
         {
+            let phase = Instant::now();
             sampler.sample(&source.frame(times[index])?, &mut values);
             let image: Vec<f32> = values
                 .par_iter()
@@ -392,6 +406,7 @@ fn execute(
                 .collect();
             writer.write_field(&spec.field, index, &image, Some(&tissue), 0)?;
             exclusive.snapshot_with_lineage(index, index == 0 || index + 1 == times.len())?;
+            output += phase.elapsed().as_secs_f64();
             index += 1;
             eprintln!(
                 "ROI {end} s, frame {index}/{} in {:.1} s",
@@ -407,8 +422,18 @@ fn execute(
     let device_peak_bytes = gpu.iter().map(CudaDevice::peak_bytes).collect::<Vec<_>>();
     summary["device_peak_bytes"] = json!(device_peak_bytes);
     summary["elapsed_s"] = json!(total);
+    // Wall times are disjoint. Output includes endpoint sampling and snapshots.
+    let phases = BTreeMap::from([
+        ("setup".into(), setup),
+        ("midpoint_sampling".into(), sampling),
+        ("sbml_with_transfers".into(), sbml),
+        ("scheduler_with_events".into(), scheduling),
+        ("output".into(), output),
+        ("total".into(), total),
+    ]);
+    summary["phases_s"] = json!(phases);
     writer.finish_with(RuntimesRecord {
-        phases: BTreeMap::from([("total".into(), total)]),
+        phases,
         batches: vec![],
         host_peak_bytes: provenance::host_peak_bytes(),
         device_peak_bytes,

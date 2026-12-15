@@ -285,6 +285,9 @@ pub struct Scheduler {
     next_id: u32,
 }
 
+// Arrival fraction, source, target and new state. Each source proposes at most once.
+type Proposal = (f64, usize, usize, State);
+
 impl Scheduler {
     pub fn new(
         dims: [usize; 3],
@@ -364,8 +367,41 @@ impl Scheduler {
         &mut self,
         increments: impl Fn(usize) -> [f64; 6],
     ) -> Result<(), &'static str> {
+        let proposals = self.propose(0, &self.patches, &increments)?;
+        self.apply(proposals)
+    }
+
+    /// The native solver can propose independently on each chunk of the
+    /// frozen lattice. Draws use global indices. Only the serial commit
+    /// chooses the winners and assigns new cell identifiers.
+    #[cfg(feature = "parallel")]
+    pub fn finish_tick_parallel(
+        &mut self,
+        increments: impl Fn(usize) -> [f64; 6] + Sync,
+    ) -> Result<(), &'static str> {
+        use rayon::prelude::*;
+        const CHUNK: usize = 16384;
+        if self.patches.len() <= CHUNK || rayon::current_num_threads() == 1 {
+            return self.finish_tick_with(increments);
+        }
+        let chunks = self
+            .patches
+            .par_chunks(CHUNK)
+            .enumerate()
+            .map(|(block, patches)| self.propose(block * CHUNK, patches, &increments))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.apply(chunks.into_iter().flatten().collect())
+    }
+
+    fn propose(
+        &self,
+        start: usize,
+        patches: &[Patch],
+        increments: &impl Fn(usize) -> [f64; 6],
+    ) -> Result<Vec<Proposal>, &'static str> {
         let mut proposals = Vec::new();
-        for (i, patch) in self.patches.iter().enumerate() {
+        for (offset, patch) in patches.iter().enumerate() {
+            let i = start + offset;
             let state = patch.state;
             if matches!(state, Liver | Vacant) {
                 continue;
@@ -414,6 +450,10 @@ impl Scheduler {
             };
             proposals.push((fraction, i, target, to));
         }
+        Ok(proposals)
+    }
+
+    fn apply(&mut self, mut proposals: Vec<Proposal>) -> Result<(), &'static str> {
         proposals.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         for (fraction, source, target, to) in proposals {
             let time = (self.tick as f64 + fraction) * self.step_s;

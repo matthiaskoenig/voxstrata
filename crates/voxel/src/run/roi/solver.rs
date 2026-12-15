@@ -22,7 +22,7 @@ pub(super) struct Step<'a> {
 }
 
 impl Solver {
-    pub fn step(&mut self, step: Step<'_>) -> Result<Vec<Vec<f64>>, VoxelError> {
+    pub fn step(&mut self, step: Step<'_>, next: &mut [Vec<f64>]) -> Result<(), VoxelError> {
         let Step {
             model,
             grid,
@@ -34,7 +34,7 @@ impl Solver {
             end,
         } = step;
         match self {
-            Self::Cuda(gpu) => gpu.step(model, codes, exposure, start, end),
+            Self::Cuda(gpu) => gpu.step(model, codes, exposure, start, end, next),
             Self::Cpu { integrator, state } => {
                 let volume = grid.voxel_volume_um3();
                 let span = (end - start) / model.time_unit_s;
@@ -78,9 +78,10 @@ impl Solver {
                         Ok(())
                     },
                 )?;
-                Ok((0..6)
-                    .map(|j| state.par_iter().map(|row| row[j]).collect())
-                    .collect())
+                for (j, clock) in next.iter_mut().enumerate() {
+                    state.par_iter().map(|row| row[j]).collect_into_vec(clock);
+                }
+                Ok(())
             }
         }
     }
@@ -125,20 +126,24 @@ mod tests {
         let mut h = 0.;
         let mut concentration = 4e-6;
         let mut register = 0.;
+        let mut clocks = vec![vec![0.]; 6];
         for (tick, code) in [1u8, 2, 3].into_iter().enumerate() {
             let start = tick as f64 * 3600.;
             let end = start + 3600.;
-            let clocks = solver
-                .step(Step {
-                    model: &model,
-                    grid,
-                    shares,
-                    tissue: &tissue,
-                    exposure: &[4e-6],
-                    codes: &[code],
-                    start,
-                    end,
-                })
+            solver
+                .step(
+                    Step {
+                        model: &model,
+                        grid,
+                        shares,
+                        tissue: &tissue,
+                        exposure: &[4e-6],
+                        codes: &[code],
+                        start,
+                        end,
+                    },
+                    &mut clocks,
+                )
                 .unwrap();
             let result = couple(
                 &model,

@@ -122,23 +122,23 @@ impl ExclusiveRun {
     }
 
     pub(super) fn advance(&mut self, cells: &mut Cells, end: f64) -> Result<(), VoxelError> {
-        self.accept(cells.stored()?, end)?;
+        self.accept(&mut cells.stored()?, end)?;
         if !self.scheduler.events.is_empty() {
             self.update(cells)?;
         }
         Ok(())
     }
 
-    pub(super) fn accept(&mut self, next: Vec<Vec<f64>>, end: f64) -> Result<(), VoxelError> {
+    pub(super) fn accept(&mut self, next: &mut Vec<Vec<f64>>, end: f64) -> Result<(), VoxelError> {
         let expected = (self.scheduler.tick + 1) as f64 * self.scheduler.step_s;
         if (end - expected).abs() > 1e-9 * self.scheduler.step_s {
             return Err(invalid("unaligned native event clock"));
         }
         self.scheduler.events.clear();
         self.scheduler
-            .finish_tick_with(|i| self.clocks.map(|k| next[k][i] - self.previous[k][i]))
+            .finish_tick_parallel(|i| self.clocks.map(|k| next[k][i] - self.previous[k][i]))
             .map_err(invalid)?;
-        self.previous = next;
+        std::mem::swap(&mut self.previous, next);
         for event in &self.scheduler.events {
             self.codes[event.target] = event.to;
             serde_json::to_writer(&mut self.events, event).map_err(store)?;

@@ -6,7 +6,11 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+parallel = ["dep:rayon"]
+
 [dependencies]
+rayon = { workspace = true, optional = true }
 contracts = { path = "../contracts" }
 serde = { version = "1", features = ["derive"] }
 libm.workspace = true
