@@ -2144,6 +2144,43 @@ fn reserved_tag_names_are_refused() {
     }
 }
 
+/// A tag names a node of a store (`mesh/tags/<tag>` of `result/4`, a bit of `tags/` of
+/// `result/5`, a total `<field>.inflow.<tag>`): a tag holding `/` is refused where it is given, in
+/// the four tags of a lobules scene and in a polygon, naming the key.
+#[test]
+fn a_tag_holding_a_slash_is_refused_where_it_is_given() {
+    assert!(
+        contracts::check_tag_name("field/cut")
+            .unwrap_err()
+            .contains("'/'")
+    );
+    let read = |name: &str| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(data(name)).unwrap()).unwrap()
+    };
+    for (key, pointer) in [
+        ("outer_tag", "/mesh/outer_tag"),
+        ("area_tag", "/mesh/area_tag"),
+        ("centre.tag", "/mesh/centre/tag"),
+        ("corner.tag", "/mesh/corner/tag"),
+    ] {
+        let mut s = read("scene-lobules.json");
+        *s.pointer_mut(pointer).unwrap() = serde_json::json!("a/b");
+        let e = Scene::from_value(s, &data("scene-lobules.json"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains(key) && e.contains("'a/b'") && e.contains("'/'"),
+            "{e}"
+        );
+    }
+    let mut p = read("polygons-minimal.geojson");
+    p["features"][0]["properties"]["tag"] = serde_json::json!("a/b");
+    let e = Polygons::from_value(p, &data("polygons-minimal.geojson"))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("'a/b'") && e.contains("'/'"), "{e}");
+}
+
 /// `solver.linear_rtol`: 1e-10 by default, a number in (0, 1) otherwise; 0 and 1 are refused,
 /// naming the key. The default is not written back.
 #[test]

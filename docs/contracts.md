@@ -146,6 +146,9 @@ lengths in um.
 
 The tags (`outer_tag`, `area_tag`, `centre.tag`, `corner.tag`) and `zonation.map` have no
 defaults; the four tags must differ and `zonation.map` must not be the id of an entry of `maps`.
+A tag, here and in `polygons/1`, is not empty, holds no `/` (it names a node of a store: the
+tags of `result/4`'s mesh, a bit of the image `tags/` of `result/5`, the totals through it) and
+is none of the labels PETSc and voxstrata create on a mesh (`contracts::RESERVED_TAGS`).
 The veins must not touch even in the worst displacement: `centre.radius_um + corner.radius_um`
 and `2 corner.radius_um` are both below `(1 - 2 jitter) lobule_radius_um / 2`. The size field of
 the mesh is `wall_um` up to `2 wall_um` from the vein walls (the centre and corner tags), linear
