@@ -242,6 +242,15 @@ attributes, so a voxel may carry several tags at once.
   ([Geometry](geometry.md#lobules)).
 - **The trees** have no tags, and their store has no `tags/` and no `tags` in its root.
 
+Each tag has its kind, the root's `tag_kinds` (a list as long as `tags`, in its order), which says
+what its voxels are and so how a viewer outlines them. A **boundary** tag marks the voxels on one
+side of a boundary of the field, the boundary lying where the field ends, between a voxel with a
+value and one without: a lobule's walls (the voxels of its veins, which hold no value of the field)
+and its outer cut (the layer of tissue on the cut, beside voxels of no tissue). A viewer draws it
+there, once, where the finite elements tag their facets, not on the side of the outer cut's layer
+towards the tissue. A **region** tag marks a set of voxels whose border is its outline: a bead, its
+voxels with values on every side.
+
 At most 16 tags fit (`contracts::MAX_TAGS`): the levels are of `uint8` for up to 8 tags, a byte per
 voxel, and of `uint16` for more. A run of the engine writes at most 8: it builds the bits of a voxel
 in a byte and refuses a run of more tags (`the run's tags [...] take more than the 8 bits of a

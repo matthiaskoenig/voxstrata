@@ -9,7 +9,7 @@ use std::sync::mpsc::channel;
 use std::time::Duration;
 
 use contracts::{
-    GridMeta, ImageInfo, ImageKind, RESULT_VOXEL_CONTRACT, VoxelOptions, VoxelResultMeta,
+    GridMeta, ImageInfo, ImageKind, RESULT_VOXEL_CONTRACT, TagKind, VoxelOptions, VoxelResultMeta,
 };
 use rayon::ThreadPoolBuilder;
 use serde_json::{Value, json};
@@ -65,6 +65,7 @@ fn meta(grid: &Grid, times: &[f64], fields: &[&str], properties: &[&str]) -> Vox
         fields: fields.iter().map(|s| s.to_string()).collect(),
         properties: properties.iter().map(|s| s.to_string()).collect(),
         tags: Vec::new(),
+        tag_kinds: Vec::new(),
         mri_level: None,
         provenance: None,
     }
@@ -1082,8 +1083,16 @@ fn the_store_does_not_depend_on_the_writer_threads() {
         files
     });
     assert!(stores[0].len() > 10, "{} files", stores[0].len());
-    // The beads' tags (A_terminal, P_terminal, V_terminal) among them, a byte per voxel.
+    // The beads' tags (A_terminal, P_terminal, V_terminal) among them, a byte per voxel, each a
+    // region of voxels (a bead), not a boundary of the field.
     assert!(stores[0].contains_key("tags/0/zarr.json"), "no image tags/");
+    let root: Value = serde_json::from_slice(&stores[0]["zarr.json"]).unwrap();
+    let meta = &root["attributes"]["voxstrata"];
+    assert_eq!(
+        meta["tags"],
+        json!(["A_terminal", "P_terminal", "V_terminal"])
+    );
+    assert_eq!(meta["tag_kinds"], json!(["region", "region", "region"]));
     assert_eq!(
         stores[0].keys().collect::<Vec<_>>(),
         stores[1].keys().collect::<Vec<_>>()
@@ -1216,6 +1225,7 @@ fn tags_info() -> ImageInfo {
 fn tagged(grid: &Grid, tags: &[&str]) -> VoxelResultMeta {
     VoxelResultMeta {
         tags: tags.iter().map(|t| t.to_string()).collect(),
+        tag_kinds: vec![TagKind::Region; tags.len()],
         ..meta(grid, &[0.0], &[], &[])
     }
 }

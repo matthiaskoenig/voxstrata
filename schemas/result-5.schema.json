@@ -602,6 +602,21 @@
       ],
       "type": "object"
     },
+    "TagKind": {
+      "description": "What the voxels of a tag of the image `tags/` are, which says how a viewer outlines it.",
+      "oneOf": [
+        {
+          "const": "boundary",
+          "description": "The voxels on one side of a boundary of the field, as a lobule's walls (the voxels of its\nveins) and its outer cut (the layer of tissue on the cut) are: the boundary lies where\nthe field ends, between a voxel with a value and one without, as the finite elements tag\nits facets.",
+          "type": "string"
+        },
+        {
+          "const": "region",
+          "description": "A region of voxels, as a bead is: its border is the border of its set.",
+          "type": "string"
+        }
+      ]
+    },
     "VoxelDevice": {
       "description": "The device a voxel run ran on.",
       "oneOf": [
@@ -724,6 +739,14 @@
         }
       ],
       "description": "What the run was made of and on: the record of the run. Absent (`None`) where the writer\nkeeps no record."
+    },
+    "tag_kinds": {
+      "description": "The kind of each tag of [`Self::tags`], in its order: a boundary of the field or a region\nof voxels ([`TagKind`]). Empty (absent from the JSON) for a store without tags.",
+      "items": {
+        "$ref": "#/$defs/TagKind"
+      },
+      "maxItems": 16,
+      "type": "array"
     },
     "tags": {
       "description": "The names of the tags of the image `tags/`, at most 16 ([`MAX_TAGS`]): bit `k` of a\nvoxel's value is the tag `tags[k]`. Empty (absent from the JSON) for a store without the\nimage.",

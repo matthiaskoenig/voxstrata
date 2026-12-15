@@ -63,6 +63,11 @@ pub struct VoxelResultMeta {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = MAX_TAGS), extend("uniqueItems" = true))]
     pub tags: Vec<String>,
+    /// The kind of each tag of [`Self::tags`], in its order: a boundary of the field or a region
+    /// of voxels ([`TagKind`]). Empty (absent from the JSON) for a store without tags.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = MAX_TAGS))]
+    pub tag_kinds: Vec<TagKind>,
     /// The level of the image `fields/mri` that is the MRI volume (its voxel `2^m` voxels of the
     /// grid on a side), one of the grid's levels ([`crate::level_dims`]); `None` (`null`) without
     /// the image.
@@ -80,6 +85,7 @@ impl VoxelResultMeta {
     /// holding `/` (a name is a node of the store), no field named as an array of the vessel
     /// pieces (`start`, `end`, `radius`, `tree`, `flow`), beside which `vessels/<field>` holds
     /// its lumen concentrations, the names of the tags alike and at most [`MAX_TAGS`] of them,
+    /// a kind each (`tag_kinds`),
     /// an `mri_level` exactly beside the image `mri`, at most the
     /// coarsest level of the grid, and in a record (`provenance`) input files named by file names
     /// ([`is_file_name`]), each with a SHA-256 of 64 lowercase hex digits and, where it is
@@ -149,6 +155,13 @@ impl VoxelResultMeta {
         if self.tags.len() > MAX_TAGS {
             return Err(invalid(format!(
                 "tags: {} tags, at most {MAX_TAGS} (a bit each of the image tags/)",
+                self.tags.len()
+            )));
+        }
+        if self.tag_kinds.len() != self.tags.len() {
+            return Err(invalid(format!(
+                "tag_kinds: {} kinds for {} tags, a kind each in the order of tags",
+                self.tag_kinds.len(),
                 self.tags.len()
             )));
         }
@@ -502,6 +515,19 @@ pub struct DeviceRecord {
     pub uuid: Option<String>,
 }
 
+/// What the voxels of a tag of the image `tags/` are, which says how a viewer outlines it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TagKind {
+    /// The voxels on one side of a boundary of the field, as a lobule's walls (the voxels of its
+    /// veins) and its outer cut (the layer of tissue on the cut) are: the boundary lies where
+    /// the field ends, between a voxel with a value and one without, as the finite elements tag
+    /// its facets.
+    Boundary,
+    /// A region of voxels, as a bead is: its border is the border of its set.
+    Region,
+}
+
 /// What an image of the store shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -602,6 +628,7 @@ mod tests {
             properties: vec!["pressure".into(), "tissue_fraction".into()],
             provenance: None,
             tags: Vec::new(),
+            tag_kinds: Vec::new(),
             mri_level: None,
         }
     }

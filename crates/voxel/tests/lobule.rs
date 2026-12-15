@@ -815,6 +815,11 @@ fn a_lobule_store_has_its_walls_and_outer_cut_as_tags() {
         meta["tags"],
         json!([spec.corner.tag, spec.centre.tag, spec.outer_tag])
     );
+    // each a boundary of the field, where the finite elements draw its facets
+    assert_eq!(
+        meta["tag_kinds"],
+        json!(["boundary", "boundary", "boundary"])
+    );
     assert!(!store.join("properties/held_tag").exists());
     let names: Vec<&str> = (meta["properties"].as_array().unwrap().iter())
         .map(|p| p.as_str().unwrap())

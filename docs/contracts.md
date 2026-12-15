@@ -1155,7 +1155,10 @@ box, x y z; `voxel_um`; `dims`, the voxels along x, y and z), the output `times`
 along `t` of every field), the names of the images of `fields` and `properties`, in order, `tags`,
 the names of the tags of the image `tags/` (bit `k` of a voxel the tag `tags[k]`; at most 16
 (`contracts::MAX_TAGS`), each unique, not empty and without `/`; the key is absent for a store
-without the image; a run of the engine writes at most 8, the bits of a byte, and refuses more), and
+without the image; a run of the engine writes at most 8, the bits of a byte, and refuses more),
+`tag_kinds`, the kind of each tag in the order of `tags`, `boundary` (the voxels on one side of a
+boundary of the field, outlined where the field ends: a lobule's walls and outer cut) or `region` (a
+set of voxels outlined on its border: a bead); as long as `tags` (`TagKind`), absent with it, and
 `mri_level`, the level of the image `mri` that is the MRI volume (`voxel.mri.level`; given exactly
 with the image, `null` without it; at most the grid's coarsest level), and `provenance`, the record
 of the run (`Provenance`; the key is absent where the writer keeps none). Units: length um, time s,

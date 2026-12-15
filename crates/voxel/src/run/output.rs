@@ -407,6 +407,7 @@ mod tests {
             fields: vec!["c".into()],
             properties: vec!["p".into()],
             tags: Vec::new(),
+            tag_kinds: Vec::new(),
             mri_level: None,
             provenance: None,
         };
