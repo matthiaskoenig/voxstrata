@@ -25,8 +25,7 @@ import { allTimesNote, logRange, resolveRange, round3, scaleNote, scaleOf } from
 import type { Scale } from './session'
 import { pinKey, type Pin, type Point } from './pins'
 import { isAbort } from './frames'
-import { COURSE_MS } from './panel'
-import { throttle } from './throttle'
+import type { Throttled } from './throttle'
 import type { CoursePoint, PanelModel } from './types'
 
 /** What the panels of a voxel store share. */
@@ -49,10 +48,15 @@ export interface VoxelPanelContext {
   /** The variables of the store's panels which have a time course: one course load reads them. */
   courseKeys(): string[]
   /**
-   * The panels have shown their first picture: the courses are read from then on (as the totals
-   * are), so that their reads do not hold up the first picture's bricks.
+   * The engine has drawn its first picture: the courses are read from then on, so that their
+   * reads do not hold up its bricks.
    */
   pictured: Readonly<Ref<boolean>>
+  /**
+   * The throttle of the panels' courses as they grow (`throttleGroup` of COURSE_MS): the lines of
+   * all panels shown together, so that the plot is drawn once an interval, not once a panel.
+   */
+  courseTicks: (fn: () => void) => Throttled
 }
 
 /** A pinned point as a 3D point, um: a 2D store's at z 0. */
@@ -311,7 +315,7 @@ function panelState(key: string, ctx: VoxelPanelContext) {
     if (!same) courses.value = next
     courseProgress.value = coursing && done < w ? [done, w] : undefined
   }
-  const publishSoon = throttle(publishCourses, COURSE_MS)
+  const publishSoon = ctx.courseTicks(publishCourses)
 
   function loadCourses(): void {
     coursing?.abort()

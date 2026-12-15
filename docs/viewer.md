@@ -227,8 +227,10 @@ of the points are read from the store as the probe's values are, a brick per tim
 brick of the points, none kept. Four times are read at once for all panels together, the times
 nearest the one shown first whichever panel they are of, so that every lane fills around the time
 shown before any lane's far times; the plot says "Loading 1 of 3 times" while they arrive,
-counting a time once every lane has it. They are read once the panels have drawn their first
-picture, as the totals are, so that their reads do not hold up its bricks. A course load (the points pinned, over every variable
+counting a time once every lane has it. They are read once the engine has drawn its first
+picture, so that their reads do not hold up its bricks (the totals wait until the picture is
+whole), and the lines of all panels grow together, at most ten times a second, so that the plot
+is drawn once for them all. A course load (the points pinned, over every variable
 shown with a time course) has a budget of 2048 chunk reads (`COURSE_READS`): all points at one
 level, the finest written at every written time whose reads (the times written, times the
 distinct bricks of the points at that level, summed over the variables) fit the budget, else the

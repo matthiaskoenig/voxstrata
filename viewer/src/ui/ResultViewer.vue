@@ -71,7 +71,7 @@ import { totalsUpTo } from './totals'
 import MeshView from './MeshView.vue'
 import MeshView3d from './MeshView3d.vue'
 import { OrbitLink } from './orbit-link'
-import type { Panel } from './panel'
+import { COURSE_MS, type Panel } from './panel'
 import {
   addPin,
   formatPins,
@@ -93,7 +93,7 @@ import ProbeReadout from './ProbeReadout.vue'
 import { useSession } from './session'
 import { animationFrames, usePlayback } from './shell-playback'
 import SliceBar from './SliceBar.vue'
-import { throttle } from './throttle'
+import { throttle, throttleGroup } from './throttle'
 import TimeBar from './TimeBar.vue'
 import TimeCourse from './TimeCourse.vue'
 import ToolBar from './ToolBar.vue'
@@ -604,11 +604,6 @@ const voxelShell = voxelSource
       }),
     })
   : undefined
-/**
- * The panels have shown a picture: the first is drawn (set below, once the status says so). A
- * voxel store's totals and courses are read from then on.
- */
-const pictured = ref(false)
 const voxelContext = voxelSource &&
   voxelShell && {
     source: voxelSource,
@@ -620,7 +615,8 @@ const voxelContext = voxelSource &&
     probe: hoverPoint,
     pins: points,
     courseKeys: () => panels.value.filter((p) => !isSteadyKey(p.key)).map((p) => p.key),
-    pictured,
+    pictured: voxelShell.firstPicture,
+    courseTicks: throttleGroup(COURSE_MS),
   }
 
 /** What the points lie on: the mesh, or the grid of a voxel store. */
@@ -1180,6 +1176,8 @@ function follow<T>(
   onBeforeUnmount(() => controller?.abort())
 }
 
+/** The panels have shown a picture: the first is drawn. */
+const pictured = ref(false)
 watch(
   () => status.value.drawn,
   (drawn) => {

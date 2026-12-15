@@ -17,6 +17,8 @@ import { openVoxelSource } from '../src/source/voxel'
 import type { VoxelSource } from '../src/source/types'
 import type { Point } from '../src/ui/pins'
 import { createVoxelPanel } from '../src/ui/voxel-panel'
+import { COURSE_MS } from '../src/ui/panel'
+import { throttleGroup } from '../src/ui/throttle'
 import { workers, type Held, type Read } from './decode-workers'
 
 /** The value of every voxel: exact in float32 for its small integers. */
@@ -92,6 +94,7 @@ function panelOf(source: VoxelSource, t: Ref<number>, probe: Ref<Point | undefin
     pins: ref([]),
     courseKeys: () => [],
     pictured: ref(true),
+    courseTicks: throttleGroup(COURSE_MS),
   })
 }
 

@@ -13,6 +13,8 @@ import { openVoxelSource } from '../src/source/voxel'
 import type { Pin, Point } from '../src/ui/pins'
 import type { PanelModel } from '../src/ui/types'
 import { createVoxelPanel } from '../src/ui/voxel-panel'
+import { COURSE_MS } from '../src/ui/panel'
+import { throttleGroup } from '../src/ui/throttle'
 import { workers, type Held, type Read } from './decode-workers'
 import {
   DEFAULT_BUDGET,
@@ -656,6 +658,7 @@ describe('the panel of a voxel store', () => {
         pins: ref([]),
         courseKeys: () => [],
         pictured: ref(true),
+        courseTicks: throttleGroup(COURSE_MS),
       })
       expect(panel.rangeMode).toBe('all')
       expect(panel.log).toBe(false)
@@ -702,6 +705,7 @@ describe('the panel of a voxel store', () => {
         pins: ref([{ n: 1, um: [125, 35, 45] }]),
         courseKeys: () => ['field:ged'],
         pictured: ref(true),
+        courseTicks: throttleGroup(COURSE_MS),
       })
       const line = () => panel.courses['1@125,35,45']?.map((p) => p.value)
       // voxel (12, 3, 4) of level 0
@@ -786,6 +790,7 @@ describe('the time courses of a voxel panel', () => {
       pins: pinned,
       courseKeys: () => ['field:ged'],
       pictured,
+      courseTicks: throttleGroup(COURSE_MS),
     })
     const close = async (): Promise<void> => {
       panel.dispose()

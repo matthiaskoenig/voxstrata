@@ -123,6 +123,11 @@ export interface VoxelShell {
   onFrame(fn: () => void): () => void
   /** The sample of the values of variable `key`, once its coarsest bricks arrived. */
   sample(key: string): ValueSample | undefined
+  /**
+   * The engine has drawn its first picture (a frame with a brick, done on the GPU, as the gate's
+   * `voxel:first-picture`): what is read beside the bricks (the courses) waits for it.
+   */
+  firstPicture: Readonly<Ref<boolean>>
   /** What went wrong: the engine did not start, a frame failed, bricks failed, the GPU was lost. */
   trouble: Readonly<Ref<string>>
   /** What the engine says of its budget, where the GPU holds less than asked for. */
@@ -190,6 +195,7 @@ export function useVoxelShell(
   const reported = ref('')
   const trouble = computed(() => failure.value || reported.value)
   const note = ref('')
+  const firstPicture = ref(false)
   /** What each panel says of its picture, by its id: a new record only where it changed. */
   const sentences = shallowRef<ReadonlyMap<number, readonly string[]>>(new Map())
   const box = gridBox(source.meta)
@@ -438,6 +444,7 @@ export function useVoxelShell(
         : ''
     reported.value = said
     note.value = errorSentence(e.budgetNote)
+    if (!firstPicture.value && s.firstPicture !== undefined) firstPicture.value = true
     // what the panels say of their pictures: read off the engine (it counts as it draws)
     const told = new Map<number, readonly string[]>()
     let changed = false
@@ -564,6 +571,7 @@ export function useVoxelShell(
       return () => frameListeners.delete(fn)
     },
     sample,
+    firstPicture,
     trouble,
     note,
     sentencesOf: (p) => sentences.value.get(idOf(p)) ?? [],
