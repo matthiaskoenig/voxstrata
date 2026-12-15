@@ -36,6 +36,64 @@ pub struct InitialState {
     pub outside: f64,
 }
 
+/// A read-only local signal. An occupancy is a physical fraction of a fixed
+/// reference volume. It never declares a new material or storage volume.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Neighborhood {
+    /// Dimensionless SBML occupancy state in [0, 1], governed by a rate rule.
+    pub occupancy: String,
+    /// Independent dimensionless SBML input receiving the mean over supported neighbours.
+    pub target: String,
+    /// Optional input receiving the share of the full stencil that has support.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support_target: Option<String>,
+    pub operator: NeighborhoodOperator,
+    /// Centre-to-centre distance limit for radius_mean only, in um.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("exclusiveMinimum" = 0))]
+    pub radius_um: Option<f64>,
+    /// Contacts excluded in both directions for face_contact only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked_faces: Vec<BlockedFace>,
+}
+
+impl Neighborhood {
+    /// In point-parameter order, mean then optional support.
+    pub fn targets(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.target).chain(&self.support_target)
+    }
+}
+
+/// Neighbourhoods exclude the focal voxel and all positions outside the box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NeighborhoodOperator {
+    /// Mean weighted by open area of the six touching faces.
+    FaceContact,
+    /// Mean weighted by physical volume of voxel centres within radius_um.
+    RadiusMean,
+}
+
+/// A face shared by two voxels of an avascular grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BlockedFace {
+    /// Zero-based x, y, z indices of the voxel on the lower side.
+    pub voxel: [usize; 3],
+    /// Positive axis from that voxel to the other.
+    pub axis: FaceAxis,
+}
+
+/// The normal of a positive grid face.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum FaceAxis {
+    X,
+    Y,
+    Z,
+}
+
 /// How the terminals of the vessel trees meet the tissue of a voxel grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -355,6 +413,9 @@ pub const DEFAULT_CURVE_DT: f64 = 1.0;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VoxelOptions {
+    /// Read-only signals evaluated between synchronized cell steps on an avascular grid.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub neighborhoods: Vec<Neighborhood>,
     /// Avascular fields whose diffusive flux density is written along x, y and z.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fluxes: Vec<String>,
@@ -647,6 +708,44 @@ impl VoxelOptions {
         time: &TimeSpec,
         cells: Option<&CellsSpec>,
     ) -> Result<(), ContractError> {
+        let mut targets = HashSet::new();
+        for (i, n) in self.neighborhoods.iter().enumerate() {
+            let at = format!("voxel.neighborhoods[{i}]");
+            let Some(cells) = cells else {
+                return Err(invalid(format!("{at} requires cells")));
+            };
+            if n.occupancy.is_empty() {
+                return Err(invalid(format!("{at}.occupancy must name an SBML state")));
+            }
+            for id in n.targets() {
+                if id.is_empty()
+                    || !targets.insert(id)
+                    || cells.parameters.iter().any(|p| p.id == *id)
+                {
+                    return Err(invalid(format!(
+                        "{at}: '{id}' must be a unique input distinct from cells.parameters"
+                    )));
+                }
+            }
+            match n.operator {
+                NeighborhoodOperator::FaceContact if n.radius_um.is_some() => {
+                    return Err(invalid(format!("{at}: face_contact takes no radius_um")));
+                }
+                NeighborhoodOperator::RadiusMean => {
+                    if !n.radius_um.is_some_and(|r| r.is_finite() && r > 0.0) {
+                        return Err(invalid(format!(
+                            "{at}: radius_mean requires finite radius_um > 0"
+                        )));
+                    }
+                    if !n.blocked_faces.is_empty() {
+                        return Err(invalid(format!(
+                            "{at}: radius_mean cannot use blocked_faces"
+                        )));
+                    }
+                }
+                _ => {}
+            }
+        }
         let mut ids = HashSet::new();
         for (i, id) in self.fluxes.iter().enumerate() {
             if !fields.iter().any(|f| f.id == *id) || !ids.insert(id) {
@@ -1087,6 +1186,16 @@ pub fn check_voxels(study: &Study, scene: &Scene) -> Result<(), ContractError> {
     {
         return Err(invalid("voxel.fluxes requires an avascular scene".into()));
     }
+    if !matches!(scene.mesh, MeshSource::Avascular { .. })
+        && study
+            .voxel
+            .as_ref()
+            .is_some_and(|v| !v.neighborhoods.is_empty())
+    {
+        return Err(invalid(
+            "voxel.neighborhoods requires an avascular scene".into(),
+        ));
+    }
     match &scene.mesh {
         MeshSource::Voxels(spec) => check_voxel_grid(study, spec)?,
         MeshSource::Avascular {
@@ -1107,12 +1216,28 @@ pub fn check_voxels(study: &Study, scene: &Scene) -> Result<(), ContractError> {
                         "avascular tissue takes mesh.voxel_um and constant bath boundaries".into(),
                     ));
                 }
-                check_observation_grid(
-                    v,
-                    bounds_um[0],
-                    *voxel_um,
-                    grid_dims(*bounds_um, *voxel_um)?,
-                )?;
+                let dims = grid_dims(*bounds_um, *voxel_um)?;
+                for (i, n) in v.neighborhoods.iter().enumerate() {
+                    if n.radius_um.is_some_and(|r| r / voxel_um >= 128.0) {
+                        return Err(invalid(format!(
+                            "voxel.neighborhoods[{i}]: radius_um must be less than 128 voxel widths"
+                        )));
+                    }
+                    let mut faces = HashSet::new();
+                    for face in &n.blocked_faces {
+                        let axis = face.axis as usize;
+                        if face.voxel.iter().zip(dims).any(|(&j, len)| j >= len)
+                            || face.voxel[axis] >= dims[axis] - 1
+                            || !faces.insert(face)
+                        {
+                            return Err(invalid(format!(
+                                "voxel.neighborhoods[{i}].blocked_faces must name distinct \
+                                 interior faces, got {face:?}"
+                            )));
+                        }
+                    }
+                }
+                check_observation_grid(v, bounds_um[0], *voxel_um, dims)?;
             }
             check_voxel_fields(study, |what, tag| {
                 if tag == "bath" {

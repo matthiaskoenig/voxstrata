@@ -45,6 +45,7 @@ thiserror = "2"
 zarrs = { version = "0.23.14", default-features = false, features = ["filesystem", "zstd", "sharding", "crc32c"] }
 
 [dev-dependencies]
+tempfile = "3.27.0"
 # The synthetic vessel sets of `vessels::fixture` for the tests, still without the feature `mesh`:
 # a default-features dev-dependency would turn it on for the test builds.
 vessels = { path = "../vessels", default-features = false, features = ["fixture"] }

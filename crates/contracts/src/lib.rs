@@ -61,10 +61,11 @@ pub use summary::{
     schema_summary,
 };
 pub use voxel::{
-    CHUNK, CURVE_TIMES_LIMIT, CtAgent, CtProtocol, DEFAULT_CURVE_DT, DIFFUSION_RTOL_DOUBLE,
-    DIFFUSION_RTOL_SINGLE, GADOXETATE_R1_CELLS, ImageOutput, Inflow, InitialState, MriAgent,
-    MriProtocol, PERFUSION_RTOL, Precision, REGIONS_LIMIT, SINGLE_CELLS_RTOL_MIN, Shares,
-    VoxelField, VoxelOptions, VoxelRegion, VoxelSpec, VoxelTerminals, ZIEMIAN_2021_BILE_R1,
+    BlockedFace, CHUNK, CURVE_TIMES_LIMIT, CtAgent, CtProtocol, DEFAULT_CURVE_DT,
+    DIFFUSION_RTOL_DOUBLE, DIFFUSION_RTOL_SINGLE, FaceAxis, GADOXETATE_R1_CELLS, ImageOutput,
+    Inflow, InitialState, MriAgent, MriProtocol, Neighborhood, NeighborhoodOperator,
+    PERFUSION_RTOL, Precision, REGIONS_LIMIT, SINGLE_CELLS_RTOL_MIN, Shares, VoxelField,
+    VoxelOptions, VoxelRegion, VoxelSpec, VoxelTerminals, ZIEMIAN_2021_BILE_R1,
     ZIEMIAN_2021_BLOOD_R1, check_bile, check_cells_precision, check_fem, check_observation_grid,
     check_voxel_bile, check_voxel_cells, check_voxel_perfusion, check_voxels, grid_dims,
     level_dims, runs_on_voxels, voxel_field,
