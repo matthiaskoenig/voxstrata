@@ -1155,12 +1155,13 @@ box, x y z; `voxel_um`; `dims`, the voxels along x, y and z), the output `times`
 along `t` of every field), the names of the images of `fields` and `properties`, in order, `tags`,
 the names of the tags of the image `tags/` (bit `k` of a voxel the tag `tags[k]`; at most 16
 (`contracts::MAX_TAGS`), each unique, not empty and without `/`; the key is absent for a store
-without the image), and `mri_level`, the level of the image `mri` that is the MRI volume
-(`voxel.mri.level`; given exactly with the image, `null` without it; at most the grid's coarsest
-level), and `provenance`, the record of the run (`Provenance`; the key is absent where the writer
-keeps none). Units: length um, time s, pressure Pa, flow um^3/s. A store written before the rename
-to voxstrata (the old contract number, or a root with the old key and no `voxstrata`) is refused by
-the readers with the message of `contracts::PRE_VOXSTRATA_REFUSED`.
+without the image; a run of the engine writes at most 8, the bits of a byte, and refuses more), and
+`mri_level`, the level of the image `mri` that is the MRI volume (`voxel.mri.level`; given exactly
+with the image, `null` without it; at most the grid's coarsest level), and `provenance`, the record
+of the run (`Provenance`; the key is absent where the writer keeps none). Units: length um, time s,
+pressure Pa, flow um^3/s. A store written before the rename to voxstrata (the old contract number,
+or a root with the old key and no `voxstrata`) is refused by the readers with the message of
+`contracts::PRE_VOXSTRATA_REFUSED`.
 
 The record `provenance`, one object per section; `ImageInfo` describes one image:
 

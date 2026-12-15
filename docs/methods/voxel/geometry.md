@@ -312,8 +312,10 @@ walls and 1 on the central walls, as the finite elements sample the zonation map
 tissue, held by no vein) lies on the outer cut where one of its faces borders a voxel of no
 tissue held by no vein (past the outer border) or the grid's side, along x and y in 2D (the
 geometry is the same at every \(z\)) and along every axis in 3D. The store tags these voxels
-`outer_tag` beside the veins' tags ([Result store](store.md#tags)); the run's physics does not
-read them.
+`outer_tag` beside the veins' tags ([Result store](store.md#tags)): the portal walls bit 0, the
+central walls bit 1 and the outer cut bit 2 of the image `tags/`. A run writes at most 8 tags, the
+bits of a byte, and refuses more; the store would hold 16. The run's physics does not read
+them.
 
 **Veins too thin for the grid.** Every vein must hold a voxel beside the tissue, or its wall would
 hold no voxel and no blood would cross it there. A voxel edge too coarse for a vein (the portal

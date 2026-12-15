@@ -242,14 +242,16 @@ attributes, so a voxel may carry several tags at once.
   ([Geometry](geometry.md#lobules)).
 - **The trees** have no tags, and their store has no `tags/` and no `tags` in its root.
 
-At most 16 tags fit (`contracts::MAX_TAGS`): the levels are of `uint8` for up to 8 tags, a byte
-per voxel, and of `uint16` for more. The fill value is 0, no tag, so a chunk without a tag is not
-stored. The levels are those of every image, but a coarse voxel is the OR of the bits of its
-block, not a mean: a tag carried by any voxel of the block is carried by the coarse voxel, so a
-thin wall of tagged voxels stays visible at every level, at the price of outlines that thicken
-with the level. Each level's `range` is `[0, m]`, \(m\) the OR of all its voxels, the tags the
-level carries at all (the same at every level). The description of the image (`voxstrata`) has
-the kind `tags`.
+At most 16 tags fit (`contracts::MAX_TAGS`): the levels are of `uint8` for up to 8 tags, a byte per
+voxel, and of `uint16` for more. A run of the engine writes at most 8: it builds the bits of a voxel
+in a byte and refuses a run of more tags (`the run's tags [...] take more than the 8 bits of a
+byte`) before it steps; its beads and a lobule's three take bits 0 to 2. The store's room for 16 is
+that of its readers and other writers. The fill value is 0, no tag, so a chunk without a tag is not
+stored. The levels are those of every image, but a coarse voxel is the OR of the bits of its block,
+not a mean: a tag carried by any voxel of the block is carried by the coarse voxel, so a thin wall
+of tagged voxels stays visible at every level, at the price of outlines that thicken with the level.
+Each level's `range` is `[0, m]`, \(m\) the OR of all its voxels, the tags the level carries at all
+(the same at every level). The description of the image (`voxstrata`) has the kind `tags`.
 
 ## Chunks and shards
 

@@ -98,7 +98,9 @@ exact reference for it. Every terminal of the three trees is a bead of radius \(
 elements' beads are. Every voxel whose centre lies within \(R_b\) of the terminal point is a
 Dirichlet voxel at the pressure of its tree's tag (`A_terminal`, `P_terminal`, `V_terminal` of
 `perfusion.boundaries`); a voxel in several beads takes the one whose surface is farthest from its
-centre. There are no tree nodes, the lumen is not carved (\(\theta = 1\)) and the porosity is
+centre. The store's image `tags/` carries the three as bits 0 to 2 of its voxels
+([Result store](store.md#tags); a run writes at most 8 tags, the bits of a byte, and refuses
+more). There are no tree nodes, the lumen is not carved (\(\theta = 1\)) and the porosity is
 uniform. A bead that holds no voxel centre is an error: its pressure would hold nothing, so
 `bead_um` must be raised or the voxels made smaller. The bead surface is a staircase of voxels,
 resolved at the voxel size; the planned comparison with the finite elements uses beads of at least
