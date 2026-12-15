@@ -1577,6 +1577,42 @@ fn a_batched_run_writes_today_s_store() {
         MAIN_S_TREES_1000_STORE,
         "the store of set 10 trees at 1000 um"
     );
+    // its domain, which the hash leaves out: the voxels where its field holds a value (tissue;
+    // the trees hold no voxel), and at level 1 the OR of each block of 2 x 2 x 2
+    let (shape, domain) = read::<u8>(&out, "/domain/0");
+    let (_, ged) = read::<f32>(&out, "/fields/ged/0");
+    let inside = domain.iter().filter(|&&d| d == 1).count();
+    assert!(
+        inside > 0 && inside < domain.len(),
+        "{inside} of {} inside",
+        domain.len()
+    );
+    for (v, &d) in domain.iter().enumerate() {
+        assert_eq!(d == 1, ged[v].is_finite(), "voxel {v}");
+    }
+    let [nz, ny, nx] = [shape[0], shape[1], shape[2]].map(|n| n as usize);
+    let (coarse_shape, coarse) = read::<u8>(&out, "/domain/1");
+    let [cz, cy, cx] = [coarse_shape[0], coarse_shape[1], coarse_shape[2]].map(|n| n as usize);
+    assert_eq!([cz, cy, cx], [nz, ny, nx].map(|n| n.div_ceil(2)));
+    for z in 0..cz {
+        for y in 0..cy {
+            for x in 0..cx {
+                let mut or = 0;
+                for (k, j, i) in
+                    (0..8).map(|b| (2 * z + (b >> 2), 2 * y + (b >> 1 & 1), 2 * x + (b & 1)))
+                {
+                    if k < nz && j < ny && i < nx {
+                        or |= domain[(k * ny + j) * nx + i];
+                    }
+                }
+                assert_eq!(
+                    coarse[(z * cy + y) * cx + x],
+                    or,
+                    "level 1 voxel {x} {y} {z}"
+                );
+            }
+        }
+    }
     // its totals' names in words, as the run means them: the trees carry a lumen
     let long_name =
         |name: &str| zarr_json(&out, &format!("totals/{name}"))["attributes"]["long_name"].clone();

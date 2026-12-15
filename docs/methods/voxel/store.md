@@ -4,13 +4,13 @@
 
     `result/5` is written with the properties of a run (pressure, lumen and tissue fractions, for a
     lobule its zonation, the tissue's Darcy velocities, with the bile phase the bile's pressure and
-    velocities), with beads and for a lobule the tags of its voxels, each field's concentration in
-    the blood at every output time, with cells the concentration of each species state the cells
-    store, with MRI and CT their images, the vessel pieces with their flows and the fields' lumen
-    concentrations (none for a lobule), and the totals at every curve time, the regions' among them
-    (`crates/voxel/src/store/`). The voxel viewer reads the pyramids, a flat store of a 2D lobule in
-    its slice view ([Viewer](../../viewer.md#the-voxel-viewer)). The contract itself, key by key, is
-    on the page [Contracts](../../contracts.md#result5).
+    velocities), with beads and for a lobule the tags of its voxels, the domain of its field, each
+    field's concentration in the blood at every output time, with cells the concentration of each
+    species state the cells store, with MRI and CT their images, the vessel pieces with their flows
+    and the fields' lumen concentrations (none for a lobule), and the totals at every curve time,
+    the regions' among them (`crates/voxel/src/store/`). The voxel viewer reads the pyramids, a flat
+    store of a 2D lobule in its slice view ([Viewer](../../viewer.md#the-voxel-viewer)). The
+    contract itself, key by key, is on the page [Contracts](../../contracts.md#result5).
 
 A voxel run writes `<out>/result.zarr` and `<out>/summary.json`. One field at one time is large
 (about 6 GB in single precision for a liver at 20 um), so a reader never holds a field in memory:

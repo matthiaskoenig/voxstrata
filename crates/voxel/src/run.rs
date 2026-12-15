@@ -904,8 +904,16 @@ fn run_solving_to(
             })?;
         }
         // The domain: the voxels the field covers, tissue held by no bead or vein, where a
-        // viewer draws the boundaries of the field (no voxel held where the trees hold none).
-        let held = |v: usize| problem.held_tag.get(v).is_some_and(|&t| t != 0);
+        // viewer draws the boundaries of the field. The trees hold no voxel (an empty
+        // `held_tag`); beads and a lobule's veins a tag per voxel.
+        let holds = !problem.held_tag.is_empty();
+        assert!(
+            !holds || problem.held_tag.len() == problem.grid.len(),
+            "held_tag: {} voxels of {}",
+            problem.held_tag.len(),
+            problem.grid.len()
+        );
+        let held = |v: usize| holds && problem.held_tag[v] != 0;
         let inside = (0..problem.grid.len())
             .into_par_iter()
             .map(|v| u8::from(!held(v) && problem.fractions.tissue(v) > 0.0))
