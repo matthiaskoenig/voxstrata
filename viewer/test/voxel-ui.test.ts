@@ -14,7 +14,13 @@ import type { Pin, Point } from '../src/ui/pins'
 import type { PanelModel } from '../src/ui/types'
 import { createVoxelPanel } from '../src/ui/voxel-panel'
 import { workers, type Held, type Read } from './decode-workers'
-import { DEFAULT_BUDGET, HELD_IN_PART, panelSentences, parseBudget } from '../src/ui/voxel-shell'
+import {
+  DEFAULT_BUDGET,
+  HELD_IN_PART,
+  NOT_WRITTEN,
+  panelSentences,
+  parseBudget,
+} from '../src/ui/voxel-shell'
 import {
   provenanceOf,
   type DeviceRecord,
@@ -600,6 +606,14 @@ describe('the budget of the atlas', () => {
       HELD_IN_PART,
       'Iso-surfaces cut at 100 triangles: fewer values, or a smaller grid.',
     ])
+  })
+
+  test('a_panel_whose_image_is_not_written_at_the_time_shown_says_so', () => {
+    expect(NOT_WRITTEN).toBe('Not written at this time.')
+    expect(panelSentences(0, [], false, false)).toEqual([NOT_WRITTEN])
+    expect(panelSentences(2, [], false, false)).toEqual([NOT_WRITTEN, HELD_IN_PART])
+    expect(panelSentences(0, [], true, false)).toEqual([NOT_WRITTEN])
+    expect(panelSentences(0, [], false, true)).toEqual([])
   })
 
   test('a_budget_which_is_no_number_of_mib_above_0_is_said_and_the_default_used', () => {

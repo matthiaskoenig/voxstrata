@@ -213,6 +213,13 @@ test.beforeAll(async () => {
   // a 2D lobule's store, one voxel thick along z and without vessels; a store one voxel thick
   // along x
   await fixtureVoxel(join(dir, 'flat.zarr'), flatFixture())
+  // far from the origin: coordinates of five digits
+  await fixtureVoxel(join(dir, 'far.zarr'), {
+    ...fixture(small),
+    grid: { minUm: [30000, 40000, 10000], voxelUm: VOXEL_UM, dims: small },
+  })
+  // a small one: 16 x 16 x 1 voxels of 10 um
+  await fixtureVoxel(join(dir, 'flat16.zarr'), flatFixture({ dims: [16, 16] }))
   await fixtureVoxel(join(dir, 'flat-x.zarr'), fixture([1, 64, 8]))
   // a field whose bulk lies from 0.1 to 0.5 but one voxel, far from the vessels, at 1e-40 at
   // every time (as set 100 at 100 um): its stored ranges span 40 decades at each time
@@ -393,10 +400,14 @@ test('a_voxel_store_opens_on_its_slice_at_mid_height', async ({ page }) => {
   await expect(page.locator(CANVAS)).toHaveCount(1)
   await expect(page.locator('.chip')).toHaveCount(1)
   await expect(page.locator('.chip[data-layer="field:ged"]')).toHaveCount(1)
-  // the slice bar: the 2D slice, the 3D view offers the volume and the iso-surfaces
+  // the slice bar: the 2D slice, the 3D view offers a mesh's modes and opens on the cutaway
   await page.getByRole('radio', { name: '3D view' }).click()
-  await expect(page.getByLabel('3D mode').locator('option')).toHaveText(['Iso-surfaces', 'Volume'])
-  await expect(page.getByLabel('3D mode')).toHaveValue('volume')
+  await expect(page.getByLabel('3D mode').locator('option')).toHaveText([
+    'Cutaway',
+    'Iso-surfaces',
+    'Volume',
+  ])
+  await expect(page.getByLabel('3D mode')).toHaveValue('cutaway')
   await settled(page, 'field:ged@2')
 })
 
@@ -1490,13 +1501,175 @@ test('the_view_restores_from_the_url_alone', async ({ page }) => {
   await expect(page.getByLabel('3D mode')).toHaveValue('iso')
 })
 
-test('the_cutaway_of_a_voxel_store_falls_back_to_the_volume', async ({ page }) => {
-  await open(page, '&view=3d&mode=cutaway')
-  await expect(page.getByLabel('3D mode')).toHaveValue('volume')
-  await expect(page.locator('.stage-notice')).toHaveText([
-    'The cutaway is not offered for a voxel store yet: the volume is shown.',
+/** Panel `panel`'s point of `p` (um) in its canvas, CSS px. */
+async function canvasPoint(page: Page, p: Vec3, panel = 0): Promise<[number, number]> {
+  const xy = await page.evaluate(({ p, panel }) => window.voxelEngine?.screenOf(panel, p), {
+    p,
+    panel,
+  })
+  if (!xy) throw new Error(`${String(p)} is behind the eye`)
+  return xy
+}
+
+/** The largest difference of the channels of two colours. */
+const colourGap = (a: number[], b: number[]): number =>
+  Math.max(...a.map((v, c) => Math.abs(v - (b[c] ?? 0))))
+
+test('the_cutaway_of_a_voxel_store_shows_the_faces_the_clip_keeps', async ({ page }) => {
+  // the 2D slice z = 45, then the 3D cutaway seen from straight above with the side below z = 45
+  // kept: its top is the cut face, unlit, each point the colour the slice has there (away from
+  // the tubes); a tube crossing the cut shows its cap there, over the face
+  await open(page, '&slice=z:45&time=120', 'field:ged@2')
+  const slice = await shot(page)
+  const { rect, at } = await fittedZ(page)
+  // voxel centres of z = 45 um, away from the trees' tubes (along y = x / 2 at z = 40)
+  const points: [number, number][] = [
+    [125, 205],
+    [905, 105],
+    [405, 505],
+  ]
+  const want = points.map((p) => {
+    const [x, y] = at(p)
+    return pixel(slice, [x - rect.x, y - rect.y])
+  })
+  await open(
+    page,
+    '&slice=z:45&time=120&view=3d&mode=cutaway&cam=640,320,40,-90,89.4,2400',
+    'field:ged@2',
+  )
+  await expect(page.getByLabel('3D mode')).toHaveValue('cutaway')
+  await expect(page.getByLabel('3D mode').locator('option')).toHaveText([
+    'Cutaway',
+    'Iso-surfaces',
+    'Volume',
   ])
-  expect(new URL(page.url()).searchParams.get('mode')).toBe('volume')
+  await expect(page.locator('.stage-notice')).toHaveCount(0)
+  expect(new URL(page.url()).searchParams.get('mode')).toBe('cutaway')
+  await expect
+    .poll(() => page.evaluate(() => window.voxelEngine?.stats()?.tubes ?? 0), { timeout: 30_000 })
+    .toBeGreaterThan(0)
+  await settled(page, 'field:ged@2')
+  await page.waitForTimeout(300)
+  const cut = await shot(page)
+  for (const [k, p] of points.entries()) {
+    const got = pixel(cut, await canvasPoint(page, [p[0], p[1], 45]))
+    expect(colourGap(got, want[k] ?? []), `at ${String(p)}`).toBeLessThanOrEqual(3)
+  }
+  // tree A's tube crosses the cut at (300, 150): its cap, not the face's colour
+  const [x, y] = at([305, 155])
+  const face = pixel(slice, [x - rect.x, y - rect.y])
+  expect(colourGap(pixel(cut, await canvasPoint(page, [300, 150, 45])), face)).toBeGreaterThan(30)
+})
+
+test('the_cutaway_cuts_the_volume_before_the_slice_plane', async ({ page }) => {
+  // the plane z = 40 um, the side above kept: the box from z = 40 up, in each 3D mode; the clip
+  // off keeps the whole grid
+  await open(page, '&slice=z:40&time=0&view=3d&mode=volume&side=above', 'field:ged@0')
+  const clip = () => page.evaluate(() => window.voxelEngine?.clipOf(0))
+  expect(await clip()).toEqual({ min: [0, 0, 40], max: [1280, 640, 80] })
+  for (const mode of ['cutaway', 'iso']) {
+    await page.getByLabel('3D mode').selectOption(mode)
+    expect(await clip()).toEqual({ min: [0, 0, 40], max: [1280, 640, 80] })
+  }
+  await page.getByRole('checkbox', { name: 'Clip' }).uncheck()
+  expect(await clip()).toBeUndefined()
+})
+
+test('the_slice_bar_moves_the_cut_of_a_volume', async ({ page }) => {
+  // the volume's cut follows the slice bar: across x, at 600 um, the side above kept
+  await open(page, '&time=0&view=3d&mode=volume&side=above', 'field:ged@0')
+  await page.getByRole('radio', { name: 'x', exact: true }).click()
+  const field = page.getByLabel('Slice position, µm')
+  await field.fill('600')
+  await field.press('Enter')
+  await expect(page).toHaveURL(/[?&]slice=x:600(&|$)/)
+  expect(await page.evaluate(() => window.voxelEngine?.clipOf(0))).toEqual({
+    min: [600, 0, 0],
+    max: [1280, 640, 80],
+  })
+})
+
+test('the_cutaway_cuts_the_tubes', async ({ page }) => {
+  // the cut at x = 400 um, the side above kept, seen from straight above in the volume mode: tree
+  // A's tube (along y = x / 2 at z = 40) shows beyond the cut, and nothing of it (nor of the
+  // volume) before it
+  await open(
+    page,
+    '&slice=x:400&side=above&time=0&view=3d&mode=volume&cam=640,320,40,-90,89.4,2400',
+    'field:ged@0',
+  )
+  await expect
+    .poll(() => page.evaluate(() => window.voxelEngine?.stats()?.tubes ?? 0), { timeout: 30_000 })
+    .toBeGreaterThan(0)
+  await settled(page, 'field:ged@0')
+  await page.waitForTimeout(300)
+  const png = await shot(page)
+  const background = pixel(png, [1, 1])
+  const kept = pixel(png, await canvasPoint(page, [500, 250, 40]))
+  const removed = pixel(png, await canvasPoint(page, [300, 150, 40]))
+  expect(colourGap(kept, background)).toBeGreaterThan(60)
+  expect(colourGap(removed, background)).toBeLessThan(8)
+})
+
+test('an_iso_view_left_frees_its_buffers', async ({ page }) => {
+  // the iso-surfaces' buffers and the multisampled targets go with the 2D slice
+  await open(page, '&slice=z:40&time=0&view=3d&mode=iso&iso=300', 'field:ged@0')
+  const stats = () => page.evaluate(() => window.voxelEngine?.stats())
+  await expect.poll(async () => (await stats())?.iso?.level, { timeout: 30_000 }).toBe(0)
+  expect((await stats())?.panelBytes).toBeGreaterThan(0)
+  await page.getByRole('radio', { name: '2D slice' }).click()
+  await expect.poll(async () => (await stats())?.panelBytes, { timeout: 10_000 }).toBe(0)
+})
+
+test('an_iso_view_of_a_time_not_written_shows_no_old_surfaces', async ({ page }) => {
+  // `early` is written at the first time alone: at the second its surfaces of the first are not
+  // drawn, and the panel says why
+  await open(page, '&vars=early&time=0&view=3d&mode=iso&iso=300', 'field:early@0', 'gap.zarr')
+  await expect
+    .poll(() => page.evaluate(() => window.voxelEngine?.isoShown(0)), { timeout: 30_000 })
+    .toBe(true)
+  await page.evaluate(() => window.voxelEngine?.setTime(1))
+  await expect
+    .poll(() => page.evaluate(() => window.voxelEngine?.isoShown(0)), { timeout: 10_000 })
+    .toBe(false)
+  await expect(page.locator('.stage-notice', { hasText: /not written at this time/i })).toHaveCount(
+    1,
+  )
+  // and it stays so
+  await page.waitForTimeout(500)
+  expect(await page.evaluate(() => window.voxelEngine?.isoShown(0))).toBe(false)
+})
+
+test('an_iso_panel_builds_its_surfaces_at_the_finest_whole_level', async ({ page }) => {
+  // ged at 300 and 500 (1 + x + 3 y + 7 z at level 0 and time 0 spans 1 to 490 over 80 x 70 x
+  // 30 voxels, so only the level of 300 has a surface): the grid's two bricks along x at level 0
+  // are few enough, so the surface is built there and the canvas shows it; new values build it
+  // again
+  await open(
+    page,
+    '&slice=z:150&time=0&view=3d&mode=iso&iso=300,500&clip=off',
+    'field:ged@0',
+    'long.zarr',
+  )
+  const stats = () => page.evaluate(() => window.voxelEngine?.stats())
+  await expect.poll(async () => (await stats())?.iso?.level, { timeout: 30_000 }).toBe(0)
+  expect(await page.evaluate(() => window.voxelEngine?.isoVertices(0))).toBeGreaterThan(300)
+  // the canvas shows the surface: pixels far from the page's background
+  const png = await shot(page)
+  const background = pixel(png, [1, 1])
+  let shown = 0
+  for (let y = 0; y < png.height; y += 2)
+    for (let x = 0; x < png.width; x += 2) {
+      if (colourGap(pixel(png, [x, y]), background) > 40) shown++
+    }
+  expect(shown / ((png.width / 2) * (png.height / 2))).toBeGreaterThan(0.02)
+  // the values typed in: the surfaces built again
+  await page.evaluate(() =>
+    document.querySelector('voxstrata-viewer')?.setAttribute('iso', '200,off,off'),
+  )
+  await expect
+    .poll(async () => (await stats())?.iso?.key ?? '', { timeout: 30_000 })
+    .toContain('[200]')
 })
 
 test('another_budget_makes_the_atlas_again_at_the_view_shown', async ({ page }) => {
@@ -1961,16 +2134,32 @@ async function nextSteps(
   }, n)
 }
 
-test('a_flat_store_opens_as_a_2d_result_on_its_one_layer', async ({ page }) => {
-  // a 2D lobule's store (`flatAxis`: one voxel thick along z) is a 2D result: its slice through
-  // its one layer, no 3D view; drawn without a note, its tissue in the middle of the picture
-  await open(page, '', 'field:S@1', 'flat.zarr')
+test('a_flat_store_opens_as_a_2d_result', async ({ page }) => {
+  // a store one voxel thick along z (16 x 16 x 1 voxels, a 2D lobule's) is a 2D result: no 3D
+  // switch in the slice bar (nor the bar), its one layer drawn without a note, its tissue in the
+  // middle of the picture; a click pins a point of x and y alone
+  await open(page, '', 'field:S@1', 'flat16.zarr')
   await expect(page.getByRole('radio', { name: '3D view' })).toHaveCount(0)
+  await expect(page.getByLabel('Slice position, µm')).toHaveCount(0)
   await expect(page.locator('.stage-notice')).toHaveCount(0)
   const png = await shot(page)
   const background = pixel(png, [1, 1])
   const middle = pixel(png, [png.width / 2, png.height / 2])
-  expect(Math.max(...middle.map((c, k) => Math.abs(c - (background[k] ?? 0))))).toBeGreaterThan(16)
+  expect(colourGap(middle, background)).toBeGreaterThan(16)
+  const heard = await hearPins(page)
+  const rect = await page.locator(CANVAS).first().boundingBox()
+  if (!rect) throw new Error('no canvas')
+  await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2)
+  await expect.poll(heard).toHaveLength(1)
+  const [pin] = await heard()
+  expect(pin).toMatch(/^\d+(\.\d)?,\d+(\.\d)?$/)
+  const [x, y] = (pin ?? '').split(',').map(Number)
+  expect(Math.abs((x ?? 0) - 80)).toBeLessThan(10)
+  expect(Math.abs((y ?? 0) - 80)).toBeLessThan(10)
+  await expect(page).toHaveURL(/[?&]pins=[\d.]+,[\d.]+(&|$)/)
+  await expect(page.locator('.pin-where')).toHaveText(/^Point 1: x [\d.]+, y [\d.]+ µm$/)
+  // its course reads the layer's middle
+  await expect(page.locator('.course .line')).toHaveCount(1, { timeout: 30_000 })
 })
 
 test('a_store_flat_along_x_says_why_its_volume_draws_nothing', async ({ page }) => {

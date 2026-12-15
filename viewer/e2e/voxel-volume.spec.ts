@@ -3,7 +3,8 @@
 // voxel column (harness/voxel-volume.ts): a constant field composites to the analytic opacity of 8
 // voxels, maximum intensity shows the largest value of each column, NaN is transparent, a ray ends
 // at a vessel's tube, a clip box hides what lies outside it, and a tube halfway down a grid of
-// 200 um shows through the volume at the default opacity.
+// 200 um shows through the volume at the default opacity. The cutaway's faces (a grid of 128 x 64
+// x 64 voxels cut at z = 45) show the slice's colours on the cut and keep the side asked for.
 import { expect, test, type Page } from '@playwright/test'
 import { defaultExtinction } from '../voxel/ui/ranges'
 
@@ -321,6 +322,42 @@ test('a_pick_on_a_tube_names_its_tree_and_radius', async ({ page }) => {
   expect(picks[3]).toBeNull()
 })
 
+test('a_pick_on_the_cutaway_is_on_its_face_or_on_a_tube_it_cuts', async ({ page }) => {
+  // the tubes of `pickTubes` (tree V of radius 4 um along y = 32 at z = 32) seen from above in a
+  // cutaway, its faces opaque: cut at z = 40 the tube lies inside the box kept, hidden, and a pick
+  // over it is on the cut face; cut at z = 32 through its axis, its cap on the cut is picked, and
+  // beside it the face
+  await open(page, 'constant')
+  const over = await page.evaluate(() =>
+    window.voxelVolume.pickCutaway(
+      [
+        [20, 32, 32],
+        [32, 10, 32],
+      ],
+      40,
+    ),
+  )
+  for (const pick of over) {
+    expect(pick?.surface).toBe('face')
+    expect(pick?.vessel).toBeUndefined()
+    expect(Math.abs((pick?.um[2] ?? 0) - 40)).toBeLessThanOrEqual(0.01)
+  }
+  const through = await page.evaluate(() =>
+    window.voxelVolume.pickCutaway(
+      [
+        [20, 32, 32],
+        [32, 10, 32],
+      ],
+      32,
+    ),
+  )
+  expect(through[0]?.surface).toBe('tube')
+  expect(through[0]?.vessel).toEqual({ segment: 0, tree: 'V', radius: 4 })
+  expect(Math.abs((through[0]?.um[2] ?? 0) - 32)).toBeLessThanOrEqual(0.5)
+  expect(through[1]?.surface).toBe('face')
+  expect(Math.abs((through[1]?.um[2] ?? 0) - 32)).toBeLessThanOrEqual(0.01)
+})
+
 test('a_pick_in_a_volume_without_a_surface_is_where_the_ray_enters_the_box', async ({ page }) => {
   // the grid of 128 x 64 x 8 voxels of 1 um seen from above and the side in perspective, the
   // volume view: the pixel of a point on a face of the box towards the eye, with no surface, picks
@@ -389,4 +426,55 @@ test('picks_run_one_at_a_time_and_the_last_wins', async ({ page }) => {
   expect(dist(told.um, swept.alone.um)).toBeLessThan(1e-6)
   // each pick told once, in their order: the first frame's last position, then the last one
   expect(swept.told.map((t) => t.at)).toEqual([swept.first, swept.last])
+})
+
+/** The largest difference of the colour channels of pixel `i` of `a` and `b`. */
+function colourGap(a: number[], b: number[], i: number): number {
+  return Math.max(...[0, 1, 2].map((c) => Math.abs((a[4 * i + c] ?? 0) - (b[4 * i + c] ?? 0))))
+}
+
+test('the_cut_face_shows_the_plane_s_values', async ({ page }) => {
+  // the side below z = 45 kept, seen from straight above: the cut face is all that shows, each
+  // pixel the colour the slice z = 45 has there (the field grows along x and y: no two columns
+  // alike)
+  await open(page, 'linear')
+  const faces = await page.evaluate(() =>
+    window.voxelVolume.faces({ cut: 45, side: 'below', view: 'above' }),
+  )
+  const slice = await page.evaluate(() => window.voxelVolume.facesSlice(45))
+  let worst = 0
+  for (let y = 1; y < 63; y++)
+    for (let x = 1; x < 127; x++) {
+      const i = y * 128 + x
+      expect(faces[4 * i + 3]).toBe(255)
+      worst = Math.max(worst, colourGap(faces, slice, i))
+    }
+  expect(worst).toBeLessThanOrEqual(2)
+  // the slice's colours change over the face: it is not one colour
+  const corner = (x: number, y: number) => slice.slice(4 * (y * 128 + x), 4 * (y * 128 + x) + 3)
+  const [low, high] = [corner(1, 1), corner(126, 62)]
+  expect(Math.max(...low.map((c, k) => Math.abs(c - (high[k] ?? 0))))).toBeGreaterThan(40)
+})
+
+test('the_kept_side_follows_side', async ({ page }) => {
+  // seen from the side (a row per um of z): the side above z = 45 kept shows its faces from z = 45
+  // up, nothing below; the side below the opposite
+  await open(page, 'linear')
+  const above = await page.evaluate(() =>
+    window.voxelVolume.faces({ cut: 45, side: 'above', view: 'side' }),
+  )
+  const below = await page.evaluate(() =>
+    window.voxelVolume.faces({ cut: 45, side: 'below', view: 'side' }),
+  )
+  const alpha = (rgba: number[], x: number, z: number) => rgba[4 * (z * 128 + x) + 3]
+  for (const x of [1, 40, 64, 100, 126]) {
+    for (const z of [1, 20, 44]) {
+      expect(alpha(above, x, z)).toBe(0)
+      expect(alpha(below, x, z)).toBe(255)
+    }
+    for (const z of [46, 55, 62]) {
+      expect(alpha(above, x, z)).toBe(255)
+      expect(alpha(below, x, z)).toBe(0)
+    }
+  }
 })

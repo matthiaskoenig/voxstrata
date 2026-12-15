@@ -587,8 +587,14 @@ test('the_tube_and_volume_pipelines_compile_ahead_and_only_those_drawn', async (
     () => (window as unknown as { pipelines: { label: string; ahead: boolean }[] }).pipelines,
   )
   const labels = (ahead: boolean) => made.filter((m) => m.ahead === ahead).map((m) => m.label)
-  // the tubes and the volume over them compiled ahead, not in a frame
-  expect(labels(true).sort()).toEqual(['tubes', 'voxel volume fs 4', 'voxel volume fs_others 4'])
+  // the tubes and the volume over them compiled ahead, not in a frame, and the engine's cutaway
+  // (the one viewer's default 3D mode)
+  expect(labels(true).sort()).toEqual([
+    'tubes',
+    'voxel faces',
+    'voxel volume fs 4',
+    'voxel volume fs_others 4',
+  ])
   expect(labels(false)).not.toContain('tubes')
   expect(labels(false).filter((l) => l.startsWith('voxel volume fs'))).toEqual([
     'voxel volume fs 1',

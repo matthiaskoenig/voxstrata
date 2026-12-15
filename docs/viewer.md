@@ -183,8 +183,18 @@ fluid instead. Local folder access stays in that browser session.
 The viewer's pages open a `result/5` store by `?result=` (or **Open folder**) in the same shell
 as a result on a mesh: the store's images as its variables (the fields, the cells', the imaging,
 the perfusion's and the other properties, as the chips group them), its output times, a slice or
-the 3D view of the volume or the iso-surfaces, the colour ranges the store records and the
-playback below, on the voxel engine's atlas of `?budget=` MiB. A store a run still writes grows as
+the 3D view in the modes of a mesh's (the cutaway, the iso-surfaces or the volume), the colour
+ranges the store records and the playback below, on the voxel engine's atlas of `?budget=` MiB.
+The **cutaway** of a voxel store shows the faces of the box the clip keeps of its grid (the grid's
+box cut by the slice's plane, on the side the flip keeps; the whole box with the clip off),
+coloured by the values on them as the slice is: the cut face unlit, its colours those of the
+legend and of the 2D slice there, the faces of the grid's boundary lit by a light at the camera as
+a mesh's surface is. Where the store holds no value (a vessel's lumen) a face has none and the
+tubes in the lumen show through it; the tubes inside the box are hidden by its faces, a tube cut
+by the plane shows its cap there. The volume and the iso-surfaces are cut by the same box. A store
+one voxel thick along z (a 2D lobule's) is a 2D result: its one layer, no 3D view, its points of x
+and y; one thick along x or y is 3D, its volume and iso-surfaces say that they need more than one
+layer, its cutaway shows it. A store a run still writes grows as
 it is refreshed, until the record of the run says it ended; an image the study writes at some
 output times only does not hold the others back. A panel the atlas holds only in part, drawn
 coarser, says so among the notes over the panels. The side panel is the one of a result on a
@@ -1003,9 +1013,8 @@ The viewer's pages (`viewer/app/`, `viewer/app3d/` and `viewer/vessels/`) take:
   (without the parameter the page's default: the slice, but on the pages of the 3D example and of
   the vessel tree example and on the live page's slabs, which open in the 3D view). Choosing the
   view updates it.
-- `?mode=cutaway`, `?mode=iso` or `?mode=volume`: the mode of the 3D view; a mode it does not know
-  is shown as the cutaway, with a note. A voxel store offers the iso-surfaces and the volume, and
-  shows the volume, with a note, for the cutaway and for a mode it does not know.
+- `?mode=cutaway`, `?mode=iso` or `?mode=volume`: the mode of the 3D view, of a mesh and of a
+  voxel store alike; a mode it does not know is shown as the cutaway, with a note.
 - `?iso=1.5,2.7,off;101,off,102.1`: the levels of the iso-surfaces, the panels' in their order
   (`;` between them), three each (`,` between them): a value in the variable's units, `off`, or
   nothing for the default, of the colour range; nothing at all while every level is the default.

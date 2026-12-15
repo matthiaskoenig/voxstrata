@@ -109,8 +109,6 @@ import { formatVars, parseVars, selectionOf } from './vars'
 import { vesselView } from './vessels'
 import { treeColour, treeLabel } from '../gpu3d/tubes'
 import {
-  MODES_3D,
-  VOXEL_MODES,
   parseClip,
   parseMode,
   parseSide,
@@ -212,8 +210,6 @@ const meshMeta = shallowRef(meshSource?.meta)
 const written = ref(source.written())
 const unit = timeUnit(source.times)
 const dimension = source.dimension
-/** The modes of the 3D view the source offers, the default first. */
-const modes: readonly Mode3d[] = voxelSource ? VOXEL_MODES : MODES_3D
 
 // the slice of a 3D result: from the URL, clamped to its box; moved by the slice bar
 const box = dimension === 3 ? source.box : undefined
@@ -243,7 +239,7 @@ if (box && props.slice !== undefined && sliceText.value !== props.slice) {
 type Param3d =
   'view' | 'mode' | 'cam' | 'clip' | 'side' | 'iso' | 'trees' | 'vop' | 'wtrees' | FlowParam
 const view = ref<View>(parseView(props.view).value)
-const mode = ref<Mode3d>(parseMode(props.mode, modes).value)
+const mode = ref<Mode3d>(parseMode(props.mode).value)
 const clip = ref(parseClip(props.clip).value)
 const side = ref<Side>(parseSide(props.side).value)
 /**
@@ -319,7 +315,7 @@ if (box) {
   // it, and a note
   const parsed = [
     ['view', props.view, parseView(props.view)],
-    ['mode', props.mode, parseMode(props.mode, modes)],
+    ['mode', props.mode, parseMode(props.mode)],
     ['clip', props.clip, parseClip(props.clip)],
     ['side', props.side, parseSide(props.side)],
   ] as const
@@ -348,7 +344,7 @@ watch(
   () => props.mode,
   (text) => {
     if (text === mode.value) return
-    const { value, note } = parseMode(text, modes)
+    const { value, note } = parseMode(text)
     mode.value = value
     if (box) noteOf('mode', note)
   },
@@ -1733,7 +1729,6 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
       class="slices"
       :plane="plane"
       :box="box"
-      :modes="modes"
       :view="view"
       :mode="mode"
       :clip="clip"

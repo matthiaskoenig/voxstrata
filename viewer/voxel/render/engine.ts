@@ -30,6 +30,7 @@ import {
 } from '../bricks/want'
 import { Atlas, atlasBudget, MAX_LEVELS, NOT_RESIDENT, ABSENT, PageTable } from '../gpu/atlas'
 import { Arrows } from '../gpu/arrows'
+import { FacesPass } from '../gpu/faces-pass'
 import { FlowLines, FLOW_STEPS, type VelocityTables } from '../gpu/flowlines'
 import { ISO_DEPTH, ISO_SAMPLES, IsoPass, MAX_ISO_BRICKS } from '../gpu/iso-pass'
 import { PickPass, PickTurns, pickAt, type VoxelPick } from '../gpu/pick-pass'
@@ -48,7 +49,11 @@ export interface PanelView {
   store: number
   image: string
   time: number
-  view: 'volume' | 'slice' | 'iso'
+  /**
+   * The 2D slice; or in 3D the volume, the iso-surfaces, or the faces of the box the cutaway keeps
+   * of the grid (`clip`; none: the grid's own), coloured by the values on them.
+   */
+  view: 'volume' | 'slice' | 'iso' | 'faces'
   axis: 0 | 1 | 2
   /** The slice's position along its normal, um. */
   slicePos: number
@@ -86,7 +91,7 @@ export interface PanelView {
     arrows: boolean
     range: [number, number]
   }
-  /** The cutaway: the box kept of the volume, the iso-surfaces and the tubes, um. */
+  /** The cutaway: the box kept of the faces, the volume, the iso-surfaces and the tubes, um. */
   clip?: { min: Vec3; max: Vec3 }
   /**
    * The vessels of a volume or iso view (none: not drawn): as tubes of their radii or as lines,
@@ -246,6 +251,8 @@ interface PanelGpu {
   movingUntil: number
   /** The iso-surfaces, made at the panel's first iso view. */
   iso?: IsoPass
+  /** The faces of the cutaway, made at the panel's first. */
+  faces?: FacesPass
   /** What the iso-surfaces were last built of; the table and the level they show. */
   isoKey: string
   isoTable?: string
@@ -264,8 +271,8 @@ interface PanelGpu {
    */
   restCut: number
   /**
-   * The multisampled colour and depth of the iso view, and of the volume view's tubes, the
-   * canvas's size (`ISO_SAMPLES` samples, resolved into the canvas).
+   * The multisampled colour and depth of the iso view and the cutaway's faces, and of the volume
+   * view's tubes, the canvas's size (`ISO_SAMPLES` samples, resolved into the canvas).
    */
   targets?: { colour: GPUTexture; depth: GPUTexture }
   /** The flow lines and the arrows, made at the panel's first flow. */
@@ -352,11 +359,11 @@ export function gridBox(meta: VoxelMeta): Box3 {
  * Why panel view `v` draws nothing of the store of `meta`, one voxel thick along an axis
  * (`flatAxis`, a 2D lobule's z), which only the slice across that axis shows: a volume,
  * iso-surfaces, or a slice across another axis (one line of voxels, not drawn); '' where it
- * draws.
+ * draws. The cutaway's faces draw it: its two large faces are its one layer.
  */
 export function flatNote(v: Pick<PanelView, 'view' | 'axis'>, meta: VoxelMeta | undefined): string {
   const axis = meta ? flatAxis(meta.grid) : undefined
-  if (axis === undefined || (v.view === 'slice' && v.axis === axis)) return ''
+  if (axis === undefined || v.view === 'faces' || (v.view === 'slice' && v.axis === axis)) return ''
   const along = 'xyz'[axis] ?? ''
   if (v.view === 'slice') {
     return `this store is one voxel thick along ${along}: the slice across ${along} shows it, not one across ${'xyz'[v.axis] ?? ''}`
@@ -514,6 +521,10 @@ export class VoxelEngine {
    * off the first picture's path. The panels draw without tubes until they are made.
    */
   #warm(): void {
+    // the cutaway's faces, the default 3D view: their pipeline, apart from the tubes'
+    FacesPass.warm(this.device, this.#format).catch((error: unknown) => {
+      this.#lastFailure = `the cutaway's pipeline: ${String(error)}`
+    })
     Promise.all([
       warmTubes(this.device, this.#format, TUBE_PIPELINES),
       VolumePass.warm(this.device, this.#format),
@@ -680,6 +691,7 @@ export class VoxelEngine {
     p.vessels.destroy()
     p.tubes?.destroy()
     p.iso?.destroy()
+    p.faces?.destroy()
     this.#dropTargets(p)
     p.flowLines?.destroy()
     p.arrows?.destroy()
@@ -803,9 +815,14 @@ export class VoxelEngine {
       keys = wantedForIso(meta, view.image, view.time, ISO_BRICKS)
       finest = isoLevel(meta, view.image, view.time, ISO_BRICKS)
     } else {
+      // the volume's bricks; the faces' those on the surface of the box they keep
       const orbit = view.orbit ?? defaultOrbit(gridBox(meta), width / Math.max(1, height))
       keys = wantedForVolume(
-        { eye: eye(orbit), heightPx: height },
+        {
+          eye: eye(orbit),
+          heightPx: height,
+          ...(view.view === 'faces' ? { surfaceOf: this.#keptBox(view) } : {}),
+        },
         meta,
         view.image,
         view.time,
@@ -1097,7 +1114,8 @@ export class VoxelEngine {
           ...(iso ? { iso: { pass: iso, clip: view.clip } } : {}),
           ...(tubes ? { tubes } : {}),
           kept: this.#keptBox(view),
-          entry: view.view === 'volume',
+          entry: view.view === 'volume' || view.view === 'faces',
+          opaque: view.view === 'faces',
         },
         [(x * width) / clientWidth, (y * height) / clientHeight],
       )
@@ -1616,6 +1634,10 @@ export class VoxelEngine {
       this.#drawIso(p, view, finest, table, viewProj)
       return
     }
+    if (view.view === 'faces') {
+      this.#drawFaces(p, view, finest, table, viewProj)
+      return
+    }
     const encoder = this.device.createCommandEncoder({ label: 'voxel frame' })
     const canvas = p.context.getCurrentTexture().createView()
     const volumeFrame = (t: PageTable, m: Float32Array): VolumeFrame => ({
@@ -1932,6 +1954,56 @@ export class VoxelEngine {
           log: view.log,
           colormap: view.colormap,
           ...(view.clip ? { clip: view.clip } : {}),
+        })
+      }
+      const tubes = this.#tubesFor(p, view, viewProj)
+      if (tubes) {
+        tubes.encode(pass)
+        p.drawn = { pieces: tubes.pieces, tubes: tubes.count, resolved: false }
+      }
+      if (this.#linesFor(p, view)) {
+        p.vessels.draw(pass, viewProj, this.#keptBox(view), true)
+        p.drawn.pieces = p.linesWithin
+      }
+      p.tubesShown = p.drawn.tubes > 0
+      this.#drawFlow(p, view, pass, viewProj, true)
+    }
+    pass.end()
+    this.device.queue.submit([encoder.finish()])
+  }
+
+  /**
+   * The cutaway of panel `p`: the faces of the box it keeps of the grid, sampled at `finest` as a
+   * slice is, the faces on the grid's boundary lit by a light at the camera; the vessels and the
+   * flow among them, depth tested, multisampled (as the iso-surfaces are). A face shows nothing
+   * where no level of the time has its brick yet (the tubes alone there).
+   */
+  #drawFaces(
+    p: PanelGpu,
+    view: PanelView,
+    finest: number,
+    table: PageTable | undefined,
+    viewProj: Float32Array | undefined,
+  ): void {
+    const store = this.stores[view.store]
+    const encoder = this.device.createCommandEncoder({ label: 'voxel faces frame' })
+    const pass = this.#beginMultisampled(encoder, p, p.context.getCurrentTexture().createView())
+    if (viewProj && store) {
+      if (table) {
+        p.faces ??= new FacesPass(this.device, this.atlas, this.#format)
+        const { width, height } = p.canvas
+        const o = this.#orbitOf(store.meta, view, width, height)
+        const e = eye(o)
+        const toEye = [0, 1, 2].map((a) => (e[a as 0] - o.target[a as 0]) / o.distance) as Vec3
+        p.faces.draw(pass, {
+          table,
+          box: this.#keptBox(view),
+          viewProj,
+          finest,
+          range: view.range,
+          log: view.log,
+          colormap: view.colormap,
+          toEye,
         })
       }
       const tubes = this.#tubesFor(p, view, viewProj)

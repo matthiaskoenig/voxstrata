@@ -8,15 +8,17 @@
 // draws (`SAMPLE_HOLD_MS`); playback's plan (`VoxelEngine.playback`:
 // the levels coarser than at rest the next times load at, how many load ahead, whether the atlas
 // holds them); and each panel's view of the engine (`PanelView`) from the shell's state: the 2D
-// slice of the slice bar under the shared camera, or in the 3D view the volume or the
-// iso-surfaces under the shared orbit, cut by the slice's plane, with the vessel trees as tubes.
+// slice of the slice bar under the shared camera, or in the 3D view the cutaway (the faces of the
+// box the clip keeps of the grid), the volume or the iso-surfaces under the shared orbit, cut by
+// the slice's plane (`keptBox`, its side and the clip as the slice bar has them), with the vessel
+// trees as tubes.
 // The engine's test hook is `window.voxelEngine`.
 import { computed, onBeforeUnmount, ref, shallowRef, type Ref, type ShallowRef } from 'vue'
 import type { Vec3 } from '../gpu3d/orbit'
 import type { VoxelSource } from '../source/types'
 import type { BrickKey } from '../../voxel/bricks/key'
 import { gridBox, MOVING_LEVELS, VoxelEngine, type PanelView } from '../../voxel/render/engine'
-import { imageOf, levelBricks } from '../../voxel/store/meta'
+import { heldAt, imageOf, levelBricks } from '../../voxel/store/meta'
 import { defaultExtinction, type ValueSample } from '../../voxel/ui/ranges'
 import { errorSentence } from './notices'
 import { scaleOf } from './range'
@@ -52,15 +54,27 @@ export function parseBudget(text: string | undefined): Parsed<number> {
 export const HELD_IN_PART =
   'The GPU budget holds the picture only in part: open with a larger budget (MiB).'
 
+/** What a panel whose image is not written at the time shown says: it draws nothing of it. */
+export const NOT_WRITTEN = 'Not written at this time.'
+
 /**
- * What a panel says of its picture: the bricks of its image the atlas left out at rest (`cut`;
- * while playing, playback's note says it of the times played), and what its layers say
- * (`VoxelEngine.notesOf`: why a store one voxel thick draws nothing in the view, a volume,
- * iso-surfaces or a slice across another axis than the flat one; a cut iso-surface; a flow or
- * lines held in part), each a sentence.
+ * What a panel says of its picture: its image not written at the time shown (`written` false),
+ * the bricks of its image the atlas left out at rest (`cut`; while playing, playback's note says
+ * it of the times played), and what its layers say (`VoxelEngine.notesOf`: why a store one voxel
+ * thick draws nothing in the view, a volume, iso-surfaces or a slice across another axis than the
+ * flat one; a cut iso-surface; a flow or lines held in part), each a sentence.
  */
-export function panelSentences(cut: number, layers: readonly string[], playing: boolean): string[] {
-  return [...(cut > 0 && !playing ? [HELD_IN_PART] : []), ...layers.map(errorSentence)]
+export function panelSentences(
+  cut: number,
+  layers: readonly string[],
+  playing: boolean,
+  written = true,
+): string[] {
+  return [
+    ...(written ? [] : [NOT_WRITTEN]),
+    ...(cut > 0 && !playing ? [HELD_IN_PART] : []),
+    ...layers.map(errorSentence),
+  ]
 }
 
 /** What the shell's playback tells of itself, for the test hook. */
@@ -254,7 +268,14 @@ export function useVoxelShell(
     const sampleAt = sampleTimeOf(image)
     const plane = shared.plane.value
     const is3d = shared.view.value === '3d' && plane !== undefined
-    const view: PanelView['view'] = !is3d ? 'slice' : shared.mode.value === 'iso' ? 'iso' : 'volume'
+    const mode = shared.mode.value
+    const view: PanelView['view'] = !is3d
+      ? 'slice'
+      : mode === 'iso'
+        ? 'iso'
+        : mode === 'volume'
+          ? 'volume'
+          : 'faces'
     const at = plane ?? flatPlane
     const cam = camera.value
     const flow = options.flow?.(time)
@@ -284,6 +305,12 @@ export function useVoxelShell(
       ...(is3d && source.caps.vessels ? { vessels: { style: 'tubes', colour: 'lumen' } } : {}),
       ...(level > 0 ? { coarser: level } : {}),
     }
+  }
+
+  /** Whether panel `p`'s image is written at time index `time`: a property always is. */
+  function writtenAt(p: PanelModel, time: number): boolean {
+    const img = imageOf(source.meta, source.imageOf(p.key))
+    return img?.kind !== 'field' || img.levels.some((l) => heldAt(img, l.level, time))
   }
 
   /** The panels whose canvases are attached, by their ids, at `time`, `level` levels coarser. */
@@ -414,8 +441,10 @@ export function useVoxelShell(
     // what the panels say of their pictures: read off the engine (it counts as it draws)
     const told = new Map<number, readonly string[]>()
     let changed = false
-    for (const id of views.keys()) {
-      const now = panelSentences(e.restCut(id), e.notesOf(id), playing)
+    for (const p of options.panels()) {
+      const id = idOf(p)
+      if (!views.has(id)) continue
+      const now = panelSentences(e.restCut(id), e.notesOf(id), playing, writtenAt(p, t))
       const was = sentences.value.get(id)
       const same = was?.length === now.length && was.every((x, k) => x === now[k])
       told.set(id, same ? was : now)
