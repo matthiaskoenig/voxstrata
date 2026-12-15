@@ -39,7 +39,7 @@ import { SlicePass } from '../gpu/slice-pass'
 import { ALL_TREES, pieceColours, piecesWithin, VesselPass } from '../gpu/vessel-pass'
 import { VesselTubes } from '../gpu/vessel-tubes'
 import { Kept } from './kept'
-import { warmTubes } from '../../src/gpu3d/tubes'
+import { makeTubes, warmTubes } from '../../src/gpu3d/tubes'
 import { VolumePass, type VolumeFrame } from '../gpu/volume-pass'
 import { flatAxis, imageOf, levelDims, type VoxelMeta } from '../store/meta'
 import type { VoxelStore } from '../store/open'
@@ -498,6 +498,8 @@ export class VoxelEngine {
    * for its compile.
    */
   #facesWarm = false
+  /** The cutaway's pipelines could not be made, ahead nor at once: no faces are drawn. */
+  #facesBroken = false
   /** Why a pipeline made ahead could not be made (`EngineStats.pipelineFailure`). */
   #pipelineFailure: string | undefined
   #flow: { level: number; ms: number; key: string; vertices: number } | undefined
@@ -568,31 +570,59 @@ export class VoxelEngine {
    */
   #warm(): void {
     // the cutaway's faces, the default 3D view: their pipeline, apart from the tubes'
-    FacesPass.warm(this.device, this.#format).then(
-      () => {
+    void FacesPass.warm(this.device, this.#format)
+      .catch(() =>
+        // made ahead or not (a driver's or a shader's error there), made at once: where they
+        // cannot be made, said, and the cutaway's panels draw without their faces, so that the
+        // courses wait no longer for a picture
+        this.#madeAtOnce(() => {
+          FacesPass.make(this.device, this.#format)
+        }).then((failed) => {
+          if (failed === undefined) return
+          this.#facesBroken = true
+          this.#pipelineFailure = `the cutaway's pipeline: ${failed}`
+        }),
+      )
+      .finally(() => {
         this.#facesWarm = true
         this.#dirty = true
-      },
-      (error: unknown) => {
-        // the cutaway's panels draw all the same, the pipeline made in their frame: the failure,
-        // if it is the pipeline's, is the frame's, and the courses wait no longer for a picture
-        this.#facesWarm = true
-        this.#dirty = true
-        this.#pipelineFailure = `the cutaway's pipeline: ${messageOf(error)}`
-      },
-    )
-    Promise.all([
+      })
+    void Promise.all([
       warmTubes(this.device, this.#format, TUBE_PIPELINES),
       VolumePass.warm(this.device, this.#format),
-    ]).then(
-      () => {
-        this.#tubesWarm = true
+    ])
+      .then(
+        () => true,
+        // made at once where made ahead failed; the tubes are drawn once they are made
+        () =>
+          this.#madeAtOnce(() => {
+            makeTubes(this.device, this.#format, TUBE_PIPELINES)
+            VolumePass.make(this.device, this.#format)
+          }).then((failed) => {
+            if (failed !== undefined) this.#pipelineFailure = `the tubes' pipelines: ${failed}`
+            return failed === undefined
+          }),
+      )
+      .then((made) => {
+        this.#tubesWarm = made
         this.#dirty = true
-      },
-      (error: unknown) => {
-        this.#pipelineFailure = `the tubes' pipelines: ${messageOf(error)}`
-      },
-    )
+      })
+  }
+
+  /**
+   * Runs `make` (pipelines made at once) in an error scope of the device: why they could not be
+   * made (the validation's message, or what it threw), or none.
+   */
+  async #madeAtOnce(make: () => void): Promise<string | undefined> {
+    this.device.pushErrorScope('validation')
+    let thrown: string | undefined
+    try {
+      make()
+    } catch (error) {
+      thrown = messageOf(error)
+    }
+    const error = await this.device.popErrorScope()
+    return thrown ?? error?.message
   }
 
   /**
@@ -2114,7 +2144,8 @@ export class VoxelEngine {
     tubes?.encodeLayer(encoder, p.canvas.width, p.canvas.height)
     const pass = this.#beginMultisampled(encoder, p, p.context.getCurrentTexture().createView())
     if (viewProj && store) {
-      if (table) {
+      // a pipeline that could not be made draws nothing of the faces (said over the panels)
+      if (table && !this.#facesBroken) {
         p.faces ??= new FacesPass(this.device, this.atlas, this.#format)
         const { width, height } = p.canvas
         const o = this.#orbitOf(store.meta, view, width, height)
@@ -2142,16 +2173,19 @@ export class VoxelEngine {
           })
         }
       }
-      if (tubes) {
-        tubes.encode(pass)
-        p.drawn = { pieces: tubes.pieces, tubes: tubes.count, resolved: false }
-      }
+      // what lies in the cut lumens first (the tubes, the lines, the flow), then the lumens where
+      // nothing does, then see-through tubes over them
+      const seeThrough = tubes?.seeThrough === true
+      if (tubes && !seeThrough) tubes.encode(pass)
       if (this.#linesFor(p, view)) {
         p.vessels.draw(pass, viewProj, this.#keptBox(view), true, view.vessels?.opacity)
         p.drawn.pieces = p.linesWithin
       }
-      p.tubesShown = p.drawn.tubes > 0
       this.#drawFlow(p, view, pass, viewProj, true)
+      if (table && !this.#facesBroken) p.faces?.drawLumens(pass)
+      if (tubes && seeThrough) tubes.encode(pass)
+      if (tubes) p.drawn = { pieces: tubes.pieces, tubes: tubes.count, resolved: false }
+      p.tubesShown = p.drawn.tubes > 0
     }
     pass.end()
     this.device.queue.submit([encoder.finish()])

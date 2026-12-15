@@ -247,6 +247,32 @@ test.beforeAll(async () => {
     ...fixture(small),
     vessels: tubes((_t, i) => (i === 4 ? 0 : i === 5 ? NaN : 1e9)),
   })
+  // the same vessels in their lumens: ged has no value within a vessel's radius of its axis, at
+  // every level, a voxel which meets the lumen (the lumen of tree A's 20 um around y = 250, of
+  // tree V's 10 um around y = 450)
+  const lumens = fixture(small)
+  const inLumen = (level: number, x: number, y: number, z: number) => {
+    const size = VOXEL_UM * 2 ** level
+    const at = (i: number) => (i + 0.5) * size
+    const [ux, uy, uz] = [at(x), at(y), at(z)]
+    return (
+      (ux >= 150 && Math.hypot(uy - 250, uz - 150) < 20 + size / 2) ||
+      (ux >= 150 && ux <= 650 && Math.hypot(uy - 450, uz - 150) < 10 + size / 2)
+    )
+  }
+  await fixtureVoxel(join(dir, 'lumens.zarr'), {
+    ...lumens,
+    fields: lumens.fields.map((f) =>
+      f.name === 'ged'
+        ? {
+            ...f,
+            value: (level: number, t: number, x: number, y: number, z: number) =>
+              inLumen(level, x, y, z) ? NaN : value(level, t, x, y, z),
+          }
+        : f,
+    ),
+    vessels: tubes((_t, i) => (i === 4 ? 0 : i === 5 ? NaN : 1e9)),
+  })
   // the same vessels over a field the store holds no chunk of: nothing but the tubes
   const empty = fixture(small)
   await fixtureVoxel(join(dir, 'tubes-only.zarr'), {
@@ -1685,6 +1711,41 @@ for (const theme of ['light', 'dark'] as const) {
   })
 }
 
+test('vessels_as_lines_show_in_their_cut_lumens', async ({ page }) => {
+  // lumens.zarr cut at z = 160 um, 10 um above the vessels' axes, seen from straight above: the
+  // vessels drawn as lines lie in their lumens under the cut, and show over the lumen's grey,
+  // in their colours (by tree: tree A red; by lumen: the top of the panel's range)
+  const look = async (colour: string): Promise<[number, number, number]> => {
+    await page.goto(
+      `/?result=${encodeURIComponent(`${server.url}lumens.zarr`)}&budget=64&time=0&slice=z:160` +
+        `&view=3d&mode=cutaway&cam=400,350,150,-90,89.4,1000&vstyle=lines&vcolour=${colour}`,
+    )
+    await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+    await expect.poll(async () => (await engineStats(page))?.vessels, { timeout: 30_000 }).toBe(6)
+    await settled(page, 'field:ged@0')
+    await page.waitForTimeout(300)
+    const png = await shot(page)
+    // the pixel of tree A's line nearest its point at x = 525 um: the most unlike the grey
+    const at = await canvasPoint(page, [525, 250, 150])
+    let best: [number, number, number] = [128, 128, 128]
+    for (let dy = -3; dy <= 3; dy++)
+      for (let dx = -3; dx <= 3; dx++) {
+        const p = pixel(png, [at[0] + dx, at[1] + dy])
+        if (colourGap(p, [128, 128, 128]) > colourGap(best, [128, 128, 128])) best = p
+      }
+    // and the lumen beside the line, the grey of a lumen, not the page
+    const beside = pixel(png, await canvasPoint(page, [525, 258, 160]))
+    expect(colourGap(beside, [128, 128, 128]), `lumen ${String(beside)}`).toBeLessThanOrEqual(3)
+    return best
+  }
+  const byTree = await look('tree')
+  expect(colourGap(byTree, [128, 128, 128]), `line ${String(byTree)}`).toBeGreaterThan(60)
+  expect(byTree[0]).toBeGreaterThan(150)
+  const byLumen = await look('lumen')
+  expect(colourGap(byLumen, [128, 128, 128]), `line ${String(byLumen)}`).toBeGreaterThan(60)
+  expect(colourGap(byLumen, byTree)).toBeGreaterThan(60)
+})
+
 test('the_cutaway_cuts_the_volume_before_the_slice_plane', async ({ page }) => {
   // the plane z = 40 um, the side above kept: the box from z = 40 up, in each 3D mode; the clip
   // off keeps the whole grid
@@ -2183,6 +2244,7 @@ test('the_tube_and_volume_pipelines_compile_ahead_and_only_those_drawn', async (
     'tubes',
     'voxel faces',
     'voxel faces lines',
+    'voxel faces lumen',
     'voxel volume fs 4',
     'voxel volume fs_others 4',
   ])
@@ -2214,29 +2276,48 @@ test('the_cutaway_waits_for_its_pipeline_made_ahead', async ({ page }) => {
   expect(await pipelines(page, false)).not.toContain('voxel faces')
 })
 
-test('a_cutaway_whose_pipeline_made_ahead_failed_says_so_and_draws', async ({ page }) => {
-  // the cutaway's pipeline made ahead fails (a driver's or a shader's error): said over the
-  // panels; the cutaway draws all the same (its pipeline made in its frame), and the course of a
-  // pin loads, not held for a picture that never comes
-  await page.addInitScript(() => {
-    const proto = GPUDevice.prototype
-    const ahead = Object.getOwnPropertyDescriptor(proto, 'createRenderPipelineAsync')?.value as (
-      this: GPUDevice,
-      d: GPURenderPipelineDescriptor,
-    ) => Promise<GPURenderPipeline>
-    proto.createRenderPipelineAsync = function (this: GPUDevice, d) {
-      return d.label === 'voxel faces'
-        ? Promise.reject(new Error('no pipeline here'))
-        : ahead.call(this, d)
-    }
-  })
+/**
+ * The pipeline `label` made ahead fails (a driver's or a shader's error); `broken`: made at once,
+ * it is no pipeline either (a validation error).
+ */
+async function pipelineFails(page: Page, label: string, broken = false): Promise<void> {
+  await page.addInitScript(
+    ({ label, broken }) => {
+      const proto = GPUDevice.prototype
+      const ahead = Object.getOwnPropertyDescriptor(proto, 'createRenderPipelineAsync')?.value as (
+        this: GPUDevice,
+        d: GPURenderPipelineDescriptor,
+      ) => Promise<GPURenderPipeline>
+      const now = Object.getOwnPropertyDescriptor(proto, 'createRenderPipeline')?.value as (
+        this: GPUDevice,
+        d: GPURenderPipelineDescriptor,
+      ) => GPURenderPipeline
+      proto.createRenderPipelineAsync = function (this: GPUDevice, d) {
+        return d.label === label
+          ? Promise.reject(new Error('no pipeline here'))
+          : ahead.call(this, d)
+      }
+      proto.createRenderPipeline = function (this: GPUDevice, d) {
+        const fragment = d.fragment
+        return now.call(
+          this,
+          broken && d.label === label && fragment
+            ? { ...d, fragment: { ...fragment, entryPoint: 'none_such' } }
+            : d,
+        )
+      }
+    },
+    { label, broken },
+  )
+}
+
+test('a_cutaway_whose_pipeline_made_ahead_failed_draws_with_it_made_at_once', async ({ page }) => {
+  // the cutaway's pipeline made ahead fails, made at once it is there: the cutaway draws, nothing
+  // is said, and the course of a pin loads, not held for a picture that never comes
+  await pipelineFails(page, 'voxel faces')
   await page.goto(
     `/?result=${encodeURIComponent(`${server.url}a.zarr`)}&budget=64&time=0&slice=z:45` +
       '&view=3d&mode=cutaway&pins=125,35,45',
-  )
-  await expect(page.locator('.stage-errors')).toContainText(
-    "Could not make the cutaway's pipeline: no pipeline here",
-    { timeout: 30_000 },
   )
   await settled(page, 'field:ged@0')
   await expect(page.locator('.course .lane .line[data-pin="1"]')).toHaveAttribute(
@@ -2244,6 +2325,43 @@ test('a_cutaway_whose_pipeline_made_ahead_failed_says_so_and_draws', async ({ pa
     '50,150,250',
     { timeout: 30_000 },
   )
+  // the cut face drawn: not the page's background
+  const png = await shot(page)
+  expect(
+    colourGap(pixel(png, await canvasPoint(page, [405, 505, 45])), pixel(png, [1, 1])),
+  ).toBeGreaterThan(40)
+  await expect(page.locator('.stage-errors')).toHaveCount(0)
+})
+
+test('a_cutaway_whose_pipeline_cannot_be_made_says_so', async ({ page }) => {
+  // made ahead nor at once: said over the panels, the panel drawn without its faces (no invalid
+  // pipeline in its frames), the course of a pin loads
+  await pipelineFails(page, 'voxel faces', true)
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}a.zarr`)}&budget=64&time=0&slice=z:45` +
+      '&view=3d&mode=cutaway&pins=125,35,45',
+  )
+  await expect(page.locator('.stage-errors')).toContainText(
+    "Could not make the cutaway's pipeline",
+    {
+      timeout: 30_000,
+    },
+  )
+  await expect(page.locator('.course .lane .line[data-pin="1"]')).toHaveAttribute(
+    'data-values',
+    '50,150,250',
+    { timeout: 30_000 },
+  )
+  // the browser's own report of the broken pipeline's shader
+  errors = errors.filter((e) => !/none_such|pipeline/i.test(e))
+})
+
+test('tubes_whose_pipelines_made_ahead_failed_draw_with_them_made_at_once', async ({ page }) => {
+  // the tubes' pipelines made ahead fail, made at once they are there: the tubes are drawn
+  await pipelineFails(page, 'tubes')
+  await openTubes(page, 'volume')
+  await tubesDrawn(page, 2)
+  await expect(page.locator('.stage-errors')).toHaveCount(0)
 })
 
 test('a_volume_view_without_tubes_keeps_no_multisampled_targets', async ({ page }) => {

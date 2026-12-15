@@ -1,12 +1,13 @@
 // Draws the cutaway of the voxel grid (shaders/faces.wgsl): the faces of the box the clip keeps of
 // the grid, each fragment sampling the atlas at its point as the slice does (slice-pass.ts),
-// coloured by the colormap over the range, a voxel without a value (a vessel's lumen) in
-// `LUMEN_COLOUR`. Drawn with depth into the 3D view's multisampled target (`ISO_SAMPLES` samples,
-// `ISO_DEPTH`), the vessels' tubes among them: a face hides the tubes inside the box, the tubes in
-// front of it show. Its depth is set back a little, so that a tube's cap on the cut (the tubes are
-// clipped by the same box) is drawn over the face it lies on. The iso-lines of another image of
-// the store (the pressure lines, `drawLines`) are drawn over the faces, as on a slice. The
-// pipelines are the device's, made once (`warm` ahead of the first cutaway).
+// coloured by the colormap over the range; a voxel without a value (a vessel's lumen) is left out,
+// and in `LUMEN_COLOUR` where nothing else is drawn there (`drawLumens`). Drawn with depth into the
+// 3D view's multisampled target (`ISO_SAMPLES` samples, `ISO_DEPTH`), the vessels' tubes among
+// them: a face hides the tubes inside the box, the tubes in front of it show. Its depth is set back
+// a little, so that a tube's cap on the cut (the tubes are clipped by the same box) is drawn over
+// the face it lies on. The iso-lines of another image of the store (the pressure lines,
+// `drawLines`) are drawn over the faces, as on a slice. The pipelines are the device's, made once
+// (`warm` ahead of the first cutaway).
 import { HEADLIGHT } from '../../src/gpu/style'
 import { colormaps, COLORMAP_SIZE, type ColormapName } from '../../src/gpu/colormap'
 import {
@@ -68,6 +69,8 @@ export class FacesPass {
   readonly #uniform: GPUBuffer
   readonly #colormaps = new Map<ColormapName, GPUTexture>()
   readonly #groups = new WeakMap<PageTable, GPUBindGroup>()
+  /** The bind groups of the faces `draw` drew last, which their lumens are drawn with. */
+  #drawn: { group0: GPUBindGroup; group1: GPUBindGroup } | undefined
   /** The lines' uniform and bind group, made at the first lines. */
   #lines: { uniform: GPUBuffer; group: GPUBindGroup } | undefined
 
@@ -83,12 +86,17 @@ export class FacesPass {
     })
   }
 
-  /** Compiles the pipelines of faces and their lines into `format` ahead, off a frame's path. */
+  /**
+   * Compiles the pipelines of faces, their lines and their lumens into `format` ahead, off a
+   * frame's path.
+   */
   static async warm(device: GPUDevice, format: GPUTextureFormat): Promise<void> {
-    await Promise.all([
-      renderPipelineAsync(device, facesDescriptor(device, format)),
-      renderPipelineAsync(device, linesDescriptor(device, format)),
-    ])
+    await Promise.all(descriptors(device, format).map((d) => renderPipelineAsync(device, d)))
+  }
+
+  /** Makes the pipelines of `warm` at once (where those made ahead failed). */
+  static make(device: GPUDevice, format: GPUTextureFormat): void {
+    for (const d of descriptors(device, format)) renderPipeline(device, d)
   }
 
   #colormap(name: ColormapName): GPUTexture {
@@ -153,6 +161,21 @@ export class FacesPass {
     pass.setPipeline(renderPipeline(this.#device, facesDescriptor(this.#device, this.#format)))
     pass.setBindGroup(0, group0)
     pass.setBindGroup(1, group1)
+    pass.draw(36)
+    this.#drawn = { group0, group1 }
+  }
+
+  /**
+   * Draws the lumens of the faces `draw` drew last into `pass` (where the store holds no value)
+   * in `LUMEN_COLOUR`, where nothing was drawn before: after what lies in them (the tubes, the
+   * vessels' lines, the flow), before see-through tubes, which blend over it.
+   */
+  drawLumens(pass: GPURenderPassEncoder): void {
+    const drawn = this.#drawn
+    if (!drawn) return
+    pass.setPipeline(renderPipeline(this.#device, lumenDescriptor(this.#device, this.#format)))
+    pass.setBindGroup(0, drawn.group0)
+    pass.setBindGroup(1, drawn.group1)
     pass.draw(36)
   }
 
@@ -270,6 +293,33 @@ function linesDescriptor(device: GPUDevice, format: GPUTextureFormat): GPURender
       depthBias: 2,
       depthBiasSlopeScale: 0.5,
     },
+    multisample: { count: ISO_SAMPLES },
+  }
+}
+
+/** The pipelines of the faces into targets of `format`: the faces, their lines, their lumens. */
+function descriptors(device: GPUDevice, format: GPUTextureFormat): GPURenderPipelineDescriptor[] {
+  return [
+    facesDescriptor(device, format),
+    linesDescriptor(device, format),
+    lumenDescriptor(device, format),
+  ]
+}
+
+/**
+ * The lumens' pipeline into targets of `format`, as the faces': their fragments at the far
+ * plane's edge (`fsLumen`), tested and not written, so that they fill only where nothing else
+ * was drawn.
+ */
+function lumenDescriptor(device: GPUDevice, format: GPUTextureFormat): GPURenderPipelineDescriptor {
+  const module = facesModule(device)
+  return {
+    label: 'voxel faces lumen',
+    layout: pipelineLayout(device, { bindGroupLayouts: facesLayouts(device) }),
+    vertex: { module, entryPoint: 'vs' },
+    fragment: { module, entryPoint: 'fsLumen', targets: [{ format }] },
+    primitive: { topology: 'triangle-list', cullMode: 'back', frontFace: 'ccw' },
+    depthStencil: { format: ISO_DEPTH, depthWriteEnabled: false, depthCompare: 'less' },
     multisample: { count: ISO_SAMPLES },
   }
 }

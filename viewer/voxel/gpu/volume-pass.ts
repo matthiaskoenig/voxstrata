@@ -104,6 +104,13 @@ export class VolumePass {
     )
   }
 
+  /** Makes the pipelines of `warm` at once (where those made ahead failed). */
+  static make(device: GPUDevice, format: GPUTextureFormat): void {
+    for (const entry of MULTISAMPLED) {
+      renderPipeline(device, volumeDescriptor(device, format, false, entry, ISO_SAMPLES))
+    }
+  }
+
   /** Whether the pipelines of a volume drawn over the tubes into `format` are made. */
   static warmed(device: GPUDevice, format: GPUTextureFormat): boolean {
     return MULTISAMPLED.every(

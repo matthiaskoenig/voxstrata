@@ -6,9 +6,10 @@
 // (linear or log) to the colormap. A face on the grid's boundary is lit by a light at the camera
 // as the FEM viewer's surface is (`lit`; Lambert on its normal plus ambient); a cut face, inside
 // the grid, is unlit, its colours those of the legend, as the slice's. Where the store holds no
-// value (NaN, a vessel's lumen) the face has the lumen's neutral colour (`lumen`), the same on
-// either theme: a tube cut there draws its cap over it; a lumen without its tube (the vessels as
-// lines, a tree hidden, see-through tubes) reads as a lumen, not as the page behind. The iso-lines
+// value (NaN, a vessel's lumen) the face is left out, and what lies in the lumen under it shows
+// (a tube's cap, the vessels as lines); where nothing does, the lumen's neutral colour (`lumen`,
+// `fsLumen`), the same on either theme, drawn behind everything after the rest: a lumen without
+// its tube (a tree hidden) reads as a lumen, not as the page. The iso-lines
 // of another image (the pressure lines, `fsLines`) are drawn over the faces in a draw of their
 // own, from that image's page table, as the slice's (`lineColour`, lines-style.ts, prepended).
 
@@ -121,7 +122,7 @@ fn fs(in: Out) -> @location(0) vec4f {
   p = clamp(p, faces.gridLo, faces.gridHi - vec3f(inset));
   let s = sampleVoxel(p);
   if (isNan(s.x)) {
-    return vec4f(faces.lumen.rgb * in.light, 1.0);
+    discard;
   }
   let t = normalized(s.x);
   let index = i32(floor(t * 255.0 + 0.5));
@@ -139,4 +140,23 @@ fn fsLines(in: Out) -> @location(0) vec4f {
     discard;
   }
   return c;
+}
+
+// The lumen's colour where nothing else was drawn: at the far plane's edge (`LUMEN_DEPTH`), so that
+// a tube or a line in the lumen, drawn before it, stays; a value's face is not drawn here.
+struct Lumen {
+  @builtin(frag_depth) depth: f32,
+  @location(0) colour: vec4f,
+}
+
+@fragment
+fn fsLumen(in: Out) -> Lumen {
+  var p = in.world;
+  p[in.axis] = in.plane;
+  let inset = vtab.voxelUm * 1e-3;
+  p = clamp(p, faces.gridLo, faces.gridHi - vec3f(inset));
+  if (!isNan(sampleVoxel(p).x)) {
+    discard;
+  }
+  return Lumen(0.9999999, vec4f(faces.lumen.rgb * in.light, 1.0));
 }
