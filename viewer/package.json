@@ -18,6 +18,7 @@
     "format": "prettier --write ."
   },
   "dependencies": {
+    "fflate": "0.8.3",
     "zarrita": "0.7.7"
   },
   "devDependencies": {

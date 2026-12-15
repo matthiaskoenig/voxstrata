@@ -61,11 +61,11 @@ export interface VoxstrataViewerHTMLElement extends HTMLElement {
   vectors?: string
   /** `light` or `dark`: the scheme by name; otherwise the page's. */
   theme?: string
-  /** The URL of the live bundle of the lobule demo: live mode (`result` and `slide` unused). */
+  /** The URL of the live demo bundle: live mode (`result` and `slide` unused). */
   live?: string
   /** Live mode: the kernel workers at first (a count), else the machine's cores but one. */
   workers?: string
-  /** Live mode: the demo's scene at first, `slab3d` or `slab3d150` (a 3D slab); else 2D. */
+  /** Live mode: the demo's scene at first, `hcc` (voxel study), `slab3d` or `slab3d150` (a 3D slab); else 2D. */
   scene?: string
   /** Live mode: the current run, as far as a test or a curious reader may see it. */
   readonly liveRun?: LiveRun

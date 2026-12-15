@@ -1558,9 +1558,9 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
       :flow="flowShown"
       :vectors="vectorOptions"
       :vector="selectedVector?.key ?? ''"
-      @vectors="(value) => emit('vectors', value)"
       :trees="is3d ? treeChoices : []"
       :voxel="voxelSource !== undefined"
+      @vectors="(value) => emit('vectors', value)"
       @fit="fitView"
     />
     <div

@@ -7,9 +7,9 @@
   (openResult) and shows a result/4 store or a result/5 store of the voxel engine (its atlas on the
   GPU of `budget` MiB), a 3D one on its slice or in 3D; without one, or when it cannot be opened,
   it asks for a store's URL or its local folder. With `live="<url>"` it runs the
-  lobule demo of the bundle at that URL instead (the 2D lobule, or a 3D slab with
+  demo of the bundle at that URL (the HCC voxel study with `scene="hcc"`, or a lobule in 2D or a 3D slab with
   `scene="slab3d"` or `"slab3d150"`) and shows its frames as they are computed (LiveViewer.vue,
-  the live page docs/demo/lobule). The variables shown, the pinned points, the slice, the time, the
+  the live pages docs/demo/hcc and docs/demo/lobule). The variables shown, the pinned points, the slice, the time, the
   3D view and the session's choices (looping, edges, each variable's colormap and range mode) stay
   as stores open and runs start.
 -->
@@ -64,11 +64,11 @@ const props = defineProps<{
   wtrees?: string
   /** `light` or `dark`: the scheme by name; otherwise the page's. */
   theme?: string
-  /** The URL of the live bundle of the lobule demo (`./` on its page): live mode. */
+  /** The URL of the live bundle of the demo (`./` on its page): live mode. */
   live?: string
   /** Live mode: the kernel workers at first, else the machine's cores but one. */
   workers?: string
-  /** Live mode: the scene of the demo, `slab3d` or `slab3d150` (a 3D slab); else the 2D lobule. */
+  /** Live mode: the scene of the demo, `hcc` (voxel study), `slab3d` or `slab3d150` (a 3D slab); else the 2D lobule. */
   scene?: string
 }>()
 
@@ -417,6 +417,7 @@ const state = computed(() => (isLive ? 'live' : phase.value))
   >
     <LiveViewer
       v-if="isLive"
+      :key="props.scene === 'hcc' ? 'hcc' : 'lobule'"
       :base="props.live ?? ''"
       :workers="props.workers"
       :scene="props.scene"

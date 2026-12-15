@@ -3,13 +3,16 @@
   mesh (its frames appear as they are computed, the time bar covering those so far; a 3D slab on
   its slice or in the 3D view). Before the first run, and after one which failed without a mesh,
   the viewer's place says what is going on. The runs, the simulation worker and the isolation are
-  those of `useLiveRuns` (live/run.ts).
+  those of `useLiveRuns` for lobules (live/run.ts). The HCC study uses a dedicated voxel worker
+  and an in-memory result/5 store (`useHccRun`, live/hcc-run.ts).
 -->
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useLiveRuns, type LiveRun } from '../live/run'
 import { isSlab, sceneOf, type SceneId } from '../live/study'
 import LivePanel from './LivePanel.vue'
+import HccPanel from './HccPanel.vue'
+import { useHccRun } from '../live/hcc-run'
 import ResultViewer from './ResultViewer.vue'
 import type { ViewerStatus } from './types'
 
@@ -18,7 +21,7 @@ const props = defineProps<{
   base: string
   /** The kernel workers at first (`?workers=N`): a count, else the machine's cores but one. */
   workers?: string | undefined
-  /** The scene at first (`?scene=slab3d`, `slab3d150`): a 3D slab; else the 2D lobule. */
+  /** The scene at first (`hcc` for voxels, `?scene=slab3d`, `slab3d150`): a 3D slab; else the 2D lobule. */
   scene?: string | undefined
   /** The variables shown (`S,P`): the viewer of each run starts with them. */
   vars?: string | undefined
@@ -38,6 +41,7 @@ const props = defineProps<{
    * The perfusion drawn (flow-view.ts: the pressure lines, the flow arrows, their opacity) and the
    * vessel trees shown (vessels.ts), as the URL holds them.
    */
+  vectors?: string | undefined
   plines?: string | undefined
   arrows?: string | undefined
   aop?: string | undefined
@@ -65,6 +69,7 @@ const emit = defineEmits<{
   side: [side: string]
   iso: [iso: string]
   /** The user switched the pressure lines or the flow arrows, or set the arrows' opacity. */
+  vectors: [value: string]
   plines: [plines: string]
   arrows: [arrows: string]
   aop: [aop: string]
@@ -80,9 +85,16 @@ const base = new URL(props.base || './', document.baseURI)
 const requested = /^\d+$/.test(props.workers ?? '') ? Number(props.workers) : null
 // `?coi=0` skips the isolation: coi.js reads the same parameter of the page's URL
 const skip = new URLSearchParams(location.search).get('coi') === '0'
-const runs = useLiveRuns(base, requested, skip)
-const { state, source } = runs
-emit('run', runs.liveRun)
+const hcc = props.scene === 'hcc' ? useHccRun(base) : undefined
+const runs = hcc ? undefined : useLiveRuns(base, requested, skip)
+const source = computed(() => hcc?.source.value ?? runs?.source.value)
+if (runs) emit('run', runs.liveRun)
+const note = computed(() => {
+  if (!hcc) return runs?.state.note
+  if (hcc.state.running) return 'Loading the study and compiling the SBML model…'
+  if (hcc.state.error) return 'The simulation could not finish. Check the run details.'
+  return 'Choose Run to simulate lenvatinib transport and tumor response in this browser.'
+})
 
 /** One more for each source shown: the viewer is made anew for it. */
 const generation = ref(0)
@@ -107,20 +119,23 @@ function chooseScene(next: SceneId): void {
 }
 
 onBeforeUnmount(() => {
-  runs.dispose()
+  runs?.dispose()
+  hcc?.dispose()
 })
 </script>
 
 <template>
   <div class="live">
-    <aside class="panel" aria-label="Lobule demo">
+    <aside class="panel" :aria-label="hcc ? 'HCC demo' : 'Lobule demo'">
+      <HccPanel v-if="hcc" :run="hcc" />
       <LivePanel
-        :state="state"
+        v-else-if="runs"
+        :state="runs.state"
         :scene="scene"
         @scene="chooseScene"
-        @run="(request) => runs.start(request)"
+        @run="(request) => runs?.start(request)"
         @stop="runs.stop()"
-        @plan="(cores) => runs.plan(cores)"
+        @plan="(cores) => runs?.plan(cores)"
       />
     </aside>
     <div class="result">
@@ -137,6 +152,7 @@ onBeforeUnmount(() => {
         :clip="clip"
         :side="side"
         :iso="iso"
+        :vectors="vectors"
         :plines="plines"
         :arrows="arrows"
         :aop="aop"
@@ -152,6 +168,7 @@ onBeforeUnmount(() => {
         @clip="(c) => emit('clip', c)"
         @side="(s) => emit('side', s)"
         @iso="(s) => emit('iso', s)"
+        @vectors="(s) => emit('vectors', s)"
         @plines="(s) => emit('plines', s)"
         @arrows="(s) => emit('arrows', s)"
         @aop="(s) => emit('aop', s)"
@@ -167,7 +184,7 @@ onBeforeUnmount(() => {
           :class="{ error: viewError }"
           :role="viewError ? 'alert' : undefined"
         >
-          {{ viewError || state.note }}
+          {{ viewError || note }}
         </p>
       </div>
     </div>

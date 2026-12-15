@@ -15,7 +15,6 @@ import {
 } from '../../src/gpu3d/orbit'
 import { View, type Camera } from '../../src/gpu/view'
 import { fromPicture, planeBounds, type Box3 } from '../../src/slice/plane'
-import { isFolder } from '../../src/source/location'
 import type { StoreLocation, Vessels } from '../../src/source/types'
 import { brickId, type BrickKey } from '../bricks/key'
 import { DecodePool } from '../bricks/pool'
@@ -533,17 +532,9 @@ export class VoxelEngine {
    * decoding workers, which open the same location with the store's metadata); its index.
    */
   addStore(store: VoxelStore, location: StoreLocation): number {
-    // a URL as the store resolved it: a relative one would resolve against the workers' module
-    const at = typeof location === 'string' ? store.meta.href : location
-    if (typeof at !== 'string' && !isFolder(at)) {
-      throw new Error(
-        `the store at ${store.meta.href} is held in the page: ` +
-          'the engine reads its bricks from a URL or a folder',
-      )
-    }
     const index = this.stores.length
     this.stores.push(store)
-    this.#pool.register(index, at, store.meta)
+    this.#pool.addStore(index, location, store)
     this.#dirty = true
     return index
   }
