@@ -135,12 +135,12 @@ byte on any number of threads.
 
 Each image says what it is, in its group's attribute `voxstrata` (`ImageInfo`, schema
 `schemas/image-info.schema.json`; `crates/voxel/src/provenance/images.rs`): the name to show
-(`long_name`), its `units`, its `kind` (a field, a cell state, an observation or a property), a
-paragraph of what it shows (`description`), and its `derivation`: the method, the inputs (the
-fields, images and properties it is made from, each in its compartment and with its role), the
-parameters (each with its value, units and source: a citation with its DOI where it has one) and
-the level it is made at. The run makes each from the values it computes the image with, as it
-makes the image, so the description cannot drift from the computation:
+(`long_name`), its `units`, its `kind` (a field, a cell state, an observation, a property or the
+tags, [Tags](#tags)), a paragraph of what it shows (`description`), and its `derivation`: the
+method, the inputs (the fields, images and properties it is made from, each in its compartment and
+with its role), the parameters (each with its value, units and source: a citation with its DOI where
+it has one) and the level it is made at. The run makes each from the values it computes the image
+with, as it makes the image, so the description cannot drift from the computation:
 
 - a field: its concentration in its phase (the blood or the bile) and in the lumen of the vessel
   pieces of its phase's trees the run has (none with beads), the transport scheme, the flows

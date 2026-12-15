@@ -405,7 +405,9 @@ impl Store {
     }
 
     /// Writes the image `tags/` from the bits of each voxel `bits` (in the order of
-    /// [`Grid::index`]), bit `k` the tag `tags[k]` of the attributes, with its description
+    /// [`Grid::index`]; a byte or a `u16` each, [`multiscale::TagBits`], whichever the tags fit,
+    /// whatever the image's data type), bit `k` the tag `tags[k]` of the attributes, with its
+    /// description
     /// `info` (of the kind [`ImageKind::Tags`]) as its group's attribute `voxstrata`: its levels
     /// those of a property, of `uint8` for at most 8 tags and of `uint16` for more, fill 0,
     /// each coarse voxel the OR of its block ([`multiscale::or_levels`]), each level's
@@ -414,7 +416,11 @@ impl Store {
     /// Errors: [`VoxelError::Store`] for attributes that name no tags, an image written before,
     /// a description of another kind, `bits` not of a value per voxel, a bit of no tag (naming
     /// the first voxel that has one), and where the store cannot be written.
-    pub fn write_tags(&mut self, info: &ImageInfo, bits: &[u16]) -> Result<(), VoxelError> {
+    pub fn write_tags<T: multiscale::TagBits>(
+        &mut self,
+        info: &ImageInfo,
+        bits: &[T],
+    ) -> Result<(), VoxelError> {
         let path = format!("/{TAGS}");
         let tags = &self.meta.tags;
         if tags.is_empty() {
@@ -438,8 +444,8 @@ impl Store {
         }
         // `MAX_TAGS` (16) tags hold every bit of a u16.
         let known = u16::MAX >> (u16::BITS as usize - tags.len().min(MAX_TAGS));
-        if let Some(v) = bits.par_iter().position_first(|&b| b & !known != 0) {
-            let bit = (bits[v] & !known).trailing_zeros();
+        if let Some(v) = bits.par_iter().position_first(|&b| b.into() & !known != 0) {
+            let bit = (bits[v].into() & !known).trailing_zeros();
             return Err(error(
                 &path,
                 format!(
@@ -449,24 +455,31 @@ impl Store {
             ));
         }
         let coarse = multiscale::or_levels(self.grid.dims, bits);
-        let levels: Vec<&[u16]> = (std::iter::once(bits))
+        let levels: Vec<&[T]> = (std::iter::once(bits))
             .chain(coarse.iter().map(Vec::as_slice))
             .collect();
         let ors: Vec<u16> = (levels.iter())
-            .map(|level| level.par_iter().copied().reduce(|| 0, |a, b| a | b))
+            .map(|level| {
+                (level.par_iter())
+                    .map(|&b| b.into())
+                    .reduce(|| 0, |a, b| a | b)
+            })
             .collect();
+        // Each shard converted to the image's data type as it is copied out: no copy of a level.
         let mut image = if tags.len() <= 8 {
             let image = self.image::<u8>(&path, TAGS, false, info)?;
             for (k, level) in levels.iter().enumerate() {
-                let bytes: Vec<u8> = level.par_iter().map(|&b| b as u8).collect();
-                store_shards(&image.levels[k], image.dims[k], None, &bytes)
-                    .map_err(|e| error(&format!("{path}/{k}"), e))?;
+                // At most 8 tags: the bits of a voxel fit a byte (checked above).
+                store_shards(&image.levels[k], image.dims[k], None, level, |b| {
+                    b.into() as u8
+                })
+                .map_err(|e| error(&format!("{path}/{k}"), e))?;
             }
             image
         } else {
             let image = self.image::<u16>(&path, TAGS, false, info)?;
             for (k, level) in levels.iter().enumerate() {
-                store_shards(&image.levels[k], image.dims[k], None, level)
+                store_shards(&image.levels[k], image.dims[k], None, level, Into::into)
                     .map_err(|e| error(&format!("{path}/{k}"), e))?;
             }
             image
@@ -1098,7 +1111,7 @@ fn store_levels(
 ) -> Result<Vec<Option<[f32; 2]>>, VoxelError> {
     let mut ranges = vec![None; first];
     for (k, level) in (first..).zip(levels) {
-        store_shards(&image.levels[k], image.dims[k], time, level)
+        store_shards(&image.levels[k], image.dims[k], time, level, |v| v)
             .map_err(|e| error(&format!("{path}/{k}"), e))?;
         ranges.push(multiscale::range(level));
     }
@@ -1106,16 +1119,19 @@ fn store_levels(
 }
 
 /// Writes `values`, a level of `dims` voxels in the order of [`Grid::index`], into `array` (at
-/// the output time `time`, for a field): each shard's values copied out and encoded on its own,
+/// the output time `time`, for a field), each value as `convert` makes it of the array's element
+/// (itself for a field or a property, the tags' bits in the image's data type): each shard's
+/// values copied out and encoded on its own,
 /// the shards on the threads of the rayon pool, the threads left over on their chunks. The
 /// bytes are those of a write of the whole subset, which took 0.94 s for a level of 2e8
 /// voxels on 32 threads where this takes 0.55 s, the copies and the encodings of the shards
 /// then running one after the other.
-fn store_shards<T: Element>(
+fn store_shards<S: Copy + Sync, T: Element>(
     array: &Array<FilesystemStore>,
     [nx, ny, nz]: [usize; 3],
     time: Option<usize>,
-    values: &[T],
+    values: &[S],
+    convert: impl Fn(S) -> T + Sync,
 ) -> Result<(), zarrs::array::ArrayError> {
     let [sx, sy, sz] = multiscale::shard_dims([nx, ny, nz]);
     let shards: Vec<[usize; 3]> = (0..nz.div_ceil(sz))
@@ -1132,7 +1148,10 @@ fn store_shards<T: Element>(
         for z in 0..sz.min(nz - z0) {
             for y in 0..sy.min(ny - y0) {
                 let from = ((z0 + z) * ny + y0 + y) * nx + x0;
-                shard[(z * sy + y) * sx..][..w].copy_from_slice(&values[from..from + w]);
+                let row = &mut shard[(z * sy + y) * sx..][..w];
+                for (to, &value) in row.iter_mut().zip(&values[from..from + w]) {
+                    *to = convert(value);
+                }
             }
         }
         let mut indices = vec![k as u64, j as u64, i as u64];

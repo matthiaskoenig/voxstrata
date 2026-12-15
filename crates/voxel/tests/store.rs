@@ -1298,6 +1298,36 @@ fn nine_tags_take_uint16() {
 }
 
 #[test]
+fn tags_given_as_bytes_or_as_u16_write_the_same_store() {
+    // A run builds its tags as a byte per voxel where at most 8 fit: the store it writes from
+    // them is the one of the same bits as u16, byte for byte, of uint8 levels.
+    let grid = grid([70, 9, 3]);
+    let bits: Vec<u16> = (0..grid.len())
+        .map(|v| (v % 7 == 0) as u16 | ((v % 11 == 0) as u16) << 1)
+        .collect();
+    let bytes: Vec<u8> = bits.iter().map(|&b| b as u8).collect();
+    let meta = tagged(&grid, &["portal_wall", "central_wall"]);
+    let wide = scratch("tags-of-u16");
+    let narrow = scratch("tags-of-u8");
+    on_threads(1, || {
+        let mut store = create(&wide, &grid, &meta, &[]).unwrap();
+        store.write_tags(&tags_info(), &bits).unwrap();
+        store.finish().unwrap();
+        let mut store = create(&narrow, &grid, &meta, &[]).unwrap();
+        store.write_tags(&tags_info(), &bytes).unwrap();
+        store.finish().unwrap();
+    });
+    assert_eq!(zarr_json(&narrow, "tags/0")["data_type"], "uint8");
+    assert_eq!(
+        files(&wide.join(RESULT_STORE)),
+        files(&narrow.join(RESULT_STORE))
+    );
+    let (_, read) = read::<u8>(&narrow, "/tags/1");
+    let coarse: Vec<u8> = multiscale::or_levels(grid.dims, &bytes).remove(0);
+    assert_eq!(read, coarse);
+}
+
+#[test]
 fn a_store_without_tags_has_no_tags_group_and_no_tags_key() {
     // A store whose attributes name no tags has no image `tags/` and no key `tags`, and takes
     // none: a store with tags refuses bits of no tag, bits not one per voxel, a description of

@@ -553,6 +553,12 @@ fn run_solving_to(
         let store_tags: Vec<String> = (held_tags.iter().cloned())
             .chain(outer_cut.as_ref().map(|(tag, _)| tag.clone()))
             .collect();
+        // Its bits a byte per voxel (`OutputJob::Tags`): the beads' 3 tags or a lobule's 3 fit.
+        if store_tags.len() > 8 {
+            return Err(VoxelError::Store(format!(
+                "the run's tags {store_tags:?} take more than the 8 bits of a byte"
+            )));
+        }
         // The observation of the regions, the MRI and the CT, and the images of the cells, of the
         // fields of both phases, from the blood's problem's grid and tissue and each phase's
         // vessel pieces.
@@ -866,12 +872,12 @@ fn run_solving_to(
         property("lumen_fraction", problem.fractions.lumen_values())?;
         property("tissue_fraction", problem.fractions.tissue_values())?;
         if !store_tags.is_empty() {
-            // Bit k - 1 for the k-th held boundary, then a lobule's outer cut.
+            // A byte per voxel: bit k - 1 for the k-th held boundary, then a lobule's outer cut.
             let cut = outer_cut.take().map(|(_, cut)| cut);
-            let cut_bit = 1u16 << held_tags.len();
+            let cut_bit = 1u8 << held_tags.len();
             let bits = (problem.held_tag.par_iter().enumerate())
                 .map(|(v, &t)| {
-                    let held = if t == 0 { 0 } else { 1u16 << (t - 1) };
+                    let held = if t == 0 { 0 } else { 1u8 << (t - 1) };
                     let on_cut = cut.as_ref().is_some_and(|cut| cut[v]);
                     held | if on_cut { cut_bit } else { 0 }
                 })

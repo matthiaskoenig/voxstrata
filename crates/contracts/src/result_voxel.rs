@@ -61,7 +61,7 @@ pub struct VoxelResultMeta {
     /// voxel's value is the tag `tags[k]`. Empty (absent from the JSON) for a store without the
     /// image.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(length(max = 16), extend("uniqueItems" = true))]
+    #[schemars(length(max = MAX_TAGS), extend("uniqueItems" = true))]
     pub tags: Vec<String>,
     /// The level of the image `fields/mri` that is the MRI volume (its voxel `2^m` voxels of the
     /// grid on a side), one of the grid's levels ([`crate::level_dims`]); `None` (`null`) without

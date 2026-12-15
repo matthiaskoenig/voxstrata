@@ -17,7 +17,7 @@ import {
 import { serve, type Served } from '../scripts/serve'
 import { fakeDirectory } from './fake-directory'
 import { openZarrResult } from '../src/source/zarr'
-import { type ImageInfo, type Provenance, provenanceOf } from '../voxel/store/meta'
+import { type ImageInfo, imageInfoOf, type Provenance, provenanceOf } from '../voxel/store/meta'
 import { inputUrlOf, openVoxelStore } from '../voxel/store/open'
 
 /** An analytic field: exact in float32 for the small integers it takes. */
@@ -222,6 +222,13 @@ describe('voxel store', () => {
     expect(provenanceOf(record)?.runtimes).toBeNull()
     expect(provenanceOf({ ...record, runtimes: 'none' })?.runtimes).toBeUndefined()
     expect(provenanceOf('a record')).toBeUndefined()
+  })
+
+  test('the_description_of_the_tags_image_reads_with_its_kind', () => {
+    // the image tags/ (result/5) is described as of the kind tags; an unknown kind is no
+    // description of the contract's
+    expect(imageInfoOf({ ...GED_INFO, kind: 'tags' })?.kind).toBe('tags')
+    expect(imageInfoOf({ ...GED_INFO, kind: 'picture' })).toBeUndefined()
   })
 
   test('a_lobule_s_record_without_a_vessel_set_reads_its_simulation', () => {

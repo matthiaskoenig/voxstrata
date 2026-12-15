@@ -26,6 +26,7 @@ const KINDS: Record<ImageInfo['kind'], string> = {
   cell_state: 'cell state',
   observation: 'observation',
   property: 'property',
+  tags: 'tags',
 }
 
 /** The sources of the parameters, each once, numbered by their first use. */

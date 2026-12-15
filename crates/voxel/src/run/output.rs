@@ -34,8 +34,9 @@ pub enum OutputJob {
     Tags {
         /// Its description.
         info: ImageInfo,
-        /// The bits of each voxel, bit `k` the `k`-th tag of the store's attributes.
-        bits: Vec<u16>,
+        /// The bits of each voxel, bit `k` the `k`-th tag of the store's attributes: a byte
+        /// each, as a run's tags (at most 4: the beads' 3, a lobule's walls and outer cut) fit.
+        bits: Vec<u8>,
     },
     /// The levels of an image of `fields` at an output time ([`Store::write_field_levels`]): a
     /// field's, a cell state's or a signal's, once they have come ([`PendingLevels::wait`]).

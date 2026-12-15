@@ -1000,11 +1000,11 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
     let carried = match geometry {
         Geometry::Avascular => String::new(),
         Geometry::Beads => {
-            "held at the pressures of the beads at the terminals of A, P and V (held_tag)"
+            "held at the pressures of the beads at the terminals of A, P and V (the image tags/)"
                 .to_string()
         }
         Geometry::Lobules => {
-            "held at the pressures of the portal and the central veins (held_tag), \
+            "held at the pressures of the portal and the central veins (the image tags/), \
              each face from a free voxel to a vein's wall of the conductance \
              over the distance from the voxel's centre to the wall"
                 .to_string()

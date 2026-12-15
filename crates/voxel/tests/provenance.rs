@@ -842,6 +842,9 @@ fn every_image_of_a_store_has_its_description() {
             assert!(!info.long_name.is_empty(), "{path}");
             assert!(!info.description.is_empty(), "{path}");
             assert!(!info.derivation.method.is_empty(), "{path}");
+            // The property held_tag is gone: no description points at it.
+            let text = format!("{} {}", info.description, info.derivation.method);
+            assert!(!text.contains("held_tag"), "{path}: {text}");
             let (kind, units) = match name.as_str() {
                 "ged" | "ged_bile" => (ImageKind::Field, "mM"),
                 "mri" => (ImageKind::Observation, ""),

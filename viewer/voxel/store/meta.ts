@@ -198,7 +198,7 @@ export interface ImageInfo {
   long_name: string
   /** Empty for a unitless quantity. */
   units: string
-  kind: 'field' | 'cell_state' | 'observation' | 'property'
+  kind: 'field' | 'cell_state' | 'observation' | 'property' | 'tags'
   description: string
   derivation: Derivation
 }
@@ -449,7 +449,7 @@ const SECTIONS: { [K in keyof Provenance]: Shape } = {
 const IMAGE_INFO = object({
   long_name: str,
   units: str,
-  kind: oneOf('field', 'cell_state', 'observation', 'property'),
+  kind: oneOf('field', 'cell_state', 'observation', 'property', 'tags'),
   description: str,
   derivation: object({
     method: str,

@@ -167,28 +167,39 @@ pub fn coarse_levels(
     coarse
 }
 
+/// The bits of a voxel of the image of tags, bit `k` the `k`-th tag: a byte for at most 8 tags,
+/// a `u16` for up to [`contracts::MAX_TAGS`].
+pub trait TagBits:
+    Copy + Default + Send + Sync + std::ops::BitOr<Output = Self> + Into<u16> + 'static
+{
+}
+
+impl TagBits for u8 {}
+
+impl TagBits for u16 {}
+
 /// The coarse levels, from level 1 to the coarsest ([`contracts::level_dims`]), of the image of
 /// tags whose level 0 of `dims` voxels holds the bits `bits` (a value per voxel in the order of
 /// [`crate::Grid::index`], bit `k` the `k`-th tag): each coarse voxel the OR of its block, so a
 /// tag set in any voxel of level 0 is set in each voxel of every level that covers it. Empty
 /// for an image of one level. On the threads of the rayon pool it is called in; the OR does not
 /// depend on their order.
-pub fn or_levels(dims: [usize; 3], bits: &[u16]) -> Vec<Vec<u16>> {
+pub fn or_levels<T: TagBits>(dims: [usize; 3], bits: &[T]) -> Vec<Vec<T>> {
     let levels = contracts::level_dims(dims);
-    let mut coarse: Vec<Vec<u16>> = Vec::with_capacity(levels.len() - 1);
+    let mut coarse: Vec<Vec<T>> = Vec::with_capacity(levels.len() - 1);
     for pair in levels.windows(2) {
         let ([nx, ny, nz], [cx, cy, cz]) = (pair[0], pair[1]);
         let fine = coarse.last().map_or(bits, Vec::as_slice);
-        let mut level = vec![0u16; cx * cy * cz];
+        let mut level = vec![T::default(); cx * cy * cz];
         level.par_chunks_mut(cx).enumerate().for_each(|(row, out)| {
             let (j, k) = (row % cy, row / cy);
             for (i, out) in out.iter_mut().enumerate() {
-                let mut or = 0;
+                let mut or = T::default();
                 for kk in 2 * k..(2 * k + 2).min(nz) {
                     for jj in 2 * j..(2 * j + 2).min(ny) {
                         let from = nx * (jj + ny * kk);
                         for ii in 2 * i..(2 * i + 2).min(nx) {
-                            or |= fine[from + ii];
+                            or = or | fine[from + ii];
                         }
                     }
                 }
