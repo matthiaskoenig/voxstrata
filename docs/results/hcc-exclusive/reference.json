@@ -1,14 +1,14 @@
 {
   "engine": {
     "version": "0.2.0-rc.2",
-    "commit": "e01923f2d7c76a4da8e0dbb2ce5642b2ae9a682c",
-    "dirty": true,
+    "commit": "0ac28c4329a17f1a02daea4f57b2140275efa00c",
+    "dirty": false,
     "profile": "release",
     "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
     "cuda": false
   },
   "threads": 1,
-  "seconds": 5.948899372,
+  "seconds": 6.193908085,
   "scene": {
     "version": "scene/1",
     "dimension": 3,
@@ -201,7 +201,7 @@
     "scene": "10ac3c1ae249ad37946108f13e19bc0d28113e8b65731c31bb51ecdb45f49d5d",
     "study": "643ba3d64cc3699ebbbeb3c34254f8f020cf7d9e560a61b7b4971d11b93186fa",
     "sbml": "9887f31757fd1bd622173862a008551ccff7a2392f116dfc98601af79add64f6",
-    "wasm": "8575a2d77799cd8d16a83980df4a26ed1aedfa18a0497c192b733cda22436b11",
+    "wasm": "015963669c6604462326d8fe7cecb8288f19230dbda8ea6446311bab0e9f4ae8",
     "compiler": "ac35dd54613bd79af38601d9c9c68e93e2b7d79a9c276142d278c987ec122a65",
     "mathlib": "2a000c2a57cac7f0f22b10ae9433c2a0ce09b8c915a625f6670f7809b0fe8f34",
     "host": "affb15c7e2baaa73272c7c831bd5eaa4f210b6b5b9ee7174a30672577aa54aa1"
