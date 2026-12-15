@@ -771,8 +771,8 @@ instead of the part below. A 2D result has no switch.
   Shift and drag pans, the wheel or a pinch zooms, a double click or a double tap resets the view;
   on the focused canvas the arrows turn, Shift and the arrows pan, + and - zoom, and Home or 0
   reset. The panels share one camera: turning one turns all. The default view, from above and the
-  side, fits the part the clip keeps to the panel, a thin slab too; **Fit view** of the toolbar
-  resets it.
+  side, fits the part the clip keeps to the panel, a thin slab too, with a margin of 4 % of the
+  panel on each side, so that nothing touches its edge; **Fit view** of the toolbar resets it.
 - **The cut face** shows the field inside exactly as the 2D slice does (the P1 values of a field
   interpolated on the plane, a cell value flat over the cut of its tetrahedron), unlit, so that its
   colours are those of the legend. The boundary surface is lit by a light at the camera, so that

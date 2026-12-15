@@ -554,7 +554,8 @@ test.describe('the 3D renderer: surface, clip and cut face', () => {
     await save(page, testInfo, 'clip-top-oblique.png')
     const png = await shot(page)
     const top = await facePixels(page, [TOP], 6)
-    expect(top.length).toBeGreaterThan(3000)
+    // the default view keeps a margin to the canvas's edges: about 2 900 of the face's pixels
+    expect(top.length).toBeGreaterThan(2500)
     for (const { px, p } of top) {
       expect(
         diff(rgb(png, px[0], px[1]), colour(fx(p))),
@@ -627,7 +628,7 @@ test.describe('the 3D renderer: surface, clip and cut face', () => {
     await save(page, testInfo, 'clip-off.png')
     const whole = await shot(page)
     const top = await facePixels(page, [TOP], 6)
-    expect(top.length).toBeGreaterThan(3000)
+    expect(top.length).toBeGreaterThan(2500)
     for (const { px, p } of top) {
       const expected = colour(fx(p), light(oblique, TOP.normal))
       expect(diff(rgb(whole, px[0], px[1]), expected), `top at ${String(p)}`).toBeLessThanOrEqual(2)
