@@ -1436,8 +1436,9 @@ export class VoxelEngine {
       if (table) this.atlas.touch(table, k.level, [k.x, k.y, k.z], this.#frames)
     })
     // uploads within about 6 ms while a camera moves or playback plays (the frame stays smooth),
-    // 14 ms at rest; an arrival no longer wanted is dropped; the buffer of one uploaded (the
-    // queue copies it) or dropped goes back to the decoding workers
+    // 14 ms at rest, and while the atlas has a staging buffer free (none: the rest wait for a
+    // later frame); an arrival no longer wanted is dropped; the buffer of one uploaded (the atlas
+    // copied it) or dropped goes back to the decoding workers
     const start = performance.now()
     const uploadMs = this.#moving || playing ? 6 : 14
     while (this.#arrived.length > 0 && performance.now() - start < uploadMs) {
@@ -1474,6 +1475,8 @@ export class VoxelEngine {
       // the panels draw again for a brick of what they show, not for one of a time ahead
       if (now.has(table.key)) this.#dirty = true
     }
+    // the frame's bricks to their slots, before the panels draw them
+    this.atlas.flush()
     // the tables of the views mark themselves used too (their bricks may all be absent)
     for (const v of views.values()) {
       const meta = this.stores[v.store]?.meta

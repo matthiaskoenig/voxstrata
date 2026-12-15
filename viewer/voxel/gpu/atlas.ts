@@ -1,16 +1,22 @@
 // The atlas: one r32float 3D texture of a fixed budget holding 64^3 bricks of any store, image,
 // level and time, and per (store, image, time) a page table telling the shaders which slot holds
 // which brick (shaders/atlas.wgsl). A brick evicted to make room clears its entry, so the shaders
-// fall back to a coarser level; nothing in the atlas grows with the stores.
+// fall back to a coarser level; nothing in the atlas grows with the stores. A brick goes to the
+// GPU through a staging buffer mapped in the page (see `Atlas.upload`).
 import { bindGroupLayout } from '../../src/gpu/compiled'
 import { BRICK } from '../store/meta'
-import { SlotAllocator, slotLayout } from './slots'
+import { BRICK_BYTES, SlotAllocator, slotLayout } from './slots'
 import atlasCode from './shaders/atlas.wgsl?raw'
 
 export const NOT_RESIDENT = 0xffffffff
 export const ABSENT = 0xfffffffe
 /** The levels a table holds at most (the uniform's array). */
 export const MAX_LEVELS = 12
+/**
+ * The atlas's staging buffers, a brick each (never more than its slots): the bricks a frame can
+ * upload while the GPU copies those of the frames before.
+ */
+export const STAGING_BRICKS = 32
 /** The bytes of the uniform `VoxelTable`. */
 const TABLE_UNIFORM_BYTES = 32 + 16 * MAX_LEVELS
 
@@ -143,12 +149,29 @@ export class Atlas {
     string,
     { table: PageTable; level: number; brick: [number, number, number] }
   >()
+  /** Every staging buffer, mapped or on its way back from the GPU. */
+  readonly #staging: GPUBuffer[] = []
+  /** The staging buffers mapped in the page, free for a brick. */
+  readonly #free: GPUBuffer[] = []
+  /** The bricks put since the last flush: their staging buffers and their slots' origins. */
+  #pending: { buffer: GPUBuffer; origin: [number, number, number] }[] = []
+  #destroyed = false
 
   private constructor(device: GPUDevice, texture: GPUTexture, axes: [number, number, number]) {
     this.device = device
     this.texture = texture
     this.axes = axes
     this.#slots = new SlotAllocator(axes[0] * axes[1] * axes[2])
+    for (let i = 0; i < Math.min(STAGING_BRICKS, this.#slots.slots); i++) {
+      const buffer = device.createBuffer({
+        label: `voxel atlas staging ${String(i)}`,
+        size: BRICK_BYTES,
+        usage: GPUBufferUsage.MAP_WRITE | GPUBufferUsage.COPY_SRC,
+        mappedAtCreation: true,
+      })
+      this.#staging.push(buffer)
+      this.#free.push(buffer)
+    }
   }
 
   /**
@@ -202,7 +225,13 @@ export class Atlas {
 
   /**
    * Puts a brick in the atlas (`'absent'`: marks it absent, no slot), drawn in `frame`; false where
-   * every slot holds a brick drawn in `frame` (the brick waits for the next frame).
+   * every slot holds a brick drawn in `frame`, or every staging buffer is on its way back from the
+   * GPU (the brick waits for a later frame: the frame never waits for the GPU). Its values go to a
+   * staging buffer mapped in the page, and to its slot with the frame's other bricks at `flush`.
+   * Not `queue.writeTexture`: Chromium copies its data through the command buffer's transfer
+   * buffer, about 0.8 ms a brick in the page, and where the GPU process had not yet emptied it the
+   * page waited for it (up to 19 ms a brick on an RTX 4090, the frames between playback's steps
+   * late).
    */
   upload(
     table: PageTable,
@@ -220,9 +249,12 @@ export class Atlas {
     if (data.byteLength === 0) {
       throw new Error('a brick given back to the decoding workers is uploaded again')
     }
+    const buffer = this.#free.at(-1)
+    if (!buffer) return false
     const id = Atlas.id(table, level, brick)
     const { slot, evicted } = this.#slots.acquire(id, frame)
     if (slot < 0) return false
+    this.#free.pop()
     if (evicted !== undefined) {
       const owner = this.#owners.get(evicted)
       this.#owners.delete(evicted)
@@ -230,19 +262,44 @@ export class Atlas {
     }
     this.#owners.set(id, { table, level, brick })
     const [sx, sy] = this.axes
-    const origin = [
+    const origin: [number, number, number] = [
       (slot % sx) * BRICK,
       (Math.floor(slot / sx) % sy) * BRICK,
       Math.floor(slot / (sx * sy)) * BRICK,
     ]
-    this.device.queue.writeTexture(
-      { texture: this.texture, origin },
-      data as Float32Array<ArrayBuffer>,
-      { bytesPerRow: BRICK * 4, rowsPerImage: BRICK },
-      [BRICK, BRICK, BRICK],
-    )
+    new Float32Array(buffer.getMappedRange()).set(data)
+    this.#pending.push({ buffer, origin })
     table.set(level, brick, slot)
     return true
+  }
+
+  /**
+   * Copies the bricks put since the last flush to their slots, in one submit before anything that
+   * draws them (the engine flushes after a frame's uploads); their staging buffers map again
+   * meanwhile, free once the GPU has copied them.
+   */
+  flush(): void {
+    if (this.#pending.length === 0) return
+    const encoder = this.device.createCommandEncoder({ label: 'voxel atlas uploads' })
+    for (const { buffer, origin } of this.#pending) {
+      buffer.unmap()
+      encoder.copyBufferToTexture(
+        { buffer, bytesPerRow: BRICK * 4, rowsPerImage: BRICK },
+        { texture: this.texture, origin },
+        [BRICK, BRICK, BRICK],
+      )
+    }
+    this.device.queue.submit([encoder.finish()])
+    for (const { buffer } of this.#pending) {
+      buffer.mapAsync(GPUMapMode.WRITE).then(
+        () => {
+          if (!this.#destroyed) this.#free.push(buffer)
+        },
+        // the atlas destroyed or the device lost: the buffer is gone
+        () => undefined,
+      )
+    }
+    this.#pending = []
   }
 
   /** Marks a resident brick drawn in `frame`. */
@@ -290,6 +347,10 @@ export class Atlas {
   }
 
   destroy(): void {
+    this.#destroyed = true
+    this.#free.length = 0
+    this.#pending = []
+    for (const buffer of this.#staging) buffer.destroy()
     this.texture.destroy()
   }
 }

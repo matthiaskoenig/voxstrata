@@ -6,6 +6,7 @@
 import { acquireDevice } from '../../src/gpu/device'
 import type { ColormapName } from '../../src/gpu/colormap'
 import { Atlas, PageTable } from '../../voxel/gpu/atlas'
+import { put } from './atlas-put'
 import { SlicePass } from '../../voxel/gpu/slice-pass'
 import { orthoForCamera, planeAxes } from '../../voxel/gpu/plane'
 import { toPicture } from '../../src/slice/plane'
@@ -15,7 +16,7 @@ const DIMS: Vec3 = [128, 64, 8]
 
 export interface SliceHarness {
   init(field: 'linear' | 'decades'): Promise<void>
-  upload(level: number, brick: Vec3, absent?: boolean): boolean
+  upload(level: number, brick: Vec3, absent?: boolean): Promise<boolean>
   /**
    * The plane drawn in value mode: per pixel its value and level, row 0 at the picture's bottom
    * (the plane's high y across z, its low z across x and y).
@@ -130,9 +131,9 @@ window.slice = {
     field = fields[kind]
     table = new PageTable(device, 'slice', [{ dims: DIMS }, { dims: [64, 32, 4] }], [0, 0, 0], 1)
   },
-  upload(level, brick, absent = false) {
+  async upload(level, brick, absent = false) {
     if (!atlas || !table) throw new Error('init first')
-    if (absent) return atlas.upload(table, level, brick, 'absent', 0)
+    if (absent) return put(atlas, table, level, brick, 'absent')
     const l = table.levels[level]
     if (!l) throw new Error('no level')
     const h = 2 ** level
@@ -148,7 +149,7 @@ window.slice = {
             (g[2] + 0.5) * h,
           ])
         }
-    return atlas.upload(table, level, brick, data, 0)
+    return put(atlas, table, level, brick, data)
   },
   async values(view) {
     if (!device || !atlas || !table) throw new Error('init first')

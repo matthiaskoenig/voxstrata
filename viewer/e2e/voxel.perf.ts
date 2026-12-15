@@ -91,7 +91,10 @@ const PLAY_FRAME_MOST_MS = 50
  * show here before the bound of 50 ms. Those that came (3 in a run, 1 run in 12, the machine
  * loaded) were the page's garbage collector, a major collection every few frames (27 in 6 s, up to
  * 15 ms each) that the bricks' buffers of 1 MiB set off, before the page gave them back to the
- * decoding workers (decode.worker.ts): now none in the same load.
+ * decoding workers (decode.worker.ts): now none in the same load. On hu-gpu's RTX 4090 (headless)
+ * 0 to 4 came, over the bound in 3 runs of 7: the atlas's uploads through `queue.writeTexture`
+ * waited for Chromium's transfer buffer, up to 19 ms a brick in a frame between steps; the bricks
+ * go through staging buffers mapped in the page now (voxel/gpu/atlas.ts), and none waits.
  */
 const PLAY_STEP_FRAME_MEDIAN_MS = 30
 const PLAY_LATE_BETWEEN_PER_S = 0.5
