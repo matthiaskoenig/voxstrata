@@ -730,11 +730,16 @@ describe('the time courses of a voxel panel', () => {
   async function coursePanel(
     fixture: VoxelFixture,
     pins: Pin[],
-    { held, failing }: { held?: Held; failing?: RegExp } = {},
+    {
+      held,
+      failing,
+      before,
+    }: { held?: Held; failing?: RegExp; before?: (path: string) => Promise<void> } = {},
   ) {
     const dir = await mkdtemp(join(tmpdir(), 'voxstrata-voxel-courses-'))
     const server = await serve(dir, {
       status: (path) => (failing?.test(path) ? 500 : undefined),
+      ...(before ? { before } : {}),
     })
     await fixtureVoxel(join(dir, 'a.zarr'), fixture)
     const reads: Read[] = []
@@ -876,20 +881,36 @@ describe('the time courses of a voxel panel', () => {
   })
 
   test('a_failed_read_ends_its_course_load_and_says_why', async () => {
-    // the brick of t 1 fails while that of t 2 waits: the load ends there, t 2's read aborted
+    // the brick of t 1 fails while that of t 2 waits: the load ends there, t 2's read aborted.
+    // The failure is answered once t 0's value is in the line: t 0 and t 1 are read at once, and
+    // a failure that came first would abort t 0's read too (seen on a CI runner)
     const held: Held = (_brick, t) => t === 2
     const failing = /\/fields\/ged\/0\/c\/1\//
-    const { panel, reads, close } = await coursePanel(store(), [one], { held, failing })
+    const failingPath = '/fields/ged/0/c/1/'
+    let answer: () => void = () => undefined
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve
+    })
+    const before = (path: string): Promise<void> =>
+      path.includes(failingPath) ? answered : Promise.resolve()
+    const { panel, reads, close } = await coursePanel(store(), [one], { held, failing, before })
     try {
+      await vi.waitFor(() => {
+        expect(line(panel, one)).toEqual(AT_A.slice(0, 1))
+      })
+      expect(panel.courseError).toBe('')
+      answer()
       await vi.waitFor(() => {
         expect(panel.courseError).toMatch(/\w/)
       })
       expect(panel.courseProgress).toBeUndefined()
+      // the value read before the failure stays
       expect(line(panel, one)).toEqual(AT_A.slice(0, 1))
       await vi.waitFor(() => {
         expect(reads.filter((r) => r.t === 2).map((r) => r.signal?.aborted)).toEqual([true])
       })
     } finally {
+      answer()
       await close()
     }
   })
