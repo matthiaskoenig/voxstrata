@@ -266,17 +266,18 @@ Each level's `range` is `[0, m]`, \(m\) the OR of all its voxels, the tags the l
 ## Domain
 
 Every run writes its domain, the image `domain/` (axes `z, y, x`, of `uint8`, the root's `domain`
-true): 1 in each voxel its field covers, a voxel of tissue held by no bead or vein, where every
-field of the blood holds a value (and `zonation` for a lobule), 0 elsewhere (no tissue, a vein's or
-a bead's voxel). It is the same for every image, as the boundaries of the field are: a viewer draws
-a boundary tag where it ends ([Tags](#tags)), not where the image it shows ends, which differs from
-image to image (the `pressure` holds a value in a held vein too, the `tissue_fraction` and an MRI
-signal past the tissue). Its levels are those of every image, a coarse voxel 1 where a voxel of its
-block is, as a coarse field's mean holds a value where a voxel of its block does: the domain of a
-coarse level is where its coarse fields hold values, so that a boundary drawn from that level lies
-where the coarse picture's values end. Each level's `range` is `[0, m]`, \(m\) its largest value.
-The fill value is 0, so a chunk wholly outside is not stored. The description of the image
-(`voxstrata`) has the kind `domain`.
+true): 1 in each voxel its field covers, a voxel of tissue held by no bead or vein (every voxel of
+an avascular box, all tissue and held by none), where every field of the blood holds a value (and
+`zonation` for a lobule), 0 elsewhere (no tissue, a vein's or a bead's voxel). It is the same for
+every image, as the boundaries of the field are: a viewer draws a boundary tag where it ends
+([Tags](#tags)), not where the image it shows ends, which differs from image to image (the
+`pressure` holds a value in a held vein too, the `tissue_fraction` and an MRI signal past the
+tissue). Its levels are those of every image, a coarse voxel 1 where a voxel of its block is, as a
+coarse field's mean holds a value where a voxel of its block does: the domain of a coarse level is
+where its coarse fields hold values, so that a boundary drawn from that level lies where the coarse
+picture's values end. Each level's `range` is `[0, m]`, \(m\) its largest value. The fill value is
+0, so a chunk wholly outside is not stored. The description of the image (`voxstrata`) has the kind
+`domain`.
 
 ## Chunks and shards
 

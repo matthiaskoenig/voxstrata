@@ -1197,7 +1197,7 @@ The record `provenance`, one object per section; `ImageInfo` describes one image
 | `tags` (a group) | | | | where the root names `tags`: the multiscale image of the voxels' tags, fixed over the run, axes `z, y, x` |
 | `tags/<k>` | u8 (at most 8 tags) or u16 | `[nz_k, ny_k, nx_k]` | `[64, 64, 64]` in shards of `[s_z, s_y, s_x]` | level `k` of the tags, fill 0: bit `j` of a voxel set where it carries the tag `tags[j]` of the root; a coarse voxel the OR of its block; the attribute `range` `[0, the OR of all its voxels]` |
 | `domain` (a group) | | | | where the root's `domain` is true: the multiscale image of the voxels the run's field covers, fixed over the run, axes `z, y, x` |
-| `domain/<k>` | u8 | `[nz_k, ny_k, nx_k]` | `[64, 64, 64]` in shards of `[s_z, s_y, s_x]` | level `k` of the domain, fill 0: 1 in a voxel of tissue held by no bead or vein (where the fields of the blood hold a value), 0 elsewhere; a coarse voxel 1 where a voxel of its block is; the attribute `range` `[0, its largest value]` |
+| `domain/<k>` | u8 | `[nz_k, ny_k, nx_k]` | `[64, 64, 64]` in shards of `[s_z, s_y, s_x]` | level `k` of the domain, fill 0: 1 in a voxel of tissue held by no bead or vein (where the fields of the blood hold a value; every voxel of an avascular box), 0 elsewhere; a coarse voxel 1 where a voxel of its block is; the attribute `range` `[0, its largest value]` |
 | `vessels/start` | f64 | `[n, 3]` | `2^20` rows | the end of each vessel piece towards its tree's root in um |
 | `vessels/end` | f64 | `[n, 3]` | `2^20` rows | the other end of each piece in um |
 | `vessels/radius` | f64 | `[n]` | `2^20` rows | the radius of each piece in um |

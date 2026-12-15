@@ -959,6 +959,38 @@ fn avascular_bath_is_half_a_cell_from_each_exterior_centre() {
 }
 
 #[test]
+fn an_avascular_box_has_every_voxel_in_its_domain_and_no_tags() {
+    // A box of tissue without vessels holds no voxel: its field covers every voxel, where a
+    // viewer draws the boundary of the field, and it has no tags.
+    let scratch = avascular_dir("avascular-domain");
+    let dir = scratch.path();
+    let mut study = avascular_study(dir);
+    study["cells"] = Value::Null;
+    study["voxel"] = Value::Null;
+    study["time"] = json!({"dt":1,"end":1,"outputs":[0,1]});
+    let path = dir.join("study.json");
+    std::fs::write(&path, study.to_string()).unwrap();
+    let out = dir.join("run");
+    run(&path, &out, &RunOptions::new(DeviceChoice::Cpu, Some(1))).unwrap();
+    let store = out.join(RESULT_STORE);
+    let root: Value =
+        serde_json::from_slice(&std::fs::read(store.join("zarr.json")).unwrap()).unwrap();
+    let meta = &root["attributes"]["voxstrata"];
+    assert_eq!(meta["domain"], true);
+    assert!(
+        meta.get("tags").is_none() && meta.get("tag_kinds").is_none(),
+        "{meta}"
+    );
+    let parsed: contracts::VoxelResultMeta = serde_json::from_value(meta.clone()).unwrap();
+    parsed.check().unwrap();
+    assert!(!store.join("tags").exists());
+    let storage = Arc::new(FilesystemStore::new(&store).unwrap());
+    let domain = Array::open(storage, "/domain/0").unwrap();
+    let inside: Vec<u8> = domain.retrieve_array_subset(&domain.subset_all()).unwrap();
+    assert_eq!(inside, vec![1; 27]);
+}
+
+#[test]
 fn avascular_bad_inputs_are_refused_before_the_run() {
     let scratch = avascular_dir("avascular-errors");
     let dir = scratch.path();
