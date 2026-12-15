@@ -106,21 +106,21 @@ export function parsePerPanel(
 
 /** A parameter of a value per panel: its values, the one where none is given, its name. */
 export interface PanelParam<T extends string> {
+  /** The values taken, the fallback among them (written as itself: `0`, `tubes`). */
   values: readonly T[]
-  /** The value of a panel the URL gives none of (written empty). */
+  /** The value of a panel the URL gives none of (an empty entry). */
   fallback: T
-  /** What a value the view does not take is said of (`The flow lines`). */
+  /** What a value the view does not take is said of (`A panel's flow lines`). */
   what: string
 }
 
-/** The per-panel values of `param` as the URL holds them: the fallback empty, the last kept. */
-export function formatPerPanel<T extends string>(
-  param: PanelParam<T>,
-  shown: readonly T[],
-): string {
-  const parts = shown.map((v) => (v === param.fallback ? '' : v))
-  while (parts.length > 0 && parts.at(-1) === '') parts.pop()
-  return parts.join(';')
+/**
+ * The per-panel values `shown` as the URL holds them: each panel's, the fallback too (`0;1`), so
+ * that a value chosen back to the fallback stays so over a page's own attribute, as the switches'
+ * `0` does.
+ */
+export function formatPerPanel(shown: readonly string[]): string {
+  return shown.join(';')
 }
 
 /**
@@ -140,8 +140,7 @@ export function perPanelNote<T extends string>(
     .filter((part) => part !== '' && !(param.values as readonly string[]).includes(part))
     .map(
       (part) =>
-        `${param.what} ${part} is none of ${param.values.join(', ')}: ` +
-        `${param.fallback === '' ? 'off' : param.fallback} is shown.`,
+        `${param.what} ${part} is none of ${param.values.join(', ')}: ${param.fallback} is shown.`,
     )
   if (parts.length > n && parts.slice(n).some((part) => part.trim() !== '')) {
     notes.push(
@@ -160,12 +159,41 @@ export interface PerPanel<T extends string> {
   set(key: string, value: T): void
 }
 
+/** A panel's value, by the key of its variable now. */
+interface Slot<T> {
+  key: string
+  value: T
+}
+
 /**
- * The values of `param` per panel in a viewer (by the panels' keys, `keys()` in their order),
- * from the host's `given()` (as the URL holds it): shown, and reported back (`report`) only where
- * the view takes it otherwise, which `note` says (until the user chooses again), also of the
- * host's later values. The user's choices are reported as the URL holds them, and so are the
- * values of the panels left when one goes or the order changes.
+ * The slots of the panels `next` (keys in their order) after `before`'s: a panel kept or moved
+ * keeps its value; a panel whose variable was switched in place (another key at the same place,
+ * as many panels, the old key gone) keeps its slot's; a new panel has `fallback`. A variable which
+ * left forgets its value: added again it is a new panel.
+ */
+export function reslot<T>(
+  before: readonly Slot<T>[],
+  next: readonly string[],
+  fallback: T,
+): Slot<T>[] {
+  const of = new Map(before.map((s) => [s.key, s.value]))
+  const switched = before.length === next.length
+  return next.map((key, k) => {
+    const kept = of.get(key)
+    if (kept !== undefined) return { key, value: kept }
+    const old = before[k]
+    const replaced = switched && old !== undefined && !next.includes(old.key)
+    return { key, value: replaced ? old.value : fallback }
+  })
+}
+
+/**
+ * The values of `param` per panel in a viewer (the panels' slots, `keys()` the keys of their
+ * variables in their order; `reslot`), from the host's `given()` (as the URL holds it): shown,
+ * and reported back (`report`) only where the view takes it otherwise, which `note` says (until
+ * the user chooses again), also of the host's later values. Once the host gave values or the user
+ * chose one, the URL holds every panel's (`formatPerPanel`), told again when a panel goes, comes
+ * or moves; before, nothing.
  */
 export function usePerPanel<T extends string>(
   param: PanelParam<T>,
@@ -174,21 +202,36 @@ export function usePerPanel<T extends string>(
   report: (text: string) => void,
   note: (note: string) => void,
 ): PerPanel<T> {
-  const values: Ref<Record<string, T>> = ref({})
-  const text = () =>
-    formatPerPanel(
-      param,
-      keys().map((key) => values.value[key] ?? param.fallback),
-    )
+  /** The panels' slots, as of the keys `of` last saw; `version` counts their changes. */
+  let slots: Slot<T>[] = []
+  let seen = ''
+  const version = ref(0)
+  /** The slots of the panels now: moved along when the panels changed since. */
+  function now(): Slot<T>[] {
+    const k = keys()
+    const joined = k.join('\n')
+    if (joined !== seen) {
+      slots = reslot(slots, k, param.fallback)
+      seen = joined
+    }
+    return slots
+  }
+  /** Whether the URL holds the panels' values: the host gave some, or the user chose one. */
+  let held = !!given()
+  const text = () => (held ? formatPerPanel(now().map((s) => s.value)) : '')
   /** The URL as last told or given. */
   let told = given() ?? ''
-  function from(next: string | undefined): void {
+  /** The values of `next`; whether the view takes them otherwise (and says so). */
+  function from(next: string | undefined): boolean {
     const k = keys()
     const parsed = parsePerPanel(next, k.length, param.values)
-    values.value = Object.fromEntries(
-      k.map((key, j) => [key, (parsed[j] as T | undefined) ?? param.fallback]),
-    )
-    note(perPanelNote(param, next, k.length))
+    slots = k.map((key, j) => ({ key, value: (parsed[j] as T | undefined) ?? param.fallback }))
+    seen = k.join('\n')
+    held = !!next
+    version.value++
+    const said = perPanelNote(param, next, k.length)
+    note(said)
+    return said !== ''
   }
   /** Tells the address what is shown where it holds something else. */
   function tell(): void {
@@ -197,25 +240,31 @@ export function usePerPanel<T extends string>(
     told = shown
     report(shown)
   }
-  from(given())
-  if (given() !== undefined) tell()
+  if (from(given())) tell()
   watch(given, (next) => {
-    if ((next ?? '') === text()) return
+    if ((next ?? '') === told) return
     told = next ?? ''
-    from(next)
-    tell()
+    if (from(next)) tell()
   })
   // a panel gone, added or moved: the URL in the panels' order again
   watch(
     () => keys().join('\n'),
     () => {
+      now()
+      version.value++
       tell()
     },
   )
   return {
-    of: (key) => values.value[key] ?? param.fallback,
+    of(key) {
+      // a dependency of whoever reads it (a render): the slots change with `version`
+      if (version.value < 0) return param.fallback
+      return now().find((s) => s.key === key)?.value ?? param.fallback
+    },
     set(key, value) {
-      values.value = { ...values.value, [key]: value }
+      slots = now().map((s) => (s.key === key ? { key, value } : s))
+      held = true
+      version.value++
       note('')
       tell()
     },

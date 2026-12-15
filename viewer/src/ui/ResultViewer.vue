@@ -1689,7 +1689,7 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
       "
       :vessel-looks="is3d ? voxelLooks : undefined"
       @fit="fitView"
-      @flines="(key, on) => flines.set(key, on ? '1' : '')"
+      @flines="(key, on) => flines.set(key, on ? '1' : '0')"
       @vstyle="(key, style) => looks.style.set(key, style)"
       @vcolour="(key, colour) => looks.colour.set(key, colour)"
     />

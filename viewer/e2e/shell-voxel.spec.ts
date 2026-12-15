@@ -1827,9 +1827,9 @@ test('flow_lines_and_arrows_are_drawn_from_the_store_s_velocity', async ({ page 
   await expect(legend).toHaveAttribute('data-hi', String(Math.hypot(3, 1, 0.5)))
   await expect(legend).toContainText(/Arrows one every \d+/)
   await expect(page.locator('.stage-notice', { hasText: 'perfusion' })).toHaveCount(0)
-  // the flow lines off in the Lines bar: the URL forgets them, the arrows stay
+  // the flow lines off in the Lines bar: the URL says so (`0`, as `plines`), the arrows stay
   await page.getByRole('checkbox', { name: 'Flow lines' }).uncheck()
-  await expect(page).not.toHaveURL(/[?&]flines=/)
+  await expect(page).toHaveURL(/[?&]flines=0(&|$)/)
   await expect(legend).toContainText('Flow arrows')
 })
 

@@ -3,9 +3,9 @@
 // the whole trees (absent: cut by the mesh's box). A value the view does not take is shown as
 // the default, with a note which says so (view3d.ts `Parsed`): a tree the result has not is left
 // out (all of them shown when it names none the result has). A voxel store's panels each draw
-// their vessels in a style and a colour of their own: `vstyle=tubes;;lines` (tubes, else lines),
-// `vcolour=;tree` (by the lumen concentration of the panel's field, else by tree), in the panels'
-// order, empty the first of each.
+// their vessels in a style and a colour of their own: `vstyle=tubes;tubes;lines` (`tubes` or
+// `lines`), `vcolour=lumen;tree` (by the lumen concentration of the panel's field, or by tree), in
+// the panels' order, an empty entry the first of each.
 import { computed, type WritableComputedRef } from 'vue'
 import type { Parsed } from './view3d'
 import {

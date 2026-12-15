@@ -1,7 +1,7 @@
 // The perfusion drawn over the view and its state in the page's URL: `plines=1` (the pressure lines
 // on), `arrows=1` (the flow arrows on), `aop=<0..1>` (the arrows' opacity, default 1), the same in
-// the 2D and the 3D view; and of a voxel store the flow lines of each panel, `flines=1;;1` (`1` on,
-// empty off, in the panels' order). None is off; switched off by the user, `0`, so that a page
+// the 2D and the 3D view; and of a voxel store the flow lines of each panel, `flines=1;0;1` (`1` on,
+// `0` or empty off, in the panels' order). None is off; switched off by the user, `0`, so that a page
 // whose viewer has them on (the examples of the docs) keeps them off on a reload. The opacity 1
 // leaves `aop` out. A value the view does not take is shown as it takes it (off, or the opacity 1),
 // with a note, and the address is told so (view-param.ts).
@@ -22,10 +22,10 @@ export type FlowParam = 'plines' | 'arrows' | 'aop' | 'flines'
 export const PRESSURE_LINES = switchParam('The pressure lines')
 export const FLOW_ARROWS = switchParam('The flow arrows')
 export const ARROW_OPACITY = opacityParam("The arrows' opacity")
-/** A voxel panel's flow lines: `1` on, empty off. */
-export const FLOW_LINES: PanelParam<'' | '1'> = {
-  values: ['1'],
-  fallback: '',
+/** A voxel panel's flow lines: `1` on, `0` (or empty) off. */
+export const FLOW_LINES: PanelParam<'0' | '1'> = {
+  values: ['1', '0'],
+  fallback: '0',
   what: "A panel's flow lines",
 }
 
@@ -35,7 +35,7 @@ export interface FlowView {
   arrows: WritableComputedRef<boolean>
   aop: WritableComputedRef<number>
   /** The flow lines of each panel (a voxel store's), by the panel's key. */
-  flines: PerPanel<'' | '1'>
+  flines: PerPanel<'0' | '1'>
 }
 
 /**

@@ -95,18 +95,43 @@ describe('the perfusion in the URL', () => {
       (name, note) => (notes[name] = note),
       () => keys,
     )
-    expect(keys.map((key) => view.flines.of(key))).toEqual(['', '1', ''])
-    // what it does not take: off, said, and the address as shown
-    expect(notes.flines).toBe("A panel's flow lines yes is none of 1: off is shown.")
-    expect(reported).toEqual([['flines', ';1']])
+    expect(keys.map((key) => view.flines.of(key))).toEqual(['0', '1', '0'])
+    // what it does not take: off, said, and the address as shown, every panel's
+    expect(notes.flines).toBe("A panel's flow lines yes is none of 1, 0: 0 is shown.")
+    expect(reported).toEqual([['flines', '0;1;0']])
     view.flines.set('field:ged', '1')
-    expect(reported.at(-1)).toEqual(['flines', '1;1'])
+    expect(reported.at(-1)).toEqual(['flines', '1;1;0'])
     expect(notes.flines).toBe('')
-    view.flines.set('field:mri', '')
-    expect(reported.at(-1)).toEqual(['flines', '1'])
+    view.flines.set('field:mri', '0')
+    expect(reported.at(-1)).toEqual(['flines', '1;0;0'])
     params.flines = ';;1'
     await nextTick()
-    expect(keys.map((key) => view.flines.of(key))).toEqual(['', '', '1'])
+    expect(keys.map((key) => view.flines.of(key))).toEqual(['0', '0', '1'])
+  })
+
+  test('flow_lines_switched_off_are_written_0_so_a_page_s_own_stay_off', () => {
+    // a page whose element has `flines="1"`: switched off by the user, `0` (a reload would show
+    // the page's flow lines again were it left out), as `plines` and `arrows`
+    const reported: [string, string][] = []
+    const view = useFlowView(
+      () => ({ flines: '1' }),
+      (name, text) => reported.push([name, text]),
+      () => undefined,
+      () => ['field:ged'],
+    )
+    expect(view.flines.of('field:ged')).toBe('1')
+    view.flines.set('field:ged', '0')
+    expect(reported).toEqual([['flines', '0']])
+    // and the address's `0` is taken back as off, nothing said
+    const notes: Record<string, string> = {}
+    const again = useFlowView(
+      () => ({ flines: '0' }),
+      () => undefined,
+      (name, note) => (notes[name] = note),
+      () => ['field:ged'],
+    )
+    expect(again.flines.of('field:ged')).toBe('0')
+    expect(notes.flines).toBe('')
   })
 
   test('a_value_given_at_first_which_the_view_does_not_take_is_told_and_said', () => {

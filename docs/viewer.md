@@ -1071,16 +1071,20 @@ The viewer's pages (`viewer/app/`, `viewer/app3d/` and `viewer/vessels/`) take:
 - `?vectors=velocity` or `?vectors=flux.<field>` selects the voxel
   [vector overlay](#open-a-voxel-result-and-show-vectors) for all panels. Without it
   the overlay is off. Choosing **Vectors** updates the URL.
-- `?plines=1` and `?arrows=1`: the pressure lines and the flow arrows of a perfusion on, in the
-  2D and the 3D view ([Pressure lines and flow arrows](#pressure-lines-and-flow-arrows); a voxel
-  store's on the 2D slice and the cutaway's faces, its arrows on the slice), `0` or none off; switching them updates it (`0` once switched off, so
-  that a page whose viewer has them on keeps them off). `?aop=0.5`: the opacity of the arrows, 0
-  to 1 (1 without it). A result without a perfusion ignores them (a voxel store says so).
-- `?flines=1;;1`, `?vstyle=tubes;;lines` and `?vcolour=;tree`: per panel of a voxel store, in
-  the panels' order (`;` between them, nothing for the default): its flow lines (`1` on), how it
-  draws its vessel trees (`tubes` or `lines`) and what colours them (`lumen` or `tree`); without
-  them no flow lines, tubes by the lumen. A panel removed or moved takes its value with it, and
-  choosing them updates these. A value none of those is shown as the default, with a note.
+- `?plines=1` and `?arrows=1`: the pressure lines and the flow arrows of a perfusion on, in the 2D
+  and the 3D view ([Pressure lines and flow arrows](#pressure-lines-and-flow-arrows); a voxel
+  store's on the 2D slice and the cutaway's faces, its arrows on the slice), `0` or none off;
+  switching them updates it (`0` once switched off, so that a page whose viewer has them on keeps
+  them off). `?aop=0.5`: the opacity of the arrows, 0 to 1 (1 without it). A result without a
+  perfusion ignores them (a voxel store says so).
+- `?flines=1;0;1`, `?vstyle=tubes;tubes;lines` and `?vcolour=lumen;tree`: per panel of a voxel
+  store, in the panels' order (`;` between them, an empty entry for the default): its flow lines
+  (`1` on, `0` off), how it draws its vessel trees (`tubes` or `lines`) and what colours them
+  (`lumen` or `tree`); without them no flow lines, tubes by the lumen. Choosing them writes every
+  panel's value, the default too (as `?plines=0`, so that a page whose viewer has them keeps the
+  choice on a reload). A panel keeps its values when its variable is switched in place, a panel
+  removed or moved takes its own with it, and a variable added again is a new panel. A value none
+  of those is shown as the default, with a note.
 - `?time=960`: the time shown, in s of the result: the output time nearest it (the earlier of two
   as near), a time before the first or after the last the run's first or last; without it, or
   with one which is no number, the first. A store still written shows its last written time until
