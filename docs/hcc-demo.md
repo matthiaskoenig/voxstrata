@@ -7,7 +7,9 @@ in a background worker; no simulation server or uploaded patient data is involve
 Frames appear in the Voxstrata viewer as they are computed, with the same 3D volume,
 iso-surface, slice, probe, time-course and vector controls as stored voxel results.
 
-The model and reference studies are maintained in
+The default is the **exclusive HCC** model: each voxel carries one cellular
+state, with separate physical material volumes. **Continuous reference** retains
+the original population-fraction equations for comparison. Models are maintained in
 [voxstrata-models](https://matthiaskoenig.github.io/voxstrata-models/studies/hcc-convection/).
 The tumor parameters are an explicitly illustrative use of a thyroid-cancer fit in
 an HCC setting. They are not an HCC calibration.
@@ -16,21 +18,26 @@ an HCC setting. They are not an HCC calibration.
 
 | Setting | Meaning |
 | --- | --- |
-| Grid | 10, 20 or 30 voxels along each side of the 3 mm tissue box. Start with 10. Changing this changes resolution and voxel volume, not the physical box. |
+| Model | Exclusive HCC by default, or the original continuous reference. |
+| Grid | 10, 20 or 30 voxels along each side of the 3 mm tissue box; the exclusive default is 20. This changes resolution and voxel volume, not the physical box. |
 | Tumor axes | Three independent semi-axis lengths in µm. Equal lengths initialize a sphere. Unequal lengths initialize an ellipsoid. |
 | Rotation | Right-handed rotations about x, then y, then z, in degrees. |
 | Dose | Constant lenvatinib concentration at the supply face in nM. |
 | Flow | Matched diffusion or pressure-driven convection. Both use the same solute boundaries. |
 | Pressure difference | Pressure drop across the x faces in Pa for convection. |
 | Duration | Simulated time in days. |
+| Random seed | Reproducible exclusive-state realization, independent of CPU allocation. |
+| Event interval | Fixed physical event clock in minutes, independent of the saved output schedule. Smaller intervals improve the splitting approximation. |
+| Initialization | Preserve tumor burden with connected clones, or fill the ellipsoid densely. Dense initialization has a larger tumor volume. |
 
 Open **Resources** before a run to select CPU threads, the main WebAssembly memory
 limit, the saved-result array budget and the GPU atlas budget. The default is eight
 CPU threads, bounded by the browser's reported count and isolation support. Any
 positive thread count up to that reported count can be selected; **All** and
 **All but 1** provide shortcuts. Extra threads parallelize the SBML cell groups,
-while transport remains on one thread. The GPU renders results. A larger allocation
-does not guarantee a shorter run for a small symmetry-reduced model.
+while transport remains on one thread. The GPU renders results. The exclusive
+model stores independent cellular histories; only the continuous reference uses
+the axial symmetry reduction. A larger allocation does not guarantee a shorter run.
 Resource changes apply to the next run. An oversized result is rejected before
 starting a worker. Browser, compiler and extra kernel-worker memory are additional
 to the separate budgets; they are not a cap on the whole browser process.
@@ -68,14 +75,36 @@ Tumor shape anisotropy and transport anisotropy are separate settings. These con
 change the initial shape. This example uses isotropic diffusion and homogeneous
 isotropic permeability; rotating the seed does not rotate a diffusion tensor.
 
-## What is simulated
+## Exclusive cellular states and physical phases
 
-The SBML ODE model governs sensitive, resistant and dead tumor pools. Volumes and
-reported fractions refer to the physical voxel compartment, so changing grid
-resolution scales the voxel volumes consistently. The extracellular fraction is
-0.2; the other fractions are sensitive tumor, resistant tumor, dead tissue and
-unresolved background liver. Fractions shown by the viewer are fractions of the
-whole voxel.
+Each voxel is a representative tissue patch, with one state: healthy liver,
+sensitive tumor, resistant tumor, retained dead tumor or cleared. State codes
+use a categorical palette and nearest-neighbor sampling; the probe reports the
+state label. Healthy and cleared patches are hidden in the default 3D view so
+the sensitive, resistant and dead regions are visible. Material readouts remain
+fractions of the physical `Vvoxel` compartment.
+
+The baseline interstitial fluid occupies 0.2 of each voxel. The replaceable
+0.8 is cellular material in healthy or viable tumor patches, retained debris in
+dead patches, and additional mobile fluid in cleared patches. Death transfers
+material into debris. Clearance removes debris and draws replacement fluid
+through the pressure boundaries. A cleared patch does not regenerate healthy
+liver automatically.
+
+The new SBML model computes lenvatinib inhibition and six hazard integrals.
+The engine applies sensitive death, resistant death, clearance, division and
+optional sensitive-to-resistant switching. Division targets accessible healthy
+or cleared face neighbors. The daughter inherits its parent's clone; displaced
+healthy material is exported and new biomass supplied by an explicitly recorded
+external reservoir. Mechanical displacement and nutrient limitations are outside
+this first open-system example. Resistant regression now produces retained dead
+material, which is a new biological assumption relative to the reference fit.
+Resistance switching has its own configurable rate, zero by default.
+
+The default 20³ seed contains 148 eligible voxels, with 30 tumor patches:
+19 sensitive and 11 resistant. Its initial viable tumor volume is 0.081 mm³.
+Filling all 148 sites densely would give 0.3996 mm³. Changing resolution changes
+the realized patch count; compare measured initial volumes and refine the grid.
 
 The x-min face supplies lenvatinib at a fixed concentration. The x-max face is an
 ideal drug-free washout reservoir. The four lateral walls are sealed. In convection
@@ -85,13 +114,19 @@ Darcy flow. The native example's defaults are permeability 0.001 µm², viscosit
 Choose **Vectors** to show superficial fluid velocity or total solute flux, including
 both advection and diffusion.
 
-The two modes have matched boundaries. They differ in pressure-driven transport.
+The two modes have matched boundaries. They differ in the imposed pressure drop.
+Both include the fluid movement needed to fill or empty a cleared patch.
+Porosity and fluid storage therefore vary in space and time. A three-dimensional
+Darcy solve balances the phase-volume change; implicit conservative transport
+updates drug amounts before converting back to concentrations. Pressure,
+velocity and total solute flux are saved at every output, reflecting the final
+transport half-step of that event interval.
 They should be compared with each other, not directly with the older HCC example
 that supplies drug through all six faces.
 
-The seeded region remains fixed. Its viable and dead fractions evolve, so viable
-tumor volume can grow or shrink inside that region. This model does not yet move
-an invasive front into adjacent healthy voxels, deform the grid or create vessels.
+The exclusive lesion can expand into neighboring healthy or cleared patches and
+shrink through death and clearance. It has no grid deformation or angiogenesis.
+The continuous reference still evolves fractions within its fixed original seed.
 
 ## Computation and reproducibility
 
@@ -100,7 +135,7 @@ as the other browser studies. It uses the voxel transport kernel shared with the
 native CPU implementation. The tumor equations are not reimplemented in JavaScript.
 The worker can be stopped during a run without freezing the page.
 
-For this uniform channel, the drug concentration depends only on the coordinate
+In the continuous reference, the drug concentration depends only on the coordinate
 along the flow axis. The browser integrates one cell for each distinct combination
 of that coordinate and initial state, then expands its outputs to the full grid.
 This is an exact symmetry reduction of independent cells with identical inputs,
@@ -108,18 +143,31 @@ not averaging different tissue states. Models with uptake, release, neighborhood
 coupling or heterogeneous transport require a different execution path and are
 refused here.
 
-The output schedule retains the native study's short early intervals to resolve
+The reference output schedule retains the native study's short early intervals to resolve
 initial drug penetration, then daily frames. Saving more frames changes where the
 split steps end and should be treated as part of the numerical settings. Compare
 results at the same grid, shape, parameters and time schedule. A browser run is not
 a substitute for spatial and temporal convergence tests.
+
+Exclusive events use a seeded counter-based random stream and deterministic
+target-conflict resolution. Competing event times are proposed within a physical
+interval, committed synchronously and visible at its end. The event log stores
+both proposed times and `appliedS` tick-end times. The operator splitting is an
+approximation; test convergence by reducing the event interval. The output
+schedule does not choose the event clock or random stream.
+
+The ZIP stores state images, exact uint32 lineage arrays, per-output event logs,
+state counts and fluid/solute balance checks under `diagnostics/`. Float32 lineage
+images are display previews; use the exact diagnostic arrays and event records
+for ancestry. The browser's shared Rust engine is tested natively, but the
+ordinary native CLI currently refuses `exclusive/1` studies explicitly.
 
 The panel reports actual wall time and memory held for result frames. Speed depends
 on the browser and device, grid, number of frames and simulated duration. The small
 grid choices and a memory limit keep this interactive example bounded. Rendering
 uses WebGPU; the numerical worker runs on the CPU through WebAssembly.
 
-### Measured browser speed
+### Archived continuous-reference benchmark
 
 On 15 December 2026, Headless Chrome 159 on Linux with an Intel Core i7-12700
 completed the 168-day, 4 nM convection study at the following median times over
@@ -145,7 +193,7 @@ do not guarantee equal discretized tumor volumes at different resolutions.
 
 [Download all timings](results/hcc-browser/benchmark.csv) or
 [the settings, build provenance and artifact hashes](results/hcc-browser/benchmark.json).
-To repeat the measurement, set **Duration** to 168 days, retain the default seed,
+To repeat the measurement, choose **Continuous reference**, set **Duration** to 168 days, retain the default seed,
 dose and pressure settings, then run each grid three times and record the panel time.
 
 The pinned generated inputs and their hashes are in

@@ -36,6 +36,8 @@ test('a rotated tumor runs, draws in 3D and downloads all voxel fractions', asyn
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto(`${served?.url ?? ''}demo/hcc/`)
   await expect(page.locator('#run')).toBeEnabled()
+  await page.locator('#model').selectOption('continuous')
+  await page.locator('#grid').selectOption('10')
   await page.locator('#run').click()
   const form = page.locator('#hcc')
   await expect(form).toHaveAttribute('data-complete', 'true', { timeout: 90_000 })
@@ -83,6 +85,7 @@ test('stop cancels a run and a zero-dose diffusion control can start afterward',
   page,
 }) => {
   await page.goto(`${served?.url ?? ''}demo/hcc/`)
+  await page.locator('#model').selectOption('continuous')
   await page.locator('#grid').selectOption('30')
   await page.locator('#days').fill('168')
   // Stop in the same event turn while the worker is loading its modules.
@@ -113,6 +116,8 @@ test('resource limits and two-thread execution report actual runtime data', asyn
   await page.goto(`${served?.url ?? ''}demo/hcc/`)
   await expect(page.locator('#run')).toBeEnabled()
   expect(await page.evaluate(() => crossOriginIsolated)).toBe(true)
+  await page.locator('#model').selectOption('continuous')
+  await page.locator('#grid').selectOption('10')
   await page.locator('#resources > summary').click()
   await page.locator('#grid').selectOption('30')
   await page.locator('#days').fill('168')
@@ -167,6 +172,8 @@ test('without isolation the page offers one CPU thread and explains why', async 
 test('default CPU allocation and the All shortcut use the reported CPU count', async ({ page }) => {
   await page.goto(`${served?.url ?? ''}demo/hcc/`)
   await expect(page.locator('#run')).toBeEnabled()
+  await page.locator('#model').selectOption('continuous')
+  await page.locator('#grid').selectOption('10')
   const available = await page.evaluate(() => navigator.hardwareConcurrency || 1)
   await page.locator('#resources > summary').click()
   await expect(page.locator('#cores')).toHaveValue(String(Math.min(8, available)))
@@ -179,4 +186,59 @@ test('default CPU allocation and the All shortcut use the reported CPU count', a
   await expect(form).toHaveAttribute('data-error', '')
   await expect(form).toHaveAttribute('data-cores', String(available))
   expect(Number(await form.getAttribute('data-current-mm3'))).toBeCloseTo(0.02384896, 7)
+})
+
+test('exclusive HCC has categorical states, conservative phases and exact lineage export', async ({
+  page,
+}) => {
+  await page.goto(`${served?.url ?? ''}demo/hcc/`)
+  await expect(page.locator('#run')).toBeEnabled()
+  await expect(page.locator('#model')).toHaveValue('exclusive')
+  await expect(page.locator('#grid')).toHaveValue('20')
+  await page.locator('#run').click()
+  const form = page.locator('#hcc')
+  await expect(form).toHaveAttribute('data-complete', 'true', { timeout: 90000 })
+  await expect(form).toHaveAttribute('data-error', '')
+  await expect(form).toHaveAttribute('data-written', '30')
+  expect(Number(await form.getAttribute('data-initial-mm3'))).toBeCloseTo(0.081, 9)
+  expect(Number(await form.getAttribute('data-current-mm3'))).toBeCloseTo(0.0297, 9)
+  await expect(page.locator('[data-drawn]').first()).toHaveAttribute('data-drawn', /@29/, {
+    timeout: 60000,
+  })
+  const downloading = page.waitForEvent('download')
+  await page.locator('#download').click()
+  const path = await (await downloading).path()
+  if (!path) throw new Error('result archive was not saved')
+  const files = unzipSync(await readFile(path))
+  const image = (name: string) => {
+    const bytes = files[`result.zarr/fields/${name}/0/c/29/0/0/0`]
+    if (!bytes) throw new Error('missing image ' + name)
+    return new Float32Array(Uint8Array.from(bytes).buffer)
+  }
+  const state = image('cells.state')
+  const phases = ['ext', 'liver', 'sensitive', 'resistant', 'dead', 'vacant'].map((n) =>
+    image('cells.f_voxel_' + n),
+  )
+  const counts = [0, 0, 0, 0, 0]
+  for (let i = 0; i < 8000; i++) {
+    const code = state[i] ?? NaN
+    expect(Number.isInteger(code) && code >= 0 && code <= 4).toBe(true)
+    counts[code] = (counts[code] ?? 0) + 1
+    expect(phases.reduce((v, p) => v + (p[i] ?? NaN), 0)).toBeCloseTo(1, 6)
+    expect(
+      [phases[2]?.[i], phases[3]?.[i], phases[4]?.[i]].filter((v) => v !== undefined && v > 0)
+        .length,
+    ).toBeLessThanOrEqual(1)
+  }
+  expect(counts).toEqual([7969, 1, 10, 9, 11])
+  expect(files['result.zarr/diagnostics/cell_id/c/29/0/0/0']).toBeDefined()
+  expect(files['result.zarr/diagnostics/parent/c/29/0/0/0']).toBeDefined()
+  const final = JSON.parse(new TextDecoder().decode(files['result.zarr/diagnostics/29.json'])) as {
+    balance: { fluidResidual: number; fluidIn: number; soluteResidual: number; soluteIn: number }
+  }
+  expect(Math.abs(final.balance.fluidResidual) / final.balance.fluidIn).toBeLessThan(1e-8)
+  expect(Math.abs(final.balance.soluteResidual) / final.balance.soluteIn).toBeLessThan(1e-8)
+  // Flow is timed, including phase-volume replacement flow, rather than a static property copy.
+  expect(files['result.zarr/fields/velocity_x/0/c/29/0/0/0']).toBeDefined()
+  expect(files['result.zarr/fields/flux.lenvatinib.x/0/c/29/0/0/0']).toBeDefined()
 })
