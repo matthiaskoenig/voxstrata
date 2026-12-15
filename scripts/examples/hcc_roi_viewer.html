@@ -84,16 +84,16 @@
         <a href="reports/pk.png" target="_blank">Plasma profiles</a>
         <a href="reports/delivery.png" target="_blank">Drug delivery</a>
         <a href="reports/roi/summary.png" target="_blank">Tumour volumes</a>
+        <a href="reports/roi/fractions.png" target="_blank">Voxel fractions</a>
       </nav>
       <p id="context">
-        50 µm cellular grid · Drug sampled from 500 µm transport · Local vessel
-        context
+        12 mg daily · 50 µm cellular grid · Drug sampled from 500 µm transport
       </p>
     </header>
     <voxstrata-viewer
       id="result"
       view="3d"
-      mode="iso"
+      mode="volume"
       vars="cells.state,lenvatinib"
       budget="768"
       trees="A,P,V"
@@ -117,7 +117,7 @@
         viewer.setAttribute("wtrees", "1");
         viewer.setAttribute("time", "7200");
         document.getElementById("context").textContent =
-          "500 µm vascular transport · Fixed perfusion · Arterial and portal plasma inputs";
+          "12 mg daily · 500 µm vascular transport · Arterial and portal plasma inputs";
       }
       viewer.setAttribute("result", "reports/" + run + "/result.zarr");
     </script>

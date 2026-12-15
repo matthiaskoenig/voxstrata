@@ -68,6 +68,36 @@ tumor fit to HCC. Parameters remain configurable. One voxel represents a
 tissue patch; changing the grid also changes stochastic patch behavior and
 the distance advanced by a division.
 
+## Twenty-eight-day tumor response
+
+| Volume (mm³) | Baseline | Day 7 | Day 14 | Day 28 |
+| --- | ---: | ---: | ---: | ---: |
+| Sensitive | 919.58 | 242.29 | 61.35 | 3.94 |
+| Resistant | 504.07 | 498.44 | 492.46 | 480.73 |
+| Viable total | 1,423.65 | 740.73 | 553.80 | 484.66 |
+| Retained dead | 0 | 596.03 | 637.35 | 455.20 |
+| Cleared | 0 | 86.96 | 232.59 | 483.88 |
+
+Viable tumor decreases by **65.96%**, while the resistant core persists.
+Viable plus retained dead tissue is 939.86 mm³ at day 28, a **33.98%**
+decrease from baseline. These are nonvascular patch volumes. Blood and
+resolved vessel lumen are counted separately. The values describe one
+stochastic realization with seed 42.
+
+![Tumor response and local blood exposure](results/hcc-pk-tree/tumor-summary.png)
+
+The exposure panel distinguishes half-hourly whole-box measurements from
+saved tumor-region samples. Later daily peaks fall between the six-hour
+regional snapshots; hourly model updates still receive their midpoint exposure.
+
+![Relative fractions of individual voxel volumes](results/hcc-pk-tree/fractions.svg)
+
+The fraction maps use the same physical slice and 0 to 1 volume-fraction
+scale at baseline, day 7 and day 28. Each native voxel has one tissue identity;
+its blood and resolved-lumen shares remain separate. Download the
+[tumor time course](results/hcc-pk-tree/tumor-timecourse.csv) and
+[verification record](results/hcc-pk-tree/verification.json).
+
 ## Runtime and verification
 
 The whole-tree transport completed on hu-gpu in **508.24 s**, including setup
@@ -80,6 +110,32 @@ The maximum drug balance residual is 3.89 × 10⁻¹⁶. All 116 selected global
 viewer snapshots match the native images at every pyramid level and the native
 concentrations of all 37,944 vessel pieces. Chromium rendered the actual
 global result, vectors and timeline without console errors or mobile overflow.
+
+The fine tumor run completed in **957.12 s** using 64 host threads and one
+RTX 4090, with a 3,370,752,080-byte peak CUDA allocation and a
+15,909,646,336-byte host high-water mark. Together, the two stages take
+24 min 25 s of native solver wall time. Report generation and transfer are
+separate from these timings. The host was shared with other workloads.
+All 36,697,002 fine tissue voxels had valid interpolation stencils; no
+nearest-tissue fallback was used.
+
+The report replays all 14,398,954 events and matches every saved native state
+and the final integer lineage arrays. The seven physical phase volumes sum
+to the 5,544 mm³ region volume at all 116 times, with a maximum roundoff
+error of 9.1 × 10⁻¹³ mm³. Its six tumor-volume curves also load directly
+in the viewer.
+
+Reusing host clock arrays and proposing neighborhood events in parallel
+reduces transfer and scheduling overhead. The six-hour benchmark preserves
+all 109 checked output files exactly. A longer independent reference agrees
+through day 12 on 52 saved state images, its initial lineage arrays and
+1,745,856,364 bytes of the event stream. See the
+[measured performance record](results/hcc-pk-tree/performance.json).
+
+The archived transport and response runs record engine commits `e978c843`
+and `0073b4a5`, respectively, with sbmlsim-core 0.91.1. The current build
+uses 0.92.1. The daily PK profile regenerated with 0.92.1 matches all
+40,321 archived samples exactly.
 
 The native CPU and CUDA cellular ROI tests agree on exposure, exclusive
 states and lineage. A separate constant-exposure test compares the six clocks
@@ -135,7 +191,8 @@ Create the viewer stores and scientific reports from the completed native runs:
 ```bash
 uv run scripts/examples/hcc_roi_pk.py inputs reports
 uv run scripts/examples/hcc_roi_global.py native/global/result.zarr inputs/response.study.json reports/global
-uv run scripts/examples/hcc_roi_report.py native/roi reports/roi --global-store native/global/result.zarr
+uv run scripts/examples/hcc_roi_delivery.py native/global/result.zarr reports
+uv run scripts/examples/hcc_roi_report.py native/roi reports/roi --global-store native/global/result.zarr --delivery-csv reports/delivery.csv
 cp scripts/examples/hcc_roi_viewer.html index.html
 cp -R viewer/dist viewer
 mkdir -p assets/brand
