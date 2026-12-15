@@ -62,6 +62,12 @@ export interface VoxelMeta {
   /** The names of its vessel trees (the attribute `trees` of `vessels/`), where it has them. */
   trees?: string[]
   /**
+   * The tags of its voxels, where it has them (a bead or lobule run's): their names (the root's
+   * `voxstrata.tags`, bit k of a voxel is `names[k]`) and the image `tags/` of the bits, read as a
+   * property's (`TAGS_IMAGE` by `imageOf`; its chunks of uint8 or uint16 as float32).
+   */
+  tags?: { names: string[]; image: VoxelImage }
+  /**
    * The record of the run, its sections as written; a section of a shape other than its contract's
    * is left out, the others kept. Undefined where the store has none.
    */
@@ -231,11 +237,24 @@ export interface Source {
   doi: string | null
 }
 
+/** The most tags a store holds (`contracts::MAX_TAGS`): a bit each of a uint16. */
+export const MAX_TAGS = 16
+
+/**
+ * The name of the tags image (`tags/`, docs/methods/voxel/store.md "Tags") among the images
+ * (`imageOf`): no field or property of a store is named so.
+ */
+export const TAGS_IMAGE = 'tags'
+
 /** The edge of a brick: the chunks of every level are 64^3 voxels (at one time). */
 export const BRICK = 64
 
-/** The image `name` of the store, field or property; undefined where it has none. */
+/**
+ * The image `name` of the store, field or property, or its tags image (`TAGS_IMAGE`); undefined
+ * where it has none.
+ */
 export function imageOf(meta: VoxelMeta, name: string): VoxelImage | undefined {
+  if (name === TAGS_IMAGE) return meta.tags?.image
   return meta.fields.find((f) => f.name === name) ?? meta.properties.find((p) => p.name === name)
 }
 
@@ -277,6 +296,8 @@ export function rootMeta(
   fields: string[]
   properties: string[]
   mriLevel: number | null
+  /** The names of the tags (`voxstrata.tags`), none where it has none. */
+  tags: string[]
   provenance: Partial<Provenance> | undefined
 } {
   const before = preVoxstrataContract(attrs)
@@ -318,6 +339,7 @@ export function rootMeta(
     fields: names('fields'),
     properties: names('properties'),
     mriLevel: typeof mri === 'number' ? mri : null,
+    tags: s.tags === undefined ? [] : names('tags'),
     provenance: provenanceOf(s.provenance),
   }
 }

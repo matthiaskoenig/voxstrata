@@ -27,7 +27,7 @@ import {
 } from '../scripts/fixture-voxel'
 import { serve, type Served } from '../scripts/serve'
 import { colormaps, sampleColormap, tableStep } from '../src/gpu/colormap'
-import { EDGE_STYLE, TAG_COLOURS } from '../src/gpu/style'
+import { EDGE_STYLE, TAG_COLOURS, tagColour } from '../src/gpu/style'
 import { View } from '../src/gpu/view'
 import { fromPicture, planeBounds, toPicture, type Box3 } from '../src/slice/plane'
 import { DOUBLE_MS } from '../src/ui/view3d'
@@ -40,6 +40,8 @@ const value = (level: number, t: number, x: number, y: number, z: number): numbe
 type Vec3 = [number, number, number]
 
 const DIMS: Vec3 = [128, 64, 8]
+/** The tags of tagged.zarr. */
+const TAGGED = ['portal_wall', 'central_wall']
 const VOXEL_UM = 10
 const BOX: Box3 = {
   min: [0, 0, 0],
@@ -384,6 +386,17 @@ test.beforeAll(async () => {
   await fixtureVoxel(join(dir, 'still.zarr'), {
     ...still,
     properties: (still.properties ?? []).filter((p) => !p.name.startsWith('velocity')),
+  })
+  // a store with the tags of a lobule's walls: a block of portal wall (bit 0) of x 200 to 400 um,
+  // y 200 to 400 um, one of central wall (bit 1) of x 800 to 1000 um, y 200 to 400 um, every z
+  await fixtureVoxel(join(dir, 'tagged.zarr'), {
+    ...fixture(),
+    tags: {
+      names: TAGGED,
+      levels: 2,
+      bits: (x, y) =>
+        y >= 20 && y < 40 ? (x >= 20 && x < 40 ? 1 : x >= 80 && x < 100 ? 2 : 0) : 0,
+    },
   })
   // a store without vessels
   const plain = fixture(small)
@@ -1742,7 +1755,7 @@ async function canvasPoint(page: Page, p: Vec3, panel = 0): Promise<[number, num
 }
 
 /** The largest difference of the channels of two colours. */
-const colourGap = (a: number[], b: number[]): number =>
+const colourGap = (a: readonly number[], b: readonly number[]): number =>
   Math.max(...a.map((v, c) => Math.abs(v - (b[c] ?? 0))))
 
 /**
@@ -1862,6 +1875,126 @@ test('the_edges_switch_draws_the_grid_on_slices_and_cut_faces', async ({ page })
   await expect(note).toHaveText(hidden)
   await edges.uncheck()
   await expect(note).toHaveCount(0)
+})
+
+/** The pixels of `png` within 3 of colour `rgb` in every channel. */
+function pixelsOf(png: PNG, rgb: readonly number[]): number {
+  let n = 0
+  for (let i = 0; i < png.data.length; i += 4) {
+    const c = [png.data[i] ?? 0, png.data[i + 1] ?? 0, png.data[i + 2] ?? 0]
+    if (colourGap(c, rgb) <= 3) n++
+  }
+  return n
+}
+
+/** The pixels of `png` at least halfway to colour `rgb` from those of `plain`. */
+function inked(png: PNG, plain: PNG, rgb: readonly number[]): number {
+  let n = 0
+  for (let i = 0; i < png.data.length; i += 4) {
+    const c = [png.data[i] ?? 0, png.data[i + 1] ?? 0, png.data[i + 2] ?? 0]
+    const u = [plain.data[i] ?? 0, plain.data[i + 1] ?? 0, plain.data[i + 2] ?? 0]
+    const far = colourGap(u, rgb)
+    if (far > 30 && colourGap(c, rgb) <= far / 2) n++
+  }
+  return n
+}
+
+test('the_tag_filters_list_the_store_s_tags', async ({ page }) => {
+  // tagged.zarr's tags portal_wall and central_wall: a check box each in the Lines bar with its
+  // swatch (the FEM's names and colours, style.ts `tagColour`), on at first, the shown ones in
+  // the legend; their outlines on the slice and on the cutaway's cut face, each in its colour,
+  // a border pixel of its block in it; unticked, its outline and its legend entry go
+  await open(page, '&slice=z:45&time=0', 'field:ged@0', 'tagged.zarr')
+  const [PORTAL, CENTRAL] = [tagColour('portal_wall', TAGGED), tagColour('central_wall', TAGGED)]
+  const portal = page.getByRole('checkbox', { name: 'portal wall' })
+  const central = page.getByRole('checkbox', { name: 'central wall' })
+  await expect(portal).toBeChecked()
+  await expect(central).toBeChecked()
+  const swatches = page.locator('.control-lines .check:has(input[name^="line-"]) .swatch')
+  await expect(swatches).toHaveCount(2)
+  expect(
+    await swatches.evaluateAll((s) => s.map((e) => getComputedStyle(e).backgroundColor)),
+  ).toEqual([PORTAL, CENTRAL].map((c) => `rgb(${c.join(', ')})`))
+  const legend = page.getByRole('list', { name: 'Outlines' })
+  await expect(legend.getByRole('listitem')).toHaveText(['portal wall', 'central wall'])
+  const drawn = async () => {
+    await page.waitForTimeout(300)
+    return shot(page)
+  }
+  // the border x = 200 um of the portal block, the border y = 200 um of the central one: the
+  // pixel on it
+  const onBorder = async (png: PNG, a: Vec3, rgb: readonly number[]) => {
+    const [x, y] = await canvasPoint(page, a)
+    const near = [-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dy) => pixel(png, [x + dx, y + dy])))
+    return near.some((c) => colourGap(c, rgb) <= 3)
+  }
+  let png = await drawn()
+  expect(pixelsOf(png, PORTAL)).toBeGreaterThan(100)
+  expect(pixelsOf(png, CENTRAL)).toBeGreaterThan(100)
+  expect(await onBorder(png, [200, 300, 45], PORTAL)).toBe(true)
+  expect(await onBorder(png, [900, 200, 45], CENTRAL)).toBe(true)
+  // the inside of the portal block its value's colour, as without the tags
+  await portal.uncheck()
+  await expect(legend.getByRole('listitem')).toHaveText(['central wall'])
+  png = await drawn()
+  expect(pixelsOf(png, PORTAL)).toBe(0)
+  expect(pixelsOf(png, CENTRAL)).toBeGreaterThan(100)
+  await central.uncheck()
+  await expect(legend).toHaveCount(0)
+  const none = await drawn()
+  expect(pixelsOf(none, CENTRAL)).toBe(0)
+  // the cutaway seen from above its cut face z = 45 um: the outlines on the face
+  await open(
+    page,
+    '&slice=z:45&time=0&view=3d&mode=cutaway&cam=600,300,45,-90,89.4,1600',
+    'field:ged@0',
+    'tagged.zarr',
+  )
+  // antialiased there: the pixels a tag's ink moves at least halfway to its colour from the face
+  // without outlines
+  const both = await drawn()
+  await page.getByRole('checkbox', { name: 'central wall' }).uncheck()
+  const one = await drawn()
+  await page.getByRole('checkbox', { name: 'portal wall' }).uncheck()
+  const face = await drawn()
+  expect(inked(both, face, PORTAL)).toBeGreaterThan(200)
+  expect(inked(both, face, CENTRAL)).toBeGreaterThan(200)
+  expect(inked(one, face, PORTAL)).toBeGreaterThan(200)
+  expect(inked(one, face, CENTRAL)).toBe(0)
+  // the volume draws no outlines: their check boxes say where they are drawn, the legend has none
+  await page.getByRole('checkbox', { name: 'portal wall' }).check()
+  await expect(legend.getByRole('listitem')).toHaveText(['portal wall'])
+  await page.getByLabel('3D mode').selectOption('volume')
+  await expect(legend).toHaveCount(0)
+  await expect(page.getByRole('checkbox', { name: 'portal wall' })).toBeDisabled()
+  await expect(page.locator('.control-lines label', { hasText: 'portal wall' })).toHaveAttribute(
+    'title',
+    "A voxel store outlines its tags on the 2D slice and the cutaway's faces",
+  )
+})
+
+test('a_store_without_tags_filters_by_the_vessel_trees', async ({ page }) => {
+  // a.zarr has vessel trees and no tags: no tag in the Lines bar; in 3D its filters are the
+  // trees, a check box each, and the legend lists the trees shown with their swatches
+  await open(page, '&slice=z:45&time=0', 'field:ged@0')
+  await expect(page.locator('.control-lines input[name^="line-"]')).toHaveCount(0)
+  await expect(page.getByRole('list', { name: 'Outlines' })).toHaveCount(0)
+  await expect(page.getByRole('list', { name: 'Vessel trees' })).toHaveCount(0)
+  await page.getByRole('radio', { name: '3D view' }).click()
+  const group = page.getByRole('group', { name: 'Vessel trees' })
+  await expect(group.getByRole('checkbox')).toHaveCount(4)
+  const legend = page.getByRole('list', { name: 'Vessel trees' })
+  const names = ['Arterial', 'Portal', 'Venous', 'Biliary']
+  await expect(legend.getByRole('listitem')).toHaveText(names)
+  const swatches = await legend
+    .locator('.swatch')
+    .evaluateAll((s) => s.map((e) => getComputedStyle(e).backgroundColor))
+  const boxes = await group
+    .locator('.swatch')
+    .evaluateAll((s) => s.map((e) => getComputedStyle(e).backgroundColor))
+  expect(swatches).toEqual(boxes)
+  await group.getByRole('checkbox').first().uncheck()
+  await expect(legend.getByRole('listitem')).toHaveText(names.slice(1))
 })
 
 test('the_cutaway_of_a_voxel_store_shows_the_faces_the_clip_keeps', async ({ page }) => {

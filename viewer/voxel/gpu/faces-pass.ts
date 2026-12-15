@@ -7,8 +7,10 @@
 // show, and so does what lies in a lumen, over its grey, not what lies under its floor. Its depth
 // is set back a little, so that a tube's cap on the cut (the tubes are clipped by the same box) is
 // drawn over the face it lies on. The iso-lines of another image of the store (the pressure lines,
-// `drawLines`) are drawn over the faces and the lumens, as on a slice. The pipelines are the
-// device's, made once (`warm` ahead of the first cutaway).
+// `drawLines`) and the outlines of its tags (`drawTags`) are drawn over the faces and the lumens,
+// as on a slice; the outlines at the faces' depth, written, so that what lies in a lumen under the
+// face does not cover their half over its grey. The pipelines are the device's, made once (`warm`
+// ahead of the first cutaway).
 import { EDGE_MIN_PX, EDGE_STYLE, HEADLIGHT } from '../../src/gpu/style'
 import { colormaps, COLORMAP_SIZE, type ColormapName } from '../../src/gpu/colormap'
 import {
@@ -22,6 +24,7 @@ import type { Box3 } from '../../src/slice/plane'
 import { ATLAS_WGSL, Atlas, type PageTable } from './atlas'
 import { ISO_DEPTH, ISO_SAMPLES } from './iso-pass'
 import { LINES_BYTES, LINES_WGSL, linesUniform, PRESSURE_LOOK, type LinesLook } from './lines-style'
+import { TAGS_BYTES, TAGS_WGSL, tagsUniform, type TagsLook } from './tags-style'
 import edgesCode from './shaders/edges.wgsl?raw'
 import facesCode from './shaders/faces.wgsl?raw'
 
@@ -62,6 +65,13 @@ export interface FacesLinesFrame {
   dpr?: number
 }
 
+/** The outlines of the tags over the faces (`drawTags`): the tags image's table, the tags shown. */
+export interface FacesTagsFrame extends TagsLook {
+  table: PageTable
+  /** The finest level to draw. */
+  finest: number
+}
+
 const UNIFORM_BYTES = 64 + 16 * 5 + 16 + 16 + 16 + 16
 
 /**
@@ -80,6 +90,8 @@ export class FacesPass {
   readonly #groups = new WeakMap<PageTable, GPUBindGroup>()
   /** The lines' uniform and bind group, made at the first lines. */
   #lines: { uniform: GPUBuffer; group: GPUBindGroup } | undefined
+  /** The tags' uniform and bind group, made at the first outlines. */
+  #tags: { uniform: GPUBuffer; group: GPUBindGroup } | undefined
 
   constructor(device: GPUDevice, atlas: Atlas, format: GPUTextureFormat) {
     this.#device = device
@@ -222,9 +234,47 @@ export class FacesPass {
     pass.draw(36)
   }
 
+  /**
+   * Draws the outlines of the tags `frame.shown` of `frame.table` (the tags image's) over the faces
+   * and lumens `draw` drew last into `pass`: after `draw`, in the same pass; none where no tag is
+   * shown.
+   */
+  drawTags(pass: GPURenderPassEncoder, frame: FacesTagsFrame): void {
+    if (frame.shown === 0) return
+    const { table } = frame
+    table.sync(this.#device, frame.finest, this.#atlas.axes[0], this.#atlas.axes[1])
+    if (!this.#tags) {
+      const uniform = this.#device.createBuffer({
+        label: 'voxel faces tags',
+        size: TAGS_BYTES,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      })
+      const group = this.#device.createBindGroup({
+        label: 'voxel faces tags',
+        layout: tagsLayouts(this.#device)[0],
+        entries: [
+          { binding: 0, resource: { buffer: this.#uniform } },
+          { binding: 3, resource: { buffer: uniform } },
+        ],
+      })
+      this.#tags = { uniform, group }
+    }
+    this.#device.queue.writeBuffer(this.#tags.uniform, 0, tagsUniform(frame, true))
+    let group1 = this.#groups.get(table)
+    if (!group1) {
+      group1 = this.#atlas.bindGroup(this.#layouts[1], table)
+      this.#groups.set(table, group1)
+    }
+    pass.setPipeline(renderPipeline(this.#device, tagsDescriptor(this.#device, this.#format)))
+    pass.setBindGroup(0, this.#tags.group)
+    pass.setBindGroup(1, group1)
+    pass.draw(36)
+  }
+
   destroy(): void {
     this.#uniform.destroy()
     this.#lines?.uniform.destroy()
+    this.#tags?.uniform.destroy()
     for (const t of this.#colormaps.values()) t.destroy()
   }
 }
@@ -259,12 +309,63 @@ function linesLayouts(device: GPUDevice): [GPUBindGroupLayout, GPUBindGroupLayou
   ]
 }
 
-/** The faces' shader module (atlas.wgsl, the lines' code and the edges' prepended). */
+/** The bind group layouts of the faces' tags: the faces' uniforms and the tags'; the atlas. */
+function tagsLayouts(device: GPUDevice): [GPUBindGroupLayout, GPUBindGroupLayout] {
+  const both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT
+  return [
+    bindGroupLayout(device, {
+      label: 'voxel faces tags',
+      entries: [
+        { binding: 0, visibility: both, buffer: { type: 'uniform' } },
+        { binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+      ],
+    }),
+    Atlas.layout(device, GPUShaderStage.FRAGMENT),
+  ]
+}
+
+/** The faces' shader module (atlas.wgsl, the lines', the tags' and the edges' code prepended). */
 function facesModule(device: GPUDevice): GPUShaderModule {
   return shaderModule(device, {
     label: 'voxel faces',
-    code: ATLAS_WGSL + LINES_WGSL + edgesCode + facesCode,
+    code: ATLAS_WGSL + LINES_WGSL + TAGS_WGSL + edgesCode + facesCode,
   })
+}
+
+/**
+ * The faces' tags' pipeline into targets of `format`, as the lines': blended over the faces, a
+ * little nearer than them; their depth written, so that what lies in a lumen under the face (drawn
+ * after them) does not cover their half over its grey, as the face it lies on would not.
+ */
+function tagsDescriptor(device: GPUDevice, format: GPUTextureFormat): GPURenderPipelineDescriptor {
+  const module = facesModule(device)
+  return {
+    label: 'voxel faces tags',
+    layout: pipelineLayout(device, { bindGroupLayouts: tagsLayouts(device) }),
+    vertex: { module, entryPoint: 'vs' },
+    fragment: {
+      module,
+      entryPoint: 'fsTags',
+      targets: [
+        {
+          format,
+          blend: {
+            color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' },
+            alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+          },
+        },
+      ],
+    },
+    primitive: { topology: 'triangle-list', cullMode: 'back', frontFace: 'ccw' },
+    depthStencil: {
+      format: ISO_DEPTH,
+      depthWriteEnabled: true,
+      depthCompare: 'less-equal',
+      depthBias: 2,
+      depthBiasSlopeScale: 0.5,
+    },
+    multisample: { count: ISO_SAMPLES },
+  }
 }
 
 /**
@@ -303,11 +404,15 @@ function linesDescriptor(device: GPUDevice, format: GPUTextureFormat): GPURender
   }
 }
 
-/** The pipelines of the faces into targets of `format`: the faces, their lines, their lumens. */
+/**
+ * The pipelines of the faces into targets of `format`: the faces, their lines, the outlines of the
+ * tags, their lumens.
+ */
 function descriptors(device: GPUDevice, format: GPUTextureFormat): GPURenderPipelineDescriptor[] {
   return [
     facesDescriptor(device, format),
     linesDescriptor(device, format),
+    tagsDescriptor(device, format),
     lumenDescriptor(device, format),
   ]
 }

@@ -5,9 +5,10 @@
   place, its button removes it (not the last one), and the Add menu adds a panel (a menu button:
   moving through its items adds nothing, choosing one adds it). Then the opacity of the mesh's
   colours (the tissue's) and the lines over it (edges, of a voxel store its voxels'; the outlines
-  of the tags; with a perfusion, `flow`, the pressure lines and the flow arrows, and the arrows'
-  opacity), the same in every panel (a voxel store has no tissue opacity of its own yet; its flow
-  lines are each panel's, `flowLines`, a check box each named by its variable; its edges are its
+  of the tags, a voxel store's on a slice and the cutaway's faces only, `tagsOff` elsewhere; with
+  a perfusion, `flow`, the pressure lines and the flow arrows, and the arrows' opacity), the same
+  in every panel (a voxel store has no tissue opacity of its own yet; its flow lines are each
+  panel's, `flowLines`, a check box each named by its variable; its edges are its
   voxels', on a slice and the cutaway's faces only, `edgesOff` elsewhere), where the view
   shows vessel trees the trees shown (a check box with its swatch each), whether whole (a mesh's),
   and their opacity (a voxel store's panels each draw them as tubes or lines, coloured by their
@@ -53,6 +54,8 @@ const props = defineProps<{
   edgesOff?: string | undefined
   /** Why the view draws no flow arrows (a voxel store's 3D view): they and their opacity off. */
   arrowsOff?: string | undefined
+  /** Why the view draws no tag outlines (a voxel store's volume and iso views): their boxes off. */
+  tagsOff?: string | undefined
   /** How each voxel panel draws its vessel trees: as tubes or lines, by lumen or tree. */
   vesselLooks?: PanelChoice<{ style: VesselStyle; colour: VesselColour }>[] | undefined
 }>()
@@ -358,11 +361,12 @@ function toggleTag(name: string, on: boolean): void {
           <input v-model="edges" name="edges" type="checkbox" :disabled="!!edgesOff" />
           <span>Edges</span>
         </label>
-        <label v-for="name in tagNames" :key="name" class="check">
+        <label v-for="name in tagNames" :key="name" class="check" :title="tagsOff">
           <input
             :name="`line-${name}`"
             type="checkbox"
             :checked="tags.includes(name)"
+            :disabled="!!tagsOff"
             @change="toggleTag(name, ($event.target as HTMLInputElement).checked)"
           />
           <span class="swatch" :style="{ background: swatch(name) }"></span>

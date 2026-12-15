@@ -12,12 +12,20 @@ import {
   GED_INFO,
   levelDims,
   MRI_INFO,
+  type Vec3,
   type VoxelFixture,
 } from '../scripts/fixture-voxel'
 import { serve, type Served } from '../scripts/serve'
 import { fakeDirectory } from './fake-directory'
 import { openZarrResult } from '../src/source/zarr'
-import { type ImageInfo, imageInfoOf, type Provenance, provenanceOf } from '../voxel/store/meta'
+import {
+  type ImageInfo,
+  imageInfoOf,
+  imageOf,
+  type Provenance,
+  provenanceOf,
+  TAGS_IMAGE,
+} from '../voxel/store/meta'
 import { inputUrlOf, openVoxelStore } from '../voxel/store/open'
 
 /** An analytic field: exact in float32 for the small integers it takes. */
@@ -55,6 +63,28 @@ const FIXTURE: VoxelFixture = {
     values: { ged: (t, i) => t + i / 10 },
   },
   totals: { time: [0, 5, 10, 15, 20], series: { 'ged_bile.outflow.B_root': [0, 1, 2, 3, 4] } },
+}
+
+/**
+ * A store with the tags `portal_wall` (bit 0) and `central_wall` (bit 1) on a grid of two bricks
+ * along x: voxel (3, 4, 5) a portal wall's, (100, 10, 2) both walls', every other none; and the
+ * same with nine tags, whose image is of uint16, voxel (100, 10, 2) carrying the ninth.
+ */
+const TAG_GRID = { minUm: [0, 0, 0] as Vec3, voxelUm: 10, dims: [130, 20, 8] as Vec3 }
+const tagBits =
+  (far: number) =>
+  (x: number, y: number, z: number): number =>
+    x === 3 && y === 4 && z === 5 ? 1 : x === 100 && y === 10 && z === 2 ? far : 0
+const TAGGED: VoxelFixture = {
+  grid: TAG_GRID,
+  times: [0],
+  fields: [{ name: 'S', levels: 2, value: () => 1 }],
+  tags: { names: ['portal_wall', 'central_wall'], levels: 2, bits: tagBits(3) },
+}
+const NINE_TAGS = Array.from({ length: 9 }, (_, k) => `tag_${String(k)}`)
+const WIDE: VoxelFixture = {
+  ...TAGGED,
+  tags: { names: NINE_TAGS, levels: 2, bits: tagBits(256 + 3) },
 }
 
 /** The store with the record of its run, the images' descriptions and the stored inputs. */
@@ -107,6 +137,8 @@ beforeAll(async () => {
   await writeFile(rootFile, JSON.stringify(root))
   await fixtureVoxel(join(dir, 'recorded.zarr'), RECORDED)
   await fixtureVoxel(join(dir, 'damaged.zarr'), DAMAGED)
+  await fixtureVoxel(join(dir, 'tagged.zarr'), TAGGED)
+  await fixtureVoxel(join(dir, 'wide.zarr'), WIDE)
   server = await serve(dir)
   url = `${server.url}result.zarr`
 })
@@ -338,6 +370,48 @@ describe('voxel store', () => {
     const data = await store.chunk('pressure', 0, null, [0, 0, 0])
     if (!(data instanceof Float32Array)) throw new Error('no data')
     expect(data[5]).toBe(405)
+  })
+
+  test('the_tags_of_a_store_are_read_with_their_names', async () => {
+    const store = await openVoxelStore(`${server.url}tagged.zarr`)
+    const tags = store.meta.tags
+    expect(tags?.names).toEqual(['portal_wall', 'central_wall'])
+    // its levels as a property's, each level's range the OR of its tags
+    expect(tags?.image.kind).toBe('property')
+    expect(tags?.image.levels.map((l) => [l.shape, l.ranges])).toEqual([
+      [[8, 20, 130], [[0, 3]]],
+      [[4, 10, 65], [[0, 3]]],
+    ])
+    // read as a property's chunks, decoded to float32: the bits of each voxel
+    const at = (x: number, y: number, z: number) => (z * 64 + y) * 64 + (x % 64)
+    const first = await store.chunk(TAGS_IMAGE, 0, null, [0, 0, 0])
+    const second = await store.chunk(TAGS_IMAGE, 0, null, [1, 0, 0])
+    if (!(first instanceof Float32Array) || !(second instanceof Float32Array)) {
+      throw new Error('no data')
+    }
+    expect(first[at(3, 4, 5)]).toBe(1)
+    expect(second[at(100, 10, 2)]).toBe(3)
+    expect(first[at(4, 4, 5)]).toBe(0)
+    expect(second[at(101, 10, 2)]).toBe(0)
+    // a brick without a tag (x from 128 on): its chunk is not written, the fill 0
+    expect(await store.chunk(TAGS_IMAGE, 0, null, [2, 0, 0])).toBe('absent')
+    // level 1: the OR of each block
+    const coarse = await store.chunk(TAGS_IMAGE, 1, null, [0, 0, 0])
+    if (!(coarse instanceof Float32Array)) throw new Error('no data')
+    expect(coarse[at(1, 2, 2)]).toBe(1)
+    expect(coarse[at(50, 5, 1)]).toBe(3)
+    const plain = await openVoxelStore(url)
+    expect(plain.meta.tags).toBeUndefined()
+    expect(imageOf(plain.meta, TAGS_IMAGE)).toBeUndefined()
+  })
+
+  test('nine_tags_read_from_uint16', async () => {
+    const store = await openVoxelStore(`${server.url}wide.zarr`)
+    expect(store.meta.tags?.names).toEqual(NINE_TAGS)
+    expect(store.meta.tags?.image.levels[0]?.ranges).toEqual([[0, 256 + 3]])
+    const data = await store.chunk(TAGS_IMAGE, 0, null, [1, 0, 0])
+    if (!(data instanceof Float32Array)) throw new Error('no data')
+    expect(data[(2 * 64 + 10) * 64 + 36]).toBe(256 + 3)
   })
 
   test('a_store_of_another_contract_is_refused_naming_it', async () => {

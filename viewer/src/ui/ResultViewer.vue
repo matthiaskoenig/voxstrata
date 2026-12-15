@@ -28,7 +28,12 @@
   of the tube under the pointer. A voxel store's Lines bar draws the iso-lines of its pressure on
   a slice (`plines`), the flow of its velocity (each panel's flow lines, `flines`, and the arrows
   on a slice, `arrows` at `aop`), and its vessel trees in 3D, each panel's as tubes or lines
-  (`vstyle`) coloured by their lumen or tree (`vcolour`).
+  (`vstyle`) coloured by their lumen or tree (`vcolour`). A mesh's tags and a voxel store's (its
+  tags image: the walls and the outer cut of a lobule, the terminals' beads of a bead run) are
+  outlined in the colours of their names (style.ts `tagColour`), each switched in the Lines bar
+  (a voxel store's on a slice and the cutaway's faces), the shown ones in the tag legend; a voxel
+  store without tags lists its vessel trees shown there in 3D instead, which its Vessel trees
+  group filters.
 -->
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, toRef, watch } from 'vue'
@@ -112,6 +117,7 @@ import type {
 import { formatVars, parseVars, selectionOf } from './vars'
 import { panelVessels, vesselView } from './vessels'
 import { treeColour, treeLabel } from '../gpu3d/tubes'
+import { tagColour } from '../gpu/style'
 import {
   parseClip,
   parseMode,
@@ -350,6 +356,16 @@ const treeChoices = vesselTrees.map((name) => {
   const [r, g, b] = treeColour(name, vesselTrees)
   return { name, label: treeLabel(name), colour: `rgb(${String(r)}, ${String(g)}, ${String(b)})` }
 })
+/**
+ * The tags of a voxel store (its tags image's), in its order (bit k is the k-th): outlined in the
+ * colours of their names as a mesh's tags (style.ts `tagColour`), each on at first, as a mesh's
+ * walls are.
+ */
+const voxelTagNames = voxelSource?.meta.tags?.names ?? []
+const voxelTags = ref([...voxelTagNames])
+const voxelTagColours = voxelTagNames.map(
+  (name) => [...tagColour(name, voxelTagNames)] as [number, number, number],
+)
 if (box) {
   // what is not a view, a mode, a clip, a side or a camera leaves the address as the view shows
   // it, and a note
@@ -656,11 +672,21 @@ const voxelPressure = (() => {
 })()
 /** The trees `vessels.shown` shows, a bit per tree of the store's. */
 const shownMask = computed(() => treeMask(vessels.shown.value, vesselTrees))
+/** The voxel store's tags shown, a bit per tag of the store's. */
+const voxelTagMask = computed(() =>
+  voxelTagNames.reduce(
+    (mask, name, k) => (voxelTags.value.includes(name) ? mask | (1 << k) : mask),
+    0,
+  ),
+)
 /** What the Lines bar draws over voxel panel `p` (voxel-shell.ts `VoxelLines`). */
 function voxelLinesOf(p: PanelModel): VoxelLines {
   const flowOn = flowShown && (flines.of(p.key) === '1' || arrows.value)
   return {
     ...(edges.value ? { edges: true } : {}),
+    ...(voxelTagMask.value !== 0
+      ? { tags: { shown: voxelTagMask.value, colours: voxelTagColours } }
+      : {}),
     ...(pressureShown && plines.value && voxelPressure ? { pressure: voxelPressure.levels } : {}),
     ...(flowOn
       ? { flow: { lines: flines.of(p.key) === '1', arrows: arrows.value, arrowOpacity: aop.value } }
@@ -1641,12 +1667,40 @@ const voxelLooks = computed(() =>
       }))
     : undefined,
 )
-/** The tags of the tool bar, those whose outlines are drawn (a mesh's; a voxel store has none). */
-const tagNames = meshShell?.tagNames ?? []
-const tags = meshShell?.tags ?? ref<string[]>([])
+/** The tags of the tool bar, those whose outlines are drawn: a mesh's, or a voxel store's. */
+const tagNames = meshShell?.tagNames ?? voxelTagNames
+const tags = meshShell?.tags ?? voxelTags
 /** The tags drawn, in that order, whatever order they were switched on in. */
 const tagsShown = computed(() => tagNames.filter((name) => tags.value.includes(name)))
-const swatch = (name: string) => meshShell?.swatch(name) ?? ''
+const swatch = (name: string) =>
+  meshShell?.swatch(name) ?? `rgb(${tagColour(name, voxelTagNames).join(' ')})`
+/**
+ * Why a voxel store's view draws no tag outlines (its volume and iso views), else undefined: the
+ * boxes off, saying it, and none in the legend.
+ */
+const tagsOff = computed(() =>
+  voxelSource && is3d.value && mode.value !== 'cutaway'
+    ? "A voxel store outlines its tags on the 2D slice and the cutaway's faces"
+    : undefined,
+)
+/**
+ * The tag legend: the tags outlined (a mesh's, a voxel store's where its view draws them); of a
+ * voxel store without tags, in the 3D view, the vessel trees shown, its filters there.
+ */
+const tagLegend = computed(() => {
+  if (tagNames.length > 0 || !voxelSource || !is3d.value) {
+    const drawn = tagsOff.value ? [] : tagsShown.value
+    return {
+      label: 'Outlines',
+      entries: drawn.map((name) => ({ name, label: readable(name), colour: swatch(name) })),
+    }
+  }
+  const shown = vessels.shown.value
+  return {
+    label: 'Vessel trees',
+    entries: treeChoices.filter((tree) => shown.includes(tree.name)),
+  }
+})
 </script>
 
 <template>
@@ -1713,6 +1767,7 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
       :arrows-off="
         voxelSource && is3d ? 'A voxel store draws its arrows on the 2D slice' : undefined
       "
+      :tags-off="tagsOff"
       :vessel-looks="is3d ? voxelLooks : undefined"
       @fit="fitView"
       @flines="(key, on) => flines.set(key, on ? '1' : '0')"
@@ -1945,9 +2000,9 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
           :panel="legend.panel"
           :voxel="legend.voxel"
         />
-        <ul v-if="tagsShown.length" class="tags" aria-label="Outlines">
-          <li v-for="name in tagsShown" :key="name">
-            <span class="swatch" :style="{ background: swatch(name) }"></span>{{ readable(name) }}
+        <ul v-if="tagLegend.entries.length" class="tags" :aria-label="tagLegend.label">
+          <li v-for="entry in tagLegend.entries" :key="entry.name">
+            <span class="swatch" :style="{ background: entry.colour }"></span>{{ entry.label }}
           </li>
         </ul>
       </div>

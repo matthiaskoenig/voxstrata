@@ -12,9 +12,10 @@
 // depth of its floor (`lumenFloor`, where the eye's ray meets a voxel with a value), so that what
 // lies in the lumen (a tube, the vessels as lines) shows over it and what lies under its floor,
 // in the tissue, does not; an empty lumen (a tree hidden) reads as a lumen, not as the page. The
-// iso-lines of another image (the pressure lines, `fsLines`) are drawn over the faces and the
-// lumens in a draw of their own, from that image's page table, as the slice's (`lineColour`,
-// lines-style.ts, prepended).
+// iso-lines of another image (the pressure lines, `fsLines`) and the outlines of the tags
+// (`fsTags`, of the tags image) are drawn over the faces and the lumens in draws of their own,
+// from that image's page table, as the slice's (`lineColour`, lines-style.ts, and `tagOutline`,
+// tags-style.ts, prepended).
 
 struct Faces {
   viewProj: mat4x4f,
@@ -158,6 +159,18 @@ fn fs(in: Out) -> @location(0) vec4f {
 fn fsLines(in: Out) -> @location(0) vec4f {
   let s = sampleAtlas(onFace(in));
   let c = lineColour(s.x, s.z);
+  if (!(c.a > 0.0)) {
+    discard;
+  }
+  return c;
+}
+
+@fragment
+fn fsTags(in: Out) -> @location(0) vec4f {
+  // the change of the point a px across and down the screen (here, in uniform control flow)
+  let dpx = dpdx(in.world);
+  let dpy = dpdy(in.world);
+  let c = tagOutline(onFace(in), dpx, dpy, (in.axis + 1u) % 3u, (in.axis + 2u) % 3u);
   if (!(c.a > 0.0)) {
     discard;
   }

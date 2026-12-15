@@ -2,7 +2,8 @@
 // the atlas (atlas.wgsl, prepended) at its position. Value mode writes the value and the level
 // drawn (r, g); colour mode maps the value through the range (linear or log) to the colormap, NaN
 // to the background colour, with the edges of the voxels of the level drawn where `edges`
-// (`withVoxelEdges`, edges.wgsl, prepended).
+// (`withVoxelEdges`, edges.wgsl, prepended). The iso-lines of another image (`fsLines`) and the
+// outlines of the tags (`fsTags`) are drawn over it in draws of their own.
 
 struct Slice {
   viewProj: mat4x4f,
@@ -112,6 +113,26 @@ fn fsLines(in: Out) -> @location(0) vec4f {
   else { p.z = slice.position; }
   let s = sampleAtlas(p);
   let c = lineColour(s.x, s.z);
+  if (!(c.a > 0.0)) {
+    discard;
+  }
+  return c;
+}
+
+// The outlines of the tags on the slice: drawn in a pass of their own over it, from the tags
+// image's page table bound in place of the slice's (`tagOutline`, tags-style.ts `TAGS_WGSL`,
+// prepended); pixels away from every outline are left clear.
+@fragment
+fn fsTags(in: Out) -> @location(0) vec4f {
+  // the change of the point a px across and down the screen (here, in uniform control flow)
+  let dpx = dpdx(in.world);
+  let dpy = dpdy(in.world);
+  var p = in.world;
+  if (slice.axis == 0u) { p.x = slice.position; }
+  else if (slice.axis == 1u) { p.y = slice.position; }
+  else { p.z = slice.position; }
+  let uv = inPlane();
+  let c = tagOutline(p, dpx, dpy, uv.x, uv.y);
   if (!(c.a > 0.0)) {
     discard;
   }

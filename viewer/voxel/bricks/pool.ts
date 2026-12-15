@@ -186,9 +186,9 @@ export class DecodePool {
 }
 
 /**
- * The metadata a worker reads bricks by: the grid, the times and the images' levels, without the
- * record of the run and the images' descriptions, which it never reads (each worker would hold a
- * copy).
+ * The metadata a worker reads bricks by: the grid, the times and the images' levels (the tags
+ * image's with them, and the tags' names), without the record of the run and the images'
+ * descriptions, which it never reads (each worker would hold a copy).
  */
 export function workerMeta(meta: VoxelMeta): VoxelMeta {
   const image = (i: VoxelImage): VoxelImage => ({
@@ -206,5 +206,6 @@ export function workerMeta(meta: VoxelMeta): VoxelMeta {
     mriLevel: meta.mriLevel,
     vessels: meta.vessels,
     ...(meta.trees ? { trees: meta.trees } : {}),
+    ...(meta.tags ? { tags: { names: meta.tags.names, image: image(meta.tags.image) } } : {}),
   }
 }

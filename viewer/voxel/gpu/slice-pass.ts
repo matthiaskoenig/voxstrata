@@ -1,11 +1,13 @@
 // Draws a slice of the voxel grid (shaders/slice.wgsl): an axis-aligned plane through the atlas,
 // in colour (the colormap over the range, the voxels' edges over it where asked) or as values (the
 // value and the level drawn, for the tests; the probe reads the bricks on the host,
-// voxel/bricks/host-cache.ts).
+// voxel/bricks/host-cache.ts); over it, in draws of their own, the iso-lines of another image
+// (`drawLines`) and the outlines of the tags (`drawTags`, of the tags image's table).
 import { colormaps, COLORMAP_SIZE, type ColormapName } from '../../src/gpu/colormap'
 import { EDGE_MIN_PX, EDGE_STYLE } from '../../src/gpu/style'
 import { ATLAS_WGSL, Atlas, type PageTable } from './atlas'
 import { LINES_BYTES, LINES_WGSL, linesUniform, PRESSURE_LOOK, type LinesLook } from './lines-style'
+import { TAGS_BYTES, TAGS_WGSL, tagsUniform, type TagsLook } from './tags-style'
 import edgesCode from './shaders/edges.wgsl?raw'
 import sliceCode from './shaders/slice.wgsl?raw'
 
@@ -46,19 +48,32 @@ export interface LinesFrame {
   dpr?: number
 }
 
+/** The outlines of the tags on a slice: the tags image's table, the tags shown, their colours. */
+export interface TagsFrame extends TagsLook {
+  table: PageTable
+  axis: 0 | 1 | 2
+  positionUm: number
+  viewProj: Float32Array
+  finest: number
+}
+
 export class SlicePass {
   readonly #device: GPUDevice
   readonly #atlas: Atlas
   readonly #pipeline: GPURenderPipeline
   #linesPipeline: GPURenderPipeline | undefined
+  #tagsPipeline: GPURenderPipeline | undefined
   readonly #module: GPUShaderModule
   readonly #format: GPUTextureFormat
   readonly #uniform: GPUBuffer
   readonly #linesUniform: GPUBuffer
   readonly #linesSlice: GPUBuffer
+  /** The tags' uniform and their copy of the plane's, made at the first outlines. */
+  #tags: { uniform: GPUBuffer; slice: GPUBuffer } | undefined
   readonly #colormaps = new Map<ColormapName, GPUTexture>()
   readonly #groups = new WeakMap<PageTable, GPUBindGroup>()
   readonly #linesGroups = new WeakMap<PageTable, GPUBindGroup>()
+  readonly #tagsGroups = new WeakMap<PageTable, GPUBindGroup>()
   readonly #value: boolean
 
   constructor(device: GPUDevice, atlas: Atlas, format: GPUTextureFormat, mode: 'colour' | 'value') {
@@ -67,7 +82,7 @@ export class SlicePass {
     this.#value = mode === 'value'
     const module = device.createShaderModule({
       label: 'voxel slice',
-      code: ATLAS_WGSL + LINES_WGSL + edgesCode + sliceCode,
+      code: ATLAS_WGSL + LINES_WGSL + TAGS_WGSL + edgesCode + sliceCode,
     })
     this.#module = module
     this.#format = format
@@ -188,6 +203,68 @@ export class SlicePass {
     pass.draw(6)
   }
 
+  /**
+   * Draws the outlines of the tags `frame.shown` of `frame.table` (the tags image's) on the plane,
+   * each in its colour: none in value mode, nor where no tag is shown.
+   */
+  drawTags(pass: GPURenderPassEncoder, frame: TagsFrame): void {
+    if (this.#value || frame.shown === 0) return
+    const { table } = frame
+    this.#tagsPipeline ??= this.#device.createRenderPipeline({
+      label: 'voxel slice tags',
+      layout: 'auto',
+      vertex: { module: this.#module, entryPoint: 'vs' },
+      fragment: {
+        module: this.#module,
+        entryPoint: 'fsTags',
+        targets: [
+          {
+            format: this.#format,
+            blend: {
+              color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' },
+              alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+            },
+          },
+        ],
+      },
+      primitive: { topology: 'triangle-list' },
+    })
+    const pipeline = this.#tagsPipeline
+    this.#tags ??= {
+      uniform: this.#device.createBuffer({
+        label: 'voxel slice tags',
+        size: TAGS_BYTES,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      }),
+      // the outlines' own copy of the plane's uniform, as the lines'
+      slice: this.#device.createBuffer({
+        label: 'voxel slice tags plane',
+        size: UNIFORM_BYTES,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      }),
+    }
+    table.sync(this.#device, frame.finest, this.#atlas.axes[0], this.#atlas.axes[1])
+    this.#device.queue.writeBuffer(this.#tags.slice, 0, this.#planeData(frame))
+    this.#device.queue.writeBuffer(this.#tags.uniform, 0, tagsUniform(frame, false))
+    const group0 = this.#device.createBindGroup({
+      label: 'voxel slice tags',
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.#tags.slice } },
+        { binding: 3, resource: { buffer: this.#tags.uniform } },
+      ],
+    })
+    pass.setPipeline(pipeline)
+    pass.setBindGroup(0, group0)
+    let group1 = this.#tagsGroups.get(table)
+    if (!group1) {
+      group1 = this.#atlas.bindGroup(pipeline.getBindGroupLayout(1), table)
+      this.#tagsGroups.set(table, group1)
+    }
+    pass.setBindGroup(1, group1)
+    pass.draw(6)
+  }
+
   #colormap(name: ColormapName): GPUTexture {
     let texture = this.#colormaps.get(name)
     if (!texture) {
@@ -236,6 +313,8 @@ export class SlicePass {
     this.#uniform.destroy()
     this.#linesUniform.destroy()
     this.#linesSlice.destroy()
+    this.#tags?.uniform.destroy()
+    this.#tags?.slice.destroy()
     for (const t of this.#colormaps.values()) t.destroy()
   }
 }

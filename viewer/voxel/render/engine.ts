@@ -43,7 +43,7 @@ import { VesselTubes } from '../gpu/vessel-tubes'
 import { Kept } from './kept'
 import { makeTubes, warmTubes } from '../../src/gpu3d/tubes'
 import { VolumePass, type VolumeFrame } from '../gpu/volume-pass'
-import { flatAxis, imageOf, levelDims, type VoxelMeta } from '../store/meta'
+import { flatAxis, imageOf, levelDims, TAGS_IMAGE, type VoxelMeta } from '../store/meta'
 import type { VoxelStore } from '../store/open'
 import { planPanel } from './plan'
 
@@ -91,6 +91,13 @@ export interface PanelView {
    * on the cutaway's faces.
    */
   lines?: { image: string; levels: number[] }
+  /**
+   * The outlines of the store's tags (its tags image, `TAGS_IMAGE`) on a slice and on the
+   * cutaway's faces: those of `shown` (a bit per tag, bit k the store's tag k), each in its colour
+   * (`colours[k]`, sRGB bytes: style.ts `tagColour`), a line 1.5 device px wide on each border of
+   * the plane between two voxels whose bits of a tag shown differ (tags-style.ts).
+   */
+  tags?: { shown: number; colours: [number, number, number][] }
   /**
    * The edges of the voxels of the level drawn on a slice and on the cutaway's faces (style.ts
    * `EDGE_STYLE`'s colour, 1 device px wide), where a voxel is `EDGE_MIN_PX` device px across or
@@ -524,13 +531,27 @@ export function largestOnFaces(
   return best > 0 ? best : Infinity
 }
 
-/** The images panel view `v` draws over its own: the flow's velocity, the lines' image. */
+/**
+ * The images panel view `v` draws over its own: the flow's velocity or flux, the lines' image, the
+ * tags image of the outlines.
+ */
 function overlaysOf(v: PanelView): string[] {
   const names: string[] = []
   if (v.flow && (v.flow.lines || v.flow.arrows))
     names.push(...(v.flow.components ?? VELOCITY_IMAGES))
-  if (v.lines) names.push(v.lines.image)
+  names.push(...planeOverlaysOf(v))
   return names
+}
+
+/**
+ * The images panel view `v` draws over its plane (a slice, the cutaway's faces): the lines' image
+ * and the tags image of the outlines shown.
+ */
+function planeOverlaysOf(v: PanelView): string[] {
+  return [
+    ...(v.lines ? [v.lines.image] : []),
+    ...(v.tags && v.tags.shown !== 0 ? [TAGS_IMAGE] : []),
+  ]
 }
 
 export class VoxelEngine {
@@ -981,7 +1002,7 @@ export class VoxelEngine {
     const time = img?.kind === 'property' ? 0 : view.time
     let keys: BrickKey[]
     let finest: number
-    // the bricks of other images the view draws (its lines'), after its own
+    // the bricks of other images the view draws (its lines', its tags'), after its own
     const extra: BrickKey[] = []
     if (view.view === 'slice') {
       const zoom = this.sliceZoom(meta, view.axis, view.camera, width, height)
@@ -1003,10 +1024,10 @@ export class VoxelEngine {
         view.time,
       )
       finest = levelFor(zoom.umPerPixel, meta, view.image, view.time)
-      // the lines' image on the same plane, after the image's own bricks
-      const lines = view.lines && imageOf(meta, view.lines.image)
-      if (view.lines && lines) {
-        const lineTime = lines.kind === 'property' ? 0 : view.time
+      // the lines' and the tags' images on the same plane, after the image's own bricks
+      for (const name of planeOverlaysOf(view)) {
+        const over = imageOf(meta, name)
+        if (!over) continue
         const more = wantedForSlice(
           {
             axis: view.axis,
@@ -1020,10 +1041,11 @@ export class VoxelEngine {
             umPerPixel: zoom.umPerPixel,
           },
           meta,
-          view.lines.image,
+          name,
           view.time,
         )
-        extra.push(...more.map((k) => ({ ...k, store: view.store, time: lineTime })))
+        const at = over.kind === 'property' ? 0 : view.time
+        extra.push(...more.map((k) => ({ ...k, store: view.store, time: at })))
       }
     } else if (view.view === 'iso') {
       keys = wantedForIso(meta, view.image, view.time, ISO_BRICKS)
@@ -1044,18 +1066,19 @@ export class VoxelEngine {
       )
       finest = keys.reduce((m, k) => Math.min(m, k.level), Infinity)
       if (!Number.isFinite(finest)) finest = 0
-      // the lines' image on the cutaway's faces, after the image's own bricks
-      const lines = view.view === 'faces' && view.lines && imageOf(meta, view.lines.image)
-      if (view.lines && lines) {
-        const lineTime = lines.kind === 'property' ? 0 : view.time
+      // the lines' and the tags' images on the cutaway's faces, after the image's own bricks
+      for (const name of view.view === 'faces' ? planeOverlaysOf(view) : []) {
+        const over = imageOf(meta, name)
+        if (!over) continue
         const more = wantedForVolume(
           { eye: eye(orbit), heightPx: height, surfaceOf: this.#keptBox(view) },
           meta,
-          view.lines.image,
+          name,
           view.time,
           256,
         )
-        extra.push(...more.map((k) => ({ ...k, store: view.store, time: lineTime })))
+        const at = over.kind === 'property' ? 0 : view.time
+        extra.push(...more.map((k) => ({ ...k, store: view.store, time: at })))
       }
     }
     keys = [...keys.map((k) => ({ ...k, store: view.store, time })), ...extra]
@@ -1622,6 +1645,7 @@ export class VoxelEngine {
           ? ['the flow']
           : []),
         ...(left.some((k) => k.image === view.lines?.image) ? ['the lines'] : []),
+        ...(left.some((k) => k.image === TAGS_IMAGE) ? ['the tag outlines'] : []),
       ]
       overlayNotes.set(
         id,
@@ -1990,6 +2014,19 @@ export class VoxelEngine {
             dpr: devicePixelRatio,
           })
         }
+        const tags = view.tags
+        const tagsTable = tags && this.table(view.store, TAGS_IMAGE, 0)
+        if (tags && tagsTable) {
+          p.slice.drawTags(pass, {
+            table: tagsTable,
+            axis: view.axis,
+            positionUm: view.slicePos,
+            viewProj,
+            finest: Math.min(finest, tagsTable.levels.length - 1),
+            shown: tags.shown,
+            colours: tags.colours,
+          })
+        }
         this.#drawFlow(p, view, pass, viewProj, false)
       } else {
         if (!tubes) {
@@ -2304,6 +2341,17 @@ export class VoxelEngine {
             finest: Math.min(finest, linesTable.levels.length - 1),
             levels: lines.levels,
             dpr: devicePixelRatio,
+          })
+        }
+        // the tags' outlines over them
+        const tags = view.tags
+        const tagsTable = tags && this.table(view.store, TAGS_IMAGE, 0)
+        if (tags && tagsTable) {
+          p.faces.drawTags(pass, {
+            table: tagsTable,
+            finest: Math.min(finest, tagsTable.levels.length - 1),
+            shown: tags.shown,
+            colours: tags.colours,
           })
         }
       }

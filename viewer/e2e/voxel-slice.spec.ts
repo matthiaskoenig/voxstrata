@@ -351,6 +351,100 @@ test('pressure_lines_stop_where_the_field_falls_back_to_the_nearest_voxel', asyn
   }
 })
 
+test('a_tag_is_outlined_where_its_bit_changes', async ({ page }) => {
+  // a block of bit 0 (x 40 to 56 um, y 20 to 36 um, every z) in a tags image on the grid, the
+  // plane z = 3.5 um at 4 px per um about its centre (x 32 to 96 um, y 16 to 48 um, y downwards):
+  // a line 1.5 px wide on the block's border in the tag's colour (its pixels within 0.75 px of
+  // it), every other pixel the value's colour, as without the tags
+  await open(page)
+  for (const x of [0, 1]) {
+    await page.evaluate((b) => window.slice.upload(0, b), [x, 0, 0] as [number, number, number])
+    await page.evaluate((b) => window.slice.uploadTags(0, b), [x, 0, 0] as [number, number, number])
+  }
+  const [W, H, PX] = [256, 128, 4]
+  const portal: [number, number, number] = [255, 110, 110]
+  const draw = (tags?: { shown: number; colours: [number, number, number][] }) =>
+    page.evaluate(
+      (view) =>
+        window.slice.colours({
+          axis: 2,
+          positionUm: 3.5,
+          width: view.W,
+          height: view.H,
+          range: [0, 200],
+          log: false,
+          colormap: 'grey',
+          pxPerUm: view.PX,
+          ...(view.tags ? { tags: view.tags } : {}),
+        }),
+      { W, H, PX, tags },
+    )
+  const plain = await draw()
+  const outlined = await draw({ shown: 1, colours: [portal, [110, 198, 255]] })
+  /** Pixel (`c`, `j`) of `rgba` (row 0 the top, as on the screen). */
+  const at = (rgba: number[], c: number, j: number) => {
+    const i = 4 * ((H - 1 - j) * W + c)
+    return [rgba[i] ?? 0, rgba[i + 1] ?? 0, rgba[i + 2] ?? 0]
+  }
+  // the pixel's centre in um, and its distance (px) from the block's border along x and y
+  const um = (c: number, j: number) => [64 + (c + 0.5 - W / 2) / PX, 32 + (j + 0.5 - H / 2) / PX]
+  let lined = 0
+  for (let j = 0; j < H; j++)
+    for (let c = 0; c < W; c++) {
+      const [x = 0, y = 0] = um(c, j)
+      const dx = Math.min(Math.abs(x - 40), Math.abs(x - 56)) * PX
+      const dy = Math.min(Math.abs(y - 20), Math.abs(y - 36)) * PX
+      const alongY = y > 20.5 && y < 35.5
+      const alongX = x > 40.5 && x < 55.5
+      const where = `pixel ${String(c)}, ${String(j)}`
+      if ((dx < 0.75 && alongY) || (dy < 0.75 && alongX)) {
+        expect(at(outlined, c, j), where).toEqual(portal)
+        lined++
+      } else if (Math.min(dx, dy) > 1.5 || (!alongY && dy > 1.5) || (!alongX && dx > 1.5)) {
+        expect(at(outlined, c, j), where).toEqual(at(plain, c, j))
+      }
+    }
+  // two pixels across each side (a border on a pixel's edge): 2 x (60 + 60) + 2 x (60 + 60)
+  expect(lined).toBe(480)
+  // the inside the value's colour: grey over 0 to 200 at (48, 28) um
+  const inside = at(outlined, 4 * (48 - 32), 4 * (28 - 16))
+  expect(inside).toEqual(at(plain, 4 * (48 - 32), 4 * (28 - 16)))
+  expect(inside).not.toEqual(portal)
+  // a tag not shown, or shown and carried by no voxel: no outline
+  expect(await draw({ shown: 0, colours: [portal, [110, 198, 255]] })).toEqual(plain)
+  expect(await draw({ shown: 2, colours: [portal, [110, 198, 255]] })).toEqual(plain)
+  // a block on the grid's side (x 0 to 8 um, y 40 to 56 um) at 4.302734375 px per um, 600 px
+  // wide about the plane's centre: the grid's side x = 0 at 24.625 px, the first pixel drawn 25,
+  // its centre 0.875 px inside, further than half the line from the border: the line lies inside
+  // the grid there, its width on the block's first pixels (none of it past the plane)
+  const px = 4.302734375
+  const side = await page.evaluate(
+    ({ c, px }) =>
+      window.slice.colours({
+        axis: 2,
+        positionUm: 3.5,
+        width: 600,
+        height: 256,
+        range: [0, 200],
+        log: false,
+        colormap: 'grey',
+        pxPerUm: px,
+        tags: { shown: 1, colours: [c] },
+      }),
+    { c: portal, px },
+  )
+  // pixel (`c`, `j`), row j from the top: y = 32 + (j + 0.5 - 128) / px um
+  const rgba = (c: number, j: number) => {
+    const i = 4 * ((256 - 1 - j) * 600 + c)
+    return [side[i] ?? 0, side[i + 1] ?? 0, side[i + 2] ?? 0, side[i + 3] ?? 0]
+  }
+  for (let j = 168; j < 226; j++) {
+    expect(rgba(24, j)[3], `row ${String(j)}`).toBe(0)
+    expect(rgba(25, j), `row ${String(j)}`).toEqual([...portal, 255])
+    expect(rgba(26, j).slice(0, 3), `row ${String(j)}`).not.toEqual(portal)
+  }
+})
+
 // A flat store, as the voxel engine writes for a 2D lobule (scripts/fixture-voxel.ts, flatFixture:
 // 100 x 80 x 1 voxels of 10 um), opened in the viewer's page over HTTP.
 test.describe('a flat store', () => {

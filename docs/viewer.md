@@ -276,8 +276,24 @@ the grid's box), and per panel how it draws them: as **Tubes** of their radii or
 coloured **By lumen** (the lumen concentration of the panel's field, by its colour range; a piece
 without a value by its tree) or **By tree**. See-through tubes (an opacity below 1) blend their
 nearest layer over the picture, as a mesh's do. The lumen values are read and decoded by the bricks'
-workers, off the page's thread. The tags of a voxel store come to that shell in turn; until then the
-voxel page below has them.
+workers, off the page's thread.
+
+A voxel store with tags (its image `tags/`: a bead run's `A_terminal`, `P_terminal` and
+`V_terminal`, a lobule's portal and central walls and its outer cut, named by its scene's tags,
+[Tags](methods/voxel/store.md#tags)) offers each tag in the **Lines** bar as a mesh's, a box with
+its swatch, all on at first. A tag is outlined where it changes: a line 1.5 device px wide on each
+border between two voxels of the plane of which one carries it and the other not, centred on the
+border (on the grid's side, past which nothing is drawn, wholly inside it), in the tag's colour. The
+colours and names are those of a mesh's tags (`portal_wall` the portal veins' salmon, shown as
+`portal wall`), so that a finite element and a voxel run of one scene outline their tags alike. The
+outlines lie on the 2D slice (crisp, over the voxels' edges) and on the cutaway's faces
+(antialiased, as the edges; over a lumen's grey at the face's depth); in the volume and iso views
+the boxes are disabled and say why. They are drawn from the tags image's level the view draws, so
+that at coarse levels, whose voxels carry every tag of their block, they thicken with it. The tag
+legend under the colour legends lists the tags outlined. A store without tags (a run of the trees)
+has none in the bar; in the 3D view its filters are its vessel trees, which the legend lists in
+their stead, those shown with their swatches. The tags image's bricks, of `uint8` or `uint16`, are
+read and made float32 by the bricks' workers, as the lumen values.
 
 [The voxel viewer](viewer/voxel/index.html) (`viewer/voxel/`, its page `viewer/voxel.html`, the
 element `<voxstrata-voxel-viewer>`) shows the `result/5` stores of the voxel engine

@@ -11,10 +11,10 @@
 // slice of the slice bar under the shared camera, or in the 3D view the cutaway (the faces of the
 // box the clip keeps of the grid), the volume or the iso-surfaces under the shared orbit, cut by
 // the slice's plane (`keptBox`, its side and the clip as the slice bar has them), with what the
-// Lines bar draws over it (`VoxelLines`): the voxels' edges and the pressure lines on a slice and
-// on the cutaway's faces, the flow (its lines from seeds on the slice plane, its arrows on a
-// slice, coloured by the speed over the velocity's range), and in 3D the vessel trees shown, as
-// tubes or lines, at their opacity.
+// Lines bar draws over it (`VoxelLines`): the voxels' edges, the pressure lines and the outlines
+// of the store's tags on a slice and on the cutaway's faces, the flow (its lines from seeds on the
+// slice plane, its arrows on a slice, coloured by the speed over the velocity's range), and in 3D
+// the vessel trees shown, as tubes or lines, at their opacity.
 // The engine's test hook is `window.voxelEngine`.
 import { computed, onBeforeUnmount, ref, shallowRef, type Ref, type ShallowRef } from 'vue'
 import type { Vec3 } from '../gpu3d/orbit'
@@ -111,6 +111,8 @@ export interface VoxelLines {
   edges?: boolean
   /** The levels of the pressure lines (of the store's `pressure`), on a slice and cut faces. */
   pressure?: number[]
+  /** The outlines of the store's tags shown, on a slice and cut faces (`PanelView.tags`). */
+  tags?: NonNullable<PanelView['tags']>
   /** The flow of the store's velocity: its lines, its arrows (on a slice) and their opacity. */
   flow?: { lines: boolean; arrows: boolean; arrowOpacity: number }
   /** The vessel trees of a 3D view: their style and colour, the trees shown, their opacity. */
@@ -375,13 +377,14 @@ export function useVoxelShell(
   }
 
   /**
-   * What the Lines bar draws over panel `p` in `view`: the voxels' edges and the pressure lines on
-   * the slice and on the cutaway's faces, the flow (its arrows on the slice), the vessels in 3D.
+   * What the Lines bar draws over panel `p` in `view`: the voxels' edges, the pressure lines and
+   * the tags' outlines on the slice and on the cutaway's faces, the flow (its arrows on the slice),
+   * the vessels in 3D.
    */
   function linesOf(
     p: PanelModel,
     view: PanelView['view'],
-  ): Pick<PanelView, 'edges' | 'lines' | 'flow' | 'vessels'> {
+  ): Pick<PanelView, 'edges' | 'lines' | 'tags' | 'flow' | 'vessels'> {
     const drawn = options.lines(p)
     const is3d = view !== 'slice'
     const onPlane = view === 'slice' || view === 'faces'
@@ -392,6 +395,7 @@ export function useVoxelShell(
     return {
       ...(onPlane && drawn.edges ? { edges: true } : {}),
       ...(pressure?.length ? { lines: { image: PRESSURE_IMAGE, levels: pressure } } : {}),
+      ...(onPlane && source.meta.tags && drawn.tags?.shown ? { tags: drawn.tags } : {}),
       ...(speeds && flow && (flow.lines || arrows)
         ? { flow: { lines: flow.lines, arrows, range: speeds, arrowOpacity: flow.arrowOpacity } }
         : {}),

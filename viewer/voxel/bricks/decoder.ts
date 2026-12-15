@@ -1,9 +1,10 @@
 // What a worker of the decode pool does (decode.worker.ts), apart from the worker: opens the
 // viewer's stores with the metadata the page read (none read again: only the metadata of an array
-// it reads a chunk of), reads the bricks it is asked for (the chunk's bytes, zstd, float32) and
-// hands each back without a copy, so the main thread never decodes; or, asked for a few voxels of a
-// brick (a time course's points), only their values, keeping the buffer it read the brick into for
-// the next brick; or the vessels' lumen values of a field at a time (`vessels/<field>`), read and
+// it reads a chunk of), reads the bricks it is asked for (the chunk's bytes, zstd, float32; the
+// tags image's of uint8 or uint16, its bits made float32 here, open.ts `chunk`) and hands each back
+// without a copy, so the main thread never decodes; or, asked for a few voxels of a brick (a time
+// course's points), only their values, keeping the buffer it read the brick into for the next
+// brick; or the vessels' lumen values of a field at a time (`vessels/<field>`), read and
 // decoded here too (a set of 576 000 pieces took the page 180 to 230 ms a time). The page gives the
 // bricks' buffers back once it has uploaded them (`recycle`), and the worker reads the next bricks
 // into them: the page makes no garbage of 1 MiB a brick, which made its collector run every few

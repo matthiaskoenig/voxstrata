@@ -3,9 +3,9 @@
 // (FolderStore) or through a readable the page holds (src/source/location.ts). The opening reads
 // the root and each image level's metadata (small JSON files, concurrently), or takes them from an
 // opening before (the decoding workers take the page's); a refresh reads them again past any HTTP
-// cache, as a run writes more times; a chunk is read when asked for, as one 64^3 brick of float32.
-// The run's inputs, which the store keeps as plain files under `inputs/`, are read whole when
-// asked for.
+// cache, as a run writes more times; a chunk is read when asked for, as one 64^3 brick of float32
+// (the tags image's of uint8 or uint16, its bits). The run's inputs, which the store keeps as
+// plain files under `inputs/`, are read whole when asked for.
 import * as zarr from 'zarrita'
 import type { RequestFetch } from '../../src/source/index-fetch'
 import { NO_STORE, readerOf, type RootNode } from '../../src/source/location'
@@ -16,6 +16,7 @@ import {
   imageOf,
   levelMeta,
   rootMeta,
+  TAGS_IMAGE,
   type VoxelImage,
   type VoxelLevel,
   type VoxelMeta,
@@ -33,7 +34,9 @@ export interface VoxelStore {
   /**
    * The brick (`x`, `y`, `z`) of `level` of image `name` at output time index `t` (`null` for a
    * property): 64^3 float32, x fastest, NaN past the grid's edge; `'absent'` where the store holds
-   * no data there (an all-NaN chunk is not written). Read into `into` where given (a brick of
+   * no data there (an all-NaN chunk is not written). The tags image (`TAGS_IMAGE`) reads as a
+   * property, its bits of uint8 or uint16 as float32, `'absent'` where no voxel of the brick has a
+   * tag (a chunk of the fill 0 is not written). Read into `into` where given (a brick of
    * 64^3 float32 to be used again: the decoding workers' buffers), else into a new brick. Rejects
    * naming the image where it fails.
    */
@@ -164,21 +167,26 @@ export async function openVoxelStore(
     const img = imageOf(self.meta, name)
     const lv = img?.levels[level]
     if (!img || !lv) throw error(`no level ${String(level)} of ${name}`)
-    const group = `${img.kind === 'field' ? 'fields' : 'properties'}/${name}`
-    const array = await openArray(`${group}/${String(level)}`)
-    if (!array.is('float32')) throw error(`${group}/${String(level)} is not float32`)
+    const tags = img === self.meta.tags?.image
+    const path = `${groupOf(img.kind, name, tags)}/${String(level)}`
+    const array = await openArray(path)
+    if (tags ? !array.is('uint8') && !array.is('uint16') : !array.is('float32')) {
+      throw error(`${path} is ${array.dtype}, not ${tags ? 'uint8 or uint16' : 'float32'}`)
+    }
     const coords =
       img.kind === 'field' ? [t ?? 0, brick[2], brick[1], brick[0]] : [...brick].reverse()
-    let got: zarr.Chunk<'float32'>
+    let got: zarr.Chunk<'float32' | 'uint8' | 'uint16'>
     try {
-      got = await array.getChunk(coords, signal ? { signal } : {})
+      // of the data types checked above
+      got = await (array as zarr.Array<'float32' | 'uint8' | 'uint16', Store>).getChunk(
+        coords,
+        signal ? { signal } : {},
+      )
     } catch (e) {
       if (signal?.aborted) throw e
-      throw error(
-        `cannot read the chunk ${coords.join(',')} of ${group}/${String(level)}: ${messageOf(e)}`,
-      )
+      throw error(`cannot read the chunk ${coords.join(',')} of ${path}: ${messageOf(e)}`)
     }
-    return toBrick(got, lv, brick, into)
+    return toBrick(got, lv, brick, into, tags)
   }
 
   let vesselsRead: Promise<Vessels | undefined> | undefined
@@ -239,8 +247,12 @@ async function readMeta(
 ): Promise<VoxelMeta> {
   const head = rootMeta(known.attributes ?? (await groupAttributes(root, '', error)), error)
   const T = head.times.length
-  const image = async (name: string, kind: 'field' | 'property'): Promise<VoxelImage> => {
-    const group = `${kind === 'field' ? 'fields' : 'properties'}/${name}`
+  const image = async (
+    name: string,
+    kind: 'field' | 'property',
+    tags = false,
+  ): Promise<VoxelImage> => {
+    const group = groupOf(kind, name, tags)
     const ga = await groupAttributes(root, group, error)
     const datasets = multiscaleDatasets(ga, group, error)
     let units: string | undefined
@@ -266,9 +278,11 @@ async function readMeta(
       ...(info !== undefined ? { info } : {}),
     }
   }
-  const [fields, properties, vessels] = await Promise.all([
+  const [fields, properties, tags, vessels] = await Promise.all([
     Promise.all(head.fields.map((n) => image(n, 'field'))),
     Promise.all(head.properties.map((n) => image(n, 'property'))),
+    // the tags' bits, fixed as a property: where the root names tags
+    head.tags.length > 0 ? image(TAGS_IMAGE, 'property', true) : undefined,
     // whether the store has the vessel trees, and their names: their group's metadata alone; a
     // group not there is none, any other failure (a server's error, the network) no answer,
     // which fails the opening rather than hide the trees for the page's life
@@ -294,6 +308,7 @@ async function readMeta(
     properties,
     mriLevel: head.mriLevel,
     ...vessels,
+    ...(tags ? { tags: { names: head.tags, image: tags } } : {}),
     ...(head.provenance !== undefined ? { provenance: head.provenance } : {}),
   }
 }
@@ -330,15 +345,23 @@ function mediaType(path: string): string {
   return 'application/octet-stream'
 }
 
+/** The group of image `name` of `kind`: `fields/<name>`, `properties/<name>`, or `tags`. */
+function groupOf(kind: 'field' | 'property', name: string, tags: boolean): string {
+  if (tags) return 'tags'
+  return `${kind === 'field' ? 'fields' : 'properties'}/${name}`
+}
+
 /**
- * The chunk as a 64^3 brick (`into` where given, else a new one): padded with NaN past the grid's
- * edge; all NaN reads `'absent'`.
+ * The chunk as a 64^3 brick of float32 (`into` where given, else a new one): padded with NaN past
+ * the grid's edge; all NaN reads `'absent'`, and so does a chunk of `tags` (the tags image's bits)
+ * without a tag (all 0).
  */
 function toBrick(
-  got: zarr.Chunk<'float32'>,
+  got: zarr.Chunk<'float32' | 'uint8' | 'uint16'>,
   level: VoxelLevel,
   brick: [number, number, number],
   into?: Float32Array,
+  tags = false,
 ): Float32Array | 'absent' {
   const n = got.shape.length
   const d = got.shape[n - 3] ?? 0
@@ -361,7 +384,7 @@ function toBrick(
         if (brick[0] * BRICK + x >= (dims[0] ?? 0)) break
         const v = got.data[z * sz + y * sy + x * sx] ?? NaN
         out[(z * BRICK + y) * BRICK + x] = v
-        if (v === v) any = true
+        if (tags ? v !== 0 : v === v) any = true
       }
     }
   }

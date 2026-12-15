@@ -4,8 +4,10 @@
 // OME-Zarr 0.5 multiscale images (axes t, z, y, x and z, y, x; float32, NaN fill, zstd, each
 // level's attribute `range`: per output time for a field, `null` where the level is not written),
 // `vessels/` (start, end, radius, tree and per field the lumen concentration over time) and
-// `totals/` (`time` and the time courses, named in the group's attribute `names`); where the
-// caller gives them, the record of the run (the root's `voxstrata.provenance`), each image's
+// `totals/` (`time` and the time courses, named in the group's attribute `names`), the tags image
+// `tags/` (a bit mask per voxel, uint8 for at most 8 tags, else uint16, fill 0, the coarse levels
+// the OR of their blocks, named by the root's `voxstrata.tags`); where the caller gives them, the
+// record of the run (the root's `voxstrata.provenance`), each image's
 // description (its group's `voxstrata`) and the stored inputs (plain files under `inputs/`).
 // `exampleProvenance`, `GED_INFO` and `MRI_INFO` are those of a run of the engine (the
 // hepatobiliary trees study at 1000 um), abridged.
@@ -44,6 +46,19 @@ export interface PropertyFixture {
   info?: ImageInfo
 }
 
+/**
+ * The tags image: bit k of a voxel is `names[k]`; at most 8 names write uint8, more uint16, as
+ * the engine writes them (docs/methods/voxel/store.md, "Tags").
+ */
+export interface TagsFixture {
+  names: string[]
+  levels: number
+  /** The bits of voxel (`x`, `y`, `z`) of level 0; a coarse voxel is the OR of its block. */
+  bits: (x: number, y: number, z: number) => number
+  /** The description of the image (its group's attribute `voxstrata`, of the kind `tags`). */
+  info?: ImageInfo
+}
+
 export interface VesselsFixture {
   start: number[]
   end: number[]
@@ -60,6 +75,7 @@ export interface VoxelFixture {
   fields: FieldFixture[]
   properties?: PropertyFixture[]
   vessels?: VesselsFixture
+  tags?: TagsFixture
   /** `time` and the time courses by name, each with its units where `units` names them. */
   totals?: { time: number[]; series: Record<string, number[]>; units?: Record<string, string> }
   /** The edge of a chunk (default 64). */
@@ -155,6 +171,7 @@ export async function fixtureVoxel(dir: string, fixture: VoxelFixture): Promise<
         fields: fixture.fields.map((f) => f.name),
         properties: (fixture.properties ?? []).map((p) => p.name),
         mri_level: fixture.mriLevel ?? null,
+        ...(fixture.tags ? { tags: fixture.tags.names } : {}),
         ...(fixture.provenance ? { provenance: fixture.provenance } : {}),
       },
     },
@@ -256,6 +273,7 @@ export async function fixtureVoxel(dir: string, fixture: VoxelFixture): Promise<
       }
     }
   }
+  if (fixture.tags) await writeTags(store, fixture, edge)
   if (fixture.vessels) await writeVessels(store, fixture)
   if (fixture.totals) await writeTotals(store, fixture.totals)
 }
@@ -275,6 +293,100 @@ function* chunksOf(dims: Vec3, edge: number): Generator<Vec3> {
 }
 
 type Root = zarr.Location<FileSystemStore>
+
+/**
+ * The levels of the tags of `dims` (x fastest, then y, then z), level 0 of `bits` and each next
+ * the OR of the 2 x 2 x 2 blocks of the one before (a block at the end along an odd axis smaller).
+ */
+export function tagLevels(
+  dims: Vec3,
+  levels: number,
+  bits: (x: number, y: number, z: number) => number,
+): Uint16Array[] {
+  const first = new Uint16Array(dims[0] * dims[1] * dims[2])
+  for (let z = 0; z < dims[2]; z++)
+    for (let y = 0; y < dims[1]; y++)
+      for (let x = 0; x < dims[0]; x++) first[(z * dims[1] + y) * dims[0] + x] = bits(x, y, z)
+  const out = [first]
+  for (let level = 1; level < levels; level++) {
+    const [fine, d] = [out[level - 1] ?? first, levelDims(dims, level - 1)]
+    const c = levelDims(dims, level)
+    const coarse = new Uint16Array(c[0] * c[1] * c[2])
+    for (let z = 0; z < d[2]; z++)
+      for (let y = 0; y < d[1]; y++)
+        for (let x = 0; x < d[0]; x++) {
+          const i = ((z >> 1) * c[1] + (y >> 1)) * c[0] + (x >> 1)
+          coarse[i] = (coarse[i] ?? 0) | (fine[(z * d[1] + y) * d[0] + x] ?? 0)
+        }
+    out.push(coarse)
+  }
+  return out
+}
+
+async function writeTags(root: Root, fixture: VoxelFixture, edge: number): Promise<void> {
+  const tags = fixture.tags
+  if (!tags) return
+  const group = root.resolve('tags')
+  await zarr.create(group, {
+    attributes: {
+      ome: {
+        version: '0.5',
+        multiscales: [
+          { name: 'tags', axes: axes(false), datasets: datasets(fixture, tags.levels, false) },
+        ],
+      },
+      ...(tags.info ? { voxstrata: tags.info } : {}),
+    },
+  })
+  const wide = tags.names.length > 8
+  const levels = tagLevels(fixture.grid.dims, tags.levels, tags.bits)
+  for (const [level, values] of levels.entries()) {
+    const dims = levelDims(fixture.grid.dims, level)
+    const or = values.reduce((a, b) => a | b, 0)
+    const array = await zarr.create(group.resolve(String(level)), {
+      shape: [dims[2], dims[1], dims[0]],
+      chunkShape: [edge, edge, edge],
+      dtype: wide ? 'uint16' : 'uint8',
+      codecs: ZSTD,
+      fillValue: 0,
+      dimensionNames: ['z', 'y', 'x'],
+      attributes: { range: [0, or] },
+    })
+    // a chunk without a tag is not written: it reads as the fill, 0
+    for (const c of chunksOf(dims, edge)) {
+      const shape = [0, 1, 2].map((a) =>
+        Math.min(edge, (dims[2 - a] ?? 0) - (c[2 - a] ?? 0) * edge),
+      ) as Vec3
+      const data = wide
+        ? new Uint16Array(shape[0] * shape[1] * shape[2])
+        : new Uint8Array(shape[0] * shape[1] * shape[2])
+      let any = false
+      for (let k = 0; k < shape[0]; k++)
+        for (let j = 0; j < shape[1]; j++)
+          for (let i = 0; i < shape[2]; i++) {
+            const [x, y, z] = [c[0] * edge + i, c[1] * edge + j, c[2] * edge + k]
+            const b = values[(z * dims[1] + y) * dims[0] + x] ?? 0
+            data[(k * shape[1] + j) * shape[2] + i] = b
+            if (b !== 0) any = true
+          }
+      if (!any) continue
+      const stride = [shape[1] * shape[2], shape[2], 1]
+      if (data instanceof Uint16Array) {
+        await zarr.set(array as zarr.Array<'uint16', FileSystemStore>, slices(c, edge, shape), {
+          data,
+          shape,
+          stride,
+        })
+      } else {
+        await zarr.set(array as zarr.Array<'uint8', FileSystemStore>, slices(c, edge, shape), {
+          data,
+          shape,
+          stride,
+        })
+      }
+    }
+  }
+}
 
 async function whole<D extends 'float64' | 'float32' | 'uint8'>(
   root: Root,
@@ -539,6 +651,18 @@ export const MRI_INFO: ImageInfo = {
   },
 }
 
+/** The description of a lobule's tags image (crates/voxel/src/provenance/images.rs, abridged). */
+export const LOBULE_TAGS_INFO: ImageInfo = {
+  long_name: 'Walls and outer cut',
+  units: '',
+  kind: 'tags',
+  description:
+    "The tags of each voxel, a bit per tag: the lobule's portal and central walls, the voxels " +
+    'whose centre lies in a portal or a central vein, and its outer cut, where the tissue of the ' +
+    'lobules is cut off.',
+  derivation: { method: 'The voxels of the scene.', inputs: [], parameters: [], level: null },
+}
+
 /** The value of the flat fixture's voxel (`x`, `y`) of `level` at output time `t`. */
 export function flatValue(level: number, t: number, x: number, y: number): number {
   return 1 + 100 * level + 10 * t + 0.5 * x + 0.25 * y
@@ -563,7 +687,10 @@ export interface FlatOptions {
  * um, every level one voxel thick (100 x 80 x 1, 50 x 40 x 1); the field `S` (mM) of
  * [`flatValue`] at the times 0 and 60 s, NaN outside a hexagon around the grid's centre (its
  * circumradius 0.4 of the grid's width, its corners on the x axis) as the tissue of a lobule, the
- * property `zonation`, the totals of S at its portal walls and no vessels.
+ * property `zonation`, the tags of a lobule (`portal_wall` the voxels within 0.06 of the grid's
+ * width of a corner of the hexagon, `central_wall` those as near its centre, `field_cut` the other
+ * voxels of the hexagon with a side towards a voxel outside it or the grid's side), the totals of
+ * S at its portal walls and no vessels.
  */
 export function flatFixture(options: FlatOptions = {}): VoxelFixture {
   const [nx, ny] = options.dims ?? [100, 80]
@@ -580,6 +707,20 @@ export function flatFixture(options: FlatOptions = {}): VoxelFixture {
     const [u, v] = [(x + 0.5) * f - cx, (y + 0.5) * f - cy]
     const [a, b] = [Math.abs(u), Math.abs(v)]
     return b <= radius * (Math.sqrt(3) / 2) && Math.sqrt(3) * a + b <= radius * Math.sqrt(3)
+  }
+  const wall = 0.06 * nx
+  const corners = Array.from({ length: 6 }, (_, k) => [
+    cx + radius * Math.cos((k * Math.PI) / 3),
+    cy + radius * Math.sin((k * Math.PI) / 3),
+  ])
+  /** The bits of voxel (`x`, `y`) of level 0: portal wall 1, central wall 2, field cut 4. */
+  const bits = (x: number, y: number): number => {
+    if (!inside(0, x, y)) return 0
+    const [u, v] = [x + 0.5, y + 0.5]
+    if (corners.some(([a = 0, b = 0]) => Math.hypot(u - a, v - b) <= wall)) return 1
+    if (Math.hypot(u - cx, v - cy) <= wall) return 2
+    const out = (i: number, j: number) => i < 0 || j < 0 || i >= nx || j >= ny || !inside(0, i, j)
+    return out(x - 1, y) || out(x + 1, y) || out(x, y - 1) || out(x, y + 1) ? 4 : 0
   }
   return {
     grid: { minUm: options.minUm ?? [0, 0, 0], voxelUm: options.voxelUm ?? 10, dims },
@@ -600,6 +741,12 @@ export function flatFixture(options: FlatOptions = {}): VoxelFixture {
           inside(level, x, y) ? Math.min(1, fromCentre(level, x, y) / radius) : NaN,
       },
     ],
+    tags: {
+      names: ['portal_wall', 'central_wall', 'field_cut'],
+      levels,
+      bits,
+      info: LOBULE_TAGS_INFO,
+    },
     totals: {
       time: [0, 30, 60],
       series: {

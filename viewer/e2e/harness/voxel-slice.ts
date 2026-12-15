@@ -2,7 +2,8 @@
 // on a grid of 128 x 64 x 8 voxels of 1 um (two levels), bricks filled from a field of the position,
 // and a slice pass (voxel/gpu/slice-pass.ts) drawing a plane face on into an offscreen target, as
 // the viewer draws it (the FEM viewer's picture: y downwards across z, z upwards across x and y;
-// the whole plane, or a part of it zoomed in, with the voxels' edges or without), read back.
+// the whole plane, or a part of it zoomed in, with the voxels' edges or without, and the outlines
+// of the tags of a second table on the same grid, a tags image's), read back.
 import { acquireDevice } from '../../src/gpu/device'
 import type { ColormapName } from '../../src/gpu/colormap'
 import { Atlas, PageTable } from '../../voxel/gpu/atlas'
@@ -17,6 +18,12 @@ const DIMS: Vec3 = [128, 64, 8]
 export interface SliceHarness {
   init(field: 'linear' | 'decades' | 'holed'): Promise<void>
   upload(level: number, brick: Vec3, absent?: boolean): Promise<boolean>
+  /**
+   * The tags image's brick of `level` (level 0's voxels of x 40 to 55, y 20 to 35, and of x 0 to
+   * 7, y 40 to 55, on the grid's side, every z carry bit 0; a coarse voxel the OR of its block):
+   * its bits as the engine streams them, float32.
+   */
+  uploadTags(level: number, brick: Vec3): Promise<boolean>
   /**
    * The plane drawn in value mode: per pixel its value and level, row 0 at the picture's bottom
    * (the plane's high y across z, its low z across x and y).
@@ -43,6 +50,8 @@ export interface SliceHarness {
     colormap: ColormapName
     pxPerUm?: number
     edges?: boolean
+    /** The outlines of the tags of `shown` (a bit per tag), in their colours (sRGB bytes). */
+    tags?: { shown: number; colours: [number, number, number][] }
   }): Promise<number[]>
   /**
    * Only the iso-lines of `levels` of the field, drawn over a clear picture: alpha per pixel (row 0
@@ -66,6 +75,7 @@ declare global {
 let device: GPUDevice | undefined
 let atlas: Atlas | undefined
 let table: PageTable | undefined
+let tagTable: PageTable | undefined
 let field: (p: Vec3) => number = () => 0
 
 const linear = (p: Vec3) => 1 + 0.5 * p[0] + 0.25 * p[1] + 0.125 * p[2]
@@ -148,6 +158,27 @@ window.slice = {
     atlas = await Atlas.create(device, 8 * 1024 ** 2)
     field = fields[kind]
     table = new PageTable(device, 'slice', [{ dims: DIMS }, { dims: [64, 32, 4] }], [0, 0, 0], 1)
+    tagTable = new PageTable(device, 'tags', [{ dims: DIMS }, { dims: [64, 32, 4] }], [0, 0, 0], 1)
+  },
+  async uploadTags(level, brick) {
+    if (!atlas || !tagTable) throw new Error('init first')
+    const l = tagTable.levels[level]
+    if (!l) throw new Error('no level')
+    const h = 2 ** level
+    const data = new Float32Array(64 ** 3).fill(NaN)
+    const tagged = (x: number, y: number) =>
+      (x >= 40 && x < 56 && y >= 20 && y < 36) || (x < 8 && y >= 40 && y < 56)
+    for (let z = 0; z < 64; z++)
+      for (let y = 0; y < 64; y++)
+        for (let x = 0; x < 64; x++) {
+          const g: Vec3 = [brick[0] * 64 + x, brick[1] * 64 + y, brick[2] * 64 + z]
+          if (g[0] >= l.dims[0] || g[1] >= l.dims[1] || g[2] >= l.dims[2]) continue
+          let bits = 0
+          for (let i = 0; i < h; i++)
+            for (let j = 0; j < h; j++) if (tagged(g[0] * h + i, g[1] * h + j)) bits = 1
+          data[(z * 64 + y) * 64 + x] = bits
+        }
+    return put(atlas, tagTable, level, brick, data)
   },
   async upload(level, brick, absent = false) {
     if (!atlas || !table) throw new Error('init first')
@@ -212,6 +243,17 @@ window.slice = {
         colormap: view.colormap,
         edges: view.edges === true,
       })
+      if (view.tags && tagTable) {
+        pass.drawTags(p, {
+          table: tagTable,
+          axis: view.axis,
+          positionUm: view.positionUm,
+          viewProj,
+          finest: 0,
+          shown: view.tags.shown,
+          colours: view.tags.colours,
+        })
+      }
     })
     return [...new Uint8Array(bytes)]
   },

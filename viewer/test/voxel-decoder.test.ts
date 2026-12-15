@@ -3,12 +3,19 @@
 // not handed on (an absent chunk, an aborted or a failed read) is kept for the next; a read of a
 // few voxels (a time course's) hands on their values only and keeps the brick; the vessels' lumen
 // values of a field at a time are read and handed on, moved. And the
-// metadata a worker gets (pool.ts `workerMeta`): no record of the run, no descriptions.
+// metadata a worker gets (pool.ts `workerMeta`): no record of the run, no descriptions; the tags
+// image's levels, whose bricks of uint8 or uint16 the worker decodes to float32 (a store of
+// scripts/fixture-voxel.ts served over HTTP).
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
+import { fixtureVoxel } from '../scripts/fixture-voxel'
+import { serve } from '../scripts/serve'
 import { decoder, RECYCLED_KEPT, type WorkerReply } from '../voxel/bricks/decoder'
 import { workerMeta } from '../voxel/bricks/pool'
-import type { VoxelMeta } from '../voxel/store/meta'
-import type { VoxelStore } from '../voxel/store/open'
+import { TAGS_IMAGE, type VoxelMeta } from '../voxel/store/meta'
+import { openVoxelStore, type VoxelStore } from '../voxel/store/open'
 
 const BRICK = 64 ** 3
 
@@ -150,6 +157,43 @@ describe('the decoding workers', () => {
     for (let k = 0; k < RECYCLED_KEPT + 3; k++)
       await d.handle({ type: 'recycle', brick: new Float32Array(BRICK) })
     expect(d.kept()).toBe(RECYCLED_KEPT)
+  })
+
+  test('a_worker_decodes_the_tags_of_a_store_from_the_page_s_metadata', async () => {
+    // the page's metadata, lean, is all the worker opens the store with: its tags image read
+    // and decoded there, the bits of each voxel as float32
+    const dir = await mkdtemp(join(tmpdir(), 'voxstrata-decoder-'))
+    const served = await serve(dir)
+    try {
+      await fixtureVoxel(join(dir, 'tagged.zarr'), {
+        grid: { minUm: [0, 0, 0], voxelUm: 10, dims: [16, 8, 4] },
+        times: [0],
+        fields: [{ name: 'S', levels: 1, value: () => 1 }],
+        tags: {
+          names: ['portal_wall', 'central_wall'],
+          levels: 1,
+          bits: (x, y, z) => (x === 3 && y === 4 && z === 1 ? 3 : 0),
+        },
+      })
+      const url = `${served.url}tagged.zarr`
+      const page = await openVoxelStore(url)
+      const lean = workerMeta(page.meta)
+      expect(lean.tags?.names).toEqual(['portal_wall', 'central_wall'])
+      const replies: WorkerReply[] = []
+      const d = decoder((reply) => replies.push(reply))
+      await d.handle({ type: 'open', store: 0, source: url, meta: lean })
+      const request = { type: 'load', store: 0, image: TAGS_IMAGE, level: 0, time: 0 } as const
+      await d.handle({ ...request, id: 1, brick: [0, 0, 0] })
+      const reply = replies.at(-1)
+      if (!reply || !('data' in reply) || !(reply.data instanceof Float32Array)) {
+        throw new Error(`no brick: ${JSON.stringify(reply)}`)
+      }
+      expect(reply.data[(1 * 64 + 4) * 64 + 3]).toBe(3)
+      expect(reply.data[(1 * 64 + 4) * 64 + 4]).toBe(0)
+    } finally {
+      await served.close()
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   test('a_worker_s_metadata_has_no_record_and_no_descriptions', () => {
