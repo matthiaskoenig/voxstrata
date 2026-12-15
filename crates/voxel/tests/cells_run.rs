@@ -866,6 +866,24 @@ fn avascular_study(dir: &Path) -> Value {
 }
 
 #[test]
+fn avascular_rotated_profile_uses_world_coordinates() {
+    let dir = avascular_dir("avascular-rotation");
+    let path = dir.path().join("study.json");
+    let mut study = avascular_study(dir.path());
+    let start = &mut study["voxel"]["initial_states"][0];
+    start.as_object_mut().unwrap().remove("radius_um");
+    start["semiaxes_um"] = json!([2, 1, 0.5]);
+    start["rotation_deg"] = json!([0, 0, 90]);
+    std::fs::write(&path, study.to_string()).unwrap();
+    let out = dir.path().join("run");
+    run(&path, &out, &RunOptions::new(DeviceChoice::Cpu, Some(1))).unwrap();
+    let fields = images(&out);
+    for (v, &value) in fields[0].1[..27].iter().enumerate() {
+        assert_eq!(value, if [10, 13, 16].contains(&v) { 0.5 } else { 0.0 });
+    }
+}
+
+#[test]
 fn avascular_profiles_and_diffusion_use_all_tissue_voxels() {
     let scratch = avascular_dir("avascular");
     let dir = scratch.path();

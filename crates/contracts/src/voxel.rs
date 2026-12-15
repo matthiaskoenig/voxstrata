@@ -144,22 +144,94 @@ impl DarcyChannel {
     }
 }
 
-/// A spherical initial profile of a dimensionless parameter governed by an SBML rate rule.
+/// A spatial initial profile of a dimensionless parameter governed by an SBML rate rule.
 /// Values replace the model start once, after its initial assignments, before the first output.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[schemars(extend(
+    "unevaluatedProperties" = false,
+    "not" = {"anyOf": [
+        {"required": ["radius_um", "semiaxes_um"]},
+        {"required": ["radius_um", "rotation_deg"]}
+    ]}
+))]
 pub struct InitialState {
     /// SBML parameter id.
     pub id: String,
     /// Centre in physical x, y, z coordinates in um.
     pub center_um: [f64; 3],
-    /// Radius in um.
-    #[schemars(extend("exclusiveMinimum" = 0))]
-    pub radius_um: f64,
-    /// Value where the voxel centre lies inside or on the sphere.
+    #[serde(flatten)]
+    pub shape: InitialShape,
+    /// Value where the voxel centre lies inside or on the surface.
     pub inside: f64,
     /// Value in the rest of the tissue.
     pub outside: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum InitialShape {
+    Sphere {
+        #[schemars(extend("exclusiveMinimum" = 0))]
+        radius_um: f64,
+    },
+    Ellipsoid {
+        /// Positive semi-axis lengths in local x, y, z order in um.
+        #[schemars(extend("items" = {"type":"number", "exclusiveMinimum":0}))]
+        semiaxes_um: [f64; 3],
+        /// Right-handed rotations about fixed x, then y, then z, in degrees.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rotation_deg: Option<[f64; 3]>,
+    },
+}
+
+/// Precomputed physical region for repeated voxel-centre tests.
+pub struct InitialRegion {
+    center: [f64; 3],
+    axes: [f64; 3],
+    local: Option<[[f64; 3]; 3]>,
+}
+
+impl InitialState {
+    /// Prepare a validated start once per grid.
+    pub fn region(&self) -> InitialRegion {
+        let center = self.center_um;
+        let (axes, angles) = match self.shape {
+            InitialShape::Sphere { radius_um } => ([radius_um; 3], None),
+            InitialShape::Ellipsoid {
+                semiaxes_um,
+                rotation_deg,
+            } => (semiaxes_um, rotation_deg),
+        };
+        // Rows of the inverse rotation (Rz Ry Rx)^T.
+        let local = angles.map(|angles| {
+            let [(sx, cx), (sy, cy), (sz, cz)] =
+                angles.map(|deg| (deg % 360.0).to_radians().sin_cos());
+            [
+                [cz * cy, sz * cy, -sy],
+                [cz * sy * sx - sz * cx, sz * sy * sx + cz * cx, cy * sx],
+                [cz * sy * cx + sz * sx, sz * sy * cx - cz * sx, cy * cx],
+            ]
+        });
+        InitialRegion {
+            center,
+            axes,
+            local,
+        }
+    }
+}
+
+impl InitialRegion {
+    pub fn contains(&self, xyz: [f64; 3]) -> bool {
+        let [x, y, z] = std::array::from_fn(|i| xyz[i] - self.center[i]);
+        let [a, b, c] = self.axes;
+        if a == b && b == c {
+            return x.hypot(y).hypot(z) <= a;
+        }
+        let [u, v, w] = self.local.map_or([x, y, z], |rows| {
+            rows.map(|[i, j, k]| i * x + j * y + k * z)
+        });
+        (u / a).hypot(v / b).hypot(w / c) <= 1.0
+    }
 }
 
 /// A read-only local signal. An occupancy is a physical fraction of a fixed
@@ -895,14 +967,24 @@ impl VoxelOptions {
                     "voxel.initial_states[{i}] needs cells and a unique nonempty state id"
                 )));
             }
-            if !(start.radius_um.is_finite()
-                && start.radius_um > 0.0
+            let positive = |length: f64| length.is_finite() && length > 0.0;
+            let valid = match start.shape {
+                InitialShape::Sphere { radius_um } => positive(radius_um),
+                InitialShape::Ellipsoid {
+                    semiaxes_um,
+                    rotation_deg,
+                } => {
+                    semiaxes_um.into_iter().all(positive)
+                        && rotation_deg.into_iter().flatten().all(f64::is_finite)
+                }
+            };
+            if !(valid
                 && start.center_um.iter().all(|x| x.is_finite())
                 && start.inside.is_finite()
                 && start.outside.is_finite())
             {
                 return Err(invalid(format!(
-                    "voxel.initial_states[{i}] needs finite values and radius_um > 0"
+                    "voxel.initial_states[{i}] needs finite values and positive radius_um or semiaxes_um"
                 )));
             }
         }

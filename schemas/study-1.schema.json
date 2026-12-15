@@ -653,8 +653,69 @@
       "type": "object"
     },
     "InitialState": {
-      "additionalProperties": false,
-      "description": "A spherical initial profile of a dimensionless parameter governed by an SBML rate rule.\nValues replace the model start once, after its initial assignments, before the first output.",
+      "anyOf": [
+        {
+          "properties": {
+            "radius_um": {
+              "exclusiveMinimum": 0,
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "radius_um"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "rotation_deg": {
+              "description": "Right-handed rotations about fixed x, then y, then z, in degrees.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "semiaxes_um": {
+              "description": "Positive semi-axis lengths in local x, y, z order in um.",
+              "items": {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            }
+          },
+          "required": [
+            "semiaxes_um"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "A spatial initial profile of a dimensionless parameter governed by an SBML rate rule.\nValues replace the model start once, after its initial assignments, before the first output.",
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "radius_um",
+              "semiaxes_um"
+            ]
+          },
+          {
+            "required": [
+              "radius_um",
+              "rotation_deg"
+            ]
+          }
+        ]
+      },
       "properties": {
         "center_um": {
           "description": "Centre in physical x, y, z coordinates in um.",
@@ -671,7 +732,7 @@
           "type": "string"
         },
         "inside": {
-          "description": "Value where the voxel centre lies inside or on the sphere.",
+          "description": "Value where the voxel centre lies inside or on the surface.",
           "format": "double",
           "type": "number"
         },
@@ -679,22 +740,16 @@
           "description": "Value in the rest of the tissue.",
           "format": "double",
           "type": "number"
-        },
-        "radius_um": {
-          "description": "Radius in um.",
-          "exclusiveMinimum": 0,
-          "format": "double",
-          "type": "number"
         }
       },
       "required": [
         "id",
         "center_um",
-        "radius_um",
         "inside",
         "outside"
       ],
-      "type": "object"
+      "type": "object",
+      "unevaluatedProperties": false
     },
     "MeshOptions": {
       "additionalProperties": false,
