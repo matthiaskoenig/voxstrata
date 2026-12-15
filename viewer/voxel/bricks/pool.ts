@@ -206,6 +206,8 @@ export function workerMeta(meta: VoxelMeta): VoxelMeta {
     mriLevel: meta.mriLevel,
     vessels: meta.vessels,
     ...(meta.trees ? { trees: meta.trees } : {}),
-    ...(meta.tags ? { tags: { names: meta.tags.names, image: image(meta.tags.image) } } : {}),
+    ...(meta.tags
+      ? { tags: { names: meta.tags.names, kinds: meta.tags.kinds, image: image(meta.tags.image) } }
+      : {}),
   }
 }

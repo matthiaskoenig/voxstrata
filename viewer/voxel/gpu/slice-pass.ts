@@ -55,17 +55,26 @@ export interface LinesFrame {
   dpr?: number
 }
 
-/** The outlines of the tags on a slice: the tags image's table, the tags shown, their colours. */
+/**
+ * The outlines of the tags on a slice: the tags image's table, the tags shown, their colours; the
+ * table of the image the slice draws (`values`: where its field ends, a boundary tag's outline).
+ */
 export interface TagsFrame extends TagsLook {
   table: PageTable
+  values: PageTable
   axis: 0 | 1 | 2
   positionUm: number
   viewProj: Float32Array
   finest: number
 }
 
-/** The bind group layouts of the slice's tags: the plane's uniform and the tags'; the atlas. */
-function tagsLayouts(device: GPUDevice): [GPUBindGroupLayout, GPUBindGroupLayout] {
+/**
+ * The bind group layouts of the slice's tags: the plane's uniform and the tags'; the atlas with
+ * the tags image's table; the table of the slice's image.
+ */
+function tagsLayouts(
+  device: GPUDevice,
+): [GPUBindGroupLayout, GPUBindGroupLayout, GPUBindGroupLayout] {
   return [
     bindGroupLayout(device, {
       label: 'voxel slice tags',
@@ -79,6 +88,7 @@ function tagsLayouts(device: GPUDevice): [GPUBindGroupLayout, GPUBindGroupLayout
       ],
     }),
     Atlas.layout(device, GPUShaderStage.FRAGMENT),
+    Atlas.tableLayout(device, GPUShaderStage.FRAGMENT),
   ]
 }
 
@@ -138,6 +148,7 @@ export class SlicePass {
   readonly #groups = new WeakMap<PageTable, GPUBindGroup>()
   readonly #linesGroups = new WeakMap<PageTable, GPUBindGroup>()
   readonly #tagsGroups = new WeakMap<PageTable, GPUBindGroup>()
+  readonly #valueGroups = new WeakMap<PageTable, GPUBindGroup>()
   readonly #value: boolean
 
   constructor(device: GPUDevice, atlas: Atlas, format: GPUTextureFormat, mode: 'colour' | 'value') {
@@ -309,6 +320,12 @@ export class SlicePass {
       this.#tagsGroups.set(table, group1)
     }
     pass.setBindGroup(1, group1)
+    let group2 = this.#valueGroups.get(frame.values)
+    if (!group2) {
+      group2 = this.#atlas.tableBindGroup(layouts[2], frame.values)
+      this.#valueGroups.set(frame.values, group2)
+    }
+    pass.setBindGroup(2, group2)
     pass.draw(6)
   }
 

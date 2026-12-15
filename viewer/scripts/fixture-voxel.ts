@@ -6,7 +6,8 @@
 // `vessels/` (start, end, radius, tree and per field the lumen concentration over time) and
 // `totals/` (`time` and the time courses, named in the group's attribute `names`), the tags image
 // `tags/` (a bit mask per voxel, uint8 for at most 8 tags, else uint16, fill 0, the coarse levels
-// the OR of their blocks, named by the root's `voxstrata.tags`); where the caller gives them, the
+// the OR of their blocks, named by the root's `voxstrata.tags`, each of its kind,
+// `voxstrata.tag_kinds`); where the caller gives them, the
 // record of the run (the root's `voxstrata.provenance`), each image's
 // description (its group's `voxstrata`) and the stored inputs (plain files under `inputs/`).
 // `exampleProvenance`, `GED_INFO` and `MRI_INFO` are those of a run of the engine (the
@@ -52,6 +53,11 @@ export interface PropertyFixture {
  */
 export interface TagsFixture {
   names: string[]
+  /**
+   * The kind of each tag (the root's `voxstrata.tag_kinds`): a boundary of the field (a lobule's
+   * walls and outer cut) or a region of voxels (a bead).
+   */
+  kinds: ('boundary' | 'region')[]
   levels: number
   /** The bits of voxel (`x`, `y`, `z`) of level 0; a coarse voxel is the OR of its block. */
   bits: (x: number, y: number, z: number) => number
@@ -171,7 +177,7 @@ export async function fixtureVoxel(dir: string, fixture: VoxelFixture): Promise<
         fields: fixture.fields.map((f) => f.name),
         properties: (fixture.properties ?? []).map((p) => p.name),
         mri_level: fixture.mriLevel ?? null,
-        ...(fixture.tags ? { tags: fixture.tags.names } : {}),
+        ...(fixture.tags ? { tags: fixture.tags.names, tag_kinds: fixture.tags.kinds } : {}),
         ...(fixture.provenance ? { provenance: fixture.provenance } : {}),
       },
     },
@@ -684,13 +690,15 @@ export interface FlatOptions {
 
 /**
  * A flat store, as the voxel engine writes for a 2D lobule: by default 100 x 80 x 1 voxels of 10
- * um, every level one voxel thick (100 x 80 x 1, 50 x 40 x 1); the field `S` (mM) of
- * [`flatValue`] at the times 0 and 60 s, NaN outside a hexagon around the grid's centre (its
- * circumradius 0.4 of the grid's width, its corners on the x axis) as the tissue of a lobule, the
- * property `zonation`, the tags of a lobule (`portal_wall` the voxels within 0.06 of the grid's
- * width of a corner of the hexagon, `central_wall` those as near its centre, `field_cut` the other
- * voxels of the hexagon with a side towards a voxel outside it or the grid's side), the totals of
- * S at its portal walls and no vessels.
+ * um, every level one voxel thick (100 x 80 x 1, 50 x 40 x 1); as the engine writes a lobule: its
+ * tissue a hexagon around the grid's centre (its circumradius 0.4 of the grid's width, its corners
+ * on the x axis) less its veins (the voxels whose centre lies within 0.06 of the grid's width of a
+ * corner, the portal veins, or of the centre, the central vein); the field `S` (mM) of
+ * [`flatValue`] at the times 0 and 60 s and the property `zonation` there, NaN elsewhere (in the
+ * veins too); the tags of a lobule, each a boundary of the field (`portal_wall` the voxels of the
+ * portal veins, `central_wall` those of the central vein, `field_cut` the voxels of tissue with a
+ * side towards a voxel neither tissue nor vein, or the grid's side); the totals of S at its portal
+ * walls and no vessels.
  */
 export function flatFixture(options: FlatOptions = {}): VoxelFixture {
   const [nx, ny] = options.dims ?? [100, 80]
@@ -713,13 +721,23 @@ export function flatFixture(options: FlatOptions = {}): VoxelFixture {
     cx + radius * Math.cos((k * Math.PI) / 3),
     cy + radius * Math.sin((k * Math.PI) / 3),
   ])
+  /** The vein of voxel (`x`, `y`) of `level` by its centre: portal 1, central 2, none 0. */
+  const vein = (level: number, x: number, y: number): number => {
+    const f = 2 ** level
+    const [u, v] = [(x + 0.5) * f, (y + 0.5) * f]
+    if (corners.some(([a = 0, b = 0]) => Math.hypot(u - a, v - b) <= wall)) return 1
+    return Math.hypot(u - cx, v - cy) <= wall ? 2 : 0
+  }
+  /** Whether voxel (`x`, `y`) of `level` holds tissue: in the hexagon, in no vein. */
+  const tissue = (level: number, x: number, y: number) =>
+    inside(level, x, y) && vein(level, x, y) === 0
   /** The bits of voxel (`x`, `y`) of level 0: portal wall 1, central wall 2, field cut 4. */
   const bits = (x: number, y: number): number => {
-    if (!inside(0, x, y)) return 0
-    const [u, v] = [x + 0.5, y + 0.5]
-    if (corners.some(([a = 0, b = 0]) => Math.hypot(u - a, v - b) <= wall)) return 1
-    if (Math.hypot(u - cx, v - cy) <= wall) return 2
-    const out = (i: number, j: number) => i < 0 || j < 0 || i >= nx || j >= ny || !inside(0, i, j)
+    const held = vein(0, x, y)
+    if (held > 0) return held
+    if (!tissue(0, x, y)) return 0
+    const out = (i: number, j: number) =>
+      i < 0 || j < 0 || i >= nx || j >= ny || (!tissue(0, i, j) && vein(0, i, j) === 0)
     return out(x - 1, y) || out(x + 1, y) || out(x, y - 1) || out(x, y + 1) ? 4 : 0
   }
   return {
@@ -729,7 +747,7 @@ export function flatFixture(options: FlatOptions = {}): VoxelFixture {
       {
         name: 'S',
         levels,
-        value: (level, t, x, y) => (inside(level, x, y) ? flatValue(level, t, x, y) : NaN),
+        value: (level, t, x, y) => (tissue(level, x, y) ? flatValue(level, t, x, y) : NaN),
         units: 'mM',
       },
     ],
@@ -738,11 +756,12 @@ export function flatFixture(options: FlatOptions = {}): VoxelFixture {
         name: 'zonation',
         levels,
         value: (level, x, y) =>
-          inside(level, x, y) ? Math.min(1, fromCentre(level, x, y) / radius) : NaN,
+          tissue(level, x, y) ? Math.min(1, fromCentre(level, x, y) / radius) : NaN,
       },
     ],
     tags: {
       names: ['portal_wall', 'central_wall', 'field_cut'],
+      kinds: ['boundary', 'boundary', 'boundary'],
       levels,
       bits,
       info: LOBULE_TAGS_INFO,

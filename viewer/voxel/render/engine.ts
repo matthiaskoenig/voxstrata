@@ -96,9 +96,11 @@ export interface PanelView {
    * cutaway's faces: those of `shown` (a bit per tag, bit k the store's tag k), each in its colour
    * (`colours[k]`, sRGB bytes: style.ts `tagColour`), in a mesh's outline (style.ts `tagStyles`,
    * times the device px per CSS px) on each border of the plane between two voxels whose bits of a
-   * tag shown differ (tags-style.ts).
+   * tag shown differ; those of `boundary` (the store's boundary tags, a bit each) only where the
+   * view's image ends there, one of the two voxels holding a value and the other none
+   * (tags-style.ts).
    */
-  tags?: { shown: number; colours: [number, number, number][] }
+  tags?: { shown: number; colours: [number, number, number][]; boundary: number }
   /**
    * The edges of the voxels of the level drawn on a slice and on the cutaway's faces (style.ts
    * `EDGE_STYLE`'s colour, 1 device px wide), where a voxel is `EDGE_MIN_PX` device px across or
@@ -2088,6 +2090,8 @@ export class VoxelEngine {
             finest: Math.min(finest, tagsTable.levels.length - 1),
             shown: tags.shown,
             colours: tags.colours,
+            boundary: tags.boundary,
+            values: table,
             dpr: devicePixelRatio,
           })
         }
@@ -2416,6 +2420,8 @@ export class VoxelEngine {
             finest: Math.min(finest, tagsTable.levels.length - 1),
             shown: tags.shown,
             colours: tags.colours,
+            boundary: tags.boundary,
+            values: table,
             dpr: devicePixelRatio,
           })
         }

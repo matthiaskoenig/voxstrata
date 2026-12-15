@@ -33,7 +33,10 @@ test.afterEach(() => {
   expect(errors).toEqual([])
 })
 
-async function open(page: Page, field: 'linear' | 'decades' | 'holed' = 'linear'): Promise<void> {
+async function open(
+  page: Page,
+  field: 'linear' | 'decades' | 'holed' | 'cut' = 'linear',
+): Promise<void> {
   await page.goto('/e2e/harness/voxel-slice.html')
   await page.waitForFunction(() => 'slice' in window)
   await page.evaluate((f) => window.slice.init(f), field)
@@ -359,10 +362,11 @@ type Rgb = [number, number, number]
  */
 async function tagged(
   page: Page,
-  pattern: 'blocks' | 'seam' = 'blocks',
+  pattern: 'blocks' | 'seam' | 'skin' = 'blocks',
   coarse = false,
+  field: 'linear' | 'cut' = 'linear',
 ): Promise<void> {
-  await open(page)
+  await open(page, field)
   for (const x of [0, 1]) {
     const b: Vec3 = [x, 0, 0]
     await page.evaluate((b) => window.slice.upload(0, b), b)
@@ -385,7 +389,7 @@ async function drawn(
     width: number
     height: number
     px: number
-    tags?: { shown: number; colours: Rgb[]; dpr?: number }
+    tags?: { shown: number; colours: Rgb[]; dpr?: number; boundary?: number }
     tagsOnly?: boolean
     panPx?: number
   },
@@ -571,6 +575,46 @@ test('a_tag_neighbour_held_coarser_is_compared_at_its_level', async ({ page }) =
   expect(alpha(55), 'the border x = 63 um').toBeGreaterThan(200)
 })
 
+test('a_boundary_tag_is_outlined_once_where_the_field_ends', async ({ page }) => {
+  // the field ends at x = 60 um (no value before it) and the layer of voxels of x 60 to 61 um, y 24
+  // to 40 um, carries the tag (an outer cut): as a boundary of the field, it is outlined once, on
+  // the border x = 60 um where the field ends, not on its side towards the field (x = 61 um) nor
+  // across its ends (y = 24 and 40 um); as a region of voxels, on its whole border
+  await tagged(page, 'skin', false, 'cut')
+  const [W, H, PX] = [256, 192, 8]
+  const draw = (boundary: number) =>
+    drawn(page, {
+      width: W,
+      height: H,
+      px: PX,
+      tags: { shown: 1, colours: [[255, 0, 0]], boundary },
+      tagsOnly: true,
+    })
+  // pixel (c, j)'s alpha, row j from the top: x = 64 + (c + 0.5 - 128) / 8, y = 32 + (j + 0.5 -
+  // 96) / 8 um
+  const alpha = (rgba: number[], c: number, j: number) => rgba[4 * ((H - 1 - j) * W + c) + 3] ?? 0
+  const col = (x: number) => Math.round(W / 2 + (x - 64) * PX)
+  const row = (y: number) => Math.round(H / 2 + (y - 32) * PX)
+  const near = (rgba: number[], c: number, j: number, along: 'x' | 'y') =>
+    Math.max(...[-1, 0].map((k) => (along === 'x' ? alpha(rgba, c + k, j) : alpha(rgba, c, j + k))))
+  const ink = (from: number, to: number, at: (k: number) => number) =>
+    Array.from({ length: to - from + 1 }, (_, k) => at(from + k)).reduce((a, b) => a + b, 0)
+  const boundary = await draw(1)
+  const middle = row(32)
+  expect(near(boundary, col(60), middle, 'x'), 'x = 60 um, where the field ends').toBe(255)
+  const inner = ink(col(61) - 3, col(61) + 3, (c) => alpha(boundary, c, middle))
+  expect(inner, 'x = 61 um, towards the field').toBe(0)
+  const ends = [24, 40].map((y) =>
+    ink(row(y) - 3, row(y) + 3, (j) => alpha(boundary, col(60.5), j)),
+  )
+  expect(ends, 'y = 24 and 40 um, its ends').toEqual([0, 0])
+  const region = await draw(0)
+  expect(near(region, col(60), middle, 'x')).toBe(255)
+  expect(near(region, col(61), middle, 'x'), 'x = 61 um, as a region').toBe(255)
+  for (const y of [24, 40])
+    expect(near(region, col(60.5), row(y), 'y'), `y = ${String(y)}`).toBe(255)
+})
+
 // A flat store, as the voxel engine writes for a 2D lobule (scripts/fixture-voxel.ts, flatFixture:
 // 100 x 80 x 1 voxels of 10 um), opened in the viewer's page over HTTP.
 test.describe('a flat store', () => {
@@ -608,8 +652,9 @@ test.describe('a flat store', () => {
     await expect(viewer.locator('.panel-note')).not.toContainText('layer')
     // the slice's values at voxel centres are the stored ones, at level 0
     const time = state?.time ?? 0
+    // voxels of tissue, away from the veins
     for (const [x, y] of [
-      [50, 40],
+      [35, 40],
       [30, 25],
       [70, 60],
     ] as const) {
@@ -634,7 +679,7 @@ test.describe('a flat store', () => {
     await page.waitForTimeout(300)
     const png = PNG.sync.read(await viewer.locator('canvas').first().screenshot())
     for (const [x, y] of [
-      [50, 40],
+      [35, 45],
       [40, 30],
       [65, 50],
     ] as const) {

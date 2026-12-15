@@ -79,12 +79,22 @@ const TAGGED: VoxelFixture = {
   grid: TAG_GRID,
   times: [0],
   fields: [{ name: 'S', levels: 2, value: () => 1 }],
-  tags: { names: ['portal_wall', 'central_wall'], levels: 2, bits: tagBits(3) },
+  tags: {
+    names: ['portal_wall', 'central_wall'],
+    kinds: ['boundary', 'region'],
+    levels: 2,
+    bits: tagBits(3),
+  },
 }
 const NINE_TAGS = Array.from({ length: 9 }, (_, k) => `tag_${String(k)}`)
 const WIDE: VoxelFixture = {
   ...TAGGED,
-  tags: { names: NINE_TAGS, levels: 2, bits: tagBits(256 + 3) },
+  tags: {
+    names: NINE_TAGS,
+    kinds: NINE_TAGS.map(() => 'region' as const),
+    levels: 2,
+    bits: tagBits(256 + 3),
+  },
 }
 
 /** The store with the record of its run, the images' descriptions and the stored inputs. */
@@ -376,6 +386,8 @@ describe('voxel store', () => {
     const store = await openVoxelStore(`${server.url}tagged.zarr`)
     const tags = store.meta.tags
     expect(tags?.names).toEqual(['portal_wall', 'central_wall'])
+    // each of its kind, a boundary of the field or a region of voxels
+    expect(tags?.kinds).toEqual(['boundary', 'region'])
     // its levels as a property's, each level's range the OR of its tags
     expect(tags?.image.kind).toBe('property')
     expect(tags?.image.levels.map((l) => [l.shape, l.ranges])).toEqual([
@@ -403,6 +415,22 @@ describe('voxel store', () => {
     const plain = await openVoxelStore(url)
     expect(plain.meta.tags).toBeUndefined()
     expect(imageOf(plain.meta, TAGS_IMAGE)).toBeUndefined()
+  })
+
+  test('a_store_whose_tags_lack_a_kind_is_refused_naming_it', async () => {
+    await fixtureVoxel(join(dir, 'unkinded.zarr'), TAGGED)
+    const rootFile = join(dir, 'unkinded.zarr', 'zarr.json')
+    const root = JSON.parse(await readFile(rootFile, 'utf8')) as {
+      attributes: { voxstrata: Record<string, unknown> }
+    }
+    root.attributes.voxstrata.tag_kinds = ['boundary']
+    await writeFile(rootFile, JSON.stringify(root))
+    await expect(openVoxelStore(`${server.url}unkinded.zarr`)).rejects.toThrow(
+      /tag_kinds.*1 kinds for 2 tags/,
+    )
+    root.attributes.voxstrata.tag_kinds = ['boundary', 'surface']
+    await writeFile(rootFile, JSON.stringify(root))
+    await expect(openVoxelStore(`${server.url}unkinded.zarr`)).rejects.toThrow(/tag_kinds/)
   })
 
   test('nine_tags_read_from_uint16', async () => {

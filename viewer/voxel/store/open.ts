@@ -308,7 +308,7 @@ async function readMeta(
     properties,
     mriLevel: head.mriLevel,
     ...vessels,
-    ...(tags ? { tags: { names: head.tags, image: tags } } : {}),
+    ...(tags ? { tags: { names: head.tags, kinds: head.tagKinds, image: tags } } : {}),
     ...(head.provenance !== undefined ? { provenance: head.provenance } : {}),
   }
 }

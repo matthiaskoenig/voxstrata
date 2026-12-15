@@ -68,6 +68,8 @@ export interface FacesLinesFrame {
 /** The outlines of the tags over the faces (`drawTags`): the tags image's table, the tags shown. */
 export interface FacesTagsFrame extends TagsLook {
   table: PageTable
+  /** The table of the faces' image: where its field ends, a boundary tag's outline. */
+  values: PageTable
   /** The finest level to draw. */
   finest: number
 }
@@ -88,6 +90,8 @@ export class FacesPass {
   readonly #uniform: GPUBuffer
   readonly #colormaps = new Map<ColormapName, GPUTexture>()
   readonly #groups = new WeakMap<PageTable, GPUBindGroup>()
+  /** The faces' images' tables as the tags' outlines' second table. */
+  readonly #valueGroups = new WeakMap<PageTable, GPUBindGroup>()
   /** The lines' uniform and bind group, made at the first lines. */
   #lines: { uniform: GPUBuffer; group: GPUBindGroup } | undefined
   /** The tags' uniform and bind group, made at the first outlines. */
@@ -265,9 +269,15 @@ export class FacesPass {
       group1 = this.#atlas.bindGroup(this.#layouts[1], table)
       this.#groups.set(table, group1)
     }
+    let group2 = this.#valueGroups.get(frame.values)
+    if (!group2) {
+      group2 = this.#atlas.tableBindGroup(tagsLayouts(this.#device)[2], frame.values)
+      this.#valueGroups.set(frame.values, group2)
+    }
     pass.setPipeline(renderPipeline(this.#device, tagsDescriptor(this.#device, this.#format)))
     pass.setBindGroup(0, this.#tags.group)
     pass.setBindGroup(1, group1)
+    pass.setBindGroup(2, group2)
     pass.draw(36)
   }
 
@@ -309,8 +319,13 @@ function linesLayouts(device: GPUDevice): [GPUBindGroupLayout, GPUBindGroupLayou
   ]
 }
 
-/** The bind group layouts of the faces' tags: the faces' uniforms and the tags'; the atlas. */
-function tagsLayouts(device: GPUDevice): [GPUBindGroupLayout, GPUBindGroupLayout] {
+/**
+ * The bind group layouts of the faces' tags: the faces' uniforms and the tags'; the atlas with the
+ * tags image's table; the table of the faces' image.
+ */
+function tagsLayouts(
+  device: GPUDevice,
+): [GPUBindGroupLayout, GPUBindGroupLayout, GPUBindGroupLayout] {
   const both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT
   return [
     bindGroupLayout(device, {
@@ -321,6 +336,7 @@ function tagsLayouts(device: GPUDevice): [GPUBindGroupLayout, GPUBindGroupLayout
       ],
     }),
     Atlas.layout(device, GPUShaderStage.FRAGMENT),
+    Atlas.tableLayout(device, GPUShaderStage.FRAGMENT),
   ]
 }
 

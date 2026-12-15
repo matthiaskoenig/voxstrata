@@ -387,12 +387,14 @@ test.beforeAll(async () => {
     ...still,
     properties: (still.properties ?? []).filter((p) => !p.name.startsWith('velocity')),
   })
-  // a store with the tags of a lobule's walls: a block of portal wall (bit 0) of x 200 to 400 um,
-  // y 200 to 400 um, one of central wall (bit 1) of x 800 to 1000 um, y 200 to 400 um, every z
+  // a store with two tags, each a region of voxels: a block of portal wall (bit 0) of x 200 to
+  // 400 um, y 200 to 400 um, one of central wall (bit 1) of x 800 to 1000 um, y 200 to 400 um,
+  // every z
   await fixtureVoxel(join(dir, 'tagged.zarr'), {
     ...fixture(),
     tags: {
       names: TAGGED,
+      kinds: ['region', 'region'],
       levels: 2,
       bits: (x, y) =>
         y >= 20 && y < 40 ? (x >= 20 && x < 40 ? 1 : x >= 80 && x < 100 ? 2 : 0) : 0,
@@ -1971,6 +1973,27 @@ test('the_tag_filters_list_the_store_s_tags', async ({ page }) => {
     'title',
     "A voxel store outlines its tags on the 2D slice and the cutaway's faces",
   )
+})
+
+test('a_boundary_tag_is_outlined_once_where_the_field_ends', async ({ page }) => {
+  // flat.zarr, a 2D lobule's store: its outer cut (`field_cut`, a boundary of the field) is the
+  // layer of tissue voxels along the hexagon's border, its top side the row y 50 to 60 um; it is
+  // outlined once, on the border y = 50 um where the field ends (as the finite elements draw the
+  // cut), not on its side towards the tissue, y = 60 um
+  await open(page, '&time=0', 'field:S@0', 'flat.zarr')
+  await page.waitForTimeout(300)
+  const png = await shot(page)
+  const cut = tagColour('field_cut', ['portal_wall', 'central_wall', 'field_cut'])
+  const [x, top] = await canvasPoint(page, [555, 20, 5])
+  const [, bottom] = await canvasPoint(page, [555, 100, 5])
+  const column = Array.from({ length: Math.round(bottom - top) + 1 }, (_, k) =>
+    colourGap(pixel(png, [x, top + k]), cut) <= 3 ? 1 : 0,
+  )
+  const runs = column.filter((on, k) => on === 1 && column[k - 1] !== 1).length
+  expect(runs, column.join('')).toBe(1)
+  const [, at] = await canvasPoint(page, [555, 50, 5])
+  const first = column.indexOf(1) + top
+  expect(Math.abs(first + 1 - at), `the line about y = 50 um (${String(at)} px)`).toBeLessThan(2)
 })
 
 test('a_store_without_tags_filters_by_the_vessel_trees', async ({ page }) => {
@@ -3585,26 +3608,27 @@ async function nextSteps(
 
 test('a_flat_store_opens_as_a_2d_result', async ({ page }) => {
   // a store one voxel thick along z (16 x 16 x 1 voxels, a 2D lobule's) is a 2D result: no 3D
-  // switch in the slice bar (nor the bar), its one layer drawn without a note, its tissue in the
-  // middle of the picture; a click pins a point of x and y alone
+  // switch in the slice bar (nor the bar), its one layer drawn without a note, its tissue about
+  // the middle of the picture; a click pins a point of x and y alone
   await open(page, '', 'field:S@1', 'flat16.zarr')
   await expect(page.getByRole('radio', { name: '3D view' })).toHaveCount(0)
   await expect(page.getByLabel('Slice position, µm')).toHaveCount(0)
   await expect(page.locator('.stage-notice')).toHaveCount(0)
   const png = await shot(page)
   const background = pixel(png, [1, 1])
-  const middle = pixel(png, [png.width / 2, png.height / 2])
-  expect(colourGap(middle, background)).toBeGreaterThan(16)
+  // a voxel of tissue (x 50 um, y 80 um), beside the central vein in the middle
+  const [tx, ty] = await canvasPoint(page, [55, 85, 5])
+  expect(colourGap(pixel(png, [tx, ty]), background)).toBeGreaterThan(16)
   const heard = await hearPins(page)
   const rect = await page.locator(CANVAS).first().boundingBox()
   if (!rect) throw new Error('no canvas')
-  await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2)
+  await page.mouse.click(rect.x + tx, rect.y + ty)
   await expect.poll(heard).toHaveLength(1)
   const [pin] = await heard()
   expect(pin).toMatch(/^\d+(\.\d)?,\d+(\.\d)?$/)
   const [x, y] = (pin ?? '').split(',').map(Number)
-  expect(Math.abs((x ?? 0) - 80)).toBeLessThan(10)
-  expect(Math.abs((y ?? 0) - 80)).toBeLessThan(10)
+  expect(Math.abs((x ?? 0) - 55)).toBeLessThan(10)
+  expect(Math.abs((y ?? 0) - 85)).toBeLessThan(10)
   await expect(page).toHaveURL(/[?&]pins=[\d.]+,[\d.]+(&|$)/)
   await expect(page.locator('.pin-where')).toHaveText(/^Point 1: x [\d.]+, y [\d.]+ µm$/)
   // its course reads the layer's middle

@@ -349,6 +349,32 @@ export class Atlas {
     })
   }
 
+  /**
+   * The layout of a second table of a pass (its pages and uniform, the atlas's texture bound with
+   * the first, `layout`): a tag outline's field (tags-style.ts).
+   */
+  static tableLayout(device: GPUDevice, visibility: number): GPUBindGroupLayout {
+    return bindGroupLayout(device, {
+      label: 'voxel atlas table',
+      entries: [
+        { binding: 0, visibility, buffer: { type: 'read-only-storage' } },
+        { binding: 1, visibility, buffer: { type: 'uniform' } },
+      ],
+    })
+  }
+
+  /** The bind group of `table` as a second table of a pass (`tableLayout`). */
+  tableBindGroup(layout: GPUBindGroupLayout, table: PageTable): GPUBindGroup {
+    return this.device.createBindGroup({
+      label: `voxel atlas table ${table.key}`,
+      layout,
+      entries: [
+        { binding: 0, resource: { buffer: table.buffer } },
+        { binding: 1, resource: { buffer: table.uniform } },
+      ],
+    })
+  }
+
   bindGroup(layout: GPUBindGroupLayout, table: PageTable): GPUBindGroup {
     return this.device.createBindGroup({
       label: `voxel atlas ${table.key}`,

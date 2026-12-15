@@ -118,8 +118,9 @@ describe('the probe of a voxel store', () => {
     // a flat store: its one layer, whatever the point's z (the plane of a 2D result is z 0)
     const flat = await open('flat.zarr')
     for (const z of [0, 55, -10]) {
-      expect(await flat.valueAt('field:S', 1, [505, 405, z])).toEqual({
-        value: flatValue(0, 1, 50, 40),
+      // a voxel of tissue, away from the veins
+      expect(await flat.valueAt('field:S', 1, [305, 405, z])).toEqual({
+        value: flatValue(0, 1, 30, 40),
         level: 0,
       })
     }

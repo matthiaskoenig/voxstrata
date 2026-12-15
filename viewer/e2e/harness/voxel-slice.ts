@@ -16,15 +16,16 @@ type Vec3 = [number, number, number]
 const DIMS: Vec3 = [128, 64, 8]
 
 export interface SliceHarness {
-  init(field: 'linear' | 'decades' | 'holed'): Promise<void>
+  init(field: 'linear' | 'decades' | 'holed' | 'cut'): Promise<void>
   upload(level: number, brick: Vec3, absent?: boolean): Promise<boolean>
   /**
    * The tags image's brick of `level`, its bits as the engine streams them (float32), a coarse
    * voxel the OR of its block; `blocks`: level 0's voxels of x 40 to 55, y 20 to 35, and of x 0 to
    * 7, y 40 to 55, on the grid's side, every z carry bit 0; `seam`: those of x 62 and x 65, y 20
-   * to 35, every z, on either side of the border x = 64 of the bricks along x.
+   * to 35, every z, on either side of the border x = 64 of the bricks along x; `skin`: those of x
+   * 60, y 24 to 39, every z, the layer beside the field's end at x = 60 um (the field `cut`).
    */
-  uploadTags(level: number, brick: Vec3, pattern?: 'blocks' | 'seam'): Promise<boolean>
+  uploadTags(level: number, brick: Vec3, pattern?: 'blocks' | 'seam' | 'skin'): Promise<boolean>
   /**
    * The plane drawn in value mode: per pixel its value and level, row 0 at the picture's bottom
    * (the plane's high y across z, its low z across x and y).
@@ -55,7 +56,13 @@ export interface SliceHarness {
      * The outlines of the tags of `shown` (a bit per tag), in their colours (sRGB bytes), at `dpr`
      * device px per CSS px (default 1).
      */
-    tags?: { shown: number; colours: [number, number, number][]; dpr?: number }
+    tags?: {
+      shown: number
+      colours: [number, number, number][]
+      dpr?: number
+      /** The tags of `shown` which are boundaries of the field (outlined where it ends). */
+      boundary?: number
+    }
     /** Only the outlines, over a clear picture (none of the slice's colours). */
     tagsOnly?: boolean
     /** The camera moved this many px to the right of the plane's centre (a sub-pixel pan). */
@@ -92,6 +99,8 @@ const fields = {
   decades: (p: Vec3) => 10 ** Math.floor(p[0] / 32),
   // the linear field with no value from x = 62 to 64 um (a lumen across the plane), at both levels
   holed: (p: Vec3) => (p[0] >= 62 && p[0] < 64 ? NaN : linear(p)),
+  // the linear field from x = 60 um on, none before it (past the tissue's cut)
+  cut: (p: Vec3) => (p[0] >= 60 ? linear(p) : NaN),
 }
 
 /**
@@ -179,7 +188,9 @@ window.slice = {
     const tagged = (x: number, y: number) =>
       pattern === 'seam'
         ? (x === 62 || x === 65) && y >= 20 && y < 36
-        : (x >= 40 && x < 56 && y >= 20 && y < 36) || (x < 8 && y >= 40 && y < 56)
+        : pattern === 'skin'
+          ? x === 60 && y >= 24 && y < 40
+          : (x >= 40 && x < 56 && y >= 20 && y < 36) || (x < 8 && y >= 40 && y < 56)
     for (let z = 0; z < 64; z++)
       for (let y = 0; y < 64; y++)
         for (let x = 0; x < 64; x++) {
@@ -243,6 +254,8 @@ window.slice = {
     const shown = table
     const pass = new SlicePass(device, atlas, 'rgba8unorm', 'colour')
     const viewProj = wholePlane(view.axis, view.width, view.height, view.pxPerUm, view.panPx)
+    // the slice's table synced as its draw syncs it, the tags' outlines reading its field
+    shown.sync(device, 0, atlas.axes[0], atlas.axes[1])
     const bytes = await draw('rgba8unorm', view.width, view.height, 4, (p) => {
       if (!view.tagsOnly) {
         pass.draw(p, {
@@ -267,6 +280,8 @@ window.slice = {
           shown: view.tags.shown,
           colours: view.tags.colours,
           dpr: view.tags.dpr ?? 1,
+          boundary: view.tags.boundary ?? 0,
+          values: shown,
         })
       }
     })

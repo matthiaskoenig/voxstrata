@@ -281,29 +281,39 @@ workers, off the page's thread.
 A voxel store with tags (its image `tags/`: a bead run's `A_terminal`, `P_terminal` and
 `V_terminal`, a lobule's portal and central walls and its outer cut, named by its scene's tags,
 [Tags](methods/voxel/store.md#tags)) offers each tag in the **Lines** bar as a mesh's, a box with
-its swatch, all on at first. A tag is outlined where it changes, on each border between two voxels
-of the plane of which one carries it and the other not, in a mesh's outline: a line 2 CSS px wide in
-the tag's colour over a dark halo 4 CSS px wide (`tagStyles` of `src/gpu/style.ts`, the values both
-viewers read), centred on the border, antialiased (it keeps its width as the view pans, at every
-phase of the pixels), round where borders meet, and on the grid's side, past which nothing is drawn,
-wholly inside it. The colours and names are those of a mesh's tags (`portal_wall` the portal veins'
-salmon, shown as `portal wall`; a tag of another name takes the colour its name asks for, whatever
-the other tags), so that a finite element and a voxel run of one scene outline their tags alike. The
-outlines lie on the 2D slice (over the voxels' edges) and on the cutaway's faces (over a lumen's
-grey, at the face's depth); in the volume and iso views the boxes are disabled and say why. They are
-drawn from the tags image's level the view draws, or a coarser one where its voxels are less than
-half the outline's reach across (2.25 device px at 1 device px per CSS px), so that at coarse
-levels, whose voxels carry every tag of their block, they thicken with it. Two voxels are compared
-at one level: where one is held only at a coarser level (still to come, or left out by the GPU
-budget), the other is taken at that level too. A tag is a set of voxels, not a surface: its outline
-is the border of the set, and a set one voxel thick, as the outer cut (the layer of tissue voxels on
-the cut), shows two lines one voxel apart, its inner side too, where the finite elements draw the
-cut's facets alone; zoomed out until a voxel is about the halo's width across, the two read as one
-line. The tag legend under the colour legends lists the tags outlined. A store without tags (a run
-of the trees) has none in the bar; in the 3D view its filters are its vessel trees, which the legend
-lists in their stead, those shown with their swatches, where the vessels drawn take their trees'
-colours (by tree, or a piece without a lumen value) and are drawn at all. The tags image's bricks,
-of `uint8` or `uint16`, are read and made float32 by the bricks' workers, as the lumen values.
+its swatch, all on at first. A tag is outlined in a mesh's outline: a line 2 CSS px wide in the
+tag's colour over a dark halo 4 CSS px wide (`tagStyles` of `src/gpu/style.ts`, the values both
+viewers read), centred on a border between two voxels of the plane, antialiased (it keeps its width
+as the view pans, at every phase of the pixels), round where borders meet, and on the grid's side,
+past which nothing is drawn, wholly inside it. Where it is drawn follows the tag's kind, which the
+store gives (`tag_kinds`). A region tag (a bead) is outlined on the border of its set, where a voxel
+carries it and its neighbour does not. A boundary tag (a lobule's walls and outer cut) is outlined
+where the finite elements draw it, on the boundary of the field: where the tag changes and the
+panel's image ends, one of the two voxels holding a value and the other none (or past the grid's
+side). So the outer cut, a layer of tissue voxels one voxel thick, is one line on the side where the
+tissue ends, not two, and a portal vein cut by the lobule's border is outlined only where it meets
+the tissue, as the finite elements' walls are. A panel of an image with values in the veins (none
+ends there) draws no walls. The colours and names are those of a mesh's tags (`portal_wall` the
+portal veins' salmon, shown as `portal wall`); a tag of another name takes the colour its name asks
+for, unless another such tag before it by name asks for the same, when it takes the next free one,
+so that a finite element and a voxel run of one scene outline their tags alike unless one of them
+has such a pair. The outlines lie on the 2D slice (over the voxels' edges) and on the cutaway's
+faces (over a lumen's grey, at the face's depth); in the volume and iso views the boxes are disabled
+and say why. Two voxels are compared at one level: where one is held only at a coarser level (still
+to come, or left out by the GPU budget), the other is taken at that level too. The outlines are
+drawn from the level the slice draws where its voxels are at least 1.25 device px across (half the
+outline's reach, its halo's half and a px, times the device px per CSS px), so that the borders a
+pixel's outline comes from lie among the 5 x 5 voxels about it. Zoomed out, the slice draws voxels
+of 0.5 to 1 px (a level coarser where a finer one is smaller), and the outlines come from the next
+level whose voxels are at least that wide: an outline there follows that level's voxels (the OR of
+their blocks), up to one of them (at most 2.5 px) off the finer border; drawing it from the slice's
+level would take a window of up to 11 x 11 voxels about each pixel, five times the reads, for every
+pixel of every panel. The tag legend under the colour legends lists the tags outlined. A store
+without tags (a run of the trees) has none in the bar; in the 3D view its filters are its vessel
+trees, which the legend lists in their stead, those shown with their swatches, where the vessels
+drawn take their trees' colours (by tree, or a piece without a lumen value) and are drawn at all.
+The tags image's bricks, of `uint8` or `uint16`, are read and made float32 by the bricks' workers,
+as the lumen values.
 
 [The voxel viewer](viewer/voxel/index.html) (`viewer/voxel/`, its page `viewer/voxel.html`, the
 element `<voxstrata-voxel-viewer>`) shows the `result/5` stores of the voxel engine

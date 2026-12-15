@@ -38,6 +38,13 @@ export interface VoxelLevel {
   ranges: ([number, number] | null)[]
 }
 
+/**
+ * What the voxels of a tag are (`voxstrata.tag_kinds`): the voxels on one side of a boundary of
+ * the field (a lobule's walls, the voxels of its veins, and its outer cut, the layer of tissue on
+ * the cut), the boundary lying where the field ends; or a region of voxels (a bead).
+ */
+export type TagKind = 'boundary' | 'region'
+
 /** A field (`fields/<name>`, over time) or a property (`properties/<name>`, fixed). */
 export interface VoxelImage {
   name: string
@@ -63,10 +70,12 @@ export interface VoxelMeta {
   trees?: string[]
   /**
    * The tags of its voxels, where it has them (a bead or lobule run's): their names (the root's
-   * `voxstrata.tags`, bit k of a voxel is `names[k]`) and the image `tags/` of the bits, read as a
-   * property's (`TAGS_IMAGE` by `imageOf`; its chunks of uint8 or uint16 as float32).
+   * `voxstrata.tags`, bit k of a voxel is `names[k]`), the kind of each (`voxstrata.tag_kinds`:
+   * a boundary of the field, outlined where the field ends, or a region of voxels, outlined on
+   * its set's border) and the image `tags/` of the bits, read as a property's (`TAGS_IMAGE` by
+   * `imageOf`; its chunks of uint8 or uint16 as float32).
    */
-  tags?: { names: string[]; image: VoxelImage }
+  tags?: { names: string[]; kinds: TagKind[]; image: VoxelImage }
   /**
    * The record of the run, its sections as written; a section of a shape other than its contract's
    * is left out, the others kept. Undefined where the store has none.
@@ -298,6 +307,8 @@ export function rootMeta(
   mriLevel: number | null
   /** The names of the tags (`voxstrata.tags`), none where it has none. */
   tags: string[]
+  /** The kind of each tag (`voxstrata.tag_kinds`), in their order. */
+  tagKinds: TagKind[]
   provenance: Partial<Provenance> | undefined
 } {
   const before = preVoxstrataContract(attrs)
@@ -333,15 +344,31 @@ export function rootMeta(
     throw error('the root attribute voxstrata.times is not a list of numbers')
   }
   const mri = s.mri_level
+  const tags = s.tags === undefined ? [] : names('tags')
   return {
     grid: { minUm, voxelUm, dims },
     times,
     fields: names('fields'),
     properties: names('properties'),
     mriLevel: typeof mri === 'number' ? mri : null,
-    tags: s.tags === undefined ? [] : names('tags'),
+    tags,
+    tagKinds: tagKindsOf(s.tag_kinds, tags.length, error),
     provenance: provenanceOf(s.provenance),
   }
+}
+
+/** The kinds of the store's `count` tags (`voxstrata.tag_kinds`): one each, else refused. */
+function tagKindsOf(v: unknown, count: number, error: (message: string) => Error): TagKind[] {
+  const kinds = v === undefined ? [] : v
+  if (!Array.isArray(kinds) || !kinds.every((k) => k === 'boundary' || k === 'region')) {
+    throw error('the root attribute voxstrata.tag_kinds is not a list of boundary and region')
+  }
+  if (kinds.length !== count) {
+    throw error(
+      `the root attribute voxstrata.tag_kinds: ${String(kinds.length)} kinds for ${String(count)} tags, a kind each`,
+    )
+  }
+  return kinds as TagKind[]
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {

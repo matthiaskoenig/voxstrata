@@ -366,6 +366,11 @@ const voxelTags = ref([...voxelTagNames])
 const voxelTagColours = voxelTagNames.map(
   (name) => [...tagColour(name, voxelTagNames)] as [number, number, number],
 )
+/** The voxel store's tags which are boundaries of the field, a bit each: outlined where it ends. */
+const voxelTagBoundary = (voxelSource?.meta.tags?.kinds ?? []).reduce(
+  (mask, kind, k) => (kind === 'boundary' ? mask | (1 << k) : mask),
+  0,
+)
 if (box) {
   // what is not a view, a mode, a clip, a side or a camera leaves the address as the view shows
   // it, and a note
@@ -685,7 +690,13 @@ function voxelLinesOf(p: PanelModel): VoxelLines {
   return {
     ...(edges.value ? { edges: true } : {}),
     ...(voxelTagMask.value !== 0
-      ? { tags: { shown: voxelTagMask.value, colours: voxelTagColours } }
+      ? {
+          tags: {
+            shown: voxelTagMask.value,
+            colours: voxelTagColours,
+            boundary: voxelTagBoundary,
+          },
+        }
       : {}),
     ...(pressureShown && plines.value && voxelPressure ? { pressure: voxelPressure.levels } : {}),
     ...(flowOn
