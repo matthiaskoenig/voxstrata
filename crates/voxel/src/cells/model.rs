@@ -254,6 +254,8 @@ pub struct CellModel {
     /// The values of the study's parameters, in the order of `cells.parameters`: the mapped ones
     /// take a value per voxel ([`CellModel::mapped_at`]).
     pub parameters: Vec<CellParameterValue>,
+    /// Independent SBML inputs set synchronously from stored occupancy states.
+    pub neighborhood_inputs: usize,
     /// Seconds per time unit of the model.
     pub time_unit_s: f64,
     /// The relative tolerance of the integration.
@@ -503,7 +505,7 @@ impl CellModel {
         fields: &[FieldSpec],
         study_dir: &Path,
     ) -> Result<CellModel, VoxelError> {
-        Self::load_with_outputs(spec, fields, study_dir, &[])
+        Self::load_with_outputs(spec, fields, study_dir, &[], &[])
     }
 
     pub(crate) fn load_with_outputs(
@@ -511,6 +513,7 @@ impl CellModel {
         fields: &[FieldSpec],
         study_dir: &Path,
         outputs: &[String],
+        neighborhoods: &[contracts::Neighborhood],
     ) -> Result<CellModel, VoxelError> {
         let path = study_dir.join(&spec.model);
         let sbml = std::fs::read_to_string(&path)
@@ -525,7 +528,34 @@ impl CellModel {
         let mut ir = sbmlsim_ir::build(&document).map_err(|e| refused(e.to_string()))?;
         check_study_parameters(&ir, &spec.parameters)?;
         with_study_values(&mut ir, &spec.parameters, &parameters);
-        starts_read_no_mapped(&ir, &spec.parameters, &parameters)?;
+        let neighborhood_ids: Vec<_> = neighborhoods.iter().flat_map(|n| n.targets()).collect();
+        for n in neighborhoods {
+            let dimensionless = |id: &str| {
+                info.parameters
+                    .get(id)
+                    .is_some_and(|p| p.units.as_deref() == Some("dimensionless"))
+            };
+            if !dimensionless(&n.occupancy) || !ir.rate_rules.contains(&n.occupancy) {
+                return Err(refused(format!(
+                    "voxel.neighborhoods: occupancy '{}' must be a dimensionless parameter \
+                     with a rate rule",
+                    n.occupancy
+                )));
+            }
+            for id in n.targets() {
+                let independent = matches!(ir.symbol(id), Some(symbol @ Symbol::Param(i))
+                    if ir.parameters[i as usize].settable
+                        && !ir.initial.iter().any(|a| a.target == symbol)
+                        && !ir.assignment_rules.iter().any(|a| a.target == symbol));
+                if !dimensionless(id) || !independent {
+                    return Err(refused(format!(
+                        "voxel.neighborhoods: target '{id}' must be an independent \
+                         dimensionless SBML parameter"
+                    )));
+                }
+            }
+        }
+        starts_read_no_mapped(&ir, &spec.parameters, &parameters, &neighborhood_ids)?;
         let (blood, cells) = (&spec.volumes.blood, &spec.volumes.cells);
         let bile = spec.volumes.bile.as_ref();
         let voxel = spec.volumes.voxel.as_ref().or_else(|| {
@@ -571,6 +601,7 @@ impl CellModel {
         let volumes: Vec<&String> = bound.into_iter().chain(&fixed_ids).collect();
         start_at_any_scale(&ir, &volumes, voxel)?;
         let point_parameters: Vec<String> = (volumes.iter().copied())
+            .chain(neighborhood_ids.iter().copied())
             .chain(spec.parameters.iter().map(|p| &p.id))
             .cloned()
             .collect();
@@ -689,7 +720,7 @@ impl CellModel {
             .iter()
             .map(|id| CellOutput::new(&ir, &source, &info, id))
             .collect::<Result<Vec<_>, _>>()?;
-        homogeneous(&ir, &volumes, &spec.parameters, &outputs)?;
+        homogeneous(&ir, &volumes, &point_parameters, &outputs)?;
         Ok(CellModel {
             stored: (0..states.len())
                 .filter(|&k| links.iter().all(|l| l.state != k))
@@ -705,6 +736,7 @@ impl CellModel {
             outputs,
             fixed,
             parameters,
+            neighborhood_inputs: neighborhood_ids.len(),
             time_unit_s: spec.time_unit_s,
             rtol: spec.rtol,
             atol: spec.atol,
@@ -763,13 +795,14 @@ impl CellModel {
     /// has it), then the whole voxel (one) and any voxel-relative inputs, then each fixed
     /// compartment its litres over the voxel's, `litres / (h^3
     /// LITRES_PER_UM3)` (so a compartment of a fixed size is that size in litres in every voxel);
-    /// then the study's parameters, a constant its number, a mapped one its value of `mapped`.
+    /// then the frozen neighbourhood inputs and the study's parameters, a constant its
+    /// number, a mapped one its value of `mapped`.
     /// The CUDA kernel computes the same values with the same operations, and reads the same
     /// mapped values.
     ///
     /// # Panics
     ///
-    /// Where `mapped` is not one value per mapped parameter.
+    /// Where `mapped` lacks the neighbourhood inputs followed by one value per mapped parameter.
     pub fn point<'a>(
         &'a self,
         shares: PhaseShares,
@@ -779,15 +812,17 @@ impl CellModel {
     ) -> impl Iterator<Item = f64> + 'a {
         assert_eq!(
             mapped.len(),
-            self.mapped_count(),
-            "a value per mapped parameter"
+            self.input_count(),
+            "a value per spatial input"
         );
         let phases = [shares.blood * tissue, shares.cells() * tissue];
         let bile = self.bile.then_some(shares.bile * tissue);
+        let (neighbors, mapped) = mapped.split_at(self.neighborhood_inputs);
         let mut mapped = mapped.iter();
         (phases.into_iter().chain(bile))
             .chain(self.relative.iter().copied())
             .chain((self.fixed.iter()).map(move |&litres| fixed_size(litres, volume_um3)))
+            .chain(neighbors.iter().copied())
             .chain(self.parameters.iter().map(move |p| match p {
                 CellParameterValue::Constant(value) => *value,
                 CellParameterValue::Mapped { .. } => *mapped.next().expect("a mapped value"),
@@ -799,6 +834,11 @@ impl CellModel {
     pub fn parameter_ids(&self) -> &[String] {
         let ids = &self.source.parameter_ids;
         &ids[ids.len() - self.parameters.len()..]
+    }
+
+    /// Values supplied per cell to `point` at a synchronized step.
+    pub(super) fn input_count(&self) -> usize {
+        self.neighborhood_inputs + self.mapped_count()
     }
 
     /// The number of the study's parameters which take a value per voxel
@@ -1232,9 +1272,15 @@ fn starts_read_no_mapped(
     ir: &Model,
     parameters: &[CellParameter],
     values: &[CellParameterValue],
+    neighbors: &[&String],
 ) -> Result<(), VoxelError> {
     let mut params = vec![false; ir.parameters.len()];
     let mut states = vec![false; ir.states.len()];
+    for id in neighbors {
+        if let Some(Symbol::Param(i)) = ir.symbol(id) {
+            params[i as usize] = true;
+        }
+    }
     for (p, value) in parameters.iter().zip(values) {
         if let (true, Some(Symbol::Param(i))) = (value.is_mapped(), ir.symbol(&p.id)) {
             params[i as usize] = true;
@@ -1264,7 +1310,7 @@ fn starts_read_no_mapped(
             continue;
         }
         return Err(refused(format!(
-            "the start of '{}' reads '{}', which a cell parameter's table over a map sets per \
+            "the start of '{}' reads '{}', which the spatial cell inputs set per \
              voxel: the voxel engine starts every voxel from one start, so a start may not read \
              such a parameter",
             ir.entity(target).id,
@@ -1442,7 +1488,7 @@ const DEGREE_TOLERANCE: f64 = 1e-9;
 fn homogeneous(
     ir: &Model,
     volumes: &[&String],
-    parameters: &[CellParameter],
+    parameters: &[String],
     outputs: &[CellOutput],
 ) -> Result<(), VoxelError> {
     let mut degrees: Vec<Option<Result<Degree, String>>> = vec![None; ir.parameters.len()];
@@ -1451,7 +1497,7 @@ fn homogeneous(
         let target = Symbol::Param(i as u32);
         let changed = (ir.assignment_rules.iter()).any(|r| r.target == target)
             || (ir.initial.iter()).any(|a| a.target == target)
-            || parameters.iter().any(|q| q.id == p.id);
+            || parameters.contains(&p.id);
         if p.default == 0.0 && !changed {
             degrees[i] = Some(Ok(Degree::Zero));
         }

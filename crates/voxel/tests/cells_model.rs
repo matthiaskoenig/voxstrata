@@ -1249,8 +1249,8 @@ fn a_start_which_reads_a_zonated_parameter_is_refused() {
         let (start, reads) = read;
         assert!(
             message.contains(&format!(
-                "the start of '{start}' reads '{reads}', which a cell parameter's table over a map \
-                 sets per voxel: the voxel engine starts every voxel from one start"
+                "the start of '{start}' reads '{reads}', which the spatial cell inputs \
+                 set per voxel: the voxel engine starts every voxel from one start"
             )),
             "{name}: {message}"
         );

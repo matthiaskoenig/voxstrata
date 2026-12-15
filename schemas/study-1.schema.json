@@ -60,6 +60,32 @@
       },
       "type": "object"
     },
+    "BlockedFace": {
+      "additionalProperties": false,
+      "description": "A face shared by two voxels of an avascular grid.",
+      "properties": {
+        "axis": {
+          "$ref": "#/$defs/FaceAxis",
+          "description": "Positive axis from that voxel to the other."
+        },
+        "voxel": {
+          "description": "Zero-based x, y, z indices of the voxel on the lower side.",
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        }
+      },
+      "required": [
+        "voxel",
+        "axis"
+      ],
+      "type": "object"
+    },
     "BoundarySpec": {
       "additionalProperties": false,
       "description": "Boundary condition on one mesh tag, serialized as\n`{\"tag\": \"...\", \"dirichlet\": 0.1}` or `{\"tag\": \"...\", \"flux\": 1.0}`.",
@@ -340,6 +366,15 @@
         "g0"
       ],
       "type": "object"
+    },
+    "FaceAxis": {
+      "description": "The normal of a positive grid face.",
+      "enum": [
+        "x",
+        "y",
+        "z"
+      ],
+      "type": "string"
     },
     "FieldSpec": {
       "additionalProperties": false,
@@ -769,6 +804,67 @@
         }
       },
       "type": "object"
+    },
+    "Neighborhood": {
+      "additionalProperties": false,
+      "description": "A read-only local signal. An occupancy is a physical fraction of a fixed\nreference volume. It never declares a new material or storage volume.",
+      "properties": {
+        "blocked_faces": {
+          "description": "Contacts excluded in both directions for face_contact only.",
+          "items": {
+            "$ref": "#/$defs/BlockedFace"
+          },
+          "type": "array"
+        },
+        "occupancy": {
+          "description": "Dimensionless SBML occupancy state in [0, 1], governed by a rate rule.",
+          "type": "string"
+        },
+        "operator": {
+          "$ref": "#/$defs/NeighborhoodOperator"
+        },
+        "radius_um": {
+          "description": "Centre-to-centre distance limit for radius_mean only, in um.",
+          "exclusiveMinimum": 0,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "support_target": {
+          "description": "Optional input receiving the share of the full stencil that has support.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "description": "Independent dimensionless SBML input receiving the mean over supported neighbours.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "occupancy",
+        "target",
+        "operator"
+      ],
+      "type": "object"
+    },
+    "NeighborhoodOperator": {
+      "description": "Neighbourhoods exclude the focal voxel and all positions outside the box.",
+      "oneOf": [
+        {
+          "const": "face_contact",
+          "description": "Mean weighted by open area of the six touching faces.",
+          "type": "string"
+        },
+        {
+          "const": "radius_mean",
+          "description": "Mean weighted by physical volume of voxel centres within radius_um.",
+          "type": "string"
+        }
+      ]
     },
     "Perfusion": {
       "additionalProperties": false,
@@ -1301,6 +1397,13 @@
             }
           ],
           "description": "The MRI protocol: the signal image of the run and its curves per region. Absent: none."
+        },
+        "neighborhoods": {
+          "description": "Read-only signals evaluated between synchronized cell steps on an avascular grid.",
+          "items": {
+            "$ref": "#/$defs/Neighborhood"
+          },
+          "type": "array"
         },
         "precision": {
           "$ref": "#/$defs/Precision",

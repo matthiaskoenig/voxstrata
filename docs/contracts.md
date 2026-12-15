@@ -472,6 +472,7 @@ The options of the engine, `voxel`, all optional:
 | `fluxes` | optional list of distinct field ids for avascular tissue. Writes `flux.<id>.x`, `flux.<id>.y` and `flux.<id>.z` at each output time in mM um/s |
 | `cell_outputs` | optional list of distinct dimensionless assignment-rule parameters to write as images on the CPU. See [Voxel volumes and outputs](#voxel-volumes-and-outputs) |
 | `initial_states` | optional list of spherical starts for dimensionless SBML states, one per id. See [Spatial cell starts](#spatial-cell-starts) |
+| `neighborhoods` | optional [neighborhood inputs](#neighborhood-inputs) from occupancy states on an avascular CPU grid |
 | `inflow` | the inflow concentration of a field at an inflow tag over time, `[{"tag", "field", "points"}]`: at most one table per tag and field, the field one of the study's, `points` `[time s, concentration mM]` pairs, at least one, the times finite, >= 0 and strictly increasing, the concentrations finite and >= 0; piecewise linear between the points, constant before the first and after the last. Without a table the field's constant `dirichlet` boundary on the tag gives it |
 | `images` | the images of the result written at each output time and the level each is written from, `[{"images", "times", "level"}]`: `images` a list of at least one of the run's images (a field id, `mri` where `mri` is given, `ct` where `ct` is, `cells.<state>` with `cells`, the state one the cells store; absent, every image), `times` at least one output time, each one of `time.outputs`, strictly increasing (absent, every output time), `level` the finest level written (default 0, at most the coarsest level of the grid). Image `i` at output time `t` is written from the least `level` of the entries that hold both to the coarsest level; no entry holds them, it is not written at `t` (NaN, its ranges `null`). `mri` and `ct` from at most `mri.level`. Empty (default): every image at every output time from level 0 |
 | `curve_dt` | the step in s of the time courses of the totals (amounts, inflow, outflow), finite and > 0, default 1 and with `cells` their `split_step`, giving at most a million curve times over `time.end` (the end among them; the error names the least step); with `cells` a whole multiple of `cells.split_step` (to 1e-9 relative), else curve times would cut the split steps and the cells run more often; the transport stops at each, the step before it shortened to it |
@@ -580,6 +581,40 @@ finite and the radius positive.
 
 Spatial starts and avascular scenes require the CPU. The default `--device auto` selects
 the CPU for either, and an explicit `--device cuda` is refused.
+
+### Neighborhood inputs
+
+Use `voxel.neighborhoods` to feed other voxels' occupancy into a local SBML model.
+The following example assumes a model with a fraction `f` and three input parameters,
+and a grid with at least two voxels along x.
+
+```json
+{
+  "neighborhoods": [
+    {"occupancy": "f", "target": "adjacent", "support_target": "available",
+     "operator": "face_contact", "blocked_faces": [{"voxel": [0, 0, 0], "axis": "x"}]},
+    {"occupancy": "f", "target": "nearby", "operator": "radius_mean", "radius_um": 200}
+  ]
+}
+```
+
+- `occupancy` names a stored rate-rule parameter with values in [0, 1]. Each
+  `target` and optional `support_target` names a distinct independent parameter,
+  absent from `cells.parameters`. All declare `units="dimensionless"`. An initial
+  assignment may neither set nor depend on these inputs, even via assignment rules.
+- `face_contact` averages over open shared faces. Optional `blocked_faces` lists
+  distinct interior faces by the lower voxel's zero-based x, y, z indices and the
+  positive axis (`x`, `y`, `z`). Each blocks contact in both directions for this
+  operator only. Transport is unchanged.
+- `radius_mean` averages over all other voxel centres within the inclusive
+  `radius_um` (positive and less than 128 voxel widths). It uses Euclidean
+  distance and rejects nonempty `blocked_faces`.
+- Outside the box there is no support. The mean uses only available neighbours.
+  The support input gives the fraction of the full stencil available. Both inputs
+  are zero when there is no support.
+
+See [Neighborhood inputs](methods/voxel/cells.md#neighborhood-inputs) for the
+update order, physical weights, and occupancy semantics.
 
 ### Lobules on the voxel engine
 

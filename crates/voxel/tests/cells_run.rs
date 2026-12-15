@@ -789,6 +789,14 @@ fn a_field_linked_in_no_law_balances_with_the_cells_exchange() {
     assert!(worst > 0.0, "a residual computed, not one of nothing");
 }
 
+// Two concurrent invocations must never clear each other's result stores.
+fn avascular_dir(name: &str) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(name)
+        .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
+        .unwrap()
+}
+
 /// A dimensionless rate-rule parameter decays in every voxel. The sphere includes the six
 /// face neighbours of the centre but excludes the edge and corner neighbours.
 fn avascular_study(dir: &Path) -> Value {
@@ -859,9 +867,10 @@ fn avascular_study(dir: &Path) -> Value {
 
 #[test]
 fn avascular_profiles_and_diffusion_use_all_tissue_voxels() {
-    let dir = dir("avascular");
+    let scratch = avascular_dir("avascular");
+    let dir = scratch.path();
     let path = dir.join("study.json");
-    let study = avascular_study(&dir);
+    let study = avascular_study(dir);
     std::fs::write(&path, study.to_string()).unwrap();
     let out = dir.join("run");
     let mut previous = None;
@@ -930,8 +939,9 @@ fn avascular_profiles_and_diffusion_use_all_tissue_voxels() {
 
 #[test]
 fn avascular_bath_is_half_a_cell_from_each_exterior_centre() {
-    let dir = dir("avascular-bath");
-    let mut study = avascular_study(&dir);
+    let scratch = avascular_dir("avascular-bath");
+    let dir = scratch.path();
+    let mut study = avascular_study(dir);
     let scene = json!({
         "version":"scene/1", "dimension":3,"units":{"length":"um"},
         "mesh":{"format":"avascular","bounds_um":[[0,0,0],[1,1,1]],"voxel_um":1}
@@ -950,8 +960,9 @@ fn avascular_bath_is_half_a_cell_from_each_exterior_centre() {
 
 #[test]
 fn avascular_bad_inputs_are_refused_before_the_run() {
-    let dir = dir("avascular-errors");
-    let study = avascular_study(&dir);
+    let scratch = avascular_dir("avascular-errors");
+    let dir = scratch.path();
+    let study = avascular_study(dir);
     let path = dir.join("study.json");
     std::fs::write(&path, study.to_string()).unwrap();
     let err = run(
@@ -1005,4 +1016,157 @@ fn avascular_bad_inputs_are_refused_before_the_run() {
         .to_string();
         assert!(err.contains(reason), "{key}: {err}");
     }
+}
+
+fn neighborhood_study(dir: &Path) -> Value {
+    let mut study = avascular_study(dir);
+    // Two contacting voxels. During one frozen step, f' = adjacent - f.
+    std::fs::write(
+        dir.join("model.xml"),
+        include_str!("common/neighborhood.xml"),
+    )
+    .unwrap();
+    let scene = json!({
+        "version":"scene/1", "dimension":3,"units":{"length":"um"},
+        "mesh":{"format":"avascular","bounds_um":[[0,0,0],[4,2,2]],"voxel_um":2}
+    });
+    std::fs::write(dir.join("scene.json"), scene.to_string()).unwrap();
+    study["voxel"] = json!({
+        "initial_states":[{"id":"f","center_um":[1,1,1],"radius_um":0.1,"inside":1,"outside":0}],
+        "neighborhoods":[{"occupancy":"f","target":"adjacent","support_target":"available",
+            "operator":"face_contact"}],
+        "cell_outputs":["signal","support","fraction"]
+    });
+    study
+}
+
+#[test]
+fn avascular_neighborhoods_freeze_synchronized_inputs() {
+    let scratch = avascular_dir("neighborhoods");
+    let dir = scratch.path();
+    let mut study = neighborhood_study(dir);
+    let path = dir.join("study.json");
+    let out = dir.join("run");
+    let simulate = |study: &Value, threads| {
+        std::fs::write(&path, study.to_string()).unwrap();
+        run(
+            &path,
+            &out,
+            &RunOptions::new(DeviceChoice::Cpu, Some(threads)),
+        )
+        .unwrap();
+        assert!(worst_residual(&out) < 1e-12);
+        images(&out)
+            .into_iter()
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let fields = simulate(&study, 1);
+    assert_eq!(fields, simulate(&study, 3));
+    let a = (-1.0_f32).exp();
+    let b = 1.0 - a;
+    for (i, expected) in [1.0, 0.0, a, b, a * a + b * b, 2.0 * a * b]
+        .into_iter()
+        .enumerate()
+    {
+        assert!((fields["cells.f"][i] - expected).abs() < 2e-6);
+        assert_eq!(fields["cells.signal"][i ^ 1], fields["cells.f"][i]);
+        assert_eq!(fields["cells.support"][i], 1.0 / 6.0);
+        assert!((fields["cells.fraction"][i] - 0.8 * expected).abs() < 2e-6);
+    }
+    // The simultaneous (unfrozen) pair has f0+f1 = 1 and f0-f1 = exp(-2t).
+    // Only the split step varies. At the same t = 1, each halving should
+    // approximately halve the error of the explicit neighbour lag.
+    let mut refined = study.clone();
+    refined["time"]["dt"] = json!(1.0 / 64.0);
+    let exact = 0.5 * (1.0 + (-2.0_f64).exp());
+    let errors = [4, 8, 16, 32].map(|steps| {
+        refined["cells"]["split_step"] = json!(1.0 / f64::from(steps));
+        let result = simulate(&refined, 1);
+        let pair = &result["cells.f"][2..4];
+        assert!((pair[0] + pair[1] - 1.0).abs() < 2e-6);
+        (f64::from(pair[0]) - exact).abs()
+    });
+    for pair in errors.windows(2) {
+        assert!((1.9..2.2).contains(&(pair[0] / pair[1])), "{errors:?}");
+    }
+    assert!(errors[3] < 0.0022);
+    let mut radial = study.clone();
+    radial["voxel"]["neighborhoods"][0]["operator"] = json!("radius_mean");
+    radial["voxel"]["neighborhoods"][0]["radius_um"] = json!(2);
+    assert_eq!(fields, simulate(&radial, 1));
+    study["voxel"]["neighborhoods"][0]["blocked_faces"] = json!([{"voxel":[0,0,0],"axis":"x"}]);
+    let isolated = simulate(&study, 1);
+    assert_eq!(isolated["cells.signal"], [0.0; 6]);
+    assert_eq!(isolated["cells.support"], [0.0; 6]);
+    assert_eq!(isolated["cells.f"][3], 0.0);
+    assert_eq!(isolated["ged"], fields["ged"]);
+    radial["voxel"]["neighborhoods"][0]["radius_um"] = json!(1);
+    assert_eq!(isolated, simulate(&radial, 1));
+}
+
+#[test]
+fn avascular_neighborhoods_refuse_invalid_signals() {
+    let scratch = avascular_dir("neighborhood-errors");
+    let dir = scratch.path();
+    let study = neighborhood_study(dir);
+    let path = dir.join("study.json");
+    let refuse = |bad: &Value, reason: &str| {
+        std::fs::write(&path, bad.to_string()).unwrap();
+        let err = run(
+            &path,
+            &dir.join("run"),
+            &RunOptions::new(DeviceChoice::Cpu, Some(1)),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains(reason), "{reason}: {err}");
+    };
+    let face = json!({"voxel":[0,0,0],"axis":"x"});
+    for (key, value, reason) in [
+        ("occupancy", json!("fraction"), "rate rule"),
+        ("occupancy", json!("S"), "rate rule"),
+        ("posterior", json!("f"), "unknown field"),
+        ("volume", json!("Vc"), "unknown field"),
+        ("target", json!("signal"), "independent"),
+        ("target", json!("f"), "independent"),
+        ("target", json!("unknown"), "independent"),
+        ("target", json!("phi"), "distinct from cells.parameters"),
+        ("target", json!("available"), "unique input"),
+        ("operator", json!("radius_mean"), "requires finite"),
+        ("radius_um", json!(2), "takes no radius"),
+        (
+            "blocked_faces",
+            json!([face, face]),
+            "distinct interior faces",
+        ),
+        (
+            "blocked_faces",
+            json!([{"voxel":[1,0,0],"axis":"x"}]),
+            "distinct interior faces",
+        ),
+    ] {
+        let mut bad = study.clone();
+        bad["voxel"]["neighborhoods"][0][key] = value;
+        refuse(&bad, reason);
+    }
+    let mut bad = study.clone();
+    bad["voxel"]["initial_states"][0]["inside"] = json!(1.1);
+    refuse(&bad, "must be in [0, 1]");
+    let mut bad = study.clone();
+    bad["voxel"]["neighborhoods"][0]["operator"] = json!("radius_mean");
+    bad["voxel"]["neighborhoods"][0]["radius_um"] = json!(256);
+    refuse(&bad, "less than 128 voxel widths");
+    bad["voxel"]["neighborhoods"][0]["radius_um"] = json!(2);
+    bad["voxel"]["neighborhoods"][0]["blocked_faces"] = json!([face]);
+    refuse(&bad, "cannot use blocked_faces");
+    let path = dir.join("model.xml");
+    let model = std::fs::read_to_string(&path).unwrap().replace(
+        "<listOfInitialAssignments>",
+        r#"<listOfInitialAssignments>
+    <initialAssignment symbol="f"><math xmlns="http://www.w3.org/1998/Math/MathML">
+        <ci>signal</ci>
+    </math></initialAssignment>"#,
+    );
+    std::fs::write(path, model).unwrap();
+    refuse(&study, "the start of 'f' reads");
 }

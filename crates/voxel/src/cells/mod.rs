@@ -28,6 +28,7 @@ pub mod coupling;
 mod cpu;
 mod gpu;
 pub mod model;
+mod neighborhood;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};

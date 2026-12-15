@@ -2572,6 +2572,7 @@ dependencies = [
  "sbmlsim-sbml",
  "serde_json",
  "sha2",
+ "tempfile",
  "thiserror",
  "vessels",
  "zarrs",

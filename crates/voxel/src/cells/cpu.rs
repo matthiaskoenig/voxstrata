@@ -9,6 +9,7 @@ use rayon::ThreadPool;
 use rayon::prelude::*;
 
 use super::coupling::{CellScratch, CellState, HostIntegrator, LinkState, Voxel, couple};
+use super::neighborhood::NeighborhoodPlan;
 use super::{
     CellAmounts, CellInitial, CellModel, CellStats, EachState, PhaseShares, failure, size,
 };
@@ -43,8 +44,8 @@ pub struct CpuCells {
     voxels: Vec<u64>,
     /// Per cell its step and then its stored states, a cell after the other.
     cells: Vec<f64>,
-    /// Per cell the values of the mapped parameters ([`CellModel::mapped_at`] of its voxel's
-    /// map), a cell after the other; empty for a model without mapped parameters.
+    neighborhoods: Vec<NeighborhoodPlan>,
+    /// Per cell the frozen spatial inputs, empty for a model without spatial parameters.
     mapped: Vec<f64>,
     /// The links in no law ([`super::CellLink::law`]), by their places among the model's links:
     /// the fields whose exchange with the cells the cells book.
@@ -85,7 +86,7 @@ impl CpuCells {
         let output = &model.outputs[index];
         let plan = self.plan();
         let volume = plan.grid.voxel_volume_um3();
-        let mapped = model.mapped_count();
+        let mapped = model.input_count();
         self.pool.install(|| {
             plan.voxel_cell
                 .par_iter()
@@ -135,6 +136,67 @@ impl CpuCells {
                     },
                 )
                 .collect()
+        })
+    }
+
+    /// Resolve the operators and freeze the first input after spatial initialization.
+    pub(crate) fn set_neighborhoods(
+        &mut self,
+        inputs: &[contracts::Neighborhood],
+    ) -> Result<(), VoxelError> {
+        if inputs.is_empty() {
+            return Ok(());
+        }
+        let grid = self.plan().grid;
+        // Avascular cells fill the box, one per voxel in grid order.
+        if self.model.mapped_count() != 0
+            || self.voxels.len() != grid.len()
+            || self.voxels.iter().enumerate().any(|(i, &v)| i as u64 != v)
+        {
+            return Err(super::invalid(
+                "voxel.neighborhoods requires a full avascular grid".into(),
+            ));
+        }
+        self.neighborhoods = inputs
+            .iter()
+            .map(|n| NeighborhoodPlan::new(n, &self.model, grid))
+            .collect::<Result<_, _>>()?;
+        let len = grid
+            .len()
+            .checked_mul(self.model.neighborhood_inputs)
+            .ok_or_else(|| super::invalid("voxel.neighborhoods input count overflow".into()))?;
+        self.mapped.try_reserve_exact(len).map_err(|e| {
+            super::invalid(format!(
+                "voxel.neighborhoods cannot allocate {len} inputs: {e}"
+            ))
+        })?;
+        self.mapped.resize(len, 0.0);
+        self.refresh_neighborhoods()
+    }
+
+    /// No worker sees a partially updated neighbour. All states have reached the same
+    /// split time before this pass, which writes only the next frozen input buffer.
+    fn refresh_neighborhoods(&mut self) -> Result<(), VoxelError> {
+        if self.neighborhoods.is_empty() {
+            return Ok(());
+        }
+        let grid = self.plan().grid;
+        let width = self.model.stored.len() + 1;
+        let states = &self.cells;
+        let plans = &self.neighborhoods;
+        let inputs = &mut self.mapped;
+        self.pool.install(|| {
+            inputs
+                .par_chunks_mut(self.model.neighborhood_inputs)
+                .enumerate()
+                .try_for_each(|(v, row)| {
+                    let xyz = grid.ijk(v);
+                    let mut at = 0;
+                    for p in plans {
+                        at += p.evaluate(grid, xyz, states, width, &mut row[at..])?;
+                    }
+                    Ok(())
+                })
         })
     }
 
@@ -245,6 +307,7 @@ impl CpuCells {
             voxels,
             cells,
             mapped,
+            neighborhoods: Vec::new(),
             stats: CellStats::default(),
         })
     }
@@ -290,7 +353,7 @@ impl CpuCells {
             &self.voxels,
             self.shares,
         );
-        let (mapped, per_cell) = (&self.mapped, model.mapped_count());
+        let (mapped, per_cell) = (&self.mapped, model.input_count());
         let plan = &plans[0];
         // The storage of a cell in a field of each phase, from the plan and the porosity of a
         // linked field of the phase.
@@ -402,7 +465,7 @@ impl CpuCells {
             stats.rejected += block.rejected;
             stats.projection = stats.projection.max(block.projection);
         }
-        Ok(())
+        self.refresh_neighborhoods()
     }
 
     /// The cell model.

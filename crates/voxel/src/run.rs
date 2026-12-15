@@ -376,6 +376,7 @@ fn run_solving_to(
             &study.fields,
             study_dir,
             &options.cell_outputs,
+            &options.neighborhoods,
         )?)),
         None => None,
     };
@@ -1071,6 +1072,7 @@ fn run_solving_to(
                 )?;
                 if let Cells::Cpu(cpu) = &mut cells {
                     cpu.initialize(&profiles);
+                    cpu.set_neighborhoods(&options.neighborhoods)?;
                 }
                 let setup = generated + building.elapsed().as_secs_f64();
                 Some(CellRun::new(

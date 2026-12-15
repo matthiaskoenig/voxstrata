@@ -324,6 +324,120 @@ coupled law, its blood's amount in fixed point and the law's states in the cells
 2.3e-16 of itself: the blood's share is the rest of the total, so the pool closes to the rounding of
 double; with the blood taken from the integrator's own linked species instead, it moved 1.5e-6.
 
+## Neighborhood inputs
+
+On an avascular CPU grid, a [study](../../contracts.md#neighborhood-inputs) can
+pass local occupancy signals to the cell ODEs. The same SBML model runs in every
+voxel. Its rate equations decide how a signal affects local dynamics. Omitting
+`voxel.neighborhoods` leaves the original equations and inputs unchanged.
+
+For each voxel, let \(N\) be the complete stencil around its centre, excluding
+itself, and \(A\) the available part of that stencil inside the grid. For
+`face_contact`, \(N\) contains the six touching neighbours, each weighted by
+face area \(h^2\). Faces are fully open or fully blocked. Remove blocked contacts
+from \(A\). Partial areas and heterogeneous tissue masks are unsupported.
+For `radius_mean`, \(N\)
+contains all lattice centres at positive distance at most the physical radius,
+each weighted by voxel volume \(h^3\). This stencil has no barrier or path model.
+Its discrete support changes as whole shells of centres enter the sphere.
+
+For occupancy \(f_j\) the two inputs are
+
+\[
+  m = \frac{\sum_{j\in A} w_j f_j}{\sum_{j\in A} w_j},
+  \qquad s = \frac{\sum_{j\in A} w_j}{\sum_{j\in N} w_j}.
+\]
+
+If \(A\) is empty both values are zero, including when the radius is smaller
+than one voxel width. The equal weights cancel on this cubic grid. At an
+unblocked box corner with three neighbours of occupancy 0.6, the face mean
+is 0.6 and support is 0.5. A model needing the share of *all* faces exposed to
+that occupancy can use \(m s = 0.3\). It can distinguish empty neighbours
+from absent contacts using \(s\).
+
+**Schedule.** After SBML initialization and spatial starts, a parallel pass reads
+the immutable occupancy states and fills the input buffer before time-zero output.
+Each split step runs transport for half a step, integrates the cells for a full
+step with those inputs frozen, then refreshes the buffer after all reactions
+finish and before the second half of transport. Transport leaves the occupancy
+states unchanged. An assignment rule exposing an input therefore shows its
+refreshed value at each output. This explicit lag generally gives first-order
+neighbour coupling even with Strang splitting. Check convergence by reducing
+`cells.split_step`, keeping output times fixed.
+
+For a two-voxel check, let \(\dot f_0 = f_1 - f_0\) and
+\(\dot f_1 = f_0 - f_1\) with initial values \((1,0)\), in seconds with a unit
+rate constant. The simultaneous solution has \(f_0(t)=(1+\exp(-2t))/2\).
+A frozen step of duration \(\tau\) multiplies the difference by
+\(2\exp(-\tau)-1\). The integration test halves \(\tau\) from \(1/4\) to \(1/32\)
+s at fixed transport step \(1/64\) s. Each halving reduces the absolute error
+in \(f_0(1)\) by a factor between 1.9 and 2.2.
+
+**Interpretation.** Use a physical occupancy with one declared basis across
+neighbours. For example, a sensitive-cell fraction of tissue and a sensitive-cell
+fraction of the whole voxel have different denominators. Only stored rate-rule
+parameters can supply signals, which prevents feedback through a derived input.
+The engine checks bounds at synchronization times. The model author must verify
+the physical meaning of the source. Numeric bounds alone cannot distinguish
+a posterior stored in a rate state from physical occupancy. A posterior
+probability of tissue identity describes uncertainty. It cannot stand in for
+occupied volume. The adapter leaves
+occupancies intact, allocates no additional material volume and transports no
+mass. Any actual inter-voxel transfer needs a conservative transport law.
+
+**Cost.** The engine prepares one offset list per operator. For \(N_v\) voxels and
+\(K\) offsets it visits \(O(N_v K)\) positions per refresh, with six offsets for
+face contact. A physical radius covers more centres as the grid is refined.
+For a long-range signal carried by a diffusing mediator, consider solving a
+transport PDE for that mediator instead of increasing the direct stencil.
+
+### Measured cost on a uniform grid
+
+The toy SBML model in `crates/voxel/tests/common/neighborhood.xml` has
+\(\dot f = m - f\) with a unit rate constant per second. Every voxel starts
+at \(f=0.5\). The input \(m\) is either fixed at 0.5, the open face mean, or
+the mean within 4 µm (32 offsets). Each voxel has a 2 µm edge. Both means
+stay at 0.5 even at the boundary. All measured runs on each grid produced
+byte-identical field chunks and equal counts of accepted and rejected ODE
+steps. This comparison isolates the input calculation on a simple stationary
+cell state. It does not predict HCC performance.
+
+The CLI ran 32 one-second split steps with transport step 0.5 s, a diffusing
+extracellular field at porosity 0.2 with a constant bath, and Zarr snapshots
+at 0 and 32 s. Times in seconds are medians of three trials per case, rotating
+the order after one warm-up per case. Cell time includes the synchronized
+refresh after each reaction. Wall time includes CLI launch, setup, transport
+and output.
+
+| Grid | Input | Cell time (s) | Wall time (s) |
+| --- | --- | ---: | ---: |
+| 30³ | Fixed | 0.04520 | 0.65829 |
+| 30³ | Face contact | 0.05384 | 0.67485 |
+| 30³ | Radius | 0.05941 | 0.69124 |
+| 60³ | Fixed | 0.25705 | 1.72031 |
+| 60³ | Face contact | 0.30632 | 1.80634 |
+| 60³ | Radius | 0.34632 | 1.78803 |
+
+On this shared host, face contact added about 19% to cell time and the
+radius stencil added 31–35%. Wall times varied across trials. Small differences
+in wall time should be interpreted with that variation in mind.
+
+Measurements on 2026-12-15 used a shared Intel Core i7-12700 with four
+threads pinned to four physical cores (logical CPUs 0, 2, 4, 6), double
+precision and a dirty release build from base `23ecb859` with the neighborhood
+changes. The executable SHA-256 was
+`3ae0f9b882d564432ae2b8405e2a31f1325620ebe4d3341803dd638daca9dfbf`.
+The raw rows in `scripts/bench/neighborhood.csv` include warm-ups (`i=0`),
+cell time (`cells`) and wall time (`elapsed`).
+
+To repeat from the repository root on Linux, supply a release executable, a
+new output directory and four CPU IDs appropriate for the host. The script
+checks the field chunks and solver step counts before printing medians.
+
+```bash
+python3 scripts/bench/neighborhood.py target/release/voxstrata benchmark-output --cpus 0,2,4,6
+```
+
 ## Performance
 
 On one RTX 4090 in `float` (measured on 2026-12-07 with a release build and 32 host threads, in
