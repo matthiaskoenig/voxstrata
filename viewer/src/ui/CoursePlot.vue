@@ -102,8 +102,10 @@ const plot = computed(() => {
       TOP + k * ((several.value ? NAME + innerH : innerH) + GAP) + (several.value ? NAME : 0)
     return { s, ...axis, labels: axis.ticks.map((t) => t.label), top, loading: points.length === 0 }
   })
+  // a lane without any value (every time a gap) has no tick label
   const left =
-    Math.ceil(Math.max(...lanes.flatMap((l) => l.labels.map((label) => label.length))) * DIGIT) + 10
+    Math.ceil(Math.max(0, ...lanes.flatMap((l) => l.labels.map((label) => label.length))) * DIGIT) +
+    10
   const seconds = props.unit.seconds
   // the axis of all written times, the lines along it as far as they are loaded
   const [tFirst, tLast] = props.span
