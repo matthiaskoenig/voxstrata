@@ -2160,8 +2160,9 @@ export class VoxelEngine {
           log: view.log,
           colormap: view.colormap,
           toEye,
+          eye: e,
         })
-        // the pressure lines over them
+        // the pressure lines over the faces and the lumens
         const lines = view.lines
         const linesTable = lines && this.table(view.store, lines.image, view.time)
         if (lines && linesTable) {
@@ -2173,8 +2174,8 @@ export class VoxelEngine {
           })
         }
       }
-      // what lies in the cut lumens first (the tubes, the lines, the flow), then the lumens where
-      // nothing does, then see-through tubes over them
+      // then what lies in the cut lumens over their grey (the tubes, the lines, the flow; what
+      // lies under a lumen's floor is hidden by it), see-through tubes last
       const seeThrough = tubes?.seeThrough === true
       if (tubes && !seeThrough) tubes.encode(pass)
       if (this.#linesFor(p, view)) {
@@ -2182,7 +2183,6 @@ export class VoxelEngine {
         p.drawn.pieces = p.linesWithin
       }
       this.#drawFlow(p, view, pass, viewProj, true)
-      if (table && !this.#facesBroken) p.faces?.drawLumens(pass)
       if (tubes && seeThrough) tubes.encode(pass)
       if (tubes) p.drawn = { pieces: tubes.pieces, tubes: tubes.count, resolved: false }
       p.tubesShown = p.drawn.tubes > 0

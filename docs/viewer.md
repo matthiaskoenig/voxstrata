@@ -180,73 +180,73 @@ fluid instead. Local folder access stays in that browser session.
 
 ## The voxel viewer
 
-The viewer's pages open a `result/5` store by `?result=` (or **Open folder**) in the same shell
-as a result on a mesh: the store's images as its variables (the fields, the cells', the imaging,
-the perfusion's and the other properties, as the chips group them), its output times, a slice or
-the 3D view in the modes of a mesh's (the cutaway, the iso-surfaces or the volume), the colour
-ranges the store records and the playback below, on the voxel engine's atlas of `?budget=` MiB.
-The **cutaway** of a voxel store shows the faces of the box the clip keeps of its grid (the grid's
-box cut by the slice's plane, on the side the flip keeps; the whole box with the clip off),
-coloured by the values on them as the slice is: the cut face unlit, its colours those of the
-legend and of the 2D slice there, the faces of the grid's boundary lit by a light at the camera as
-a mesh's surface is. Where the store holds no value (a vessel's lumen) what lies in it under the
-cut shows (a tube's cap, the vessels as lines, the flow), and where nothing does, a neutral grey
-on either theme, so that an empty lumen (a tree hidden) reads as a lumen; see-through tubes blend
-over it. The tubes inside the box are hidden by its faces. The volume and the iso-surfaces are cut by the same box. A store
-one voxel thick along z (a 2D lobule's) is a 2D result: its one layer, no 3D view, its points of x
-and y; one thick along x or y is 3D, its volume and iso-surfaces say that they need more than one
-layer, its cutaway shows it. A store a run still writes grows as
-it is refreshed, until the record of the run says it ended; an image the study writes at some
-output times only does not hold the others back. A panel the atlas holds only in part, drawn
-coarser, says so among the notes over the panels. The side panel is the one of a result on a
-mesh ([What it shows](#what-it-shows)): per variable its colour bar with the range modes (**Auto,
-this time**, **Auto, all times**, **Fixed**; a property, the same at every time: **Auto** and
-**Fixed**) and **log**, the `i` beside each name opening the image's description (below; the
-legend's units are the description's), the **Totals over time** of the store's `totals/` over
-their own times (the engine's are finer than the output times: the time shown marks the last of
-them at or before it; the engine's names in words, `ged in the blood`, `ged out through B root`,
-the totals of its regions in a group **Regions** of their own, `ged in the blood (periportal)`),
-and **About this run**, which opens the record of the run (below) in a dialog: too wide for the
-column. The **Probe** on the 2D slice reads the voxel under the cursor (or where a touch taps) at
-the time shown, at the finest level the store has written at that time, which it names (`level
-0`): that may be finer than the level drawn. It reads the stored bricks in the page, each once
-(64 MiB of them are kept, read by two workers of their own beside the picture's). A value is
-always of the time shown: a new time empties the row until its own value arrives, while a move of
-the cursor keeps the last value until the next. The point is said wherever it lies within the
-grid's box, "no value" where the store holds none there (a vessel's lumen), "Off the grid" beside
-the grid. In the 3D view the probe reads the point the pointer picks ([The 3D view](#the-3d-view),
-Points: in the cutaway a point of its faces); in the iso mode only a surface (an iso-surface, a
-tube) gives one, and the probe asks to "Point at a surface". The other panels mark the probed
-point, as a mesh's do. A click pins a point of the grid as on a mesh
-([What it shows](#what-it-shows), Pinned points): on the slice the point of its plane under the
-cursor, in the 3D view the point the click picks; a point beyond the grid's box is refused, "The
-pinned point is off the grid", and in the iso mode a click on no surface, which may well be over
-the grid between its surfaces, asks for one, "Click a surface to pin a point." Within the box
-every point is the grid's, also where the store holds no value (the probe says "no value" there).
-The list of the pinned points says where each is whole, wrapping between its coordinates where
-the column is narrow. The time courses
-of the points are read from the store as the probe's values are, a brick per time and distinct
-brick of the points, none kept. Four times are read at once for all panels together, the times
-nearest the one shown first whichever panel they are of, so that every lane fills around the time
-shown before any lane's far times; the plot says "Loading 1 of 3 times" while they arrive,
-counting a time once every lane has it. They are read once the engine has drawn its first
-picture, so that their reads do not hold up its bricks (the totals wait until the picture is
-whole), and the lines of all panels grow together, at most ten times a second, so that the plot
-is drawn once for them all. A course load (the points pinned, over every variable
-shown with a time course) has a budget of 2048 chunk reads (`COURSE_READS`): all points at one
-level, the finest written at every written time whose reads (the times written, times the
-distinct bricks of the points at that level, summed over the variables) fit the budget, else the
-coarsest, which may read more; under the plot "Values from level 1" names it. Many points or
-variables, or a long run, so fall back to a coarser level. Values are "no value" (a gap in the
-line) where the store holds none, at an absent brick and at a time the image is not written at.
-A new point reads its own times alone, a store being written every point's new times; the lines
-read before stay while the level stays, and a new level reads them all again. A read which fails
-ends its course load: the lines stay as far as they came, the failure is said over the views
-("The time course of ged could not be read: ...") and the plot names no level. A panel whose
-image is not written at the time shown (an image the study writes at some output times only)
-draws nothing of it and says so, "Not written at this time." A panel the atlas holds only in part
-also says the level it is drawn from ("Drawn from level 0 where the budget holds it, from coarser
-levels elsewhere.").
+The viewer's pages open a `result/5` store by `?result=` (or **Open folder**) in the same shell as a
+result on a mesh: the store's images as its variables (the fields, the cells', the imaging, the
+perfusion's and the other properties, as the chips group them), its output times, a slice or the 3D
+view in the modes of a mesh's (the cutaway, the iso-surfaces or the volume), the colour ranges the
+store records and the playback below, on the voxel engine's atlas of `?budget=` MiB. The **cutaway**
+of a voxel store shows the faces of the box the clip keeps of its grid (the grid's box cut by the
+slice's plane, on the side the flip keeps; the whole box with the clip off), coloured by the values
+on them as the slice is: the cut face unlit, its colours those of the legend and of the 2D slice
+there, the faces of the grid's boundary lit by a light at the camera as a mesh's surface is. Where
+the store holds no value (a vessel's lumen) the cut shows a neutral grey, the same on either theme,
+at the depth of the lumen's floor (where the view's ray through the cut first meets a voxel with a
+value): what lies in the lumen (a tube's cap, the vessels as lines, see-through tubes) shows over
+the grey, and what lies under its floor, in the tissue (a deeper vessel, the flow lines traced
+there), does not, so that an empty lumen (a tree hidden) reads as a lumen, not as the page or a
+window into the tissue; the pressure lines are drawn over it where the pressure has values. The
+tubes inside the box are hidden by its faces. The volume and the iso-surfaces are cut by the same
+box. A store one voxel thick along z (a 2D lobule's) is a 2D result: its one layer, no 3D view, its
+points of x and y; one thick along x or y is 3D, its volume and iso-surfaces say that they need more
+than one layer, its cutaway shows it. A store a run still writes grows as it is refreshed, until the
+record of the run says it ended; an image the study writes at some output times only does not hold
+the others back. A panel the atlas holds only in part, drawn coarser, says so among the notes over
+the panels. The side panel is the one of a result on a mesh ([What it shows](#what-it-shows)): per
+variable its colour bar with the range modes (**Auto, this time**, **Auto, all times**, **Fixed**; a
+property, the same at every time: **Auto** and **Fixed**) and **log**, the `i` beside each name
+opening the image's description (below; the legend's units are the description's), the **Totals over
+time** of the store's `totals/` over their own times (the engine's are finer than the output times:
+the time shown marks the last of them at or before it; the engine's names in words, `ged in the
+blood`, `ged out through B root`, the totals of its regions in a group **Regions** of their own,
+`ged in the blood (periportal)`), and **About this run**, which opens the record of the run (below)
+in a dialog: too wide for the column. The **Probe** on the 2D slice reads the voxel under the cursor
+(or where a touch taps) at the time shown, at the finest level the store has written at that time,
+which it names (`level 0`): that may be finer than the level drawn. It reads the stored bricks in
+the page, each once (64 MiB of them are kept, read by two workers of their own beside the
+picture's). A value is always of the time shown: a new time empties the row until its own value
+arrives, while a move of the cursor keeps the last value until the next. The point is said wherever
+it lies within the grid's box, "no value" where the store holds none there (a vessel's lumen), "Off
+the grid" beside the grid. In the 3D view the probe reads the point the pointer picks ([The 3D
+view](#the-3d-view), Points: in the cutaway a point of its faces); in the iso mode only a surface
+(an iso-surface, a tube) gives one, and the probe asks to "Point at a surface". The other panels
+mark the probed point, as a mesh's do. A click pins a point of the grid as on a mesh ([What it
+shows](#what-it-shows), Pinned points): on the slice the point of its plane under the cursor, in the
+3D view the point the click picks; a point beyond the grid's box is refused, "The pinned point is
+off the grid", and in the iso mode a click on no surface, which may well be over the grid between
+its surfaces, asks for one, "Click a surface to pin a point." Within the box every point is the
+grid's, also where the store holds no value (the probe says "no value" there). The list of the
+pinned points says where each is whole, wrapping between its coordinates where the column is narrow.
+The time courses of the points are read from the store as the probe's values are, a brick per time
+and distinct brick of the points, none kept. Four times are read at once for all panels together,
+the times nearest the one shown first whichever panel they are of, so that every lane fills around
+the time shown before any lane's far times; the plot says "Loading 1 of 3 times" while they arrive,
+counting a time once every lane has it. They are read once the engine has drawn its first picture,
+so that their reads do not hold up its bricks (the totals wait until the picture is whole), and the
+lines of all panels grow together, at most ten times a second, so that the plot is drawn once for
+them all. A course load (the points pinned, over every variable shown with a time course) has a
+budget of 2048 chunk reads (`COURSE_READS`): all points at one level, the finest written at every
+written time whose reads (the times written, times the distinct bricks of the points at that level,
+summed over the variables) fit the budget, else the coarsest, which may read more; under the plot
+"Values from level 1" names it. Many points or variables, or a long run, so fall back to a coarser
+level. Values are "no value" (a gap in the line) where the store holds none, at an absent brick and
+at a time the image is not written at. A new point reads its own times alone, a store being written
+every point's new times; the lines read before stay while the level stays, and a new level reads
+them all again. A read which fails ends its course load: the lines stay as far as they came, the
+failure is said over the views ("The time course of ged could not be read: ...") and the plot names
+no level. A panel whose image is not written at the time shown (an image the study writes at some
+output times only) draws nothing of it and says so, "Not written at this time." A panel the atlas
+holds only in part also says the level it is drawn from ("Drawn from level 0 where the budget holds
+it, from coarser levels elsewhere.").
 
 The **Lines** bar of a voxel store with its `pressure` offers **Pressure lines**, the iso-lines of
 the store's `pressure` on the 2D slice and on the cutaway's faces at about twelve round values of

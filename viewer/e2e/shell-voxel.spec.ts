@@ -27,6 +27,7 @@ import {
 } from '../scripts/fixture-voxel'
 import { serve, type Served } from '../scripts/serve'
 import { colormaps, sampleColormap, tableStep } from '../src/gpu/colormap'
+import { TAG_COLOURS } from '../src/gpu/style'
 import { View } from '../src/gpu/view'
 import { fromPicture, planeBounds, toPicture, type Box3 } from '../src/slice/plane'
 import { DOUBLE_MS } from '../src/ui/view3d'
@@ -272,6 +273,35 @@ test.beforeAll(async () => {
         : f,
     ),
     vessels: tubes((_t, i) => (i === 4 ? 0 : i === 5 ? NaN : 1e9)),
+  })
+  // tree A's vessel in its lumen as in lumens.zarr, and 110 um under it in the tissue, across it,
+  // a vessel of tree V (x = 525 um, z = 40 um) whose lumen the field does not hold
+  const xray = fixture(small)
+  await fixtureVoxel(join(dir, 'xray.zarr'), {
+    ...xray,
+    fields: xray.fields.map((f) =>
+      f.name === 'ged'
+        ? {
+            ...f,
+            value: (level: number, t: number, x: number, y: number, z: number) => {
+              const size = VOXEL_UM * 2 ** level
+              const at = (i: number) => (i + 0.5) * size
+              const inA = at(x) >= 150 && Math.hypot(at(y) - 250, at(z) - 150) < 20 + size / 2
+              return inA ? NaN : value(level, t, x, y, z)
+            },
+          }
+        : f,
+    ),
+    vessels: {
+      start: [150, 250, 150, 525, 150, 40],
+      end: [800, 250, 150, 525, 350, 40],
+      radius: [20, 5],
+      tree: [0, 2],
+      trees: ['A', 'P', 'V', 'B'],
+      values: Object.fromEntries(
+        ['ged', 'ged_bile', 'cells.ged', 'mri'].map((name) => [name, () => 1e9]),
+      ),
+    },
   })
   // the same vessels over a field the store holds no chunk of: nothing but the tubes
   const empty = fixture(small)
@@ -1744,6 +1774,95 @@ test('vessels_as_lines_show_in_their_cut_lumens', async ({ page }) => {
   const byLumen = await look('lumen')
   expect(colourGap(byLumen, [128, 128, 128]), `line ${String(byLumen)}`).toBeGreaterThan(60)
   expect(colourGap(byLumen, byTree)).toBeGreaterThan(60)
+})
+
+test('a_cut_lumen_hides_what_lies_under_its_floor', async ({ page }) => {
+  // xray.zarr cut at z = 160 um, seen from straight above, its vessels as lines by tree: tree A's
+  // line in its cut lumen shows over the lumen's grey; tree V's, which crosses under the lumen 110
+  // um deeper in the tissue, shows nowhere, not through the lumen either
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}xray.zarr`)}&budget=64&time=0&slice=z:160` +
+      '&view=3d&mode=cutaway&cam=400,350,150,-90,89.4,1000&vstyle=lines&vcolour=tree',
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await expect.poll(async () => (await engineStats(page))?.vessels, { timeout: 30_000 }).toBe(2)
+  await settled(page, 'field:ged@0')
+  await page.waitForTimeout(300)
+  const png = await shot(page)
+  // the trees' colours, their terminals' (gpu3d/tubes.ts `treeColour`)
+  const like = (colour: readonly number[] = []) => {
+    let n = 0
+    for (let i = 0; i < png.width * png.height; i++) {
+      const p = [png.data[4 * i] ?? 0, png.data[4 * i + 1] ?? 0, png.data[4 * i + 2] ?? 0]
+      if (colourGap(p, [...colour]) <= 40) n++
+    }
+    return n
+  }
+  expect(like(TAG_COLOURS.A_terminal), "tree A's line in its lumen").toBeGreaterThan(20)
+  expect(like(TAG_COLOURS.V_terminal), "tree V's line under the lumen").toBe(0)
+})
+
+test('see_through_lines_in_a_cut_lumen_blend_over_its_grey', async ({ page }) => {
+  // lumens.zarr's vessels as lines at half their opacity, in the cut lumen on the light theme:
+  // tree A's line half over the lumen's grey, not over the page's white
+  const look = async (vop: number, at?: [number, number]) => {
+    await page.goto(
+      `/?result=${encodeURIComponent(`${server.url}lumens.zarr`)}&budget=64&time=0&slice=z:160` +
+        '&view=3d&mode=cutaway&cam=400,350,150,-90,89.4,1000&vstyle=lines&vcolour=tree' +
+        `&vop=${String(vop)}&theme=light`,
+    )
+    await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+    await expect.poll(async () => (await engineStats(page))?.vessels, { timeout: 30_000 }).toBe(6)
+    await settled(page, 'field:ged@0')
+    await page.waitForTimeout(300)
+    const png = await shot(page)
+    if (at) return { at, colour: pixel(png, at) }
+    // the pixel of tree A's line nearest its point at x = 525 um: the reddest
+    const near = await canvasPoint(page, [525, 250, 150])
+    let best: [number, number] = near
+    for (let dy = -3; dy <= 3; dy++)
+      for (let dx = -3; dx <= 3; dx++) {
+        const q: [number, number] = [near[0] + dx, near[1] + dy]
+        if (pixel(png, q)[0] - pixel(png, q)[1] > pixel(png, best)[0] - pixel(png, best)[1]) {
+          best = q
+        }
+      }
+    return { at: best, colour: pixel(png, best) }
+  }
+  const opaque = await look(1)
+  expect(opaque.colour[0], `line ${String(opaque.colour)}`).toBeGreaterThan(150)
+  const half = await look(0.5, opaque.at)
+  const over = opaque.colour.map((c) => (c + 128) / 2)
+  expect(colourGap(half.colour, over), `line ${String(half.colour)}`).toBeLessThanOrEqual(12)
+})
+
+test('pressure_lines_show_in_a_cut_lumen_where_the_pressure_has_values', async ({ page }) => {
+  // lumens.zarr's ged holds no value in the vessels' lumens, its pressure does (400 + x Pa): cut at
+  // z = 160 um and seen from above, the trees hidden, the pressure lines cross tree A's cut lumen
+  // over its grey
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}lumens.zarr`)}&budget=64&time=0&slice=z:160` +
+      '&view=3d&mode=cutaway&cam=400,350,150,-90,89.4,1000&trees=none&plines=1&theme=light',
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await settled(page, 'field:ged@0')
+  await page.waitForTimeout(300)
+  const png = await shot(page)
+  // the lumen: grey, and the lines' white core crossing it
+  const [a, b] = [
+    await canvasPoint(page, [300, 245, 160]),
+    await canvasPoint(page, [700, 255, 160]),
+  ]
+  let grey = 0
+  let white = 0
+  for (let y = Math.min(a[1], b[1]); y <= Math.max(a[1], b[1]); y++)
+    for (let x = Math.min(a[0], b[0]); x <= Math.max(a[0], b[0]); x++) {
+      const p = pixel(png, [x, y])
+      if (colourGap(p, [128, 128, 128]) <= 3) grey++
+      if (Math.min(...p) > 200) white++
+    }
+  expect(grey, 'the lumen').toBeGreaterThan(200)
+  expect(white, "the lines' core in the lumen").toBeGreaterThan(10)
 })
 
 test('the_cutaway_cuts_the_volume_before_the_slice_plane', async ({ page }) => {

@@ -558,6 +558,8 @@ window.voxelVolume = {
         : { min: [0, 0, cut], max: [...CUT] }
     const viewProj = view === 'above' ? orthoFromAbove([0, 0, 0], CUT, 1) : fromTheSide(CUT)
     const toEye: Vec3 = view === 'above' ? [0, 0, 1] : [0, -1, 0]
+    // the views are orthographic: an eye far along `toEye`, its rays all but parallel
+    const far = [0, 1, 2].map((a) => (CUT[a] ?? 0) / 2 + (toEye[a] ?? 0) * 1e6) as Vec3
     const target = (format: GPUTextureFormat) =>
       gpu.createTexture({
         size: [W, H],
@@ -595,6 +597,7 @@ window.voxelVolume = {
         log: false,
         colormap: 'viridis',
         toEye,
+        eye: far,
       })
       p.end()
     })

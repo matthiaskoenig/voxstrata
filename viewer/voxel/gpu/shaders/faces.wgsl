@@ -5,13 +5,15 @@
 // coordinate along the face's normal exactly the face's), and maps the value through the range
 // (linear or log) to the colormap. A face on the grid's boundary is lit by a light at the camera
 // as the FEM viewer's surface is (`lit`; Lambert on its normal plus ambient); a cut face, inside
-// the grid, is unlit, its colours those of the legend, as the slice's. Where the store holds no
-// value (NaN, a vessel's lumen) the face is left out, and what lies in the lumen under it shows
-// (a tube's cap, the vessels as lines); where nothing does, the lumen's neutral colour (`lumen`,
-// `fsLumen`), the same on either theme, drawn behind everything after the rest: a lumen without
-// its tube (a tree hidden) reads as a lumen, not as the page. The iso-lines
-// of another image (the pressure lines, `fsLines`) are drawn over the faces in a draw of their
-// own, from that image's page table, as the slice's (`lineColour`, lines-style.ts, prepended).
+// the grid, is unlit, its colours those of the legend, as the slice's. Where the
+// store holds no value (NaN, a vessel's lumen) the face is left out (`fs`), and the lumen is drawn
+// in its own pipeline (`fsLumen`): its neutral colour (`lumen`), the same on either theme, at the
+// depth of its floor (`lumenFloor`, where the eye's ray meets a voxel with a value), so that what
+// lies in the lumen (a tube, the vessels as lines) shows over it and what lies under its floor,
+// in the tissue, does not; an empty lumen (a tree hidden) reads as a lumen, not as the page. The
+// iso-lines of another image (the pressure lines, `fsLines`) are drawn over the faces and the
+// lumens in a draw of their own, from that image's page table, as the slice's (`lineColour`,
+// lines-style.ts, prepended).
 
 struct Faces {
   viewProj: mat4x4f,
@@ -22,17 +24,20 @@ struct Faces {
   lit: u32,
   // the grid's box, um: the points sampled lie within it
   gridLo: vec3f,
-  pad0: f32,
+  pad2: f32,
   gridHi: vec3f,
-  pad1: f32,
+  pad3: f32,
   // the unit vector towards the camera, the light's direction
   toEye: vec3f,
-  pad2: f32,
+  pad0: f32,
   range: vec2f,
   // the ambient light, and the diffuse light of a face facing the camera
   light: vec2f,
   // the colour of a voxel without a value (a vessel's lumen), lit as the face
   lumen: vec4f,
+  // the eye, um: the floors of the lumens lie along its rays
+  eye: vec3f,
+  pad1: f32,
 }
 
 @group(0) @binding(0) var<uniform> faces: Faces;
@@ -112,14 +117,18 @@ fn normalized(v: f32) -> f32 {
   return clamp((v - lo) / (hi - lo), 0.0, 1.0);
 }
 
-@fragment
-fn fs(in: Out) -> @location(0) vec4f {
-  // on the face exactly (no interpolation error along its normal), within the grid: a point on
-  // its high end samples its last voxels, as the slice there does
+// The point of fragment `in` on its face exactly (no interpolation error along its normal),
+// within the grid: a point on its high end samples its last voxels, as the slice there does.
+fn onFace(in: Out) -> vec3f {
   var p = in.world;
   p[in.axis] = in.plane;
   let inset = vtab.voxelUm * 1e-3;
-  p = clamp(p, faces.gridLo, faces.gridHi - vec3f(inset));
+  return clamp(p, faces.gridLo, faces.gridHi - vec3f(inset));
+}
+
+@fragment
+fn fs(in: Out) -> @location(0) vec4f {
+  let p = onFace(in);
   let s = sampleVoxel(p);
   if (isNan(s.x)) {
     discard;
@@ -131,19 +140,88 @@ fn fs(in: Out) -> @location(0) vec4f {
 
 @fragment
 fn fsLines(in: Out) -> @location(0) vec4f {
-  var p = in.world;
-  p[in.axis] = in.plane;
-  let inset = vtab.voxelUm * 1e-3;
-  p = clamp(p, faces.gridLo, faces.gridHi - vec3f(inset));
-  let c = lineColour(sampleVoxel(p).x);
+  let c = lineColour(sampleVoxel(onFace(in)).x);
   if (!(c.a > 0.0)) {
     discard;
   }
   return c;
 }
 
-// The lumen's colour where nothing else was drawn: at the far plane's edge (`LUMEN_DEPTH`), so that
-// a tube or a line in the lumen, drawn before it, stays; a value's face is not drawn here.
+// The most voxels a lumen's floor is looked for along a ray: past them, the floor is where it
+// stopped.
+const LUMEN_STEPS: u32 = 512u;
+
+// The value of voxel `iv` of level `L` from the finest level from `L` up which holds its brick (in
+// a coarser one, the voxel which holds it): x the value (NaN where the store holds none), y 0
+// where no level holds its brick yet, else 1.
+fn heldVoxel(L: u32, iv: vec3i) -> vec2f {
+  for (var l = L; l < vtab.levels; l++) {
+    let d = vtab.dims[l];
+    let c = clamp(iv >> vec3u(l - L), vec3i(0), vec3i(d.xyz) - vec3i(1));
+    let b = vec3u(c) / BRICK;
+    let nb = (d.xyz + vec3u(BRICK - 1u)) / BRICK;
+    let entry = pages[d.w + b.x + nb.x * (b.y + nb.y * b.z)];
+    if (entry == ABSENT) {
+      return vec2f(nanValue(), 1.0);
+    }
+    if (entry != NOT_RESIDENT) {
+      return vec2f(texel(slotOrigin(entry), c - vec3i(b * BRICK)), 1.0);
+    }
+  }
+  return vec2f(nanValue(), 0.0);
+}
+
+// The floor of the lumen under `p` (um, a point of a face without a value) as the eye sees it: the
+// first point along the eye's ray through `p` in a voxel of level `L` with a value (or of which no
+// level is held yet), voxel by voxel; else where the ray leaves the box drawn, or where the march
+// stopped. At least a quarter of a voxel behind the face, so that a tube's cap on the face (as
+// near as the face) is drawn over it.
+fn lumenFloor(p: vec3f, L: u32) -> vec3f {
+  let d = normalize(p - faces.eye);
+  let lo = max(faces.lo, faces.gridLo);
+  let hi = min(faces.hi, faces.gridHi);
+  let h = vtab.voxelUm * f32(1u << L);
+  // in voxels of the level, from the grid's low corner; the voxel just past the face
+  let q = (p - vtab.minUm) / h;
+  var iv = vec3i(floor(q + d * 1e-3));
+  // along the ray (um): to the next border of a voxel on each axis, and between two
+  var next = vec3f(1e30);
+  var across = vec3f(1e30);
+  var exit = 1e30;
+  for (var a = 0u; a < 3u; a++) {
+    if (abs(d[a]) > 1e-6) {
+      let border = select(f32(iv[a]), f32(iv[a] + 1), d[a] > 0.0);
+      next[a] = (border - q[a]) * h / d[a];
+      across[a] = h / abs(d[a]);
+      exit = min(exit, (select(lo[a], hi[a], d[a] > 0.0) - p[a]) / d[a]);
+    }
+  }
+  let step = vec3i(sign(d));
+  let least = 0.25 * h;
+  var t = 0.0;
+  for (var k = 0u; k < LUMEN_STEPS; k++) {
+    var a = 0u;
+    if (next.y < next[a]) {
+      a = 1u;
+    }
+    if (next.z < next[a]) {
+      a = 2u;
+    }
+    t = next[a];
+    if (t >= exit) {
+      return p + d * max(exit, least);
+    }
+    iv[a] += step[a];
+    next[a] += across[a];
+    let held = heldVoxel(L, iv);
+    if (held.y == 0.0 || !isNan(held.x)) {
+      return p + d * max(t, least);
+    }
+  }
+  return p + d * max(t, least);
+}
+
+// A lumen: its colour, at the depth of its floor.
 struct Lumen {
   @builtin(frag_depth) depth: f32,
   @location(0) colour: vec4f,
@@ -151,12 +229,13 @@ struct Lumen {
 
 @fragment
 fn fsLumen(in: Out) -> Lumen {
-  var p = in.world;
-  p[in.axis] = in.plane;
-  let inset = vtab.voxelUm * 1e-3;
-  p = clamp(p, faces.gridLo, faces.gridHi - vec3f(inset));
-  if (!isNan(sampleVoxel(p).x)) {
+  let p = onFace(in);
+  let s = sampleVoxel(p);
+  if (!isNan(s.x)) {
     discard;
   }
-  return Lumen(0.9999999, vec4f(faces.lumen.rgb * in.light, 1.0));
+  // the level the face drew there (none loaded: the finest wanted)
+  let level = select(vtab.finest, u32(s.y), s.y >= 0.0);
+  let c = faces.viewProj * vec4f(lumenFloor(p, level), 1.0);
+  return Lumen(clamp(c.z / c.w, 0.0, 1.0), vec4f(faces.lumen.rgb * in.light, 1.0));
 }

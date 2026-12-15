@@ -1,13 +1,14 @@
 // Draws the cutaway of the voxel grid (shaders/faces.wgsl): the faces of the box the clip keeps of
 // the grid, each fragment sampling the atlas at its point as the slice does (slice-pass.ts),
-// coloured by the colormap over the range; a voxel without a value (a vessel's lumen) is left out,
-// and in `LUMEN_COLOUR` where nothing else is drawn there (`drawLumens`). Drawn with depth into the
-// 3D view's multisampled target (`ISO_SAMPLES` samples, `ISO_DEPTH`), the vessels' tubes among
-// them: a face hides the tubes inside the box, the tubes in front of it show. Its depth is set back
-// a little, so that a tube's cap on the cut (the tubes are clipped by the same box) is drawn over
-// the face it lies on. The iso-lines of another image of the store (the pressure lines,
-// `drawLines`) are drawn over the faces, as on a slice. The pipelines are the device's, made once
-// (`warm` ahead of the first cutaway).
+// coloured by the colormap over the range; a voxel without a value (a vessel's lumen) in
+// `LUMEN_COLOUR`, at the depth of the lumen's floor. Drawn with depth
+// into the 3D view's multisampled target (`ISO_SAMPLES` samples, `ISO_DEPTH`), before the vessels'
+// tubes and lines and the flow: a face hides the tubes inside the box, the tubes in front of it
+// show, and so does what lies in a lumen, over its grey, not what lies under its floor. Its depth
+// is set back a little, so that a tube's cap on the cut (the tubes are clipped by the same box) is
+// drawn over the face it lies on. The iso-lines of another image of the store (the pressure lines,
+// `drawLines`) are drawn over the faces and the lumens, as on a slice. The pipelines are the
+// device's, made once (`warm` ahead of the first cutaway).
 import { HEADLIGHT } from '../../src/gpu/style'
 import { colormaps, COLORMAP_SIZE, type ColormapName } from '../../src/gpu/colormap'
 import {
@@ -38,6 +39,8 @@ export interface FacesFrame {
    * there, as the FEM viewer's surface is, the cut faces not; none: every face unlit.
    */
   toEye?: [number, number, number]
+  /** The eye, um: the floors of the lumens lie along its rays. */
+  eye: [number, number, number]
 }
 
 /** The iso-lines of an image over the faces (`drawLines`): its table, levels and look. */
@@ -53,7 +56,7 @@ export interface FacesLinesFrame {
   dpr?: number
 }
 
-const UNIFORM_BYTES = 64 + 16 * 5 + 16 + 16
+const UNIFORM_BYTES = 64 + 16 * 5 + 16 + 16 + 16
 
 /**
  * The colour of a voxel without a value on the faces (a vessel's lumen, RGB 0..1): a neutral grey,
@@ -69,8 +72,6 @@ export class FacesPass {
   readonly #uniform: GPUBuffer
   readonly #colormaps = new Map<ColormapName, GPUTexture>()
   readonly #groups = new WeakMap<PageTable, GPUBindGroup>()
-  /** The bind groups of the faces `draw` drew last, which their lumens are drawn with. */
-  #drawn: { group0: GPUBindGroup; group1: GPUBindGroup } | undefined
   /** The lines' uniform and bind group, made at the first lines. */
   #lines: { uniform: GPUBuffer; group: GPUBindGroup } | undefined
 
@@ -87,7 +88,7 @@ export class FacesPass {
   }
 
   /**
-   * Compiles the pipelines of faces, their lines and their lumens into `format` ahead, off a
+   * Compiles the pipelines of the faces, their lumens and their lines into `format` ahead, off a
    * frame's path.
    */
   static async warm(device: GPUDevice, format: GPUTextureFormat): Promise<void> {
@@ -119,7 +120,11 @@ export class FacesPass {
     return texture
   }
 
-  /** Draws the faces of `frame.box` into `pass`, a pass of `ISO_SAMPLES` samples with depth. */
+  /**
+   * Draws the faces of `frame.box` and their lumens into `pass`, a pass of `ISO_SAMPLES` samples
+   * with depth: first, before what lies in the lumens (the tubes, the vessels' lines, the flow),
+   * which shows over their grey where it lies above their floors.
+   */
   draw(pass: GPURenderPassEncoder, frame: FacesFrame): void {
     const { table, box } = frame
     const dims = table.levels[0]?.dims ?? [1, 1, 1]
@@ -144,6 +149,7 @@ export class FacesPass {
     f[39] = HEADLIGHT.diffuse
     f.set(LUMEN_COLOUR, 40)
     f[43] = 1
+    f.set(frame.eye, 44)
     this.#device.queue.writeBuffer(this.#uniform, 0, data)
     const group0 = this.#device.createBindGroup({
       label: 'voxel faces',
@@ -162,26 +168,14 @@ export class FacesPass {
     pass.setBindGroup(0, group0)
     pass.setBindGroup(1, group1)
     pass.draw(36)
-    this.#drawn = { group0, group1 }
-  }
-
-  /**
-   * Draws the lumens of the faces `draw` drew last into `pass` (where the store holds no value)
-   * in `LUMEN_COLOUR`, where nothing was drawn before: after what lies in them (the tubes, the
-   * vessels' lines, the flow), before see-through tubes, which blend over it.
-   */
-  drawLumens(pass: GPURenderPassEncoder): void {
-    const drawn = this.#drawn
-    if (!drawn) return
+    // the lumens where the faces left a voxel without a value out, with the same groups
     pass.setPipeline(renderPipeline(this.#device, lumenDescriptor(this.#device, this.#format)))
-    pass.setBindGroup(0, drawn.group0)
-    pass.setBindGroup(1, drawn.group1)
     pass.draw(36)
   }
 
   /**
-   * Draws the iso-lines of `frame.table`'s image over the faces `draw` drew last into `pass` (the
-   * same box and camera): after `draw`, in the same pass.
+   * Draws the iso-lines of `frame.table`'s image over the faces and lumens `draw` drew last into
+   * `pass` (the same box and camera): after `draw`, in the same pass.
    */
   drawLines(pass: GPURenderPassEncoder, frame: FacesLinesFrame): void {
     if (frame.levels.length === 0) return
@@ -307,9 +301,9 @@ function descriptors(device: GPUDevice, format: GPUTextureFormat): GPURenderPipe
 }
 
 /**
- * The lumens' pipeline into targets of `format`, as the faces': their fragments at the far
- * plane's edge (`fsLumen`), tested and not written, so that they fill only where nothing else
- * was drawn.
+ * The lumens' pipeline into targets of `format`, as the faces': their fragments at the depth of
+ * the lumen's floor (`fsLumen`), written, so that what lies in a lumen, drawn after them, shows
+ * over them and what lies under the floor does not.
  */
 function lumenDescriptor(device: GPUDevice, format: GPUTextureFormat): GPURenderPipelineDescriptor {
   const module = facesModule(device)
@@ -319,7 +313,7 @@ function lumenDescriptor(device: GPUDevice, format: GPUTextureFormat): GPURender
     vertex: { module, entryPoint: 'vs' },
     fragment: { module, entryPoint: 'fsLumen', targets: [{ format }] },
     primitive: { topology: 'triangle-list', cullMode: 'back', frontFace: 'ccw' },
-    depthStencil: { format: ISO_DEPTH, depthWriteEnabled: false, depthCompare: 'less' },
+    depthStencil: { format: ISO_DEPTH, depthWriteEnabled: true, depthCompare: 'less' },
     multisample: { count: ISO_SAMPLES },
   }
 }
