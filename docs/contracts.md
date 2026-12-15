@@ -517,6 +517,7 @@ The options of the engine, `voxel`, all optional:
 | `cell_outputs` | optional list of distinct dimensionless assignment-rule parameters to write as images on the CPU. See [Voxel volumes and outputs](#voxel-volumes-and-outputs) |
 | `initial_states` | optional list of spherical or ellipsoidal starts for dimensionless SBML states, one per id. See [Spatial cell starts](#spatial-cell-starts) |
 | `neighborhoods` | optional [neighborhood inputs](#neighborhood-inputs) from occupancy states on an avascular CPU grid |
+| `exclusive` | optional versioned exclusive HCC patch dynamics for the browser engine. See [Exclusive HCC](#exclusive-hcc) |
 | `inflow` | the inflow concentration of a field at an inflow tag over time, `[{"tag", "field", "points"}]`: at most one table per tag and field, the field one of the study's, `points` `[time s, concentration mM]` pairs, at least one, the times finite, >= 0 and strictly increasing, the concentrations finite and >= 0; piecewise linear between the points, constant before the first and after the last. Without a table the field's constant `dirichlet` boundary on the tag gives it |
 | `images` | the images of the result written at each output time and the level each is written from, `[{"images", "times", "level"}]`: `images` a list of at least one of the run's images (a field id, `mri` where `mri` is given, `ct` where `ct` is, `cells.<state>` with `cells`, the state one the cells store; absent, every image), `times` at least one output time, each one of `time.outputs`, strictly increasing (absent, every output time), `level` the finest level written (default 0, at most the coarsest level of the grid). Image `i` at output time `t` is written from the least `level` of the entries that hold both to the coarsest level; no entry holds them, it is not written at `t` (NaN, its ranges `null`). `mri` and `ct` from at most `mri.level`. Empty (default): every image at every output time from level 0 |
 | `curve_dt` | the step in s of the time courses of the totals (amounts, inflow, outflow), finite and > 0, default 1 and with `cells` their `split_step`, giving at most a million curve times over `time.end` (the end among them; the error names the least step); with `cells` a whole multiple of `cells.split_step` (to 1e-9 relative), else curve times would cut the split steps and the cells run more often; the transport stops at each, the step before it shortened to it |
@@ -993,6 +994,21 @@ Attributes (`ResultMeta`):
 | `raster` | optional, 2D only, `{um_per_px, origin_um, levels, shapes}`: pixel size of level 0 (> 0), the um of the corner of pixel (0, 0), the number of levels (>= 1) and `[rows, cols]` per level, level 0 first |
 | `flow`, `vessels`, `properties`, `totals`, `run` | optional, each `true` when the store has the group of that name, absent (or `false`) without it; a store of `voxstrata run` has `properties`, `totals` and `run` |
 
+### Exclusive HCC
+
+`voxel.exclusive` opts into `exclusive/1`, with `seed`, `step_s`,
+`tumor_fraction`, `resistant_fraction`, `center_um`, `semiaxes_um` and optional
+`rotation_deg`. It requires an avascular scene, the dedicated SBML hazard model,
+fixed steps with `cells.split_step = step_s` and `time.dt = step_s/2`, and output
+times (starting at zero) aligned to the physical event clock. It owns its state
+map and cannot be combined with `initial_states` or `neighborhoods`.
+
+The engine updates an exclusive healthy/sensitive/resistant/dead/cleared state,
+lineage and material transfers, coupled to three-dimensional fluid and solute
+transport. This is a separate model from the continuous fraction ODEs. The
+[browser example](hcc-demo.md) describes the initialization choices and numerical
+scope. The ordinary native CLI rejects this option until its adapter is implemented.
+
 ### Live API
 
 For avascular voxel studies, `createVoxelSimulation(options)` uses the same WASM,
@@ -1009,6 +1025,11 @@ volume, with x varying fastest. Cell output ids come from `voxel.cell_outputs`.
 `property("pressure")` returns Pa; `property("vx"|"vy"|"vz")` returns superficial
 Darcy velocity in µm/s. `flux(field, axis)` returns the mean of the two signed face
 flux densities along that axis in mM µm/s, including advection and diffusion.
+With `exclusive/1`, these arrays include categorical state and lineage previews,
+and pressure/velocity change with material-volume transfers. `events()` returns
+the proposed and synchronously applied events since the preceding output;
+`balance()` returns cumulative fluid, solute and material-volume accounting.
+Exact lineage is exported separately from float32 preview images.
 `free()` releases the simulation. The HCC page wraps these arrays as a live `result/5`
 store for the standard voxel viewer.
 

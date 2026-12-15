@@ -128,6 +128,27 @@ The exclusive lesion can expand into neighboring healthy or cleared patches and
 shrink through death and clearance. It has no grid deformation or angiogenesis.
 The continuous reference still evolves fractions within its fixed original seed.
 
+### Reproduced exclusive run
+
+For seed 42, the default 20³, 28-day, 4 nM convection run starts with 30
+viable tumor patches (0.081 mm³). It ends with 1 sensitive, 10 resistant,
+9 retained-dead and 11 cleared patches after 32 accepted events. Viable tumor
+volume is 0.0297 mm³; retained dead volume is 0.0243 mm³. This is one
+illustrative stochastic realization, not a population prediction.
+
+![Exclusive HCC tissue volume time courses](results/hcc-exclusive/timecourses.svg)
+
+[Time courses](results/hcc-exclusive/timecourses.csv) and
+[full inputs, hashes, events and balance checks](results/hcc-exclusive/reference.json)
+were produced by the actual SBML/WebAssembly engine. The default browser run
+uses eight threads where available; the archived numerical reference uses one.
+Reproduce the reference after building the browser engine:
+
+```bash
+node scripts/examples/hcc_exclusive_report.mjs testdata/studies/hcc_browser_exclusive /datam2/builds/hcc-exclusive-report
+uv run --no-project --with matplotlib python scripts/examples/hcc_exclusive_plot.py /datam2/builds/hcc-exclusive-report
+```
+
 ## Computation and reproducibility
 
 The browser compiles the supplied SBML using the same pinned sbmlsim-core compiler

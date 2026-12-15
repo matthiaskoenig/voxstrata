@@ -791,7 +791,10 @@ in the repository; the script regenerates them from a mesh or run directory.
 
 ## In the browser
 
-The [HCC demo](hcc-demo.md) runs small avascular voxel grids through
+The [HCC demo](hcc-demo.md) runs exclusive cellular states with SBML hazards,
+neighbor-dependent division, death, clearance and conservative fluid/drug
+transport. The continuous model remains available as a reference. Both run
+small avascular voxel grids through
 `createVoxelSimulation`, including ellipsoidal tumor initialization and pressure-driven
 delivery. Its scope is one passive extracellular field, uniform coefficients and
 independent SBML cells on a homogeneous Darcy channel. It shares the native CPU
