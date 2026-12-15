@@ -48,10 +48,10 @@ follow OME-Zarr 0.5, the next-generation file format of the Open Microscopy Envi
   Each field in `voxel.fluxes` adds three signed images `flux.<id>.x`, `flux.<id>.y`
   and `flux.<id>.z` in mM um/s. The [viewer](../../viewer.md#open-a-voxel-result-and-show-vectors)
   reads them as a vector at each output time.
-- avascular tissue has no pressure image. Its properties `lumen_fraction` and
+- avascular tissue has no vessels. Its properties `lumen_fraction` and
   `tissue_fraction` are zero and one respectively. Its static `velocity_x`,
-  `velocity_y` and `velocity_z` in um/s are all zero, even during
-  [substance diffusion](transport.md#avascular-flux-images).
+  `velocity_y` and `velocity_z` in um/s are zero in a bath. A [pressure channel](transport.md#pressure-driven-channels)
+  writes the superficial Darcy velocity and the centre pressure `pressure` in Pa.
 - for perfused tissue the properties are `pressure`, `lumen_fraction` and `tissue_fraction`; with beads and for a
   lobule `held_tag`, the tag of the held voxels, 0 none and \(k\) the \(k\)-th name of its group's
   attribute `tags` (`A_terminal`, `P_terminal`, `V_terminal` of the beads; `portal_wall`,

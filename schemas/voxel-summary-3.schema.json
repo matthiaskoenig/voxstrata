@@ -565,6 +565,11 @@
           "const": "cg",
           "description": "The preconditioned conjugate gradient, each field of a tile of the class solved in turn.",
           "type": "string"
+        },
+        {
+          "const": "directional_implicit",
+          "description": "Direct backward Euler line solves, combining axial advection and diffusion.",
+          "type": "string"
         }
       ]
     },
@@ -830,6 +835,13 @@
           ],
           "description": "The bile's solve of a study with the bile phase (`bile`); `None` (`null`) without it."
         },
+        "faces": {
+          "description": "Opposing pressure faces of an avascular box, ordered by coordinate.\nFlow is positive into the domain. No voxel is held.",
+          "items": {
+            "$ref": "#/$defs/TagFlow"
+          },
+          "type": "array"
+        },
         "fluid": {
           "anyOf": [
             {
@@ -992,6 +1004,11 @@
         {
           "const": "v_cycle",
           "description": "One V-cycle of the tissue multigrid.",
+          "type": "string"
+        },
+        {
+          "const": "none",
+          "description": "No preconditioner for a direct solve.",
           "type": "string"
         }
       ]

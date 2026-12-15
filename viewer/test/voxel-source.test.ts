@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import {
   exampleProvenance,
   fixtureVoxel,
+  GED_INFO,
   flatFixture,
   type VoxelFixture,
 } from '../scripts/fixture-voxel'
@@ -339,6 +340,44 @@ describe('the source of a result/5 store', () => {
     const writing = await openVoxelSource(`${server.url}gap-unrecorded-writing.zarr`)
     expect(writing.written()).toBe(2)
     expect(writing.complete()).toBe(false)
+  })
+
+  test('the_phase_of_voxel_totals_comes_from_the_field_even_with_pressure', async () => {
+    const extracellular = 'ged in the extracellular fluid'
+    for (const [name, tag, info, label] of [
+      ['channel', 'x_min', { ...GED_INFO, long_name: extracellular }, extracellular],
+      ['lobule', 'portal_wall', GED_INFO, undefined],
+      ['legacy-bath', 'bath', undefined, extracellular],
+    ] as const) {
+      const folder = `${name}.zarr`
+      await fixtureVoxel(join(dir, folder), {
+        grid: GRID,
+        times: TIMES,
+        fields: [{ name: 'ged', levels: 1, value, ...(info ? { info } : {}) }],
+        properties: tag === 'bath' ? [] : [{ name: 'pressure', levels: 1, value: () => 30 }],
+        totals: {
+          time: TIMES,
+          series: {
+            'ged.amount.blood': [0, 1, 2],
+            'region.core.ged.mean.blood': [0, 0.1, 0.2],
+            [`ged.inflow.${tag}`]: [0, 1, 2],
+          },
+        },
+      })
+      const source = await openVoxelSource(`${server.url}${folder}`)
+      try {
+        const totals = await source.totals?.()
+        const amount = totals?.series.find((s) => s.name === 'ged.amount.blood')
+        expect(amount?.label, name).toBe(label)
+        expect(Array.from(amount?.values ?? [])).toEqual([0, 1, 2])
+        const regional = totals?.series.find((s) => s.name === 'region.core.ged.mean.blood')
+        expect(regional?.label, name).toBe(
+          label ? 'ged mean in the extracellular fluid (core)' : undefined,
+        )
+      } finally {
+        source.close()
+      }
+    }
   })
 
   test('a_store_being_written_asks_for_its_totals_only_once_it_is_complete', async () => {

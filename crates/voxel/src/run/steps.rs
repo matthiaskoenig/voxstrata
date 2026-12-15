@@ -570,9 +570,13 @@ pub(super) fn steps(
                 class: d.class as u32,
                 method: match d.method {
                     DiffusionMethod::Cg => VoxelDiffusionMethod::Cg,
+                    DiffusionMethod::DirectionalImplicit => {
+                        VoxelDiffusionMethod::DirectionalImplicit
+                    }
                 },
                 preconditioner: match d.preconditioner {
                     Preconditioner::Jacobi => VoxelPreconditioner::Jacobi,
+                    Preconditioner::None => VoxelPreconditioner::None,
                     Preconditioner::VCycle => VoxelPreconditioner::VCycle,
                 },
                 iterations_max: d.max_iterations,

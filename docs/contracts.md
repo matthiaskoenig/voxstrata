@@ -217,7 +217,7 @@ pressures and its inflow concentrations; `vessel_wall`, the lateral surface of t
 `interior_um` more than 64 times the smallest size the field asks for: the first leaves faces the
 mesher cannot tag, the second a background grid it cannot adapt down from.
 
-**`avascular`** defines a 3D tissue box in a constant bath. The following mesh gives a
+**`avascular`** defines a 3D tissue box without vessels. The following mesh gives a
 30 x 30 x 30 grid of cubic voxels. All 27,000 voxels contain tissue.
 
 ```json
@@ -228,7 +228,7 @@ mesher cannot tag, the second a background grid it cannot adapt down from.
 }
 ```
 
-The same grid rules apply as for `voxels` below. Each field needs one boundary such as
+The same grid rules apply as for `voxels` below. For a **constant bath**, each field needs one boundary such as
 `"boundaries": [{"tag": "bath", "dirichlet": 0.000004}]`. The concentration in mM is
 held on all six exterior faces, half a voxel from the adjacent centres. Every voxel
 starts at the field's `initial` concentration. The bath affects the tissue through diffusion
@@ -238,6 +238,50 @@ extracellular fluid in this geometry. The field porosity stays fixed as cell sta
 The run skips the pressure solve, omits pressure and writes three zero velocity
 components. Substance transport can still be nonzero. Use `voxel.fluxes` to save
 [diffusive flux vectors](methods/voxel/transport.md#avascular-flux-images).
+
+For a **pressure-driven channel**, use the same scene. The following complete study
+sets constant pressure and concentration on the two x faces. The other four faces
+are impermeable to both fluid and solutes. It runs on the CPU.
+
+```json
+{
+  "version": "study/1",
+  "scene": "box.scene.json",
+  "perfusion": {
+    "viscosity": 0.001,
+    "k_across": 0.001,
+    "boundaries": [
+      {"tag": "x_min", "pressure": 60},
+      {"tag": "x_max", "pressure": 0}
+    ]
+  },
+  "fields": [{
+    "id": "solute", "diffusion": 100, "porosity": 0.2, "advection": true,
+    "boundaries": [
+      {"tag": "x_min", "dirichlet": 0.000004},
+      {"tag": "x_max", "dirichlet": 0}
+    ]
+  }],
+  "time": {"dt": 60, "end": 3600, "outputs": [0, 60, 3600]},
+  "voxel": {"fluxes": ["solute"], "curve_dt": 60}
+}
+```
+
+- Supply one opposite pair of pressure tags, `x_min` and `x_max`, `y_min` and
+  `y_max`, or `z_min` and `z_max`. Pressure is in Pa. Use constant permeability
+  `k_across` in µm² and viscosity in Pa s. Omit direction, terminal conductances,
+  bile and inflow tables.
+- Set `advection` true on every field. Give a constant nonnegative concentration
+  in mM on the high-pressure face. On the other face, omitting a concentration
+  gives free outflow with zero diffusive gradient. Specifying zero instead gives
+  a perfect sink for diffusion. In either case outgoing fluid carries the adjacent
+  cell concentration. Use the same reservoir faces for all fields.
+- Equal pressures give a matched diffusion control. Keep `advection` true, with
+  a concentration on one or both end faces. All voxels remain active, including
+  those adjacent to a reservoir.
+
+See [Pressure-driven channels](methods/voxel/transport.md#pressure-driven-channels)
+for the flow law, finite-volume step and convergence checks.
 
 **`voxels`**: the vascular trees of a liver over a regular grid of cubic voxels, which the voxel
 engine runs (`voxstrata run` sends a study of such a scene to it; the finite elements and
@@ -1187,8 +1231,9 @@ for lobules `zonation`, a voxel's position from 0 on the portal walls to 1 at th
 (NaN in a voxel without a cell: no tissue, or held by a vein), the map of the cells' tables. Each
 coarse level of these is the plain mean.
 A 2D lobule's store is one voxel thick at every level; a lobule's has no `vessels`.
-Avascular results include zero `velocity_x`, `velocity_y` and `velocity_z` properties
-in um/s. The optional time-dependent `flux.<id>.<axis>` images contain the signed
+Avascular results include `velocity_x`, `velocity_y` and `velocity_z` in um/s.
+In a bath they are zero. A channel writes the superficial Darcy velocity and
+`pressure` in Pa at voxel centres. The optional time-dependent `flux.<id>.<axis>` images contain the signed
 components of total substance flux density through tissue. For example,
 `"voxel": {"fluxes":["lenvatinib"]}` requests all three components. With
 `voxel.images`, schedule the three components at the same times and levels.
@@ -1334,6 +1379,10 @@ and whose cells had one field a phase.
   `env` or `default`), as in [summary.json](#summaryjson). The numbers of the run do not depend
   on it, its timings do.
 - `grid`: the voxel grid, as the root attributes of `result/5`.
+- For an avascular channel, `perfusion.faces` gives the two pressure faces in
+  increasing coordinate order. Each has a `tag`, `pressure_pa` and signed
+  `flow_um3_per_s` into the domain. The analytical pressure has zero iterations.
+  A bath omits `faces`. Both omit vessels and have empty `held` and `roots`.
 - `perfusion`: the terminal mode (`terminals`, `null` for lobules), the vessel pieces of the graph
   (`nodes`, 0 with beads and for lobules), per root (trees) its tag, root point pressure and flow
   into the tree (`roots`), per tag of held voxels (the beads' tags, a lobule's `portal_wall` and
@@ -1402,7 +1451,8 @@ and whose cells had one field a phase.
   `id`), its `phase` (`blood` or `bile`), its `batch` (its index in `transport_batches`), its
   implicit `diffusion`: the diffusion number `kappa` (`dt max D / S` over the cells with a cell's
   blood volume `S` and the diffusive conductances `D` of its faces), its `class` (its index in its
-  batch's `diffusion_classes`), the `method` that solves its class (`cg`, the conjugate gradient),
+  batch's `diffusion_classes`), the `method` that solves its class (`cg`, the conjugate gradient, or for an avascular channel
+  `directional_implicit`, direct line solves with `preconditioner` set to `none` and zero iterations),
   the `preconditioner` of its conjugate gradient (`v_cycle` of the tissue multigrid where `kappa`
   is above 1, else `jacobi`), the most iterations of a step `iterations_max` and their mean
   `iterations_mean`, on the CPU and on a CUDA device alike; `null` where nothing diffuses; the

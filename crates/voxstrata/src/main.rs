@@ -457,7 +457,17 @@ fn voxel_command(args: &RunArgs, map_at: Option<f64>) -> ExitCode {
                 None => "",
             };
             let avascular = p.terminals.is_none() && p.held.is_empty();
-            if avascular {
+            if !p.faces.is_empty() {
+                println!(
+                    "avascular Darcy channel, {device} in {precision} precision, {threads} threads"
+                );
+                for face in &p.faces {
+                    println!(
+                        "{}: {:.6e} Pa, {:.6e} um^3/s into tissue",
+                        face.tag, face.pressure_pa, face.flow_um3_per_s
+                    );
+                }
+            } else if avascular {
                 println!(
                     "avascular diffusion, {device} in {precision} precision, {threads} thread{}",
                     if threads == 1 { "" } else { "s" }
@@ -541,9 +551,12 @@ fn voxel_command(args: &RunArgs, map_at: Option<f64>) -> ExitCode {
                         d.class,
                         match d.method {
                             contracts::VoxelDiffusionMethod::Cg => "cg",
+                            contracts::VoxelDiffusionMethod::DirectionalImplicit =>
+                                "directional implicit",
                         },
                         match d.preconditioner {
                             contracts::VoxelPreconditioner::Jacobi => "jacobi",
+                            contracts::VoxelPreconditioner::None => "no preconditioner",
                             contracts::VoxelPreconditioner::VCycle => "v-cycle",
                         },
                         d.iterations_max,

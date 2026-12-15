@@ -306,6 +306,7 @@ fn voxel_summary(
             nodes: 0,
             roots: Vec::new(),
             held: Vec::new(),
+            faces: Vec::new(),
             terminal_flows: Vec::new(),
             iterations: 10,
             well_links: None,
@@ -5595,4 +5596,69 @@ fn a_pre_voxstrata_voxel_meta_is_refused() {
 fn result_1_is_still_refused_as_before() {
     let e = result_meta("result-meta-bad-version.json").unwrap_err();
     assert_eq!(e, "result/1 is no longer read: rerun with this voxstrata");
+}
+
+#[test]
+fn avascular_channel_requires_opposite_pressure_faces_and_upstream_concentration() {
+    use serde_json::json;
+    let scene = Scene::from_value(
+        json!({
+            "version":"scene/1","dimension":3,"units":{"length":"um"},
+            "mesh":{"format":"avascular","bounds_um":[[0,0,0],[3000,3000,3000]],"voxel_um":100}
+        }),
+        &data("scene.json"),
+    )
+    .unwrap();
+    let study = json!({
+        "version":"study/1","scene":"scene.json",
+        "fields":[{"id":"solute","diffusion":100,"porosity":0.2,"advection":true,
+            "boundaries":[{"tag":"x_min","dirichlet":4e-6}]}],
+        "perfusion":{"viscosity":0.001,"k_across":0.001,
+            "boundaries":[{"tag":"x_min","pressure":60},{"tag":"x_max","pressure":0}]},
+        "time":{"dt":1,"end":10,"outputs":[0,10]}
+    });
+    check_voxels_json(study.clone(), &scene).unwrap();
+    for (key, value, reason) in [
+        (
+            "/perfusion/boundaries/1/tag",
+            json!("y_max"),
+            "opposite pressure faces",
+        ),
+        ("/perfusion/boundaries/1/pressure", json!(61), "upstream"),
+        ("/fields/0/boundaries/0/tag", json!("bath"), "upstream"),
+        ("/fields/0/boundaries/0/dirichlet", json!(-1), "nonnegative"),
+        ("/fields/0/advection", json!(false), "advection=true"),
+        ("/perfusion", json!(null), "advection needs"),
+    ] {
+        let mut bad = study.clone();
+        *bad.pointer_mut(key).unwrap() = value;
+        let error = check_voxels_json(bad, &scene).unwrap_err().to_string();
+        assert!(error.contains(reason), "{key}: {error}");
+    }
+    for coefficient in ["source", "decay"] {
+        let mut bad = study.clone();
+        bad["fields"][0][coefficient] = json!(1.0);
+        let error = check_voxels_json(bad, &scene).unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("without a {coefficient}")),
+            "{error}"
+        );
+    }
+    let mut mixed = study.clone();
+    let mut second = study["fields"][0].clone();
+    second["id"] = json!("second");
+    second["boundaries"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"tag":"x_max","dirichlet":0}));
+    mixed["fields"].as_array_mut().unwrap().push(second);
+    let error = check_voxels_json(mixed, &scene).unwrap_err().to_string();
+    assert!(error.contains("same reservoir faces"), "{error}");
+    let mut matched = study;
+    matched["perfusion"]["boundaries"][0]["pressure"] = json!(0);
+    matched["fields"][0]["boundaries"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"tag":"x_max","dirichlet":0}));
+    check_voxels_json(matched, &scene).unwrap();
 }

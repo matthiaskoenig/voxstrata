@@ -66,7 +66,7 @@ impl StudyKeys {
 /// How the blood of a run meets its tissue, which the descriptions of its properties tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Geometry {
-    /// A box of tissue immersed in a bath, with no flow.
+    /// A box of tissue with no vessels, immersed in a bath or between pressure faces.
     Avascular,
     /// A voxels scene whose trees are simulated: the vessel pieces carved and joined to the
     /// tissue by the wells of their terminals.
@@ -279,7 +279,11 @@ pub fn field_info(field: &FieldSpec, run: &RunContext) -> ImageInfo {
             } else {
                 "the blood of the tissue's sinusoids"
             },
-            "the blood's perfusion",
+            if bath {
+                "pressure-driven interstitial flow"
+            } else {
+                "the blood's perfusion"
+            },
             constant(&field.porosity).map(|phi| {
                 let what = "a field fills all its tissue, the porosity 1";
                 let source = keys.source(&format!("{at}/porosity"), what);
@@ -321,7 +325,13 @@ pub fn field_info(field: &FieldSpec, run: &RunContext) -> ImageInfo {
          diffusion, backward Euler, solved by the conjugate gradient \
          (docs/methods/voxel/transport.md)."
     );
-    if bath {
+    if bath && field.advection {
+        method = "Directional backward Euler on a uniform box with four sealed sides. \
+            Transverse diffusion precedes a combined implicit solve for axial upwind transport \
+            and diffusion. Reservoirs are half a voxel from the adjacent centres. An outlet \
+            without a reservoir has zero diffusive flux."
+            .into();
+    } else if bath {
         method = "Finite-volume diffusion with a constant bath at the six outer faces, \
             half a voxel from the adjacent centres. Backward Euler with conjugate gradients."
             .into();
@@ -346,7 +356,9 @@ pub fn field_info(field: &FieldSpec, run: &RunContext) -> ImageInfo {
             continue;
         };
         let tag = &boundary.tag;
-        let role = if bath {
+        let role = if bath && field.advection {
+            "reservoir concentration for diffusion and for incoming fluid only"
+        } else if bath {
             "the concentration held on all six outer faces"
         } else if inflows.iter().any(|i| &i.tag == tag) {
             "the concentration held at the inflow, which voxel.inflow's table at the tag \
@@ -403,6 +415,24 @@ pub fn field_info(field: &FieldSpec, run: &RunContext) -> ImageInfo {
 pub fn flux_info(field: &FieldSpec, run: &RunContext, axis: &str) -> ImageInfo {
     let mut info = field_info(field, run);
     let id = &field.id;
+    if field.advection {
+        info.long_name = format!("Total flux density of {id} along {axis}");
+        info.units = "mM um/s".into();
+        info.kind = ImageKind::Observation;
+        info.description = format!(
+            "Signed advective plus diffusive flux density of {id} along +{axis} at the output \
+            state. Coarse levels average signed components."
+        );
+        info.derivation.method = "Mean of the two signed face rates divided by area. Each rate \
+            combines Darcy volume flow times upstream concentration with D porosity h times \
+            the low minus high concentration, doubled for diffusion at a reservoir. The \
+            outflow always uses the adjacent tissue concentration for advection."
+            .into();
+        info.derivation
+            .inputs
+            .push(input(id, None, "extracellular concentration"));
+        return info;
+    }
     info.long_name = format!("Diffusive flux density of {id} along {axis}");
     info.units = "mM um/s".into();
     info.kind = ImageKind::Observation;
@@ -909,6 +939,18 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
         Geometry::Trees | Geometry::Avascular => "",
     };
     let velocity = |phase: Phase, axis: &str| {
+        if geometry == Geometry::Avascular && perfusion.is_some() {
+            return ImageInfo {
+                long_name: format!("Interstitial Darcy velocity along {axis}"),
+                units:"um/s".into(),kind:ImageKind::Property,
+                description:format!("Superficial fluid velocity along +{axis}, volume flow per total area."),
+                derivation:Derivation {
+                    method:"Signed Darcy face flow divided by face area, including at the pressure boundaries. Divide by porosity for pore speed.".into(),
+                    inputs:vec![input("pressure",None,"pressure gradient")],
+                    parameters:Vec::new(),level:None,
+                },
+            };
+        }
         if geometry == Geometry::Avascular {
             return ImageInfo {
                 long_name: format!("Extracellular fluid velocity along {axis}"),
@@ -974,6 +1016,14 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
         ),
     };
     let info = match name {
+        "pressure" if geometry==Geometry::Avascular => ImageInfo {
+            long_name:"Interstitial pressure".into(), units:"Pa".into(),kind:ImageKind::Property,
+            description:"Steady fluid pressure at voxel centres.".into(),
+            derivation:Derivation {
+                method:"Exact linear Darcy pressure between two opposite faces of a homogeneous box with four impermeable side walls.".into(),
+                inputs:Vec::new(),parameters:blood_parameters(perfusion.ok_or_else(||refused("no perfusion"))?,&[]),level:None,
+            },
+        },
         "pressure" => ImageInfo {
             long_name: "Pressure of the blood".into(),
             units: "Pa".into(),

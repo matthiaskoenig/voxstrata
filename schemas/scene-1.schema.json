@@ -415,7 +415,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "A box of tissue immersed in a bath, without vessels or perfusion.",
+          "description": "A box of tissue without vessels, with a bath or two opposing pressure faces.",
           "properties": {
             "bounds_um": {
               "description": "Lower and upper corners of the tissue in um.",

@@ -150,9 +150,9 @@ It takes the [URL parameters](#url-parameters) of the other pages:
    shows the fraction of the whole voxel occupied by sensitive cells. **Add**
    places another image beside it at the same time and slice.
 3. Choose **Vectors** independently of the scalar image. **Fluid velocity** shows
-   the steady velocity in µm/s. In avascular tissue it is zero, so a message replaces
-   the arrows. A field such as **lenvatinib flux** shows the instantaneous transport
-   of that substance in mM µm/s. To save these vectors in a diffusion run, include
+   the steady Darcy velocity in µm/s. In a constant bath or an equal-pressure
+   channel it is zero, so a message replaces the arrows. A field such as **lenvatinib flux** shows the instantaneous transport
+   of that substance in mM µm/s, including advection in a pressure channel. To save these vectors, include
    `"voxel": {"fluxes":["lenvatinib"]}` in its study. See
    [Avascular flux images](methods/voxel/transport.md#avascular-flux-images).
 4. In **2D** the arrows show the direction and relative magnitude in the slice.
