@@ -157,7 +157,7 @@ jobs:
         # scripts/render_vtu.py: the slices of tetrahedral meshes, the reader of PETSc's VTU;
         # scripts/calibration/perfusion.py: the fit of the perfusion's totals
         if: matrix.os == 'ubuntu-24.04'
-        run: uvx --with numpy --with matplotlib pytest -q scripts/tests
+        run: uvx --with numpy --with matplotlib --with 'zarr>=3.1,<4' pytest -q scripts/tests
       - name: Third-party notices
         # The notice of @voxstrata/wasm (scripts/licenses/notices.sh --check): the hand entries
         # against their pins, every crate of the browser build within the allowed licenses of

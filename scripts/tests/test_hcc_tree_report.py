@@ -1,4 +1,4 @@
-"""Run with uv run --with zarr --with matplotlib --with pytest pytest -qx scripts/examples/test_hcc_tree_report.py."""
+"""Run with uv run --with zarr --with matplotlib --with pytest pytest -qx scripts/tests/test_hcc_tree_report.py."""
 
 import csv
 import json
