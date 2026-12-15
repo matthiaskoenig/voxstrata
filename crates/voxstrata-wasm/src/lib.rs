@@ -26,7 +26,8 @@
 //! - `voxstrata_alloc(len) -> ptr`, `voxstrata_free(ptr, len)`: memory for the caller's bytes
 //!   (the inputs, the name of an array).
 //! - `voxstrata_create(ptr, len) -> i32`: the simulation of the JSON
-//!   `{"scene", "study", "kernel", "mesh"?, "sbml"?}` (`scene` a `scene/1`, `study` a `study/1`, `kernel`
+//!   `{"scene", "study", "kernel", "mesh"?, "sbml"?}` (`scene` a `scene/1`,
+//!   `study` a `study/1`, `kernel`
 //!   the `kernel.json` of the cell model, required with `cells`, `mesh` a `mesh.json`): its
 //!   handle (>= 0), or -1 with the error. Every check, the mesh, the maps, the flow and the setup
 //!   of the fields and the cells (`simulation::Simulation::new`). Avascular channels
