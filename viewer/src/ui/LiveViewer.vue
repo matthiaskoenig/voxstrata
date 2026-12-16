@@ -48,6 +48,12 @@ const props = defineProps<{
   trees?: string | undefined
   vop?: string | undefined
   wtrees?: string | undefined
+  /** The panels' own settings (panel-view.ts), as the URL holds them. */
+  edges?: string | undefined
+  tags?: string | undefined
+  flines?: string | undefined
+  vstyle?: string | undefined
+  vcolour?: string | undefined
 }>()
 const emit = defineEmits<{
   status: [status: ViewerStatus]
@@ -77,6 +83,12 @@ const emit = defineEmits<{
   trees: [trees: string]
   vop: [vop: string]
   wtrees: [wtrees: string]
+  /** The user chose a panel's edges, tag outlines, flow lines or vessels. */
+  edges: [edges: string]
+  tags: [tags: string]
+  flines: [flines: string]
+  vstyle: [vstyle: string]
+  vcolour: [vcolour: string]
   /** The user chose another scene: as `?scene=` takes it, empty for the 2D lobule. */
   scene: [scene: string]
 }>()
@@ -166,6 +178,11 @@ onBeforeUnmount(() => {
         :trees="trees"
         :vop="vop"
         :wtrees="wtrees"
+        :edges="edges"
+        :tags="tags"
+        :flines="flines"
+        :vstyle="vstyle"
+        :vcolour="vcolour"
         @vars="(v) => emit('vars', v)"
         @pins="(p) => emit('pins', p)"
         @slice="(s) => emit('slice', s)"
@@ -182,6 +199,11 @@ onBeforeUnmount(() => {
         @trees="(s) => emit('trees', s)"
         @vop="(s) => emit('vop', s)"
         @wtrees="(s) => emit('wtrees', s)"
+        @edges="(s) => emit('edges', s)"
+        @tags="(s) => emit('tags', s)"
+        @flines="(s) => emit('flines', s)"
+        @vstyle="(s) => emit('vstyle', s)"
+        @vcolour="(s) => emit('vcolour', s)"
         @status="(s) => emit('status', s)"
         @error="(message) => (viewError = message)"
       />

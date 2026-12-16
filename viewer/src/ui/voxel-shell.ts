@@ -135,10 +135,10 @@ export function flowRange(extents: readonly ([number, number] | undefined)[]): [
 
 export interface VoxelShellOptions {
   /**
-   * The vectors chosen (`vectors`, voxel-flow.ts `vectorsAt`) at time index `time`, drawn on every
-   * panel in place of the Lines bar's flow; none: the Lines bar's flow.
+   * The vectors panel `p` shows (`vectors`, voxel-flow.ts `vectorsAt`) at time index `time`,
+   * drawn in place of the Lines bar's flow; none: the Lines bar's flow.
    */
-  flow?: (time: number) => PanelView['flow']
+  flow?: (p: PanelModel, time: number) => PanelView['flow']
   /** The GPU atlas's budget, MiB. */
   budget: number
   /** The panels, in their order. */
@@ -351,8 +351,8 @@ export function useVoxelShell(
     const image = source.imageOf(p.key)
     const sampleAt = sampleTimeOf(image)
     const plane = shared.plane.value
-    const is3d = shared.view.value === '3d' && plane !== undefined
-    const mode = shared.mode.value
+    const is3d = shared.is3d(p.key) && plane !== undefined
+    const mode = shared.mode(p.key)
     const info = imageOf(source.meta, image)?.display
     // An iso-surface between two category IDs has no physical meaning: the volume shows them.
     const iso = mode === 'iso' && !info?.categories && !info?.nearest
@@ -365,7 +365,7 @@ export function useVoxelShell(
           : 'faces'
     const at = plane ?? flatPlane
     const cam = camera.value
-    const flow = options.flow?.(time)
+    const flow = options.flow?.(p, time)
     const kept = is3d && shared.clip.value ? keptBox(box, at, true, shared.side.value) : undefined
     return {
       store: p.store,

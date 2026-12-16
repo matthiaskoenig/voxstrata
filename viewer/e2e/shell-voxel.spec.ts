@@ -656,6 +656,8 @@ test('a_phase_image_keeps_its_flux_overlay_in_step_and_reports_zero_velocity', a
   expect(new URL(page.url()).searchParams.get('vectors')).toBe('velocity')
   await vectors.selectOption('')
   await expect(page.getByText('Fluid velocity is zero', { exact: false })).toHaveCount(0)
+  // off has a word of its own, so that a page whose viewer draws vectors keeps them off
+  expect(new URL(page.url()).searchParams.get('vectors')).toBe('off')
   // the bath's velocity is zero everywhere: the Lines bar's flow stays off, saying why
   await expect(flowArrows).toBeDisabled()
   await expect(page.locator('label', { has: flowArrows })).toHaveAttribute(
@@ -2436,6 +2438,23 @@ test('the_edges_box_says_why_a_volume_or_iso_view_draws_none', async ({ page }) 
   await expect(edges).toBeEnabled()
 })
 
+test('the_pressure_lines_box_says_why_a_volume_or_iso_view_draws_none', async ({ page }) => {
+  // the pressure's lines lie on the slice and the cutaway's faces, as the voxels' edges do: in
+  // the volume and iso views the box is disabled and says so, in the cutaway it is not
+  await open(page, '&view=3d&mode=volume&time=0', 'field:ged@0')
+  const lines = page.getByRole('checkbox', { name: 'Pressure lines' })
+  const why = "A voxel store draws its pressure lines on the 2D slice and the cutaway's faces"
+  for (const mode of ['volume', 'iso']) {
+    await page.getByLabel('3D mode').selectOption(mode)
+    await expect(lines, mode).toBeDisabled()
+    await expect(page.locator('label.check', { has: lines })).toHaveAttribute('title', why)
+  }
+  await page.getByLabel('3D mode').selectOption('cutaway')
+  await expect(lines).toBeEnabled()
+  await page.getByRole('radio', { name: '2D slice' }).click()
+  await expect(lines).toBeEnabled()
+})
+
 test('see_through_lines_in_a_cut_lumen_blend_over_its_grey', async ({ page }) => {
   // lumens.zarr's vessels as lines at half their opacity, in the cut lumen on the light theme:
   // tree A's line half over the lumen's grey, not over the page's white
@@ -3026,6 +3045,13 @@ test('the_tubes_are_coloured_by_tree_or_drawn_as_lines_or_not_at_all', async ({ 
     })
     .toEqual([0, 6])
   await expect(page).toHaveURL(/[?&]vstyle=lines(&|$)/)
+  // a panel which draws no vessels at all: its colour is then nothing to choose
+  await style.selectOption('off')
+  await expect.poll(async () => (await engineStats(page))?.vessels).toBe(0)
+  await expect(page).toHaveURL(/[?&]vstyle=off(&|$)/)
+  await expect(page.getByLabel('Vessel colour', { exact: true })).toBeDisabled()
+  await style.selectOption('lines')
+  await expect.poll(async () => (await engineStats(page))?.vessels).toBe(6)
   for (const tree of ['A', 'P', 'V', 'B']) {
     await page.locator(`.control-vessels [data-tree="${tree}"] input`).uncheck()
   }

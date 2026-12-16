@@ -36,7 +36,7 @@ function setup(written: number) {
     cellIndex: Int32Array.of(0),
     written: ref(written),
     t: ref(0),
-    slice: ref(''),
+    slice: () => '',
     hoverHit: ref<Hit>(),
     pins: ref([]),
     fail: (error) => failures.push(error),
@@ -61,7 +61,7 @@ describe('a panel of the pressure', () => {
       // a live run at its setup: no output time yet
       written: ref(0),
       t: ref(0),
-      slice: ref(''),
+      slice: () => '',
       hoverHit: ref<Hit>({ cell: 0, corners: [0, 1, 2], weights: [0.5, 0.25, 0.25] }),
       pins: ref([{ key: '1', hit: { cell: 0, corners: [0, 1, 2], weights: [1, 0, 0] } }]),
       fail: (error) => {
@@ -157,7 +157,7 @@ describe('the log scale of a panel', () => {
       cellIndex: Int32Array.of(0),
       written: ref(2),
       t,
-      slice: ref(''),
+      slice: () => '',
       hoverHit: ref<Hit>(),
       pins: ref([]),
       fail: (error) => {
