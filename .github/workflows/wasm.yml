@@ -21,18 +21,19 @@ env:
 
 jobs:
   wasm:
-    # Two runners, each with the whole build (restored from main's cache of the target
-    # directories, so a few minutes), and the tests split between them, about 7 min each: the
-    # host's tests of 3D lobules in the browser build (the slabs run one at a time, the
-    # edge specs' meshes alone some 5.5 min), and the host's other tests, the JavaScript glue and
-    # the live pages.
+    # Three runners, each with the whole build (restored from main's cache of the target
+    # directories, so a few minutes), and the tests split between them, about 4 min each: the
+    # host's tests of 3D lobules in the browser build (the slabs run one at a time, the edge
+    # specs' meshes alone some 5.5 min); the host's other tests with the JavaScript glue; and the
+    # live pages in Chromium. The three were two until the part glue ran 4 min longer than the
+    # longest chain of ci.yml and held up every run (the live pages are now a part of their own).
     name: wasm (${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        part: [lobule3d, glue]
+        part: [lobule3d, glue, live]
     env:
       MPI_PACKAGES: openmpi-bin libopenmpi-dev
     steps:
@@ -111,7 +112,9 @@ jobs:
           )
           CARGO_TARGET_DIR=target/wasm/host cargo clippy --manifest-path wasm/host/Cargo.toml --all-targets --locked -- -D warnings
       - name: Build the host's tests
-        # All of them in both parts, so that the saved target directories hold them.
+        # All of them in the parts which run one, so that the saved target directories hold them;
+        # the part live runs none.
+        if: matrix.part != 'live'
         run: CARGO_TARGET_DIR=target/wasm/host cargo test --manifest-path wasm/host/Cargo.toml --locked --no-run
       - name: Save the target directories
         # After the last step which compiles (the build, Clippy and the host's tests all write
@@ -122,8 +125,9 @@ jobs:
           path: target
           key: ${{ steps.target-key.outputs.key }}
       - name: Host tests
-        # voxstrata.wasm in wasmtime against the native build: the 3D lobules in one part, the
-        # rest in the other.
+        # voxstrata.wasm in wasmtime against the native build: the 3D lobules in the part
+        # lobule3d, the rest in the part glue.
+        if: matrix.part != 'live'
         env:
           HWLOC_COMPONENTS: -gl
           PART: ${{ matrix.part }}
@@ -160,7 +164,7 @@ jobs:
         # browser build. VOXSTRATA_VIEWER_NO_RUNS: none of the stores of the native voxstrata,
         # which the global setup of the viewer's tests writes when target/release/voxstrata is
         # there (it is, from the build above) and which these tests do not read.
-        if: matrix.part == 'glue'
+        if: matrix.part == 'live'
         env:
           VOXSTRATA_VIEWER_NO_RUNS: 1
         run: |
