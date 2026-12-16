@@ -62,7 +62,7 @@ function setup(written: number) {
     cellIndex: Int32Array.of(0),
     written: ref(written),
     t: ref(0),
-    slice: ref(''),
+    slice: () => '',
     hoverHit: ref<Hit>(),
     pins,
     fail: (e) => {

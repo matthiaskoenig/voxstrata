@@ -88,7 +88,7 @@ function panelOf(source: VoxelSource, t: Ref<number>, probe: Ref<Point | undefin
     t,
     scales: {},
     sample: () => undefined,
-    slice: ref('z:40'),
+    slice: () => 'z:40',
     ready: () => false,
     probe,
     pins: ref([]),

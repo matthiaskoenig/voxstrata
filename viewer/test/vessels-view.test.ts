@@ -3,13 +3,31 @@ import { nextTick, ref } from 'vue'
 import {
   formatTrees,
   formatWholeTrees,
-  panelVessels,
   parseTrees,
   parseWholeTrees,
   VESSEL_OPACITY,
   vesselView,
 } from '../src/ui/vessels'
-import { parsePerPanel } from '../src/ui/view-param'
+import { usePanelSettings } from '../src/ui/panel-view'
+
+/** The vessels of the panels of `keys`, as the shell binds them. */
+function panelVessels(
+  given: () => { vstyle: string | undefined; vcolour: string | undefined },
+  keys: () => string[],
+  report: (name: string, text: string) => void,
+  note: (name: string, note: string) => void,
+) {
+  const settings = usePanelSettings({
+    given,
+    keys,
+    report,
+    note,
+    tags: { names: [], shown: [] },
+    vectors: [],
+    edges: false,
+  })
+  return { style: settings.vstyle, colour: settings.vcolour }
+}
 
 const TREES = ['A', 'P', 'V', 'B']
 
@@ -175,17 +193,7 @@ describe('the vessels of the view and the address', () => {
   })
 })
 
-describe("the vessels' style and colour of each panel of a voxel store", () => {
-  test('a_value_per_panel_of_those_given_else_none', () => {
-    expect(parsePerPanel('tubes;;lines', 3, ['tubes', 'lines'])).toEqual([
-      'tubes',
-      undefined,
-      'lines',
-    ])
-    expect(parsePerPanel(undefined, 2, ['tubes', 'lines'])).toEqual([undefined, undefined])
-    expect(parsePerPanel('lines;cones;tubes', 2, ['tubes', 'lines'])).toEqual(['lines', undefined])
-  })
-
+describe("the vessels' style and colour of each panel", () => {
   test('vstyle_and_vcolour_are_per_panel_in_panel_order', async () => {
     const keys = ref(['field:ged', 'cells:ged', 'imaging:mri'])
     const host = ref<{ vstyle: string | undefined; vcolour: string | undefined }>({
@@ -216,7 +224,7 @@ describe("the vessels' style and colour of each panel of a voxel store", () => {
     expect(styles()).toEqual(['lines', 'lines'])
     expect(colours()).toEqual(['tree', 'lumen'])
     expect(reported.slice(-2)).toEqual([
-      ['vstyle', 'lines;lines'],
+      ['vstyle', 'lines'],
       ['vcolour', 'tree;lumen'],
     ])
     // the host's later values shown, not reported back; but a value the view does not take,
@@ -226,9 +234,9 @@ describe("the vessels' style and colour of each panel of a voxel store", () => {
     await nextTick()
     expect(styles()).toEqual(['tubes', 'tubes'])
     expect(colours()).toEqual(['lumen', 'lumen'])
-    expect(reported.slice(before)).toEqual([['vstyle', 'tubes;tubes']])
+    expect(reported.slice(before)).toEqual([['vstyle', 'tubes']])
     expect(notes.vstyle).toBe(
-      "A panel's vessel style cones is none of tubes, lines: tubes is shown.",
+      "A panel's vessel style cones is none of tubes, lines, off: tubes is shown.",
     )
   })
 
@@ -257,6 +265,20 @@ describe("the vessels' style and colour of each panel of a voxel store", () => {
       ['vstyle', 'lines;tubes;tubes'],
       ['vcolour', 'tree;lumen;lumen'],
     ])
+  })
+
+  test('a_panel_may_draw_no_vessels_at_all', () => {
+    const reported: [string, string][] = []
+    const vessels = panelVessels(
+      () => ({ vstyle: 'off;tubes', vcolour: undefined }),
+      () => ['field:ged', 'cells:ged'],
+      (name, text) => reported.push([name, text]),
+      () => undefined,
+    )
+    expect(vessels.style.of('field:ged')).toBe('off')
+    expect(reported).toEqual([])
+    vessels.style.set('cells:ged', 'off')
+    expect(reported.at(-1)).toEqual(['vstyle', 'off'])
   })
 
   test('a_value_chosen_back_to_the_default_is_written_so_a_page_s_own_stays_off', () => {

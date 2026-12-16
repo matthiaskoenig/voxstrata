@@ -1,10 +1,8 @@
-// The view of a 3D result and its state in the page's URL: `view=3d` (the 3D view; else the 2D
-// slice), `mode=cutaway|iso|volume` (the mode of the 3D view; another falls back to the cutaway,
-// said), the camera
+// The view of a 3D result and the state every panel shares in the page's URL: the camera
 // `cam=` (orbit.ts `formatOrbit`), `clip=on|off` and the side of the plane the clip keeps,
-// `side=below|above`. The plane of the clip is the slice's (`slice=`); the levels of
-// the iso mode, `iso=`, are iso.ts's. A value which is none of these is shown as the default,
-// with a note which says so.
+// `side=below|above`. The plane of the clip is the slice's (`slice=`). Each panel's own view
+// (`view=`), 3D mode (`mode=`) and iso levels (`iso=`) are in panel-view.ts and iso.ts. A value
+// which is none of these is shown as the default, with a note which says so.
 import type { Mode3d } from '../gpu3d/renderer3d'
 import type { Vec3 } from '../gpu3d/orbit'
 import type { VesselHit } from '../gpu3d/tubes'
@@ -22,36 +20,11 @@ export type Side = 'below' | 'above'
  */
 export const MODES_3D: readonly Mode3d[] = ['cutaway', 'iso', 'volume']
 
-/** What a mode shows, in words. */
-const MODE_WORDS: Record<Mode3d, string> = {
-  cutaway: 'the cutaway',
-  iso: 'the iso-surfaces',
-  volume: 'the volume',
-}
-
 /** A value of the URL as the view takes it, and what to say when it is not one it knows. */
 export interface Parsed<T> {
   value: T
   /** Empty when the value is known or none. */
   note: string
-}
-
-/** The view of `view=`: `2d` or `3d`; else the 2D slice. */
-export function parseView(text: string | undefined): Parsed<View> {
-  if (text === '3d' || text === '2d') return { value: text, note: '' }
-  return {
-    value: '2d',
-    note: text ? `The view ${text} is not known: the 2D slice is shown.` : '',
-  }
-}
-
-/** The mode of `mode=`; another falls back to the cutaway, said. */
-export function parseMode(text: string | undefined): Parsed<Mode3d> {
-  const known = MODES_3D.find((m) => m === text)
-  if (known) return { value: known, note: '' }
-  const value = MODES_3D[0] ?? 'cutaway'
-  const note = text ? `The 3D mode ${text} is not known: ${MODE_WORDS[value]} is shown.` : ''
-  return { value, note }
 }
 
 /** The clip of `clip=`: `on` or `off`; else on. */
