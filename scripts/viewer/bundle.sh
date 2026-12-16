@@ -9,7 +9,7 @@
 # - the viewer, built here (`npm run build --prefix viewer`), in <page>/viewer/;
 # - the store, copied to <page>/example/result.zarr;
 # - for the page voxel, any further stores given as <name>=<result.zarr>, each copied to
-#   <page>/<name>/result.zarr (the runs its page offers, `?result=<name>/result.zarr`);
+#   <page>/<name>/result.zarr (which `?result=<name>/result.zarr` opens there);
 # - the colour scheme and styles every page loads from the folder above it, docs/viewer/page.js
 #   and docs/viewer/page.css, as the site's build puts them there;
 # - the viewer's icons (favicons, touch icon, web manifest), docs/assets/brand/voxstrata-viewer, in

@@ -359,13 +359,12 @@ can be no lumen (no lumen fraction above 0 and no bead, as a bath's) loads no ma
 
 The site's [voxel example](viewer/voxel/index.html) (`docs/viewer/voxel/index.html`) is the one
 viewer, `<voxstrata-viewer result="example/result.zarr" budget="128" view="3d" mode="volume"
-vars="ged">`, on the [runs on the site](#the-runs-on-the-site) of the hepatobiliary trees study
-(`testdata/studies/voxels/vessels_10_ged_trees_bile.study.json`): it opens the site's own run (set
-10 at 1000 um over its first 600 s, made by the site's build) in the 3D view's volume of `ged`,
-the links of its header open the others in the same view (`?result=<name>/result.zarr&view=3d&mode=volume`), and the tables below the viewer give
-each run's voxels, store, wall time and phases, GPU and commit. Its `?result=` opens any other
-store, of another origin too, and its other parameters are those of every viewer's page ([URL
-parameters](#url-parameters)).
+vars="ged">`, on the [run on the site](#the-run-on-the-site) of the hepatobiliary trees study
+(`testdata/studies/voxels/vessels_10_ged_trees_bile.study.json`, set 10 at 1000 um over its first
+600 s, made by the site's build), in the 3D view's volume of `ged`; the table below the viewer
+gives the voxels, store, wall time, GPU and commit of the larger [reference
+runs](#the-reference-runs). Its `?result=` opens any other store, of another origin too, and its
+other parameters are those of every viewer's page ([URL parameters](#url-parameters)).
 
 A voxel store opens from a URL (`?result=`, or **Result URL** in the viewer's form; the server
 must answer byte ranges, as the chunks of a sharded store are read as ranges of its shards) or
@@ -560,48 +559,13 @@ display's rate (their frames' 90th percentile within 20 ms: 16.8 ms).
 Flow lines from 256 seeds of 256 steps take 23 ms on the same GPU (the harness's channel, best of
 three; the first trace of a page also compiles its shader, 0.6 s).
 
-### The runs on the site
+### The run on the site
 
-The voxel example's page offers two runs of the bile study made on one RTX 4090 of hu-gpu, beside
-the run the site's build makes on the CI runner's CPU (set 10 at 1000 um over its first 600 s,
-`scripts/examples/voxel_example_study.py`,
-on 2 threads, its timing in its **About this run**). Each is the release build of `4833f8f0`,
-the batched transport, whose record holds the runtimes per batch (`voxstrata run <study> --out <name> --device cuda --threads 32`,
-the one card by `CUDA_VISIBLE_DEVICES`), on the study `scripts/slurm/derive_study.py` makes of
-the bile study at 500 um (`--voxel-um 500`; set 1000 with `--vessels <the set's directory>`), its
-output times and images trimmed so that the store fits the 200 MB a store of the site may take: an
-output every 60 s to 1800 s (31 times), the four images from level 1 at each and from level 0 at 0
-and 1800 s:
-
-```json
-"images": [
-  {"images": ["ged", "ged_bile", "cells.ged", "mri"], "level": 1},
-  {"times": [0, 1800]}
-]
-```
-
-| Name | What | Voxels | Store | Wall time | Setup | Perfusion, bile | Transport | Cells | Observation | Output | GPU | Precision | Date | Commit |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `bile-500um` | Set 10 at 500 um, 31 output times | 1 600 000 (200 x 200 x 40) | 158 MB | 1 min 16 s | 0.7 s | 0.1 s | 1 min 12 s (10.0 ms a step) | 0.2 s | 1.4 s | 1.2 s | RTX 4090 | single | 2026-12-13 | `4833f8f0` |
-| `bile-set1000-500um` | Set 1000 at 500 um, 31 output times | 1 600 000 (200 x 200 x 40) | 162 MB | 1 min 26 s | 0.7 s | 0.3 s | 1 min 22 s (11.3 ms a step) | 0.2 s | 1.5 s | 1.3 s | RTX 4090 | single | 2026-12-13 | `4833f8f0` |
-
-The wall time, the phases (`summary.json`), the GPU and the precision are those of the store's
-record ([About this run](#voxel-results)); the store is `du -sb result.zarr`. A step of the
-transport is one of both fields (7200 of 0.25 s each). At 400 um no selection worth showing fits:
-the shipped selection writes 1.24 GB there (set 10, 206 s), of which the properties (the pressures
-and the velocities, written once) take 95 MB alone, and the four images 5.7 MB an output time from
-level 1 and 39 MB more from level 0, so that 200 MB holds some 18 output times from level 1 and
-none from level 0. With these two runs the site takes about 776 MB of the 1 GB GitHub Pages
-publishes (455 MB without them, the job docs of `3f314650`).
-
-Each store is the asset of a prerelease of voxstrata, `example-voxel-<name>-<short sha>`, a tar of
-its `result.zarr` packed as `scripts/examples/vessels_ged.sh` packs its own (the same bytes for the
-same store), whose URL and sha256 the step "Fetch the voxel example's runs" of
-`.github/workflows/docs.yml` pins; `scripts/viewer/bundle.sh` puts each beside the page as
-`<name>/result.zarr`. A new run is a new release, a new pin there, a link in the page's header
-(`docs/viewer/voxel/index.html`, which `viewer/e2e/site.spec.ts` opens one by one) and a row of
-its table. Their local copies are on the workstation in
-`/datam2/workspaces/slidesim-reference/<name>/`, beside the reference runs.
+The voxel example's page shows the run the site's build makes at each deploy on the CI runner's
+CPU: the bile study at 1000 um over its first 600 s (`scripts/examples/voxel_example_study.py`,
+200 000 voxels, 61 output times, about 30 MB of store), on 2 threads, its timing in its **About
+this run**. `scripts/viewer/bundle.sh` also takes further stores, `<name>=<result.zarr>`, and puts
+each beside the page as `<name>/result.zarr`, where `?result=<name>/result.zarr` opens it.
 
 ### The reference runs
 
@@ -1379,20 +1343,15 @@ scripts/viewer/bundle.sh target/viewer vessels /tmp/vessels/result.zarr
 # open http://localhost:8000/vessels/
 ```
 
-The voxel example's page with the runs of its releases ([The runs on the site](#the-runs-on-the-site),
-pinned in the workflow's step "Fetch the voxel example's runs"), the first of them also as the
-page's own example (the site's build makes that one); its shards are read by ranges, which
-`viewer/scripts/serve.ts` answers and `python3 -m http.server` does not:
+The voxel example's page with the site's own run ([The run on the site](#the-run-on-the-site));
+its shards are read by ranges, which `viewer/scripts/serve.ts` answers and `python3 -m
+http.server` does not:
 
 ```bash
-release=https://github.com/matthiaskoenig/voxstrata/releases/download
-runs=()
-for name in bile-500um bile-set1000-500um; do
-  curl -fLO "$release/example-voxel-$name-4833f8f/voxel-$name-4833f8f.result.zarr.tar"
-  mkdir -p "/tmp/$name" && tar -xf "voxel-$name-4833f8f.result.zarr.tar" -C "/tmp/$name"
-  runs+=("$name=/tmp/$name/result.zarr")
-done
-scripts/viewer/bundle.sh target/viewer voxel /tmp/bile-500um/result.zarr "${runs[@]}"
+python3 scripts/examples/voxel_example_study.py /tmp/voxelstudy
+target/release/voxstrata run /tmp/voxelstudy/voxel.study.json --out /tmp/voxel \
+    --device cpu --threads 2
+scripts/viewer/bundle.sh target/viewer voxel /tmp/voxel/result.zarr
 node viewer/scripts/serve.ts target/viewer 8000
 # open http://localhost:8000/voxel/
 ```
