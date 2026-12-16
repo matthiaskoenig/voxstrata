@@ -165,7 +165,7 @@ const indeterminate = (on: boolean | undefined) => on === undefined
             />
             <span>Flow arrows</span>
           </label>
-          <label class="check" :title="off.flow">
+          <label v-if="offer.flines" class="check" :title="off.flow">
             <input
               name="flow-lines"
               type="checkbox"
@@ -182,7 +182,7 @@ const indeterminate = (on: boolean | undefined) => on === undefined
     </div>
     <div
       v-if="offer.vesselStyles.length > 0"
-      class="control control-vessels"
+      class="control control-vessel-look"
       role="group"
       :aria-label="named('Vessels')"
     >
@@ -367,7 +367,7 @@ const indeterminate = (on: boolean | undefined) => on === undefined
 
 @container (max-width: 719px) {
   .bar .control-lines,
-  .bar .control-vessels {
+  .bar .control-vessel-look {
     grid-column: 1 / -1;
     order: 1;
   }

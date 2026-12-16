@@ -12,8 +12,10 @@ export interface SettingsOffer {
   tags: { name: string; colour: string }[]
   /** The pressure lines are offered (a result with a perfusion, a store with its pressure). */
   pressure: boolean
-  /** The flow arrows and flow lines are offered (a result with a velocity). */
+  /** The flow arrows are offered (a result with a velocity). */
   flow: boolean
+  /** The flow lines are offered (a voxel store, which traces them from the slice's plane). */
+  flines: boolean
   /** How the vessel trees may be drawn; none: the result has none, or the view draws none. */
   vesselStyles: VesselStyle[]
   /** The vessels may be coloured by lumen or by tree (a voxel store's). */

@@ -1810,6 +1810,8 @@ const offerOf = (views: boolean): SettingsOffer => ({
   tags: tagChoices.value,
   pressure: pressureShown,
   flow: flowShown,
+  // a mesh's perfusion draws its arrows and its pressure lines; a voxel store traces lines too
+  flines: voxelSource !== undefined && flowShown,
   vesselStyles: vesselStyles.value,
   vesselColours: voxelSource !== undefined,
   vectors: vectorOptions.value.map((v) => ({ key: v.key, label: v.label })),
