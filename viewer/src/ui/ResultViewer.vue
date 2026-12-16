@@ -1329,16 +1329,21 @@ function onVoxelPick(key: string, picked: VoxelPick | null, time: number): void 
   if (picked) leaveFlat()
   probe3d.value = voxelPickTold(probe3d.value, key, picked, time, t.value)
 }
-/** The panel the probe was last read in, whether it is a 3D view, and its mode there. */
+/**
+ * The panel the probe was last read in, whether it is a 3D view, and its mode there. Before the
+ * pointer has been in one, the panels answer for it: the readout is there for any 3D panel, and
+ * names what it reads where every panel reads the same.
+ */
 const probePanel = computed(() => probe3d.value?.panel ?? hoverPanel.value)
 const probeIs3d = computed(() => {
   const key = probePanel.value
-  return key !== undefined && is3dOf(key)
+  return key === undefined ? any3d.value : is3dOf(key)
 })
 /** The mode of the panel the probe is in, in its 3D view; none on a 2D slice. */
 const probeMode = computed(() => {
   const key = probePanel.value
-  return key !== undefined && is3dOf(key) ? modeOf(key) : undefined
+  if (key !== undefined) return is3dOf(key) ? modeOf(key) : undefined
+  return all3d.value ? settings.mode.common() : undefined
 })
 // a new time: a voxel store's point on an iso-surface was picked on the time before's, and is not
 // shown under the new one until picked again there; where a ray enters the grid and the tubes are
