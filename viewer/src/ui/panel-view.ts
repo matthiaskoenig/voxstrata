@@ -3,9 +3,9 @@
 // order, `view=3d;2d`, an empty entry the default). A panel has its own view (`view`) and 3D mode
 // (`mode`), its own voxel or mesh edges (`edges`), tag outlines (`tags`), pressure lines
 // (`plines`), flow arrows (`arrows`), flow lines (`flines`), vectors (`vectors`) and vessels
-// (`vstyle`, `vcolour`, iso levels `iso`). What every panel shares - the camera, the slice plane
-// with its clip, the time, the probe and the pins, the variables, the vessel trees shown and the
-// opacities - stays a parameter of the viewer.
+// (`vstyle`, `vcolour`); its iso levels (`iso`) are iso.ts's. What every panel shares - the
+// camera, the slice plane with its clip, the time, the probe and the pins, the variables, the
+// vessel trees shown and the opacities - stays a parameter of the viewer.
 import type { Mode3d } from '../gpu3d/renderer3d'
 import { FLOW_ARROWS, FLOW_LINES, PRESSURE_LINES } from './flow-view'
 import { enumParam, panelSwitch, usePerPanel, type PanelParam, type PerPanel } from './view-param'
