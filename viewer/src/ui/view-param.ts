@@ -192,11 +192,7 @@ export function formatPerPanel(shown: readonly string[]): string {
  * What `text` of `n` panels gives that the view does not take: an entry `param` does not read,
  * values of more panels than there are; '' where it takes all.
  */
-export function perPanelNote<T>(
-  param: PanelParam<T>,
-  text: string | undefined,
-  n: number,
-): string {
+export function perPanelNote<T>(param: PanelParam<T>, text: string | undefined, n: number): string {
   if (!text) return ''
   const parts = text.includes(';') ? text.split(';') : [text]
   const notes = parts

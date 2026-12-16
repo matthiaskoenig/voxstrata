@@ -294,7 +294,8 @@ at the view's zoom; one legend for the panels alike, one per panel named where t
 written before the velocities were stored offers its pressure lines alone, and says so where the URL
 asks for the flow. In the 3D view a store with vessel trees offers them as a mesh does (**Vessel
 trees**, a box with its swatch each, and their opacity, **Vessels**; no whole trees: they are cut by
-the grid's box), and per panel how it draws them: as **Tubes** of their radii or as **Lines**,
+the grid's box), and per panel how it draws them: as **Tubes** of their radii, as **Lines**, or
+**Off** for a panel which draws none,
 coloured **By lumen** (the lumen concentration of the panel's field, by its colour range; a piece
 without a value by its tree) or **By tree**. See-through tubes (an opacity below 1) blend their
 nearest layer over the picture, as a mesh's do. The lumen values are read and decoded by the bricks'
@@ -669,7 +670,9 @@ and open `http://localhost:5173/index.html?result=http://127.0.0.1:8010/bile-200
 - **Lines**: the edges of the mesh (on at first) and the outlines of the edge tags (the portal
   and central veins of a lobule), each a toggle; with a perfusion, the **Pressure lines** and the
   **Flow arrows**, and the **Arrows opacity** beside them
-  ([Pressure lines and flow arrows](#pressure-lines-and-flow-arrows)).
+  ([Pressure lines and flow arrows](#pressure-lines-and-flow-arrows)). Each is of every panel at
+  once; the button over a panel's top right corner opens that panel's own
+  ([The settings of a panel](#the-settings-of-a-panel)).
 - **Pan and zoom**: drag, wheel or pinch, from the whole scene down to single triangles; a double
   click fits the scene again. In any panel: the others follow.
 - **Time**: the slider (its keys too: arrows, Home, End), play and pause, the loop (on at first:
@@ -1085,10 +1088,12 @@ The viewer's pages (`viewer/app/`, `viewer/app3d/`, `viewer/vessels/` and `viewe
   updates it; a 2D result ignores it.
 - `?view=3d`: the 3D view of a 3D result ([The 3D view](#the-3d-view)); `?view=2d`, the 2D slice
   (without the parameter the page's default: the slice, but on the pages of the 3D example and of
-  the vessel tree example and on the live page's slabs, which open in the 3D view). Choosing the
-  view updates it.
+  the vessel tree example and on the live page's slabs, which open in the 3D view). Each panel has
+  its own: `?view=3d;2d` opens the first panel in the 3D view and the second on the slice (see
+  [The settings of a panel](#the-settings-of-a-panel)). Choosing the view updates it.
 - `?mode=cutaway`, `?mode=iso` or `?mode=volume`: the mode of the 3D view, of a mesh and of a
-  voxel store alike; a mode it does not know is shown as the cutaway, with a note.
+  voxel store alike, each panel's (`?mode=cutaway;volume`); a mode it does not know is shown as
+  the cutaway, with a note.
 - `?iso=1.5,2.7,off;101,off,102.1`: the levels of the iso-surfaces, the panels' in their order
   (`;` between them), three each (`,` between them): a value in the variable's units, `off`, or
   nothing for the default, of the colour range; nothing at all while every level is the default.
@@ -1110,22 +1115,24 @@ The viewer's pages (`viewer/app/`, `viewer/app3d/`, `viewer/vessels/` and `viewe
   these; a tree the result has not, or an opacity outside 0 to 1, is left out with a note (all the
   trees shown when it names none the result has). A result without vessel trees ignores them.
 - `?vectors=velocity` or `?vectors=flux.<field>` selects the voxel
-  [vector overlay](#open-a-voxel-result-and-show-vectors) for all panels. Without it
-  the overlay is off. Choosing **Vectors** updates the URL.
+  [vector overlay](#open-a-voxel-result-and-show-vectors), each panel's
+  (`?vectors=velocity;`: the first panel's only). Without it the overlay is off. Choosing
+  **Vectors** updates the URL.
 - `?plines=1` and `?arrows=1`: the pressure lines and the flow arrows of a perfusion on, in the 2D
   and the 3D view ([Pressure lines and flow arrows](#pressure-lines-and-flow-arrows); a voxel
-  store's on the 2D slice and the cutaway's faces, its arrows on the slice), `0` or none off;
-  switching them updates it (`0` once switched off, so that a page whose viewer has them on keeps
-  them off). `?aop=0.5`: the opacity of the arrows, 0 to 1 (1 without it). A result without a
-  perfusion ignores them (a voxel store says so).
-- `?flines=1;0;1`, `?vstyle=tubes;tubes;lines` and `?vcolour=lumen;tree`: per panel of a voxel
-  store, in the panels' order (`;` between them, an empty entry for the default): its flow lines
-  (`1` on, `0` off), how it draws its vessel trees (`tubes` or `lines`) and what colours them
-  (`lumen` or `tree`); without them no flow lines, tubes by the lumen. Choosing them writes every
-  panel's value, the default too (as `?plines=0`, so that a page whose viewer has them keeps the
-  choice on a reload). A panel keeps its values when its variable is switched in place, a panel
-  removed or moved takes its own with it, and a variable added again is a new panel. A value none
-  of those is shown as the default, with a note.
+  store's on the 2D slice and the cutaway's faces, its arrows on the slice), `0` or none off,
+  each panel's (`?plines=1;0`); switching them updates it (`0` once switched off, so that a page
+  whose viewer has them on keeps them off). `?aop=0.5`: the opacity of the arrows, 0 to 1 (1
+  without it), one for every panel. A result without a perfusion ignores them (a voxel store says
+  so).
+- `?edges=1`, `?tags=wall,outer`, `?flines=1`, `?vstyle=tubes` and `?vcolour=lumen`: each panel's
+  edges (`1` on, `0` off; a mesh's on, a voxel store's off without them), the tags it outlines (by
+  name, `none` for none; without them a mesh's walls, a voxel store's every tag), its flow lines
+  (`1` on, `0` off), how it draws its vessel trees (`tubes`, `lines`, or `off` for none) and what
+  colours them (`lumen` or `tree`). Each takes a value per panel the same way: `?tags=wall;none`
+  outlines the walls in the first panel and nothing in the second. A tag the result has not leaves
+  the panel's as they are, with a note; any other value it does not know is shown as the default,
+  with a note.
 - `?time=960`: the time shown, in s of the result: the output time nearest it (the earlier of two
   as near), a time before the first or after the last the run's first or last; without it, or
   with one which is no number, the first. A store still written shows its last written time until
@@ -1134,9 +1141,32 @@ The viewer's pages (`viewer/app/`, `viewer/app3d/`, `viewer/vessels/` and `viewe
   chosen with the toggle of this documentation, else the system's.
 
 A value of `?view=`, `?mode=`, `?cam=`, `?clip=`, `?side=`, `?iso=`, `?trees=`, `?vop=`,
-`?wtrees=`, `?plines=`, `?arrows=`, `?aop=`, `?flines=`, `?vstyle=` or `?vcolour=` which the
-viewer does not know is said in a note over the panels and shown as the default; the URL then says
-what is shown.
+`?wtrees=`, `?plines=`, `?arrows=`, `?aop=`, `?edges=`, `?tags=`, `?flines=`, `?vstyle=` or
+`?vcolour=` which the viewer does not know is said in a note over the panels and shown as the
+default; the URL then says what is shown.
+
+### The settings of a panel
+
+Each panel of the viewer draws its own view: `?view=`, `?mode=`, `?edges=`, `?tags=`, `?plines=`,
+`?arrows=`, `?flines=`, `?vectors=`, `?vstyle=` and `?vcolour=` are a panel's, and share one
+grammar. A value without a semicolon is every panel's (`?view=3d`: every panel in the 3D view).
+With semicolons it is one value per panel, in the panels' order, an empty entry for the default
+(`?view=3d;2d;`, `?tags=wall;none`, `?flines=1;;1`). The URL holds one value while the panels
+agree and the panels' own once they differ, so that an existing link keeps its meaning. More
+entries than panels are left out, with a note; fewer, and the rest are the default.
+
+A panel keeps its settings when its variable is switched in place, a panel removed or moved takes
+its own with it, and a variable added again is a new panel with the defaults.
+
+The toolbar's settings and the 2D/3D switch of the slice bar are of every panel at once: each
+shows the value every panel has, a dash or **Mixed** where they differ, and writes to every panel.
+A panel's own are behind the small button over its top right corner, which opens its settings and
+offers **Apply to all panels**. What the panels share stays in the toolbar: the time, the
+variables shown, the atlas budget, the theme, the slice with its clip and side, the camera, the
+vessel trees shown and their opacity, the arrows' opacity, the probe and the pinned points. A 3D
+panel turns with the other 3D panels, and a 2D panel follows the slice. A setting a panel cannot
+draw - flow lines without a velocity, tag outlines without tags, the 3D mode on the 2D slice - is
+disabled there, with the reason in its title.
 
 A store which cannot be opened is reported with the reason, beside a field for another URL; one
 opened from that field opens as one of `?result=` (without the view of the page's example) and goes
@@ -1170,9 +1200,10 @@ page, `budget`, the atlas of a voxel store in MiB (as `?budget=` takes it), `var
 shown (as `?vars=` takes them), `pins`, the pinned points (as `?pins=` takes them), `slice`, the
 slice of a 3D result (as `?slice=` takes it), `time`, the time shown (as `?time=` takes it), `view`,
 `mode`, `cam`, `clip`, `side` and `iso`, the 3D view, `plines`, `arrows` and `aop`, the perfusion
-drawn, `trees`, `vop` and `wtrees`, the vessel trees, `flines`, `vstyle` and `vcolour`, a voxel
-store's flow lines and vessels per panel (as the parameters of the same names take them), and
-`theme`; `live="<url>"`, the folder of the lobule demo's bundle, puts it in live mode, with
+drawn, `trees`, `vop` and `wtrees`, the vessel trees, `edges`, `tags`, `vectors`, `flines`,
+`vstyle` and `vcolour`, each panel's edges, tag outlines, vectors, flow lines and vessels (as the
+parameters of the same names take them: one value for every panel, `view="3d"`, or one per panel,
+`view="3d;2d"`), and `theme`; `live="<url>"`, the folder of the lobule demo's bundle, puts it in live mode, with
 `workers`, the kernel workers at first. It fires `open`, with the URL in `detail[0]`, when a store
 is opened from its own form, `vars`, with the variables in `detail[0]`, when the user changes them
 (and once at first when `vars` names variables the store does not have), `pins`, with the points in
@@ -1181,13 +1212,13 @@ when points of `pins` are dropped), `slice`, with the slice in `detail[0]`, when
 (and once at first when `slice` was beyond the mesh or no slice), and `time`, with the time in
 `detail[0]` as `time` takes it, when the user moves the time or pauses (and once at first when
 `time` was no output time: the one shown, or empty for none), and `view`, `mode`, `cam`, `clip`,
-`side`, `iso`, `plines`, `arrows`, `aop`, `trees`, `vop`, `wtrees`, `flines`, `vstyle` and
-`vcolour`, each with its value in `detail[0]` as its attribute takes it, when the user chooses the
-view, the mode, the clip or its side, moves the camera (`cam` empty: the default view), sets an iso
-level (`iso` also when the mode opening again sets levels to the default), switches the pressure
-lines or the flow arrows or sets the arrows' opacity, chooses the vessel trees or their opacity, or
-a voxel panel's flow lines or vessels; `cam` and `iso` empty also when another store opens (unless
-the page gives them with it); and once at first for a value it does not know (the one shown).
+`side`, `iso`, `plines`, `arrows`, `aop`, `trees`, `vop`, `wtrees`, `edges`, `tags`, `vectors`,
+`flines`, `vstyle` and `vcolour`, each with its value in `detail[0]` as its attribute takes it,
+when the user chooses the view, the mode, the clip or its side, moves the camera (`cam` empty: the
+default view), sets an iso level (`iso` also when the mode opening again sets levels to the
+default), switches the pressure lines or the flow arrows or sets the arrows' opacity, chooses the
+vessel trees or their opacity, or a panel's edges, tag outlines, vectors, flow lines or vessels;
+`cam`, `iso` and `tags` empty also when another store opens (unless the page gives them with it); and once at first for a value it does not know (the one shown).
 Points, slices, times and views the page sets are shown without one. The element holds the viewer in
 an open shadow root: the page's styles do not reach it and its styles do not leave it, but for the
 colours, which it reads from the public tokens of sbmlsim-web (`--sbmlsim-bg`, `--sbmlsim-fg`,

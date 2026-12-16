@@ -777,9 +777,7 @@ function flowOffOf(key: string): string | undefined {
   if (!flowShown) return undefined
   const vectors = vectorOf(key)
   if (vectors) return `The vectors chosen (${vectors.label}) are drawn in its place`
-  return stillFlow
-    ? 'The fluid velocity is zero throughout the grid: no flow is drawn'
-    : undefined
+  return stillFlow ? 'The fluid velocity is zero throughout the grid: no flow is drawn' : undefined
 }
 /** The vectors of each panel at the time shown: what it draws, and what it has to say. */
 const vectorStates = computed(() =>

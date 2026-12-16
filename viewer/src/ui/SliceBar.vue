@@ -25,7 +25,7 @@ const props = defineProps<{
   /** The result's box, um. */
   box: Box3
   /** Some panel shows the 3D view: its controls are there, the plane's cut by it. */
-  any3d?: boolean
+  any3d: boolean
 }>()
 
 const plane = defineModel<SlicePlane>('plane', { required: true })
@@ -49,7 +49,7 @@ const MODES = [
 /** The plane's controls rest: every panel in the 3D view, without its clip. */
 const resting = computed(() => view.value === '3d' && !clip.value)
 /** The controls of the 3D view are there: some panel shows it. */
-const shown3d = computed(() => props.any3d === true || view.value === '3d')
+const shown3d = computed(() => props.any3d || view.value === '3d')
 const keeps = computed(
   () =>
     `Keeps the side ${side.value} ${name.value} = ${shown.value} µm; ` +

@@ -97,9 +97,7 @@ describe('the parameters of a panel', () => {
     expect(PANEL_VIEW.noteOf('4d')).toBe('The view 4d is not known: the 2D slice is shown.')
     expect(PANEL_MODE.read('volume')).toBe('volume')
     expect(PANEL_MODE.fallback).toBe('cutaway')
-    expect(PANEL_MODE.noteOf('cloud')).toBe(
-      'The 3D mode cloud is not known: the cutaway is shown.',
-    )
+    expect(PANEL_MODE.noteOf('cloud')).toBe('The 3D mode cloud is not known: the cutaway is shown.')
   })
 
   test('a_switch_is_1_on_0_off_and_writes_0_once_chosen', () => {

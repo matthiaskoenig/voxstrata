@@ -47,9 +47,7 @@ const MODES: { value: Mode3d; label: string }[] = [
   { value: 'cutaway', label: 'Cutaway' },
   { value: 'iso', label: 'Iso-surfaces' },
   { value: 'volume', label: 'Volume' },
-].filter((m): m is { value: Mode3d; label: string } =>
-  MODES_3D.includes(m.value as Mode3d),
-)
+].filter((m): m is { value: Mode3d; label: string } => MODES_3D.includes(m.value as Mode3d))
 
 const STYLES: Record<VesselStyle, string> = { tubes: 'Tubes', lines: 'Lines', off: 'Off' }
 

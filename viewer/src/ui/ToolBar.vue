@@ -221,7 +221,6 @@ function add(key: string): void {
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onOutside, true)
 })
-
 </script>
 
 <template>
