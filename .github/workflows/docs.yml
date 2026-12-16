@@ -34,7 +34,7 @@ jobs:
         run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y pkg-config python3 cmake
       - name: Install Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: Install wasi-sdk
@@ -58,7 +58,7 @@ jobs:
           echo "sbmlsim-js=sbmlsim-js-$(. deps/versions.env && echo "$SBMLSIM_CORE_KERNEL_REV")" >> "$GITHUB_OUTPUT"
       - name: Cache wasi dependencies
         id: wasi-cache
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: deps/install/wasi
           key: ${{ steps.deps-key.outputs.wasi }}
@@ -66,7 +66,7 @@ jobs:
         if: steps.wasi-cache.outputs.cache-hit != 'true'
         run: scripts/deps/build-wasi.sh
       - name: Cache sbmlsim-core's compiler and mathlib
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: deps/install/sbmlsim-js
           key: ${{ steps.deps-key.outputs.sbmlsim-js }}
@@ -77,7 +77,7 @@ jobs:
         run: |
           npm ci --prefix viewer
           scripts/wasm/bundle.sh bundle
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: browser-demos
           # the page's folder: the site's build puts docs/viewer/page.js and page.css in place
@@ -112,7 +112,7 @@ jobs:
           sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y $MPI_PACKAGES pkg-config python3 cmake
       - name: Install Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: Install wasi-sdk
@@ -138,7 +138,7 @@ jobs:
           echo "key=deps-${{ env.DEPS_MODE }}-$ID-$VERSION_ID-$(uname -m)-${mpi%+}-$versions-${{ hashFiles('scripts/deps/*.sh', 'scripts/deps/patches/*.patch') }}" >> "$GITHUB_OUTPUT"
       - name: Restore native dependencies
         id: deps-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: deps/install
           key: ${{ steps.deps-key.outputs.key }}
@@ -148,7 +148,7 @@ jobs:
       - name: Save native dependencies
         # As the job check of rust.yml does, which may have saved them under the same key meanwhile.
         if: steps.deps-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: deps/install
           key: ${{ steps.deps-key.outputs.key }}
@@ -268,7 +268,7 @@ jobs:
           cd viewer
           npx playwright install --with-deps chromium
           npx playwright test e2e/site.spec.ts --project e2e
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: viewer-pages
           path: bundle/viewer
@@ -294,7 +294,7 @@ jobs:
         run: uvx --from zensical==0.1.3 zensical build --clean --strict
       - name: Add the browser builds to the demos
         # beside the pages copied from docs/demo to site/demo
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: browser-demos
           path: site/demo
@@ -302,7 +302,7 @@ jobs:
         # into site/viewer, where the build copied the pages of docs/viewer/app, docs/viewer/app3d
         # and docs/viewer/vessels and their page.js and page.css: the viewer's build and the
         # store beside each page
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: viewer-pages
           path: site/viewer

@@ -43,7 +43,7 @@ jobs:
           sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y $MPI_PACKAGES pkg-config python3 cmake
       - name: Install Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           # npm's cache (~/.npm), which the `npm ci --prefer-offline` of the packing scripts and
@@ -99,7 +99,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       - name: Restore native dependencies
         id: native-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: deps/install
           key: ${{ steps.deps-key.outputs.native }}
@@ -109,13 +109,13 @@ jobs:
       - name: Save native dependencies
         # As the job check of rust.yml does, which may have saved them under the same key meanwhile.
         if: steps.native-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: deps/install
           key: ${{ steps.deps-key.outputs.native }}
       - name: Cache wasi dependencies
         id: wasi-cache
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: deps/install/wasi
           key: ${{ steps.deps-key.outputs.wasi }}
@@ -123,7 +123,7 @@ jobs:
         if: steps.wasi-cache.outputs.cache-hit != 'true'
         run: scripts/deps/build-wasi.sh
       - name: Cache sbmlsim-core's compiler and mathlib
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: deps/install/sbmlsim-js
           key: ${{ steps.deps-key.outputs.sbmlsim-js }}
@@ -139,7 +139,7 @@ jobs:
         # those of wasm.yml under theirs, which hold the browser build. No older entry of
         # either: its stale artifacts would pile up from one key to the next, as wasm.yml says.
         id: target-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: target
           key: ${{ steps.deps-key.outputs.contract }}
@@ -164,11 +164,11 @@ jobs:
         # compiles: pull requests then build incrementally. A tag's run (release.yml) restores
         # main's and saves nothing.
         if: github.ref == 'refs/heads/main' && steps.target-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: target
           key: ${{ steps.deps-key.outputs.contract }}
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: packages
           path: target/contract/packages/*.tgz
