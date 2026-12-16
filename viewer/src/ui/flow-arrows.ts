@@ -88,8 +88,8 @@ export interface VoxelFlowLegendText {
 
 /**
  * The legend of the flow of a voxel panel (`voxel/render/engine.ts`, `flowlines.wgsl`): the lines
- * and the arrows coloured by the log of the speed over `range` (magma); an arrow 0.9 of the
- * spacing long times 0.25 + 0.75 of the speed's place in its plane on that log scale.
+ * and the arrows coloured by the log of the speed over `range` (magma from 0.4); an arrow 0.9 of
+ * the spacing long times 0.25 + 0.75 of the speed's place in its plane on that log scale.
  */
 export function voxelFlowLegend(flow: VoxelFlowDrawn): VoxelFlowLegendText {
   const [lo, hi] = flow.range
@@ -101,11 +101,18 @@ export function voxelFlowLegend(flow: VoxelFlowDrawn): VoxelFlowLegendText {
         : 'Lines trace the instantaneous vector field.',
       'Colour shows magnitude on a log scale across all times.',
     ]
-    if (flow.units !== 'um/s') notes.push('Vectors below the scale are hidden.')
+    // a flux below the scale is hidden, not drawn at its end: its low end unmarked; a velocity's
+    // colour is clamped at both ends, as the Lines bar's flow says
+    const hidden = flow.units !== 'um/s'
+    if (hidden) notes.push('Vectors below the scale are hidden.')
     return {
       title,
       notes,
-      ticks: [lo, Math.sqrt(lo * hi), hi].map((x, i) => ({ at: i / 2, text: formatNumber(x) })),
+      ticks: [
+        { at: 0, text: hidden ? formatNumber(lo) : `\u2264${NBSP}${formatNumber(lo)}` },
+        { at: 0.5, text: formatNumber(Math.sqrt(lo * hi)) },
+        { at: 1, text: `\u2265${NBSP}${formatNumber(hi)}` },
+      ],
     }
   }
   const title = flow.lines ? (flow.arrows ? 'Flow lines and arrows' : 'Flow lines') : 'Flow arrows'
@@ -145,6 +152,8 @@ export interface FlowLegendOf {
   arrows: ArrowsOfPanel | undefined
   /** The panel's name, where the panels' arrows differ. */
   panel: string | undefined
+  /** A voxel panel's flow lines and arrows (`voxelFlowLegend`). */
+  voxel?: VoxelFlowDrawn | undefined
 }
 
 /**
@@ -169,4 +178,30 @@ export function flowLegends(
   }
   if (lines === undefined && drawn.length === 0) return []
   return [{ key: 'all', lines, arrows: drawn[0]?.arrows, panel: undefined }]
+}
+
+/**
+ * The legends of the flow of a voxel store's panels (`VoxelFlowDrawn`, none: no flow): one, or one
+ * per panel which draws a flow (named by `label`) where their flows differ (lines or arrows, the
+ * arrows' spacing, the speeds); the pressure lines' step `lines` (Pa; none: none drawn) in the
+ * first. None where nothing is drawn.
+ */
+export function voxelFlowLegends(
+  lines: number | undefined,
+  panels: readonly { key: string; flow: VoxelFlowDrawn | undefined }[],
+  label: (key: string) => string,
+): FlowLegendOf[] {
+  const drawn = panels.filter((p) => p.flow !== undefined)
+  const distinct = new Set(drawn.map((p) => JSON.stringify(p.flow)))
+  if (distinct.size > 1) {
+    return drawn.map((p, k) => ({
+      key: p.key,
+      lines: k === 0 ? lines : undefined,
+      arrows: undefined,
+      panel: label(p.key),
+      voxel: p.flow,
+    }))
+  }
+  if (lines === undefined && drawn.length === 0) return []
+  return [{ key: 'all', lines, arrows: undefined, panel: undefined, voxel: drawn[0]?.flow }]
 }

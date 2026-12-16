@@ -36,10 +36,10 @@ pub use reserved::{RESERVED_TAGS, check_tag_name};
 pub use result::{RESULT_VERSION, RasterMeta, ResultField, ResultMeta, ResultTag, schema_result};
 pub use result_voxel::{
     BatchRuntime, CompositionRecord, Derivation, DerivationInput, DeviceRecord, EngineRecord,
-    GridMeta, INPUTS_DIR, ImageInfo, ImageKind, InfrastructureRecord, InputFile, Parameter,
-    Provenance, RESULT_VOXEL_CONTRACT, RunRecord, RuntimesRecord, SimulationRecord, Source,
-    VESSEL_ARRAYS, VoxelResultMeta, VoxelsRecord, is_file_name, is_input_name, schema_image_info,
-    schema_result_voxel,
+    GridMeta, INPUTS_DIR, ImageInfo, ImageKind, InfrastructureRecord, InputFile, MAX_TAGS,
+    Parameter, Provenance, RESULT_VOXEL_CONTRACT, RunRecord, RuntimesRecord, SimulationRecord,
+    Source, TagKind, VESSEL_ARRAYS, VoxelResultMeta, VoxelsRecord, is_file_name, is_input_name,
+    schema_image_info, schema_result_voxel,
 };
 pub use run::{BuildInfo, RunInfo, schema_run, utc_text, without_directories};
 pub use scene::{

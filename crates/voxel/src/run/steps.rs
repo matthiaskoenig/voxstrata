@@ -21,7 +21,7 @@ use super::transport::{
 use crate::VoxelError;
 use crate::cells::{CellModel, Cells};
 use crate::observe::Observation;
-use crate::store::{OutputPlan, Total};
+use crate::store::{OutputPlan, Total, TotalWords};
 use crate::transport::{DiffusionMethod, FieldRef, Preconditioner, Transport};
 
 /// The transport of a batch of a run's fields, as [`steps`] takes it.
@@ -219,6 +219,8 @@ pub(super) struct Steps<'a> {
     /// The observation of the fields of both phases: its curves at every stop where it takes
     /// them, its images at every output time.
     pub(super) observation: Option<&'a Observation>,
+    /// What the totals call the places they count ([`TotalWords`]).
+    pub(super) words: TotalWords,
 }
 
 /// The vessel pieces of the store in the trees mode: the blood's graph's nodes and then, with the
@@ -595,10 +597,14 @@ pub(super) fn steps(
             courant: transport.courant(lane),
             residual: shared[i],
         });
-        stepped.totals.extend(field_totals(&spec.id, curves));
+        stepped
+            .totals
+            .extend(field_totals(&spec.id, curves, &run.words));
     }
     if let Some(observation) = run.observation {
-        stepped.totals.extend(observation.totals(&curves));
+        stepped
+            .totals
+            .extend(observation.totals(&curves, &run.words));
     }
     Ok(stepped)
 }

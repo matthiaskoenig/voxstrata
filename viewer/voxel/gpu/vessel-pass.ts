@@ -1,8 +1,10 @@
-// The vessel trees of a voxel store (`vessels/`) as lines in the 3D view: each piece from its
-// start to its end, in its colour (`pieceColours`: by its lumen concentration of the panel's field
-// through the colormap where the store has it, else by its tree; the tubes' colours too), cut by
-// a box (the grid's, or the cutaway's), as the tubes are.
+// The vessel trees of a voxel store (`vessels/`) as lines in the 3D view: each piece of the trees
+// shown (a bit per tree) from its start to its end, in its colour (`pieceColours`: by its lumen
+// concentration of the panel's field through the colormap where the store has it, else by its
+// tree; the tubes' colours too), at the vessels' opacity, cut by a box (the grid's, or the
+// cutaway's), as the tubes are.
 import { COLORMAP_SIZE, colormaps, sampleColormap, type ColormapName } from '../../src/gpu/colormap'
+import { PREMULTIPLIED } from '../../src/gpu/mesh-pass'
 import { treeColour } from '../../src/gpu3d/tubes'
 import type { Box3 } from '../../src/slice/plane'
 import type { Vessels } from '../../src/source/types'
@@ -29,18 +31,38 @@ fn fs(in: Out) -> @location(0) vec4f {
   if (any(in.world < frame.lo.xyz) || any(in.world > frame.hi.xyz)) {
     discard;
   }
-  return in.colour;
+  // premultiplied, at the vessels' opacity (lo.w)
+  return vec4f(in.colour.rgb, 1.0) * frame.lo.w;
 }
 `
 
+/** Every tree of a store shown: a bit per tree (at most 32, tubes.ts `MAX_TREES`). */
+export const ALL_TREES = 0xffffffff
+
+/** Whether tree `k` is among the trees `mask` shows (a bit per tree; `ALL_TREES` every one). */
+export function treeShown(mask: number, k: number): boolean {
+  return mask === ALL_TREES || (k < 32 && ((mask >>> k) & 1) === 1)
+}
+
+/** The trees `shown` of a store's `trees` as a mask (`treeShown`): `ALL_TREES` where all are. */
+export function treeMask(shown: readonly string[], trees: readonly string[]): number {
+  if (trees.every((name) => shown.includes(name))) return ALL_TREES
+  let mask = 0
+  trees.slice(0, 32).forEach((name, k) => {
+    if (shown.includes(name)) mask |= 1 << k
+  })
+  return mask >>> 0
+}
+
 /**
  * The pieces of `vessels` drawn as lines within `box` (um): every piece of finite ends (the lines
- * have no radius, and are drawn of every tree) whose ends' box meets `box`.
+ * have no radius) of a tree `trees` shows whose ends' box meets `box`.
  */
-export function piecesWithin(vessels: Vessels, box: Box3): number {
+export function piecesWithin(vessels: Vessels, box: Box3, trees = ALL_TREES): number {
   const { start, end } = vessels
   let n = 0
   for (let k = 0; k < vessels.radius.length; k++) {
+    if (!treeShown(trees, vessels.tree[k] ?? 0)) continue
     const a = [0, 1, 2].map((x) => start[3 * k + x] ?? NaN)
     const b = [0, 1, 2].map((x) => end[3 * k + x] ?? NaN)
     if (![...a, ...b].every(Number.isFinite)) continue
@@ -58,7 +80,8 @@ export function piecesWithin(vessels: Vessels, box: Box3): number {
  * The colour of each piece of `vessels` (in `order` where given: the tubes' bands', `VesselTubes`
  * `order`), RGBA8 sRGB packed (red the low byte, alpha 255): by
  * `values` (the lumen concentration of each piece) over `range` through `colormap` where a value
- * is finite, else by its tree (tubes.ts `treeColour`, as the 3D viewer's).
+ * is finite, else by its tree (tubes.ts `treeColour`, as the 3D viewer's). Into `out` where given,
+ * those from `from` to before `to` alone (a part at a time, between frames).
  */
 export function pieceColours(
   vessels: Vessels,
@@ -67,14 +90,15 @@ export function pieceColours(
   log: boolean,
   colormap: ColormapName,
   order?: Uint32Array,
+  out: Uint32Array = new Uint32Array(order?.length ?? vessels.radius.length),
+  from = 0,
+  to = out.length,
 ): Uint32Array {
-  const n = order?.length ?? vessels.radius.length
   const trees = Uint32Array.from(vessels.trees, (name) => {
     const [r, g, b] = treeColour(name, vessels.trees)
     return packed(r, g, b)
   })
   const white = packed(255, 255, 255)
-  const out = new Uint32Array(n)
   // a piece a table lookup (576 000 pieces of set 10 000 at each time): the colormap sampled as
   // `sampleColormap` samples it, at sixteenths of its entries
   const lut = colourTable(colormap)
@@ -82,9 +106,9 @@ export function pieceColours(
   const [lo, hi] = range
   const flat = log ? !(lo > 0 && hi > lo) : !(hi > lo)
   // the place of a value along the table: linear, or by its logarithm
-  const from = log ? Math.log2(lo) : lo
+  const base = log ? Math.log2(lo) : lo
   const scale = flat ? 0 : last / (log ? Math.log2(hi) - Math.log2(lo) : hi - lo)
-  for (let j = 0; j < n; j++) {
+  for (let j = from; j < to; j++) {
     const i = order ? (order[j] ?? 0) : j
     const v = values ? (values[i] ?? NaN) : NaN
     // NaN and infinite (v - v is not 0): the tree's colour
@@ -92,7 +116,7 @@ export function pieceColours(
       out[j] = trees[vessels.tree[i] ?? 0] ?? white
       continue
     }
-    const x = log ? (v > 0 ? (Math.log2(v) - from) * scale : 0) : (v - from) * scale
+    const x = log ? (v > 0 ? (Math.log2(v) - base) * scale : 0) : (v - base) * scale
     const e = x <= 0 ? 0 : x >= last ? last : (x + 0.5) | 0
     out[j] = lut[e] ?? white
   }
@@ -167,7 +191,7 @@ export class VesselPass {
             },
           ],
         },
-        fragment: { module, entryPoint: 'fs', targets: [{ format }] },
+        fragment: { module, entryPoint: 'fs', targets: [{ format, blend: PREMULTIPLIED }] },
         primitive: { topology: 'line-list' },
         ...(depth ? { depthStencil: depth, multisample: { count: ISO_SAMPLES } } : {}),
       })
@@ -194,27 +218,35 @@ export class VesselPass {
     return this.#count
   }
 
-  /** The vessels, each piece in its colour of `colours` (`pieceColours`). */
-  set(vessels: Vessels | undefined, colours: Uint32Array | undefined): void {
+  /**
+   * The vessels of the trees `trees` shows (a bit per tree), each piece in its colour of `colours`
+   * (`pieceColours`).
+   */
+  set(vessels: Vessels | undefined, colours: Uint32Array | undefined, trees = ALL_TREES): void {
     this.#positions?.destroy()
     this.#colours?.destroy()
     this.#positions = undefined
     this.#colours = undefined
     this.#count = 0
     if (!vessels) return
-    const n = vessels.radius.length
+    const shown: number[] = []
+    for (let i = 0; i < vessels.radius.length; i++) {
+      if (treeShown(trees, vessels.tree[i] ?? 0)) shown.push(i)
+    }
+    const n = shown.length
+    if (n === 0) return
     const positions = new Float32Array(n * 6)
     const rgba = new Float32Array(n * 8)
-    for (let i = 0; i < n; i++) {
+    shown.forEach((i, j) => {
       for (let a = 0; a < 3; a++) {
-        positions[6 * i + a] = vessels.start[3 * i + a] ?? 0
-        positions[6 * i + 3 + a] = vessels.end[3 * i + a] ?? 0
+        positions[6 * j + a] = vessels.start[3 * i + a] ?? 0
+        positions[6 * j + 3 + a] = vessels.end[3 * i + a] ?? 0
       }
       const c = colours?.[i] ?? 0xffffffff
       const colour = [0, 8, 16, 24].map((shift) => ((c >>> shift) & 255) / 255)
-      rgba.set(colour, 8 * i)
-      rgba.set(colour, 8 * i + 4)
-    }
+      rgba.set(colour, 8 * j)
+      rgba.set(colour, 8 * j + 4)
+    })
     this.#positions = this.#device.createBuffer({
       label: 'voxel vessels positions',
       size: positions.byteLength,
@@ -231,19 +263,21 @@ export class VesselPass {
   }
 
   /**
-   * Draws the vessels within `box` (um); `depth`: into the iso view's pass (an [`ISO_DEPTH`]
-   * attachment of [`ISO_SAMPLES`] samples), depth tested.
+   * Draws the vessels within `box` (um) at `opacity`; `depth`: into the iso view's pass (an
+   * [`ISO_DEPTH`] attachment of [`ISO_SAMPLES`] samples), depth tested.
    */
   draw(
     pass: GPURenderPassEncoder,
     viewProj: Float32Array,
     box: { min: readonly number[]; max: readonly number[] },
     depth = false,
+    opacity = 1,
   ): void {
-    if (!this.#positions || !this.#colours || this.#count === 0) return
+    if (!this.#positions || !this.#colours || this.#count === 0 || opacity <= 0) return
     const frame = new Float32Array(24)
     frame.set(viewProj)
     frame.set(box.min.slice(0, 3), 16)
+    frame[19] = opacity
     frame.set(box.max.slice(0, 3), 20)
     this.#device.queue.writeBuffer(this.#uniform, 0, frame)
     pass.setPipeline(depth ? this.#depthPipeline : this.#pipeline)

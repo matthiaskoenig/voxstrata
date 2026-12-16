@@ -8,7 +8,9 @@
 // volume in 3D); one beyond the grid is refused with a note; its time course loads the time shown
 // first and names the level it is read at. The play bar
 // plays a voxel store as an FEM result, on the voxel engine's clock and plan: at its speed, in a
-// loop, a step only once its time has arrived, slower where the store cannot keep up, said.
+// loop, a step only once its time has arrived, slower where the store cannot keep up, said. The
+// Lines bar draws the pressure lines and the flow on a slice, and the vessel trees in 3D: per
+// panel as tubes or lines, by their lumen or tree, the trees shown at their opacity.
 import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -21,10 +23,12 @@ import {
   GED_INFO,
   MRI_INFO,
   type FieldFixture,
+  type PropertyFixture,
   type VoxelFixture,
 } from '../scripts/fixture-voxel'
 import { serve, type Served } from '../scripts/serve'
 import { colormaps, sampleColormap, tableStep } from '../src/gpu/colormap'
+import { EDGE_STYLE, TAG_COLOURS, TAG_HALO, tagColour } from '../src/gpu/style'
 import { View } from '../src/gpu/view'
 import { fromPicture, planeBounds, toPicture, type Box3 } from '../src/slice/plane'
 import { DOUBLE_MS } from '../src/ui/view3d'
@@ -37,6 +41,8 @@ const value = (level: number, t: number, x: number, y: number, z: number): numbe
 type Vec3 = [number, number, number]
 
 const DIMS: Vec3 = [128, 64, 8]
+/** The tags of tagged.zarr. */
+const TAGGED = ['portal_wall', 'central_wall']
 const VOXEL_UM = 10
 const BOX: Box3 = {
   min: [0, 0, 0],
@@ -84,6 +90,22 @@ function fixture(dims: [number, number, number] = DIMS): VoxelFixture {
         ]),
       ),
     },
+  }
+}
+
+/**
+ * The property `lumen_fraction` of `levels` levels of a store whose field has no value in a
+ * vessel's lumen, as the engine writes it: above 0 where `lumen` holds of a voxel of a level (the
+ * voxels' mask then says a lumen, which the cutaway draws grey at its floor), else 0.
+ */
+function lumenFraction(
+  levels: number,
+  lumen: (level: number, x: number, y: number, z: number) => boolean,
+): PropertyFixture {
+  return {
+    name: 'lumen_fraction',
+    levels,
+    value: (level, x, y, z) => (lumen(level, x, y, z) ? 1 : 0),
   }
 }
 
@@ -135,6 +157,8 @@ test.beforeAll(async () => {
       time: [0, 60, 120],
       series: { 'S.amount.blood': [0, 1, 1], 'S.inflow.bath': [0, 1, 1] },
       units: { 'S.amount.blood': 'mM um^3', 'S.inflow.bath': 'mM um^3' },
+      // as the engine names a bath's totals: its blood phase is the extracellular fluid
+      longNames: { 'S.amount.blood': 'S in the extracellular fluid' },
     },
   })
   // the values alike at every level (a gradient along x in um, the highest at x = 0): a moving
@@ -146,6 +170,30 @@ test.beforeAll(async () => {
       ...f,
       value: (level: number, _t: number, x: number) => 10 - 0.05 * (x + 0.5) * 2 ** level,
     })),
+  })
+  // a store whose domain covers every voxel: every brick of its voxels' mask is written
+  // with a lumen fraction above 0 in a corner and a bead (a region tag) on x 200 to 400 um, y
+  // 200 to 400 um: lumens the cutaway reads from the mask, and an outline
+  const domained = fixture()
+  await fixtureVoxel(join(dir, 'domained.zarr'), {
+    ...domained,
+    properties: [
+      ...(domained.properties ?? []),
+      lumenFraction(2, (level, x, y) => x < 4 / 2 ** level && y < 4 / 2 ** level),
+    ],
+    domain: { inside: () => true, levels: 2 },
+    tags: {
+      names: ['bead'],
+      kinds: ['region'],
+      levels: 2,
+      bits: (x, y) => (x >= 20 && x < 40 && y >= 20 && y < 40 ? 1 : 0),
+    },
+  })
+  // the same without a lumen or a tag (a bath's): its lumen fraction 0 throughout
+  await fixtureVoxel(join(dir, 'lumenless.zarr'), {
+    ...domained,
+    properties: [...(domained.properties ?? []), lumenFraction(2, () => false)],
+    domain: { inside: () => true, levels: 2 },
   })
   // a store whose coarse chunk of the first time does not decode (a damaged file)
   await fixtureVoxel(join(dir, 'broken.zarr'), fixture())
@@ -162,6 +210,33 @@ test.beforeAll(async () => {
           }
         : f,
     ),
+    properties: [
+      ...(lumen.properties ?? []),
+      lumenFraction(2, (level, x) => (level === 0 ? x >= 60 && x < 70 : x >= 30 && x < 35)),
+    ],
+  })
+  // a lumen at every level: x from 600 to 700 um of ged has no value (NaN)
+  const hollow = fixture()
+  await fixtureVoxel(join(dir, 'hollow.zarr'), {
+    ...hollow,
+    fields: hollow.fields.map((f) =>
+      f.name === 'ged'
+        ? {
+            ...f,
+            value: (level: number, t: number, x: number, y: number, z: number) => {
+              const um = (x + 0.5) * VOXEL_UM * 2 ** level
+              return um >= 600 && um < 700 ? NaN : value(level, t, x, y, z)
+            },
+          }
+        : f,
+    ),
+    properties: [
+      ...(hollow.properties ?? []),
+      lumenFraction(2, (level, x) => {
+        const um = (x + 0.5) * VOXEL_UM * 2 ** level
+        return um >= 600 && um < 700
+      }),
+    ],
   })
   await writeFile(join(dir, 'broken.zarr', 'fields', 'ged', '1', 'c', '0', '0', '0', '0'), 'nope')
   // 12 times 10 s apart on a small grid: quick frames on SwiftShader
@@ -210,9 +285,200 @@ test.beforeAll(async () => {
       { name: 'early', levels: 2, value, written: (_level, t) => t === 0, units: 'mM' },
     ],
   })
+  // two straight vessels along x in the plane z = 150 um, of pieces in a line: of radius 20 um at
+  // y = 250 um (tree A; x 150, 400, 650, 1000 and 1200 um, past the grid's 800, its last piece
+  // wholly outside), their lumen far above any value of the field; and of 10 um at y = 450 um
+  // (tree V; x 150, 300, 450 and 650 um), the lumen of its first piece below the field's values,
+  // of its second none, of its third far above (`voxel-app.spec.ts`'s tubes.zarr)
+  const tubes = (values: (t: number, i: number) => number) => ({
+    start: [150, 400, 650, 1000, 150, 300, 450].flatMap((x, i) => [x, i < 4 ? 250 : 450, 150]),
+    end: [400, 650, 1000, 1200, 300, 450, 650].flatMap((x, i) => [x, i < 4 ? 250 : 450, 150]),
+    radius: [20, 20, 20, 20, 10, 10, 10],
+    tree: [0, 0, 0, 0, 2, 2, 2],
+    trees: ['A', 'P', 'V', 'B'],
+    values: Object.fromEntries(
+      ['ged', 'ged_bile', 'cells.ged', 'mri'].map((name) => [name, values]),
+    ),
+  })
+  await fixtureVoxel(join(dir, 'tubes.zarr'), {
+    ...fixture(small),
+    vessels: tubes((_t, i) => (i === 4 ? 0 : i === 5 ? NaN : 1e9)),
+  })
+  // the same vessels in their lumens: ged has no value within a vessel's radius of its axis, at
+  // every level, a voxel which meets the lumen (the lumen of tree A's 20 um around y = 250, of
+  // tree V's 10 um around y = 450)
+  const lumens = fixture(small)
+  const inLumen = (level: number, x: number, y: number, z: number) => {
+    const size = VOXEL_UM * 2 ** level
+    const at = (i: number) => (i + 0.5) * size
+    const [ux, uy, uz] = [at(x), at(y), at(z)]
+    return (
+      (ux >= 150 && Math.hypot(uy - 250, uz - 150) < 20 + size / 2) ||
+      (ux >= 150 && ux <= 650 && Math.hypot(uy - 450, uz - 150) < 10 + size / 2)
+    )
+  }
+  await fixtureVoxel(join(dir, 'lumens.zarr'), {
+    ...lumens,
+    fields: lumens.fields.map((f) =>
+      f.name === 'ged'
+        ? {
+            ...f,
+            value: (level: number, t: number, x: number, y: number, z: number) =>
+              inLumen(level, x, y, z) ? NaN : value(level, t, x, y, z),
+          }
+        : f,
+    ),
+    properties: [...(lumens.properties ?? []), lumenFraction(2, inLumen)],
+    vessels: tubes((_t, i) => (i === 4 ? 0 : i === 5 ? NaN : 1e9)),
+  })
+  // tree A's vessel in its lumen as in lumens.zarr, and 110 um under it in the tissue, across it,
+  // a vessel of tree V (x = 525 um, z = 40 um) whose lumen the field does not hold
+  const xray = fixture(small)
+  const inA = (level: number, x: number, y: number, z: number) => {
+    const size = VOXEL_UM * 2 ** level
+    const at = (i: number) => (i + 0.5) * size
+    return at(x) >= 150 && Math.hypot(at(y) - 250, at(z) - 150) < 20 + size / 2
+  }
+  await fixtureVoxel(join(dir, 'xray.zarr'), {
+    ...xray,
+    fields: xray.fields.map((f) =>
+      f.name === 'ged'
+        ? {
+            ...f,
+            value: (level: number, t: number, x: number, y: number, z: number) =>
+              inA(level, x, y, z) ? NaN : value(level, t, x, y, z),
+          }
+        : f,
+    ),
+    properties: [...(xray.properties ?? []), lumenFraction(2, inA)],
+    vessels: {
+      start: [150, 250, 150, 525, 150, 40],
+      end: [800, 250, 150, 525, 350, 40],
+      radius: [20, 5],
+      tree: [0, 2],
+      trees: ['A', 'P', 'V', 'B'],
+      values: Object.fromEntries(
+        ['ged', 'ged_bile', 'cells.ged', 'mri'].map((name) => [name, () => 1e9]),
+      ),
+    },
+  })
+  // a lumen above the plane z = 160 um only (z 160 to 200 um, y 200 to 300 um, x from 150 um),
+  // tissue below it, and in the tissue's first voxel under the plane a thin vessel of tree A
+  // (z = 155 um): a cut at z = 160 lies on the voxels' border, its face samples the lumen above it
+  const rim = fixture(small)
+  const inRim = (level: number, x: number, y: number, z: number) => {
+    const size = VOXEL_UM * 2 ** level
+    const at = (i: number) => (i + 0.5) * size
+    return at(x) >= 150 && at(y) >= 200 && at(y) < 300 && at(z) >= 160 && at(z) < 200
+  }
+  await fixtureVoxel(join(dir, 'rim.zarr'), {
+    ...rim,
+    fields: rim.fields.map((f) =>
+      f.name === 'ged'
+        ? {
+            ...f,
+            value: (level: number, t: number, x: number, y: number, z: number) =>
+              inRim(level, x, y, z) ? NaN : value(level, t, x, y, z),
+          }
+        : f,
+    ),
+    properties: [...(rim.properties ?? []), lumenFraction(2, inRim)],
+    vessels: {
+      start: [150, 250, 155],
+      end: [800, 250, 155],
+      radius: [2],
+      tree: [0],
+      trees: ['A', 'P', 'V', 'B'],
+      values: Object.fromEntries(
+        ['ged', 'ged_bile', 'cells.ged', 'mri'].map((name) => [name, () => 1e9]),
+      ),
+    },
+  })
+  // a shaft: a grid 64 x 64 voxels wide and 640 deep, ged without a value from z = 400 to 6000 um
+  // over all of it (its chunks there not written), tissue below and above; in the shaft, 5300 um
+  // under a cut at z = 5900 um (530 voxels, past the most cells a lumen's floor is looked for in),
+  // a thin vessel of tree A at z = 600 um
+  const shaft = fixture([64, 64, 640])
+  const hollowAt = (um: number) => um >= 400 && um < 6000
+  await fixtureVoxel(join(dir, 'shaft.zarr'), {
+    ...shaft,
+    times: [0],
+    totals: {
+      time: [0],
+      series: { 'ged.amount.blood': [0] },
+      units: { 'ged.amount.blood': 'mM um^3' },
+    },
+    fields: shaft.fields.map((f) =>
+      f.name === 'ged'
+        ? {
+            ...f,
+            value: (level: number, t: number, x: number, y: number, z: number) =>
+              hollowAt((z + 0.5) * VOXEL_UM * 2 ** level) ? NaN : value(level, t, x, y, z),
+            chunk: (level: number, _t: number, _cx: number, _cy: number, cz: number) => {
+              const edge = 64 * VOXEL_UM * 2 ** level
+              return !(hollowAt(cz * edge) && hollowAt((cz + 1) * edge - 1))
+            },
+          }
+        : { ...f, chunk: () => false },
+    ),
+    properties: [
+      lumenFraction(2, (level, _x, _y, z) => hollowAt((z + 0.5) * VOXEL_UM * 2 ** level)),
+    ],
+    vessels: {
+      start: [0, 320, 600],
+      end: [640, 320, 600],
+      radius: [2],
+      tree: [0],
+      trees: ['A', 'P', 'V', 'B'],
+      values: Object.fromEntries(
+        ['ged', 'ged_bile', 'cells.ged', 'mri'].map((name) => [name, () => 1e9]),
+      ),
+    },
+  })
+  // the same vessels over a field the store holds no chunk of: nothing but the tubes
+  const empty = fixture(small)
+  await fixtureVoxel(join(dir, 'tubes-only.zarr'), {
+    ...empty,
+    fields: empty.fields.map((f) => (f.name === 'ged' ? { ...f, chunk: () => false } : f)),
+    vessels: tubes(() => 1e9),
+  })
+  // a run before the velocities were stored: its pressure alone
+  const still = fixture(small)
+  await fixtureVoxel(join(dir, 'still.zarr'), {
+    ...still,
+    properties: (still.properties ?? []).filter((p) => !p.name.startsWith('velocity')),
+  })
+  // a store with two tags, each a region of voxels: a block of portal wall (bit 0) of x 200 to
+  // 400 um, y 200 to 400 um, one of central wall (bit 1) of x 800 to 1000 um, y 200 to 400 um,
+  // every z
+  await fixtureVoxel(join(dir, 'tagged.zarr'), {
+    ...fixture(),
+    tags: {
+      names: TAGGED,
+      kinds: ['region', 'region'],
+      levels: 2,
+      bits: (x, y) =>
+        y >= 20 && y < 40 ? (x >= 20 && x < 40 ? 1 : x >= 80 && x < 100 ? 2 : 0) : 0,
+    },
+  })
+  // a store without vessels
+  const plain = fixture(small)
+  delete plain.vessels
+  await fixtureVoxel(join(dir, 'plain.zarr'), plain)
   // a 2D lobule's store, one voxel thick along z and without vessels; a store one voxel thick
   // along x
   await fixtureVoxel(join(dir, 'flat.zarr'), flatFixture())
+  // far from the origin: coordinates of five digits
+  await fixtureVoxel(join(dir, 'far.zarr'), {
+    ...fixture(small),
+    grid: { minUm: [30000, 40000, 10000], voxelUm: VOXEL_UM, dims: small },
+  })
+  // a small one: 16 x 16 x 1 voxels of 10 um
+  await fixtureVoxel(join(dir, 'flat16.zarr'), flatFixture({ dims: [16, 16] }))
+  // the same lobule with the images every run writes beside its fields: its pressure (a value in
+  // the veins too), its tissue's fraction (0 past the tissue) and an MRI signal (one past the
+  // tissue too, none in the veins)
+  await fixtureVoxel(join(dir, 'lobule.zarr'), flatFixture({ images: true }))
   await fixtureVoxel(join(dir, 'flat-x.zarr'), fixture([1, 64, 8]))
   // a field whose bulk lies from 0.1 to 0.5 but one voxel, far from the vessels, at 1e-40 at
   // every time (as set 100 at 100 um): its stored ranges span 40 decades at each time
@@ -370,6 +636,11 @@ test('a_phase_image_keeps_its_flux_overlay_in_step_and_reports_zero_velocity', a
   const vectors = page.getByRole('combobox', { name: 'Vectors' })
   await expect(vectors).toHaveValue('flux.S')
   await expect(page.getByRole('heading', { name: 'S flux (mM µm/s)' })).toBeVisible()
+  // the vectors chosen draw in place of the Lines bar's flow, whose legend shows none
+  const flowArrows = page.getByRole('checkbox', { name: 'Flow arrows' })
+  await expect(flowArrows).toBeDisabled()
+  await expect(page.getByRole('checkbox', { name: 'Flow lines' })).toBeDisabled()
+  await expect(page.locator('.flow-legend')).toHaveCount(1)
   await expect(page.locator('.total-name').first()).toHaveText('S in the extracellular fluid')
   const start = await shot(page)
   await page.evaluate(() => window.voxelEngine?.setTime(1))
@@ -384,6 +655,12 @@ test('a_phase_image_keeps_its_flux_overlay_in_step_and_reports_zero_velocity', a
   expect(new URL(page.url()).searchParams.get('vectors')).toBe('velocity')
   await vectors.selectOption('')
   await expect(page.getByText('Fluid velocity is zero', { exact: false })).toHaveCount(0)
+  // the bath's velocity is zero everywhere: the Lines bar's flow stays off, saying why
+  await expect(flowArrows).toBeDisabled()
+  await expect(page.locator('label', { has: flowArrows })).toHaveAttribute(
+    'title',
+    /velocity is zero throughout/,
+  )
 })
 
 test('a_voxel_store_opens_on_its_slice_at_mid_height', async ({ page }) => {
@@ -393,10 +670,14 @@ test('a_voxel_store_opens_on_its_slice_at_mid_height', async ({ page }) => {
   await expect(page.locator(CANVAS)).toHaveCount(1)
   await expect(page.locator('.chip')).toHaveCount(1)
   await expect(page.locator('.chip[data-layer="field:ged"]')).toHaveCount(1)
-  // the slice bar: the 2D slice, the 3D view offers the volume and the iso-surfaces
+  // the slice bar: the 2D slice, the 3D view offers a mesh's modes and opens on the cutaway
   await page.getByRole('radio', { name: '3D view' }).click()
-  await expect(page.getByLabel('3D mode').locator('option')).toHaveText(['Iso-surfaces', 'Volume'])
-  await expect(page.getByLabel('3D mode')).toHaveValue('volume')
+  await expect(page.getByLabel('3D mode').locator('option')).toHaveText([
+    'Cutaway',
+    'Iso-surfaces',
+    'Volume',
+  ])
+  await expect(page.getByLabel('3D mode')).toHaveValue('cutaway')
   await settled(page, 'field:ged@2')
 })
 
@@ -431,9 +712,34 @@ test('four_panels_at_1400_x_900_keep_their_legends_within_the_side_panel', async
   })
   expect(box.page).toBeLessThanOrEqual(900)
   expect(box.last[0]).toBeGreaterThanOrEqual(box.side[0] ?? 0)
-  expect(box.last[1]).toBeLessThanOrEqual(box.side[1] ?? 0)
+  // within a part of a px: the side panel scrolls by whole px, its rows lie on fractions of one
+  expect(box.last[1]).toBeLessThanOrEqual((box.side[1] ?? 0) + 0.5)
   expect(box.side[1]).toBeLessThanOrEqual(900)
   expect(box.slider).toBeLessThanOrEqual(900)
+})
+
+test('the_3d_view_keeps_its_height_whatever_variable_the_panel_shows', async ({ page }) => {
+  // at 900 px the tool bar wraps; a variable's list as wide as its longest choice, whichever is
+  // chosen, so that the rows of the tool bar, and with them the 3D canvas, stay as they are when
+  // another variable of another name's width is shown (ged, then pressure)
+  await page.setViewportSize({ width: 900, height: 900 })
+  await open(page, '&view=3d&time=0', 'field:ged@0')
+  const height = async () => (await page.locator(CANVAS).first().boundingBox())?.height ?? 0
+  const before = await height()
+  await page.getByRole('combobox', { name: 'Variable of panel 1' }).selectOption('flow:pressure')
+  await settled(page, 'flow:pressure')
+  expect(await height()).toBe(before)
+})
+
+test('a_long_total_name_is_shown_whole_in_the_legend', async ({ page }) => {
+  // the bath's amount, `S in the extracellular fluid`, at 900 px: its name wraps in the legend
+  // rather than being cut with an ellipsis
+  await page.setViewportSize({ width: 900, height: 900 })
+  await open(page, '&vars=cells.f&time=0', 'cells:f@0', 'bath.zarr')
+  const name = page.locator('.total-name').first()
+  await expect(name).toHaveText('S in the extracellular fluid')
+  const cut = await name.evaluate((e) => e.scrollWidth > e.clientWidth + 0.5)
+  expect(cut).toBe(false)
 })
 
 test('a_legend_s_info_button_follows_its_name_also_where_it_wraps', async ({ page }) => {
@@ -1181,10 +1487,61 @@ test('a_course_whose_read_failed_says_so_and_names_no_level', async ({ page }) =
     'The time course of ged could not be read:',
     { timeout: 30_000 },
   )
+  // the worker's failure said once, its message alone: no "Error: " of its name, nor two
+  const said = (await page.locator('.stage-errors').textContent()) ?? ''
+  expect(said).not.toContain('Error:')
+  expect(said).toMatch(/could not be read: \S.*\.$/)
   await expect(page.locator('.course-loading')).toHaveCount(0)
   await expect(page.locator('.course-level')).toHaveCount(0)
   // the browser logs the failed requests themselves
   errors = errors.filter((e) => !/\b500\b/.test(e))
+})
+
+for (const width of [1400, 900]) {
+  test(`a_pinned_point_s_coordinates_of_five_digits_show_whole at ${String(width)} px`, async ({
+    page,
+  }) => {
+    // three points of a store far from the origin: each entry of the legend says where it is
+    // whole, nothing cut off
+    await page.setViewportSize({ width, height: 900 })
+    await open(
+      page,
+      '&time=0&pins=30125,40035,10045;30705,40695,10295;30005,40005,10005',
+      'field:ged@0',
+      'far.zarr',
+    )
+    const where = page.locator('.pin-where')
+    await expect(where).toHaveText([
+      'Point 1: x 30125.0, y 40035.0, z 10045.0 µm',
+      'Point 2: x 30705.0, y 40695.0, z 10295.0 µm',
+      'Point 3: x 30005.0, y 40005.0, z 10005.0 µm',
+    ])
+    for (let k = 0; k < 3; k++) {
+      const fits = await where
+        .nth(k)
+        .evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight)
+      expect(fits, `point ${String(k + 1)} at ${String(width)} px`).toBe(true)
+    }
+  })
+}
+
+test('a_plot_drawn_anew_without_the_pointer_reads_no_layout', async ({ page }) => {
+  // the courses and the totals grow (each line a plot drawn anew) with no pointer over them: the
+  // plots do not read where they lie on the page (a layout read each time)
+  await page.addInitScript(() => {
+    const w = window as unknown as { plotReads: number }
+    w.plotReads = 0
+    // an svg's own, over the element's it inherits (which it calls)
+    SVGSVGElement.prototype.getBoundingClientRect = function (this: SVGSVGElement) {
+      if (this.parentElement?.classList.contains('plot-box')) w.plotReads++
+      return Element.prototype.getBoundingClientRect.call(this)
+    }
+  })
+  await open(page, '&slice=z:45&time=0&pins=125,35,45;725,35,45', 'field:ged@0')
+  await expect(page.locator('.course .line')).toHaveCount(2, { timeout: 30_000 })
+  await expect(page.getByRole('heading', { name: 'Totals over time' })).toBeVisible()
+  await expect(page.locator('.course-loading')).toHaveCount(0, { timeout: 30_000 })
+  expect(await page.evaluate(() => (window as unknown as { plotReads: number }).plotReads)).toBe(0)
 })
 
 test('a_click_in_3d_pins_the_point_under_it_and_a_point_within_hides', async ({ page }) => {
@@ -1490,13 +1847,1591 @@ test('the_view_restores_from_the_url_alone', async ({ page }) => {
   await expect(page.getByLabel('3D mode')).toHaveValue('iso')
 })
 
-test('the_cutaway_of_a_voxel_store_falls_back_to_the_volume', async ({ page }) => {
-  await open(page, '&view=3d&mode=cutaway')
-  await expect(page.getByLabel('3D mode')).toHaveValue('volume')
-  await expect(page.locator('.stage-notice')).toHaveText([
-    'The cutaway is not offered for a voxel store yet: the volume is shown.',
+/** Panel `panel`'s point of `p` (um) in its canvas, CSS px. */
+async function canvasPoint(page: Page, p: Vec3, panel = 0): Promise<[number, number]> {
+  const xy = await page.evaluate(({ p, panel }) => window.voxelEngine?.screenOf(panel, p), {
+    p,
+    panel,
+  })
+  if (!xy) throw new Error(`${String(p)} is behind the eye`)
+  return xy
+}
+
+/** The largest difference of the channels of two colours. */
+const colourGap = (a: readonly number[], b: readonly number[]): number =>
+  Math.max(...a.map((v, c) => Math.abs(v - (b[c] ?? 0))))
+
+/**
+ * Whether the border between two voxels at `a` and `b` (um, the points on either side of it nearest
+ * it, on the screen across it) is drawn as an edge in `edged`, against `plain` without edges: of
+ * the pixels between them, one has the edge colour (style.ts `EDGE_STYLE`) over its colour, the
+ * others are the same; `antialiased` (the cutaway's faces): the edge colour's ink over them adds
+ * up to one pixel's, within a quarter.
+ */
+async function edgeBetween(
+  page: Page,
+  plain: PNG,
+  edged: PNG,
+  a: Vec3,
+  b: Vec3,
+  antialiased = false,
+): Promise<string> {
+  const [p, q] = [await canvasPoint(page, a), await canvasPoint(page, b)]
+  const [r, g, bl, alpha] = EDGE_STYLE.colour
+  const ink = [r, g, bl].map((c) => 255 * c * alpha)
+  const steps = Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]))
+  const seen = new Set<string>()
+  const kinds: string[] = []
+  for (let k = 0; k <= steps; k++) {
+    const at: [number, number] = [
+      Math.round(p[0] + ((q[0] - p[0]) * k) / steps),
+      Math.round(p[1] + ((q[1] - p[1]) * k) / steps),
+    ]
+    if (seen.has(String(at))) continue
+    seen.add(String(at))
+    const [u, e] = [pixel(plain, at), pixel(edged, at)]
+    const over = u.map((c, i) => c * (1 - alpha) + (ink[i] ?? 0))
+    kinds.push(
+      colourGap(u, e) <= 1
+        ? 'same'
+        : colourGap(e, over) <= 2
+          ? 'edge'
+          : `${String(u)}>${String(e)}`,
+    )
+  }
+  const edges = kinds.filter((k) => k === 'edge').length
+  if (kinds.every((k) => k === 'same')) return 'none'
+  if (antialiased) {
+    // the share of the edge colour's ink on each pixel, from its green (the field's colours have
+    // green), added up
+    let share = 0
+    for (const at of [...seen].map((s) => s.split(',').map(Number) as [number, number])) {
+      const [u, e] = [pixel(plain, at), pixel(edged, at)]
+      share += (1 - e[1] / Math.max(1, u[1])) / alpha
+    }
+    return Math.abs(share - 1) < 0.25 ? 'edge' : `ink ${share.toFixed(2)}: ${kinds.join(' ')}`
+  }
+  return edges === 1 && kinds.every((k) => k === 'edge' || k === 'same') ? 'edge' : kinds.join(' ')
+}
+
+test('the_edges_switch_draws_the_grid_on_slices_and_cut_faces', async ({ page }) => {
+  // a.zarr's voxels of 10 um on the slice z = 45 um, fitted (about 7 px a voxel at level 0): the
+  // Edges switch, off at first on a voxel store, draws the borders of the voxels of the level
+  // drawn, 1 px wide, the voxels' insides their colours; on the cut face of the cutaway seen from
+  // close above the same; seen from far, its voxels under 4 px, none, and the stage says why
+  await open(page, '&slice=z:45&time=0', 'field:ged@0')
+  const edges = page.getByRole('checkbox', { name: 'Edges' })
+  await expect(edges).not.toBeChecked()
+  const across = async (plain: PNG, edged: PNG, z: number, antialiased = false) => [
+    // the border x = 400 um and y = 300 um
+    await edgeBetween(page, plain, edged, [397, 305, z], [403, 305, z], antialiased),
+    await edgeBetween(page, plain, edged, [405, 297, z], [405, 303, z], antialiased),
+    // a voxel's middle
+    await edgeBetween(page, plain, edged, [403, 305, z], [407, 305, z], antialiased),
+  ]
+  const drawn = async () => {
+    await page.waitForTimeout(300)
+    return shot(page)
+  }
+  const plain = await drawn()
+  await edges.check()
+  expect(await across(plain, await drawn(), 45)).toEqual(['edge', 'edge', 'none'])
+  await edges.uncheck()
+  expect(await across(plain, await drawn(), 45)).toEqual(['none', 'none', 'none'])
+  const note = page.locator('.stage-notice').filter({ hasText: 'edges' })
+  const hidden = /^Voxel edges hidden: voxels under 4 px at level \d\.$/
+  await expect(note).toHaveCount(0)
+  // zoomed out on the slice until its voxels are under 4 px: none, said; said no more once off
+  await edges.check()
+  const canvas = page.locator(CANVAS).first()
+  const box = await canvas.boundingBox()
+  if (!box) throw new Error('no canvas')
+  await expect
+    .poll(
+      async () => {
+        const [clientX, clientY] = [box.x + box.width / 2, box.y + box.height / 2]
+        await canvas.dispatchEvent('wheel', { clientX, clientY, deltaY: 200 })
+        return note.count()
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(1)
+  await expect(note).toHaveText(hidden)
+  await edges.uncheck()
+  await expect(note).toHaveCount(0)
+  // the cutaway seen from 600 um above its cut face, then from 30 000 um
+  await open(
+    page,
+    '&slice=z:45&time=0&view=3d&mode=cutaway&cam=400,300,45,-90,89.4,600',
+    'field:ged@0',
+  )
+  const face = await drawn()
+  await edges.check()
+  expect(await across(face, await drawn(), 45, true)).toEqual(['edge', 'edge', 'none'])
+  await expect(note).toHaveCount(0)
+  await open(
+    page,
+    '&slice=z:45&time=0&view=3d&mode=cutaway&cam=400,300,45,-90,89.4,30000',
+    'field:ged@0',
+  )
+  await edges.check()
+  await expect(note).toHaveText(hidden)
+  await edges.uncheck()
+  await expect(note).toHaveCount(0)
+})
+
+/** The pixels of `png` within 3 of colour `rgb` in every channel. */
+function pixelsOf(png: PNG, rgb: readonly number[]): number {
+  let n = 0
+  for (let i = 0; i < png.data.length; i += 4) {
+    const c = [png.data[i] ?? 0, png.data[i + 1] ?? 0, png.data[i + 2] ?? 0]
+    if (colourGap(c, rgb) <= 3) n++
+  }
+  return n
+}
+
+/** The pixels of `png` at least halfway to colour `rgb` from those of `plain`. */
+function inked(png: PNG, plain: PNG, rgb: readonly number[]): number {
+  let n = 0
+  for (let i = 0; i < png.data.length; i += 4) {
+    const c = [png.data[i] ?? 0, png.data[i + 1] ?? 0, png.data[i + 2] ?? 0]
+    const u = [plain.data[i] ?? 0, plain.data[i + 1] ?? 0, plain.data[i + 2] ?? 0]
+    const far = colourGap(u, rgb)
+    if (far > 30 && colourGap(c, rgb) <= far / 2) n++
+  }
+  return n
+}
+
+test('the_tag_filters_list_the_store_s_tags', async ({ page }) => {
+  // tagged.zarr's tags portal_wall and central_wall: a check box each in the Lines bar with its
+  // swatch (the FEM's names and colours, style.ts `tagColour`), on at first, the shown ones in
+  // the legend; their outlines on the slice and on the cutaway's cut face, each in its colour,
+  // a border pixel of its block in it; unticked, its outline and its legend entry go
+  await open(page, '&slice=z:45&time=0', 'field:ged@0', 'tagged.zarr')
+  const [PORTAL, CENTRAL] = [tagColour('portal_wall', TAGGED), tagColour('central_wall', TAGGED)]
+  const portal = page.getByRole('checkbox', { name: 'portal wall' })
+  const central = page.getByRole('checkbox', { name: 'central wall' })
+  await expect(portal).toBeChecked()
+  await expect(central).toBeChecked()
+  const swatches = page.locator('.control-lines .check:has(input[name^="line-"]) .swatch')
+  await expect(swatches).toHaveCount(2)
+  expect(
+    await swatches.evaluateAll((s) => s.map((e) => getComputedStyle(e).backgroundColor)),
+  ).toEqual([PORTAL, CENTRAL].map((c) => `rgb(${c.join(', ')})`))
+  const legend = page.getByRole('list', { name: 'Outlines' })
+  await expect(legend.getByRole('listitem')).toHaveText(['portal wall', 'central wall'])
+  const drawn = async () => {
+    await page.waitForTimeout(300)
+    return shot(page)
+  }
+  // the border x = 200 um of the portal block, the border y = 200 um of the central one: the
+  // pixel on it
+  const onBorder = async (png: PNG, a: Vec3, rgb: readonly number[]) => {
+    const [x, y] = await canvasPoint(page, a)
+    const near = [-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dy) => pixel(png, [x + dx, y + dy])))
+    return near.some((c) => colourGap(c, rgb) <= 3)
+  }
+  let png = await drawn()
+  expect(pixelsOf(png, PORTAL)).toBeGreaterThan(100)
+  expect(pixelsOf(png, CENTRAL)).toBeGreaterThan(100)
+  expect(await onBorder(png, [200, 300, 45], PORTAL)).toBe(true)
+  expect(await onBorder(png, [900, 200, 45], CENTRAL)).toBe(true)
+  // the inside of the portal block its value's colour, as without the tags
+  await portal.uncheck()
+  await expect(legend.getByRole('listitem')).toHaveText(['central wall'])
+  png = await drawn()
+  expect(pixelsOf(png, PORTAL)).toBe(0)
+  expect(pixelsOf(png, CENTRAL)).toBeGreaterThan(100)
+  await central.uncheck()
+  await expect(legend).toHaveCount(0)
+  const none = await drawn()
+  expect(pixelsOf(none, CENTRAL)).toBe(0)
+  // the cutaway seen from above its cut face z = 45 um: the outlines on the face
+  await open(
+    page,
+    '&slice=z:45&time=0&view=3d&mode=cutaway&cam=600,300,45,-90,89.4,1600',
+    'field:ged@0',
+    'tagged.zarr',
+  )
+  // antialiased there: the pixels a tag's ink moves at least halfway to its colour from the face
+  // without outlines
+  const both = await drawn()
+  await page.getByRole('checkbox', { name: 'central wall' }).uncheck()
+  const one = await drawn()
+  await page.getByRole('checkbox', { name: 'portal wall' }).uncheck()
+  const face = await drawn()
+  expect(inked(both, face, PORTAL)).toBeGreaterThan(200)
+  expect(inked(both, face, CENTRAL)).toBeGreaterThan(200)
+  expect(inked(one, face, PORTAL)).toBeGreaterThan(200)
+  expect(inked(one, face, CENTRAL)).toBe(0)
+  // the volume draws no outlines: their check boxes say where they are drawn, the legend has none
+  await page.getByRole('checkbox', { name: 'portal wall' }).check()
+  await expect(legend.getByRole('listitem')).toHaveText(['portal wall'])
+  await page.getByLabel('3D mode').selectOption('volume')
+  await expect(legend).toHaveCount(0)
+  await expect(page.getByRole('checkbox', { name: 'portal wall' })).toBeDisabled()
+  await expect(page.locator('.control-lines label', { hasText: 'portal wall' })).toHaveAttribute(
+    'title',
+    "A voxel store outlines its tags on the 2D slice and the cutaway's faces",
+  )
+})
+
+test('a_boundary_tag_is_outlined_once_where_the_field_ends', async ({ page }) => {
+  // flat.zarr, a 2D lobule's store: its outer cut (`field_cut`, a boundary of the field) is the
+  // layer of tissue voxels along the hexagon's border, its top side the row y 50 to 60 um; it is
+  // outlined once, on the border y = 50 um where the field ends (as the finite elements draw the
+  // cut), not on its side towards the tissue, y = 60 um
+  await open(page, '&time=0', 'field:S@0', 'flat.zarr')
+  await page.waitForTimeout(300)
+  const png = await shot(page)
+  const cut = tagColour('field_cut', ['portal_wall', 'central_wall', 'field_cut'])
+  const [x, top] = await canvasPoint(page, [555, 20, 5])
+  const [, bottom] = await canvasPoint(page, [555, 100, 5])
+  const column = Array.from({ length: Math.round(bottom - top) + 1 }, (_, k) =>
+    colourGap(pixel(png, [x, top + k]), cut) <= 3 ? 1 : 0,
+  )
+  const runs = column.filter((on, k) => on === 1 && column[k - 1] !== 1).length
+  expect(runs, column.join('')).toBe(1)
+  const [, at] = await canvasPoint(page, [555, 50, 5])
+  const first = column.indexOf(1) + top
+  expect(Math.abs(first + 1 - at), `the line about y = 50 um (${String(at)} px)`).toBeLessThan(2)
+})
+
+test('the_walls_are_outlined_alike_on_every_panel', async ({ page }) => {
+  // lobule.zarr's boundaries come from its domain, not from the image a panel draws: on `S`, on
+  // `pressure` (a value in the veins too), on `tissue_fraction` (0 past the tissue) and on `mri`
+  // (a signal past the tissue, none in the veins) the pixels of each tag's colour are the same
+  const names = ['portal_wall', 'central_wall', 'field_cut']
+  const masks: Record<string, string> = {}
+  for (const [vars, drawn] of [
+    ['S', 'field:S@0'],
+    ['pressure', 'flow:pressure'],
+    ['tissue_fraction', 'property:tissue_fraction'],
+    ['mri', 'imaging:mri@0'],
+  ] as const) {
+    await open(page, `&time=0&vars=${vars}`, drawn, 'lobule.zarr')
+    await page.waitForTimeout(300)
+    const png = await shot(page)
+    masks[vars] = names
+      .map((name) => {
+        const colour = tagColour(name, names)
+        const on: number[] = []
+        for (let i = 0; i < png.width * png.height; i++) {
+          const c = [png.data[4 * i] ?? 0, png.data[4 * i + 1] ?? 0, png.data[4 * i + 2] ?? 0]
+          if (colourGap(c, colour) <= 3) on.push(i)
+        }
+        return `${name} ${String(on.length)}: ${on.join(',')}`
+      })
+      .join('\n')
+  }
+  // each tag outlined on S
+  for (const counts of (masks.S ?? '').split('\n')) expect(counts).not.toMatch(/ 0:/)
+  for (const vars of ['pressure', 'tissue_fraction', 'mri']) expect(masks[vars], vars).toBe(masks.S)
+})
+
+test('a_store_without_tags_filters_by_the_vessel_trees', async ({ page }) => {
+  // a.zarr has vessel trees and no tags: no tag in the Lines bar; in 3D its filters are the
+  // trees, a check box each. The legend lists the trees shown with their swatches where the
+  // tubes take those colours (by tree), not where they are coloured by their lumen (each piece of
+  // a.zarr has a value), nor where the vessels are not drawn (at an opacity of 0)
+  await open(page, '&slice=z:45&time=0', 'field:ged@0')
+  await expect(page.locator('.control-lines input[name^="line-"]')).toHaveCount(0)
+  await expect(page.getByRole('list', { name: 'Outlines' })).toHaveCount(0)
+  await expect(page.getByRole('list', { name: 'Vessel trees' })).toHaveCount(0)
+  await page.getByRole('radio', { name: '3D view' }).click()
+  const group = page.getByRole('group', { name: 'Vessel trees' })
+  await expect(group.getByRole('checkbox')).toHaveCount(4)
+  const legend = page.getByRole('list', { name: 'Vessel trees' })
+  await settled(page, 'field:ged@0')
+  await expect(legend).toHaveCount(0)
+  await page.getByLabel('Vessel colour').selectOption('tree')
+  const names = ['Arterial', 'Portal', 'Venous', 'Biliary']
+  await expect(legend.getByRole('listitem')).toHaveText(names)
+  const swatches = await legend
+    .locator('.swatch')
+    .evaluateAll((s) => s.map((e) => getComputedStyle(e).backgroundColor))
+  const boxes = await group
+    .locator('.swatch')
+    .evaluateAll((s) => s.map((e) => getComputedStyle(e).backgroundColor))
+  expect(swatches).toEqual(boxes)
+  await group.getByRole('checkbox').first().uncheck()
+  await expect(legend.getByRole('listitem')).toHaveText(names.slice(1))
+  await page.getByRole('slider', { name: 'Vessels opacity' }).fill('0')
+  await expect(legend).toHaveCount(0)
+})
+
+test('a_store_with_tags_lists_its_trees_where_its_view_outlines_none', async ({ page }) => {
+  // tagged.zarr has tags and vessel trees: in the volume view, which outlines no tag, the legend
+  // lists the trees the tubes are coloured by (not an empty list of outlines); in the cutaway,
+  // which outlines them, its tags
+  await open(page, '&view=3d&mode=volume&vcolour=tree&time=0', 'field:ged@0', 'tagged.zarr')
+  const trees = page.getByRole('list', { name: 'Vessel trees' })
+  await expect(trees.getByRole('listitem')).toHaveText(['Arterial', 'Portal', 'Venous', 'Biliary'])
+  await expect(page.getByRole('list', { name: 'Outlines' })).toHaveCount(0)
+  await page.getByLabel('3D mode').selectOption('cutaway')
+  await expect(page.getByRole('list', { name: 'Outlines' }).getByRole('listitem')).toHaveText(
+    TAGGED.map((t) => t.replace(/_/g, ' ')),
+  )
+  await expect(trees).toHaveCount(0)
+})
+
+test('the_cutaway_of_a_voxel_store_shows_the_faces_the_clip_keeps', async ({ page }) => {
+  // the 2D slice z = 45, then the 3D cutaway seen from straight above with the side below z = 45
+  // kept: its top is the cut face, unlit, each point the colour the slice has there (away from
+  // the tubes); a tube crossing the cut shows its cap there, over the face
+  await open(page, '&slice=z:45&time=120', 'field:ged@2')
+  const slice = await shot(page)
+  const { rect, at } = await fittedZ(page)
+  // voxel centres of z = 45 um, away from the trees' tubes (along y = x / 2 at z = 40)
+  const points: [number, number][] = [
+    [125, 205],
+    [905, 105],
+    [405, 505],
+  ]
+  const want = points.map((p) => {
+    const [x, y] = at(p)
+    return pixel(slice, [x - rect.x, y - rect.y])
+  })
+  await open(
+    page,
+    '&slice=z:45&time=120&view=3d&mode=cutaway&cam=640,320,40,-90,89.4,2400',
+    'field:ged@2',
+  )
+  await expect(page.getByLabel('3D mode')).toHaveValue('cutaway')
+  await expect(page.getByLabel('3D mode').locator('option')).toHaveText([
+    'Cutaway',
+    'Iso-surfaces',
+    'Volume',
   ])
-  expect(new URL(page.url()).searchParams.get('mode')).toBe('volume')
+  await expect(page.locator('.stage-notice')).toHaveCount(0)
+  expect(new URL(page.url()).searchParams.get('mode')).toBe('cutaway')
+  await expect
+    .poll(() => page.evaluate(() => window.voxelEngine?.stats()?.tubes ?? 0), { timeout: 30_000 })
+    .toBeGreaterThan(0)
+  await settled(page, 'field:ged@2')
+  await page.waitForTimeout(300)
+  const cut = await shot(page)
+  for (const [k, p] of points.entries()) {
+    const got = pixel(cut, await canvasPoint(page, [p[0], p[1], 45]))
+    expect(colourGap(got, want[k] ?? []), `at ${String(p)}`).toBeLessThanOrEqual(3)
+  }
+  // tree A's tube crosses the cut at (300, 150): its cap, not the face's colour
+  const [x, y] = at([305, 155])
+  const face = pixel(slice, [x - rect.x, y - rect.y])
+  expect(colourGap(pixel(cut, await canvasPoint(page, [300, 150, 45])), face)).toBeGreaterThan(30)
+})
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`a_cut_lumen_reads_as_a_lumen_not_as_the_page on the ${theme} theme`, async ({ page }) => {
+    // hollow.zarr holds no value of ged at x 600 to 700 um: the cut face z = 45 um seen from
+    // above has the lumen's grey there, not the page's background (white on light, black on dark)
+    await open(
+      page,
+      `&slice=z:45&time=0&view=3d&mode=cutaway&cam=640,320,40,-90,89.4,2400&theme=${theme}`,
+      'field:ged@0',
+      'hollow.zarr',
+    )
+    await page.waitForTimeout(300)
+    const png = await shot(page)
+    const lumen = pixel(png, await canvasPoint(page, [655, 505, 45]))
+    const page_ = pixel(png, [1, 1])
+    expect(colourGap(lumen, [128, 128, 128]), `lumen ${String(lumen)}`).toBeLessThanOrEqual(3)
+    expect(colourGap(lumen, page_)).toBeGreaterThan(40)
+  })
+}
+
+test('vessels_as_lines_show_in_their_cut_lumens', async ({ page }) => {
+  // lumens.zarr cut at z = 160 um, 10 um above the vessels' axes, seen from straight above: the
+  // vessels drawn as lines lie in their lumens under the cut, and show over the lumen's grey,
+  // in their colours (by tree: tree A red; by lumen: the top of the panel's range)
+  const look = async (colour: string): Promise<[number, number, number]> => {
+    await page.goto(
+      `/?result=${encodeURIComponent(`${server.url}lumens.zarr`)}&budget=64&time=0&slice=z:160` +
+        `&view=3d&mode=cutaway&cam=400,350,150,-90,89.4,1000&vstyle=lines&vcolour=${colour}`,
+    )
+    await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+    await expect.poll(async () => (await engineStats(page))?.vessels, { timeout: 30_000 }).toBe(6)
+    await settled(page, 'field:ged@0')
+    await page.waitForTimeout(300)
+    const png = await shot(page)
+    // the pixel of tree A's line nearest its point at x = 525 um: the most unlike the grey
+    const at = await canvasPoint(page, [525, 250, 150])
+    let best: [number, number, number] = [128, 128, 128]
+    for (let dy = -3; dy <= 3; dy++)
+      for (let dx = -3; dx <= 3; dx++) {
+        const p = pixel(png, [at[0] + dx, at[1] + dy])
+        if (colourGap(p, [128, 128, 128]) > colourGap(best, [128, 128, 128])) best = p
+      }
+    // and the lumen beside the line, the grey of a lumen, not the page
+    const beside = pixel(png, await canvasPoint(page, [525, 258, 160]))
+    expect(colourGap(beside, [128, 128, 128]), `lumen ${String(beside)}`).toBeLessThanOrEqual(3)
+    return best
+  }
+  const byTree = await look('tree')
+  expect(colourGap(byTree, [128, 128, 128]), `line ${String(byTree)}`).toBeGreaterThan(60)
+  expect(byTree[0]).toBeGreaterThan(150)
+  const byLumen = await look('lumen')
+  expect(colourGap(byLumen, [128, 128, 128]), `line ${String(byLumen)}`).toBeGreaterThan(60)
+  expect(colourGap(byLumen, byTree)).toBeGreaterThan(60)
+})
+
+test('a_cut_lumen_hides_what_lies_under_its_floor', async ({ page }) => {
+  // xray.zarr cut at z = 160 um, seen from straight above, its vessels as lines by tree: tree A's
+  // line in its cut lumen shows over the lumen's grey; tree V's, which crosses under the lumen 110
+  // um deeper in the tissue, shows nowhere, not through the lumen either
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}xray.zarr`)}&budget=64&time=0&slice=z:160` +
+      '&view=3d&mode=cutaway&cam=400,350,150,-90,89.4,1000&vstyle=lines&vcolour=tree',
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await expect.poll(async () => (await engineStats(page))?.vessels, { timeout: 30_000 }).toBe(2)
+  await settled(page, 'field:ged@0')
+  await page.waitForTimeout(300)
+  const png = await shot(page)
+  // the trees' colours, their terminals' (gpu3d/tubes.ts `treeColour`)
+  const like = (colour: readonly number[] = []) => {
+    let n = 0
+    for (let i = 0; i < png.width * png.height; i++) {
+      const p = [png.data[4 * i] ?? 0, png.data[4 * i + 1] ?? 0, png.data[4 * i + 2] ?? 0]
+      if (colourGap(p, [...colour]) <= 40) n++
+    }
+    return n
+  }
+  expect(like(TAG_COLOURS.A_terminal), "tree A's line in its lumen").toBeGreaterThan(20)
+  expect(like(TAG_COLOURS.V_terminal), "tree V's line under the lumen").toBe(0)
+})
+
+test('a_cut_on_a_voxel_border_shows_no_tissue_through_its_lumen', async ({ page }) => {
+  // rim.zarr cut at z = 160 um, the voxels' border: the face samples the lumen above the cut, grey,
+  // while the box kept begins with tissue; tree A's line in that tissue, 5 um under the cut, is
+  // hidden by it, not seen through the grey
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}rim.zarr`)}&budget=64&time=0&slice=z:160` +
+      '&view=3d&mode=cutaway&cam=400,350,150,-90,89.4,1000&vstyle=lines&vcolour=tree',
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await expect.poll(async () => (await engineStats(page))?.vessels, { timeout: 30_000 }).toBe(1)
+  await settled(page, 'field:ged@0')
+  await page.waitForTimeout(300)
+  const png = await shot(page)
+  let grey = 0
+  let red = 0
+  for (let i = 0; i < png.width * png.height; i++) {
+    const p = [png.data[4 * i] ?? 0, png.data[4 * i + 1] ?? 0, png.data[4 * i + 2] ?? 0]
+    if (colourGap(p, [128, 128, 128]) <= 3) grey++
+    // the thin line's red over the grey (no colour of the field is that red)
+    if ((p[0] ?? 0) - Math.max(p[1] ?? 0, p[2] ?? 0) > 20) red++
+  }
+  expect(grey, 'the lumen above the cut').toBeGreaterThan(1000)
+  expect(red, "tree A's line under the cut").toBe(0)
+})
+
+test('a_lumen_deeper_than_the_march_shows_what_lies_in_it', async ({ page }) => {
+  // shaft.zarr cut at z = 5900 um, seen from above, its vessels as lines by tree: the lumen's floor
+  // lies 5500 um down, past 256 voxels, found across the chunks the store does not hold in a step
+  // each; tree A's line 5300 um down in the lumen shows over its grey (cut short at 256 voxels,
+  // the floor would hide it)
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}shaft.zarr`)}&budget=64&time=0&slice=z:5900` +
+      '&view=3d&mode=cutaway&cam=320,320,5900,-90,89.4,1500&vstyle=lines&vcolour=tree',
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await expect.poll(async () => (await engineStats(page))?.vessels, { timeout: 30_000 }).toBe(1)
+  await settled(page, 'field:ged@0')
+  await page.waitForTimeout(300)
+  const png = await shot(page)
+  let grey = 0
+  let red = 0
+  for (let i = 0; i < png.width * png.height; i++) {
+    const p = [png.data[4 * i] ?? 0, png.data[4 * i + 1] ?? 0, png.data[4 * i + 2] ?? 0]
+    if (colourGap(p, [128, 128, 128]) <= 3) grey++
+    if ((p[0] ?? 0) - Math.max(p[1] ?? 0, p[2] ?? 0) > 20) red++
+  }
+  expect(grey, 'the lumen').toBeGreaterThan(10_000)
+  expect(red, "tree A's line in the lumen").toBeGreaterThan(20)
+})
+
+test('removing_a_panel_while_its_iso_surfaces_build_reads_nothing_given_back', async ({ page }) => {
+  // the GPU's work done told 1 s late while the time steps: the iso-surfaces of the next time
+  // are still building when the panel of cells.ged is removed; their counts are not read from
+  // its buffers given back (the browser would log their use while destroyed)
+  await page.addInitScript(() => {
+    const proto = GPUQueue.prototype
+    const done = Object.getOwnPropertyDescriptor(proto, 'onSubmittedWorkDone')?.value as (
+      this: GPUQueue,
+    ) => Promise<undefined>
+    proto.onSubmittedWorkDone = function (this: GPUQueue) {
+      const held = (window as unknown as { holdWork?: number }).holdWork ?? 0
+      const work = done.call(this)
+      return held > 0
+        ? work.then(
+            () =>
+              new Promise<undefined>((ok) =>
+                setTimeout(() => {
+                  ok(undefined)
+                }, held),
+              ),
+          )
+        : work
+    }
+  })
+  await open(page, '&vars=ged,cells.ged&view=3d&mode=iso&iso=300&time=0', 'field:ged@0 cells:ged@0')
+  await page.evaluate(() => Object.assign(window, { holdWork: 1000 }))
+  await timeSlider(page).press('ArrowRight')
+  await page.waitForTimeout(250)
+  await page
+    .locator('.chip[data-layer="cells:ged"]')
+    .getByRole('button', { name: /Remove/ })
+    .click()
+  await page.waitForTimeout(1500)
+  await page.evaluate(() => Object.assign(window, { holdWork: 0 }))
+  await settled(page, 'field:ged@1')
+})
+
+test('the_edges_box_says_why_a_volume_or_iso_view_draws_none', async ({ page }) => {
+  // the voxels' edges are drawn on the slice and the cutaway's faces: in the volume and iso views
+  // the box is disabled and says so, in the cutaway it is not
+  await open(page, '&view=3d&mode=volume&time=0', 'field:ged@0')
+  const edges = page.getByRole('checkbox', { name: 'Edges' })
+  const why = "A voxel store draws its edges on the 2D slice and the cutaway's faces"
+  for (const mode of ['volume', 'iso']) {
+    await page.getByLabel('3D mode').selectOption(mode)
+    await expect(edges, mode).toBeDisabled()
+    await expect(page.locator('label.check', { has: edges })).toHaveAttribute('title', why)
+  }
+  await page.getByLabel('3D mode').selectOption('cutaway')
+  await expect(edges).toBeEnabled()
+  await page.getByRole('radio', { name: '2D slice' }).click()
+  await expect(edges).toBeEnabled()
+})
+
+test('see_through_lines_in_a_cut_lumen_blend_over_its_grey', async ({ page }) => {
+  // lumens.zarr's vessels as lines at half their opacity, in the cut lumen on the light theme:
+  // tree A's line half over the lumen's grey, not over the page's white
+  const look = async (vop: number, at?: [number, number]) => {
+    await page.goto(
+      `/?result=${encodeURIComponent(`${server.url}lumens.zarr`)}&budget=64&time=0&slice=z:160` +
+        '&view=3d&mode=cutaway&cam=400,350,150,-90,89.4,1000&vstyle=lines&vcolour=tree' +
+        `&vop=${String(vop)}&theme=light`,
+    )
+    await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+    await expect.poll(async () => (await engineStats(page))?.vessels, { timeout: 30_000 }).toBe(6)
+    await settled(page, 'field:ged@0')
+    await page.waitForTimeout(300)
+    const png = await shot(page)
+    if (at) return { at, colour: pixel(png, at) }
+    // the pixel of tree A's line nearest its point at x = 525 um: the reddest
+    const near = await canvasPoint(page, [525, 250, 150])
+    let best: [number, number] = near
+    for (let dy = -3; dy <= 3; dy++)
+      for (let dx = -3; dx <= 3; dx++) {
+        const q: [number, number] = [near[0] + dx, near[1] + dy]
+        if (pixel(png, q)[0] - pixel(png, q)[1] > pixel(png, best)[0] - pixel(png, best)[1]) {
+          best = q
+        }
+      }
+    return { at: best, colour: pixel(png, best) }
+  }
+  const opaque = await look(1)
+  expect(opaque.colour[0], `line ${String(opaque.colour)}`).toBeGreaterThan(150)
+  const half = await look(0.5, opaque.at)
+  const over = opaque.colour.map((c) => (c + 128) / 2)
+  expect(colourGap(half.colour, over), `line ${String(half.colour)}`).toBeLessThanOrEqual(12)
+})
+
+test('pressure_lines_show_in_a_cut_lumen_where_the_pressure_has_values', async ({ page }) => {
+  // lumens.zarr's ged holds no value in the vessels' lumens, its pressure does (400 + x Pa): cut at
+  // z = 160 um and seen from above, the trees hidden, the pressure lines cross tree A's cut lumen
+  // over its grey
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}lumens.zarr`)}&budget=64&time=0&slice=z:160` +
+      '&view=3d&mode=cutaway&cam=400,350,150,-90,89.4,1000&trees=none&plines=1&theme=light',
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await settled(page, 'field:ged@0')
+  await page.waitForTimeout(300)
+  const png = await shot(page)
+  // the lumen: grey, and the lines' white core crossing it
+  const [a, b] = [
+    await canvasPoint(page, [300, 245, 160]),
+    await canvasPoint(page, [700, 255, 160]),
+  ]
+  let grey = 0
+  let white = 0
+  for (let y = Math.min(a[1], b[1]); y <= Math.max(a[1], b[1]); y++)
+    for (let x = Math.min(a[0], b[0]); x <= Math.max(a[0], b[0]); x++) {
+      const p = pixel(png, [x, y])
+      if (colourGap(p, [128, 128, 128]) <= 3) grey++
+      if (Math.min(...p) > 200) white++
+    }
+  expect(grey, 'the lumen').toBeGreaterThan(200)
+  expect(white, "the lines' core in the lumen").toBeGreaterThan(10)
+})
+
+test('the_cutaway_cuts_the_volume_before_the_slice_plane', async ({ page }) => {
+  // the plane z = 40 um, the side above kept: the box from z = 40 up, in each 3D mode; the clip
+  // off keeps the whole grid
+  await open(page, '&slice=z:40&time=0&view=3d&mode=volume&side=above', 'field:ged@0')
+  const clip = () => page.evaluate(() => window.voxelEngine?.clipOf(0))
+  expect(await clip()).toEqual({ min: [0, 0, 40], max: [1280, 640, 80] })
+  for (const mode of ['cutaway', 'iso']) {
+    await page.getByLabel('3D mode').selectOption(mode)
+    expect(await clip()).toEqual({ min: [0, 0, 40], max: [1280, 640, 80] })
+  }
+  await page.getByRole('checkbox', { name: 'Clip' }).uncheck()
+  expect(await clip()).toBeUndefined()
+})
+
+test('the_slice_bar_moves_the_cut_of_a_volume', async ({ page }) => {
+  // the volume's cut follows the slice bar: across x, at 600 um, the side above kept
+  await open(page, '&time=0&view=3d&mode=volume&side=above', 'field:ged@0')
+  await page.getByRole('radio', { name: 'x', exact: true }).click()
+  const field = page.getByLabel('Slice position, µm')
+  await field.fill('600')
+  await field.press('Enter')
+  await expect(page).toHaveURL(/[?&]slice=x:600(&|$)/)
+  expect(await page.evaluate(() => window.voxelEngine?.clipOf(0))).toEqual({
+    min: [600, 0, 0],
+    max: [1280, 640, 80],
+  })
+})
+
+// the Lines bar of a voxel store: the pressure lines and the flow on a slice, the vessel trees in
+// 3D (the voxel page's tests, on the shell's controls)
+
+/** The straight vessels of tubes.zarr: their axis's y (um), their radius (um). */
+const TUBES = [
+  { y: 250, radius: 20 },
+  { y: 450, radius: 10 },
+] as const
+
+/**
+ * Opens `store` (tubes.zarr) in the 3D view's `mode` seen from straight above its plane z = 150
+ * um, the clip off, `query` beside; ged's colours pinned far above its values (Fixed, 1e6 to 2e6),
+ * so that its volume is clear and its iso-surfaces none.
+ */
+async function openTubes(
+  page: Page,
+  mode: 'volume' | 'iso' | 'cutaway',
+  query = '',
+  store = 'tubes.zarr',
+): Promise<void> {
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}${store}`)}&budget=64&time=0&slice=z:150` +
+      `&view=3d&mode=${mode}&clip=off&cam=400,350,150,-90,89.4,1000${query}`,
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await page.getByLabel('Range of ged', { exact: true }).selectOption('fixed')
+  await page.getByLabel('Range minimum of ged').fill('1000000')
+  await page.getByLabel('Range maximum of ged').fill('2000000')
+  await page.getByLabel('Range maximum of ged').press('Enter')
+  await expect(viewer(page)).toHaveAttribute('data-drawn-range', /^1000000,2000000/)
+}
+
+/** The engine's stats. */
+const engineStats = (page: Page) => page.evaluate(() => window.voxelEngine?.stats())
+
+/** Waits until the first panel draws `tubes` tubes, and has drawn them with nothing loading. */
+async function tubesDrawn(page: Page, tubes: number): Promise<void> {
+  await expect.poll(async () => (await engineStats(page))?.tubes, { timeout: 30_000 }).toBe(tubes)
+  const frames = (await engineStats(page))?.frames ?? 0
+  await expect
+    .poll(
+      async () => {
+        const s = await engineStats(page)
+        return (s?.frames ?? 0) > frames && s?.loading === 0
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true)
+}
+
+/**
+ * The width (px) of the tube across the line on the screen from `a` to `b` (um, both beside it),
+ * and that line's px per um: the pixels whose colour lies nearer the tube's middle than the
+ * background's, sampled at a quarter of a px.
+ */
+async function widthAcross(
+  page: Page,
+  png: PNG,
+  a: Vec3,
+  b: Vec3,
+): Promise<{ px: number; pxPerUm: number; middle: [number, number, number] }> {
+  const [p, q] = [await canvasPoint(page, a), await canvasPoint(page, b)]
+  const length = Math.hypot(q[0] - p[0], q[1] - p[1])
+  const at = (t: number): [number, number] => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]
+  const background = pixel(png, at(0))
+  const middle = pixel(png, at(0.5))
+  const contrast = colourDistance(middle, background)
+  expect(contrast).toBeGreaterThan(60)
+  const n = Math.ceil(length * 4)
+  let inside = 0
+  for (let k = 0; k <= n; k++) {
+    if (colourDistance(pixel(png, at(k / n)), background) > contrast / 2) inside++
+  }
+  return {
+    px: (inside / (n + 1)) * length,
+    pxPerUm: length / Math.hypot(...b.map((v, i) => v - (a[i] ?? 0))),
+    middle,
+  }
+}
+
+const colourDistance = (a: number[], b: number[]) =>
+  Math.hypot((a[0] ?? 0) - (b[0] ?? 0), (a[1] ?? 0) - (b[1] ?? 0), (a[2] ?? 0) - (b[2] ?? 0))
+
+/** The largest difference from `background` of the pixels within `r` px of `p`. */
+function mostDifferent(png: PNG, p: [number, number], background: number[], r: number): number {
+  let most = 0
+  for (let dy = -r; dy <= r; dy++)
+    for (let dx = -r; dx <= r; dx++) {
+      most = Math.max(most, colourGap(pixel(png, [p[0] + dx, p[1] + dy]), background))
+    }
+  return most
+}
+
+test('pressure_lines_are_drawn_on_a_slice', async ({ page }) => {
+  // the pressure's iso-lines over ged's slice: switched on by the URL, its bricks resident, the
+  // legend's step of the lines; switched off in the Lines bar, the URL says so
+  await open(page, '&plines=1&time=0', 'field:ged@0')
+  const lines = page.getByRole('checkbox', { name: 'Pressure lines' })
+  await expect(lines).toBeChecked()
+  await expect
+    .poll(() => page.evaluate(() => window.voxelEngine?.residentImages() ?? []))
+    .toContain('pressure')
+  // pressure 400 + x over x of 0 to 127 voxels: round levels 10 Pa apart
+  await expect(page.locator('.flow-legend .pressure-lines')).toHaveAttribute('data-step', '10')
+  await lines.uncheck()
+  await expect(page).toHaveURL(/[?&]plines=0(&|$)/)
+  await expect(page.locator('.flow-legend')).toHaveCount(0)
+})
+
+test('pressure_lines_are_drawn_on_the_cutaway_s_faces', async ({ page }) => {
+  // the cut face z = 45 um seen from straight above: pressure 400 + x (x the voxel's index, of
+  // 10 um) has its level 410 at x = 105 um, drawn white over the face's colour; 50 um beside it
+  // the face is as without the lines
+  await open(
+    page,
+    '&slice=z:45&time=0&view=3d&mode=cutaway&cam=640,320,40,-90,89.4,2400',
+    'field:ged@0',
+  )
+  await page.waitForTimeout(300)
+  const plain = await shot(page)
+  await page.getByRole('checkbox', { name: 'Pressure lines' }).check()
+  await expect
+    .poll(() => page.evaluate(() => window.voxelEngine?.residentImages() ?? []))
+    .toContain('pressure')
+  await settled(page, 'field:ged@0')
+  await page.waitForTimeout(300)
+  const lined = await shot(page)
+  const on = await canvasPoint(page, [105, 205, 45])
+  const off = await canvasPoint(page, [155, 205, 45])
+  expect(colourGap(pixel(lined, on), pixel(plain, on))).toBeGreaterThan(40)
+  expect(colourGap(pixel(lined, off), pixel(plain, off))).toBeLessThanOrEqual(3)
+  await expect(page.locator('.flow-legend .pressure-lines')).toHaveAttribute('data-step', '10')
+})
+
+test('flow_lines_and_arrows_are_drawn_from_the_store_s_velocity', async ({ page }) => {
+  // 16 x 16 seeds on the plane, lines traced through the velocity's bricks once they arrived; the
+  // arrows on the slice; the legend of the speed beside them
+  await open(page, '&arrows=1&flines=1&time=0', 'field:ged@0')
+  await expect
+    .poll(async () => (await engineStats(page))?.flow?.vertices ?? 0, { timeout: 30_000 })
+    .toBeGreaterThan(0)
+  await expect(page.getByRole('checkbox', { name: 'Flow lines' })).toBeChecked()
+  await expect(page.getByRole('checkbox', { name: 'Flow arrows' })).toBeChecked()
+  const legend = page.getByRole('region', { name: 'Legend of the flow speed' })
+  await expect(legend).toContainText('Flow lines and arrows')
+  // the speed's range from the velocity's components: |(3, 1, 0.5)| um/s down three decades
+  await expect(legend).toHaveAttribute('data-hi', String(Math.hypot(3, 1, 0.5)))
+  await expect(legend).toContainText(/Arrows one every \d+/)
+  // the speed's colours of a mesh's arrows (magma from 0.4): its slowest purple red
+  // (140, 41, 129), not near black
+  const ends = await legend.locator('canvas').evaluate((canvas: HTMLCanvasElement) => {
+    const data = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, 1).data ?? []
+    return [[...data.slice(0, 3)], [...data.slice(-4, -1)]]
+  })
+  const slowest = sampleColormap(colormaps.magma, 0.4).map(Math.round)
+  expect(colourGap(ends[0] ?? [], slowest)).toBeLessThanOrEqual(1)
+  expect(Math.max(...(ends[0] ?? []))).toBeGreaterThan(120)
+  await expect(page.locator('.stage-notice', { hasText: 'perfusion' })).toHaveCount(0)
+  // the flow lines off in the Lines bar: the URL says so (`0`, as `plines`), the arrows stay
+  await page.getByRole('checkbox', { name: 'Flow lines' }).uncheck()
+  await expect(page).toHaveURL(/[?&]flines=0(&|$)/)
+  await expect(legend).toContainText('Flow arrows')
+})
+
+test('pressure_lines_and_flow_on_one_slice_draw_both', async ({ page }) => {
+  await open(page, '&plines=1&flines=1&time=0', 'field:ged@0')
+  await expect
+    .poll(async () => (await engineStats(page))?.flow?.vertices ?? 0, { timeout: 30_000 })
+    .toBeGreaterThan(0)
+  await expect
+    .poll(() => page.evaluate(() => window.voxelEngine?.residentImages() ?? []))
+    .toContain('pressure')
+  await expect(page.getByRole('region', { name: 'Legend of the flow speed' })).toContainText(
+    'Flow lines',
+  )
+  await expect(page.locator('.flow-legend .pressure-lines')).toHaveCount(1)
+})
+
+test('a_store_without_velocities_turns_flow_off_with_a_note', async ({ page }) => {
+  // a run before the velocities were stored: its pressure lines as the voxel page drew them, no
+  // flow controls, a note of the flow the URL asked for, nothing traced
+  await open(page, '&plines=1&time=0', 'field:ged@0', 'still.zarr')
+  await expect(page.getByRole('checkbox', { name: 'Pressure lines' })).toBeChecked()
+  await expect
+    .poll(() => page.evaluate(() => window.voxelEngine?.residentImages() ?? []))
+    .toContain('pressure')
+  for (const name of ['Flow arrows', 'Flow lines']) {
+    await expect(page.getByRole('checkbox', { name })).toHaveCount(0)
+  }
+  await expect(page.locator('.stage-notice')).toHaveCount(0)
+  // the host asks for the flow later: said then, the pressure not said to be missing
+  await page.evaluate(() => {
+    const element = document.querySelector('voxstrata-viewer')
+    element?.setAttribute('arrows', '1')
+    element?.setAttribute('flines', '1')
+  })
+  const said = page.locator('.stage-notice', { hasText: 'holds no velocity' })
+  await expect(said).toHaveCount(1)
+  await expect(said).not.toContainText('pressure')
+  expect((await engineStats(page))?.flow).toBeUndefined()
+})
+
+test('one_panel_s_flow_leaves_another_panel_s_image_its_bricks', async ({ page }) => {
+  // an atlas of 16 MiB, fewer bricks than both slices and the flow's velocity want: the flow's
+  // bricks come after the other panel's image, so mri keeps every brick it wants, and the flow
+  // of ged is drawn (at a coarser level whole) and said to be held in part
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}gap.zarr`)}&budget=16` +
+      '&vars=mri,ged&flines=;1&time=0&slice=z:150',
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await expect
+    .poll(async () => (await engineStats(page))?.flow?.vertices ?? 0, { timeout: 30_000 })
+    .toBeGreaterThan(0)
+  await settled(page, 'imaging:mri@0 field:ged@0')
+  expect(await page.evaluate(() => window.voxelEngine?.cutOf(0))).toBe(0)
+  await expect(page.locator('.stage-notice', { hasText: 'the flow' })).toContainText('ged')
+})
+
+test('the_flow_and_the_lines_keep_their_bricks_when_the_panels_fill_the_budget', async ({
+  page,
+}) => {
+  // an atlas of 16 MiB, fewer bricks than the panels' images and the flow's velocity want together
+  // (as at 100 um with 256 MiB): the flow's bricks and the lines' before the images' finest, so
+  // the flow is drawn (at the finest level whole) and the lines too; the panels say what of
+  // their pictures is left out
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}gap.zarr`)}&budget=16` +
+      '&vars=ged,mri,early,cells.ged&plines=1&flines=1;;;&arrows=1&time=0&slice=z:150',
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await expect
+    .poll(async () => (await engineStats(page))?.flow?.vertices ?? 0, { timeout: 30_000 })
+    .toBeGreaterThan(0)
+  await expect
+    .poll(() => page.evaluate(() => window.voxelEngine?.residentImages() ?? []))
+    .toContain('pressure')
+  await expect(page.locator('.stage-notice', { hasText: 'budget' }).first()).toBeVisible()
+})
+
+test('the_cutaway_keeps_its_image_s_bricks_before_the_mask_s_under_the_budget', async ({
+  page,
+}) => {
+  // the cutaway of a store whose domain covers every voxel (a mask brick for every face brick)
+  // with lumens and a bead: the mask's coarsest level ranks with the image, its finer levels
+  // below it. In an atlas that holds the image's bricks and the mask's coarsest only, the image
+  // keeps every brick of its level (no "drawn from level" note), the mask its coarsest level
+  // (the outlines and the lumens drawn coarser, said so); under any budget no finer mask brick is
+  // held while one of the image's is left out
+  const query = '&view=3d&mode=cutaway&time=0&slice=z:45'
+  const bricksAt = async (store: string, budget: number) => {
+    await page.goto(
+      `/?result=${encodeURIComponent(`${server.url}${store}`)}&budget=${String(budget)}${query}`,
+    )
+    await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+    await settled(page, 'field:ged@0')
+    return page.evaluate(() => window.voxelEngine?.wantedOf(0) ?? [])
+  }
+  const whole = await bricksAt('domained.zarr', 256)
+  const own = whole.filter((b) => b.image === 'ged').length
+  const masks = whole.filter((b) => b.image === '#mask')
+  const coarsest = Math.max(...masks.map((b) => b.level))
+  const base = masks.filter((b) => b.level === coarsest).length
+  expect(own).toBeGreaterThan(0)
+  expect(masks.length).toBeGreaterThan(base)
+  // the atlas keeps 0.9 of its slots of 1 MiB: room for the image's bricks and the mask's
+  // coarsest, not the mask's finer ones too
+  const budget = Math.ceil((own + base) / 0.9)
+  expect(Math.floor(0.9 * budget)).toBeLessThan(own + masks.length)
+  const tight = await bricksAt('domained.zarr', budget)
+  const count = (image: string, s: string, level?: number) =>
+    tight.filter((b) => b.image === image && b.state === s && (level ?? b.level) === b.level).length
+  expect(count('ged', 'cut'), 'the image left out').toBe(0)
+  expect(count('#mask', 'cut', coarsest), "the mask's coarsest level left out").toBe(0)
+  expect(count('#mask', 'cut'), 'the mask left out').toBeGreaterThan(0)
+  await expect(page.locator('.stage-notice', { hasText: /drawn from level/i })).toHaveCount(0)
+  await expect(
+    page.locator('.stage-notice', {
+      hasText: 'the tag outlines and the lumens only in part, drawn coarser',
+    }),
+  ).toHaveCount(1)
+  for (const budget of [2, 3, 4]) {
+    const bricks = await bricksAt('domained.zarr', budget)
+    const imageCut = bricks.some((b) => b.image === 'ged' && b.state === 'cut')
+    const finerHeld = bricks.some(
+      (b) => b.image === '#mask' && b.level < coarsest && b.state === 'held',
+    )
+    expect(imageCut && finerHeld, `${String(budget)} MiB: the mask held before the image`).toBe(
+      false,
+    )
+  }
+  // a store of no lumen and no tag (a bath's): the cutaway wants no mask, its note names none
+  const lumenless = await bricksAt('lumenless.zarr', 256)
+  expect(lumenless.filter((b) => b.image === '#mask')).toHaveLength(0)
+})
+
+test('the_tag_outlines_stay_drawn_when_the_budget_holds_the_image_alone', async ({ page }) => {
+  // the 2D slice of the bead's store in an atlas with room for the image's bricks alone: the
+  // mask's coarsest level ranks with the image and is held all the same (a few of the image's
+  // finest bricks give way), so the outline is drawn, from that level, and the note does not
+  // say that some of it is missing
+  const query = '&time=0&slice=z:45'
+  const bricksAt = async (budget: number) => {
+    await page.goto(
+      `/?result=${encodeURIComponent(`${server.url}domained.zarr`)}&budget=${String(budget)}${query}`,
+    )
+    await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+    await settled(page, 'field:ged@0')
+    return page.evaluate(() => window.voxelEngine?.wantedOf(0) ?? [])
+  }
+  const whole = await bricksAt(256)
+  const masks = whole.filter((b) => b.image === '#mask')
+  const coarsest = Math.max(...masks.map((b) => b.level))
+  const own = whole.filter((b) => b.image === 'ged').length
+  const base = masks.filter((b) => b.level === coarsest).length
+  const budget = Math.ceil(own / 0.9)
+  expect(Math.floor(0.9 * budget)).toBeLessThan(own + base)
+  const tight = await bricksAt(budget)
+  const held = tight.filter((b) => b.image === '#mask' && b.level === coarsest)
+  expect(held.length).toBe(base)
+  expect(held.every((b) => b.state === 'held' || b.state === 'absent')).toBe(true)
+  const png = await shot(page)
+  // the bead's outline in its colour somewhere on the slice
+  const [r, g, b] = tagColour('bead', ['bead'])
+  let inked = 0
+  for (let i = 0; i < png.width * png.height; i++) {
+    const near =
+      Math.abs((png.data[4 * i] ?? 0) - r) <= 6 &&
+      Math.abs((png.data[4 * i + 1] ?? 0) - g) <= 6 &&
+      Math.abs((png.data[4 * i + 2] ?? 0) - b) <= 6
+    if (near) inked++
+  }
+  expect(inked, 'pixels of the outline').toBeGreaterThan(20)
+  await expect(page.locator('.stage-notice', { hasText: 'not drawn in places' })).toHaveCount(0)
+})
+
+test('the_note_says_the_mask_is_not_drawn_in_places_where_its_coarsest_level_is_left_out', async ({
+  page,
+}) => {
+  // the bead's store on the 2D slice (the tag outlines alone) and in the cutaway (the tag
+  // outlines and the lumens) in atlases of 1 to 4 MiB: where a brick of the mask's coarsest level
+  // is left out the note says the mask's lines are not drawn in places, alike of one and of
+  // several, where only finer ones are, that they are drawn coarser
+  const seen = new Set<string>()
+  for (const [mode, named] of [
+    ['', 'the tag outlines'],
+    ['&view=3d&mode=cutaway', 'the tag outlines and the lumens'],
+  ] as const) {
+    for (const budget of [1, 2, 3, 4]) {
+      await page.goto(
+        `/?result=${encodeURIComponent(`${server.url}domained.zarr`)}&budget=${String(budget)}` +
+          `&time=0&slice=z:45${mode}`,
+      )
+      await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+      await settled(page, 'field:ged@0')
+      const bricks = await page.evaluate(() => window.voxelEngine?.wantedOf(0) ?? [])
+      const masks = bricks.filter((b) => b.image === '#mask')
+      const coarsest = Math.max(...masks.map((b) => b.level))
+      const cut = masks.filter((b) => b.state === 'cut')
+      const how = cut.some((b) => b.level === coarsest)
+        ? 'not drawn in places'
+        : cut.length > 0
+          ? 'drawn coarser'
+          : undefined
+      const said = `the GPU budget holds ${named} only in part, ${how ?? ''}`
+      await expect(
+        page.locator('.stage-notice', { hasText: new RegExp(`${named} only in part`, 'i') }),
+        `${mode || 'slice'} at ${String(budget)} MiB`,
+      ).toHaveCount(how === undefined ? 0 : 1)
+      if (how !== undefined) {
+        await expect(
+          page.locator('.stage-notice', { hasText: new RegExp(said, 'i') }),
+          `${mode || 'slice'} at ${String(budget)} MiB`,
+        ).toHaveCount(1)
+        seen.add(`${named}: ${how}`)
+      }
+    }
+  }
+  // the branch of a coarsest level left out reached, of one and of several
+  expect(seen).toContain('the tag outlines: not drawn in places')
+  expect(seen).toContain('the tag outlines and the lumens: not drawn in places')
+})
+
+test('the_lines_of_a_panel_s_own_image_are_not_said_to_be_held_in_part', async ({ page }) => {
+  // a slice of pressure with the pressure's lines, in an atlas of 2 MiB: its own bricks left out
+  // are its image's, said with its level; the lines are not said to be held in part
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}gap.zarr`)}&budget=2` +
+      '&vars=pressure&plines=1&time=0&slice=z:150',
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await settled(page, 'flow:pressure')
+  expect(await page.evaluate(() => window.voxelEngine?.cutOf(0))).toBeGreaterThan(0)
+  await expect(page.locator('.stage-notice', { hasText: /drawn from level/i })).toHaveCount(1)
+  await expect(page.locator('.stage-notice', { hasText: 'the lines' })).toHaveCount(0)
+})
+
+test('a_panel_says_the_level_it_is_drawn_from_and_a_time_its_image_is_not_written_at', async ({
+  page,
+}) => {
+  // deep.zarr held in part: the level its picture is drawn from, beside the budget's sentence
+  await openDeep(page)
+  await expect(page.locator('.stage-notice', { hasText: HELD_IN_PART })).toHaveCount(1)
+  await expect(
+    page.locator('.stage-notice', { hasText: /drawn from level 0 where the budget holds it/i }),
+  ).toHaveCount(1)
+  // `early` is written at the first time alone (`voxel-app.spec.ts`'s flow.zarr): at the second
+  // its panel says so, and draws nothing of it
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}gap.zarr`)}&budget=64&vars=early,ged&time=60`,
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await expect(page.locator('.stage-notice', { hasText: /not written at this time/i })).toHaveText(
+    'early: Not written at this time.',
+  )
+})
+
+test('the_vessels_are_drawn_coloured_by_the_lumen_concentration', async ({ page }) => {
+  // the 3D view's tubes, as the Lines bar has them by default: tubes, by the lumen; they join
+  // the picture after its first frame
+  await open(page, '&view=3d&mode=volume&clip=off&time=0', 'field:ged@0')
+  await expect.poll(async () => (await engineStats(page))?.vessels, { timeout: 30_000 }).toBe(2)
+  await expect(page.getByLabel('Vessel style', { exact: true })).toHaveValue('tubes')
+  await expect(page.getByLabel('Vessel colour', { exact: true })).toHaveValue('lumen')
+})
+
+for (const mode of ['volume', 'iso'] as const) {
+  test(`the_vessels_are_tubes_of_their_radius in the ${mode} view`, async ({ page }) => {
+    await openTubes(page, mode)
+    await tubesDrawn(page, 2)
+    await page.waitForTimeout(300)
+    const png = await shot(page)
+    // across the middle of each vessel's second piece
+    for (const { y, radius } of TUBES) {
+      const beside = 3 * radius
+      const { px, pxPerUm, middle } = await widthAcross(
+        page,
+        png,
+        [525, y - beside, 150],
+        [525, y + beside, 150],
+      )
+      expect(pxPerUm).toBeGreaterThan(0.2)
+      expect(Math.abs(px - 2 * radius * pxPerUm)).toBeLessThanOrEqual(2)
+      // lit, by its lumen: the top of viridis, yellow
+      expect(middle[0]).toBeGreaterThan(150)
+      expect(middle[2]).toBeLessThan(100)
+    }
+    // tree V piece by piece, up to the joints: the bottom of viridis (purple), the tree's blue
+    // where the piece has no lumen value, the top of viridis (yellow); no piece's colour runs into
+    // its neighbour's
+    for (const x of [160, 225, 290]) {
+      const purple = pixel(png, await canvasPoint(page, [x, 450, 150]))
+      expect(purple[0]).toBeLessThan(110)
+      expect(purple[1]).toBeLessThan(40)
+      expect(purple[2]).toBeLessThan(120)
+    }
+    for (const x of [310, 375, 440]) {
+      const blue = pixel(png, await canvasPoint(page, [x, 450, 150]))
+      expect(blue[0]).toBeLessThan(100)
+      expect(blue[2]).toBeGreaterThan(150)
+    }
+    for (const x of [460, 550, 640]) {
+      const yellow = pixel(png, await canvasPoint(page, [x, 450, 150]))
+      expect(yellow[0]).toBeGreaterThan(150)
+      expect(yellow[2]).toBeLessThan(100)
+    }
+    // the pieces drawn: those which reach into the grid
+    expect((await engineStats(page))?.vessels).toBe(6)
+  })
+}
+
+test('the_tubes_are_coloured_by_tree_or_drawn_as_lines_or_not_at_all', async ({ page }) => {
+  await openTubes(page, 'volume', '&vcolour=tree')
+  await tubesDrawn(page, 2)
+  await page.waitForTimeout(300)
+  const png = await shot(page)
+  // tree A red, tree V blue
+  const a = pixel(png, await canvasPoint(page, [400, 250, 150]))
+  const v = pixel(png, await canvasPoint(page, [400, 450, 150]))
+  expect(a[0]).toBeGreaterThan(150)
+  expect(a[2]).toBeLessThan(120)
+  expect(v[2]).toBeGreaterThan(150)
+  expect(v[0]).toBeLessThan(120)
+  await expect(page.getByLabel('Vessel colour', { exact: true })).toHaveValue('tree')
+  // lines in the Lines bar, then no tree at all; kept in the URL
+  const style = page.getByLabel('Vessel style', { exact: true })
+  await expect(style).toHaveValue('tubes')
+  await style.selectOption('lines')
+  await expect
+    .poll(async () => {
+      const s = await engineStats(page)
+      return [s?.tubes, s?.vessels]
+    })
+    .toEqual([0, 6])
+  await expect(page).toHaveURL(/[?&]vstyle=lines(&|$)/)
+  for (const tree of ['A', 'P', 'V', 'B']) {
+    await page.locator(`.control-vessels [data-tree="${tree}"] input`).uncheck()
+  }
+  await expect.poll(async () => (await engineStats(page))?.vessels).toBe(0)
+  await expect(page).toHaveURL(/[?&]trees=none(&|$)/)
+  // the URL alone shows the same again
+  await page.reload()
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await expect(page.getByLabel('Vessel style', { exact: true })).toHaveValue('lines')
+  await expect(page.locator('.control-vessels [data-tree="A"] input')).not.toBeChecked()
+  await settled(page, 'field:ged@0')
+  expect((await engineStats(page))?.vessels).toBe(0)
+})
+
+test('the_trees_filter_and_fade_the_voxel_tubes', async ({ page }) => {
+  // opaque tubes of both trees, then tree A alone at half its opacity: tree V's pixels are the
+  // background's, tree A's blended halfway between its opaque colour and the background
+  await openTubes(page, 'volume')
+  await tubesDrawn(page, 2)
+  await page.waitForTimeout(300)
+  const opaque = await shot(page)
+  const onA = await canvasPoint(page, [525, 250, 150])
+  const onV = await canvasPoint(page, [550, 450, 150])
+  const background = pixel(opaque, await canvasPoint(page, [525, 350, 150]))
+  expect(colourGap(pixel(opaque, onA), background)).toBeGreaterThan(60)
+  expect(colourGap(pixel(opaque, onV), background)).toBeGreaterThan(60)
+  await openTubes(page, 'volume', '&trees=A&vop=0.5')
+  await tubesDrawn(page, 2)
+  await page.waitForTimeout(300)
+  const faded = await shot(page)
+  expect(colourGap(pixel(faded, onV), background)).toBeLessThanOrEqual(2)
+  const half = pixel(opaque, onA).map((c, k) => (c + (background[k] ?? 0)) / 2)
+  expect(colourGap(pixel(faded, onA), half)).toBeLessThanOrEqual(2)
+  await expect(page.getByLabel('Vessels opacity')).toHaveValue('0.5')
+  await expect(page.locator('.control-vessels [data-tree="V"] input')).not.toBeChecked()
+})
+
+test('the_tubes_are_drawn_where_the_time_shown_has_no_brick', async ({ page }) => {
+  // every brick of the field absent: no first picture of bricks, the tubes drawn all the same
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}tubes-only.zarr`)}&budget=64&time=0` +
+      '&view=3d&mode=volume&clip=off',
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await expect.poll(async () => (await engineStats(page))?.tubes, { timeout: 30_000 }).toBe(2)
+  expect((await engineStats(page))?.resident).toBe(0)
+})
+
+test('a_course_where_every_brick_is_absent_loads_and_shows_its_gaps', async ({ page }) => {
+  // no brick of ged is written: no first picture of bricks comes, and the courses wait no longer
+  // than until nothing more loads, then show no value at any time
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}tubes-only.zarr`)}&budget=64&time=0` +
+      '&slice=z:150&pins=400,350,150',
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  const line = page.locator('.course .lane .line[data-pin="1"]')
+  await expect(line).toHaveAttribute('data-values', 'NaN,NaN,NaN', { timeout: 30_000 })
+  await expect(page.locator('.course-loading')).toHaveCount(0)
+})
+
+/** Every render pipeline the page makes, by label, made at once or ahead (`pipelines`). */
+async function recordPipelines(page: Page, delayed = ''): Promise<void> {
+  await page.addInitScript((delayed) => {
+    const made: { label: string; ahead: boolean }[] = []
+    ;(window as unknown as { pipelines: typeof made }).pipelines = made
+    const proto = GPUDevice.prototype
+    const now = Object.getOwnPropertyDescriptor(proto, 'createRenderPipeline')?.value as (
+      this: GPUDevice,
+      d: GPURenderPipelineDescriptor,
+    ) => GPURenderPipeline
+    const ahead = Object.getOwnPropertyDescriptor(proto, 'createRenderPipelineAsync')?.value as (
+      this: GPUDevice,
+      d: GPURenderPipelineDescriptor,
+    ) => Promise<GPURenderPipeline>
+    proto.createRenderPipeline = function (this: GPUDevice, d) {
+      made.push({ label: d.label ?? '', ahead: false })
+      return now.call(this, d)
+    }
+    proto.createRenderPipelineAsync = function (this: GPUDevice, d) {
+      made.push({ label: d.label ?? '', ahead: true })
+      const pipeline = ahead.call(this, d)
+      // the pipeline `delayed` made ahead comes 2 s late: as on a slow machine
+      return d.label === delayed
+        ? pipeline.then(
+            (p) =>
+              new Promise((done) => {
+                setTimeout(() => {
+                  done(p)
+                }, 2000)
+              }),
+          )
+        : pipeline
+    }
+  }, delayed)
+}
+
+/** The labels of the pipelines made ahead (`ahead`) or at once. */
+async function pipelines(page: Page, ahead: boolean): Promise<string[]> {
+  const made = await page.evaluate(
+    () => (window as unknown as { pipelines: { label: string; ahead: boolean }[] }).pipelines,
+  )
+  return made.filter((m) => m.ahead === ahead).map((m) => m.label)
+}
+
+test('the_tube_and_volume_pipelines_compile_ahead_and_only_those_drawn', async ({ page }) => {
+  await recordPipelines(page)
+  // a small page: the test is of the pipelines, and SwiftShader takes seconds a frame for two
+  // volumes of 1280 x 720 on a busy machine
+  await page.setViewportSize({ width: 480, height: 320 })
+  await openTubes(page, 'volume', '&vars=ged,cells.ged')
+  await tubesDrawn(page, 2)
+  // the tubes and the volume over them compiled ahead, not in a frame, and the cutaway's faces
+  // and their pressure lines and tag outlines
+  expect((await pipelines(page, true)).sort()).toEqual([
+    'tube layer',
+    'tubes',
+    'voxel faces',
+    'voxel faces lines',
+    'voxel faces lumen',
+    'voxel faces tags',
+    'voxel volume fs 4',
+    'voxel volume fs_others 4',
+  ])
+  const now = await pipelines(page, false)
+  expect(now).not.toContain('tubes')
+  expect(now.filter((l) => l.startsWith('voxel volume fs'))).toEqual(['voxel volume fs 1'])
+  // nor any pipeline of the tubes the voxel engine does not draw with
+  for (const unused of ['tubes pick', 'tubes solids', 'tube layer', 'tube caps', 'tubes depth'])
+    expect(now).not.toContain(unused)
+})
+
+test('the_slice_s_tag_outlines_compile_ahead', async ({ page }) => {
+  // a store with tags opened on its 2D slice: the outlines' pipeline is made ahead, as the
+  // store opens, none in a frame; the outlines are drawn with it
+  await recordPipelines(page)
+  await open(page, '&slice=z:45&time=0', 'field:ged@0', 'tagged.zarr')
+  expect(await pipelines(page, true)).toContain('voxel slice tags')
+  expect(await pipelines(page, false)).not.toContain('voxel slice tags')
+  await page.waitForTimeout(300)
+  const png = await shot(page)
+  expect(pixelsOf(png, tagColour('portal_wall', TAGGED))).toBeGreaterThan(100)
+})
+
+test.describe('at 2 device px per CSS px', () => {
+  test.use({ deviceScaleFactor: 2 })
+
+  test('the_tag_outlines_scale_with_the_device_pixel_ratio', async ({ page }) => {
+    // tagged.zarr's slice on a screen of 2 device px per CSS px: across the portal block's border
+    // x = 200 um, the outline's line is 4 device px wide (2 CSS px, style.ts `TAG_LINE_WIDTH`)
+    // in the tag's colour, its halo (`TAG_HALO`) dark on both sides of it
+    await open(page, '&slice=z:45&time=0', 'field:ged@0', 'tagged.zarr')
+    await page.waitForTimeout(300)
+    const png = await shot(page)
+    const portal = tagColour('portal_wall', TAGGED)
+    const halo = TAG_HALO.colour.slice(0, 3).map((c) => Math.round(255 * c))
+    const [x, y] = await canvasPoint(page, [200, 300, 45])
+    const scale = png.width / ((await page.locator(CANVAS).first().boundingBox())?.width ?? 1)
+    expect(scale).toBe(2)
+    const row = Array.from({ length: 25 }, (_, k) => pixel(png, [scale * x - 12 + k, scale * y]))
+    const lined = row.filter((c) => colourGap(c, portal) <= 3).length
+    expect(lined).toBeGreaterThanOrEqual(3)
+    expect(lined).toBeLessThanOrEqual(4)
+    const on = row.map((c) => colourGap(c, portal) <= 3)
+    const first = on.indexOf(true)
+    const last = on.lastIndexOf(true)
+    expect(colourGap(row[first - 2] ?? [], halo)).toBeLessThanOrEqual(3)
+    expect(colourGap(row[last + 2] ?? [], halo)).toBeLessThanOrEqual(3)
+  })
+})
+
+test('see_through_tubes_draw_with_their_pipeline_made_ahead', async ({ page }) => {
+  // the vessels at half their opacity: their layer over the frame is drawn with the pipeline made
+  // ahead, none made in a frame
+  await recordPipelines(page)
+  await page.setViewportSize({ width: 480, height: 320 })
+  await openTubes(page, 'volume', '&vop=0.5')
+  await tubesDrawn(page, 2)
+  expect(await pipelines(page, true)).toContain('tube layer')
+  expect(await pipelines(page, false)).not.toContain('tube layer')
+  // and the layer is drawn: tree A's tube shows over the clear volume, see-through
+  await page.waitForTimeout(300)
+  const png = await shot(page)
+  const tube = pixel(png, await canvasPoint(page, [525, 250, 150]))
+  expect(colourGap(tube, pixel(png, await canvasPoint(page, [525, 350, 150])))).toBeGreaterThan(30)
+})
+
+test('the_cutaway_waits_for_its_pipeline_made_ahead', async ({ page }) => {
+  // the cutaway's pipeline made ahead comes late: its first frame waits for it, not compiling
+  // it at once in a frame
+  await recordPipelines(page, 'voxel faces')
+  await open(page, '&view=3d&mode=cutaway&time=0', 'field:ged@0')
+  expect(await pipelines(page, true)).toContain('voxel faces')
+  expect(await pipelines(page, false)).not.toContain('voxel faces')
+})
+
+/**
+ * The pipeline `label` made ahead fails (a driver's or a shader's error); `broken`: made at once,
+ * it is no pipeline either (a validation error); `'internal'`: made at once, the driver reports an
+ * internal error in the error scope of that kind.
+ */
+async function pipelineFails(
+  page: Page,
+  label: string,
+  broken: boolean | 'internal' = false,
+): Promise<void> {
+  await page.addInitScript(
+    ({ label, broken }) => {
+      const proto = GPUDevice.prototype
+      // the error scopes open: a pipeline of `label` made at once in an 'internal' one fails there
+      const scopes: { filter: GPUErrorFilter; failed: boolean }[] = []
+      const push = Object.getOwnPropertyDescriptor(proto, 'pushErrorScope')?.value as (
+        this: GPUDevice,
+        filter: GPUErrorFilter,
+      ) => undefined
+      const pop = Object.getOwnPropertyDescriptor(proto, 'popErrorScope')?.value as (
+        this: GPUDevice,
+      ) => Promise<GPUError | null>
+      proto.pushErrorScope = function (this: GPUDevice, filter) {
+        scopes.push({ filter, failed: false })
+        push.call(this, filter)
+      }
+      proto.popErrorScope = function (this: GPUDevice) {
+        const scope = scopes.pop()
+        const popped = pop.call(this)
+        return scope?.failed ? popped.then(() => new GPUInternalError('the driver failed')) : popped
+      }
+      const ahead = Object.getOwnPropertyDescriptor(proto, 'createRenderPipelineAsync')?.value as (
+        this: GPUDevice,
+        d: GPURenderPipelineDescriptor,
+      ) => Promise<GPURenderPipeline>
+      const now = Object.getOwnPropertyDescriptor(proto, 'createRenderPipeline')?.value as (
+        this: GPUDevice,
+        d: GPURenderPipelineDescriptor,
+      ) => GPURenderPipeline
+      proto.createRenderPipelineAsync = function (this: GPUDevice, d) {
+        return d.label === label
+          ? Promise.reject(new Error('no pipeline here'))
+          : ahead.call(this, d)
+      }
+      proto.createRenderPipeline = function (this: GPUDevice, d) {
+        const fragment = d.fragment
+        if (broken === 'internal' && d.label === label) {
+          const internal = [...scopes].reverse().find((scope) => scope.filter === 'internal')
+          if (internal) internal.failed = true
+        }
+        return now.call(
+          this,
+          broken === true && d.label === label && fragment
+            ? { ...d, fragment: { ...fragment, entryPoint: 'none_such' } }
+            : d,
+        )
+      }
+    },
+    { label, broken },
+  )
+}
+
+test('a_cutaway_whose_pipeline_made_ahead_failed_draws_with_it_made_at_once', async ({ page }) => {
+  // the cutaway's pipeline made ahead fails, made at once it is there: the cutaway draws, nothing
+  // is said, and the course of a pin loads, not held for a picture that never comes
+  await pipelineFails(page, 'voxel faces')
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}a.zarr`)}&budget=64&time=0&slice=z:45` +
+      '&view=3d&mode=cutaway&pins=125,35,45',
+  )
+  await settled(page, 'field:ged@0')
+  await expect(page.locator('.course .lane .line[data-pin="1"]')).toHaveAttribute(
+    'data-values',
+    '50,150,250',
+    { timeout: 30_000 },
+  )
+  // the cut face drawn: not the page's background
+  const png = await shot(page)
+  expect(
+    colourGap(pixel(png, await canvasPoint(page, [405, 505, 45])), pixel(png, [1, 1])),
+  ).toBeGreaterThan(40)
+  await expect(page.locator('.stage-errors')).toHaveCount(0)
+})
+
+test('a_cutaway_whose_pipeline_cannot_be_made_says_so', async ({ page }) => {
+  // made ahead nor at once: said over the panels, the panel drawn without its faces (no invalid
+  // pipeline in its frames), the course of a pin loads
+  await pipelineFails(page, 'voxel faces', true)
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}a.zarr`)}&budget=64&time=0&slice=z:45` +
+      '&view=3d&mode=cutaway&pins=125,35,45',
+  )
+  await expect(page.locator('.stage-errors')).toContainText(
+    "Could not make the cutaway's pipeline",
+    {
+      timeout: 30_000,
+    },
+  )
+  await expect(page.locator('.course .lane .line[data-pin="1"]')).toHaveAttribute(
+    'data-values',
+    '50,150,250',
+    { timeout: 30_000 },
+  )
+  // the browser's own report of the broken pipeline's shader
+  errors = errors.filter((e) => !/none_such|pipeline/i.test(e))
+})
+
+test('a_cutaway_whose_pipeline_fails_in_the_driver_says_so', async ({ page }) => {
+  // made ahead it fails; made at once the driver reports an internal error (not a validation's):
+  // said over the panels, the panel drawn without its faces, the course of a pin loads
+  await pipelineFails(page, 'voxel faces', 'internal')
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}a.zarr`)}&budget=64&time=0&slice=z:45` +
+      '&view=3d&mode=cutaway&pins=125,35,45',
+  )
+  await expect(page.locator('.stage-errors')).toContainText(
+    "Could not make the cutaway's pipeline: the driver failed",
+    { timeout: 30_000 },
+  )
+  await expect(page.locator('.course .lane .line[data-pin="1"]')).toHaveAttribute(
+    'data-values',
+    '50,150,250',
+    { timeout: 30_000 },
+  )
+})
+
+test('tubes_whose_pipelines_made_ahead_failed_draw_with_them_made_at_once', async ({ page }) => {
+  // the tubes' pipelines made ahead fail, made at once they are there: the tubes are drawn
+  await pipelineFails(page, 'tubes')
+  await openTubes(page, 'volume')
+  await tubesDrawn(page, 2)
+  await expect(page.locator('.stage-errors')).toHaveCount(0)
+})
+
+test('a_volume_view_without_tubes_keeps_no_multisampled_targets', async ({ page }) => {
+  // an iso view (multisampled) of a store without vessels, turned into a volume view: nothing
+  // multisampled is drawn there, nothing is kept; no vessel controls
+  await open(page, '&view=3d&mode=iso&iso=300&time=0', 'field:ged@0', 'plain.zarr')
+  await expect.poll(async () => (await engineStats(page))?.iso?.level, { timeout: 30_000 }).toBe(0)
+  await expect(page.locator('.control-vessels')).toHaveCount(0)
+  await page.getByLabel('3D mode').selectOption('volume')
+  await expect.poll(async () => (await engineStats(page))?.panelBytes, { timeout: 10_000 }).toBe(0)
+})
+
+test('the_cutaway_cuts_the_tubes', async ({ page }) => {
+  // the cut at x = 400 um, the side above kept, seen from straight above in the volume mode:
+  // what lies at x < 400 is cut away, every tube too, and as lines the vessels' lines
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}tubes.zarr`)}&budget=64&time=0&slice=x:400` +
+      '&side=above&view=3d&mode=volume&cam=400,350,150,-90,89.4,1000',
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await page.getByLabel('Range of ged', { exact: true }).selectOption('fixed')
+  await page.getByLabel('Range minimum of ged').fill('1000000')
+  await page.getByLabel('Range maximum of ged').fill('2000000')
+  await page.getByLabel('Range maximum of ged').press('Enter')
+  await tubesDrawn(page, 2)
+  await page.waitForTimeout(300)
+  let png = await shot(page)
+  const background = pixel(png, await canvasPoint(page, [400, 350, 150]))
+  for (const { y } of TUBES) {
+    const kept = pixel(png, await canvasPoint(page, [500, y, 150]))
+    const cut = pixel(png, await canvasPoint(page, [300, y, 150]))
+    expect(colourGap(kept, background), `kept at y ${String(y)}`).toBeGreaterThan(60)
+    expect(colourGap(cut, background), `cut at y ${String(y)}`).toBeLessThan(8)
+  }
+  await page.getByLabel('Vessel style', { exact: true }).selectOption('lines')
+  await expect.poll(async () => (await engineStats(page))?.vessels).toBe(6)
+  await tubesDrawn(page, 0)
+  png = await shot(page)
+  for (const { y } of TUBES) {
+    const kept = await canvasPoint(page, [500, y, 150])
+    const cut = await canvasPoint(page, [300, y, 150])
+    expect(mostDifferent(png, kept, background, 2), `kept at y ${String(y)}`).toBeGreaterThan(60)
+    expect(mostDifferent(png, cut, background, 2), `cut at y ${String(y)}`).toBeLessThan(8)
+  }
+})
+
+test('an_iso_view_left_frees_its_buffers', async ({ page }) => {
+  // the iso-surfaces' buffers and the multisampled targets go with the 2D slice
+  await open(page, '&slice=z:40&time=0&view=3d&mode=iso&iso=300', 'field:ged@0')
+  const stats = () => page.evaluate(() => window.voxelEngine?.stats())
+  await expect.poll(async () => (await stats())?.iso?.level, { timeout: 30_000 }).toBe(0)
+  expect((await stats())?.panelBytes).toBeGreaterThan(0)
+  await page.getByRole('radio', { name: '2D slice' }).click()
+  await expect.poll(async () => (await stats())?.panelBytes, { timeout: 10_000 }).toBe(0)
+})
+
+test('an_iso_view_of_a_time_not_written_shows_no_old_surfaces', async ({ page }) => {
+  // `early` is written at the first time alone: at the second its surfaces of the first are not
+  // drawn, and the panel says why
+  await open(page, '&vars=early&time=0&view=3d&mode=iso&iso=300', 'field:early@0', 'gap.zarr')
+  await expect
+    .poll(() => page.evaluate(() => window.voxelEngine?.isoShown(0)), { timeout: 30_000 })
+    .toBe(true)
+  await page.evaluate(() => window.voxelEngine?.setTime(1))
+  await expect
+    .poll(() => page.evaluate(() => window.voxelEngine?.isoShown(0)), { timeout: 10_000 })
+    .toBe(false)
+  await expect(page.locator('.stage-notice', { hasText: /not written at this time/i })).toHaveCount(
+    1,
+  )
+  // and it stays so
+  await page.waitForTimeout(500)
+  expect(await page.evaluate(() => window.voxelEngine?.isoShown(0))).toBe(false)
+})
+
+test('an_iso_panel_builds_its_surfaces_at_the_finest_whole_level', async ({ page }) => {
+  // ged at 300 and 500 (1 + x + 3 y + 7 z at level 0 and time 0 spans 1 to 490 over 80 x 70 x
+  // 30 voxels, so only the level of 300 has a surface): the grid's two bricks along x at level 0
+  // are few enough, so the surface is built there and the canvas shows it; new values build it
+  // again
+  await open(
+    page,
+    '&slice=z:150&time=0&view=3d&mode=iso&iso=300,500&clip=off',
+    'field:ged@0',
+    'long.zarr',
+  )
+  const stats = () => page.evaluate(() => window.voxelEngine?.stats())
+  await expect.poll(async () => (await stats())?.iso?.level, { timeout: 30_000 }).toBe(0)
+  expect(await page.evaluate(() => window.voxelEngine?.isoVertices(0))).toBeGreaterThan(300)
+  // the canvas shows the surface: pixels far from the page's background
+  const png = await shot(page)
+  const background = pixel(png, [1, 1])
+  let shown = 0
+  for (let y = 0; y < png.height; y += 2)
+    for (let x = 0; x < png.width; x += 2) {
+      if (colourGap(pixel(png, [x, y]), background) > 40) shown++
+    }
+  expect(shown / ((png.width / 2) * (png.height / 2))).toBeGreaterThan(0.02)
+  // the panel's iso fields: 300 and 500 from the URL, the third of the range's default; a value
+  // typed in, the others emptied (none), the surfaces built again
+  const level = (k: number) => page.getByLabel(`Iso level ${String(k)} of ged`, { exact: true })
+  await expect(level(1)).toHaveValue('300')
+  await expect(level(2)).toHaveValue('500')
+  await level(1).fill('200')
+  await level(1).press('Enter')
+  for (const k of [2, 3]) {
+    await level(k).fill('')
+    await level(k).press('Enter')
+  }
+  await expect(page).toHaveURL(/[?&]iso=200,off,off(&|$)/)
+  await expect
+    .poll(async () => (await stats())?.iso?.key ?? '', { timeout: 30_000 })
+    .toContain('[200]')
 })
 
 test('another_budget_makes_the_atlas_again_at_the_view_shown', async ({ page }) => {
@@ -1522,9 +3457,10 @@ test('a_budget_which_is_none_is_said_and_the_default_used', async ({ page }) => 
   }
 })
 
-test('the_tool_bar_offers_no_edges_or_tissue_opacity_of_a_voxel_store', async ({ page }) => {
+test('the_tool_bar_offers_its_voxels_edges_off_and_no_tissue_opacity', async ({ page }) => {
+  // a voxel store's edges are its voxels' (off at first); it has no tissue opacity
   await open(page)
-  await expect(page.getByRole('checkbox', { name: 'Edges' })).toHaveCount(0)
+  await expect(page.getByRole('checkbox', { name: 'Edges' })).not.toBeChecked()
   await expect(page.getByLabel('Tissue opacity')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Fit view' })).toBeVisible()
 })
@@ -1961,16 +3897,39 @@ async function nextSteps(
   }, n)
 }
 
-test('a_flat_store_opens_as_a_2d_result_on_its_one_layer', async ({ page }) => {
-  // a 2D lobule's store (`flatAxis`: one voxel thick along z) is a 2D result: its slice through
-  // its one layer, no 3D view; drawn without a note, its tissue in the middle of the picture
-  await open(page, '', 'field:S@1', 'flat.zarr')
+test('a_flat_store_opens_as_a_2d_result', async ({ page }) => {
+  // a store one voxel thick along z (16 x 16 x 1 voxels, a 2D lobule's) is a 2D result: no 3D
+  // switch in the slice bar (nor the bar), its one layer drawn without a note, its tissue about
+  // the middle of the picture; a click pins a point of x and y alone
+  await open(page, '', 'field:S@1', 'flat16.zarr')
   await expect(page.getByRole('radio', { name: '3D view' })).toHaveCount(0)
+  await expect(page.getByLabel('Slice position, µm')).toHaveCount(0)
   await expect(page.locator('.stage-notice')).toHaveCount(0)
   const png = await shot(page)
   const background = pixel(png, [1, 1])
-  const middle = pixel(png, [png.width / 2, png.height / 2])
-  expect(Math.max(...middle.map((c, k) => Math.abs(c - (background[k] ?? 0))))).toBeGreaterThan(16)
+  // fitted about the canvas's middle: the grid's centre (80, 80) um there, in screen terms
+  const rect0 = await page.locator(CANVAS).first().boundingBox()
+  if (!rect0) throw new Error('no canvas')
+  const [cx, cy] = await canvasPoint(page, [80, 80, 5])
+  expect(Math.abs(cx - rect0.width / 2)).toBeLessThanOrEqual(1)
+  expect(Math.abs(cy - rect0.height / 2)).toBeLessThanOrEqual(1)
+  // a voxel of tissue (x 50 um, y 80 um), beside the central vein in the middle
+  const [tx, ty] = await canvasPoint(page, [55, 85, 5])
+  expect(colourGap(pixel(png, [tx, ty]), background)).toBeGreaterThan(16)
+  const heard = await hearPins(page)
+  const rect = await page.locator(CANVAS).first().boundingBox()
+  if (!rect) throw new Error('no canvas')
+  await page.mouse.click(rect.x + tx, rect.y + ty)
+  await expect.poll(heard).toHaveLength(1)
+  const [pin] = await heard()
+  expect(pin).toMatch(/^\d+(\.\d)?,\d+(\.\d)?$/)
+  const [x, y] = (pin ?? '').split(',').map(Number)
+  expect(Math.abs((x ?? 0) - 55)).toBeLessThan(10)
+  expect(Math.abs((y ?? 0) - 85)).toBeLessThan(10)
+  await expect(page).toHaveURL(/[?&]pins=[\d.]+,[\d.]+(&|$)/)
+  await expect(page.locator('.pin-where')).toHaveText(/^Point 1: x [\d.]+, y [\d.]+ µm$/)
+  // its course reads the layer's middle
+  await expect(page.locator('.course .line')).toHaveCount(1, { timeout: 30_000 })
 })
 
 test('a_store_flat_along_x_says_why_its_volume_draws_nothing', async ({ page }) => {

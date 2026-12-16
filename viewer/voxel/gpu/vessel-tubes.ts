@@ -8,7 +8,10 @@
 // outline is: into the iso view's pass among its surfaces, and in the volume view into a pass of
 // their own before the volume, whose rays end at that pass's depth (`VolumeFrame.depth`). A pick
 // (pick-pass.ts) draws them as the 3D viewer's picks do (`TubePass.encodePicks`): the depth of the
-// tube under the pixel and its run's id, which `hit` turns into the store's piece there.
+// tube under the pixel and its run's id, which `hit` turns into the store's piece there. Only the
+// trees shown are drawn (a bit per tree), at the vessels' opacity: see-through, the nearest layer
+// of the tubes is drawn into a target of its own first (`encodeLayer`), which `encode` then draws
+// over the frame at the opacity, depth tested (the 3D viewer's see-through tubes).
 import { eye, invertMatrix, type Orbit, type Vec3 } from '../../src/gpu3d/orbit'
 import {
   TubePass,
@@ -22,6 +25,7 @@ import type { Box3 } from '../../src/slice/plane'
 import type { Vessels } from '../../src/source/types'
 import { ISO_SAMPLES } from './iso-pass'
 import { multiply } from './plane'
+import { ALL_TREES, treeShown } from './vessel-pass'
 
 /** What a frame draws the tubes with. */
 export interface TubesView {
@@ -33,6 +37,10 @@ export interface TubesView {
   viewport: [number, number]
   /** The cutaway's box kept, um; none: the grid's. */
   clip?: { min: Vec3; max: Vec3 }
+  /** The trees shown, a bit per tree of the store; none: all. */
+  trees?: number
+  /** The tubes' opacity, 0 to 1; none: opaque. */
+  opacity?: number
 }
 
 /** The runs of a store's pieces along straight vessels (`vesselChains`). */
@@ -253,6 +261,10 @@ export class VesselTubes {
 
   /** Writes the uniforms of a frame of `view`: call it before its draws. */
   prepare(view: TubesView): void {
+    const trees = this.#chains?.of.trees ?? []
+    const mask = view.trees ?? ALL_TREES
+    this.#state.shown = trees.filter((_, k) => treeShown(mask, k))
+    this.#state.opacity = view.opacity ?? 1
     const c = this.#centre
     const translate = Float32Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, c[0], c[1], c[2], 1])
     const viewProj = multiply(view.viewProj, translate)
@@ -282,7 +294,23 @@ export class VesselTubes {
     this.#pass.prepare(frame, this.#state)
   }
 
-  /** Draws the tubes into `pass` (`ISO_SAMPLES` samples, an `ISO_DEPTH` depth), after `prepare`. */
+  /** Whether the tubes of the last `prepare` are see-through (drawn through `encodeLayer`). */
+  get seeThrough(): boolean {
+    return this.#state.opacity < 1
+  }
+
+  /**
+   * Draws see-through tubes into their layer of `width` x `height` device px, a pass of its own in
+   * `encoder`, after `prepare` and before the pass `encode` draws them in; nothing for opaque ones.
+   */
+  encodeLayer(encoder: GPUCommandEncoder, width: number, height: number): void {
+    this.#pass.encodeLayer(encoder, width, height)
+  }
+
+  /**
+   * Draws the tubes into `pass` (`ISO_SAMPLES` samples, an `ISO_DEPTH` depth), after `prepare`:
+   * opaque, or see-through their layer over what the pass holds (after `encodeLayer`).
+   */
   encode(pass: GPURenderPassEncoder): void {
     this.#pass.encode(pass)
   }

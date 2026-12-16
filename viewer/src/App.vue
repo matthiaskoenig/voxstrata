@@ -3,7 +3,8 @@
   time="960" view="3d">` (element.ts), and the app's page (main.ts, with `?result=`, `?slide=`,
   `?vars=`, `?pins=`, `?slice=`, `?time=` and those of the 3D view, `?view=`, `?mode=`, `?cam=`,
   `?clip=`, `?side=`, `?iso=` and its vessel trees `?trees=`, `?vop=`, `?wtrees=`, and of the
-  perfusion, `?plines=`, `?arrows=` and `?aop=`). It opens the store at `result` by what it is
+  perfusion, `?plines=`, `?arrows=` and `?aop=`; of a voxel store's panels `?flines=`, `?vstyle=`
+  and `?vcolour=`). It opens the store at `result` by what it is
   (openResult) and shows a result/4 store or a result/5 store of the voxel engine (its atlas on the
   GPU of `budget` MiB), a 3D one on its slice or in 3D; without one, or when it cannot be opened,
   it asks for a store's URL or its local folder. With `live="<url>"` it runs the
@@ -62,6 +63,13 @@ const props = defineProps<{
   trees?: string
   vop?: string
   wtrees?: string
+  /**
+   * A voxel store's flow lines of each panel (`1;;1`), how its panels draw their vessels
+   * (`tubes;;lines`) and colour them (`;tree`), in the panels' order.
+   */
+  flines?: string
+  vstyle?: string
+  vcolour?: string
   /** `light` or `dark`: the scheme by name; otherwise the page's. */
   theme?: string
   /** The URL of the live bundle of the demo (`./` on its page): live mode. */
@@ -107,6 +115,10 @@ const emit = defineEmits<{
   trees: [trees: string]
   vop: [vop: string]
   wtrees: [wtrees: string]
+  /** The user chose a voxel panel's flow lines or how it draws its vessels, as those take them. */
+  flines: [flines: string]
+  vstyle: [vstyle: string]
+  vcolour: [vcolour: string]
   /** Live mode: the user chose another scene, as `scene` takes it (empty: the 2D lobule). */
   scene: [scene: string]
 }>()
@@ -213,7 +225,18 @@ function onIso(next: string): void {
  * The perfusion drawn and the vessel trees shown (flow-view.ts, vessels.ts): kept as stores open
  * and runs start, each as its attribute and its event take it.
  */
-const KEPT = ['vectors', 'plines', 'arrows', 'aop', 'trees', 'vop', 'wtrees'] as const
+const KEPT = [
+  'vectors',
+  'plines',
+  'arrows',
+  'aop',
+  'trees',
+  'vop',
+  'wtrees',
+  'flines',
+  'vstyle',
+  'vcolour',
+] as const
 type Kept = (typeof KEPT)[number]
 const kept = reactive<Record<Kept, string | undefined>>(
   Object.fromEntries(KEPT.map((name) => [name, props[name]])) as Record<Kept, string | undefined>,

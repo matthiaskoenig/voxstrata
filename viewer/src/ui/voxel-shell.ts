@@ -8,16 +8,28 @@
 // draws (`SAMPLE_HOLD_MS`); playback's plan (`VoxelEngine.playback`:
 // the levels coarser than at rest the next times load at, how many load ahead, whether the atlas
 // holds them); and each panel's view of the engine (`PanelView`) from the shell's state: the 2D
-// slice of the slice bar under the shared camera, or in the 3D view the volume or the
-// iso-surfaces under the shared orbit, cut by the slice's plane, with the vessel trees as tubes.
+// slice of the slice bar under the shared camera, or in the 3D view the cutaway (the faces of the
+// box the clip keeps of the grid), the volume or the iso-surfaces under the shared orbit, cut by
+// the slice's plane (`keptBox`, its side and the clip as the slice bar has them), with what the
+// Lines bar draws over it (`VoxelLines`): the voxels' edges, the pressure lines and the outlines
+// of the store's tags on a slice and on the cutaway's faces, the flow (its lines from seeds on the
+// slice plane, its arrows on a slice, coloured by the speed over the velocity's range), and in 3D
+// the vessel trees shown, as tubes or lines, at their opacity.
 // The engine's test hook is `window.voxelEngine`.
 import { computed, onBeforeUnmount, ref, shallowRef, type Ref, type ShallowRef } from 'vue'
 import type { Vec3 } from '../gpu3d/orbit'
 import type { VoxelSource } from '../source/types'
 import type { BrickKey } from '../../voxel/bricks/key'
-import { gridBox, MOVING_LEVELS, VoxelEngine, type PanelView } from '../../voxel/render/engine'
-import { imageOf, levelBricks } from '../../voxel/store/meta'
+import {
+  gridBox,
+  MOVING_LEVELS,
+  VELOCITY_IMAGES,
+  VoxelEngine,
+  type PanelView,
+} from '../../voxel/render/engine'
+import { heldAt, imageOf, levelBricks } from '../../voxel/store/meta'
 import { defaultExtinction, type ValueSample } from '../../voxel/ui/ranges'
+import type { VoxelFlowDrawn } from './flow-arrows'
 import { errorSentence } from './notices'
 import { scaleOf } from './range'
 import type { PlaybackStep } from './shell-playback'
@@ -52,15 +64,37 @@ export function parseBudget(text: string | undefined): Parsed<number> {
 export const HELD_IN_PART =
   'The GPU budget holds the picture only in part: open with a larger budget (MiB).'
 
+/** What a panel whose image is not written at the time shown says: it draws nothing of it. */
+export const NOT_WRITTEN = 'Not written at this time.'
+
+/** What a panel held in part says of the level it is drawn from (`VoxelEngine.levelOf`). */
+export function drawnFrom(level: number): string {
+  const where = 'where the budget holds it, from coarser levels elsewhere'
+  return `Drawn from level ${String(level)} ${where}.`
+}
+
 /**
- * What a panel says of its picture: the bricks of its image the atlas left out at rest (`cut`;
- * while playing, playback's note says it of the times played), and what its layers say
+ * What a panel says of its picture: its image not written at the time shown (`written` false),
+ * the bricks of its image the atlas left out at rest (`cut`; while playing, playback's note says
+ * it of the times played) and the level it is drawn from there (`level`), and what its layers say
  * (`VoxelEngine.notesOf`: why a store one voxel thick draws nothing in the view, a volume,
  * iso-surfaces or a slice across another axis than the flat one; a cut iso-surface; a flow or
  * lines held in part), each a sentence.
  */
-export function panelSentences(cut: number, layers: readonly string[], playing: boolean): string[] {
-  return [...(cut > 0 && !playing ? [HELD_IN_PART] : []), ...layers.map(errorSentence)]
+export function panelSentences(
+  cut: number,
+  layers: readonly string[],
+  playing: boolean,
+  written = true,
+  level?: number,
+): string[] {
+  const held = cut > 0 && !playing
+  return [
+    ...(written ? [] : [NOT_WRITTEN]),
+    ...(held ? [HELD_IN_PART] : []),
+    ...(held && level !== undefined ? [drawnFrom(level)] : []),
+    ...layers.map(errorSentence),
+  ]
 }
 
 /** What the shell's playback tells of itself, for the test hook. */
@@ -71,7 +105,39 @@ export interface PlayedState {
   steps: PlaybackStep[]
 }
 
+/** What the Lines bar draws over a voxel panel's picture (none of each: not drawn). */
+export interface VoxelLines {
+  /** The edges of the voxels of the level drawn, on a slice and cut faces. */
+  edges?: boolean
+  /** The levels of the pressure lines (of the store's `pressure`), on a slice and cut faces. */
+  pressure?: number[]
+  /** The outlines of the store's tags shown, on a slice and cut faces (`PanelView.tags`). */
+  tags?: NonNullable<PanelView['tags']>
+  /** The flow of the store's velocity: its lines, its arrows (on a slice) and their opacity. */
+  flow?: { lines: boolean; arrows: boolean; arrowOpacity: number }
+  /** The vessel trees of a 3D view: their style and colour, the trees shown, their opacity. */
+  vessels?: NonNullable<PanelView['vessels']>
+}
+
+/** The image whose iso-lines are the pressure lines, and about how many of them are drawn. */
+export const PRESSURE_IMAGE = 'pressure'
+export const PRESSURE_LEVELS = 12
+
+/**
+ * The flow's speed range of a store with the velocity's components of `extents` (their ranges,
+ * um/s): from the largest speed they allow down three decades, as the voxel page drew it.
+ */
+export function flowRange(extents: readonly ([number, number] | undefined)[]): [number, number] {
+  const most = extents.map((r) => (r ? Math.max(Math.abs(r[0]), Math.abs(r[1])) : 0))
+  const hi = Math.hypot(...most) || 1
+  return [hi * 1e-3, hi]
+}
+
 export interface VoxelShellOptions {
+  /**
+   * The vectors chosen (`vectors`, voxel-flow.ts `vectorsAt`) at time index `time`, drawn on every
+   * panel in place of the Lines bar's flow; none: the Lines bar's flow.
+   */
   flow?: (time: number) => PanelView['flow']
   /** The GPU atlas's budget, MiB. */
   budget: number
@@ -79,6 +145,8 @@ export interface VoxelShellOptions {
   panels: () => readonly PanelModel[]
   /** The levels of the iso-surfaces of panel `p` (the shell's, of its colour range). */
   iso: (p: PanelModel) => number[]
+  /** What the Lines bar draws over panel `p`'s picture. */
+  lines: (p: PanelModel) => VoxelLines
   /** Whether panel `p`'s colour scale is settled (voxel-panel.ts `scaleKnown`). */
   scaleKnown: (p: PanelModel) => boolean
   /** The shell's playback, as the test hook tells it. */
@@ -109,12 +177,28 @@ export interface VoxelShell {
   onFrame(fn: () => void): () => void
   /** The sample of the values of variable `key`, once its coarsest bricks arrived. */
   sample(key: string): ValueSample | undefined
+  /**
+   * The engine has drawn its first picture (a frame with a brick, done on the GPU, as the gate's
+   * `voxel:first-picture`), or a frame with nothing more to load where no brick comes (every
+   * brick of the time shown absent): what is read beside the bricks (the courses) waits for it.
+   */
+  firstPicture: Readonly<Ref<boolean>>
   /** What went wrong: the engine did not start, a frame failed, bricks failed, the GPU was lost. */
   trouble: Readonly<Ref<string>>
   /** What the engine says of its budget, where the GPU holds less than asked for. */
   note: Readonly<Ref<string>>
+  /**
+   * Some panel draws its vessels in their trees' colours, as of the last frame: by tree, or a
+   * piece without a lumen value by lumen (`VoxelEngine.treeColoured`).
+   */
+  treeColoured: Readonly<Ref<boolean>>
   /** What panel `p` says of its picture (`panelSentences`), as of the last frame. */
   sentencesOf(p: PanelModel): readonly string[]
+  /**
+   * The flow panel `p` draws, as of the last frame (`FlowLegend`'s `voxel`): its speed range,
+   * whether lines and arrows, and the arrows' spacing at the view's zoom; none: no flow.
+   */
+  flowOf(p: PanelModel): VoxelFlowDrawn | undefined
   /**
    * Where a touch tapped last in a 3D view: the panel's id and the point, CSS px of its canvas.
    * The probe, picked there again as the view changes; one for all panels (a tap in another panel
@@ -148,6 +232,10 @@ export interface VoxelEngineHook {
   playback(): PlayedState & { playing: boolean; coarser: number; ahead: number }
   /** Panel `i`'s bricks the atlas left out. */
   cutOf(i: number): number
+  /** The bricks panel `i` wants, their image, level and state (`VoxelEngine.wantedBricks`). */
+  wantedOf(
+    i: number,
+  ): { image: string; level: number; state: 'held' | 'absent' | 'cut' | 'missing' }[]
   drawnLog(i: number): boolean | undefined
   isoShown(i: number): boolean
   isoVertices(i: number): Promise<number>
@@ -176,8 +264,18 @@ export function useVoxelShell(
   const reported = ref('')
   const trouble = computed(() => failure.value || reported.value)
   const note = ref('')
+  const treeColoured = ref(false)
+  const firstPicture = ref(false)
   /** What each panel says of its picture, by its id: a new record only where it changed. */
   const sentences = shallowRef<ReadonlyMap<number, readonly string[]>>(new Map())
+  /** The flow each panel draws, by its id: a new record only where it changed. */
+  const flows = shallowRef<ReadonlyMap<number, VoxelFlowDrawn>>(new Map())
+  /** The flow's speed range: of the velocity's components, where the store has them. */
+  const speeds = VELOCITY_IMAGES.every((name) => imageOf(source.meta, name))
+    ? flowRange(VELOCITY_IMAGES.map((name) => source.extent(`flow:${name}`, 0)))
+    : undefined
+  /** The store has the pressure, whose iso-lines the pressure lines are. */
+  const hasPressure = imageOf(source.meta, PRESSURE_IMAGE) !== undefined
   const box = gridBox(source.meta)
   const extinction = defaultExtinction(source.meta.grid)
   /** The plane of the slice view of a flat store: its one layer's middle. */
@@ -254,17 +352,23 @@ export function useVoxelShell(
     const sampleAt = sampleTimeOf(image)
     const plane = shared.plane.value
     const is3d = shared.view.value === '3d' && plane !== undefined
+    const mode = shared.mode.value
     const info = imageOf(source.meta, image)?.display
-    // An iso-surface between two category IDs has no physical meaning.
-    const iso = shared.mode.value === 'iso' && !info?.categories && !info?.nearest
-    const view: PanelView['view'] = !is3d ? 'slice' : iso ? 'iso' : 'volume'
+    // An iso-surface between two category IDs has no physical meaning: the volume shows them.
+    const iso = mode === 'iso' && !info?.categories && !info?.nearest
+    const view: PanelView['view'] = !is3d
+      ? 'slice'
+      : iso
+        ? 'iso'
+        : mode === 'iso' || mode === 'volume'
+          ? 'volume'
+          : 'faces'
     const at = plane ?? flatPlane
     const cam = camera.value
     const flow = options.flow?.(time)
     const kept = is3d && shared.clip.value ? keptBox(box, at, true, shared.side.value) : undefined
     return {
       store: p.store,
-      ...(flow ? { flow } : {}),
       image,
       time,
       view,
@@ -283,10 +387,44 @@ export function useVoxelShell(
       ...(held(p) ? { held: true } : {}),
       ...(view === 'iso' ? { iso: { levels: options.iso(p) } } : {}),
       ...(kept ? { clip: { min: kept.min, max: kept.max } } : {}),
-      // the vessel trees as tubes coloured by their lumen, until the Lines bar chooses
-      ...(is3d && source.caps.vessels ? { vessels: { style: 'tubes', colour: 'lumen' } } : {}),
+      ...linesOf(p, view),
+      // the vectors chosen take the place of the Lines bar's flow
+      ...(flow ? { flow } : {}),
       ...(level > 0 ? { coarser: level } : {}),
     }
+  }
+
+  /**
+   * What the Lines bar draws over panel `p` in `view`: the voxels' edges, the pressure lines and
+   * the tags' outlines on the slice and on the cutaway's faces, the flow (its arrows on the slice),
+   * the vessels in 3D.
+   */
+  function linesOf(
+    p: PanelModel,
+    view: PanelView['view'],
+  ): Pick<PanelView, 'edges' | 'lines' | 'tags' | 'flow' | 'vessels'> {
+    const drawn = options.lines(p)
+    const is3d = view !== 'slice'
+    const onPlane = view === 'slice' || view === 'faces'
+    const pressure = onPlane && hasPressure ? drawn.pressure : undefined
+    const flow = speeds ? drawn.flow : undefined
+    const arrows = flow?.arrows === true && !is3d
+    const vessels = is3d && source.caps.vessels ? drawn.vessels : undefined
+    return {
+      ...(onPlane && drawn.edges ? { edges: true } : {}),
+      ...(pressure?.length ? { lines: { image: PRESSURE_IMAGE, levels: pressure } } : {}),
+      ...(onPlane && source.meta.tags && drawn.tags?.shown ? { tags: drawn.tags } : {}),
+      ...(speeds && flow && (flow.lines || arrows)
+        ? { flow: { lines: flow.lines, arrows, range: speeds, arrowOpacity: flow.arrowOpacity } }
+        : {}),
+      ...(vessels && vessels.trees !== 0 && vessels.opacity > 0 ? { vessels } : {}),
+    }
+  }
+
+  /** Whether panel `p`'s image is written at time index `time`: a property always is. */
+  function writtenAt(p: PanelModel, time: number): boolean {
+    const img = imageOf(source.meta, source.imageOf(p.key))
+    return img?.kind !== 'field' || img.levels.some((l) => heldAt(img, l.level, time))
   }
 
   /** The panels whose canvases are attached, by their ids, at `time`, `level` levels coarser. */
@@ -409,22 +547,62 @@ export function useVoxelShell(
       s.failed === 1 ? 'A brick failed to load' : `${String(s.failed)} bricks failed to load`
     const said = s.deviceLost
       ? `The GPU was lost (${s.deviceLost}): reload, with a smaller budget (MiB) where it repeats.`
-      : s.failed > 0
-        ? errorSentence(`${failed}: ${s.lastFailure}`)
-        : ''
+      : [
+          s.pipelineFailure ? errorSentence(`could not make ${s.pipelineFailure}`) : '',
+          s.failed > 0 ? errorSentence(`${failed}: ${s.lastFailure}`) : '',
+        ]
+          .filter(Boolean)
+          .join(' ')
     reported.value = said
     note.value = errorSentence(e.budgetNote)
+    treeColoured.value = options
+      .panels()
+      .some((p) => views.get(idOf(p))?.vessels !== undefined && e.treeColoured(idOf(p)))
+    // the first picture; or none to come (every brick of the time shown absent) once nothing
+    // more loads
+    if (!firstPicture.value && (s.firstPicture ?? s.firstSettled) !== undefined) {
+      firstPicture.value = true
+    }
     // what the panels say of their pictures: read off the engine (it counts as it draws)
     const told = new Map<number, readonly string[]>()
+    const flowTold = new Map<number, VoxelFlowDrawn>()
     let changed = false
-    for (const id of views.keys()) {
-      const now = panelSentences(e.restCut(id), e.notesOf(id), playing)
+    let flowChanged = false
+    for (const p of options.panels()) {
+      const id = idOf(p)
+      if (!views.has(id)) continue
+      const now = panelSentences(
+        e.restCut(id),
+        e.notesOf(id),
+        playing,
+        writtenAt(p, t),
+        e.levelOf(id),
+      )
       const was = sentences.value.get(id)
       const same = was?.length === now.length && was.every((x, k) => x === now[k])
       told.set(id, same ? was : now)
       if (!same) changed = true
+      const flow = views.get(id)?.flow
+      if (flow) {
+        const drawn: VoxelFlowDrawn = {
+          range: flow.range,
+          lines: flow.lines,
+          arrows: flow.arrows,
+          spacing: e.arrowSpacing(id),
+        }
+        const before = flows.value.get(id)
+        const alike =
+          before?.lines === drawn.lines &&
+          before.arrows === drawn.arrows &&
+          before.spacing === drawn.spacing &&
+          before.range[0] === drawn.range[0] &&
+          before.range[1] === drawn.range[1]
+        flowTold.set(id, alike ? before : drawn)
+        if (!alike) flowChanged = true
+      }
     }
     if (changed || told.size !== sentences.value.size) sentences.value = told
+    if (flowChanged || flowTold.size !== flows.value.size) flows.value = flowTold
   }
 
   const hook: VoxelEngineHook = {
@@ -454,6 +632,11 @@ export function useVoxelShell(
       const p = options.panels()[i]
       const e = engine.value
       return p && e ? e.cut(new Map([[idOf(p), viewOf(p)]])) : 0
+    },
+    wantedOf(i) {
+      const p = options.panels()[i]
+      const e = engine.value
+      return p && e ? e.wantedBricks(new Map([[idOf(p), viewOf(p)]])) : []
     },
     drawnLog(i) {
       const p = options.panels()[i]
@@ -538,9 +721,12 @@ export function useVoxelShell(
       return () => frameListeners.delete(fn)
     },
     sample,
+    firstPicture,
     trouble,
     note,
+    treeColoured,
     sentencesOf: (p) => sentences.value.get(idOf(p)) ?? [],
+    flowOf: (p) => flows.value.get(idOf(p)),
     tap(id, at) {
       tapped = { id, at }
     },

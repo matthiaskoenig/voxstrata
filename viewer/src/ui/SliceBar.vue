@@ -3,15 +3,15 @@
   or z) and its position along it, by a slider over the mesh's extent on that axis and a field for
   the exact value, um to 0.1 um. Each axis keeps the position it was left at while the bar lives;
   an axis not chosen yet opens at its middle. In the 3D view the slice is the plane of the clip:
-  the bar adds the mode of the view among those the result has (`modes`; its menu once there are
-  two), the clip on or off, and the side of the plane it keeps (the flip); with the clip off the
-  plane's controls rest.
+  the bar adds the mode of the view (the cutaway, the iso-surfaces or the volume, of a mesh and of
+  a voxel store alike), the clip on or off, and the side of the plane it keeps (the flip); with the
+  clip off the plane's controls rest.
 -->
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { Mode3d } from '../gpu3d/renderer3d'
 import { formatPosition } from './format'
-import { MODES_3D, type Side, type View } from './view3d'
+import type { Side, View } from './view3d'
 import {
   AXIS_NAMES,
   clampSlice,
@@ -21,15 +21,10 @@ import {
   type SlicePlane,
 } from '../slice/plane'
 
-const props = withDefaults(
-  defineProps<{
-    /** The result's box, um. */
-    box: Box3
-    /** The modes of the 3D view the result has: a voxel store has no cutaway yet. */
-    modes?: readonly Mode3d[]
-  }>(),
-  { modes: () => MODES_3D },
-)
+const props = defineProps<{
+  /** The result's box, um. */
+  box: Box3
+}>()
 
 const plane = defineModel<SlicePlane>('plane', { required: true })
 /** The 2D slice or the 3D view. */
@@ -41,17 +36,12 @@ const clip = defineModel<boolean>('clip', { default: true })
 /** The side of the plane the clip keeps. */
 const side = defineModel<Side>('side', { default: 'below' })
 
-/**
- * The modes of the 3D view, by name. Their menu shows once there is a choice: a menu of one
- * option offers nothing.
- */
-const MODES = computed(() =>
-  [
-    { value: 'cutaway' as const, label: 'Cutaway' },
-    { value: 'iso' as const, label: 'Iso-surfaces' },
-    { value: 'volume' as const, label: 'Volume' },
-  ].filter((m) => props.modes.includes(m.value)),
-)
+/** The modes of the 3D view, by name. */
+const MODES = [
+  { value: 'cutaway' as const, label: 'Cutaway' },
+  { value: 'iso' as const, label: 'Iso-surfaces' },
+  { value: 'volume' as const, label: 'Volume' },
+]
 /** The plane's controls rest: the 3D view without its clip. */
 const resting = computed(() => view.value === '3d' && !clip.value)
 const keeps = computed(
@@ -190,7 +180,7 @@ function onKey(event: KeyboardEvent): void {
             class="button segment"
             :aria-checked="view === '3d'"
             aria-label="3D view"
-            title="The mesh in 3D, cut by the slice's plane"
+            title="The result in 3D, cut by the slice's plane"
             @click="view = '3d'"
           >
             3D
@@ -199,7 +189,6 @@ function onKey(event: KeyboardEvent): void {
         <span v-if="view === '2d'" class="label slice-label">Slice</span>
         <template v-else>
           <select
-            v-if="MODES.length > 1"
             v-model="mode"
             name="mode-3d"
             class="input mode"
@@ -208,7 +197,7 @@ function onKey(event: KeyboardEvent): void {
           >
             <option v-for="m in MODES" :key="m.value" :value="m.value">{{ m.label }}</option>
           </select>
-          <label class="check" title="Cuts the mesh by the slice's plane">
+          <label class="check" title="Cuts the result by the slice's plane">
             <input v-model="clip" name="clip" type="checkbox" />
             <span>Clip</span>
           </label>

@@ -1,8 +1,15 @@
 import { describe, expect, test } from 'vitest'
 import { colormaps, sampleColormap } from '../src/gpu/colormap'
 import { MAX_TREES, treeColour, tubeSet, tubesWithin } from '../src/gpu3d/tubes'
+import type { Box3 } from '../src/slice/plane'
 import type { Vessels } from '../src/source/types'
-import { pieceColours, piecesWithin } from '../voxel/gpu/vessel-pass'
+import {
+  ALL_TREES,
+  pieceColours,
+  piecesWithin,
+  treeMask,
+  treeShown,
+} from '../voxel/gpu/vessel-pass'
 import { chainHit, vesselChains } from '../voxel/gpu/vessel-tubes'
 
 const VESSELS: Vessels = {
@@ -26,6 +33,31 @@ describe('the colours of the vessel pieces', () => {
     expect(bytes(colours[1])).toEqual([...top, 255])
     // no value: the colour of its tree
     expect(bytes(colours[2])).toEqual([...treeColour('V', VESSELS.trees), 255])
+  })
+
+  test('worked_out_in_parts_they_are_those_worked_out_whole', () => {
+    const values = Float32Array.from([0, 10, NaN])
+    const order = Uint32Array.from([2, 0, 1])
+    const whole = pieceColours(VESSELS, values, [0, 10], false, 'viridis', order)
+    const out = new Uint32Array(3)
+    pieceColours(VESSELS, values, [0, 10], false, 'viridis', order, out, 0, 1)
+    expect(out[1]).toBe(0)
+    pieceColours(VESSELS, values, [0, 10], false, 'viridis', order, out, 1, 3)
+    expect([...out]).toEqual([...whole])
+  })
+
+  test('the_lines_count_the_pieces_of_the_trees_shown', () => {
+    const box: Box3 = { min: [0, 0, 0], max: [3, 3, 3] }
+    expect(piecesWithin(VESSELS, box)).toBe(3)
+    // trees A (0) and V (2): the pieces of tree P (3) left out
+    expect(piecesWithin(VESSELS, box, 0b101)).toBe(2)
+    expect(piecesWithin(VESSELS, box, 0)).toBe(0)
+    expect([0, 1, 2, 3].map((k) => treeShown(0b101, k))).toEqual([true, false, true, false])
+    // the mask of the trees shown, by name: every one where all are (also past 32 trees)
+    expect(treeMask(['V', 'A'], VESSELS.trees)).toBe(0b101)
+    expect(treeMask([...VESSELS.trees], VESSELS.trees)).toBe(ALL_TREES)
+    expect(treeShown(ALL_TREES, 40)).toBe(true)
+    expect(treeMask([], VESSELS.trees)).toBe(0)
   })
 
   test('by_tree_without_values', () => {

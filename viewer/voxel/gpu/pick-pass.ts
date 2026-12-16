@@ -5,9 +5,11 @@
 // the id of what is nearest there (`PICKED`), read back; the point picked lies at that depth on
 // the pixel's ray. In a volume view a pixel with no surface picks where its ray enters the box
 // the view keeps of the grid: the volume itself has no surface to pick, and its first voxel along
-// the ray is there. It runs on pointer moves only, never per frame, outside the frames: no frame
-// waits for it. `PickQueue` runs a pointer's picks one at a time, the latest position asked
-// winning.
+// the ray is there. The cutaway's faces are that box's surface, opaque: a pixel picks where its
+// ray enters it (a `face`), unless a tube lies before it (or on it: a tube's cap on the cut); a
+// tube behind it, inside the box, is hidden. It runs on pointer moves only, never per frame,
+// outside the frames: no frame waits for it. `PickQueue` runs a pointer's picks one at a time,
+// the latest position asked winning.
 import { DEPTH_FORMAT, PICK_FORMAT, PICKED } from '../../src/gpu3d/surface-pass'
 import { warmTubes } from '../../src/gpu3d/tubes'
 import { eye, FOV_Y, project, unproject, type Orbit, type Vec3 } from '../../src/gpu3d/orbit'
@@ -44,6 +46,11 @@ export interface PickScene {
   kept: Box3
   /** A volume view: a pixel with no surface picks where its ray enters `kept`. */
   entry: boolean
+  /**
+   * The cutaway: `kept`'s faces are drawn, opaque. A pixel picks where its ray enters them (a
+   * `face`), unless a tube lies before them.
+   */
+  opaque?: boolean
   /** A categorical volume has visible voxel faces behind transparent labels. */
   labels?: { atlas: Atlas; table: PageTable }
 }
@@ -233,18 +240,36 @@ export async function pickAt(
   ]
   const seen = scene.iso || scene.tubes ? await pick.read(scene, texel) : undefined
   const id = Math.abs(seen?.id ?? PICKED.none)
+  const e = eye(orbit)
+  const fromEye = (p: Vec3): number => Math.hypot(p[0] - e[0], p[1] - e[1], p[2] - e[2])
+  /** Two pixels (CSS) at the depth of `p`, um. */
+  const reachAt = (p: Vec3): number => {
+    const depth = project(orbit, aspect, p)?.[2] ?? fromEye(p)
+    return (4 * depth * Math.tan(FOV_Y / 2)) / Math.max(1, scene.cssHeight)
+  }
+  /** Where the pixel's ray enters the box kept, if it does. */
+  const entered = (): Vec3 | undefined =>
+    rayEntry(
+      unproject(orbit, aspect, grid, ndc(0)),
+      unproject(orbit, aspect, grid, ndc(1)),
+      scene.kept,
+    )
   let found: { um: Vec3; surface: VoxelPick['surface']; vessel?: Picked['vessel'] } | undefined
   if (seen && id === PICKED.iso) {
     found = { um: unproject(orbit, aspect, grid, ndc(seen.z)), surface: 'iso' }
   } else if (seen && id >= PICKED.vessel) {
     const um = unproject(orbit, aspect, grid, ndc(seen.z))
-    const vessel = scene.tubes?.hit(id - PICKED.vessel, um)
-    found = { um, surface: 'tube', ...(vessel ? { vessel } : {}) }
+    // a tube inside the box the cutaway's faces keep is hidden by them
+    const face = scene.opaque ? entered() : undefined
+    if (face && fromEye(um) > fromEye(face) + reachAt(face)) {
+      found = { um: face, surface: 'face' }
+    } else {
+      const vessel = scene.tubes?.hit(id - PICKED.vessel, um)
+      found = { um, surface: 'tube', ...(vessel ? { vessel } : {}) }
+    }
   } else if (scene.entry && !scene.labels) {
-    const near = unproject(orbit, aspect, grid, ndc(0))
-    const far = unproject(orbit, aspect, grid, ndc(1))
-    const um = rayEntry(near, far, scene.kept)
-    if (um) found = { um, surface: 'entry' }
+    const um = entered()
+    if (um) found = { um, surface: scene.opaque ? 'face' : 'entry' }
   }
   if (scene.labels) {
     // The label pass returns distance from the near plane along the pixel ray.
@@ -267,12 +292,9 @@ export async function pickAt(
   for (const a of [0, 1, 2] as const) {
     found.um[a] = Math.min(kept.max[a], Math.max(kept.min[a], found.um[a]))
   }
-  const e = eye(orbit)
   const d: Vec3 = [found.um[0] - e[0], found.um[1] - e[1], found.um[2] - e[2]]
   const length = Math.hypot(...d) || 1
-  // two pixels (CSS) at its depth
-  const depth = project(orbit, aspect, found.um)?.[2] ?? length
-  const reach = (4 * depth * Math.tan(FOV_Y / 2)) / Math.max(1, scene.cssHeight)
+  const reach = reachAt(found.um)
   return {
     um: found.um,
     ray: [d[0] / length, d[1] / length, d[2] / length],

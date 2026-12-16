@@ -124,6 +124,209 @@ fn the_slab_s_top_voxels_are_partial() {
 }
 
 #[test]
+fn a_slab_s_lumen_is_its_veins_within_the_border_and_under_its_height() {
+    // A slab of 72 um at 10 um, its top layer's centres at 75 um, above H: each voxel's lumen is
+    // the share of its 64 samples in a vein, within the outer border (`Lobules3d::border_distance`
+    // above 0) and at or below H. A vein's voxel of the top layer, held as its column is, counts
+    // its samples below H (a quarter: those at 71.25 um), so it is a lumen as seen from above; a
+    // vein's voxel past the border has none; the lumen and the tissue add up to at most 1.
+    let mut spec = slab();
+    let height = 72.0;
+    spec.axial.as_mut().unwrap().height_um = height;
+    let lobules = Lobules3d::new(&spec).unwrap();
+    let voxels = voxelize(&spec, 3, 10.0).unwrap();
+    let grid = voxels.grid;
+    let h = grid.voxel_um;
+    // the samples of a voxel, stratified 4 x 4 x 4, as the tissue's
+    let samples = |v: usize| -> Vec<[f64; 3]> {
+        let [i, j, k] = grid.ijk(v);
+        let at = |axis: usize, index: usize, s: usize| {
+            grid.min_um[axis] + (index as f64 + (s as f64 + 0.5) / 4.0) * h
+        };
+        (0..64)
+            .map(|s| [at(0, i, s % 4), at(1, j, s / 4 % 4), at(2, k, s / 16)])
+            .collect()
+    };
+    let (mut top_veins, mut beyond) = (0, 0);
+    for v in 0..grid.len() {
+        let c = centre(&voxels, v);
+        let lumen = voxels.lumen[v];
+        assert!(
+            lumen + voxels.fractions.tissue(v) <= 1.0 + 1e-6,
+            "voxel {v} at {c:?}"
+        );
+        // where the veins are near, the share checked sample by sample
+        if voxels.held_tag[v] != 0 || lumen > 0.0 {
+            let inside = samples(v)
+                .iter()
+                .filter(|p| {
+                    p[2] <= height
+                        && lobules.border_distance(**p) > 0.0
+                        && lobules
+                            .vessel_distance([p[0], p[1], p[2].clamp(0.0, height)])
+                            .0
+                            < 0.0
+                })
+                .count();
+            assert_eq!(lumen, inside as f32 / 64.0, "voxel {v} at {c:?}");
+        }
+        if voxels.held_tag[v] != 0
+            && grid.ijk(v)[2] == 7
+            && lobules.border_distance([c[0], c[1], height]) > h
+        {
+            assert!(
+                lumen > 0.0 && lumen <= 0.25,
+                "a top vein voxel {v} at {c:?}: {lumen}"
+            );
+            top_veins += 1;
+        }
+        if voxels.held_tag[v] != 0 && lobules.border_distance(c) < -h {
+            assert_eq!(lumen, 0.0, "a vein voxel {v} past the border at {c:?}");
+            beyond += 1;
+        }
+    }
+    assert!(top_veins > 0, "no vein voxel in the top layer");
+    assert!(beyond > 0, "no vein voxel past the border");
+}
+
+#[test]
+fn the_slab_s_outer_cut_takes_its_bottom_and_top() {
+    // The 75 um slab at 10 um: every free voxel of its bottom and top layers is on the outer cut
+    // (the faces along z count in 3D), and one between them only beside the outside along x or
+    // y; no held voxel and no voxel without tissue is.
+    let voxels = voxelize(&slab(), 3, 10.0).unwrap();
+    let grid = voxels.grid;
+    let [nx, ny, nz] = grid.dims;
+    let outside = |v: usize| voxels.held_tag[v] == 0 && voxels.fractions.tissue(v) == 0.0;
+    let mut layers = [0usize; 2];
+    for v in 0..grid.len() {
+        let [i, j, k] = grid.ijk(v);
+        if !free(&voxels, v) {
+            assert!(!voxels.outer_cut[v], "voxel {:?}", grid.ijk(v));
+            continue;
+        }
+        let lateral = (i == 0 || j == 0 || i + 1 == nx || j + 1 == ny)
+            || [v - 1, v + 1, v - nx, v + nx].into_iter().any(outside);
+        let end = k == 0 || k + 1 == nz;
+        assert_eq!(
+            voxels.outer_cut[v],
+            end || lateral,
+            "voxel {:?}",
+            grid.ijk(v)
+        );
+        if end {
+            layers[usize::from(k > 0)] += 1;
+        }
+    }
+    assert!(
+        layers.iter().all(|&n| n > 1000),
+        "{layers:?} free voxels at the bottom and top"
+    );
+}
+
+/// Checks the outer cut of `voxels` against the lobules' border on its own, not by the faces the
+/// engine looks at: `border` is the signed distance to the outer border at a point (positive in
+/// the tissue, zero on the border; [`Lobules::border_distance`] is a lower bound of the distance
+/// but exact in its zero), `vessel` the signed distance to the nearest vessel wall, `height` the
+/// slab's height in 3D (`None` in 2D).
+///
+/// - Every voxel on the cut lies by the border: a point of the border within 1.5 voxel edges of
+///   its centre in its own plane of `z` (a free voxel beside one of no tissue past the border
+///   has the border between a sample of its own and one of its neighbour's, 1.43 edges at most
+///   apart from its centre), or, in 3D, in the bottom or the top layer.
+/// - The cut follows the border without a gap: at each of 720 points of the border, on rays
+///   from the grid's centre in the plane of each layer's centre, at least two voxel edges from
+///   every vein, a voxel within one voxel of the point's own (its 3 x 3 neighbours in the layer)
+///   is on the cut.
+fn check_outer_cut_against_the_border(
+    voxels: &LobuleVoxels,
+    border: impl Fn([f64; 3]) -> f64,
+    vessel: impl Fn([f64; 3]) -> f64,
+    height: Option<f64>,
+) {
+    let grid = voxels.grid;
+    let h = grid.voxel_um;
+    let [nx, ny, nz] = grid.dims;
+    let ring = |c: [f64; 3], r: f64| {
+        (0..64).map(move |n| {
+            let a = std::f64::consts::TAU * f64::from(n) / 64.0;
+            [c[0] + r * a.cos(), c[1] + r * a.sin(), c[2]]
+        })
+    };
+    let mut on_cut = 0;
+    for v in (0..grid.len()).filter(|&v| voxels.outer_cut[v]) {
+        on_cut += 1;
+        let c = centre(voxels, v);
+        // In 3D the slab's bottom and top, cuts of the tissue too.
+        let end = height.is_some_and(|top| c[2] <= h || c[2] >= top - h);
+        let by_the_border = ring(c, 1.5 * h).any(|p| border(p) <= 0.0);
+        assert!(
+            end || by_the_border,
+            "voxel {:?} on the cut lies farther than 1.5 edges from the border",
+            grid.ijk(v)
+        );
+    }
+    assert!(on_cut > 0);
+    let lo = grid.min_um;
+    let hi: [f64; 3] = std::array::from_fn(|a| lo[a] + h * grid.dims[a] as f64);
+    let reach = (hi[0] - lo[0]).hypot(hi[1] - lo[1]);
+    let mut points = 0;
+    for k in 0..nz {
+        let z = grid.centre_um([0, 0, k])[2];
+        let o = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, z];
+        for n in 0..720 {
+            let a = std::f64::consts::TAU * f64::from(n) / 720.0;
+            let at = |r: f64| [o[0] + r * a.cos(), o[1] + r * a.sin(), z];
+            let (mut inside, mut outside) = (0.0, reach);
+            assert!(border(at(inside)) > 0.0 && border(at(outside)) < 0.0);
+            while outside - inside > 1e-6 * h {
+                let mid = (inside + outside) / 2.0;
+                if border(at(mid)) > 0.0 {
+                    inside = mid;
+                } else {
+                    outside = mid;
+                }
+            }
+            let p = at(inside);
+            if vessel(p) < 2.0 * h {
+                continue;
+            }
+            points += 1;
+            let i = ((p[0] - lo[0]) / h).floor() as usize;
+            let j = ((p[1] - lo[1]) / h).floor() as usize;
+            let near = (i.saturating_sub(1)..(i + 2).min(nx))
+                .flat_map(|i| (j.saturating_sub(1)..(j + 2).min(ny)).map(move |j| (i, j)))
+                .any(|(i, j)| voxels.outer_cut[grid.index([i, j, k])]);
+            assert!(near, "no voxel of the cut by the border at {p:?}");
+        }
+    }
+    assert!(points > 400, "{points} points of the border checked");
+}
+
+#[test]
+fn the_outer_cut_follows_the_lobules_border() {
+    // The 2D lobule at 10 um and the 75 um slab at 10 um, their cuts checked against the
+    // lobules' signed distances, by `check_outer_cut_against_the_border`.
+    let spec = flat();
+    let lobules = Lobules::new(&spec).unwrap();
+    check_outer_cut_against_the_border(
+        &voxelize(&spec, 2, 10.0).unwrap(),
+        |p| lobules.border_distance([p[0], p[1]]),
+        |p| lobules.vessel_distance([p[0], p[1]]).0,
+        None,
+    );
+    let spec = slab();
+    let lobules = Lobules3d::new(&spec).unwrap();
+    let height = spec.axial.unwrap().height_um;
+    check_outer_cut_against_the_border(
+        &voxelize(&spec, 3, 10.0).unwrap(),
+        |p| lobules.border_distance(p),
+        |p| lobules.vessel_distance(p).0,
+        Some(height),
+    );
+}
+
+#[test]
 fn a_top_layer_under_half_tissue_is_held_and_zoned_at_the_slab_s_height() {
     // A slab of 72 um at 10 um: 8 layers, the top one's centres at 75 um, above the tissue's
     // top (its samples at 71.25 um alone below it: a quarter of tissue). The top layer's
@@ -578,7 +781,6 @@ fn run_mapped_lobule(study: &Path, out: &Path) -> (VoxelSummary, BTreeMap<String
             "pressure",
             "lumen_fraction",
             "tissue_fraction",
-            "held_tag",
             "zonation",
             "velocity_x",
             "velocity_y",
@@ -586,11 +788,12 @@ fn run_mapped_lobule(study: &Path, out: &Path) -> (VoxelSummary, BTreeMap<String
         ])
     );
     assert!(store.join("properties/zonation/0/zarr.json").is_file());
-    let held = json(&store.join("properties/held_tag/zarr.json"));
     assert_eq!(
-        held["attributes"]["tags"],
-        json!(["portal_wall", "central_wall"])
+        meta["tags"],
+        json!(["portal_wall", "central_wall", "field_cut"])
     );
+    assert!(store.join("tags/0/zarr.json").is_file());
+    assert!(!store.join("properties/held_tag").exists());
     assert!(!store.join("vessels").exists());
     // The record: the study's file as given, the mapped study resolved, no vessel set.
     let record = &meta["provenance"];
@@ -652,6 +855,132 @@ fn a_mapped_lobule_study_without_cells_steps_at_its_dt() {
 }
 
 #[test]
+fn a_lobule_store_has_its_walls_and_outer_cut_as_tags() {
+    // The 2D lobule's SPT fields without cells over 10 s at 10 um: its store's image `tags/` has
+    // the scene's tags, the portal walls (`corner.tag`) bit 0, the central walls (`centre.tag`)
+    // bit 1 and its outer cut (`outer_tag`) bit 2: bits 0 and 1 are the veins each voxel's centre
+    // lies in, bit 2 the free voxels (tissue, no vein) beside the grid's side in x or y or
+    // beside a voxel of no tissue and no vein. The store has no `properties/held_tag`.
+    let dir = studies::scratch("lobule", "tags");
+    let study = lobule_study(&dir, "spt_batched.study.json", |study| {
+        study.as_object_mut().unwrap().remove("cells");
+        study["time"]["end"] = Value::from(10.0);
+        study["time"]["dt"] = Value::from(10.0);
+        study["time"]["outputs"] = json!([0.0, 10.0]);
+    });
+    let options = RunOptions {
+        voxel_um: Some(10.0),
+        ..RunOptions::new(DeviceChoice::Cpu, Some(2))
+    };
+    let out = dir.join("out");
+    run(&study, &out, &options).unwrap();
+    let store = out.join(RESULT_STORE);
+    let meta = &json(&store.join("zarr.json"))["attributes"]["voxstrata"];
+    let spec = flat();
+    assert_eq!(
+        meta["tags"],
+        json!([spec.corner.tag, spec.centre.tag, spec.outer_tag])
+    );
+    // each a boundary of the field, where the finite elements draw its facets: the walls the
+    // voxels of the veins, outside the domain, the outer cut the layer of tissue inside it
+    assert_eq!(
+        meta["tag_kinds"],
+        json!(["boundary_outside", "boundary_outside", "boundary_inside"])
+    );
+    assert!(!store.join("properties/held_tag").exists());
+    let names: Vec<&str> = (meta["properties"].as_array().unwrap().iter())
+        .map(|p| p.as_str().unwrap())
+        .collect();
+    assert!(!names.contains(&"held_tag"), "{names:?}");
+    let group = json(&store.join("tags/zarr.json"));
+    assert_eq!(group["attributes"]["voxstrata"]["kind"], "tags");
+    // its domain, where the boundaries are drawn: the voxels its field covers, with a cell (some
+    // tissue, held by no vein), as `zonation` has a value
+    assert_eq!(meta["domain"], true);
+    let (_, zonation) = zarr_level(&out, "properties/zonation/0");
+    let domain = Array::open(Arc::new(FilesystemStore::new(&store).unwrap()), "/domain/0").unwrap();
+    let inside: Vec<u8> = domain.retrieve_array_subset(&domain.subset_all()).unwrap();
+    assert_eq!(inside.len(), zonation.len());
+    for (v, &d) in inside.iter().enumerate() {
+        assert_eq!(d == 1, zonation[v].is_finite(), "voxel {v}");
+    }
+
+    let voxels = voxelize(&spec, 2, 10.0).unwrap();
+    let grid = voxels.grid;
+    let tags = Array::open(Arc::new(FilesystemStore::new(&store).unwrap()), "/tags/0").unwrap();
+    assert_eq!(tags.shape(), [1, grid.dims[1] as u64, grid.dims[0] as u64]);
+    let bits: Vec<u8> = tags.retrieve_array_subset(&tags.subset_all()).unwrap();
+    let (_, tissue) = zarr_level(&out, "properties/tissue_fraction/0");
+    let [nx, ny, _] = grid.dims;
+    let outside = |v: usize| voxels.held_tag[v] == 0 && voxels.fractions.tissue(v) == 0.0;
+    let mut cut = 0;
+    for (v, &b) in bits.iter().enumerate() {
+        assert_eq!(b & 0b11, voxels.held_tag[v], "voxel {:?}", grid.ijk(v));
+        assert_eq!(b & !0b111, 0, "voxel {:?}: {b}", grid.ijk(v));
+        let [i, j, _] = grid.ijk(v);
+        let beside = (i == 0 || j == 0 || i + 1 == nx || j + 1 == ny)
+            || [(i > 0, v.wrapping_sub(1)), (i + 1 < nx, v + 1)]
+                .into_iter()
+                .chain([(j > 0, v.wrapping_sub(nx)), (j + 1 < ny, v + nx)])
+                .any(|(within, w)| within && outside(w));
+        let expected = free(&voxels, v) && beside;
+        assert_eq!(b & 0b100 != 0, expected, "voxel {:?}", grid.ijk(v));
+        if b & 0b100 != 0 {
+            assert!(tissue[v] > 0.0, "voxel {:?}", grid.ijk(v));
+            cut += 1;
+        }
+        // each tag on the side of the domain its kind names
+        if b & 0b11 != 0 {
+            assert_eq!(inside[v], 0, "wall voxel {:?}", grid.ijk(v));
+        }
+        if b & 0b100 != 0 {
+            assert_eq!(inside[v], 1, "cut voxel {:?}", grid.ijk(v));
+        }
+    }
+    // The hexagon's border of six sides of 300 um less the portal veins at its corners: a voxel
+    // of 10 um per step along the longer axis of each side, some 130 of them.
+    assert!((100..200).contains(&cut), "{cut} voxels of the outer cut");
+    // Its lumen fraction is its veins' share within the outer border (`LobuleVoxels::lumen`),
+    // none beyond it: the corners' veins past the border and the space about the lobules hold
+    // no lumen, so a viewer draws no lumen outside the lobules (the finite elements draw nothing
+    // there).
+    let (_, lumen) = zarr_level(&out, "properties/lumen_fraction/0");
+    let lobules = Lobules::new(&spec).unwrap();
+    let h = grid.voxel_um;
+    let mut beyond = 0;
+    for v in 0..grid.len() {
+        let c = grid.centre_um(grid.ijk(v));
+        let at = grid.ijk(v);
+        assert_eq!(lumen[v], voxels.lumen[v], "voxel {at:?}");
+        assert!(lumen[v] + tissue[v] <= 1.0 + 1e-6, "voxel {at:?}");
+        let border = lobules.border_distance([c[0], c[1]]);
+        if voxels.held_tag[v] != 0 && border > h {
+            assert!(lumen[v] > 0.0, "a vein well within the border, {at:?}");
+        }
+        if border < -h {
+            assert_eq!(lumen[v], 0.0, "well beyond the border, {at:?}");
+            if voxels.held_tag[v] != 0 {
+                beyond += 1;
+            }
+        }
+    }
+    // the corners' portal veins reach past the hexagon: some of their voxels lie beyond it
+    assert!(beyond > 0, "no vein voxel beyond the border");
+    // A lobule has no vessel trees: its totals have no amount in a lumen, which would read 0.
+    let totals = json(&store.join("totals/zarr.json"));
+    let names = totals["attributes"]["names"].as_array().unwrap();
+    assert!(
+        names
+            .iter()
+            .any(|n| n.as_str().unwrap().ends_with(".amount.blood"))
+    );
+    assert!(
+        !names.iter().any(|n| n.as_str().unwrap().contains("lumen")),
+        "{names:?}"
+    );
+}
+
+#[test]
 fn a_lobule_study_whose_region_misses_the_grid_is_refused_before_anything_is_written() {
     // A voxel study of the 2D lobule (its tissue isotropic, its voxel edge 10 um) with a region
     // far beyond the lobule: the run checks the regions against the grid the lobules make, before
@@ -674,6 +1003,40 @@ fn a_lobule_study_whose_region_misses_the_grid_is_refused_before_anything_is_wri
     assert!(matches!(error, VoxelError::Contract(_)), "{message}");
     assert!(
         message.contains("voxel.regions[0] 'far': the box [1000000, 1100000) um on x holds no voxel centre of the grid"),
+        "{message}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(out.join("summary.json")).unwrap(),
+        "an earlier run's\n"
+    );
+    assert!(!out.join(RESULT_STORE).exists());
+}
+
+#[test]
+fn a_lobule_scene_whose_tag_holds_a_slash_is_refused_before_anything_is_written() {
+    // The 2D lobule's scene with its outer tag `field/cut`, which would name a bit of the store's
+    // tags/ and no node can: the scene is refused as the run loads it, before it voxelizes and
+    // before an earlier run's outputs go.
+    let dir = studies::scratch("lobule", "slash-tag");
+    let mut scene: Value =
+        serde_json::from_str(&std::fs::read_to_string(lobules_dir().join("scene.json")).unwrap())
+            .unwrap();
+    scene["mesh"]["outer_tag"] = json!("field/cut");
+    let scene_path = dir.join("scene.json");
+    std::fs::write(&scene_path, scene.to_string()).unwrap();
+    let study = spt_over(&dir, 10.0, Some(&scene_path));
+    let out = dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("summary.json"), "an earlier run's\n").unwrap();
+    let options = RunOptions {
+        voxel_um: Some(10.0),
+        ..RunOptions::new(DeviceChoice::Cpu, Some(1))
+    };
+    let error = run(&study, &out, &options).unwrap_err();
+    let message = error.to_string();
+    assert!(matches!(error, VoxelError::Contract(_)), "{message}");
+    assert!(
+        message.contains("outer_tag") && message.contains("'field/cut'"),
         "{message}"
     );
     assert_eq!(

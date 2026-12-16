@@ -1,6 +1,7 @@
 // What a viewer keeps for its session, while one store after another opens or one live run
-// after another starts: looping and the speed of playback, the edges, the colormap and range mode
-// of each variable, and the pinned points with their numbers. The element's root provides it
+// after another starts: looping and the speed of playback, the edges (a mesh's, and a voxel
+// store's of their own), the colormap and range mode of each variable, and the pinned points with
+// their numbers. The element's root provides it
 // (App.vue); a viewer without one keeps its own.
 import { inject, reactive, type InjectionKey } from 'vue'
 import type { ColormapName } from '../gpu/colormap'
@@ -24,7 +25,13 @@ export interface Session {
   loop: boolean
   /** Playback's speed, output times per second (one of `SPEEDS`). */
   speed: number
+  /** The edges of a mesh. */
   edges: boolean
+  /**
+   * The edges of a voxel store's voxels: a grid to look at close up, apart from a mesh's edges
+   * (where a store's voxels are too small, as fitted, the stage would say so all the time).
+   */
+  voxelEdges: boolean
   /** By variable key (`field:S`). */
   scales: Record<string, Scale>
   /** The pinned points, by number; undefined before the first viewer. */
@@ -33,9 +40,18 @@ export interface Session {
 
 export const SESSION: InjectionKey<Session> = Symbol('voxstrata viewer session')
 
-/** A session as it starts: looping at 2 a second, edges on, no variable's scale chosen yet. */
+/**
+ * A session as it starts: looping at 2 a second, a mesh's edges on, a voxel store's off, no
+ * variable's scale chosen yet.
+ */
 export function createSession(): Session {
-  return reactive({ loop: true, speed: DEFAULT_SPEED, edges: true, scales: {} })
+  return reactive({
+    loop: true,
+    speed: DEFAULT_SPEED,
+    edges: true,
+    voxelEdges: false,
+    scales: {},
+  })
 }
 
 /** The session provided above, else a new one. */

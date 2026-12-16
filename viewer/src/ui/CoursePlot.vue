@@ -70,9 +70,12 @@ onMounted(() => {
 })
 onBeforeUnmount(() => observer?.disconnect())
 
-/** The room right of the plot for the numbers of the lines, px, and their least distance. */
+/**
+ * The room right of the plot for the numbers of the lines, px, and their least distance: the
+ * letters' 10 px over their cap height, apart by a few px, not stacked touching.
+ */
 const LABEL_ROOM = 16
-const END_GAP = 10
+const END_GAP = 12
 /** The least distance of the points drawn on a line, px. */
 const DENSE_PX = 6
 /** The least distance of the points which are each a target of the pointer, px. */
@@ -102,8 +105,10 @@ const plot = computed(() => {
       TOP + k * ((several.value ? NAME + innerH : innerH) + GAP) + (several.value ? NAME : 0)
     return { s, ...axis, labels: axis.ticks.map((t) => t.label), top, loading: points.length === 0 }
   })
+  // a lane without any value (every time a gap) has no tick label
   const left =
-    Math.ceil(Math.max(...lanes.flatMap((l) => l.labels.map((label) => label.length))) * DIGIT) + 10
+    Math.ceil(Math.max(0, ...lanes.flatMap((l) => l.labels.map((label) => label.length))) * DIGIT) +
+    10
   const seconds = props.unit.seconds
   // the axis of all written times, the lines along it as far as they are loaded
   const [tFirst, tLast] = props.span
@@ -225,8 +230,10 @@ let onTarget = false
  */
 function nearest(): typeof target.value {
   const p = plot.value
+  // no pointer, no target: a plot drawn anew without it reads no layout
+  if (!p || !pointer) return undefined
   const box = svg.value?.getBoundingClientRect()
-  if (!p || !box || !pointer) return undefined
+  if (!box) return undefined
   const [x, y] = [pointer[0] - box.left, pointer[1] - box.top]
   let best: typeof target.value
   let bestD = REACH_PX

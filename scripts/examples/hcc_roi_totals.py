@@ -64,10 +64,14 @@ def add_totals(directory):
     else:
         totals = root.create_group("totals", attributes=provenance)
 
-    def series(name, values, units, description):
+    def series(name, values, long_name, units, description):
         if name in totals:
             old = totals[name]
-            if old.attrs.get("units") != units or not np.array_equal(old[:], values):
+            if (
+                old.attrs.get("long_name") != long_name
+                or old.attrs.get("units") != units
+                or not np.array_equal(old[:], values)
+            ):
                 raise ValueError(f"Inconsistent existing totals/{name}")
             return
         totals.create_array(
@@ -76,12 +80,22 @@ def add_totals(directory):
             chunks=(len(rows),),
             fill_value=np.nan,
             compressors=[zarr.codecs.ZstdCodec(level=3)],
-            attributes={"units": units, "description": description},
+            attributes={
+                "long_name": long_name,
+                "units": units,
+                "description": description,
+            },
         )
 
     for key, description in VOLUMES.items():
-        series(f"region.ROI.{key}_volume", volumes[key], "mm^3", description)
-    series("time", times, "s", "Output times of the cellular volume curves")
+        series(
+            f"region.ROI.{key}_volume",
+            volumes[key],
+            f"{description} volume",
+            "mm^3",
+            f"Volume of {description[0].lower() + description[1:]} in the ROI",
+        )
+    series("time", times, "time", "s", "Output times of the cellular volume curves")
     totals.attrs["script_sha256"] = sha256(Path(__file__))
 
 

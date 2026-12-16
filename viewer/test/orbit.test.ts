@@ -62,8 +62,24 @@ describe('orbit', () => {
         }
         const span = (a: 0 | 1) =>
           Math.max(...ndc.map((p) => p[a])) - Math.min(...ndc.map((p) => p[a]))
-        // The box fills at least 80 % of the axis which limits it.
-        expect(Math.max(span(0), span(1)) / 2).toBeGreaterThanOrEqual(0.8)
+        // The box fills at least 75 % of the axis which limits it (92 % less the perspective's
+        // share: its margin, `FIT_FILL`).
+        expect(Math.max(span(0), span(1)) / 2).toBeGreaterThanOrEqual(0.75)
+      }
+    }
+  })
+
+  it('the default view leaves a margin of 4 % of the panel on each side', () => {
+    // nothing at the panel's edge (a far corner 5 px from it at 900 px wide): the box within 92 %
+    // of the half width and height, the axis which limits it filled to there
+    const wide: Box3 = { min: [0, 0, 0], max: [12800, 6400, 800] }
+    for (const box of [BOX, wide]) {
+      for (const aspect of [ASPECT, 1, 440 / 300, 390 / 700]) {
+        const o = defaultOrbit(box, aspect)
+        const ndc = corners(box).map((c) => toNdc(o, aspect, box, c))
+        const most = Math.max(...ndc.map(([x, y]) => Math.max(Math.abs(x), Math.abs(y))))
+        expect(most).toBeLessThanOrEqual(0.92 + 1e-6)
+        expect(most).toBeGreaterThan(0.91)
       }
     }
   })
@@ -310,13 +326,13 @@ describe('the default view of the part the clip keeps', () => {
           expect(o).toEqual(defaultOrbit(kept, aspect))
           const z = side === 'below' ? box.max[2] / 4 : (3 * box.max[2]) / 4
           expect(o?.target).toEqual([box.max[0] / 2, box.max[1] / 2, z])
-          // the kept part fills at least 80 % of the axis it limits
+          // the kept part fills at least 75 % of the axis it limits (within its margin)
           const ndc = corners(kept).map((c) =>
             toNdc(o ?? defaultOrbit(kept, aspect), aspect, kept, c),
           )
           const span = (a: 0 | 1) =>
             Math.max(...ndc.map((p) => p[a])) - Math.min(...ndc.map((p) => p[a]))
-          expect(Math.max(span(0), span(1)) / 2).toBeGreaterThanOrEqual(0.8)
+          expect(Math.max(span(0), span(1)) / 2).toBeGreaterThanOrEqual(0.75)
         }
       }
     }

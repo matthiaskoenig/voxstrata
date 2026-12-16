@@ -8,7 +8,9 @@ use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
-use contracts::{GridMeta, RESULT_VOXEL_CONTRACT, VoxelOptions, VoxelResultMeta};
+use contracts::{
+    GridMeta, ImageInfo, ImageKind, RESULT_VOXEL_CONTRACT, TagKind, VoxelOptions, VoxelResultMeta,
+};
 use rayon::ThreadPoolBuilder;
 use serde_json::{Value, json};
 use vessels::TreeId;
@@ -62,6 +64,9 @@ fn meta(grid: &Grid, times: &[f64], fields: &[&str], properties: &[&str]) -> Vox
         times: times.to_vec(),
         fields: fields.iter().map(|s| s.to_string()).collect(),
         properties: properties.iter().map(|s| s.to_string()).collect(),
+        tags: Vec::new(),
+        tag_kinds: Vec::new(),
+        domain: false,
         mri_level: None,
         provenance: None,
     }
@@ -864,6 +869,7 @@ fn totals_are_time_courses_over_their_time() {
     let grid = grid([2, 2, 2]);
     let total = |name: &str, units: &str, values: &[f64]| Total {
         name: name.to_string(),
+        long_name: format!("{name} in words"),
         units: units.to_string(),
         description: format!("the {name}"),
         values: values.to_vec(),
@@ -908,7 +914,11 @@ fn totals_are_time_courses_over_their_time() {
     let attributes = &zarr_json(&out, "totals/ged.amount")["attributes"];
     assert_eq!(
         *attributes,
-        json!({"units": "mM um^3", "description": "the ged.amount"})
+        json!({
+            "long_name": "ged.amount in words",
+            "units": "mM um^3",
+            "description": "the ged.amount"
+        })
     );
 }
 
@@ -1079,6 +1089,16 @@ fn the_store_does_not_depend_on_the_writer_threads() {
         files
     });
     assert!(stores[0].len() > 10, "{} files", stores[0].len());
+    // The beads' tags (A_terminal, P_terminal, V_terminal) among them, a byte per voxel, each a
+    // region of voxels (a bead), not a boundary of the field.
+    assert!(stores[0].contains_key("tags/0/zarr.json"), "no image tags/");
+    let root: Value = serde_json::from_slice(&stores[0]["zarr.json"]).unwrap();
+    let meta = &root["attributes"]["voxstrata"];
+    assert_eq!(
+        meta["tags"],
+        json!(["A_terminal", "P_terminal", "V_terminal"])
+    );
+    assert_eq!(meta["tag_kinds"], json!(["region", "region", "region"]));
     assert_eq!(
         stores[0].keys().collect::<Vec<_>>(),
         stores[1].keys().collect::<Vec<_>>()
@@ -1153,7 +1173,6 @@ fn an_output_error_in_the_background_fails_the_run() {
         info: image_info("p"),
         values: values.clone(),
         weight: None,
-        tags: None,
     };
     let after = writer.submit(job).unwrap_err();
     let finished = writer.finish().unwrap_err();
@@ -1200,53 +1219,281 @@ fn an_output_error_in_the_background_fails_a_run() {
     eprintln!("{error}");
 }
 
+/// The description of the image `tags/` of a test.
+fn tags_info() -> ImageInfo {
+    ImageInfo {
+        kind: ImageKind::Tags,
+        ..image_info("tags")
+    }
+}
+
+/// The root attributes of a store of `grid` without fields and properties, with the tags `tags`.
+fn tagged(grid: &Grid, tags: &[&str]) -> VoxelResultMeta {
+    VoxelResultMeta {
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        tag_kinds: vec![TagKind::Region; tags.len()],
+        ..meta(grid, &[0.0], &[], &[])
+    }
+}
+
 #[test]
-fn a_property_of_tags_carries_their_names() {
-    // A property of tags (a run's held_tag) is a property whose group names its tags in the
-    // attribute `tags`, a voxel's value 0 none and k the k-th; a value of no tag, and no tags at
-    // all, are refused before anything is written. A plain property has no attribute `tags`.
-    let out = scratch("tags");
-    let grid = grid([4, 3, 1]);
-    let values = per_voxel(&grid, |[i, _, _]| [0.0, 1.0, 2.0, 0.0][i]);
-    let tags = ["portal_wall".to_string(), "central_wall".to_string()];
+fn the_tags_image_is_written_with_its_names_and_or_coarsened() {
+    // The tags of a grid of 128 x 64 x 8 voxels, two of them: bit k of a voxel is the tag
+    // `tags[k]` of the root attributes, a byte per voxel (at most 8 tags), each coarse voxel the
+    // OR of its block, fill 0, and each level's range [0, OR of all its voxels].
+    let out = scratch("tags-image");
+    let grid = grid([128, 64, 8]);
+    let mut bits = vec![0u16; grid.len()];
+    bits[grid.index([3, 4, 5])] = 1;
+    bits[grid.index([100, 10, 2])] = 3;
+    bits[grid.index([101, 10, 2])] = 2;
     on_threads(1, || {
-        let meta = meta(&grid, &[], &[], &["held_tag", "p"]);
+        let meta = tagged(&grid, &["portal_wall", "central_wall"]);
         let mut store = create(&out, &grid, &meta, &[]).unwrap();
-        let info = image_info("held_tag");
-        let mut beyond = values.clone();
-        beyond[1] = 3.0;
-        let error = store
-            .write_tags_property("held_tag", &info, &beyond, &tags)
-            .unwrap_err();
-        assert!(error.to_string().contains("value 3 is no tag"), "{error}");
-        let error = store
-            .write_tags_property("held_tag", &info, &values, &[])
-            .unwrap_err();
-        assert!(error.to_string().contains("at least one"), "{error}");
-        store
-            .write_tags_property("held_tag", &info, &values, &tags)
-            .unwrap();
-        store
-            .write_property("p", &image_info("p"), &values, None)
-            .unwrap();
+        store.write_tags(&tags_info(), &bits).unwrap();
         store.finish().unwrap();
     });
-    let group = |name: &str| -> serde_json::Value {
-        let path = out
-            .join(RESULT_STORE)
-            .join("properties")
-            .join(name)
-            .join("zarr.json");
-        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
-    };
+    let root = zarr_json(&out, "");
     assert_eq!(
-        group("held_tag")["attributes"]["tags"],
-        serde_json::json!(["portal_wall", "central_wall"])
+        root["attributes"]["voxstrata"]["tags"],
+        json!(["portal_wall", "central_wall"])
     );
-    assert!(group("p")["attributes"].get("tags").is_none());
-    let array = open(&out, "/properties/held_tag/0");
-    let stored: Vec<f32> = array.retrieve_array_subset(&array.subset_all()).unwrap();
-    assert_eq!(stored, values);
+    let group = zarr_json(&out, "tags");
+    assert_eq!(group["attributes"]["voxstrata"]["kind"], "tags");
+    let multiscale = &group["attributes"]["ome"]["multiscales"][0];
+    assert_eq!(multiscale["name"], "tags");
+    assert_eq!(multiscale["datasets"].as_array().unwrap().len(), 2);
+    for level in 0..2 {
+        let array = zarr_json(&out, &format!("tags/{level}"));
+        assert_eq!(array["data_type"], "uint8", "level {level}");
+        assert_eq!(array["fill_value"], 0, "level {level}");
+        assert_eq!(array["dimension_names"], json!(["z", "y", "x"]));
+        assert_eq!(array["attributes"]["range"], json!([0, 3]), "level {level}");
+    }
+    let (shape, level_0) = read::<u8>(&out, "/tags/0");
+    assert_eq!(shape, [8, 64, 128]);
+    let expected: Vec<u8> = bits.iter().map(|&b| b as u8).collect();
+    assert_eq!(level_0, expected);
+    let (shape, level_1) = read::<u8>(&out, "/tags/1");
+    assert_eq!(shape, [4, 32, 64]);
+    let coarse = Grid::new([[0.0; 3], [640.0, 320.0, 40.0]], 10.0).unwrap();
+    let at = |ijk: [usize; 3]| level_1[coarse.index(ijk)];
+    assert_eq!(at([1, 2, 2]), 1);
+    assert_eq!(at([50, 5, 1]), 3);
+    assert_eq!(level_1.iter().filter(|&&b| b != 0).count(), 2);
+    assert_eq!(
+        multiscale::or_levels(grid.dims, &bits)
+            .iter()
+            .map(Vec::len)
+            .collect::<Vec<_>>(),
+        [64 * 32 * 4]
+    );
+}
+
+/// The description of the image `domain/` of a test.
+fn domain_info() -> ImageInfo {
+    ImageInfo {
+        kind: ImageKind::Domain,
+        ..image_info("domain")
+    }
+}
+
+#[test]
+fn the_domain_image_is_written_as_a_mask_or_coarsened() {
+    // The domain of a grid of 128 x 64 x 8 voxels, the voxels its field covers: a byte per voxel,
+    // 1 inside, 0 (the fill) outside, each coarse voxel inside where a voxel of its block is,
+    // each level's range [0, 1]; the root says the store has it.
+    let out = scratch("domain-image");
+    let grid = grid([128, 64, 8]);
+    let inside: Vec<u8> = (0..grid.len())
+        .map(|v| u8::from(grid.ijk(v)[0] >= 61))
+        .collect();
+    on_threads(1, || {
+        let meta = VoxelResultMeta {
+            domain: true,
+            ..meta(&grid, &[0.0], &[], &[])
+        };
+        let mut store = create(&out, &grid, &meta, &[]).unwrap();
+        store.write_domain(&domain_info(), &inside).unwrap();
+        store.finish().unwrap();
+    });
+    assert_eq!(
+        zarr_json(&out, "")["attributes"]["voxstrata"]["domain"],
+        true
+    );
+    let group = zarr_json(&out, "domain");
+    assert_eq!(group["attributes"]["voxstrata"]["kind"], "domain");
+    for level in 0..2 {
+        let array = zarr_json(&out, &format!("domain/{level}"));
+        assert_eq!(array["data_type"], "uint8", "level {level}");
+        assert_eq!(array["fill_value"], 0, "level {level}");
+        assert_eq!(array["attributes"]["range"], json!([0, 1]), "level {level}");
+    }
+    let (shape, level_0) = read::<u8>(&out, "/domain/0");
+    assert_eq!(shape, [8, 64, 128]);
+    assert_eq!(level_0, inside);
+    // level 1: x 61 lies in the block of coarse x 30, which is inside
+    let (_, level_1) = read::<u8>(&out, "/domain/1");
+    let coarse = Grid::new([[0.0; 3], [640.0, 320.0, 40.0]], 10.0).unwrap();
+    for (v, &d) in level_1.iter().enumerate() {
+        assert_eq!(d, u8::from(coarse.ijk(v)[0] >= 30), "{:?}", coarse.ijk(v));
+    }
+}
+
+#[test]
+fn a_domain_named_and_not_written_or_not_a_mask_is_refused() {
+    let grid = grid([4, 3, 2]);
+    let named = VoxelResultMeta {
+        domain: true,
+        ..meta(&grid, &[0.0], &[], &[])
+    };
+    on_threads(1, || {
+        let store = create(&scratch("domain-missing"), &grid, &named, &[]).unwrap();
+        let e = store.finish().unwrap_err().to_string();
+        assert!(e.contains("domain") && e.contains("not written"), "{e}");
+        let mut store = create(&scratch("domain-two"), &grid, &named, &[]).unwrap();
+        let mut inside = vec![1u8; grid.len()];
+        inside[5] = 2;
+        let e = store
+            .write_domain(&domain_info(), &inside)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("domain") && e.contains("2"), "{e}");
+        let plain = meta(&grid, &[0.0], &[], &[]);
+        let mut store = create(&scratch("domain-unnamed"), &grid, &plain, &[]).unwrap();
+        let e = (store.write_domain(&domain_info(), &vec![1u8; grid.len()]))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("domain"), "{e}");
+    });
+}
+
+#[test]
+fn a_bead_store_s_domain_is_where_its_field_has_values() {
+    // A CPU run of set 10 with beads at 1000 um over 10 s: its domain is the voxels its field
+    // covers, where `ged` holds a value (tissue, held by no bead), at the first output time.
+    let dir = scratch("beads-domain");
+    let study = common::studies::shipped_study(&dir, "beads", 1000.0, |study| {
+        study["time"]["end"] = Value::from(10.0);
+        study["time"]["outputs"] = json!([0.0, 10.0]);
+    });
+    let out = dir.join("out");
+    run(&study, &out, &RunOptions::new(DeviceChoice::Cpu, Some(2))).unwrap();
+    assert_eq!(
+        zarr_json(&out, "")["attributes"]["voxstrata"]["domain"],
+        true
+    );
+    let (shape, domain) = read::<u8>(&out, "/domain/0");
+    let (_, ged) = read::<f32>(&out, "/fields/ged/0");
+    let n = domain.len();
+    assert_eq!(n as u64, shape.iter().product::<u64>());
+    let inside = domain.iter().filter(|&&d| d == 1).count();
+    assert!(inside > 0 && inside < n, "{inside} of {n} voxels inside");
+    for (v, &d) in domain.iter().enumerate() {
+        assert_eq!(d == 1, ged[v].is_finite(), "voxel {v}");
+    }
+}
+
+#[test]
+fn nine_tags_take_uint16() {
+    // Past 8 tags a voxel's bits take two bytes: bit 8, the ninth tag, kept at every level.
+    let out = scratch("tags-uint16");
+    let grid = grid([4, 3, 2]);
+    let names: Vec<String> = (0..9).map(|k| format!("tag_{k}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut bits = vec![0u16; grid.len()];
+    bits[grid.index([1, 2, 1])] = 1 << 8;
+    bits[grid.index([3, 0, 0])] = 1 | 1 << 4;
+    on_threads(1, || {
+        let meta = tagged(&grid, &names);
+        let mut store = create(&out, &grid, &meta, &[]).unwrap();
+        store.write_tags(&tags_info(), &bits).unwrap();
+        store.finish().unwrap();
+    });
+    let array = zarr_json(&out, "tags/0");
+    assert_eq!(array["data_type"], "uint16");
+    assert_eq!(array["attributes"]["range"], json!([0, 256 | 17]));
+    let (_, level_0) = read::<u16>(&out, "/tags/0");
+    assert_eq!(level_0, bits);
+}
+
+#[test]
+fn tags_given_as_bytes_or_as_u16_write_the_same_store() {
+    // A run builds its tags as a byte per voxel where at most 8 fit: the store it writes from
+    // them is the one of the same bits as u16, byte for byte, of uint8 levels.
+    let grid = grid([70, 9, 3]);
+    let bits: Vec<u16> = (0..grid.len())
+        .map(|v| (v % 7 == 0) as u16 | ((v % 11 == 0) as u16) << 1)
+        .collect();
+    let bytes: Vec<u8> = bits.iter().map(|&b| b as u8).collect();
+    let meta = tagged(&grid, &["portal_wall", "central_wall"]);
+    let wide = scratch("tags-of-u16");
+    let narrow = scratch("tags-of-u8");
+    on_threads(1, || {
+        let mut store = create(&wide, &grid, &meta, &[]).unwrap();
+        store.write_tags(&tags_info(), &bits).unwrap();
+        store.finish().unwrap();
+        let mut store = create(&narrow, &grid, &meta, &[]).unwrap();
+        store.write_tags(&tags_info(), &bytes).unwrap();
+        store.finish().unwrap();
+    });
+    assert_eq!(zarr_json(&narrow, "tags/0")["data_type"], "uint8");
+    assert_eq!(
+        files(&wide.join(RESULT_STORE)),
+        files(&narrow.join(RESULT_STORE))
+    );
+    let (_, read) = read::<u8>(&narrow, "/tags/1");
+    let coarse: Vec<u8> = multiscale::or_levels(grid.dims, &bytes).remove(0);
+    assert_eq!(read, coarse);
+}
+
+#[test]
+fn a_store_without_tags_has_no_tags_group_and_no_tags_key() {
+    // A store whose attributes name no tags has no image `tags/` and no key `tags`, and takes
+    // none: a store with tags refuses bits of no tag, bits not one per voxel, a description of
+    // another kind, a second image, and does not finish without its image.
+    let out = scratch("no-tags");
+    let grid = grid([4, 3, 2]);
+    let bits = vec![0u16; grid.len()];
+    on_threads(1, || {
+        let mut store = create(&out, &grid, &meta(&grid, &[0.0], &[], &[]), &[]).unwrap();
+        let e = store.write_tags(&tags_info(), &bits).unwrap_err();
+        assert!(e.to_string().contains("no tags"), "{e}");
+        store.finish().unwrap();
+    });
+    assert!(!out.join(RESULT_STORE).join("tags").exists());
+    let root = zarr_json(&out, "");
+    assert!(
+        root["attributes"]["voxstrata"].get("tags").is_none(),
+        "{root}"
+    );
+
+    let refused = scratch("tags-refused");
+    on_threads(1, || {
+        let meta = tagged(&grid, &["portal_wall", "central_wall"]);
+        let store = create(&refused, &grid, &meta, &[]).unwrap();
+        let e = store.finish().unwrap_err();
+        assert!(
+            e.to_string().contains("tags") && e.to_string().contains("not written"),
+            "{e}"
+        );
+        let mut store = create(&refused, &grid, &meta, &[]).unwrap();
+        let mut beyond = bits.clone();
+        beyond[grid.index([2, 1, 1])] = 4;
+        let e = store.write_tags(&tags_info(), &beyond).unwrap_err();
+        assert!(
+            e.to_string().contains("bit 2") && e.to_string().contains("[2, 1, 1]"),
+            "{e}"
+        );
+        let e = store.write_tags(&tags_info(), &bits[1..]).unwrap_err();
+        assert!(e.to_string().contains("23 values for 24 voxels"), "{e}");
+        let e = store.write_tags(&image_info("tags"), &bits).unwrap_err();
+        assert!(e.to_string().contains("kind"), "{e}");
+        store.write_tags(&tags_info(), &bits).unwrap();
+        let e = store.write_tags(&tags_info(), &bits).unwrap_err();
+        assert!(e.to_string().contains("written twice"), "{e}");
+        store.finish().unwrap();
+    });
 }
 
 /// A new store holds `voxstrata` with the contract `result/5` and no old key.
@@ -1263,12 +1510,28 @@ fn a_new_store_holds_voxstrata_and_result_5() {
 
 /// The FNV-1a hash of the store of the run in `out` (`result.zarr`): every file by its path in
 /// the order of the paths and its bytes, but the inputs (`inputs/`, the scene naming the vessel
-/// set by its absolute path) and in the root's metadata the record's sections that differ from
-/// checkout to checkout or from run to run ([`common::without_run_details`], the engine with its
-/// commit and the input files with their hashes).
+/// set by its absolute path), what was written since the pin was taken (the domain, `domain/`
+/// and the root's `domain`; each total's `long_name`, the line of its attributes taken out) and
+/// in the root's metadata the record's sections that differ from checkout to checkout or from
+/// run to run ([`common::without_run_details`], the engine with its commit and the input files
+/// with their hashes).
 fn store_hash(out: &Path) -> u64 {
     let mut files = files(&out.join(RESULT_STORE));
-    files.retain(|path, _| !path.starts_with("inputs/"));
+    files.retain(|path, _| !path.starts_with("inputs/") && !path.starts_with("domain/"));
+    for (path, bytes) in files.iter_mut() {
+        if path.starts_with("totals/") && path.ends_with("/zarr.json") && path != "totals/zarr.json"
+        {
+            let text = String::from_utf8(bytes.clone()).unwrap();
+            let line = (text.lines())
+                .find(|l| l.starts_with("    \"long_name\": \""))
+                .unwrap_or_else(|| panic!("{path} has no long_name"));
+            assert!(
+                line.len() > "    \"long_name\": \"\",".len(),
+                "{path}: {line}"
+            );
+            *bytes = text.replacen(&format!("{line}\n"), "", 1).into_bytes();
+        }
+    }
     let root = files.get_mut("zarr.json").expect("the root's metadata");
     let mut doc: Value = serde_json::from_slice(&common::without_run_details(root)).unwrap();
     let record = (doc["attributes"]["voxstrata"]["provenance"].as_object_mut())
@@ -1276,6 +1539,13 @@ fn store_hash(out: &Path) -> u64 {
     for section in ["engine", "simulation"] {
         assert!(record.remove(section).is_some(), "no section {section}");
     }
+    // its key out, the others kept in their order
+    let meta = doc["attributes"]["voxstrata"].as_object_mut().unwrap();
+    assert_eq!(
+        meta.shift_remove("domain"),
+        Some(Value::Bool(true)),
+        "a run writes its domain"
+    );
     *root = serde_json::to_vec(&doc).unwrap();
     let fnv = |hash: u64, bytes: &[u8]| {
         (bytes.iter()).fold(hash, |h, &b| {
@@ -1295,8 +1565,9 @@ const MAIN_S_TREES_1000_STORE: u64 = 0x8fce_9b87_2d9f_2038;
 #[test]
 fn a_batched_run_writes_today_s_store() {
     // The shipped study of set 10 trees at 1000 um on the CPU, its field a batch of one lane:
-    // every file of its store has main's bytes, but the summary (beside the store) and the
-    // record's sections that differ from run to run or checkout to checkout.
+    // every file of its store has main's bytes, but the summary (beside the store), its domain
+    // (written since) and the record's sections that differ from run to run or checkout to
+    // checkout.
     let dir = scratch("batched-run");
     let study = common::studies::shipped_study(&dir, "trees", 1000.0, |_| {});
     let out = dir.join("out");
@@ -1306,4 +1577,46 @@ fn a_batched_run_writes_today_s_store() {
         MAIN_S_TREES_1000_STORE,
         "the store of set 10 trees at 1000 um"
     );
+    // its domain, which the hash leaves out: the voxels where its field holds a value (tissue;
+    // the trees hold no voxel), and at level 1 the OR of each block of 2 x 2 x 2
+    let (shape, domain) = read::<u8>(&out, "/domain/0");
+    let (_, ged) = read::<f32>(&out, "/fields/ged/0");
+    let inside = domain.iter().filter(|&&d| d == 1).count();
+    assert!(
+        inside > 0 && inside < domain.len(),
+        "{inside} of {} inside",
+        domain.len()
+    );
+    for (v, &d) in domain.iter().enumerate() {
+        assert_eq!(d == 1, ged[v].is_finite(), "voxel {v}");
+    }
+    let [nz, ny, nx] = [shape[0], shape[1], shape[2]].map(|n| n as usize);
+    let (coarse_shape, coarse) = read::<u8>(&out, "/domain/1");
+    let [cz, cy, cx] = [coarse_shape[0], coarse_shape[1], coarse_shape[2]].map(|n| n as usize);
+    assert_eq!([cz, cy, cx], [nz, ny, nx].map(|n| n.div_ceil(2)));
+    for z in 0..cz {
+        for y in 0..cy {
+            for x in 0..cx {
+                let mut or = 0;
+                for (k, j, i) in
+                    (0..8).map(|b| (2 * z + (b >> 2), 2 * y + (b >> 1 & 1), 2 * x + (b & 1)))
+                {
+                    if k < nz && j < ny && i < nx {
+                        or |= domain[(k * ny + j) * nx + i];
+                    }
+                }
+                assert_eq!(
+                    coarse[(z * cy + y) * cx + x],
+                    or,
+                    "level 1 voxel {x} {y} {z}"
+                );
+            }
+        }
+    }
+    // its totals' names in words, as the run means them: the trees carry a lumen
+    let long_name =
+        |name: &str| zarr_json(&out, &format!("totals/{name}"))["attributes"]["long_name"].clone();
+    assert_eq!(long_name("ged.amount.blood"), "ged in the blood");
+    assert_eq!(long_name("ged.amount.lumen"), "ged in the lumen");
+    assert_eq!(long_name("ged.outflow.V_root"), "ged out through V root");
 }

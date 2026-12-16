@@ -79,11 +79,22 @@ fn response_samples_global_field_without_changing_it() {
         assert_eq!(frame.join("cell_id.u32").exists(), i != 1);
     }
     let storage = Arc::new(FilesystemStore::new(out.join(RESULT_STORE)).unwrap());
-    let image = Array::open(storage, "/fields/lenvatinib/0").unwrap();
+    let image = Array::open(storage.clone(), "/fields/lenvatinib/0").unwrap();
     assert_eq!(image.shape(), &[3, 16, 16, 16]);
     let values: Vec<f32> = image.retrieve_array_subset(&image.subset_all()).unwrap();
     assert!(values[..4096].iter().all(|v| *v == 0. || v.is_nan()));
     assert!(values[4096..].iter().any(|v| *v > 0.));
+    // the domain: the voxels where the field holds a value, and the root says it has one
+    let root: Value =
+        serde_json::from_slice(&fs::read(out.join(RESULT_STORE).join("zarr.json")).unwrap())
+            .unwrap();
+    assert_eq!(root["attributes"]["voxstrata"]["domain"], json!(true));
+    let domain = Array::open(storage, "/domain/0").unwrap();
+    let inside: Vec<u8> = domain.retrieve_array_subset(&domain.subset_all()).unwrap();
+    assert!(inside.contains(&1));
+    for (v, &d) in inside.iter().enumerate() {
+        assert_eq!(d == 1, !values[v].is_nan(), "voxel {v}");
+    }
 }
 
 #[test]

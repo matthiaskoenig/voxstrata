@@ -161,6 +161,9 @@ It takes the [URL parameters](#url-parameters) of the other pages:
    scale over all written times. Its upper limit is the magnitude bound from the
    component ranges. Substance vectors below 0.1% of that limit are hidden to
    avoid amplifying numerical noise near equilibrium. **Off** hides the overlay.
+   While vectors are chosen they take the place of the **Lines** bar's flow: its
+   flow arrows, their opacity and its flow lines are off until **Vectors** is **Off**.
+   In a bath, whose velocity is zero everywhere, they stay off.
 
 For a store served over HTTP, paste its URL in **Result URL** and choose **Open**.
 The server must support byte ranges, including suffix requests, with HTTP 206
@@ -180,53 +183,170 @@ fluid instead. Local folder access stays in that browser session.
 
 ## The voxel viewer
 
-The viewer's pages open a `result/5` store by `?result=` (or **Open folder**) in the same shell
-as a result on a mesh: the store's images as its variables (the fields, the cells', the imaging,
-the perfusion's and the other properties, as the chips group them), its output times, a slice or
-the 3D view of the volume or the iso-surfaces, the colour ranges the store records and the
-playback below, on the voxel engine's atlas of `?budget=` MiB. A store a run still writes grows as
-it is refreshed, until the record of the run says it ended; an image the study writes at some
-output times only does not hold the others back. A panel the atlas holds only in part, drawn
-coarser, says so among the notes over the panels. The side panel is the one of a result on a
-mesh ([What it shows](#what-it-shows)): per variable its colour bar with the range modes (**Auto,
-this time**, **Auto, all times**, **Fixed**; a property, the same at every time: **Auto** and
-**Fixed**) and **log**, the `i` beside each name opening the image's description (below; the
-legend's units are the description's), the **Totals over time** of the store's `totals/` over
-their own times (the engine's are finer than the output times: the time shown marks the last of
-them at or before it; the engine's names in words, `ged in the blood`, `ged out through B root`,
-the totals of its regions in a group **Regions** of their own, `ged in the blood (periportal)`),
-and **About this run**, which opens the record of the run (below) in a dialog: too wide for the
-column. The **Probe** on the 2D slice reads the voxel under the cursor (or where a touch taps) at
-the time shown, at the finest level the store has written at that time, which it names (`level
-0`): that may be finer than the level drawn. It reads the stored bricks in the page, each once
-(64 MiB of them are kept, read by two workers of their own beside the picture's). A value is
-always of the time shown: a new time empties the row until its own value arrives, while a move of
-the cursor keeps the last value until the next. The point is said wherever it lies within the
-grid's box, "no value" where the store holds none there (a vessel's lumen), "Off the grid" beside
-the grid. In the 3D view the probe reads the point the pointer picks ([The 3D view](#the-3d-view),
-Points); in the iso mode only a surface (an iso-surface, a tube) gives one, and the probe asks to
-"Point at a surface". The other panels mark the probed point, as a mesh's do. A click pins a
-point of the grid as on a mesh ([What it shows](#what-it-shows), Pinned points): on the slice the
-point of its plane under the cursor, in the 3D view the point the click picks; a point beyond the
-grid's box is refused, "The pinned point is off the grid." Within the box every point is the
-grid's, also where the store holds no value (the probe says "no value" there). The time courses
-of the points are read from the store as the probe's values are, a brick per time and distinct
-brick of the points, none kept. Four times are read at once for all panels together, the times
-nearest the one shown first whichever panel they are of, so that every lane fills around the time
-shown before any lane's far times; the plot says "Loading 1 of 3 times" while they arrive,
-counting a time once every lane has it. A course load (the points pinned, over every variable
-shown with a time course) has a budget of 2048 chunk reads (`COURSE_READS`): all points at one
-level, the finest written at every written time whose reads (the times written, times the
-distinct bricks of the points at that level, summed over the variables) fit the budget, else the
-coarsest, which may read more; under the plot "Values from level 1" names it. Many points or
-variables, or a long run, so fall back to a coarser level. Values are "no value" (a gap in the
-line) where the store holds none, at an absent brick and at a time the image is not written at.
-A new point reads its own times alone, a store being written every point's new times; the lines
-read before stay while the level stays, and a new level reads them all again. A read which fails
-ends its course load: the lines stay as far as they came, the failure is said over the views
-("The time course of ged could not be read: ...") and the plot names no level. The cutaway, the
-Lines bar, edges and tags of a voxel store come to that shell in turn; until then the voxel page
-below has them.
+The viewer's pages open a `result/5` store by `?result=` (or **Open folder**) in the same shell as a
+result on a mesh: the store's images as its variables (the fields, the cells', the imaging, the
+perfusion's and the other properties, as the chips group them), its output times, a slice or the 3D
+view in the modes of a mesh's (the cutaway, the iso-surfaces or the volume), the colour ranges the
+store records and the playback below, on the voxel engine's atlas of `?budget=` MiB. The **cutaway**
+of a voxel store shows the faces of the box the clip keeps of its grid (the grid's box cut by the
+slice's plane, on the side the flip keeps; the whole box with the clip off), coloured by the values
+on them as the slice is: the cut face unlit, its colours those of the legend and of the 2D slice
+there, the faces of the grid's boundary lit by a light at the camera as a mesh's surface is. Where
+the store holds no value, what the voxel is decides what the cut shows (the store's tags, domain and
+`lumen_fraction` tell it): a vessel's lumen (a voxel with a lumen fraction above 0: a tree's piece,
+a lobule's vein within its outer border; or a bead's voxel) shows a neutral grey, the same on either
+theme, at the depth of the lumen's floor (where the view's ray through the cut first meets a voxel
+with a value): what lies in the lumen (a tube's cap, the vessels as lines, see-through tubes) shows
+over the grey, and what lies under its floor, in the tissue (a deeper vessel, the flow lines traced
+there), does not, so that an empty lumen (a tree hidden) reads as a lumen, not as the page or a
+window into the tissue; the pressure lines are drawn over it where the pressure has values. A voxel
+outside the field which is no lumen (past a lobule's border, a corner's vein reaching past it too,
+where the finite elements draw nothing) is nothing: the view looks on along its ray to the field's
+surface behind it and shows it there in its voxel's colour, lit as the grid's boundary is (the side
+of a lobule's prism, as the finite elements' cutaway shows it), and where the ray finds none, the
+page. Until the mask's bricks arrive, a store with vessel trees takes a voxel without a value for a
+lumen, another store for the outside. The tubes inside the box are hidden by its faces. The volume
+and the iso-surfaces are cut by the same box. A store one voxel thick along z (a 2D lobule's) is a
+2D result: its one layer, no 3D view, its points of x and y; one thick along x or y is 3D, its
+volume and iso-surfaces say that they need more than one layer, its cutaway shows it. A store a run
+still writes grows as it is refreshed, until the record of the run says it ended; an image the study
+writes at some output times only does not hold the others back. A panel the atlas holds only in
+part, drawn coarser, says so among the notes over the panels. The side panel is the one of a result
+on a mesh ([What it shows](#what-it-shows)): per variable its colour bar with the range modes
+(**Auto, this time**, **Auto, all times**, **Fixed**; a property, the same at every time: **Auto**
+and **Fixed**) and **log**, the `i` beside each name opening the image's description (below; the
+legend's units are the description's), the **Totals over time** of the store's `totals/` over their
+own times (the engine's are finer than the output times: the time shown marks the last of them at or
+before it; each named as the engine writes it, its `long_name`, `ged in the blood`, `ged out through
+B root`, `ged in the extracellular fluid` in an avascular box, the totals of its regions in a group
+**Regions** of their own, `ged in the blood (periportal)`, a long name wrapped onto a second line in
+the legend; the totals of a store written before the engine named them, without a `long_name`, are
+refused with a note in their place: run it again), and **About this run**, which opens the record of
+the run (below) in a dialog: too wide for the column. The **Probe** on the 2D slice reads the voxel
+under the cursor (or where a touch taps) at the time shown, at the finest level the store has
+written at that time, which it names (`level 0`): that may be finer than the level drawn. It reads
+the stored bricks in the page, each once (64 MiB of them are kept, read by two workers of their own
+beside the picture's). A value is always of the time shown: a new time empties the row until its own
+value arrives, while a move of the cursor keeps the last value until the next. The point is said
+wherever it lies within the grid's box, "no value" where the store holds none there (a vessel's
+lumen), "Off the grid" beside the grid. In the 3D view the probe reads the point the pointer picks
+([The 3D view](#the-3d-view), Points: in the cutaway a point of its faces); in the iso mode only a
+surface (an iso-surface, a tube) gives one, and the probe asks to "Point at a surface". The other
+panels mark the probed point, as a mesh's do. A click pins a point of the grid as on a mesh ([What
+it shows](#what-it-shows), Pinned points): on the slice the point of its plane under the cursor, in
+the 3D view the point the click picks; a point beyond the grid's box is refused, "The pinned point
+is off the grid", and in the iso mode a click on no surface, which may well be over the grid between
+its surfaces, asks for one, "Click a surface to pin a point." Within the box every point is the
+grid's, also where the store holds no value (the probe says "no value" there). The list of the
+pinned points says where each is whole, wrapping between its coordinates where the column is narrow.
+The time courses of the points are read from the store as the probe's values are, a brick per time
+and distinct brick of the points, none kept. Four times are read at once for all panels together,
+the times nearest the one shown first whichever panel they are of, so that every lane fills around
+the time shown before any lane's far times; the plot says "Loading 1 of 3 times" while they arrive,
+counting a time once every lane has it. They are read once the engine has drawn its first picture,
+so that their reads do not hold up its bricks (the totals wait until the picture is whole), and the
+lines of all panels grow together, at most ten times a second, so that the plot is drawn once for
+them all. A course load (the points pinned, over every variable shown with a time course) has a
+budget of 2048 chunk reads (`COURSE_READS`): all points at one level, the finest written at every
+written time whose reads (the times written, times the distinct bricks of the points at that level,
+summed over the variables) fit the budget, else the coarsest, which may read more; under the plot
+"Values from level 1" names it. Many points or variables, or a long run, so fall back to a coarser
+level. Values are "no value" (a gap in the line) where the store holds none, at an absent brick and
+at a time the image is not written at. A new point reads its own times alone, a store being written
+every point's new times; the lines read before stay while the level stays, and a new level reads
+them all again. A read which fails ends its course load: the lines stay as far as they came, the
+failure is said over the views ("The time course of ged could not be read: ...") and the plot names
+no level. A panel whose image is not written at the time shown (an image the study writes at some
+output times only) draws nothing of it and says so, "Not written at this time." A panel the atlas
+holds only in part also says the level it is drawn from ("Drawn from level 0 where the budget holds
+it, from coarser levels elsewhere.").
+
+The **Lines** bar of a voxel store offers **Edges** (off at first, apart from a mesh's edges): the
+borders of the voxels of the level drawn, 1 device px wide in the mesh edges' colour, on the 2D
+slice (crisp) and on the cutaway's faces (antialiased, so that they do not jump from pixel to pixel
+as the view turns); in the volume and iso views the box is disabled and says why. Every border of a
+voxel with a value has its line, those against a lumen too (on the valued side); a lumen has none.
+Where the voxels of the level the view wants are under 4 device px across on the screen (as a large
+store fitted, whose level is chosen at about a voxel a px; in the cutaway, nowhere on its faces as
+wide), there are none, and the notes over the panels say so: `Voxel edges hidden: voxels under 4 px
+at level 2.` They show zoomed in to 4 px a voxel of that level or more (where a coarser level stands
+in for one still loading, its own, wider grid). With its `pressure` the bar offers **Pressure
+lines**, the iso-lines of the store's `pressure` on the 2D slice and on the cutaway's faces at about
+twelve round values of its range (none beside a voxel the pressure has no value in: the value there
+is that voxel's neighbour's, a step at each voxel's border, not the field), white over a soft dark
+halo (their step in the legend, as a mesh's); one with the velocity's `velocity_x`, `velocity_y` and
+`velocity_z` **Flow arrows** on the slice with their opacity (**Arrows**), and **Flow lines** per
+panel (a box each, named by its variable where there are several): lines of the tissue's Darcy
+velocity traced from 16 x 16 seeds on the slice's plane, in the 2D slice and in the 3D view, both
+coloured by the speed as a mesh's arrows (magma from 0.4, red, to its light yellow: the slowest flow
+is no dark line on the dark theme). The legend of the flow gives the colour bar of the speed (log,
+from the largest speed the velocity's components allow down three decades) and the arrows' spacing
+at the view's zoom; one legend for the panels alike, one per panel named where they differ. A store
+written before the velocities were stored offers its pressure lines alone, and says so where the URL
+asks for the flow. In the 3D view a store with vessel trees offers them as a mesh does (**Vessel
+trees**, a box with its swatch each, and their opacity, **Vessels**; no whole trees: they are cut by
+the grid's box), and per panel how it draws them: as **Tubes** of their radii or as **Lines**,
+coloured **By lumen** (the lumen concentration of the panel's field, by its colour range; a piece
+without a value by its tree) or **By tree**. See-through tubes (an opacity below 1) blend their
+nearest layer over the picture, as a mesh's do. The lumen values are read and decoded by the bricks'
+workers, off the page's thread.
+
+A voxel store with tags (its image `tags/`: a bead run's `A_terminal`, `P_terminal` and
+`V_terminal`, a lobule's portal and central walls and its outer cut, named by its scene's tags,
+[Tags](methods/voxel/store.md#tags)) offers each tag in the **Lines** bar as a mesh's, a box with
+its swatch, all on at first. A tag is outlined in a mesh's outline: a line 2 CSS px wide in the
+tag's colour over a dark halo 4 CSS px wide (`tagStyles` of `src/gpu/style.ts`, the values both
+viewers read), centred on a border between two voxels of the plane, antialiased (it keeps its width
+as the view pans, at every phase of the pixels), round where borders meet, and on the grid's side,
+past which nothing is drawn, wholly inside it. Where it is drawn follows the tag's kind, which the
+store gives (`tag_kinds`). A region tag (a bead) is outlined on the border of its set, where a voxel
+carries it and its neighbour does not. A boundary tag (a lobule's walls and outer cut) is outlined
+where the finite elements draw it, on the boundary of the field: where the store's domain ends (its
+image `domain/`, the voxels the run's field covers, [Domain](methods/voxel/store.md#domain)), one of
+the two voxels in it and the other not (or past the grid's side), the tag taken from the voxel on
+its own side, as its kind says (`boundary_outside`, a vein's wall, from the voxel outside the
+domain; `boundary_inside`, the outer cut, from the voxel inside it), the outer voxel's first (a
+vein's wall is its vein's, not the outer cut's beside it); a coarse voxel inside the domain whose
+block holds some of a vein (its bits the OR of the block's) gives no wall beside empty space, where
+the border is the cut's. So the outer cut, a layer of tissue voxels one voxel thick, is one line on
+the side where the tissue ends, not two, and a portal vein cut by the lobule's border is outlined
+only where it meets the tissue, as the finite elements' walls are. The domain is the same for every
+panel, so the walls and the cut are drawn alike on every image, the `pressure` (which holds a value
+in a vein too), the `tissue_fraction` and an MRI signal (which hold one past the tissue too) as the
+fields; the viewer reads the tags' and the domain's chunks into one brick (with the lumens' bits the
+cutaway reads), so that both are always held at one level, whatever the panel draws. The colours and
+names are those of a mesh's tags (`portal_wall` the portal veins' salmon, shown as `portal wall`); a
+tag of another name takes the colour its name asks for, unless another such tag before it by name
+asks for the same, when it takes the next free one, so that a finite element and a voxel run of one
+scene outline their tags alike unless one of them has such a pair. The outlines lie on the 2D slice
+(over the voxels' edges) and on the cutaway's faces (over a lumen's grey, at the face's depth); in
+the volume and iso views the boxes are disabled and say why. Two voxels are compared at one level:
+where one is held only at a coarser level (still to come, or left out by the GPU budget), the other
+is taken at that level too, and the domain at that level (a coarse voxel in it where a voxel of its
+block is, as its values are), so that a boundary drawn from a coarse level lies where the coarse
+picture's values end; a voxel past the grid's side stays outside at every level. The outlines are
+drawn from the level the slice draws where its voxels are at least 1.25 device px across (half the
+outline's reach, its halo's half and a px, times the device px per CSS px), so that the borders a
+pixel's outline comes from lie among the 5 x 5 voxels about it. Zoomed out, the slice draws voxels
+of 0.5 to 1 px (a level coarser where a finer one is smaller), and the outlines come from the next
+level whose voxels are at least that wide: an outline there follows that level's voxels (the OR of
+their blocks), up to one of them (at most 2.5 px) off the finer border; drawing it from the slice's
+level would take a window of up to 11 x 11 voxels about each pixel, five times the reads, for every
+pixel of every panel. The tag legend under the colour legends lists the tags outlined. A store
+without tags (a run of the trees) has none in the bar; in the 3D view its filters are its vessel
+trees. Where the 3D view outlines no tag (a store without tags, its tags off, or the volume and iso
+views, which outline none), the legend lists the vessel trees shown in their stead, with their
+swatches, where the vessels drawn take their trees' colours (by tree, or a piece without a lumen
+value) and are drawn at all. The bricks' workers read the tags' chunks (`uint8` or `uint16`), the
+domain's and the lumen fraction's into one float32 brick, the voxels' mask (a voxel's tags' bits,
+whether it lies in the domain and whether it is a vessel's lumen), as they read the lumen values:
+the outlines and the cutaway read it, always the tags and the domain at one level. Its coarsest
+level ranks with the images and its finer levels below every brick the panels draw now: under the
+GPU budget the mask is drawn coarser, at worst from its coarsest level, so that the outlines and the
+lumens never vanish (the note over the panels names the tag outlines or the lumens it holds in part,
+drawn coarser, or not drawn in places where even that level is left out), and it
+never makes an image coarser but for that level's few bricks. A store whose voxels without a value
+can be no lumen (no lumen fraction above 0 and no bead, as a bath's) loads no mask for its cutaway.
 
 [The voxel viewer](viewer/voxel/index.html) (`viewer/voxel/`, its page `viewer/voxel.html`, the
 element `<voxstrata-voxel-viewer>`) shows the `result/5` stores of the voxel engine
@@ -320,13 +440,14 @@ says why beside its link.
 The layers over a panel, from the panel's menu and boxes:
 
 - **Pressure lines** on a slice: the iso-lines of `pressure` (or `pressure_bile`) at twelve values
-  inside its range, drawn over the slice, a pixel and a half wide at any zoom.
+  inside its range, drawn over the slice white over a soft dark halo (as a mesh's), of the same
+  width at any zoom.
 - **Flow**: the flow lines of the tissue's Darcy velocity (the store's `velocity_x`, `velocity_y`
   and `velocity_z`), traced on the GPU by RK4 through the bricks both ways from 16 x 16 seeds on the
   slice plane (the panel's axis and its plane, set in every view), until they leave the tissue;
-  coloured by the speed (log, `magma`). On a slice, **arrows** show the velocity's part in the
-  plane on a grid of 28 px, their length by the speed. A store written before the velocities were
-  stored turns the flow off and says so.
+  coloured by the speed (log, magma from 0.4). On a slice, **arrows** show the velocity's part in
+  the plane on a grid of 28 px, their length by the speed. A store written before the velocities
+  were stored turns the flow off and says so.
 - **Cut** in a volume or iso view: what lies before the panel's plane along its axis is cut away,
   so the inside shows; the panel's slider moves the plane.
 
@@ -402,6 +523,10 @@ the [reference runs](#the-reference-runs) of set 10: `bile-200um` at 200 um and 
 
 The iso values changed (best of 3, 200 ms) take 80 ms at 200 um and 79 ms at 100 um, two iso
 panels clipped at mid-height: the clip leaves few enough bricks for the finest level at 200 um.
+Four panels in the cutaway turning (`view=3d&mode=cutaway`, the faces of the box below the plane
+at mid-height and the tubes among them; bound 16 ms a frame, its warm-up's 90th percentile 60 ms)
+take 7.8 to 8.5 ms a frame at 200 and at 100 um on an RTX 4090 (2026-12-15, the median of three
+runs 8.1 ms at 200 um and 8.4 ms at 100 um), their warm-up 7 to 9 ms.
 The gate logs the range requests of each new time (a brick each, and a shard's index the first
 time it is read): the 2D scene's new time 120 s reads some 350 of either run.
 
@@ -578,10 +703,10 @@ store's `result.zarr` without a server.
   the high end (`log over 3 decades`). The sample is the image's coarsest level at the last time
   written, so the same whatever time the session opened at; a store being written takes it again
   at its newest time.
-- **The session**: looping, the edges and each variable's colormap, range mode and scale (log or
-  linear, once switched) stay as they were set when another store opens or another live run
-  starts (a fixed range starts again from the new store's first frame: its values were those of
-  the other store's).
+- **The session**: looping, the edges (a mesh's and a voxel store's apart) and each variable's
+  colormap, range mode and scale (log or linear, once switched) stay as they were set when another
+  store opens or another live run starts (a fixed range starts again from the new store's first
+  frame: its values were those of the other store's).
 - **Lines**: the edges of the mesh (on at first) and the outlines of the edge tags (the portal
   and central veins of a lobule), each a toggle; with a perfusion, the **Pressure lines** and the
   **Flow arrows**, and the **Arrows opacity** beside them
@@ -749,8 +874,8 @@ instead of the part below. A 2D result has no switch.
   Shift and drag pans, the wheel or a pinch zooms, a double click or a double tap resets the view;
   on the focused canvas the arrows turn, Shift and the arrows pan, + and - zoom, and Home or 0
   reset. The panels share one camera: turning one turns all. The default view, from above and the
-  side, fits the part the clip keeps to the panel, a thin slab too; **Fit view** of the toolbar
-  resets it.
+  side, fits the part the clip keeps to the panel, a thin slab too, with a margin of 4 % of the
+  panel on each side, so that nothing touches its edge; **Fit view** of the toolbar resets it.
 - **The cut face** shows the field inside exactly as the 2D slice does (the P1 values of a field
   interpolated on the plane, a cell value flat over the cut of its tetrahedron), unlit, so that its
   colours are those of the legend. The boundary surface is lit by a light at the camera, so that
@@ -1003,9 +1128,8 @@ The viewer's pages (`viewer/app/`, `viewer/app3d/` and `viewer/vessels/`) take:
   (without the parameter the page's default: the slice, but on the pages of the 3D example and of
   the vessel tree example and on the live page's slabs, which open in the 3D view). Choosing the
   view updates it.
-- `?mode=cutaway`, `?mode=iso` or `?mode=volume`: the mode of the 3D view; a mode it does not know
-  is shown as the cutaway, with a note. A voxel store offers the iso-surfaces and the volume, and
-  shows the volume, with a note, for the cutaway and for a mode it does not know.
+- `?mode=cutaway`, `?mode=iso` or `?mode=volume`: the mode of the 3D view, of a mesh and of a
+  voxel store alike; a mode it does not know is shown as the cutaway, with a note.
 - `?iso=1.5,2.7,off;101,off,102.1`: the levels of the iso-surfaces, the panels' in their order
   (`;` between them), three each (`,` between them): a value in the variable's units, `off`, or
   nothing for the default, of the colour range; nothing at all while every level is the default.
@@ -1029,11 +1153,20 @@ The viewer's pages (`viewer/app/`, `viewer/app3d/` and `viewer/vessels/`) take:
 - `?vectors=velocity` or `?vectors=flux.<field>` selects the voxel
   [vector overlay](#open-a-voxel-result-and-show-vectors) for all panels. Without it
   the overlay is off. Choosing **Vectors** updates the URL.
-- `?plines=1` and `?arrows=1`: the pressure lines and the flow arrows of a perfusion on, in the
-  2D and the 3D view ([Pressure lines and flow arrows](#pressure-lines-and-flow-arrows)), `0` or
-  none off; switching them updates it (`0` once switched off, so that a page whose viewer has them
-  on keeps them off). `?aop=0.5`: the opacity of the arrows, 0 to 1 (1 without it). A result
-  without a perfusion ignores them.
+- `?plines=1` and `?arrows=1`: the pressure lines and the flow arrows of a perfusion on, in the 2D
+  and the 3D view ([Pressure lines and flow arrows](#pressure-lines-and-flow-arrows); a voxel
+  store's on the 2D slice and the cutaway's faces, its arrows on the slice), `0` or none off;
+  switching them updates it (`0` once switched off, so that a page whose viewer has them on keeps
+  them off). `?aop=0.5`: the opacity of the arrows, 0 to 1 (1 without it). A result without a
+  perfusion ignores them (a voxel store says so).
+- `?flines=1;0;1`, `?vstyle=tubes;tubes;lines` and `?vcolour=lumen;tree`: per panel of a voxel
+  store, in the panels' order (`;` between them, an empty entry for the default): its flow lines
+  (`1` on, `0` off), how it draws its vessel trees (`tubes` or `lines`) and what colours them
+  (`lumen` or `tree`); without them no flow lines, tubes by the lumen. Choosing them writes every
+  panel's value, the default too (as `?plines=0`, so that a page whose viewer has them keeps the
+  choice on a reload). A panel keeps its values when its variable is switched in place, a panel
+  removed or moved takes its own with it, and a variable added again is a new panel. A value none
+  of those is shown as the default, with a note.
 - `?time=960`: the time shown, in s of the result: the output time nearest it (the earlier of two
   as near), a time before the first or after the last the run's first or last; without it, or
   with one which is no number, the first. A store still written shows its last written time until
@@ -1042,8 +1175,9 @@ The viewer's pages (`viewer/app/`, `viewer/app3d/` and `viewer/vessels/`) take:
   chosen with the toggle of this documentation, else the system's.
 
 A value of `?view=`, `?mode=`, `?cam=`, `?clip=`, `?side=`, `?iso=`, `?trees=`, `?vop=`,
-`?wtrees=`, `?plines=`, `?arrows=` or `?aop=` which the viewer does not know is said in a note
-over the panels and shown as the default; the URL then says what is shown.
+`?wtrees=`, `?plines=`, `?arrows=`, `?aop=`, `?flines=`, `?vstyle=` or `?vcolour=` which the
+viewer does not know is said in a note over the panels and shown as the default; the URL then says
+what is shown.
 
 A store which cannot be opened is reported with the reason, beside a field for another URL; one
 opened from that field opens as one of `?result=` (without the view of the page's example) and goes
@@ -1073,35 +1207,37 @@ chunks load beside it). A page embeds it as the viewer's page does:
 ```
 
 Its attributes (and properties of the same names) are `result` and `slide`, URLs relative to the
-page, `budget`, the atlas of a voxel store in MiB (as `?budget=` takes it), `vars`, the
-variables shown (as `?vars=` takes them), `pins`, the pinned points (as `?pins=` takes them),
-`slice`, the slice of a 3D result (as `?slice=` takes it), `time`, the time shown (as `?time=`
-takes it), `view`, `mode`, `cam`, `clip`, `side` and `iso`, the 3D view, `plines`,
-`arrows` and `aop`, the perfusion drawn (as the parameters of the same names take them), and
+page, `budget`, the atlas of a voxel store in MiB (as `?budget=` takes it), `vars`, the variables
+shown (as `?vars=` takes them), `pins`, the pinned points (as `?pins=` takes them), `slice`, the
+slice of a 3D result (as `?slice=` takes it), `time`, the time shown (as `?time=` takes it), `view`,
+`mode`, `cam`, `clip`, `side` and `iso`, the 3D view, `plines`, `arrows` and `aop`, the perfusion
+drawn, `trees`, `vop` and `wtrees`, the vessel trees, `flines`, `vstyle` and `vcolour`, a voxel
+store's flow lines and vessels per panel (as the parameters of the same names take them), and
 `theme`; `live="<url>"`, the folder of the lobule demo's bundle, puts it in live mode, with
 `workers`, the kernel workers at first. It fires `open`, with the URL in `detail[0]`, when a store
 is opened from its own form, `vars`, with the variables in `detail[0]`, when the user changes them
-(and once at first when `vars` names variables the store does not have), `pins`, with the points
-in `detail[0]` as `pins` takes them (empty: none), when the user pins or removes one (and once at
-first when points of `pins` are dropped), `slice`, with the slice in `detail[0]`, when the user
-moves it (and once at first when `slice` was beyond the mesh or no slice), and `time`, with the
-time in `detail[0]` as `time` takes it, when the user moves the time or pauses (and once at first
-when `time` was no output time: the one shown, or empty for none), and `view`, `mode`, `cam`,
-`clip`, `side`, `iso`, `plines`, `arrows` and `aop`, each with its value in `detail[0]` as its
-attribute takes it, when the user chooses the view, the mode, the clip or its side, moves the
-camera (`cam` empty: the default view), sets an iso level (`iso` also when the mode opening again
-sets levels to the default), switches the pressure lines or the flow arrows or sets the arrows'
-opacity; `cam` and `iso` empty also when another store opens (unless the page gives them with
-it); and once at first for a value it does not know (the one shown). Points, slices, times and
-views the page sets are shown without one.
-The element holds the viewer in an open shadow root: the page's styles do not reach it and its
-styles do not leave it, but for the colours, which it reads from the public tokens of sbmlsim-web
-(`--sbmlsim-bg`, `--sbmlsim-fg`, `--sbmlsim-accent` and the others of `viewer/src/theme.css`), so
-that a page which themes those themes the viewer too. It follows the page's `color-scheme`. It fills
-the height its page gives it; narrower than 720 px (its own width) it stacks the toolbar, the mesh,
-the slice bar of a 3D result, the time bar and the legend with the probe, and needs the height they
-take, so that a page leaves its height free there, as the viewer's page does. All panels of a viewer
-draw with one WebGPU device, which the viewers of a page share.
+(and once at first when `vars` names variables the store does not have), `pins`, with the points in
+`detail[0]` as `pins` takes them (empty: none), when the user pins or removes one (and once at first
+when points of `pins` are dropped), `slice`, with the slice in `detail[0]`, when the user moves it
+(and once at first when `slice` was beyond the mesh or no slice), and `time`, with the time in
+`detail[0]` as `time` takes it, when the user moves the time or pauses (and once at first when
+`time` was no output time: the one shown, or empty for none), and `view`, `mode`, `cam`, `clip`,
+`side`, `iso`, `plines`, `arrows`, `aop`, `trees`, `vop`, `wtrees`, `flines`, `vstyle` and
+`vcolour`, each with its value in `detail[0]` as its attribute takes it, when the user chooses the
+view, the mode, the clip or its side, moves the camera (`cam` empty: the default view), sets an iso
+level (`iso` also when the mode opening again sets levels to the default), switches the pressure
+lines or the flow arrows or sets the arrows' opacity, chooses the vessel trees or their opacity, or
+a voxel panel's flow lines or vessels; `cam` and `iso` empty also when another store opens (unless
+the page gives them with it); and once at first for a value it does not know (the one shown).
+Points, slices, times and views the page sets are shown without one. The element holds the viewer in
+an open shadow root: the page's styles do not reach it and its styles do not leave it, but for the
+colours, which it reads from the public tokens of sbmlsim-web (`--sbmlsim-bg`, `--sbmlsim-fg`,
+`--sbmlsim-accent` and the others of `viewer/src/theme.css`), so that a page which themes those
+themes the viewer too. It follows the page's `color-scheme`. It fills the height its page gives it;
+narrower than 720 px (its own width) it stacks the toolbar, the mesh, the slice bar of a 3D result,
+the time bar and the legend with the probe, and needs the height they take, so that a page leaves
+its height free there, as the viewer's page does. All panels of a viewer draw with one WebGPU
+device, which the viewers of a page share.
 
 ## Slides
 

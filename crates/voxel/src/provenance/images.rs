@@ -5,7 +5,7 @@
 //! the study ([`field_info`]), a cell state's from the SBML file and the study's `cells`
 //! ([`cell_state_info`]), the MRI's and the CT's from the agents as the observation resolved them
 //! ([`mri_info`], [`ct_info`]), a property's from the perfusion and the bile
-//! ([`property_info`]).
+//! ([`property_info`]), the tags' from the run's geometry ([`tags_info`]).
 //!
 //! A value the study's file gives has the source [`the_study`]; a value the study leaves to its
 //! contract has [`contract_default`], saying what it is the default of ([`StudyKeys`] tells
@@ -872,12 +872,12 @@ fn bile_parameters(bile: &Bile, keys: &StudyKeys) -> Vec<Parameter> {
 /// The description of the property `name` of the run `run` (its study's perfusion and bile):
 /// `pressure` and `pressure_bile` (the Darcy solves), `velocity_x`, `_y`, `_z` and
 /// `velocity_bile_x`, `_y`, `_z` (their definition), `lumen_fraction` and `tissue_fraction` (how
-/// the vessel pieces or the lobules are rasterized, nothing with beads), `held_tag` (the beads or
-/// a lobule's veins) and a lobule's `zonation`.
+/// the vessel pieces or the lobules are rasterized, nothing with beads) and a lobule's
+/// `zonation`; the image `tags/` has its own ([`tags_info`]).
 ///
 /// Errors: [`VoxelError::Store`] for a name of no property of a run's store, a property of the
-/// bile of a study without the bile, `held_tag` of the trees, `zonation` of a voxels scene, and a
-/// study without perfusion.
+/// bile of a study without the bile, `zonation` of a voxels scene, and a study without
+/// perfusion.
 pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelError> {
     let refused =
         |why: &str| VoxelError::Store(format!("the property '{name}' has no description: {why}"));
@@ -907,9 +907,10 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
                  subdivision, tested against the lobules' level set: the tissue \
                  fraction is the share of the samples in the tissue (off the \
                  veins, inside the outer border and, in 3D, below the slab's \
-                 height), a multiple of 1/64, the lumen fraction the rest. Each \
-                 coarse level is the plain mean of its block \
-                 (docs/methods/voxel/geometry.md)."
+                 height), the lumen fraction the share in a vein within the \
+                 outer border (and, in 3D, at or below the slab's height), 0 \
+                 beyond it, each a multiple of 1/64. Each coarse level is the \
+                 plain mean of its block (docs/methods/voxel/geometry.md)."
             }
         };
         ImageInfo {
@@ -1000,11 +1001,11 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
     let carried = match geometry {
         Geometry::Avascular => String::new(),
         Geometry::Beads => {
-            "held at the pressures of the beads at the terminals of A, P and V (held_tag)"
+            "held at the pressures of the beads at the terminals of A, P and V (the image tags/)"
                 .to_string()
         }
         Geometry::Lobules => {
-            "held at the pressures of the portal and the central veins (held_tag), \
+            "held at the pressures of the portal and the central veins (the image tags/), \
              each face from a free voxel to a vein's wall of the conductance \
              over the distance from the voxel's centre to the wall"
                 .to_string()
@@ -1097,58 +1098,27 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
                      and V and, where the set has it, the bile ducts of B."
                 }
                 Geometry::Lobules => {
-                    "The share of each voxel outside the tissue: in the lumen \
-                     of a vein, or past the lobules' outer border."
+                    "The share of each voxel the lumen of a vein fills within \
+                     the lobules' outer border (in 3D at or below the slab's \
+                     height), 0 beyond it (outside the lobules, also where a \
+                     corner's vein reaches past the border)."
                 }
             }
             .into(),
         ),
         "tissue_fraction" => fraction(
             "Tissue fraction",
-            "The share of each voxel the tissue fills, 1 less its lumen fraction.".into(),
+            match geometry {
+                Geometry::Lobules => {
+                    "The share of each voxel the tissue fills. With its lumen fraction, a \
+                     vein's within the lobules' outer border, it makes the voxel's share \
+                     within the lobules; the rest lies beyond the border (outside the \
+                     lobules) or above the slab."
+                }
+                _ => "The share of each voxel the tissue fills, 1 less its lumen fraction.",
+            }
+            .into(),
         ),
-        "held_tag" if beads => ImageInfo {
-            long_name: "Bead".into(),
-            units: String::new(),
-            kind: ImageKind::Property,
-            description: "The bead each voxel lies in: 0 none, 1 arterial, 2 portal, 3 venous, \
-                          the tags of the group's attribute tags (A_terminal, P_terminal, \
-                          V_terminal) in their order. A coarse level is the plain mean of its \
-                          block."
-                .into(),
-            derivation: Derivation {
-                method: "Each terminal of the trees A, P and V is a bead of the radius \
-                         max(bead_um, the lumen radius of its vessel): every voxel whose centre \
-                         lies within it holds the pressure of its tree's tag (A_terminal, \
-                         P_terminal, V_terminal), a voxel in several beads the one whose surface \
-                         is farthest from its centre (docs/methods/voxel/perfusion.md)."
-                    .into(),
-                inputs: Vec::new(),
-                parameters: Vec::new(),
-                level: None,
-            },
-        },
-        "held_tag" if geometry == Geometry::Lobules => ImageInfo {
-            long_name: "Vein".into(),
-            units: String::new(),
-            kind: ImageKind::Property,
-            description: "The vein each voxel's centre lies in: 0 none, 1 a portal vein, 2 a \
-                          central vein, the tags of the group's attribute tags (the scene's \
-                          corner.tag and centre.tag) in their order. A held voxel keeps its \
-                          wall's pressure and its inflow's concentration. A coarse level is the \
-                          plain mean of its block."
-                .into(),
-            derivation: Derivation {
-                method: "A voxel is held where the signed distance from its centre to the \
-                         nearest vessel wall of the lobules is below 0, by the kind of that \
-                         vessel; in 3D the centre's height taken within the slab \
-                         (docs/methods/voxel/geometry.md)."
-                    .into(),
-                inputs: Vec::new(),
-                parameters: Vec::new(),
-                level: None,
-            },
-        },
         "zonation" if geometry == Geometry::Lobules => ImageInfo {
             long_name: "Zonation".into(),
             units: String::new(),
@@ -1172,4 +1142,85 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
         _ => return Err(refused("no property of a run's store is named so")),
     };
     Ok(info)
+}
+
+/// The description of the image `domain/` of a run: the voxels its field covers, a voxel of
+/// tissue held by no bead or vein, where every field of the blood holds a value.
+pub fn domain_info() -> ImageInfo {
+    ImageInfo {
+        long_name: "Domain".into(),
+        units: String::new(),
+        kind: ImageKind::Domain,
+        description: "The voxels the run's field covers: 1 in a voxel of tissue held by no bead \
+                      or vein, where the fields of the blood hold a value, 0 elsewhere. A \
+                      coarse voxel is 1 where a voxel of its block is, as a coarse field's mean \
+                      holds a value where a voxel of its block does."
+            .into(),
+        derivation: Derivation {
+            method: "A voxel is in the domain where its tissue fraction is above 0 and no bead \
+                     or vein holds it (docs/methods/voxel/store.md, \"Domain\")."
+                .into(),
+            inputs: Vec::new(),
+            parameters: Vec::new(),
+            level: None,
+        },
+    }
+}
+
+/// The description of the image `tags/` of a run of the geometry of `run` whose tags are `tags`
+/// (the root's `tags`, bit `k` the tag `tags[k]`): the beads' (`A_terminal`, `P_terminal`,
+/// `V_terminal`), or a lobule's portal walls, central walls and outer cut (the scene's
+/// `corner.tag`, `centre.tag` and `outer_tag`).
+///
+/// Errors: [`VoxelError::Store`] for the trees and an avascular box, whose runs have no tags.
+pub fn tags_info(run: &RunContext, tags: &[String]) -> Result<ImageInfo, VoxelError> {
+    let named = tags.join(", ");
+    let (long_name, what, method) = match run.geometry {
+        Geometry::Trees | Geometry::Avascular => {
+            return Err(VoxelError::Store(format!(
+                "the image tags has no description: a run of the trees or of an avascular box \
+                 has no tags, given [{named}]"
+            )));
+        }
+        Geometry::Beads => (
+            "Beads",
+            format!(
+                "The bead each voxel lies in, a bit per tag of the root's attribute tags \
+                 ({named}): bit 0 an arterial, bit 1 a portal, bit 2 a venous bead."
+            ),
+            "Each terminal of the trees A, P and V is a bead of the radius max(bead_um, the \
+             lumen radius of its vessel): every voxel whose centre lies within it holds the \
+             pressure of its tree's tag and carries its bit, a voxel in several beads the bit of \
+             the one whose surface is farthest from its centre \
+             (docs/methods/voxel/perfusion.md).",
+        ),
+        Geometry::Lobules => (
+            "Walls and outer cut",
+            format!(
+                "The vein each voxel's centre lies in and the lobules' outer cut, a bit per tag \
+                 of the root's attribute tags ({named}): bit 0 a portal vein, bit 1 a central \
+                 vein (a held voxel, which keeps its wall's pressure and its inflow's \
+                 concentration), bit 2 a voxel with tissue and no vein on the outer cut, where \
+                 the tissue of the lobules is cut off."
+            ),
+            "A voxel is held where the signed distance from its centre to the nearest vessel \
+             wall of the lobules is below 0, by the kind of that vessel; in 3D the centre's \
+             height taken within the slab. A free voxel (some tissue, held by no vein) is on \
+             the outer cut where a face of it borders a voxel of no tissue held by no vein or \
+             the grid's side, along x and y and in 3D along z too \
+             (docs/methods/voxel/geometry.md).",
+        ),
+    };
+    Ok(ImageInfo {
+        long_name: long_name.into(),
+        units: String::new(),
+        kind: ImageKind::Tags,
+        description: format!("{what} A coarse voxel is the OR of its block's bits."),
+        derivation: Derivation {
+            method: method.into(),
+            inputs: Vec::new(),
+            parameters: Vec::new(),
+            level: None,
+        },
+    })
 }

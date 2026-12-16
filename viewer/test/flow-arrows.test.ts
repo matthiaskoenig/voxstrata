@@ -2,7 +2,7 @@
 // constants of the length and the grid. Their state in the URL: flow-view.test.ts.
 import { describe, expect, test } from 'vitest'
 import { arrowScale } from '../src/flow/reference-speed'
-import { arrowLegend, flowLegends, voxelFlowLegend } from '../src/ui/flow-arrows'
+import { arrowLegend, flowLegends, voxelFlowLegend, voxelFlowLegends } from '../src/ui/flow-arrows'
 
 describe('the legend of the flow arrows', () => {
   test('its_ticks_are_0_a_tenth_of_the_reference_speed_and_at_least_it_on_the_log_scale', () => {
@@ -52,6 +52,19 @@ describe('the legend of the flow of a voxel store', () => {
     }
   })
 
+  test('the_vectors_legend_marks_its_ends_as_the_lines_bar_s_does', () => {
+    // a velocity chosen in Vectors: its colour clamped at both ends, as the Lines bar's flow of
+    // the same velocity says it; a flux: hidden below its scale, its low end unmarked
+    const velocity = { range: [0.0481, 48.1] as [number, number], lines: false, arrows: true }
+    const lines = voxelFlowLegend(velocity).ticks.map((t) => t.text)
+    const vectors = voxelFlowLegend({ ...velocity, label: 'Fluid velocity', units: 'um/s' })
+    expect(vectors.ticks.map((t) => t.text)).toEqual(lines)
+    expect(lines).toEqual(['≤\u00a00.0481', '1.52', '≥\u00a048.1'])
+    const flux = voxelFlowLegend({ ...velocity, label: 'ged flux', units: 'mM um/s' })
+    expect(flux.ticks.map((t) => t.text)).toEqual(['0.0481', '1.52', '≥\u00a048.1'])
+    expect(flux.notes).toContain('Vectors below the scale are hidden.')
+  })
+
   test('the_arrows_scale_is_their_spacing_and_their_length_by_the_speed_log', () => {
     const legend = voxelFlowLegend({ range: [0.01, 10], lines: true, arrows: true, spacing: 20 })
     expect(legend.title).toBe('Flow lines and arrows')
@@ -94,6 +107,36 @@ describe('the legends of the perfusion of the panels', () => {
       { key: 'all', lines: 50, arrows: undefined, panel: undefined },
     ])
     expect(flowLegends(undefined, [{ key: 'S', arrows: undefined }], label)).toEqual([])
+  })
+
+  test('a_voxel_store_s_one_for_the_panels_alike_else_one_per_panel_named', () => {
+    const flow = { range: [0.01, 10] as [number, number], lines: true, arrows: true, spacing: 80 }
+    expect(
+      voxelFlowLegends(
+        250,
+        [
+          { key: 'S', flow },
+          { key: 'P', flow: { ...flow } },
+        ],
+        label,
+      ),
+    ).toEqual([{ key: 'all', lines: 250, arrows: undefined, panel: undefined, voxel: flow }])
+    const lines = { ...flow, arrows: false, spacing: undefined }
+    expect(
+      voxelFlowLegends(
+        250,
+        [
+          { key: 'S', flow },
+          { key: 'P', flow: undefined },
+          { key: 'Q', flow: lines },
+        ],
+        label,
+      ),
+    ).toEqual([
+      { key: 'S', lines: 250, arrows: undefined, panel: 'panel S', voxel: flow },
+      { key: 'Q', lines: undefined, arrows: undefined, panel: 'panel Q', voxel: lines },
+    ])
+    expect(voxelFlowLegends(undefined, [{ key: 'S', flow: undefined }], label)).toEqual([])
   })
 
   test('one_per_panel_named_where_their_arrows_differ', () => {

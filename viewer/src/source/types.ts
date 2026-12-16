@@ -138,7 +138,11 @@ export interface Property {
 /** A total of the run over the output times (`totals/<name>`). */
 export interface Total {
   name: string
-  /** Display name where the physical phase differs from the stored key. */
+  /**
+   * The total in words as its writer names it (a voxel store's `long_name`: `ged in the
+   * extracellular fluid` for the key `ged.amount.blood` of an avascular box); undefined where the
+   * writer names none (a result on a mesh), the name then put in words (`totalLabel`).
+   */
   label?: string
   units: string
   description: string
