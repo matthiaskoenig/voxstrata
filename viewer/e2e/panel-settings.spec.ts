@@ -186,10 +186,15 @@ test.describe('the settings of a panel', () => {
   test('each panel outlines its own tags', async ({ page }) => {
     await open(page, `&slice=${SLICE}`)
     const popover = await settings(page, 0)
+    // by name, the second panel's walls among them: the tags chosen stay over a page's own
     await popover.getByRole('checkbox', { name: 'central wall' }).uncheck()
-    await expect.poll(() => param(page, 'tags'), { timeout: 10_000 }).toBe('portal_wall;')
+    await expect
+      .poll(() => param(page, 'tags'), { timeout: 10_000 })
+      .toBe('portal_wall;central_wall,portal_wall')
     await popover.getByRole('checkbox', { name: 'portal wall' }).uncheck()
-    await expect.poll(() => param(page, 'tags'), { timeout: 10_000 }).toBe('none;')
+    await expect
+      .poll(() => param(page, 'tags'), { timeout: 10_000 })
+      .toBe('none;central_wall,portal_wall')
     // the other panel keeps its own
     await page.keyboard.press('Escape')
     const other = await settings(page, 1)

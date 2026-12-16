@@ -656,6 +656,8 @@ test('a_phase_image_keeps_its_flux_overlay_in_step_and_reports_zero_velocity', a
   expect(new URL(page.url()).searchParams.get('vectors')).toBe('velocity')
   await vectors.selectOption('')
   await expect(page.getByText('Fluid velocity is zero', { exact: false })).toHaveCount(0)
+  // off has a word of its own, so that a page whose viewer draws vectors keeps them off
+  expect(new URL(page.url()).searchParams.get('vectors')).toBe('off')
   // the bath's velocity is zero everywhere: the Lines bar's flow stays off, saying why
   await expect(flowArrows).toBeDisabled()
   await expect(page.locator('label', { has: flowArrows })).toHaveAttribute(

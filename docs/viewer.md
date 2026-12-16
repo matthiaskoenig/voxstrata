@@ -1116,8 +1116,9 @@ The viewer's pages (`viewer/app/`, `viewer/app3d/`, `viewer/vessels/` and `viewe
   trees shown when it names none the result has). A result without vessel trees ignores them.
 - `?vectors=velocity` or `?vectors=flux.<field>` selects the voxel
   [vector overlay](#open-a-voxel-result-and-show-vectors), each panel's
-  (`?vectors=velocity;`: the first panel's only). Without it the overlay is off. Choosing
-  **Vectors** updates the URL.
+  (`?vectors=velocity;`: the first panel's only). Without it, or with `?vectors=off`, the overlay
+  is off. Choosing **Vectors** updates the URL (`off` once switched off, so that a page whose
+  viewer draws vectors keeps them off).
 - `?plines=1` and `?arrows=1`: the pressure lines and the flow arrows of a perfusion on, in the 2D
   and the 3D view ([Pressure lines and flow arrows](#pressure-lines-and-flow-arrows); a voxel
   store's on the 2D slice and the cutaway's faces, its arrows on the slice), `0` or none off,
@@ -1131,9 +1132,10 @@ The viewer's pages (`viewer/app/`, `viewer/app3d/`, `viewer/vessels/` and `viewe
   (`1` on, `0` off), how it draws its vessel trees (`tubes`, `lines`, or `off` for none; a mesh
   draws them as tubes or not at all, `lines` being a voxel store's) and what colours them (`lumen`
   or `tree`). Each takes a value per panel the same way: `?tags=wall;none` outlines the walls in
-  the first panel and nothing in the second. A tag the result has not leaves the panel's as they
-  are, with a note; a style the result does not draw, or any other value it does not know, is
-  shown as the default, with a note.
+  the first panel and nothing in the second. Switching them updates it, the tags by name (so that
+  a page whose viewer outlines its own keeps the ones chosen). A tag the result has not leaves
+  the panel's as they are, with a note; a style the result does not draw, or any other value it
+  does not know, is shown as the default, with a note.
 - `?time=960`: the time shown, in s of the result: the output time nearest it (the earlier of two
   as near), a time before the first or after the last the run's first or last; without it, or
   with one which is no number, the first. A store still written shows its last written time until
@@ -1165,7 +1167,9 @@ grammar. A value without a semicolon is every panel's (`?view=3d`: every panel i
 With semicolons it is one value per panel, in the panels' order, an empty entry for the default
 (`?view=3d;2d;`, `?tags=wall;none`, `?flines=1;;1`). The URL holds one value while the panels
 agree and the panels' own once they differ, so that an existing link keeps its meaning. More
-entries than panels are left out, with a note; fewer, and the rest are the default.
+entries than panels are left out, with a note; fewer, and the rest are the default. What the user
+chooses is written as itself, the default included (`0`, `off`, the tags by name), so that a
+reload shows it and not the value the page's own element gives.
 
 A panel keeps its settings when its variable is switched in place, a panel removed or moved takes
 its own with it, and a variable added again is a new panel with the defaults.

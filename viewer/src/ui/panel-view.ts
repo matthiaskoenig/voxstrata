@@ -42,13 +42,16 @@ export const NO_TAGS = 'none'
 /**
  * The tags a panel outlines, of the result's `names` in their order: `wall,outer`, `none` for
  * none, an empty entry for `shown` (a mesh's walls, a voxel store's every tag). A name the result
- * has not is the default, said.
+ * has not is the default, said. The tags chosen are written by name, the default set as itself,
+ * so that they stay over the `tags` attribute of a page whose viewer has its own.
  */
 export function tagsParam(
   names: readonly string[],
   shown: readonly string[],
 ): PanelParam<readonly string[]> {
   const fallback = names.filter((name) => shown.includes(name))
+  /** None outlined; a result without tags holds nothing of them in the URL. */
+  const none = names.length > 0 ? NO_TAGS : ''
   return {
     what: 'The tags outlined',
     fallback,
@@ -63,10 +66,7 @@ export function tagsParam(
     },
     write(value) {
       const kept = names.filter((name) => value.includes(name))
-      if (kept.length === fallback.length && kept.every((name) => fallback.includes(name))) {
-        return ''
-      }
-      return kept.length === 0 ? NO_TAGS : kept.join(',')
+      return kept.length === 0 ? none : kept.join(',')
     },
     noteOf(text) {
       const given = text
@@ -85,17 +85,29 @@ export function tagsParam(
   }
 }
 
+/** The word of `vectors=` for a panel which draws none (an empty entry is the default). */
+export const NO_VECTORS = 'off'
+
 /**
  * A panel's vectors (voxel-flow.ts `vectorLayers`), by the key of the layer drawn: an empty entry
- * is none. A key the store has not is none, said.
+ * is none, `off` as well. A key the store has not is none, said. None is written `off`, so that a
+ * page whose viewer draws vectors (the `vectors` attribute of the docs' examples) keeps them off
+ * on a reload once the user switched them off, as a switch's `0` does.
  */
 export function vectorsParam(keys: readonly string[]): PanelParam<string> {
-  return enumParam<string>({
+  const param = enumParam<string>({
     values: keys,
     fallback: '',
     fallbackName: 'none',
     what: "A panel's vectors",
   })
+  /** None drawn; a result without vector layers holds nothing of them in the URL. */
+  const none = keys.length > 0 ? NO_VECTORS : ''
+  return {
+    ...param,
+    read: (text) => (text === NO_VECTORS ? '' : param.read(text)),
+    write: (key) => (key === '' ? none : key),
+  }
 }
 
 /** The names of the parameters of the panels' own settings in the page's URL. */

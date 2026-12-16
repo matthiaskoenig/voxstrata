@@ -4,6 +4,7 @@ import { describe, expect, test } from 'vitest'
 import { nextTick, reactive, ref } from 'vue'
 import {
   NO_TAGS,
+  NO_VECTORS,
   PANEL_MODE,
   PANEL_VIEW,
   tagsParam,
@@ -135,7 +136,7 @@ describe('the parameters of a panel', () => {
     )
   })
 
-  test('the_tags_of_a_panel_by_name_none_for_none_empty_for_the_default', () => {
+  test('the_tags_of_a_panel_by_name_none_for_none_the_default_as_itself', () => {
     const param = tagsParam(TAGS, SHOWN)
     expect(param.fallback).toEqual(['wall'])
     expect(param.read(NO_TAGS)).toEqual([])
@@ -150,11 +151,12 @@ describe('the parameters of a panel', () => {
       'The result has no tags nose, ear (it has wall, outer, bead): the tags of the panel are ' +
         'left as they are.',
     )
-    // the default is written empty, so that it round trips through an empty entry
-    expect(param.write(['wall'])).toBe('')
+    // written by name, the default set as itself, so that it stays over a page's own attribute
+    expect(param.write(['wall'])).toBe('wall')
     expect(param.write([])).toBe(NO_TAGS)
     expect(param.write(['bead', 'wall'])).toBe('wall,bead')
     expect(param.read(param.write(['bead', 'outer']))).toEqual(['outer', 'bead'])
+    expect(param.read(param.write(param.fallback))).toEqual(param.fallback)
   })
 
   test('the_vectors_of_a_panel_are_a_layer_s_key_empty_for_none', () => {
@@ -165,7 +167,10 @@ describe('the parameters of a panel', () => {
     expect(param.noteOf('flux.nope')).toBe(
       "A panel's vectors flux.nope is none of velocity, flux.ged: none is shown.",
     )
-    expect(param.write('')).toBe('')
+    // none has a word of its own, so that it stays over a page's own attribute
+    expect(param.write('')).toBe(NO_VECTORS)
+    expect(param.read(NO_VECTORS)).toBe('')
+    expect(param.write('velocity')).toBe('velocity')
   })
 })
 
@@ -245,6 +250,16 @@ describe("the panels' settings in the URL", () => {
     await nextTick()
     expect(settings.view.common()).toBe('2d')
     expect(reported.length).toBe(before)
+  })
+
+  test('a_value_chosen_back_to_the_default_is_written_not_left_out', () => {
+    // a page whose element has `tags="outer"` and `vectors="velocity"`: the tags of the default
+    // and no vectors at all are written, so that a reload shows them, not the page's own
+    const { settings, reported } = made({ tags: 'outer', vectors: 'velocity' })
+    settings.tags.setAll([...SHOWN])
+    expect(reported.at(-1)).toEqual(['tags', 'wall'])
+    settings.vectors.setAll('')
+    expect(reported.at(-1)).toEqual(['vectors', NO_VECTORS])
   })
 
   test('a_style_the_store_cannot_draw_falls_back_and_the_url_says_what_is_shown', () => {

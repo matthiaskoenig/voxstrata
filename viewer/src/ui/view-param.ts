@@ -108,9 +108,9 @@ export interface PanelParam<T> {
   /** The value of entry `text` (trimmed and not empty); undefined: none the view takes. */
   read(text: string): T | undefined
   /**
-   * A panel's value as the URL holds it. A value chosen back to the default is written as
-   * itself (`0`, `tubes`), so that it stays over a page's own attribute; only a value with no
-   * word of its own (the tags a panel outlines by default) is written empty.
+   * A panel's value as the URL holds it. A value chosen back to the default is written as itself
+   * (`0`, `tubes`, the tags by name, `off` for no vectors), so that it stays over a page's own
+   * attribute; only what the result has nothing of is written empty.
    */
   write(value: T): string
   /** What an entry the view does not take is said of. */
