@@ -898,8 +898,8 @@ surface). The clip cuts the iso-surfaces as it cuts the boundary; there is no cu
   range's own fields) and follow it: under the default range, of all times, they stay put while
   the time moves or plays; under **Auto, this time** they move with the time. A value entered
   stays at that value in units whatever the range or the time; a field emptied turns its level
-  off. When the mode opens again, the default levels are set anew, but those entered or emptied
-  stay, in the view or in the link it opened from. A colour range of no width (a variable uniform
+  off. When the mode opens again, the default levels are those of the colour range then, and
+  those entered or emptied stay as they were, in the view or in the link it opened from. A colour range of no width (a variable uniform
   at every time, or at the time shown under the range of this time) gives no default levels, and
   the note over the panels says so: "S is uniform at all times (0.500 mM): it has no default iso
   levels." (while a store is still written, or a run computed: "S is uniform at the 2 times
