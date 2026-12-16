@@ -68,9 +68,20 @@ export function tagsParam(
       }
       return kept.length === 0 ? NO_TAGS : kept.join(',')
     },
-    noteOf: (text) =>
-      `The result has no tag ${text.split(',').join(', ')} ` +
-      `(it has ${names.join(', ')}): the tags of the panel are left as they are.`,
+    noteOf(text) {
+      const given = text
+        .split(',')
+        .map((part) => part.trim())
+        .filter(Boolean)
+      const missing = given.filter((name) => !names.includes(name))
+      const has = names.length > 0 ? `it has ${names.join(', ')}` : 'it has none'
+      const left = 'the tags of the panel are left as they are.'
+      if (missing.length === 0) return `The tags ${text} are none the result has: ${left}`
+      return (
+        `The result has no tag${missing.length > 1 ? 's' : ''} ${missing.join(', ')} ` +
+        `(${has}): ${left}`
+      )
+    },
   }
 }
 

@@ -130,6 +130,10 @@ describe('the parameters of a panel', () => {
       'The result has no tag nose (it has wall, outer, bead): the tags of the panel are left ' +
         'as they are.',
     )
+    expect(param.noteOf('wall,nose,ear')).toBe(
+      'The result has no tags nose, ear (it has wall, outer, bead): the tags of the panel are ' +
+        'left as they are.',
+    )
     // the default is written empty, so that it round trips through an empty entry
     expect(param.write(['wall'])).toBe('')
     expect(param.write([])).toBe(NO_TAGS)

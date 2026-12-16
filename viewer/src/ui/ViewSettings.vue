@@ -68,7 +68,13 @@ const indeterminate = (on: boolean | undefined) => on === undefined
     <div v-if="offer.views" class="control control-view">
       <span class="label">View</span>
       <div class="view-row">
-        <div class="views" role="radiogroup" :aria-label="named('View')">
+        <div
+          class="views"
+          role="radiogroup"
+          :aria-label="named('View')"
+          :class="{ mixed: value.view === undefined }"
+          :title="value.view === undefined ? 'The panels show different views' : undefined"
+        >
           <button
             type="button"
             role="radio"
@@ -331,6 +337,11 @@ const indeterminate = (on: boolean | undefined) => on === undefined
   border-color: var(--_accent);
   background: color-mix(in srgb, var(--_accent) 12%, var(--_bg-card));
   color: var(--_accent);
+}
+
+/* the panels differ: neither segment is the view, and the pair says so softly */
+.views.mixed .segment {
+  border-style: dashed;
 }
 
 /* the focus ring over the neighbours it overlaps */

@@ -2095,7 +2095,7 @@ const tagLegend = computed(() => {
               panelLabel(p.key)
             }}</span>
             <PanelSettings
-              :label="labelOf(p.key)"
+              :label="panelLabel(p.key)"
               :offer="panelOffer"
               :value="valueOf(p.key)"
               :off="offOf(p.key)"
@@ -2151,7 +2151,7 @@ const tagLegend = computed(() => {
               panelLabel(p.key)
             }}</span>
             <PanelSettings
-              :label="labelOf(p.key)"
+              :label="panelLabel(p.key)"
               :offer="panelOffer"
               :value="valueOf(p.key)"
               :off="offOf(p.key)"

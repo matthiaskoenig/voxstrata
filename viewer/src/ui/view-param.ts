@@ -107,7 +107,11 @@ export interface PanelParam<T> {
   fallback: T
   /** The value of entry `text` (trimmed and not empty); undefined: none the view takes. */
   read(text: string): T | undefined
-  /** A panel's value as the URL holds it; empty where it is the default. */
+  /**
+   * A panel's value as the URL holds it. A value chosen back to the default is written as
+   * itself (`0`, `tubes`), so that it stays over a page's own attribute; only a value with no
+   * word of its own (the tags a panel outlines by default) is written empty.
+   */
   write(value: T): string
   /** What an entry the view does not take is said of. */
   noteOf(text: string): string
@@ -140,8 +144,8 @@ export function enumParam<T extends string>(options: {
 }
 
 /**
- * A per-panel switch of `what` (`The pressure lines`): `1` on, `0` off, an empty entry `on`;
- * another value the default, said. Off is written `0`, as a viewer's switch is.
+ * A per-panel switch of `what` (`The pressure lines`): `1` on, `0` off, an empty entry `on` where
+ * `on`, else off; another value the same, said. Off is written `0`, as a viewer's switch is.
  */
 export function panelSwitch(what: string, on: boolean): PanelParam<'0' | '1'> {
   return enumParam<'0' | '1'>({

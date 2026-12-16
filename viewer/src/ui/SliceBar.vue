@@ -168,7 +168,13 @@ function onKey(event: KeyboardEvent): void {
   <div class="slice-bar" role="group" aria-label="Slice">
     <div class="row" :class="`view-${shown3d ? '3d' : '2d'}`">
       <div class="view-controls">
-        <div class="views" role="radiogroup" aria-label="View">
+        <div
+          class="views"
+          role="radiogroup"
+          aria-label="View"
+          :class="{ mixed: view === undefined }"
+          :title="view === undefined ? 'The panels show different views' : undefined"
+        >
           <button
             type="button"
             role="radio"
@@ -355,6 +361,11 @@ function onKey(event: KeyboardEvent): void {
   border-color: var(--_accent);
   background: color-mix(in srgb, var(--_accent) 12%, var(--_bg-card));
   color: var(--_accent);
+}
+
+/* the panels differ: neither segment is the view, and the pair says so softly */
+.views.mixed .segment {
+  border-style: dashed;
 }
 
 /* the focus ring over the neighbours it overlaps */
