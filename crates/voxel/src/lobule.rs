@@ -89,6 +89,11 @@ pub struct LobuleVoxels {
     /// Whether each voxel lies on the outer cut (see the module): a free voxel with a face
     /// beside the grid's side or beside a voxel of no tissue held by no vein.
     pub outer_cut: Vec<bool>,
+    /// Whether each voxel's centre lies within the lobules' outer border (the border's signed
+    /// distance above 0, [`lobules::Lobules::border_distance`]) and, in 3D, at or below `H`: a
+    /// voxel there that is no tissue is a vein's lumen, one beyond it is outside the lobules (a
+    /// corner's vein reaching past the border, the space about them).
+    pub within: Vec<bool>,
 }
 
 /// The geometry of the lobules of a scene of either dimension.
@@ -119,6 +124,17 @@ impl Geometry {
         match self {
             Geometry::Flat(_) => p,
             Geometry::Slab { height, .. } => [p[0], p[1], p[2].clamp(0.0, *height)],
+        }
+    }
+
+    /// Whether `p` lies within the lobules' outer border ([`Lobules::border_distance`] above 0)
+    /// and, in 3D, at or below `H`.
+    fn within_border(&self, p: [f64; 3]) -> bool {
+        match self {
+            Geometry::Flat(lobules) => lobules.border_distance([p[0], p[1]]) > 0.0,
+            Geometry::Slab { lobules, height } => {
+                p[2] <= *height && lobules.border_distance(p) > 0.0
+            }
         }
     }
 
@@ -273,14 +289,16 @@ impl LobuleVoxels {
         let mut tissue = vec![0u8; n];
         let mut held_tag = vec![0u8; n];
         let mut zonation = vec![0f32; n];
+        let mut within = vec![false; n];
         (
             tissue.par_chunks_mut(layer),
             held_tag.par_chunks_mut(layer),
             zonation.par_chunks_mut(layer),
+            within.par_chunks_mut(layer),
         )
             .into_par_iter()
             .enumerate()
-            .for_each(|(k, (tissue, held, zonation))| {
+            .for_each(|(k, (tissue, held, zonation, within))| {
                 for m in 0..layer {
                     let ijk = grid.ijk(m + layer * k);
                     let centre = grid.centre_um(ijk);
@@ -288,6 +306,7 @@ impl LobuleVoxels {
                     let (d, vessel) = geometry.vessel(centre);
                     held[m] = tag_of(d, vessel);
                     zonation[m] = geometry.position(centre) as f32;
+                    within[m] = geometry.within_border(centre);
                 }
             });
         let fractions = Fractions::from_tissue_samples(&tissue);
@@ -318,6 +337,7 @@ impl LobuleVoxels {
             wall_faces,
             zonation,
             outer_cut,
+            within,
         })
     }
 }

@@ -874,6 +874,38 @@ fn a_lobule_store_has_its_walls_and_outer_cut_as_tags() {
     // The hexagon's border of six sides of 300 um less the portal veins at its corners: a voxel
     // of 10 um per step along the longer axis of each side, some 130 of them.
     assert!((100..200).contains(&cut), "{cut} voxels of the outer cut");
+    // Its lumen fraction is what is no tissue within the outer border (the veins' share there),
+    // none beyond it: the corners' veins past the border and the space about the lobules hold no
+    // lumen, so a viewer draws no lumen outside the lobules (the finite elements draw nothing
+    // there).
+    let (_, lumen) = zarr_level(&out, "properties/lumen_fraction/0");
+    let lobules = Lobules::new(&spec).unwrap();
+    let mut beyond = 0;
+    for v in 0..grid.len() {
+        let c = grid.centre_um(grid.ijk(v));
+        let inside = lobules.border_distance([c[0], c[1]]) > 0.0;
+        assert_eq!(inside, voxels.within[v], "voxel {:?}", grid.ijk(v));
+        let expected = if inside { 1.0 - tissue[v] } else { 0.0 };
+        assert!(
+            (lumen[v] - expected).abs() < 1e-6,
+            "voxel {:?}: {}",
+            grid.ijk(v),
+            lumen[v]
+        );
+        if voxels.held_tag[v] != 0 {
+            if inside {
+                assert!(
+                    lumen[v] > 0.0,
+                    "a vein within the border, {:?}",
+                    grid.ijk(v)
+                );
+            } else {
+                beyond += 1;
+            }
+        }
+    }
+    // the corners' portal veins reach past the hexagon: some of their voxels lie beyond it
+    assert!(beyond > 0, "no vein voxel beyond the border");
     // A lobule has no vessel trees: its totals have no amount in a lumen, which would read 0.
     let totals = json(&store.join("totals/zarr.json"));
     let names = totals["attributes"]["names"].as_array().unwrap();

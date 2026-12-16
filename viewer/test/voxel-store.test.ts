@@ -105,7 +105,7 @@ const TAGGED: VoxelFixture = {
   },
   // the voxels the field covers: those of x 70 to 127
   domain: { inside: (x) => x >= 70 && x < 128, levels: 2 },
-  // vessel trees, whose lumen the lumen fraction is
+  // vessel trees
   vessels: {
     start: [0, 0, 0],
     end: [100, 0, 0],
@@ -448,22 +448,24 @@ describe('voxel store', () => {
     if (!(first instanceof Float32Array) || !(second instanceof Float32Array)) {
       throw new Error('no data')
     }
-    // a vein's voxel outside the domain: its tag, and a lumen
-    expect(first[at(3, 4, 5)]).toBe(1 | MASK_LUMEN)
+    // a wall's voxel outside the domain without a lumen fraction (a lobule's vein past its
+    // border, which the engine gives none): its tag, no lumen
+    expect(first[at(3, 4, 5)]).toBe(1)
     expect(first[at(4, 4, 5)]).toBe(0)
     // a vessel's lumen by its lumen fraction
     expect(first[at(10, 0, 0)]).toBe(MASK_LUMEN)
     expect(first[at(12, 0, 0)]).toBe(0)
-    // without vessel trees (a lobule's store) the lumen fraction is all that is not tissue, the
-    // space past its border too: no vessel's lumen
-    const treeless: VoxelFixture = { ...TAGGED }
-    delete treeless.vessels
-    await fixtureVoxel(join(dir, 'treeless.zarr'), treeless)
-    const lobule = await openVoxelStore(`${server.url}treeless.zarr`)
-    const plainBrick = await lobule.chunk(MASK_IMAGE, 0, null, [0, 0, 0])
-    if (!(plainBrick instanceof Float32Array)) throw new Error('no data')
-    expect(plainBrick[at(10, 0, 0)]).toBe(0)
-    expect(plainBrick[at(3, 4, 5)]).toBe(1 | MASK_LUMEN)
+    // a region's voxel outside the domain (a bead) is a lumen, its fraction or not
+    const beads: VoxelFixture = {
+      ...TAGGED,
+      ...(TAGGED.tags ? { tags: { ...TAGGED.tags, kinds: ['region', 'region'] } } : {}),
+    }
+    await fixtureVoxel(join(dir, 'beads.zarr'), beads)
+    const bead = await (
+      await openVoxelStore(`${server.url}beads.zarr`)
+    ).chunk(MASK_IMAGE, 0, null, [0, 0, 0])
+    if (!(bead instanceof Float32Array)) throw new Error('no data')
+    expect(bead[at(3, 4, 5)]).toBe(1 | MASK_LUMEN)
     // both tags inside the domain: no lumen
     expect(second[at(100, 10, 2)]).toBe(3 | MASK_DOMAIN)
     expect(second[at(101, 10, 2)]).toBe(MASK_DOMAIN)
@@ -473,7 +475,7 @@ describe('voxel store', () => {
     // level 1: the OR of each block, its lumen fraction the block's mean
     const coarse = await store.chunk(MASK_IMAGE, 1, null, [0, 0, 0])
     if (!(coarse instanceof Float32Array)) throw new Error('no data')
-    expect(coarse[at(1, 2, 2)]).toBe(1 | MASK_LUMEN)
+    expect(coarse[at(1, 2, 2)]).toBe(1)
     expect(coarse[at(5, 0, 0)]).toBe(MASK_LUMEN)
     expect(coarse[at(50, 5, 1)]).toBe(3 | MASK_DOMAIN)
     expect(coarse[at(34, 5, 1)]).toBe(0)

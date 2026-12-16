@@ -1244,24 +1244,25 @@ written.
 
 The properties of a run: `pressure`, the steady pressure of the tissue (Pa, NaN in a voxel that
 holds no tissue or is closed off); `lumen_fraction` and `tissue_fraction`, the share of each voxel
-the vessels' lumen and the tissue fill; for lobules `zonation`, a voxel's position from 0 on the
-portal walls to 1 at the central vein (NaN in a voxel without a cell: no tissue, or held by a vein),
-the map of the cells' tables. Each coarse level of these is the plain mean. A 2D lobule's store is
-one voxel thick at every level; a lobule's has no `vessels`. In the beads mode and for lobules the
-store has the image `tags/` and the root its `tags`: the held boundary each voxel lies in, bit `k -
-1` for the `k`-th (the beads' `A_terminal`, `P_terminal`, `V_terminal`; a lobule's portal walls and
-central walls, its scene's `corner.tag` and `centre.tag`), and for lobules the outer cut, the
-scene's `outer_tag` (a voxel with tissue held by no vein whose face borders a voxel of no tissue
-held by no vein or the grid's side; in 2D along x and y only, in 3D the slab's bottom and top too).
-A coarse voxel is the OR of its block, so a tag of a voxel shows at every level.
-Avascular results include `velocity_x`, `velocity_y` and `velocity_z` in um/s.
-In a bath they are zero. A channel writes the superficial Darcy velocity and
-`pressure` in Pa at voxel centres. The optional time-dependent `flux.<id>.<axis>` images contain the signed
-components of total substance flux density through tissue. For example,
-`"voxel": {"fluxes":["lenvatinib"]}` requests all three components. With
-`voxel.images`, schedule the three components at the same times and levels.
-[Open the result in the viewer](viewer.md#open-a-voxel-result-and-show-vectors) to
-overlay the vectors on a field or cell fraction.
+the vessels' lumen and the tissue fill (a lobule's lumen what is no tissue within its outer border,
+its veins' share, and 0 beyond it, outside the lobules, where a corner's vein reaches past the
+border too); for lobules `zonation`, a voxel's position from 0 on the portal walls to 1 at the
+central vein (NaN in a voxel without a cell: no tissue, or held by a vein), the map of the cells'
+tables. Each coarse level of these is the plain mean. A 2D lobule's store is one voxel thick at
+every level; a lobule's has no `vessels`. In the beads mode and for lobules the store has the image
+`tags/` and the root its `tags`: the held boundary each voxel lies in, bit `k - 1` for the `k`-th
+(the beads' `A_terminal`, `P_terminal`, `V_terminal`; a lobule's portal walls and central walls, its
+scene's `corner.tag` and `centre.tag`), and for lobules the outer cut, the scene's `outer_tag` (a
+voxel with tissue held by no vein whose face borders a voxel of no tissue held by no vein or the
+grid's side; in 2D along x and y only, in 3D the slab's bottom and top too). A coarse voxel is the
+OR of its block, so a tag of a voxel shows at every level. Avascular results include `velocity_x`,
+`velocity_y` and `velocity_z` in um/s. In a bath they are zero. A channel writes the superficial
+Darcy velocity and `pressure` in Pa at voxel centres. The optional time-dependent `flux.<id>.<axis>`
+images contain the signed components of total substance flux density through tissue. For example,
+`"voxel": {"fluxes":["lenvatinib"]}` requests all three components. With `voxel.images`, schedule
+the three components at the same times and levels. [Open the result in the
+viewer](viewer.md#open-a-voxel-result-and-show-vectors) to overlay the vectors on a field or cell
+fraction.
 
 For perfused tissue, `velocity_x`, `velocity_y` and `velocity_z`, the tissue's Darcy velocity along
 each axis at the voxel's centre (um/s, positive along the axis: the mean of the flows through the

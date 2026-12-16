@@ -87,11 +87,11 @@ export interface VoxelMeta {
    */
   domain?: VoxelImage
   /**
-   * The voxels' mask, where the store has its tags, its domain or, with vessel trees, the property
-   * `lumen_fraction` (`MASK_IMAGE` by `imageOf`, a property's levels): a brick of it holds per voxel the bits of
-   * its tags (`MASK_TAGS`), whether it lies in the domain (`MASK_DOMAIN`) and whether it is a
-   * vessel's lumen (`MASK_LUMEN`), read together from the three images, so that the outlines and
-   * the cutaway find them at one level in one brick of the atlas.
+   * The voxels' mask, where the store has its tags, its domain or the property `lumen_fraction`
+   * (`MASK_IMAGE` by `imageOf`, a property's levels): a brick of it holds per voxel the bits of its
+   * tags (`MASK_TAGS`), whether it lies in the domain (`MASK_DOMAIN`) and whether it is a vessel's
+   * lumen (`MASK_LUMEN`), read together from the three images, so that the outlines and the
+   * cutaway find them at one level in one brick of the atlas.
    */
   mask?: VoxelImage
   /**
@@ -281,10 +281,10 @@ export const MASK_TAGS = 0xffff
 export const MASK_DOMAIN = 1 << 16
 
 /**
- * The bit of a voxel's mask set where it is a vessel's lumen: in a store with vessel trees its
- * `lumen_fraction` above 0, or a voxel outside the domain held by a tag (a lobule's vein, a bead),
- * not the inside of a boundary. A lobule's lumen fraction is all it is not tissue, past its border
- * too: not a vessel's.
+ * The bit of a voxel's mask set where it is a vessel's lumen: its `lumen_fraction` above 0 (the
+ * trees' pieces; a lobule's veins within its outer border, the engine writing none beyond it), or
+ * a voxel outside the domain carrying a region tag (a bead). A lobule's vein past its border is
+ * outside the lobules, no lumen, as the finite elements draw nothing there.
  */
 export const MASK_LUMEN = 1 << 17
 
