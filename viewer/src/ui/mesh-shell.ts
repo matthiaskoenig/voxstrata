@@ -45,8 +45,8 @@ export interface MeshShellInputs {
   written: Ref<number>
   /** The root attributes, as of the last refresh. */
   meta: () => ResultMeta
-  /** What the panels show besides their values (`z:150`, `3d:z:150:below`), as they report it. */
-  scene: Ref<string>
+  /** What the panel of `key` shows besides its values (`z:150`, `3d:z:150:below`). */
+  scene: (key: string) => string
   /** The probe's point (a 3D point in 3D), um. */
   hoverPoint: Ref<Point | undefined>
   /** The pinned points. */
@@ -61,8 +61,10 @@ export interface MeshShellInputs {
   panelKeys: () => readonly string[]
   /** The mesh's opacity: lowered once a slide is under it, which shows through. */
   opacity: Ref<number>
-  /** The 3D view of a 3D result is shown. */
-  is3d: Readonly<Ref<boolean>>
+  /** Some panel of a 3D result shows the 3D view: its boundary surface is found. */
+  any3d: Readonly<Ref<boolean>>
+  /** The panel of `key` shows the 3D view. */
+  is3d: (key: string) => boolean
 }
 
 /** The mesh's opacity once a slide is under it: the slide shows through. */
@@ -75,7 +77,7 @@ export function useMeshShell(source: MeshSource, shared: ShellState, inputs: Mes
   const cellIndex = cellIndexOfTriangles(mesh.element, source.cellElement)
   const box = dimension === 3 ? source.box : undefined
   const { plane, clip, side } = shared
-  const { is3d } = inputs
+  const { any3d, is3d } = inputs
 
   // the default view of the 3D view: of the part of the mesh the clip keeps
   /** The boundary surface of the mesh (shared with the renderers), once found for the 3D view. */
@@ -102,7 +104,7 @@ export function useMeshShell(source: MeshSource, shared: ShellState, inputs: Mes
   /** Ends the wait for the surface when the 3D view is left before it is found. */
   let surfaceWanted: AbortController | undefined
   watch(
-    is3d,
+    any3d,
     (on) => {
       surfaceWanted?.abort()
       surfaceWanted = undefined
@@ -271,7 +273,7 @@ export function useMeshShell(source: MeshSource, shared: ShellState, inputs: Mes
   // (the legend's key of them: that of the renderers, arrows.ts)
   const pressureLines = pressureLinesOf(source.flow)
   const flow3d = dimension === 3 ? source.flow : undefined
-  const hasArrows = computed(() => is3d.value && flow3d?.velocity !== undefined)
+  const hasArrows = (key: string) => is3d(key) && flow3d?.velocity !== undefined
   /** What each panel of the 3D view draws of the arrows (MeshView3d's `arrows`), by panel. */
   const arrowsShown = ref<Record<string, ArrowsShown | undefined>>({})
   /** What each panel of the 2D view draws of the perfusion (MeshView's `flowKey`), by panel. */
@@ -283,33 +285,20 @@ export function useMeshShell(source: MeshSource, shared: ShellState, inputs: Mes
    */
   function arrowsOf(key: string, on: boolean): ArrowsOfPanel | undefined {
     if (!on) return undefined
-    if (!is3d.value) {
+    if (!is3d(key)) {
       const drawn = flowKeys.value[key]
       if (!drawn) return undefined
       const where = drawn.slice ? 'slice' : 'plane'
       const scale = drawn.scale && { ...drawn.scale, vmax: drawn.vmax, spacing: drawn.spacing }
       return { scale, where }
     }
-    if (!hasArrows.value) return undefined
+    if (!hasArrows(key)) return undefined
     const shown = arrowsShown.value[key]
     if (shown?.scale && shown.count > 0 && shown.layout) {
       return { scale: shown.scale, where: shown.layout }
     }
     return shown?.vmax === 0 && shown.layout ? { scale: undefined, where: shown.layout } : undefined
   }
-
-  // the tags: in the store's order; a 3D result's slice outlines the tags of the facets (the walls)
-  const tagNames = inputs
-    .meta()
-    .tags.map((tag) => tag.name)
-    .filter((name) =>
-      dimension === 3 ? mesh.facets.some((tag) => tag.name === name) : hasTag(mesh, name),
-    )
-  // the outlines of the walls (the tags of the edges) are on at first, the areas off
-  const tags = ref(mesh.facets.map((tag) => tag.name))
-  /** The colour of a tag of the mesh, as CSS: that of its outline (style.ts `tagColour`). */
-  const meshTagNames = tagNamesOf(mesh)
-  const swatch = (name: string) => `rgb(${tagColour(name, meshTagNames).join(' ')})`
 
   onBeforeUnmount(() => {
     surfaceWanted?.abort()
@@ -343,9 +332,30 @@ export function useMeshShell(source: MeshSource, shared: ShellState, inputs: Mes
     arrowsShown,
     flowKeys,
     arrowsOf,
-    tagNames,
-    tags,
-    swatch,
+  }
+}
+
+/**
+ * The tags of a result on a mesh: those outlined, in the store's order (a 3D result's slice
+ * outlines the tags of the facets, the walls), those outlined at first (the walls, the areas off),
+ * and the colour of each as CSS (that of its outline, style.ts `tagColour`).
+ */
+export function meshTags(source: MeshSource): {
+  names: string[]
+  shown: string[]
+  swatch: (name: string) => string
+} {
+  const mesh = source.mesh
+  const names = source.meta.tags
+    .map((tag) => tag.name)
+    .filter((name) =>
+      mesh.dimension === 3 ? mesh.facets.some((tag) => tag.name === name) : hasTag(mesh, name),
+    )
+  const all = tagNamesOf(mesh)
+  return {
+    names,
+    shown: mesh.facets.map((tag) => tag.name),
+    swatch: (name) => `rgb(${tagColour(name, all).join(' ')})`,
   }
 }
 

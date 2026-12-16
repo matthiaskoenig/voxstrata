@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["numpy>=2", "zarr>=3.1,<4"]
+# dependencies = ["matplotlib>=3.9", "numpy>=2", "zarr>=3.1,<4"]
 # ///
 """Select global vessel-tree snapshots at the cellular output times for viewing.
 
@@ -72,7 +72,7 @@ def report(global_store, response, output):
     output.mkdir(parents=True)
     store = output / "result.zarr"
     root = zarr.open_group(store, mode="w", attributes=dict(source.attrs))
-    for key in ("inputs", "properties", "totals"):
+    for key in ("domain", "inputs", "properties", "totals"):
         if (global_store / key).is_dir():
             shutil.copytree(global_store / key, store / key)
     select_field(root, source, indices)

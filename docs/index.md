@@ -32,21 +32,22 @@ On CPUs, on GPUs and in the browser.</p>
 </div>
 
 <figure class="vx-live">
-  <voxstrata-viewer result="viewer/voxel/bile-set1000-500um/result.zarr" budget="128"
+  <voxstrata-viewer result="viewer/voxel/example/result.zarr" budget="128"
     view="3d" mode="volume" vars="cells.ged" pins="30000,40000,10000;70000,62000,10000"
     autoplay="1">
     <p class="vx-live__fallback">The live viewer did not load here: it needs a browser with
     WebGPU and the viewer's build, which the published site carries.
-    <a href="viewer/voxel/index.html">Open the voxel viewer</a>.</p>
+    <a href="viewer/voxel/index.html">Open the voxel example</a>.</p>
   </voxstrata-viewer>
-  <figcaption><strong>Live:</strong> gadoxetate, an MRI contrast agent, perfused for 30 minutes
+  <figcaption><strong>Live:</strong> gadoxetate, an MRI contrast agent, perfused for ten minutes
   through a block of liver of 100 x 100 x 20 mm by the arterial (red), portal (violet) and venous
-  (blue) trees of vessel set 1000 (3,003 terminals; the study <code>vessels_10_ged_trees_bile</code>
-  on these trees), on 1.6 million voxels of 500 um: the colour is
-  the agent the hepatocytes have taken up, and the plot on the right its time course at the two
-  pinned points. The voxel engine ran it on one GPU in 1 min 26 s; your browser streams its store
-  and draws it with WebGPU. Drag to turn, scroll to zoom, play or scrub the time, click to pin
-  another point. <a href="viewer/#the-runs-on-the-site">About this run</a></figcaption>
+  (blue) trees of vessel set 10 (11 terminals a tree; the study
+  <code>vessels_10_ged_trees_bile</code> on these trees), on 200,000 voxels of 1000 um: the colour
+  is the agent the hepatocytes have taken up, and the plot on the right its time course at the two
+  pinned points. The site's build runs it on two threads of a CI runner at each deploy; your
+  browser streams its store and draws it with WebGPU. Drag to turn, scroll to zoom, play or scrub
+  the time, click to pin another point.
+  <a href="viewer/#the-run-on-the-site">About this run</a></figcaption>
 </figure>
 
 <script type="module" src="viewer/voxel/viewer/voxstrata-viewer-element.js"></script>

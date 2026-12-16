@@ -37,8 +37,8 @@ export interface VoxelPanelContext {
   scales: Record<string, Scale>
   /** The sample of the values of variable `key` (its coarsest bricks), once they arrived. */
   sample(key: string): ValueSample | undefined
-  /** The slice shown (`z:40`, or in 3D `3d:z:40:below`): what a canvas reports it drew. */
-  slice: Ref<string>
+  /** What the panel of `key` shows (`z:40`, or in 3D `3d:z:40:below`): what its canvas drew. */
+  slice: (key: string) => string
   /** Whether the bricks panel `p` wants of time `t` have arrived, at the level it plays at. */
   ready(p: PanelModel, t: number): boolean
   /** The probe's point (on the slice's plane in a 3D store), um; none without a pointer. */
@@ -196,7 +196,7 @@ function panelState(key: string, ctx: VoxelPanelContext) {
     return (
       drawn.value === voxelDrawnKey(key, t.value) &&
       drawnRange.value === `${String(r[0])},${String(r[1])}` &&
-      drawnSlice.value === ctx.slice.value &&
+      drawnSlice.value === ctx.slice(key) &&
       drawnScale.value === scaleOf(r, log.value)
     )
   })

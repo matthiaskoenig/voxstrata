@@ -8,8 +8,8 @@
     field's concentration in the blood at every output time, with cells the concentration of each
     species state the cells store, with MRI and CT their images, the vessel pieces with their flows
     and the fields' lumen concentrations (none for a lobule), and the totals at every curve time,
-    the regions' among them (`crates/voxel/src/store/`). The voxel viewer reads the pyramids, a flat
-    store of a 2D lobule in its slice view ([Viewer](../../viewer.md#the-voxel-viewer)). The
+    the regions' among them (`crates/voxel/src/store/`). The viewer reads the pyramids, a flat store
+    of a 2D lobule as a 2D result ([Viewer](../../viewer.md#voxel-results)). The
     contract itself, key by key, is on the page [Contracts](../../contracts.md#result5).
 
 A voxel run writes `<out>/result.zarr` and `<out>/summary.json`. One field at one time is large
@@ -421,16 +421,16 @@ selection, level 1 at every output time and level 0 at 0, 600, 1200 and 1800 s: 
 
 ## Reading the pyramids
 
-The voxel viewer ([Viewer](../../viewer.md#the-voxel-viewer), `viewer/voxel/`) reads a store this
-way. It opens a store as it opens an OME-Zarr slide and reads chunks as bricks. Per frame it
+The viewer ([Viewer](../../viewer.md#voxel-results), its voxel engine `viewer/voxel/`) reads a
+store this way. It opens a store as it opens an OME-Zarr slide and reads chunks as bricks. Per frame it
 picks for each visible region the level whose voxel projects to about one screen pixel, requests
 the missing bricks nearest first and draws with the best bricks already loaded (the coarsest
 level the time holds is loaded first, so a frame never waits): zooming into a region of the
 liver loads finer bricks of that region, as zooming into a slide loads finer tiles. A level the
 time does not hold (`voxel.images` writes the image there from a coarser level) is never
 requested, and at a time that holds no level of an image the image is not drawn: the viewer
-says it is not written at that time. The viewer of `result/4` refuses a `result/5` store and names
-the voxel viewer's page for it.
+says it is not written at that time. The same viewer opens a `result/4` store and a `result/5`
+store alike, telling them by the store's root `zarr.json`.
 
 ## References
 

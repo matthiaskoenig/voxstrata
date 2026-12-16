@@ -1014,7 +1014,7 @@ figures of `docs/methods/voxel/*.svg`) for drawn figures, and the HTML of
 (`:lucide-play:`, `pymdownx.emoji`).
 
 The overview embeds the viewer live: `<voxstrata-viewer>` of the viewer's element-only module
-(`viewer/src/embed.ts`, built as `voxstrata-viewer-element.js`) from the voxel viewer's folder of
-the site, on the run `bile-set1000-500um` the docs workflow puts there, with `autoplay="1"`. A
+(`viewer/src/embed.ts`, built as `voxstrata-viewer-element.js`) from the voxel example's folder of
+the site, on the run the docs workflow makes there (`example/result.zarr`), with `autoplay="1"`. A
 local build of the docs without the viewer's pages shows its fallback instead; to see it, put a
 viewer build and that store where `scripts/viewer/bundle.sh` puts them (`site/viewer/voxel/`).

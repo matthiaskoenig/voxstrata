@@ -72,6 +72,7 @@ nav = [
   { "Results" = [
     { "Overview" = "results/index.md" },
     { "Applications" = [
+      { "A tumor lit up by gadoxetate on set 100" = "results/2026-12-16-showcase-set100.md" },
       { "Vessel-tree HCC and lenvatinib" = "results/hcc-tree.md" },
       { "Daily PK and a 50 µm tumor" = "results/hcc-pk-tree.md" },
     ] },

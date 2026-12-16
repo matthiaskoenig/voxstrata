@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The voxel viewer's example study: the bile study of the voxel engine at 1000 um, its first 600 s.
+"""The voxel example's study: the bile study of the voxel engine at 1000 um, its first 600 s.
 
 Usage: python3 scripts/examples/voxel_example_study.py <out dir>
 
@@ -10,7 +10,7 @@ output every 10 s, the images' times cut there, the MRI and the images at most a
 coarser of the two), and the paths of the mesh and the cell model absolute, so that the files may
 lie anywhere. Then `voxstrata run <out dir>/voxel.study.json --device cpu --threads 2` makes about
 30 MB of store in about 50 s on a CI runner. The job example of .github/workflows/docs.yml (the
-voxel viewer's page) and the job showcase of .github/workflows/release.yml run it.
+voxel example's page) and the job showcase of .github/workflows/release.yml run it.
 """
 
 import json

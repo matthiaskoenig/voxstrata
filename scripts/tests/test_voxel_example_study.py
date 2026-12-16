@@ -1,4 +1,4 @@
-"""Tests of scripts/examples/voxel_example_study.py, the voxel viewer's example study.
+"""Tests of scripts/examples/voxel_example_study.py, the voxel example's study.
 
 Run: uvx pytest -q scripts/tests/test_voxel_example_study.py
 """

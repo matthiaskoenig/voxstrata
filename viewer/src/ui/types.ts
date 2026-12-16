@@ -8,7 +8,7 @@ import type { SlicePlane } from '../slice/plane'
 import type { CameraLink } from './camera'
 import type { OrbitLink } from './orbit-link'
 import type { RangeMode } from './range'
-import type { Side, View } from './view3d'
+import type { Side } from './view3d'
 
 /** The values for the canvas, with what they are. */
 export interface MeshValues {
@@ -194,16 +194,18 @@ export interface PlaybackDriver {
 }
 
 /**
- * What every panel of the shell shares, whatever draws it: the time, the slice, the view and its
- * mode, clip and side, the 2D camera and the 3D orbit, and whether it plays.
+ * What every panel of the shell shares, whatever draws it: the time, the slice, the clip and its
+ * side, the 2D camera and the 3D orbit, and whether it plays. The view and its mode are each
+ * panel's own (panel-view.ts), by the key of its variable.
  */
 export interface ShellState {
   /** The time index shown. */
   t: Ref<number>
   /** The slice of a 3D result; none in 2D. */
   plane: Ref<SlicePlane | undefined>
-  view: Ref<View>
-  mode: Ref<Mode3d>
+  /** Whether the panel of `key` shows the 3D view (of a 3D result), and its mode there. */
+  is3d: (key: string) => boolean
+  mode: (key: string) => Mode3d
   clip: Ref<boolean>
   side: Ref<Side>
   camera: CameraLink

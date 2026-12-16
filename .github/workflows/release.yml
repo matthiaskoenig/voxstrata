@@ -82,7 +82,7 @@ jobs:
     # default lobule, 30 min, an output every minute), testdata/studies/lobules3d/
     # viewer_example.study.json (a 3D lobule of 130,505 tetrahedra, 30 min, an output every 2 min)
     # and testdata/studies/voxels/vessels_10_ged_trees_bile.study.json at 1000 um over its first
-    # 600 s. The long runs (the vessel tree example, the voxel viewer's runs) stay prereleases of
+    # 600 s. The long runs (the vessel tree example, the voxel engine's runs) stay prereleases of
     # their own (example-<name>-<short sha>), which the viewer pins.
     name: showcase
     needs: versions

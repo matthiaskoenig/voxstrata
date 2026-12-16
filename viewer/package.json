@@ -1,7 +1,7 @@
 {
   "name": "@voxstrata/viewer",
   "version": "0.1.0",
-  "description": "The viewer of voxstrata results: fields and cell values on the mesh over time, from a result/4 store or a live run",
+  "description": "The viewer of voxstrata results: fields and cell values over time, on the mesh of a result/4 store, on the voxels of a result/5 store of the voxel engine, or of a live run",
   "private": true,
   "license": "MIT",
   "type": "module",

@@ -7,7 +7,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, test, type Page, type TestInfo } from '@playwright/test'
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { PNG } from 'pngjs'
 import {
   BOX3D_TAGS,
@@ -1950,6 +1950,15 @@ test.describe('the iso mode', () => {
   const opacitySlider = (page: Page) => page.getByLabel('Tissue opacity')
   /** The edges off: the iso-surfaces alone without the boundary, its edges not over them. */
   const noEdges = (page: Page) => page.getByRole('checkbox', { name: 'Edges' }).uncheck()
+  /** Opens the settings of panel `k` and gives its popover. */
+  async function settingsOf(page: Page, k: number): Promise<Locator> {
+    const panel = page.locator('.view-panel').nth(k)
+    await panel.hover()
+    await panel.getByRole('button', { name: /^Settings of / }).click()
+    const popover = panel.getByRole('dialog')
+    await expect(popover).toBeVisible()
+    return popover
+  }
 
   /** The range of the legend of panel `panel`. */
   async function legendRange(page: Page, panel = 0): Promise<[number, number]> {
@@ -2275,6 +2284,42 @@ test.describe('the iso mode', () => {
     await settled(page)
   })
 
+  test('a failed table is still told when the panel drew before its values', async ({ page }) => {
+    // a panel whose values come after its mesh draws the mesh in grey first, and the extraction
+    // of the grey (nodal values, no levels, no table) is under way while the table of the cell
+    // values fails: settling after it, it says nothing of the picture, whose levels are not the
+    // ones it drew, and the notice of the failure stays
+    await page.route(/average\.worker/, (route) =>
+      route.fulfill({
+        contentType: 'text/javascript',
+        body: "self.onmessage = () => { throw new Error('no table here') }",
+      }),
+    )
+    // the values once the renderer of the panel is there: it sizes the backing store of its
+    // canvas as it is made (300 px wide without one), and until the values come the panel draws
+    // the mesh in grey
+    await page.route(/result\.zarr\/cells\/protein\/c\//, async (route) => {
+      await expect
+        .poll(() => page.locator(CANVAS3D).evaluate((canvas: HTMLCanvasElement) => canvas.width), {
+          timeout: FIRST_FRAMES_TIMEOUT,
+        })
+        .not.toBe(300)
+      await route.continue()
+    })
+    await open3d(page, boxUrl, '&vars=protein&mode=iso&iso=1,off,off&clip=off', '3d:off', [
+      'cells:protein',
+    ])
+    await isoDrawn(page, [1])
+    const why = /The iso-surfaces could not be drawn \(.*no table here\)\./
+    await expect(page.locator('.stage-notices')).toContainText(why)
+    // the frames of a turn settle the extraction of the grey, which leaves the notice as it is
+    await page.locator(CANVAS3D).focus()
+    await page.keyboard.press('ArrowLeft')
+    await expect(page.locator('.viewer')).toHaveAttribute('data-busy', 'false')
+    await settled(page)
+    await expect(page.locator('.stage-notices')).toContainText(why)
+  })
+
   test('iso levels close together are labelled on the bar of the legend', async ({ page }) => {
     await open3d(page, boxUrl, '&mode=iso&iso=2.002,2,2.001')
     await isoDrawn(page, [2.002, 2, 2.001])
@@ -2324,6 +2369,33 @@ test.describe('the iso mode', () => {
     // P gone: S's levels alone in the address
     await page.getByRole('button', { name: 'Remove P' }).click()
     await expect.poll(() => param(page, 'iso')).toBe('1,,off')
+  })
+
+  test('a panel opening the iso mode draws its own levels, whoever opened it', async ({ page }) => {
+    // S in the iso mode at a level of its own, P in the cutaway with one of its own
+    await open3d(
+      page,
+      boxUrl,
+      '&vars=S,P&mode=iso;cutaway&iso=2,off,off;101,off,off',
+      scene3d('z:300'),
+      ['field:S', 'field:P'],
+    )
+    await isoDrawn(page, [2], 0)
+    await expect(page.locator('.mesh-view3d').nth(1)).toHaveAttribute('data-mode', 'cutaway')
+    // the mode of P's own settings opens on P's levels, not on the levels of S
+    const settings = await settingsOf(page, 1)
+    await settings.getByLabel('3D mode of P').selectOption('iso')
+    await isoDrawn(page, [101], 1)
+    await expect(isoInput(page, 1, 'P')).toHaveValue('101')
+    // and so does the mode P takes from S, with every other setting of it
+    await settings.getByLabel('3D mode of P').selectOption('cutaway')
+    await expect(page.locator('.mesh-view3d').nth(1)).toHaveAttribute('data-mode', 'cutaway')
+    await page.keyboard.press('Escape')
+    await (await settingsOf(page, 0)).getByRole('button', { name: 'Apply to all panels' }).click()
+    await isoDrawn(page, [101], 1)
+    await expect(isoInput(page, 1, 'P')).toHaveValue('101')
+    await isoDrawn(page, [2], 0)
+    expect(param(page, 'iso')).toBe('2,off,off;101,off,off')
   })
 
   test('the boundary is see-through by the opacity slider', async ({ page }, testInfo) => {

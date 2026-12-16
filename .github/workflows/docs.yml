@@ -85,16 +85,17 @@ jobs:
           retention-days: 7
 
   example:
-    # The viewer's pages (docs/viewer/app, docs/viewer/app3d and docs/viewer/vessels) with their
-    # examples: the native voxstrata, built against the native dependencies of the Open MPI leg of
-    # the job check of rust.yml from the same cache (built here on a miss), runs
-    # testdata/studies/lobules/viewer_example.study.json (the default lobule, 30 min, an output
-    # every minute) and testdata/studies/lobules3d/viewer_example.study.json (a 3D lobule of
-    # 130,505 tetrahedra, 30 min, an output every 2 min) and the voxel engine's bile study at
-    # 1000 um; the store of the vessel tree example and the runs of the voxel viewer's page are
-    # downloaded (too long runs for the runner); and scripts/viewer/bundle.sh puts each store
-    # beside its page with the viewer's build, and the pages' shared colour scheme and styles
-    # beside them, into the viewer's folder of the site. Nothing of it is committed.
+    # The viewer's pages (docs/viewer/app, docs/viewer/app3d, docs/viewer/vessels and
+    # docs/viewer/voxel) with their examples: the native voxstrata, built against the native
+    # dependencies of the Open MPI leg of the job check of rust.yml from the same cache (built
+    # here on a miss), runs testdata/studies/lobules/viewer_example.study.json (the default
+    # lobule, 30 min, an output every minute) and
+    # testdata/studies/lobules3d/viewer_example.study.json (a 3D lobule of 130,505 tetrahedra,
+    # 30 min, an output every 2 min) and the voxel engine's bile study at 1000 um; the store of
+    # the vessel tree example is downloaded (too long a run for the runner); and
+    # scripts/viewer/bundle.sh puts each store beside its page with the viewer's build, and the
+    # pages' shared colour scheme and styles beside them, into the viewer's folder of the site.
+    # Nothing of it is committed.
     name: example
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -189,8 +190,8 @@ jobs:
         # asset of a prerelease of voxstrata, example-vessels-ged-<short sha>. A new store is a new
         # release and a new pin here: the download must have the sha256 pinned.
         env:
-          VESSELS_URL: https://github.com/matthiaskoenig/voxstrata/releases/download/example-vessels-ged-2da6eb9/vessels-ged-2da6eb9.result.zarr.tar
-          VESSELS_SHA256: e19dc9de324ef94b63c6e9818aa3adb72ce12685f3777aaa0b99213c336d4f04
+          VESSELS_URL: https://github.com/matthiaskoenig/voxstrata/releases/download/example-vessels-ged-624d00c/vessels-ged-624d00c.result.zarr.tar
+          VESSELS_SHA256: 28d67df9a493d0a8d41aaf53be28490ebcd30ea5fafa8d5714499f2f5824d9bb
         run: |
           dir="$RUNNER_TEMP/vessels"
           mkdir -p "$dir"
@@ -199,39 +200,20 @@ jobs:
           tar -xf "$dir/store.tar" -C "$dir" result.zarr
           rm "$dir/store.tar"
           python3 scripts/examples/check_vessels_store.py "$dir/result.zarr"
-      - name: Run the voxel viewer's example
+      - name: Run the voxel example
         # The voxel engine on testdata/studies/voxels/vessels_10_ged_trees_bile.study.json at 1000 um
         # over its first 600 s (scripts/examples/voxel_example_study.py; 200,000 voxels, about
-        # 30 MB of store, 50 s), on the CPU: the store of the voxel viewer's page.
+        # 30 MB of store, 50 s), on the CPU: the site's own run of the voxel example's page.
         run: |
           dir="$RUNNER_TEMP/voxelstudy"
           python3 scripts/examples/voxel_example_study.py "$dir"
           target/release/voxstrata run "$dir/voxel.study.json" --out "$RUNNER_TEMP/voxel" \
             --device cpu --threads 2
-      - name: Fetch the voxel viewer's runs
-        # The runs of the bile study the voxel viewer's page offers (docs/viewer.md, The runs on
-        # the site): too long for the runner, so each is made once on one RTX 4090 of hu-gpu and
-        # published as the asset of a prerelease of voxstrata, example-voxel-<name>-<short sha>.
-        # A new store is a new release and a new pin here: each download must have the sha256
-        # pinned. Each lands in $RUNNER_TEMP/voxel-runs/<name>/result.zarr.
-        run: |
-          while read -r name url sum; do
-            dir="$RUNNER_TEMP/voxel-runs/$name"
-            mkdir -p "$dir"
-            curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$dir/store.tar" "$url"
-            echo "$sum  $dir/store.tar" | sha256sum --check --strict
-            tar -xf "$dir/store.tar" -C "$dir" result.zarr
-            rm "$dir/store.tar"
-          done <<'EOF'
-          bile-500um https://github.com/matthiaskoenig/voxstrata/releases/download/example-voxel-bile-500um-4833f8f/voxel-bile-500um-4833f8f.result.zarr.tar 11d7542d4feea952a67f278d9dbf749c3ac5517b275d148bcd30a97bc8d26599
-          bile-set1000-500um https://github.com/matthiaskoenig/voxstrata/releases/download/example-voxel-bile-set1000-500um-4833f8f/voxel-bile-set1000-500um-4833f8f.result.zarr.tar cbbd8763765b22bf06f092b7e7672126e77fd6e20d69a798233942cb8589b283
-          EOF
       - name: Size of the 3D stores
         # each at most 200 MB (10^6 bytes, the size of its files): the site carries them, and the
         # viewer reads them over the network
         run: |
-          for store in "$RUNNER_TEMP"/{example3d,vessels,voxel}/result.zarr \
-            "$RUNNER_TEMP"/voxel-runs/*/result.zarr; do
+          for store in "$RUNNER_TEMP"/{example3d,vessels,voxel}/result.zarr; do
             example="${store#"$RUNNER_TEMP"/}"
             example="${example%/result.zarr}"
             bytes="$(du -sb "$store" | cut -f1)"
@@ -246,24 +228,18 @@ jobs:
           scripts/viewer/bundle.sh bundle/viewer app "$RUNNER_TEMP/example/result.zarr"
           scripts/viewer/bundle.sh bundle/viewer app3d "$RUNNER_TEMP/example3d/result.zarr"
           scripts/viewer/bundle.sh bundle/viewer vessels "$RUNNER_TEMP/vessels/result.zarr"
-          runs=()
-          for dir in "$RUNNER_TEMP"/voxel-runs/*; do
-            runs+=("$(basename "$dir")=$dir/result.zarr")
-          done
-          scripts/viewer/bundle.sh bundle/viewer voxel "$RUNNER_TEMP/voxel/result.zarr" "${runs[@]}"
+          scripts/viewer/bundle.sh bundle/viewer voxel "$RUNNER_TEMP/voxel/result.zarr"
       - name: Test the viewer's pages on their stores
         # The end-to-end tests of the site's pages (viewer/e2e/site.spec.ts) on the stores just
         # bundled, the 3D example's of the run above, the vessel tree example's of the release
-        # (SI at 300 s, its walls, the cut through the beads) and the voxel viewer's (the run
-        # above and the runs of the releases, each opened from its link), in Chromium with WebGPU on
-        # SwiftShader as the job viewer-e2e of ci.yml runs them; their global setup runs nothing
-        # (VOXSTRATA_VIEWER_NO_RUNS).
+        # (SI at 300 s, its walls, the cut through the beads) and the voxel example's (the one
+        # viewer on the run above), in Chromium with WebGPU on SwiftShader as the job viewer-e2e
+        # of ci.yml runs them; their global setup runs nothing (VOXSTRATA_VIEWER_NO_RUNS).
         env:
           VOXSTRATA_VIEWER_NO_RUNS: '1'
           VOXSTRATA_VIEWER_SITE3D_STORE: ${{ runner.temp }}/example3d/result.zarr
           VOXSTRATA_VIEWER_SITE_VESSELS_STORE: ${{ runner.temp }}/vessels/result.zarr
           VOXSTRATA_VIEWER_SITE_VOXEL_STORE: ${{ runner.temp }}/voxel/result.zarr
-          VOXSTRATA_VIEWER_SITE_VOXEL_RUNS: ${{ runner.temp }}/voxel-runs
         run: |
           cd viewer
           npx playwright install --with-deps chromium

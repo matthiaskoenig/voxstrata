@@ -10,12 +10,12 @@
 // slice's plane `?clip=on|off` keeping the side `?side=below|above`, the levels of its iso mode
 // `?iso=`, its vessel trees shown `?trees=`, their opacity `?vop=` and whole `?wtrees=1`), playback
 // started by itself by `?autoplay=1`, the pressure lines `?plines=1` and the flow arrows
-// `?arrows=1` (their opacity `?aop=0.5`) of a perfusion, a voxel store's flow lines `?flines=1;;1`,
-// vessels `?vstyle=tubes;lines` and their colour `?vcolour=;tree` of each panel, its atlas of
-// `?budget=512` MiB on the GPU, and a store at the output time nearest `?time=960` (s; the live
-// page has no use for it). A store opened from the viewer's form, the variables chosen, the points
-// pinned, the slice, the time, the 3D view, the perfusion drawn and the live page's scene go into
-// the URL, so that a reload or a link shows them again.
+// `?arrows=1` (their opacity `?aop=0.5`) of a perfusion, each panel's edges `?edges=1;0`, tag
+// outlines `?tags=wall;none`, flow lines `?flines=1;;1`, vessels `?vstyle=tubes;off` and their
+// colour `?vcolour=;tree`, its atlas of `?budget=512` MiB on the GPU, and a store at the output
+// time nearest `?time=960` (s; the live page has no use for it). A store opened from the viewer's
+// form, the variables chosen, the points pinned, the slice, the time, the 3D view, the perfusion
+// drawn and the live page's scene go into the URL, so that a reload or a link shows them again.
 import { register, VIEWER_TAG } from './element'
 
 const params = new URLSearchParams(location.search)
@@ -40,6 +40,8 @@ const EXAMPLE_VIEW = [
   'trees',
   'vop',
   'wtrees',
+  'edges',
+  'tags',
   'flines',
   'vstyle',
   'vcolour',
@@ -71,6 +73,8 @@ for (const name of [
   'trees',
   'vop',
   'wtrees',
+  'edges',
+  'tags',
   'flines',
   'vstyle',
   'vcolour',
@@ -133,6 +137,8 @@ for (const name of [
   'trees',
   'vop',
   'wtrees',
+  'edges',
+  'tags',
   'flines',
   'vstyle',
   'vcolour',
