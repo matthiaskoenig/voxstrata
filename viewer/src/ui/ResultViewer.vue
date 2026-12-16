@@ -471,15 +471,13 @@ function chooseView(next: View, key?: string): void {
   if (key === undefined) settings.view.setAll(next)
   else settings.view.set(key, next)
 }
-/** The panel of `key` shows the mode `next` (every panel without one). */
+/**
+ * The panel of `key` shows the mode `next` (every panel without one). The iso mode opens on the
+ * levels the panel holds, which are its own default ones but for those the user entered.
+ */
 function chooseMode(next: Mode3d, key?: string): void {
-  const before = key === undefined ? settings.mode.common() : settings.mode.of(key)
-  const opened = next === 'iso' && before !== 'iso'
   if (key === undefined) settings.mode.setAll(next)
   else settings.mode.set(key, next)
-  // the iso mode opens on the default levels of the panels it opens in, but for those the user
-  // entered
-  if (opened) resetIso(key)
 }
 function chooseClip(next: boolean): void {
   clip.value = next
@@ -984,15 +982,10 @@ watch(
 )
 
 // the levels of the iso-surfaces, by panel (iso.ts; a panel not there has the default): from the
-// URL in panel order, set to the default when the iso mode opens (but for those the user
-// entered); the default ones at 25, 50 and 75 % of the panel's colour range, following it
+// URL in panel order, kept while the panel is in another mode, so that the iso mode opens again
+// on the levels the user entered (a number or `off`) and on the default ones (`auto`) beside
+// them; the default ones at 25, 50 and 75 % of the panel's colour range, following it
 const isoSlots = shallowRef<Record<string, readonly IsoSlot[]>>({})
-/**
- * The levels the user entered (or emptied), by panel and slot: in this view, or in the one a
- * link holds (whose numbers and `off` were entered, the default ones being empty there); kept
- * when the iso mode opens again.
- */
-let isoEntered: Record<string, readonly boolean[]> = {}
 const slotsOf = (key: string): readonly IsoSlot[] => isoSlots.value[key] ?? DEFAULT_ISO
 /** Panel `p`'s levels, the `auto` ones in its colour range now (none in a range of no width). */
 const isoSlotsOf = (p: PanelModel): IsoSlot[] =>
@@ -1010,9 +1003,6 @@ function isoFrom(text: string | undefined): void {
   const keys = panelKeys()
   const { value, note } = parseIso(text, keys.length)
   isoSlots.value = Object.fromEntries(keys.map((key, k) => [key, value[k] ?? DEFAULT_ISO]))
-  isoEntered = Object.fromEntries(
-    keys.map((key) => [key, slotsOf(key).map((slot) => slot !== 'auto')]),
-  )
   if (box) noteOf('iso', note)
 }
 /** The levels `next`, reported when the address changes with them. */
@@ -1027,24 +1017,8 @@ function setIso(next: Record<string, readonly IsoSlot[]>): void {
 function editIso(key: string, k: number, slot: IsoSlot): void {
   const slots = [...slotsOf(key)]
   slots[k] = slot
-  const entered = DEFAULT_ISO.map((_, j) => isoEntered[key]?.[j] ?? false)
-  entered[k] = true
-  isoEntered = { ...isoEntered, [key]: entered }
   noteOf('iso', '')
   setIso({ ...isoSlots.value, [key]: slots })
-}
-/** Every panel's levels back to the default, but for those the user entered: they stay. */
-function resetIso(only?: string): void {
-  setIso(
-    Object.fromEntries(
-      panelKeys().map((key) => [
-        key,
-        only !== undefined && key !== only
-          ? slotsOf(key)
-          : slotsOf(key).map((slot, k) => (isoEntered[key]?.[k] ? slot : 'auto')),
-      ]),
-    ),
-  )
 }
 isoFrom(props.iso)
 // levels which are none, or of panels not there, leave the address as the view shows them
@@ -1079,7 +1053,6 @@ watch(selected, () => {
     Object.fromEntries(Object.entries(record).filter(([key]) => keys.has(key)))
   setIso(kept(isoSlots.value))
   isoCounts.value = kept(isoCounts.value)
-  isoEntered = kept(isoEntered)
 })
 /**
  * Why mesh panel `p` draws no iso-surface, when its levels draw none of the values it has at the
