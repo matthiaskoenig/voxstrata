@@ -163,9 +163,8 @@ jobs:
           node-version: 24
       - uses: ./.github/actions/apt-sources
       - name: Install
-        run: |
-          npm ci --prefix viewer
-          (cd viewer && npx playwright install --with-deps chromium)
+        run: npm ci --prefix viewer
+      - uses: ./.github/actions/playwright
       - name: End-to-end tests
         run: npm run e2e --prefix viewer -- --shard=${{ matrix.shard }}/6 --fully-parallel
       - name: Upload the end-to-end tests' results

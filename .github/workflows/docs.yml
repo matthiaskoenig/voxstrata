@@ -182,6 +182,7 @@ jobs:
           scripts/viewer/bundle.sh bundle/viewer vessels "$RUNNER_TEMP/vessels/result.zarr"
           scripts/viewer/bundle.sh bundle/viewer voxel "$RUNNER_TEMP/voxel/result.zarr"
       - uses: ./.github/actions/apt-sources
+      - uses: ./.github/actions/playwright
       - name: Test the viewer's pages on their stores
         # The end-to-end tests of the site's pages (viewer/e2e/site.spec.ts) on the stores just
         # bundled, the 3D example's of the run above, the vessel tree example's of the release
@@ -193,10 +194,7 @@ jobs:
           VOXSTRATA_VIEWER_SITE3D_STORE: ${{ runner.temp }}/example3d/result.zarr
           VOXSTRATA_VIEWER_SITE_VESSELS_STORE: ${{ runner.temp }}/vessels/result.zarr
           VOXSTRATA_VIEWER_SITE_VOXEL_STORE: ${{ runner.temp }}/voxel/result.zarr
-        run: |
-          cd viewer
-          npx playwright install --with-deps chromium
-          npx playwright test e2e/site.spec.ts --project e2e
+        run: cd viewer && npx playwright test e2e/site.spec.ts --project e2e
       - uses: actions/upload-artifact@v6
         with:
           name: viewer-pages

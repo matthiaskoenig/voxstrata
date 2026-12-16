@@ -157,6 +157,13 @@ jobs:
           npm run typecheck --prefix wasm/js
           npm test --prefix wasm/js
       - uses: ./.github/actions/apt-sources
+      - name: Install the viewer
+        # Its Playwright runs the live pages below; the browsers come from the cache
+        # (.github/actions/playwright).
+        if: matrix.part == 'live'
+        run: npm ci --prefix viewer
+      - uses: ./.github/actions/playwright
+        if: matrix.part == 'live'
       - name: Live pages
         # The lobule and HCC demos, bundled with this browser build
         # (scripts/wasm/bundle.sh) and run in headless Chromium (Playwright): on the kernel pool
@@ -167,7 +174,4 @@ jobs:
         if: matrix.part == 'live'
         env:
           VOXSTRATA_VIEWER_NO_RUNS: 1
-        run: |
-          npm ci --prefix viewer
-          (cd viewer && npx playwright install --with-deps chromium)
-          (cd viewer && npx playwright test e2e/live.spec.ts e2e/hcc-live.spec.ts)
+        run: cd viewer && npx playwright test e2e/live.spec.ts e2e/hcc-live.spec.ts
