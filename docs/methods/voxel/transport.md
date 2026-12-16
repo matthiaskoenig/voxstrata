@@ -1356,9 +1356,55 @@ nodes' 2126 wavefronts 6.5 ms, the tissue's 11 607 wavefronts 56.5 ms, the V nod
 take 19.8 and 13.6 ms and the tissue's wavefronts 60.0 ms (the walks between them take the cache
 from the wavefronts). At 46fd1adc the trees' 3973 wavefronts take 17 launches, 6.7 ms together
 against the 11.2 of a launch each, and the rest is as before (the tissue's wavefronts 57.3 ms, the
-passes 13.4 and 12.2 ms). The passes are a quarter of the step: run beside the tissue's wavefronts
-(in a branch of the step's graph, the next part's pass beside a part's wavefronts, the pass after a
-part beside the next parts' wavefronts) they would leave its chain alone: a lever not measured here.
+passes 13.4 and 12.2 ms).
+
+**The step with the implicit diffusion, measured again.** The table above is the sweep alone: it
+predates the implicit diffusion ([The implicit diffusion on the
+device](#the-implicit-diffusion-on-the-device)), which a field that diffuses now solves after the
+sweep of every step, so a step is no longer the sweep. Measured at 3084da64 on one idle RTX 4090 of
+hu-gpu (single, the table, the shipped field, 100 um, the median of 20 timed steps after one, three
+rounds alternating the builds, `gpu_sweep_timings_on_set_10`), against a build whose plan keeps the
+one chain with the links on it (`Phases::apart` false, a throwaway):
+
+| Step (ms), 100 um | The trees apart | The one chain | |
+| --- | --- | --- | --- |
+| Set 10 trees | 107.1 (106.9 to 107.1) | 135.9 (135.7 to 136.0) | -21.2 % |
+| Set 1000 trees, calibrated | 130.9 (130.9) | 160.3 (160.2 to 160.3) | -18.3 % |
+
+A trace of the step with the trees apart (Nsight Systems, the graph's kernels one by one) splits set
+1000's 131.1 ms of kernel time into the tissue's 11 607 wavefronts 45.0 ms, the trees' wavefronts in
+17 launches 6.5 ms, the pass before 13.4 ms, the pass after 12.5 ms and the implicit diffusion 53.6
+ms, and set 10's 108.3 ms into the tissue's 15 025 wavefronts 49.0 ms, the trees' 3.6 ms, the passes
+1.0 and 0.8 ms and the diffusion 53.9 ms. The sweep alone is 77.4 ms on set 1000 (94.3 at e616af98:
+the passes are the same 13.4 and 12.5 ms, the tissue's wavefronts 45.0 against 56.5) and 54.4 ms on
+set 10. The diffusion's solve is the same work in either order, so the sweep's own share of the
+gains above is about -27 % on set 1000 and -34 % on set 10.
+
+**The passes beside the chain, measured and dropped.** The passes are a third of the sweep on set
+1000, and the step's graph can hold them beside the tissue's wavefronts rather than between them: a
+stream beside the chain's, the sums of a part in one of two halves so that the pass before a part
+writes one half while the wavefronts of the part before it read the other, the pass after a part
+booked as the part is swept rather than after the whole tissue, and the two streams ordered by
+events, which the capture makes edges of the graph and no nodes of it. A prototype of this at
+3084da64 (the same kernels with the same arguments, the step bit for bit the chain's own order on
+set 10 trees in both precisions; the branch `spike/passes-beside-the-chain` keeps it, commit
+7c9533d3, not in the engine) took the step from 130.84 to 130.61 ms on set 1000 and from 107.03
+to 106.98 on set 10 (medians as above, three rounds alternating): 0.2 % and nothing, for a byte per
+voxel more (the second half of the sums) and a launch per part for the pass after. The room is
+there: a tissue wavefront of set 1000 averages some 15 700 cells, about 980 warps with the next
+front's cells staged, under eight per multiprocessor of the card's 128, well below what any of
+these kernels hold resident. What the chain waits for are its scattered sectors, which the passes
+want too. The passes cost what they read, not where they run.
+
+Reading the link table once a step in place of twice is what would cut them: the pass after a part
+fused with the pass before the same cells in the next step, legal while nothing drains into the A
+and P trees, which is what the trees apart already ask. The implicit diffusion is in its way. It
+overwrites the sweep's values in place (`dif_apply`), and the pass after books a cell's links out at
+the value its wavefront gave it, so a pass deferred past the diffusion would book at the diffused
+value and change the result; the amounts of the tissue and of the draining trees would also lag a
+step behind every output and balance. Keeping the sweep's values for the next step costs 4 bytes
+per voxel against the limit of 64. The ceiling is the smaller of the two passes, 12.5 ms of 130.9 on
+set 1000: under a tenth of the step, and nothing on set 10.
 
 **Node chains on the trees' wavefronts, measured and dropped.** The runs of nodes along the chains
 of the trees above (a node continues its only upwind node's run
