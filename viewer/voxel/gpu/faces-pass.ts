@@ -53,6 +53,12 @@ export interface FacesFrame {
    */
   mask?: PageTable
   /**
+   * Whether a voxel without a value is taken for a lumen where the mask does not tell (none of
+   * its bricks held yet, or no mask): a store with vessel trees, whose voxels without a value are
+   * mostly their lumens; default not (the outside of the field).
+   */
+  unknownLumen?: boolean
+  /**
    * The edges of the voxels of the level drawn over the colours (`EDGE_STYLE`'s colour, 1 device
    * px wide), where a voxel is `EDGE_MIN_PX` device px across or more; default none.
    */
@@ -177,6 +183,7 @@ export class FacesPass {
     )
     u[31] = frame.edges === true ? 1 : 0
     f.set(frame.toEye ?? [0, 0, 1], 32)
+    u[35] = frame.unknownLumen === true ? 1 : 0
     f[36] = frame.range[0]
     f[37] = frame.range[1]
     f[38] = HEADLIGHT.ambient

@@ -658,6 +658,20 @@ for (const [name, store] of [
         await open(page, baseURL ?? '', url, cutaway)
         gate(cutaway.name, await firstPicture(page), FIRST_PICTURE_MS, 'first picture')
         await until(page, 'loaded', 120_000)
+        // at the default budget the panels' own bricks rank before the voxels' mask's: no mask
+        // brick held while one of a panel's image's is left out (its level kept, the mask's
+        // coarser)
+        for (let i = 0; i < 4; i++) {
+          const bricks = await page.evaluate((i) => window.voxelEngine?.wantedOf(i) ?? [], i)
+          const count = (mask: boolean, state: string) =>
+            bricks.filter((b) => (b.image === '#mask') === mask && b.state === state).length
+          console.log(
+            `cutaway panel ${String(i)} (${name}): own ${String(count(false, 'held'))} held, ${String(count(false, 'cut'))} left out; mask ${String(count(true, 'held'))} held, ${String(count(true, 'cut'))} left out`,
+          )
+          expect(count(false, 'cut') > 0 && count(true, 'held') > 0, `panel ${String(i)}`).toBe(
+            false,
+          )
+        }
         expect(errors).toEqual([])
         await page.close()
       }

@@ -171,6 +171,11 @@ test.beforeAll(async () => {
       value: (level: number, _t: number, x: number) => 10 - 0.05 * (x + 0.5) * 2 ** level,
     })),
   })
+  // a store whose domain covers every voxel: every brick of its voxels' mask is written
+  await fixtureVoxel(join(dir, 'domained.zarr'), {
+    ...fixture(),
+    domain: { inside: () => true, levels: 2 },
+  })
   // a store whose coarse chunk of the first time does not decode (a damaged file)
   await fixtureVoxel(join(dir, 'broken.zarr'), fixture())
   // a lumen without values: x from 600 to 700 um of ged has none (NaN) at level 0
@@ -2710,6 +2715,47 @@ test('the_flow_and_the_lines_keep_their_bricks_when_the_panels_fill_the_budget',
     .poll(() => page.evaluate(() => window.voxelEngine?.residentImages() ?? []))
     .toContain('pressure')
   await expect(page.locator('.stage-notice', { hasText: 'budget' }).first()).toBeVisible()
+})
+
+test('the_cutaway_keeps_its_image_s_bricks_before_the_mask_s_under_the_budget', async ({
+  page,
+}) => {
+  // the cutaway of a store whose domain covers every voxel (a mask brick for every face brick):
+  // in an atlas that holds the image's own bricks and not all of the mask's too, the image keeps
+  // every brick of its level (no "drawn from level" note) and the mask is held in part, said as
+  // the lumens; under any budget no mask brick is held while one of the image's is left out
+  const query = '&view=3d&mode=cutaway&time=0&slice=z:45'
+  const bricksAt = async (budget: number) => {
+    await page.goto(
+      `/?result=${encodeURIComponent(`${server.url}domained.zarr`)}&budget=${String(budget)}${query}`,
+    )
+    await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+    await settled(page, 'field:ged@0')
+    return page.evaluate(() => window.voxelEngine?.wantedOf(0) ?? [])
+  }
+  const whole = await bricksAt(256)
+  const own = whole.filter((b) => b.image === 'ged').length
+  const mask = whole.filter((b) => b.image === '#mask').length
+  expect(own).toBeGreaterThan(0)
+  expect(mask).toBeGreaterThan(1)
+  // the atlas keeps 0.9 of its slots of 1 MiB: room for the image's bricks, not the mask's too
+  const budget = Math.ceil(own / 0.9)
+  expect(Math.floor(0.9 * budget)).toBeLessThan(own + mask)
+  const tight = await bricksAt(budget)
+  const state = (image: string, s: string) =>
+    tight.filter((b) => b.image === image && b.state === s).length
+  expect(state('ged', 'cut'), 'the image left out').toBe(0)
+  expect(state('#mask', 'cut'), 'the mask left out').toBeGreaterThan(0)
+  await expect(page.locator('.stage-notice', { hasText: /drawn from level/i })).toHaveCount(0)
+  await expect(page.locator('.stage-notice', { hasText: 'the lumens' }).first()).toBeVisible()
+  for (const budget of [2, 3, 4]) {
+    const bricks = await bricksAt(budget)
+    const imageCut = bricks.some((b) => b.image === 'ged' && b.state === 'cut')
+    const maskHeld = bricks.some((b) => b.image === '#mask' && b.state === 'held')
+    expect(imageCut && maskHeld, `${String(budget)} MiB: the mask held before the image`).toBe(
+      false,
+    )
+  }
 })
 
 test('the_lines_of_a_panel_s_own_image_are_not_said_to_be_held_in_part', async ({ page }) => {

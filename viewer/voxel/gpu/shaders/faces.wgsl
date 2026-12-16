@@ -37,7 +37,10 @@ struct Faces {
   edges: u32,
   // the unit vector towards the camera, the light's direction
   toEye: vec3f,
-  pad0: f32,
+  // what a voxel without a value is where the mask does not tell (none held of it yet, or no
+  // mask): a lumen (1, a store with vessel trees, whose voxels without a value are mostly their
+  // lumens) or the outside of the field (0)
+  unknownLumen: u32,
   range: vec2f,
   // the ambient light, and the diffuse light of a face facing the camera
   light: vec2f,
@@ -320,11 +323,13 @@ fn fsLumen(in: Out) -> Lumen {
   let level = select(vtab.finest, u32(s.y), s.y >= 0.0);
   let behind = floorOf(p, level, in.axis);
   // a vessel's lumen, as the mask says (where it is held): its grey at the depth of its floor
-  var lumen = false;
+  var lumen = faces.unknownLumen == 1u;
   if (faces.masked == 1u) {
     let iv = vec3i(floor((p - vtab.minUm) / (vtab.voxelUm * f32(1u << level))));
     let m = maskAt(level, iv);
-    lumen = m.y == 1u && (m.x & MASK_LUMEN) != 0u;
+    if (m.y == 1u) {
+      lumen = (m.x & MASK_LUMEN) != 0u;
+    }
   }
   var colour = faces.lumen.rgb * in.light;
   var depthAt = behind.point;

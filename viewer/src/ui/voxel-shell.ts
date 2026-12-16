@@ -232,6 +232,10 @@ export interface VoxelEngineHook {
   playback(): PlayedState & { playing: boolean; coarser: number; ahead: number }
   /** Panel `i`'s bricks the atlas left out. */
   cutOf(i: number): number
+  /** The bricks panel `i` wants, their image, level and state (`VoxelEngine.wantedBricks`). */
+  wantedOf(
+    i: number,
+  ): { image: string; level: number; state: 'held' | 'absent' | 'cut' | 'missing' }[]
   drawnLog(i: number): boolean | undefined
   isoShown(i: number): boolean
   isoVertices(i: number): Promise<number>
@@ -625,6 +629,11 @@ export function useVoxelShell(
       const p = options.panels()[i]
       const e = engine.value
       return p && e ? e.cut(new Map([[idOf(p), viewOf(p)]])) : 0
+    },
+    wantedOf(i) {
+      const p = options.panels()[i]
+      const e = engine.value
+      return p && e ? e.wantedBricks(new Map([[idOf(p), viewOf(p)]])) : []
     },
     drawnLog(i) {
       const p = options.panels()[i]

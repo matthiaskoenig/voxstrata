@@ -1512,6 +1512,34 @@ export class VoxelEngine {
     return n
   }
 
+  /**
+   * The bricks the panels `views` (by id) want, each with its image, its level and whether it is
+   * held on the GPU, not held by the store (`absent`), left out by the last frame (`cut`) or still
+   * to come: what a test reads of the budget's order (the panels' own bricks before the voxels'
+   * mask's).
+   */
+  wantedBricks(
+    views: Map<number, PanelView>,
+  ): { image: string; level: number; state: 'held' | 'absent' | 'cut' | 'missing' }[] {
+    const out: ReturnType<VoxelEngine['wantedBricks']> = []
+    for (const [id, view] of views) {
+      const p = this.#panels.get(id)
+      if (!p) continue
+      for (const k of this.#wanted(view, p.canvas.width, p.canvas.height).keys) {
+        const id = brickId(k)
+        const awaited = this.#awaited(k, id)
+        // a brick the store does not hold (nor one that failed) takes no slot
+        const absent = this.#scheduler.absent.has(id) || this.#scheduler.failed.has(id)
+        out.push({
+          image: k.image,
+          level: k.level,
+          state: awaited === 'there' ? (absent ? 'absent' : 'held') : awaited,
+        })
+      }
+    }
+    return out
+  }
+
   /** The bricks of `view`'s own image (not its lines' or flow's) the atlas left out of panel `p`. */
   #ownCut(p: PanelGpu, view: PanelView): number {
     let n = 0
@@ -1634,12 +1662,17 @@ export class VoxelEngine {
       const p = this.#panels.get(id)
       if (!p) continue
       // the panel's flow and lines first among its own bricks (not before another panel's image:
-      // one panel's velocity does not make another panel's image coarser)
+      // one panel's velocity does not make another panel's image coarser); the voxels' mask after
+      // them (`MASK_IMAGE`, ranked below everything drawn now: read where the image has no value
+      // and by the outlines, each climbing to a coarser held level, it never makes the image
+      // coarser)
       const names = overlaysOf(view).filter((n) => n !== view.image)
       const keys = this.#wanted(view, p.canvas.width, p.canvas.height).keys
       const over = keys.filter((k) => names.includes(k.image))
       overlaid.set(id, { keys: over, view })
-      for (const k of [...over, ...keys.filter((k) => !names.includes(k.image))]) {
+      const first = over.filter((k) => k.image !== MASK_IMAGE)
+      const mask = over.filter((k) => k.image === MASK_IMAGE)
+      for (const k of [...first, ...keys.filter((k) => !names.includes(k.image)), ...mask]) {
         wanted.push(k)
         now.add(this.#tableKey(k.store, k.image, k.time))
       }
@@ -1654,12 +1687,13 @@ export class VoxelEngine {
     const order = new Map(shown.map((k, i) => [k, i]))
     const timeRanks = new Map<string, number>()
     const propertyTables = new Set<string>()
-    // the flow's and the lines' tables of the panels drawn now: ranked as the images' own
+    // the flow's and the lines' tables of the panels drawn now: ranked as the images' own (the
+    // voxels' mask not: below them, as a property not drawn now)
     const overlays = new Set<string>()
     for (const v of views.values()) {
       const meta = this.stores[v.store]?.meta
       if (!meta) continue
-      for (const name of overlaysOf(v)) {
+      for (const name of overlaysOf(v).filter((n) => n !== MASK_IMAGE)) {
         const img = imageOf(meta, name)
         if (img) overlays.add(this.#tableKey(v.store, name, img.kind === 'property' ? 0 : v.time))
       }
@@ -1717,8 +1751,12 @@ export class VoxelEngine {
           ? ['the flow']
           : []),
         ...(left.some((k) => k.image === view.lines?.image) ? ['the lines'] : []),
+        // the mask's bricks are the outlines' and, on the cutaway's faces, the lumens'
         ...(left.some((k) => k.image === MASK_IMAGE)
-          ? [view.tags && view.tags.shown !== 0 ? 'the tag outlines' : 'the lumens']
+          ? [
+              ...(view.tags && view.tags.shown !== 0 ? ['the tag outlines'] : []),
+              ...(view.view === 'faces' ? ['the lumens'] : []),
+            ]
           : []),
       ]
       overlayNotes.set(
@@ -2410,8 +2448,10 @@ export class VoxelEngine {
           toEye,
           eye: e,
           edges: view.edges === true && p.edgeNote === '',
-          // what the faces' voxels without a value are: a lumen, the outside of the field
+          // what the faces' voxels without a value are: a lumen, the outside of the field; where
+          // the mask does not tell yet, a lumen in a store with vessel trees
           ...(mask ? { mask } : {}),
+          unknownLumen: store.meta.vessels,
         })
         // the pressure lines over the faces and the lumens
         const lines = view.lines
