@@ -280,7 +280,7 @@ the next times ahead at the level it can keep up with ([Viewer](viewer.md)).
 
 ```mermaid
 flowchart TB
-  push(["push or pull request"]) --> ci["ci.yml<br/>lint, tests, viewer,<br/>wasm, packages"]
+  push(["push or pull request"]) --> ci["ci.yml<br/>lint, the tests on Open MPI<br/>and MPICH, viewer, wasm,<br/>packages"]
   push --> bundle["docs.yml: bundle<br/>browser build of the demos"]
   push --> example["docs.yml: example<br/>runs and pinned stores,<br/>pages tested in Chromium"]
   bundle & example --> site["docs.yml: docs<br/>zensical build --strict"]
