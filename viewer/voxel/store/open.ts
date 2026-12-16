@@ -40,7 +40,8 @@ export interface VoxelStore {
    * property): 64^3 float32, x fastest, NaN past the grid's edge; `'absent'` where the store holds
    * no data there (an all-NaN chunk is not written). The voxels' mask (`MASK_IMAGE`) reads as a
    * property, made of the chunks of the tags (`tags/`, uint8 or uint16), the domain (`domain/`,
-   * uint8) and `lumen_fraction` where the store has them: per voxel its tags' bits, `MASK_DOMAIN`
+   * uint8) and, with vessel trees, `lumen_fraction` where the store has them: per voxel its tags'
+   * bits, `MASK_DOMAIN`
    * and `MASK_LUMEN` (`maskOf`), `'absent'` where every voxel's is 0 (none of the three chunks
    * written). Read into `into` where given (a brick of 64^3 float32 to be used again: the decoding
    * workers' buffers), else into a new brick. Rejects naming the image where it fails.
@@ -196,7 +197,7 @@ export async function openVoxelStore(
     const at = `/${String(level)}`
     if (img === meta.mask) {
       const coords = [...brick].reverse()
-      const lumen = meta.properties.find((p) => p.name === LUMEN_FRACTION)
+      const lumen = vesselLumen(meta)
       const [tags, domain, fraction] = await Promise.all([
         meta.tags?.image.levels[level]
           ? read(`tags${at}`, ['uint8', 'uint16'] as const, coords, signal)
@@ -330,7 +331,7 @@ async function readMeta(
       ),
   ])
   // the voxels' mask, of the levels of the images it is made of (the same grid's)
-  const of = domain ?? tags ?? properties.find((p) => p.name === LUMEN_FRACTION)
+  const of = domain ?? tags ?? (vessels.vessels ? lumenFraction(properties) : undefined)
   return {
     href,
     grid: head.grid,
@@ -378,9 +379,22 @@ function mediaType(path: string): string {
   return 'application/octet-stream'
 }
 
-/** The group of image `name` of `kind`: `fields/<name>`, `properties/<name>`, or `tags`. */
-/** The property of each voxel's share of a vessel's lumen, a voxel of the lumen where above 0. */
+/** The property of each voxel's share of the lumen, the rest of it to the tissue. */
 const LUMEN_FRACTION = 'lumen_fraction'
+
+/** The property `lumen_fraction` among `properties`, where it is. */
+function lumenFraction(properties: VoxelImage[]): VoxelImage | undefined {
+  return properties.find((p) => p.name === LUMEN_FRACTION)
+}
+
+/**
+ * The lumen fraction of the store's vessels, where it has vessel trees (`vessels/`): a voxel of
+ * some lumen there is a vessel's. A store without them (a lobule's) counts there what is no tissue
+ * at all (its veins, the space past its border): no vessel's lumen.
+ */
+function vesselLumen(meta: VoxelMeta): VoxelImage | undefined {
+  return meta.vessels ? lumenFraction(meta.properties) : undefined
+}
 
 /** A brick of 64^3 float32: `into` where it is one, else a new one; NaN throughout. */
 function brickOf(into?: Float32Array): Float32Array {
@@ -390,9 +404,10 @@ function brickOf(into?: Float32Array): Float32Array {
 }
 
 /**
- * The voxels' mask of a brick of `level` from its chunks of the tags, the domain and the lumen
- * fraction (those the store has): per voxel its tags' bits, `MASK_DOMAIN` where it is in the
- * domain and `MASK_LUMEN` where it is a vessel's lumen, its lumen fraction above 0 or, outside the
+ * The voxels' mask of a brick of `level` from its chunks of the tags, the domain and the vessels'
+ * lumen fraction (those the store has, `vesselLumen`): per voxel its tags' bits, `MASK_DOMAIN`
+ * where it is in the domain and `MASK_LUMEN` where it is a vessel's lumen, its lumen fraction
+ * above 0 or, outside the
  * domain, a tag of `kinds` other than the inside of a boundary (a vein's wall, a bead), as float32
  * (exact below 2^24), NaN past the grid's edge (`into` where given); `'absent'` where every
  * voxel's is 0.
