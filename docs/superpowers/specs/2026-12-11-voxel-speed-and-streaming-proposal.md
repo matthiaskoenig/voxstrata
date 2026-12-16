@@ -1,6 +1,6 @@
 # Proposal: faster voxel runs and a leaner viewer stream
 
-Date: 2026-12-11. Status: **proposal, awaiting the user's decisions** (section 6). Nothing here is built yet.
+Date: 2026-12-11. Status: **decided on 2026-12-16** (section 6). The engine work T1 and the viewer's V1 are under way; T2 and V2 wait for a decision on changing what a run reports.
 
 The user asked (2026-12-11, night): how expensive is the vascular transport, could 1D equations along the vessels mapped onto the vascular voxels solve it more efficiently, and, out of the box, how to make the viewer as efficient as possible (a pyramid with continuous zoom) and the simulator faster (compiling, drivers, GPU features, libraries from climate or astronomy, streaming, hardware acceleration).
 
@@ -101,8 +101,30 @@ Order and conflicts: the one-viewer track is reworking the store opener and the 
 4. Viewer V1 after the one-viewer PR 1; the `result/4` design for approval before its Task 21.
 5. Tubes and the ray march in parallel; the phases outside the steps when the step is no longer dominant.
 
-## 6. Decisions for the user
+## 6. Decisions, 2026-12-16
 
-1. **The trees as 1D plug flow (T2)?** It changes results during the arrival (at most 1 to 1.3 % of the plateau in the first seconds of the shipped infusions, less than 0.06 % after 30 s), moves the pins, the frozen extracts and the default step, and lifts the scale design's non-goal "changing the physics". The alternative T1 keeps the bits and gains about 37 %.
-2. **A lossy float16 display copy in the store (V2)?** Error about 5e-4 of the value, display only; probes, courses and analysis keep float32.
-3. **The 64 B per voxel rule for the own-slot faces (-8 %)?** Proposed: keep the rule, skip the lever for now.
+The work is on the general simulator, so the levers which only pay off in a particular
+study wait, and the ones which make every run faster go first. What a run reports stays
+as it is until the user rules otherwise: both deferrals below are deferred for that one
+reason, not because they are doubted.
+
+1. **The trees as 1D plug flow (T2): not now.** T2 changes what a run reports during the
+   arrival (at most 1 to 1.3 % of the plateau in the first seconds of the shipped
+   infusions, less than 0.06 % after 30 s), moves the pins, the frozen extracts and the
+   default step, and lifts the scale design's non-goal "changing the physics". That is the
+   user's call to make, and it is a modelling decision rather than an engine one.
+   **T1 goes ahead instead**: the links leave the chain, the chain runs a link-free kernel,
+   about 30 to 38 % of the step for the same bits. It is measured, it needs no ruling, and
+   T2 can still be built on top of it later.
+2. **A lossy float16 display copy in the store (V2): not now.** The same reason, and V2 is
+   a month or more of work, mostly in the Rust writer. **V1 goes ahead**: one request per
+   brick, consolidated metadata, keep-alive or HTTP/2, the lossless byte shuffle, a float16
+   atlas on the GPU and blending between levels. V1 keeps every stored value exactly as it
+   is and still makes opening and a new time about twice as fast.
+3. **The 64 B per voxel rule for the own-slot faces (-8 %): keep the rule**, skip the lever,
+   as proposed.
+
+Also taken from section 3, as general engine work rather than a study's: the several fields
+or ensemble members in one sweep (1.7 to 1.9 times the throughput per field at two fields,
+2.3 to 3.2 at four), on top of T1's link-free kernel, and the phases outside the steps
+(up to about 10 % end to end).
