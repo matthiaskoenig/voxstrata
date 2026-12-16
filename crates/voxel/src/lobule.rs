@@ -130,20 +130,20 @@ impl Geometry {
         }
     }
 
-    /// Whether `p` lies in a vein's lumen within the lobules: in a vein (its wall's signed
-    /// distance below 0), within the outer border ([`Lobules::border_distance`] above 0) and, in
-    /// 3D, at or below `H`.
-    fn in_lumen(&self, p: [f64; 3]) -> bool {
-        let border = match self {
+    /// The signed distance from `p` to the lobules' outer border ([`Lobules::border_distance`]),
+    /// positive within it; 1-Lipschitz.
+    fn border(&self, p: [f64; 3]) -> f64 {
+        match self {
             Geometry::Flat(lobules) => lobules.border_distance([p[0], p[1]]),
-            Geometry::Slab { lobules, height } => {
-                if p[2] > *height {
-                    return false;
-                }
-                lobules.border_distance(p)
-            }
-        };
-        border > 0.0 && self.vessel(p).0 < 0.0
+            Geometry::Slab { lobules, .. } => lobules.border_distance(p),
+        }
+    }
+
+    /// Whether `p` lies in a vein's lumen within the lobules: in a vein (its wall's signed
+    /// distance below 0), within the outer border ([`Geometry::border`] above 0) and, in 3D, at
+    /// or below `H`.
+    fn in_lumen(&self, p: [f64; 3]) -> bool {
+        p[2] <= self.top() && self.border(p) > 0.0 && self.vessel(p).0 < 0.0
     }
 
     /// The signed distance from `p` to the nearest vessel wall and that vessel
@@ -514,16 +514,48 @@ fn tissue_samples(geometry: &Geometry, grid: &Grid, ijk: [usize; 3]) -> u8 {
 
 /// The samples of the voxel `ijk` of `grid` in a vein's lumen within the lobules of `geometry`
 /// ([`Geometry::in_lumen`]), at most [`SAMPLES`]: the stratified samples of [`tissue_samples`],
-/// none where the voxel's centre lies farther from every vein than its samples reach.
+/// with its shortcuts. None where the voxel's centre lies farther from every vein, or farther
+/// beyond the border, than its samples reach; every sample of a height within the slab where it
+/// lies deeper in a vein and within the border than that (the vessel's and the border's signed
+/// distances are 1-Lipschitz, the vessel's taken with `z` within the slab); and in 2D the samples
+/// of one height, the same at every height.
 fn lumen_samples(geometry: &Geometry, grid: &Grid, ijk: [usize; 3]) -> u8 {
     let h = grid.voxel_um;
-    let reach = (REACH_OVER_VOXEL + MARGIN_OVER_VOXEL) * h;
-    if geometry.vessel(grid.centre_um(ijk)).0 > reach {
-        return 0;
-    }
     let n = SAMPLES_PER_AXIS;
     let at = |axis: usize, s: usize| {
         grid.min_um[axis] + (ijk[axis] as f64 + (s as f64 + 0.5) / n as f64) * h
+    };
+    // The samples' heights at or below the slab's height, the same for every sample of a height.
+    let top = geometry.top();
+    let heights = (0..n).filter(|&c| at(2, c) <= top).count();
+    if heights == 0 {
+        return 0;
+    }
+    let reach = (REACH_OVER_VOXEL + MARGIN_OVER_VOXEL) * h;
+    let centre = grid.centre_um(ijk);
+    let (vessel, border) = (geometry.vessel(centre).0, geometry.border(centre));
+    let per_height = if vessel > reach || border < -reach {
+        0
+    } else if vessel < -reach && border > reach {
+        n * n
+    } else if let Geometry::Flat(_) = geometry {
+        let z = at(2, 0);
+        (0..n)
+            .flat_map(|b| (0..n).map(move |a| (a, b)))
+            .filter(|&(a, b)| geometry.in_lumen([at(0, a), at(1, b), z]))
+            .count()
+    } else {
+        return all_lumen_samples(geometry, grid, ijk);
+    };
+    (per_height * heights) as u8
+}
+
+/// The samples of the voxel `ijk` of `grid` in a vein's lumen within the lobules of `geometry`,
+/// each of its [`SAMPLES`] tested, no shortcut taken.
+fn all_lumen_samples(geometry: &Geometry, grid: &Grid, ijk: [usize; 3]) -> u8 {
+    let n = SAMPLES_PER_AXIS;
+    let at = |axis: usize, s: usize| {
+        grid.min_um[axis] + (ijk[axis] as f64 + (s as f64 + 0.5) / n as f64) * grid.voxel_um
     };
     let mut inside = 0;
     for c in 0..n {
@@ -562,6 +594,46 @@ mod tests {
     use contracts::{MeshSource, Scene};
 
     use super::*;
+
+    /// The scene `path` of `testdata/studies/`'s lobules.
+    fn scene(path: &str) -> LobuleSpec {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/studies")
+            .join(path);
+        let MeshSource::Lobules(spec) = Scene::load(path).unwrap().mesh else {
+            panic!("no lobules scene");
+        };
+        spec
+    }
+
+    #[test]
+    fn a_voxel_s_lumen_samples_are_the_same_with_and_without_the_shortcuts() {
+        // Every voxel of the 2D lobule at 5 um and of slabs of 75 um (its top layer half) and
+        // 72 um (a quarter) at 10 um: the shortcuts of `lumen_samples` (none far from the veins
+        // or beyond the border, all deep in a vein within it, one height in 2D) count what each
+        // sample tested counts, and each shortcut is taken somewhere.
+        let slab = scene("lobules3d/slab_h75.scene.json");
+        let mut low = slab.clone();
+        low.axial.as_mut().unwrap().height_um = 72.0;
+        for (spec, dimension, h) in [(flat(), 2, 5.0), (slab, 3, 10.0), (low, 3, 10.0)] {
+            let (geometry, grid) = geometry_and_grid(&spec, dimension, h).unwrap();
+            let reach = (REACH_OVER_VOXEL + MARGIN_OVER_VOXEL) * h;
+            let (mut none, mut all) = (0, 0);
+            for v in 0..grid.len() {
+                let ijk = grid.ijk(v);
+                let samples = lumen_samples(&geometry, &grid, ijk);
+                assert_eq!(samples, all_lumen_samples(&geometry, &grid, ijk), "{ijk:?}");
+                let c = grid.centre_um(ijk);
+                let (vessel, border) = (geometry.vessel(c).0, geometry.border(c));
+                none += usize::from(vessel > reach || border < -reach);
+                all += usize::from(vessel < -reach && border > reach);
+            }
+            assert!(
+                none > 0 && all > 0,
+                "dimension {dimension}: {none} none, {all} all"
+            );
+        }
+    }
 
     /// The 2D lobule of rings 0 (`testdata/studies/lobules/scene.json`).
     fn flat() -> LobuleSpec {
