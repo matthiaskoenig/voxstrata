@@ -1,8 +1,7 @@
 // The custom element of the viewer, `<voxstrata-viewer result="<url>" slide="<url>" vars="S,P"
-// pins="x1,y1;x2,y2" slice="z:150" time="960" view="3d" cam="..." clip="on" side="below">` on a
+// pins="x1,y1;x2,y2" slice="z:150" time="960" view="3d;2d" cam="..." clip="on" side="below">` on a
 // store of the finite elements (result/4), the same on a store of the voxel engine (result/5) with
-// its atlas's budget and its panels' flow lines and vessels (`budget="512" flines="1;"
-// vstyle="tubes;lines" vcolour=";tree"`), or, in live mode, `<voxstrata-viewer live="<url>">`, with
+// its atlas's budget (`budget="512"`), or, in live mode, `<voxstrata-viewer live="<url>">`, with
 // an open shadow root which holds the shell and its styles: a page embeds the viewer without its
 // styles reaching the page or the page's reaching it (but for the theme tokens, `theme.css`).
 import { defineCustomElement } from 'vue'
@@ -28,9 +27,12 @@ export interface VoxstrataViewerHTMLElement extends HTMLElement {
   slice?: string
   /** The time shown, s (`960`): the nearest output time, once written; else the first. */
   time?: string
-  /** The view of a 3D result: `3d` (the 3D view), else the 2D slice. */
+  /**
+   * The panels' view of a 3D result: `3d` (the 3D view), else the 2D slice; one value for every
+   * panel, or one per panel in their order (`3d;2d`), an empty entry the default.
+   */
   view?: string
-  /** The mode of the 3D view: `cutaway` or `iso` (another falls back to the cutaway, said). */
+  /** The panels' mode of the 3D view the same way: `cutaway`, `iso` or `volume`. */
   mode?: string
   /**
    * The camera of the 3D view: `tx,ty,tz,yaw,pitch,distance` (the target, um; the angles,
@@ -53,19 +55,26 @@ export interface VoxstrataViewerHTMLElement extends HTMLElement {
   vop?: string
   /** The whole vessel trees (`1`), else cut by the mesh's box. */
   wtrees?: string
-  /** The pressure lines of the perfusion (`1`: on), where a result has one, in 2D and 3D. */
+  /** The panels' pressure lines (`1`: on; `1;0` per panel), where a result has a perfusion. */
   plines?: string
-  /** The flow arrows of the perfusion (`1`: on), likewise. */
+  /** The panels' flow arrows (`1`: on), likewise. */
   arrows?: string
-  /** The opacity of the flow arrows, 0 to 1 (else 1). */
+  /** The opacity of the flow arrows, 0 to 1 (else 1): one for every panel. */
   aop?: string
-  /** Voxel vectors, velocity or flux.<field>. */
+  /** The panels' vectors, `velocity` or `flux.<field>` (`velocity;`); else none. */
   vectors?: string
-  /** A voxel store's flow lines of each panel, in their order (`1;;1`: on, off, on). */
+  /** The panels' edges, in their order (`1;0`); else a mesh's on, a voxel store's off. */
+  edges?: string
+  /**
+   * The tags each panel outlines, by name (`wall,outer`), `none` for none, an empty entry for the
+   * default (a mesh's walls, a voxel store's every tag): `wall;none`.
+   */
+  tags?: string
+  /** The panels' flow lines, in their order (`1;;1`: on, off, on). */
   flines?: string
-  /** How each panel of a voxel store draws its vessels: `tubes` (else) or `lines` (`;lines`). */
+  /** How each panel draws its vessels: `tubes` (else), `lines`, or `off` for none (`tubes;off`). */
   vstyle?: string
-  /** What each panel of a voxel store colours its vessels by: `lumen` (else) or `tree`. */
+  /** What each panel colours its vessels by: `lumen` (else) or `tree`. */
   vcolour?: string
   /** `light` or `dark`: the scheme by name; otherwise the page's. */
   theme?: string
@@ -82,7 +91,8 @@ export interface VoxstrataViewerHTMLElement extends HTMLElement {
 /**
  * The class of `<voxstrata-viewer>`. Attributes: `result`, `budget`, `slide`, `vars`, `pins`,
  * `slice`, `time`, `view`, `mode`, `cam`, `clip`, `side`, `iso`, `trees`, `vop`, `wtrees`,
- * `plines`, `arrows`, `aop`, `vectors`, `flines`, `vstyle`, `vcolour` and `theme`; `live`,
+ * `plines`, `arrows`, `aop`, `vectors`, `edges`, `tags`, `flines`, `vstyle`, `vcolour` and
+ * `theme`; `live`,
  * `workers` and `scene` for live mode. It dispatches `open`, with the URL in `detail[0]`, when a
  * store is opened from the viewer's own form, `vars`, with the variables as `vars` takes them in
  * `detail[0]`, when the user changes them, `pins`, with the points as `pins` takes them, when the
@@ -95,9 +105,11 @@ export interface VoxstrataViewerHTMLElement extends HTMLElement {
  * those take them, when the user chooses the vessel trees shown, their opacity or the whole trees,
  * `plines`, `arrows`, `aop` and `vectors`, as those take them, when the user switches the pressure
  * lines or the flow arrows, sets the arrows' opacity or chooses the vectors, `flines`, `vstyle` and
- * `vcolour`, as those take them, when the user switches a voxel panel's flow lines or chooses how
- * it draws its vessels, and in live mode `scene`, with the scene as `scene` takes it, when the user
- * chooses another.
+ * `vcolour`, `edges` and `tags`, as those take them, when the user switches a panel's flow
+ * lines, edges or tag outlines or chooses how it draws its vessels, and in live mode `scene`, with
+ * the scene as `scene` takes it, when the user chooses another. The settings of a panel take one
+ * value for every panel (`view="3d"`) or one per panel, in their order, `;` between them
+ * (`view="3d;2d"`), an empty entry the default.
  */
 export const VoxstrataViewerElement = build()
 

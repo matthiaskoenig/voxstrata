@@ -40,9 +40,9 @@ const props = defineProps<{
   slice?: string
   /** The time shown, s (`960`): the nearest output time; else the first. */
   time?: string
-  /** The view of a 3D result: `3d`, else the 2D slice. */
+  /** The panels' view of a 3D result: `3d`, else the 2D slice (`3d;2d`: each panel's). */
   view?: string
-  /** The mode of the 3D view: `cutaway` or `iso`. */
+  /** The panels' mode of the 3D view: `cutaway`, `iso` or `volume` (`cutaway;volume`). */
   mode?: string
   /**
    * The camera of the 3D view (`tx,ty,tz,yaw,pitch,distance`, um and degrees); else the default.
@@ -63,9 +63,12 @@ const props = defineProps<{
   trees?: string
   vop?: string
   wtrees?: string
+  /** The panels' edges (`1;0`) and tag outlines (`wall;none`), in the panels' order. */
+  edges?: string
+  tags?: string
   /**
-   * A voxel store's flow lines of each panel (`1;;1`), how its panels draw their vessels
-   * (`tubes;;lines`) and colour them (`;tree`), in the panels' order.
+   * The panels' flow lines (`1;;1`), how they draw their vessels (`tubes;off;lines`) and colour
+   * them (`;tree`), in the panels' order.
    */
   flines?: string
   vstyle?: string
@@ -115,7 +118,10 @@ const emit = defineEmits<{
   trees: [trees: string]
   vop: [vop: string]
   wtrees: [wtrees: string]
-  /** The user chose a voxel panel's flow lines or how it draws its vessels, as those take them. */
+  /** The user chose a panel's edges or tag outlines, as those take them. */
+  edges: [edges: string]
+  tags: [tags: string]
+  /** The user chose a panel's flow lines or how it draws its vessels, as those take them. */
   flines: [flines: string]
   vstyle: [vstyle: string]
   vcolour: [vcolour: string]
@@ -181,6 +187,8 @@ const cam = ref(props.cam)
 const clip = ref(props.clip)
 const side = ref(props.side)
 const iso = ref(props.iso)
+/** The tag outlines of each panel now: of this store's tags, forgotten when another opens. */
+const tags = ref(props.tags)
 watch(
   () => props.view,
   (next) => (view.value = next),
@@ -221,6 +229,10 @@ function onIso(next: string): void {
   iso.value = next
   emit('iso', next)
 }
+function onTags(next: string): void {
+  tags.value = next
+  emit('tags', next)
+}
 /**
  * The perfusion drawn and the vessel trees shown (flow-view.ts, vessels.ts): kept as stores open
  * and runs start, each as its attribute and its event take it.
@@ -233,6 +245,7 @@ const KEPT = [
   'trees',
   'vop',
   'wtrees',
+  'edges',
   'flines',
   'vstyle',
   'vcolour',
@@ -265,9 +278,10 @@ const folder = shallowRef<FileSystemDirectoryHandle>()
 const typed = ref(props.result ?? '')
 /** One more on every opening, also of the same URL again (a retry): what the viewer is keyed by. */
 const generation = ref(0)
-/** What is of a store's mesh or values: the camera and the iso levels. */
-type Own = 'cam' | 'iso'
-const own: Record<Own, typeof cam> = { cam, iso }
+/** What is of a store's mesh, values or tags: the camera, the iso levels and the outlines. */
+type Own = 'cam' | 'iso' | 'tags'
+const OWN = ['cam', 'iso', 'tags'] as const
+const own: Record<Own, typeof cam> = { cam, iso, tags }
 /**
  * What of it the host gave in this task: what comes with another store (the attributes set
  * together, which the element hands over one after the other) is that store's.
@@ -275,7 +289,7 @@ const own: Record<Own, typeof cam> = { cam, iso }
 const given = new Set<Own>()
 /** What of it was forgotten in this task, and the host is to be told once the task is done. */
 const forgotten = new Set<Own>()
-for (const name of ['cam', 'iso'] as const) {
+for (const name of OWN) {
   watch(
     () => props[name],
     (next) => {
@@ -306,15 +320,12 @@ watch(
  * unless its own came with the store meanwhile.
  */
 function forgetOwn(): void {
-  for (const name of ['cam', 'iso'] as const) {
+  for (const name of OWN) {
     if (!own[name].value || given.has(name)) continue
     own[name].value = undefined
     forgotten.add(name)
     queueMicrotask(() => {
-      if (forgotten.has(name)) {
-        if (name === 'cam') emit('cam', '')
-        else emit('iso', '')
-      }
+      if (forgotten.has(name)) (emit as (event: Own, value: string) => void)(name, '')
       forgotten.delete(name)
     })
   }
@@ -453,6 +464,7 @@ const state = computed(() => (isLive ? 'live' : phase.value))
       :clip="clip"
       :side="side"
       :iso="iso"
+      :tags="tags"
       v-bind="kept"
       @scene="(next) => emit('scene', next)"
       @vars="onVars"
@@ -464,6 +476,7 @@ const state = computed(() => (isLive ? 'live' : phase.value))
       @clip="onClip"
       @side="onSide"
       @iso="onIso"
+      @tags="onTags"
       v-on="keep"
       @status="(s) => (status = s)"
       @run="exposeRun"
@@ -484,6 +497,7 @@ const state = computed(() => (isLive ? 'live' : phase.value))
       :clip="clip"
       :side="side"
       :iso="iso"
+      :tags="tags"
       v-bind="kept"
       @vars="onVars"
       @pins="onPins"
@@ -495,6 +509,7 @@ const state = computed(() => (isLive ? 'live' : phase.value))
       @clip="onClip"
       @side="onSide"
       @iso="onIso"
+      @tags="onTags"
       v-on="keep"
       @status="(s) => (status = s)"
       @error="fail"

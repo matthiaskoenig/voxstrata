@@ -24,13 +24,17 @@ import {
 const props = defineProps<{
   /** The result's box, um. */
   box: Box3
+  /** Some panel shows the 3D view: its controls are there, the plane's cut by it. */
+  any3d?: boolean
 }>()
 
 const plane = defineModel<SlicePlane>('plane', { required: true })
-/** The 2D slice or the 3D view. */
-const view = defineModel<View>('view', { default: '2d' })
-/** The mode of the 3D view. */
-const mode = defineModel<Mode3d>('mode', { default: 'cutaway' })
+/**
+ * The 2D slice or the 3D view, and the mode of the 3D view: every panel's (each panel has its
+ * own, panel-view.ts), undefined where the panels differ. The controls here set every panel.
+ */
+const view = defineModel<View | undefined>('view', { default: '2d' })
+const mode = defineModel<Mode3d | undefined>('mode', { default: 'cutaway' })
 /** The 3D view clips by the plane. */
 const clip = defineModel<boolean>('clip', { default: true })
 /** The side of the plane the clip keeps. */
@@ -42,8 +46,10 @@ const MODES = [
   { value: 'iso' as const, label: 'Iso-surfaces' },
   { value: 'volume' as const, label: 'Volume' },
 ]
-/** The plane's controls rest: the 3D view without its clip. */
+/** The plane's controls rest: every panel in the 3D view, without its clip. */
 const resting = computed(() => view.value === '3d' && !clip.value)
+/** The controls of the 3D view are there: some panel shows it. */
+const shown3d = computed(() => props.any3d === true || view.value === '3d')
 const keeps = computed(
   () =>
     `Keeps the side ${side.value} ${name.value} = ${shown.value} µm; ` +
@@ -160,7 +166,7 @@ function onKey(event: KeyboardEvent): void {
 
 <template>
   <div class="slice-bar" role="group" aria-label="Slice">
-    <div class="row" :class="`view-${view}`">
+    <div class="row" :class="`view-${shown3d ? '3d' : '2d'}`">
       <div class="view-controls">
         <div class="views" role="radiogroup" aria-label="View">
           <button
@@ -186,15 +192,17 @@ function onKey(event: KeyboardEvent): void {
             3D
           </button>
         </div>
-        <span v-if="view === '2d'" class="label slice-label">Slice</span>
+        <span v-if="!shown3d" class="label slice-label">Slice</span>
         <template v-else>
           <select
-            v-model="mode"
             name="mode-3d"
             class="input mode"
+            :value="mode ?? ''"
             aria-label="3D mode"
-            title="What the 3D view shows"
+            title="What the 3D view shows, in every panel which shows it"
+            @change="mode = ($event.target as HTMLSelectElement).value as Mode3d"
           >
+            <option v-if="mode === undefined" value="" disabled>Mixed</option>
             <option v-for="m in MODES" :key="m.value" :value="m.value">{{ m.label }}</option>
           </select>
           <label class="check" title="Cuts the result by the slice's plane">
@@ -220,7 +228,7 @@ function onKey(event: KeyboardEvent): void {
           </button>
         </div>
         <button
-          v-if="view === '3d'"
+          v-if="shown3d"
           type="button"
           class="button icon flip"
           aria-label="Flip the clip"

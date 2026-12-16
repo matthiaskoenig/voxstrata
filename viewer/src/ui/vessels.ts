@@ -2,18 +2,18 @@
 // the result's; `none`: none), `vop=0.5` the vessels' opacity (absent: 1, opaque), `wtrees=1`
 // the whole trees (absent: cut by the mesh's box). A value the view does not take is shown as
 // the default, with a note which says so (view3d.ts `Parsed`): a tree the result has not is left
-// out (all of them shown when it names none the result has). A voxel store's panels each draw
-// their vessels in a style and a colour of their own: `vstyle=tubes;tubes;lines` (`tubes` or
-// `lines`), `vcolour=lumen;tree` (by the lumen concentration of the panel's field, or by tree), in
-// the panels' order, an empty entry the first of each.
+// out (all of them shown when it names none the result has). The panels each draw their vessels
+// in a style and a colour of their own (panel-view.ts `usePanelSettings`):
+// `vstyle=tubes;off;lines` (`tubes`, `lines`, or `off` for a panel without vessels),
+// `vcolour=lumen;tree` (by the lumen concentration of the panel's field, or by tree), one value
+// for every panel or one per panel in their order, an empty entry the default.
 import { computed, type WritableComputedRef } from 'vue'
 import type { Parsed } from './view3d'
 import {
+  enumParam,
   opacityParam,
-  usePerPanel,
   useViewParam,
   type PanelParam,
-  type PerPanel,
   type ViewParam,
 } from './view-param'
 
@@ -66,23 +66,23 @@ export function formatWholeTrees(on: boolean): string {
 
 const WHOLE_TREES: ViewParam<boolean> = { parse: parseWholeTrees, format: formatWholeTrees }
 
-/** How a voxel panel draws its vessels: as tubes of their radii, or as lines. */
-export type VesselStyle = 'tubes' | 'lines'
+/** How a panel draws its vessels: as tubes of their radii, as lines, or not at all. */
+export type VesselStyle = 'tubes' | 'lines' | 'off'
 /** What a voxel panel's vessels are coloured by: the lumen concentration of its field, or tree. */
 export type VesselColour = 'lumen' | 'tree'
 
-/** The style of a voxel panel's vessels of `vstyle=`: tubes where none is given. */
-export const VESSEL_STYLE: PanelParam<VesselStyle> = {
-  values: ['tubes', 'lines'],
+/** The style of a panel's vessels of `vstyle=`: tubes where none is given, `off` for none. */
+export const VESSEL_STYLE: PanelParam<VesselStyle> = enumParam<VesselStyle>({
+  values: ['tubes', 'lines', 'off'],
   fallback: 'tubes',
   what: "A panel's vessel style",
-}
+})
 /** The colour of a voxel panel's vessels of `vcolour=`: their lumen where none is given. */
-export const VESSEL_COLOUR: PanelParam<VesselColour> = {
+export const VESSEL_COLOUR: PanelParam<VesselColour> = enumParam<VesselColour>({
   values: ['lumen', 'tree'],
   fallback: 'lumen',
   what: "A panel's vessel colour",
-}
+})
 
 /** The parameters of the address of the vessels. */
 export type VesselParam = 'trees' | 'vop' | 'wtrees' | 'vstyle' | 'vcolour'
@@ -95,39 +95,6 @@ export interface VesselView {
   opacity: WritableComputedRef<number>
   /** The whole trees (else cut by the mesh's box); set by the user, it is reported. */
   whole: WritableComputedRef<boolean>
-}
-
-/** How each panel of a voxel store draws its vessels, by the panel's key. */
-export interface PanelVessels {
-  style: PerPanel<VesselStyle>
-  colour: PerPanel<VesselColour>
-}
-
-/**
- * The style and the colour of the vessels of each panel of `keys()` (in their order) of a voxel
- * store, from the host's `vstyle=` and `vcolour=` (`given`), as view-param.ts `usePerPanel` keeps
- * them: what the view does not take is shown as the default and said, the user's choices and the
- * values of the panels left when one goes are reported as the address holds them.
- */
-export function panelVessels(
-  given: () => { vstyle: string | undefined; vcolour: string | undefined },
-  keys: () => readonly string[],
-  report: (name: VesselParam, text: string) => void,
-  note: (name: VesselParam, note: string) => void,
-): PanelVessels {
-  const bind = <T extends string>(name: 'vstyle' | 'vcolour', param: PanelParam<T>) =>
-    usePerPanel(
-      param,
-      () => given()[name],
-      keys,
-      (text) => {
-        report(name, text)
-      },
-      (said) => {
-        note(name, said)
-      },
-    )
-  return { style: bind('vstyle', VESSEL_STYLE), colour: bind('vcolour', VESSEL_COLOUR) }
 }
 
 /**
