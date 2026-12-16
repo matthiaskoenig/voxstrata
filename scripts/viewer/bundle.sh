@@ -5,7 +5,7 @@
 # - the page of docs/viewer/<page> (index.html; `app`, the viewer's page, `app3d`, the page of
 #   the 3D example, `vessels`, that of the vessel tree example, or `voxel`, that of the voxel
 #   example, on result/5 stores of the voxel engine) in <page>/, the viewer on
-#   `example/result.zarr` by default (the page voxel on its first run);
+#   `example/result.zarr` by default;
 # - the viewer, built here (`npm run build --prefix viewer`), in <page>/viewer/;
 # - the store, copied to <page>/example/result.zarr;
 # - for the page voxel, any further stores given as <name>=<result.zarr>, each copied to

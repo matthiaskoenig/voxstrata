@@ -198,8 +198,9 @@ test.afterAll(async () => {
 
 /**
  * Runs scripts/viewer/bundle.sh: the page `page` of docs/viewer with `store` into the viewer's
- * folder `dir` of a site, and the further stores `runs` (`<name>=<result.zarr>`) beside it. At the time limit it gets TERM: it runs in a process group of its own
- * (scripts/lib/proc.sh), whose cleanup ends the build with it.
+ * folder `dir` of a site, and the further stores `runs` (`<name>=<result.zarr>`) beside it. At the
+ * time limit it gets TERM: it runs in a process group of its own (scripts/lib/proc.sh), whose
+ * cleanup ends the build with it.
  */
 async function bundle(
   dir: string,

@@ -358,11 +358,11 @@ never makes an image coarser but for that level's few bricks. A store whose voxe
 can be no lumen (no lumen fraction above 0 and no bead, as a bath's) loads no mask for its cutaway.
 
 The site's [voxel example](viewer/voxel/index.html) (`docs/viewer/voxel/index.html`) is the one
-viewer, `<voxstrata-viewer result="bile-set1000-500um/result.zarr" budget="128" view="3d"
-mode="volume" vars="ged">`, on the [runs on the site](#the-runs-on-the-site) of the hepatobiliary
-trees study (`testdata/studies/voxels/vessels_10_ged_trees_bile.study.json`): it opens set 1000
-at 500 um in the 3D view's volume of `ged`, the links of its header open the others in the same
-view (`?result=<name>/result.zarr&view=3d&mode=volume`), and the tables below the viewer give
+viewer, `<voxstrata-viewer result="example/result.zarr" budget="128" view="3d" mode="volume"
+vars="ged">`, on the [runs on the site](#the-runs-on-the-site) of the hepatobiliary trees study
+(`testdata/studies/voxels/vessels_10_ged_trees_bile.study.json`): it opens the site's own run (set
+10 at 1000 um over its first 600 s, made by the site's build) in the 3D view's volume of `ged`,
+the links of its header open the others in the same view (`?result=<name>/result.zarr&view=3d&mode=volume`), and the tables below the viewer give
 each run's voxels, store, wall time and phases, GPU and commit. Its `?result=` opens any other
 store, of another origin too, and its other parameters are those of every viewer's page ([URL
 parameters](#url-parameters)).
@@ -397,8 +397,9 @@ What each control does on a voxel store:
   standing in until it has arrived, one level so that the surfaces have no seams), again when
   the time, the level or the values change.
 - The **time bar**: the slider steps through the output times written; **Play** plays them at
-  **Speed** 0.5, 1, 2, 5 or 10 output times a second (1 at first), and **Loop** starts again at
-  the first time after the last. A view whose URL names no time opens at the time the first
+  **Speed** 0.5, 1, 2, 5 or 10 output times a second (2 at first), and **Loop** (on at first)
+  starts again at the first time after the last, as on a mesh ([What it shows](#what-it-shows)).
+  A view whose URL names no time opens at the time the first
   panel's image shows the most (its largest value, from the ranges the store records): a dose's
   first time shows nothing but the vessels.
 - The **Lines** bar: the voxels' edges, the pressure lines, the flow arrows and lines, the vessel
@@ -412,8 +413,9 @@ What each control does on a voxel store:
   not decide it, their lows being each time's single least voxel (1e-44 mM somewhere in set 100),
   far below the bulk. A panel waits for its image's sample (at most 0.7 s from the store's
   opening) before its first picture, which so opens in the range it keeps.
-- The **Probe**, the pinned points and their time courses, the **Totals over time** and **About
-  this run**, as above.
+- The **Probe**, the pinned points and their time courses, the **Totals over time** (amounts in
+  mol with an SI prefix: the engine's mM um^3 is amol, `0 to 20.3 µmol`) and **About this run**,
+  as above; a probe's read in flight gives way to the newest point the pointer rests on.
 
 A store says how it came about
 ([The record of a run](methods/voxel/store.md#the-record-of-a-run)). **About this run** opens its
