@@ -3026,6 +3026,13 @@ test('the_tubes_are_coloured_by_tree_or_drawn_as_lines_or_not_at_all', async ({ 
     })
     .toEqual([0, 6])
   await expect(page).toHaveURL(/[?&]vstyle=lines(&|$)/)
+  // a panel which draws no vessels at all: its colour is then nothing to choose
+  await style.selectOption('off')
+  await expect.poll(async () => (await engineStats(page))?.vessels).toBe(0)
+  await expect(page).toHaveURL(/[?&]vstyle=off(&|$)/)
+  await expect(page.getByLabel('Vessel colour', { exact: true })).toBeDisabled()
+  await style.selectOption('lines')
+  await expect.poll(async () => (await engineStats(page))?.vessels).toBe(6)
   for (const tree of ['A', 'P', 'V', 'B']) {
     await page.locator(`.control-vessels [data-tree="${tree}"] input`).uncheck()
   }
