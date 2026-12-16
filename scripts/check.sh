@@ -48,8 +48,9 @@
 #    perf, on the machine's GPU where it has one; not in CI).
 #
 # Usage: scripts/check.sh [--fast | --ci]
-#   --ci: only what the job check of CI runs, as it runs it (1, the profile ci with the doctests
-#   and the API docs, debug builds with line tables only, 4 test threads).
+#   --ci: only what the jobs lint, check and test of CI run, as they run it (1, the profile ci
+#   with the doctests and the API docs, debug builds with line tables only, 4 test threads; CI
+#   splits the tests over several runners).
 #   --fast: see above.
 # It needs uv (uvx runs actionlint, ShellCheck, pytest, Ruff and zensical at pinned versions or
 # their latest), cargo-about at the version scripts/licenses/notices.sh pins (it names the install

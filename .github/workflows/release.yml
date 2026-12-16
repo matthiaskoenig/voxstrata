@@ -186,7 +186,7 @@ jobs:
 
   notices:
     # The third-party notice of @voxstrata/wasm (scripts/licenses/notices.sh --check), as the job
-    # check of ci.yml checks it: no release whose package names a license outside the allowed
+    # lint of ci.yml checks it: no release whose package names a license outside the allowed
     # set of about.toml, or a hand entry whose version is not that of its pin.
     name: notices
     needs: versions
