@@ -58,6 +58,18 @@ async function settings(page: Page, k: number): Promise<Locator> {
   return popover
 }
 
+/** Where `what` is on the page, which must be laid out there. */
+async function boxOf(what: Locator): Promise<{
+  x: number
+  y: number
+  width: number
+  height: number
+}> {
+  const box = await what.boundingBox()
+  if (box === null) throw new Error('the element is not laid out')
+  return box
+}
+
 /** What the page's URL holds of `name`; empty when it holds none. */
 async function param(page: Page, name: string): Promise<string> {
   return page.evaluate((key) => new URL(location.href).searchParams.get(key) ?? '', name)
@@ -175,6 +187,43 @@ test.describe('the settings of a panel', () => {
     await settings(page, 0)
     await page.locator('.tools').click({ position: { x: 2, y: 2 } })
     await expect(panel.getByRole('dialog')).toBeHidden()
+  })
+
+  test('an open popover covers the button of the panel under it', async ({ page }) => {
+    // narrow enough that the panels stand one over the other, the popover of the one above
+    // reaching over the button of the one below
+    const width = 900
+    await page.setViewportSize({ width, height: 900 })
+    await open(page, `&slice=${SLICE}`)
+    const popover = await settings(page, 0)
+    const next = page
+      .locator('.view-panel')
+      .nth(1)
+      .getByRole('button', { name: /^Settings of / })
+    // the popover hangs from the panel above, which does not move, while the button below rises
+    // by half of what the window loses: short enough and the two meet, whatever the panel holds
+    const short = await boxOf(next)
+    const high = await boxOf(popover)
+    const gap = short.y + short.height - (high.y + high.height)
+    if (gap > 0) await page.setViewportSize({ width, height: Math.round(900 - 2 * (gap + 20)) })
+    const over = await boxOf(popover)
+    const button = await boxOf(next)
+    const x = button.x + button.width / 2
+    const y = button.y + button.height / 2
+    // the test says nothing unless the two really overlap at that point
+    expect(x).toBeGreaterThan(over.x)
+    expect(x).toBeLessThan(over.x + over.width)
+    expect(y).toBeGreaterThan(over.y)
+    expect(y).toBeLessThan(over.y + over.height)
+    const covered = await popover.evaluate(
+      (el, at) => {
+        const root = el.getRootNode() as Document | ShadowRoot
+        const top = root.elementFromPoint(at.x, at.y)
+        return top !== null && el.contains(top)
+      },
+      { x, y },
+    )
+    expect(covered).toBe(true)
   })
 
   test('one panel has no settings button, the tool bar being its own', async ({ page }) => {

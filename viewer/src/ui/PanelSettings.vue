@@ -84,7 +84,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <span ref="wrap" class="panel-settings" @keydown="onKeydown" @focusout="onFocusout">
+  <span
+    ref="wrap"
+    class="panel-settings"
+    :class="{ open }"
+    @keydown="onKeydown"
+    @focusout="onFocusout"
+  >
     <button
       ref="button"
       type="button"
@@ -171,6 +177,15 @@ onBeforeUnmount(() => {
   z-index: 6;
   top: 8px;
   right: 8px;
+}
+
+/*
+ * The z-index above makes a stacking context of the button and its popover together, so the open
+ * popover would be capped at 6 and a later panel's button, also 6, would be drawn over it. While
+ * one is open its whole group rises above the buttons of the panels which follow.
+ */
+.panel-settings.open {
+  z-index: 8;
 }
 
 .settings-button {
