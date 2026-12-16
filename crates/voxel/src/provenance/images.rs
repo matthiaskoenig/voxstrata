@@ -907,9 +907,10 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
                  subdivision, tested against the lobules' level set: the tissue \
                  fraction is the share of the samples in the tissue (off the \
                  veins, inside the outer border and, in 3D, below the slab's \
-                 height), a multiple of 1/64, the lumen fraction the rest. Each \
-                 coarse level is the plain mean of its block \
-                 (docs/methods/voxel/geometry.md)."
+                 height), the lumen fraction the share in a vein within the \
+                 outer border (and, in 3D, at or below the slab's height), 0 \
+                 beyond it, each a multiple of 1/64. Each coarse level is the \
+                 plain mean of its block (docs/methods/voxel/geometry.md)."
             }
         };
         ImageInfo {
@@ -1097,15 +1098,26 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
                      and V and, where the set has it, the bile ducts of B."
                 }
                 Geometry::Lobules => {
-                    "The share of each voxel outside the tissue: in the lumen \
-                     of a vein, or past the lobules' outer border."
+                    "The share of each voxel the lumen of a vein fills within \
+                     the lobules' outer border (in 3D at or below the slab's \
+                     height), 0 beyond it (outside the lobules, also where a \
+                     corner's vein reaches past the border)."
                 }
             }
             .into(),
         ),
         "tissue_fraction" => fraction(
             "Tissue fraction",
-            "The share of each voxel the tissue fills, 1 less its lumen fraction.".into(),
+            match geometry {
+                Geometry::Lobules => {
+                    "The share of each voxel the tissue fills. With its lumen fraction, a \
+                     vein's within the lobules' outer border, it makes the voxel's share \
+                     within the lobules; the rest lies beyond the border (outside the \
+                     lobules) or above the slab."
+                }
+                _ => "The share of each voxel the tissue fills, 1 less its lumen fraction.",
+            }
+            .into(),
         ),
         "zonation" if geometry == Geometry::Lobules => ImageInfo {
             long_name: "Zonation".into(),

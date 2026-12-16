@@ -1023,6 +1023,50 @@ fn a_property_of_no_description_is_an_error() {
 }
 
 #[test]
+fn a_lobule_s_fractions_say_its_lumen_ends_at_its_outer_border() {
+    // A lobule's store writes its lumen fraction as what is no tissue within the lobules' outer
+    // border and 0 beyond it (contracts.md, store.md): its descriptions say so, the tissue
+    // fraction the complement within the border only; the trees' keep the plain complement.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testdata/studies/voxels/vessels_10_ged_trees.study.json");
+    let study = Study::load(path).unwrap();
+    let keys = StudyKeys::default();
+    let context = |geometry| RunContext {
+        study: &study,
+        geometry,
+        keys: &keys,
+        blood_trees: Vec::new(),
+        bile_trees: Vec::new(),
+        perfusion_rtol: 1e-10,
+        blood_roots: Vec::new(),
+    };
+    let lobules = context(Geometry::Lobules);
+    let lumen = property_info("lumen_fraction", &lobules).unwrap();
+    for text in ["within the lobules' outer border", "0 beyond it"] {
+        assert!(
+            lumen.description.contains(text),
+            "{text}: {}",
+            lumen.description
+        );
+    }
+    assert!(!lumen.description.contains("past the lobules' outer border"));
+    let method = &lumen.derivation.method;
+    assert!(method.contains("0 beyond it"), "{method}");
+    let tissue = property_info("tissue_fraction", &lobules).unwrap();
+    assert!(
+        tissue.description.contains("within") && tissue.description.contains("beyond the border"),
+        "{}",
+        tissue.description
+    );
+    let trees = property_info("tissue_fraction", &context(Geometry::Trees)).unwrap();
+    assert!(
+        trees.description.ends_with("1 less its lumen fraction."),
+        "{}",
+        trees.description
+    );
+}
+
+#[test]
 fn a_cell_state_names_its_sbml_species_and_model() {
     // The bile study with cells at 1000 um: the description of `cells.ged` names the SBML
     // species `ged`, its name and its compartment `Vli` (the hepatocytes), the model's id and
