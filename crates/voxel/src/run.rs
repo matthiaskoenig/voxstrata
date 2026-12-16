@@ -509,7 +509,7 @@ fn run_solving_to(
         // assembly (the store's property and tags, the cells' map); the rest dropped with them.
         let mut zonation: Option<Vec<f32>> = None;
         let mut outer_cut: Option<(String, Vec<bool>)> = None;
-        let mut within: Option<Vec<bool>> = None;
+        let mut lobule_lumen: Option<Vec<f32>> = None;
         let problem = match (&geometry, lobule.take()) {
             (RunScene::Avascular(grid), _) => PerfusionProblem::avascular(*grid)?,
             (RunScene::Vessels(spec), _) => {
@@ -520,7 +520,7 @@ fn run_solving_to(
                 let problem = PerfusionProblem::assemble_lobule(&voxels, spec, perfusion())?;
                 zonation = Some(voxels.zonation);
                 outer_cut = Some((spec.outer_tag.clone(), voxels.outer_cut));
-                within = Some(voxels.within);
+                lobule_lumen = Some(voxels.lumen);
                 problem
             }
             (RunScene::Lobules { .. }, None) => unreachable!("the lobules are voxelized"),
@@ -886,17 +886,13 @@ fn run_solving_to(
                 solution.tissue_pa.iter().map(|&p| p as f32).collect(),
             )?;
         }
-        // The share of each voxel the vessels' lumen fills; a lobule's what is no tissue within its
-        // outer border (its veins), none beyond it (outside the lobules, a corner's vein past the
-        // border among it), so that a viewer tells a vein's lumen from the space about the lobules.
-        let mut lumen = problem.fractions.lumen_values();
-        if let Some(within) = within.take() {
-            for (l, inside) in lumen.iter_mut().zip(within) {
-                if !inside {
-                    *l = 0.0;
-                }
-            }
-        }
+        // The share of each voxel the vessels' lumen fills; a lobule's its veins' within its outer
+        // border (`LobuleVoxels::lumen`), none beyond it (outside the lobules, a corner's vein
+        // past the border among it), so that a viewer tells a vein's lumen from the space about
+        // the lobules.
+        let lumen = lobule_lumen
+            .take()
+            .unwrap_or_else(|| problem.fractions.lumen_values());
         property("lumen_fraction", lumen)?;
         property("tissue_fraction", problem.fractions.tissue_values())?;
         if !store_tags.is_empty() {

@@ -54,11 +54,13 @@ follow OME-Zarr 0.5, the next-generation file format of the Open Microscopy Envi
   `velocity_y` and `velocity_z` in um/s are zero in a bath. A [pressure channel](transport.md#pressure-driven-channels)
   writes the superficial Darcy velocity and the centre pressure `pressure` in Pa.
 - for perfused tissue the properties are `pressure`, `lumen_fraction` and `tissue_fraction` (a
-  lobule's lumen fraction what is no tissue within its outer border, its veins' share, and 0
-  beyond it: outside the lobules there is no lumen, also where a corner's vein reaches past the
-  border); for a lobule `zonation`, its position from 0 at the portal field to 1 at the central
-  vein (NaN without tissue), the map of the cells' tables ([Geometry](geometry.md#lobules)); then
-  the velocities and, with the bile, its pressure and velocities;
+  lobule's lumen fraction its veins' share within its outer border and, in 3D, at or below the
+  slab's height, from the voxel's samples, and 0 beyond it: outside the lobules there is no lumen,
+  also where a corner's vein reaches past the border; a vein's voxel of a partial top layer counts
+  its part below the height); for a lobule `zonation`, its position from 0 at the portal field to 1
+  at the central vein (NaN without tissue), the map of the cells' tables
+  ([Geometry](geometry.md#lobules)); then the velocities and, with the bile, its pressure and
+  velocities;
 - with beads and for a lobule, `tags` (axes `z, y, x`) is the image of the voxels' tags, a bit
   per tag, of `uint8` or `uint16` with fill value 0 ([Tags](#tags));
 - a 2D lobule is one voxel thick, and so is every level of its images (their `z` extent 1);

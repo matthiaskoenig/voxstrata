@@ -89,11 +89,14 @@ pub struct LobuleVoxels {
     /// Whether each voxel lies on the outer cut (see the module): a free voxel with a face
     /// beside the grid's side or beside a voxel of no tissue held by no vein.
     pub outer_cut: Vec<bool>,
-    /// Whether each voxel's centre lies within the lobules' outer border (the border's signed
-    /// distance above 0, [`lobules::Lobules::border_distance`]) and, in 3D, at or below `H`: a
-    /// voxel there that is no tissue is a vein's lumen, one beyond it is outside the lobules (a
-    /// corner's vein reaching past the border, the space about them).
-    pub within: Vec<bool>,
+    /// The share of each voxel a vein's lumen fills within the lobules: of its [`SAMPLES`]
+    /// samples those in a vein (the signed distance to its wall below 0), within the outer
+    /// border (its signed distance above 0, [`lobules::Lobules::border_distance`]) and, in 3D, at
+    /// or below `H`. None past the border (a corner's vein reaching past it lies outside the
+    /// lobules) nor above `H`: a voxel of the partial top layer counts its part below `H`, so
+    /// that a vein's top voxel there whose centre lies above `H` (held all the same, its centre's
+    /// `z` taken within the slab) is a lumen too.
+    pub lumen: Vec<f32>,
 }
 
 /// The geometry of the lobules of a scene of either dimension.
@@ -127,15 +130,20 @@ impl Geometry {
         }
     }
 
-    /// Whether `p` lies within the lobules' outer border ([`Lobules::border_distance`] above 0)
-    /// and, in 3D, at or below `H`.
-    fn within_border(&self, p: [f64; 3]) -> bool {
-        match self {
-            Geometry::Flat(lobules) => lobules.border_distance([p[0], p[1]]) > 0.0,
+    /// Whether `p` lies in a vein's lumen within the lobules: in a vein (its wall's signed
+    /// distance below 0), within the outer border ([`Lobules::border_distance`] above 0) and, in
+    /// 3D, at or below `H`.
+    fn in_lumen(&self, p: [f64; 3]) -> bool {
+        let border = match self {
+            Geometry::Flat(lobules) => lobules.border_distance([p[0], p[1]]),
             Geometry::Slab { lobules, height } => {
-                p[2] <= *height && lobules.border_distance(p) > 0.0
+                if p[2] > *height {
+                    return false;
+                }
+                lobules.border_distance(p)
             }
-        }
+        };
+        border > 0.0 && self.vessel(p).0 < 0.0
     }
 
     /// The signed distance from `p` to the nearest vessel wall and that vessel
@@ -289,16 +297,16 @@ impl LobuleVoxels {
         let mut tissue = vec![0u8; n];
         let mut held_tag = vec![0u8; n];
         let mut zonation = vec![0f32; n];
-        let mut within = vec![false; n];
+        let mut lumen = vec![0f32; n];
         (
             tissue.par_chunks_mut(layer),
             held_tag.par_chunks_mut(layer),
             zonation.par_chunks_mut(layer),
-            within.par_chunks_mut(layer),
+            lumen.par_chunks_mut(layer),
         )
             .into_par_iter()
             .enumerate()
-            .for_each(|(k, (tissue, held, zonation, within))| {
+            .for_each(|(k, (tissue, held, zonation, lumen))| {
                 for m in 0..layer {
                     let ijk = grid.ijk(m + layer * k);
                     let centre = grid.centre_um(ijk);
@@ -306,7 +314,7 @@ impl LobuleVoxels {
                     let (d, vessel) = geometry.vessel(centre);
                     held[m] = tag_of(d, vessel);
                     zonation[m] = geometry.position(centre) as f32;
-                    within[m] = geometry.within_border(centre);
+                    lumen[m] = f32::from(lumen_samples(&geometry, &grid, ijk)) / SAMPLES as f32;
                 }
             });
         let fractions = Fractions::from_tissue_samples(&tissue);
@@ -337,7 +345,7 @@ impl LobuleVoxels {
             wall_faces,
             zonation,
             outer_cut,
-            within,
+            lumen,
         })
     }
 }
@@ -502,6 +510,31 @@ fn tissue_samples(geometry: &Geometry, grid: &Grid, ijk: [usize; 3]) -> u8 {
         return inside as u8;
     };
     (per_height * heights) as u8
+}
+
+/// The samples of the voxel `ijk` of `grid` in a vein's lumen within the lobules of `geometry`
+/// ([`Geometry::in_lumen`]), at most [`SAMPLES`]: the stratified samples of [`tissue_samples`],
+/// none where the voxel's centre lies farther from every vein than its samples reach.
+fn lumen_samples(geometry: &Geometry, grid: &Grid, ijk: [usize; 3]) -> u8 {
+    let h = grid.voxel_um;
+    let reach = (REACH_OVER_VOXEL + MARGIN_OVER_VOXEL) * h;
+    if geometry.vessel(grid.centre_um(ijk)).0 > reach {
+        return 0;
+    }
+    let n = SAMPLES_PER_AXIS;
+    let at = |axis: usize, s: usize| {
+        grid.min_um[axis] + (ijk[axis] as f64 + (s as f64 + 0.5) / n as f64) * h
+    };
+    let mut inside = 0;
+    for c in 0..n {
+        for b in 0..n {
+            for a in 0..n {
+                inside += usize::from(geometry.in_lumen([at(0, a), at(1, b), at(2, c)]));
+            }
+        }
+    }
+    debug_assert!(inside <= SAMPLES);
+    inside as u8
 }
 
 /// The `theta` of the wall face from the free voxel's centre `from` to the held voxel's centre

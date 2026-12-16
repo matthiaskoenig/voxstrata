@@ -124,6 +124,72 @@ fn the_slab_s_top_voxels_are_partial() {
 }
 
 #[test]
+fn a_slab_s_lumen_is_its_veins_within_the_border_and_under_its_height() {
+    // A slab of 72 um at 10 um, its top layer's centres at 75 um, above H: each voxel's lumen is
+    // the share of its 64 samples in a vein, within the outer border (`Lobules3d::border_distance`
+    // above 0) and at or below H. A vein's voxel of the top layer, held as its column is, counts
+    // its samples below H (a quarter: those at 71.25 um), so it is a lumen as seen from above; a
+    // vein's voxel past the border has none; the lumen and the tissue add up to at most 1.
+    let mut spec = slab();
+    let height = 72.0;
+    spec.axial.as_mut().unwrap().height_um = height;
+    let lobules = Lobules3d::new(&spec).unwrap();
+    let voxels = voxelize(&spec, 3, 10.0).unwrap();
+    let grid = voxels.grid;
+    let h = grid.voxel_um;
+    // the samples of a voxel, stratified 4 x 4 x 4, as the tissue's
+    let samples = |v: usize| -> Vec<[f64; 3]> {
+        let [i, j, k] = grid.ijk(v);
+        let at = |axis: usize, index: usize, s: usize| {
+            grid.min_um[axis] + (index as f64 + (s as f64 + 0.5) / 4.0) * h
+        };
+        (0..64)
+            .map(|s| [at(0, i, s % 4), at(1, j, s / 4 % 4), at(2, k, s / 16)])
+            .collect()
+    };
+    let (mut top_veins, mut beyond) = (0, 0);
+    for v in 0..grid.len() {
+        let c = centre(&voxels, v);
+        let lumen = voxels.lumen[v];
+        assert!(
+            lumen + voxels.fractions.tissue(v) <= 1.0 + 1e-6,
+            "voxel {v} at {c:?}"
+        );
+        // where the veins are near, the share checked sample by sample
+        if voxels.held_tag[v] != 0 || lumen > 0.0 {
+            let inside = samples(v)
+                .iter()
+                .filter(|p| {
+                    p[2] <= height
+                        && lobules.border_distance(**p) > 0.0
+                        && lobules
+                            .vessel_distance([p[0], p[1], p[2].clamp(0.0, height)])
+                            .0
+                            < 0.0
+                })
+                .count();
+            assert_eq!(lumen, inside as f32 / 64.0, "voxel {v} at {c:?}");
+        }
+        if voxels.held_tag[v] != 0
+            && grid.ijk(v)[2] == 7
+            && lobules.border_distance([c[0], c[1], height]) > h
+        {
+            assert!(
+                lumen > 0.0 && lumen <= 0.25,
+                "a top vein voxel {v} at {c:?}: {lumen}"
+            );
+            top_veins += 1;
+        }
+        if voxels.held_tag[v] != 0 && lobules.border_distance(c) < -h {
+            assert_eq!(lumen, 0.0, "a vein voxel {v} past the border at {c:?}");
+            beyond += 1;
+        }
+    }
+    assert!(top_veins > 0, "no vein voxel in the top layer");
+    assert!(beyond > 0, "no vein voxel past the border");
+}
+
+#[test]
 fn the_slab_s_outer_cut_takes_its_bottom_and_top() {
     // The 75 um slab at 10 um: every free voxel of its bottom and top layers is on the outer cut
     // (the faces along z count in 3D), and one between them only beside the outside along x or
@@ -874,32 +940,26 @@ fn a_lobule_store_has_its_walls_and_outer_cut_as_tags() {
     // The hexagon's border of six sides of 300 um less the portal veins at its corners: a voxel
     // of 10 um per step along the longer axis of each side, some 130 of them.
     assert!((100..200).contains(&cut), "{cut} voxels of the outer cut");
-    // Its lumen fraction is what is no tissue within the outer border (the veins' share there),
-    // none beyond it: the corners' veins past the border and the space about the lobules hold no
-    // lumen, so a viewer draws no lumen outside the lobules (the finite elements draw nothing
+    // Its lumen fraction is its veins' share within the outer border (`LobuleVoxels::lumen`),
+    // none beyond it: the corners' veins past the border and the space about the lobules hold
+    // no lumen, so a viewer draws no lumen outside the lobules (the finite elements draw nothing
     // there).
     let (_, lumen) = zarr_level(&out, "properties/lumen_fraction/0");
     let lobules = Lobules::new(&spec).unwrap();
+    let h = grid.voxel_um;
     let mut beyond = 0;
     for v in 0..grid.len() {
         let c = grid.centre_um(grid.ijk(v));
-        let inside = lobules.border_distance([c[0], c[1]]) > 0.0;
-        assert_eq!(inside, voxels.within[v], "voxel {:?}", grid.ijk(v));
-        let expected = if inside { 1.0 - tissue[v] } else { 0.0 };
-        assert!(
-            (lumen[v] - expected).abs() < 1e-6,
-            "voxel {:?}: {}",
-            grid.ijk(v),
-            lumen[v]
-        );
-        if voxels.held_tag[v] != 0 {
-            if inside {
-                assert!(
-                    lumen[v] > 0.0,
-                    "a vein within the border, {:?}",
-                    grid.ijk(v)
-                );
-            } else {
+        let at = grid.ijk(v);
+        assert_eq!(lumen[v], voxels.lumen[v], "voxel {at:?}");
+        assert!(lumen[v] + tissue[v] <= 1.0 + 1e-6, "voxel {at:?}");
+        let border = lobules.border_distance([c[0], c[1]]);
+        if voxels.held_tag[v] != 0 && border > h {
+            assert!(lumen[v] > 0.0, "a vein well within the border, {at:?}");
+        }
+        if border < -h {
+            assert_eq!(lumen[v], 0.0, "well beyond the border, {at:?}");
+            if voxels.held_tag[v] != 0 {
                 beyond += 1;
             }
         }
