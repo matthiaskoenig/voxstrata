@@ -2436,6 +2436,23 @@ test('the_edges_box_says_why_a_volume_or_iso_view_draws_none', async ({ page }) 
   await expect(edges).toBeEnabled()
 })
 
+test('the_pressure_lines_box_says_why_a_volume_or_iso_view_draws_none', async ({ page }) => {
+  // the pressure's lines lie on the slice and the cutaway's faces, as the voxels' edges do: in
+  // the volume and iso views the box is disabled and says so, in the cutaway it is not
+  await open(page, '&view=3d&mode=volume&time=0', 'field:ged@0')
+  const lines = page.getByRole('checkbox', { name: 'Pressure lines' })
+  const why = "A voxel store draws its pressure lines on the 2D slice and the cutaway's faces"
+  for (const mode of ['volume', 'iso']) {
+    await page.getByLabel('3D mode').selectOption(mode)
+    await expect(lines, mode).toBeDisabled()
+    await expect(page.locator('label.check', { has: lines })).toHaveAttribute('title', why)
+  }
+  await page.getByLabel('3D mode').selectOption('cutaway')
+  await expect(lines).toBeEnabled()
+  await page.getByRole('radio', { name: '2D slice' }).click()
+  await expect(lines).toBeEnabled()
+})
+
 test('see_through_lines_in_a_cut_lumen_blend_over_its_grey', async ({ page }) => {
   // lumens.zarr's vessels as lines at half their opacity, in the cut lumen on the light theme:
   // tree A's line half over the lumen's grey, not over the page's white

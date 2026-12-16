@@ -141,12 +141,13 @@ const indeterminate = (on: boolean | undefined) => on === undefined
           <span class="swatch" :style="{ background: tag.colour }"></span>
           <span>{{ readable(tag.name) }}</span>
         </label>
-        <label v-if="offer.pressure" class="check">
+        <label v-if="offer.pressure" class="check" :title="off.plines">
           <input
             name="pressure-lines"
             type="checkbox"
             :checked="checked(value.plines)"
             :indeterminate="indeterminate(value.plines)"
+            :disabled="!!off.plines"
             :aria-label="named('Pressure lines')"
             @change="emit('plines', ($event.target as HTMLInputElement).checked)"
           />

@@ -1871,8 +1871,13 @@ function offOf(key: string): SettingsOff {
   const is3d = is3dOf(key)
   const voxel3d = voxelSource !== undefined && is3d
   return {
+    // the voxels' edges and the pressure's lines are drawn on the plane of the slice and on the
+    // cut faces alike (voxel-shell.ts `linesOf`)
     ...(voxel3d && modeOf(key) !== 'cutaway'
-      ? { edges: "A voxel store draws its edges on the 2D slice and the cutaway's faces" }
+      ? {
+          edges: "A voxel store draws its edges on the 2D slice and the cutaway's faces",
+          plines: "A voxel store draws its pressure lines on the 2D slice and the cutaway's faces",
+        }
       : {}),
     ...(tagsOffOf(key) ? { tags: tagsOffOf(key) } : {}),
     ...(voxel3d ? { arrows: 'A voxel store draws its arrows on the 2D slice' } : {}),
@@ -1893,6 +1898,7 @@ const commonOff = computed<SettingsOff>(() => {
   return {
     edges: all((o) => o.edges),
     tags: all((o) => o.tags),
+    plines: all((o) => o.plines),
     arrows: all((o) => o.arrows),
     flow: all((o) => o.flow),
     vessels: all((o) => o.vessels),

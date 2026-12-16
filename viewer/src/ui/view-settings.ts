@@ -43,6 +43,8 @@ export interface SettingsValue {
 export interface SettingsOff {
   edges?: string | undefined
   tags?: string | undefined
+  /** The pressure lines (a voxel store's volume and iso views draw none). */
+  plines?: string | undefined
   arrows?: string | undefined
   /** No flow at all: the arrows and the flow lines. */
   flow?: string | undefined
