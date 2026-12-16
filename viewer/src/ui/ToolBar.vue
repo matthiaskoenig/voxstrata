@@ -539,6 +539,7 @@ function toggleTag(name: string, on: boolean): void {
         <span class="label">Vectors</span>
         <select
           class="input vector-select"
+          name="vectors"
           :value="vector"
           @change="emit('vectors', ($event.target as HTMLSelectElement).value)"
         >
