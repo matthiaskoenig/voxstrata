@@ -176,6 +176,9 @@ def test_global_exact_frames_and_fluxes(tmp_path):
     pressure = np.array([[[3.0, 2.0, 1.0]]], dtype="f4")
     g.create_array("properties/pressure/0", data=pressure)
     g.create_array("properties/tissue_fraction/0", data=np.ones_like(pressure))
+    # result/5 with a domain: the viewer refuses a store which lacks the group
+    domain = np.array([[[0, 1, 1]]], dtype="u1")
+    g.create_array("domain/0", data=domain)
     image = g.create_group("fields/lenvatinib")
     image.attrs["ome"] = {
         "multiscales": [
@@ -205,6 +208,7 @@ def test_global_exact_frames_and_fluxes(tmp_path):
     result = zarr.open_group(out / "result.zarr", mode="r")
     np.testing.assert_equal(result["fields/lenvatinib/0"][:], data[::2])
     np.testing.assert_equal(result["properties/pressure/0"][:], pressure)
+    np.testing.assert_equal(result["domain/0"][:], domain)
     np.testing.assert_allclose(
         result["fields/flux.lenvatinib.x/0"][2, 0, 0, :], [0.024, 0.048, 0.024]
     )
