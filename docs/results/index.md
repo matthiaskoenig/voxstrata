@@ -8,8 +8,8 @@ are not part of CI.
 
 - **[A tumor lit up by gadoxetate on the set 100 vessel trees](2026-12-16-showcase-set100.md)**:
   the hepatobiliary gadoxetate run, the 28-day lenvatinib response and a combined run on one
-  geometry at 400 um, where viable tumor takes up three times the gadoxetate of healthy liver
-  and is bright in the image.
+  geometry, where viable tumor takes up three times the gadoxetate of healthy liver and is
+  bright in the image, with the clinical direction and a 200 um grid beside it.
 
 - **[Vessel-tree HCC and lenvatinib](../hcc-tree.md)**: CUDA simulations on hu-gpu
   coupling resolved vessel delivery to exclusive tumor states, with a five-minute
