@@ -688,9 +688,34 @@ test('four_panels_at_1400_x_900_keep_their_legends_within_the_side_panel', async
   })
   expect(box.page).toBeLessThanOrEqual(900)
   expect(box.last[0]).toBeGreaterThanOrEqual(box.side[0] ?? 0)
-  expect(box.last[1]).toBeLessThanOrEqual(box.side[1] ?? 0)
+  // within a part of a px: the side panel scrolls by whole px, its rows lie on fractions of one
+  expect(box.last[1]).toBeLessThanOrEqual((box.side[1] ?? 0) + 0.5)
   expect(box.side[1]).toBeLessThanOrEqual(900)
   expect(box.slider).toBeLessThanOrEqual(900)
+})
+
+test('the_3d_view_keeps_its_height_whatever_variable_the_panel_shows', async ({ page }) => {
+  // at 900 px the tool bar wraps; a variable's list as wide as its longest choice, whichever is
+  // chosen, so that the rows of the tool bar, and with them the 3D canvas, stay as they are when
+  // another variable of another name's width is shown (ged, then pressure)
+  await page.setViewportSize({ width: 900, height: 900 })
+  await open(page, '&view=3d&time=0', 'field:ged@0')
+  const height = async () => (await page.locator(CANVAS).first().boundingBox())?.height ?? 0
+  const before = await height()
+  await page.getByRole('combobox', { name: 'Variable of panel 1' }).selectOption('flow:pressure')
+  await settled(page, 'flow:pressure')
+  expect(await height()).toBe(before)
+})
+
+test('a_long_total_name_is_shown_whole_in_the_legend', async ({ page }) => {
+  // the bath's amount, `S in the extracellular fluid`, at 900 px: its name wraps in the legend
+  // rather than being cut with an ellipsis
+  await page.setViewportSize({ width: 900, height: 900 })
+  await open(page, '&vars=cells.f&time=0', 'cells:f@0', 'bath.zarr')
+  const name = page.locator('.total-name').first()
+  await expect(name).toHaveText('S in the extracellular fluid')
+  const cut = await name.evaluate((e) => e.scrollWidth > e.clientWidth + 0.5)
+  expect(cut).toBe(false)
 })
 
 test('a_legend_s_info_button_follows_its_name_also_where_it_wraps', async ({ page }) => {

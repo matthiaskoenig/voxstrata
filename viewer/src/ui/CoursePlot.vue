@@ -70,9 +70,12 @@ onMounted(() => {
 })
 onBeforeUnmount(() => observer?.disconnect())
 
-/** The room right of the plot for the numbers of the lines, px, and their least distance. */
+/**
+ * The room right of the plot for the numbers of the lines, px, and their least distance: the
+ * letters' 10 px over their cap height, apart by a few px, not stacked touching.
+ */
 const LABEL_ROOM = 16
-const END_GAP = 10
+const END_GAP = 12
 /** The least distance of the points drawn on a line, px. */
 const DENSE_PX = 6
 /** The least distance of the points which are each a target of the pointer, px. */

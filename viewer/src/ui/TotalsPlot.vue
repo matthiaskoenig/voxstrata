@@ -296,13 +296,21 @@ const isShown = (name: string) => chosen.value.find((s) => s.name === name)
   margin: 0;
 }
 
-.check-name,
-.total-name {
+.check-name {
   overflow: hidden;
   flex: 1 1 auto;
   min-width: 0;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* a total's name in the legend whole, on a second line where the column is too narrow for it */
+.total-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  /* whole px, so that a name of two lines keeps the side column's layout on the pixel grid */
+  line-height: 16px;
+  overflow-wrap: anywhere;
 }
 
 .totals-hint {
@@ -371,10 +379,11 @@ const isShown = (name: string) => chosen.value.find((s) => s.name === name)
 
 .total-entry {
   display: flex;
+  box-sizing: border-box;
   gap: 8px;
   align-items: center;
-  height: 24px;
-  padding: 0 4px 0 3px;
+  min-height: 24px;
+  padding: 2px 4px 2px 3px;
   border-radius: 5px;
 }
 

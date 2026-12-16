@@ -683,7 +683,6 @@ function toggleTag(name: string, on: boolean): void {
   color: var(--_fg);
   font-family: inherit;
   font-size: var(--_font-size);
-  field-sizing: content;
   cursor: pointer;
 }
 
