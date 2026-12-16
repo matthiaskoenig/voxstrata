@@ -252,7 +252,7 @@ function onClick(event: MouseEvent): void {
                 <dd>{{ f.value }}</dd>
               </template>
             </dl>
-            <p class="command" aria-label="command line">
+            <p v-if="record.run.command.length" class="command" aria-label="command line">
               <template v-for="(arg, k) in commandArgs(record.run)" :key="k"
                 ><span class="arg">{{ arg }}</span
                 >{{ ' ' }}</template

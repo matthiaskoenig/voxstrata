@@ -73,6 +73,10 @@ fn fs(in: Out) -> @location(0) vec4f {
   if (isNan(s.x)) {
     return slice.nanColour;
   }
+  if (vtab.categoryCount > 0u) {
+    if (s.x < 0.0 || s.x >= f32(vtab.categoryCount)) { return slice.nanColour; }
+    return vec4f(vtab.palette[u32(s.x)].rgb, 1.0);
+  }
   let t = normalized(s.x);
   let index = i32(floor(t * 255.0 + 0.5));
   return vec4f(textureLoad(colormap, vec2i(index, 0), 0).rgb, 1.0);

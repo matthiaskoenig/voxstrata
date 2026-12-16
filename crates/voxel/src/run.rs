@@ -337,6 +337,11 @@ fn run_solving_to(
     };
     let avascular = matches!(scene.mesh, MeshSource::Avascular { .. });
     let options = study.voxel.clone().unwrap_or_default();
+    if options.exclusive.is_some() {
+        return Err(VoxelError::Contract(ContractError::Invalid(
+            "exclusive/1 currently runs in the browser WebAssembly engine; the native CLI does not implement its event scheduler".into(),
+        )));
+    }
     let geometry = match &scene.mesh {
         MeshSource::Avascular {
             bounds_um,

@@ -144,22 +144,99 @@ impl DarcyChannel {
     }
 }
 
-/// A spherical initial profile of a dimensionless parameter governed by an SBML rate rule.
+/// A spatial initial profile of a dimensionless parameter governed by an SBML rate rule.
 /// Values replace the model start once, after its initial assignments, before the first output.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[schemars(extend(
+    "unevaluatedProperties" = false,
+    "not" = {"anyOf": [
+        {"required": ["radius_um", "semiaxes_um"]},
+        {"required": ["radius_um", "rotation_deg"]}
+    ]}
+))]
 pub struct InitialState {
     /// SBML parameter id.
     pub id: String,
     /// Centre in physical x, y, z coordinates in um.
     pub center_um: [f64; 3],
-    /// Radius in um.
-    #[schemars(extend("exclusiveMinimum" = 0))]
-    pub radius_um: f64,
-    /// Value where the voxel centre lies inside or on the sphere.
+    #[serde(flatten)]
+    pub shape: InitialShape,
+    /// Value where the voxel centre lies inside or on the surface.
     pub inside: f64,
     /// Value in the rest of the tissue.
     pub outside: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum InitialShape {
+    Sphere {
+        #[schemars(extend("exclusiveMinimum" = 0))]
+        radius_um: f64,
+    },
+    Ellipsoid {
+        /// Positive semi-axis lengths in local x, y, z order in um.
+        #[schemars(extend("items" = {"type":"number", "exclusiveMinimum":0}))]
+        semiaxes_um: [f64; 3],
+        /// Right-handed rotations about fixed x, then y, then z, in degrees.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rotation_deg: Option<[f64; 3]>,
+    },
+}
+
+/// Precomputed physical region for repeated voxel-centre tests.
+pub struct InitialRegion {
+    center: [f64; 3],
+    axes: [f64; 3],
+    local: Option<[[f64; 3]; 3]>,
+}
+
+impl InitialState {
+    /// Prepare a validated start once per grid.
+    pub fn region(&self) -> InitialRegion {
+        let center = self.center_um;
+        let (axes, angles) = match self.shape {
+            InitialShape::Sphere { radius_um } => ([radius_um; 3], None),
+            InitialShape::Ellipsoid {
+                semiaxes_um,
+                rotation_deg,
+            } => (semiaxes_um, rotation_deg),
+        };
+        // Rows of the inverse rotation (Rz Ry Rx)^T.
+        let local = angles.map(|angles| {
+            let [(sx, cx), (sy, cy), (sz, cz)] =
+                angles.map(|deg| (deg % 360.0).to_radians().sin_cos());
+            [
+                [cz * cy, sz * cy, -sy],
+                [cz * sy * sx - sz * cx, sz * sy * sx + cz * cx, cy * sx],
+                [cz * sy * cx + sz * sx, sz * sy * cx - cz * sx, cy * cx],
+            ]
+        });
+        InitialRegion {
+            center,
+            axes,
+            local,
+        }
+    }
+}
+
+impl InitialRegion {
+    pub fn contains(&self, xyz: [f64; 3]) -> bool {
+        self.normalized_radius(xyz) <= 1.0
+    }
+
+    /// Distance from the center in ellipsoid coordinates; the boundary is one.
+    pub fn normalized_radius(&self, xyz: [f64; 3]) -> f64 {
+        let [x, y, z] = std::array::from_fn(|i| xyz[i] - self.center[i]);
+        let [a, b, c] = self.axes;
+        if a == b && b == c {
+            return x.hypot(y).hypot(z) / a;
+        }
+        let [u, v, w] = self.local.map_or([x, y, z], |rows| {
+            rows.map(|[i, j, k]| i * x + j * y + k * z)
+        });
+        (u / a).hypot(v / b).hypot(w / c)
+    }
 }
 
 /// A read-only local signal. An occupancy is a physical fraction of a fixed
@@ -527,6 +604,67 @@ pub struct Inflow {
 /// and without cells.
 pub const DEFAULT_CURVE_DT: f64 = 1.0;
 
+/// Exclusive HCC patches with SBML hazards and a fixed physical event clock.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExclusiveOptions {
+    #[schemars(extend("const" = "exclusive/1"))]
+    pub version: String,
+    pub seed: u32,
+    #[schemars(extend("exclusiveMinimum" = 0))]
+    pub step_s: f64,
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub tumor_fraction: f64,
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub resistant_fraction: f64,
+    pub center_um: [f64; 3],
+    #[schemars(extend("items" = {"type":"number", "exclusiveMinimum":0}))]
+    pub semiaxes_um: [f64; 3],
+    #[serde(default)]
+    pub rotation_deg: [f64; 3],
+}
+
+impl ExclusiveOptions {
+    fn validate(&self, time: &TimeSpec, cells: Option<&CellsSpec>) -> Result<(), ContractError> {
+        let aligned = |t: f64| {
+            let n = t / self.step_s;
+            n.is_finite() && (n - n.round()).abs() <= 1e-9
+        };
+        if self.version != "exclusive/1"
+            || !self.step_s.is_finite()
+            || self.step_s <= 0.0
+            || !self.tumor_fraction.is_finite()
+            || !(0.0..=1.0).contains(&self.tumor_fraction)
+            || !self.resistant_fraction.is_finite()
+            || !(0.0..=1.0).contains(&self.resistant_fraction)
+            || !self
+                .center_um
+                .iter()
+                .chain(&self.rotation_deg)
+                .all(|x| x.is_finite())
+            || !self.semiaxes_um.iter().all(|x| x.is_finite() && *x > 0.0)
+        {
+            return Err(invalid("voxel.exclusive needs exclusive/1, finite geometry, positive step_s and fractions in [0,1]".into()));
+        }
+        let Some(cells) = cells else {
+            return Err(invalid(
+                "voxel.exclusive requires an SBML cell model".into(),
+            ));
+        };
+        if time.adaptive
+            || time.outputs.first() != Some(&0.0)
+            || !aligned(time.end)
+            || !time.outputs.iter().all(|&t| aligned(t))
+            || (cells.split_step - self.step_s).abs() > 1e-9
+            || (time.dt - self.step_s / 2.0).abs() > 1e-9
+            || time.dt <= 0.0
+        {
+            return Err(invalid("voxel.exclusive requires fixed steps, output zero, output/end times aligned with step_s, cells.split_step=step_s and time.dt=step_s/2".into()));
+        }
+        Ok(())
+    }
+}
+
 /// The options of the voxel engine (`voxel` of a study), for a scene of `format: "voxels"` or
 /// `"lobules"`: the finite elements refuse them ([`check_fem`]), and a study with them runs on
 /// the voxel engine ([`runs_on_voxels`]).
@@ -539,6 +677,9 @@ pub const DEFAULT_CURVE_DT: f64 = 1.0;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VoxelOptions {
+    /// Opt-in exclusive patch dynamics, currently executed by the browser engine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclusive: Option<ExclusiveOptions>,
     /// Read-only signals evaluated between synchronized cell steps on an avascular grid.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub neighborhoods: Vec<Neighborhood>,
@@ -834,6 +975,12 @@ impl VoxelOptions {
         time: &TimeSpec,
         cells: Option<&CellsSpec>,
     ) -> Result<(), ContractError> {
+        if let Some(exclusive) = &self.exclusive {
+            exclusive.validate(time, cells)?;
+            if !self.neighborhoods.is_empty() || !self.initial_states.is_empty() {
+                return Err(invalid("voxel.exclusive owns its cellular state map and cannot combine with initial_states or neighborhoods".into()));
+            }
+        }
         let mut targets = HashSet::new();
         for (i, n) in self.neighborhoods.iter().enumerate() {
             let at = format!("voxel.neighborhoods[{i}]");
@@ -895,14 +1042,24 @@ impl VoxelOptions {
                     "voxel.initial_states[{i}] needs cells and a unique nonempty state id"
                 )));
             }
-            if !(start.radius_um.is_finite()
-                && start.radius_um > 0.0
+            let positive = |length: f64| length.is_finite() && length > 0.0;
+            let valid = match start.shape {
+                InitialShape::Sphere { radius_um } => positive(radius_um),
+                InitialShape::Ellipsoid {
+                    semiaxes_um,
+                    rotation_deg,
+                } => {
+                    semiaxes_um.into_iter().all(positive)
+                        && rotation_deg.into_iter().flatten().all(f64::is_finite)
+                }
+            };
+            if !(valid
                 && start.center_um.iter().all(|x| x.is_finite())
                 && start.inside.is_finite()
                 && start.outside.is_finite())
             {
                 return Err(invalid(format!(
-                    "voxel.initial_states[{i}] needs finite values and radius_um > 0"
+                    "voxel.initial_states[{i}] needs finite values and positive radius_um or semiaxes_um"
                 )));
             }
         }
@@ -1307,6 +1464,13 @@ pub(crate) fn format_name(mesh: &MeshSource) -> &'static str {
 /// ([`check_observation_grid`]); cell parameters which are numbers (a voxel grid has no map to
 /// tabulate them over).
 pub fn check_voxels(study: &Study, scene: &Scene) -> Result<(), ContractError> {
+    if !matches!(scene.mesh, MeshSource::Avascular { .. })
+        && study.voxel.as_ref().is_some_and(|v| v.exclusive.is_some())
+    {
+        return Err(invalid(
+            "voxel.exclusive requires an avascular scene".into(),
+        ));
+    }
     if !matches!(scene.mesh, MeshSource::Avascular { .. })
         && study.voxel.as_ref().is_some_and(|v| !v.fluxes.is_empty())
     {

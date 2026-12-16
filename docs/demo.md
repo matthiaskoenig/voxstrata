@@ -1,5 +1,8 @@
 # Lobule demo
 
+For tumor growth, tissue fractions and lenvatinib delivery on small voxel grids,
+use the [HCC browser simulation](hcc-demo.md).
+
 [Open the lobule demo](demo/lobule/index.html){ .md-button .md-button--primary }
 
 The demo runs voxstrata in the browser: the browser build of voxstrata (`voxstrata.wasm`, PETSc,

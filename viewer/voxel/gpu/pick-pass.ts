@@ -13,6 +13,8 @@ import { warmTubes } from '../../src/gpu3d/tubes'
 import { eye, FOV_Y, project, unproject, type Orbit, type Vec3 } from '../../src/gpu3d/orbit'
 import type { Box3 } from '../../src/slice/plane'
 import type { Picked } from '../../src/ui/view3d'
+import type { Atlas, PageTable } from './atlas'
+import { VolumePass } from './volume-pass'
 import { isoPickPipeline, type IsoPass } from './iso-pass'
 import type { VesselTubes } from './vessel-tubes'
 
@@ -42,6 +44,8 @@ export interface PickScene {
   kept: Box3
   /** A volume view: a pixel with no surface picks where its ray enters `kept`. */
   entry: boolean
+  /** A categorical volume has visible voxel faces behind transparent labels. */
+  labels?: { atlas: Atlas; table: PageTable }
 }
 
 /** The point of `box` (um) where the segment from `near` to `far` enters it, if it meets it. */
@@ -86,6 +90,7 @@ export class PickPass {
   /** A pick is read back. */
   #reading = false
   #iso: GPURenderPipeline | undefined
+  #labels: VolumePass | undefined
   #ready: Promise<void> | undefined
 
   constructor(device: GPUDevice) {
@@ -132,6 +137,7 @@ export class PickPass {
   async read(
     scene: PickScene,
     texel: readonly [number, number],
+    labels?: PickScene['labels'],
   ): Promise<{ z: number; id: number }> {
     const device = this.#device
     const read = this.#read
@@ -139,7 +145,7 @@ export class PickPass {
     this.#reading = true
     try {
       const encoder = device.createCommandEncoder({ label: 'voxel pick' })
-      const pass = encoder.beginRenderPass({
+      const descriptor: GPURenderPassDescriptor = {
         label: 'voxel pick',
         colorAttachments: [
           {
@@ -149,15 +155,33 @@ export class PickPass {
             storeOp: 'store',
           },
         ],
-        depthStencilAttachment: {
+      }
+      if (!labels)
+        descriptor.depthStencilAttachment = {
           view: this.#depth.createView(),
           depthClearValue: 1,
           depthLoadOp: 'clear',
           depthStoreOp: 'discard',
-        },
-      })
+        }
+      const pass = encoder.beginRenderPass(descriptor)
       const { iso, tubes, viewProj, size } = scene
-      if (iso) {
+      if (labels) {
+        this.#labels ??= new VolumePass(device, labels.atlas, PICK_FORMAT, 'value')
+        this.#labels.draw(pass, {
+          table: labels.table,
+          viewProj,
+          viewport: [...size],
+          finest: labels.table.finest,
+          // A category pick uses the range slots for its canvas pixel offset.
+          range: [...texel],
+          log: false,
+          colormap: 'grey',
+          extinction: 0,
+          mode: 'composite',
+          moving: false,
+          clip: scene.kept,
+        })
+      } else if (iso) {
         if (!this.#iso) throw new Error('a pick before its pipelines are made (PickPass.ready)')
         iso.pass.encodePick(pass, this.#iso, {
           viewProj,
@@ -166,7 +190,7 @@ export class PickPass {
           size,
         })
       }
-      tubes?.encodePick(pass, texel, size)
+      if (!labels) tubes?.encodePick(pass, texel, size)
       pass.end()
       encoder.copyTextureToBuffer({ texture: this.#target }, { buffer: read }, [1, 1])
       device.queue.submit([encoder.finish()])
@@ -180,6 +204,7 @@ export class PickPass {
   }
 
   destroy(): void {
+    this.#labels?.destroy()
     this.#read.destroy()
     this.#target.destroy()
     this.#depth.destroy()
@@ -215,11 +240,25 @@ export async function pickAt(
     const um = unproject(orbit, aspect, grid, ndc(seen.z))
     const vessel = scene.tubes?.hit(id - PICKED.vessel, um)
     found = { um, surface: 'tube', ...(vessel ? { vessel } : {}) }
-  } else if (scene.entry) {
+  } else if (scene.entry && !scene.labels) {
     const near = unproject(orbit, aspect, grid, ndc(0))
     const far = unproject(orbit, aspect, grid, ndc(1))
     const um = rayEntry(near, far, scene.kept)
     if (um) found = { um, surface: 'entry' }
+  }
+  if (scene.labels) {
+    // The label pass returns distance from the near plane along the pixel ray.
+    const hit = await pick.read(scene, texel, scene.labels)
+    if (hit.id === PICKED.volume) {
+      const near = unproject(orbit, aspect, grid, ndc(0))
+      const far = unproject(orbit, aspect, grid, ndc(1))
+      const distance = (p: Vec3) => Math.hypot(p[0] - near[0], p[1] - near[1], p[2] - near[2])
+      if (!found || hit.z < distance(found.um)) {
+        const f = hit.z / distance(far)
+        const um = ([0, 1, 2] as const).map((a) => near[a] + f * (far[a] - near[a])) as Vec3
+        found = { um, surface: 'face' }
+      }
+    }
   }
   if (!found) return undefined
   // within the box kept, as what is drawn is, whatever the rounding of its depth (a tube's cap on

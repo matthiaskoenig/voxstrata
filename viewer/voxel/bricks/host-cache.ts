@@ -7,7 +7,6 @@
 // courses of pinned points read through the same workers, at a level of their own, their values
 // only: a course's hundreds of bricks neither come to the page nor push the probe's out.
 import { LruBytes } from '../../src/gpu/lru'
-import { isFolder } from '../../src/source/location'
 import type { StoreLocation } from '../../src/source/types'
 import { BRICK, flatAxis, imageOf, type VoxelLevel, type VoxelMeta } from '../store/meta'
 import type { VoxelStore } from '../store/open'
@@ -79,7 +78,7 @@ export interface ProbeValue {
 
 export class BrickCache {
   readonly #store: VoxelStore
-  readonly #location: string | FileSystemDirectoryHandle
+  readonly #location: StoreLocation
   readonly #workers: number
   readonly #spawn: (() => PoolWorker) | undefined
   readonly #kept: LruBytes<Float32Array | 'absent'>
@@ -89,20 +88,11 @@ export class BrickCache {
 
   /**
    * The cache of `store`, opened from `location` (its workers open the same location with the
-   * store's metadata): a URL or a local folder; throws for a store the page holds, which no
-   * worker can open (as the engine's).
+   * store's metadata). Stores held on the page are read directly.
    */
   constructor(store: VoxelStore, location: StoreLocation, options: BrickCacheOptions = {}) {
-    // a URL as the store resolved it: a relative one would resolve against the workers' module
-    const at = typeof location === 'string' ? store.meta.href : location
-    if (typeof at !== 'string' && !isFolder(at)) {
-      throw new Error(
-        `the store at ${store.meta.href} is held in the page: ` +
-          'its bricks are read from a URL or a folder',
-      )
-    }
     this.#store = store
-    this.#location = at
+    this.#location = location
     this.#workers = options.workers ?? HOST_CACHE_WORKERS
     this.#spawn = options.spawn
     this.#kept = new LruBytes(options.bytes ?? HOST_CACHE_BYTES)
@@ -112,7 +102,7 @@ export class BrickCache {
   #poolOf(): DecodePool {
     if (!this.#pool) {
       this.#pool = new DecodePool(this.#workers, this.#spawn)
-      this.#pool.register(0, this.#location, this.#store.meta)
+      this.#pool.addStore(0, this.#location, this.#store)
     }
     return this.#pool
   }

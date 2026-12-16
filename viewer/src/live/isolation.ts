@@ -49,9 +49,10 @@ function activated(registration: ServiceWorkerRegistration, ms: number): Promise
  * hung. Without sessionStorage there is no attempt at all; with `skip` (`?coi=0`) neither.
  */
 export async function settleIsolation(coi: URL, skip: boolean): Promise<boolean> {
+  const key = `${RELOADED}:${coi.href}`
   if (crossOriginIsolated) {
     try {
-      sessionStorage.removeItem(RELOADED)
+      sessionStorage.removeItem(key)
     } catch {
       // without sessionStorage there is no guard to clear
     }
@@ -59,7 +60,7 @@ export async function settleIsolation(coi: URL, skip: boolean): Promise<boolean>
   }
   if (skip || !('serviceWorker' in navigator)) return false
   try {
-    if (sessionStorage.getItem(RELOADED) !== null) return false
+    if (sessionStorage.getItem(key) !== null) return false
   } catch {
     return false
   }
@@ -67,7 +68,7 @@ export async function settleIsolation(coi: URL, skip: boolean): Promise<boolean>
     const registration: unknown = await navigator.serviceWorker.register(coi)
     // a browser which stubs the service workers out (an automation's option) registers nothing
     if (!(registration instanceof ServiceWorkerRegistration)) return false
-    sessionStorage.setItem(RELOADED, '1')
+    sessionStorage.setItem(key, '1')
     await activated(registration, ACTIVATE_MS)
   } catch {
     return false

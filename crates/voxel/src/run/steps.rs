@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use voxel_core::split_end;
 
 use contracts::{
     CellsSpec, FieldSpec, Phase, VoxelCellLink, VoxelCellsSummary, VoxelCellsTimings,
@@ -637,20 +638,6 @@ fn batch_summary(batch: &Batch<'_>) -> Result<VoxelTransportBatch, VoxelError> {
             output: batch.output,
         },
     })
-}
-
-/// The end of the split step of `split` s from `t` s towards the stop at `stop` s (`t <
-/// stop`): the next multiple of `split` after `t`, so that the split steps of a run keep to the
-/// multiples of the split step from time 0 whatever stops come between; or the stop where it
-/// comes first or within `1e-9 split` of it. A `t` within `1e-9 split` below a multiple counts
-/// as that multiple. No sliver of a split step is left before a stop or after a multiple.
-fn split_end(t: f64, stop: f64, split: f64) -> f64 {
-    let next = ((t / split + 1e-9).floor() + 1.0) * split;
-    if next >= stop - 1e-9 * split {
-        stop
-    } else {
-        next
-    }
 }
 
 /// The summary of the cells `cells`.

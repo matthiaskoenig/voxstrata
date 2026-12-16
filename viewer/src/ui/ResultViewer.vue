@@ -958,12 +958,13 @@ const unitsOf = (key: string) => optionOf(key)?.units ?? ''
  * The description of a voxel store's image of `key` (`null`: a store written before the engine
  * described its images); none for a result on a mesh.
  */
-const imageInfoOf = (key: string) => {
+const voxelImage = (key: string) => {
   if (!voxelSource) return undefined
   const meta = voxelSource.meta
   const name = voxelSource.imageOf(key)
-  return [...meta.fields, ...meta.properties].find((i) => i.name === name)?.info ?? null
+  return [...meta.fields, ...meta.properties].find((i) => i.name === name)
 }
+const imageInfoOf = (key: string) => (voxelSource ? (voxelImage(key)?.info ?? null) : undefined)
 /** The label over a panel of several: its variable and units (`S (mM)`). */
 const panelLabel = (key: string) => {
   const units = unitsOf(key)
@@ -1408,6 +1409,9 @@ function describe(p: PanelModel): string {
   const what = mesh ? 'mesh' : 'grid'
   const [lo, hi] = p.range
   const u = unitsOf(p.key)
+  const categories = voxelImage(p.key)?.display?.categories
+  if (categories)
+    return `${readable(name)} at ${timeShown.value}, ${categories.map((c) => c.label).join(', ')}`
   const range = `${p.colormap} from ${formatQuantity(lo, u)} to ${formatQuantity(hi, u)}`
   if (is3d.value) {
     if (!shown) return `The ${what} of ${title.value} ${view3dWords.value}`
@@ -1434,6 +1438,10 @@ const probeRows = computed<ProbeRow[]>(() =>
       label: labelOf(p.key),
       units: unitsOf(p.key),
       value: p.probeValue,
+      category:
+        p.probeValue === undefined
+          ? undefined
+          : voxelImage(p.key)?.display?.categories?.[p.probeValue]?.label,
       ...(p.probeLevel === undefined ? {} : { level: p.probeLevel }),
       ...(p.probeReading ? { reading: true } : {}),
     })),
@@ -1558,9 +1566,9 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
       :flow="flowShown"
       :vectors="vectorOptions"
       :vector="selectedVector?.key ?? ''"
-      @vectors="(value) => emit('vectors', value)"
       :trees="is3d ? treeChoices : []"
       :voxel="voxelSource !== undefined"
+      @vectors="(value) => emit('vectors', value)"
       @fit="fitView"
     />
     <div
@@ -1758,25 +1766,37 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
     />
     <aside class="side">
       <div class="legends">
-        <ColorLegend
-          v-for="p in panels"
-          :key="p.key"
-          v-model:colormap="p.colormap"
-          v-model:range-mode="p.rangeMode"
-          v-model:fixed="p.fixed"
-          v-model:log="p.log"
-          :range="p.range"
-          :label="labelOf(p.key)"
-          :units="unitsOf(p.key)"
-          :note="p.rangeNote"
-          :iso="is3d && mode === 'iso' ? isoSlotsOf(p) : undefined"
-          :iso-auto="slotsOf(p.key).map((slot) => slot === 'auto')"
-          :averaged="averagedOf(p)"
-          :steady="isSteadyKey(p.key)"
-          :hint="optionOf(p.key)?.hint"
-          :info="imageInfoOf(p.key)"
-          @iso="(k, slot) => editIso(p.key, k, slot)"
-        />
+        <template v-for="p in panels" :key="p.key">
+          <section v-if="voxelImage(p.key)?.display?.categories" class="categories">
+            <strong>{{ labelOf(p.key) }}</strong>
+            <span v-for="(category, i) in voxelImage(p.key)?.display?.categories" :key="i">
+              <i :style="{ backgroundColor: category.color }"></i>
+              {{ i }} · {{ category.label }}{{ is3d && category.hidden ? ' (hidden)' : '' }}
+            </span>
+          </section>
+          <ColorLegend
+            v-else
+            v-model:colormap="p.colormap"
+            v-model:range-mode="p.rangeMode"
+            v-model:fixed="p.fixed"
+            v-model:log="p.log"
+            :range="p.range"
+            :label="labelOf(p.key)"
+            :units="unitsOf(p.key)"
+            :note="p.rangeNote"
+            :iso="
+              is3d && mode === 'iso' && !voxelImage(p.key)?.display?.nearest
+                ? isoSlotsOf(p)
+                : undefined
+            "
+            :iso-auto="slotsOf(p.key).map((slot) => slot === 'auto')"
+            :averaged="averagedOf(p)"
+            :steady="isSteadyKey(p.key)"
+            :hint="optionOf(p.key)?.hint"
+            :info="imageInfoOf(p.key)"
+            @iso="(k, slot) => editIso(p.key, k, slot)"
+          />
+        </template>
         <p v-if="vectorState.note" role="status" class="vector-note">{{ vectorState.note }}</p>
         <FlowLegend
           v-if="vectorState.flow && selectedVector"
@@ -1854,6 +1874,18 @@ const swatch = (name: string) => meshShell?.swatch(name) ?? ''
 </template>
 
 <style scoped>
+.categories {
+  display: grid;
+  gap: 5px;
+}
+.categories i {
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  border-radius: 2px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
 .shell {
   display: grid;
   grid-template-areas:

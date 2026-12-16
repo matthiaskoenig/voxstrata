@@ -13,6 +13,7 @@ import type { StoreLocation, Totals, Vessels } from '../../src/source/types'
 import {
   BRICK,
   imageInfoOf,
+  displayOf,
   imageOf,
   levelMeta,
   rootMeta,
@@ -248,12 +249,14 @@ async function readMeta(
       }),
     )
     const info = imageInfoOf(ga.voxstrata)
+    const display = displayOf(ga.display)
     return {
       name,
       kind,
       levels,
       ...(units !== undefined ? { units } : {}),
       ...(info !== undefined ? { info } : {}),
+      ...(display ? { display } : {}),
     }
   }
   const [fields, properties, vessels] = await Promise.all([

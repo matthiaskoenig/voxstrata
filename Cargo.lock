@@ -2575,7 +2575,17 @@ dependencies = [
  "tempfile",
  "thiserror",
  "vessels",
+ "voxel-core",
  "zarrs",
+]
+
+[[package]]
+name = "voxel-core"
+version = "0.2.0-rc.2"
+dependencies = [
+ "contracts",
+ "libm",
+ "serde",
 ]
 
 [[package]]

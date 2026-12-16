@@ -12,6 +12,9 @@ struct VoxelTable {
   slotsY: u32,
   // per level: its voxels along x, y, z and the offset of its entries in `pages`
   dims: array<vec4u, 12>,
+  categoryCount: u32,
+  discrete: u32,
+  palette: array<vec4f, 8>,
 }
 
 @group(1) @binding(0) var atlasTex: texture_3d<f32>;
@@ -82,6 +85,9 @@ fn sampleVoxel(p: vec3f) -> vec2f {
     let origin = slotOrigin(entry);
     let first = vec3i(b * BRICK);
     let nearest = texel(origin, iv - first);
+    if (vtab.discrete != 0u) {
+      return vec2f(nearest, f32(L));
+    }
     let fl = floor(q);
     let f = q - fl;
     let l0 = vec3i(fl);

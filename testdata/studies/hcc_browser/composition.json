@@ -1,0 +1,40 @@
+{
+  "schema": "voxstrata.composition/1",
+  "id": "hcc_lenvatinib",
+  "basis": "whole_voxel",
+  "voxel_compartment": "Vvoxel",
+  "identities": {
+    "hcc_sensitive": {
+      "description": "Illustrative viable HCC cohort sensitive to lenvatinib.",
+      "organ": "liver", "population": "hcc", "lineage": "hepatocellular",
+      "phenotype": ["malignant"], "viability": "viable",
+      "responses": {"lenvatinib": "sensitive"}
+    },
+    "hcc_resistant": {
+      "description": "Illustrative viable HCC cohort with a different lenvatinib response; regression is still possible at high exposure.",
+      "organ": "liver", "population": "hcc", "lineage": "hepatocellular",
+      "phenotype": ["malignant"], "viability": "viable",
+      "responses": {"lenvatinib": "resistant"}
+    },
+    "hcc_retained_dead": {
+      "description": "Retained tumor-derived material produced by sensitive killing, without a modeled microscopic death mechanism.",
+      "organ": "liver", "population": "hcc", "lineage": "hepatocellular",
+      "phenotype": ["tumor_derived"], "viability": "retained_dead",
+      "source_identity": "hcc_sensitive"
+    },
+    "liver_background": {
+      "description": "Unresolved background occupancy in the fixed-volume closure, without a hepatocyte or regeneration mechanism.",
+      "organ": "liver", "phenotype": ["background"]
+    }
+  },
+  "pools": [
+    {"id": "extracellular_fluid", "kind": "material", "phase_key": "interstitial_fluid", "fraction_symbol": "f_voxel_ext"},
+    {"id": "tissue", "kind": "group"},
+    {"id": "tumor_derived", "kind": "group", "parent": "tissue"},
+    {"id": "viable_tumor", "kind": "group", "parent": "tumor_derived"},
+    {"id": "sensitive", "kind": "material", "parent": "viable_tumor", "phase_key": "cell", "identity": "hcc_sensitive", "fraction_symbol": "f_voxel_sensitive"},
+    {"id": "resistant", "kind": "material", "parent": "viable_tumor", "phase_key": "cell", "identity": "hcc_resistant", "fraction_symbol": "f_voxel_resistant"},
+    {"id": "dead", "kind": "material", "parent": "tumor_derived", "phase_key": "necrotic_material", "identity": "hcc_retained_dead", "fraction_symbol": "f_voxel_dead"},
+    {"id": "background_liver", "kind": "aggregate", "parent": "tissue", "identity": "liver_background", "fraction_symbol": "f_voxel_liver"}
+  ]
+}

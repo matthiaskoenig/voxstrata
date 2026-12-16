@@ -43,6 +43,8 @@ export interface CoursePoint {
 
 /** A row of the probe: a panel's variable and its value under the pointer. */
 export interface ProbeRow {
+  /** Label of the selected category when the image has a codebook. */
+  category?: string | undefined
   /** The variable's key (`field:S`). */
   key: string
   label: string
