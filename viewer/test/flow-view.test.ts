@@ -18,6 +18,7 @@ function perfusion(given: Record<string, string | undefined>, keys: string[]) {
     note: (name, note) => (notes[name] = note),
     tags: { names: [], shown: [] },
     vectors: [],
+    vesselStyles: [],
     edges: false,
   })
   return { settings, reported, notes, params }

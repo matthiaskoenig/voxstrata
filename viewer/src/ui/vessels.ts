@@ -71,12 +71,23 @@ export type VesselStyle = 'tubes' | 'lines' | 'off'
 /** What a voxel panel's vessels are coloured by: the lumen concentration of its field, or tree. */
 export type VesselColour = 'lumen' | 'tree'
 
-/** The style of a panel's vessels of `vstyle=`: tubes where none is given, `off` for none. */
-export const VESSEL_STYLE: PanelParam<VesselStyle> = enumParam<VesselStyle>({
-  values: ['tubes', 'lines', 'off'],
-  fallback: 'tubes',
-  what: "A panel's vessel style",
-})
+/** Every style vessels are drawn in; a store offers those it draws (ResultViewer.vue). */
+export const VESSEL_STYLES: readonly VesselStyle[] = ['tubes', 'lines', 'off']
+
+/**
+ * The style of a panel's vessels of `vstyle=`, among the `styles` the store draws them in (a
+ * mesh's tubes or none, a voxel store's lines besides): tubes where none is given, `off` for
+ * none. A style the store does not draw (`lines` of a mesh, kept from the store before or typed)
+ * is tubes, said, and the URL then holds what is shown. A store which draws no vessels offers
+ * none and ignores the parameter: every style is read, as none of them is drawn.
+ */
+export function vesselStyleParam(styles: readonly VesselStyle[]): PanelParam<VesselStyle> {
+  return enumParam<VesselStyle>({
+    values: styles.length > 0 ? styles : VESSEL_STYLES,
+    fallback: 'tubes',
+    what: "A panel's vessel style",
+  })
+}
 /** The colour of a voxel panel's vessels of `vcolour=`: their lumen where none is given. */
 export const VESSEL_COLOUR: PanelParam<VesselColour> = enumParam<VesselColour>({
   values: ['lumen', 'tree'],

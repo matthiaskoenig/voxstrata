@@ -1128,11 +1128,12 @@ The viewer's pages (`viewer/app/`, `viewer/app3d/`, `viewer/vessels/` and `viewe
 - `?edges=1`, `?tags=wall,outer`, `?flines=1`, `?vstyle=tubes` and `?vcolour=lumen`: each panel's
   edges (`1` on, `0` off; a mesh's on, a voxel store's off without them), the tags it outlines (by
   name, `none` for none; without them a mesh's walls, a voxel store's every tag), its flow lines
-  (`1` on, `0` off), how it draws its vessel trees (`tubes`, `lines`, or `off` for none) and what
-  colours them (`lumen` or `tree`). Each takes a value per panel the same way: `?tags=wall;none`
-  outlines the walls in the first panel and nothing in the second. A tag the result has not leaves
-  the panel's as they are, with a note; any other value it does not know is shown as the default,
-  with a note.
+  (`1` on, `0` off), how it draws its vessel trees (`tubes`, `lines`, or `off` for none; a mesh
+  draws them as tubes or not at all, `lines` being a voxel store's) and what colours them (`lumen`
+  or `tree`). Each takes a value per panel the same way: `?tags=wall;none` outlines the walls in
+  the first panel and nothing in the second. A tag the result has not leaves the panel's as they
+  are, with a note; a style the result does not draw, or any other value it does not know, is
+  shown as the default, with a note.
 - `?time=960`: the time shown, in s of the result: the output time nearest it (the earlier of two
   as near), a time before the first or after the last the run's first or last; without it, or
   with one which is no number, the first. A store still written shows its last written time until

@@ -343,6 +343,9 @@ const vessels = vesselView(
   report,
   noteOf,
 )
+/** How the vessels may be drawn: a mesh's as tubes or none, a voxel store's as lines besides. */
+const vesselStyles: readonly VesselStyle[] =
+  vesselTrees.length === 0 ? [] : voxelSource ? ['tubes', 'lines', 'off'] : ['tubes', 'off']
 /** The trees of the tool bar: each with its name and swatch. */
 const treeChoices = vesselTrees.map((name) => {
   const [r, g, b] = treeColour(name, vesselTrees)
@@ -552,6 +555,7 @@ const settings = usePanelSettings({
   note: noteOf,
   tags: { names: tagNames, shown: tagsAtFirst },
   vectors: vectorKeys,
+  vesselStyles,
   // a mesh's edges are on at first, a voxel store's off: a grid to look at close up
   edges: voxelSource ? session.voxelEdges : session.edges,
 })
@@ -1810,10 +1814,6 @@ const tagsShown = computed(() =>
 // every panel at once and a panel's popover for that panel, and what cannot apply
 /** The tags of the controls: each with its name and the colour of its outline. */
 const tagChoices = computed(() => tagNames.map((name) => ({ name, colour: swatch(name) })))
-/** How the vessels may be drawn: a mesh's as tubes or none, a voxel store's as lines besides. */
-const vesselStyles = computed<VesselStyle[]>(() =>
-  vesselTrees.length === 0 ? [] : voxelSource ? ['tubes', 'lines', 'off'] : ['tubes', 'off'],
-)
 /** What the result offers; `views` where the panel chooses its own (a 3D result). */
 const offerOf = (views: boolean): SettingsOffer => ({
   views,
@@ -1822,7 +1822,7 @@ const offerOf = (views: boolean): SettingsOffer => ({
   flow: flowShown,
   // a mesh's perfusion draws its arrows and its pressure lines; a voxel store traces lines too
   flines: voxelSource !== undefined && flowShown,
-  vesselStyles: vesselStyles.value,
+  vesselStyles,
   vesselColours: voxelSource !== undefined,
   vectors: vectorOptions.value.map((v) => ({ key: v.key, label: v.label })),
 })
@@ -1877,7 +1877,7 @@ function offOf(key: string): SettingsOff {
     ...(tagsOffOf(key) ? { tags: tagsOffOf(key) } : {}),
     ...(voxel3d ? { arrows: 'A voxel store draws its arrows on the 2D slice' } : {}),
     ...(flowOffOf(key) ? { flow: flowOffOf(key) } : {}),
-    ...(!is3d && vesselStyles.value.length > 0
+    ...(!is3d && vesselStyles.length > 0
       ? { vessels: 'The vessel trees are drawn in the 3D view' }
       : {}),
     ...(!is3d ? { mode: 'The panel shows the 2D slice: the mode is of the 3D view' } : {}),

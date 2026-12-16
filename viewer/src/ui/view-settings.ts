@@ -17,7 +17,7 @@ export interface SettingsOffer {
   /** The flow lines are offered (a voxel store, which traces them from the slice's plane). */
   flines: boolean
   /** How the vessel trees may be drawn; none: the result has none, or the view draws none. */
-  vesselStyles: VesselStyle[]
+  vesselStyles: readonly VesselStyle[]
   /** The vessels may be coloured by lumen or by tree (a voxel store's). */
   vesselColours: boolean
   /** The vector layers offered (voxel-flow.ts `vectorLayers`). */

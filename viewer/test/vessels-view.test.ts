@@ -24,6 +24,8 @@ function panelVessels(
     note,
     tags: { names: [], shown: [] },
     vectors: [],
+    // a voxel store, which draws its vessels as lines as well
+    vesselStyles: ['tubes', 'lines', 'off'],
     edges: false,
   })
   return { style: settings.vstyle, colour: settings.vcolour }

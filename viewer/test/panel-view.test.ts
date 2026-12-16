@@ -18,15 +18,18 @@ import {
   perPanelNote,
   type PanelParam,
 } from '../src/ui/view-param'
-import { VESSEL_STYLE } from '../src/ui/vessels'
+import { vesselStyleParam, type VesselStyle } from '../src/ui/vessels'
 
 const TAGS = ['wall', 'outer', 'bead']
 /** The tags a panel outlines where the URL names none: a mesh's walls. */
 const SHOWN = ['wall']
+/** The styles a voxel store offers; a mesh draws no lines (ResultViewer.vue `vesselStyles`). */
+const STYLES: VesselStyle[] = ['tubes', 'lines', 'off']
 
 function made(
   given: Partial<Record<PanelParamName, string | undefined>>,
   keys: string[] = ['field:ged', 'imaging:mri'],
+  vesselStyles: VesselStyle[] = STYLES,
 ) {
   const params = reactive({ ...given })
   const panelKeys = ref(keys)
@@ -39,6 +42,7 @@ function made(
     note: (name, note) => (notes[name] = note),
     tags: { names: TAGS, shown: SHOWN },
     vectors: ['velocity', 'flux.ged'],
+    vesselStyles,
     edges: false,
   })
   return { settings, reported, notes, params, panelKeys }
@@ -112,10 +116,22 @@ describe('the parameters of a panel', () => {
   })
 
   test('the_vessels_may_be_off_for_a_panel_without_them', () => {
-    expect(VESSEL_STYLE.read('off')).toBe('off')
-    expect(VESSEL_STYLE.fallback).toBe('tubes')
-    expect(VESSEL_STYLE.noteOf('cones')).toBe(
+    const param = vesselStyleParam(STYLES)
+    expect(param.read('off')).toBe('off')
+    expect(param.fallback).toBe('tubes')
+    expect(param.noteOf('cones')).toBe(
       "A panel's vessel style cones is none of tubes, lines, off: tubes is shown.",
+    )
+  })
+
+  test('the_style_is_one_the_store_draws_its_vessels_in', () => {
+    // a mesh draws tubes or none: its panels take no lines, which it would draw as tubes
+    const param = vesselStyleParam(['tubes', 'off'])
+    expect(param.read('tubes')).toBe('tubes')
+    expect(param.read('off')).toBe('off')
+    expect(param.read('lines')).toBeUndefined()
+    expect(param.noteOf('lines')).toBe(
+      "A panel's vessel style lines is none of tubes, off: tubes is shown.",
     )
   })
 
@@ -231,6 +247,14 @@ describe("the panels' settings in the URL", () => {
     expect(reported.length).toBe(before)
   })
 
+  test('a_style_the_store_cannot_draw_falls_back_and_the_url_says_what_is_shown', () => {
+    // the style is kept from the store opened before (App.vue), or typed: a mesh draws no lines
+    const { settings, notes, reported } = made({ vstyle: 'lines' }, undefined, ['tubes', 'off'])
+    expect(settings.vstyle.common()).toBe('tubes')
+    expect(notes.vstyle).toBe("A panel's vessel style lines is none of tubes, off: tubes is shown.")
+    expect(reported).toEqual([['vstyle', 'tubes']])
+  })
+
   test('a_result_which_draws_none_of_a_setting_ignores_its_parameter', () => {
     // a result without a perfusion: the host's `plines` is not given to the settings
     const params = reactive<{ plines?: string }>({ plines: '1' })
@@ -242,6 +266,7 @@ describe("the panels' settings in the URL", () => {
       note: () => undefined,
       tags: { names: [], shown: [] },
       vectors: [],
+      vesselStyles: [],
       edges: true,
     })
     expect(settings.plines.of('field:ged')).toBe('0')

@@ -10,7 +10,7 @@ import type { Mode3d } from '../gpu3d/renderer3d'
 import { FLOW_ARROWS, FLOW_LINES, PRESSURE_LINES } from './flow-view'
 import { enumParam, panelSwitch, usePerPanel, type PanelParam, type PerPanel } from './view-param'
 import { MODES_3D, type View } from './view3d'
-import { VESSEL_COLOUR, VESSEL_STYLE, type VesselColour, type VesselStyle } from './vessels'
+import { VESSEL_COLOUR, vesselStyleParam, type VesselColour, type VesselStyle } from './vessels'
 
 /** A panel's view: the 2D slice or the 3D view; else the 2D slice, said. */
 export const PANEL_VIEW: PanelParam<View> = enumParam<View>({
@@ -127,6 +127,8 @@ export interface PanelSettingsOptions {
   tags: { names: readonly string[]; shown: readonly string[] }
   /** The keys of the vector layers the store offers; none: a result without them. */
   vectors: readonly string[]
+  /** The styles the store draws its vessels in; none: a result without vessel trees. */
+  vesselStyles: readonly VesselStyle[]
   /** The edges of a panel the URL gives none of: a mesh's on, a voxel store's off. */
   edges: boolean
 }
@@ -172,7 +174,7 @@ export function usePanelSettings(options: PanelSettingsOptions): PanelSettings {
     arrows: bind('arrows', FLOW_ARROWS),
     flines: bind('flines', FLOW_LINES),
     vectors: bind('vectors', vectorsParam(options.vectors)),
-    vstyle: bind('vstyle', VESSEL_STYLE),
+    vstyle: bind('vstyle', vesselStyleParam(options.vesselStyles)),
     vcolour: bind('vcolour', VESSEL_COLOUR),
   }
 }
