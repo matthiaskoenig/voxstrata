@@ -7,9 +7,10 @@
   (the 2D slice or the 3D view, and its mode) besides.
 
   The groups: the view (`views`); the lines over the picture (the edges, the outline of each tag,
-  the pressure lines, the flow arrows and the flow lines of a perfusion); the vessel trees as
-  tubes, lines or none, by lumen or by tree; and the vectors. A control the view cannot take is
-  disabled with the reason as its title (`off`).
+  the pressure lines, the flow arrows and the flow lines of a perfusion); the vessel style, the
+  trees as tubes, lines or none, by lumen or by tree (the trees shown and their opacity are the
+  viewer's, in the toolbar); and the vectors. A control the view cannot take is disabled with the
+  reason as its title (`off`).
 -->
 <script setup lang="ts">
 import { computed } from 'vue'
@@ -180,13 +181,10 @@ const indeterminate = (on: boolean | undefined) => on === undefined
         </template>
       </div>
     </div>
-    <div
-      v-if="offer.vesselStyles.length > 0"
-      class="control control-vessel-look"
-      role="group"
-      :aria-label="named('Vessels')"
-    >
-      <span class="label">Vessels</span>
+    <!-- named for the style, not `Vessels`: the toolbar's opacity of that name is another. Its
+         selects name themselves; the group has no name of its own, which would be theirs too -->
+    <div v-if="offer.vesselStyles.length > 0" class="control control-vessel-look">
+      <span class="label">Vessel style</span>
       <div class="checks look-row">
         <select
           name="vessel-style"
