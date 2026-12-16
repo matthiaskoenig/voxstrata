@@ -33,8 +33,8 @@ const plane = defineModel<SlicePlane>('plane', { required: true })
  * The 2D slice or the 3D view, and the mode of the 3D view: every panel's (each panel has its
  * own, panel-view.ts), undefined where the panels differ. The controls here set every panel.
  */
-const view = defineModel<View | undefined>('view', { default: '2d' })
-const mode = defineModel<Mode3d | undefined>('mode', { default: 'cutaway' })
+const view = defineModel<View | undefined>('view', { required: true })
+const mode = defineModel<Mode3d | undefined>('mode', { required: true })
 /** The 3D view clips by the plane. */
 const clip = defineModel<boolean>('clip', { default: true })
 /** The side of the plane the clip keeps. */

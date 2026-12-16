@@ -33,9 +33,12 @@ test.afterAll(async () => {
 
 /** Opens the app on the box with `query`, two panels, and waits for both drawn. */
 async function open(page: Page, query = ''): Promise<void> {
-  // the page of the first test loads the dev server's modules: the suite's own timeout is short
-  await page.goto(`/?result=${encodeURIComponent(boxUrl)}&vars=S,P${query}`, { timeout: 45_000 })
-  await expect(page.locator('.viewer')).toHaveAttribute('data-state', 'ready')
+  // the first page of the run waits on the dev server, which transforms the modules then: the
+  // navigation is done once the document commits, and the store opens after it
+  await page.goto(`/?result=${encodeURIComponent(boxUrl)}&vars=S,P${query}`, {
+    waitUntil: 'commit',
+  })
+  await expect(page.locator('.viewer')).toHaveAttribute('data-state', 'ready', { timeout: 60_000 })
   await firstFrames(page, LAYERS)
 }
 
@@ -91,7 +94,9 @@ test.describe('the settings of a panel', () => {
     expect(await param(page, 'view')).toBe('2d;3d')
     // the link shows the same two views again
     await page.reload()
-    await expect(page.locator('.viewer')).toHaveAttribute('data-state', 'ready')
+    await expect(page.locator('.viewer')).toHaveAttribute('data-state', 'ready', {
+      timeout: 60_000,
+    })
     await expect
       .poll(async () => (await scenes(page)).join(' '), { timeout: 20_000 })
       .toBe(`${SLICE} 3d:${SLICE}:below`)
