@@ -1145,6 +1145,17 @@ A value of `?view=`, `?mode=`, `?cam=`, `?clip=`, `?side=`, `?iso=`, `?trees=`, 
 `?vcolour=` which the viewer does not know is said in a note over the panels and shown as the
 default; the URL then says what is shown.
 
+A store which cannot be opened is reported with the reason, beside a field for another URL; one
+opened from that field opens as one of `?result=` (without the view of the page's example) and goes
+into the URL, so that a reload or a link shows it again. The live page takes `?vars=`, `?pins=`,
+`?slice=`, `?plines=`, `?arrows=` and `?aop=` as well (its viewer has the pressure lines and the
+flow arrows on), and on a slab those of the 3D view, not `?time=` (each run starts with the
+variables chosen, the points pinned, the slice and the view, the time courses growing as the
+frames are computed), and has parameters of its own,
+`?scene=slab3d` or `?scene=slab3d150` (the 3D slab of 75 um or of 150 um, [Lobule demo](demo.md)),
+`?workers=N` and `?coi=0` ([Lobule demo](demo.md#on-all-cores)). In live mode the loop plays the
+times computed so far.
+
 ### The settings of a panel
 
 Each panel of the viewer draws its own view: `?view=`, `?mode=`, `?edges=`, `?tags=`, `?plines=`,
@@ -1167,17 +1178,6 @@ vessel trees shown and their opacity, the arrows' opacity, the probe and the pin
 panel turns with the other 3D panels, and a 2D panel follows the slice. A setting a panel cannot
 draw - flow lines without a velocity, tag outlines without tags, the 3D mode on the 2D slice - is
 disabled there, with the reason in its title.
-
-A store which cannot be opened is reported with the reason, beside a field for another URL; one
-opened from that field opens as one of `?result=` (without the view of the page's example) and goes
-into the URL, so that a reload or a link shows it again. The live page takes `?vars=`, `?pins=`,
-`?slice=`, `?plines=`, `?arrows=` and `?aop=` as well (its viewer has the pressure lines and the
-flow arrows on), and on a slab those of the 3D view, not `?time=` (each run starts with the
-variables chosen, the points pinned, the slice and the view, the time courses growing as the
-frames are computed), and has parameters of its own,
-`?scene=slab3d` or `?scene=slab3d150` (the 3D slab of 75 um or of 150 um, [Lobule demo](demo.md)),
-`?workers=N` and `?coi=0` ([Lobule demo](demo.md#on-all-cores)). In live mode the loop plays the
-times computed so far.
 
 ## The custom element
 
