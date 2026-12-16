@@ -1,4 +1,4 @@
-// Opens a result/5 store of the voxel engine (docs/methods/voxel/store.md) for the voxel viewer:
+// Opens a result/5 store of the voxel engine (docs/methods/voxel/store.md) for the viewer:
 // over HTTP (zarrita's FetchStore, range requests for the chunks of a shard), from a local folder
 // (FolderStore) or through a readable the page holds (src/source/location.ts). The opening reads
 // the root and each image level's metadata (small JSON files, concurrently), or takes them from an

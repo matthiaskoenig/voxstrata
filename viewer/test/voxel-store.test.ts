@@ -323,9 +323,9 @@ describe('voxel store', () => {
     expect(inputUrlOf('https://h/a/result.zarr/', 'inputs/x.xml')).toBe(
       'https://h/a/result.zarr/inputs/x.xml',
     )
-    expect(inputUrlOf('runs/result.zarr', 'inputs/x.xml', 'https://h/viewer/voxel.html?v=1')).toBe(
-      'https://h/viewer/runs/result.zarr/inputs/x.xml',
-    )
+    expect(
+      inputUrlOf('runs/result.zarr', 'inputs/x.xml', 'https://h/viewer/index.html?result=x'),
+    ).toBe('https://h/viewer/runs/result.zarr/inputs/x.xml')
     expect(inputUrlOf('https://h/result.zarr', 'zarr.json')).toBeUndefined()
   })
 

@@ -125,7 +125,7 @@ export const PRESSURE_LEVELS = 12
 
 /**
  * The flow's speed range of a store with the velocity's components of `extents` (their ranges,
- * um/s): from the largest speed they allow down three decades, as the voxel page drew it.
+ * um/s): from the largest speed they allow down three decades.
  */
 export function flowRange(extents: readonly ([number, number] | undefined)[]): [number, number] {
   const most = extents.map((r) => (r ? Math.max(Math.abs(r[0]), Math.abs(r[1])) : 0))
