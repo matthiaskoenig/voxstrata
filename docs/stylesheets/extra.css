@@ -113,7 +113,7 @@
 }
 .vx-live voxstrata-viewer {
   display: block;
-  height: clamp(440px, 68vh, 720px);
+  height: clamp(520px, 78vh, 780px);
   border: 1px solid var(--vx-rule);
   background: var(--vx-surface);
   --sbmlsim-bg: var(--vx-surface);
@@ -130,7 +130,7 @@
 [data-md-color-scheme="default"] .vx-live voxstrata-viewer { color-scheme: light; }
 [data-md-color-scheme="slate"] .vx-live voxstrata-viewer { color-scheme: dark; }
 @media (max-width: 719px) {
-  .vx-live voxstrata-viewer { height: auto; min-height: 440px; }
+  .vx-live voxstrata-viewer { height: auto; min-height: 520px; }
 }
 .md-typeset figure.vx-live figcaption {
   max-width: none;
