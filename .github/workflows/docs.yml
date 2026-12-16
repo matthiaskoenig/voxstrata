@@ -20,7 +20,7 @@ concurrency:
 jobs:
   bundle:
     # The browser build of the lobule and HCC demos (build.sh --browser, then bundle.sh):
-    # voxstrata.wasm against the wasi dependencies, which the job wasm of ci.yml caches under the
+    # voxstrata.wasm against the wasi dependencies, which wasm.yml caches under the
     # same key (built here on a miss), sbmlsim-core's modules and the viewer's build. Nothing of
     # it is committed.
     name: bundle
@@ -49,7 +49,7 @@ jobs:
           rm "$archive"
           echo "WASI_SDK_PATH=$WASI_SDK_PATH" >> "$GITHUB_ENV"
       - name: Dependencies cache keys
-        # As the job wasm of ci.yml computes them.
+        # As wasm.yml computes them.
         id: deps-key
         run: |
           versions="$(grep -v '^SBMLSIM_CORE_' deps/versions.env | sha256sum | cut -c1-16)"
@@ -87,7 +87,7 @@ jobs:
   example:
     # The viewer's pages (docs/viewer/app, docs/viewer/app3d and docs/viewer/vessels) with their
     # examples: the native voxstrata, built against the native dependencies of the Open MPI leg of
-    # the job check of ci.yml from the same cache (built here on a miss), runs
+    # the job check of rust.yml from the same cache (built here on a miss), runs
     # testdata/studies/lobules/viewer_example.study.json (the default lobule, 30 min, an output
     # every minute) and testdata/studies/lobules3d/viewer_example.study.json (a 3D lobule of
     # 130,505 tetrahedra, 30 min, an output every 2 min) and the voxel engine's bile study at
@@ -128,7 +128,7 @@ jobs:
           rm "$archive"
           echo "WASI_SDK_PATH=$WASI_SDK_PATH" >> "$GITHUB_ENV"
       - name: Native dependencies cache key
-        # As the job check of ci.yml computes it on this image.
+        # As the job check of rust.yml computes it on this image.
         id: deps-key
         run: |
           . /etc/os-release
@@ -146,7 +146,7 @@ jobs:
         if: steps.deps-cache.outputs.cache-hit != 'true'
         run: scripts/deps/build-native.sh ${{ env.DEPS_MODE }}
       - name: Save native dependencies
-        # As the job check of ci.yml does, which may have saved them under the same key meanwhile.
+        # As the job check of rust.yml does, which may have saved them under the same key meanwhile.
         if: steps.deps-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
@@ -256,7 +256,7 @@ jobs:
         # bundled, the 3D example's of the run above, the vessel tree example's of the release
         # (SI at 300 s, its walls, the cut through the beads) and the voxel viewer's (the run
         # above and the runs of the releases, each opened from its link), in Chromium with WebGPU on
-        # SwiftShader as the job viewer of ci.yml runs them; their global setup runs nothing
+        # SwiftShader as the job viewer-e2e of ci.yml runs them; their global setup runs nothing
         # (VOXSTRATA_VIEWER_NO_RUNS).
         env:
           VOXSTRATA_VIEWER_NO_RUNS: '1'

@@ -75,12 +75,12 @@ jobs:
           rm "$archive"
           echo "WASI_SDK_PATH=$WASI_SDK_PATH" >> "$GITHUB_ENV"
       - name: Dependencies cache keys
-        # As the step "Dependencies cache keys" of the job wasm of ci.yml computes them on this
-        # image, a copy of it: the native key of the job check's Open MPI leg, the wasi key,
+        # As the step "Dependencies cache keys" of wasm.yml computes them on this image, a copy
+        # of it: the native key of the Open MPI leg of the job check of rust.yml, the wasi key,
         # sbmlsim-core's, and the key of the whole target directory the job wasm saves on main.
         # A change there goes here too. The key of this job's own target directory, which main
         # saves (below), is the wasm key's with packages.yml and the packing scripts in its hash
-        # in place of ci.yml: the release voxstrata and the debug builds of write-schemas and the
+        # in place of wasm.yml: the release voxstrata and the debug builds of write-schemas and the
         # golden test besides the browser build.
         id: deps-key
         run: |
@@ -94,7 +94,7 @@ jobs:
             echo "native=$native"
             echo "wasi=deps-wasi-$(uname -m)-$versions-$scripts"
             echo "sbmlsim-js=sbmlsim-js-$(. deps/versions.env && echo "$SBMLSIM_CORE_KERNEL_REV")"
-            echo "target=target-wasm-$native-${{ hashFiles('Cargo.lock', 'crates/voxstrata-wasm/Cargo.lock', 'wasm/host/Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'scripts/wasm/build.sh', '.github/workflows/ci.yml') }}"
+            echo "target=target-wasm-$native-${{ hashFiles('Cargo.lock', 'crates/voxstrata-wasm/Cargo.lock', 'wasm/host/Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'scripts/wasm/build.sh', '.github/workflows/wasm.yml') }}"
             echo "contract=target-contract-$native-${{ hashFiles('Cargo.lock', 'crates/voxstrata-wasm/Cargo.lock', 'wasm/host/Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'scripts/wasm/build.sh', 'scripts/contract/*.sh', '.github/workflows/packages.yml') }}"
           } >> "$GITHUB_OUTPUT"
       - name: Restore native dependencies
@@ -107,7 +107,7 @@ jobs:
         if: steps.native-cache.outputs.cache-hit != 'true'
         run: scripts/deps/build-native.sh ${{ env.DEPS_MODE }}
       - name: Save native dependencies
-        # As the job check of ci.yml does, which may have saved them under the same key meanwhile.
+        # As the job check of rust.yml does, which may have saved them under the same key meanwhile.
         if: steps.native-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
@@ -135,9 +135,9 @@ jobs:
           cache-targets: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Restore the target directories
-        # This job's own, under its exact key, when main has saved them (below); else those of
-        # the job wasm of ci.yml under theirs, which hold the browser build. No older entry of
-        # either: its stale artifacts would pile up from one key to the next, as ci.yml says.
+        # This job's own, under its exact key, when main has saved them (below); else
+        # those of wasm.yml under theirs, which hold the browser build. No older entry of
+        # either: its stale artifacts would pile up from one key to the next, as wasm.yml says.
         id: target-cache
         uses: actions/cache/restore@v5
         with:

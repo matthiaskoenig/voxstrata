@@ -114,7 +114,7 @@ broken link or anchor), and the lint, the type check and the unit tests of the [
 when its packages are installed. Run it after each change. The full check, before a pull request
 (and before a push to `main`), runs what CI runs and what CI leaves out: the format, the process
 hygiene of the scripts, the check of the CPUs of the tests, actionlint, the tests of the Python
-scripts and the check of the third-party notice (as the job `check` of CI, also with `--ci`),
+scripts and the check of the third-party notice (as the jobs `lint` and `check` of CI, also with `--ci`),
 Clippy, the full test suite, the doctests, the heavy quality sweeps of the mesher in a release build
 (in the background, beside the steps after them), ShellCheck and Ruff, the browser build with its
 Clippy and its tests when its prerequisites are there (below), the contract packages as the job
@@ -269,7 +269,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 The shell scripts and the Python of the scripts are kept clean of ShellCheck's and Ruff's
 findings, the Python in Ruff's format, the workflows of CI clean of actionlint's (with ShellCheck
 on the scripts of their steps), and the tests of the Python scripts pass (the last two also in the
-job `check` of CI; `scripts/check.sh` runs them all, in both tiers):
+job `lint` of CI; `scripts/check.sh` runs them all, in both tiers):
 
 ```bash
 git ls-files '*.sh' | xargs uvx --from shellcheck-py==0.11.0.1 shellcheck -x
@@ -669,25 +669,41 @@ There are no console errors.
 ## CI
 
 `.github/workflows/ci.yml` runs on every push to `main` (each to its end) and every pull request (a
-newer push to a pull request cancels its running run): the format, the process hygiene of the
-scripts, Clippy, the fast tests (the profile `ci`, [above](#tests)) and the doctests, on Ubuntu
-24.04 with Open MPI and on Ubuntu 22.04 with MPICH, against the `native-check` dependencies, which
-it caches (the key covers `deps/versions.env` but for the revision of sbmlsim-core, the build
-scripts and the patches; saved right after their build), with the Cargo registry and the
-dependencies' build artifacts in the target directory (rust-cache, keyed by the native
-dependencies). The full suite, the heavy quality sweeps of the mesher (`quality_sweep_heavy_*`:
-rings 1 to 4, 22 meshes; and the 3D meshes of more than 10^5 tetrahedra in `tests/volume.rs`;
-ignored in the debug test run, in a release build) and ShellCheck and Ruff run locally, in
-`scripts/check.sh`. Its Ubuntu 24.04 leg also runs the tests of the Python scripts and the check of
-the third-party notice of `@voxstrata/wasm`, with cargo-about at its pinned version. Beside the job
-`check`, the job `wasm` runs the browser build on Ubuntu 24.04: the native dependencies from the
-cache of the Open MPI leg (built there on a miss), the wasi dependencies, sbmlsim-core's artifacts
-and the target directories cached, `scripts/wasm/build.sh`, the format and Clippy of the browser
-build's crates, the tests of `wasm/host`, the type check of `voxstrata.d.ts`, the Node tests of
-`wasm/js` and the end-to-end tests of the viewer's [live mode](#live-mode) on that browser build.
-The job `viewer` runs the lint, the type check, the unit tests and the end-to-end tests of the
-[viewer](#the-viewer) in Node 24; the tests against a store of `voxstrata run` need the native build
-and run in `scripts/check.sh`, those of the live page run in the job `wasm`. The job `contract` (the
+newer push to a pull request cancels its running run). Its jobs run side by side, so that a run
+takes about as long as its longest chain, some 15 min with `main`'s caches. The job `lint` runs
+what needs no build of the workspace: the format, the width of the comments, the rename check, the
+check of the CPUs of the tests, actionlint, Ruff, the tests of the Python scripts, the check of the
+third-party notice of `@voxstrata/wasm` (cargo-about at its pinned version) and the generated cell
+models. The jobs `openmpi` and `mpich` (the reusable workflow `.github/workflows/rust.yml`, so
+that the tests of each start as soon as its own build is done) run its jobs `check` and `test`:
+`check` builds the workspace on Ubuntu 24.04 with Open MPI and on Ubuntu 22.04 with MPICH, against the `native-check` dependencies, which it caches (the key covers
+`deps/versions.env` but for the revision of sbmlsim-core, the build scripts and the patches; saved
+right after their build), with the Cargo registry and the dependencies' build artifacts in the
+target directory (rust-cache, keyed by the native dependencies): the process hygiene of the
+scripts, Clippy, the tests built once into an archive of nextest (`cargo nextest archive`, the
+artifact `nextest-<mpi>`), the doctests and the API docs. The job `test` runs the fast tests (the
+profile `ci`, [above](#tests)) from that archive on several runners at once, without cargo (the
+archive extracted into the checkout, where the job `check` built it, and `target/tmp` made, the
+`CARGO_TARGET_TMPDIR` the archive does not hold): on Open MPI the whole profile, the slowest tests
+each on a runner of their own (their filters `SLOW_*` in the job) and
+the rest in eight parts by the hash of their names (`--partition hash:k/8`); on MPICH, in two
+parts, all but the tests of the voxel engine's crates, which use no MPI
+(`scripts/tests/voxel_deps.sh` holds `crates/voxel` free of it). The full suite, the heavy quality
+sweeps of the mesher (`quality_sweep_heavy_*`: rings 1 to 4, 22 meshes; and the 3D meshes of more
+than 10^5 tetrahedra in `tests/volume.rs`; ignored in the debug test run, in a release build) and
+ShellCheck run locally, in `scripts/check.sh`. Beside the job `check`, the job `wasm` (the reusable
+workflow `.github/workflows/wasm.yml`, so that its cache key hashes that file and not `ci.yml`)
+runs the browser build on two Ubuntu 24.04 runners, each building it whole and running half of its
+tests: the native dependencies from the cache of the Open MPI leg (built there on a miss), the wasi
+dependencies, sbmlsim-core's artifacts and the target directories cached,
+`scripts/wasm/build.sh`; on one the format and Clippy of the browser build's crates and the tests
+of 3D lobules of `wasm/host`, on the other the rest of `wasm/host`'s tests, the type check of
+`voxstrata.d.ts`, the Node tests of `wasm/js` and the end-to-end tests of the viewer's
+[live mode](#live-mode) on that browser build. The job `viewer` runs the lint, the type check and
+the unit tests of the [viewer](#the-viewer) in Node 24, the job `viewer-e2e` its end-to-end tests
+on six runners (Playwright's `--shard` with `--fully-parallel`); the tests against a store of
+`voxstrata run` need the native build and run in `scripts/check.sh`, those of the live page run in
+the job `wasm`. The job `contract` (the
 reusable workflow `.github/workflows/packages.yml`, which `release.yml` calls too) builds the
 release `voxstrata` and the browser build (the caches of the job `wasm`, its whole `target`
 restored, never saved), then `scripts/contract/build.sh`: `schemas/` current, the golden stores
@@ -698,13 +714,16 @@ stores), with `VOXSTRATA_REQUIRE_COMMIT=1` (a build without its git commit is re
 `VOXSTRATA_REQUIRE_WASM_BUILD=1` (a missing browser build fails instead of skipping
 `@voxstrata/wasm` and its tests), and uploads the two tarballs as the artifact `packages`; its npm
 installs read npm's cache first (`--prefer-offline`, the cache of `setup-node`). The Cargo caches
-(rust-cache of both jobs, and the whole `target` of the job `wasm` under the exact key of its
-dependencies, locks, toolchain, Cargo configuration, `build.sh` and the workflow) are saved by runs
+(rust-cache of the jobs, and the whole `target` of the job `wasm` under the exact key of its
+dependencies, locks, toolchain, Cargo configuration, `build.sh` and `wasm.yml`) are saved by runs
 on `main` only, when their key is new; pull requests restore `main`'s entries and save none of their
 own, which keeps the repository's 10 GB of caches for `main`. So the first run after a change of a
 lock, of the toolchain or of the workflow compiles the dependencies from scratch until `main` has
 run with it. The dependency builds (native, wasi, sbmlsim-core's artifacts) are saved by every run
-on a miss. `.github/workflows/docs.yml` builds these pages (below) on `main` and pull requests, and
+on a miss. After each run on `main` its job `caches` deletes the superseded entries of `main`: of
+the native dependencies, the target directories and the Cargo caches only the newest of each kind
+stays (a kind is a key without its hashes), so that old entries do not push the current ones out of
+the 10 GB. `.github/workflows/docs.yml` builds these pages (below) on `main` and pull requests, and
 in a job of its own the browser build (`build.sh --browser`, the wasi dependencies from the cache of
 the job `wasm`), whose bundle with the viewer's build goes to `demo/lobule/` of the site. Its job
 `example` builds the native voxstrata in release (the native dependencies from the cache of the Open
@@ -717,8 +736,8 @@ reports) into `viewer/app3d/`.
 
 Before a pull request is merged, check on its CI run that `fixture_mesh_is_stable`
 (`crates/mesher/tests/mesher.rs`) and its 3D twin `straight_lobule_is_a_prism`
-(`crates/mesher/tests/volume.rs`, its tests `mmg` and `stuffing`) passed on both legs of the job
-`check`: they compare the hash of the mesher's mesh of a fixture with the stored `FIXTURE_HASH`
+(`crates/mesher/tests/volume.rs`, its tests `mmg` and `stuffing`) passed on both legs (the jobs
+`openmpi` and `mpich`): they compare the hash of the mesher's mesh of a fixture with the stored `FIXTURE_HASH`
 (triangles, our own refinement and improvement), `FIXTURE_HASH_3D` (tetrahedra, Mmg's mmg3d and
 mmg3dls) and `FIXTURE_HASH_3D_STUFFING` (tetrahedra, our isosurface stuffing, plain Rust like the
 2D mesher, so the same on every target). The 2D hash depends

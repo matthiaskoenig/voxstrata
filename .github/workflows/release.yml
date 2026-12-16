@@ -77,7 +77,7 @@ jobs:
 
   showcase:
     # The runs of the example job of docs.yml which fit a runner: the native voxstrata in release,
-    # against the native dependencies of the Open MPI leg of the job check of ci.yml from the same
+    # against the native dependencies of the Open MPI leg of the job check of rust.yml from the same
     # cache (built here on a miss), runs testdata/studies/lobules/viewer_example.study.json (the
     # default lobule, 30 min, an output every minute), testdata/studies/lobules3d/
     # viewer_example.study.json (a 3D lobule of 130,505 tetrahedra, 30 min, an output every 2 min)
@@ -115,7 +115,7 @@ jobs:
           rm "$archive"
           echo "WASI_SDK_PATH=$WASI_SDK_PATH" >> "$GITHUB_ENV"
       - name: Native dependencies cache key
-        # As the job check of ci.yml computes it on this image.
+        # As the job check of rust.yml computes it on this image.
         id: deps-key
         run: |
           . /etc/os-release
@@ -186,7 +186,7 @@ jobs:
 
   notices:
     # The third-party notice of @voxstrata/wasm (scripts/licenses/notices.sh --check), as the job
-    # check of ci.yml checks it: no release whose package names a license outside the allowed
+    # lint of ci.yml checks it: no release whose package names a license outside the allowed
     # set of about.toml, or a hand entry whose version is not that of its pin.
     name: notices
     needs: versions
