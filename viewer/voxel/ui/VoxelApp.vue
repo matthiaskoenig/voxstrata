@@ -128,7 +128,26 @@ const timeLabel = computed(() => `${formatNumber(times.value[state.time] ?? 0)} 
 const timeLabelWidth = computed(
   () => `${String(Math.max(...times.value.map((t) => formatNumber(t).length), 1) + 2)}ch`,
 )
-const storeNames = computed(() => state.stores.map((s) => s.split('/').filter(Boolean).at(-1) ?? s))
+/**
+ * A name per open store, to tell them apart in a panel's store picker and in the About panel.
+ * Every store of the voxel engine is written as `result.zarr`, so the last segment of the URL
+ * names none of them: where it is a store's own file name, the run's folder above it is the name
+ * (`.../showcase-lvn4nM-set100/result.zarr` is `showcase-lvn4nM-set100`), and a store at the root
+ * of a server keeps the segment it has.
+ */
+const storeNames = computed(() =>
+  state.stores.map((s) => {
+    let path = s
+    try {
+      path = new URL(s, globalThis.location.href).pathname
+    } catch {
+      // not a URL: read the string itself as the path
+    }
+    const parts = path.split('/').filter(Boolean)
+    const last = parts.at(-1) ?? s
+    return last.endsWith('.zarr') ? (parts.at(-2) ?? last) : last
+  }),
+)
 /**
  * The records of the open stores with their names, for the About panel: the engine's stores,
  * `metas` and `state.stores` grow together (openStores), one entry per store opened.
