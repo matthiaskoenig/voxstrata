@@ -115,12 +115,23 @@ jobs:
         # Every test binary of the workspace and the binaries its tests run, in an archive of
         # nextest, which the job test extracts into this same path of its own checkout (the
         # tests hold their paths: CARGO_MANIFEST_DIR, CARGO_BIN_EXE_*, CARGO_TARGET_TMPDIR).
-        # --zstd-long: the test binaries share most of their code (the dependencies each links),
-        # which the long window finds across binaries; the plain archive was 2.7 GB, and each of
-        # the runners of the job test downloads it.
+        # Each of the runners of the job test downloads it, so it is made small: the binaries
+        # without their line tables (strip --strip-debug, their symbols kept; a panic still names
+        # its file and line, and CI prints no backtraces), which cargo still takes as built (it
+        # never hashes its outputs), and --zstd-long, which finds the code the binaries share
+        # (the dependencies each links) across them. Plain, the archive was 2.7 GB.
         run: |
           . deps/install/native-check/env.sh
+          cargo test --workspace --locked --no-run --message-format json-render-diagnostics |
+            jq -r 'select(.reason == "compiler-artifact" and .executable != null) | .executable' |
+            sort -u > "$RUNNER_TEMP/executables"
+          # Through the file itself, so that every hard link of it (cargo's copies) is stripped.
+          while read -r exe; do
+            strip --strip-debug -o "$RUNNER_TEMP/stripped" "$exe"
+            cat "$RUNNER_TEMP/stripped" > "$exe"
+          done < "$RUNNER_TEMP/executables"
           cargo nextest archive --workspace --locked --zstd-long --archive-file "$RUNNER_TEMP/nextest.tar.zst"
+          ls -l "$RUNNER_TEMP/nextest.tar.zst"
       - uses: actions/upload-artifact@v6
         with:
           name: nextest-${{ inputs.mpi }}
