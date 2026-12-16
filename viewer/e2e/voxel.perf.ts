@@ -547,7 +547,7 @@ for (const [name, store] of [
     /** Gate `value` in `scene`: every bound measured, then the test fails on those missed. */
     const gate = (scene: string, value: number, budget: number, what: string): void => {
       console.log(
-        `${what} (${name}, ${scene}; ${adapter ?? 'no adapter'}): ${value.toFixed(1)} ms, budget ${String(budget)} ms`,
+        `${what} (${name}, ${scene}; ${adapter ?? 'no adapter'}${cardNote()}): ${value.toFixed(1)} ms, budget ${String(budget)} ms`,
       )
       if (hardware) expect.soft(value, `${what} (${scene})`).toBeLessThan(budget)
     }
@@ -772,7 +772,7 @@ for (const [name, store] of [
       const longText = long.map((ms) => ms.toFixed(0)).join(' ') || 'none'
       console.log(
         [
-          `turning, 4 panels (${name}; ${adapter ?? 'no adapter'}):`,
+          `turning, 4 panels (${name}; ${adapter ?? 'no adapter'}${cardNote()}):`,
           `${median(still).toFixed(1)} ms without the pointer,`,
           `${median(moving).toFixed(1)} ms with it moving`,
           `(median of ${String(moving.length)} frames; ${String(picked)} picks in them,`,
@@ -850,7 +850,7 @@ for (const [name, store] of [
         if (extra) await expect(page.getByLabel('Vessels opacity')).toHaveValue('0.5')
         console.log(
           [
-            `${what} (${name}; ${adapter ?? 'no adapter'}):`,
+            `${what} (${name}; ${adapter ?? 'no adapter'}${cardNote()}):`,
             `${median(turned).toFixed(1)} ms (median of ${String(turned.length)} frames),`,
             `warm-up p90 ${percentile(warmup, 0.9).toFixed(1)} ms of ${String(warmup.length)};`,
             `${String(tubes)} tubes`,
@@ -910,7 +910,7 @@ test('the_voxels_edges_keep_the_slice_move_and_the_cutaway_turning', async ({ ba
     await expect(edgesHidden(page)).toHaveCount(0)
     const moved = await moveSlice(page, zAt(grid, 1 / 3))
     console.log(
-      `slice move with the edges (200 um, 2D; ${adapter ?? 'no adapter'}): first frame ${moved.first.toFixed(1)} ms, full ${moved.full.toFixed(1)} ms`,
+      `slice move with the edges (200 um, 2D; ${adapter ?? 'no adapter'}${cardNote()}): first frame ${moved.first.toFixed(1)} ms, full ${moved.full.toFixed(1)} ms`,
     )
     if (hardware) {
       expect
@@ -938,7 +938,7 @@ test('the_voxels_edges_keep_the_slice_move_and_the_cutaway_turning', async ({ ba
     const turned = await turnFrames(turning, 90)
     await expect(edgesHidden(turning)).toHaveCount(0)
     console.log(
-      `turning the cutaway with the edges, 4 panels (200 um; ${adapter ?? 'no adapter'}): ${median(turned).toFixed(1)} ms (median of ${String(turned.length)} frames), warm-up p90 ${percentile(warmup, 0.9).toFixed(1)} ms of ${String(warmup.length)}`,
+      `turning the cutaway with the edges, 4 panels (200 um; ${adapter ?? 'no adapter'}${cardNote()}): ${median(turned).toFixed(1)} ms (median of ${String(turned.length)} frames), warm-up p90 ${percentile(warmup, 0.9).toFixed(1)} ms of ${String(warmup.length)}`,
     )
     if (hardware) {
       expect
@@ -1045,7 +1045,7 @@ test('turning_a_cutaway_mostly_without_values_keeps_16_ms', async ({ baseURL }) 
       const warmup = await turnFrames(page, 'until loaded')
       const turned = await turnFrames(page, 90)
       console.log(
-        `turning a cutaway mostly without values, 4 panels (${adapter ?? 'no adapter'}): ${median(turned).toFixed(1)} ms (median of ${String(turned.length)} frames), warm-up p90 ${percentile(warmup, 0.9).toFixed(1)} ms of ${String(warmup.length)}`,
+        `turning a cutaway mostly without values, 4 panels (${adapter ?? 'no adapter'}${cardNote()}): ${median(turned).toFixed(1)} ms (median of ${String(turned.length)} frames), warm-up p90 ${percentile(warmup, 0.9).toFixed(1)} ms of ${String(warmup.length)}`,
       )
       if (hardware) {
         expect
@@ -1153,7 +1153,7 @@ test('tag_outlines_keep_the_slice_move_and_the_cutaway_turning', async ({ baseUR
       await until(page, 'loaded', 120_000)
       const moved = await moveSlice(page, zAt(grid, 1 / 3))
       console.log(
-        `slice move with the tags' outlines (2D; ${adapter ?? 'no adapter'}): first frame ${moved.first.toFixed(1)} ms, full ${moved.full.toFixed(1)} ms`,
+        `slice move with the tags' outlines (2D; ${adapter ?? 'no adapter'}${cardNote()}): first frame ${moved.first.toFixed(1)} ms, full ${moved.full.toFixed(1)} ms`,
       )
       if (hardware) {
         expect
@@ -1179,7 +1179,7 @@ test('tag_outlines_keep_the_slice_move_and_the_cutaway_turning', async ({ baseUR
       const warmup = await turnFrames(turning, 'until loaded')
       const turned = await turnFrames(turning, 90)
       console.log(
-        `turning the cutaway with the tags' outlines, 4 panels (${adapter ?? 'no adapter'}): ${median(turned).toFixed(1)} ms (median of ${String(turned.length)} frames), warm-up p90 ${percentile(warmup, 0.9).toFixed(1)} ms of ${String(warmup.length)}`,
+        `turning the cutaway with the tags' outlines, 4 panels (${adapter ?? 'no adapter'}${cardNote()}): ${median(turned).toFixed(1)} ms (median of ${String(turned.length)} frames), warm-up p90 ${percentile(warmup, 0.9).toFixed(1)} ms of ${String(warmup.length)}`,
       )
       if (hardware) {
         expect
@@ -1219,7 +1219,7 @@ test('flow_lines_from_256_seeds_take_under_200_ms', async ({ baseURL }) => {
     }
     const best = Math.min(...times)
     console.log(
-      `flow lines, 256 seeds (${adapter ?? 'no adapter'}): ${times.map((t) => t.toFixed(1)).join(', ')} ms, budget 200 ms`,
+      `flow lines, 256 seeds (${adapter ?? 'no adapter'}${cardNote()}): ${times.map((t) => t.toFixed(1)).join(', ')} ms, budget 200 ms`,
     )
     if (hardware) expect(best).toBeLessThan(200)
   } finally {
@@ -1261,7 +1261,7 @@ for (const [name, store] of [
         const plan = await page.evaluate(() => window.voxelEngine?.playback())
         const rate = await page.evaluate(() => window.voxelEngine?.stats()?.brickRate)
         console.log(
-          `playback (${name}, ${scene.name}; ${adapter ?? 'no adapter'}): warm-up ${String(warm.steps.length)} steps (${intervals(
+          `playback (${name}, ${scene.name}; ${adapter ?? 'no adapter'}${cardNote()}): warm-up ${String(warm.steps.length)} steps (${intervals(
             warm.steps,
           )
             .map((ms) => ms.toFixed(0))
@@ -1366,7 +1366,7 @@ test('playback_of_118_000_tubes_steps_within_a_frame', async ({ baseURL }) => {
       Math.max(0, ...(window as unknown as { longTasks: number[] }).longTasks),
     )
     console.log(
-      `118 000 tubes at ${String(PLAY_SPEED)}/s (${adapter ?? 'no adapter'}): the longest frame ${most.toFixed(1)} ms of ${String(played.frames.length)}, the longest task ${longest.toFixed(0)} ms, ${String(await page.evaluate(() => window.voxelEngine?.stats()?.tubes))} tubes`,
+      `118 000 tubes at ${String(PLAY_SPEED)}/s (${adapter ?? 'no adapter'}${cardNote()}): the longest frame ${most.toFixed(1)} ms of ${String(played.frames.length)}, the longest task ${longest.toFixed(0)} ms, ${String(await page.evaluate(() => window.voxelEngine?.stats()?.tubes))} tubes`,
     )
     if (hardware) expect(most, 'the longest frame while playing').toBeLessThan(TUBES_STEP_MS)
     if (hardware) expect(longest, 'the longest task while playing').toBeLessThan(TUBES_STEP_MS)
@@ -1411,7 +1411,7 @@ test('an_idle_iso_panel_on_its_default_values_keeps_the_frame', async ({ baseURL
     })
     const p90 = percentile(frames, 0.9)
     console.log(
-      `idle iso panels (${adapter ?? 'no adapter'}): frames p50 ${percentile(frames, 0.5).toFixed(1)} ms, p90 ${p90.toFixed(1)} ms of ${String(frames.length)}`,
+      `idle iso panels (${adapter ?? 'no adapter'}${cardNote()}): frames p50 ${percentile(frames, 0.5).toFixed(1)} ms, p90 ${p90.toFixed(1)} ms of ${String(frames.length)}`,
     )
     if (hardware) expect(p90, 'the frames of idle iso panels').toBeLessThan(IDLE_FRAME_MS)
   } finally {
