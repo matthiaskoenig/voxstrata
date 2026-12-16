@@ -25,7 +25,7 @@
 # The commit is the one checked out, which must be clean: the release names it. Needs Open MPI
 # (mpiexec), jq, a Rust toolchain, wasi-sdk (WASI_SDK_PATH, default ~/opt/wasi-sdk: bindgen of
 # the native build uses its libclang, see README.md, Requirements), 16 free cores and about
-# 24 GB (1.3 GB a process at its peak). Each prerequisite is checked before the build starts.
+# 24 GB (1.3 GB a process at its peak). wasi-sdk and the CPUs are checked before the build.
 # No process it starts outlives it (scripts/lib/proc.sh).
 # shellcheck source=scripts/lib/proc.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/proc.sh"
