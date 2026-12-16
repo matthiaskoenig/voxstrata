@@ -6,7 +6,8 @@
 # large machine and about an hour on a CI runner, so it is made once here and not on every deploy
 # of the site. A new store means a new release and a new pin in .github/workflows/docs.yml.
 #
-# Usage: PROC_CPUS=<16 free CPUs, e.g. 64-79> scripts/examples/vessels_ged.sh <out dir>
+# Usage: [WASI_SDK_PATH=<wasi-sdk>] PROC_CPUS=<16 free CPUs, e.g. 64-79> \
+#          scripts/examples/vessels_ged.sh <out dir>
 #
 # 1. builds the optimized native dependencies (scripts/deps/build-native.sh opt) unless
 #    deps/install/native-opt exists, and the release voxstrata against them;
@@ -22,7 +23,9 @@
 #    docs workflow to pin.
 #
 # The commit is the one checked out, which must be clean: the release names it. Needs Open MPI
-# (mpiexec), jq, a Rust toolchain, 16 free cores and about 24 GB (1.3 GB a process at its peak).
+# (mpiexec), jq, a Rust toolchain, wasi-sdk (WASI_SDK_PATH, default ~/opt/wasi-sdk: bindgen of
+# the native build uses its libclang, see README.md, Requirements), 16 free cores and about
+# 24 GB (1.3 GB a process at its peak). Each prerequisite is checked before the build starts.
 # No process it starts outlives it (scripts/lib/proc.sh).
 # shellcheck source=scripts/lib/proc.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/proc.sh"
@@ -37,6 +40,11 @@ TIMES=7
 REPO=matthiaskoenig/voxstrata
 
 cd "$ROOT"
+export WASI_SDK_PATH="${WASI_SDK_PATH:-$HOME/opt/wasi-sdk}"
+[[ -x "$WASI_SDK_PATH/bin/clang" ]] || {
+  echo "WASI_SDK_PATH ($WASI_SDK_PATH) has no bin/clang: set WASI_SDK_PATH to wasi-sdk" >&2
+  exit 2
+}
 cpus="$(taskset -c "$PROC_CPUS" nproc)"
 [[ "$cpus" -ge "$NP" ]] || {
   echo "PROC_CPUS=$PROC_CPUS is $cpus CPUs, the run takes $NP: set PROC_CPUS to $NP free CPUs" >&2

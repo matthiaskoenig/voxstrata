@@ -106,7 +106,9 @@ with flow data for the enabled pressure lines. A new store is a new release and 
 The docs job refuses a store made with another sbmlsim-core than the one of `Cargo.lock`
 (`scripts/examples/check_vessels_store.py`), so a bump of sbmlsim-core refreshes the store in the
 same pull request: at a clean checkout of the bump's commit, on 16 free cores of a large machine,
-`PROC_CPUS=<16 CPUs> scripts/examples/vessels_ged.sh <out dir>` runs and packs it and prints the
+`PROC_CPUS=<16 CPUs> scripts/examples/vessels_ged.sh <out dir>` runs and packs it (with
+`WASI_SDK_PATH` set when wasi-sdk is not in `~/opt/wasi-sdk`: the native build's bindings use its
+libclang, see the [README](https://github.com/matthiaskoenig/voxstrata#requirements)) and prints the
 `gh release create` command of the prerelease `example-vessels-ged-<short sha>` and the
 `VESSELS_URL` and `VESSELS_SHA256` to pin in `.github/workflows/docs.yml`; the paragraph below,
 the commands of [Building it locally](#building-it-locally) and the one of
