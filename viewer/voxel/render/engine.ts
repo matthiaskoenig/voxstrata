@@ -1769,14 +1769,14 @@ export class VoxelEngine {
             ]
           : []),
       ]
-      // drawn coarser where a coarser level of each left out is held; not drawn there where one
-      // of its coarsest level is left out too
+      // drawn coarser where a coarser level of each left out is held; not drawn in places where
+      // one of its coarsest level is left out too (said alike of one and of several)
       const meta = this.stores[view.store]?.meta
       const gone = left.some((k) => {
         const img = meta && imageOf(meta, k.image)
         return img !== undefined && k.level === img.levels.length - 1
       })
-      const how = gone ? 'some of it not drawn' : 'drawn coarser'
+      const how = gone ? 'not drawn in places' : 'drawn coarser'
       overlayNotes.set(
         id,
         what.length > 0

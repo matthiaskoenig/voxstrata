@@ -344,7 +344,7 @@ the outlines and the cutaway read it, always the tags and the domain at one leve
 level ranks with the images and its finer levels below every brick the panels draw now: under the
 GPU budget the mask is drawn coarser, at worst from its coarsest level, so that the outlines and the
 lumens never vanish (the note over the panels names the tag outlines or the lumens it holds in part,
-drawn coarser, or says that some of them are not drawn where even that level is left out), and it
+drawn coarser, or not drawn in places where even that level is left out), and it
 never makes an image coarser but for that level's few bricks. A store whose voxels without a value
 can be no lumen (no lumen fraction above 0 and no bead, as a bath's) loads no mask for its cutaway.
 

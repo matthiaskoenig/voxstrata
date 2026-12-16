@@ -2829,7 +2829,54 @@ test('the_tag_outlines_stay_drawn_when_the_budget_holds_the_image_alone', async 
     if (near) inked++
   }
   expect(inked, 'pixels of the outline').toBeGreaterThan(20)
-  await expect(page.locator('.stage-notice', { hasText: 'some of it not drawn' })).toHaveCount(0)
+  await expect(page.locator('.stage-notice', { hasText: 'not drawn in places' })).toHaveCount(0)
+})
+
+test('the_note_says_the_mask_is_not_drawn_in_places_where_its_coarsest_level_is_left_out', async ({
+  page,
+}) => {
+  // the bead's store on the 2D slice (the tag outlines alone) and in the cutaway (the tag
+  // outlines and the lumens) in atlases of 1 to 4 MiB: where a brick of the mask's coarsest level
+  // is left out the note says the mask's lines are not drawn in places, alike of one and of
+  // several, where only finer ones are, that they are drawn coarser
+  const seen = new Set<string>()
+  for (const [mode, named] of [
+    ['', 'the tag outlines'],
+    ['&view=3d&mode=cutaway', 'the tag outlines and the lumens'],
+  ] as const) {
+    for (const budget of [1, 2, 3, 4]) {
+      await page.goto(
+        `/?result=${encodeURIComponent(`${server.url}domained.zarr`)}&budget=${String(budget)}` +
+          `&time=0&slice=z:45${mode}`,
+      )
+      await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+      await settled(page, 'field:ged@0')
+      const bricks = await page.evaluate(() => window.voxelEngine?.wantedOf(0) ?? [])
+      const masks = bricks.filter((b) => b.image === '#mask')
+      const coarsest = Math.max(...masks.map((b) => b.level))
+      const cut = masks.filter((b) => b.state === 'cut')
+      const how = cut.some((b) => b.level === coarsest)
+        ? 'not drawn in places'
+        : cut.length > 0
+          ? 'drawn coarser'
+          : undefined
+      const said = `the GPU budget holds ${named} only in part, ${how ?? ''}`
+      await expect(
+        page.locator('.stage-notice', { hasText: new RegExp(`${named} only in part`, 'i') }),
+        `${mode || 'slice'} at ${String(budget)} MiB`,
+      ).toHaveCount(how === undefined ? 0 : 1)
+      if (how !== undefined) {
+        await expect(
+          page.locator('.stage-notice', { hasText: new RegExp(said, 'i') }),
+          `${mode || 'slice'} at ${String(budget)} MiB`,
+        ).toHaveCount(1)
+        seen.add(`${named}: ${how}`)
+      }
+    }
+  }
+  // the branch of a coarsest level left out reached, of one and of several
+  expect(seen).toContain('the tag outlines: not drawn in places')
+  expect(seen).toContain('the tag outlines and the lumens: not drawn in places')
 })
 
 test('the_lines_of_a_panel_s_own_image_are_not_said_to_be_held_in_part', async ({ page }) => {
