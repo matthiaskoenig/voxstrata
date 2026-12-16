@@ -749,44 +749,61 @@ export class VoxelEngine {
    * off the first picture's path. The panels draw without tubes until they are made.
    */
   #warm(): void {
-    // the cutaway's faces, the default 3D view: their pipeline, apart from the tubes'
-    void FacesPass.warm(this.device, this.#format)
-      .catch(() =>
-        // made ahead or not (a driver's or a shader's error there), made at once: where they
-        // cannot be made, said, and the cutaway's panels draw without their faces, so that the
-        // courses wait no longer for a picture
-        this.#madeAtOnce(() => {
-          FacesPass.make(this.device, this.#format)
-        }).then((failed) => {
-          if (failed === undefined) return
-          this.#facesBroken = true
-          this.#pipelineFailure = `the cutaway's pipeline: ${failed}`
-        }),
-      )
-      .finally(() => {
-        this.#facesWarm = true
-        this.#dirty = true
-      })
+    // the cutaway's faces, the default 3D view: their pipeline, apart from the tubes'. Where it
+    // cannot be made ahead nor at once, said, and the cutaway's panels draw without their faces,
+    // so that the courses wait no longer for a picture
+    void this.#warmed(
+      () => FacesPass.warm(this.device, this.#format),
+      () => {
+        FacesPass.make(this.device, this.#format)
+      },
+      "the cutaway's pipeline",
+    ).then((made) => {
+      this.#facesBroken = !made
+      this.#facesWarm = true
+      this.#dirty = true
+    })
+    // the tubes' pipelines and the volume's over them, each made at once on its own where its own
+    // made ahead failed: the others are left to the compilers they are already in, and no pipeline
+    // is compiled twice over, which would hold the first picture the longer
     void Promise.all([
-      warmTubes(this.device, this.#format, TUBE_PIPELINES),
-      VolumePass.warm(this.device, this.#format),
-    ])
-      .then(
-        () => true,
-        // made at once where made ahead failed; the tubes are drawn once they are made
-        () =>
-          this.#madeAtOnce(() => {
-            makeTubes(this.device, this.#format, TUBE_PIPELINES)
-            VolumePass.make(this.device, this.#format)
-          }).then((failed) => {
-            if (failed !== undefined) this.#pipelineFailure = `the tubes' pipelines: ${failed}`
-            return failed === undefined
-          }),
-      )
-      .then((made) => {
-        this.#tubesWarm = made
-        this.#dirty = true
-      })
+      ...TUBE_PIPELINES.map((name) =>
+        this.#warmed(
+          () => warmTubes(this.device, this.#format, [name]),
+          () => {
+            makeTubes(this.device, this.#format, [name])
+          },
+          "the tubes' pipelines",
+        ),
+      ),
+      this.#warmed(
+        () => VolumePass.warm(this.device, this.#format),
+        () => {
+          VolumePass.make(this.device, this.#format)
+        },
+        "the volume's pipelines",
+      ),
+    ]).then((made) => {
+      // the tubes are drawn once every pipeline a frame over them takes is made
+      this.#tubesWarm = made.every((ok) => ok)
+      this.#dirty = true
+    })
+  }
+
+  /**
+   * The pipelines of `warm` (made ahead), and `make` (made at once) where that failed: whether
+   * they are made. Where they cannot be made either, `what` could not be made is said over the
+   * panels.
+   */
+  async #warmed(warm: () => Promise<void>, make: () => void, what: string): Promise<boolean> {
+    try {
+      await warm()
+      return true
+    } catch {
+      const failed = await this.#madeAtOnce(make)
+      if (failed !== undefined) this.#pipelineFailure = `${what}: ${failed}`
+      return failed === undefined
+    }
   }
 
   /**
@@ -828,22 +845,16 @@ export class VoxelEngine {
    */
   #warmSliceTags(): void {
     this.#sliceTags = 'making'
-    void SlicePass.warmTags(this.device, this.#format)
-      .then(
-        () => 'ready' as const,
-        () =>
-          this.#madeAtOnce(() => {
-            SlicePass.makeTags(this.device, this.#format)
-          }).then((failed) => {
-            if (failed === undefined) return 'ready' as const
-            this.#pipelineFailure = `the tags' outlines' pipeline: ${failed}`
-            return 'broken' as const
-          }),
-      )
-      .then((state) => {
-        this.#sliceTags = state
-        this.#dirty = true
-      })
+    void this.#warmed(
+      () => SlicePass.warmTags(this.device, this.#format),
+      () => {
+        SlicePass.makeTags(this.device, this.#format)
+      },
+      "the tags' outlines' pipeline",
+    ).then((made) => {
+      this.#sliceTags = made ? 'ready' : 'broken'
+      this.#dirty = true
+    })
   }
 
   stats(): EngineStats {

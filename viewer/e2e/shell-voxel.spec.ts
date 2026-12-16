@@ -2556,7 +2556,11 @@ async function openTubes(
   await page.getByLabel('Range minimum of ged').fill('1000000')
   await page.getByLabel('Range maximum of ged').fill('2000000')
   await page.getByLabel('Range maximum of ged').press('Enter')
-  await expect(viewer(page)).toHaveAttribute('data-drawn-range', /^1000000,2000000/)
+  // the first picture of a 3D view, as long as `settled`'s is given: SwiftShader compiles the
+  // pipelines of the tubes and of the volume over them before it
+  await expect(viewer(page)).toHaveAttribute('data-drawn-range', /^1000000,2000000/, {
+    timeout: 30_000,
+  })
 }
 
 /** The engine's stats. */
@@ -3345,10 +3349,17 @@ test('a_cutaway_whose_pipeline_fails_in_the_driver_says_so', async ({ page }) =>
 })
 
 test('tubes_whose_pipelines_made_ahead_failed_draw_with_them_made_at_once', async ({ page }) => {
-  // the tubes' pipelines made ahead fail, made at once they are there: the tubes are drawn
+  // the tubes' opaque pipeline made ahead fails, made at once it is there: the tubes are drawn
   await pipelineFails(page, 'tubes')
+  await recordPipelines(page)
   await openTubes(page, 'volume')
   await tubesDrawn(page, 2)
+  // and that pipeline alone is made at once: the tube layer's and the volume's are still being
+  // made ahead, and making them a second time would hold the first picture the longer
+  const now = await pipelines(page, false)
+  expect(now).toContain('tubes')
+  expect(now).not.toContain('tube layer')
+  expect(now.filter((l) => l.startsWith('voxel volume fs'))).toEqual(['voxel volume fs 1'])
   await expect(page.locator('.stage-errors')).toHaveCount(0)
 })
 
