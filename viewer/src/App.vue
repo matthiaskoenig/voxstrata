@@ -72,6 +72,8 @@ const props = defineProps<{
   vcolour?: string
   /** `light` or `dark`: the scheme by name; otherwise the page's. */
   theme?: string
+  /** `1`: playback starts by itself once the store has two output times (not live). */
+  autoplay?: string
   /** The URL of the live bundle of the demo (`./` on its page): live mode. */
   live?: string
   /** Live mode: the kernel workers at first, else the machine's cores but one. */
@@ -484,6 +486,7 @@ const state = computed(() => (isLive ? 'live' : phase.value))
       :clip="clip"
       :side="side"
       :iso="iso"
+      :autoplay="props.autoplay"
       v-bind="kept"
       @vars="onVars"
       @pins="onPins"

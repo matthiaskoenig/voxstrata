@@ -67,6 +67,11 @@ export interface VoxstrataViewerHTMLElement extends HTMLElement {
   vcolour?: string
   /** `light` or `dark`: the scheme by name; otherwise the page's. */
   theme?: string
+  /**
+   * `1`: playback starts by itself, looping at the session's speed, once a store has two output
+   * times (not where the reader asks for reduced motion); else the viewer opens paused.
+   */
+  autoplay?: string
   /** The URL of the live demo bundle: live mode (`result` and `slide` unused). */
   live?: string
   /** Live mode: the kernel workers at first (a count), else the machine's cores but one. */
@@ -80,22 +85,22 @@ export interface VoxstrataViewerHTMLElement extends HTMLElement {
 /**
  * The class of `<voxstrata-viewer>`. Attributes: `result`, `budget`, `slide`, `vars`, `pins`,
  * `slice`, `time`, `view`, `mode`, `cam`, `clip`, `side`, `iso`, `trees`, `vop`, `wtrees`,
- * `plines`, `arrows`, `aop`, `vectors`, `flines`, `vstyle`, `vcolour` and `theme`; `live`,
- * `workers` and `scene` for live mode. It dispatches `open`, with the URL in `detail[0]`, when a
- * store is opened from the viewer's own form, `vars`, with the variables as `vars` takes them in
- * `detail[0]`, when the user changes them, `pins`, with the points as `pins` takes them, when the
- * user pins or removes one, `slice`, with the slice as `slice` takes it, when the user moves the
- * slice of a 3D result, `time`, with the time as `time` takes it, when the user moves the time or
- * pauses, `view`, `mode`, `cam`, `clip`, `side` and `iso`, as those take them, when the user
- * chooses the view, the mode, the clip or its side, moves the camera of the 3D view (`cam` empty:
- * the default view) or sets its iso levels (`iso` also when the mode opening again sets them to the
- * default, and empty when another store forgets them, as `cam`), `trees`, `vop` and `wtrees`, as
- * those take them, when the user chooses the vessel trees shown, their opacity or the whole trees,
- * `plines`, `arrows`, `aop` and `vectors`, as those take them, when the user switches the pressure
- * lines or the flow arrows, sets the arrows' opacity or chooses the vectors, `flines`, `vstyle` and
- * `vcolour`, as those take them, when the user switches a voxel panel's flow lines or chooses how
- * it draws its vessels, and in live mode `scene`, with the scene as `scene` takes it, when the user
- * chooses another.
+ * `plines`, `arrows`, `aop`, `vectors`, `flines`, `vstyle`, `vcolour`, `theme` and `autoplay`;
+ * `live`, `workers` and `scene` for live mode. It dispatches `open`, with the URL in `detail[0]`,
+ * when a store is opened from the viewer's own form, `vars`, with the variables as `vars` takes
+ * them in `detail[0]`, when the user changes them, `pins`, with the points as `pins` takes them,
+ * when the user pins or removes one, `slice`, with the slice as `slice` takes it, when the user
+ * moves the slice of a 3D result, `time`, with the time as `time` takes it, when the user moves the
+ * time or pauses, `view`, `mode`, `cam`, `clip`, `side` and `iso`, as those take them, when the
+ * user chooses the view, the mode, the clip or its side, moves the camera of the 3D view (`cam`
+ * empty: the default view) or sets its iso levels (`iso` also when the mode opening again sets them
+ * to the default, and empty when another store forgets them, as `cam`), `trees`, `vop` and
+ * `wtrees`, as those take them, when the user chooses the vessel trees shown, their opacity or the
+ * whole trees, `plines`, `arrows`, `aop` and `vectors`, as those take them, when the user switches
+ * the pressure lines or the flow arrows, sets the arrows' opacity or chooses the vectors, `flines`,
+ * `vstyle` and `vcolour`, as those take them, when the user switches a voxel panel's flow lines or
+ * chooses how it draws its vessels, and in live mode `scene`, with the scene as `scene` takes it,
+ * when the user chooses another.
  */
 export const VoxstrataViewerElement = build()
 

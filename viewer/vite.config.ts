@@ -8,13 +8,15 @@ import { defineConfig } from 'vitest/config'
 //
 // The build (`npm run build`) is the module of the viewer's pages, `src/main.ts`, as
 // `dist/voxstrata-viewer.js`, and that of the voxel viewer's, `voxel/main.ts`, as
-// `dist/voxstrata-voxel-viewer.js`: a stable name, which the pages of the docs load (the chunks it
-// imports carry a hash), with the styles inside; scripts/wasm/bundle.sh places it beside the live
-// page. Its URLs are relative to the module (`base: './'`), wherever a page loads it from. The
-// largest chunks are the codecs of numcodecs with their WebAssembly (zstd, blosc), which load
-// only when a store or slide needs them. The CSS stays as written for the browsers with WebGPU
-// (`cssTarget`): for older targets the minifier would rewrite `light-dark()` into variables which
-// only a `color-scheme` of the same stylesheet sets, and the shadow root's tokens would be lost.
+// `dist/voxstrata-voxel-viewer.js`, and the element alone, `src/embed.ts`, as
+// `dist/voxstrata-viewer-element.js` (the landing page of the docs embeds it): stable names, which
+// the pages of the docs load (the chunks they import carry a hash), with the styles inside;
+// scripts/wasm/bundle.sh places it beside the live page. Its URLs are relative to the module
+// (`base: './'`), wherever a page loads it from. The largest chunks are the codecs of numcodecs
+// with their WebAssembly (zstd, blosc), which load only when a store or slide needs them. The CSS
+// stays as written for the browsers with WebGPU (`cssTarget`): for older targets the minifier would
+// rewrite `light-dark()` into variables which only a `color-scheme` of the same stylesheet sets,
+// and the shadow root's tokens would be lost.
 //
 // The live demo's study is testdata/studies/live/demo.study.json of the repository, which
 // @voxstrata/wasm ships in live/ too (scripts/contract/pack-wasm.sh): the dev server serves that
@@ -49,7 +51,11 @@ export default defineConfig({
     cssTarget: ['chrome123', 'edge123', 'firefox120', 'safari17.5'],
     chunkSizeWarningLimit: 800,
     rolldownOptions: {
-      input: { 'voxstrata-viewer': 'src/main.ts', 'voxstrata-voxel-viewer': 'voxel/main.ts' },
+      input: {
+        'voxstrata-viewer': 'src/main.ts',
+        'voxstrata-viewer-element': 'src/embed.ts',
+        'voxstrata-voxel-viewer': 'voxel/main.ts',
+      },
       output: {
         entryFileNames: '[name].js',
         chunkFileNames: 'chunks/[name]-[hash].js',

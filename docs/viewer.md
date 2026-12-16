@@ -1173,6 +1173,8 @@ The viewer's pages (`viewer/app/`, `viewer/app3d/` and `viewer/vessels/`) take:
   that one is written. Moving the time, or pausing, updates it.
 - `?theme=light` or `?theme=dark`: the colour scheme by name. Without it the page takes the one
   chosen with the toggle of this documentation, else the system's.
+- `?autoplay=1`: playback starts by itself, looping, once the store has two output times; not
+  where the reader asks the system for reduced motion. The overview of this site opens so.
 
 A value of `?view=`, `?mode=`, `?cam=`, `?clip=`, `?side=`, `?iso=`, `?trees=`, `?vop=`,
 `?wtrees=`, `?plines=`, `?arrows=`, `?aop=`, `?flines=`, `?vstyle=` or `?vcolour=` which the
@@ -1212,8 +1214,9 @@ shown (as `?vars=` takes them), `pins`, the pinned points (as `?pins=` takes the
 slice of a 3D result (as `?slice=` takes it), `time`, the time shown (as `?time=` takes it), `view`,
 `mode`, `cam`, `clip`, `side` and `iso`, the 3D view, `plines`, `arrows` and `aop`, the perfusion
 drawn, `trees`, `vop` and `wtrees`, the vessel trees, `flines`, `vstyle` and `vcolour`, a voxel
-store's flow lines and vessels per panel (as the parameters of the same names take them), and
-`theme`; `live="<url>"`, the folder of the lobule demo's bundle, puts it in live mode, with
+store's flow lines and vessels per panel (as the parameters of the same names take them),
+`theme` and `autoplay`; `live="<url>"`, the folder of the lobule demo's bundle, puts it in live
+mode, with
 `workers`, the kernel workers at first. It fires `open`, with the URL in `detail[0]`, when a store
 is opened from its own form, `vars`, with the variables in `detail[0]`, when the user changes them
 (and once at first when `vars` names variables the store does not have), `pins`, with the points in
