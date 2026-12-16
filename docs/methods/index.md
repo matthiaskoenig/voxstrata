@@ -1,6 +1,6 @@
 # Methods
 
-slidesim discretizes the fields with P1 finite elements on the triangles of a 2D mesh (a slideviz
+voxstrata discretizes the fields with P1 finite elements on the triangles of a 2D mesh (a slideviz
 mesh, or the ideal lobules) or the tetrahedra of a 3D mesh (3D lobules), applies its operators
 matrix-free with libCEED or assembled from them, and integrates in time with PETSc. The cell
 models run on the coarse elements of the same mesh, one model instance per element (a triangle
@@ -12,7 +12,7 @@ later.
 
 | Layer | Component |
 | --- | --- |
-| Mesh | a gmsh mesh (triangles or tetrahedra), or tagged polygons or ideal lobules meshed by slidesim (`spade` and Mmg; 3D lobules by Mmg's level-set mode), in PETSc DMPlex with its tags, partitioned by PT-Scotch, refined uniformly `mesh.refinements` times; the coarse mesh is the level of the cells, the finest the level of the fields |
+| Mesh | a gmsh mesh (triangles or tetrahedra), or tagged polygons or ideal lobules meshed by voxstrata (`spade` and our own Delaunay refinement; 3D lobules by Mmg's level-set mode), in PETSc DMPlex with its tags, partitioned by our own partitioner (`voxstrata-multilevel`), refined uniformly `mesh.refinements` times; the coarse mesh is the level of the cells, the finest the level of the fields |
 | Maps | Zarr v3 rasters, each process reads the window over its cells, sampled bilinearly at the quadrature points of every level |
 | Operators | libCEED QFunctions in C (`crates/pde/qfunctions/`): mass, tensor diffusion, advection, Darcy (the geometry, transport and velocity QFunctions one per dimension), with the reaction lumped and algebraic flux correction (monolithic convex limiting) for the transport; element restrictions and bases from the PETSc discretization, as Ratel and HONEE do |
 | Time stepping | BDF2 of PETSc `TS`, fixed or adaptive steps |
@@ -60,7 +60,7 @@ later.
 The pages of this section:
 
 - [Meshing](meshing.md): tagged polygons to a graded mesh (constrained Delaunay triangulation,
-  Mmg to the metric of a size field, the boundary frozen), the ideal lobules and their zonation.
+  refined to a size field and improved, the boundary frozen), the ideal lobules and their zonation.
 - [Transport](transport.md): diffusion-reaction and advection of the fields, algebraic flux
   correction, BDF2, the multigrid, the mass balance.
 - [Perfusion](perfusion.md): the Darcy pressure with an anisotropic permeability, and the

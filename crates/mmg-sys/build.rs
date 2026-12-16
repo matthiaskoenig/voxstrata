@@ -1,8 +1,13 @@
-//! Bindings of Mmg's 3D library and the shim, against the PETSc installation in `PETSC_DIR`
-//! (`deps/install/<config>/env.sh` sets it), whose `include/mmg` has Mmg's headers.
+//! Bindings of Mmg's 3D library and the shim, and the link of that library, against the
+//! dependency installation in `PETSC_DIR` (`deps/install/<config>/env.sh` sets it), whose
+//! `include/mmg` has Mmg's headers and `lib` its static `libmmg3d.a`
+//! (`scripts/deps/build-native.sh`, `build-wasi.sh`; `build-cuda.sh` copies both from the CPU
+//! build). PETSc itself is built without Mmg.
 //!
-//! No library is linked here: `petsc-sys` links PETSc, which carries Mmg (natively `libpetsc.so`
-//! exports Mmg's symbols, in wasm32-wasip1 PETSc's static link line has `-lmmg`).
+//! `libmmg3d.a` is linked statically (natively position independent code, so that it links into
+//! any binary). It needs C's libc and libm only, which every Rust binary links; in wasm32-wasip1
+//! also wasi-libc's emulations of `signal()` and `getrusage()`, linked here too, from wasi-sdk's
+//! sysroot.
 //!
 //! bindgen uses wasi-sdk's libclang and its resource directory, as petsc-sys does
 //! (`crates/petsc-sys/wasi_sdk.rs`); for wasm32-wasip1 bindgen parses the headers and wasi-sdk's
@@ -17,7 +22,7 @@ use std::process::Command;
 #[path = "../petsc-sys/wasi_sdk.rs"]
 mod wasi_sdk;
 
-/// C flags of every C file in slidesim (reproducible floating point on every target).
+/// C flags of every C file in voxstrata (reproducible floating point on every target).
 const C_FLAGS: [&str; 2] = ["-ffp-contract=off", "-fno-fast-math"];
 
 fn run(cmd: &str, args: &[&str]) -> String {
@@ -31,6 +36,29 @@ fn run(cmd: &str, args: &[&str]) -> String {
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8(out.stdout).expect("utf-8 output")
+}
+
+/// Links Mmg's 3D library of the installation in `lib_dir`, and in wasm32-wasip1 the wasi-libc
+/// emulations it needs from wasi-sdk's sysroot in `wasi_sdk`.
+fn link_mmg(lib_dir: &Path, wasi_sdk: Option<&Path>) {
+    let archive = lib_dir.join("libmmg3d.a");
+    assert!(
+        archive.is_file(),
+        "mmg-sys: no {} (see scripts/deps/build-native.sh)",
+        archive.display()
+    );
+    println!("cargo:rerun-if-changed={}", archive.display());
+    println!("cargo:rustc-link-search=native={}", lib_dir.display());
+    println!("cargo:rustc-link-lib=static=mmg3d");
+    if let Some(sdk) = wasi_sdk {
+        let sysroot_lib = sdk
+            .join("share/wasi-sysroot/lib")
+            .join(wasi_sdk::WASI_TARGET);
+        println!("cargo:rustc-link-search=native={}", sysroot_lib.display());
+        for lib in ["wasi-emulated-signal", "wasi-emulated-process-clocks"] {
+            println!("cargo:rustc-link-lib={lib}");
+        }
+    }
 }
 
 /// `shim.c`: the variadic calls of Mmg with a fixed argument list.
@@ -121,7 +149,7 @@ fn main() {
     let header = include_dir.join("mmg/mmg3d/libmmg3d.h");
     assert!(
         header.is_file(),
-        "mmg-sys: no {} (PETSc built without Mmg? see scripts/deps/build-native.sh)",
+        "mmg-sys: no {} (see scripts/deps/build-native.sh)",
         header.display()
     );
     // Mmg's headers (libmmg3d.h and those it includes): a rebuilt Mmg regenerates the bindings
@@ -130,6 +158,7 @@ fn main() {
         "cargo:rerun-if-changed={}",
         include_dir.join("mmg").display()
     );
+    link_mmg(&petsc_dir.join("lib"), wasm.then_some(sdk.as_path()));
     compile_shim(&include_dir, wasm.then_some(sdk.as_path()));
     generate_bindings(&target, &sdk, &include_dir, wasm);
 }

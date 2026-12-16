@@ -27,10 +27,13 @@ slow-timeout = { period = "60s", terminate-after = 10 }
 # Every CPU: the default number of threads of the CLI is all of them; the CPU references of the
 # GPU benchmarks and the generator of the frozen extracts (ignored but for --run-ignored) run on
 # 32; the GPU memory tests read the device's free memory, which a test beside them would change
-# (and the refusal's and the run's after a freed buffer take it all).
+# (and the refusal's and the run's after a freed buffer take it all); a test whose kernel traps on
+# purpose ends its context with a fault that can take the contexts of the tests beside it on the
+# card with it (on an RTX 4090 the trap's Xid 43 was followed by Xid 109, a context switch
+# timeout, and CUDA_ERROR_LAUNCH_FAILED in two other tests' processes).
 [[profile.default.overrides]]
 filter = """
-(binary_id(slidesim::cli) & test(=summary_records_threads)) \
+(binary_id(voxstrata::cli) & test(=summary_records_threads)) \
 | (binary_id(voxel::perfusion_cuda) & (test(=gpu_perfusion_timings_on_set_10) \
                                       | test(=the_device_memory_of_a_solve_stays_within_its_estimate) \
                                       | test(=a_device_dot_is_the_plain_grid_sum_of_its_bricks_bit_for_bit)))\
@@ -41,6 +44,7 @@ filter = """
 | (binary_id(voxel::accuracy) & test(=the_default_step_meets_the_accuracy_gates_at_400_um))\
 | (binary_id(voxel::sweep_cuda) & (test(=gpu_sweep_timings_on_set_10) \
                                   | test(=gpu_output_timings_on_set_10) \
+                                  | test(=measure_the_device_preconditioners_cost_by_kappa) \
                                   | test(=the_default_step_at_100_um) \
                                   | test(=the_sweep_of_a_study_fits_its_estimate) \
                                   | test(=the_sweep_takes_at_most_64_bytes_per_voxel_in_single) \
@@ -48,6 +52,9 @@ filter = """
 | (binary_id(voxel::observe_cuda) & (test(=the_observation_takes_of_the_driver_what_it_counts) \
                                     | test(=at_100_um_the_observation_takes_of_the_driver_no_more_than_it_counts)))\
 | (binary_id(voxel::memory_cuda) & test(=the_device_memory_of_each_phase_stays_within_64_bytes_per_voxel))\
+| (binary_id(voxel::device_plan) & (test(=a_tissue_cell_without_its_link_sums_fails_the_step_in_single) \
+                                   | test(=a_tissue_cell_without_its_link_sums_fails_the_step_in_double)))\
+| (binary_id(voxel::transport) & test(=the_batched_cpu_sweep_gives_the_same_bits_on_1_8_and_32_threads))\
 """
 threads-required = "num-test-threads"
 priority = 100
@@ -55,14 +62,16 @@ priority = 100
 # 8: 2 processes of 4 threads, or 8 threads.
 [[profile.default.overrides]]
 filter = """
-(binary_id(slidesim::driven) & test(=driven_bitwise_across_threads)) \
+(binary_id(voxstrata::driven) & test(=driven_bitwise_across_threads)) \
 | (binary_id(petsc::threads) & test(=direct_rows_bitwise_equal_coo)) \
 | (binary_id(voxel::reduce) & test(=a_grid_sum_is_the_same_on_one_and_eight_threads)) \
 | (binary_id(voxel::store) & test(=a_store_is_the_same_bit_for_bit_on_one_and_eight_threads)) \
+| (binary_id(voxel::diffusion) & test(=measure_the_step_with_and_without_the_diffusion)) \
 | (binary_id(voxel::store) & test(=a_level_written_shard_by_shard_is_the_bytes_of_a_write_of_the_whole_level)) \
 | (binary_id(voxel::sweep_cuda) & (test(=gpu_double_sweep_equals_the_cpu_bit_for_bit) \
                                   | test(=gpu_double_sweep_parts_are_the_cpus_bricks_and_chunks_bit_for_bit) \
                                   | test(=the_sweep_reads_back_the_state_in_voxel_order) \
+                                  | test(=a_transport_on_the_device_refuses_a_batch_of_two_lanes) \
                                   | test(=gpu_single_sweep_within_1e_5_of_double) \
                                   | test(=gpu_single_balance_closes_exactly) \
                                   | test(=gpu_single_keeps_a_constant_field_and_the_range) \
@@ -79,9 +88,19 @@ filter = """
                                   | test(=the_float_sweep_keeps_its_bits_with_its_freed_buffers_poisoned) \
                                   | test(=every_sweep_keeps_its_bits_with_its_freed_buffers_poisoned) \
                                   | test(=gpu_double_sweep_with_sources_equals_the_cpu_bit_for_bit) \
-                                  | test(=gpu_single_sweep_with_sources_balances_exactly)))\
+                                  | test(=a_venous_ball_feeding_tissue_on_the_card) \
+                                  | test(=an_empty_tree_part_takes_one_pass_on_the_card) \
+                                  | test(=the_device_depths_apart_equal_the_cpu_orders) \
+                                  | test(=the_device_links_off_the_chain_equal_the_cpu_bit_for_bit) \
+                                  | test(=gpu_single_sweep_with_sources_balances_exactly) \
+                                  | test(=gpu_double_diffusion_equals_the_cpu_bit_for_bit) \
+                                  | test(=gpu_jacobi_diffusion_fused_and_iterated_equals_the_cpu_bit_for_bit) \
+                                  | test(=gpu_single_balance_closes_exactly_with_implicit_diffusion)))\
 | (binary_id(voxel::device_plan) & (test(=the_device_flows_equal_the_host_plan_bit_for_bit) \
+                                   | test(=a_2d_lobule_on_the_device_plan_steps_as_the_cpu_bit_for_bit) \
+                                   | test(=a_2d_lobule_in_single_on_the_device_balances_exactly_each_step) \
                                    | test(=a_negative_conductance_is_refused_as_a_cycle) \
+                                   | test(=a_well_link_against_the_pressures_is_refused_as_the_cpu_refuses_it) \
                                    | test(=a_run_on_the_device_plan_equals_the_cpu_bit_for_bit) \
                                    | test(=a_still_field_on_the_device_equals_the_cpu_bit_for_bit) \
                                    | test(=a_ball_row_wider_than_a_warp_gives_the_host_residuals_bit_for_bit) \
@@ -90,7 +109,7 @@ filter = """
                                    | test(=compact_links_list_each_voxels_wells_in_order) \
                                    | test(=a_plan_of_2_pow_24_wells_or_more_walks_the_bins) \
                                    | test(=the_plan_build_peaks_within_64_bytes_per_voxel_in_single) \
-                                   | test(=the_flows_of_beads_hold_the_bytes_counted)))\
+                                   | test(=the_flows_of_held_links_hold_the_bytes_counted)))\
 | (binary_id(voxel::run_cuda) & (test(=the_device_pyramid_equals_the_host_pyramid_bit_for_bit) \
                                 | test(=a_cuda_run_with_cells_equals_the_cpu_run_to_1e_10_in_double) \
                                 | test(=a_cuda_run_with_cells_closes_its_balance) \
@@ -101,7 +120,8 @@ filter = """
                                 | test(=the_bile_phase_counts_what_it_adds) \
                                 | test(=a_cuda_spt_run_equals_the_cpu_run_in_double_and_closes_its_balance_in_single) \
                                 | test(=a_cuda_run_with_a_link_in_no_law_equals_the_cpu_run_in_double_and_closes_in_single) \
-                                | test(=a_cuda_spt_run_in_the_trees_mode_builds_one_flows_per_phase_for_its_two_fields))) \
+                                | test(=a_cuda_spt_run_in_the_trees_mode_builds_one_flows_per_phase_for_its_two_fields) \
+                                | test(=a_2d_lobule_runs_on_cuda_as_on_the_cpu))) \
 | (binary_id(voxel::store) & test(=the_store_does_not_depend_on_the_writer_threads)) \
 | (binary_id(voxel::cells_cuda) & (test(=gpu_double_cells_equal_the_cpu_to_1e_10) \
                                   | test(=two_gpu_runs_of_the_cells_give_the_same_bits) \
@@ -115,7 +135,11 @@ filter = """
                                   | test(=a_single_precision_run_with_a_link_in_no_law_balances_with_what_the_cells_gave) \
                                   | test(=a_single_precision_run_of_two_closing_laws_balances_exactly_and_repeats_its_bits) \
                                   | test(=a_drained_closing_link_keeps_the_law_on_the_gpu) \
-                                  | test(=a_field_twice_its_closing_fields_pool_takes_a_scale_for_it_and_balances_exactly)))\
+                                  | test(=a_field_twice_its_closing_fields_pool_takes_a_scale_for_it_and_balances_exactly) \
+                                  | test(=gpu_double_zonated_cells_equal_the_cpu_to_1e_10) \
+                                  | test(=the_device_cells_refuse_a_mapped_model_without_a_map) \
+                                  | test(=the_zonated_cells_hold_the_bytes_of_their_buffers_and_give_them_back) \
+                                  | test(=a_single_precision_zonated_run_balances_exactly)))\
 | (binary_id(voxel::observe_cuda) & (test(=gpu_region_amounts_equal_the_cpu_bit_for_bit_in_double) \
                                     | test(=gpu_region_sums_of_two_and_three_fields_equal_the_cpu_bit_for_bit_in_double) \
                                     | test(=gpu_mri_within_1e_13_of_the_cpu_in_double) \
@@ -133,6 +157,12 @@ filter = """
                                     | test(=the_observation_kernels_of_both_phases_take_no_local_memory)))\
 | (binary_id(voxel::perfusion_cuda) & (test(=the_perfusion_peaks_at_its_estimate_within_64_bytes_per_voxel_in_single) \
                                      | test(=the_table_in_single_keeps_the_bits_of_the_bins_and_peaks_at_its_estimate)))\
+| (binary_id(voxel::batch_pins) & (test(=capture_today_s_pins) \
+                                  | test(=today_s_bits_per_field_are_pinned) \
+                                  | test(=cuda_today_s_bits_per_field_are_pinned) \
+                                  | test(=batched_lanes_equal_their_pins_on_the_cpu) \
+                                  | test(=batches_of_any_width_and_of_several_chunks_equal_their_pins_on_the_cpu) \
+                                  | test(=batches_of_any_width_on_one_mode_equal_their_pins_on_the_cpu)))\
 """
 threads-required = 8
 priority = 90
@@ -170,7 +200,13 @@ filter = """
                              | test(=a_state_set_and_blood_changed_reach_the_parts_bit_for_bit) \
                              | test(=a_field_without_advection_takes_one_pass_and_equals_the_whole) \
                              | test(=a_ball_across_a_cut_feeds_its_node_from_both_sides) \
-                             | test(=a_parts_order_from_the_pressures_is_that_of_the_plans_order))) \
+                             | test(=a_parts_order_from_the_pressures_is_that_of_the_plans_order) \
+                             | test(=the_parts_apart_equal_the_chain_bit_for_bit) \
+                             | test(=the_batched_parts_equal_the_whole_sweep_per_lane) \
+                             | test(=the_batched_parts_from_distinct_states_equal_the_whole_and_take_their_lanes_most_passes) \
+                             | test(=a_batch_of_twelve_lanes_on_parts_equals_the_whole_sweep_per_lane) \
+                             | test(=the_batched_parts_apart_from_distinct_states_equal_the_whole_and_take_their_lanes_most_passes) \
+                             | test(=a_batchs_passes_are_the_most_of_its_lanes))) \
 | (binary_id(voxel::bile) & test(=the_partitioned_cpu_sweep_of_a_bile_field_equals_the_whole_bit_for_bit))
 """
 threads-required = 5
@@ -179,7 +215,7 @@ priority = 90
 # 4: 4 processes, 4 threads, or 2 processes of 2 threads.
 [[profile.default.overrides]]
 filter = """
-(binary_id(slidesim::driven) & (test(=runs_on_four_processes_are_reproducible) \
+(binary_id(voxstrata::driven) & (test(=runs_on_four_processes_are_reproducible) \
                                 | test(=transport_bitwise_across_threads))) \
 | (binary_id(cells::batched) & (test(=failing_cell_block_agrees_on_2_processes) \
                                | test(=panicking_cell_block_agrees_on_2_processes) \
@@ -189,14 +225,34 @@ filter = """
                     | test(=afc::tests::afc_bitwise_across_threads))) \
 | (binary_id(pde::multigrid) & test(=threaded_mat_mult_equals_petsc)) \
 | (binary_id(parallel) & test(=tests::threads_count_includes_the_owner)) \
-| (binary_id(slidesim::cli) & test(=output_bytes_equal_across_threads)) \
+| (binary_id(voxstrata::cli) & test(=output_bytes_equal_across_threads)) \
 | (binary_id(voxel::perfusion) & test(=perfusion_is_bitwise_alike_on_one_and_four_threads)) \
+| (binary_id(voxel::lobule) & test(=the_lobules_voxels_and_problem_are_the_same_on_one_and_four_threads)) \
 | (binary_id(voxel::bile) & (test(=secreting_is_the_same_on_one_and_four_threads) \
                             | test(=a_bile_study_runs_on_the_cpu_with_the_excreted_amount_and_the_fluid_balance))) \
-| (binary_id(voxel::sweep) & test(=the_sweep_is_bitwise_alike_on_one_and_four_threads)) \
+| (binary_id(voxel::sweep) & (test(=the_sweep_is_bitwise_alike_on_one_and_four_threads) \
+                             | test(=the_links_first_sweep_keeps_the_balance_exact_in_single) \
+                             | test(=the_links_first_sweep_closes_to_rounding_in_double))) \
+| (binary_id(voxel::transport) & test(=setting_one_lane_leaves_the_others_bit_for_bit)) \
+| (binary_id(voxel::diffusion) & (test(=the_diffusion_is_bitwise_alike_on_one_and_four_threads) \
+                                 | test(=measure_the_preconditioners_cost_by_kappa) \
+                                 | test(=the_floors_amount_keeps_its_bits_on_any_number_of_threads) \
+                                 | test(=the_single_diffusion_is_bitwise_alike_on_one_and_four_threads) \
+                                 | test(=the_batched_cg_equals_each_lane_alone_with_its_iterations) \
+                                 | test(=a_lane_of_diffusion_zero_keeps_the_sweeps_bits_beside_diffusing_lanes) \
+                                 | test(=a_method_without_reductions_closes_the_balance_through_the_interface))) \
 | (binary_id(voxel::cells) & (test(=the_cell_step_is_bitwise_alike_on_one_and_four_threads) \
                              | test(=a_failing_cell_model_names_its_voxel))) \
+| (binary_id(voxel-core) & test(=exclusive::tests::parallel_proposals_preserve_each_event_and_lineage)) \
+| (binary_id(voxel::roi) & (test(=response_samples_global_field_without_changing_it) \
+                           | test(=cuda_and_cpu_use_the_same_exposure_and_lineage) \
+                           | test(=rejects_mismatched_geometry_profiles_and_missing_midpoints_before_output))) \
 | (binary_id(voxel::cells_run) & (test(=a_coupled_run_closes_its_balance_to_1e_12) \
+                                 | test(=exclusive_tree_applies_sbml_hazards_and_preserves_lineage) \
+                                 | test(=exclusive_tree_drug_reaches_tumor_and_induces_death) \
+                                 | test(=exclusive_tree_captures_pk_peaks_between_transport_times) \
+                                 | test(=avascular_profiles_and_diffusion_use_all_tissue_voxels) \
+                                 | test(=avascular_neighborhoods_freeze_synchronized_inputs) \
                                  | test(=agent_in_the_cells_at_time_0_counts_in_the_balance) \
                                  | test(=outputs_inside_a_split_step_end_it) \
                                  | test(=the_split_error_falls_with_the_split_step) \
@@ -214,11 +270,30 @@ filter = """
 | (binary_id(voxel::emulate) & (test(=the_parted_sweep_settles_on_the_one_card_bits_in_double) \
                                | test(=the_parted_sweep_settles_on_the_one_card_bits_in_single) \
                                | test(=the_parted_sweep_settles_on_the_one_card_bits_in_single_in_its_first_steps) \
-                               | test(=the_passes_counted_where_values_differ_are_those_of_the_full_passes))) \
+                               | test(=the_passes_counted_where_values_differ_are_those_of_the_full_passes) \
+                               | test(=the_batched_emulation_in_single_equals_each_lane_alone) \
+                               | test(=the_batched_emulation_in_single_equals_each_lane_alone_in_its_first_steps) \
+                               | test(=a_batch_of_twelve_lanes_emulated_equals_each_lane_alone) \
+                               | test(=the_batched_emulation_with_the_trees_apart_in_single_equals_each_lane_alone) \
+                               | test(=the_batched_emulation_with_the_trees_apart_in_double_equals_each_lane_alone))) \
+| (binary_id(voxel::tree_split) & (test(=the_emulated_trees_apart_step_equals_the_chain_bit_for_bit) \
+                                  | test(=the_emulated_trees_apart_on_three_slabs_equals_the_chain_bit_for_bit) \
+                                  | test(=the_trees_apart_with_the_links_in_passes_equal_the_links_first_chain_bit_for_bit) \
+                                  | test(=a_plan_without_trees_runs_as_before) \
+                                  | test(=a_study_with_draining_terminals_falls_back_to_the_chain))) \
+| (binary_id(voxel::trees) & (test(=the_tree_graph_of_set_10_balances_each_piece) \
+                              | test(=every_inlet_s_shares_sum_to_one) \
+                              | test(=the_routes_of_set_10_have_the_measured_delays) \
+                              | test(=set_10000_s_biliary_tree_has_feeding_terminals) \
+                              | test(=the_shipped_trees_delays_deliver_every_packet_once_and_keep_a_constant_inflow) \
+                              | test(=the_draining_perfusion_tiles_and_reads_a_constant_inflow_in_fixed_point) \
+                              | test(=the_pieces_keep_the_content_over_an_hour_on_set_10_s_arterial_tree_in_double))) \
 | (binary_id(voxel::accuracy) & (test(=the_front_error_halves_with_the_step) \
                                 | test(=the_default_step_keeps_its_time_error_and_its_pinned_amounts_at_1000_um) \
                                 | test(=the_agreement_with_the_frozen_extracts_at_1000_um) \
-                                | test(=write_the_sweep_extracts_at_the_default_step))) \
+                                | test(=write_the_sweep_extracts_at_the_default_step) \
+                                | test(=write_the_tree_pde_extracts))) \
+| (binary_id(voxel::store) & test(=a_batched_run_writes_today_s_store)) \
 """
 threads-required = 4
 
@@ -237,10 +312,10 @@ test(=parallel_on_3_processes) | test(=balanced_cells_match_unbalanced) \
 | (binary_id(pde) & test(=discretization::geometry_tests::facet_geometry_on_multiple_ranks)) \
 | (binary_id(petsc::basics) & test(=caught_panic_on_a_pool_thread_does_not_end_the_run)) \
 | (binary_id(petsc::threads) & test(=threaded_mult_equals_petsc_across_threads)) \
-| (binary_id(slidesim::cli) & (test(=cells_parallel_matches_one_on_generated_lobule) \
+| (binary_id(voxstrata::cli) & (test(=cells_parallel_matches_one_on_generated_lobule) \
                               | test(=compile_once_on_cold_cache) \
                               | test(=toy_output_bytes_equal_across_threads))) \
-| (binary_id(slidesim::driven) & (test(=driven_parity) \
+| (binary_id(voxstrata::driven) & (test(=driven_parity) \
                                   | test(=runs_on_three_processes_are_reproducible))) \
 | (binary_id(voxel::problem) & test(=assemble_is_bitwise_alike_on_one_and_three_threads))\
 """
@@ -255,7 +330,7 @@ test(=parallel_on_2_processes) \
                               | test(=panic_ends_every_process))) \
 | (binary_id(simulation::result) & (test(=write_failure_of_process_0_is_on_every_process) \
                                     | test(=extents_match_the_values) \
-                                    | test(=three_d_run_writes_result_2) \
+                                    | test(=three_d_run_writes_result_4) \
                                     | test(=three_d_refined_store_is_partition_independent) \
                                     | test(=stored_cells_are_where_the_solver_has_them))) \
 | (binary_id(petsc::threads) & test(=matrix_vecs_have_petsc_layouts)) \
@@ -265,7 +340,7 @@ test(=parallel_on_2_processes) \
 | (binary_id(pde) & (test(=agree::tests::error_agrees_on_2_processes) \
                     | test(=components::tests::overlap_error_agrees_on_2_processes) \
                     | test(=vecops::tests::mdot_of_no_vectors))) \
-| (binary_id(slidesim::cli) & (test(=abort_keeps_the_monitor_output) \
+| (binary_id(voxstrata::cli) & (test(=abort_keeps_the_monitor_output) \
                               | test(=an_option_read_at_the_first_solve_is_not_dead) \
                               | test(=errors_on_every_process_end_without_abort) \
                               | test(=mesh_command_on_two_processes_is_a_usage_error) \
@@ -275,10 +350,10 @@ test(=parallel_on_2_processes) \
                               | test(=two_ranks_match_one) \
                               | test(=two_ranks_match_one_with_perfusion) \
                               | test(=unknown_tag_fails_cleanly))) \
-| (binary_id(slidesim::mesh3d) & (test(=failure_of_a_3d_lobule_on_process_0_stops_all) \
+| (binary_id(voxstrata::mesh3d) & (test(=failure_of_a_3d_lobule_on_process_0_stops_all) \
                                   | test(=two_ranks_match_one_3d) \
                                   | test(=vessels_alike_on_two_processes))) \
-| (binary_id(slidesim::driven) & (test(=cell_failure_in_pass_stops_all) \
+| (binary_id(voxstrata::driven) & (test(=cell_failure_in_pass_stops_all) \
                                   | test(=unaccepted_step_is_an_error) \
                                   | test(=driven_non_negative_on_2_processes) \
                                   | test(=driven_non_negative_3d_on_2_processes))) \
@@ -287,6 +362,7 @@ test(=parallel_on_2_processes) \
                       | test(=run::output::tests::a_writer_dropped_unfinished_writes_none_of_the_jobs_waiting) \
                       | test(=run::transport::tests::a_bile_study_that_cannot_fit_is_refused_before_the_solve))) \
 | (binary_id(voxel::example/perfusion_flows) & test(=tests::the_shipped_trees_study_gives_every_number_the_calibration_reads)) \
+| (binary_id(voxel::example/tree_delays) & test(=tests::the_bile_study_of_set_10_gives_a_line_per_phase_tree_and_step)) \
 | (binary_id(voxel::example/bile_calibration) \
    & (test(=tests::the_calibration_of_set_10_at_1000_um_meets_its_target_within_1_percent) \
       | test(=tests::a_target_no_k_reaches_is_refused_naming_the_drop_along_b)))\
@@ -298,15 +374,16 @@ threads-required = 2
 [[profile.default.overrides]]
 filter = """
 (binary_id(pde::prism) & test(=prism_flow_matches_2d)) \
-| (binary_id(slidesim::cli) & (test(=slide_field_spt_runs) | test(=result_carries_the_slide) \
+| (binary_id(voxstrata::cli) & (test(=slide_field_spt_runs) | test(=result_carries_the_slide) \
                               | test(=lobule_spt_runs))) \
-| (binary_id(slidesim::coupled) & test(/_on_generated_lobule$/)) \
-| (binary_id(slidesim::driven) & (test(=channel_parallel_tube_high_peclet) \
+| (binary_id(voxstrata::coupled) & test(/_on_generated_lobule$/)) \
+| (binary_id(voxstrata::driven) & (test(=channel_parallel_tube_high_peclet) \
                                   | test(=driven_conservation_on_generated_lobule) \
                                   | test(=driven_non_negative_3d) \
                                   | test(=reference_finds_a_safe_pass) \
+                                  | test(=a_remainder_that_empties_an_element_counts_no_clamped_drive) \
                                   | test(=channel_parallel_tube) | test(=driven_non_negative))) \
-| binary_id(slidesim::prism) \
+| binary_id(voxstrata::prism) \
 | (binary_id(pde::flow) & test(=conservative_velocity_order)) \
 | (binary_id(mesher) & test(=mmg::tests::optimize_improves_a_cut_and_keeps_its_wall)) \
 | (binary_id(pde::multigrid) & test(=iterations_bounded)) \
@@ -314,14 +391,14 @@ filter = """
 | (binary_id(pde::positivity) & test(=steep_front_stays_non_negative_3d)) \
 | (binary_id(simulation::simulation) & test(=mesh_override_matches_generated)) \
 | (binary_id(simulation::result) & test(=three_d_refined_store_is_partition_independent)) \
-| (binary_id(slidesim::simulation) & test(=simulation_matches_cli))\
+| (binary_id(voxstrata::simulation) & test(=simulation_matches_cli))\
 """
 priority = 50
 
 # The heavy sweeps of the mesher (ignored; a release step of scripts/check.sh), the longest first:
 # the default slab of one lobule (more than 3 min), then the edge specs at each height.
 [[profile.default.overrides]]
-filter = "binary_id(mesher::volume) & test(=lobule_3d_quality_heavy)"
+filter = "binary_id(mesher::volume) & test(=mmg_lobule_3d_quality_heavy)"
 priority = 50
 
 [[profile.default.overrides]]
@@ -341,12 +418,51 @@ binary_id(voxel::accuracy) \
 """
 slow-timeout = { period = "120s", terminate-after = 10 }
 
+# Today's bits per field on the CPU (the batched transport's pins): set 10 at 400 um in both modes,
+# six fields alone after 3, 20 and 80 steps each, and the four runs of the shipped studies, 493 s
+# on 8 threads of hu-gpu, which its users share; the six fields and the still ones batched as six
+# and as two lanes against those pins, 413 s there beside other tests, and as three, nine and twelve
+# lanes (chunks of 4 and 8) after 80 steps. Reported as slow after two minutes, ended after twenty.
+# They run in the full suite alone (the profile fast leaves them out, and with it ci); the fast
+# tier runs their short twin, the three widths on one mode after 20 steps.
+[[profile.default.overrides]]
+filter = """
+binary_id(voxel::batch_pins) & (test(=today_s_bits_per_field_are_pinned) \
+                                | test(=batched_lanes_equal_their_pins_on_the_cpu) \
+                                | test(=batches_of_any_width_and_of_several_chunks_equal_their_pins_on_the_cpu))\
+"""
+slow-timeout = { period = "120s", terminate-after = 10 }
+
+# The device's links off the chain against the CPU's double at 400 um and the emulation's single
+# at 200 um, set 10 trees and beads, 40 steps each way: 390 s alone in debug on 8 threads of
+# hu-gpu, past ten minutes beside the rest of the voxel suite there. Reported as slow after two
+# minutes, ended after twenty.
+[[profile.default.overrides]]
+filter = """
+binary_id(voxel::sweep_cuda) & test(=the_device_links_off_the_chain_equal_the_cpu_bit_for_bit)\
+"""
+slow-timeout = { period = "120s", terminate-after = 10 }
+
 # The partitioned CPU sweep of set 10 at 400 um with beads and trees, cut 8 ways, 20 steps each,
 # against the whole sweep: about 165 s alone locally on 4 threads, more within the full suite.
 # Reported as slow after two minutes, ended after sixteen.
 [[profile.default.overrides]]
 filter = """
 binary_id(voxel::parts) & test(=the_partitioned_cpu_sweep_equals_the_whole_bit_for_bit)\
+"""
+slow-timeout = { period = "120s", terminate-after = 8 }
+
+# A batch's lanes cut into parts and emulated, set 10 trees at 400 um, six fields, 20 steps: the
+# parts against the whole sweep 90 s and the batch's passes against its six lanes alone from their
+# own states, the emulation in single on 5 slabs against each lane alone 363 s, and twelve lanes in
+# double on 2 slabs (390 s with single too, before single left it), on hu-gpu beside the rest of
+# the partition's tests. Reported as slow after two minutes, ended after sixteen.
+[[profile.default.overrides]]
+filter = """
+(binary_id(voxel::parts) & (test(=the_batched_parts_equal_the_whole_sweep_per_lane) \
+                            | test(=a_batchs_passes_are_the_most_of_its_lanes))) \
+| (binary_id(voxel::emulate) & (test(=the_batched_emulation_in_single_equals_each_lane_alone) \
+                               | test(=a_batch_of_twelve_lanes_emulated_equals_each_lane_alone)))\
 """
 slow-timeout = { period = "120s", terminate-after = 8 }
 
@@ -376,20 +492,28 @@ slow-timeout = { period = "120s", terminate-after = 8 }
 #   regimes, its parallel tube, its bytes on 1 and 4 threads on the generated lobule (80 s
 #   locally) and those of the transport alone on 1 to 4 threads (40 s locally), its runs alike on
 #   the toy lobule on 3 and on 4 processes (10 s each locally), its runs on the
-#   coarse lobule (20 to 40 s each) and the builds of the summary on the generated lobule (12 s
-#   locally; its conservation, front, outputs and errors stay, on the toy lobule and on the tiny
-#   3D lobule, 6 to 8 s each locally; its non-negativity there, 13 to 25 s, does not).
+#   coarse lobule (20 to 40 s each), the builds of the summary on the generated lobule (12 s
+#   locally) and the release-only SPT model's runs there, a release into empty blood and a
+#   remainder that empties elements (22 s and 40 s on hu-gpu; its conservation, front, outputs
+#   and errors stay, on the toy lobule and on the tiny 3D lobule, 6 to 8 s each locally; its
+#   non-negativity there, 13 to 25 s, does not).
 # - the exit of 80 processes as a pool's thread which loaded kernels ends (voxel's exit_cuda, 20 s
 #   on an RTX 4090; without a GPU it skips).
 # - the stores of the tiny 3D lobule on 1 and 2 processes, as meshed and refined once (12 s and
-#   44 s locally; the runs of the small 3D lobule of slidesim's mesh3d check its store on one
+#   44 s locally; the runs of the small 3D lobule of voxstrata's mesh3d check its store on one
 #   process).
 # - the emulated sweep of the partitions of set 10 at 400 um in double and in single against the
 #   one-card sweep and its passes counted where the values differ against the full passes (90 s,
-#   18 s and 41 s locally; the sweep in single in its first 3 steps, 9 s, stays), and the
+#   18 s and 41 s locally; the sweep in single in its first 3 steps, 9 s, stays), the same with
+#   the trees swept apart, whole and in 3 slabs (49 s and 66 s on hu-gpu; the venous ball's
+#   emulation in double and single, below a second, stays), and the
 #   partitioned CPU sweep of set 10 cut 8 ways against the whole sweep (165 s locally; its twin
 #   of 2 cuts and 3 steps, 10 s, stays), and with volume sources cut 2 ways (29 s locally; its
-#   twin on the box with a part without tissue stays).
+#   twin on the box with a part without tissue stays); a batch of six fields cut into parts and
+#   emulated in single, 20 steps, and its passes against its lanes alone (90 to 363 s on hu-gpu),
+#   and its emulations with the trees apart in single and in double, 3 steps (80 to 95 s on
+#   hu-gpu; the parts from the lanes' own states, 3 steps, in the chain and with the trees apart,
+#   and the emulation in single in the chain on 2 slabs stay).
 # - the run of the SPT model's two fields on set 10 at 1000 um over 600 s on the CPU (173 s
 #   locally on 4 threads; its twin of 120 s at a step of 1 s stays, and the coupling of its two
 #   links in one voxel, the closing link at 0 among them, in voxel's cells tests).
@@ -397,7 +521,7 @@ slow-timeout = { period = "120s", terminate-after = 8 }
 #   of test time together): the meshes of the tree of 10 terminals in mesh's vessels (its block
 #   above every cutoff stays), those of the four trees of the vessels crate's domain (a cutoff
 #   above every radius stays, and the refusals and the geometry), and the terminal table of
-#   slidesim's mesh3d (its trees and terminals stay, end to end through the CLI).
+#   voxstrata's mesh3d (its trees and terminals stay, end to end through the CLI).
 # Together about 567 s of the 915 s of test time when last measured, before the bytes on 1 and 4
 # threads joined (the builds of the summary at 14 s, from its local time and the ratio of CI to
 # local of the others, 1.18), and most of the time of the tests which start mpiexec (alone on the
@@ -408,11 +532,11 @@ not (
     test(=parallel_on_3_processes)
   | (binary_id(mesher::lobules) & test(/^quality_sweep_/))
   | test(/_on_generated_lobule$/)
-  | (binary_id(slidesim::cli) & (test(=lobule_spt_runs) | test(/^slide_field_/) \
+  | (binary_id(voxstrata::cli) & (test(=lobule_spt_runs) | test(/^slide_field_/) \
                                 | test(=output_bytes_equal_across_threads)))
-  | binary_id(slidesim::prism) | binary_id(pde::prism)
-  | (binary_id(slidesim::simulation) & test(=simulation_matches_cli))
-  | (binary_id(slidesim::mesh3d) & (test(=two_ranks_match_one_3d) \
+  | binary_id(voxstrata::prism) | binary_id(pde::prism)
+  | (binary_id(voxstrata::simulation) & test(=simulation_matches_cli))
+  | (binary_id(voxstrata::mesh3d) & (test(=two_ranks_match_one_3d) \
       | test(=mesh_writes_the_terminal_table_of_a_vessels_scene)))
   | (binary_id(mesh::vessels) & (test(=mesh_serial_meshes_a_vessels_scene) \
       | test(=a_cutoff_above_every_vessel_keeps_the_terminal_table) \
@@ -432,19 +556,30 @@ not (
   | (binary_id(pde::advection) & (test(=orders_low_peclet_3d) \
                                  | test(=no_advection_defect_with_conservative_velocity_3d)))
   | (binary_id(pde::positivity) & test(=steep_front_stays_non_negative_3d))
-  | (binary_id(slidesim::driven) & (test(=driven_parity) | test(/^driven_non_negative/) \
+  | (binary_id(voxstrata::driven) & (test(=driven_parity) | test(/^driven_non_negative/) \
                                    | test(/^channel_parallel_tube/) \
                                    | test(=reference_finds_a_safe_pass) \
                                    | test(=remainder_never_takes_more_than_the_element_holds) \
                                    | test(=summary_reports_builds_by_reason) \
+                                   | test(=a_release_into_empty_blood_keeps_the_driven_coupling_finite) \
+                                   | test(=a_remainder_that_empties_an_element_counts_no_clamped_drive) \
                                    | test(=driven_bitwise_across_threads) \
                                    | test(=transport_bitwise_across_threads) \
                                    | test(/^runs_on_[a-z]+_processes_are_reproducible$/)))
   | (binary_id(voxel::emulate) & (test(=the_parted_sweep_settles_on_the_one_card_bits_in_double) \
       | test(=the_parted_sweep_settles_on_the_one_card_bits_in_single) \
-      | test(=the_passes_counted_where_values_differ_are_those_of_the_full_passes)))
+      | test(=the_passes_counted_where_values_differ_are_those_of_the_full_passes) \
+      | test(=the_batched_emulation_in_single_equals_each_lane_alone) \
+      | test(=the_batched_emulation_with_the_trees_apart_in_single_equals_each_lane_alone) \
+      | test(=the_batched_emulation_with_the_trees_apart_in_double_equals_each_lane_alone)))
+  | (binary_id(voxel::tree_split) & (test(=the_emulated_trees_apart_step_equals_the_chain_bit_for_bit) \
+      | test(=the_emulated_trees_apart_on_three_slabs_equals_the_chain_bit_for_bit) \
+      | test(=the_trees_apart_with_the_links_in_passes_equal_the_links_first_chain_bit_for_bit)))
   | (binary_id(voxel::parts) & (test(=the_partitioned_cpu_sweep_equals_the_whole_bit_for_bit) \
-      | test(=a_partitioned_sweep_with_a_volume_source_equals_the_whole_bit_for_bit)))
+      | test(=a_partitioned_sweep_with_a_volume_source_equals_the_whole_bit_for_bit) \
+      | test(=the_parts_apart_equal_the_chain_bit_for_bit) \
+      | test(=the_batched_parts_equal_the_whole_sweep_per_lane) \
+      | test(=a_batchs_passes_are_the_most_of_its_lanes)))
   | (binary_id(voxel::cells_run) & test(=an_spt_run_with_two_fields_balances_to_rounding))
   | (binary_id(simulation::simulation) & test(=mesh_override_matches_generated))
   | (binary_id(simulation::result) & (test(=result_is_partition_independent) \
@@ -457,6 +592,11 @@ not (
       | binary_id(pde::multigrid)) \
      & test(=parallel_on_2_processes))
   | binary_id(voxel::exit_cuda)
+  | (binary_id(voxel::emulate) & test(=a_batch_of_twelve_lanes_emulated_equals_each_lane_alone))
+  | (binary_id(voxel::parts) & test(=a_batch_of_twelve_lanes_on_parts_equals_the_whole_sweep_per_lane))
+  | (binary_id(voxel::batch_pins) & (test(=today_s_bits_per_field_are_pinned) \
+      | test(=batched_lanes_equal_their_pins_on_the_cpu) \
+      | test(=batches_of_any_width_and_of_several_chunks_equal_their_pins_on_the_cpu)))
 )
 """
 
@@ -469,7 +609,7 @@ fail-fast = false
 
 [[profile.ci.overrides]]
 filter = """
-((binary_id(slidesim::cli) & test(=summary_records_threads)) \
+((binary_id(voxstrata::cli) & test(=summary_records_threads)) \
    | (binary_id(voxel::perfusion_cuda) & (test(=gpu_perfusion_timings_on_set_10) \
                                          | test(=the_device_memory_of_a_solve_stays_within_its_estimate) \
                                          | test(=a_device_dot_is_the_plain_grid_sum_of_its_bricks_bit_for_bit))) \
@@ -480,21 +620,27 @@ filter = """
    | (binary_id(voxel::accuracy) & test(=the_default_step_meets_the_accuracy_gates_at_400_um)) \
    | (binary_id(voxel::sweep_cuda) & (test(=gpu_sweep_timings_on_set_10) \
                                      | test(=gpu_output_timings_on_set_10) \
+                                     | test(=measure_the_device_preconditioners_cost_by_kappa) \
                                      | test(=the_default_step_at_100_um) \
                                      | test(=the_sweep_of_a_study_fits_its_estimate) \
                                      | test(=the_sweep_takes_at_most_64_bytes_per_voxel_in_single) \
                                      | test(=a_dropped_gpu_sweep_gives_back_its_device_memory))) \
    | (binary_id(voxel::observe_cuda) & (test(=the_observation_takes_of_the_driver_what_it_counts) \
                                        | test(=at_100_um_the_observation_takes_of_the_driver_no_more_than_it_counts))) \
-   | (binary_id(voxel::memory_cuda) & test(=the_device_memory_of_each_phase_stays_within_64_bytes_per_voxel))) \
-| ((binary_id(slidesim::driven) & test(=driven_bitwise_across_threads)) \
+   | (binary_id(voxel::memory_cuda) & test(=the_device_memory_of_each_phase_stays_within_64_bytes_per_voxel)) \
+   | (binary_id(voxel::device_plan) & (test(=a_tissue_cell_without_its_link_sums_fails_the_step_in_single) \
+                                      | test(=a_tissue_cell_without_its_link_sums_fails_the_step_in_double))) \
+   | (binary_id(voxel::transport) & test(=the_batched_cpu_sweep_gives_the_same_bits_on_1_8_and_32_threads))) \
+| ((binary_id(voxstrata::driven) & test(=driven_bitwise_across_threads)) \
    | (binary_id(petsc::threads) & test(=direct_rows_bitwise_equal_coo)) \
    | (binary_id(voxel::reduce) & test(=a_grid_sum_is_the_same_on_one_and_eight_threads)) \
    | (binary_id(voxel::store) & test(=a_store_is_the_same_bit_for_bit_on_one_and_eight_threads)) \
+   | (binary_id(voxel::diffusion) & test(=measure_the_step_with_and_without_the_diffusion)) \
    | (binary_id(voxel::store) & test(=a_level_written_shard_by_shard_is_the_bytes_of_a_write_of_the_whole_level)) \
    | (binary_id(voxel::sweep_cuda) & (test(=gpu_double_sweep_equals_the_cpu_bit_for_bit) \
                                      | test(=gpu_double_sweep_parts_are_the_cpus_bricks_and_chunks_bit_for_bit) \
                                      | test(=the_sweep_reads_back_the_state_in_voxel_order) \
+                                     | test(=a_transport_on_the_device_refuses_a_batch_of_two_lanes) \
                                      | test(=gpu_single_sweep_within_1e_5_of_double) \
                                      | test(=gpu_single_balance_closes_exactly) \
                                      | test(=gpu_single_keeps_a_constant_field_and_the_range) \
@@ -511,9 +657,19 @@ filter = """
                                      | test(=the_float_sweep_keeps_its_bits_with_its_freed_buffers_poisoned) \
                                      | test(=every_sweep_keeps_its_bits_with_its_freed_buffers_poisoned) \
                                      | test(=gpu_double_sweep_with_sources_equals_the_cpu_bit_for_bit) \
-                                     | test(=gpu_single_sweep_with_sources_balances_exactly))) \
+                                     | test(=a_venous_ball_feeding_tissue_on_the_card) \
+                                     | test(=an_empty_tree_part_takes_one_pass_on_the_card) \
+                                     | test(=the_device_depths_apart_equal_the_cpu_orders) \
+                                     | test(=the_device_links_off_the_chain_equal_the_cpu_bit_for_bit) \
+                                     | test(=gpu_single_sweep_with_sources_balances_exactly) \
+                                     | test(=gpu_double_diffusion_equals_the_cpu_bit_for_bit) \
+                                     | test(=gpu_jacobi_diffusion_fused_and_iterated_equals_the_cpu_bit_for_bit) \
+                                     | test(=gpu_single_balance_closes_exactly_with_implicit_diffusion))) \
    | (binary_id(voxel::device_plan) & (test(=the_device_flows_equal_the_host_plan_bit_for_bit) \
+                                      | test(=a_2d_lobule_on_the_device_plan_steps_as_the_cpu_bit_for_bit) \
+                                      | test(=a_2d_lobule_in_single_on_the_device_balances_exactly_each_step) \
                                       | test(=a_negative_conductance_is_refused_as_a_cycle) \
+                                      | test(=a_well_link_against_the_pressures_is_refused_as_the_cpu_refuses_it) \
                                       | test(=a_run_on_the_device_plan_equals_the_cpu_bit_for_bit) \
                                       | test(=a_still_field_on_the_device_equals_the_cpu_bit_for_bit) \
                                       | test(=a_ball_row_wider_than_a_warp_gives_the_host_residuals_bit_for_bit) \
@@ -522,7 +678,7 @@ filter = """
                                       | test(=compact_links_list_each_voxels_wells_in_order) \
                                       | test(=a_plan_of_2_pow_24_wells_or_more_walks_the_bins) \
                                       | test(=the_plan_build_peaks_within_64_bytes_per_voxel_in_single) \
-                                      | test(=the_flows_of_beads_hold_the_bytes_counted))) \
+                                      | test(=the_flows_of_held_links_hold_the_bytes_counted))) \
    | (binary_id(voxel::run_cuda) & (test(=the_device_pyramid_equals_the_host_pyramid_bit_for_bit) \
                                    | test(=a_cuda_run_with_cells_equals_the_cpu_run_to_1e_10_in_double) \
                                    | test(=a_cuda_run_with_cells_closes_its_balance) \
@@ -533,7 +689,8 @@ filter = """
                                    | test(=the_bile_phase_counts_what_it_adds) \
                                    | test(=a_cuda_spt_run_equals_the_cpu_run_in_double_and_closes_its_balance_in_single) \
                                    | test(=a_cuda_run_with_a_link_in_no_law_equals_the_cpu_run_in_double_and_closes_in_single) \
-                                   | test(=a_cuda_spt_run_in_the_trees_mode_builds_one_flows_per_phase_for_its_two_fields))) \
+                                   | test(=a_cuda_spt_run_in_the_trees_mode_builds_one_flows_per_phase_for_its_two_fields) \
+                                   | test(=a_2d_lobule_runs_on_cuda_as_on_the_cpu))) \
    | (binary_id(voxel::store) & test(=the_store_does_not_depend_on_the_writer_threads)) \
    | (binary_id(voxel::cells_cuda) & (test(=gpu_double_cells_equal_the_cpu_to_1e_10) \
                                      | test(=two_gpu_runs_of_the_cells_give_the_same_bits) \
@@ -547,7 +704,11 @@ filter = """
                                      | test(=a_single_precision_run_with_a_link_in_no_law_balances_with_what_the_cells_gave) \
                                      | test(=a_single_precision_run_of_two_closing_laws_balances_exactly_and_repeats_its_bits) \
                                      | test(=a_drained_closing_link_keeps_the_law_on_the_gpu) \
-                                     | test(=a_field_twice_its_closing_fields_pool_takes_a_scale_for_it_and_balances_exactly))) \
+                                     | test(=a_field_twice_its_closing_fields_pool_takes_a_scale_for_it_and_balances_exactly) \
+                                     | test(=gpu_double_zonated_cells_equal_the_cpu_to_1e_10) \
+                                     | test(=the_device_cells_refuse_a_mapped_model_without_a_map) \
+                                     | test(=the_zonated_cells_hold_the_bytes_of_their_buffers_and_give_them_back) \
+                                     | test(=a_single_precision_zonated_run_balances_exactly))) \
    | (binary_id(voxel::observe_cuda) & (test(=gpu_region_amounts_equal_the_cpu_bit_for_bit_in_double) \
                                        | test(=gpu_region_sums_of_two_and_three_fields_equal_the_cpu_bit_for_bit_in_double) \
                                        | test(=gpu_mri_within_1e_13_of_the_cpu_in_double) \
@@ -564,7 +725,13 @@ filter = """
                                        | test(=gpu_mri_with_bile_matches_the_cpu_to_1e_10) \
                                        | test(=the_observation_kernels_of_both_phases_take_no_local_memory))) \
    | (binary_id(voxel::perfusion_cuda) & (test(=the_perfusion_peaks_at_its_estimate_within_64_bytes_per_voxel_in_single) \
-                                        | test(=the_table_in_single_keeps_the_bits_of_the_bins_and_peaks_at_its_estimate)))) \
+                                        | test(=the_table_in_single_keeps_the_bits_of_the_bins_and_peaks_at_its_estimate))) \
+      | (binary_id(voxel::batch_pins) & (test(=capture_today_s_pins) \
+                                        | test(=today_s_bits_per_field_are_pinned) \
+                                        | test(=cuda_today_s_bits_per_field_are_pinned) \
+                                        | test(=batched_lanes_equal_their_pins_on_the_cpu) \
+                                        | test(=batches_of_any_width_and_of_several_chunks_equal_their_pins_on_the_cpu) \
+                                        | test(=batches_of_any_width_on_one_mode_equal_their_pins_on_the_cpu)))) \
 | (binary_id(voxel::fractions) & (test(=lumen_fraction_is_bitwise_alike_on_two_and_seven_threads) \
                                  | test(=lumen_shares_are_the_fractions_above_0_on_any_number_of_threads))) \
 | ((binary_id(voxel::exchange) & (test(=a_swap_delivers_each_neighbours_bytes) \
@@ -587,9 +754,15 @@ filter = """
                                 | test(=a_state_set_and_blood_changed_reach_the_parts_bit_for_bit) \
                                 | test(=a_field_without_advection_takes_one_pass_and_equals_the_whole) \
                                 | test(=a_ball_across_a_cut_feeds_its_node_from_both_sides) \
-                                | test(=a_parts_order_from_the_pressures_is_that_of_the_plans_order))) \
+                                | test(=a_parts_order_from_the_pressures_is_that_of_the_plans_order) \
+                                | test(=the_parts_apart_equal_the_chain_bit_for_bit) \
+                                | test(=the_batched_parts_equal_the_whole_sweep_per_lane) \
+                                | test(=the_batched_parts_from_distinct_states_equal_the_whole_and_take_their_lanes_most_passes) \
+                                | test(=a_batch_of_twelve_lanes_on_parts_equals_the_whole_sweep_per_lane) \
+                                | test(=the_batched_parts_apart_from_distinct_states_equal_the_whole_and_take_their_lanes_most_passes) \
+                                | test(=a_batchs_passes_are_the_most_of_its_lanes))) \
    | (binary_id(voxel::bile) & test(=the_partitioned_cpu_sweep_of_a_bile_field_equals_the_whole_bit_for_bit))) \
-| ((binary_id(slidesim::driven) & (test(=runs_on_four_processes_are_reproducible) \
+| ((binary_id(voxstrata::driven) & (test(=runs_on_four_processes_are_reproducible) \
                                    | test(=transport_bitwise_across_threads))) \
    | (binary_id(cells::batched) & (test(=failing_cell_block_agrees_on_2_processes) \
                                   | test(=panicking_cell_block_agrees_on_2_processes) \
@@ -599,14 +772,34 @@ filter = """
                        | test(=afc::tests::afc_bitwise_across_threads))) \
    | (binary_id(pde::multigrid) & test(=threaded_mat_mult_equals_petsc)) \
    | (binary_id(parallel) & test(=tests::threads_count_includes_the_owner)) \
-   | (binary_id(slidesim::cli) & test(=output_bytes_equal_across_threads)) \
+   | (binary_id(voxstrata::cli) & test(=output_bytes_equal_across_threads)) \
    | (binary_id(voxel::perfusion) & test(=perfusion_is_bitwise_alike_on_one_and_four_threads)) \
+   | (binary_id(voxel::lobule) & test(=the_lobules_voxels_and_problem_are_the_same_on_one_and_four_threads)) \
    | (binary_id(voxel::bile) & (test(=secreting_is_the_same_on_one_and_four_threads) \
                                | test(=a_bile_study_runs_on_the_cpu_with_the_excreted_amount_and_the_fluid_balance))) \
-   | (binary_id(voxel::sweep) & test(=the_sweep_is_bitwise_alike_on_one_and_four_threads)) \
+   | (binary_id(voxel::sweep) & (test(=the_sweep_is_bitwise_alike_on_one_and_four_threads) \
+                                | test(=the_links_first_sweep_keeps_the_balance_exact_in_single) \
+                                | test(=the_links_first_sweep_closes_to_rounding_in_double))) \
+   | (binary_id(voxel::transport) & test(=setting_one_lane_leaves_the_others_bit_for_bit)) \
+   | (binary_id(voxel::diffusion) & (test(=the_diffusion_is_bitwise_alike_on_one_and_four_threads) \
+                                    | test(=measure_the_preconditioners_cost_by_kappa) \
+                                    | test(=the_floors_amount_keeps_its_bits_on_any_number_of_threads) \
+                                    | test(=the_single_diffusion_is_bitwise_alike_on_one_and_four_threads) \
+                                    | test(=the_batched_cg_equals_each_lane_alone_with_its_iterations) \
+                                    | test(=a_lane_of_diffusion_zero_keeps_the_sweeps_bits_beside_diffusing_lanes) \
+                                    | test(=a_method_without_reductions_closes_the_balance_through_the_interface))) \
    | (binary_id(voxel::cells) & (test(=the_cell_step_is_bitwise_alike_on_one_and_four_threads) \
                                 | test(=a_failing_cell_model_names_its_voxel))) \
+   | (binary_id(voxel-core) & test(=exclusive::tests::parallel_proposals_preserve_each_event_and_lineage)) \
+   | (binary_id(voxel::roi) & (test(=response_samples_global_field_without_changing_it) \
+                              | test(=cuda_and_cpu_use_the_same_exposure_and_lineage) \
+                              | test(=rejects_mismatched_geometry_profiles_and_missing_midpoints_before_output))) \
    | (binary_id(voxel::cells_run) & (test(=a_coupled_run_closes_its_balance_to_1e_12) \
+                                    | test(=exclusive_tree_applies_sbml_hazards_and_preserves_lineage) \
+                                    | test(=exclusive_tree_drug_reaches_tumor_and_induces_death) \
+                                    | test(=exclusive_tree_captures_pk_peaks_between_transport_times) \
+                                    | test(=avascular_profiles_and_diffusion_use_all_tissue_voxels) \
+                                    | test(=avascular_neighborhoods_freeze_synchronized_inputs) \
                                     | test(=agent_in_the_cells_at_time_0_counts_in_the_balance) \
                                     | test(=outputs_inside_a_split_step_end_it) \
                                     | test(=the_split_error_falls_with_the_split_step) \
@@ -624,11 +817,30 @@ filter = """
    | (binary_id(voxel::emulate) & (test(=the_parted_sweep_settles_on_the_one_card_bits_in_double) \
                                   | test(=the_parted_sweep_settles_on_the_one_card_bits_in_single) \
                                   | test(=the_parted_sweep_settles_on_the_one_card_bits_in_single_in_its_first_steps) \
-                                  | test(=the_passes_counted_where_values_differ_are_those_of_the_full_passes))) \
+                                  | test(=the_passes_counted_where_values_differ_are_those_of_the_full_passes) \
+                                  | test(=the_batched_emulation_in_single_equals_each_lane_alone) \
+                                  | test(=the_batched_emulation_in_single_equals_each_lane_alone_in_its_first_steps) \
+                                  | test(=a_batch_of_twelve_lanes_emulated_equals_each_lane_alone) \
+                                  | test(=the_batched_emulation_with_the_trees_apart_in_single_equals_each_lane_alone) \
+                                  | test(=the_batched_emulation_with_the_trees_apart_in_double_equals_each_lane_alone))) \
+   | (binary_id(voxel::tree_split) & (test(=the_emulated_trees_apart_step_equals_the_chain_bit_for_bit) \
+                                     | test(=the_emulated_trees_apart_on_three_slabs_equals_the_chain_bit_for_bit) \
+                                     | test(=the_trees_apart_with_the_links_in_passes_equal_the_links_first_chain_bit_for_bit) \
+                                     | test(=a_plan_without_trees_runs_as_before) \
+                                     | test(=a_study_with_draining_terminals_falls_back_to_the_chain))) \
+   | (binary_id(voxel::trees) & (test(=the_tree_graph_of_set_10_balances_each_piece) \
+                                 | test(=every_inlet_s_shares_sum_to_one) \
+                                 | test(=the_routes_of_set_10_have_the_measured_delays) \
+                                 | test(=set_10000_s_biliary_tree_has_feeding_terminals) \
+                                 | test(=the_shipped_trees_delays_deliver_every_packet_once_and_keep_a_constant_inflow) \
+                                 | test(=the_draining_perfusion_tiles_and_reads_a_constant_inflow_in_fixed_point) \
+                                 | test(=the_pieces_keep_the_content_over_an_hour_on_set_10_s_arterial_tree_in_double))) \
    | (binary_id(voxel::accuracy) & (test(=the_front_error_halves_with_the_step) \
                                    | test(=the_default_step_keeps_its_time_error_and_its_pinned_amounts_at_1000_um) \
                                    | test(=the_agreement_with_the_frozen_extracts_at_1000_um) \
-                                   | test(=write_the_sweep_extracts_at_the_default_step)))) \
+                                   | test(=write_the_sweep_extracts_at_the_default_step) \
+                                   | test(=write_the_tree_pde_extracts))) \
+   | (binary_id(voxel::store) & test(=a_batched_run_writes_today_s_store))) \
 | (test(=parallel_on_3_processes) | test(=balanced_cells_match_unbalanced) \
    | (binary_id(cells::batched) & (test(=balance_evens_the_work) \
                                   | test(=process_without_points_counts_nothing) \
@@ -641,10 +853,10 @@ filter = """
    | (binary_id(pde) & test(=discretization::geometry_tests::facet_geometry_on_multiple_ranks)) \
    | (binary_id(petsc::basics) & test(=caught_panic_on_a_pool_thread_does_not_end_the_run)) \
    | (binary_id(petsc::threads) & test(=threaded_mult_equals_petsc_across_threads)) \
-   | (binary_id(slidesim::cli) & (test(=cells_parallel_matches_one_on_generated_lobule) \
+   | (binary_id(voxstrata::cli) & (test(=cells_parallel_matches_one_on_generated_lobule) \
                                  | test(=compile_once_on_cold_cache) \
                                  | test(=toy_output_bytes_equal_across_threads))) \
-   | (binary_id(slidesim::driven) & (test(=driven_parity) \
+   | (binary_id(voxstrata::driven) & (test(=driven_parity) \
                                      | test(=runs_on_three_processes_are_reproducible))) \
    | (binary_id(voxel::problem) & test(=assemble_is_bitwise_alike_on_one_and_three_threads))) \
 | (test(=parallel_on_2_processes) \
@@ -653,7 +865,7 @@ filter = """
                                  | test(=panic_ends_every_process))) \
    | (binary_id(simulation::result) & (test(=write_failure_of_process_0_is_on_every_process) \
                                        | test(=extents_match_the_values) \
-                                       | test(=three_d_run_writes_result_2) \
+                                       | test(=three_d_run_writes_result_4) \
                                        | test(=three_d_refined_store_is_partition_independent) \
                                        | test(=stored_cells_are_where_the_solver_has_them))) \
    | (binary_id(petsc::threads) & test(=matrix_vecs_have_petsc_layouts)) \
@@ -663,7 +875,7 @@ filter = """
    | (binary_id(pde) & (test(=agree::tests::error_agrees_on_2_processes) \
                        | test(=components::tests::overlap_error_agrees_on_2_processes) \
                        | test(=vecops::tests::mdot_of_no_vectors))) \
-   | (binary_id(slidesim::cli) & (test(=abort_keeps_the_monitor_output) \
+   | (binary_id(voxstrata::cli) & (test(=abort_keeps_the_monitor_output) \
                                  | test(=an_option_read_at_the_first_solve_is_not_dead) \
                                  | test(=errors_on_every_process_end_without_abort) \
                                  | test(=mesh_command_on_two_processes_is_a_usage_error) \
@@ -673,10 +885,10 @@ filter = """
                                  | test(=two_ranks_match_one) \
                                  | test(=two_ranks_match_one_with_perfusion) \
                                  | test(=unknown_tag_fails_cleanly))) \
-   | (binary_id(slidesim::mesh3d) & (test(=failure_of_a_3d_lobule_on_process_0_stops_all) \
+   | (binary_id(voxstrata::mesh3d) & (test(=failure_of_a_3d_lobule_on_process_0_stops_all) \
                                      | test(=two_ranks_match_one_3d) \
                                      | test(=vessels_alike_on_two_processes))) \
-   | (binary_id(slidesim::driven) & (test(=cell_failure_in_pass_stops_all) \
+   | (binary_id(voxstrata::driven) & (test(=cell_failure_in_pass_stops_all) \
                                      | test(=unaccepted_step_is_an_error) \
                                      | test(=driven_non_negative_on_2_processes) \
                                      | test(=driven_non_negative_3d_on_2_processes))) \
@@ -685,6 +897,7 @@ filter = """
                          | test(=run::output::tests::a_writer_dropped_unfinished_writes_none_of_the_jobs_waiting) \
                          | test(=run::transport::tests::a_bile_study_that_cannot_fit_is_refused_before_the_solve))) \
    | (binary_id(voxel::example/perfusion_flows) & test(=tests::the_shipped_trees_study_gives_every_number_the_calibration_reads)) \
+   | (binary_id(voxel::example/tree_delays) & test(=tests::the_bile_study_of_set_10_gives_a_line_per_phase_tree_and_step)) \
    | (binary_id(voxel::example/bile_calibration) \
       & (test(=tests::the_calibration_of_set_10_at_1000_um_meets_its_target_within_1_percent) \
          | test(=tests::a_target_no_k_reaches_is_refused_naming_the_drop_along_b))))\

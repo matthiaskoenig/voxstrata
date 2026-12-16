@@ -1,13 +1,20 @@
 # Meshing
 
 A scene gives its mesh in one of three ways (`mesh.format` of
-[`scene/1`](../contracts.md#mesh-sources)): a gmsh file, which slidesim reads, or tagged polygons or
-parametric lobules, which slidesim meshes itself when a run loads the scene. The mesher (crate
+[`scene/1`](../contracts.md#mesh-sources)): a gmsh file, which voxstrata reads, or tagged polygons or
+parametric lobules, which voxstrata meshes itself when a run loads the scene. The mesher (crate
 `mesher`) turns tagged polygons into a graded triangle mesh with the tags: a constrained Delaunay
-triangulation (`spade`), adapted to a size field by Mmg through PETSc's `DMAdaptMetric`, then
-improved locally. It is plain Rust but for Mmg, knows no tag names, and gives the same mesh, bit for
-bit, for the same input on one target. Lobules in 3D (`dimension: 3`) become a tetrahedral volume
-mesh, cut out of a box by Mmg's level-set mode ([Lobules in 3D](#lobules-in-3d)).
+triangulation (`spade`), refined to a size field by our own Delaunay refinement, then improved
+locally. It is plain Rust, knows no tag names, and gives the same mesh, bit for bit, for the same
+input, in the native and in the browser build: it decides by exact predicates and correctly rounded
+arithmetic, and takes its few sines, cosines and arc tangents (the lobules' circles, the angles of
+the improvement and the quality) from the pure Rust `libm` crate, not from the platform's libm,
+which glibc and wasi-libc round differently. The one exception is the jitter of the veins, shared
+with the 3D lobules, which takes the platform's sine and cosine: the veins of a jittered scene can
+differ in their last bits between the builds, and so can its whole mesh, since a vein moved by one
+bit can change every later step of the mesher. Lobules in 3D (`dimension: 3`) become a tetrahedral
+volume mesh, cut out of a box by Mmg's level-set mode or by our own isosurface stuffing
+([Lobules in 3D](#lobules-in-3d), [The mesher](#the-mesher)).
 
 ## In a run
 
@@ -15,19 +22,19 @@ Process 0 meshes the polygons or the lobules alone and tells the other processes
 The mesh becomes a DMPlex held by process 0, with one label per tag on every process, named
 after the tag and with its value on the triangles of an area tag or the edges of an edge tag:
 what PETSc makes of the physical groups of a gmsh file. From there every source takes the same
-way: vertices where the boundary touches itself are split, PT-Scotch partitions the mesh, PETSc
-distributes it and refines it `mesh.refinements` times. The coarse mesh, where the cells live,
-is the mesh of the mesher. A 3D mesh takes the same way with tetrahedra: its labels on the
+way: vertices where the boundary touches itself are split, our own partitioner
+(`voxstrata-multilevel`) partitions the mesh, PETSc distributes it and refines it
+`mesh.refinements` times. The coarse mesh, where the cells live, is the mesh of the mesher. A 3D mesh takes the same way with tetrahedra: its labels on the
 tetrahedra of a volume tag and the faces of a face tag (the vertices where the boundary touches
 itself are split in 2D only).
 
 A run prints the quality of a generated mesh in one line:
 
 ```text
-mesh: 5902 triangles, 3093 vertices, min angle 25.46 deg, SICN min 0.641 mean 0.960, edge length / size 0.51 to 1.58
+mesh: 6022 triangles, 3153 vertices, min angle 25.20 deg, SICN min 0.558 mean 0.952, edge length / size 0.59 to 1.41
 ```
 
-`slidesim mesh` writes the mesh of a scene without a run ([usage](../usage.md#meshes)). An input
+`voxstrata mesh` writes the mesh of a scene without a run ([usage](../usage.md#meshes)). An input
 the mesher cannot mesh is an error on every process which names the polygons file and the place
 in um, for example (the path shortened; the message has the absolute path of the file)
 `cannot mesh the polygons /data/field/tissue.geojson: rings or edges cross at (50, 50) um
@@ -72,22 +79,28 @@ reaching 5 um inward.
    a constraint. The triangles are flood filled into regions across the edges which are no
    constraints, and each region is classified by its winding number around every polygon: inside
    exactly one polygon it belongs to its area, inside none it is outside, inside two the areas
-   overlap (an error). Every piece between an area and the outside needs an edge tag. The
-   triangles are refined until their longest edge is at most twice the size at their centroid,
-   so that the metric interpolated on them carries the size field.
-4. **Metric adaptation.** Mmg remeshes the triangulation to the isotropic metric
-   \(M(x) = h(x)^{-2} I\) at the vertices (`DMAdaptMetric` on one process), with the boundary and
-   the interfaces frozen (`no_surf`): Mmg moves, inserts and removes interior vertices only. The
-   cells carry the region of step 3 as their reference, so a tagged chain between two parts of
-   one area survives too.
-5. **Improvement.** Mmg aims at edge lengths, not angles, and next to frozen walls leaves a few
-   elements below the bounds. Around the elements which score below a margin above the bounds
+   overlap (an error). Every piece between an area and the outside needs an edge tag.
+4. **Delaunay refinement.** A triangle of an area whose longest edge is longer than the size at
+   its centroid, or whose smallest angle is under 25 degrees, gets a new vertex at its
+   off-centre (Üngör) or at its circumcentre where that is closer, if the point lies in the
+   triangle's own region. The boundary and the interfaces are final: a point which would
+   encroach a constraint edge (lie inside its diametral circle) is not inserted, and its
+   triangle is left to the improvement. Beside the boundary such triangles stay up to about 1.5
+   times the size.
+5. **Improvement.** Rounds of four passes, until a round changes nothing, for at most 8 rounds:
+   free edges longer than \(\sqrt{2}\) times the size are split at their midpoints; edges shorter
+   than \(1/\sqrt{2}\) times the size with a free end are collapsed, shortest first (both ends to
+   the midpoint where both are free), so that the mesh gets the density of the size field;
+   every free vertex moves towards the centroid of its neighbours where that raises the mean
+   SICN of its triangles; and around the elements which score below a margin above the bounds
    (`GOOD`: an angle of 23 degrees, a SICN of 0.46, edge ratios within [0.46, 1.74]), free
-   vertices move towards the centroid of their neighbours, collapse onto a neighbour, or have
-   their edges flipped, each change applied only if the worst element it makes is better than
-   the worst it replaces, until the elements around a vertex reach that margin or a budget of
-   operations is spent. The quality bounds below rest on this step: nothing guarantees that it
-   lifts every element Mmg leaves below them, so the quality sweeps of the tests check it (rings
+   vertices move, collapse onto a neighbour, or have their edges flipped. A split, collapse or
+   move is applied only if the worst element it makes is no worse than the worst it replaces,
+   or within the bounds; an operation of the last pass must improve strictly, and a budget of
+   operations bounds it. The vertices and edges of the boundary, the interfaces and the tagged
+   chains never move, go or split (a free edge between two of their vertices is split like any
+   other). The quality bounds below rest on this step: nothing guarantees that it lifts every
+   element the refinement leaves below them, so the quality sweeps of the tests check it (rings
    0 and 1 in the full test run, rings 1 to 4 in the release step `quality_sweep_heavy_*` of
    `scripts/check.sh`, before a pull request).
 6. **Quality.** The smallest angle, the SICN of every triangle (\(4\sqrt{3} A / (l_1^2 + l_2^2 +
@@ -100,7 +113,9 @@ reaching 5 um inward.
    corner of angle \(t\) have angles of at most \(t\) there). The lobules of any valid scene
    (tested over rings 0 to 4, wall sizes 2 to 20 um, jitter 0 to 0.25), polygonized circles and
    pixel steps of masks with pixels of at least \(h_\min / 4\) are such inputs; the real-slide
-   fields are measured in the [milestone 4 meshing results](../results/2026-11-m4-meshing.md).
+   fields are measured in the [milestone 4 meshing results](../results/2026-11-m4-meshing.md)
+   (with Mmg), and this mesher against Mmg's in the
+   [results of our 2D mesher](../results/2026-12-13-own-mesher-2d.md).
 
 ## Ideal lobules
 
@@ -115,6 +130,16 @@ off by it. The edge tags are `centre.tag` and `corner.tag` on the hole walls and
 the outer border, the area tag `area_tag`. The size field is `wall_um` up to `2 wall_um` from the
 hole walls, linear to `interior_um` at `10 interior_um`, with the size at the wall of a small
 hole lowered to the length of its polygon's segments.
+
+The geometry of the lobules, 2D and 3D, lives in the crate `lobules`, free of PETSc and of the
+mesher, so that a grid of voxels can be cut from the same lobules the mesher meshes. It gives the
+polygons, the zonation and the signed distances: of the walls (\(|x - c| - r\) of the nearest vein
+or corner, negative inside a vessel, with the vessel it measures), of the outer border
+(\((d_g - d_t) / 2\) with \(d_t\) and \(d_g\) the distances to the nearest vein within `rings` and
+of the ring beyond, zero on the border), the level set of the tissue (the smaller of the two) and
+a box which holds the tissue (the corners' box widened by the corner radius). The mesher turns
+them into its domain and size field (`mesher::lobule_domain`, `mesher::lobule_size`) and, in 3D,
+its volume domain (`mesher::lobule_volume_domain`).
 
 ### Zonation
 
@@ -210,7 +235,7 @@ not evaluate the distance again, so the mesh it cuts must already be as fine as 
 7. **Into a run.** Process 0 turns the tetrahedra into a DMPlex with a label per tag, which runs
    distribute and refine as in 2D.
 
-`slidesim mesh` and `slidesim run` print a line as each step ends, with its counts and the
+`voxstrata mesh` and `voxstrata run` print a line as each step ends, with its counts and the
 seconds since the meshing started, before the quality line (the slab of the examples):
 
 ```text
@@ -228,6 +253,52 @@ axes), so its cost grows with the boundary, not with the boundary times the lobu
 Mmg names the mesh it started from (vertices, tetrahedra and the range of the size field) with
 the hint that Mmg stops at half the physical memory (in the browser build, at the memory of the
 page): a mesh too fine fails so, and a coarser size field gives fewer elements.
+
+### The mesher
+
+The steps above are Mmg's, the default. Our own mesher, isosurface stuffing (Labelle and
+Shewchuk, SIGGRAPH 2007; `stuff_volume` of the crate `mesher`), meshes the same domain into the
+same tagged tetrahedra: a uniform body-centred cubic lattice over the box, whose corner layers lie
+on the planes, cut by one pass per surface in Mmg's order (the planes, then each level set), each
+pass warping the lattice vertices near its cut points onto the surface and filling the cut
+tetrahedra by the paper's stencils. The tagging, its tolerances and the refusal of a mesh of more
+than one piece are those of Mmg's path. The lattice spacing is uniform, as fine everywhere as at
+the walls, until grading replaces it: the smallest size of the size field divided by
+`sqrt(2.3)`. The factor 2.3 is an estimate of the face error over the chord error `h^2 / (8 r)`
+from the lobule meshes of the stuffing spike, meant to bring the face error within the Hausdorff
+distance Mmg is given; it is not a bound. On `lobule.scene.json` it holds (1.43 um against
+1.67 um at 13.04 um), on `lobules7.scene.json` the factor is 2.9 and it does not (2.08 um
+against 1.67 um; [the measurement](../results/2026-12-14-own-mesher-3d-core.md)). The log says
+whether it held (`StuffReport::accuracy_met`). The face error is the value of the level set at
+points of the boundary faces, not a Euclidean distance.
+
+The lattice has at most 1e7 points natively and 2.8e6 in the browser build, where a finer one is
+refused. The browser cap covers the stuffing alone (its peak of 3 GiB of the 4 GiB of wasm32):
+the steps after it (the DMPlex of the mesh, the flow, the solver) need memory of their own, so a
+lattice near 2.8e6 points can still run the browser build out of memory later in the run. A cap
+for the whole pipeline is left to the integration of the stuffing into the browser build.
+
+A scene chooses the stuffing with `"mesher": "own"` in its `mesh` (a
+`lobules` or a `vessels` source), and the environment variable `VOXSTRATA_MESHER` (`own` or `mmg`)
+overrides the scene for comparisons. Its log names the lattice, the counts of each pass (cut
+points, warped, refused, moved to creases, absorbed and pinned vertices, Steiner points) and the
+face error against the Hausdorff distance (the lattice and the tagging of `tiny.scene.json`):
+
+```text
+meshing: lattice: 4572 points, 19368 tetrahedra, spacing 10.000 um (0.0 s)
+meshing: tagged: 2372 boundary faces on 10 surfaces; face error 0.640 um against the hausdorff_um 1.280 um (0.1 s)
+```
+
+The run records the mesher which ran in `summary.json` and the run information (`mesh.mesher`:
+`mmg` or `voxstrata-stuffing`; `voxstrata-delaunay` for a 2D scene, which our own Delaunay
+refinement always meshes).
+
+The stuffing is not yet validated on the vessel domains ([Vessel trees](#vessel-trees)), though
+a `vessels` source takes `"mesher": "own"` too: its uniform lattice is as fine everywhere as the
+thinnest wall needs, which at the sizes of a vessel block runs into the most points of a lattice,
+where the face error the log reports may miss the accuracy. Grading (phase 4 of our own mesher)
+and the vessel acceptance of phase 5 are where it is validated there; until then Mmg is the mesher
+of vessel trees.
 
 ### Tags and `tol`
 
@@ -262,7 +333,7 @@ is needed: after the two cuts every face lies on its own surface.
 
 ### Quality and determinism
 
-The quality of a 3D mesh (`quality.json` of `slidesim mesh`, and the line a run prints) is the
+The quality of a 3D mesh (`quality.json` of `voxstrata mesh`, and the line a run prints) is the
 range of its dihedral angles with the place of the smallest, the share of the dihedral angles of
 at least 15 degrees, its pieces, the largest distance of a vertex of a tagged face from its
 surface against the tolerance (`wall_deviation`, at most 1 by the tagging) and the range of the
@@ -522,7 +593,7 @@ and the first branches lie where the mesh is not.
 
 ### The vessel files
 
-The mesh no longer holds the anatomy, so `slidesim mesh` writes it beside the mesh. `vessels.vtp`
+The mesh no longer holds the anatomy, so `voxstrata mesh` writes it beside the mesh. `vessels.vtp`
 is the four trees as polylines, one two-point line per segment, with `radius_um` and
 `pressure_Pa` on the points and `tree` and `meshed` on the lines; `terminals.vtu` is the terminal
 table as points, with `tree`, `radius_um`, `pressure_Pa`, `flow_um3_per_s`, `unmeshed_branch` and
@@ -633,7 +704,7 @@ tissue mesh stands in their space. That volume is carried rather than lost. `mes
 cell field `porosity`, the share of each tetrahedron that is tissue: 1.0 where no dropped capsule
 reaches, and otherwise \(1 - n/64\) from 64 sample points of a cube folded into the tetrahedron,
 counting a point only when it is inside a dropped capsule **and** outside every meshed one, so a
-lumen the mesh already carves is not counted twice. `slidesim mesh` writes it to `cells.vtu` for
+lumen the mesh already carves is not counted twice. `voxstrata mesh` writes it to `cells.vtu` for
 ParaView.
 
 The field is checked against the independent Monte Carlo estimate of the same volume, and the
@@ -646,10 +717,13 @@ dropped, and 34,163 of the 649,771 tetrahedra hold some unmeshed lumen.
   between parts of one area included), the size field honoured within the edge ratio bounds,
   the quality bounds, the same mesh twice, and errors naming the place for crossings, overlaps,
   gaps between areas and untagged boundaries (`crates/mesher/tests`).
-- The lobules: area and wall lengths of one lobule and of a ring of 7 against the analytic
-  geometry, the zonation 0 on the corner walls, 1 on the centre walls and monotone between them,
-  seeded jitter, and the quality bounds over a sweep of the parameters.
-- The 3D lobules (`crates/mesher/tests/lobules3d.rs`): the control heights, the plane \(z = 0\)
+- The lobules (`crates/mesher/tests/lobules.rs`): area and wall lengths of one lobule and of a
+  ring of 7 against the analytic geometry, the zonation 0 on the corner walls, 1 on the centre
+  walls and monotone between them, seeded jitter, and the quality bounds over a sweep of the
+  parameters; their signed distances (`crates/lobules/tests/geometry.rs`): the level set zero on
+  the walls and the border, the wall distance naming the nearest vein, and every tissue point of
+  a 2 um grid inside the box.
+- The 3D lobules (`crates/lobules/tests/lobules3d.rs`): the control heights, the plane \(z = 0\)
   as the 2D lobule, straight axes without jitter and the jitter seeded per height, the nearest
   point against dense sampling, the tube distances, the sign of the tissue, the position on and
   between the walls and the size field against their formulas (`wall_um` at small vessels too),
@@ -670,7 +744,12 @@ dropped, and 34,163 of the 649,771 tetrahedra hold some unmeshed lumen.
   tagged and one piece, the specs at the edge of the contract meshed or refused, the errors
   (bounds which cut the domain, two pieces, an untagged face), the validation of a `TetMesh`,
   its round trips through a DMPlex and JSON, and the quality sweep of 3D lobules
-  (`lobule_3d_quality_heavy`, in the release step of `scripts/check.sh`); the final optimisation
+  (`mmg_lobule_3d_quality_heavy`, in the release step of `scripts/check.sh`). The tests of the
+  tags, the creases, the pieces and the determinism run on both volume meshers, Mmg and the
+  stuffing (each a module with the tests `mmg` and `stuffing`), the quality asserted for Mmg
+  only; the tests about Mmg itself start with `mmg_`. The browser build meshes the edge specs
+  and the lobule with the stuffing as the native build does
+  (`stuffing_meshes_the_edge_specs_in_wasm`, `wasm/host/tests/lobule3d.rs`). The final optimisation
   pass raises the smallest dihedral angle of a cut ball and keeps its volume and wall
   (`optimize_improves_a_cut_and_keeps_its_wall`, `crates/mesher/src/mmg.rs`).
 - The zonation of 3D lobules is the exact position at the vertices, bit for bit
@@ -684,9 +763,9 @@ dropped, and 34,163 of the 649,771 tetrahedra hold some unmeshed lumen.
   process with the error (`mesher_failure_on_process_0_stops_all`); and the coupled tests run on
   the generated lobule: conservation, agreement of 1, 2 and 3 processes, and the convergence of
   the driven coupling in the split step ([Cell models](cells.md#verification)).
-- Through the binary (`crates/slidesim/tests/mesh3d.rs`): `slidesim mesh` of a 3D lobule (the
+- Through the binary (`crates/voxstrata/tests/mesh3d.rs`): `voxstrata mesh` of a 3D lobule (the
   steps of the mesher and the quality line, `mesh.json`, `mesh.vtu` of its tetrahedra and
-  `faces.vtu` of its tagged faces) and `faces.vtu` in 2D; `slidesim run` of a 3D study meshes,
+  `faces.vtu` of its tagged faces) and `faces.vtu` in 2D; `voxstrata run` of a 3D study meshes,
   solves the flow and carries a tracer, writing the VTU files and `summary.json`
   (`run_of_a_3d_lobule_writes_vtu_and_summary`), and an error of the generator on process 0
   stops both processes. The browser build meshes a 3D lobule as the native one does, bit for bit

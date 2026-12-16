@@ -1,7 +1,8 @@
 // What the tests of wasm/js share: the artifacts of scripts/wasm/build.sh (their paths in
-// target/wasm/artifacts.env), the inputs of the lobule studies and helpers of the comparisons.
+// target/wasm/artifacts.env, or in the artifacts.env of a packed @voxstrata/wasm), the inputs of
+// the lobule studies and helpers of the comparisons.
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,9 +10,21 @@ import { fileURLToPath } from "node:url";
 /** The repository. */
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
-/** The paths of target/wasm/artifacts.env, by key. */
-export function artifacts() {
-  const path = join(ROOT, "target/wasm/artifacts.env");
+/** The package wasm/js. */
+export const PACKAGE = join(ROOT, "wasm/js");
+
+/**
+ * The paths of the artifacts, by key, absolute: those of the build's target/wasm/artifacts.env,
+ * or, when it is absent or `packageDir` is given, those of the artifacts.env beside the package
+ * (`packageDir`, default wasm/js), the build record scripts/contract/pack-wasm.sh writes into
+ * @voxstrata/wasm, whose paths are relative to the package.
+ */
+export function artifacts(packageDir) {
+  const build = join(ROOT, "target/wasm/artifacts.env");
+  const path =
+    packageDir === undefined && existsSync(build)
+      ? build
+      : join(packageDir ?? PACKAGE, "artifacts.env");
   let text;
   try {
     text = readFileSync(path, "utf8");
@@ -24,8 +37,9 @@ export function artifacts() {
     const at = line.indexOf("=");
     if (at > 0) values[line.slice(0, at)] = line.slice(at + 1);
   }
-  for (const key of ["SLIDESIM_WASM", "SBMLSIM_COMPILER", "SBMLSIM_MATHLIB"]) {
+  for (const key of ["VOXSTRATA_WASM", "SBMLSIM_COMPILER", "SBMLSIM_MATHLIB"]) {
     if (!values[key]) throw new Error(`${path} has no ${key}; run scripts/wasm/build.sh`);
+    values[key] = resolve(dirname(path), values[key]);
   }
   return values;
 }
@@ -34,7 +48,7 @@ export function artifacts() {
 export async function modules() {
   const a = artifacts();
   return {
-    slidesim: await readFile(a.SLIDESIM_WASM),
+    voxstrata: await readFile(a.VOXSTRATA_WASM),
     compiler: await readFile(a.SBMLSIM_COMPILER),
     mathlib: await readFile(a.SBMLSIM_MATHLIB),
     sbml: await readFile(join(ROOT, "testdata/models/spt_liver_cell.xml"), "utf8"),

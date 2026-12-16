@@ -49,7 +49,7 @@ pub struct Study {
     pub voxel: Option<VoxelOptions>,
 }
 
-/// Options of the result store `result/2`.
+/// Options of the result store `result/4`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ResultOptions {
@@ -610,6 +610,10 @@ pub struct SpeciesLink {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VolumeLink {
+    /// Optional whole voxel compartment. Its physical volume is voxel_um^3 times 1e-15 L.
+    /// The voxel engine uses this as its unit of volume, including in partially filled voxels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voxel: Option<String>,
     /// The compartment of the blood, the porosity of the tissue.
     pub blood: String,
     /// The compartment of the hepatocytes, the rest of the tissue: `1 - porosity`, with bile
@@ -767,7 +771,7 @@ pub struct TimeSpec {
     #[schemars(extend("exclusiveMinimum" = 0))]
     pub end: f64,
     /// Time step in s (initial step if adaptive), must be > 0. The voxel engine's transport
-    /// steps with it, at most each field's diffusion bound.
+    /// steps with it: its advection and its implicit diffusion take any step.
     #[schemars(extend("exclusiveMinimum" = 0))]
     pub dt: f64,
     /// Use adaptive time stepping.

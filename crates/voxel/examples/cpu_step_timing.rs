@@ -3,10 +3,10 @@
 //!
 //! Usage: `cpu_step_timing --study PATH [--voxel-um UM] [--threads N] [--warm N] [--steps N]`.
 //! Assembles the study's problem at the voxel size (the scene's by default), solves its perfusion
-//! on the CPU in double, builds the plan of its first field with the study's options and step,
-//! takes `--warm` steps (5 by default), then times `--steps` steps (40 by default) and prints
-//! the mean step in ms and an FNV-1a hash of the state, which tells whether two builds step the
-//! same bits.
+//! on the CPU in double, builds the plan of its first field's phase and the field as a batch of
+//! one lane with the study's options and step, takes `--warm` steps (5 by default), then times
+//! `--steps` steps (40 by default) and prints the mean step in ms and an FNV-1a hash of the state,
+//! which tells whether two builds step the same bits.
 //!
 //! The method of Task 8b of scale-up A (`.superpowers` ledger, the CPU sweep against main): one
 //! release build of this example per tree, each in its own target dir, uninstrumented; on a
@@ -27,15 +27,17 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Instant;
 
 use contracts::{MeshSource, Precision, Scene, Study};
 use vessels::VesselTrees;
-use voxel::transport::{Transport, TransportPlan};
+use voxel::transport::batch::Lanes;
+use voxel::transport::{PhasePlan, Transport};
 use voxel::{Device, PerfusionProblem, perfusion};
 
 /// The perfusion's relative tolerance, a run's.
-const RTOL: f64 = 1e-10;
+const RTOL: f64 = contracts::PERFUSION_RTOL;
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -141,17 +143,18 @@ fn run(args: Vec<String>) -> Result<(), String> {
         threads: args.threads,
     };
     let flow = perfusion::solve(&problem, &device, Precision::Double, RTOL).map_err(error)?;
-    let plan = pool
-        .install(|| TransportPlan::new(&problem, &flow, field, &options)?.with_step(dt))
+    let phase = pool
+        .install(|| PhasePlan::new(&problem, &flow, field.advection))
         .map_err(error)?;
-    let cells = plan.cells();
+    let lanes = Lanes::of(&problem, &[field], &options, dt).map_err(error)?;
+    let cells = phase.cells();
     drop((problem, flow));
-    let mut transport = Transport::new(plan, args.threads).map_err(error)?;
+    let mut transport = Transport::new(Arc::new(phase), lanes, args.threads).map_err(error)?;
     transport.advance(args.warm as f64 * dt).map_err(error)?;
     let started = Instant::now();
     (transport.advance((args.warm + args.steps) as f64 * dt)).map_err(error)?;
     let step_ms = started.elapsed().as_secs_f64() * 1e3 / args.steps as f64;
-    let hash = fnv1a(&transport.state().map_err(error)?);
+    let hash = fnv1a(&transport.state(0).map_err(error)?);
     println!(
         "{} at {} um, {} threads: {cells} cells, dt {dt} s, {} warm and {} timed steps, \
          step_ms {step_ms:.3} state_hash {hash:#018x}",

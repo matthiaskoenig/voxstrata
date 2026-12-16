@@ -36,12 +36,13 @@ model's compartments are the voxel's phases in units of the voxel's volume \(H =
 \(\theta\) the tissue fraction). In litres these are the voxel's \(\phi\, \theta\, H\), \((1 - \phi
 - \beta)\, \theta\, H\) and \(\beta\, \theta\, H\) times \(10^{-15}\) L per um^3
 (`voxel::cells::LITRES_PER_UM3`, the one conversion). The shares give the concentrations of those
-litres because every rate of the model is homogeneous of degree 1 in its compartments' sizes and
+litres because each extensive rate is homogeneous of degree 1 in its compartments' sizes and
 amounts: scaling both by \(c\) scales the rate of each species by \(c\) and leaves its
-concentrations. The gadoxetate model is: each rate law is proportional to `Vli` (the uptake
+concentrations unchanged. A dimensionless fraction and its rate both have degree zero.
+The gadoxetate model is: each rate law is proportional to `Vli` (the uptake
 `GEDIM_OATP1B1` and `GEDIM_OATP1B3`, the export `GEDEX2PL` and the excretion `GEDEX`). The load of a
 cell model checks it from the form of the math, not from values at a point: the compartments and the
-amounts are of degree 1, the parameters of degree 0, a product adds its factors' degrees, a sum, a
+amounts are of degree 1, ordinary parameters of degree 0, a product adds its factors' degrees, a sum, a
 maximum or the pieces of a `piecewise` take the one degree of their terms, a comparison takes two
 sides of one degree, any other function terms of degree 0. It refuses a reaction's rate of another
 degree than 1 (a rate rule's of another than its state's), naming the reaction, so a threshold on an
@@ -62,9 +63,20 @@ and in the check above, of every degree: a reaction it switches off (the SPT mod
 set by the study is a point parameter, its value the study's, and is checked by its form: a rate
 it multiplies must be of degree 1 whatever its value.
 
+**Whole-voxel reference.** An optional SBML compartment
+[`cells.volumes.voxel`](../../contracts.md#voxel-volumes-and-outputs) or the conventional
+`Vvoxel` represents the entire cube, including any lumen. Its normalized size is one on
+the CPU and CUDA. An initial assignment may size a compartment or extensive input
+proportionally to this reference. The loader checks degree one with the whole voxel as
+the only extensive input, then divides the initial value by the reference size in litres.
+For example, a volume of 0.1 times `Vvoxel` stays 0.1 internally. Its physical volume is
+1e-10 L at 100 um and 8e-10 L at 200 um. Transport supplies the sizes of the linked
+phases. An explicit reference binding checks initial phase ratios against the tissue
+shares before multiplication by the tissue fraction.
+
 **The start.** The engine starts every voxel from the model's start at its default sizes, a
 species at that concentration in its compartment of the voxel and any other state at that value.
-A start which read a compartment's size or an amount, directly or through other starts and
+Apart from the reference scaling above, a start which read a compartment's size or an amount, directly or through other starts and
 assignment rules, would start the voxel elsewhere than the model at the voxel's sizes (an amount
 of the hepatocytes set to twice the plasma's volume, a parameter or a compartment set from a
 volume), so the load refuses it, naming the start and what it reads. Allowed are a species'
@@ -78,11 +90,29 @@ model does not have, a state of the model (of a rate rule, say) and a parameter 
 rule sets (the rule would override the study's value at every point) are refused at load, naming
 the entry's key.
 
-A species of any other compartment sits in a compartment of a fixed size, the model's default in
+**Parameters per voxel.** On a lobules scene a parameter of `cells.parameters` may be a table over
+the lobules' zonation, and a `replace` may be over it too (`voxel::cells::CellParameterValue`).
+Each cell takes it at the zonation of its voxel, the lobules' relative position at the voxel's
+centre ([Lobules](geometry.md#lobules)): the table at that value, and `replace.value` at it where
+the value is above `replace.above`. The finite elements take the mean of the map over an element
+(`mean > above`); a voxel's value is its own. The SPT study's `position`, the table `[[0, 0], [1,
+1]]`, is the zonation itself in every voxel, its `protein_ext`, `[[0, 0.1], [1, 1]]`, is \(0.1 +
+0.9\,z\). The values are computed once, in double, when the cells are made (`Cells::new` takes the
+zonation per voxel of the grid): on the CPU per cell in the cells' order, on a CUDA device per slot
+rounded to the cells' `REAL`, 4 bytes per voxel and mapped parameter in single and 8 in double. The
+point parameters take them in place of the study's number, so the device in double reads the
+CPU's bits. All tables of the parameters name one map; a model with a table needs its map (a
+voxels scene has none and refuses tables in the study). A mapped parameter has no one value for
+the start: its own start in the model is dropped as for any study parameter, and a start which
+reads it, directly or through an assignment rule, is refused at load, naming the start and what it
+reads (every voxel starts from one start). An assignment rule which reads it is evaluated per
+voxel and is allowed.
+
+A species in an independent auxiliary compartment sits in a compartment of a fixed size, the model's default in
 litres in every voxel, which the engine gives the model as that many litres over the voxel's,
 \(V / (H \cdot 10^{-15})\): the plain model's bile `ged_bi` in `Vbi` = 1 L and its intestinal
 lumen `ged_lumen` in `Vlumen` = 0.1 L. Their images `cells.ged_bi` and `cells.ged_lumen`
-([result/3](../../contracts.md#result3)) are concentrations in those litres. The model of the
+([result/5](../../contracts.md#result5)) are concentrations in those litres. The model of the
 bile phase, `testdata/models/gdeobdtpa_liver_bile.xml` (generated from the plain model by
 `scripts/models/bile_variant.py`), drops the pass-through of the bile into the intestinal lumen
 (`GEDBIEX`, `ged_lumen`, `Vlumen`): its excreted gadoxetate stays in the bile, the voxel's
@@ -293,6 +323,120 @@ rtol 1e-4 (a closed box of 400 um voxels, split steps of 5 s, an hour) each voxe
 coupled law, its blood's amount in fixed point and the law's states in the cells, moved by at most
 2.3e-16 of itself: the blood's share is the rest of the total, so the pool closes to the rounding of
 double; with the blood taken from the integrator's own linked species instead, it moved 1.5e-6.
+
+## Neighborhood inputs
+
+On an avascular CPU grid, a [study](../../contracts.md#neighborhood-inputs) can
+pass local occupancy signals to the cell ODEs. The same SBML model runs in every
+voxel. Its rate equations decide how a signal affects local dynamics. Omitting
+`voxel.neighborhoods` leaves the original equations and inputs unchanged.
+
+For each voxel, let \(N\) be the complete stencil around its centre, excluding
+itself, and \(A\) the available part of that stencil inside the grid. For
+`face_contact`, \(N\) contains the six touching neighbours, each weighted by
+face area \(h^2\). Faces are fully open or fully blocked. Remove blocked contacts
+from \(A\). Partial areas and heterogeneous tissue masks are unsupported.
+For `radius_mean`, \(N\)
+contains all lattice centres at positive distance at most the physical radius,
+each weighted by voxel volume \(h^3\). This stencil has no barrier or path model.
+Its discrete support changes as whole shells of centres enter the sphere.
+
+For occupancy \(f_j\) the two inputs are
+
+\[
+  m = \frac{\sum_{j\in A} w_j f_j}{\sum_{j\in A} w_j},
+  \qquad s = \frac{\sum_{j\in A} w_j}{\sum_{j\in N} w_j}.
+\]
+
+If \(A\) is empty both values are zero, including when the radius is smaller
+than one voxel width. The equal weights cancel on this cubic grid. At an
+unblocked box corner with three neighbours of occupancy 0.6, the face mean
+is 0.6 and support is 0.5. A model needing the share of *all* faces exposed to
+that occupancy can use \(m s = 0.3\). It can distinguish empty neighbours
+from absent contacts using \(s\).
+
+**Schedule.** After SBML initialization and spatial starts, a parallel pass reads
+the immutable occupancy states and fills the input buffer before time-zero output.
+Each split step runs transport for half a step, integrates the cells for a full
+step with those inputs frozen, then refreshes the buffer after all reactions
+finish and before the second half of transport. Transport leaves the occupancy
+states unchanged. An assignment rule exposing an input therefore shows its
+refreshed value at each output. This explicit lag generally gives first-order
+neighbour coupling even with Strang splitting. Check convergence by reducing
+`cells.split_step`, keeping output times fixed.
+
+For a two-voxel check, let \(\dot f_0 = f_1 - f_0\) and
+\(\dot f_1 = f_0 - f_1\) with initial values \((1,0)\), in seconds with a unit
+rate constant. The simultaneous solution has \(f_0(t)=(1+\exp(-2t))/2\).
+A frozen step of duration \(\tau\) multiplies the difference by
+\(2\exp(-\tau)-1\). The integration test halves \(\tau\) from \(1/4\) to \(1/32\)
+s at fixed transport step \(1/64\) s. Each halving reduces the absolute error
+in \(f_0(1)\) by a factor between 1.9 and 2.2.
+
+**Interpretation.** Use a physical occupancy with one declared basis across
+neighbours. For example, a sensitive-cell fraction of tissue and a sensitive-cell
+fraction of the whole voxel have different denominators. Only stored rate-rule
+parameters can supply signals, which prevents feedback through a derived input.
+The engine checks bounds at synchronization times. The model author must verify
+the physical meaning of the source. Numeric bounds alone cannot distinguish
+a posterior stored in a rate state from physical occupancy. A posterior
+probability of tissue identity describes uncertainty. It cannot stand in for
+occupied volume. The adapter leaves
+occupancies intact, allocates no additional material volume and transports no
+mass. Any actual inter-voxel transfer needs a conservative transport law.
+
+**Cost.** The engine prepares one offset list per operator. For \(N_v\) voxels and
+\(K\) offsets it visits \(O(N_v K)\) positions per refresh, with six offsets for
+face contact. A physical radius covers more centres as the grid is refined.
+For a long-range signal carried by a diffusing mediator, consider solving a
+transport PDE for that mediator instead of increasing the direct stencil.
+
+### Measured cost on a uniform grid
+
+The toy SBML model in `crates/voxel/tests/common/neighborhood.xml` has
+\(\dot f = m - f\) with a unit rate constant per second. Every voxel starts
+at \(f=0.5\). The input \(m\) is either fixed at 0.5, the open face mean, or
+the mean within 4 µm (32 offsets). Each voxel has a 2 µm edge. Both means
+stay at 0.5 even at the boundary. All measured runs on each grid produced
+byte-identical field chunks and equal counts of accepted and rejected ODE
+steps. This comparison isolates the input calculation on a simple stationary
+cell state. It does not predict HCC performance.
+
+The CLI ran 32 one-second split steps with transport step 0.5 s, a diffusing
+extracellular field at porosity 0.2 with a constant bath, and Zarr snapshots
+at 0 and 32 s. Times in seconds are medians of three trials per case, rotating
+the order after one warm-up per case. Cell time includes the synchronized
+refresh after each reaction. Wall time includes CLI launch, setup, transport
+and output.
+
+| Grid | Input | Cell time (s) | Wall time (s) |
+| --- | --- | ---: | ---: |
+| 30³ | Fixed | 0.04520 | 0.65829 |
+| 30³ | Face contact | 0.05384 | 0.67485 |
+| 30³ | Radius | 0.05941 | 0.69124 |
+| 60³ | Fixed | 0.25705 | 1.72031 |
+| 60³ | Face contact | 0.30632 | 1.80634 |
+| 60³ | Radius | 0.34632 | 1.78803 |
+
+On this shared host, face contact added about 19% to cell time and the
+radius stencil added 31–35%. Wall times varied across trials. Small differences
+in wall time should be interpreted with that variation in mind.
+
+Measurements on 2026-12-15 used a shared Intel Core i7-12700 with four
+threads pinned to four physical cores (logical CPUs 0, 2, 4, 6), double
+precision and a dirty release build from base `23ecb859` with the neighborhood
+changes. The executable SHA-256 was
+`3ae0f9b882d564432ae2b8405e2a31f1325620ebe4d3341803dd638daca9dfbf`.
+The raw rows in `scripts/bench/neighborhood.csv` include warm-ups (`i=0`),
+cell time (`cells`) and wall time (`elapsed`).
+
+To repeat from the repository root on Linux, supply a release executable, a
+new output directory and four CPU IDs appropriate for the host. The script
+checks the field chunks and solver step counts before printing medians.
+
+```bash
+python3 scripts/bench/neighborhood.py target/release/voxstrata benchmark-output --cpus 0,2,4,6
+```
 
 ## Performance
 

@@ -1,6 +1,6 @@
-//! The browser build against the native build: `slidesim.wasm` in wasmtime ([`slidesim_host::run`])
-//! with the batched kernel of the SPT cell model, and the native `slidesim`, both from
-//! `scripts/wasm/build.sh` (their paths in `target/wasm/artifacts.env`).
+//! The browser build against the native build: `voxstrata.wasm` in wasmtime
+//! ([`voxstrata_host::run`]) with the batched kernel of the SPT cell model, and the native
+//! `voxstrata`, both from `scripts/wasm/build.sh` (their paths in `target/wasm/artifacts.env`).
 
 mod common;
 
@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use common::{Artifacts, read_json, root};
 use serde_json::{Value, json};
-use slidesim_host::{Outputs, probe, run};
+use voxstrata_host::{Outputs, probe, run};
 use zarrs::array::Array;
 use zarrs::filesystem::FilesystemStore;
 use zarrs::group::Group;
@@ -226,14 +226,15 @@ fn cell_failure_matches_native() {
         Path::new("--out"),
         &dir.join("mesh"),
     ]);
-    let output = Command::new(&a.slidesim_native)
+    let output = Command::new(&a.voxstrata_native)
         .arg("run")
         .arg(&path)
         .arg("--out")
         .arg(dir.join("native"))
         .env("HWLOC_COMPONENTS", "-gl")
+        .env_remove("VOXSTRATA_MESHER")
         .output()
-        .expect("the native slidesim runs");
+        .expect("the native voxstrata runs");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "{stderr}");
     let native = stderr
@@ -272,7 +273,7 @@ fn cell_failure_matches_native() {
     assert_eq!(wasm_tail, native_tail);
 }
 
-/// The SPT study of one hour in `slidesim.wasm` with the kernel in `kernel_dir`: its error.
+/// The SPT study of one hour in `voxstrata.wasm` with the kernel in `kernel_dir`: its error.
 fn wasm_error(a: &Artifacts, kernel_dir: &Path) -> String {
     let study = read_json(&lobules().join("spt_1h.study.json"));
     let inputs = json!({
@@ -280,7 +281,7 @@ fn wasm_error(a: &Artifacts, kernel_dir: &Path) -> String {
         "study": study,
     });
     let e = run(
-        &a.slidesim_wasm,
+        &a.voxstrata_wasm,
         kernel_dir,
         &a.mathlib,
         &inputs.to_string(),
@@ -303,7 +304,7 @@ fn kernel_1_is_refused() {
     std::fs::copy(a.spt_kernel().join("kernel.wasm"), dir.join("kernel.wasm")).unwrap();
     let message = wasm_error(&a, &dir);
     assert!(
-        message.contains("the kernel is of the contract 'kernel/1', slidesim reads 'kernel/2'"),
+        message.contains("the kernel is of the contract 'kernel/1', voxstrata reads 'kernel/2'"),
         "{message}"
     );
 }
@@ -376,7 +377,7 @@ impl Random {
 }
 
 /// The kernel path of the driven coupling (`cells::KernelCells::advance_driven`, in
-/// `slidesim-probe.wasm`) against the batched path of the native build (the example
+/// `voxstrata-probe.wasm`) against the batched path of the native build (the example
 /// `cells_probe`): the SPT model with `S_ext` and `P_ext` driven, 50 cells of random
 /// parameters, 6 advances of 10 min along random paths, then a checkpoint, an advance, a
 /// restore, an advance along other paths, a restore and the first advance again. Every state
@@ -430,7 +431,7 @@ fn kernel_driven_matches_native() {
         .arg(root().join("testdata/models/spt_liver_cell.xml"))
         .env("HWLOC_COMPONENTS", "-gl")
         // One thread, as the other runs of the tests: not every CPU of the mask.
-        .env("SLIDESIM_THREADS", "1")
+        .env("VOXSTRATA_THREADS", "1")
         .output()
         .expect("cells_probe runs");
     assert!(
@@ -524,7 +525,7 @@ fn native_and_wasm(name: &str, study: &Path) -> (Store, Outputs) {
 /// times bitwise, the fields within 1e-5 of each field's maximum at every output time, the cell
 /// values within `1e-4 |y| + 1e-8`; neither prints, both finished.
 fn assert_agreement(native: &Store, wasm: &Outputs) {
-    assert_eq!(wasm.stdout, "", "slidesim.wasm prints nothing");
+    assert_eq!(wasm.stdout, "", "voxstrata.wasm prints nothing");
     assert_eq!(wasm.quality, Value::Null, "a mesh of the inputs");
     for key in [
         "version",
@@ -701,7 +702,7 @@ fn wasm_generated_lobule_is_valid() {
         "the quality line is logged: {}",
         first.log
     );
-    assert_eq!(first.stdout, "", "slidesim.wasm prints nothing");
+    assert_eq!(first.stdout, "", "voxstrata.wasm prints nothing");
 
     let second = a.run_wasm(&inputs, None).unwrap();
     assert_eq!(first.quality, second.quality);
@@ -712,6 +713,61 @@ fn wasm_generated_lobule_is_valid() {
     assert_eq!(first.mesh.facets, second.mesh.facets);
     for (x, y) in first.outputs.iter().zip(&second.outputs) {
         assert_eq!(bits(&x.fields["S"]), bits(&y.fields["S"]));
+    }
+}
+
+/// The browser build meshes a 2D scene as the native build does: for the lobule and its first
+/// ring, the mesh which `voxstrata.wasm` generates itself is the mesh of the native `voxstrata
+/// mesh` bit for bit (carried through a wasm run of the native mesh, which passes a mesh of the
+/// inputs unchanged), of the same quality. The slide fields are polygons files, which the
+/// browser build does not read.
+#[test]
+fn wasm_meshes_2d_as_native() {
+    let a = Artifacts::load();
+    let dir = fresh_dir("wasm_meshes_2d_as_native");
+    for name in ["scene.json", "ring1.scene.json"] {
+        let scene = lobules().join(name);
+        let out = dir.join(name.trim_end_matches(".json"));
+        a.native(&[Path::new("mesh"), &scene, Path::new("--out"), &out]);
+        let own = a
+            .run_wasm(
+                &json!({"scene": read_json(&scene), "study": diffusion_study()}),
+                None,
+            )
+            .unwrap();
+        let native = a
+            .run_wasm(
+                &json!({
+                    "scene": read_json(&scene),
+                    "study": diffusion_study(),
+                    "mesh": read_json(&out.join("mesh.json")),
+                }),
+                None,
+            )
+            .unwrap();
+        eprintln!(
+            "{name}: wasm-meshed {} triangles, create {:.2} s",
+            own.mesh.cells.len() / 3,
+            own.create_seconds
+        );
+        assert_eq!(native.quality, Value::Null, "{name}: a mesh of the inputs");
+        assert_eq!(
+            own.quality,
+            read_json(&out.join("quality.json")),
+            "{name}: quality"
+        );
+        assert_bitwise(
+            &format!("{name}: mesh/vertices"),
+            &own.mesh.vertices,
+            &native.mesh.vertices,
+        );
+        assert_eq!(own.mesh.cells, native.mesh.cells, "{name}: mesh/cells");
+        assert_eq!(
+            own.mesh.element, native.mesh.element,
+            "{name}: mesh/element"
+        );
+        assert_eq!(own.mesh.tags, native.mesh.tags, "{name}: mesh/tags");
+        assert_eq!(own.mesh.facets, native.mesh.facets, "{name}: mesh/facets");
     }
 }
 
@@ -757,7 +813,7 @@ fn memory_cap_is_an_error() {
         "scene": read_json(&lobules().join("scene.json")),
         "study": diffusion_study(),
     });
-    // Enough to instantiate slidesim, not to mesh and run.
+    // Enough to instantiate voxstrata, not to mesh and run.
     let pages = 600;
     let e = a.run_wasm(&inputs, Some(pages)).unwrap_err();
     let message = format!("{e:#}");
@@ -768,7 +824,7 @@ fn memory_cap_is_an_error() {
 }
 
 /// The wall time of the mesher in wasm for 0 and 1 rings of lobules (measured for the report,
-/// not checked): the time of `slidesim_create` of a cheap study.
+/// not checked): the time of `voxstrata_create` of a cheap study.
 #[test]
 #[ignore]
 fn mesher_wall_times() {

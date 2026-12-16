@@ -1,0 +1,134 @@
+{
+  "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+  "hardwareConcurrency": 20,
+  "platform": "Linux x86_64",
+  "runs": [
+    {
+      "repeat": 1,
+      "n": 10,
+      "elapsedMs": 223,
+      "seconds": 0.21109999990463257,
+      "bytes": 12112000,
+      "written": 336,
+      "initialMm3": 0.06912000000000003,
+      "currentMm3": 0.019544373737804342
+    },
+    {
+      "repeat": 1,
+      "n": 20,
+      "elapsedMs": 379.7999999523163,
+      "seconds": 0.3737000000476837,
+      "bytes": 96896000,
+      "written": 336,
+      "initialMm3": 0.07992000000000066,
+      "currentMm3": 0.022439986993114527
+    },
+    {
+      "repeat": 1,
+      "n": 30,
+      "elapsedMs": 859.5,
+      "seconds": 0.8377000000476837,
+      "bytes": 327024000,
+      "written": 336,
+      "initialMm3": 0.07999999999999893,
+      "currentMm3": 0.022406658212311848
+    },
+    {
+      "repeat": 2,
+      "n": 10,
+      "elapsedMs": 185.5,
+      "seconds": 0.161,
+      "bytes": 12112000,
+      "written": 336,
+      "initialMm3": 0.06912000000000003,
+      "currentMm3": 0.019544373737804342
+    },
+    {
+      "repeat": 2,
+      "n": 20,
+      "elapsedMs": 358.39999997615814,
+      "seconds": 0.35160000002384184,
+      "bytes": 96896000,
+      "written": 336,
+      "initialMm3": 0.07992000000000066,
+      "currentMm3": 0.022439986993114527
+    },
+    {
+      "repeat": 2,
+      "n": 30,
+      "elapsedMs": 880.5,
+      "seconds": 0.8573999999761581,
+      "bytes": 327024000,
+      "written": 336,
+      "initialMm3": 0.07999999999999893,
+      "currentMm3": 0.022406658212311848
+    },
+    {
+      "repeat": 3,
+      "n": 10,
+      "elapsedMs": 182.80000007152557,
+      "seconds": 0.16180000007152556,
+      "bytes": 12112000,
+      "written": 336,
+      "initialMm3": 0.06912000000000003,
+      "currentMm3": 0.019544373737804342
+    },
+    {
+      "repeat": 3,
+      "n": 20,
+      "elapsedMs": 393.89999997615814,
+      "seconds": 0.3772000000476837,
+      "bytes": 96896000,
+      "written": 336,
+      "initialMm3": 0.07992000000000066,
+      "currentMm3": 0.022439986993114527
+    },
+    {
+      "repeat": 3,
+      "n": 30,
+      "elapsedMs": 870,
+      "seconds": 0.8582000000476837,
+      "bytes": 327024000,
+      "written": 336,
+      "initialMm3": 0.07999999999999893,
+      "currentMm3": 0.022406658212311848
+    }
+  ],
+  "engine": {
+    "version": "0.2.0-rc.2",
+    "commit": "13cdbb4f0b384cf053a7544269110a879bb586b1",
+    "dirty": false,
+    "profile": "release",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "cuda": false
+  },
+  "hashes": {
+    "target/wasm/voxstrata.wasm": "54b8498594a37fdad96359d32943856887590820923bb7dd0c108e3a48d57452",
+    "deps/install/sbmlsim-js/compiler.wasm": "ac35dd54613bd79af38601d9c9c68e93e2b7d79a9c276142d278c987ec122a65",
+    "deps/install/sbmlsim-js/mathlib.wasm": "2a000c2a57cac7f0f22b10ae9433c2a0ce09b8c915a625f6670f7809b0fe8f34",
+    "wasm/js/voxstrata.mjs": "4a0ca05134b3a2b25023b8248ad9ac1570b11561d125ea2868c1641c4c9008f4",
+    "testdata/studies/hcc_browser/4nM.study.json": "3b32fa5ec66b9827a2e1779dc1c220cc248022f21b12534e09d82cc09b2083b5",
+    "testdata/studies/hcc_browser/scene.json": "b74240615d1cb9ea2d895b464fe6ad5ba0caab486ec33ea88eb89e1462231732",
+    "testdata/studies/hcc_browser/hcc_lenvatinib.xml": "f5e9e326ba6833a3e019c332147c499472568f65e552228a1d6aa912a69a4f52"
+  },
+  "date": "2026-12-15",
+  "cpu": "12th Gen Intel Core i7-12700",
+  "settings": {
+    "days": 168,
+    "dose_nM": 4,
+    "flow": "convection",
+    "pressure_drop_pa": 60,
+    "box_um": 3000,
+    "semiaxes_um": [
+      600,
+      400,
+      500
+    ],
+    "rotation_deg": [
+      0,
+      0,
+      30
+    ]
+  },
+  "timing": "Panel wall time from Run to receipt of all 336 result frames; includes worker startup, SBML compilation, simulation and in-memory result arrays. Excludes final GPU rendering, ZIP compression and disk writing. Local HTTP; three sequential repetitions per grid on shared host; no warm-up discarded."
+}

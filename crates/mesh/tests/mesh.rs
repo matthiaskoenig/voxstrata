@@ -4,9 +4,10 @@
 use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 
+use contracts::MesherUsed;
 use contracts::{LengthUnit, MeshSource, SCENE_VERSION, Scene, Units};
 use mesh::{CanonicalMesh, Mesh, MeshError, Tag};
-use mesher::{GeneratedMesh, MeshQuality, TaggedMesh};
+use mesher::{GeneratedMesh, MeshQuality, TaggedMesh, TetMesh};
 use petsc::{Dm, Petsc, Point};
 
 /// The radius in um of the two holes of `tissue_small.msh` (`HOLE_RADIUS` of
@@ -69,7 +70,7 @@ fn tag(name: &str, dim: u8) -> Tag {
 #[test]
 fn unit_square_has_edges() {
     let p = Petsc::init(&[]).unwrap();
-    let mesh = Mesh::load(&p, &scene("unit_square.msh"), 0, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(&p, &scene("unit_square.msh"), 0, None, &mut |_| {}).unwrap();
     for name in ["left", "right", "top", "bottom"] {
         assert_eq!(mesh.tag(name).unwrap(), tag(name, 1));
     }
@@ -79,7 +80,7 @@ fn unit_square_has_edges() {
 #[test]
 fn refinement_quadruples_cells() {
     let p = Petsc::init(&[]).unwrap();
-    let mesh = Mesh::load(&p, &scene("unit_square.msh"), 1, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(&p, &scene("unit_square.msh"), 1, None, &mut |_| {}).unwrap();
     let levels = mesh.levels();
     assert_eq!(levels.len(), 2);
     let coarse = global_cells(&levels[0]);
@@ -90,7 +91,7 @@ fn refinement_quadruples_cells() {
 #[test]
 fn unknown_tag_lists_available() {
     let p = Petsc::init(&[]).unwrap();
-    let mesh = Mesh::load(&p, &scene("tissue_small.msh"), 0, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(&p, &scene("tissue_small.msh"), 0, None, &mut |_| {}).unwrap();
     let e = mesh.tag("portal_wall").unwrap_err();
     assert!(matches!(e, MeshError::UnknownTag { .. }), "{e:?}");
     assert_eq!(
@@ -102,7 +103,7 @@ fn unknown_tag_lists_available() {
 #[test]
 fn tissue_area() {
     let p = Petsc::init(&[]).unwrap();
-    let mesh = Mesh::load(&p, &scene("tissue_small.msh"), 1, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(&p, &scene("tissue_small.msh"), 1, None, &mut |_| {}).unwrap();
     let exact = 40000.0 - 2.0 * PI * HOLE_RADIUS * HOLE_RADIUS;
     let a = area(mesh.finest());
     assert!(
@@ -117,7 +118,7 @@ fn tissue_area() {
 #[test]
 fn tags_are_the_physical_names() {
     let p = Petsc::init(&[]).unwrap();
-    let mesh = Mesh::load(&p, &scene("tissue_small.msh"), 0, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(&p, &scene("tissue_small.msh"), 0, None, &mut |_| {}).unwrap();
     assert_eq!(
         mesh.tags(),
         [
@@ -131,7 +132,7 @@ fn tags_are_the_physical_names() {
 #[test]
 fn tags_survive_refinement() {
     let p = Petsc::init(&[]).unwrap();
-    let mesh = Mesh::load(&p, &scene("tissue_small.msh"), 2, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(&p, &scene("tissue_small.msh"), 2, None, &mut |_| {}).unwrap();
     assert_eq!(mesh.levels().len(), 3);
     let finest = mesh.finest();
     let edges = finest.depth_stratum(1).unwrap();
@@ -161,7 +162,7 @@ fn tags_survive_refinement() {
 #[test]
 fn levels_are_coarse_first_and_linked() {
     let p = Petsc::init(&[]).unwrap();
-    let mesh = Mesh::load(&p, &scene("unit_square.msh"), 2, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(&p, &scene("unit_square.msh"), 2, None, &mut |_| {}).unwrap();
     let levels = mesh.levels();
     assert_eq!(mesh.finest().as_raw(), levels[2].as_raw());
     assert!(levels[0].coarse_dm().unwrap().is_none());
@@ -175,7 +176,7 @@ fn levels_are_coarse_first_and_linked() {
 #[test]
 fn zero_refinements_has_one_level() {
     let p = Petsc::init(&[]).unwrap();
-    let mesh = Mesh::load(&p, &scene("unit_square.msh"), 0, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(&p, &scene("unit_square.msh"), 0, None, &mut |_| {}).unwrap();
     assert_eq!(mesh.levels().len(), 1);
     assert_eq!(mesh.finest().as_raw(), mesh.levels()[0].as_raw());
     assert_eq!(mesh.finest().dimension().unwrap(), 2);
@@ -186,7 +187,7 @@ fn zero_refinements_has_one_level() {
 #[test]
 fn load_leaves_the_options_unchanged() {
     let p = Petsc::init(&[]).unwrap();
-    Mesh::load(&p, &scene("unit_square.msh"), 0, &mut |_| {}).unwrap();
+    Mesh::load(&p, &scene("unit_square.msh"), 0, None, &mut |_| {}).unwrap();
     assert_eq!(p.option("-dm_plex_gmsh_use_regions").unwrap(), None);
 }
 
@@ -194,7 +195,7 @@ fn load_leaves_the_options_unchanged() {
 fn missing_mesh_file_is_error() {
     let p = Petsc::init(&[]).unwrap();
     let path = fixture("no_such_mesh.msh");
-    let e = Mesh::load(&p, &scene_at(path.clone(), 2), 0, &mut |_| {})
+    let e = Mesh::load(&p, &scene_at(path.clone(), 2), 0, None, &mut |_| {})
         .err()
         .unwrap();
     assert!(matches!(e, MeshError::NotFound { .. }), "{e:?}");
@@ -207,11 +208,11 @@ fn missing_mesh_file_is_error() {
 #[test]
 fn malformed_mesh_file_is_error() {
     let p = Petsc::init(&[]).unwrap();
-    let dir = std::env::temp_dir().join(format!("slidesim-mesh-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("voxstrata-mesh-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("broken.msh");
     std::fs::write(&path, "$MeshFormat\nnot a mesh\n").unwrap();
-    let e = Mesh::load(&p, &scene_at(path.clone(), 2), 0, &mut |_| {})
+    let e = Mesh::load(&p, &scene_at(path.clone(), 2), 0, None, &mut |_| {})
         .err()
         .unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
@@ -227,7 +228,7 @@ fn malformed_mesh_file_is_error() {
 fn dimension_mismatch_is_error() {
     let p = Petsc::init(&[]).unwrap();
     let path = fixture("unit_square.msh");
-    let e = Mesh::load(&p, &scene_at(path.clone(), 3), 0, &mut |_| {})
+    let e = Mesh::load(&p, &scene_at(path.clone(), 3), 0, None, &mut |_| {})
         .err()
         .unwrap();
     assert_eq!(
@@ -237,17 +238,6 @@ fn dimension_mismatch_is_error() {
             path.display()
         )
     );
-}
-
-/// The edge cut of the distributed mesh `dm` (distributed without overlap): the number of interior
-/// faces whose two cells are owned by different processes, over all processes. Without overlap,
-/// such a face is on both processes and is a ghost on exactly one of them; every other face is
-/// on one process only. Collective.
-fn edge_cut(dm: &Dm) -> i32 {
-    let faces = dm.height_stratum(1).unwrap();
-    let ghosts = dm.ghost_points().unwrap();
-    let cut = ghosts.iter().filter(|p| faces.contains(p)).count();
-    dm.comm().sum_int(cut as i32).unwrap()
 }
 
 /// The number of cells this process owns.
@@ -263,14 +253,15 @@ fn owned_cells(dm: &Dm) -> usize {
 fn partition_is_compact() {
     let p = Petsc::init(&[]).unwrap();
     let scene = scene("tissue_small.msh");
-    let mesh = Mesh::load(&p, &scene, 0, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(&p, &scene, 0, None, &mut |_| {}).unwrap();
     let simple = p
         .with_option("-petscpartitioner_type", Some("simple"), || {
-            Mesh::load(&p, &scene, 0, &mut |_| {})
+            Mesh::load(&p, &scene, 0, None, &mut |_| {})
         })
         .unwrap();
     let (dm, dm_simple) = (mesh.finest(), simple.finest());
-    let (cut, cut_simple) = (edge_cut(dm), edge_cut(dm_simple));
+    let cut = mesh.partition().unwrap().edge_cut;
+    let cut_simple = simple.partition().unwrap().edge_cut;
     let ranks = p.comm().size();
     if p.comm().rank() == 0 {
         println!("edge cut on {ranks} processes: default {cut}, simple {cut_simple}");
@@ -293,13 +284,14 @@ fn partition_is_compact() {
 fn partition_is_reproducible() {
     let p = Petsc::init(&[]).unwrap();
     let scene = scene("tissue_small.msh");
-    let first = Mesh::load(&p, &scene, 0, &mut |_| {}).unwrap();
+    let first = Mesh::load(&p, &scene, 0, None, &mut |_| {}).unwrap();
     for _ in 0..2 {
-        let again = Mesh::load(&p, &scene, 0, &mut |_| {}).unwrap();
+        let again = Mesh::load(&p, &scene, 0, None, &mut |_| {}).unwrap();
         let (a, b) = (first.finest(), again.finest());
         // Not assert_eq: the coordinates are long.
         assert!(
-            a.cell_numbering().unwrap() == b.cell_numbering().unwrap()
+            first.element_ids() == again.element_ids()
+                && a.cell_numbering().unwrap() == b.cell_numbering().unwrap()
                 && a.local_coordinates().unwrap() == b.local_coordinates().unwrap(),
             "process {}: the partition differs",
             p.comm().rank()
@@ -320,11 +312,12 @@ fn owned_and_ghosts(dm: &Dm) -> [usize; 2] {
 /// fewest and the most vertices of the finest level a process owns and has in its halo (the
 /// ghosts it receives and the owned vertices it sends, once per process which has them as ghosts),
 /// and their ratios: on one process all its vertices and no halo, ratios 1; on two the same halo
-/// on both, every ghost vertex of either.
+/// on both, every ghost vertex of either. Over all processes, the ghost vertices and the edge cut
+/// of the coarse level: none on one process, some on several.
 #[test]
 fn partition_reports_partitioner_and_imbalance() {
     let p = Petsc::init(&[]).unwrap();
-    let mesh = Mesh::load(&p, &scene("tissue_small.msh"), 1, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(&p, &scene("tissue_small.msh"), 1, None, &mut |_| {}).unwrap();
     let partition = mesh.partition().unwrap();
     let comm = p.comm();
     let [owned, ghosts] = owned_and_ghosts(mesh.finest());
@@ -338,6 +331,7 @@ fn partition_reports_partitioner_and_imbalance() {
     let all_ghosts = comm.sum_int(ghosts as i32).unwrap() as usize;
     assert_eq!(partition.partitioner, mesh.partitioner());
     assert_eq!(partition.owned_vertices, range(owned));
+    assert_eq!(partition.ghost_vertices, all_ghosts);
     assert!(
         partition.owned_vertices[0] > 0,
         "every process owns vertices"
@@ -348,8 +342,10 @@ fn partition_reports_partitioner_and_imbalance() {
         1 => {
             assert_eq!(partition.halo_vertices, [0, 0]);
             assert_eq!(partition.imbalance(), [Some(1.0), Some(1.0)]);
+            assert_eq!(partition.edge_cut, 0);
         }
         size => {
+            assert!(partition.edge_cut > 0, "the processes share faces");
             if size == 2 {
                 assert_eq!(partition.halo_vertices, [all_ghosts; 2]);
             }
@@ -366,38 +362,203 @@ fn partition_reports_partitioner_and_imbalance() {
     }
 }
 
-/// PT-Scotch distributes the mesh where PETSc has it, else PETSc's `simple` partitioner; the
-/// option `-petscpartitioner_type` selects another. The native PETSc has it
-/// (`scripts/deps/build-native.sh`), so a build of the dependencies without it fails here.
+/// Our partitioner distributes the mesh unless an option selects another, on any number of
+/// processes (on one, the partitioner which would have).
 #[test]
-fn ptscotch_is_used_when_built() {
+fn default_partitioner_is_ours() {
     let p = Petsc::init(&[]).unwrap();
-    #[cfg(not(target_os = "wasi"))]
-    assert!(
-        p.has_external_package("ptscotch").unwrap(),
-        "a native PETSc without PT-Scotch"
+    assert_eq!(mesh::PARTITIONER, "voxstrata-multilevel");
+    let mesh = Mesh::load(&p, &scene("tissue_small.msh"), 0, None, &mut |_| {}).unwrap();
+    assert_eq!(mesh.partitioner(), "voxstrata-multilevel");
+    assert_eq!(
+        mesh.partition().unwrap().partitioner,
+        "voxstrata-multilevel"
     );
+}
+
+/// Our partition of a coarse mesh held by process 0, alone: every cell in one of the parts, none
+/// empty and none past `ceil(1.01 cells / parts)`.
+#[test]
+fn partition_cells_of_a_coarse_mesh() {
+    let p = Petsc::init(&[]).unwrap();
+    let dm = read_raw(&p, "tissue_small.msh");
+    dm.set_up_local_coordinates().unwrap();
+    if p.comm().rank() != 0 {
+        return;
+    }
+    let cells = dm.height_stratum(0).unwrap().len();
+    let parts = mesh::partition_cells(&dm, 2, 3).unwrap();
+    assert_eq!(parts.len(), cells);
+    let mut sizes = [0usize; 3];
+    for &part in &parts {
+        sizes[part as usize] += 1;
+    }
+    let bound = (partition::DEFAULT_BALANCE * cells as f64 / 3.0).ceil() as usize;
+    assert!(
+        sizes.iter().all(|&s| s > 0 && s <= bound),
+        "{sizes:?} past {bound}"
+    );
+}
+
+/// The option `-petscpartitioner_type` selects a partitioner of PETSc instead of ours, and the
+/// mesh records it; without the option ours is back.
+#[test]
+fn option_overrides_partitioner() {
+    let p = Petsc::init(&[]).unwrap();
     let scene = scene("tissue_small.msh");
-    let expected = if p.has_external_package("ptscotch").unwrap() {
-        "ptscotch"
-    } else {
-        "simple"
-    };
-    let mesh = Mesh::load(&p, &scene, 0, &mut |_| {}).unwrap();
-    assert_eq!(mesh.partitioner(), expected);
-    assert_eq!(mesh.partition().unwrap().partitioner, expected);
     let simple = p
         .with_option("-petscpartitioner_type", Some("simple"), || {
-            Mesh::load(&p, &scene, 0, &mut |_| {})
+            Mesh::load(&p, &scene, 0, None, &mut |_| {})
         })
         .unwrap();
     assert_eq!(simple.partitioner(), "simple");
+    assert_eq!(simple.partition().unwrap().partitioner, "simple");
+    let again = Mesh::load(&p, &scene, 0, None, &mut |_| {}).unwrap();
+    assert_eq!(again.partitioner(), mesh::PARTITIONER);
+}
+
+/// PETSc is built without PT-Scotch (scripts/deps): `-petscpartitioner_type ptscotch` is refused
+/// with PETSc's own error when the mesh is distributed. One process distributes nothing, so
+/// there the mesh loads.
+#[test]
+fn ptscotch_is_not_available() {
+    let p = Petsc::init(&[]).unwrap();
+    let scene = scene("tissue_small.msh");
+    let loaded = p.with_option("-petscpartitioner_type", Some("ptscotch"), || {
+        Mesh::load(&p, &scene, 0, None, &mut |_| {})
+    });
+    if p.comm().size() == 1 {
+        assert_eq!(loaded.unwrap().partitioner(), "ptscotch");
+    } else {
+        let e = loaded.unwrap_err().to_string();
+        assert!(e.contains("ptscotch"), "{e}");
+    }
+}
+
+/// The distribution balances the ownership of the points shared between processes
+/// (`DMPlexSetPartitionBalance`) whatever the partitioner, ours or one of the option: the
+/// distributed coarse level keeps the flag the distribution read.
+#[test]
+fn distribution_balances_shared_points() {
+    let p = Petsc::init(&[]).unwrap();
+    let scene = scene("tissue_small.msh");
+    let ours = Mesh::load(&p, &scene, 1, None, &mut |_| {}).unwrap();
+    assert_eq!(ours.partitioner(), mesh::PARTITIONER);
+    assert!(ours.levels()[0].partition_balance().unwrap());
+    let simple = p
+        .with_option("-petscpartitioner_type", Some("simple"), || {
+            Mesh::load(&p, &scene, 1, None, &mut |_| {})
+        })
+        .unwrap();
+    assert_eq!(simple.partitioner(), "simple");
+    assert!(simple.levels()[0].partition_balance().unwrap());
+}
+
+/// A mesh of two parts which share no face (`island.msh`: the island floats in the hole) is
+/// still split so that every process owns cells, and none is lost.
+#[test]
+fn islands_partition_owns_cells() {
+    let p = Petsc::init(&[]).unwrap();
+    let path = fixture("island.msh");
+    let mesh = Mesh::load(&p, &scene_at(path.clone(), 2), 0, None, &mut |_| {}).unwrap();
+    let serial = mesh::mesh_serial(&p, &scene_at(path, 2), None, &mut |_| {}).unwrap();
+    let GeneratedMesh::Triangles(triangles) = serial.0 else {
+        panic!("island.msh is 2D");
+    };
+    let dm = mesh.finest();
+    assert!(
+        owned_cells(dm) > 0,
+        "process {} owns no cell",
+        p.comm().rank()
+    );
+    assert_eq!(global_cells(dm) as usize, triangles.triangles.len());
+}
+
+/// More processes than cells: no partition leaves no process empty, so every process has the
+/// same error, which names both numbers. On one process the one cell is the partition.
+#[test]
+fn more_processes_than_cells_refused() {
+    let p = Petsc::init(&[]).unwrap();
+    let scene = scene_at(fixture("unit_tetrahedron.msh"), 3);
+    let loaded = Mesh::load(&p, &scene, 0, None, &mut |_| {});
+    let size = p.comm().size();
+    if size == 1 {
+        assert_eq!(loaded.unwrap().partitioner(), mesh::PARTITIONER);
+        return;
+    }
+    let e = loaded.err().unwrap();
+    assert!(matches!(e, MeshError::Partition(_)), "{e:?}");
+    assert!(e.is_collective());
+    assert_eq!(
+        e.to_string(),
+        format!(
+            "cannot partition the mesh: 1 cell is too few for {size} processes: a process would \
+             hold none"
+        )
+    );
+}
+
+/// A DMPlex of dimension 2 without points on `comm`.
+fn empty_plex(comm: &petsc::Comm) -> Dm {
+    let mut raw: petsc::sys::DM = std::ptr::null_mut();
+    // SAFETY: valid arguments; `raw` receives a new DM whose reference `Dm` takes.
+    unsafe {
+        assert_eq!(petsc::sys::DMCreate(comm.as_raw(), &mut raw), 0);
+        assert_eq!(petsc::sys::DMSetType(raw, c"plex".as_ptr()), 0);
+        assert_eq!(petsc::sys::DMSetDimension(raw, 2), 0);
+        assert_eq!(petsc::sys::DMSetCoordinateDim(raw, 2), 0);
+        assert_eq!(petsc::sys::DMPlexSetChart(raw, 0, 0), 0);
+        assert_eq!(petsc::sys::DMSetUp(raw), 0);
+        Dm::from_raw(raw)
+    }
+}
+
+/// A mesh without cells is refused before PETSc meets it, on every process count and with the
+/// same error on every process: a generated mesh of no triangles or no tetrahedra
+/// ([`Mesh::from_generated`]), and a DMPlex of no points ([`Mesh::from_dm`]; on several
+/// processes the partitioner refused it, on one PETSc's refinement).
+#[test]
+fn empty_mesh_is_refused() {
+    let p = Petsc::init(&[]).unwrap();
+    let comm = p.comm();
+    let triangles = GeneratedMesh::Triangles(TaggedMesh {
+        tags: Vec::new(),
+        vertices: Vec::new(),
+        triangles: Vec::new(),
+        triangle_tags: Vec::new(),
+        edges: Vec::new(),
+        edge_tags: Vec::new(),
+    });
+    let tetrahedra = GeneratedMesh::Tetrahedra(TetMesh {
+        tags: Vec::new(),
+        vertices: Vec::new(),
+        tetrahedra: Vec::new(),
+        tetrahedron_tags: Vec::new(),
+        faces: Vec::new(),
+        face_tags: Vec::new(),
+        cell_fields: Vec::new(),
+    });
+    let refused = |loaded: Result<Mesh, MeshError>| {
+        let Err(e) = loaded else {
+            panic!("an empty mesh is loaded");
+        };
+        assert!(matches!(e, MeshError::Empty), "{e:?}");
+        assert!(e.is_collective());
+        assert_eq!(e.to_string(), "the mesh has no cells");
+    };
+    for empty in [&triangles, &tetrahedra] {
+        let mine = (comm.rank() == 0).then_some(empty);
+        refused(Mesh::from_generated(&p, mine, 1));
+    }
+    for refinements in [0, 1] {
+        refused(Mesh::from_dm(&p, empty_plex(&comm), refinements));
+    }
 }
 
 #[test]
 fn local_bounds_cover_the_local_cells() {
     let p = Petsc::init(&[]).unwrap();
-    let mesh = Mesh::load(&p, &scene("tissue_small.msh"), 1, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(&p, &scene("tissue_small.msh"), 1, None, &mut |_| {}).unwrap();
     let [lo, hi] = mesh.local_bounds().expect("cells on every process");
     // Every vertex of every level of this process is inside, and the box is in the section
     // (200 x 200 um).
@@ -463,7 +624,7 @@ fn census(dm: &Dm, tags: &[Tag]) -> Vec<(String, [i32; 3])> {
 #[test]
 fn pinched_vertex_is_split_per_fan() {
     let p = Petsc::init(&[]).unwrap();
-    let mesh = Mesh::load(&p, &scene("pinched.msh"), 0, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(&p, &scene("pinched.msh"), 0, None, &mut |_| {}).unwrap();
     let names: Vec<&str> = mesh.tags().iter().map(|t| t.name.as_str()).collect();
     assert_eq!(
         names,
@@ -512,7 +673,7 @@ fn pinched_vertex_is_split_per_fan() {
 fn mesh_without_pinched_vertex_is_unchanged() {
     let p = Petsc::init(&[]).unwrap();
     for file in ["unit_square.msh", "tissue_small.msh", "lobule_toy.msh"] {
-        let mesh = Mesh::load(&p, &scene(file), 0, &mut |_| {}).unwrap();
+        let mesh = Mesh::load(&p, &scene(file), 0, None, &mut |_| {}).unwrap();
         let raw = read_raw(&p, file);
         assert_eq!(
             census(&raw, mesh.tags()),
@@ -553,7 +714,7 @@ fn in_triangle(x: [f64; 2], t: &[[f64; 2]], tolerance: f64) -> bool {
 #[test]
 fn coarse_cell_contains_fine_centroids() {
     let p = Petsc::init(&[]).unwrap();
-    let mesh = Mesh::load(&p, &scene("lobule_toy.msh"), 2, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(&p, &scene("lobule_toy.msh"), 2, None, &mut |_| {}).unwrap();
     let coarse = &mesh.levels()[0];
     let coarse_cells = coarse.height_stratum(0).unwrap();
     for (level, dm) in mesh.levels().iter().enumerate() {
@@ -581,7 +742,7 @@ fn coarse_cell_contains_fine_centroids() {
 /// The tests `parallel_on_*_processes` run on several processes: the paths a single process does
 /// not take (the distributed mesh, its partition, reductions over processes, the readability check
 /// of process 0).
-const PARALLEL_TESTS: [&str; 23] = [
+const PARALLEL_TESTS: [&str; 29] = [
     "mpi_world_has_the_expected_size",
     "gathered_vertex_values_follow_canonical_order",
     "vertex_values_follow_the_canonical_mesh",
@@ -604,7 +765,13 @@ const PARALLEL_TESTS: [&str; 23] = [
     "partition_is_compact",
     "partition_is_reproducible",
     "partition_reports_partitioner_and_imbalance",
-    "ptscotch_is_used_when_built",
+    "default_partitioner_is_ours",
+    "option_overrides_partitioner",
+    "ptscotch_is_not_available",
+    "distribution_balances_shared_points",
+    "islands_partition_owns_cells",
+    "more_processes_than_cells_refused",
+    "empty_mesh_is_refused",
 ];
 
 #[test]
@@ -641,8 +808,12 @@ fn from_generated_matches_load_of_the_same_mesh() {
     });
     for refinements in [0, 1] {
         let generated = Mesh::from_generated(&p, tagged.as_ref(), refinements).unwrap();
-        let loaded = Mesh::load(&p, &scene("lobule_toy.msh"), refinements, &mut |_| {}).unwrap();
+        let loaded =
+            Mesh::load(&p, &scene("lobule_toy.msh"), refinements, None, &mut |_| {}).unwrap();
         assert_eq!(generated.tags(), loaded.tags());
+        // No mesher ran for either: the mesh was made outside the run.
+        assert_eq!(generated.mesher(), MesherUsed::External);
+        assert_eq!(loaded.mesher(), MesherUsed::External);
         assert_eq!(generated.levels().len(), loaded.levels().len());
         for (g, l) in generated.levels().iter().zip(loaded.levels()) {
             assert_eq!(global_cells(g), global_cells(l));
@@ -663,7 +834,7 @@ fn lobule_scene_loads() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/studies/lobules/scene.json"),
     )
     .unwrap();
-    let mesh = Mesh::load(&p, &scene, 1, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(&p, &scene, 1, None, &mut |_| {}).unwrap();
     assert_eq!(
         mesh.tags(),
         [
@@ -681,6 +852,8 @@ fn lobule_scene_loads() {
     );
     let coarse = global_cells(&mesh.levels()[0]);
     assert_eq!(global_cells(mesh.finest()), 4 * coarse);
+    // Our own 2D mesher made it, as every process records.
+    assert_eq!(mesh.mesher(), MesherUsed::VoxstrataDelaunay);
     // Process 0 meshed, and holds the mesh and its quality.
     assert_eq!(mesh.generated().is_some(), p.comm().rank() == 0);
     if let Some((generated, quality)) = mesh.generated() {
@@ -718,7 +891,7 @@ fn polygons_scene_loads() {
     let p = Petsc::init(&[]).unwrap();
     let contracts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/contracts");
     let scene = Scene::load(contracts.join("scene-polygons-two-areas.json")).unwrap();
-    let mesh = Mesh::load(&p, &scene, 1, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(&p, &scene, 1, None, &mut |_| {}).unwrap();
     assert_eq!(
         mesh.tags(),
         [
@@ -762,7 +935,7 @@ fn mesher_error_names_the_polygons_file() {
     let p = Petsc::init(&[]).unwrap();
     let contracts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/contracts");
     let scene = Scene::load(contracts.join("scene-polygons-self-intersecting.json")).unwrap();
-    let err = Mesh::load(&p, &scene, 0, &mut |_| {}).unwrap_err();
+    let err = Mesh::load(&p, &scene, 0, None, &mut |_| {}).unwrap_err();
     let MeshError::Mesher { message } = &err else {
         panic!("{err:?}");
     };
@@ -775,7 +948,7 @@ fn mesher_error_names_the_polygons_file() {
 
 /// Set in the runs of [`PARTITION_TESTS`] under `mpiexec`: the directory of the outcomes of one
 /// process to compare with ([`compare_with_one_process`]).
-const REFERENCE: &str = "SLIDESIM_TEST_MESH_REFERENCE";
+const REFERENCE: &str = "VOXSTRATA_TEST_MESH_REFERENCE";
 
 /// The tests which compare their outcome on several processes with the outcome on one: the
 /// element ids and the canonical mesh are partition independent.
@@ -862,15 +1035,15 @@ fn partition_meshes(p: &Petsc) -> Vec<(&'static str, Mesh)> {
     vec![
         (
             "lobule_toy",
-            Mesh::load(p, &scene("lobule_toy.msh"), 2, &mut |_| {}).unwrap(),
+            Mesh::load(p, &scene("lobule_toy.msh"), 2, None, &mut |_| {}).unwrap(),
         ),
         (
             "lobule",
-            Mesh::load(p, &lobule_scene(), 2, &mut |_| {}).unwrap(),
+            Mesh::load(p, &lobule_scene(), 2, None, &mut |_| {}).unwrap(),
         ),
         (
             "pinched",
-            Mesh::load(p, &scene("pinched.msh"), 2, &mut |_| {}).unwrap(),
+            Mesh::load(p, &scene("pinched.msh"), 2, None, &mut |_| {}).unwrap(),
         ),
     ]
 }
@@ -1160,7 +1333,7 @@ fn gathered_vertex_values_follow_canonical_order() {
         ("pinched.msh", 1),
         ("unit_square.msh", 0),
     ] {
-        let mesh = Mesh::load(&p, &scene(file), refinements, &mut |_| {}).unwrap();
+        let mesh = Mesh::load(&p, &scene(file), refinements, None, &mut |_| {}).unwrap();
         let canonical = mesh.canonical().unwrap();
         let dm = mesh.finest();
         let vertices = dm.depth_stratum(0).unwrap();
@@ -1207,7 +1380,7 @@ fn gathered_vertex_values_follow_canonical_order() {
 #[test]
 fn gathered_element_values_are_sorted_by_id() {
     let p = Petsc::init(&[]).unwrap();
-    let mesh = Mesh::load(&p, &scene("lobule_toy.msh"), 0, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(&p, &scene("lobule_toy.msh"), 0, None, &mut |_| {}).unwrap();
     let ids = mesh.element_ids();
     let values: Vec<f64> = ids
         .iter()
@@ -1246,7 +1419,7 @@ fn gathered_element_values_are_sorted_by_id() {
 #[test]
 fn vertex_values_follow_the_canonical_mesh() {
     let p = Petsc::init(&[]).unwrap();
-    let mesh = Mesh::load(&p, &scene("unit_square.msh"), 0, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(&p, &scene("unit_square.msh"), 0, None, &mut |_| {}).unwrap();
     let values = vec![1.0; mesh.finest().depth_stratum(0).unwrap().len()];
     let e = mesh.gather_vertex_values(&values).unwrap_err();
     assert!(e.is_collective(), "{e}");

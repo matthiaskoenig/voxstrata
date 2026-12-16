@@ -6,6 +6,15 @@ the repository, their figures in a folder of the same name beside them, and the 
 them are named in their "Reproduce" sections. The slides are not in the repository, so these runs
 are not part of CI.
 
+- **[A tumor lit up by gadoxetate on the set 100 vessel trees](2026-12-16-showcase-set100.md)**:
+  the hepatobiliary gadoxetate run, the 28-day lenvatinib response and a combined run on one
+  geometry, where viable tumor takes up three times the gadoxetate of healthy liver and is
+  bright in the image, with the clinical direction and a 200 um grid beside it.
+
+- **[Vessel-tree HCC and lenvatinib](../hcc-tree.md)**: CUDA simulations on hu-gpu
+  coupling resolved vessel delivery to exclusive tumor states, with a five-minute
+  loading transient and matched 28-day untreated and 4 nM courses.
+
 - **[M2: perfusion on a real slide](2026-11-m2-real-slide.md)**: the chain from a slide pair to
   slidesim without manual steps, Darcy flow from 5 portal to 13 central wall pieces of a 1500 um
   field, interstitial velocities against the literature, a sucrose front, the mass balance and
@@ -111,6 +120,28 @@ are not part of CI.
 - **[Device transport, coarse solvers and quadrature](2026-12-performance-followup.md)**:
   current 3D and vessel controls, device AFC, incomplete coarse factorizations, lower-quadrature
   memory measurements, and the reusable model initializer.
+- **[Our partitioner against PT-Scotch](2026-12-13-own-partitioner.md)**: our partitioner
+  against PT-Scotch on the 2D and 3D lobules, the vessels and the polygons at 2 to 32 processes,
+  in five rounds, from the coordinate bisection refined by FM to the multilevel bisection with
+  four tries per bisection, FM passes run to their end and the ownership of shared points
+  balanced. The final round passes the gate on the solve time and the balance: the median solve
+  of a short run at 8 processes is 0.98 to 1.05 times PT-Scotch's (the vessels 1.048, within
+  the 14 % spread of PT-Scotch's own runs), and every part holds within 1 % of the mean. The
+  halo and the imbalances are reported (the halo at most 1.06 times PT-Scotch's largest of 5
+  random states); our partitioning takes 24 to 49 times PT-Scotch's time on the 3D meshes. The
+  switch lands. The timings of the final round ran against an optimized PETSc; the earlier
+  rounds' distribution times measure the debug build's checks.
+- **[Our 2D mesher against Mmg](2026-12-13-own-mesher-2d.md)**: `mesher::generate` without Mmg,
+  by our own Delaunay refinement and local improvement: every quality bound unchanged, Mmg's
+  density and shape (0.99 to 1.02 times the vertices of `main`'s Mmg mesher, a mean SICN of 0.94
+  to 0.95), 0.61 to 0.94 times its time on every 2D scene, and all 16 totals of the 2D lobule
+  `spt_flow` (600 s) within the spread of two Mmg meshes of neighbouring sizes plus 0.5
+  percentage points for spreads near zero (two rows need the allowance).
+- **[Our 3D stuffing core against Mmg](2026-12-14-own-mesher-3d-core.md)**: the volume
+  mesher's isosurface stuffing beside Mmg: the tag, crease and determinism tests pass on both,
+  the browser build meshes the edge specs and the lobule as natively, the stuffing takes 1/11 to
+  1/10 of Mmg's time with about 3 times its tetrahedra, and its crease slivers are left to
+  phase 3.
 
 The [perfusion parameters](../parameters/m2-perfusion-mouse.md) of the mouse liver lobule, from
 the literature, are the parameters of these runs.

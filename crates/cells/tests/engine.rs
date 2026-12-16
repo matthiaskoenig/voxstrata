@@ -38,7 +38,7 @@ struct Scratch(PathBuf);
 impl Scratch {
     fn new(test: &str) -> Scratch {
         let dir =
-            std::env::temp_dir().join(format!("slidesim-cells-{test}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("voxstrata-cells-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Scratch(dir)
@@ -358,6 +358,7 @@ fn study_start_checks() {
         (
             CellsSpec {
                 volumes: VolumeLink {
+                    voxel: None,
                     blood: "Vb".into(),
                     cells: "Vli".into(),
                     bile: None,
@@ -369,6 +370,7 @@ fn study_start_checks() {
         (
             CellsSpec {
                 volumes: VolumeLink {
+                    voxel: None,
                     blood: "Vext".into(),
                     cells: "k".into(),
                     bile: None,
@@ -470,6 +472,7 @@ fn engine_cells_match_stepper() {
                 Arc::clone(&description),
                 settings.clone(),
                 changes,
+                None,
             )
             .unwrap()
         })

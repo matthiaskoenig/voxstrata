@@ -6,11 +6,11 @@ mod common;
 
 use common::box_with_bead_faces;
 use common::transport::{on_one_thread, set_10_flow_at};
-use contracts::Precision;
+use contracts::{PERFUSION_RTOL, Precision};
 use voxel::partition::passes::{Crossings, PassCount, count_crossings};
 use voxel::partition::{ALIGN, Axis, Partition, layer_weights};
 use voxel::perfusion::{self, PerfusionSolution};
-use voxel::transport::{TransportPlan, Upwind};
+use voxel::transport::{PhasePlan, Upwind};
 use voxel::{PerfusionProblem, VoxelError};
 
 /// The grid of set 10 at 400 um.
@@ -133,10 +133,10 @@ fn one_part_takes_one_pass() {
 }
 
 /// The crossings of `partition` by the test's own count over the upwind graph of `plan` in its
-/// order ([`TransportPlan::upwind_flows`]): the rule of [`count_crossings`].
+/// order ([`PhasePlan::upwind_flows`]): the rule of [`count_crossings`].
 fn crossings_of_plan(
     problem: &PerfusionProblem,
-    plan: &TransportPlan,
+    plan: &PhasePlan,
     partition: &Partition,
 ) -> Crossings {
     let tissue_cells = plan.tissue_cells();
@@ -192,8 +192,7 @@ fn crossings_of_plan(
 fn the_crossings_follow_the_plans_upwind_graph() {
     for mode in ["trees", "beads"] {
         let (problem, flow, field) = set_10_flow_at(mode, 1000.0);
-        let options = Default::default();
-        let plan = on_one_thread(|| TransportPlan::new(&problem, &flow, &field, &options)).unwrap();
+        let plan = on_one_thread(|| PhasePlan::new(&problem, &flow, field.advection)).unwrap();
         let weights = on_one_thread(|| layer_weights(&problem, Axis::X));
         let partition = Partition::new(problem.grid.dims, Axis::X, 3, 2, &weights).unwrap();
         let counted = on_one_thread(|| count_crossings(&problem, &flow, &partition)).unwrap();
@@ -221,7 +220,7 @@ fn flow_along_x() -> (PerfusionProblem, PerfusionSolution) {
     problem.face_g[1].fill(0.0);
     problem.face_g[2].fill(0.0);
     let device = voxel::Device::Cpu { threads: 1 };
-    let flow = perfusion::solve(&problem, &device, Precision::Double, 1e-10).unwrap();
+    let flow = perfusion::solve(&problem, &device, Precision::Double, PERFUSION_RTOL).unwrap();
     (problem, flow)
 }
 

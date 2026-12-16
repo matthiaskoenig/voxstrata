@@ -1,4 +1,4 @@
-//! A 3D lobule in the browser build: `slidesim.wasm` in wasmtime ([`slidesim_host::run`]) meshes
+//! A 3D lobule in the browser build: `voxstrata.wasm` in wasmtime ([`voxstrata_host::run`]) meshes
 //! and runs a 3D scene as the native build does. The artifacts are those of
 //! `scripts/wasm/build.sh`, as for `agreement.rs`.
 
@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use common::{Artifacts, read_json, root};
 use serde_json::{Value, json};
-use slidesim_host::{Outputs, PAGE, mmg_memory_limit};
+use voxstrata_host::{Outputs, PAGE, mmg_memory_limit};
 use zarrs::array::Array;
 use zarrs::filesystem::FilesystemStore;
 use zarrs::group::Group;
@@ -140,7 +140,7 @@ fn lobule_3d_runs_in_the_browser_build() {
         "mesh": read_json(&dir.join("mesh/mesh.json")),
     });
     let wasm = a.run_wasm(&inputs, None).unwrap();
-    assert_eq!(wasm.stdout, "", "slidesim.wasm prints nothing");
+    assert_eq!(wasm.stdout, "", "voxstrata.wasm prints nothing");
     for key in [
         "version",
         "dimension",
@@ -152,6 +152,8 @@ fn lobule_3d_runs_in_the_browser_build() {
         assert_eq!(wasm.meta[key], native.meta[key], "meta.{key}");
     }
     assert_eq!(wasm.meta["dimension"], json!(3));
+    // The mesh of the inputs was made outside the run.
+    assert_eq!(wasm.summary["mesh"], json!({"mesher": "external"}));
     assert_eq!(wasm.meta["complete"], json!(true));
     assert_eq!(wasm.mesh.dimension, 3);
     let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
@@ -179,6 +181,10 @@ fn lobule_3d_runs_in_the_browser_build() {
         own.create_seconds
     );
     assert_eq!(own.quality, read_json(&dir.join("mesh/quality.json")));
+    // Mmg made it, in the summary and in the quality: the scene names no mesher, and the browser
+    // build has no environment to name one.
+    assert_eq!(own.summary["mesh"], json!({"mesher": "mmg"}));
+    assert_eq!(own.quality["mesher"], json!("mmg"));
     assert!(
         own.log.contains("mesh: "),
         "the quality line is logged: {}",
@@ -199,10 +205,10 @@ fn lobule_3d_runs_in_the_browser_build() {
 }
 
 /// The study of the live demo (`demoStudy` of `viewer/src/live/study.ts`): its
-/// `viewer/src/live/demo.study.json`, which the page runs, to `end` (s) with the outputs
+/// `testdata/studies/live/demo.study.json`, which the page runs, to `end` (s) with the outputs
 /// `outputs`.
 fn demo_study(end: f64, outputs: &[f64]) -> Value {
-    let mut study = read_json(&root().join("viewer/src/live/demo.study.json"));
+    let mut study = read_json(&root().join("testdata/studies/live/demo.study.json"));
     study["time"]["end"] = json!(end);
     study["time"]["outputs"] = json!(outputs);
     study
@@ -289,7 +295,7 @@ fn mmg_allows_itself_the_address_space() {
 /// Under a cap of 3 GiB, part A's slab (150 um, 63,974 tetrahedra) with the demo's study fails
 /// with an error naming the cap and the failed allocation in setup, whether Rust or libCEED
 /// reaches the limit first, rather than hanging. Under a cap of 160 MiB the mesher
-/// fails first, in Mmg's own allocation (C's calloc, which Mmg reports as an error of slidesim):
+/// fails first, in Mmg's own allocation (C's calloc, which Mmg reports as an error of voxstrata):
 /// named as well, and quickly (the mesh's first steps).
 #[test]
 fn slab_past_the_cap_names_it() {
@@ -323,4 +329,216 @@ fn slab_past_the_cap_names_it() {
         "{e}"
     );
     assert!(e.contains("cannot mesh the lobules: Mmg failed"), "{e}");
+}
+
+/// The 3D lobules of `scene` natively (as the native `voxstrata` places them), or the error with
+/// which `lobules::Lobules3d` refuses them.
+fn native_lobules(scene: &Value, path: &Path) -> Result<lobules::Lobules3d, lobules::LobuleError> {
+    let scene = contracts::Scene::from_value(scene.clone(), path).unwrap();
+    let contracts::MeshSource::Lobules(spec) = &scene.mesh else {
+        panic!("not a lobule scene")
+    };
+    lobules::Lobules3d::new(spec)
+}
+
+/// The control points of the vessel axes of `lobules`, in the JSON of `voxstrata_mesh_probe`'s
+/// `axes`; `null` for lobules refused.
+fn axes_of(lobules: &Result<lobules::Lobules3d, lobules::LobuleError>) -> Value {
+    let Ok(lobules) = lobules else {
+        return Value::Null;
+    };
+    let points = |curves: &[lobules::Curve]| -> Vec<Vec<[f64; 3]>> {
+        curves.iter().map(|c| c.points().to_vec()).collect()
+    };
+    json!({
+        "centrals": points(lobules.centrals()),
+        "portals": points(lobules.portals()),
+    })
+}
+
+/// The bits of every number of `value`, in order (the members of an object by their keys, which
+/// a reader may keep in the order of the text): two JSON values of the same bits.
+fn number_bits(value: &Value, bits: &mut Vec<u64>) {
+    match value {
+        Value::Number(n) => bits.push(n.as_f64().unwrap().to_bits()),
+        Value::Array(items) => items.iter().for_each(|v| number_bits(v, bits)),
+        Value::Object(map) => {
+            let mut members: Vec<(&String, &Value)> = map.iter().collect();
+            members.sort_unstable_by_key(|(key, _)| *key);
+            members.into_iter().for_each(|(_, v)| number_bits(v, bits));
+        }
+        _ => {}
+    }
+}
+
+fn bits_of(value: &Value) -> Vec<u64> {
+    let mut bits = Vec::new();
+    number_bits(value, &mut bits);
+    bits
+}
+
+/// The largest difference of the numbers of two values of the same shape (um for the axes).
+fn largest_difference(a: &Value, b: &Value) -> f64 {
+    let (a, b) = (bits_of(a), bits_of(b));
+    assert_eq!(a.len(), b.len(), "the same number of control points");
+    (a.iter().zip(&b))
+        .map(|(x, y)| (f64::from_bits(*x) - f64::from_bits(*y)).abs())
+        .fold(0.0, f64::max)
+}
+
+/// Our stuffing (`"mesher": "own"`) in the browser build (`voxstrata_mesh_probe` of
+/// `voxstrata-probe.wasm`) and natively (`voxstrata mesh`) on the heavy edge spec of
+/// `crates/mesher/tests/volume.rs` (rings 1, R 100 um, jitter 0.25, height 40 um, the largest
+/// radii of the 2D check: centre 13 um, corner 11 um, wall 8 um, interior 16 um) for the seeds
+/// 0 to 4, whose seed 1 Mmg cannot mesh with wasi-libc's `sin` and `cos`, and on the lobule of
+/// the 3D studies (`lobule.scene.json`, rings 0, jitter 0.1). The browser build meshes each as
+/// the native build does, or refuses it with the native error.
+///
+/// The stuffing calls no transcendental function of the platform, so where the vessels lie at
+/// the same place in both builds the mesh is the native one bit for bit: its vertices, its
+/// tetrahedra, its faces and tags, and its quality. The jitter of the vessels still takes the
+/// platform's `sin` and `cos` (glibc natively, wasi-libc in the browser) until phase 5 of our
+/// own mesher, so the control points of a jittered spec may differ in their last bits between
+/// the builds: they are compared first, and the meshes bit for bit only where the control points
+/// are the same; elsewhere both builds must still mesh (or refuse) alike. The scenes whose control
+/// points agree today (the seeds 0 and 2 and the lobule) must stay so, so that the bitwise gate
+/// cannot shrink unnoticed. A refusal is one of the checks of the lobules (two vessels too close,
+/// a vessel at the border, a bend too tight), by the native `Lobules3d` and with its message in
+/// both builds' errors; any other error, in either build, fails.
+#[test]
+fn stuffing_meshes_the_edge_specs_in_wasm() {
+    let _slabs = one_slab_at_a_time();
+    let a = Artifacts::load();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("stuffing_meshes_the_edge_specs_in_wasm");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let edge = |seed: u64| {
+        json!({
+            "version": "scene/1",
+            "dimension": 3,
+            "units": {"length": "um"},
+            "mesh": {
+                "format": "lobules",
+                "lobule_radius_um": 100.0,
+                "rings": 1,
+                "jitter": 0.25,
+                "seed": seed,
+                "centre": {"radius_um": 13.0, "tag": "centre"},
+                "corner": {"radius_um": 11.0, "tag": "corner"},
+                "outer_tag": "outer",
+                "area_tag": "area",
+                "size": {"wall_um": 8.0, "interior_um": 16.0},
+                "zonation": {"map": "zonation"},
+                "axial": {"height_um": 40.0, "spacing_um": 300.0},
+                "mesher": "own"
+            }
+        })
+    };
+    let mut lobule = read_json(&lobules3d().join("lobule.scene.json"));
+    lobule["mesh"]["mesher"] = json!("own");
+    let scenes: Vec<(String, Value)> = (0..=4)
+        .map(|seed| (format!("edge seed {seed}"), edge(seed)))
+        .chain([("lobule".to_string(), lobule)])
+        .collect();
+
+    let mut bitwise = Vec::new();
+    for (name, scene) in &scenes {
+        let path = dir.join(format!("{}.scene.json", name.replace(' ', "_")));
+        std::fs::write(&path, scene.to_string()).unwrap();
+        let out = dir.join(name.replace(' ', "_"));
+        let native = a.native_output(&[Path::new("mesh"), &path, Path::new("--out"), &out]);
+        let wasm = a.mesh_wasm(scene).unwrap();
+        let lobules = native_lobules(scene, &path);
+        let axes = axes_of(&lobules);
+        assert_eq!(wasm["axes"].is_null(), axes.is_null(), "{name}: axes");
+        let same_axes = bits_of(&wasm["axes"]) == bits_of(&axes);
+        if !native.status.success() {
+            // A refusal, by the checks of the lobules, with the native error.
+            let stderr = String::from_utf8_lossy(&native.stderr);
+            let error = wasm["error"].as_str().unwrap_or_else(|| {
+                panic!("{name}: the browser build meshes what the native refuses: {stderr}")
+            });
+            assert!(
+                stderr.contains(&format!("error: {error}")),
+                "{name}: {error} against {stderr}"
+            );
+            let refusal = match &lobules {
+                Err(
+                    e @ (lobules::LobuleError::VesselsTooClose { .. }
+                    | lobules::LobuleError::VesselReachesBorder { .. }
+                    | lobules::LobuleError::VesselBendsTooTightly { .. }),
+                ) => e.to_string(),
+                other => panic!(
+                    "{name}: both builds fail, not by a check of the lobules: {error} (the native \
+                     lobules' error: {:?})",
+                    other.as_ref().err()
+                ),
+            };
+            assert!(
+                error.contains(&refusal),
+                "{name}: {error} against {refusal}"
+            );
+            eprintln!("{name}: refused by both: {error}");
+            continue;
+        }
+        assert!(
+            wasm["error"].is_null(),
+            "{name}: the browser build refuses what the native meshes: {}",
+            wasm["error"]
+        );
+        let mesh = read_json(&out.join("mesh.json"));
+        let quality = read_json(&out.join("quality.json"));
+        assert_eq!(
+            wasm["quality"]["mesher"],
+            json!("voxstrata-stuffing"),
+            "{name}"
+        );
+        assert_eq!(quality["mesher"], json!("voxstrata-stuffing"), "{name}");
+        let count = |m: &Value, key: &str| m[key].as_array().unwrap().len();
+        eprintln!(
+            "{name}: {} vertices, {} tetrahedra natively, {} and {} in wasm; axes {}",
+            count(&mesh, "vertices"),
+            count(&mesh, "tetrahedra"),
+            count(&wasm["mesh"], "vertices"),
+            count(&wasm["mesh"], "tetrahedra"),
+            if same_axes {
+                "the same bit for bit".to_string()
+            } else {
+                format!(
+                    "apart by up to {:e} um",
+                    largest_difference(&wasm["axes"], &axes)
+                )
+            }
+        );
+        if same_axes {
+            assert_eq!(
+                bits_of(&wasm["mesh"]["vertices"]),
+                bits_of(&mesh["vertices"]),
+                "{name}: vertices"
+            );
+            assert_eq!(
+                wasm["mesh"]["tetrahedra"], mesh["tetrahedra"],
+                "{name}: tetrahedra"
+            );
+            assert_eq!(wasm["mesh"], mesh, "{name}: the faces and tags");
+            assert_eq!(
+                bits_of(&wasm["quality"]),
+                bits_of(&quality),
+                "{name}: quality"
+            );
+            assert_eq!(wasm["quality"], quality, "{name}: quality");
+            bitwise.push(name.as_str());
+        }
+    }
+    eprintln!(
+        "compared bit for bit: {bitwise:?} of {} scenes",
+        scenes.len()
+    );
+    for name in ["edge seed 0", "edge seed 2", "lobule"] {
+        assert!(
+            bitwise.contains(&name),
+            "{name}: its vessel axes differ between the builds, so its mesh was not compared \
+             bit for bit (compared: {bitwise:?})"
+        );
+    }
 }

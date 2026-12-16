@@ -138,10 +138,69 @@ pub fn brick_sum<A: Accumulator>(
     brick: u64,
     value: impl Fn(u64) -> Option<f64>,
 ) -> A {
+    let (mut total, mut sum) = (A::default(), A::default());
+    brick_shape(dims, brick, |step| match step {
+        Shape::At(global) => {
+            if let Some(x) = value(global) {
+                sum.add(x);
+            }
+        }
+        Shape::End => {
+            total.merge(sum);
+            sum = A::default();
+        }
+    });
+    total
+}
+
+/// The sums of brick `brick` of a grid of `dims` voxels of `sums.len()` values per voxel at once,
+/// each value's sum the bits of [`brick_sum`] of it: `add` adds the voxel's values (by its global
+/// index) to the running sums it is given, one per value, a voxel without values adding nothing.
+/// `sums` is set to the brick's sums; `running`, as long as `sums`, holds the running sums of a
+/// lane of the shape (a caller's scratch, so that no sum allocates).
+///
+/// # Panics
+///
+/// When `brick` is not a brick of the grid.
+pub fn brick_sums<A: Accumulator>(
+    dims: [usize; 3],
+    brick: u64,
+    sums: &mut [A],
+    running: &mut [A],
+    add: impl Fn(u64, &mut [A]),
+) {
+    assert_eq!(running.len(), sums.len(), "a running sum per value");
+    sums.fill(A::default());
+    running.fill(A::default());
+    brick_shape(dims, brick, |step| match step {
+        Shape::At(global) => add(global, running),
+        Shape::End => {
+            for (total, sum) in sums.iter_mut().zip(running.iter_mut()) {
+                total.merge(std::mem::take(sum));
+            }
+        }
+    });
+}
+
+/// A step of the shape of a brick's or a chunk's sum ([`brick_shape`], [`chunk_shape`]).
+enum Shape {
+    /// The next voxel (by its global index) or item of the lane.
+    At(u64),
+    /// The lane's end: its sum merged into the total.
+    End,
+}
+
+/// Calls `step` with the steps of the shape of the sum of brick `brick` of a grid of `dims`
+/// voxels: lane `j` of the [`LANES`] taking the voxels of the in-brick positions `j, j + 32, ..`
+/// ascending, those inside the grid alone, then ending ([`Shape::End`], also where it took no
+/// voxel); the lanes in their order.
+///
+/// # Panics
+///
+/// When `brick` is not a brick of the grid.
+fn brick_shape(dims: [usize; 3], brick: u64, mut step: impl FnMut(Shape)) {
     let at = brick_origin(dims, brick);
-    let mut total = A::default();
     for lane in 0..LANES {
-        let mut sum = A::default();
         for q in (lane..BRICK_VOXELS).step_by(LANES) {
             let ijk = [
                 at[0] + q % BRICK,
@@ -151,14 +210,11 @@ pub fn brick_sum<A: Accumulator>(
             if ijk[0] < dims[0] && ijk[1] < dims[1] && ijk[2] < dims[2] {
                 let global = ijk[0] as u64
                     + dims[0] as u64 * (ijk[1] as u64 + dims[1] as u64 * ijk[2] as u64);
-                if let Some(x) = value(global) {
-                    sum.add(x);
-                }
+                step(Shape::At(global));
             }
         }
-        total.merge(sum);
+        step(Shape::End);
     }
-    total
 }
 
 /// The global indices of the voxels of brick `brick` of a grid of `dims` voxels, those inside the
@@ -229,6 +285,41 @@ pub fn grid_sum<A: Accumulator>(dims: [usize; 3], value: impl Fn(u64) -> Option<
     tree_combine(&partials)
 }
 
+/// `N` sums over the voxels of a grid of `dims` voxels in one pass: each component the bits of
+/// [`grid_sum`] of [`Plain`] of that component of `value` (each brick's lanes and the fixed tree
+/// alike), `None` adding nothing to any.
+pub fn grid_sums<const N: usize>(
+    dims: [usize; 3],
+    value: impl Fn(u64) -> Option<[f64; N]> + Sync,
+) -> [f64; N] {
+    let [bx, by, bz] = bricks(dims);
+    let partials: Vec<[Plain; N]> = (0..(bx as u64 * by as u64 * bz as u64))
+        .into_par_iter()
+        .map(|brick| {
+            let (mut total, mut sum) = ([Plain::default(); N], [Plain::default(); N]);
+            brick_shape(dims, brick, |step| match step {
+                Shape::At(global) => {
+                    if let Some(x) = value(global) {
+                        for (s, x) in sum.iter_mut().zip(x) {
+                            s.add(x);
+                        }
+                    }
+                }
+                Shape::End => {
+                    for (t, s) in total.iter_mut().zip(&mut sum) {
+                        t.merge(std::mem::take(s));
+                    }
+                }
+            });
+            total
+        })
+        .collect();
+    std::array::from_fn(|k| {
+        let component: Vec<Plain> = partials.iter().map(|p| p[k]).collect();
+        tree_combine(&component).value()
+    })
+}
+
 /// The chunks of [`CHUNK`] items of a list of `len` items, the last one cut short.
 pub fn chunks(len: usize) -> usize {
     len.div_ceil(CHUNK)
@@ -242,18 +333,62 @@ pub fn chunks(len: usize) -> usize {
 ///
 /// When `chunk` is not a chunk of the list.
 pub fn chunk_sum<A: Accumulator>(len: usize, chunk: usize, value: impl Fn(usize) -> f64) -> A {
+    let (mut total, mut sum) = (A::default(), A::default());
+    chunk_shape(len, chunk, |step| match step {
+        Shape::At(i) => sum.add(value(i as usize)),
+        Shape::End => {
+            total.merge(sum);
+            sum = A::default();
+        }
+    });
+    total
+}
+
+/// The sums of chunk `chunk` of a list of `len` items of `sums.len()` values per item at once,
+/// each value's sum the bits of [`chunk_sum`] of it: `add` adds the item's values (by its index)
+/// to the running sums it is given, one per value. `sums` is set to the chunk's sums; `running`,
+/// as long as `sums`, holds the running sums of a lane of the shape (a caller's scratch).
+///
+/// # Panics
+///
+/// When `chunk` is not a chunk of the list.
+pub fn chunk_sums<A: Accumulator>(
+    len: usize,
+    chunk: usize,
+    sums: &mut [A],
+    running: &mut [A],
+    add: impl Fn(usize, &mut [A]),
+) {
+    assert_eq!(running.len(), sums.len(), "a running sum per value");
+    sums.fill(A::default());
+    running.fill(A::default());
+    chunk_shape(len, chunk, |step| match step {
+        Shape::At(i) => add(i as usize, running),
+        Shape::End => {
+            for (total, sum) in sums.iter_mut().zip(running.iter_mut()) {
+                total.merge(std::mem::take(sum));
+            }
+        }
+    });
+}
+
+/// Calls `step` with the steps of the shape of the sum of chunk `chunk` of a list of `len` items:
+/// lane `j` of the [`LANES`] taking the chunk's items `j, j + 32, ..` ascending (those in the
+/// list), then ending; the lanes in their order.
+///
+/// # Panics
+///
+/// When `chunk` is not a chunk of the list.
+fn chunk_shape(len: usize, chunk: usize, mut step: impl FnMut(Shape)) {
     assert!(chunk < chunks(len), "a chunk of the list");
     let first = chunk * CHUNK;
     let end = len.min(first + CHUNK);
-    let mut total = A::default();
     for lane in 0..LANES {
-        let mut sum = A::default();
         for i in (first + lane..end).step_by(LANES) {
-            sum.add(value(i));
+            step(Shape::At(i as u64));
         }
-        total.merge(sum);
+        step(Shape::End);
     }
-    total
 }
 
 /// The sum over a list of `len` items: every chunk's sum ([`chunk_sum`]) on the threads of the

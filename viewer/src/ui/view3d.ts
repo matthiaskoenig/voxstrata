@@ -1,9 +1,8 @@
-// The view of a 3D result and its state in the page's URL: `view=3d` (the 3D view; else the 2D
-// slice), `mode=cutaway|iso|volume` (the mode of the 3D view; another falls back to the cutaway,
-// said), the camera `cam=` (orbit.ts `formatOrbit`), `clip=on|off` and the side of the plane the
-// clip keeps, `side=below|above`. The plane of the clip is the slice's (`slice=`); the levels of
-// the iso mode, `iso=`, are iso.ts's. A value which is none of these is shown as the default,
-// with a note which says so.
+// The view of a 3D result and the state every panel shares in the page's URL: the camera
+// `cam=` (orbit.ts `formatOrbit`), `clip=on|off` and the side of the plane the clip keeps,
+// `side=below|above`. The plane of the clip is the slice's (`slice=`). Each panel's own view
+// (`view=`), 3D mode (`mode=`) and iso levels (`iso=`) are in panel-view.ts and iso.ts. A value
+// which is none of these is shown as the default, with a note which says so.
 import type { Mode3d } from '../gpu3d/renderer3d'
 import type { Vec3 } from '../gpu3d/orbit'
 import type { VesselHit } from '../gpu3d/tubes'
@@ -15,7 +14,10 @@ export type View = '2d' | '3d'
 /** The side of the plane the clip keeps. */
 export type Side = 'below' | 'above'
 
-/** The modes the 3D view has. */
+/**
+ * The modes the 3D view has, the default first: of a mesh, and of a voxel store (its cutaway the
+ * faces of the box the clip keeps of its grid).
+ */
 export const MODES_3D: readonly Mode3d[] = ['cutaway', 'iso', 'volume']
 
 /** A value of the URL as the view takes it, and what to say when it is not one it knows. */
@@ -23,25 +25,6 @@ export interface Parsed<T> {
   value: T
   /** Empty when the value is known or none. */
   note: string
-}
-
-/** The view of `view=`: `2d` or `3d`; else the 2D slice. */
-export function parseView(text: string | undefined): Parsed<View> {
-  if (text === '3d' || text === '2d') return { value: text, note: '' }
-  return {
-    value: '2d',
-    note: text ? `The view ${text} is not known: the 2D slice is shown.` : '',
-  }
-}
-
-/** The mode of `mode=`; another falls back to the cutaway. */
-export function parseMode(text: string | undefined): Parsed<Mode3d> {
-  const known = MODES_3D.find((m) => m === text)
-  if (known) return { value: known, note: '' }
-  return {
-    value: 'cutaway',
-    note: text ? `The 3D mode ${text} is not known: the cutaway is shown.` : '',
-  }
 }
 
 /** The clip of `clip=`: `on` or `off`; else on. */
@@ -81,6 +64,11 @@ export function keptBox(box: Box3, plane: SlicePlane, clip: boolean, side: Side)
     else min[a] = p
   }
   return { min, max }
+}
+
+/** The centre of box `b`. */
+export function boxCentre(b: Box3): Vec3 {
+  return [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2]
 }
 
 /**
@@ -134,6 +122,13 @@ export function keptPoints(
 export function scene3d(plane: SlicePlane, clip: boolean, side: Side): string {
   return clip ? `3d:${formatSlice(plane)}:${side}` : '3d:off'
 }
+
+/**
+ * A second click or tap within this (ms) and this near (CSS px) makes a double one in a 3D view,
+ * of a mesh or a voxel store: it fits the view and pins nothing.
+ */
+export const DOUBLE_MS = 300
+export const DOUBLE_SLOP = { mouse: 6, touch: 24 }
 
 /** A point of the surface read under the pointer, and how it was seen. */
 export interface Picked {

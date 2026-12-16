@@ -2,9 +2,9 @@
 //! each cell after every cell upwind of it, each wavefront's tissue cells in the Morton order of
 //! their voxels and then its nodes, and a flow against its pressures refused.
 
-use contracts::{Precision, VoxelOptions};
+use contracts::Precision;
 use voxel::perfusion::{self, PerfusionSolution};
-use voxel::transport::TransportPlan;
+use voxel::transport::PhasePlan;
 use voxel::{PerfusionProblem, VoxelError};
 
 mod common;
@@ -17,7 +17,7 @@ use common::transport::{ONE, field, on_one_thread, set_10_flow, tube};
 fn upwind_pairs(
     problem: &PerfusionProblem,
     flow: &PerfusionSolution,
-    plan: &TransportPlan,
+    plan: &PhasePlan,
 ) -> Vec<(usize, usize)> {
     let grid = &problem.grid;
     let [nx, ny, _] = grid.dims;
@@ -66,7 +66,7 @@ fn upwind_pairs(
 /// The key of each cell of `plan` of `problem` in the order of a wavefront: a tissue cell's the
 /// Morton key of its voxel (bit `b` of i, j and k at 3 b, 3 b + 1 and 3 b + 2, interleaved a bit
 /// at a time here), a node's `u64::MAX` and then its index.
-fn wavefront_keys(problem: &PerfusionProblem, plan: &TransportPlan) -> Vec<(u64, usize)> {
+fn wavefront_keys(problem: &PerfusionProblem, plan: &PhasePlan) -> Vec<(u64, usize)> {
     let mut keys = vec![(u64::MAX, 0); plan.cells()];
     for v in 0..problem.grid.len() {
         if let Some(c) = plan.cell_of_voxel(v) {
@@ -95,9 +95,7 @@ fn voxel_name(problem: &PerfusionProblem, v: usize) -> String {
 fn every_upwind_cell_lies_in_an_earlier_wavefront() {
     for mode in ["trees", "beads"] {
         let (problem, flow, field) = set_10_flow(mode);
-        let plan = on_one_thread(|| {
-            TransportPlan::new(&problem, &flow, &field, &VoxelOptions::default()).unwrap()
-        });
+        let plan = on_one_thread(|| PhasePlan::new(&problem, &flow, field.advection).unwrap());
         let order = plan.order();
         let pairs = upwind_pairs(&problem, &flow, &plan);
         let wells = problem.wells.wells().len();
@@ -156,8 +154,7 @@ fn every_upwind_cell_lies_in_an_earlier_wavefront() {
 #[test]
 fn a_flow_against_its_pressures_is_refused_naming_both_cells() {
     let (problem, mut flow, field) = set_10_flow("trees");
-    let options = VoxelOptions::default();
-    let plan = on_one_thread(|| TransportPlan::new(&problem, &flow, &field, &options)).unwrap();
+    let plan = on_one_thread(|| PhasePlan::new(&problem, &flow, field.advection)).unwrap();
     // The first tissue face between two cells that carries a flow: negated, it runs from the
     // voxel of the lower pressure to that of the higher.
     let grid = &problem.grid;
@@ -179,7 +176,7 @@ fn a_flow_against_its_pressures_is_refused_naming_both_cells() {
     assert!(flow.tissue_pa[low] < flow.tissue_pa[high]);
 
     // The plan builds its order and refuses the flow.
-    let error = on_one_thread(|| TransportPlan::new(&problem, &flow, &field, &options))
+    let error = on_one_thread(|| PhasePlan::new(&problem, &flow, field.advection))
         .expect_err("a flow against its pressures");
     let message = error.to_string();
     eprintln!("{message}");
@@ -208,9 +205,7 @@ fn a_flow_against_its_pressures_is_refused_naming_both_cells() {
 fn a_field_without_advection_is_one_wavefront() {
     let (problem, flow, mut field) = set_10_flow("trees");
     field.advection = false;
-    let plan = on_one_thread(|| {
-        TransportPlan::new(&problem, &flow, &field, &VoxelOptions::default()).unwrap()
-    });
+    let plan = on_one_thread(|| PhasePlan::new(&problem, &flow, field.advection).unwrap());
     let order = plan.order();
     assert_eq!(order.depth(), 1);
     assert_eq!(order.largest_wavefront(), plan.cells());
@@ -226,9 +221,7 @@ fn the_nodes_of_a_tube_follow_the_flow() {
     let problem = tube(30.0, 1000.0);
     let flow = perfusion::solve(&problem, &ONE, Precision::Double, 1e-12).unwrap();
     let field = field(0.0, true, &["A_root"], 1.0);
-    let plan = on_one_thread(|| {
-        TransportPlan::new(&problem, &flow, &field, &VoxelOptions::default()).unwrap()
-    });
+    let plan = on_one_thread(|| PhasePlan::new(&problem, &flow, field.advection).unwrap());
     let order = plan.order();
     assert_eq!(plan.tissue_cells(), 0, "a tube without tissue");
     // The nodes from the inlet (at x = 100 um) to the outlet (at x = 4100 um).

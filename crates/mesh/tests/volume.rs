@@ -5,8 +5,8 @@
 use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 
-use contracts::{LengthUnit, MeshSource, SCENE_VERSION, Scene, Units};
-use mesh::{Mesh, Tag};
+use contracts::{LengthUnit, MeshSource, MesherKind, MesherUsed, SCENE_VERSION, Scene, Units};
+use mesh::{MESHER_ENV, Mesh, MeshError, Tag, mesher_of_env};
 use mesher::{GeneratedMesh, MeshQuality};
 use petsc::{Dm, Petsc};
 
@@ -56,6 +56,62 @@ fn parallel_on_2_processes() {
     test_support::parallel(2, &PARALLEL_TESTS);
 }
 
+/// The values of `VOXSTRATA_MESHER`: `own` and `mmg` name our stuffing and Mmg, its absence
+/// none; another value is refused naming the variable and the two values it takes. This crate
+/// reads no environment: `voxstrata` reads the variable and passes the mesher down.
+#[test]
+fn environment_values_name_a_mesher_or_are_refused() {
+    assert_eq!(MESHER_ENV, "VOXSTRATA_MESHER");
+    assert_eq!(mesher_of_env(None).unwrap(), None);
+    assert_eq!(mesher_of_env(Some("own")).unwrap(), Some(MesherKind::Own));
+    assert_eq!(mesher_of_env(Some("mmg")).unwrap(), Some(MesherKind::Mmg));
+    for bad in ["", "Own", "stuffing", "gmsh"] {
+        let e = mesher_of_env(Some(bad)).unwrap_err();
+        assert!(matches!(e, MeshError::Mesher { .. }), "{e:?}");
+        let e = e.to_string();
+        assert!(
+            e.contains(&format!("VOXSTRATA_MESHER={bad:?}"))
+                && e.contains("own")
+                && e.contains("mmg"),
+            "{e}"
+        );
+    }
+}
+
+/// The mesher given to `mesh_serial` goes over the scene's: the tiny 3D lobule which names our
+/// stuffing is meshed by it, and by Mmg where Mmg is given; one which names none by Mmg, and by
+/// the stuffing where that is given. Each records the mesher which ran.
+#[test]
+fn the_given_mesher_goes_over_the_scene() {
+    let p = Petsc::init(&[]).unwrap();
+    let mut scene = Scene::load(testdata("studies/lobules3d/tiny.scene.json")).unwrap();
+    for (in_scene, given, ran) in [
+        (Some(MesherKind::Own), None, MesherUsed::VoxstrataStuffing),
+        (
+            Some(MesherKind::Own),
+            Some(MesherKind::Mmg),
+            MesherUsed::Mmg,
+        ),
+        (None, None, MesherUsed::Mmg),
+        (None, Some(MesherKind::Own), MesherUsed::VoxstrataStuffing),
+    ] {
+        let MeshSource::Lobules(spec) = &mut scene.mesh else {
+            panic!("not lobules")
+        };
+        spec.mesher = in_scene;
+        let mut lines = Vec::new();
+        let (_, _, mesher) =
+            mesh::mesh_serial(&p, &scene, given, &mut |line| lines.push(line.to_string())).unwrap();
+        assert_eq!(mesher, ran, "{in_scene:?} {given:?}");
+        // The steps of the mesher which ran.
+        let first = match ran {
+            MesherUsed::Mmg => "meshing: background box: ",
+            _ => "meshing: lattice: ",
+        };
+        assert!(lines[0].starts_with(first), "{lines:?}");
+    }
+}
+
 /// The small 3D lobule scene meshed on process 0 into tetrahedra and distributed: its volume and
 /// face tags, 8 times the coarse cells after one refinement, the volume of the prism of the
 /// hexagon without its tubes, and the labels on the refined mesh (the 3D twin of
@@ -65,7 +121,7 @@ fn parallel_on_2_processes() {
 fn lobule_3d_scene_loads() {
     let p = Petsc::init(&[]).unwrap();
     let scene = Scene::load(testdata("studies/lobules3d/small.scene.json")).unwrap();
-    let mesh = Mesh::load(&p, &scene, 1, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(&p, &scene, 1, None, &mut |_| {}).unwrap();
     assert_eq!(
         mesh.tags(),
         [
@@ -78,6 +134,9 @@ fn lobule_3d_scene_loads() {
     assert_eq!(mesh.finest().dimension().unwrap(), 3);
     let coarse = global_cells(&mesh.levels()[0]);
     assert_eq!(global_cells(mesh.finest()), 8 * coarse);
+    // The scene names no mesher and none is given, so Mmg made it; every process records the
+    // one process 0 ran.
+    assert_eq!(mesh.mesher(), MesherUsed::Mmg);
     let exact = 20.0 * (1.5 * 3f64.sqrt() * 100f64.powi(2) - PI * 15f64.powi(2) - 2.0 * PI * 144.0);
     let v = volume(mesh.finest());
     assert!(
@@ -265,10 +324,13 @@ fn gmsh_3d_is_kept() {
         maps: Vec::new(),
         slide: None,
     };
-    let mesh = Mesh::load(&p, &scene, 0, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(&p, &scene, 0, None, &mut |_| {}).unwrap();
     assert_eq!(mesh.tags(), [tag("domain", 3)]);
     assert!(mesh.generated().is_none());
-    let (generated, quality) = mesh::mesh_serial(&p, &scene, &mut |_| {}).unwrap();
+    let (generated, quality, mesher) = mesh::mesh_serial(&p, &scene, None, &mut |_| {}).unwrap();
+    // A gmsh file is read: no mesher made it.
+    assert_eq!(mesher, MesherUsed::External);
+    assert_eq!(mesh.mesher(), MesherUsed::External);
     let (GeneratedMesh::Tetrahedra(tet), MeshQuality::Tetrahedra(quality)) = (generated, quality)
     else {
         panic!("a 3D gmsh mesh read as 2D");
@@ -282,7 +344,7 @@ fn gmsh_3d_is_kept() {
     // A 2D scene of the 3D file: the dimension is the error.
     let mut flat = scene.clone();
     flat.dimension = 2;
-    let e = mesh::mesh_serial(&p, &flat, &mut |_| {}).unwrap_err();
+    let e = mesh::mesh_serial(&p, &flat, None, &mut |_| {}).unwrap_err();
     assert!(
         e.to_string()
             .contains("has dimension 3, but the scene has dimension 2"),

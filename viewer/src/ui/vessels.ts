@@ -2,10 +2,20 @@
 // the result's; `none`: none), `vop=0.5` the vessels' opacity (absent: 1, opaque), `wtrees=1`
 // the whole trees (absent: cut by the mesh's box). A value the view does not take is shown as
 // the default, with a note which says so (view3d.ts `Parsed`): a tree the result has not is left
-// out (all of them shown when it names none the result has).
+// out (all of them shown when it names none the result has). The panels each draw their vessels
+// in a style and a colour of their own (panel-view.ts `usePanelSettings`):
+// `vstyle=tubes;off;lines` (`tubes`, `lines`, or `off` for a panel without vessels),
+// `vcolour=lumen;tree` (by the lumen concentration of the panel's field, or by tree), one value
+// for every panel or one per panel in their order, an empty entry the default.
 import { computed, type WritableComputedRef } from 'vue'
 import type { Parsed } from './view3d'
-import { opacityParam, useViewParam, type ViewParam } from './view-param'
+import {
+  enumParam,
+  opacityParam,
+  useViewParam,
+  type PanelParam,
+  type ViewParam,
+} from './view-param'
 
 /** The word of `trees=` for no tree shown (empty is all of them). */
 export const NO_TREES = 'none'
@@ -56,8 +66,37 @@ export function formatWholeTrees(on: boolean): string {
 
 const WHOLE_TREES: ViewParam<boolean> = { parse: parseWholeTrees, format: formatWholeTrees }
 
+/** How a panel draws its vessels: as tubes of their radii, as lines, or not at all. */
+export type VesselStyle = 'tubes' | 'lines' | 'off'
+/** What a voxel panel's vessels are coloured by: the lumen concentration of its field, or tree. */
+export type VesselColour = 'lumen' | 'tree'
+
+/** Every style vessels are drawn in; a store offers those it draws (ResultViewer.vue). */
+export const VESSEL_STYLES: readonly VesselStyle[] = ['tubes', 'lines', 'off']
+
+/**
+ * The style of a panel's vessels of `vstyle=`, among the `styles` the store draws them in (a
+ * mesh's tubes or none, a voxel store's lines besides): tubes where none is given, `off` for
+ * none. A style the store does not draw (`lines` of a mesh, kept from the store before or typed)
+ * is tubes, said, and the URL then holds what is shown. A store which draws no vessels offers
+ * none and ignores the parameter: every style is read, as none of them is drawn.
+ */
+export function vesselStyleParam(styles: readonly VesselStyle[]): PanelParam<VesselStyle> {
+  return enumParam<VesselStyle>({
+    values: styles.length > 0 ? styles : VESSEL_STYLES,
+    fallback: 'tubes',
+    what: "A panel's vessel style",
+  })
+}
+/** The colour of a voxel panel's vessels of `vcolour=`: their lumen where none is given. */
+export const VESSEL_COLOUR: PanelParam<VesselColour> = enumParam<VesselColour>({
+  values: ['lumen', 'tree'],
+  fallback: 'lumen',
+  what: "A panel's vessel colour",
+})
+
 /** The parameters of the address of the vessels. */
-export type VesselParam = 'trees' | 'vop' | 'wtrees'
+export type VesselParam = 'trees' | 'vop' | 'wtrees' | 'vstyle' | 'vcolour'
 
 /** What the vessels' controls and canvases share: the trees shown and their opacity. */
 export interface VesselView {
@@ -83,7 +122,7 @@ export function vesselView(
   report: (name: VesselParam, text: string) => void,
   note: (name: VesselParam, note: string) => void,
 ): VesselView {
-  const bind = <T>(name: VesselParam, param: ViewParam<T>) =>
+  const bind = <T>(name: 'trees' | 'vop' | 'wtrees', param: ViewParam<T>) =>
     useViewParam(
       param,
       () => (trees.length > 0 ? given()[name] : undefined),

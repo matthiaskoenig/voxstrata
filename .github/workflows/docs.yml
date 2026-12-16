@@ -4,8 +4,6 @@ on:
   push:
     # feature branches are built through their pull request
     branches: [main]
-    # a release: the job release puts the browser bundle of the lobule on it
-    tags: ["v*"]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -21,8 +19,8 @@ concurrency:
 
 jobs:
   bundle:
-    # The browser build of the lobule demo (scripts/wasm/build.sh --browser, then bundle.sh):
-    # slidesim.wasm against the wasi dependencies, which the job wasm of ci.yml caches under the
+    # The browser build of the lobule and HCC demos (build.sh --browser, then bundle.sh):
+    # voxstrata.wasm against the wasi dependencies, which wasm.yml caches under the
     # same key (built here on a miss), sbmlsim-core's modules and the viewer's build. Nothing of
     # it is committed.
     name: bundle
@@ -33,7 +31,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install system packages
-        run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y pkg-config python3 cmake m4
+        run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y pkg-config python3 cmake
       - name: Install Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - uses: actions/setup-node@v5
@@ -51,7 +49,7 @@ jobs:
           rm "$archive"
           echo "WASI_SDK_PATH=$WASI_SDK_PATH" >> "$GITHUB_ENV"
       - name: Dependencies cache keys
-        # As the job wasm of ci.yml computes them.
+        # As wasm.yml computes them.
         id: deps-key
         run: |
           versions="$(grep -v '^SBMLSIM_CORE_' deps/versions.env | sha256sum | cut -c1-16)"
@@ -74,73 +72,30 @@ jobs:
           key: ${{ steps.deps-key.outputs.sbmlsim-js }}
       - name: Build
         run: scripts/wasm/build.sh --browser
-      - name: Bundle the lobule demo
+      - name: Bundle the browser demos
         # the page is the viewer in live mode: bundle.sh builds the viewer beside the modules
         run: |
           npm ci --prefix viewer
           scripts/wasm/bundle.sh bundle
       - uses: actions/upload-artifact@v6
         with:
-          name: lobule-demo
+          name: browser-demos
           # the page's folder: the site's build puts docs/viewer/page.js and page.css in place
-          path: bundle/demo/lobule
+          path: bundle/demo
           retention-days: 7
 
-  release:
-    # The browser bundle of the lobule demo, on the release of the tag.
-    #
-    # Other projects draw the lobule with the viewer of this one: they hold `<slidesim-viewer>`
-    # and the wasm behind it, and they cannot build either, because that needs a Rust
-    # toolchain, wasi-sdk and the native dependencies of this repository. So the bundle the job
-    # bundle already builds travels with a release, as one archive: the viewer and the wasm are
-    # built together and a mixture of two builds is not a thing that runs.
-    #
-    # One archive rather than several, and a sha256 beside it, because what takes it checks the
-    # archive against that sum before unpacking anything.
-    name: release
-    needs: bundle
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: write  # put the archive on the release of the tag
-    steps:
-      - uses: actions/download-artifact@v6
-        with:
-          name: lobule-demo
-          path: lobule
-      - name: Pack the bundle
-        # Under `slidesim/`, which is the folder the application unpacks it into: what takes it
-        # runs one `tar -x` into its public folder and moves nothing afterwards.
-        run: |
-          mkdir -p pack/slidesim
-          cp -R lobule/. pack/slidesim/
-          archive="slidesim-lobule-${{ github.ref_name }}.tar.gz"
-          tar -czf "$archive" -C pack slidesim
-          sha256sum "$archive" > "$archive.sha256"
-          ls -l "$archive" "$archive.sha256"
-      - name: Say what is in it
-        # The files another project asks for by name. A bundle which lost one of them is a
-        # release which installs and then draws nothing, so it is listed here where a release
-        # can be read rather than discovered at a table.
-        run: tar -tzf "slidesim-lobule-${{ github.ref_name }}.tar.gz" | sort | head -40
-      - name: Put it on the release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3  # v3.0.4
-        with:
-          files: |
-            slidesim-lobule-${{ github.ref_name }}.tar.gz
-            slidesim-lobule-${{ github.ref_name }}.tar.gz.sha256
-
   example:
-    # The viewer's pages (docs/viewer/app, docs/viewer/app3d and docs/viewer/vessels) with their
-    # examples: the native slidesim, built against the native dependencies of the Open MPI leg of
-    # the job check of ci.yml from the same cache (built here on a miss), runs
-    # testdata/studies/lobules/viewer_example.study.json (the default lobule, 30 min, an output
-    # every minute) and testdata/studies/lobules3d/viewer_example.study.json (a 3D lobule of
-    # 130,505 tetrahedra, 30 min, an output every 2 min); the store of the vessel tree example
-    # is downloaded (too long a run for the runner); and scripts/viewer/bundle.sh puts each
-    # store beside its page with the viewer's build, and the pages' shared colour scheme and
-    # styles beside them, into the viewer's folder of the site. Nothing of it is committed.
+    # The viewer's pages (docs/viewer/app, docs/viewer/app3d, docs/viewer/vessels and
+    # docs/viewer/voxel) with their examples: the native voxstrata, built against the native
+    # dependencies of the Open MPI leg of the job check of rust.yml from the same cache (built
+    # here on a miss), runs testdata/studies/lobules/viewer_example.study.json (the default
+    # lobule, 30 min, an output every minute) and
+    # testdata/studies/lobules3d/viewer_example.study.json (a 3D lobule of 130,505 tetrahedra,
+    # 30 min, an output every 2 min) and the voxel engine's bile study at 1000 um; the store of
+    # the vessel tree example is downloaded (too long a run for the runner); and
+    # scripts/viewer/bundle.sh puts each store beside its page with the viewer's build, and the
+    # pages' shared colour scheme and styles beside them, into the viewer's folder of the site.
+    # Nothing of it is committed.
     name: example
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -155,7 +110,7 @@ jobs:
       - name: Install system packages
         run: |
           # shellcheck disable=SC2086 # MPI_PACKAGES is a list of packages, one word each
-          sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y $MPI_PACKAGES pkg-config python3 cmake m4
+          sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y $MPI_PACKAGES pkg-config python3 cmake
       - name: Install Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - uses: actions/setup-node@v5
@@ -174,7 +129,7 @@ jobs:
           rm "$archive"
           echo "WASI_SDK_PATH=$WASI_SDK_PATH" >> "$GITHUB_ENV"
       - name: Native dependencies cache key
-        # As the job check of ci.yml computes it on this image.
+        # As the job check of rust.yml computes it on this image.
         id: deps-key
         run: |
           . /etc/os-release
@@ -192,7 +147,7 @@ jobs:
         if: steps.deps-cache.outputs.cache-hit != 'true'
         run: scripts/deps/build-native.sh ${{ env.DEPS_MODE }}
       - name: Save native dependencies
-        # As the job check of ci.yml does, which may have saved them under the same key meanwhile.
+        # As the job check of rust.yml does, which may have saved them under the same key meanwhile.
         if: steps.deps-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
@@ -200,21 +155,21 @@ jobs:
           key: ${{ steps.deps-key.outputs.key }}
       - name: Cache the Cargo registry and target directory
         # The release build's dependencies, saved by main only, as in ci.yml.
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ steps.deps-key.outputs.key }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build slidesim
+      - name: Build voxstrata
         run: |
           . deps/install/native-check/env.sh
-          cargo build --release --locked -p slidesim
+          cargo build --release --locked -p voxstrata
       - name: Run the example
         # Open MPI's hwloc without its GL probe (the X server), as in ci.yml.
         env:
           HWLOC_COMPONENTS: -gl
         run: |
           . deps/install/native-check/env.sh
-          target/release/slidesim run testdata/studies/lobules/viewer_example.study.json --out "$RUNNER_TEMP/example"
+          target/release/voxstrata run testdata/studies/lobules/viewer_example.study.json --out "$RUNNER_TEMP/example"
       - name: Run the 3D example
         # On 2 processes of 2 threads, the 4 CPUs of the runner: on 1 process the transport's
         # solves are LU factorizations of the whole mesh, several times slower than the algebraic
@@ -225,18 +180,18 @@ jobs:
           HWLOC_COMPONENTS: -gl
         run: |
           . deps/install/native-check/env.sh
-          mpiexec -n 2 --bind-to none target/release/slidesim run \
+          mpiexec -n 2 --bind-to none target/release/voxstrata run \
             testdata/studies/lobules3d/viewer_example.study.json \
             --out "$RUNNER_TEMP/example3d" --threads 2
       - name: Fetch the vessel tree example
         # The store of testdata/studies/vessels/vessels_10_ged.study.json (553,482 tetrahedra,
         # 300 s, 7 output times): about an hour on the runner, so scripts/examples/vessels_ged.sh
         # makes it once on 16 processes of a large machine and a maintainer publishes it as the
-        # asset of a prerelease of slidesim, example-vessels-ged-<short sha>. A new store is a new
+        # asset of a prerelease of voxstrata, example-vessels-ged-<short sha>. A new store is a new
         # release and a new pin here: the download must have the sha256 pinned.
         env:
-          VESSELS_URL: https://github.com/matthiaskoenig/slidesim/releases/download/example-vessels-ged-3aa9ecf/vessels-ged-3aa9ecf.result.zarr.tar
-          VESSELS_SHA256: 88536e3342886c722ceef5851885985df8a17bfec5913f7ea468879968b9b277
+          VESSELS_URL: https://github.com/matthiaskoenig/voxstrata/releases/download/example-vessels-ged-624d00c/vessels-ged-624d00c.result.zarr.tar
+          VESSELS_SHA256: 28d67df9a493d0a8d41aaf53be28490ebcd30ea5fafa8d5714499f2f5824d9bb
         run: |
           dir="$RUNNER_TEMP/vessels"
           mkdir -p "$dir"
@@ -245,45 +200,23 @@ jobs:
           tar -xf "$dir/store.tar" -C "$dir" result.zarr
           rm "$dir/store.tar"
           python3 scripts/examples/check_vessels_store.py "$dir/result.zarr"
-      - name: Run the voxel viewer's example
+      - name: Run the voxel example
         # The voxel engine on testdata/studies/voxels/vessels_10_ged_trees_bile.study.json at 1000 um
-        # over its first 600 s
-        # (200,000 voxels, about 30 MB of store, 50 s), on the CPU: the store of the voxel viewer's page.
+        # over its first 600 s (scripts/examples/voxel_example_study.py; 200,000 voxels, about
+        # 30 MB of store, 50 s), on the CPU: the site's own run of the voxel example's page.
         run: |
           dir="$RUNNER_TEMP/voxelstudy"
-          mkdir -p "$dir"
-          python3 - "$dir" <<'PY'
-          import json, pathlib, sys
-          out = pathlib.Path(sys.argv[1])
-          src = pathlib.Path("testdata/studies/voxels").resolve()
-          scene = json.loads((src / "vessels_10_ged_trees.scene.json").read_text())
-          scene["mesh"]["voxel_um"] = 1000.0
-          scene["mesh"]["path"] = str((src / scene["mesh"]["path"]).resolve())
-          (out / "voxel.scene.json").write_text(json.dumps(scene))
-          study = json.loads((src / "vessels_10_ged_trees_bile.study.json").read_text())
-          study["scene"] = "voxel.scene.json"
-          # the first 10 minutes, outputs every 10 s
-          study["time"]["end"] = 600.0
-          study["time"]["outputs"] = [float(t) for t in range(0, 601, 10)]
-          for image in study["voxel"]["images"]:
-              if "times" in image:
-                  image["times"] = [t for t in image["times"] if t <= 600]
-          study["cells"]["model"] = str((src / study["cells"]["model"]).resolve())
-          # the grid of 1000 um has two levels: the MRI at the coarser, the images' too
-          study["voxel"]["mri"]["level"] = 1
-          for image in study["voxel"]["images"]:
-              if "level" in image:
-                  image["level"] = min(image["level"], 1)
-          (out / "voxel.study.json").write_text(json.dumps(study))
-          PY
-          target/release/slidesim run "$dir/voxel.study.json" --out "$RUNNER_TEMP/voxel" \
+          python3 scripts/examples/voxel_example_study.py "$dir"
+          target/release/voxstrata run "$dir/voxel.study.json" --out "$RUNNER_TEMP/voxel" \
             --device cpu --threads 2
       - name: Size of the 3D stores
         # each at most 200 MB (10^6 bytes, the size of its files): the site carries them, and the
         # viewer reads them over the network
         run: |
-          for example in example3d vessels voxel; do
-            bytes="$(du -sb "$RUNNER_TEMP/$example/result.zarr" | cut -f1)"
+          for store in "$RUNNER_TEMP"/{example3d,vessels,voxel}/result.zarr; do
+            example="${store#"$RUNNER_TEMP"/}"
+            example="${example%/result.zarr}"
+            bytes="$(du -sb "$store" | cut -f1)"
             size="$(awk -v b="$bytes" 'BEGIN { printf "%.1f MB", b / 1e6 }')"
             echo "the store of $example: $size (at most 200 MB)" | tee -a "$GITHUB_STEP_SUMMARY"
             [ "$bytes" -le 200000000 ] ||
@@ -298,15 +231,15 @@ jobs:
           scripts/viewer/bundle.sh bundle/viewer voxel "$RUNNER_TEMP/voxel/result.zarr"
       - name: Test the viewer's pages on their stores
         # The end-to-end tests of the site's pages (viewer/e2e/site.spec.ts) on the stores just
-        # bundled, the 3D example's of the run above and the vessel tree example's of the release
-        # (SI at 300 s, its walls, the cut through the beads), in Chromium with WebGPU on
-        # SwiftShader as the job viewer of ci.yml runs them; their global setup runs nothing
-        # (SLIDESIM_VIEWER_NO_RUNS).
+        # bundled, the 3D example's of the run above, the vessel tree example's of the release
+        # (SI at 300 s, its walls, the cut through the beads) and the voxel example's (the one
+        # viewer on the run above), in Chromium with WebGPU on SwiftShader as the job viewer-e2e
+        # of ci.yml runs them; their global setup runs nothing (VOXSTRATA_VIEWER_NO_RUNS).
         env:
-          SLIDESIM_VIEWER_NO_RUNS: '1'
-          SLIDESIM_VIEWER_SITE3D_STORE: ${{ runner.temp }}/example3d/result.zarr
-          SLIDESIM_VIEWER_SITE_VESSELS_STORE: ${{ runner.temp }}/vessels/result.zarr
-          SLIDESIM_VIEWER_SITE_VOXEL_STORE: ${{ runner.temp }}/voxel/result.zarr
+          VOXSTRATA_VIEWER_NO_RUNS: '1'
+          VOXSTRATA_VIEWER_SITE3D_STORE: ${{ runner.temp }}/example3d/result.zarr
+          VOXSTRATA_VIEWER_SITE_VESSELS_STORE: ${{ runner.temp }}/vessels/result.zarr
+          VOXSTRATA_VIEWER_SITE_VOXEL_STORE: ${{ runner.temp }}/voxel/result.zarr
         run: |
           cd viewer
           npx playwright install --with-deps chromium
@@ -330,17 +263,17 @@ jobs:
         # a pull request builds the site but never deploys it
         if: github.event_name != 'pull_request'
         uses: actions/configure-pages@v6
-      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Build the documentation
         # the pages are markdown of docs/ and need nothing of the build of the crates;
         # --strict fails on any warning, such as a link to a page that does not exist
         run: uvx --from zensical==0.1.3 zensical build --clean --strict
-      - name: Add the browser build to the lobule demo
-        # beside the page of docs/demo/lobule, which the build copied to site/demo/lobule
+      - name: Add the browser builds to the demos
+        # beside the pages copied from docs/demo to site/demo
         uses: actions/download-artifact@v7
         with:
-          name: lobule-demo
-          path: site/demo/lobule
+          name: browser-demos
+          path: site/demo
       - name: Add the viewer's pages with their examples
         # into site/viewer, where the build copied the pages of docs/viewer/app, docs/viewer/app3d
         # and docs/viewer/vessels and their page.js and page.css: the viewer's build and the
@@ -365,7 +298,7 @@ jobs:
 
   deploy:
     needs: docs
-    # only the default branch publishes to https://matthiaskoenig.github.io/slidesim
+    # only the default branch publishes to https://matthiaskoenig.github.io/voxstrata
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10

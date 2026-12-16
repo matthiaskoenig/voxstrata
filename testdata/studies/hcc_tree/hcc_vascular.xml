@@ -1,0 +1,570 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+  <notes>
+    <body xmlns="http://www.w3.org/1999/xhtml">
+      <p>Created with <a href="https://github.com/matthiaskoenig/sbmlutils">https://github.com/matthiaskoenig/sbmlutils</a>.
+<a href="https://doi.org/10.5281/zenodo.5525390">
+        <img src="https://zenodo.org/badge/DOI/10.5281/zenodo.5525390.svg" alt="DOI"/></a></p>
+      </body>
+    </notes>
+  <model metaid="meta_hcc_vascular" id="hcc_vascular" name="Exclusive HCC patch under fixed vascular lenvatinib exposure" substanceUnits="mmole" timeUnits="min" volumeUnits="litre" areaUnits="m2" lengthUnits="metre" extentUnits="mmole">
+    <notes>
+      <body xmlns="http://www.w3.org/1999/xhtml">
+
+    The host supplies free drug in porous blood (mM) and selects competing
+    events from the integrated hazards. State codes 0 to 4 indicate liver,
+    sensitive tumor, resistant tumor, retained debris and vacancy.
+    Clearance replaces debris with interstitial fluid. This fluid has no
+    modeled transport or exchange. Porous blood and resolved vessel lumen
+    remain fixed. The host sets compartment sizes from local geometry.
+    The transferred thyroid cancer fit TUMOR_20261212_054625__c7ce7 (run 0)
+    is illustrative for HCC.
+    
+    The content of this model has been carefully created in a manual research effort.
+
+    ## Terms of use
+    Copyright © 2026 <a href="https://livermetabolism.com" title="Matthias König" target="_blank">Matthias König</a>.
+
+    <a rel="license" href="https://creativecommons.org/licenses/by-sa/4.0/">
+        <img alt="Creative Commons License" style="border-width:0" src="https://mirrors.creativecommons.org/presskit/buttons/88x31/png/by-sa.png"/></a>
+        <br/>This work is licensed under a <a rel="license" href="https://creativecommons.org/licenses/by-sa/4.0/">Creative Commons Attribution-ShareAlike 4.0 International License</a>.
+
+    Redistribution and use of any part of this model, with or without modification, are permitted provided
+    that the following conditions are met:
+
+    - Redistributions of this SBML file must retain the above copyright notice, this list of conditions and the following disclaimer.
+    - Redistributions in a different form must reproduce the above copyright notice, this list of conditions
+      and the following disclaimer in the documentation and/or other materials provided
+      with the distribution.
+
+    This model is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+    implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+</body>
+      </notes>
+    <annotation>
+      <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+        <rdf:Description rdf:about="#meta_hcc_vascular">
+          <dcterms:creator>
+            <rdf:Bag>
+              <rdf:li rdf:parseType="Resource">
+                <vCard4:hasName rdf:parseType="Resource">
+                  <vCard4:family-name>König</vCard4:family-name>
+                  <vCard4:given-name>Matthias</vCard4:given-name>
+                </vCard4:hasName>
+                <vCard4:hasEmail>matthias.koenig@uni-luebeck.de</vCard4:hasEmail>
+                <vCard4:organization-name>University of Lübeck, Lübeck, Germany; University Hospital Schleswig-Holstein, Campus Lübeck, First Department of Medicine, Lübeck, Germany; Humboldt-Universität zu Berlin, Faculty of Life Sciences, Department of Biology, Institute of Theoretical Biology, Berlin, Germany</vCard4:organization-name>
+              </rdf:li>
+            </rdf:Bag>
+          </dcterms:creator>
+          <dcterms:created rdf:parseType="Resource">
+            <dcterms:W3CDTF>2026-12-15T21:53:33Z</dcterms:W3CDTF>
+          </dcterms:created>
+          <dcterms:modified rdf:parseType="Resource">
+            <dcterms:W3CDTF>2026-12-15T21:53:33Z</dcterms:W3CDTF>
+          </dcterms:modified>
+        </rdf:Description>
+      </rdf:RDF>
+    </annotation>
+    <listOfUnitDefinitions>
+      <unitDefinition id="g_per_mole" name="g/mole">
+        <listOfUnits>
+          <unit kind="gram" exponent="1" scale="0" multiplier="1"/>
+          <unit kind="mole" exponent="-1" scale="0" multiplier="1"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="l_per_min" name="l/min">
+        <listOfUnits>
+          <unit kind="litre" exponent="1" scale="0" multiplier="1"/>
+          <unit kind="second" exponent="-1" scale="0" multiplier="60"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="m2" name="meter^2">
+        <listOfUnits>
+          <unit kind="metre" exponent="2" scale="0" multiplier="1"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="mM" name="mmole/liter">
+        <listOfUnits>
+          <unit kind="mole" exponent="1" scale="0" multiplier="0.001"/>
+          <unit kind="litre" exponent="-1" scale="0" multiplier="1"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="mg" name="mg">
+        <listOfUnits>
+          <unit kind="gram" exponent="1" scale="0" multiplier="0.001"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="mg_per_s_l" name="mg/s/l">
+        <listOfUnits>
+          <unit kind="gram" exponent="1" scale="0" multiplier="0.001"/>
+          <unit kind="second" exponent="-1" scale="0" multiplier="1"/>
+          <unit kind="litre" exponent="-1" scale="0" multiplier="1"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="min" name="min">
+        <listOfUnits>
+          <unit kind="second" exponent="1" scale="0" multiplier="60"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="min_per_hr" name="min/hour">
+        <listOfUnits>
+          <unit kind="second" exponent="1" scale="0" multiplier="60"/>
+          <unit kind="second" exponent="-1" scale="0" multiplier="3600"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="mmole" name="mmole">
+        <listOfUnits>
+          <unit kind="mole" exponent="1" scale="0" multiplier="0.001"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="mmole_per_min" name="mmole/min">
+        <listOfUnits>
+          <unit kind="mole" exponent="1" scale="0" multiplier="0.001"/>
+          <unit kind="second" exponent="-1" scale="0" multiplier="60"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="mmole_per_min_l" name="mmole/min/l">
+        <listOfUnits>
+          <unit kind="mole" exponent="1" scale="0" multiplier="0.001"/>
+          <unit kind="second" exponent="-1" scale="0" multiplier="60"/>
+          <unit kind="litre" exponent="-1" scale="0" multiplier="1"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="per_min" name="1/min">
+        <listOfUnits>
+          <unit kind="second" exponent="-1" scale="0" multiplier="60"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="per_mmole" name="1/mmole">
+        <listOfUnits>
+          <unit kind="mole" exponent="-1" scale="0" multiplier="0.001"/>
+        </listOfUnits>
+      </unitDefinition>
+    </listOfUnitDefinitions>
+    <listOfCompartments>
+      <compartment metaid="meta_Vvoxel" sboTerm="SBO:0000290" id="Vvoxel" name="whole liver voxel volume" size="1e-09" units="litre" constant="true">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_Vvoxel">
+              <bqbiol:isPartOf>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/UBERON:0002107"/>
+                </rdf:Bag>
+              </bqbiol:isPartOf>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </compartment>
+      <compartment metaid="meta_Vblood" sboTerm="SBO:0000290" id="Vblood" name="fixed porous blood volume" size="2e-10" units="litre" constant="true">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_Vblood">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/mesh:D045604"/>
+                </rdf:Bag>
+              </bqbiol:is>
+              <bqbiol:isVersionOf>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/ncit:C13236"/>
+                </rdf:Bag>
+              </bqbiol:isVersionOf>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </compartment>
+      <compartment metaid="meta_Vli" sboTerm="SBO:0000290" id="Vli" name="replaceable patch volume" size="8e-10" units="litre" constant="true">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_Vli">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/FMA:7197"/>
+                  <rdf:li rdf:resource="https://identifiers.org/BTO:0000759"/>
+                  <rdf:li rdf:resource="https://identifiers.org/ncit:C12392"/>
+                  <rdf:li rdf:resource="https://identifiers.org/UBERON:0002107"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </compartment>
+    </listOfCompartments>
+    <listOfSpecies>
+      <species metaid="meta_lvn_ext" sboTerm="SBO:0000240" id="lvn_ext" name="free lenvatinib in porous blood" compartment="Vblood" initialConcentration="0" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_lvn_ext">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/pubchem.compound:9823820"/>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:85994"/>
+                  <rdf:li rdf:resource="https://identifiers.org/ncit:C95124"/>
+                  <rdf:li rdf:resource="https://identifiers.org/inchikey:WOSKHXYHFSIKNG-UHFFFAOYSA-N"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+    </listOfSpecies>
+    <listOfParameters>
+      <parameter sboTerm="SBO:0000002" id="phi_ext" name="blood porosity outside resolved vessel lumen" value="0.2" units="dimensionless" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="kg_tumor" name="tumor growth rate constant" value="1.9958180572443e-06" units="per_min" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="kd_tumor" name="maximum sensitive kill rate constant" value="0.000286510906473574" units="per_min" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="k_clear_tumor" name="dead tumor clearance rate constant" value="2.26434506495311e-05" units="per_min" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="Emax_growth_tumor" name="maximum inhibition of resistant growth" value="3.34019542124883" units="dimensionless" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="IC50_lvn" name="free lenvatinib concentration at half inhibition" value="4e-06" units="mM" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="state_code" name="patch identity supplied by the host" value="0" units="dimensionless" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="k_resistance_tumor" name="sensitive to resistant switch rate" value="0" units="per_min" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="integral_hazard_sensitive_divide" name="integrated hazard sensitive divide" value="0" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="integral_hazard_sensitive_death" name="integrated hazard sensitive death" value="0" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="integral_hazard_sensitive_resistance" name="integrated hazard sensitive resistance" value="0" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="integral_hazard_resistant_divide" name="integrated hazard resistant divide" value="0" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="integral_hazard_resistant_death" name="integrated hazard resistant death" value="0" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="integral_hazard_clear_dead" name="integrated hazard clear dead" value="0" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="tissue_fraction" name="initial fraction outside resolved vessel lumen" value="1" units="dimensionless" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="I_lvn" name="kinase inhibition" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="net_resistant" name="unrestricted resistant net growth rate constant" units="per_min" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="f_voxel_tissue" name="replaceable fraction of voxel" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="is_liver" name="indicator for liver" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="f_voxel_liver" name="whole voxel fraction for liver" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="is_sensitive" name="indicator for sensitive" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="f_voxel_sensitive" name="whole voxel fraction for sensitive" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="is_resistant" name="indicator for resistant" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="f_voxel_resistant" name="whole voxel fraction for resistant" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="is_dead" name="indicator for dead" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="f_voxel_dead" name="whole voxel fraction for dead" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="is_vacant" name="indicator for vacant" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="f_voxel_vacant" name="whole voxel fraction for vacant" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="hazard_sensitive_divide" name="hazard sensitive divide" units="per_min" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="hazard_sensitive_death" name="hazard sensitive death" units="per_min" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="hazard_sensitive_resistance" name="hazard sensitive resistance" units="per_min" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="hazard_resistant_divide" name="hazard resistant divide" units="per_min" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="hazard_resistant_death" name="hazard resistant death" units="per_min" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="hazard_clear_dead" name="hazard clear dead" units="per_min" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="f_voxel_blood" name="porous blood fraction" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="f_voxel_lumen" name="resolved vessel lumen fraction" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="Vinterstitial" name="fluid volume replacing cleared debris" units="litre" constant="false"/>
+    </listOfParameters>
+    <listOfInitialAssignments>
+      <initialAssignment symbol="Vli">
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+          <apply>
+            <times/>
+            <apply>
+              <minus/>
+              <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+              <ci> phi_ext </ci>
+            </apply>
+            <ci> tissue_fraction </ci>
+            <ci> Vvoxel </ci>
+          </apply>
+        </math>
+      </initialAssignment>
+      <initialAssignment symbol="Vblood">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <times/>
+            <ci> phi_ext </ci>
+            <ci> tissue_fraction </ci>
+            <ci> Vvoxel </ci>
+          </apply>
+        </math>
+      </initialAssignment>
+    </listOfInitialAssignments>
+    <listOfRules>
+      <assignmentRule name="kinase inhibition" variable="I_lvn">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <divide/>
+            <ci> lvn_ext </ci>
+            <apply>
+              <plus/>
+              <ci> lvn_ext </ci>
+              <ci> IC50_lvn </ci>
+            </apply>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="unrestricted resistant net growth rate constant" variable="net_resistant">
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+          <apply>
+            <times/>
+            <ci> kg_tumor </ci>
+            <apply>
+              <minus/>
+              <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+              <apply>
+                <times/>
+                <ci> Emax_growth_tumor </ci>
+                <ci> I_lvn </ci>
+              </apply>
+            </apply>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="replaceable fraction of voxel" variable="f_voxel_tissue">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <divide/>
+            <ci> Vli </ci>
+            <ci> Vvoxel </ci>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="indicator for liver" variable="is_liver">
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+          <piecewise>
+            <piece>
+              <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+              <apply>
+                <eq/>
+                <ci> state_code </ci>
+                <cn sbml:units="dimensionless" type="integer"> 0 </cn>
+              </apply>
+            </piece>
+            <otherwise>
+              <cn sbml:units="dimensionless" type="integer"> 0 </cn>
+            </otherwise>
+          </piecewise>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="whole voxel fraction for liver" variable="f_voxel_liver">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <times/>
+            <ci> f_voxel_tissue </ci>
+            <ci> is_liver </ci>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="indicator for sensitive" variable="is_sensitive">
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+          <piecewise>
+            <piece>
+              <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+              <apply>
+                <eq/>
+                <ci> state_code </ci>
+                <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+              </apply>
+            </piece>
+            <otherwise>
+              <cn sbml:units="dimensionless" type="integer"> 0 </cn>
+            </otherwise>
+          </piecewise>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="whole voxel fraction for sensitive" variable="f_voxel_sensitive">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <times/>
+            <ci> f_voxel_tissue </ci>
+            <ci> is_sensitive </ci>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="indicator for resistant" variable="is_resistant">
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+          <piecewise>
+            <piece>
+              <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+              <apply>
+                <eq/>
+                <ci> state_code </ci>
+                <cn sbml:units="dimensionless" type="integer"> 2 </cn>
+              </apply>
+            </piece>
+            <otherwise>
+              <cn sbml:units="dimensionless" type="integer"> 0 </cn>
+            </otherwise>
+          </piecewise>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="whole voxel fraction for resistant" variable="f_voxel_resistant">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <times/>
+            <ci> f_voxel_tissue </ci>
+            <ci> is_resistant </ci>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="indicator for dead" variable="is_dead">
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+          <piecewise>
+            <piece>
+              <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+              <apply>
+                <eq/>
+                <ci> state_code </ci>
+                <cn sbml:units="dimensionless" type="integer"> 3 </cn>
+              </apply>
+            </piece>
+            <otherwise>
+              <cn sbml:units="dimensionless" type="integer"> 0 </cn>
+            </otherwise>
+          </piecewise>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="whole voxel fraction for dead" variable="f_voxel_dead">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <times/>
+            <ci> f_voxel_tissue </ci>
+            <ci> is_dead </ci>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="indicator for vacant" variable="is_vacant">
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+          <piecewise>
+            <piece>
+              <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+              <apply>
+                <eq/>
+                <ci> state_code </ci>
+                <cn sbml:units="dimensionless" type="integer"> 4 </cn>
+              </apply>
+            </piece>
+            <otherwise>
+              <cn sbml:units="dimensionless" type="integer"> 0 </cn>
+            </otherwise>
+          </piecewise>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="whole voxel fraction for vacant" variable="f_voxel_vacant">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <times/>
+            <ci> f_voxel_tissue </ci>
+            <ci> is_vacant </ci>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="hazard sensitive divide" variable="hazard_sensitive_divide">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <ci> kg_tumor </ci>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="hazard sensitive death" variable="hazard_sensitive_death">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <times/>
+            <ci> kd_tumor </ci>
+            <ci> I_lvn </ci>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="hazard sensitive resistance" variable="hazard_sensitive_resistance">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <ci> k_resistance_tumor </ci>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="hazard resistant divide" variable="hazard_resistant_divide">
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+          <apply>
+            <divide/>
+            <apply>
+              <plus/>
+              <apply>
+                <abs/>
+                <ci> net_resistant </ci>
+              </apply>
+              <ci> net_resistant </ci>
+            </apply>
+            <cn sbml:units="dimensionless" type="integer"> 2 </cn>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="hazard resistant death" variable="hazard_resistant_death">
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+          <apply>
+            <divide/>
+            <apply>
+              <minus/>
+              <apply>
+                <abs/>
+                <ci> net_resistant </ci>
+              </apply>
+              <ci> net_resistant </ci>
+            </apply>
+            <cn sbml:units="dimensionless" type="integer"> 2 </cn>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="hazard clear dead" variable="hazard_clear_dead">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <ci> k_clear_tumor </ci>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="porous blood fraction" variable="f_voxel_blood">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <divide/>
+            <ci> Vblood </ci>
+            <ci> Vvoxel </ci>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="resolved vessel lumen fraction" variable="f_voxel_lumen">
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+          <apply>
+            <minus/>
+            <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+            <apply>
+              <divide/>
+              <apply>
+                <plus/>
+                <ci> Vblood </ci>
+                <ci> Vli </ci>
+              </apply>
+              <ci> Vvoxel </ci>
+            </apply>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="fluid volume replacing cleared debris" variable="Vinterstitial">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <times/>
+            <ci> Vli </ci>
+            <ci> is_vacant </ci>
+          </apply>
+        </math>
+      </assignmentRule>
+      <rateRule variable="integral_hazard_sensitive_divide">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <ci> hazard_sensitive_divide </ci>
+        </math>
+      </rateRule>
+      <rateRule variable="integral_hazard_sensitive_death">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <ci> hazard_sensitive_death </ci>
+        </math>
+      </rateRule>
+      <rateRule variable="integral_hazard_sensitive_resistance">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <ci> hazard_sensitive_resistance </ci>
+        </math>
+      </rateRule>
+      <rateRule variable="integral_hazard_resistant_divide">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <ci> hazard_resistant_divide </ci>
+        </math>
+      </rateRule>
+      <rateRule variable="integral_hazard_resistant_death">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <ci> hazard_resistant_death </ci>
+        </math>
+      </rateRule>
+      <rateRule variable="integral_hazard_clear_dead">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <ci> hazard_clear_dead </ci>
+        </math>
+      </rateRule>
+    </listOfRules>
+  </model>
+</sbml>

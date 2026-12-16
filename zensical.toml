@@ -1,13 +1,13 @@
 [project]
-site_name = "slidesim"
-site_url = "https://matthiaskoenig.github.io/slidesim/"
+site_name = "voxstrata"
+site_url = "https://matthiaskoenig.github.io/voxstrata/"
 site_description = "Spatial simulations on meshes from whole-slide images: Darcy perfusion, transport of species and SBML cell models per element, in Rust on PETSc and libCEED"
 site_author = "Matthias König"
 
 copyright = 'Copyright &copy; 2026 <a href="https://livermetabolism.com">Matthias König</a>'
 
-repo_url = "https://github.com/matthiaskoenig/slidesim"
-repo_name = "matthiaskoenig/slidesim"
+repo_url = "https://github.com/matthiaskoenig/voxstrata"
+repo_name = "matthiaskoenig/voxstrata"
 edit_uri = "edit/main/docs/"
 
 # `docs/superpowers` holds the design documents and plans of the milestones,
@@ -16,8 +16,10 @@ exclude_docs = """
 /superpowers/
 """
 
-# the tables and diagrams of the pages, see `docs/stylesheets/extra.css`
-extra_css = ["stylesheets/extra.css"]
+# the identity (`docs/assets/brand`): its self-hosted fonts (`docs/stylesheets/fonts.css`) and its
+# palette, type and mark (`docs/stylesheets/brand.css`); the tables and diagrams of the pages,
+# see `docs/stylesheets/extra.css`
+extra_css = ["stylesheets/fonts.css", "stylesheets/brand.css", "stylesheets/extra.css"]
 # the equations of the methods pages, typeset by MathJax (`docs/javascripts/mathjax.js`)
 extra_javascript = [
   "javascripts/mathjax.js",
@@ -34,6 +36,9 @@ nav = [
     { "Example studies" = "examples.md" },
     { "Viewer" = "viewer.md" },
     { "Lobule demo" = "demo.md" },
+    { "HCC demo" = "hcc-demo.md" },
+    { "Vessel-tree HCC" = "hcc-tree.md" },
+    { "Daily PK and 50 µm HCC" = "hcc-pk-tree.md" },
   ] },
   { "Methods" = [
     { "Overview" = "methods/index.md" },
@@ -48,6 +53,7 @@ nav = [
       { "Perfusion" = "methods/voxel/perfusion.md" },
       { "Linear solver" = "methods/voxel/solver.md" },
       { "Transport" = "methods/voxel/transport.md" },
+      { "The trees as delays" = "methods/voxel/trees.md" },
       { "Cell models on the GPU" = "methods/voxel/cells.md" },
       { "The gadoxetate model" = "methods/voxel/gadoxetate.md" },
       { "Observation: MRI and CT" = "methods/voxel/observation.md" },
@@ -74,6 +80,10 @@ nav = [
     { "The cost of the gadoxetate run" = "results/2026-12-vessels-ged-runtime.md" },
     { "Native CPU and GPU performance" = "results/2026-12-performance.md" },
     { "Device transport, coarse solvers and quadrature" = "results/2026-12-performance-followup.md" },
+    { "Our partitioner against PT-Scotch" = "results/2026-12-13-own-partitioner.md" },
+    { "Our 2D mesher against Mmg" = "results/2026-12-13-own-mesher-2d.md" },
+    { "Our 3D stuffing core against Mmg" = "results/2026-12-14-own-mesher-3d-core.md" },
+    { "A tumor lit up by gadoxetate on set 100" = "results/2026-12-16-showcase-set100.md" },
     { "Cells on dosed slides (deferred)" = "results/m3-dosed-slides.md" },
   ] },
   { "Development" = "development.md" },
@@ -82,6 +92,12 @@ nav = [
 
 [project.theme]
 language = "en"
+# the identity (`docs/assets/brand`): `overrides/` puts the mark in the header (partials/logo.html)
+# and the touch icon and the web manifest in the head (main.html); the fonts are the site's own
+# (`docs/stylesheets/fonts.css`), so the theme loads none from Google Fonts
+custom_dir = "overrides"
+favicon = "assets/brand/voxstrata/favicon.svg"
+font = false
 features = [
   "content.action.edit",
   "content.code.copy",
@@ -104,22 +120,22 @@ toggle.name = "Switch to light mode"
 [[project.theme.palette]]
 media = "(prefers-color-scheme: light)"
 scheme = "default"
-primary = "indigo"
-accent = "indigo"
+primary = "custom"
+accent = "custom"
 toggle.icon = "lucide/sun"
 toggle.name = "Switch to dark mode"
 
 [[project.theme.palette]]
 media = "(prefers-color-scheme: dark)"
 scheme = "slate"
-primary = "indigo"
-accent = "indigo"
+primary = "custom"
+accent = "custom"
 toggle.icon = "lucide/moon"
 toggle.name = "Switch to system preference"
 
 [[project.extra.social]]
 icon = "fontawesome/brands/github"
-link = "https://github.com/matthiaskoenig/slidesim"
+link = "https://github.com/matthiaskoenig/voxstrata"
 
 [project.markdown_extensions]
 admonition = {}

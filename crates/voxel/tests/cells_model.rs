@@ -98,7 +98,10 @@ fn the_gadoxetate_model_couples_ged_ext_with_ged_and_ged_lumen_and_holds_ged_bi_
         model.source.parameter_ids,
         ["Vext", "Vli", "Vbi", "Vlumen", "f_metabolism"]
     );
-    assert_eq!(model.parameters, [1.0]);
+    assert_eq!(
+        model.parameters,
+        [voxel::cells::CellParameterValue::Constant(1.0)]
+    );
     assert_eq!(
         (model.time_unit_s, model.rtol, model.atol),
         (60.0, 1e-6, 1e-9)
@@ -156,7 +159,7 @@ fn worst_against_the_engine<R: CellReal>(rtol: f64) -> f64 {
             );
         }
         let mut y: Vec<R> = start.iter().map(|&v| R::of(v)).collect();
-        let p: Vec<R> = (model.point(SHARES, t, VOXEL_UM.powi(3)))
+        let p: Vec<R> = (model.point(SHARES, t, VOXEL_UM.powi(3), &[]))
             .map(R::of)
             .collect();
         let (mut h, mut status, mut steps) = ([R::default()], [0i32], [0i32; 2]);
@@ -253,6 +256,13 @@ fn the_bile_variant_conserves_ged_ext_ged_and_ged_bi_in_one_law() {
     );
 }
 
+fn close(ours: f64, theirs: f64, what: &str) {
+    assert!(
+        (ours - theirs).abs() <= 1e-15 * theirs.abs(),
+        "{what}: {ours:e}, not {theirs:e}"
+    );
+}
+
 #[test]
 fn compartments_are_shares_of_the_voxel_and_their_litres_are_physical() {
     // A voxel of 100 um (1e6 um^3, 1e-9 L) of tissue 0.8, blood 0.15 and bile 0.005: the model's
@@ -267,12 +277,6 @@ fn compartments_are_shares_of_the_voxel_and_their_litres_are_physical() {
     let (spec, dir) = bile_cells();
     let model = CellModel::load(&spec, &fields(), &dir).unwrap();
     let state = |id: &str| model.source.state_ids.iter().position(|s| s == id).unwrap();
-    let close = |ours: f64, theirs: f64, what: &str| {
-        assert!(
-            (ours - theirs).abs() <= 1e-15 * theirs.abs(),
-            "{what}: {ours:e}, not {theirs:e}"
-        );
-    };
     let cells_share = 1.0 - 0.15 - 0.005;
     for (id, share, litres) in [
         ("ged_ext", 0.15 * t, 1.2e-10),
@@ -284,7 +288,7 @@ fn compartments_are_shares_of_the_voxel_and_their_litres_are_physical() {
         close(physical(size, volume), litres, &format!("{id} in litres"));
     }
     // The point parameters are those sizes, then the study's parameter.
-    let point: Vec<f64> = model.point(shares, t, volume).collect();
+    let point: Vec<f64> = model.point(shares, t, volume, &[]).collect();
     assert_eq!(point, [0.15 * t, cells_share * t, 0.005 * t, 1.0]);
     // The absolute tolerance, a concentration, scaled by the lesser share of the blood and the
     // hepatocytes (the blood's), not by the bile's.
@@ -345,6 +349,52 @@ fn a_rate_not_homogeneous_in_the_volumes_is_refused_naming_it() {
             && message.contains("homogeneous of degree 1"),
         "{message}"
     );
+}
+
+#[test]
+fn voxel_reference_scales_auxiliary_volumes_and_extensive_inputs() {
+    let model_xml = inline_model(
+        &[("Vb", 1.0), ("Vc", 1.0), ("Vvoxel", 4.0), ("Vaux", 1.0)],
+        &[("S", "Vb", 0.0), ("P", "Vaux", 1.0)],
+        &[(&["S"], &["P"])],
+        &format!(
+            r#"<listOfInitialAssignments>
+            <initialAssignment symbol="Vaux"><math {MATH}>
+                <apply><times/><cn>0.1</cn><ci>Vvoxel</ci></apply>
+            </math></initialAssignment>
+            <initialAssignment symbol="k"><math {MATH}>
+                <apply><times/><cn>2</cn><ci>Vvoxel</ci></apply>
+            </math></initialAssignment>
+        </listOfInitialAssignments>"#
+        ),
+    )
+    .replace("<ci>k</ci><ci>Vb</ci>", "<ci>k</ci>");
+    let model = load_inline("relative", &model_xml, Vec::new()).unwrap();
+    let state = model
+        .source
+        .state_ids
+        .iter()
+        .position(|id| id == "P")
+        .unwrap();
+    for h in [100.0_f64, 200.0] {
+        let volume = h.powi(3);
+        let point: Vec<f64> = model.point(SHARES, 1.0, volume, &[]).collect();
+        for (id, value) in [("Vvoxel", 1.0), ("Vaux", 0.1), ("k", 2.0)] {
+            let at = model
+                .source
+                .parameter_ids
+                .iter()
+                .position(|p| p == id)
+                .unwrap();
+            close(point[at], value, id);
+            close(physical(point[at], volume), value * volume * 1e-15, id);
+        }
+        close(
+            voxel::cells::size(&model, SHARES, state, 1.0, volume),
+            0.1,
+            "Vaux",
+        );
+    }
 }
 
 /// The kinetic law of [`inline_model`]'s first reaction, `k Vb S`, in MathML.
@@ -541,6 +591,7 @@ fn load_inline(
             field: "ged".into(),
         }],
         volumes: VolumeLink {
+            voxel: None,
             blood: "Vb".into(),
             cells: "Vc".into(),
             bile: None,
@@ -786,6 +837,7 @@ fn the_load_refuses_a_spec_check_voxel_cells_refuses_in_its_words() {
             2
         ],
         volumes: VolumeLink {
+            voxel: None,
             blood: "Vb".into(),
             cells: "Vc".into(),
             bile: None,
@@ -847,9 +899,13 @@ fn the_load_refuses_a_spec_check_voxel_cells_refuses_in_its_words() {
         ),
         "{message}"
     );
+    // Tables over two maps: the cells take the values of one map per voxel.
     let table = CellParameter {
         id: "k".into(),
-        value: Coefficient::Constant(1.0),
+        value: Coefficient::Table(contracts::Table {
+            map: "zonation".into(),
+            points: vec![[0.0, 1.0], [1.0, 2.0]],
+        }),
         replace: Some(contracts::Replace {
             map: "m".into(),
             above: 0.5,
@@ -863,7 +919,10 @@ fn the_load_refuses_a_spec_check_voxel_cells_refuses_in_its_words() {
     };
     let message = refusal(CellModel::load(&one, &fields(), &dir));
     assert!(
-        message.contains("cells.parameters[0] 'k': the voxel engine takes a number"),
+        message.contains(
+            "cells.parameters[0] 'k': map 'm': the voxel engine takes the cell parameters' \
+             tables over one map, the lobules' zonation, and they name 'zonation' as well"
+        ),
         "{message}"
     );
 }
@@ -945,6 +1004,7 @@ fn load_two_links(name: &str, sbml: &str) -> Result<CellModel, VoxelError> {
         model: PathBuf::from("model.xml"),
         species: vec![link("S", "ged"), link("B", "ged_bile")],
         volumes: VolumeLink {
+            voxel: None,
             blood: "Vb".into(),
             cells: "Vc".into(),
             bile: Some("Vbi".into()),
@@ -1147,6 +1207,60 @@ fn a_start_reading_a_study_parameter_starts_at_the_study_value() {
         assert_eq!(model.initial[state("P")], CellInitial::Concentration(value));
         assert_eq!(model.initial[state("y")], CellInitial::Value(value));
     }
+}
+
+/// The study's parameter `id` as the table [[0, 1], [1, 2]] over the zonation.
+fn zonated_parameter(id: &str) -> CellParameter {
+    CellParameter {
+        id: id.into(),
+        value: Coefficient::Table(contracts::Table {
+            map: "zonation".into(),
+            points: vec![[0.0, 1.0], [1.0, 2.0]],
+        }),
+        replace: None,
+    }
+}
+
+#[test]
+fn a_start_which_reads_a_zonated_parameter_is_refused() {
+    // The parameter c is a table over the zonation, a value per voxel: a start which reads it
+    // (P's initial concentration, y's start, directly or through an assignment rule of the
+    // value 2 c) would start every voxel at the model's c, so it is refused naming the start and
+    // c. c's own start (from Vb) gives way to the table and loads, as do the rates reading c.
+    let ci = |id: &str| format!("<ci>{id}</ci>");
+    let rule = format!(
+        r#"<listOfRules><assignmentRule variable="d"><math {MATH}><apply><times/><cn>2</cn>{}</apply></math></assignmentRule>"#,
+        ci("c")
+    );
+    let with_d = |sbml: String| {
+        sbml.replace("<listOfRules>", &rule).replace(
+            r#"<parameter id="c" value="0.25" constant="true"/>"#,
+            r#"<parameter id="c" value="0.25" constant="true"/><parameter id="d" value="0" constant="false"/>"#,
+        )
+    };
+    for (name, starts, read) in [
+        ("zonated_concentration", vec![("P", ci("c"))], ("P", "c")),
+        ("zonated_state", vec![("y", ci("c"))], ("y", "c")),
+        ("zonated_rule", vec![("y", ci("d"))], ("y", "d")),
+    ] {
+        let assignments: Vec<(&str, &str)> = starts.iter().map(|(s, m)| (*s, m.as_str())).collect();
+        let sbml = with_d(with_starts(&initial_assignments(&assignments)));
+        let message = refusal(load_inline(name, &sbml, vec![zonated_parameter("c")]));
+        let (start, reads) = read;
+        assert!(
+            message.contains(&format!(
+                "the start of '{start}' reads '{reads}', which the spatial cell inputs \
+                 set per voxel: the voxel engine starts every voxel from one start"
+            )),
+            "{name}: {message}"
+        );
+    }
+    let sbml = with_d(with_starts(&initial_assignments(&[("c", &ci("Vb"))])));
+    let model = load_inline("zonated_own_start", &sbml, vec![zonated_parameter("c")]).unwrap();
+    assert!(matches!(
+        model.parameters[0],
+        voxel::cells::CellParameterValue::Mapped { .. }
+    ));
 }
 
 /// The study's parameter `id` at `value`.

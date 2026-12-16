@@ -5,8 +5,8 @@
 //! code calls MPI directly, and PETSc's pkg-config file does not list MPI). At run time
 //! `LD_LIBRARY_PATH` (set by `env.sh`) finds `libpetsc.so` for tests: an rpath from here would
 //! not help, since `cargo:rustc-link-arg` of a build script applies to the targets of its own
-//! package only, not to the crates depending on it. The `slidesim` binary sets its own rpath
-//! (`crates/slidesim/build.rs`).
+//! package only, not to the crates depending on it. The `voxstrata` binary sets its own rpath
+//! (`crates/voxstrata/build.rs`).
 //!
 //! bindgen uses wasi-sdk's libclang (`$WASI_SDK_PATH/lib`, default `~/opt/wasi-sdk`) and its
 //! resource directory: one clang for the bindings of every target, and the system libclang may
@@ -16,12 +16,12 @@
 //! Only `-L` and `-l` of the pkg-config and `mpicc` link lines are used: anything else there is
 //! a compile flag that must not reach the linker.
 //!
-//! If PETSc has PT-Scotch, the shim calls it too, with the include and link flags PETSc records in
-//! `lib/petsc/conf/petscvariables` (`PTSCOTCH_INCLUDE`, `PTSCOTCH_LIB`; `petscvariables.rs`):
-//! PT-Scotch may live outside `PETSC_DIR`.
+//! If PETSc has CUDA, the shim calls it too, with the include and link flags PETSc records in
+//! `lib/petsc/conf/petscvariables` (`CUDA_INCLUDE`, `CUDA_LIB`; `petscvariables.rs`): the toolkit
+//! lives outside `PETSC_DIR`.
 //!
 //! wasm32-wasip1 (`deps/install/wasi/env.sh`, see `scripts/wasm/build.sh`) links the static
-//! archives of PETSc and the libraries it needs (`pkg-config --static`: f2cblaslapack, Mmg, the
+//! archives of PETSc and the libraries it needs (`pkg-config --static`: f2cblaslapack and the
 //! wasi-libc emulation libraries listed in `scripts/deps/patches/README.md`), MPI is PETSc's
 //! MPIUNI (one process, its headers in PETSc's), and the shim and the bindings are compiled for
 //! the target with wasi-sdk's clang and sysroot ([`wasi_sdk::wasi_c_flags`]); bindgen also gets
@@ -34,7 +34,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-// Shared with other build scripts, each using part of it.
+// Shared with tests/petscvariables.rs; the build uses part of it.
 #[allow(dead_code)]
 #[path = "petscvariables.rs"]
 mod petscvariables;
@@ -43,7 +43,7 @@ use petscvariables::Package;
 #[path = "wasi_sdk.rs"]
 mod wasi_sdk;
 
-/// C flags of every C file in slidesim (reproducible floating point on every target).
+/// C flags of every C file in voxstrata (reproducible floating point on every target).
 const C_FLAGS: [&str; 2] = ["-ffp-contract=off", "-fno-fast-math"];
 
 fn run(cmd: &str, args: &[&str], envs: &[(&str, String)]) -> String {
@@ -221,11 +221,9 @@ fn main() {
     } else {
         link_native(&petsc_dir);
         let mut include_dirs = include_dirs_native(&petsc_dir);
-        for name in ["PTSCOTCH", "CUDA"] {
-            if let Some(package) = external_package(&petsc_dir, name) {
-                link_package(&package);
-                include_dirs.extend(package.include.include_dirs);
-            }
+        if let Some(package) = external_package(&petsc_dir, "CUDA") {
+            link_package(&package);
+            include_dirs.extend(package.include.include_dirs);
         }
         include_dirs
     };

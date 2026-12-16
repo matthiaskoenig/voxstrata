@@ -1,15 +1,16 @@
-# Result store: result/3
+# Result store: result/5
 
 !!! success "Implemented"
 
-    `result/3` is written with the properties of a run (pressure, lumen and tissue fractions,
-    bead tags, the tissue's Darcy velocities, with the bile phase the bile's pressure and
-    velocities), each field's concentration in the blood at every output time, with cells the
-    concentration of each species state the cells store, with MRI and CT their images, the
-    vessel pieces with their flows and the fields' lumen concentrations, and the totals at every
-    curve time, the regions' among them (`crates/voxel/src/store/`). The voxel viewer reads the
-    pyramids ([Viewer](../../viewer.md#the-voxel-viewer)). The contract itself, key by key, is on the page
-    [Contracts](../../contracts.md#result3).
+    `result/5` is written with the properties of a run (pressure, lumen and tissue fractions, for a
+    lobule its zonation, the tissue's Darcy velocities, with the bile phase the bile's pressure and
+    velocities), with beads and for a lobule the tags of its voxels, the domain of its field, each
+    field's concentration in the blood at every output time, with cells the concentration of each
+    species state the cells store, with MRI and CT their images, the vessel pieces with their flows
+    and the fields' lumen concentrations (none for a lobule), and the totals at every curve time,
+    the regions' among them (`crates/voxel/src/store/`). The viewer reads the pyramids, a flat store
+    of a 2D lobule as a 2D result ([Viewer](../../viewer.md#voxel-results)). The
+    contract itself, key by key, is on the page [Contracts](../../contracts.md#result5).
 
 A voxel run writes `<out>/result.zarr` and `<out>/summary.json`. One field at one time is large
 (about 6 GB in single precision for a liver at 20 um), so a reader never holds a field in memory:
@@ -22,10 +23,13 @@ The store is a Zarr v3 hierarchy ([Zarr v3 core specification](#references)) who
 follow OME-Zarr 0.5, the next-generation file format of the Open Microscopy Environment
 ([Moore et al. 2021](#references); [Moore et al. 2023](#references); [OME-NGFF 0.5](#references)):
 
-- the root attributes `slidesim` hold the contract (`result/3`), the grid (`min_um`, `voxel_um`,
-  `dims`), the output times, the names of the fields and properties, `mri_level`, the level
-  of the image `mri` that is the MRI volume (`null` without MRI), and `provenance`, the record
-  of the run ([The record of a run](#the-record-of-a-run));
+- the root attributes `voxstrata` hold the contract (`result/5`), the grid (`min_um`, `voxel_um`,
+  `dims`), the output times, the names of the fields and properties, the names of the tags of the
+  image `tags/` where it has one ([Tags](#tags)), `mri_level`, the level of the image `mri` that is
+  the MRI volume (`null` without MRI), and `provenance`, the record of the run ([The record of a
+  run](#the-record-of-a-run)); a store written before the rename (the contract of the old number, or
+  a root with the old key and no `voxstrata`) is refused by the readers with the message of
+  `contracts::PRE_VOXSTRATA_REFUSED`;
 - `inputs/` holds the run's input files as plain files, which a Zarr reader ignores and a viewer
   fetches by their URL: the study and its scene with their paths cut to their file names, with
   cells the cell model as written, and `study.resolved.json`, the study as the run loaded it;
@@ -36,23 +40,42 @@ follow OME-Zarr 0.5, the next-generation file format of the Open Microscopy Envi
   voxel); the time axis is in seconds (unit `second`) with the output times' step where the times
   are uniform, and otherwise, as with the shipped studies' 0, 5, 15, 30, 60, 120 and 300 s, the
   index of the output time (scale 1, translation 0) and has no `unit`, so that a viewer does not
-  show the indices as seconds; the times are those of the root attributes `slidesim.times`;
-  each image group's attribute `slidesim` is its description
+  show the indices as seconds; the times are those of the root attributes `voxstrata.times`;
+  each image group's attribute `voxstrata` is its description
   ([The description of an image](#the-description-of-an-image));
-- the fields are the study's by their ids, then with cells `cells.<state>` per species state the
-  cells store, then with `voxel.mri` the image `mri` and with `voxel.ct` the image `ct`
-  ([Observation](observation.md));
+- the fields include the study's concentrations, the cells' stored concentrations and
+  dimensionless states as `cells.<state>`, requested dimensionless assignment rules
+  as `cells.<id>`, and any MRI or CT images ([Observation](observation.md)).
+  Each field in `voxel.fluxes` adds three signed images `flux.<id>.x`, `flux.<id>.y`
+  and `flux.<id>.z` in mM um/s. The [viewer](../../viewer.md#open-a-voxel-result-and-show-vectors)
+  reads them as a vector at each output time.
+- avascular tissue has no vessels. Its properties `lumen_fraction` and
+  `tissue_fraction` are zero and one respectively. Its static `velocity_x`,
+  `velocity_y` and `velocity_z` in um/s are zero in a bath. A [pressure channel](transport.md#pressure-driven-channels)
+  writes the superficial Darcy velocity and the centre pressure `pressure` in Pa.
+- for perfused tissue the properties are `pressure`, `lumen_fraction` and `tissue_fraction` (a
+  lobule's lumen fraction its veins' share within its outer border and, in 3D, at or below the
+  slab's height, from the voxel's samples, and 0 beyond it: outside the lobules there is no lumen,
+  also where a corner's vein reaches past the border; a vein's voxel of a partial top layer counts
+  its part below the height); for a lobule `zonation`, its position from 0 at the portal field to 1
+  at the central vein (NaN without tissue), the map of the cells' tables
+  ([Geometry](geometry.md#lobules)); then the velocities and, with the bile, its pressure and
+  velocities;
+- with beads and for a lobule, `tags` (axes `z, y, x`) is the image of the voxels' tags, a bit
+  per tag, of `uint8` or `uint16` with fill value 0 ([Tags](#tags));
+- a 2D lobule is one voxel thick, and so is every level of its images (their `z` extent 1);
 - `vessels/` holds the pieces of the trees' graph (end points, radius, tree, flow) for a viewer's
   tubes and, per field, `vessels/<field>`: the concentration in each piece's lumen at every
-  output time (`[T, n]`, NaN in the beads mode, which does not transport the trees);
-- `totals/` holds the time courses at the curve times `totals/time` (every `voxel.curve_dt`
-  and `time.end`): per field the amounts in the blood and in the lumen, the amount that entered
-  and left through each tag, the continuity amount and the balance residual
-  ([Transport](transport.md#in-a-run)); with cells the field's amount in the cells, in its
-  balance, and each stored species' amount in them (`cells.<state>.amount`,
-  [Cell models](cells.md)); with regions, MRI or CT per region (`all`, the whole grid, first)
-  the amounts and the mean concentrations in each compartment, the mean MRI signal and the mean
-  attenuation (`region.<r>.*`, [Observation](observation.md#region-curves)).
+  output time (`[T, n]`, NaN in the beads mode, which does not transport the trees); a lobule,
+  which has no trees, has no `vessels/`;
+- `totals/` holds the time courses at the curve times `totals/time` (every `voxel.curve_dt` and
+  `time.end`), each with its name in words (`long_name`): per field the amounts in the blood and,
+  with trees, in the lumen, the amount that entered and left through each tag, the continuity amount
+  and the balance residual ([Transport](transport.md#in-a-run)); with cells the field's amount in
+  the cells, in its balance, and each stored species' amount in them (`cells.<state>.amount`, [Cell
+  models](cells.md)); with regions, MRI or CT per region (`all`, the whole grid, first) the amounts
+  and the mean concentrations in each compartment, the mean MRI signal and the mean attenuation
+  (`region.<r>.*`, [Observation](observation.md#region-curves)).
 
 ## The record of a run
 
@@ -91,7 +114,8 @@ record with it.
   blood's volume, the tissue's times the porosity of the study's first field of the blood phase,
   and the bile's, the tissue's times the bile's fraction; per tree the run simulates (none with
   beads) the lumen volume of its pieces whose midpoint lies in the grid, its pieces, terminals and
-  roots; the voxels in the beads, and with the bile those that secrete.
+  roots; the held voxels (in the beads or in a lobule's veins), and with the bile those that
+  secrete.
 - **The run** (`run`, `runtimes`): its start and end (UTC), the command line, each argument with a
   `/` cut to what follows its last `/`, the threads and the processes, the device asked for and
   the one used, and the precision the study asks for and the one the run computed in (double on
@@ -113,14 +137,14 @@ byte on any number of threads.
 
 ## The description of an image
 
-Each image says what it is, in its group's attribute `slidesim` (`ImageInfo`, schema
+Each image says what it is, in its group's attribute `voxstrata` (`ImageInfo`, schema
 `schemas/image-info.schema.json`; `crates/voxel/src/provenance/images.rs`): the name to show
-(`long_name`), its `units`, its `kind` (a field, a cell state, an observation or a property), a
-paragraph of what it shows (`description`), and its `derivation`: the method, the inputs (the
-fields, images and properties it is made from, each in its compartment and with its role), the
-parameters (each with its value, units and source: a citation with its DOI where it has one) and
-the level it is made at. The run makes each from the values it computes the image with, as it
-makes the image, so the description cannot drift from the computation:
+(`long_name`), its `units`, its `kind` (a field, a cell state, an observation, a property or the
+tags, [Tags](#tags)), a paragraph of what it shows (`description`), and its `derivation`: the
+method, the inputs (the fields, images and properties it is made from, each in its compartment and
+with its role), the parameters (each with its value, units and source: a citation with its DOI where
+it has one) and the level it is made at. The run makes each from the values it computes the image
+with, as it makes the image, so the description cannot drift from the computation:
 
 - a field: its concentration in its phase (the blood or the bile) and in the lumen of the vessel
   pieces of its phase's trees the run has (none with beads), the transport scheme, the flows
@@ -138,10 +162,11 @@ makes the image, so the description cannot drift from the computation:
 - a property: the pressures from their Darcy solves (the viscosity, the permeability, the
   boundaries' pressures; the bile's secretion and B's root; the relative residual the run solved
   them to), the velocities from the pressures,
-  the fractions from the 64 samples of a voxel against the vessels' capsules, the bead tags.
+  the fractions from the 64 samples of a voxel against the vessels' capsules (a lobule's against
+  its veins and its boundary), the held voxels' tags, a lobule's zonation from its geometry.
 
 A value the study's file gives cites `the study`; a value it leaves out cites `the default of
-slidesim's study contract` and what that default is (the gadoxetate model's protocol for TR, TE,
+voxstrata's study contract` and what that default is (the gadoxetate model's protocol for TR, TE,
 the flip angle and M0, the liver tissue's for T1 and T2*, the bile's from its measurements and
 calibration). The run tells them apart by the keys of the study's file as it read it; the
 record's `settings` and `inputs/study.resolved.json` hold every value, defaults filled in. The
@@ -201,6 +226,66 @@ without `voxel.mri`, `ct` without `voxel.ct`, `cells.<state>` of a state the cel
 store), an output time not in `time.outputs`, times not strictly increasing or a level above
 the coarsest, before it reads the vessel set.
 
+## Tags
+
+Some voxels carry a tag beside their values: the voxels a bead holds at its tree's pressure, the
+voxels of a lobule's portal and central veins, the lobule's outer cut. A viewer outlines them and
+filters by them, as it does the tags of a mesh. The store holds them in one image, `tags/`, whose
+voxels are bit masks: bit \(k\) of a voxel is set where it carries the tag `tags[k]` of the root
+attributes, so a voxel may carry several tags at once.
+
+- **With beads**, the tags are the beads' `A_terminal`, `P_terminal` and `V_terminal`, bits 0 to
+  2: the voxels whose centre lies in a bead of the arterial, the portal or the venous tree.
+- **For a lobule**, the tags are its scene's `corner.tag` (the portal walls, bit 0) and
+  `centre.tag` (the central walls, bit 1), the voxels whose centre lies in a portal or a central
+  vein, and its `outer_tag` (bit 2), the outer cut, where the tissue of the lobules is cut off:
+  a free voxel (some tissue, held by no vein) one of whose faces borders a voxel of no tissue
+  held by no vein (past the lobules' outer border) or the grid's side. A 2D lobule counts the
+  faces along x and y only, its geometry being the same at every \(z\); a 3D slab counts its
+  bottom and top too, which the finite elements tag `outer_tag` as well
+  ([Geometry](geometry.md#lobules)).
+- **The trees** have no tags, and their store has no `tags/` and no `tags` in its root.
+
+Each tag has its kind, the root's `tag_kinds` (a list as long as `tags`, in its order), which says
+what its voxels are and so how a viewer outlines them. A **boundary** tag marks the voxels on one
+side of a boundary of the field, the boundary lying where the store's domain ends
+([Domain](#domain)), and its kind names that side: `boundary_outside` for a lobule's walls (the
+voxels of its veins, outside the domain), `boundary_inside` for its outer cut (the layer of tissue
+on the cut, inside it). A viewer draws it there, once, where the finite elements tag their facets,
+whatever image it shows, not on the side of the outer cut's layer towards the tissue nor on a
+vein's part past the tissue, and takes a tag from the voxel on its side alone: at a coarse level a
+voxel of a block holding both a vein and the outer cut's layer is inside the domain and carries
+both bits (the OR below), and beside empty space it is the cut that the border shows, not the vein
+whose wall lies elsewhere. A **region** tag marks a set of voxels whose border is its outline: a
+bead, its voxels with tissue on every side. A store with boundary tags has its domain.
+
+At most 16 tags fit (`contracts::MAX_TAGS`): the levels are of `uint8` for up to 8 tags, a byte per
+voxel, and of `uint16` for more. A run of the engine writes at most 8: it builds the bits of a voxel
+in a byte and refuses a run of more tags (`the run's tags [...] take more than the 8 bits of a
+byte`) before it steps; its beads and a lobule's three take bits 0 to 2. The store's room for 16 is
+that of its readers and other writers. The fill value is 0, no tag, so a chunk without a tag is not
+stored. The levels are those of every image, but a coarse voxel is the OR of the bits of its block,
+not a mean: a tag carried by any voxel of the block is carried by the coarse voxel, so a thin wall
+of tagged voxels stays visible at every level, at the price of outlines that thicken with the level.
+Each level's `range` is `[0, m]`, \(m\) the OR of all its voxels, the tags the level carries at all
+(the same at every level). The description of the image (`voxstrata`) has the kind `tags`.
+
+## Domain
+
+Every run writes its domain, the image `domain/` (axes `z, y, x`, of `uint8`, the root's `domain`
+true): 1 in each voxel its field covers, a voxel of tissue held by no bead or vein (every voxel of
+an avascular box, all tissue and held by none), where every field of the blood holds a value (and
+`zonation` for a lobule), 0 elsewhere (no tissue, a vein's or a bead's voxel). It is the same for
+every image, as the boundaries of the field are: a viewer draws a boundary tag where it ends
+([Tags](#tags)), not where the image it shows ends, which differs from image to image (the
+`pressure` holds a value in a held vein too, the `tissue_fraction` and an MRI signal past the
+tissue). Its levels are those of every image, a coarse voxel 1 where a voxel of its block is, as a
+coarse field's mean holds a value where a voxel of its block does: the domain of a coarse level is
+where its coarse fields hold values, so that a boundary drawn from that level lies where the coarse
+picture's values end. Each level's `range` is `[0, m]`, \(m\) its largest value. The fill value is
+0, so a chunk wholly outside is not stored. The description of the image (`voxstrata`) has the kind
+`domain`.
+
 ## Chunks and shards
 
 Each level is stored in chunks of \(64^3\) voxels at one time, the unit a reader fetches (one
@@ -211,8 +296,9 @@ sharding codec](#references)): one file per shard, with the chunks in C order an
 their offsets at its end, protected by a crc32c checksum. A shard holds up to 4 chunks along
 each space axis, 256 voxels, or the whole chunks its level needs where it is smaller,
 \(\min(256, \lceil n / 64 \rceil \cdot 64)\) voxels along an axis of \(n\) voxels, so the
-shards of a small coarse level do not reach far past its extent. Chunks of NaN alone are not
-stored. Each level carries its range (`[min, max]` per output time for a field), which gives a
+shards of a small coarse level do not reach far past its extent. Chunks of the fill value alone
+(NaN, of the tags 0) are not stored. Each level carries its range (`[min, max]` per output time
+for a field), which gives a
 viewer the colour range of all times without reading the data. The writer writes a level shard by
 shard, in parallel: each shard's values are copied out of the level into a buffer of their own (up
 to 64 MiB, 256^3 `float` values, NaN beyond the level) and encoded and written on their own, up to
@@ -335,16 +421,16 @@ selection, level 1 at every output time and level 0 at 0, 600, 1200 and 1800 s: 
 
 ## Reading the pyramids
 
-The voxel viewer ([Viewer](../../viewer.md#the-voxel-viewer), `viewer/voxel/`) reads a store this
-way. It opens a store as it opens an OME-Zarr slide and reads chunks as bricks. Per frame it
+The viewer ([Viewer](../../viewer.md#voxel-results), its voxel engine `viewer/voxel/`) reads a
+store this way. It opens a store as it opens an OME-Zarr slide and reads chunks as bricks. Per frame it
 picks for each visible region the level whose voxel projects to about one screen pixel, requests
 the missing bricks nearest first and draws with the best bricks already loaded (the coarsest
 level the time holds is loaded first, so a frame never waits): zooming into a region of the
 liver loads finer bricks of that region, as zooming into a slide loads finer tiles. A level the
 time does not hold (`voxel.images` writes the image there from a coarser level) is never
 requested, and at a time that holds no level of an image the image is not drawn: the viewer
-says it is not written at that time. The viewer of `result/2` refuses a `result/3` store and names
-the voxel viewer's page for it.
+says it is not written at that time. The same viewer opens a `result/4` store and a `result/5`
+store alike, telling them by the store's root `zarr.json`.
 
 ## References
 

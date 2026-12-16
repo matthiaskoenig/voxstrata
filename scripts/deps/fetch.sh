@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Fetch the pinned sources into deps/src (idempotent): shallow clones of the PETSc and libCEED
 # tags, and the tarballs of the dependency builds, each checked against its sha256.
+#
+# Usage: scripts/deps/fetch.sh [mmg]
+#   mmg: Mmg's tarball alone, checked against its sha256 (scripts/release/sources.sh, which needs
+#   no other source).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -44,16 +48,28 @@ check_petsc_package() {
   }
 }
 
+fetch_mmg() {
+  fetch_tarball "https://github.com/MmgTools/mmg/archive/v$MMG_VERSION.tar.gz" "$MMG_SHA256" "mmg-v$MMG_VERSION.tar.gz"
+}
+
+case "$*" in
+  "") ;;
+  mmg)
+    mkdir -p "$SRC"
+    fetch_mmg
+    exit 0
+    ;;
+  *)
+    echo "usage: scripts/deps/fetch.sh [mmg]" >&2
+    exit 2
+    ;;
+esac
+
 mkdir -p "$SRC"
 fetch https://gitlab.com/petsc/petsc.git "$PETSC_VERSION" "$SRC/petsc"
 fetch https://github.com/CEED/libCEED.git "$LIBCEED_VERSION" "$SRC/libceed"
 
 check_petsc_package f2cblaslapack.py "f2cblaslapack-${F2CBLASLAPACK_VERSION//./\\.}\.tar\.gz"
-check_petsc_package PTSCOTCH.py "self\.version *= *'${PTSCOTCH_VERSION//./\\.}'"
-check_petsc_package Bison.py "self\.version *= *'${BISON_VERSION//./\\.}'"
 check_petsc_package Mmg.py "self\.version *= *'${MMG_VERSION//./\\.}'"
 fetch_tarball "https://web.cels.anl.gov/projects/petsc/download/externalpackages/f2cblaslapack-$F2CBLASLAPACK_VERSION.tar.gz" "$F2CBLASLAPACK_SHA256"
-fetch_tarball "https://web.cels.anl.gov/projects/petsc/download/externalpackages/scotch-v$PTSCOTCH_VERSION.tar.gz" "$PTSCOTCH_SHA256"
-fetch_tarball "https://ftp.gnu.org/gnu/bison/bison-$BISON_VERSION.tar.gz" "$BISON_SHA256"
-fetch_tarball "https://github.com/MmgTools/mmg/archive/v$MMG_VERSION.tar.gz" "$MMG_SHA256" "mmg-v$MMG_VERSION.tar.gz"
-fetch_tarball "https://github.com/westes/flex/releases/download/v$FLEX_VERSION/flex-$FLEX_VERSION.tar.gz" "$FLEX_SHA256"
+fetch_mmg

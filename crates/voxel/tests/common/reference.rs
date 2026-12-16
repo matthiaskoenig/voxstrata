@@ -7,14 +7,16 @@
 //! gates ([`Gates`]) and the default step they choose ([`DEFAULT_DT`]).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use contracts::{FieldSpec, Inflow, Precision, VoxelOptions};
 use serde_json::{Value, json};
 use voxel::perfusion::PerfusionSolution;
-use voxel::transport::{Transport, TransportPlan};
+use voxel::transport::PhasePlan;
+use voxel::transport::batch::Lanes;
 use voxel::{Grid, PerfusionProblem};
 
-use super::transport::{balance, set_10_flow_at, set_10_recorded_flow_at};
+use super::transport::{balance, cpu_transport, set_10_flow_at, set_10_recorded_flow_at};
 
 /// The columns of the box along x and along y.
 pub const COLUMNS: usize = 4;
@@ -87,25 +89,24 @@ pub struct Cells {
 }
 
 impl Cells {
-    /// The cells of `plan` of a grid of `voxels` voxels.
-    pub fn of_plan(plan: &TransportPlan, voxels: usize) -> Cells {
+    /// The cells of `plan` for a lane of the porosity `porosity`, of a grid of `voxels` voxels.
+    pub fn of_plan(plan: &PhasePlan, porosity: f64, voxels: usize) -> Cells {
         Cells {
-            storage: plan.storage().to_vec(),
+            storage: plan.storages(porosity),
             voxel_cell: (0..voxels).map(|v| plan.cell_of_voxel(v)).collect(),
             tissue_cells: plan.tissue_cells(),
         }
     }
 
     /// The cells of the transport of a field of the porosity `porosity` through `problem`, as
-    /// its plan has them: the free voxels (some tissue and no bead) of the storage `porosity *
+    /// its plan has them: the free voxels (some tissue and not held) of the storage `porosity *
     /// tissue * volume`, then the nodes of their lumen's volume.
     pub fn of_problem(problem: &PerfusionProblem, porosity: f64) -> Cells {
         let volume = problem.grid.voxel_volume_um3();
         let tissue = problem.fractions.tissue_values();
-        let bead = |v: usize| problem.bead_tag.get(v).copied().unwrap_or(0);
         let (mut storage, mut voxel_cell) = (Vec::new(), Vec::with_capacity(tissue.len()));
         for (v, &t) in tissue.iter().enumerate() {
-            if t > 0.0 && bead(v) == 0 {
+            if t > 0.0 && problem.held_at(v) == 0 {
                 voxel_cell.push(Some(storage.len()));
                 storage.push(porosity * f64::from(t) * volume);
             } else {
@@ -474,7 +475,7 @@ pub struct Perfused {
     pub case: Case,
     /// Set 10 in the case's mode at its voxel size.
     pub problem: PerfusionProblem,
-    /// The perfusion of the problem, on the CPU in double to 1e-10.
+    /// The perfusion of the problem, on the CPU in double to [`contracts::PERFUSION_RTOL`].
     pub flow: PerfusionSolution,
     /// The study's field.
     pub field: FieldSpec,
@@ -522,13 +523,13 @@ impl Perfused {
     /// ([`CURVE_DT_S`]). Asserts the balance within 1e-12.
     pub fn run(&self, dt: f64, end: f64) -> Extract {
         let name = self.case.name();
-        let plan = TransportPlan::new(&self.problem, &self.flow, &self.field, &self.case.options())
-            .unwrap()
-            .with_step(dt)
-            .unwrap();
+        let plan = PhasePlan::new(&self.problem, &self.flow, self.field.advection).unwrap();
+        let options = self.case.options();
+        let lanes = Lanes::of(&self.problem, &[&self.field], &options, dt).unwrap();
         let threads = rayon::current_num_threads();
-        let cells = Cells::of_plan(&plan, self.problem.grid.len());
-        let mut transport = Transport::new(plan, threads).unwrap();
+        let porosity = lanes.lanes[0].porosity;
+        let cells = Cells::of_plan(&plan, porosity, self.problem.grid.len());
+        let mut transport = cpu_transport((Arc::new(plan), lanes), threads).unwrap();
         let seconds = (end / CURVE_DT_S).round() as u32;
         assert_eq!(
             f64::from(seconds) * CURVE_DT_S,
@@ -540,7 +541,7 @@ impl Perfused {
         for k in 0..=seconds {
             let t = f64::from(k) * CURVE_DT_S;
             transport.advance(t).unwrap();
-            let state = transport.state().unwrap();
+            let state = transport.state(0).unwrap();
             let row = region_amounts(&self.regions, &cells, &state);
             for (r, a) in amounts.iter_mut().zip(row) {
                 r.push(a);

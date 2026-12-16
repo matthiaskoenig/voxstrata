@@ -18,6 +18,285 @@ fn invalid(message: String) -> ContractError {
     ContractError::Invalid(message)
 }
 
+/// The exact Darcy solution for a homogeneous box with two opposite faces at
+/// fixed pressure. The other four faces are sealed. Ordered low to high coordinate.
+#[derive(Clone, Copy, Debug)]
+pub struct DarcyChannel {
+    pub axis: usize,
+    pub tags: [&'static str; 2],
+    pub pressure_pa: [f64; 2],
+    /// Signed volume flow in um^3/s through one voxel face, positive towards +axis.
+    pub face_flow: f64,
+    /// Which faces also hold concentrations, shared by all fields on the plan.
+    pub reservoirs: [bool; 2],
+}
+
+impl DarcyChannel {
+    /// Resolve and validate pressure and solute boundaries on an avascular grid.
+    pub fn from_study(
+        study: &Study,
+        dims: [usize; 3],
+        h: f64,
+    ) -> Result<Option<Self>, ContractError> {
+        let Some(p) = &study.perfusion else {
+            if study.fields.iter().any(|f| f.advection) {
+                return Err(invalid("avascular advection needs perfusion".into()));
+            }
+            return Ok(None);
+        };
+        let Coefficient::Constant(k) = p.k_across else {
+            return Err(invalid(
+                "avascular perfusion needs constant k_across".into(),
+            ));
+        };
+        if p.direction.is_some()
+            || p.k_along.is_some()
+            || !p.terminal_conductance_total_um3_per_s_pa.is_empty()
+        {
+            return Err(invalid(
+                "avascular perfusion takes no direction, k_along or terminals".into(),
+            ));
+        }
+        let pressures = |tag: &str| {
+            p.boundaries
+                .iter()
+                .find(|b| b.tag == tag)
+                .map(|b| b.pressure)
+        };
+        let pairs = [["x_min", "x_max"], ["y_min", "y_max"], ["z_min", "z_max"]];
+        let (axis, tags, pressure_pa) = pairs
+            .into_iter()
+            .enumerate()
+            .find_map(|(axis, tags)| {
+                let [lo, hi] = tags.map(pressures);
+                (p.boundaries.len() == 2).then_some((axis, tags, [lo?, hi?]))
+            })
+            .ok_or_else(|| {
+                invalid(
+                    "avascular perfusion requires opposite pressure faces \
+                x_min and x_max, y_min and y_max or z_min and z_max"
+                        .into(),
+                )
+            })?;
+        let drop = pressure_pa[0] - pressure_pa[1];
+        let velocity = (k / p.viscosity) * (drop / (dims[axis] as f64 * h));
+        let face_flow = velocity * h.powi(2);
+        let area_faces = dims
+            .iter()
+            .enumerate()
+            .filter(|(d, _)| *d != axis)
+            .map(|(_, n)| *n as f64)
+            .product::<f64>();
+        if !(k > 0.0
+            && p.viscosity > 0.0
+            && (face_flow * area_faces).is_finite()
+            && (velocity as f32).is_finite()
+            && pressure_pa.iter().all(|&x| (x as f32).is_finite()))
+            || (drop != 0.0 && face_flow == 0.0)
+        {
+            return Err(invalid(
+                "invalid or unrepresentable avascular pressure or Darcy flow".into(),
+            ));
+        }
+        let mut common = None;
+        for f in &study.fields {
+            if !f.advection {
+                return Err(invalid(format!(
+                    "field '{}': avascular perfusion requires advection=true",
+                    f.id
+                )));
+            }
+            let reservoirs = tags.map(|tag| f.boundaries.iter().any(|b| b.tag == tag));
+            let valid = f.boundaries.iter().all(|b| {
+                matches!(b.condition,Condition::Dirichlet{value} if value.is_finite() && value>=0.0)
+            });
+            let has_inlet = if drop == 0.0 {
+                reservoirs.contains(&true)
+            } else {
+                reservoirs[usize::from(drop < 0.0)]
+            };
+            if !valid
+                || !has_inlet
+                || reservoirs.iter().filter(|&&b| b).count() != f.boundaries.len()
+            {
+                return Err(invalid(format!(
+                    "field '{}': give a nonnegative dirichlet concentration on the upstream \
+                     pressure face and optionally on the downstream face",
+                    f.id
+                )));
+            }
+            if common
+                .replace(reservoirs)
+                .is_some_and(|old| old != reservoirs)
+            {
+                return Err(invalid(
+                    "avascular fields must use the same reservoir faces".into(),
+                ));
+            }
+        }
+        Ok(Some(Self {
+            axis,
+            tags,
+            pressure_pa,
+            face_flow,
+            reservoirs: common.unwrap_or_default(),
+        }))
+    }
+}
+
+/// A spatial initial profile of a dimensionless parameter governed by an SBML rate rule.
+/// Values replace the model start once, after its initial assignments, before the first output.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(extend(
+    "unevaluatedProperties" = false,
+    "not" = {"anyOf": [
+        {"required": ["radius_um", "semiaxes_um"]},
+        {"required": ["radius_um", "rotation_deg"]}
+    ]}
+))]
+pub struct InitialState {
+    /// SBML parameter id.
+    pub id: String,
+    /// Centre in physical x, y, z coordinates in um.
+    pub center_um: [f64; 3],
+    #[serde(flatten)]
+    pub shape: InitialShape,
+    /// Value where the voxel centre lies inside or on the surface.
+    pub inside: f64,
+    /// Value in the rest of the tissue.
+    pub outside: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum InitialShape {
+    Sphere {
+        #[schemars(extend("exclusiveMinimum" = 0))]
+        radius_um: f64,
+    },
+    Ellipsoid {
+        /// Positive semi-axis lengths in local x, y, z order in um.
+        #[schemars(extend("items" = {"type":"number", "exclusiveMinimum":0}))]
+        semiaxes_um: [f64; 3],
+        /// Right-handed rotations about fixed x, then y, then z, in degrees.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rotation_deg: Option<[f64; 3]>,
+    },
+}
+
+/// Precomputed physical region for repeated voxel-centre tests.
+pub struct InitialRegion {
+    center: [f64; 3],
+    axes: [f64; 3],
+    local: Option<[[f64; 3]; 3]>,
+}
+
+impl InitialState {
+    /// Prepare a validated start once per grid.
+    pub fn region(&self) -> InitialRegion {
+        let center = self.center_um;
+        let (axes, angles) = match self.shape {
+            InitialShape::Sphere { radius_um } => ([radius_um; 3], None),
+            InitialShape::Ellipsoid {
+                semiaxes_um,
+                rotation_deg,
+            } => (semiaxes_um, rotation_deg),
+        };
+        // Rows of the inverse rotation (Rz Ry Rx)^T.
+        let local = angles.map(|angles| {
+            let [(sx, cx), (sy, cy), (sz, cz)] =
+                angles.map(|deg| (deg % 360.0).to_radians().sin_cos());
+            [
+                [cz * cy, sz * cy, -sy],
+                [cz * sy * sx - sz * cx, sz * sy * sx + cz * cx, cy * sx],
+                [cz * sy * cx + sz * sx, sz * sy * cx - cz * sx, cy * cx],
+            ]
+        });
+        InitialRegion {
+            center,
+            axes,
+            local,
+        }
+    }
+}
+
+impl InitialRegion {
+    pub fn contains(&self, xyz: [f64; 3]) -> bool {
+        self.normalized_radius(xyz) <= 1.0
+    }
+
+    /// Distance from the center in ellipsoid coordinates; the boundary is one.
+    pub fn normalized_radius(&self, xyz: [f64; 3]) -> f64 {
+        let [x, y, z] = std::array::from_fn(|i| xyz[i] - self.center[i]);
+        let [a, b, c] = self.axes;
+        if a == b && b == c {
+            return x.hypot(y).hypot(z) / a;
+        }
+        let [u, v, w] = self.local.map_or([x, y, z], |rows| {
+            rows.map(|[i, j, k]| i * x + j * y + k * z)
+        });
+        (u / a).hypot(v / b).hypot(w / c)
+    }
+}
+
+/// A read-only local signal. An occupancy is a physical fraction of a fixed
+/// reference volume. It never declares a new material or storage volume.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Neighborhood {
+    /// Dimensionless SBML occupancy state in [0, 1], governed by a rate rule.
+    pub occupancy: String,
+    /// Independent dimensionless SBML input receiving the mean over supported neighbours.
+    pub target: String,
+    /// Optional input receiving the share of the full stencil that has support.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support_target: Option<String>,
+    pub operator: NeighborhoodOperator,
+    /// Centre-to-centre distance limit for radius_mean only, in um.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("exclusiveMinimum" = 0))]
+    pub radius_um: Option<f64>,
+    /// Contacts excluded in both directions for face_contact only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked_faces: Vec<BlockedFace>,
+}
+
+impl Neighborhood {
+    /// In point-parameter order, mean then optional support.
+    pub fn targets(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.target).chain(&self.support_target)
+    }
+}
+
+/// Neighbourhoods exclude the focal voxel and all positions outside the box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NeighborhoodOperator {
+    /// Mean weighted by open area of the six touching faces.
+    FaceContact,
+    /// Mean weighted by physical volume of voxel centres within radius_um.
+    RadiusMean,
+}
+
+/// A face shared by two voxels of an avascular grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BlockedFace {
+    /// Zero-based x, y, z indices of the voxel on the lower side.
+    pub voxel: [usize; 3],
+    /// Positive axis from that voxel to the other.
+    pub axis: FaceAxis,
+}
+
+/// The normal of a positive grid face.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum FaceAxis {
+    X,
+    Y,
+    Z,
+}
+
 /// How the terminals of the vessel trees meet the tissue of a voxel grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -305,6 +584,24 @@ pub enum Precision {
     Double,
 }
 
+/// How the transport samples the prescribed concentration of incoming blood.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InflowSampling {
+    /// Evaluate each table at the end of the transport step (default).
+    #[default]
+    StepEnd,
+    /// Integrate the piecewise-linear table over each step and divide by its
+    /// duration. Vessel trees only. Every table must cover the entire run.
+    StepMean,
+}
+
+impl InflowSampling {
+    fn is_step_end(&self) -> bool {
+        *self == Self::StepEnd
+    }
+}
+
 /// The concentration of a field at an inflow tag over time: piecewise linear between the points,
 /// constant before the first and after the last.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -325,19 +622,152 @@ pub struct Inflow {
 /// and without cells.
 pub const DEFAULT_CURVE_DT: f64 = 1.0;
 
-/// The options of the voxel engine (`voxel` of a study), for a scene of `format: "voxels"`
-/// only: the finite elements refuse them ([`check_fem`]).
+/// A one-way response grid driven by a separate result/5 blood field.
+/// The study scene is the global vessel geometry. Only the cellular grid
+/// uses these bounds and this voxel edge.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RoiSpec {
+    #[schemars(extend("const" = "roi/1"))]
+    pub version: String,
+    /// Relative to the configuration file.
+    pub study: std::path::PathBuf,
+    pub bounds_um: [[f64; 3]; 2],
+    #[schemars(extend("exclusiveMinimum" = 0))]
+    pub voxel_um: f64,
+    pub field: String,
+}
+
+pub fn schema_roi() -> serde_json::Value {
+    serde_json::to_value(schemars::schema_for!(RoiSpec)).expect("schema is JSON")
+}
+
+/// How patch clearance affects the transported phase.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExclusiveCoupling {
+    /// Vacancies fill with mobile fluid and drive a transient Darcy correction.
+    #[default]
+    Dynamic,
+    /// Perfused blood volume and vessel flows stay fixed. Vacancies are extravascular.
+    FixedVascular,
+}
+
+impl ExclusiveCoupling {
+    fn is_dynamic(&self) -> bool {
+        *self == Self::Dynamic
+    }
+}
+
+/// Exclusive HCC patches with SBML hazards and a fixed physical event clock.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExclusiveOptions {
+    #[serde(default, skip_serializing_if = "ExclusiveCoupling::is_dynamic")]
+    pub coupling: ExclusiveCoupling,
+    #[schemars(extend("const" = "exclusive/1"))]
+    pub version: String,
+    pub seed: u32,
+    #[schemars(extend("exclusiveMinimum" = 0))]
+    pub step_s: f64,
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub tumor_fraction: f64,
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub resistant_fraction: f64,
+    pub center_um: [f64; 3],
+    #[schemars(extend("items" = {"type":"number", "exclusiveMinimum":0}))]
+    pub semiaxes_um: [f64; 3],
+    #[serde(default)]
+    pub rotation_deg: [f64; 3],
+}
+
+/// Both transport halves of one cell split must consist of whole steps.
+fn whole_transport_halves(split: f64, dt: f64) -> bool {
+    let k = (split / (2.0 * dt)).round();
+    k >= 1.0 && (split - 2.0 * k * dt).abs() <= 1e-9 * split.abs()
+}
+
+impl ExclusiveOptions {
+    fn validate(&self, time: &TimeSpec, cells: Option<&CellsSpec>) -> Result<(), ContractError> {
+        let aligned = |t: f64| {
+            let n = t / self.step_s;
+            n.is_finite() && (n - n.round()).abs() <= 1e-9
+        };
+        if self.version != "exclusive/1"
+            || !self.step_s.is_finite()
+            || self.step_s <= 0.0
+            || !self.tumor_fraction.is_finite()
+            || !(0.0..=1.0).contains(&self.tumor_fraction)
+            || !self.resistant_fraction.is_finite()
+            || !(0.0..=1.0).contains(&self.resistant_fraction)
+            || !self
+                .center_um
+                .iter()
+                .chain(&self.rotation_deg)
+                .all(|x| x.is_finite())
+            || !self.semiaxes_um.iter().all(|x| x.is_finite() && *x > 0.0)
+        {
+            return Err(invalid("voxel.exclusive needs exclusive/1, finite geometry, positive step_s and fractions in [0,1]".into()));
+        }
+        let Some(cells) = cells else {
+            return Err(invalid(
+                "voxel.exclusive requires an SBML cell model".into(),
+            ));
+        };
+        if time.adaptive
+            || time.outputs.first() != Some(&0.0)
+            || !aligned(time.end)
+            || !time.outputs.iter().all(|&t| aligned(t))
+            || (cells.split_step - self.step_s).abs() > 1e-9
+            || !whole_transport_halves(self.step_s, time.dt)
+            || (self.coupling == ExclusiveCoupling::Dynamic
+                && (time.dt - self.step_s / 2.0).abs() > 1e-9)
+        {
+            return Err(invalid("voxel.exclusive requires fixed steps, output zero, output/end times aligned with step_s, cells.split_step=step_s and time.dt=step_s/2 (fixed_vascular also allows an integer number of transport steps per half)".into()));
+        }
+        Ok(())
+    }
+}
+
+/// The options of the voxel engine (`voxel` of a study), for a scene of `format: "voxels"` or
+/// `"lobules"`: the finite elements refuse them ([`check_fem`]), and a study with them runs on
+/// the voxel engine ([`runs_on_voxels`]).
 ///
 /// Where the voxel engine takes its conditions from: pressures from `perfusion.boundaries` by
-/// the tags of [`VoxelTerminals`]; the inflow concentration of a field from its `inflow` table
-/// for the tag, or else from the field's constant `dirichlet` boundary on that tag. The step of
-/// the transport is the study's `time.dt`, which every field's diffusion bounds.
+/// the tags of [`VoxelTerminals`] (a lobules scene: its portal and central walls); the inflow
+/// concentration of a field from its `inflow` table for the tag, or else from the field's
+/// constant `dirichlet` boundary on that tag. The step of the transport is the study's
+/// `time.dt`, at any length (its diffusion is implicit).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VoxelOptions {
+    /// Opt-in exclusive patch dynamics, with a specified transport coupling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclusive: Option<ExclusiveOptions>,
+    /// Read-only signals evaluated between synchronized cell steps on an avascular grid.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub neighborhoods: Vec<Neighborhood>,
+    /// Avascular fields whose total transport flux density is written along x, y and z.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fluxes: Vec<String>,
+    /// Extra images of dimensionless SBML assignment-rule parameters, evaluated on the CPU.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cell_outputs: Vec<String>,
+    /// Spatial starts for dimensionless cell states, at most one per id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub initial_states: Vec<InitialState>,
+    /// The edge in um of the voxels of a lobules scene's grid, finite and > 0: required with a
+    /// lobules scene, refused with a voxels scene, which sets its edge in `mesh.voxel_um`
+    /// ([`check_voxels`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("exclusiveMinimum" = 0))]
+    pub voxel_um: Option<f64>,
     /// The precision of the states on a GPU, `single` (default) or `double`.
     #[serde(default)]
     pub precision: Precision,
+    /// Sampling of tabulated inflows, default step_end.
+    #[serde(default, skip_serializing_if = "InflowSampling::is_step_end")]
+    pub inflow_sampling: InflowSampling,
     /// Inflow concentrations over time, at most one per tag and field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inflow: Vec<Inflow>,
@@ -612,6 +1042,97 @@ impl VoxelOptions {
         time: &TimeSpec,
         cells: Option<&CellsSpec>,
     ) -> Result<(), ContractError> {
+        if let Some(exclusive) = &self.exclusive {
+            exclusive.validate(time, cells)?;
+            if !self.neighborhoods.is_empty() || !self.initial_states.is_empty() {
+                return Err(invalid("voxel.exclusive owns its cellular state map and cannot combine with initial_states or neighborhoods".into()));
+            }
+        }
+        let mut targets = HashSet::new();
+        for (i, n) in self.neighborhoods.iter().enumerate() {
+            let at = format!("voxel.neighborhoods[{i}]");
+            let Some(cells) = cells else {
+                return Err(invalid(format!("{at} requires cells")));
+            };
+            if n.occupancy.is_empty() {
+                return Err(invalid(format!("{at}.occupancy must name an SBML state")));
+            }
+            for id in n.targets() {
+                if id.is_empty()
+                    || !targets.insert(id)
+                    || cells.parameters.iter().any(|p| p.id == *id)
+                {
+                    return Err(invalid(format!(
+                        "{at}: '{id}' must be a unique input distinct from cells.parameters"
+                    )));
+                }
+            }
+            match n.operator {
+                NeighborhoodOperator::FaceContact if n.radius_um.is_some() => {
+                    return Err(invalid(format!("{at}: face_contact takes no radius_um")));
+                }
+                NeighborhoodOperator::RadiusMean => {
+                    if !n.radius_um.is_some_and(|r| r.is_finite() && r > 0.0) {
+                        return Err(invalid(format!(
+                            "{at}: radius_mean requires finite radius_um > 0"
+                        )));
+                    }
+                    if !n.blocked_faces.is_empty() {
+                        return Err(invalid(format!(
+                            "{at}: radius_mean cannot use blocked_faces"
+                        )));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut ids = HashSet::new();
+        for (i, id) in self.fluxes.iter().enumerate() {
+            if !fields.iter().any(|f| f.id == *id) || !ids.insert(id) {
+                return Err(invalid(format!(
+                    "voxel.fluxes[{i}] must name a unique field of the study, got '{id}'"
+                )));
+            }
+        }
+        let mut ids = HashSet::new();
+        for (i, id) in self.cell_outputs.iter().enumerate() {
+            if cells.is_none() || id.is_empty() || !ids.insert(id) {
+                return Err(invalid(format!(
+                    "voxel.cell_outputs[{i}] needs cells and a unique nonempty assignment id"
+                )));
+            }
+        }
+        let mut ids = HashSet::new();
+        for (i, start) in self.initial_states.iter().enumerate() {
+            if cells.is_none() || start.id.is_empty() || !ids.insert(&start.id) {
+                return Err(invalid(format!(
+                    "voxel.initial_states[{i}] needs cells and a unique nonempty state id"
+                )));
+            }
+            let positive = |length: f64| length.is_finite() && length > 0.0;
+            let valid = match start.shape {
+                InitialShape::Sphere { radius_um } => positive(radius_um),
+                InitialShape::Ellipsoid {
+                    semiaxes_um,
+                    rotation_deg,
+                } => {
+                    semiaxes_um.into_iter().all(positive)
+                        && rotation_deg.into_iter().flatten().all(f64::is_finite)
+                }
+            };
+            if !(valid
+                && start.center_um.iter().all(|x| x.is_finite())
+                && start.inside.is_finite()
+                && start.outside.is_finite())
+            {
+                return Err(invalid(format!(
+                    "voxel.initial_states[{i}] needs finite values and positive radius_um or semiaxes_um"
+                )));
+            }
+        }
+        if let Some(voxel_um) = self.voxel_um {
+            check_voxel_um(voxel_um)?;
+        }
         if let Some(curve_dt) = self.curve_dt {
             if !(curve_dt.is_finite() && curve_dt > 0.0) {
                 return Err(invalid(format!(
@@ -619,6 +1140,11 @@ impl VoxelOptions {
                 )));
             }
             check_curve_times(curve_dt, time.end)?;
+        }
+        if self.inflow_sampling == InflowSampling::StepMean && self.inflow.is_empty() {
+            return Err(invalid(
+                "voxel.inflow_sampling step_mean needs voxel.inflow tables".into(),
+            ));
         }
         let mut pairs = HashSet::new();
         for (n, inflow) in self.inflow.iter().enumerate() {
@@ -647,6 +1173,15 @@ impl VoxelOptions {
             }
             if inflow.points.is_empty() {
                 return Err(invalid(format!("{at}: points must not be empty")));
+            }
+            if self.inflow_sampling == InflowSampling::StepMean
+                && (inflow.points[0][0] != 0.
+                    || inflow.points[inflow.points.len() - 1][0] < time.end)
+            {
+                return Err(invalid(format!(
+                    "{at}: step_mean needs a table from time 0 through time.end ({} s)",
+                    time.end
+                )));
             }
             for &[t, c] in &inflow.points {
                 if !(t.is_finite() && t >= 0.0 && c.is_finite() && c >= 0.0) {
@@ -718,6 +1253,10 @@ impl VoxelOptions {
                     self.mri.is_some()
                 } else if name == "ct" {
                     self.ct.is_some()
+                } else if let Some(component) = name.strip_prefix("flux.") {
+                    component.rsplit_once('.').is_some_and(|(id, axis)| {
+                        matches!(axis, "x" | "y" | "z") && self.fluxes.iter().any(|f| f == id)
+                    })
                 } else if let Some(state) = name.strip_prefix("cells.") {
                     cells.is_some() && !state.is_empty()
                 } else {
@@ -945,6 +1484,17 @@ impl VoxelOptions {
     }
 }
 
+/// Checks a voxel edge `voxel_um` for `voxel.voxel_um`: finite and > 0.
+pub(crate) fn check_voxel_um(voxel_um: f64) -> Result<(), ContractError> {
+    if voxel_um.is_finite() && voxel_um > 0.0 {
+        Ok(())
+    } else {
+        Err(invalid(format!(
+            "voxel.voxel_um must be finite and > 0, got {voxel_um}"
+        )))
+    }
+}
+
 /// The phase of the field `id` of `fields`; `None` where the study has no such field.
 fn phase_of(fields: &[FieldSpec], id: &str) -> Option<Phase> {
     fields.iter().find(|f| f.id == id).map(|f| f.phase)
@@ -966,40 +1516,220 @@ fn not_of_phase(protocol: &str, n: usize, field: &str, phase: Phase, key: &str) 
 }
 
 /// The name of a mesh source in a scene file.
-fn format_name(mesh: &MeshSource) -> &'static str {
+pub(crate) fn format_name(mesh: &MeshSource) -> &'static str {
     match mesh {
         MeshSource::Gmsh { .. } => "gmsh",
         MeshSource::Polygons { .. } => "polygons",
         MeshSource::Lobules(_) => "lobules",
         MeshSource::Vessels(_) => "vessels",
         MeshSource::Voxels(_) => "voxels",
+        MeshSource::Avascular { .. } => "avascular",
     }
 }
 
-/// Checks a study against its scene for the voxel engine: the scene is a voxel grid, the study
-/// gives a perfusion the engine runs on it ([`check_voxel_perfusion`]) and a bile section it runs
-/// ([`check_voxel_bile`]), its fields are ones the transport takes ([`voxel_field`]) and none is
-/// named as an array of the store's vessel pieces
-/// ([`VESSEL_ARRAYS`]), the default `voxel.curve_dt` of a study without `voxel` gives at most
-/// [`CURVE_TIMES_LIMIT`] curve times, and its fields and `voxel.inflow` name only the scene's
-/// inflow tags. It needs neither the vessel set nor the grid's voxels, so a run checks it before
-/// it reads either or touches its outputs.
+/// Checks a study against its scene for the voxel engine: the scene is a voxel grid or ideal
+/// lobules, the study's perfusion, bile and tags are ones the engine runs on it (on a voxel grid
+/// as listed below, on lobules [`crate::check_voxel_lobules`]), its fields are ones the
+/// transport takes ([`voxel_field`]) and none is named as an array of the store's vessel pieces
+/// ([`VESSEL_ARRAYS`]) or of its signals, its cells are ones the engine couples
+/// ([`check_voxel_cells`]), and the default `voxel.curve_dt` of a study without one gives
+/// at most [`CURVE_TIMES_LIMIT`] curve times. It needs neither the vessel set nor the grid's
+/// voxels, so a run checks it before it reads either or touches its outputs.
 ///
-/// `perfusion` is required. A field's boundaries are `dirichlet` concentrations on the inflow
-/// tags ([`VoxelTerminals::inflow_tags`]), as are the tags of `voxel.inflow`: the draining tree
-/// takes none, and a field of the bile phase none at all.
+/// On a scene of `mesh.format` `voxels`: no `voxel.voxel_um` (the grid sets its edge in
+/// `mesh.voxel_um`); `perfusion` is required, one the engine runs on the grid
+/// ([`check_voxel_perfusion`]); a bile section it runs ([`check_voxel_bile`]); a field's
+/// boundaries and the tables of `voxel.inflow` on the inflow tags
+/// ([`VoxelTerminals::inflow_tags`], `dirichlet` concentrations: the draining tree takes none,
+/// and a field of the bile phase none at all); the observation's regions and levels on the grid
+/// ([`check_observation_grid`]); cell parameters which are numbers (a voxel grid has no map to
+/// tabulate them over).
 pub fn check_voxels(study: &Study, scene: &Scene) -> Result<(), ContractError> {
-    let MeshSource::Voxels(spec) = &scene.mesh else {
-        return Err(invalid(format!(
-            "the voxel engine runs a scene of mesh.format voxels, and this scene is {}{}",
-            format_name(&scene.mesh),
-            if study.voxel.is_some() {
-                ": the study's voxel options name no voxel grid"
-            } else {
-                ""
+    if study
+        .voxel
+        .as_ref()
+        .is_some_and(|v| v.inflow_sampling == InflowSampling::StepMean)
+        && !matches!(&scene.mesh, MeshSource::Voxels(spec) if spec.terminals == VoxelTerminals::Trees)
+    {
+        return Err(invalid(
+            "voxel.inflow_sampling step_mean requires vessel trees".into(),
+        ));
+    }
+    if let Some(exclusive) = study.voxel.as_ref().and_then(|v| v.exclusive.as_ref()) {
+        match (&scene.mesh, exclusive.coupling) {
+            (MeshSource::Avascular { .. }, ExclusiveCoupling::Dynamic) => (),
+            (MeshSource::Voxels(spec), ExclusiveCoupling::FixedVascular)
+                if spec.terminals == VoxelTerminals::Trees && study.bile.is_none() => (),
+            _ => return Err(invalid("voxel.exclusive requires an avascular scene for dynamic coupling or a vessel-tree scene without bile for fixed_vascular coupling".into())),
+        }
+        if study
+            .cells
+            .iter()
+            .flat_map(|c| &c.parameters)
+            .any(|p| p.id == "state_code")
+        {
+            return Err(invalid(
+                "voxel.exclusive owns cells parameter state_code".into(),
+            ));
+        }
+    }
+    if !matches!(scene.mesh, MeshSource::Avascular { .. })
+        && study.voxel.as_ref().is_some_and(|v| !v.fluxes.is_empty())
+    {
+        return Err(invalid("voxel.fluxes requires an avascular scene".into()));
+    }
+    if !matches!(scene.mesh, MeshSource::Avascular { .. })
+        && study
+            .voxel
+            .as_ref()
+            .is_some_and(|v| !v.neighborhoods.is_empty())
+    {
+        return Err(invalid(
+            "voxel.neighborhoods requires an avascular scene".into(),
+        ));
+    }
+    match &scene.mesh {
+        MeshSource::Voxels(spec) => check_voxel_grid(study, spec)?,
+        MeshSource::Avascular {
+            bounds_um,
+            voxel_um,
+        } => {
+            if study.bile.is_some() {
+                return Err(invalid("avascular tissue has no bile".into()));
             }
-        )));
-    };
+            let dims = grid_dims(*bounds_um, *voxel_um)?;
+            let channel = DarcyChannel::from_study(study, dims, *voxel_um)?;
+            if let Some(v) = &study.voxel {
+                if v.voxel_um.is_some() || !v.inflow.is_empty() {
+                    return Err(invalid(
+                        "avascular tissue takes mesh.voxel_um and constant concentration boundaries".into(),
+                    ));
+                }
+                for (i, n) in v.neighborhoods.iter().enumerate() {
+                    if n.radius_um.is_some_and(|r| r / voxel_um >= 128.0) {
+                        return Err(invalid(format!(
+                            "voxel.neighborhoods[{i}]: radius_um must be less than 128 voxel widths"
+                        )));
+                    }
+                    let mut faces = HashSet::new();
+                    for face in &n.blocked_faces {
+                        let axis = face.axis as usize;
+                        if face.voxel.iter().zip(dims).any(|(&j, len)| j >= len)
+                            || face.voxel[axis] >= dims[axis] - 1
+                            || !faces.insert(face)
+                        {
+                            return Err(invalid(format!(
+                                "voxel.neighborhoods[{i}].blocked_faces must name distinct \
+                                 interior faces, got {face:?}"
+                            )));
+                        }
+                    }
+                }
+                check_observation_grid(v, bounds_um[0], *voxel_um, dims)?;
+            }
+            if channel.is_some() {
+                check_voxel_fields(study, |_, _| Ok(()))?;
+            } else {
+                check_voxel_fields(study, |what, tag| {
+                    if tag == "bath" {
+                        Ok(())
+                    } else {
+                        Err(invalid(format!(
+                            "{what}: avascular tissue has one boundary, 'bath'"
+                        )))
+                    }
+                })?;
+                for f in &study.fields {
+                    let valid = match &f.boundaries[..] {
+                        [b] => matches!(b.condition, Condition::Dirichlet { value }
+                        if value.is_finite() && value >= 0.0),
+                        _ => false,
+                    };
+                    if !valid {
+                        return Err(invalid(format!(
+                            "field '{}': give one nonnegative dirichlet concentration on 'bath'",
+                            f.id
+                        )));
+                    }
+                }
+            }
+            check_unmapped(study)?;
+        }
+        MeshSource::Lobules(spec) => {
+            crate::check_voxel_lobules(study, spec)?;
+            // Their tags are the lobules' rule's.
+            check_voxel_fields(study, |_, _| Ok(()))?;
+        }
+        mesh => {
+            return Err(invalid(format!(
+                "the voxel engine runs a scene of mesh.format voxels or lobules, and this scene \
+                 is {}{}",
+                format_name(mesh),
+                if study.voxel.is_some() {
+                    ": the study's voxel options name no voxel grid; leave voxel out to run it on \
+                     the finite elements"
+                } else {
+                    ""
+                }
+            )));
+        }
+    }
+    // Before the default curve step, the split step with cells: a split step it refuses is named
+    // for itself.
+    check_voxel_cells(study)?;
+    if study.voxel.as_ref().is_none_or(|v| v.curve_dt.is_none()) {
+        // The default `curve_dt` against `time.end`; a `curve_dt` the study gives is checked as it
+        // loads.
+        check_curve_times(study.curve_dt(), study.time.end)?;
+    }
+    Ok(())
+}
+
+/// The checks of each field of a voxel study, in the order of the study: its name is none of the
+/// store's arrays of vessel pieces ([`VESSEL_ARRAYS`]) or signals (`mri`, `ct`), the transport
+/// takes it ([`voxel_field`]), and `tag` takes each of its boundaries' tags (`what`, `tag`), the
+/// scene's rule. [`voxel_field`] comes before the tags: a field of the bile phase is refused any
+/// boundary for its phase.
+fn check_voxel_fields(
+    study: &Study,
+    tag: impl Fn(&str, &str) -> Result<(), ContractError>,
+) -> Result<(), ContractError> {
+    for f in &study.fields {
+        // A field's lumen concentrations are `vessels/<field>` of the store, beside the pieces'
+        // arrays: refused here, before a run reads the vessel set or removes an earlier run's
+        // outputs, as the store's attributes would refuse it after the perfusion.
+        if VESSEL_ARRAYS.contains(&f.id.as_str()) {
+            return Err(invalid(format!(
+                "field '{}': the name of an array of the vessel pieces in the voxel engine's \
+                 store, {VESSEL_ARRAYS:?}, beside which vessels/<field> holds a field's lumen \
+                 concentrations: name the field otherwise",
+                f.id
+            )));
+        }
+        voxel_field(f, study.bile.as_ref())?;
+        for b in &f.boundaries {
+            tag(&format!("field '{}': boundary", f.id), &b.tag)?;
+        }
+        if f.id == "mri" || f.id == "ct" {
+            return Err(invalid(format!(
+                "field '{}': the id is the name of an array of the result's signals (mri, ct): \
+                 name the field otherwise (the cells.* arrays clash with none, a field id holds \
+                 no '.')",
+                f.id
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The checks of [`check_voxels`] that a scene of `mesh.format` `voxels`, the grid `spec`, makes
+/// of a study, as [`check_voxels`] lists them, its fields' among them ([`check_voxel_fields`]).
+fn check_voxel_grid(study: &Study, spec: &VoxelSpec) -> Result<(), ContractError> {
+    if study.voxel.as_ref().is_some_and(|v| v.voxel_um.is_some()) {
+        return Err(invalid(
+            "voxel.voxel_um: a voxels scene sets its voxel edge in mesh.voxel_um".into(),
+        ));
+    }
     let mode = spec.terminals;
     let inflow_tags = mode.inflow_tags();
     let Some(perfusion) = &study.perfusion else {
@@ -1023,57 +1753,50 @@ pub fn check_voxels(study: &Study, scene: &Scene) -> Result<(), ContractError> {
             )))
         }
     };
-    for f in &study.fields {
-        // A field's lumen concentrations are `vessels/<field>` of the store, beside the pieces'
-        // arrays: refused here, before a run reads the vessel set or removes an earlier run's
-        // outputs, as the store's attributes would refuse it after the perfusion.
-        if VESSEL_ARRAYS.contains(&f.id.as_str()) {
-            return Err(invalid(format!(
-                "field '{}': the name of an array of the vessel pieces in the voxel engine's \
-                 store, {VESSEL_ARRAYS:?}, beside which vessels/<field> holds a field's lumen \
-                 concentrations: name the field otherwise",
-                f.id
-            )));
-        }
-        // Before the tags: a field of the bile phase is refused any boundary for its phase.
-        voxel_field(f, study.bile.as_ref())?;
-        for b in &f.boundaries {
-            inflow_only(&format!("field '{}': boundary", f.id), &b.tag)?;
-        }
-        if f.id == "mri" || f.id == "ct" {
-            return Err(invalid(format!(
-                "field '{}': the id is the name of an array of the result's signals (mri, ct): \
-                 name the field otherwise (the cells.* arrays clash with none, a field id holds \
-                 no '.')",
-                f.id
-            )));
-        }
-    }
+    check_voxel_fields(study, inflow_only)?;
     if let Some(options) = &study.voxel {
-        check_observation_grid(options, spec)?;
+        check_observation_grid(options, spec.bounds_um[0], spec.voxel_um, spec.dims()?)?;
     }
-    // Before the default curve step, the split step with cells: a split step it refuses is named
-    // for itself.
-    check_voxel_cells(study)?;
-    if study.voxel.as_ref().is_none_or(|v| v.curve_dt.is_none()) {
-        // The default `curve_dt` against `time.end`; a `curve_dt` the study gives is checked as
-        // it loads.
-        check_curve_times(study.curve_dt(), study.time.end)?;
-    }
+    check_unmapped(study)?;
     for (n, inflow) in study.voxel.iter().flat_map(|v| &v.inflow).enumerate() {
         inflow_only(&format!("voxel.inflow[{n}]"), &inflow.tag)?;
     }
     Ok(())
 }
 
-/// The checks of `voxel.regions`, `voxel.images` and `voxel.mri.level` against the grid: each
+fn check_unmapped(study: &Study) -> Result<(), ContractError> {
+    for (i, p) in study
+        .cells
+        .iter()
+        .flat_map(|c| c.parameters.iter())
+        .enumerate()
+    {
+        if !matches!(p.value, Coefficient::Constant(_)) || p.replace.is_some() {
+            return Err(invalid(format!(
+                "cells.parameters[{i}] '{}': the voxel engine takes a number on a voxels scene, \
+                 which has no map (a lobules scene takes a table over its zonation)",
+                p.id
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The checks of `voxel.regions`, `voxel.images` and `voxel.mri.level` against a grid of voxels
+/// of edge `voxel_um` from the lower corner `min_um`, `dims` voxels along x, y and z: each
 /// region's box holds a voxel centre (on every axis one of `min + (i + 1/2) voxel_um`, in
-/// `[min_um, max_um)`), and each level is one of the grid's ([`level_dims`]).
-fn check_observation_grid(options: &VoxelOptions, spec: &VoxelSpec) -> Result<(), ContractError> {
-    let dims = spec.dims()?;
+/// `[min_um, max_um)`), and each level is one of the grid's ([`level_dims`]). [`check_voxels`]
+/// runs it for a voxels scene, whose grid the scene states; a run of a lobules scene, once it has
+/// built its grid.
+pub fn check_observation_grid(
+    options: &VoxelOptions,
+    min_um: [f64; 3],
+    voxel_um: f64,
+    dims: [usize; 3],
+) -> Result<(), ContractError> {
     for (n, r) in options.regions.iter().enumerate() {
         for (a, axis) in ["x", "y", "z"].into_iter().enumerate() {
-            let centre = |i: usize| spec.bounds_um[0][a] + (i as f64 + 0.5) * spec.voxel_um;
+            let centre = |i: usize| min_um[a] + (i as f64 + 0.5) * voxel_um;
             if !(0..dims[a]).any(|i| (r.min_um[a]..r.max_um[a]).contains(&centre(i))) {
                 return Err(invalid(format!(
                     "voxel.regions[{n}] '{}': the box [{}, {}) um on {axis} holds no voxel \
@@ -1179,6 +1902,17 @@ pub fn check_bile(bile: &Bile, spec: &VoxelSpec) -> Result<(), ContractError> {
 /// precision floats, which hold no tolerance below it.
 pub const SINGLE_CELLS_RTOL_MIN: f64 = 1e-4;
 
+/// The voxel engine's relative tolerance of the perfusion: of the pressure system's residual and
+/// of the flows' imbalance.
+pub const PERFUSION_RTOL: f64 = 1e-10;
+
+/// The voxel engine's tolerance of the diffusion's solve in double precision: `||r|| <= rtol
+/// ||b||` (raised where rounding bounds the residual, the engine's `DIFFUSION_RESIDUAL_FLOOR`).
+pub const DIFFUSION_RTOL_DOUBLE: f64 = 1e-12;
+
+/// The voxel engine's tolerance of the diffusion's solve in single precision.
+pub const DIFFUSION_RTOL_SINGLE: f64 = 1e-6;
+
 /// Checks the `cells.rtol` of a voxel study (no cells: nothing to check) against the precision
 /// the cells run in, `precision`: the one the run uses on its device, not the study's
 /// `voxel.precision` (the CPU computes in double whatever the study asks). In single it must be
@@ -1205,12 +1939,13 @@ pub fn check_cells_precision(study: &Study, precision: Precision) -> Result<(), 
 /// porosity, below 1 (the cells' blood compartment is that share of the tissue, the cells'
 /// `1 - porosity`); the species of a link to a field of the bile phase lives in
 /// `cells.volumes.bile`; `cells.volumes.bile` only with the study's `bile`
-/// (the bile's volume is its `fraction` of the tissue); no area tags, parameters which are numbers,
-/// a `split_step` of `2 k time.dt` for an integer `k >= 1` (the cells run between two halves of
-/// whole transport steps), a curve step ([`Study::curve_dt`]) of a whole multiple of `split_step`
-/// (curve times cut no split step). The tolerances are positive numbers by [`Study::load`]; their
-/// bound in single precision depends on the device ([`check_cells_precision`]). [`check_voxels`]
-/// runs it.
+/// (the bile's volume is its `fraction` of the tissue); no area tags, a `split_step` of
+/// `2 k time.dt` for an integer `k >= 1` (the cells run between two halves of whole transport
+/// steps), a curve step ([`Study::curve_dt`]) of a whole multiple of `split_step` (curve times cut
+/// no split step). The parameters depend on the scene: numbers on a voxel grid, tables over the
+/// zonation on lobules ([`check_voxels`]). The tolerances are positive numbers by
+/// [`Study::load`]; their bound in single precision depends on the device
+/// ([`check_cells_precision`]). [`check_voxels`] runs it.
 pub fn check_voxel_cells(study: &Study) -> Result<(), ContractError> {
     let Some(cells) = &study.cells else {
         return Ok(());
@@ -1300,18 +2035,8 @@ pub fn check_voxel_cells(study: &Study) -> Result<(), ContractError> {
             "cells.areas: a voxel grid has no area tags, every tissue voxel holds a cell".into(),
         ));
     }
-    for (i, p) in cells.parameters.iter().enumerate() {
-        if !matches!(p.value, Coefficient::Constant(_)) || p.replace.is_some() {
-            return Err(invalid(format!(
-                "cells.parameters[{i}] '{}': the voxel engine takes a number",
-                p.id
-            )));
-        }
-    }
     let (s, dt) = (cells.split_step, study.time.dt);
-    let k = (s / (2.0 * dt)).round();
-    // Written as a negation so that a NaN split step is refused too.
-    if !(k >= 1.0 && (s - 2.0 * k * dt).abs() <= 1e-9 * s.abs()) {
+    if !whole_transport_halves(s, dt) {
         return Err(invalid(format!(
             "cells.split_step ({s}) must be an even multiple of time.dt ({dt}): the cells run \
              between two halves of whole transport steps"
@@ -1514,6 +2239,38 @@ pub fn check_voxel_perfusion(spec: &VoxelSpec, perfusion: &Perfusion) -> Result<
             )));
         }
     }
+    check_isotropic(perfusion)?;
+    match mode {
+        VoxelTerminals::Beads => {
+            if !perfusion.terminal_conductance_total_um3_per_s_pa.is_empty() {
+                return Err(invalid(
+                    "perfusion.terminal_conductance_total_um3_per_s_pa: mesh.terminals \"beads\" holds \
+                     its terminals at the beads' pressures, without wells for a conductance in \
+                     series with; it is read in the trees mode alone"
+                        .into(),
+                ));
+            }
+        }
+        VoxelTerminals::Trees => {
+            if let Some(ball_um) = spec.terminal_ball_um
+                && ball_um < spec.voxel_um
+            {
+                return Err(invalid(format!(
+                    "mesh.terminal_ball_um {ball_um} um is smaller than mesh.voxel_um {} um: a \
+                     terminal's well spreads over a ball of voxels, so the ball spans at least a \
+                     voxel",
+                    spec.voxel_um
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The permeability of the voxel engine's perfusion: isotropic and uniform, a constant `k_across`
+/// and no `k_along` or `direction` (no permeability by map), the permeability and the viscosity
+/// finite and > 0.
+pub(crate) fn check_isotropic(perfusion: &Perfusion) -> Result<(), ContractError> {
     let Coefficient::Constant(k) = perfusion.k_across else {
         return Err(invalid(
             "perfusion.k_across: the voxel engine takes a constant permeability, not a table \
@@ -1545,56 +2302,45 @@ pub fn check_voxel_perfusion(spec: &VoxelSpec, perfusion: &Perfusion) -> Result<
             )));
         }
     }
-    match mode {
-        VoxelTerminals::Beads => {
-            if !perfusion.terminal_conductance_total_um3_per_s_pa.is_empty() {
-                return Err(invalid(
-                    "perfusion.terminal_conductance_total_um3_per_s_pa: mesh.terminals \"beads\" holds \
-                     its terminals at the beads' pressures, without wells for a conductance in \
-                     series with; it is read in the trees mode alone"
-                        .into(),
-                ));
-            }
-        }
-        VoxelTerminals::Trees => {
-            if let Some(ball_um) = spec.terminal_ball_um
-                && ball_um < spec.voxel_um
-            {
-                return Err(invalid(format!(
-                    "mesh.terminal_ball_um {ball_um} um is smaller than mesh.voxel_um {} um: a \
-                     terminal's well spreads over a ball of voxels, so the ball spans at least a \
-                     voxel",
-                    spec.voxel_um
-                )));
-            }
-        }
-    }
     Ok(())
 }
 
-/// Whether the study file `study_path` names a scene of `mesh.format` `voxels`: the engine that
-/// runs it, the voxel engine or else the finite elements.
+/// Whether the study file `study_path` runs on the voxel engine: it has a `voxel` section (not
+/// `null`), or it names a scene of `mesh.format` `voxels`; else the finite elements run it.
 ///
 /// It reads the raw JSON of the study and of its scene and validates neither, so a voxel study
 /// with any mistake still goes to the voxel engine, whose loading reports it; the study's
 /// `scene` resolves against the study's directory as [`Study::load`] resolves it. A study or
-/// scene that cannot be read, is no JSON or names no scene is no voxel study: the finite
-/// elements' loading reports what is wrong with it.
-pub fn names_voxel_scene(study_path: &Path) -> bool {
+/// scene that cannot be read, is no JSON or names no scene, and has no `voxel` section, is no
+/// voxel study: the finite elements' loading reports what is wrong with it.
+pub fn runs_on_voxels(study_path: &Path) -> bool {
     let Ok(study) = crate::read_json(study_path) else {
         return false;
     };
+    if study.get("voxel").is_some_and(|v| !v.is_null()) {
+        return true;
+    }
     let Some(scene) = study.get("scene").and_then(|s| s.as_str()) else {
         return false;
     };
     let scene = crate::resolve(&crate::base_dir(study_path), Path::new(scene));
-    crate::read_json(&scene).is_ok_and(|scene| scene["mesh"]["format"] == "voxels")
+    crate::read_json(&scene).is_ok_and(|scene| {
+        matches!(
+            scene["mesh"]["format"].as_str(),
+            Some("voxels" | "avascular")
+        )
+    })
 }
 
 /// Checks a study against its scene for the finite elements: they run no voxel grid and no bile
 /// phase (`bile`, a field of the bile phase, `cells.volumes.bile`), and the options of the voxel
 /// engine mean nothing to them.
 pub fn check_fem(study: &Study, scene: &Scene) -> Result<(), ContractError> {
+    if let MeshSource::Avascular { .. } = scene.mesh {
+        return Err(invalid(
+            "mesh.format avascular requires the voxel engine".into(),
+        ));
+    }
     if let MeshSource::Voxels(_) = scene.mesh {
         return Err(invalid(
             "mesh.format voxels is a voxel grid, which the voxel engine runs, not the finite \
@@ -1619,6 +2365,15 @@ pub fn check_fem(study: &Study, scene: &Scene) -> Result<(), ContractError> {
             "field '{}': the finite elements have no bile phase",
             f.id
         )));
+    }
+    if study
+        .cells
+        .as_ref()
+        .is_some_and(|c| c.volumes.voxel.is_some())
+    {
+        return Err(invalid(
+            "cells.volumes.voxel requires the voxel engine".into(),
+        ));
     }
     if study
         .cells

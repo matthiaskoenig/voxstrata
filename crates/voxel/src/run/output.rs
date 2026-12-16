@@ -30,6 +30,22 @@ pub enum OutputJob {
         /// queue: the run holds it anyway), or `None` for the plain mean.
         weight: Option<Arc<[f32]>>,
     },
+    /// The image `domain/` ([`Store::write_domain`]).
+    Domain {
+        /// Its description.
+        info: ImageInfo,
+        /// 1 in each voxel the run's field covers, 0 elsewhere.
+        inside: Vec<u8>,
+    },
+    /// The image `tags/` ([`Store::write_tags`]).
+    Tags {
+        /// Its description.
+        info: ImageInfo,
+        /// The bits of each voxel, bit `k` the `k`-th tag of the store's attributes: a byte
+        /// each, as a run's tags fit (at most 8, refused before the run steps: the beads' 3, a
+        /// lobule's 2 walls and its outer cut).
+        bits: Vec<u8>,
+    },
     /// The levels of an image of `fields` at an output time ([`Store::write_field_levels`]): a
     /// field's, a cell state's or a signal's, once they have come ([`PendingLevels::wait`]).
     Image {
@@ -77,7 +93,7 @@ pub enum OutputJob {
 /// ([`Writer::submit`]): four properties of a run (4 bytes per voxel each) wait without holding
 /// the run up. A run submits its velocities first, which it holds from its solves anyway (12
 /// bytes per voxel, 24 with the bile), and then makes each other property (the pressures, the
-/// lumen and tissue fractions, the bead tags) once the queue has room for it.
+/// lumen and tissue fractions, the tags) once the queue has room for it.
 pub const QUEUED_BYTES_PER_VOXEL: u64 = 16;
 
 impl OutputJob {
@@ -99,6 +115,8 @@ impl OutputJob {
             OutputJob::Property { values, .. } | OutputJob::Lumen { values, .. } => {
                 size_of_val(values.as_slice())
             }
+            OutputJob::Tags { bits, .. } => size_of_val(bits.as_slice()),
+            OutputJob::Domain { inside, .. } => size_of_val(inside.as_slice()),
             OutputJob::Vessels { graph, flows } => {
                 size_of_val(graph.nodes.as_slice())
                     + size_of_val(graph.edges.as_slice())
@@ -124,6 +142,8 @@ impl OutputJob {
                 values,
                 weight,
             } => store.write_property(&name, &info, &values, weight.as_deref()),
+            OutputJob::Tags { info, bits } => store.write_tags(&info, &bits),
+            OutputJob::Domain { info, inside } => store.write_domain(&info, &inside),
             OutputJob::Image { name, time, levels } => {
                 let first = levels.first();
                 let levels = levels.wait()?;
@@ -377,7 +397,7 @@ mod tests {
     use std::sync::mpsc::channel;
     use std::time::{Duration, Instant};
 
-    use contracts::{GridMeta, RESULT_3_CONTRACT, Result3Meta};
+    use contracts::{GridMeta, RESULT_VOXEL_CONTRACT, VoxelResultMeta};
 
     use super::{OutputJob, Writer};
     use crate::store::Store;
@@ -386,8 +406,8 @@ mod tests {
     /// A store of a grid of 4 x 3 x 2 voxels with a field `c` and a property `p` in `out`.
     fn store(out: &Scratch) -> Store {
         let grid = Grid::new([[0.0; 3], [40.0, 30.0, 20.0]], 10.0).unwrap();
-        let meta = Result3Meta {
-            contract: RESULT_3_CONTRACT.to_string(),
+        let meta = VoxelResultMeta {
+            contract: RESULT_VOXEL_CONTRACT.to_string(),
             grid: GridMeta {
                 min_um: grid.min_um,
                 voxel_um: grid.voxel_um,
@@ -396,6 +416,9 @@ mod tests {
             times: vec![0.0],
             fields: vec!["c".into()],
             properties: vec!["p".into()],
+            tags: Vec::new(),
+            tag_kinds: Vec::new(),
+            domain: false,
             mri_level: None,
             provenance: None,
         };

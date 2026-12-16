@@ -7,12 +7,14 @@
 //! label per tag ([`Mesh::from_generated`]).
 //! The rest is the same for every source ([`Mesh::from_dm`]): it splits each vertex where the
 //! boundary of a 2D mesh touches itself into one vertex per fan of its cells (see
-//! [`Mesh::load`]), distributes the mesh over the processes
-//! (`DMPlexDistribute`, no overlap) and refines it uniformly (`DMRefine`). The graph partitioner
-//! PT-Scotch decides which process owns which cell, if PETSc has it (see [`PARTITIONER`]). The
-//! levels, coarse first, are linked for multigrid (`DMSetCoarseDM`). The labels of the physical
-//! names (or of the tags of the mesher) are the mesh's [`Tag`]s; they survive distribution and
-//! refinement, so every level has them.
+//! [`Mesh::load`]), distributes the mesh over the processes (`DMPlexDistribute`, no overlap)
+//! and refines it uniformly (`DMRefine`). Our partitioner decides which process owns which cell
+//! (see [`PARTITIONER`]). The points shared between processes (the vertices, edges and faces on
+//! the boundary between their cells) are spread over those processes
+//! (`DMPlexSetPartitionBalance`) rather than all owned by the process of the highest rank. The
+//! levels, coarse first, are linked for multigrid (`DMSetCoarseDM`).
+//! The labels of the physical names (or of the tags of the mesher) are the mesh's [`Tag`]s; they
+//! survive distribution and refinement, so every level has them.
 //!
 //! The numbering of the points of a distributed mesh depends on the partition. What does not:
 //! the element ids ([`Mesh::element_ids`], the number of each coarse cell in the undistributed
@@ -22,20 +24,29 @@
 //! its order ([`Mesh::gather_vertex_values`], [`Mesh::gather_element_values`]).
 //!
 //! A tag is data from the mesh file or the scene: this crate knows no tag names.
+//!
+//! The mesher of a 3D scene is the volume mesher its source names (`mesh.mesher`, Mmg where it
+//! names none), or the one the caller gives over it (the argument `volume_mesher` of
+//! [`Mesh::load`] and [`mesh_serial`], which `voxstrata` takes from the environment variable
+//! [`MESHER_ENV`]); a 2D scene is meshed by our own Delaunay refinement. This crate reads no
+//! environment. [`Mesh::mesher`] records the mesher which ran, on every process.
 
 use std::cell::OnceCell;
 use std::cmp::max;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use contracts::{ContractError, MeshSource, Polygons, Scene};
+use contracts::{ContractError, MeshSource, MesherKind, MesherUsed, Polygons, Scene};
+use lobules::{LobuleError, Lobules, Lobules3d};
 use mesher::{
-    Domain, GeneratedMesh, Lobules, Lobules3d, MeshQuality, Size, TaggedMesh, TetMesh,
-    generated_to_dm,
+    Domain, GeneratedMesh, MeshQuality, Size, TaggedMesh, TetMesh, VolumeMesher, generated_to_dm,
 };
+use petsc::sys::PetscInt;
 use petsc::{Comm, Dm, Petsc, Point};
+use serde::Serialize;
 
 mod canonical;
+mod graph;
 mod split;
 
 pub use canonical::{CanonicalMesh, CanonicalTag, ElementRows};
@@ -46,22 +57,70 @@ const NAME: &str = "mesh";
 /// The PETSc option which names the labels of a gmsh mesh after its physical names.
 const USE_REGIONS: &str = "-dm_plex_gmsh_use_regions";
 
-/// The partitioner which distributes the mesh, if PETSc has it: PT-Scotch keeps the cells of a
-/// process together, so few faces are shared between processes (a small edge cut, little
-/// communication). Without it, PETSc's `simple` partitioner splits the cells by their number in
-/// the file, which scatters them. The option `-petscpartitioner_type` selects another.
-///
-/// A PT-Scotch partition is reproducible: the same mesh file on the same number of processes gives
-/// the same partition, in every run and every time in a run. That takes PT-Scotch built without
-/// threads (`THREADS=OFF`, whose routines may depend on the scheduling) and with its
-/// deterministic algorithms with a fixed random seed (`SCOTCH_DETERMINISTIC=FULL`), as
-/// `scripts/deps/build-native.sh` builds it, and its random generator reset before each
-/// partitioning ([`Petsc::reset_partitioner_random`]). The environment variables
-/// `SCOTCH_DETERMINISTIC=0` or `SCOTCH_RANDOM_FIXED_SEED=0` would undo the build options.
-pub const PARTITIONER: &str = "ptscotch";
+/// The PETSc option which selects one of PETSc's partitioners, of its type, instead of ours.
+const PARTITIONER_OPTION: &str = "-petscpartitioner_type";
 
-/// The partitioner without [`PARTITIONER`].
-const FALLBACK_PARTITIONER: &str = "simple";
+/// The partitioner which distributes the mesh: ours ([`partition`], multilevel recursive
+/// bisection of the dual graph with heavy-edge coarsening, Fiduccia-Mattheyses and k-way
+/// refinement). It keeps the cells of a process together, so few faces are shared between
+/// processes (a small edge cut, little communication), and no process holds more than
+/// `ceil(1.01 cells / processes)` cells ([`partition::DEFAULT_BALANCE`]). The option
+/// `-petscpartitioner_type` selects one of PETSc's instead, for example `simple`, which splits
+/// the cells by their number in the file.
+///
+/// The partition is deterministic: the same mesh on the same number of processes gives the same
+/// partition, bit for bit, in every run, every time in a run and on every target. Process 0
+/// computes it and PETSc's shell partitioner distributes the cells by it.
+pub const PARTITIONER: &str = partition::NAME;
+
+/// The environment variable of `voxstrata run` and `voxstrata mesh` which names the volume mesher
+/// of a 3D scene, `own` or `mmg`, over the scene's ([`mesher_of_env`]): for comparing the two on
+/// the same scenes.
+pub const MESHER_ENV: &str = "VOXSTRATA_MESHER";
+
+/// The volume mesher which the value `value` of [`MESHER_ENV`] names over the scene's: `own` our
+/// isosurface stuffing, `mmg` Mmg, `None` for no value (the variable unset).
+///
+/// Errors: [`MeshError::Mesher`] for another value, which names the variable and the two values
+/// it takes.
+pub fn mesher_of_env(value: Option<&str>) -> Result<Option<MesherKind>, MeshError> {
+    match value {
+        None => Ok(None),
+        Some("own") => Ok(Some(MesherKind::Own)),
+        Some("mmg") => Ok(Some(MesherKind::Mmg)),
+        Some(other) => Err(MeshError::Mesher {
+            message: format!(
+                "{MESHER_ENV}={other:?} is no mesher: set it to \"own\" (voxstrata's own \
+                 isosurface stuffing) or \"mmg\", or leave it unset for the mesher of the scene"
+            ),
+        }),
+    }
+}
+
+/// The record of the volume mesher `mesher`.
+pub fn mesher_used(mesher: VolumeMesher) -> MesherUsed {
+    match mesher {
+        VolumeMesher::Mmg => MesherUsed::Mmg,
+        VolumeMesher::Stuffing => MesherUsed::VoxstrataStuffing,
+    }
+}
+
+/// Every [`MesherUsed`], in the order of the byte [`Mesh::load`] sends it as.
+const MESHERS: [MesherUsed; 4] = [
+    MesherUsed::Mmg,
+    MesherUsed::VoxstrataStuffing,
+    MesherUsed::VoxstrataDelaunay,
+    MesherUsed::External,
+];
+
+/// The quality of a generated mesh with the mesher which made it: `quality.json` of `voxstrata
+/// mesh` and the quality of the live API, `mesher` first, then the keys of the quality.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct QualityReport {
+    pub mesher: MesherUsed,
+    #[serde(flatten)]
+    pub quality: MeshQuality,
+}
 
 /// A named part of the mesh: a gmsh physical group, or a tag of the mesher.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,6 +165,14 @@ pub enum MeshError {
     /// mesh comes from no cell of the coarse one. The same on every process.
     #[error("cannot distribute the mesh: {0}")]
     Distribute(String),
+    /// Our partitioner ([`PARTITIONER`]) cannot split the coarse mesh over the processes, for
+    /// example as there are more processes than cells (the message names both numbers).
+    /// Process 0 partitions and tells the others: the same on every process.
+    #[error("cannot partition the mesh: {0}")]
+    Partition(String),
+    /// The mesh has no cells, on any process. The same on every process.
+    #[error("the mesh has no cells")]
+    Empty,
     #[error(transparent)]
     Petsc(#[from] petsc::Error),
 }
@@ -115,7 +182,9 @@ impl MeshError {
     /// [`Mesh::load`], [`Mesh::from_generated`] or a gather of the mesh): [`MeshError::NotFound`]
     /// and [`MeshError::Mesher`] (process 0 finds them and tells the others),
     /// [`MeshError::Dimension`] (every process reads the dimension of the same mesh),
-    /// [`MeshError::Gather`] and [`MeshError::Distribute`] (the processes agree on them). After
+    /// [`MeshError::Gather`] and [`MeshError::Distribute`] (the processes agree on them),
+    /// [`MeshError::Partition`] (process 0 partitions and tells the others), [`MeshError::Empty`]
+    /// (the processes count the cells together). After
     /// such an error no process waits for another, so a caller may end each process alone. A
     /// PETSc error, or one of reading (the collective read may fail on one process only), may be
     /// on some processes only.
@@ -127,6 +196,8 @@ impl MeshError {
                 | MeshError::Mesher { .. }
                 | MeshError::Gather(_)
                 | MeshError::Distribute(_)
+                | MeshError::Partition(_)
+                | MeshError::Empty
         )
     }
 }
@@ -150,6 +221,8 @@ pub struct Mesh {
     vertex_order: OnceCell<canonical::VertexOrder>,
     /// See [`Mesh::partitioner`].
     partitioner: String,
+    /// See [`Mesh::mesher`].
+    mesher: MesherUsed,
 }
 
 /// How a mesh is split over the processes ([`Mesh::partition`]): the partitioner, and over the
@@ -157,7 +230,8 @@ pub struct Mesh {
 /// included, where the rows of a field leave them out) and the size of its halo: the vertices it
 /// exchanges with other processes in a scatter of a vector (to and from its local vector), those
 /// it has as ghosts and receives, and those it owns and sends, once to each process which has
-/// them as ghosts.
+/// them as ghosts. Then two totals over the processes: the ghost vertices of the finest level,
+/// and the edge cut of the partition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Partition {
     /// See [`Mesh::partitioner`].
@@ -166,6 +240,12 @@ pub struct Partition {
     pub owned_vertices: [usize; 2],
     /// `[fewest, most]` vertices of the finest level in the halo of a process.
     pub halo_vertices: [usize; 2],
+    /// The ghost vertices of the finest level, summed over the processes.
+    pub ghost_vertices: usize,
+    /// The faces of the coarse level whose two cells are on different processes: the edges of
+    /// the coarse dual graph the partition cuts. Without overlap, such a face is on both
+    /// processes and a ghost on exactly one of them; every other face is on one process only.
+    pub edge_cut: usize,
 }
 
 impl Partition {
@@ -183,8 +263,9 @@ impl Partition {
 
 impl Mesh {
     /// Makes the mesh of `scene`, distributes it over the processes of `petsc` and refines it
-    /// uniformly `refinements` times; `log` gets the progress lines of the mesher on process 0
-    /// (see [`mesh_serial`]). Collective.
+    /// uniformly `refinements` times, a 3D generated source with the volume mesher
+    /// `volume_mesher` where given (else the scene's, see [`mesh_serial`]); `log` gets the
+    /// progress lines of the mesher on process 0. Collective.
     ///
     /// A gmsh source is read by process 0. For a `polygons` or a `lobules` source, process 0
     /// alone meshes the polygons file (with the size field of the scene) or the lobules (2D or
@@ -205,12 +286,14 @@ impl Mesh {
     /// the gmsh path of the scene, [`MeshError::Read`] if PETSc cannot read it,
     /// [`MeshError::Dimension`] if its dimension is not `scene.dimension`,
     /// [`MeshError::Mesher`] if process 0 cannot read the polygons file or the mesher fails
-    /// (the message names the file and the place, see [`mesh_serial`]), and
+    /// (the message names the file and the place, see [`mesh_serial`]),
+    /// [`MeshError::Partition`] if the mesh cannot be partitioned (see [`Mesh::from_dm`]), and
     /// [`MeshError::Petsc`] if distributing or refining fails.
     pub fn load(
         petsc: &Petsc,
         scene: &Scene,
         refinements: u32,
+        volume_mesher: Option<MesherKind>,
         log: &mut dyn FnMut(&str),
     ) -> Result<Mesh, MeshError> {
         let path = match &scene.mesh {
@@ -218,8 +301,9 @@ impl Mesh {
             MeshSource::Polygons { .. }
             | MeshSource::Lobules(_)
             | MeshSource::Vessels(_)
+            | MeshSource::Avascular { .. }
             | MeshSource::Voxels(_) => {
-                return Mesh::generate(petsc, scene, refinements, log);
+                return Mesh::generate(petsc, scene, refinements, volume_mesher, log);
             }
         };
         check_readable(petsc, path)?;
@@ -245,15 +329,20 @@ impl Mesh {
         petsc: &Petsc,
         scene: &Scene,
         refinements: u32,
+        volume_mesher: Option<MesherKind>,
         log: &mut dyn FnMut(&str),
     ) -> Result<Mesh, MeshError> {
         let comm = petsc.comm();
-        let generated = (comm.rank() == 0).then(|| mesh_serial(petsc, scene, log));
-        // The first byte 0 for a mesh, or 1 and the error.
+        let generated = (comm.rank() == 0).then(|| mesh_serial(petsc, scene, volume_mesher, log));
+        // The first byte 0 and the index of the mesher in `MESHERS` for a mesh, or 1 and the
+        // error.
         let mut message = Vec::new();
         if let Some(generated) = &generated {
             match generated {
-                Ok(_) => message.push(0),
+                Ok((_, _, mesher)) => {
+                    let index = MESHERS.iter().position(|m| m == mesher);
+                    message.extend([0, index.expect("every mesher is in MESHERS") as u8]);
+                }
                 Err(e) => {
                     message.push(1);
                     message.extend(e.to_string().into_bytes());
@@ -261,14 +350,21 @@ impl Mesh {
             }
         }
         comm.broadcast_bytes(0, &mut message)?;
-        if let Some((1, text)) = message.split_first() {
-            return Err(MeshError::Mesher {
-                message: String::from_utf8_lossy(text).into_owned(),
-            });
-        }
-        let generated = generated.transpose()?;
+        let mesher = match message.split_first() {
+            Some((1, text)) => {
+                return Err(MeshError::Mesher {
+                    message: String::from_utf8_lossy(text).into_owned(),
+                });
+            }
+            Some((0, &[index])) => MESHERS[usize::from(index)],
+            _ => unreachable!("process 0 sends 0 and a mesher, or 1 and an error"),
+        };
+        let generated = generated
+            .transpose()?
+            .map(|(mesh, quality, _)| (mesh, quality));
         let mut mesh = Mesh::from_generated(petsc, generated.as_ref().map(|g| &g.0), refinements)?;
         mesh.generated = generated;
+        mesh.mesher = mesher;
         Ok(mesh)
     }
 
@@ -276,9 +372,11 @@ impl Mesh {
     /// as the coarse mesh ([`generated_to_dm`]: the DMPlex of its triangles or tetrahedra, one
     /// label per tag, on every process), then [`Mesh::from_dm`]. Collective.
     ///
-    /// Errors: [`MeshError::Petsc`] if process 0's mesh is invalid ([`TaggedMesh::validate`],
-    /// [`TetMesh::validate`]; the same error on every process) or distributing or refining
-    /// fails.
+    /// Errors: [`MeshError::Empty`] (on every process) if process 0's mesh has no cells, before
+    /// any DM is made; [`MeshError::Petsc`] if process 0's mesh is invalid
+    /// ([`TaggedMesh::validate`], [`TetMesh::validate`]; the same error on every process) or
+    /// distributing or refining fails; [`MeshError::Partition`] (on every process) if the mesh
+    /// cannot be partitioned (see [`Mesh::from_dm`]).
     ///
     /// Panics if process 0 has no mesh.
     pub fn from_generated(
@@ -286,24 +384,45 @@ impl Mesh {
         mesh: Option<&GeneratedMesh>,
         refinements: u32,
     ) -> Result<Mesh, MeshError> {
-        let coarse = generated_to_dm(mesh, &petsc.comm())?;
+        let comm = petsc.comm();
+        // Process 0's count on every process: PETSc refuses a DM of no cells with a message of
+        // its interpolation.
+        let cells = match mesh.filter(|_| comm.rank() == 0) {
+            Some(GeneratedMesh::Triangles(m)) => m.triangles.len(),
+            Some(GeneratedMesh::Tetrahedra(m)) => m.tetrahedra.len(),
+            None => 0,
+        };
+        let cells = PetscInt::try_from(cells).expect("a count of cells");
+        if comm.max_int(cells)? == 0 {
+            return Err(MeshError::Empty);
+        }
+        let coarse = generated_to_dm(mesh, &comm)?;
         Mesh::from_dm(petsc, coarse, refinements)
     }
 
     /// The mesh of the DMPlex `coarse` on the processes of `petsc`, held by process 0 (as
     /// [`Dm::plex_from_file`] reads a file or [`TaggedMesh::to_dm`] makes one), its labels the
     /// tags: the vertices where the boundary of a 2D mesh touches itself split (see
-    /// [`Mesh::load`]), partitioned ([`PARTITIONER`]), distributed and refined uniformly
+    /// [`Mesh::load`]), partitioned ([`PARTITIONER`]), distributed with the ownership of the
+    /// shared points balanced ([`Dm::set_partition_balance`]) and refined uniformly
     /// `refinements` times. Collective.
     ///
     /// The cell numbering of the split coarse mesh gives the element ids
     /// ([`Mesh::element_ids`]): the migration star forest of `DMPlexDistribute` carries the
     /// number of each cell to the process and the local cell it becomes.
     ///
-    /// Errors: [`MeshError::Petsc`] if splitting, distributing or refining fails;
-    /// [`MeshError::Distribute`] (on every process) if the distribution loses cells.
+    /// Errors: [`MeshError::Empty`] (on every process) if `coarse` has no cells;
+    /// [`MeshError::Petsc`] if splitting, distributing or refining fails;
+    /// [`MeshError::Partition`] (on every process) if our partitioner cannot split the mesh,
+    /// for example for more processes than cells; [`MeshError::Distribute`] (on every process)
+    /// if the distribution loses cells.
     pub fn from_dm(petsc: &Petsc, coarse: Dm, refinements: u32) -> Result<Mesh, MeshError> {
         let comm = petsc.comm();
+        let local = coarse.height_stratum(0)?.len();
+        let local = PetscInt::try_from(local).expect("a count of points of a DM");
+        if comm.sum_int(local)? == 0 {
+            return Err(MeshError::Empty);
+        }
         let mut coarse = coarse;
         let dim = coarse.dimension()?;
         if dim == 2
@@ -311,7 +430,9 @@ impl Mesh {
         {
             coarse = split;
         }
-        let partitioner = select_partitioner(petsc, &coarse)?;
+        let partitioner = select_partitioner(petsc, &coarse, dim)?;
+        // The points shared between processes spread over them, whatever the partitioner.
+        coarse.set_partition_balance(true)?;
         // The numbers of the cells of the undistributed mesh: the element ids.
         let numbers = coarse.cell_numbering()?;
         let element_ids = match coarse.distribute_with_migration(0)? {
@@ -342,12 +463,28 @@ impl Mesh {
             element_ids,
             vertex_order: OnceCell::new(),
             partitioner,
+            mesher: MesherUsed::External,
         })
     }
 
-    /// The type of the partitioner which distributed the mesh ([`PARTITIONER`] where PETSc has
-    /// it, else `simple`, or that of `-petscpartitioner_type`); on one process the one which would
-    /// have.
+    /// The mesher which made the mesh, the same on every process: the one process 0 ran for a
+    /// generated source ([`mesh_serial`]), [`MesherUsed::External`] for a gmsh file and a mesh
+    /// given to [`Mesh::from_generated`].
+    pub fn mesher(&self) -> MesherUsed {
+        self.mesher
+    }
+
+    /// On process 0, the quality of the mesh the mesher made with the mesher
+    /// ([`Mesh::generated`]); `None` on the other processes and for a mesh made outside the run.
+    pub fn quality_report(&self) -> Option<QualityReport> {
+        self.generated.as_ref().map(|(_, quality)| QualityReport {
+            mesher: self.mesher,
+            quality: quality.clone(),
+        })
+    }
+
+    /// The partitioner which distributed the mesh: [`PARTITIONER`], or the type of
+    /// `-petscpartitioner_type`; on one process the one which would have.
     pub fn partitioner(&self) -> &str {
         &self.partitioner
     }
@@ -367,16 +504,28 @@ impl Mesh {
             .filter_map(|v| degrees.get(v as usize))
             .sum();
         let sent = usize::try_from(sent).expect("degrees are counts");
+        let coarse = &self.levels[0];
+        let faces = coarse.height_stratum(1)?;
+        let cut = (coarse.ghost_points()?.iter())
+            .filter(|p| faces.contains(p))
+            .count();
         let comm = finest.comm();
+        let count =
+            |n: usize| petsc::sys::PetscInt::try_from(n).expect("a count of points of a DM");
         let range = |n: usize| -> Result<[usize; 2], MeshError> {
-            let n = petsc::sys::PetscInt::try_from(n).expect("a count of points of a DM");
+            let n = count(n);
             let [fewest, most] = [-comm.max_int(-n)?, comm.max_int(n)?];
             Ok([fewest, most].map(|n| usize::try_from(n).expect("a count")))
+        };
+        let total = |n: usize| -> Result<usize, MeshError> {
+            Ok(usize::try_from(comm.sum_int(count(n))?).expect("a count"))
         };
         Ok(Partition {
             partitioner: self.partitioner.clone(),
             owned_vertices: range(vertices.len() - ghosts)?,
             halo_vertices: range(ghosts + sent)?,
+            ghost_vertices: total(ghosts)?,
+            edge_cut: total(cut)?,
         })
     }
 
@@ -520,23 +669,137 @@ fn read(petsc: &Petsc, comm: &Comm, path: &Path) -> petsc::Result<Dm> {
     })
 }
 
-/// Sets the partitioner of `dm`: [`PARTITIONER`] if PETSc has it, else [`FALLBACK_PARTITIONER`],
-/// unless the option `-petscpartitioner_type` selects another. Resets PT-Scotch's random
-/// generator, so that the partition does not depend on earlier partitionings in the process (see
-/// [`PARTITIONER`] for what else a reproducible partition takes). Returns the type it set.
-/// Collective.
-fn select_partitioner(petsc: &Petsc, dm: &Dm) -> petsc::Result<String> {
-    petsc.reset_partitioner_random();
+/// Sets the partitioner which distributes `dm`, the coarse mesh of dimension `dim` on process 0
+/// (its other processes have no cells), and returns its type. Collective.
+///
+/// If the option `-petscpartitioner_type` is set, PETSc's partitioner of that type, from the
+/// options. Else ours ([`PARTITIONER`]); on one process there is nothing to distribute, so
+/// nothing is partitioned and only the name is returned. On more processes, process 0
+/// partitions its cells ([`graph::coarse_graph`], [`partition::partition`] with
+/// [`partition::DEFAULT_BALANCE`]) into one part per process, and every process hands the
+/// partition to PETSc's shell partitioner (process 0 its cells grouped by their part, the others
+/// none). The shell path never reads the options, which would replace the partition
+/// (`-petscpartitioner_type`, `-petscpartitioner_shell_random`).
+///
+/// Errors (on every process, from process 0, before any other collective call):
+/// [`MeshError::Partition`] if our partitioner refuses the mesh, for example for more processes
+/// than cells, and [`MeshError::Petsc`] if PETSc fails there. [`MeshError::Petsc`] too if
+/// setting the partitioner fails, which [`petsc::Partitioner::set_shell_partition`] reports on
+/// every process (with a cell of the coarse mesh on another process than 0, for example).
+fn select_partitioner(petsc: &Petsc, dm: &Dm, dim: usize) -> Result<String, MeshError> {
     let partitioner = dm.partitioner()?;
-    let default = if petsc.has_external_package(PARTITIONER)? {
-        PARTITIONER
-    } else {
-        FALLBACK_PARTITIONER
-    };
-    partitioner.set_type(default)?;
-    partitioner.set_from_options()?;
-    partitioner.type_name()
+    if petsc.option(PARTITIONER_OPTION)?.is_some() {
+        partitioner.set_from_options()?;
+        return Ok(partitioner.type_name()?);
+    }
+    let comm = dm.comm();
+    dm.set_up_local_coordinates()?;
+    if comm.size() == 1 {
+        return Ok(PARTITIONER.to_string());
+    }
+    let mut parts = Vec::new();
+    let mut found = None;
+    if comm.rank() == 0 {
+        match partition_cells(dm, dim, comm.size()) {
+            Ok(p) => parts = p,
+            Err(e) => found = Some(e),
+        }
+    }
+    shared_error(&comm, found)?;
+    let mut sizes = vec![0usize; comm.size()];
+    for &part in &parts {
+        sizes[part as usize] += 1;
+    }
+    // The cells grouped by their part, each group in the order of the cells.
+    let mut points: Vec<Point> = (0..parts.len())
+        .map(|i| Point::try_from(i).expect("a cell of the DM"))
+        .collect();
+    points.sort_by_key(|&i| parts[i as usize]);
+    partitioner.set_shell_partition(&sizes, &points)?;
+    Ok(PARTITIONER.to_string())
 }
+
+/// The part of each local cell of `dm` (of dimension `dim`) for `parts` processes, by our
+/// partitioner ([`PARTITIONER`]): the partition process 0 computes for [`Mesh::from_dm`], from
+/// the dual graph of the cells and their centroids. Public so that the time of this step can be
+/// measured alone (`examples/partition_report.rs`). Not collective, but needs the local
+/// coordinates set up ([`Dm::set_up_local_coordinates`]).
+///
+/// Errors: [`MeshError::Partition`] if the partitioner refuses the cells, or a dimension other
+/// than 2 or 3; [`MeshError::Petsc`] if PETSc fails. No other kind, which the sharing of the
+/// error of process 0 with the others in [`Mesh::from_dm`] relies on.
+pub fn partition_cells(dm: &Dm, dim: usize, parts: usize) -> Result<Vec<u32>, MeshError> {
+    let (centroids, adjacency) = graph::coarse_graph(dm, dim)?;
+    let parts = match dim {
+        2 => {
+            let centroids: Vec<[f64; 2]> = centroids.iter().map(|&[x, y, _]| [x, y]).collect();
+            partition::partition(&centroids, &adjacency, parts, partition::DEFAULT_BALANCE)
+        }
+        3 => partition::partition(&centroids, &adjacency, parts, partition::DEFAULT_BALANCE),
+        _ => {
+            return Err(MeshError::Partition(format!(
+                "a mesh of dimension {dim}: the partitioner takes 2 or 3"
+            )));
+        }
+    };
+    parts.map_err(|e| {
+        MeshError::Partition(match e {
+            // A part per process: said in processes.
+            partition::PartitionError::TooManyParts { parts, cells } => format!(
+                "{} too few for {}: a process would hold none",
+                count(cells, "cell is", "cells are"),
+                count(parts, "process", "processes")
+            ),
+            e => e.to_string(),
+        })
+    })
+}
+
+/// `n` followed by `one` if `n` is 1, else by `many`: "1 cell is", "2 processes".
+fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// The error `found` of process 0 ([`MeshError::Partition`] or [`MeshError::Petsc`]), on every
+/// process; `found` is that of process 0 and ignored on the others. Collective.
+fn shared_error(comm: &Comm, found: Option<MeshError>) -> Result<(), MeshError> {
+    // Empty: no error. Else a kind byte, then for a PETSc error its code, then the message.
+    let mut bytes = Vec::new();
+    match &found {
+        None => {}
+        Some(MeshError::Partition(message)) => {
+            bytes.push(PARTITION_KIND);
+            bytes.extend_from_slice(message.as_bytes());
+        }
+        Some(MeshError::Petsc(e)) => {
+            bytes.push(PETSC_KIND);
+            bytes.extend_from_slice(&e.code.to_le_bytes());
+            bytes.extend_from_slice(e.message.as_bytes());
+        }
+        Some(other) => unreachable!("process 0 shares partition and PETSc errors only: {other}"),
+    }
+    comm.broadcast_bytes(0, &mut bytes)?;
+    if let Some(found) = found {
+        return Err(found);
+    }
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    match bytes.split_first() {
+        None => Ok(()),
+        Some((&PARTITION_KIND, message)) => Err(MeshError::Partition(text(message))),
+        Some((&PETSC_KIND, rest)) => {
+            let (code, message) = rest.split_at(4);
+            Err(MeshError::Petsc(petsc::Error {
+                code: i32::from_le_bytes(code.try_into().expect("4 bytes")),
+                message: text(message),
+            }))
+        }
+        Some((kind, _)) => unreachable!("an error kind {kind} process 0 never sends"),
+    }
+}
+
+/// The kinds of error [`shared_error`] sends.
+const PARTITION_KIND: u8 = 1;
+const PETSC_KIND: u8 = 2;
 
 /// An error on every process unless process 0 finds the mesh file `path` and can read it.
 /// Collective.
@@ -577,12 +840,17 @@ fn check_readable(petsc: &Petsc, path: &Path) -> Result<(), MeshError> {
     }
 }
 
-/// The mesh of the source of `scene` as a [`GeneratedMesh`] of the dimension of the scene, and
-/// its quality, made on this process alone (no collective call; `PETSC_COMM_SELF`): for a gmsh
-/// source the file read and converted ([`TaggedMesh::from_dm`] or [`TetMesh::from_dm`], the
-/// quality without a size field); for a `polygons` source the polygons file meshed with the size
-/// field of the scene, for a `lobules` source the lobules ([`mesher::generate`] in 2D,
-/// [`Lobules3d`] and [`mesher::generate_volume`] in 3D; the quality against the size field).
+/// The mesh of the source of `scene` as a [`GeneratedMesh`] of the dimension of the scene, its
+/// quality, and the mesher which made it, made on this process alone (no collective call;
+/// `PETSC_COMM_SELF`): for a gmsh source the file read and converted ([`TaggedMesh::from_dm`] or
+/// [`TetMesh::from_dm`], the quality without a size field, [`MesherUsed::External`]); for a
+/// `polygons` source the polygons file meshed with the size field of the scene, for a `lobules`
+/// source the lobules (in 2D [`mesher::generate`] of the domain and size field of
+/// [`plane_domain`], [`MesherUsed::VoxstrataDelaunay`]; in 3D [`Lobules3d`] and
+/// [`mesher::generate_volume`]; the quality against the size field), and for a `vessels` source
+/// the vessel trees with [`mesher::generate_volume`]. The volume mesher of a 3D source is
+/// `volume_mesher` where given, else the one the scene names (`mesh.mesher`, Mmg where it names
+/// none); a 2D or a gmsh source ignores `volume_mesher`.
 /// `log` gets the progress lines of [`mesher::generate_volume`] (one per step; the 2D mesher
 /// and the reading of a gmsh file give none).
 ///
@@ -595,8 +863,9 @@ fn check_readable(petsc: &Petsc, path: &Path) -> Result<(), MeshError> {
 pub fn mesh_serial(
     petsc: &Petsc,
     scene: &Scene,
+    volume_mesher: Option<MesherKind>,
     log: &mut dyn FnMut(&str),
-) -> Result<(GeneratedMesh, MeshQuality), MeshError> {
+) -> Result<(GeneratedMesh, MeshQuality, MesherUsed), MeshError> {
     let mesher = |message: String| MeshError::Mesher { message };
     match &scene.mesh {
         MeshSource::Gmsh { path } => {
@@ -626,6 +895,7 @@ pub fn mesh_serial(
                 Ok((
                     GeneratedMesh::Tetrahedra(mesh),
                     MeshQuality::Tetrahedra(quality),
+                    MesherUsed::External,
                 ))
             } else {
                 let mesh = TaggedMesh::from_dm(&dm).map_err(cannot)?;
@@ -633,35 +903,23 @@ pub fn mesh_serial(
                 Ok((
                     GeneratedMesh::Triangles(mesh),
                     MeshQuality::Triangles(quality),
+                    MesherUsed::External,
                 ))
             }
         }
-        MeshSource::Polygons { path, size } => {
-            if scene.dimension != 2 {
-                return Err(mesher(format!(
-                    "the polygons {} are 2D, but the scene has dimension {}",
-                    path.display(),
-                    scene.dimension
-                )));
-            }
-            let polygons = Polygons::load(path).map_err(|e| match e {
-                // These name the file.
-                ContractError::Io { .. } | ContractError::Parse { .. } => {
-                    mesher(format!("cannot read the polygons: {e}"))
-                }
-                e => mesher(format!("cannot read the polygons {}: {e}", path.display())),
-            })?;
-            let cannot = |e: mesher::MesherError| {
-                mesher(format!("cannot mesh the polygons {}: {e}", path.display()))
-            };
-            let domain = Domain::from_polygons(&polygons).map_err(cannot)?;
-            let size = Size::new(size, &domain).map_err(cannot)?;
-            let (mesh, quality) = mesher::generate(petsc, &domain, &size).map_err(cannot)?;
+        MeshSource::Polygons { path, .. } => {
+            let (domain, size) = plane_domain(scene)?;
+            let (mesh, quality) =
+                mesher::generate(&domain, &size).map_err(|e| polygons_error(path, e))?;
             Ok((
                 GeneratedMesh::Triangles(mesh),
                 MeshQuality::Triangles(quality),
+                MesherUsed::VoxstrataDelaunay,
             ))
         }
+        MeshSource::Avascular { .. } => Err(mesher(
+            "mesh.format avascular requires the voxel engine".into(),
+        )),
         MeshSource::Voxels(spec) => Err(mesher(format!(
             "cannot mesh the voxel grid of the vessel trees {}: mesh.format voxels is run by the \
              voxel engine, not meshed",
@@ -669,7 +927,7 @@ pub fn mesh_serial(
         ))),
         #[cfg(not(feature = "vessels"))]
         MeshSource::Vessels(spec) => Err(mesher(format!(
-            "cannot mesh the vessel trees {}: this build of slidesim has no vessels support",
+            "cannot mesh the vessel trees {}: this build of voxstrata has no vessels support",
             spec.path.display()
         ))),
         #[cfg(feature = "vessels")]
@@ -697,7 +955,8 @@ pub fn mesh_serial(
             };
             let trees = vessels::Vessels::new(&set, spec.radius_cutoff_um, bead_um)
                 .map_err(|e| cannot(&e))?;
-            let domain = trees.domain(spec).map_err(|e| cannot(&e))?;
+            let mut domain = trees.domain(spec).map_err(|e| cannot(&e))?;
+            domain.mesher = VolumeMesher::of(volume_mesher.or(spec.mesher));
 
             // What the vessels cost, reported rather than compensated: the volume of the lumina
             // the mesh does not hold, and the terminals which carry no condition of their own.
@@ -929,35 +1188,95 @@ pub fn mesh_serial(
             Ok((
                 GeneratedMesh::Tetrahedra(mesh),
                 MeshQuality::Tetrahedra(quality),
+                mesher_used(domain.mesher),
             ))
         }
         MeshSource::Lobules(spec) => {
-            let cannot = |e: mesher::MesherError| match e {
-                // Its own message starts with "lobules: ".
-                mesher::MesherError::InvalidLobules(m) => {
-                    mesher(format!("cannot mesh the lobules: {m}"))
-                }
-                e => mesher(format!("cannot mesh the lobules: {e}")),
-            };
             if scene.dimension == 3 {
-                let lobules = Lobules3d::new(spec).map_err(cannot)?;
+                let lobules = Lobules3d::new(spec).map_err(|e| lobules_error(e.into()))?;
+                let mut domain = mesher::lobule_volume_domain(&lobules, spec);
+                domain.mesher = VolumeMesher::of(volume_mesher.or(spec.mesher));
                 let (mesh, quality) =
-                    mesher::generate_volume(&lobules.domain(spec), log).map_err(cannot)?;
+                    mesher::generate_volume(&domain, log).map_err(lobules_error)?;
                 Ok((
                     GeneratedMesh::Tetrahedra(mesh),
                     MeshQuality::Tetrahedra(quality),
+                    mesher_used(domain.mesher),
                 ))
             } else {
-                let lobules = Lobules::new(spec).map_err(cannot)?;
-                let (mesh, quality) =
-                    mesher::generate(petsc, lobules.domain(), lobules.size()).map_err(cannot)?;
+                let (domain, size) = plane_domain(scene)?;
+                let (mesh, quality) = mesher::generate(&domain, &size).map_err(lobules_error)?;
                 Ok((
                     GeneratedMesh::Triangles(mesh),
                     MeshQuality::Triangles(quality),
+                    MesherUsed::VoxstrataDelaunay,
                 ))
             }
         }
     }
+}
+
+/// The [`Domain`] and the [`Size`] of a 2D scene with a `polygons` or `lobules` source, which
+/// [`mesh_serial`] gives [`mesher::generate`]: the polygons file read with the size field of the
+/// scene, or the lobules of the spec with their own size field.
+///
+/// Errors: [`MeshError::Mesher`] if the polygons file cannot be read or its polygons or size
+/// field cannot be meshed (with the path of the file), if the lobules spec is invalid, or if the
+/// scene is not 2D or has another source.
+pub fn plane_domain(scene: &Scene) -> Result<(Domain, Size), MeshError> {
+    let mesher = |message: String| MeshError::Mesher { message };
+    match &scene.mesh {
+        MeshSource::Polygons { path, size } => {
+            if scene.dimension != 2 {
+                return Err(mesher(format!(
+                    "the polygons {} are 2D, but the scene has dimension {}",
+                    path.display(),
+                    scene.dimension
+                )));
+            }
+            let polygons = Polygons::load(path).map_err(|e| match e {
+                // These name the file.
+                ContractError::Io { .. } | ContractError::Parse { .. } => {
+                    mesher(format!("cannot read the polygons: {e}"))
+                }
+                e => mesher(format!("cannot read the polygons {}: {e}", path.display())),
+            })?;
+            let domain = Domain::from_polygons(&polygons).map_err(|e| polygons_error(path, e))?;
+            let size = Size::new(size, &domain).map_err(|e| polygons_error(path, e))?;
+            Ok((domain, size))
+        }
+        MeshSource::Lobules(spec) if scene.dimension == 2 => {
+            let lobules = Lobules::new(spec).map_err(|e| lobules_error(e.into()))?;
+            Ok((
+                mesher::lobule_domain(&lobules),
+                mesher::lobule_size(&lobules),
+            ))
+        }
+        _ => Err(mesher(format!(
+            "a scene of dimension {} with this mesh source has no 2D domain: only polygons and \
+             2D lobules have one",
+            scene.dimension
+        ))),
+    }
+}
+
+/// A mesher error about the polygons file `path`.
+fn polygons_error(path: &Path, e: mesher::MesherError) -> MeshError {
+    MeshError::Mesher {
+        message: format!("cannot mesh the polygons {}: {e}", path.display()),
+    }
+}
+
+/// A mesher error about the lobules of a scene.
+fn lobules_error(e: mesher::MesherError) -> MeshError {
+    let message = match e {
+        // Its own message starts with "lobules: ".
+        mesher::MesherError::Lobules(LobuleError::InvalidLobules(m)) => {
+            format!("cannot mesh the lobules: {m}")
+        }
+        e => format!("cannot mesh the lobules: {e}"),
+    };
+    MeshError::Mesher { message }
 }
 
 /// The two terminals of different trees whose beads come closest, and the gap between their

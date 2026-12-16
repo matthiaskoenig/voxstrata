@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-#SBATCH --job-name=slidesim-build
+#SBATCH --job-name=voxstrata-build
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-# Builds the optimized native dependencies (scripts/deps/build-native.sh opt: PETSc, PT-Scotch,
-# Mmg and libCEED into deps/install/native-opt, again only where they changed) and the release
-# slidesim CLI, on the CPUs of one node. The CLI needs no CUDA to build: it loads libcuda and
+# Builds the optimized native dependencies (scripts/deps/build-native.sh opt: PETSc, Mmg and
+# libCEED into deps/install/native-opt, again only where they changed) and the release
+# voxstrata CLI, on the CPUs of one node. The CLI needs no CUDA to build: it loads libcuda and
 # libnvrtc when a run starts, so the same binary runs on every GPU of the cluster and on the CPU.
 # Then removes the dependencies' build trees (deps/build), keeping the installation, the sources,
 # the cargo caches and targets. Submit it with scripts/slurm/submit.sh build (the site's
@@ -12,7 +12,7 @@
 # it, fetched what it needs.
 set -euo pipefail
 
-REPO="${SLIDESIM_REPO:-$(git -C "${SLURM_SUBMIT_DIR:-$PWD}" rev-parse --show-toplevel)}"
+REPO="${VOXSTRATA_REPO:-$(git -C "${SLURM_SUBMIT_DIR:-$PWD}" rev-parse --show-toplevel)}"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$REPO/scripts/slurm/lib.sh"
 site_load "$REPO"
@@ -20,8 +20,8 @@ site_modules
 site_env
 cd "$REPO"
 # The tools of the build (docs/installation.md), on the compute node, which may lack some the
-# login node has (m4, for one): a missing one is named here, not deep in a configure script.
-for tool in mpicc cmake m4 make pkg-config git python3 cargo; do
+# login node has: a missing one is named here, not deep in a configure script.
+for tool in mpicc cmake make pkg-config git python3 cargo; do
   command -v "$tool" >/dev/null ||
     { echo "error: no $tool on $(hostname): add its module to MODULES in $SITE" >&2; exit 2; }
 done
@@ -30,7 +30,7 @@ python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' ||
     exit 2; }
 JOBS="${SLURM_CPUS_PER_TASK:-$(nproc)}"
 export JOBS
-echo "slidesim build on $(hostname) at $(date -Is): $(git rev-parse --short HEAD) of $REPO," \
+echo "voxstrata build on $(hostname) at $(date -Is): $(git rev-parse --short HEAD) of $REPO," \
   "$JOBS jobs"
 echo "compilers: $(mpicc --version | head -1), $(rustc --version)"
 
@@ -63,19 +63,19 @@ start=$SECONDS
 # Offline: compute nodes may have no network. setup.sh fetched the crates of this checkout; after
 # a git pull it must run again (it fetches, then submits this build).
 export CARGO_NET_OFFLINE=true
-cargo build --release --locked --offline -p slidesim -j "$JOBS" || {
-  echo "error: the build of slidesim failed; if a crate is missing offline, run" \
+cargo build --release --locked --offline -p voxstrata -j "$JOBS" || {
+  echo "error: the build of voxstrata failed; if a crate is missing offline, run" \
     "scripts/slurm/setup.sh again after a git pull: it fetches the crates and the sources" >&2
   exit 1
 }
 cli_s=$((SECONDS - start))
 
-# The binary finds PETSc, PT-Scotch and libCEED by its RUNPATH, and MPI and the C++ runtime by
+# The binary finds PETSc and libCEED by its RUNPATH, and MPI and the C++ runtime by
 # the modules: every library resolved under them.
-if ldd "$SLIDESIM_BIN" | grep 'not found'; then
-  echo "error: $SLIDESIM_BIN misses libraries" >&2
+if ldd "$VOXSTRATA_BIN" | grep 'not found'; then
+  echo "error: $VOXSTRATA_BIN misses libraries" >&2
   exit 1
 fi
-"$SLIDESIM_BIN" --version
+"$VOXSTRATA_BIN" --version
 rm -rf deps/build
-echo "built $SLIDESIM_BIN: the dependencies in ${deps_s} s, the CLI in ${cli_s} s"
+echo "built $VOXSTRATA_BIN: the dependencies in ${deps_s} s, the CLI in ${cli_s} s"

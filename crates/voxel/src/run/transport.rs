@@ -1,24 +1,27 @@
 //! The transport of a run's fields: the check of their step, the times it stops at
-//! ([`stops`]), the device memory it needs, its progress, and the totals it takes ([`Curves`],
+//! ([`stops`]), the device memory it needs, the lanes of its batches on a device
+//! ([`DEVICE_RUN_LANES`]), its progress, and the totals it takes ([`Curves`],
 //! [`field_totals`]); [`super::steps`] drives it.
 
 use std::time::Duration;
 
-use contracts::{FieldSpec, Phase, Precision, VoxelOptions, VoxelTerminals, VoxelWellLinks};
+use contracts::{FieldSpec, Phase, Precision, VoxelWellLinks};
 
 use crate::cells::{CellAmounts, CellModel};
-use crate::cuda::memory::{ObserveSizes, PhaseNeed, ensure_run_fits, solve_bytes};
-use crate::perfusion::PerfusionSolution;
-use crate::store::Total;
-use crate::transport::{PlanSizes, Transport, TransportPlan, check_sizes, check_step};
+use crate::cuda::memory::{FieldNeed, ObserveSizes, PhaseNeed, ensure_run_fits, solve_bytes};
+use crate::store::{Total, TotalWords, tag_words};
+use crate::transport::plan::{check_dt, field_coefficients};
+use crate::transport::{PlanSizes, Transport, check_sizes, diffusing_of};
 use crate::{PerfusionProblem, VoxelError};
 
 /// Checks, from the assembled problems before they are solved, the blood's `problem` and with
-/// the bile phase the bile's `bile`, that the step `dt` s (the study's `time.dt`) is within the
-/// diffusion bound of every field of `fields`, each on the problem of its phase ([`check_step`]):
-/// a step too long for any field is refused before the first field steps.
+/// the bile phase the bile's `bile`, that the voxel transport takes every field of `fields`, each
+/// on the problem of its phase, at the step `dt` s (the study's `time.dt`): a field the transport
+/// does not take, or a step that is not finite and positive, is refused before the first field
+/// steps. The implicit diffusion takes any step.
 ///
-/// Errors: those of [`check_step`], of the first field refused.
+/// Errors: [`VoxelError::Contract`] for the first field refused ([`contracts::voxel_field`], a
+/// field of another phase than its problem's) and a step that is not finite and positive.
 ///
 /// # Panics
 ///
@@ -37,28 +40,30 @@ pub(super) fn check_steps(
                 bile.expect("check_voxels refuses a field of the bile phase without bile")
             }
         };
-        check_step(of_phase, field, dt)?;
+        field_coefficients(of_phase, field)?;
+        check_dt(&field.id, dt)?;
     }
     Ok(())
 }
 
-/// The tags of the boundaries of a field of `phase` in the terminal mode `terminals`, whose totals
-/// it takes: the mode's tags for the blood ([`VoxelTerminals::tags`]), B's root `B_root` for the
-/// bile.
-pub(super) fn phase_tags(terminals: VoxelTerminals, phase: Phase) -> Vec<String> {
+/// The tags of the boundaries of a field of `phase`, whose totals it takes: the blood's tags
+/// `blood` for the blood (a voxels scene's terminal mode's, [`contracts::VoxelTerminals::tags`],
+/// or a lobule's walls), B's root `B_root` for the bile.
+pub(super) fn phase_tags(blood: &[String], phase: Phase) -> Vec<String> {
     match phase {
-        Phase::Blood => terminals.tags().map(String::from).into(),
+        Phase::Blood => blood.to_vec(),
         Phase::Bile => vec!["B_root".into()],
     }
 }
 
 /// Checks, from the assembled problems before they are solved, the blood's `problem` and with
 /// the bile phase the bile's `bile`, that the run's parts on the device fit its free memory
-/// `free` of the card's `total` in `precision`, and returns the way their flows come by the well
-/// links, their compact table wherever that leaves a tenth of the card free or takes no more than
-/// the bins ([`ensure_run_fits`]), else the bins walked: each
-/// phase's perfusion solve ([`solve_bytes`]), the build of its flows and the transports of its
-/// fields of `fields`, the bile's solve and build beside the blood's flows, the cells of the cell
+/// `free` of the card's `total` in `precision` at the step `dt` s, and returns the way their
+/// flows come by the well links, their compact table wherever that leaves a tenth of the card free
+/// or takes no more than the bins ([`ensure_run_fits`]), else the bins walked: each phase's
+/// perfusion solve ([`solve_bytes`]), the build of its flows and the transports of its fields of
+/// `fields`, each with its implicit diffusion ([`diffusing_of`]), the bile's solve and build
+/// beside the blood's flows, the cells of the cell
 /// model `cells` where the run has them and the observation of the counts `observe` where it takes
 /// curves, which the run makes before the perfusion. Every field's transport has the same cells
 /// and faces on its phase's flows, and the run holds them all at once with the cells and the
@@ -76,12 +81,16 @@ pub(super) fn ensure_fields_fit(
     fields: &[FieldSpec],
     cells: Option<&CellModel>,
     observe: Option<ObserveSizes>,
-    precision: Precision,
+    (precision, dt): (Precision, f64),
     [free, total]: [u64; 2],
 ) -> Result<VoxelWellLinks, VoxelError> {
-    let of_phase = |phase: Phase| -> Vec<&str> {
+    let grid = &problem.grid;
+    let of_phase = |phase: Phase| -> Vec<FieldNeed> {
         (fields.iter().filter(|f| f.phase == phase))
-            .map(|f| f.id.as_str())
+            .map(|f| FieldNeed {
+                id: f.id.as_str(),
+                diffusing: diffusing_of(f, grid.voxel_um, grid.dims, dt),
+            })
             .collect()
     };
     let (blood_fields, bile_fields) = (of_phase(Phase::Blood), of_phase(Phase::Bile));
@@ -152,31 +161,22 @@ pub(super) fn stops(outputs: &[f64], end: f64, curve_dt: f64) -> Vec<Stop> {
     stops
 }
 
-/// The plan of the transport of `field` through `problem` with its steady flows `flow`
-/// ([`TransportPlan::new`]) and `options`, with the step `dt` s, the study's `time.dt`
-/// ([`TransportPlan::with_step`]).
-///
-/// Errors: those of [`TransportPlan::new`] and [`TransportPlan::with_step`].
-pub(super) fn plan_field(
-    problem: &PerfusionProblem,
-    flow: &PerfusionSolution,
-    field: &FieldSpec,
-    options: &VoxelOptions,
-    dt: f64,
-) -> Result<TransportPlan, VoxelError> {
-    TransportPlan::new(problem, flow, field, options)?.with_step(dt)
-}
+/// The most lanes of a batch of a run on a CUDA device ([`crate::transport::batch::batches`]):
+/// a device's transport takes a batch of one lane ([`Transport::on_device`]), and so do the
+/// consumers of a device's transport (the cells, the observation and the outputs). On the CPU a
+/// batch takes every field of its phase, advection and coupling.
+pub(super) const DEVICE_RUN_LANES: usize = 1;
 
 /// The least wall time between two lines of a transport's progress between output times.
 pub(super) const PROGRESS_EVERY: Duration = Duration::from_secs(30);
 
-/// A line of the progress of the transport of the field `id` on stderr ([`log::info!`]): the
-/// simulated time `t` of `end` s, the steps, the wall time of its steps `elapsed`, and from the
-/// rate so far the wall time left.
-pub(super) fn progress(id: &str, t: f64, end: f64, steps: u64, elapsed: Duration) {
+/// A line of the progress of the transport of the batch of the fields `ids` (their ids joined by
+/// commas) on stderr ([`log::info!`]): the simulated time `t` of `end` s, the steps, the wall
+/// time of its steps `elapsed`, and from the rate so far the wall time left.
+pub(super) fn progress(ids: &str, t: f64, end: f64, steps: u64, elapsed: Duration) {
     let elapsed = elapsed.as_secs_f64();
     log::info!(
-        "voxel run: transport of {id}: {t:.3} s of {end:.3} s, {steps} steps, {} elapsed{}",
+        "voxel run: transport of {ids}: {t:.3} s of {end:.3} s, {steps} steps, {} elapsed{}",
         wall(elapsed),
         left(t, end, elapsed)
     );
@@ -352,15 +352,14 @@ pub(super) struct Curves {
 }
 
 impl Curves {
-    /// No values yet, of a field of `phase` in the terminal mode `terminals` ([`phase_tags`]),
+    /// No values yet, of a field of `phase` with the boundaries' tags `tags` ([`phase_tags`]),
     /// with the curves of the cells `cells` where the field is linked, closing `balance`.
     pub(super) fn new(
-        terminals: VoxelTerminals,
+        tags: Vec<String>,
         phase: Phase,
         cells: Option<CellCurves>,
         balance: Balance,
     ) -> Curves {
-        let tags = phase_tags(terminals, phase);
         Curves {
             phase,
             balance,
@@ -376,13 +375,13 @@ impl Curves {
         }
     }
 
-    /// Takes the totals of `transport` now, its boundaries summed per tag in their order, 0 for a
-    /// tag without a boundary, and of the cells, whose amounts are `cells`: the field's amount
-    /// is that in the tissue's share of its phase, the lumen and, where its link closes a law,
-    /// the cells. With [`Balance::Law`] the residual counts `linked` too, what the other linked
-    /// fields of the law hold in the units of this one ([`Held::times`], [`Held::plus`]):
-    /// `amount - amount(0) - inflow + outflow - continuity` of the fields and the cells together;
-    /// for a field whose link is in no law it counts what the cells gave it,
+    /// Takes the totals of the lane `k` of `transport`, the field's, now, its boundaries summed per
+    /// tag in their order, 0 for a tag without a boundary, and of the cells, whose amounts are
+    /// `cells`: the field's amount is that in the tissue's share of its phase, the lumen and, where
+    /// its link closes a law, the cells. With [`Balance::Law`] the residual counts `linked` too,
+    /// what the other linked fields of the law hold in the units of this one ([`Held::times`],
+    /// [`Held::plus`]): `amount - amount(0) - inflow + outflow - continuity` of the fields and the
+    /// cells together; for a field whose link is in no law it counts what the cells gave it,
     /// `amount - amount(0) - inflow + outflow - continuity - exchanged`, relative to `amount(0) +
     /// inflow` and what the cells gave where above 0. Returns what the field holds.
     ///
@@ -395,14 +394,15 @@ impl Curves {
     pub(super) fn take(
         &mut self,
         transport: &Transport,
+        k: usize,
         cells: Option<&CellAmounts>,
         linked: Option<Held>,
     ) -> Result<Held, VoxelError> {
-        let amounts = transport.amounts()?;
-        let boundary = transport.boundary()?;
+        let amounts = transport.amounts(k)?;
+        let boundary = transport.boundary(k)?;
         let mut inflow = vec![0.0; self.tags.len()];
         let mut outflow = vec![0.0; self.tags.len()];
-        for (b, boundary_of) in transport.boundaries().iter().enumerate() {
+        for (b, boundary_of) in transport.boundaries(k).iter().enumerate() {
             let tag = (self.tags.iter())
                 .position(|t| *t == boundary_of.tag)
                 .expect("every boundary's tag is one of the phase's");
@@ -482,14 +482,18 @@ impl Curves {
 }
 
 /// The totals of the field `id` from its time courses `curves`, in this order (amounts in mM
-/// um^3, the residual relative):
+/// um^3, the residual relative), each named in words as `words` say the run means its places
+/// ([`TotalWords`]: an avascular box's blood phase is its extracellular fluid):
 ///
-/// - `<id>.amount.<phase>`, `<id>.amount.lumen`: the amounts in the tissue's share of the field's
-///   phase (`blood` or `bile`) and in the lumen of the phase's trees;
-/// - `<id>.inflow.<tag>`, `<id>.outflow.<tag>` for each tag of the field's phase
-///   ([`phase_tags`]): the amounts that entered and left through the tag's beads or roots since
-///   time 0, 0 throughout for a tag without any (a tree that does not enter the box); a field of
-///   the bile phase's `<id>.outflow.B_root` is the excreted amount;
+/// - `<id>.amount.<phase>`: the amount in the tissue's share of the field's phase (`blood` or
+///   `bile`; the extracellular fluid of an avascular box, its key `blood`);
+/// - `<id>.amount.lumen`, where the field's phase has a lumen (the trees mode): the amount in the
+///   lumen of the phase's trees; none with beads, for a lobule and in an avascular box, where the
+///   lumen holds nothing;
+/// - `<id>.inflow.<tag>`, `<id>.outflow.<tag>` for each tag of the field's phase ([`phase_tags`]):
+///   the amounts that entered and left through the tag's held voxels or roots since time 0, 0
+///   throughout for a tag without any (a tree that does not enter the box); a field of the bile
+///   phase's `<id>.outflow.B_root` is the excreted amount;
 /// - `<id>.continuity`: the amount the compensation of the flows' continuity residual added
 ///   since time 0 (negative where it removed);
 /// - `<id>.residual`: the balance `amount(t) - amount(0) - inflow + outflow - continuity`
@@ -515,38 +519,59 @@ impl Curves {
 ///
 /// - `cells.<state>.amount` for each species state the cells store, in the order of the model's
 ///   states: its amount in the cells.
-pub(super) fn field_totals(id: &str, curves: Curves) -> Vec<Total> {
-    let total = |name: String, units: &str, description: String, values: Vec<f64>| Total {
+pub(super) fn field_totals(id: &str, curves: Curves, words: &TotalWords) -> Vec<Total> {
+    let total = |name: String, long_name: String, units: &str, description: String, values| Total {
         name,
+        long_name,
         units: units.into(),
         description,
         values,
     };
     let amount = "mM um^3";
-    let phase = curves.phase.name();
-    let mut totals = vec![
-        total(
-            format!("{id}.amount.{phase}"),
-            amount,
-            format!("the amount of {id} in the tissue's {phase}"),
-            curves.tissue,
-        ),
-        total(
+    let phase = curves.phase;
+    let key = phase.name();
+    let lumen = words.has_lumen(phase);
+    // The phase in words, and the places a balance counts: the phase, its lumen where it has
+    // one, and the cells.
+    let (in_phase, tissue) = (words.phase(phase), words.tissue(phase));
+    let places = |cells: bool| {
+        let mut places = vec![format!("the {in_phase}")];
+        places.extend(lumen.then(|| "the lumen".to_string()));
+        places.extend(cells.then(|| "the cells".to_string()));
+        match places.split_last() {
+            Some((last, [])) => last.clone(),
+            Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+            None => unreachable!("the phase is always among the places"),
+        }
+    };
+    let mut totals = vec![total(
+        format!("{id}.amount.{key}"),
+        format!("{id} in the {in_phase}"),
+        amount,
+        format!("the amount of {id} in {tissue}"),
+        curves.tissue,
+    )];
+    if lumen {
+        totals.push(total(
             format!("{id}.amount.lumen"),
+            format!("{id} in the lumen"),
             amount,
-            format!("the amount of {id} in the lumen of the {phase}'s trees"),
+            format!("the amount of {id} in the lumen of the {key}'s trees"),
             curves.lumen,
-        ),
-    ];
+        ));
+    }
     for ((tag, inflow), outflow) in curves.tags.iter().zip(curves.inflow).zip(curves.outflow) {
+        let words = tag_words(tag);
         totals.push(total(
             format!("{id}.inflow.{tag}"),
+            format!("{id} in through {words}"),
             amount,
             format!("the amount of {id} that entered through {tag} since time 0"),
             inflow,
         ));
         totals.push(total(
             format!("{id}.outflow.{tag}"),
+            format!("{id} out through {words}"),
             amount,
             match tag.as_str() {
                 "B_root" => {
@@ -559,6 +584,7 @@ pub(super) fn field_totals(id: &str, curves: Curves) -> Vec<Total> {
     }
     totals.push(total(
         format!("{id}.continuity"),
+        format!("{id} continuity compensation"),
         amount,
         format!(
             "the amount of {id} the compensation of the flows' continuity residual added since \
@@ -573,31 +599,33 @@ pub(super) fn field_totals(id: &str, curves: Curves) -> Vec<Total> {
         )
     };
     let description = match &curves.balance {
-        Balance::Law(others) if others.is_empty() => {
-            Some(own(&format!("the {phase}, the lumen and the cells")))
-        }
+        Balance::Law(others) if others.is_empty() => Some(own(&places(true))),
         Balance::Law(others) => Some(format!(
             "the balance of {id} and {}, which the cells link in one conservation law of their \
              model: amount - amount(0) - inflow + outflow - continuity, relative to amount(0) + \
-             inflow, the amount that of {id} in the {phase}, the lumen and the cells and that of \
-             each other field in its phase and its lumen (counted in units of {id} by the law), \
-             the inflow, the outflow and the continuity those of every field",
-            others.join(", ")
+             inflow, the amount that of {id} in {} and that of each other field in its phase{} \
+             (counted in units of {id} by the law), the inflow, the outflow and the continuity \
+             those of every field",
+            others.join(", "),
+            places(true),
+            if lumen { " and its lumen" } else { "" },
         )),
         Balance::Own if curves.cells.as_ref().is_some_and(|c| c.exchanged.is_some()) => {
             Some(format!(
                 "the balance of {id}, amount - amount(0) - inflow + outflow - continuity - \
                  exchanged, relative to amount(0) + inflow (and the exchanged where above 0); \
-                 the amount is that in the {phase} and the lumen, the exchanged what the cells \
-                 gave {id} (the cell model's species linked to it is in no conservation law)"
+                 the amount is that in {}, the exchanged what the cells gave {id} (the cell \
+                 model's species linked to it is in no conservation law)",
+                places(false)
             ))
         }
-        Balance::Own => Some(own(&format!("the {phase} and the lumen"))),
+        Balance::Own => Some(own(&places(false))),
         Balance::Linked => None,
     };
     if let Some(description) = description {
         totals.push(total(
             format!("{id}.residual"),
+            format!("{id} balance residual"),
             "1",
             description,
             curves.residual,
@@ -607,6 +635,7 @@ pub(super) fn field_totals(id: &str, curves: Curves) -> Vec<Total> {
         if let Some((_, coupled)) = cells.coupled {
             totals.push(total(
                 format!("{id}.amount.cells"),
+                format!("{id} held by the cells"),
                 amount,
                 format!("the amount of {id} in the cells"),
                 coupled,
@@ -615,6 +644,7 @@ pub(super) fn field_totals(id: &str, curves: Curves) -> Vec<Total> {
         if let Some((_, exchanged)) = cells.exchanged {
             totals.push(total(
                 format!("{id}.exchanged.cells"),
+                format!("{id} from the cells since the start"),
                 amount,
                 format!(
                     "the amount the cells gave {id} since time 0, below 0 where they took (the \
@@ -626,6 +656,7 @@ pub(super) fn field_totals(id: &str, curves: Curves) -> Vec<Total> {
         for (state, values) in cells.species.into_iter().zip(cells.amounts) {
             totals.push(total(
                 format!("cells.{state}.amount"),
+                format!("{state} in the cells"),
                 amount,
                 format!("the amount of the cell model's species {state} in the cells"),
                 values,
@@ -647,9 +678,9 @@ mod tests {
     use crate::bile::Phases;
     use crate::cells::CellModel;
     use crate::cuda::memory::{
-        FlowCounts, LumenSizes, ObserveSizes, POOL_CHUNK, PhaseNeed, cells_bytes, early_depth,
-        ensure_run_fits, flows_bytes, observe_bytes, output_bytes, plan_build_bytes, solve_bytes,
-        sweep_bytes, transport_bytes,
+        Diffusing, EARLY_DEPTH_PER_SPAN, FieldNeed, FlowCounts, LumenSizes, ObserveSizes,
+        POOL_CHUNK, PhaseNeed, cells_bytes, early_depth, ensure_run_fits, flows_bytes,
+        observe_bytes, output_bytes, plan_build_bytes, solve_bytes, sweep_bytes, transport_bytes,
     };
     use crate::transport::PlanSizes;
     use crate::transport::plan::tests::block;
@@ -685,23 +716,24 @@ mod tests {
             ],
             regions: 5,
             quantities: 8,
-            beads: false,
+            held: false,
         };
         for precision in [Precision::Single, Precision::Double] {
             let sizes = PlanSizes::of(&problem);
             let depth = early_depth(&sizes);
             let span = sizes.dims.iter().sum::<usize>() as u64;
-            assert_eq!(depth, (8 * span).min(sizes.cells));
-            // Eight times the span below a wavefront per cell.
+            assert_eq!(depth, (EARLY_DEPTH_PER_SPAN * span).min(sizes.cells));
+            // Nine times the span below a wavefront per cell.
             let many = PlanSizes {
                 cells: 1 << 20,
                 ..sizes
             };
-            assert_eq!(early_depth(&many), 8 * span);
+            assert_eq!(early_depth(&many), EARLY_DEPTH_PER_SPAN * span);
             let room = FlowCounts::room(&sizes);
             let flows = flows_bytes(&sizes, &room, precision);
             let output = output_bytes(&sizes);
-            let one = sweep_bytes(&sizes, depth, precision);
+            // Each field diffuses, preconditioned by Jacobi at its step.
+            let one = sweep_bytes(&sizes, depth, Diffusing::Jacobi, precision);
             for (fields, cells, observe, named) in [
                 (
                     vec![field("ged")],
@@ -755,7 +787,7 @@ mod tests {
                 for wavefronts in [1, depth / 2, depth] {
                     let late = flows
                         + output
-                        + n * transport_bytes(&sizes, &room, wavefronts, precision)
+                        + n * transport_bytes(&sizes, &room, wavefronts, JACOBI, precision)
                         + coupled;
                     assert!(
                         arrays >= late,
@@ -768,7 +800,12 @@ mod tests {
                     + observe.map_or(0, |o| observe_bytes(&o));
                 // The greater in the pool's steps, as the pool rounds the sum of its buffers.
                 let bound = build.max(arrays).next_multiple_of(POOL_CHUNK);
-                let ids: Vec<&str> = fields.iter().map(|f| f.id.as_str()).collect();
+                let ids: Vec<FieldNeed> = (fields.iter())
+                    .map(|f| FieldNeed {
+                        id: f.id.as_str(),
+                        diffusing: JACOBI,
+                    })
+                    .collect();
                 let fit = |cells, observe: Option<ObserveSizes>, free| {
                     ensure_run_fits(
                         &blood(&sizes, &ids),
@@ -814,9 +851,12 @@ mod tests {
         }
     }
 
-    /// The blood's phase of a problem of `sizes` without beads whose solve takes nothing, its
+    /// The diffusion of the tests' fields, preconditioned by Jacobi at their steps.
+    const JACOBI: Diffusing = Diffusing::Jacobi;
+
+    /// The blood's phase of a problem of `sizes` without held voxels whose solve takes nothing, its
     /// fields `fields`.
-    fn blood<'a>(sizes: &PlanSizes, fields: &'a [&'a str]) -> PhaseNeed<'a> {
+    fn blood<'a>(sizes: &PlanSizes, fields: &'a [FieldNeed<'a>]) -> PhaseNeed<'a> {
         PhaseNeed {
             sizes: *sizes,
             solve: 0,
@@ -865,6 +905,10 @@ mod tests {
     /// The threads of [`a_bile_study_that_cannot_fit_is_refused_before_the_solve`]'s pool.
     const TEST_THREADS: usize = 2;
 
+    /// The step of [`a_bile_study_that_cannot_fit_is_refused_before_the_solve`] in s, at which
+    /// its fields' diffusion at 1000 um takes Jacobi.
+    const DT: f64 = 1.0;
+
     /// The body of [`a_bile_study_that_cannot_fit_is_refused_before_the_solve`], on its pool.
     fn bile_study_refused() {
         let phases = set_10_bile();
@@ -899,7 +943,7 @@ mod tests {
             ],
             regions: 5,
             quantities: 8,
-            beads: false,
+            held: false,
         };
         for precision in [Precision::Single, Precision::Double] {
             // The flows of a phase with its well links read from their compact table where
@@ -909,7 +953,8 @@ mod tests {
                 flows_bytes(sizes, &room(sizes, table), precision) + output_bytes(sizes)
             };
             let transport = |sizes: &PlanSizes, table: bool| {
-                transport_bytes(sizes, &room(sizes, table), early_depth(sizes), precision)
+                let depth = early_depth(sizes);
+                transport_bytes(sizes, &room(sizes, table), depth, JACOBI, precision)
             };
             let build = |sizes: &PlanSizes, table: bool| {
                 plan_build_bytes(sizes, &room(sizes, table), precision)
@@ -954,7 +999,10 @@ mod tests {
                 let blood_need = PhaseNeed {
                     sizes: blood,
                     solve: blood_solve,
-                    fields: &["ged"],
+                    fields: &[FieldNeed {
+                        id: "ged",
+                        diffusing: JACOBI,
+                    }],
                 };
                 let refused = ensure_run_fits(
                     &blood_need,
@@ -1004,7 +1052,7 @@ mod tests {
                         &fields,
                         None,
                         observe,
-                        precision,
+                        (precision, DT),
                         [free, free],
                     )
                 };
@@ -1051,7 +1099,7 @@ mod tests {
                         &fields,
                         None,
                         observe,
-                        precision,
+                        (precision, DT),
                         [free, free],
                     )
                 };
@@ -1076,11 +1124,12 @@ mod tests {
 
     #[test]
     fn the_early_check_counts_the_observation_beside_the_build_of_the_flows() {
-        // A grid of 2^24 voxels with few cells, whose build of the flows (its voxels' order and
-        // pressures) outweighs the arrays the run holds after it: the observation, which the
-        // run makes before the perfusion and holds through the build, counts with the build,
-        // so the transport fits in exactly the build's bytes and the observation's, not in one
-        // less; without an observation in the build's alone.
+        // A grid of 2^24 voxels with few cells and a field that does not diffuse (whose arrays are
+        // per cell alone), whose build of the flows (its voxels' order and pressures) outweighs the
+        // arrays the run holds after it: the observation, which the run makes before the perfusion
+        // and holds through the build, counts with the build, so the transport fits in exactly the
+        // build's bytes and the observation's, not in one less; without an observation in the
+        // build's alone.
         let (problem, _) = block();
         let sizes = PlanSizes {
             voxels: 1 << 24,
@@ -1102,7 +1151,7 @@ mod tests {
             ],
             regions: 5,
             quantities: 8,
-            beads: false,
+            held: false,
         };
         for precision in [Precision::Single, Precision::Double] {
             let build = plan_build_bytes(&sizes, &FlowCounts::room(&sizes), precision);
@@ -1111,7 +1160,13 @@ mod tests {
             assert!(observe >= POOL_CHUNK, "{observe}");
             let fit = |observed: Option<&ObserveSizes>, free: u64| {
                 ensure_run_fits(
-                    &blood(&sizes, &["ged"]),
+                    &blood(
+                        &sizes,
+                        &[FieldNeed {
+                            id: "ged",
+                            diffusing: Diffusing::No,
+                        }],
+                    ),
                     None,
                     None,
                     observed,
@@ -1133,6 +1188,77 @@ mod tests {
                 };
                 assert_eq!((needed, free), (bound, bound - 1));
             }
+        }
+    }
+
+    #[test]
+    fn the_early_check_counts_the_diffusing_fields_values_per_voxel_on_a_sparse_grid() {
+        // The sparse grid of the test above (2^24 voxels, 2^16 cells) with three fields (as the
+        // SPT model's two and a third) that diffuse by Jacobi: each field's two buffers of values
+        // hold a value per voxel rather than per cell, and its diffusion's vectors one per voxel,
+        // so the arrays the run holds through the steps, the observation beside them, outweigh
+        // the build of the flows, which sets the need where the fields do not diffuse. Each
+        // transport's bytes grow by at least the two buffers' values of the voxels without a
+        // cell, and the run fits in exactly its need, not in one less.
+        let (problem, _) = block();
+        let sizes = PlanSizes {
+            voxels: 1 << 24,
+            dims: [256, 256, 256],
+            cells: 1 << 16,
+            ..PlanSizes::of(&problem)
+        };
+        let observed = ObserveSizes {
+            dims: sizes.dims,
+            phases: [LumenSizes::default(), LumenSizes::default()],
+            regions: 1,
+            quantities: 2,
+            held: false,
+        };
+        let room = FlowCounts::room(&sizes);
+        for precision in [Precision::Single, Precision::Double] {
+            let real = match precision {
+                Precision::Single => 4,
+                Precision::Double => 8,
+            };
+            let transport = |diffusing| transport_bytes(&sizes, &room, 1, diffusing, precision);
+            let per_voxel = 2 * (sizes.voxels - sizes.cells) * real;
+            assert!(
+                transport(Diffusing::Jacobi) >= transport(Diffusing::No) + per_voxel,
+                "{precision:?}: {} against {}",
+                transport(Diffusing::Jacobi),
+                transport(Diffusing::No)
+            );
+            let need = |diffusing| {
+                let fields = ["S", "P", "Q"].map(|id| FieldNeed { id, diffusing });
+                let fit = |free| {
+                    ensure_run_fits(
+                        &blood(&sizes, &fields),
+                        None,
+                        None,
+                        Some(&observed),
+                        precision,
+                        free,
+                        free,
+                    )
+                };
+                let Err(VoxelError::Memory { needed, .. }) = fit(0) else {
+                    panic!("{precision:?}: {diffusing:?} fits in no memory");
+                };
+                assert!(fit(needed).is_ok(), "{precision:?}: {diffusing:?}");
+                assert!(fit(needed - 1).is_err(), "{precision:?}: {diffusing:?}");
+                needed
+            };
+            let build = plan_build_bytes(&sizes, &room, precision)
+                .saturating_add(observe_bytes(&observed))
+                .next_multiple_of(POOL_CHUNK);
+            assert_eq!(need(Diffusing::No), build, "{precision:?}");
+            let diffusing = need(Diffusing::Jacobi);
+            let transports = 3 * transport(Diffusing::Jacobi);
+            assert!(
+                diffusing > build && diffusing >= transports,
+                "{precision:?}: {diffusing} against the build's {build} and the transports' \
+                 {transports}"
+            );
         }
     }
 

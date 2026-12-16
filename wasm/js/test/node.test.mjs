@@ -1,4 +1,4 @@
-// The JavaScript glue (slidesim.mjs) in Node: the lobule study runs, agrees bit for bit with the
+// The JavaScript glue (voxstrata.mjs) in Node: the lobule study runs, agrees bit for bit with the
 // wasmtime host of wasm/host, and refusals, errors and traps reach the caller as `Error`s.
 
 import assert from "node:assert/strict";
@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { createCompiler } from "../sbmlsim-core/compile.mjs";
-import { createSimulation, lobuleScene } from "../slidesim.mjs";
+import { createSimulation, lobuleScene } from "../voxstrata.mjs";
 import {
   ROOT,
   TAGS,
@@ -41,7 +41,7 @@ function runProgram(program, args, seconds) {
   assert.equal(result.status, 0, `${program} ${args.join(" ")}: ${result.stderr}`);
 }
 
-test("lobule_scene_has_the_callers_names_and_slidesims_defaults", () => {
+test("lobule_scene_has_the_callers_names_and_voxstrata_defaults", () => {
   assert.deepEqual(lobuleScene({}, TAGS), {
     version: "scene/1",
     dimension: 2,
@@ -100,7 +100,7 @@ test("lobule_runs_in_node", async () => {
   const quality = sim.meshQuality();
   assert.ok(quality.min_angle_deg >= 20, JSON.stringify(quality));
   assert.match(sim.log(), /^mesh: \d+ triangles/);
-  assert.equal(sim.meta.version, "result/2");
+  assert.equal(sim.meta.version, "result/4");
   assert.equal(sim.mesh.dimension, 2);
   assert.deepEqual(Object.keys(sim.mesh.tags), ["tissue"]);
   assert.deepEqual(Object.keys(sim.mesh.facets).sort(), [
@@ -139,6 +139,7 @@ test("lobule_runs_in_node", async () => {
   assert.equal(sim.step(), null, "done stays done");
 
   const summary = sim.summary();
+  assert.deepEqual(summary.mesh, { mesher: "voxstrata-delaunay" });
   for (const { id } of fields) {
     const balances = summary.fields[id].mass_balance;
     assert.equal(balances.length, 3);
@@ -160,10 +161,11 @@ test("lobule_runs_in_node", async () => {
 
 test("slab_meshes_in_node", async () => {
   // The live demo's larger slab (part A's, one lobule 150 um high) meshed in Node with the demo's
-  // study (S, P and the SPT cells: viewer/src/live/demo.study.json, which the page runs), within
-  // the 4 GiB of wasm32: a 3D mesh of 63,974 tetrahedra as natively, its tags of tetrahedra and
-  // of faces, and its fields and cells finite at the second output time, in a memory past 2 GiB.
-  const study = await readJson("viewer/src/live/demo.study.json");
+  // study (S, P and the SPT cells: testdata/studies/live/demo.study.json, which the page runs),
+  // within the 4 GiB of wasm32: a 3D mesh of 63,974 tetrahedra as natively, its tags of tetrahedra
+  // and of faces, and its fields and cells finite at the second output time, in a memory past
+  // 2 GiB.
+  const study = await readJson("testdata/studies/live/demo.study.json");
   study.time = { ...study.time, end: 60.0, outputs: [0.0, 60.0] };
   const sim = await createSimulation({
     ...(await modules()),
@@ -205,7 +207,7 @@ test("slab_meshes_in_node", async () => {
 });
 
 test("result_groups_in_node", async () => {
-  // What a store holds besides the output times, served by the browser build as `slidesim run`
+  // What a store holds besides the output times, served by the browser build as `voxstrata run`
   // writes it: the flow, the properties, the totals and the run information, the root
   // attributes naming them; no vessel trees in a lobule scene.
   const study = await sptStudy(600, [0, 300, 600]);
@@ -269,19 +271,19 @@ test("summary_reports_phases", async () => {
 
 test("node_matches_wasmtime", async () => {
   const a = artifacts();
-  assert.ok(a.SLIDESIM_NATIVE && a.SLIDESIM_HOST, "run scripts/wasm/build.sh");
+  assert.ok(a.VOXSTRATA_NATIVE && a.VOXSTRATA_HOST, "run scripts/wasm/build.sh");
   const dir = freshDir("node_matches_wasmtime");
   const scenePath = join(ROOT, "testdata/studies/lobules/scene.json");
   // The shared mesh: the native mesher's mesh.json, which both hosts run on.
-  runProgram(a.SLIDESIM_NATIVE, ["mesh", scenePath, "--out", join(dir, "mesh")], 120);
+  runProgram(a.VOXSTRATA_NATIVE, ["mesh", scenePath, "--out", join(dir, "mesh")], 120);
   const mesh = JSON.parse(readFileSync(join(dir, "mesh/mesh.json"), "utf8"));
   const scene = await readJson("testdata/studies/lobules/scene.json");
   const study = await sptStudy(1800, [0, 900, 1800]);
   writeFileSync(join(dir, "inputs.json"), JSON.stringify({ scene, study, mesh }));
   runProgram(
-    a.SLIDESIM_HOST,
+    a.VOXSTRATA_HOST,
     [
-      a.SLIDESIM_WASM,
+      a.VOXSTRATA_WASM,
       join(a.SBMLSIM_KERNELS, "spt_liver_cell"),
       a.SBMLSIM_MATHLIB,
       join(dir, "inputs.json"),
@@ -404,7 +406,7 @@ test("file_scene_is_refused_in_the_browser", async () => {
 test("trap_is_an_error", async () => {
   const m = await modules();
   const maximumPages = 1024; // 64 MiB
-  // 61 lobules (rings 4, the most) do not fit: the mesher's PETSc runs out of memory.
+  // 61 lobules (rings 4, the most) do not fit: an allocation of the 2D mesher (Rust) fails.
   await assert.rejects(
     createSimulation({
       ...m,
@@ -419,21 +421,22 @@ test("trap_is_an_error", async () => {
       return true;
     },
   );
-  // One lobule with its cells does not fit in 50 MiB either: an allocation of Rust or libCEED
+  // One lobule with its cells does not fit in 43 MiB either: an allocation of Rust or libCEED
   // fails, a trap. Which allocation fails first depends on their order: PETSc's (an error, not a
-  // trap) at some limits, such as 1024 pages once part A of the 3D lobules and the parallel plan
-  // met; from 704 to 896 pages each of 13 limits 16 pages apart trapped, the limit is their middle.
+  // trap) at some limits, such as every other one from 800 to 896 pages with the meshes of our 2D
+  // mesher; from 576 to 784 pages each of 14 limits 16 pages apart trapped, the limit is next to
+  // their middle.
   await assert.rejects(
     createSimulation({
       ...m,
       scene: lobuleScene({}, TAGS),
       study: await sptStudy(60, [0, 60]),
-      memory: { maximumPages: 800 },
+      memory: { maximumPages: 688 },
     }),
     (error) => {
       assert.ok(error instanceof Error);
-      assert.match(error.message, /needs more memory than its maximum of 800 wasm pages \(50 MiB/);
-      assert.match(error.message, /trapped in slidesim_create/);
+      assert.match(error.message, /needs more memory than its maximum of 688 wasm pages \(43 MiB/);
+      assert.match(error.message, /trapped in voxstrata_create/);
       return true;
     },
   );
@@ -452,7 +455,7 @@ test("trapped_simulation_is_unusable", async () => {
     scene: lobuleScene({}, TAGS),
     study: diffusionStudy(),
   });
-  // A host function which fails inside a call of slidesim (the clock slidesim reads as it steps)
+  // A host function which fails inside a call of voxstrata (the clock voxstrata reads as it steps)
   // traps that call.
   const now = performance.now;
   performance.now = () => {
@@ -463,7 +466,7 @@ test("trapped_simulation_is_unusable", async () => {
       () => sim.step(),
       (error) => {
         assert.ok(error instanceof Error);
-        assert.match(error.message, /slidesim\.wasm trapped in slidesim_next_output \(the clock failed\)/);
+        assert.match(error.message, /voxstrata\.wasm trapped in voxstrata_next_output \(the clock failed\)/);
         return true;
       },
     );
@@ -482,7 +485,7 @@ test("trapped_simulation_is_unusable", async () => {
     () => sim.meta,
     () => sim.cellIds,
   ]) {
-    assert.throws(call, /the simulation is unusable: slidesim\.wasm trapped before/);
+    assert.throws(call, /the simulation is unusable: voxstrata\.wasm trapped before/);
   }
   sim.free();
   // Another simulation has its own instance: untouched.
@@ -529,7 +532,7 @@ test("memory_option_is_checked", async () => {
   for (const maximumPages of [0, 1.5, 65537, "1024"]) {
     await assert.rejects(createSimulation({ ...options, memory: { maximumPages } }), RangeError);
   }
-  // Below the memory slidesim imports: refused before it runs.
+  // Below the memory voxstrata imports: refused before it runs.
   await assert.rejects(
     createSimulation({ ...options, memory: { maximumPages: 1 } }),
     /needs at least \d+ wasm pages of memory, more than memory\.maximumPages 1/,
@@ -537,11 +540,11 @@ test("memory_option_is_checked", async () => {
 });
 
 test("compiled_module_runs_capped_simulations", async () => {
-  // A page compiles slidesim.wasm once and creates many simulations from it, each with the cap:
-  // the memory is the host's (slidesim imports it), so a compiled module is capped like bytes.
+  // A page compiles voxstrata.wasm once and creates many simulations from it, each with the cap:
+  // the memory is the host's (voxstrata imports it), so a compiled module is capped like bytes.
   const m = await modules();
-  const slidesim = await WebAssembly.compile(m.slidesim);
-  const options = { ...m, slidesim, scene: lobuleScene({}, TAGS), study: diffusionStudy() };
+  const voxstrata = await WebAssembly.compile(m.voxstrata);
+  const options = { ...m, voxstrata, scene: lobuleScene({}, TAGS), study: diffusionStudy() };
   const memory = { maximumPages: 4096 }; // 256 MiB
   const first = await createSimulation({ ...options, memory });
   const second = await createSimulation({ ...options, memory });

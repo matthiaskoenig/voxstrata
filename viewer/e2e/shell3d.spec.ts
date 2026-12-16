@@ -1,5 +1,5 @@
 // The shell of the viewer on 3D results in Chromium with WebGPU (SwiftShader): the app page on
-// the Kuhn box of the 3D fixture (n = 8) and on the tiny 3D lobule of `slidesim run`
+// the Kuhn box of the 3D fixture (n = 8) and on the tiny 3D lobule of `voxstrata run`
 // (global-setup.ts), driven as a user does, and checked against the store's values at the points
 // of the slice, which the tests know or interpolate themselves; a slab whose slice outgrows the
 // slots of its slicer, shared by two panels; a turned box whose plane at a bound cuts nothing.
@@ -7,7 +7,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, test, type Page, type TestInfo } from '@playwright/test'
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { PNG } from 'pngjs'
 import {
   BOX3D_TAGS,
@@ -69,6 +69,9 @@ let hollowUrl: string
 let hotUrl: string
 /** The box whose fields are uniform at each time: 0, then 1. */
 let lowUrl: string
+/** The box whose S runs from 1 at x = 0 to 1000 at its far side, linear in x. */
+let decadesUrl: string
+const decades = (x: number) => 1 + (999 * x) / 600
 /**
  * The box whose S is uniform at t = 0 (0.5, as a solver's: but for its last digit at x > 300),
  * and `box3dField` after.
@@ -98,7 +101,7 @@ const CAVITY: { from: [number, number, number]; to: [number, number, number] } =
 }
 
 test.beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'slidesim-viewer-shell3d-'))
+  dir = await mkdtemp(join(tmpdir(), 'voxstrata-viewer-shell3d-'))
   await fixtureBox3d(join(dir, 'box'), { n: BOX_N, times: TIMES, written: TIMES.length })
   await writeFixtureResult(join(dir, 'grid'), { ...fixtureGrid(), times: [0, 60], written: 2 })
   await fixtureBox3d(join(dir, 'slab'), { ...SLAB, times: [0], written: 1 })
@@ -130,6 +133,13 @@ test.beforeAll(async () => {
     field: (_id, _x, _y, _z, t) => t,
   })
   lowUrl = `${server.url}low/result.zarr`
+  await fixtureBox3d(join(dir, 'decades'), {
+    n: BOX_N,
+    times: [0],
+    written: 1,
+    field: (id, x, y, z, t) => (id === 'S' ? decades(x) : box3dField(id, x, y, z, t)),
+  })
+  decadesUrl = `${server.url}decades/result.zarr`
   await fixtureBox3d(join(dir, 'still'), {
     n: BOX_N,
     times: TIMES,
@@ -316,7 +326,9 @@ test.describe('the shell on a 3D store', () => {
     await drawn(page, ['field:S'], 3, 'z:222')
     // looping: from the last time, play goes on at the first
     await page.evaluate(() => {
-      const viewer = document.querySelector('slidesim-viewer')?.shadowRoot?.querySelector('.viewer')
+      const viewer = document
+        .querySelector('voxstrata-viewer')
+        ?.shadowRoot?.querySelector('.viewer')
       if (!viewer) throw new Error('no viewer')
       const seen: string[] = []
       ;(window as unknown as { seen: string[] }).seen = seen
@@ -620,9 +632,9 @@ test.describe('a 2D result in the 3D-capable viewer', () => {
   })
 })
 
-test.describe('the shell on the tiny 3D lobule of slidesim run', () => {
+test.describe('the shell on the tiny 3D lobule of voxstrata run', () => {
   const run = process.env[LOBULE3D_RUN_ENV]
-  test.skip(run === undefined, 'needs target/release/slidesim (scripts/check.sh)')
+  test.skip(run === undefined, 'needs target/release/voxstrata (scripts/check.sh)')
   let lobule: Served | undefined
   let mesh: Mesh
   let bounds: Box3
@@ -655,7 +667,7 @@ test.describe('the shell on the tiny 3D lobule of slidesim run', () => {
 
   test('the hexagonal lobule fills the panel in the 3D view', async ({ page }) => {
     // the default view fits the kept part's geometry, not its box: the hexagon, inscribed in its
-    // box, fills at least 80 % of the panel's axis it limits, at both widths
+    // box, fills at least 75 % of the panel's axis it limits (within its margin), at both widths
     const mid = Math.round(((bounds.min[2] + bounds.max[2]) / 2) * 10) / 10
     for (const [width, height] of [
       [1280, 800],
@@ -664,7 +676,7 @@ test.describe('the shell on the tiny 3D lobule of slidesim run', () => {
       await page.setViewportSize({ width, height })
       await open3d(page, url, '', scene3d(`z:${String(mid)}`))
       const [w, h] = spans(await shot3d(page))
-      expect(Math.max(w, h), `the lobule at ${String(width)} px`).toBeGreaterThanOrEqual(0.8)
+      expect(Math.max(w, h), `the lobule at ${String(width)} px`).toBeGreaterThanOrEqual(0.75)
     }
   })
 
@@ -1134,7 +1146,8 @@ test.describe('the 3D view', () => {
   test('thin slab fills the panel', async ({ page }) => {
     // Review Focus 1: a slab 75 um high and 600 um wide, and a block of the tree's shape (5:1),
     // at their real aspect; the default view fits the part the clip keeps (the lower half) to the
-    // axis of the panel it fills first (wide panels: the height)
+    // axis of the panel it fills first (wide panels: the height), at least 75 % of it (within the
+    // default view's margin)
     const shapes = [
       { name: 'thin', n: 8, nz: 1, slice: 'z:37.5' },
       { name: 'block', n: 10, nz: 2, slice: 'z:60' },
@@ -1158,8 +1171,8 @@ test.describe('the 3D view', () => {
         const limits = extent(0) >= extent(1) ? 0 : 1
         const fill = spans(await shot3d(page))
         const what = `${name} at ${String(width)} px`
-        expect(fill[limits], what).toBeGreaterThanOrEqual(0.8)
-        if (width === 390) expect(fill[0], what).toBeGreaterThanOrEqual(0.8)
+        expect(fill[limits], what).toBeGreaterThanOrEqual(0.75)
+        if (width === 390) expect(fill[0], what).toBeGreaterThanOrEqual(0.75)
       }
     }
     // the clip reaches every z of the slab
@@ -1284,7 +1297,7 @@ test.describe('the 3D view', () => {
       async ({ px, py }) => {
         const path = '/src/gpu3d/renderer3d.ts'
         const module = (await import(path)) as typeof import('../src/gpu3d/renderer3d')
-        const host = document.querySelector('slidesim-viewer')
+        const host = document.querySelector('voxstrata-viewer')
         const canvas = host?.shadowRoot?.querySelector('.mesh-view3d canvas')
         if (!canvas) throw new Error('no 3D canvas')
         const frame = () => new Promise((done) => requestAnimationFrame(done))
@@ -1459,7 +1472,7 @@ test.describe('the 3D view', () => {
     const cam = '32,32,4.7,-90,60,400'
     await page.evaluate(
       ({ url, at }) => {
-        const viewer = document.querySelector('slidesim-viewer')
+        const viewer = document.querySelector('voxstrata-viewer')
         viewer?.setAttribute('cam', at)
         viewer?.setAttribute('result', url)
       },
@@ -1470,7 +1483,7 @@ test.describe('the 3D view', () => {
     // the other order alike
     await page.evaluate(
       ({ url, at }) => {
-        const viewer = document.querySelector('slidesim-viewer')
+        const viewer = document.querySelector('voxstrata-viewer')
         viewer?.setAttribute('result', url)
         viewer?.setAttribute('cam', at)
       },
@@ -1485,7 +1498,7 @@ test.describe('the 3D view', () => {
     await open3d(page, boxUrl, `&cam=${FROM_ABOVE}`)
     expect(param(page, 'cam')).toBe(FROM_ABOVE)
     await page.evaluate((url) => {
-      document.querySelector('slidesim-viewer')?.setAttribute('result', url)
+      document.querySelector('voxstrata-viewer')?.setAttribute('result', url)
     }, slab)
     await drawn(page, ['field:S'], 0, scene3d('z:4.7'), 20_000)
     expect(param(page, 'cam')).toBeNull()
@@ -1537,6 +1550,74 @@ test.describe('the 3D view', () => {
 
 // What the 3D view tells its host: a camera which comes with another store, in either order of
 // the attributes, is that store's, and the host is not told that it was forgotten.
+test.describe('a log colour scale on a 3D store', () => {
+  test.use({ viewport: { width: 1280, height: 800 } })
+
+  /** S is 31.6 at this point of the slice z = 300: half way along [1, 1000] in log. */
+  const AT: Vec3 = [(600 * 30.6) / 999, 337.5, 300]
+  const worst = (a: readonly number[], b: readonly number[]) =>
+    Math.max(...a.map((v, c) => Math.abs(v - (b[c] ?? 0))))
+  /** The best match to `expected` of the 3 x 3 pixels of `png` about the page point `xy`. */
+  async function bestAround(
+    page: Page,
+    canvas: string,
+    png: PNG,
+    [x, y]: [number, number],
+    expected: [number, number, number],
+  ): Promise<number> {
+    const rect = await page.locator(canvas).boundingBox()
+    if (!rect) throw new Error('no canvas')
+    let best = Infinity
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const i = 4 * ((Math.floor(y - rect.y) + dy) * png.width + Math.floor(x - rect.x) + dx)
+        best = Math.min(
+          best,
+          worst([png.data[i] ?? 0, png.data[i + 1] ?? 0, png.data[i + 2] ?? 0], expected),
+        )
+      }
+    }
+    return best
+  }
+
+  test('the_log_switch_colours_decades_evenly', async ({ page }) => {
+    const middle = sampleColormap(colormaps.viridis, 0.5)
+    const linear = sampleColormap(colormaps.viridis, 30.6 / 999)
+    const viewer = page.locator('.viewer')
+    const legend = page.locator('.legend').first()
+    const logBox = legend.getByRole('checkbox', { name: 'Log scale of S' })
+    // the slice: linear, then log
+    await open(page, decadesUrl)
+    await expect(viewer).toHaveAttribute('data-drawn-range', '1,1000')
+    const onSlice = await pagePoint(page, [AT[0], AT[1]], 2)
+    expect(await bestAround(page, CANVAS, await shot(page), onSlice, linear)).toBeLessThanOrEqual(2)
+    await logBox.check()
+    await expect(viewer).toHaveAttribute('data-drawn-scale', 'log')
+    await expect(viewer).toHaveAttribute('data-busy', 'false')
+    await expect(viewer).toHaveAttribute('data-drawn-range', '1,1000')
+    expect(await bestAround(page, CANVAS, await shot(page), onSlice, middle)).toBeLessThanOrEqual(2)
+    await expect(legend.locator('.note')).toContainText('log')
+    // the 3D view's cut face, from above: the same colours
+    const cam = '300,300,300,-90,89.4,1200'
+    await open3d(page, decadesUrl, `&cam=${cam}&slice=z:300`)
+    await expect(viewer).toHaveAttribute('data-drawn-scale', 'linear')
+    await logBox.check()
+    await expect(viewer).toHaveAttribute('data-drawn-scale', 'log')
+    await expect(viewer).toHaveAttribute('data-busy', 'false')
+    const above = orbitOf(cam)
+    const onFace = await toPage(page, above, AT)
+    expect(
+      await bestAround(page, CANVAS3D, await shot3d(page), onFace, middle),
+    ).toBeLessThanOrEqual(2)
+    await logBox.uncheck()
+    await expect(viewer).toHaveAttribute('data-drawn-scale', 'linear')
+    await expect(viewer).toHaveAttribute('data-busy', 'false')
+    expect(
+      await bestAround(page, CANVAS3D, await shot3d(page), onFace, linear),
+    ).toBeLessThanOrEqual(2)
+  })
+})
+
 test.describe('the 3D view and its host', () => {
   test.use({ viewport: { width: 1280, height: 800 } })
 
@@ -1546,7 +1627,7 @@ test.describe('the 3D view and its host', () => {
     await page.evaluate(() => {
       const told: string[] = []
       Object.assign(window, { told })
-      document.querySelector('slidesim-viewer')?.addEventListener('cam', (event) => {
+      document.querySelector('voxstrata-viewer')?.addEventListener('cam', (event) => {
         told.push((event as CustomEvent<[string]>).detail[0])
       })
     })
@@ -1557,7 +1638,7 @@ test.describe('the 3D view and its host', () => {
     ] as const) {
       await page.evaluate(
         ({ order, store, at }) => {
-          const viewer = document.querySelector('slidesim-viewer')
+          const viewer = document.querySelector('voxstrata-viewer')
           for (const name of order === 'cam' ? ['cam', 'result'] : ['result', 'cam']) {
             viewer?.setAttribute(name, name === 'cam' ? at : store)
           }
@@ -1869,6 +1950,15 @@ test.describe('the iso mode', () => {
   const opacitySlider = (page: Page) => page.getByLabel('Tissue opacity')
   /** The edges off: the iso-surfaces alone without the boundary, its edges not over them. */
   const noEdges = (page: Page) => page.getByRole('checkbox', { name: 'Edges' }).uncheck()
+  /** Opens the settings of panel `k` and gives its popover. */
+  async function settingsOf(page: Page, k: number): Promise<Locator> {
+    const panel = page.locator('.view-panel').nth(k)
+    await panel.hover()
+    await panel.getByRole('button', { name: /^Settings of / }).click()
+    const popover = panel.getByRole('dialog')
+    await expect(popover).toBeVisible()
+    return popover
+  }
 
   /** The range of the legend of panel `panel`. */
   async function legendRange(page: Page, panel = 0): Promise<[number, number]> {
@@ -2149,7 +2239,7 @@ test.describe('the iso mode', () => {
     await expect.poll(() => param(page, 'iso')).toBe('3.3,,')
     // the slab: its own default levels, of its colour range (S up to 1.83 there)
     await page.evaluate((url) => {
-      document.querySelector('slidesim-viewer')?.setAttribute('result', url)
+      document.querySelector('voxstrata-viewer')?.setAttribute('result', url)
     }, slabUrl)
     await drawn(page, ['field:S'], 0, scene3d('z:4.7'), 20_000)
     const slab = await defaultsOf(page)
@@ -2158,7 +2248,7 @@ test.describe('the iso mode', () => {
     await expect.poll(() => param(page, 'iso')).toBeNull()
     // levels which come with another store are that store's
     await page.evaluate((url) => {
-      const viewer = document.querySelector('slidesim-viewer')
+      const viewer = document.querySelector('voxstrata-viewer')
       viewer?.setAttribute('result', url)
       viewer?.setAttribute('iso', '3.3,off,off')
     }, boxUrl)
@@ -2194,13 +2284,50 @@ test.describe('the iso mode', () => {
     await settled(page)
   })
 
+  test('a failed table is still told when the panel drew before its values', async ({ page }) => {
+    // a panel whose values come after its mesh draws the mesh in grey first, and the extraction
+    // of the grey (nodal values, no levels, no table) is under way while the table of the cell
+    // values fails: settling after it, it says nothing of the picture, whose levels are not the
+    // ones it drew, and the notice of the failure stays
+    await page.route(/average\.worker/, (route) =>
+      route.fulfill({
+        contentType: 'text/javascript',
+        body: "self.onmessage = () => { throw new Error('no table here') }",
+      }),
+    )
+    // the values once the renderer of the panel is there: it sizes the backing store of its
+    // canvas as it is made (300 px wide without one), and until the values come the panel draws
+    // the mesh in grey
+    await page.route(/result\.zarr\/cells\/protein\/c\//, async (route) => {
+      await expect
+        .poll(() => page.locator(CANVAS3D).evaluate((canvas: HTMLCanvasElement) => canvas.width), {
+          timeout: FIRST_FRAMES_TIMEOUT,
+        })
+        .not.toBe(300)
+      await route.continue()
+    })
+    await open3d(page, boxUrl, '&vars=protein&mode=iso&iso=1,off,off&clip=off', '3d:off', [
+      'cells:protein',
+    ])
+    await isoDrawn(page, [1])
+    const why = /The iso-surfaces could not be drawn \(.*no table here\)\./
+    await expect(page.locator('.stage-notices')).toContainText(why)
+    // the frames of a turn settle the extraction of the grey, which leaves the notice as it is
+    await page.locator(CANVAS3D).focus()
+    await page.keyboard.press('ArrowLeft')
+    await expect(page.locator('.viewer')).toHaveAttribute('data-busy', 'false')
+    await settled(page)
+    await expect(page.locator('.stage-notices')).toContainText(why)
+  })
+
   test('iso levels close together are labelled on the bar of the legend', async ({ page }) => {
     await open3d(page, boxUrl, '&mode=iso&iso=2.002,2,2.001')
     await isoDrawn(page, [2.002, 2, 2.001])
     const legend = page.locator('.legend').first()
     await expect(legend.locator('.iso-mark')).toHaveCount(3)
     // one place on the bar: each mark labelled by its field's number, in their order on the bar,
-    // apart, over the bar and within it
+    // apart (at least 8 px between two labels: they read as numbers of their own, not one
+    // number), over the bar and within it
     const labels = legend.locator('.iso-label-tick')
     await expect(labels).toHaveText(['2', '3', '1'])
     const bar = await legend.locator('.bar').boundingBox()
@@ -2212,7 +2339,7 @@ test.describe('the iso mode', () => {
       expect(box.x).toBeGreaterThanOrEqual(bar.x)
       expect(box.x + box.width).toBeLessThanOrEqual(bar.x + bar.width)
       const before = boxes[k - 1]
-      if (before) expect(box.x).toBeGreaterThanOrEqual(before.x + before.width)
+      if (before) expect(box.x).toBeGreaterThanOrEqual(before.x + before.width + 8)
     }
     await expect(labels.first()).toHaveAttribute('title', /^Iso level 2: 2\.00\smM$/)
     // levels apart: the marks alone
@@ -2242,6 +2369,33 @@ test.describe('the iso mode', () => {
     // P gone: S's levels alone in the address
     await page.getByRole('button', { name: 'Remove P' }).click()
     await expect.poll(() => param(page, 'iso')).toBe('1,,off')
+  })
+
+  test('a panel opening the iso mode draws its own levels, whoever opened it', async ({ page }) => {
+    // S in the iso mode at a level of its own, P in the cutaway with one of its own
+    await open3d(
+      page,
+      boxUrl,
+      '&vars=S,P&mode=iso;cutaway&iso=2,off,off;101,off,off',
+      scene3d('z:300'),
+      ['field:S', 'field:P'],
+    )
+    await isoDrawn(page, [2], 0)
+    await expect(page.locator('.mesh-view3d').nth(1)).toHaveAttribute('data-mode', 'cutaway')
+    // the mode of P's own settings opens on P's levels, not on the levels of S
+    const settings = await settingsOf(page, 1)
+    await settings.getByLabel('3D mode of P').selectOption('iso')
+    await isoDrawn(page, [101], 1)
+    await expect(isoInput(page, 1, 'P')).toHaveValue('101')
+    // and so does the mode P takes from S, with every other setting of it
+    await settings.getByLabel('3D mode of P').selectOption('cutaway')
+    await expect(page.locator('.mesh-view3d').nth(1)).toHaveAttribute('data-mode', 'cutaway')
+    await page.keyboard.press('Escape')
+    await (await settingsOf(page, 0)).getByRole('button', { name: 'Apply to all panels' }).click()
+    await isoDrawn(page, [101], 1)
+    await expect(isoInput(page, 1, 'P')).toHaveValue('101')
+    await isoDrawn(page, [2], 0)
+    expect(param(page, 'iso')).toBe('2,off,off;101,off,off')
   })
 
   test('the boundary is see-through by the opacity slider', async ({ page }, testInfo) => {
@@ -2284,6 +2438,24 @@ test.describe('the iso mode', () => {
       if (!same) await writeDiff(page, testInfo, name, shot, cutaway)
       expect(same, `the picture of the iso mode at ${String(width)} px (${name}-*.png)`).toBe(true)
     }
+  })
+
+  test('the_probe_of_the_iso_mode_asks_for_a_surface_as_a_click_there_does', async ({ page }) => {
+    // beside the surfaces (the canvas's corner, off the mesh) the pointer reads no point: the
+    // probe asks for a surface, in the words a click there answers with
+    await open3d(page, boxUrl, `&cam=${FROM_ABOVE}&clip=off&mode=iso&iso=2,off,off`, '3d:off')
+    await isoDrawn(page, [2])
+    const rect = await page.locator(CANVAS3D).first().boundingBox()
+    if (!rect) throw new Error('no canvas')
+    await page.mouse.move(rect.x + 4, rect.y + 4)
+    await expect(page.locator('.probe-where')).toHaveText('Point at a surface')
+    await page.mouse.click(rect.x + 4, rect.y + 4)
+    await expect(page.locator('.course-status')).toHaveText('Click a surface to pin a point.')
+    await expect(page.locator('.pin-marker')).toHaveCount(0)
+    // the cutaway: the mesh again
+    await modeSelect(page).selectOption('cutaway')
+    await page.mouse.move(rect.x + 5, rect.y + 5)
+    await expect(page.locator('.probe-where')).toHaveText('Point at the mesh')
   })
 
   test('iso colours are their levels', async ({ page }) => {
@@ -2716,9 +2888,10 @@ test.describe('the volume mode', () => {
     await open3d(page, lowUrl, '&mode=volume&clip=off', '3d:off')
     // S is 0 everywhere at 0 s, the low end of its range (0 to 1, of both times)
     const note = page.locator('.stage-notices')
-    await expect(note).toContainText(
-      /^No cloud of S at 0\ss: its values lie at or below 0(\.0+)?\smM, the low end of the colour range\.$/,
-    )
+    const told =
+      /^No cloud of S at 0\ss: its values lie at or below 0(\.0+)?\smM, /.source +
+      /the low end of the colour range\.$/.source
+    await expect(note).toContainText(new RegExp(told))
     await expect(page.locator(CANVAS3D)).toHaveAttribute('aria-label', /\. No cloud of S at 0\ss/)
     // the outline of the box alone: the faint edges of its features
     const outline = covered(await belowNotes(page))
@@ -2891,7 +3064,7 @@ test.describe('the volume mode', () => {
     const before = await coarse(page)
     // the slider dragged from 300 to 200 um, a position per animation frame
     await page.evaluate(async () => {
-      const root = document.querySelector('slidesim-viewer')?.shadowRoot
+      const root = document.querySelector('voxstrata-viewer')?.shadowRoot
       const slider = root?.querySelector<HTMLInputElement>('input[aria-label="Slice position"]')
       if (!slider) throw new Error('no slice slider')
       for (let position = 290; position >= 200; position -= 10) {

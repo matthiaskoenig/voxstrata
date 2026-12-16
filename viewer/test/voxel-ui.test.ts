@@ -1,6 +1,28 @@
-// The voxel viewer's view state (voxel/ui/state.ts), default colour ranges and time
-// (voxel/ui/ranges.ts), and playback's clock (voxel/ui/playback.ts).
+// The voxel stores' default colour ranges and time (voxel/ui/ranges.ts), playback's clock
+// (voxel/ui/playback.ts), and the panel of a voxel store in the shell (src/ui/voxel-panel.ts).
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import FileSystemStore from '@zarrita/storage/fs'
 import { describe, expect, test, vi } from 'vitest'
+import { nextTick, ref, type Ref } from 'vue'
+import { fixtureVoxel, type VoxelFixture } from '../scripts/fixture-voxel'
+import { serve } from '../scripts/serve'
+import { openVoxelSource } from '../src/source/voxel'
+import type { Pin, Point } from '../src/ui/pins'
+import type { PanelModel } from '../src/ui/types'
+import { createVoxelPanel } from '../src/ui/voxel-panel'
+import { COURSE_MS } from '../src/ui/panel'
+import { throttleGroup } from '../src/ui/throttle'
+import { workers, type Held, type Read } from './decode-workers'
+import {
+  DEFAULT_BUDGET,
+  HELD_IN_PART,
+  NOT_WRITTEN,
+  drawnFrom,
+  panelSentences,
+  parseBudget,
+} from '../src/ui/voxel-shell'
 import {
   provenanceOf,
   type DeviceRecord,
@@ -19,17 +41,11 @@ import {
   formatRange,
   formatTotalRange,
   levelsIn,
+  bulkLow,
   logLow,
   valueSample,
   VOLUME_DEPTH,
 } from '../voxel/ui/ranges'
-import {
-  decodeState,
-  defaultState,
-  encodeState,
-  timeNamed,
-  type ViewState,
-} from '../voxel/ui/state'
 
 function meta(levels: ([number, number] | null)[][]): VoxelMeta {
   const image: VoxelImage = {
@@ -49,6 +65,7 @@ function meta(levels: ([number, number] | null)[][]): VoxelMeta {
     fields: [image],
     properties: [],
     mriLevel: null,
+    vessels: false,
   }
 }
 
@@ -202,6 +219,13 @@ describe('ranges', () => {
     expect(logLow([0.01, 0.5], sample)).toBe(0.01)
   })
 
+  test('the_bulk_s_low_is_none_without_a_positive_value_below_the_high_end', () => {
+    const sample = valueSample(Float32Array.from({ length: 1001 }, (_, k) => (0.5 * k) / 1000))
+    expect(bulkLow(sample, 0.5)).toBeCloseTo(0.005495, 6)
+    expect(bulkLow(undefined, 0.5)).toBeUndefined()
+    expect(bulkLow(valueSample(Float32Array.of(0, 0, 1)), 0.5)).toBeUndefined()
+  })
+
   test('the_default_iso_values_are_the_quartiles_of_the_sample', () => {
     // set 10000 at 200 um: its bulk from 0.32 to 0.45 mM on a range of 0 to 0.5: surfaces where
     // the values are, not at 0.125 and 0.25 below nearly all of them
@@ -268,156 +292,6 @@ describe('ranges', () => {
   })
 })
 
-describe('state', () => {
-  test('the_url_state_round_trips', () => {
-    const s: ViewState = {
-      stores: ['http://a/result.zarr', 'http://b/result.zarr'],
-      panels: [
-        {
-          store: 0,
-          image: 'ged',
-          view: 'volume',
-          axis: 2,
-          colormap: 'viridis',
-          vessels: 'lines',
-          vesselColour: 'tree',
-        },
-        {
-          store: 1,
-          image: 'mri',
-          view: 'slice',
-          axis: 0,
-          colormap: 'grey',
-          range: { range: [0, 1], log: false },
-        },
-      ],
-      time: 12,
-      slice: [100, 200, 300],
-      orbit: { target: [1, 2, 3], yaw: 0.5, pitch: 0.25, distance: 1000 },
-      zooms: { '2': { centre: [10, 20], umPerPixel: 2.5 } },
-    }
-    expect(decodeState(encodeState(s))).toEqual(s)
-  })
-
-  test('a_panel_of_the_url_with_a_bad_colormap_view_or_axis_is_dropped', () => {
-    const text = JSON.stringify({
-      stores: ['x'],
-      time: 0,
-      slice: [0, 0, 0],
-      panels: [
-        { store: 0, image: 'a', view: 'volume', axis: 2, colormap: 'viridis' },
-        { store: 0, image: 'b', view: 'volume', axis: 2, colormap: 'nope' },
-        { store: 0, image: 'c', view: 'sideways', axis: 2, colormap: 'grey' },
-        { store: 0, image: 'd', view: 'slice', axis: 7, colormap: 'grey' },
-        { store: '0', image: 'e', view: 'slice', axis: 0, colormap: 'grey' },
-      ],
-    })
-    expect(decodeState(text).panels.map((p) => p.image)).toEqual(['a'])
-  })
-
-  test('a_panel_keeps_its_lines_iso_levels_and_flow_layers', () => {
-    const text = JSON.stringify({
-      stores: ['x'],
-      time: 0,
-      slice: [0, 0, 0],
-      panels: [
-        { store: 0, image: 'a', view: 'iso', axis: 2, colormap: 'viridis', iso: [1, 2] },
-        {
-          store: 0,
-          image: 'b',
-          view: 'slice',
-          axis: 2,
-          colormap: 'grey',
-          lines: 'pressure',
-          flow: { lines: true, arrows: true },
-          cut: true,
-        },
-        { store: 0, image: 'c', view: 'iso', axis: 2, colormap: 'grey', iso: ['x'] },
-        { store: 0, image: 'd', view: 'slice', axis: 2, colormap: 'grey', lines: 3 },
-        { store: 0, image: 'e', view: 'volume', axis: 2, colormap: 'grey', cut: 'yes' },
-        { store: 0, image: 'f', view: 'iso', axis: 2, colormap: 'grey', iso: [] },
-        { store: 0, image: 'g', view: 'iso', axis: 2, colormap: 'grey', iso: [1, 2, 3, 4, 5] },
-        { store: 0, image: 'h', view: 'slice', axis: 2, colormap: 'grey', flow: { lines: 1 } },
-      ],
-    })
-    const panels = decodeState(text).panels
-    expect(panels.map((p) => p.image)).toEqual(['a', 'b'])
-    expect(panels[0]?.iso).toEqual([1, 2])
-    expect(panels[1]?.lines).toBe('pressure')
-    expect(panels[1]?.flow).toEqual({ lines: true, arrows: true })
-    expect(panels[1]?.cut).toBe(true)
-  })
-
-  test('a_panel_keeps_how_it_draws_the_vessels_and_their_colour', () => {
-    const text = JSON.stringify({
-      stores: ['x'],
-      time: 0,
-      slice: [0, 0, 0],
-      panels: [
-        { store: 0, image: 'a', view: 'volume', axis: 2, colormap: 'viridis', vessels: 'lines' },
-        {
-          store: 0,
-          image: 'b',
-          view: 'iso',
-          axis: 2,
-          colormap: 'grey',
-          vessels: 'none',
-          vesselColour: 'tree',
-        },
-        { store: 0, image: 'c', view: 'volume', axis: 2, colormap: 'grey' },
-        { store: 0, image: 'd', view: 'volume', axis: 2, colormap: 'grey', vessels: 'sticks' },
-        { store: 0, image: 'e', view: 'iso', axis: 2, colormap: 'grey', vesselColour: 'red' },
-      ],
-    })
-    const panels = decodeState(text).panels
-    expect(panels.map((p) => p.image)).toEqual(['a', 'b', 'c'])
-    expect(panels.map((p) => [p.vessels, p.vesselColour])).toEqual([
-      ['lines', undefined],
-      ['none', 'tree'],
-      [undefined, undefined],
-    ])
-  })
-
-  test('the_slice_zoom_is_kept_per_axis', () => {
-    const s = decodeState(
-      JSON.stringify({
-        stores: [],
-        time: 0,
-        slice: [0, 0, 0],
-        panels: [],
-        zooms: { '0': { centre: [1, 2], umPerPixel: 3 }, '2': { centre: [4, 5], umPerPixel: 6 } },
-      }),
-    )
-    expect(s.zooms?.['0']).toEqual({ centre: [1, 2], umPerPixel: 3 })
-    expect(s.zooms?.['1']).toBeUndefined()
-  })
-
-  test('the_speed_and_loop_round_trip_in_the_url', () => {
-    const s: ViewState = { ...defaultState(['http://a/result.zarr']), speed: 5, loop: true }
-    expect(decodeState(encodeState(s))).toEqual(s)
-    expect(decodeState(encodeState({ ...s, speed: 0.5, loop: false }))).toMatchObject({
-      speed: 0.5,
-      loop: false,
-    })
-    // a speed the viewer does not offer, a loop neither on nor off: the defaults
-    const odd = JSON.stringify({ ...defaultState([]), speed: 3, loop: 'yes' })
-    expect(decodeState(odd)).toEqual(defaultState([]))
-  })
-
-  test('a_state_without_a_time_says_so', () => {
-    const text = JSON.stringify({ stores: ['x'], slice: [0, 0, 0], panels: [] })
-    expect(decodeState(text).time).toBe(0)
-    expect(timeNamed(text)).toBe(false)
-    expect(timeNamed(encodeState(defaultState(['x'])))).toBe(true)
-    expect(timeNamed(undefined)).toBe(false)
-  })
-
-  test('a_broken_url_state_falls_back_to_the_default', () => {
-    expect(decodeState('not json')).toEqual(defaultState([]))
-    expect(decodeState(undefined)).toEqual(defaultState([]))
-  })
-})
-
 describe('playback', () => {
   test('the_times_ahead_are_a_second_s_worth_around_where_looping', () => {
     expect([0.5, 1, 2, 5, 10, 20].map(aheadAt)).toEqual([1, 1, 2, 5, 8, 8])
@@ -478,6 +352,20 @@ describe('playback', () => {
     clock.stepped(3600, false)
     expect(clock.due(3600)).toBe(false)
     expect(clock.due(4092)).toBe(true)
+  })
+
+  test('frames_slower_than_the_speed_slow_the_steps_but_blame_no_store', () => {
+    // a loaded machine: a frame every 450 ms at 5/s, each step's time there all along; the steps
+    // come with the frames, the store kept up: no slower rate of the store
+    const clock = new PlaybackClock(5, 0)
+    for (let k = 1; k <= 8; k++) {
+      expect(clock.due(450 * k)).toBe(true)
+      expect(clock.stepped(450 * k, false)).toBe(false)
+    }
+    expect(clock.slower()).toBeUndefined()
+    // the store late as well: its rate, as before
+    for (let k = 1; k <= 4; k++) clock.stepped(3600 + 450 * k, true)
+    expect(clock.slower()).toBeCloseTo(1000 / 450)
   })
 })
 
@@ -542,5 +430,395 @@ describe('the machine of a run', () => {
     expect(provenanceOf({ infrastructure: before })?.infrastructure).toEqual(before)
     const wrong = machine({ uuid: 7 as unknown as string })
     expect(provenanceOf({ infrastructure: wrong })?.infrastructure).toBeUndefined()
+  })
+})
+
+describe('the budget of the atlas', () => {
+  test('a_panel_held_in_part_at_rest_says_so_and_what_its_layers_say', () => {
+    expect(HELD_IN_PART).toBe(
+      'The GPU budget holds the picture only in part: open with a larger budget (MiB).',
+    )
+    expect(panelSentences(0, [], false)).toEqual([])
+    expect(panelSentences(46, [], false)).toEqual([HELD_IN_PART])
+    // playing, playback's note says it of the times played
+    expect(panelSentences(46, [], true)).toEqual([])
+    // the layers' clauses as sentences, also while playing
+    const iso = 'iso-surfaces cut at 100 triangles: fewer values, or a smaller grid'
+    expect(panelSentences(3, [iso], true)).toEqual([
+      'Iso-surfaces cut at 100 triangles: fewer values, or a smaller grid.',
+    ])
+    expect(panelSentences(3, [iso], false)).toEqual([
+      HELD_IN_PART,
+      'Iso-surfaces cut at 100 triangles: fewer values, or a smaller grid.',
+    ])
+  })
+
+  test('a_panel_whose_image_is_not_written_at_the_time_shown_says_so', () => {
+    expect(NOT_WRITTEN).toBe('Not written at this time.')
+    expect(panelSentences(0, [], false, false)).toEqual([NOT_WRITTEN])
+    expect(panelSentences(2, [], false, false)).toEqual([NOT_WRITTEN, HELD_IN_PART])
+    expect(panelSentences(0, [], true, false)).toEqual([NOT_WRITTEN])
+    expect(panelSentences(0, [], false, true)).toEqual([])
+  })
+
+  test('a_panel_held_in_part_says_the_level_it_is_drawn_from', () => {
+    expect(drawnFrom(1)).toBe(
+      'Drawn from level 1 where the budget holds it, from coarser levels elsewhere.',
+    )
+    expect(panelSentences(46, [], false, true, 1)).toEqual([HELD_IN_PART, drawnFrom(1)])
+    expect(panelSentences(46, [], false, false, 0)).toEqual([
+      NOT_WRITTEN,
+      HELD_IN_PART,
+      drawnFrom(0),
+    ])
+    // whole, or playing (playback's note says it): no level said
+    expect(panelSentences(0, [], false, true, 1)).toEqual([])
+    expect(panelSentences(46, [], true, true, 1)).toEqual([])
+  })
+
+  test('a_budget_which_is_no_number_of_mib_above_0_is_said_and_the_default_used', () => {
+    expect(DEFAULT_BUDGET).toBe(256)
+    expect(parseBudget(undefined)).toEqual({ value: 256, note: '' })
+    expect(parseBudget('')).toEqual({ value: 256, note: '' })
+    expect(parseBudget('512')).toEqual({ value: 512, note: '' })
+    expect(parseBudget('64.5')).toEqual({ value: 64.5, note: '' })
+    for (const text of ['abc', '-5', '0', 'Infinity']) {
+      expect(parseBudget(text)).toEqual({
+        value: 256,
+        note: `The budget ${text} is not a number of MiB above 0: 256 MiB are used.`,
+      })
+    }
+  })
+})
+
+describe('the panel of a voxel store', () => {
+  test('a_voxel_panel_s_default_range_is_all_times_of_the_finest_level_written_everywhere', async () => {
+    // level 0 of ged written at the first time only: level 1 is the finest written at every time
+    const value = (level: number, t: number, x: number, y: number, z: number): number =>
+      1 + level * 1000 + t * 100 + x + 3 * y + 7 * z
+    const dir = await mkdtemp(join(tmpdir(), 'voxstrata-voxel-panel-'))
+    try {
+      await fixtureVoxel(join(dir, 'a.zarr'), {
+        grid: { minUm: [0, 0, 0], voxelUm: 10, dims: [16, 16, 8] },
+        times: [0, 60, 120],
+        fields: [{ name: 'ged', levels: 2, value, written: (level, t) => level > 0 || t === 0 }],
+      })
+      const source = await openVoxelSource(new FileSystemStore(join(dir, 'a.zarr')))
+      const t = ref(1)
+      const panel = createVoxelPanel('field:ged', {
+        source,
+        t,
+        scales: {},
+        sample: () => undefined,
+        slice: () => 'z:40',
+        ready: () => false,
+        probe: ref(),
+        pins: ref([]),
+        courseKeys: () => [],
+        pictured: ref(true),
+        courseTicks: throttleGroup(COURSE_MS),
+      })
+      expect(panel.rangeMode).toBe('all')
+      expect(panel.log).toBe(false)
+      // level 1 (8 x 8 x 4 voxels) over the three times: 1 + 1000 at t 0 to the most at t 2
+      const all = source.extent('field:ged', 'all')
+      expect(all).toEqual([1001, 1001 + 200 + 7 + 3 * 7 + 7 * 3])
+      expect(panel.range).toEqual(all)
+      expect(panel.rangeNote).toBe('Range of all 3 times')
+      // this time: level 1's at t 1
+      panel.rangeMode = 'time'
+      expect(panel.range).toEqual(source.extent('field:ged', 1))
+      expect(panel.range).toEqual([1101, 1101 + 49])
+      panel.dispose()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('a_store_growing_reads_only_the_new_time_of_each_course', async () => {
+    // a store the engine is writing, ged at its first `times` times; one point pinned
+    const value = (level: number, t: number, x: number, y: number, z: number): number =>
+      1 + level * 1000 + t * 100 + x + 3 * y + 7 * z
+    const writing = (times: number): VoxelFixture => ({
+      grid: { minUm: [0, 0, 0], voxelUm: 10, dims: [16, 16, 8] },
+      times: [0, 60, 120],
+      fields: [{ name: 'ged', levels: 2, value, written: (_level, t) => t < times }],
+    })
+    const dir = await mkdtemp(join(tmpdir(), 'voxstrata-voxel-course-'))
+    const server = await serve(dir)
+    try {
+      await fixtureVoxel(join(dir, 'writing.zarr'), writing(2))
+      const reads: Read[] = []
+      const source = await openVoxelSource(`${server.url}writing.zarr`, {
+        workers: workers(reads),
+      })
+      const panel = createVoxelPanel('field:ged', {
+        source,
+        t: ref(1),
+        scales: {},
+        sample: () => undefined,
+        slice: () => 'z:40',
+        ready: () => false,
+        probe: ref(),
+        pins: ref([{ n: 1, um: [125, 35, 45] }]),
+        courseKeys: () => ['field:ged'],
+        pictured: ref(true),
+        courseTicks: throttleGroup(COURSE_MS),
+      })
+      const line = () => panel.courses['1@125,35,45']?.map((p) => p.value)
+      // voxel (12, 3, 4) of level 0
+      await vi.waitFor(() => {
+        expect(line()).toEqual([50, 150])
+        expect(panel.courseProgress).toBeUndefined()
+      })
+      expect(reads.map((r) => r.t).sort()).toEqual([0, 1])
+      // the engine writes t 2: its brick alone is read, the line grows by it
+      await fixtureVoxel(join(dir, 'writing.zarr'), writing(3))
+      await source.refresh()
+      await vi.waitFor(() => {
+        expect(line()).toEqual([50, 150, 250])
+        expect(panel.courseProgress).toBeUndefined()
+      })
+      expect(reads.map((r) => r.t).sort()).toEqual([0, 1, 2])
+      panel.dispose()
+      source.close()
+    } finally {
+      await server.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('the time courses of a voxel panel', () => {
+  // ged over 3 times, two bricks along x at level 0 (one at level 1): a point of each
+  const value = (level: number, t: number, x: number, y: number, z: number): number =>
+    1 + level * 1000 + t * 100 + x + 3 * y + 7 * z
+  const A: Point = [125, 35, 45]
+  const B: Point = [725, 35, 45]
+  /** The values at A and B at level 0: voxels (12, 3, 4) and (72, 3, 4). */
+  const AT_A = [0, 1, 2].map((t) => value(0, t, 12, 3, 4))
+  const AT_B = [0, 1, 2].map((t) => value(0, t, 72, 3, 4))
+  const store = (written: (level: number, t: number) => boolean = () => true): VoxelFixture => ({
+    grid: { minUm: [0, 0, 0], voxelUm: 10, dims: [128, 64, 8] },
+    times: [0, 60, 120],
+    fields: [{ name: 'ged', levels: 2, value, units: 'mM', written }],
+  })
+
+  /** A panel of ged in `fixture`, served from a folder of its own; its reads and `course` calls. */
+  async function coursePanel(
+    fixture: VoxelFixture,
+    pins: Pin[],
+    {
+      held,
+      failing,
+      before,
+      pictured = ref(true),
+    }: {
+      held?: Held
+      failing?: RegExp
+      before?: (path: string) => Promise<void>
+      pictured?: Ref<boolean>
+    } = {},
+  ) {
+    const dir = await mkdtemp(join(tmpdir(), 'voxstrata-voxel-courses-'))
+    const server = await serve(dir, {
+      status: (path) => (failing?.test(path) ? 500 : undefined),
+      ...(before ? { before } : {}),
+    })
+    await fixtureVoxel(join(dir, 'a.zarr'), fixture)
+    const reads: Read[] = []
+    const source = await openVoxelSource(`${server.url}a.zarr`, {
+      workers: workers(reads, held),
+    })
+    const calls: { points: number[][]; times: readonly number[] | undefined }[] = []
+    const course = source.course.bind(source)
+    source.course = (key, points, onTime, signal, options) => {
+      calls.push({ points: points.map((p) => [...p]), times: options?.times })
+      return course(key, points, onTime, signal, options)
+    }
+    const pinned = ref(pins)
+    const panel = createVoxelPanel('field:ged', {
+      source,
+      t: ref(0),
+      scales: {},
+      sample: () => undefined,
+      slice: () => 'z:40',
+      ready: () => false,
+      probe: ref(),
+      pins: pinned,
+      courseKeys: () => ['field:ged'],
+      pictured,
+      courseTicks: throttleGroup(COURSE_MS),
+    })
+    const close = async (): Promise<void> => {
+      panel.dispose()
+      source.close()
+      await server.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+    return { dir, source, panel, pinned, reads, calls, close }
+  }
+
+  /** The values of the line of point `pin`, by its time order. */
+  const line = (panel: PanelModel, pin: Pin): number[] | undefined =>
+    panel.courses[`${String(pin.n)}@${pin.um.join(',')}`]?.map((p) => p.value)
+  /** Each read as `level t brick`, sorted. */
+  const named = (reads: Read[]): string[] =>
+    reads.map((r) => `${String(r.level)} ${String(r.t)} ${r.brick.join(',')}`).sort()
+  const one = { n: 1, um: A }
+  const two = { n: 2, um: B }
+
+  test('adding_a_point_reads_only_its_own_bricks', async () => {
+    const { panel, pinned, reads, calls, close } = await coursePanel(store(), [one])
+    try {
+      await vi.waitFor(() => {
+        expect(line(panel, one)).toEqual(AT_A)
+        expect(panel.courseProgress).toBeUndefined()
+      })
+      expect(named(reads)).toEqual(['0 0 0,0,0', '0 1 0,0,0', '0 2 0,0,0'])
+      reads.length = 0
+      calls.length = 0
+      const first = panel.courses['1@125,35,45']
+      // the second point: its brick alone at every time; the first's line stays whole meanwhile
+      pinned.value = [one, two]
+      await nextTick()
+      expect(line(panel, one)).toEqual(AT_A)
+      await vi.waitFor(() => {
+        expect(line(panel, two)).toEqual(AT_B)
+        expect(panel.courseProgress).toBeUndefined()
+      })
+      expect(named(reads)).toEqual(['0 0 1,0,0', '0 1 1,0,0', '0 2 1,0,0'])
+      expect(calls).toEqual([{ points: [B], times: [0, 1, 2] }])
+      // the first's line not made anew while the second's grew: its plot and words stay
+      expect(panel.courses['1@125,35,45']).toBe(first)
+      expect(panel.courseLevel).toBe(0)
+    } finally {
+      await close()
+    }
+  })
+
+  test('the_courses_wait_for_the_first_picture', async () => {
+    // as the totals do: the panels' first bricks come first, the courses' reads after them; the
+    // course says it loads meanwhile
+    const pictured = ref(false)
+    const { panel, reads, calls, close } = await coursePanel(store(), [one], { pictured })
+    try {
+      await new Promise((done) => setTimeout(done, 200))
+      expect(calls).toEqual([])
+      expect(reads).toEqual([])
+      expect(panel.courseProgress).toEqual([0, 3])
+      pictured.value = true
+      await vi.waitFor(() => {
+        expect(line(panel, one)).toEqual(AT_A)
+        expect(panel.courseProgress).toBeUndefined()
+      })
+      expect(calls).toHaveLength(1)
+    } finally {
+      await close()
+    }
+  })
+
+  test('a_removed_point_reads_nothing', async () => {
+    const { panel, pinned, reads, calls, close } = await coursePanel(store(), [one, two])
+    try {
+      await vi.waitFor(() => {
+        expect(line(panel, two)).toEqual(AT_B)
+        expect(panel.courseProgress).toBeUndefined()
+      })
+      reads.length = 0
+      calls.length = 0
+      pinned.value = [two]
+      await nextTick()
+      expect(calls).toEqual([])
+      expect(Object.keys(panel.courses)).toEqual(['2@725,35,45'])
+      expect(line(panel, two)).toEqual(AT_B)
+      expect(panel.courseProgress).toBeUndefined()
+      expect(reads).toEqual([])
+    } finally {
+      await close()
+    }
+  })
+
+  test('a_level_change_drops_the_values_read_at_the_other', async () => {
+    // level 0 is not written at the third time: once it is there, the course is level 1's
+    const later = store((_level, t) => t < 2)
+    const { dir, source, panel, reads, close } = await coursePanel(later, [one])
+    try {
+      await vi.waitFor(() => {
+        expect(line(panel, one)).toEqual(AT_A.slice(0, 2))
+        expect(panel.courseProgress).toBeUndefined()
+      })
+      expect(panel.courseLevel).toBe(0)
+      reads.length = 0
+      await fixtureVoxel(
+        join(dir, 'a.zarr'),
+        store((level, t) => level > 0 || t < 2),
+      )
+      await source.refresh()
+      // voxel (6, 1, 2) of level 1 at every time, read again
+      await vi.waitFor(() => {
+        expect(line(panel, one)).toEqual([0, 1, 2].map((t) => value(1, t, 6, 1, 2)))
+        expect(panel.courseProgress).toBeUndefined()
+      })
+      expect(panel.courseLevel).toBe(1)
+      expect(named(reads)).toEqual(['1 0 0,0,0', '1 1 0,0,0', '1 2 0,0,0'])
+    } finally {
+      await close()
+    }
+  })
+
+  test('the_progress_counts_the_times_every_point_holds', async () => {
+    // B added once A's line is whole, B's read of t 2 waiting: two times of three held by both
+    const held: Held = (brick, t) => brick[0] === 1 && t === 2
+    const { panel, pinned, close } = await coursePanel(store(), [one], { held })
+    try {
+      await vi.waitFor(() => {
+        expect(line(panel, one)).toEqual(AT_A)
+        expect(panel.courseProgress).toBeUndefined()
+      })
+      pinned.value = [one, two]
+      await vi.waitFor(() => {
+        expect(line(panel, two)).toEqual(AT_B.slice(0, 2))
+        expect(panel.courseProgress).toEqual([2, 3])
+      })
+      expect(line(panel, one)).toEqual(AT_A)
+    } finally {
+      await close()
+    }
+  })
+
+  test('a_failed_read_ends_its_course_load_and_says_why', async () => {
+    // the brick of t 1 fails while that of t 2 waits: the load ends there, t 2's read aborted.
+    // The failure is answered once t 0's value is in the line: t 0 and t 1 are read at once, and
+    // a failure that came first would abort t 0's read too (seen on a CI runner)
+    const held: Held = (_brick, t) => t === 2
+    const failing = /\/fields\/ged\/0\/c\/1\//
+    const failingPath = '/fields/ged/0/c/1/'
+    let answer: () => void = () => undefined
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve
+    })
+    const before = (path: string): Promise<void> =>
+      path.includes(failingPath) ? answered : Promise.resolve()
+    const { panel, reads, close } = await coursePanel(store(), [one], { held, failing, before })
+    try {
+      await vi.waitFor(() => {
+        expect(line(panel, one)).toEqual(AT_A.slice(0, 1))
+      })
+      expect(panel.courseError).toBe('')
+      answer()
+      await vi.waitFor(() => {
+        expect(panel.courseError).toMatch(/\w/)
+      })
+      expect(panel.courseProgress).toBeUndefined()
+      // the value read before the failure stays
+      expect(line(panel, one)).toEqual(AT_A.slice(0, 1))
+      await vi.waitFor(() => {
+        expect(reads.filter((r) => r.t === 2).map((r) => r.signal?.aborted)).toEqual([true])
+      })
+    } finally {
+      answer()
+      await close()
+    }
   })
 })

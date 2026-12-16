@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { throttle } from '../src/ui/throttle'
+import { throttle, throttleGroup } from '../src/ui/throttle'
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -42,5 +42,52 @@ describe('throttle', () => {
     run.cancel()
     vi.advanceTimersByTime(500)
     expect(calls).toBe(3)
+  })
+})
+
+describe('a group of throttled calls', () => {
+  test('the_calls_of_its_members_within_an_interval_run_together_in_one_task', () => {
+    // three members (the courses of three panels): each called at its own time; within an
+    // interval they run together once, at its end, in the order first called
+    const ran: string[] = []
+    const ticks: number[] = []
+    const group = throttleGroup(100)
+    const [a, b, c] = ['a', 'b', 'c'].map((name) =>
+      group(() => {
+        ran.push(name)
+        ticks.push(Date.now())
+      }),
+    )
+    a?.()
+    vi.advanceTimersByTime(0)
+    // the first at the next task
+    expect(ran).toEqual(['a'])
+    vi.advanceTimersByTime(30)
+    b?.()
+    vi.advanceTimersByTime(30)
+    c?.()
+    a?.()
+    expect(ran).toEqual(['a'])
+    vi.advanceTimersByTime(40)
+    expect(ran).toEqual(['a', 'b', 'c', 'a'])
+    expect(new Set(ticks.slice(1)).size).toBe(1)
+    expect((ticks[1] ?? 0) - (ticks[0] ?? 0)).toBe(100)
+    // quiet: nothing more
+    vi.advanceTimersByTime(1000)
+    expect(ran).toHaveLength(4)
+  })
+
+  test('a_member_flushed_runs_now_and_one_cancelled_not_at_all', () => {
+    const ran: string[] = []
+    const group = throttleGroup(100)
+    const a = group(() => ran.push('a'))
+    const b = group(() => ran.push('b'))
+    a()
+    b()
+    b.cancel()
+    a.flush()
+    expect(ran).toEqual(['a'])
+    vi.advanceTimersByTime(500)
+    expect(ran).toEqual(['a'])
   })
 })

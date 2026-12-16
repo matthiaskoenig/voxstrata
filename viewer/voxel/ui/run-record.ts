@@ -1,4 +1,4 @@
-// The record of a run of the voxel engine (`slidesim.provenance`, docs/methods/voxel/store.md) in
+// The record of a run of the voxel engine (`voxstrata.provenance`, docs/methods/voxel/store.md) in
 // words, as the About panel (AboutRun.vue) shows it: per section its facts, each a label and a
 // value with its units; the inputs, the vessel trees, the phases and the fields as table rows.
 import { formatDuration } from '../../src/ui/run-info'
@@ -177,8 +177,8 @@ export function compositionFacts(c: CompositionRecord, voxels: VoxelsRecord | un
   if (c.secreting_voxels !== null) {
     facts.push({ label: 'Secreting voxels', value: grouped(c.secreting_voxels) })
   }
-  if (c.bead_voxels > 0 || Object.keys(c.pieces).length === 0) {
-    facts.push({ label: 'Bead voxels', value: grouped(c.bead_voxels) })
+  if (c.held_voxels > 0 || Object.keys(c.pieces).length === 0) {
+    facts.push({ label: 'Held voxels', value: grouped(c.held_voxels) })
   }
   return facts
 }
@@ -273,7 +273,7 @@ export function infrastructureFacts(m: InfrastructureRecord): Fact[] {
     { label: 'System', value: m.os },
     { label: 'Kernel', value: m.kernel },
     { label: 'CPU', value: `${m.cpu}, ${String(m.cores)} logical CPUs` },
-    { label: 'Memory', value: formatBytes(m.memory_bytes) },
+    { label: 'Memory', value: m.memory_bytes ? formatBytes(m.memory_bytes) : 'Unknown' },
     ...m.devices.flatMap((d) => [
       {
         label: `GPU ${String(d.index)}`,

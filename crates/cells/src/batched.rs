@@ -41,7 +41,7 @@ const _: () = assert!(size_of::<RosenbrockContext>() == 5 * size_of::<f64>());
 /// an advance in blocks of this many (the last one the rest), each block on the operator of the
 /// thread which takes it. A point costs the steps of a cell over an advance, microseconds to
 /// milliseconds, so a block is a millisecond or more of work: enough to make the cost of handing
-/// it to a thread small, and blocks enough per thread (24 on the lobule of 5902 cells) to even
+/// it to a thread small, and blocks enough per thread (24 on the lobule of 6022 cells) to even
 /// out the stiff cells over the threads. The results do not depend on it (each point is its own
 /// cell); a test sets another ([`BatchedCells::set_block`]).
 pub const CELL_BLOCK: usize = 256;
@@ -483,6 +483,7 @@ impl BatchedCells {
                     Arc::clone(description),
                     settings.clone(),
                     changes,
+                    None,
                 )
                 .map_err(|e| CellsError::Element {
                     element: setup.elements[i],

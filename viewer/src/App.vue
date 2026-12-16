@@ -1,31 +1,37 @@
 <!--
-  The viewer: `<slidesim-viewer result="<url>" slide="<url>" vars="S,P" pins="x,y;x,y" slice="z:150"
+  The viewer: `<voxstrata-viewer result="<url>" slide="<url>" vars="S,P" pins="x,y;x,y" slice="z:150"
   time="960" view="3d">` (element.ts), and the app's page (main.ts, with `?result=`, `?slide=`,
   `?vars=`, `?pins=`, `?slice=`, `?time=` and those of the 3D view, `?view=`, `?mode=`, `?cam=`,
   `?clip=`, `?side=`, `?iso=` and its vessel trees `?trees=`, `?vop=`, `?wtrees=`, and of the
-  perfusion, `?plines=`, `?arrows=` and `?aop=`). It opens the result/2 store at `result` and shows
-  it, a 3D store on its slice or in 3D; without one, or when it cannot be opened, it asks for a
-  store's URL. With `live="<url>"` it runs the lobule demo of the bundle at that URL instead (the 2D
-  lobule, or a 3D slab with `scene="slab3d"` or `"slab3d150"`) and shows its frames as they are
-  computed (LiveViewer.vue, the live page docs/demo/lobule). The variables shown, the pinned points,
-  the slice, the time, the 3D view and the session's choices (looping, edges, each variable's
-  colormap and range mode) stay as stores open and runs start.
+  perfusion, `?plines=`, `?arrows=` and `?aop=`; of a voxel store's panels `?flines=`, `?vstyle=`
+  and `?vcolour=`). It opens the store at `result` by what it is
+  (openResult) and shows a result/4 store or a result/5 store of the voxel engine (its atlas on the
+  GPU of `budget` MiB), a 3D one on its slice or in 3D; without one, or when it cannot be opened,
+  it asks for a store's URL or its local folder. With `live="<url>"` it runs the
+  demo of the bundle at that URL (the HCC voxel study with `scene="hcc"`, or a lobule in 2D or a 3D slab with
+  `scene="slab3d"` or `"slab3d150"`) and shows its frames as they are computed (LiveViewer.vue,
+  the live pages docs/demo/hcc and docs/demo/lobule). The variables shown, the pinned points, the slice, the time, the
+  3D view and the session's choices (looping, edges, each variable's colormap and range mode) stay
+  as stores open and runs start.
 -->
 <script setup lang="ts">
-import { computed, provide, reactive, ref, shallowRef, useHost, watch } from 'vue'
+import { computed, onBeforeUnmount, provide, reactive, ref, shallowRef, useHost, watch } from 'vue'
 import type { LiveRun } from './live/run'
-import type { ResultSource } from './source/types'
-import { openZarrResult } from './source/zarr'
+import { openResult } from './source/open'
+import type { ResultSource, StoreLocation } from './source/types'
 import LiveViewer from './ui/LiveViewer.vue'
 import ResultViewer from './ui/ResultViewer.vue'
+import ViewerMark from './ui/ViewerMark.vue'
 import { createSession, SESSION } from './ui/session'
 import type { ViewerStatus } from './ui/types'
 
 const props = defineProps<{
-  /** The URL of a result/2 store (`result.zarr`), relative to the page. */
+  /** The URL of a store (`result.zarr`), relative to the page. */
   result?: string
   /** The URL of the slide pyramid (OME-Zarr) under a result of a slide scene. */
   slide?: string
+  /** The GPU atlas's budget of a voxel store's panels, MiB (`512`); else 256. */
+  budget?: string
   /** The variables shown, a panel each (`S,protein`); else the first. */
   vars?: string
   /** The pinned points, um (`x1,y1;x2,y2`; `x1,y1,z1;...` in 3D). */
@@ -34,9 +40,9 @@ const props = defineProps<{
   slice?: string
   /** The time shown, s (`960`): the nearest output time; else the first. */
   time?: string
-  /** The view of a 3D result: `3d`, else the 2D slice. */
+  /** The panels' view of a 3D result: `3d`, else the 2D slice (`3d;2d`: each panel's). */
   view?: string
-  /** The mode of the 3D view: `cutaway` or `iso`. */
+  /** The panels' mode of the 3D view: `cutaway`, `iso` or `volume` (`cutaway;volume`). */
   mode?: string
   /**
    * The camera of the 3D view (`tx,ty,tz,yaw,pitch,distance`, um and degrees); else the default.
@@ -52,17 +58,28 @@ const props = defineProps<{
   plines?: string
   arrows?: string
   aop?: string
+  vectors?: string
   /** The vessel trees shown in the 3D view (`A,V`; `none`), and their opacity (`0.5`). */
   trees?: string
   vop?: string
   wtrees?: string
+  /** The panels' edges (`1;0`) and tag outlines (`wall;none`), in the panels' order. */
+  edges?: string
+  tags?: string
+  /**
+   * The panels' flow lines (`1;;1`), how they draw their vessels (`tubes;off;lines`) and colour
+   * them (`;tree`), in the panels' order.
+   */
+  flines?: string
+  vstyle?: string
+  vcolour?: string
   /** `light` or `dark`: the scheme by name; otherwise the page's. */
   theme?: string
-  /** The URL of the live bundle of the lobule demo (`./` on its page): live mode. */
+  /** The URL of the live bundle of the demo (`./` on its page): live mode. */
   live?: string
   /** Live mode: the kernel workers at first, else the machine's cores but one. */
   workers?: string
-  /** Live mode: the scene of the demo, `slab3d` or `slab3d150` (a 3D slab); else the 2D lobule. */
+  /** Live mode: the scene of the demo, `hcc` (voxel study), `slab3d` or `slab3d150` (a 3D slab); else the 2D lobule. */
   scene?: string
 }>()
 
@@ -96,10 +113,18 @@ const emit = defineEmits<{
   plines: [plines: string]
   arrows: [arrows: string]
   aop: [aop: string]
+  vectors: [value: string]
   /** The user chose the vessel trees shown or their opacity, as `trees` and `vop` take them. */
   trees: [trees: string]
   vop: [vop: string]
   wtrees: [wtrees: string]
+  /** The user chose a panel's edges or tag outlines, as those take them. */
+  edges: [edges: string]
+  tags: [tags: string]
+  /** The user chose a panel's flow lines or how it draws its vessels, as those take them. */
+  flines: [flines: string]
+  vstyle: [vstyle: string]
+  vcolour: [vcolour: string]
   /** Live mode: the user chose another scene, as `scene` takes it (empty: the 2D lobule). */
   scene: [scene: string]
 }>()
@@ -162,6 +187,8 @@ const cam = ref(props.cam)
 const clip = ref(props.clip)
 const side = ref(props.side)
 const iso = ref(props.iso)
+/** The tag outlines of each panel now: of this store's tags, forgotten when another opens. */
+const tags = ref(props.tags)
 watch(
   () => props.view,
   (next) => (view.value = next),
@@ -202,11 +229,28 @@ function onIso(next: string): void {
   iso.value = next
   emit('iso', next)
 }
+function onTags(next: string): void {
+  tags.value = next
+  emit('tags', next)
+}
 /**
- * The perfusion drawn and the vessel trees shown (flow-view.ts, vessels.ts): kept as stores open
- * and runs start, each as its attribute and its event take it.
+ * The perfusion drawn, the edges, the vessel trees shown and how the panels draw them
+ * (panel-view.ts, flow-view.ts, vessels.ts): kept as stores open and runs start, each as its
+ * attribute and its event take it. The tag outlines are not: they are of one store's tags.
  */
-const KEPT = ['plines', 'arrows', 'aop', 'trees', 'vop', 'wtrees'] as const
+const KEPT = [
+  'vectors',
+  'plines',
+  'arrows',
+  'aop',
+  'trees',
+  'vop',
+  'wtrees',
+  'edges',
+  'flines',
+  'vstyle',
+  'vcolour',
+] as const
 type Kept = (typeof KEPT)[number]
 const kept = reactive<Record<Kept, string | undefined>>(
   Object.fromEntries(KEPT.map((name) => [name, props[name]])) as Record<Kept, string | undefined>,
@@ -229,13 +273,16 @@ const keep = Object.fromEntries(
 )
 
 const url = ref(props.result ?? '')
+/** The local folder opened from the form, which has no URL: open instead of `url` while set. */
+const folder = shallowRef<FileSystemDirectoryHandle>()
 /** The text of the form's URL field. */
 const typed = ref(props.result ?? '')
 /** One more on every opening, also of the same URL again (a retry): what the viewer is keyed by. */
 const generation = ref(0)
-/** What is of a store's mesh or values: the camera and the iso levels. */
-type Own = 'cam' | 'iso'
-const own: Record<Own, typeof cam> = { cam, iso }
+/** What is of a store's mesh, values or tags: the camera, the iso levels and the outlines. */
+type Own = 'cam' | 'iso' | 'tags'
+const OWN = ['cam', 'iso', 'tags'] as const
+const own: Record<Own, typeof cam> = { cam, iso, tags }
 /**
  * What of it the host gave in this task: what comes with another store (the attributes set
  * together, which the element hands over one after the other) is that store's.
@@ -243,7 +290,7 @@ const own: Record<Own, typeof cam> = { cam, iso }
 const given = new Set<Own>()
 /** What of it was forgotten in this task, and the host is to be told once the task is done. */
 const forgotten = new Set<Own>()
-for (const name of ['cam', 'iso'] as const) {
+for (const name of OWN) {
   watch(
     () => props[name],
     (next) => {
@@ -260,8 +307,9 @@ for (const name of ['cam', 'iso'] as const) {
 watch(
   () => props.result,
   (next) => {
-    if ((next ?? '') !== url.value) forgetOwn()
+    if ((next ?? '') !== url.value || folder.value) forgetOwn()
     url.value = next ?? ''
+    folder.value = undefined
     typed.value = next ?? ''
     generation.value++
   },
@@ -273,40 +321,56 @@ watch(
  * unless its own came with the store meanwhile.
  */
 function forgetOwn(): void {
-  for (const name of ['cam', 'iso'] as const) {
+  for (const name of OWN) {
     if (!own[name].value || given.has(name)) continue
     own[name].value = undefined
     forgotten.add(name)
     queueMicrotask(() => {
-      if (forgotten.has(name)) {
-        if (name === 'cam') emit('cam', '')
-        else emit('iso', '')
-      }
+      if (forgotten.has(name)) (emit as (event: Own, value: string) => void)(name, '')
       forgotten.delete(name)
     })
   }
 }
 
+/**
+ * What the viewer is keyed by: the opening, and of a voxel store the budget of its atlas, which
+ * the GPU's atlas is made with: another budget makes the viewer again on the store opened, at the
+ * view the attributes say.
+ */
+const viewerKey = computed(() =>
+  source.value?.kind === 'voxel'
+    ? `${String(generation.value)}/${props.budget ?? ''}`
+    : String(generation.value),
+)
+
 type Phase = 'empty' | 'opening' | 'ready' | 'error'
 const phase = ref<Phase>('empty')
 const source = shallowRef<ResultSource>()
 const error = ref('')
-const status = ref<ViewerStatus>({ drawn: '', drawnRange: '', drawnSlice: '', busy: false })
+const status = ref<ViewerStatus>({
+  drawn: '',
+  drawnRange: '',
+  drawnSlice: '',
+  drawnScale: '',
+  busy: false,
+})
 
 watch(
   generation,
   async (mine) => {
-    const next = url.value
+    const next: StoreLocation | undefined = folder.value ?? (url.value || undefined)
     source.value = undefined
     error.value = ''
-    status.value = { drawn: '', drawnRange: '', drawnSlice: '', busy: false }
+    status.value = { drawn: '', drawnRange: '', drawnSlice: '', drawnScale: '', busy: false }
     if (!next) {
       phase.value = 'empty'
       return
     }
     phase.value = 'opening'
+    // the start of the store's opening, which the first picture's gate counts from
+    performance.mark('voxstrata:open')
     try {
-      const opened = await openZarrResult(next)
+      const opened = await openResult(next)
       if (mine !== generation.value) return
       source.value = opened
       phase.value = 'ready'
@@ -317,6 +381,14 @@ watch(
   },
   { immediate: true },
 )
+
+// a voxel store's probe reads through workers of its own: they end with the store shown
+watch(source, (_, before) => {
+  if (before?.kind === 'voxel') before.close()
+})
+onBeforeUnmount(() => {
+  if (source.value?.kind === 'voxel') source.value.close()
+})
 
 /** A message as a sentence: the sources write theirs to be quoted after a colon. */
 function sentence(message: string): string {
@@ -334,10 +406,32 @@ function fail(message: string): void {
 function submit(): void {
   const next = typed.value.trim()
   if (!next) return
-  if (next !== url.value) forgetOwn()
+  if (next !== url.value || folder.value) forgetOwn()
   url.value = next
+  folder.value = undefined
   generation.value++
   emit('open', next)
+}
+
+/** The browser's folder picker (File System Access: Chrome and Edge), where it has one. */
+const pickFolder = (
+  globalThis as { showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle> }
+).showDirectoryPicker?.bind(globalThis)
+/** Opens a store from a local folder: one of many gigabytes, without a server. */
+async function openFolder(): Promise<void> {
+  if (!pickFolder) return
+  let picked: FileSystemDirectoryHandle
+  try {
+    picked = await pickFolder()
+  } catch (e) {
+    // the picker closed without a folder
+    if (e instanceof Error && e.name === 'AbortError') return
+    fail(e instanceof Error ? e.message : String(e))
+    return
+  }
+  forgetOwn()
+  folder.value = picked
+  generation.value++
 }
 
 const busy = computed(() => (status.value.busy || phase.value === 'opening' ? 'true' : 'false'))
@@ -352,11 +446,13 @@ const state = computed(() => (isLive ? 'live' : phase.value))
     :data-state="state"
     :data-drawn="status.drawn"
     :data-drawn-range="status.drawnRange"
+    :data-drawn-scale="status.drawnScale"
     :data-drawn-slice="status.drawnSlice"
     :data-busy="busy"
   >
     <LiveViewer
       v-if="isLive"
+      :key="props.scene === 'hcc' ? 'hcc' : 'lobule'"
       :base="props.live ?? ''"
       :workers="props.workers"
       :scene="props.scene"
@@ -369,6 +465,7 @@ const state = computed(() => (isLive ? 'live' : phase.value))
       :clip="clip"
       :side="side"
       :iso="iso"
+      :tags="tags"
       v-bind="kept"
       @scene="(next) => emit('scene', next)"
       @vars="onVars"
@@ -380,14 +477,16 @@ const state = computed(() => (isLive ? 'live' : phase.value))
       @clip="onClip"
       @side="onSide"
       @iso="onIso"
+      @tags="onTags"
       v-on="keep"
       @status="(s) => (status = s)"
       @run="exposeRun"
     />
     <ResultViewer
       v-else-if="source"
-      :key="generation"
+      :key="viewerKey"
       :source="source"
+      :budget="props.budget"
       :slide="props.slide"
       :vars="vars"
       :pins="pins"
@@ -399,6 +498,7 @@ const state = computed(() => (isLive ? 'live' : phase.value))
       :clip="clip"
       :side="side"
       :iso="iso"
+      :tags="tags"
       v-bind="kept"
       @vars="onVars"
       @pins="onPins"
@@ -410,24 +510,36 @@ const state = computed(() => (isLive ? 'live' : phase.value))
       @clip="onClip"
       @side="onSide"
       @iso="onIso"
+      @tags="onTags"
       v-on="keep"
       @status="(s) => (status = s)"
       @error="fail"
     />
     <div v-else class="empty">
-      <h1>slidesim viewer</h1>
-      <p v-if="phase === 'opening'" class="soft">Opening {{ url }}…</p>
+      <div class="brand">
+        <ViewerMark />
+        <h1>voxstrata viewer</h1>
+      </div>
+      <p v-if="phase === 'opening'" class="soft">Opening {{ folder?.name ?? url }}…</p>
       <p v-else-if="phase === 'error'" class="message" role="alert">{{ error }}</p>
-      <p v-else class="soft">Open a result of slidesim run: the URL of its result.zarr.</p>
+      <p v-else class="soft">
+        Open a result of voxstrata run: the URL of its result.zarr{{
+          pickFolder ? ', or its folder' : ''
+        }}.
+      </p>
       <form v-if="phase !== 'opening'" class="open" @submit.prevent="submit">
         <input
           v-model="typed"
           class="input"
           type="url"
           placeholder="https://…/result.zarr"
+          name="result"
           aria-label="Result URL"
         />
         <button type="submit" class="button">Open</button>
+        <button v-if="pickFolder" type="button" class="button" @click="openFolder">
+          Open folder
+        </button>
       </form>
     </div>
   </div>
@@ -459,6 +571,13 @@ const state = computed(() => (isLive ? 'live' : phase.value))
   padding: 48px 16px;
 }
 
+/* the mark and the name, their centres on one line */
+.brand {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
 .empty h1 {
   margin: 0;
   font-size: 18px;
@@ -488,7 +607,7 @@ const state = computed(() => (isLive ? 'live' : phase.value))
   min-width: 0;
 }
 
-@container slidesim-viewer (max-width: 719px) {
+@container voxstrata-viewer (max-width: 719px) {
   .viewer {
     height: auto;
     min-height: 0;
@@ -496,7 +615,7 @@ const state = computed(() => (isLive ? 'live' : phase.value))
 }
 
 /* the live panel above the viewer: the page scrolls */
-@container slidesim-viewer (max-width: 1099px) {
+@container voxstrata-viewer (max-width: 1099px) {
   .viewer.live {
     height: auto;
     min-height: 0;

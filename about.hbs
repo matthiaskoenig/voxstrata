@@ -1,0 +1,23 @@
+{{!--
+  cargo-about's template of a part of crates of the third-party notice of @voxstrata/wasm
+  (scripts/licenses/notices.sh, which renders it for voxstrata.wasm, part 1, and for sbmlsim-core's
+  compiler.wasm and mathlib.wasm, part 3, under headings of its own): each crate with its license
+  expression, then each license text with the crates it applies to. Plain text: every value raw
+  ({{{ }}}), none escaped for HTML.
+--}}
+{{#each crates}}
+- {{{package.name}}} {{{package.version}}}: {{{license}}}
+{{/each}}
+
+The license texts, each with the crates it applies to:
+{{#each licenses}}
+
+-------------------------------------------------------------------------------
+{{{name}}} ({{{id}}}), used by:
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}}
+{{/each}}
+-------------------------------------------------------------------------------
+
+{{{text}}}
+{{/each}}

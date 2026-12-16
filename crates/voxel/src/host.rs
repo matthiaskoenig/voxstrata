@@ -23,7 +23,20 @@ pub struct HostRun {
     /// Whether the study has the bile phase: the bile's problem beside the blood's, and the bit
     /// set of the voxels that secrete ([`crate::bile`]).
     pub bile: bool,
+    /// The fields whose implicit diffusion may take the V-cycle at the run's step, their
+    /// multigrid beside their vectors: twice their [`crate::transport::full_voxel_kappa`] (a
+    /// partial voxel's bound) above [`crate::transport::KAPPA_VCYCLE`], as
+    /// [`crate::transport::diffusing_of`] counts them for a device.
+    pub vcycle: usize,
+    /// Whether the run is a lobule's: it keeps the lobule's zonation, a `float` per voxel
+    /// ([`ZONATION_BYTES`]), from the voxelization to its end (the store's property and the
+    /// cells' map), the rest of the voxelized lobule dropped once the problem is assembled.
+    pub zonation: bool,
 }
+
+/// What a lobule's zonation adds to every phase of its run ([`HostRun::zonation`]), in bytes per
+/// voxel: a `float` per voxel, on the CPU and on a CUDA device alike.
+pub const ZONATION_BYTES: u64 = 4;
 
 /// The least host memory in bytes per voxel each phase of a run takes at its peak; the run
 /// takes the highest ([`HostPhases::bytes`]), since each phase drops what the next does not need.
@@ -73,21 +86,21 @@ pub struct HostPhases {
     /// What the index of each tissue voxel's cell adds to the transport's phase, the voxel of
     /// the cell ([`HostRun::cells`]): 4 bytes (a `u32`) on the CPU; none on a CUDA device.
     pub cell_index: u64,
-    /// What the observation adds to the transport's phase ([`HostRun::observation`]): its images
-    /// at an output time, one image's level 0 at a time with its weights and levels on the CPU,
-    /// on a CUDA device the levels of one image at a time, made there
+    /// What the observation adds to the transport's phase ([`HostRun::observation`]): its images at
+    /// an output time, one image's level 0 at a time with its weights and levels on the CPU, on a
+    /// CUDA device the levels of one image at a time, made there
     /// ([`crate::observe::Snapshot::images`]) and copied from it as a field's are, the writer
-    /// holding up to two output times' levels; its lumen maps (the blood's, and the bile's with
-    /// a field of the bile phase) and, with beads, its copy of the bead tags; on a CUDA device the
-    /// problem's tissue fractions, which it keeps once the problem is dropped (4 bytes; on the
+    /// holding up to two output times' levels; its lumen maps (the blood's, and the bile's with a
+    /// field of the bile phase) and, with held voxels, its copy of the held tags; on a CUDA device
+    /// the problem's tissue fractions, which it keeps once the problem is dropped (4 bytes; on the
     /// CPU the plans keep them, which the observation shares). In the perfusion's and the plan's
     /// phases it shares the problem's tissue fractions and adds its lumen maps (each voxel with
     /// lumen of a phase its index, its share and its group) and its regions: measured on set 10
     /// trees at 200 um with four regions, MRI and CT ([`CPU_PHASES`], [`CUDA_PHASES`]), 4.2 bytes
     /// per voxel to the perfusion's phase on the CPU (10.3 with the bile's solve), 14.1 to the
-    /// plan's with the blood's field (11.7 with the bile beside it, none measurable with the
-    /// bile's field as well), 2.9 and 3.0 to the perfusion's on a CUDA device: not counted, the
-    /// phases' figures staying 16 % or more below the peaks of the runs observed.
+    /// plan's with the blood's field (11.7 with the bile beside it, none measurable with the bile's
+    /// field as well), 2.9 and 3.0 to the perfusion's on a CUDA device: not counted, the phases'
+    /// figures staying 16 % or more below the peaks of the runs observed.
     pub observation: u64,
     /// What the bile phase adds to the perfusion's phase ([`HostRun::bile`]), about 10 % below
     /// the growth measured ([`CPU_PHASES`], [`CUDA_PHASES`]). The bile's problem, assembled before
@@ -108,6 +121,9 @@ pub struct HostPhases {
     /// phases there and 2.0 to the plan's on a CUDA device: not counted, the phases' figures
     /// staying 14 % or more below the peaks of the runs with the bile.
     pub bile: u64,
+    /// What the multigrid of each field whose diffusion takes the V-cycle adds to the transport's
+    /// phase ([`HostRun::vcycle`]); none on a CUDA device, whose fields hold their states there.
+    pub vcycle: u64,
 }
 
 impl HostPhases {
@@ -125,13 +141,20 @@ impl HostPhases {
             None => 0,
         };
         let observation = if run.observation { self.observation } else { 0 };
+        let vcycle = self.vcycle.saturating_mul(run.vcycle as u64);
         let bile = if run.bile { self.bile } else { 0 };
         let perfusion = self.perfusion.saturating_add(bile);
         let plan = self.plan.saturating_add(more);
-        let transport =
-            (self.transport.saturating_add(more).saturating_add(cells)).saturating_add(observation);
+        let transport = (self.transport.saturating_add(more).saturating_add(cells))
+            .saturating_add(observation)
+            .saturating_add(vcycle);
         let first = if perfusion > plan { perfusion } else { plan };
-        if first > transport { first } else { transport }
+        let highest = if first > transport { first } else { transport };
+        if run.zonation {
+            highest.saturating_add(ZONATION_BYTES)
+        } else {
+            highest
+        }
     }
 
     /// The highest of the phases of `run` in bytes ([`HostPhases::per_voxel`]), saturating.
@@ -187,15 +210,47 @@ impl HostPhases {
 /// 257.2; the observation's 3 is above the growth of 0.0 measured once on set 1000, where the
 /// steps' 234 are still 13 % below the run's 269.0. The perfusion's peak grew with the
 /// observation by at most 1.4, the plan's by at most 3.3.
+///
+/// The implicit diffusion of each field (the table above was measured before it) adds to the
+/// transport's phase and to each field's own: measured on hu-gpu on 2026-12-10 with the test
+/// `measure_the_host_peak_of_a_study` of voxel's transport tests (the run's peak, set 10 at 200
+/// um, 2 s on 32 threads, two runs each, the lower of the two, in bytes per voxel):
+///
+/// | run                                        |  peak |
+/// |--------------------------------------------|------:|
+/// | set 10 trees                               | 336.8 |
+/// | set 10 trees, two fields                   | 643.8 |
+/// | set 10 trees, bile                         | 353.9 |
+/// | set 10 trees, bile and its field           | 634.5 |
+/// | set 10 trees, bile, observed               | 360.8 |
+/// | set 10 trees, bile and its field, observed | 639.6 |
+/// | set 10 trees, a field of the V-cycle       | 419.3 |
+/// | set 10 trees, two fields of the V-cycle    | 811.5 |
+///
+/// Observed is four regions and the MRI (no CT, no cells). The fields of the V-cycle diffuse at 3e5
+/// um^2/s at the step 0.4 s (kappa about 18), with a rest of the steps at every curve time (1 s): a
+/// field's multigrid adds 82.5 bytes per voxel to the run with one field (336.8), the figure
+/// `vcycle` 74 10 % below it; the rest's coefficients replace the step's, no second set. The
+/// transport's phase is the peak of each run with one field, 300 about 11 % below the least, 336.8;
+/// a field's own the growth from one field to two, 307 on trees, of which 270 is 12 % below, and
+/// the transport's and a field's 570 together stay 10 % below the bile with its field, 634.5. The
+/// diffusion itself, measured alone on set 10 trees at 400 um
+/// (`measure_the_bytes_of_a_diffusion_by_jacobi_per_voxel` of voxel's diffusion tests), holds 111
+/// bytes per voxel with Jacobi, the preconditioner of the vessel sets' fields at their step (its
+/// operator, storages and cells 45, its conjugate gradient's six vectors 48, the rest its held
+/// links and the allocator), 134 at the peak of its build; with the V-cycle, a field of kappa above
+/// 1 (a lobule), 180 and 203, the multigrid's levels the difference, which the figures leave out as
+/// they leave out what a field adds beyond the least.
 pub const CPU_PHASES: HostPhases = HostPhases {
     perfusion: 140,
     plan: 198,
-    transport: 187,
-    field: 152,
+    transport: 300,
+    field: 270,
     cell_value: 8,
     cell_index: 4,
     observation: 3,
     bile: 32,
+    vcycle: 74,
 };
 
 /// The phases of a run on a CUDA device, whose solve, transport's plan and transport keep their
@@ -244,6 +299,7 @@ pub const CUDA_PHASES: HostPhases = HostPhases {
     cell_index: 0,
     observation: 6,
     bile: 22,
+    vcycle: 0,
 };
 
 /// The least host memory in bytes `run` takes on `device`: the peak of its phases
@@ -360,6 +416,30 @@ mod tests {
             cells,
             observation: false,
             bile: false,
+            vcycle: 0,
+            zonation: false,
+        }
+    }
+
+    #[test]
+    fn a_lobule_s_zonation_adds_its_float_per_voxel_to_every_phase() {
+        // The zonation is held from the voxelization to the run's end: 4 bytes per voxel on top
+        // of whichever phase peaks, on either device.
+        for phases in [CPU_PHASES, CUDA_PHASES] {
+            for plain in [run(1000, 1, None), run(1000, 2, Some(3))] {
+                let lobule = HostRun {
+                    zonation: true,
+                    ..plain
+                };
+                assert_eq!(
+                    phases.per_voxel(&lobule),
+                    phases.per_voxel(&plain) + ZONATION_BYTES
+                );
+                assert_eq!(
+                    phases.bytes(&lobule),
+                    phases.bytes(&plain) + 1000 * ZONATION_BYTES
+                );
+            }
         }
     }
 
@@ -374,11 +454,15 @@ mod tests {
             assert_eq!(phases.per_voxel(&run(1, 1, None)), peak);
             assert!(peak < phases.perfusion + phases.plan + phases.transport);
             assert_eq!(host_bytes(&run(1_000, 1, None), &device), 1_000 * peak);
-            let three = (phases.perfusion)
-                .max(phases.plan + 2 * phases.field)
-                .max(phases.transport + 2 * phases.field);
+            // The needs of the phases of three fields: the estimate is their peak, not their sum.
+            let needs = [
+                phases.perfusion,
+                phases.plan + 2 * phases.field,
+                phases.transport + 2 * phases.field,
+            ];
+            let three = needs.into_iter().max().unwrap();
             assert_eq!(phases.per_voxel(&run(1, 3, None)), three);
-            assert!(three > peak && three < phases.perfusion + 3 * phases.plan);
+            assert!(three > peak && three < needs.iter().sum());
             assert_eq!(host_bytes(&run(1_000, 3, None), &device), 1_000 * three);
             // The cells' step and five stored states, a double each, and their voxel's index,
             // in the transport's phase.
@@ -453,23 +537,54 @@ mod tests {
     }
 
     #[test]
+    fn the_phases_stay_below_the_peaks_measured_with_the_vcycle() {
+        // The lower of the two peaks of the runs measured with fields of the V-cycle and rests of
+        // the steps on set 10 trees at 200 um (CPU_PHASES): the estimate at least 10 % below
+        // each, the multigrid of each field counted.
+        let vcycle = |fields| HostRun {
+            voxels: 1,
+            fields,
+            cells: None,
+            observation: false,
+            bile: false,
+            vcycle: fields,
+            zonation: false,
+        };
+        for (run, peak) in [(vcycle(1), 419.3), (vcycle(2), 811.5)] {
+            let counted = CPU_PHASES.per_voxel(&run);
+            assert!(
+                counted as f64 <= 0.9 * peak,
+                "{run:?}: {counted} against {peak}"
+            );
+            let jacobi = HostRun { vcycle: 0, ..run };
+            assert_eq!(
+                counted,
+                CPU_PHASES.per_voxel(&jacobi) + CPU_PHASES.vcycle * run.fields as u64
+            );
+        }
+    }
+
+    #[test]
     fn the_phases_stay_below_the_peaks_measured_with_the_bile() {
         // The lowest of the two peaks of each run measured with the bile phase on set 10 trees at
-        // 200 um (CPU_PHASES, CUDA_PHASES), its highest phase: the phases' figures are at least
-        // 10 % below it, and the bile's term at least 10 % below what it added to the
-        // perfusion's phase (the bile's solve over the blood's solve without the bile).
+        // 200 um (CPU_PHASES, CUDA_PHASES; on the CPU with the implicit diffusion), its highest
+        // phase: the phases' figures are at least 10 % below it, and the bile's term at least 10 %
+        // below what it added to the perfusion's phase (the bile's solve over the blood's solve
+        // without the bile).
         let bile = |fields, observation| HostRun {
             voxels: 1,
             fields,
             cells: None,
             observation,
             bile: true,
+            vcycle: 0,
+            zonation: false,
         };
         for (phases, run, peak) in [
-            (CPU_PHASES, bile(1, false), 231.3),
-            (CPU_PHASES, bile(2, false), 418.7),
-            (CPU_PHASES, bile(1, true), 243.0),
-            (CPU_PHASES, bile(2, true), 417.7),
+            (CPU_PHASES, bile(1, false), 353.9),
+            (CPU_PHASES, bile(2, false), 634.5),
+            (CPU_PHASES, bile(1, true), 360.8),
+            (CPU_PHASES, bile(2, true), 639.6),
             (CUDA_PHASES, bile(1, false), 90.2),
             (CUDA_PHASES, bile(2, false), 90.3),
             (CUDA_PHASES, bile(1, true), 93.2),

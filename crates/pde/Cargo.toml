@@ -1,7 +1,7 @@
 [package]
 name = "pde"
 description = "P1 finite elements on DMPlex with matrix-free libCEED operators"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
@@ -19,7 +19,8 @@ rayon.workspace = true
 thiserror = "2"
 
 [dev-dependencies]
-# The generated zonation of lobules at the vertices (`zonation_is_bounded_on_every_level`).
+# The zonation of lobules at the vertices (`zonation_is_bounded_on_every_level`).
+lobules = { path = "../lobules" }
 mesher = { path = "../mesher" }
 petsc = { path = "../petsc", features = ["test-counters"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }

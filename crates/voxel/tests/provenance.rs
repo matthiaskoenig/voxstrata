@@ -7,14 +7,16 @@ use std::path::Path;
 use std::sync::Arc;
 
 use contracts::{
-    GADOXETATE_R1_CELLS, ImageInfo, ImageKind, MriProtocol, Parameter, Provenance, Result3Meta,
-    Study,
+    GADOXETATE_R1_CELLS, ImageInfo, ImageKind, MriProtocol, Parameter, Provenance, Study,
+    VoxelResultMeta,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use voxel::VoxelError;
 use voxel::cells::ModelInfo;
-use voxel::provenance::images::{RunContext, StudyKeys, cell_state_info, property_info};
+use voxel::provenance::images::{
+    Geometry, RunContext, StudyKeys, cell_state_info, property_info, tags_info,
+};
 use voxel::provenance::{
     RESOLVED_STUDY, command_line, engine_record, infrastructure, input_file, run_inputs,
     stored_name, vessel_set,
@@ -117,7 +119,7 @@ fn a_vessel_set_s_digest_is_that_of_the_listing_of_its_graphs() {
 
 #[test]
 fn a_command_line_names_no_directories() {
-    let args = ["/usr/local/bin/slidesim", "run", "/home/u/a.study.json"]
+    let args = ["/usr/local/bin/voxstrata", "run", "/home/u/a.study.json"]
         .into_iter()
         .chain(["--out=/home/u/out/", "--device", "cpu", "rel/b.json", "/"])
         .map(String::from)
@@ -125,7 +127,7 @@ fn a_command_line_names_no_directories() {
     assert_eq!(
         command_line(&args),
         [
-            "slidesim",
+            "voxstrata",
             "run",
             "a.study.json",
             "out",
@@ -138,11 +140,11 @@ fn a_command_line_names_no_directories() {
 }
 
 /// The root attributes of the store in `out`, as JSON and as read.
-fn root_attributes(out: &Path) -> (Value, Result3Meta) {
+fn root_attributes(out: &Path) -> (Value, VoxelResultMeta) {
     let file = out.join(RESULT_STORE).join("zarr.json");
     let root: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
-    let json = root["attributes"]["slidesim"].clone();
-    let meta: Result3Meta = serde_json::from_value(json.clone()).unwrap();
+    let json = root["attributes"]["voxstrata"].clone();
+    let meta: VoxelResultMeta = serde_json::from_value(json.clone()).unwrap();
     meta.check().unwrap();
     (json, meta)
 }
@@ -258,7 +260,7 @@ fn a_run_s_store_holds_its_record_and_inputs() {
         study["scene"] = Value::from(scene.display().to_string());
     });
     let out = dir.join("out");
-    let command = ["/opt/bin/slidesim", "run", &study.display().to_string()].map(String::from);
+    let command = ["/opt/bin/voxstrata", "run", &study.display().to_string()].map(String::from);
     let options = RunOptions {
         command: command.to_vec(),
         ..RunOptions::new(DeviceChoice::Cpu, Some(1))
@@ -291,8 +293,9 @@ fn a_run_s_store_holds_its_record_and_inputs() {
     let copy = Study::load(inputs.join(name)).unwrap();
     assert_eq!(copy.scene, inputs.join(scene_name));
     contracts::Scene::load(&copy.scene).unwrap();
-    assert_eq!(simulation.vessels.name, "Rectangle_quad_10");
-    assert_eq!(simulation.vessels.stored, None);
+    let vessels = simulation.vessels.as_ref().unwrap();
+    assert_eq!(vessels.name, "Rectangle_quad_10");
+    assert_eq!(vessels.stored, None);
     assert_eq!(simulation.cell_model, None);
     let mut stored: Vec<String> = (std::fs::read_dir(&inputs).unwrap())
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -336,7 +339,7 @@ fn a_run_s_store_holds_its_record_and_inputs() {
     assert!(close(composition.blood_um3, porosity * tissue_um3, 1e-9));
     assert_eq!(composition.bile_um3, None);
     assert_eq!(composition.secreting_voxels, None);
-    assert_eq!(composition.bead_voxels, 0);
+    assert_eq!(composition.held_voxels, 0);
     let pieces = store_pieces(&out);
     assert_eq!(composition.pieces, pieces);
     assert_eq!(pieces.keys().collect::<Vec<_>>(), ["A", "P", "V"]);
@@ -352,7 +355,7 @@ fn a_run_s_store_holds_its_record_and_inputs() {
 
     // The run, its runtimes and the machine.
     let run = &record.run;
-    assert_eq!(run.command, ["slidesim", "run", name]);
+    assert_eq!(run.command, ["voxstrata", "run", name]);
     assert_eq!((run.threads, run.ranks), (1, 1));
     let ended = run.ended_utc.as_deref().expect("the run's end");
     assert!(run.started_utc.as_str() <= ended, "{run:?}");
@@ -375,12 +378,13 @@ fn a_run_s_store_holds_its_record_and_inputs() {
         "{runtimes:?} {phases:?}"
     );
     assert_eq!(runtimes.phases.len(), 8, "{runtimes:?}");
-    let fields: Vec<&str> = runtimes.fields.iter().map(|f| f.field.as_str()).collect();
-    assert_eq!(fields, ["ged"]);
-    assert_eq!(
-        runtimes.fields[0].steps_s,
-        summary.transport[0].timings.steps
-    );
+    // A batch of the field alone, its time as the summary's batch has it.
+    let batches: Vec<&[String]> = runtimes.batches.iter().map(|b| &b.fields[..]).collect();
+    assert_eq!(batches, [["ged".to_string()]]);
+    let batch = &summary.transport_batches[0];
+    assert_eq!(runtimes.batches[0].plan_s, batch.timings.plan);
+    assert_eq!(runtimes.batches[0].steps_s, batch.timings.steps);
+    assert_eq!(runtimes.batches[0].output_s, batch.timings.output);
     assert!(
         runtimes.host_peak_bytes.is_some_and(|b| b > 0),
         "{runtimes:?}"
@@ -483,7 +487,7 @@ fn a_study_with_cells_is_stored_without_directories() {
         &study_bytes,
         &scene_bytes,
         Some(&model_bytes),
-        &spec.path,
+        Some(&spec.path),
     )
     .unwrap();
     let model_name = model.file_name().unwrap().to_str().unwrap().to_string();
@@ -628,11 +632,11 @@ fn a_failed_last_write_of_the_record_leaves_no_store() {
 }
 
 /// The description of the image group `path` (`fields/mri`) of the store in `out`, its attribute
-/// `slidesim`: valid by the schema `schemas/image-info.schema.json` and read.
+/// `voxstrata`: valid by the schema `schemas/image-info.schema.json` and read.
 fn description(out: &Path, path: &str) -> ImageInfo {
     let file = out.join(RESULT_STORE).join(path).join("zarr.json");
     let group: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-    let info = &group["attributes"]["slidesim"];
+    let info = &group["attributes"]["voxstrata"];
     let schema: Value =
         serde_json::from_str(include_str!("../../../schemas/image-info.schema.json")).unwrap();
     assert_eq!(
@@ -779,12 +783,12 @@ fn the_mri_says_where_its_signal_comes_from() {
     assert_eq!(r2s.value, 0.0);
     let citation = &r2s.source.as_ref().unwrap().citation;
     assert!(
-        citation.starts_with("the default of slidesim's study contract: an agent's r2*"),
+        citation.starts_with("the default of voxstrata's study contract: an agent's r2*"),
         "{citation}"
     );
     // A value the study's file gives cites the study, one it leaves out the contract's default
     // and what it is: the gadoxetate model's protocol, the tissue's T1 and T2*.
-    let default = "the default of slidesim's study contract: ";
+    let default = "the default of voxstrata's study contract: ";
     let protocol_default = "of the gadoxetate model's protocol";
     let tissue =
         "of the liver tissue without agent of the gadoxetate model, a property of the tissue";
@@ -813,8 +817,8 @@ fn the_mri_says_where_its_signal_comes_from() {
 #[test]
 fn every_image_of_a_store_has_its_description() {
     // The bile study with cells, MRI and CT at 1000 um, and set 10 with beads (the bead tags):
-    // every field and property of each store has its description, valid by its schema, with a
-    // name, units and a paragraph of what it is.
+    // every field and property of each store and the beads' image tags/ has its description,
+    // valid by its schema, with a name, units and a paragraph of what it is.
     let dir = scratch("provenance", "every-image");
     let trees = observed_bile_run(&dir.join("trees"), true);
     let beads_dir = dir.join("beads");
@@ -831,17 +835,23 @@ fn every_image_of_a_store_has_its_description() {
         let (_, meta) = root_attributes(out);
         let fields = meta.fields.iter().map(|f| (format!("fields/{f}"), f));
         let properties = (meta.properties.iter()).map(|p| (format!("properties/{p}"), p));
-        for (path, name) in fields.chain(properties) {
+        let tags = "tags".to_string();
+        let image_tags = (!meta.tags.is_empty()).then(|| (tags.clone(), &tags));
+        for (path, name) in fields.chain(properties).chain(image_tags) {
             let info = description(out, &path);
             assert!(!info.long_name.is_empty(), "{path}");
             assert!(!info.description.is_empty(), "{path}");
             assert!(!info.derivation.method.is_empty(), "{path}");
+            // The property held_tag is gone: no description points at it.
+            let text = format!("{} {}", info.description, info.derivation.method);
+            assert!(!text.contains("held_tag"), "{path}: {text}");
             let (kind, units) = match name.as_str() {
                 "ged" | "ged_bile" => (ImageKind::Field, "mM"),
                 "mri" => (ImageKind::Observation, ""),
                 "ct" => (ImageKind::Observation, "HU"),
                 "pressure" | "pressure_bile" => (ImageKind::Property, "Pa"),
-                "lumen_fraction" | "tissue_fraction" | "bead_tag" => (ImageKind::Property, ""),
+                "lumen_fraction" | "tissue_fraction" => (ImageKind::Property, ""),
+                "tags" => (ImageKind::Tags, ""),
                 name if name.starts_with("velocity") => (ImageKind::Property, "um/s"),
                 name if name.starts_with("cells.") => (ImageKind::CellState, "mM"),
                 name => panic!("an image {name} the test does not know"),
@@ -874,7 +884,7 @@ fn every_image_of_a_store_has_its_description() {
     assert_eq!(citation(parameter(&bile, "permeability")), "the study");
     let fraction = citation(parameter(&bile, "bile fraction"));
     assert!(
-        fraction.starts_with("the default of slidesim's study contract: "),
+        fraction.starts_with("the default of voxstrata's study contract: "),
         "{fraction}"
     );
     assert!(fraction.contains("Blouin"), "{fraction}");
@@ -922,7 +932,7 @@ fn every_image_of_a_store_has_its_description() {
         "pressure_bile",
         "velocity_bile_z",
         "tissue_fraction",
-        "bead_tag",
+        "tags",
     ] {
         assert!(seen.iter().any(|s| s == name), "{name} not among {seen:?}");
     }
@@ -954,7 +964,7 @@ fn a_shipped_study_says_where_its_agent_enters_and_what_drives_its_blood() {
     }
     let pressure = description(&out, "properties/pressure");
     let (_, record) = record(&out);
-    let set = &record.simulation.vessels.name;
+    let set = &record.simulation.vessels.as_ref().unwrap().name;
     for root in &summary.perfusion.roots {
         let p = parameter(&pressure, &format!("pressure at {}", root.tag));
         assert_eq!(p.value, root.pressure_pa, "{}", root.tag);
@@ -984,14 +994,16 @@ fn a_shipped_study_says_where_its_agent_enters_and_what_drives_its_blood() {
 
 #[test]
 fn a_property_of_no_description_is_an_error() {
-    // A name of no property of a run's store, or a property of the bile of a study without it:
-    // an error, not a panic.
+    // A name of no property of a run's store (`held_tag`, now the image tags/), a property of
+    // the bile of a study without it, or one of lobules of a trees run, and the tags of a trees
+    // run, which has none: an error, not a panic.
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../testdata/studies/voxels/vessels_10_ged_trees.study.json");
     let study = Study::load(path).unwrap();
     let keys = StudyKeys::default();
     let context = RunContext {
         study: &study,
+        geometry: Geometry::Trees,
         keys: &keys,
         blood_trees: Vec::new(),
         bile_trees: Vec::new(),
@@ -999,11 +1011,59 @@ fn a_property_of_no_description_is_an_error() {
         blood_roots: Vec::new(),
     };
     property_info("pressure", &context).unwrap();
-    for name in ["velocity_w", "pressure_bile"] {
+    // The trees hold no voxel and have no zonation.
+    for name in ["velocity_w", "pressure_bile", "held_tag", "zonation"] {
         let error = property_info(name, &context).unwrap_err();
         assert!(matches!(error, VoxelError::Store(_)), "{error}");
         assert!(error.to_string().contains(name), "{error}");
     }
+    let error = tags_info(&context, &["A_root".into()]).unwrap_err();
+    assert!(matches!(error, VoxelError::Store(_)), "{error}");
+    assert!(error.to_string().contains("no tags"), "{error}");
+}
+
+#[test]
+fn a_lobule_s_fractions_say_its_lumen_ends_at_its_outer_border() {
+    // A lobule's store writes its lumen fraction as what is no tissue within the lobules' outer
+    // border and 0 beyond it (contracts.md, store.md): its descriptions say so, the tissue
+    // fraction the complement within the border only; the trees' keep the plain complement.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testdata/studies/voxels/vessels_10_ged_trees.study.json");
+    let study = Study::load(path).unwrap();
+    let keys = StudyKeys::default();
+    let context = |geometry| RunContext {
+        study: &study,
+        geometry,
+        keys: &keys,
+        blood_trees: Vec::new(),
+        bile_trees: Vec::new(),
+        perfusion_rtol: 1e-10,
+        blood_roots: Vec::new(),
+    };
+    let lobules = context(Geometry::Lobules);
+    let lumen = property_info("lumen_fraction", &lobules).unwrap();
+    for text in ["within the lobules' outer border", "0 beyond it"] {
+        assert!(
+            lumen.description.contains(text),
+            "{text}: {}",
+            lumen.description
+        );
+    }
+    assert!(!lumen.description.contains("past the lobules' outer border"));
+    let method = &lumen.derivation.method;
+    assert!(method.contains("0 beyond it"), "{method}");
+    let tissue = property_info("tissue_fraction", &lobules).unwrap();
+    assert!(
+        tissue.description.contains("within") && tissue.description.contains("beyond the border"),
+        "{}",
+        tissue.description
+    );
+    let trees = property_info("tissue_fraction", &context(Geometry::Trees)).unwrap();
+    assert!(
+        trees.description.ends_with("1 less its lumen fraction."),
+        "{}",
+        trees.description
+    );
 }
 
 #[test]
@@ -1054,7 +1114,7 @@ fn a_cell_state_names_its_sbml_species_and_model() {
     assert_eq!(citation("relative tolerance"), "the study");
     assert_eq!(
         citation("absolute tolerance"),
-        "the default of slidesim's study contract: the cell solver's absolute tolerance"
+        "the default of voxstrata's study contract: the cell solver's absolute tolerance"
     );
 }
 

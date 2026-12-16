@@ -7,7 +7,7 @@
 //! the CPU's run; at 400 and at 100 um the observation takes of the driver no more than it counts.
 //!
 //! Each test needs a CUDA device: without one it prints `SKIP: no CUDA device` and passes, and
-//! fails where `SLIDESIM_REQUIRE_CUDA=1` ([`voxel::testing::cuda_or_skip`]).
+//! fails where `VOXSTRATA_REQUIRE_CUDA=1` ([`voxel::testing::cuda_or_skip`]).
 
 mod common;
 
@@ -17,14 +17,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use common::bile::{BILE_RTOL, bile_field, set_10_bile, set_10_phases};
-use common::cells::{BILE, fields as link_fields, gadoxetate, two_laws_model, two_links};
+use common::cells::{
+    BILE, cells_of, fields as link_fields, gadoxetate, step_cells, two_laws_model, two_links,
+};
 use common::observe::{four_regions, observed_study, options};
 use common::reference::{Case, DEFAULT_DT};
 use common::studies::scratch;
 use common::sweep::{fields_on_cuda, on_cuda, random_state};
-use common::transport::set_10;
+use common::transport::{batch_at, cpu_transport, set_10};
 use contracts::{
-    FieldSpec, MriAgent, MriProtocol, Precision, Shares, VoxelOptions, VoxelRegion, VoxelSummary,
+    FieldSpec, MriAgent, MriProtocol, PERFUSION_RTOL, Precision, Shares, VoxelOptions, VoxelRegion,
+    VoxelSummary,
 };
 use serde_json::{Value, json};
 use voxel::cells::{CellModel, Cells, PhaseShares};
@@ -35,7 +38,7 @@ use voxel::reduce::{Accumulator, Neumaier};
 use voxel::run::{DeviceChoice, RunOptions, SUMMARY_FILE, run, run_with};
 use voxel::store::{OutputPlan, RESULT_STORE};
 use voxel::testing::cuda_or_skip;
-use voxel::transport::{Transport, TransportPlan};
+use voxel::transport::Transport;
 use voxel::{CudaDevice, Device, PerfusionProblem, VoxelError};
 use zarrs::array::Array;
 use zarrs::filesystem::FilesystemStore;
@@ -100,7 +103,8 @@ impl Perfused {
             let (spec, perfusion_spec, field, raw) = set_10(case.mode, case.voxel_um);
             let problem = PerfusionProblem::assemble(&spec, &perfusion_spec, &raw).unwrap();
             let device = Device::Cuda(dev.clone());
-            let flow = perfusion::solve(&problem, &device, Precision::Double, 1e-10).unwrap();
+            let flow =
+                perfusion::solve(&problem, &device, Precision::Double, PERFUSION_RTOL).unwrap();
             let observed = options(1, cells, four_regions());
             let options = VoxelOptions {
                 regions: observed.regions,
@@ -151,12 +155,15 @@ impl Perfused {
     /// The transport of `field` at the default step on the CPU's [`THREADS`] threads.
     fn cpu_of(&self, field: &FieldSpec) -> Transport {
         let plan = on_threads(THREADS, || {
-            TransportPlan::new(&self.problem, &self.flow, field, &self.options)
-                .unwrap()
-                .with_step(DEFAULT_DT)
-                .unwrap()
+            batch_at(
+                &self.problem,
+                &self.flow,
+                &[field],
+                &self.options,
+                DEFAULT_DT,
+            )
         });
-        Transport::new(plan, THREADS).unwrap()
+        cpu_transport(plan, THREADS).unwrap()
     }
 
     /// The observation of the options with the cell model `model`, its arrays on `dev` in
@@ -186,7 +193,7 @@ fn randomize(transports: &mut [&mut Transport], seed: u64) {
     let n = transports[0].cells();
     let state = random_state(n, seed);
     for transport in transports {
-        transport.set_state(&state).unwrap();
+        transport.set_state(0, &state).unwrap();
     }
 }
 
@@ -216,6 +223,11 @@ fn take(
     take_all(observation, &[transport], cells, plan)
 }
 
+/// Each of `transports`, a batch of one field, with its lane 0, as the observation takes them.
+fn lane_0<'a>(transports: &[&'a Transport]) -> Vec<(&'a Transport, usize)> {
+    transports.iter().map(|&t| (t, 0)).collect()
+}
+
 /// [`Taken`] of `observation` over the transports `transports` (one per field) and `cells`, the
 /// images `plan` writes at its output time 0.
 fn take_all(
@@ -225,7 +237,7 @@ fn take_all(
     plan: &OutputPlan,
 ) -> Taken {
     on_threads(THREADS, || {
-        let now = observation.at(transports, cells).unwrap();
+        let now = observation.at(&lane_0(transports), cells).unwrap();
         let curves = observation.names().into_iter();
         let curves = curves.zip(now.curves().unwrap()).collect();
         let sums = now.sums().unwrap();
@@ -397,7 +409,7 @@ fn gpu_region_sums_of_two_and_three_fields_equal_the_cpu_bit_for_bit_in_double()
             let sums = |transports: &[Transport]| {
                 on_threads(THREADS, || {
                     let transports: Vec<&Transport> = transports[..n].iter().collect();
-                    let now = observation.at(&transports, None).unwrap();
+                    let now = observation.at(&lane_0(&transports), None).unwrap();
                     let curves = observation.names().into_iter();
                     let curves: Vec<(String, f64)> = curves.zip(now.curves().unwrap()).collect();
                     (now.sums().unwrap(), curves)
@@ -565,18 +577,19 @@ fn with_cells(
     end: f64,
 ) -> (Transport, Cells) {
     let mut transport = perfused.gpu(dev, precision);
-    let mut cells = Cells::new(
+    let mut cells = cells_of(
         Arc::clone(model),
         &mut [&mut transport],
         0.0,
         THREADS,
         precision,
+        None,
     )
     .unwrap();
     let mut t = 0.0;
     while t < end {
         transport.advance(t + SPLIT / 2.0).unwrap();
-        cells.step(&mut [&mut transport], t, t + SPLIT).unwrap();
+        step_cells(&mut cells, &mut [&mut transport], t, t + SPLIT).unwrap();
         transport.advance(t + SPLIT).unwrap();
         t += SPLIT;
     }
@@ -610,10 +623,8 @@ fn gpu_region_curves_of_every_closing_field_follow_the_cpu() {
     let cpu: Vec<Transport> = on_threads(THREADS, || {
         (fields.iter())
             .map(|f| {
-                let plan = (TransportPlan::new(problem, flow, f, &options).unwrap())
-                    .with_step(DEFAULT_DT)
-                    .unwrap();
-                Transport::new(plan, THREADS).unwrap()
+                let plan = batch_at(problem, flow, &[f], &options, DEFAULT_DT);
+                cpu_transport(plan, THREADS).unwrap()
             })
             .collect()
     });
@@ -622,13 +633,14 @@ fn gpu_region_curves_of_every_closing_field_follow_the_cpu() {
     });
     let stepped = |mut transports: Vec<Transport>| -> (Vec<Transport>, Cells) {
         let mut linked: Vec<&mut Transport> = transports.iter_mut().collect();
-        let mut cells = Cells::new(Arc::clone(&model), &mut linked, 0.0, THREADS, double).unwrap();
+        let mut cells =
+            cells_of(Arc::clone(&model), &mut linked, 0.0, THREADS, double, None).unwrap();
         for s in 0..10 {
             let t = SPLIT * s as f64;
             for transport in linked.iter_mut() {
                 transport.advance(t + SPLIT / 2.0).unwrap();
             }
-            cells.step(&mut linked, t, t + SPLIT).unwrap();
+            step_cells(&mut cells, &mut linked, t, t + SPLIT).unwrap();
             for transport in linked.iter_mut() {
                 transport.advance(t + SPLIT).unwrap();
             }
@@ -643,7 +655,8 @@ fn gpu_region_curves_of_every_closing_field_follow_the_cpu() {
     observation.on_device(&dev, double).unwrap();
     let curves = |transports: &[Transport], cells: &Cells| -> Vec<(String, f64)> {
         on_threads(THREADS, || {
-            let now = (observation.at(&[&transports[0], &transports[1]], Some(cells))).unwrap();
+            let now =
+                (observation.at(&lane_0(&[&transports[0], &transports[1]]), Some(cells))).unwrap();
             (observation.names().into_iter())
                 .zip(now.curves().unwrap())
                 .collect()
@@ -1201,7 +1214,7 @@ fn the_observation_takes_of_the_driver_what_it_counts() {
     let before = own();
     let plan = perfused.every_image(&observation);
     on_threads(THREADS, || {
-        let now = observation.at(&[&gpu], None).unwrap();
+        let now = observation.at(&[(&gpu, 0)], None).unwrap();
         assert!(!now.curves().unwrap().is_empty());
         now.images(&plan, 0, &mut |image| {
             image.levels.wait()?;
@@ -1302,25 +1315,27 @@ fn a_mix_of_states_on_the_cpu_and_on_the_device_is_refused() {
     let model = Arc::new(gadoxetate().0);
     let perfused = Perfused::on(&dev, &Case::named("set10_trees_1000um_bolus"), true);
     let (mut cpu, mut gpu) = (perfused.cpu(), perfused.gpu(&dev, Precision::Double));
-    let on_cpu = Cells::new(
+    let on_cpu = cells_of(
         Arc::clone(&model),
         &mut [&mut cpu],
         0.0,
         THREADS,
         Precision::Double,
+        None,
     )
     .unwrap();
-    let on_gpu = Cells::new(
+    let on_gpu = cells_of(
         Arc::clone(&model),
         &mut [&mut gpu],
         0.0,
         THREADS,
         Precision::Double,
+        None,
     )
     .unwrap();
     let observation = perfused.observation(&dev, Some(&model), Precision::Double);
     for (transport, cells) in [(&gpu, &on_cpu), (&cpu, &on_gpu)] {
-        let Err(e) = observation.at(&[transport], Some(cells)) else {
+        let Err(e) = observation.at(&[(transport, 0)], Some(cells)) else {
             panic!("a mix of the CPU and the device observed");
         };
         assert!(
@@ -1330,7 +1345,7 @@ fn a_mix_of_states_on_the_cpu_and_on_the_device_is_refused() {
             "{e}"
         );
     }
-    assert!(observation.at(&[&gpu], Some(&on_gpu)).is_ok());
+    assert!(observation.at(&[(&gpu, 0)], Some(&on_gpu)).is_ok());
 }
 
 #[test]
@@ -1342,8 +1357,8 @@ fn a_second_live_snapshot_on_the_device_is_refused() {
     let perfused = Perfused::on(&dev, &Case::named("set10_trees_1000um_bolus"), false);
     let gpu = perfused.gpu(&dev, Precision::Double);
     let observation = perfused.observation(&dev, None, Precision::Double);
-    let first = observation.at(&[&gpu], None).unwrap();
-    let Err(e) = observation.at(&[&gpu], None) else {
+    let first = observation.at(&[(&gpu, 0)], None).unwrap();
+    let Err(e) = observation.at(&[(&gpu, 0)], None) else {
         panic!("a second snapshot while the first lives");
     };
     assert!(
@@ -1351,7 +1366,7 @@ fn a_second_live_snapshot_on_the_device_is_refused() {
         "{e}"
     );
     drop(first);
-    let again = observation.at(&[&gpu], None).unwrap();
+    let again = observation.at(&[(&gpu, 0)], None).unwrap();
     assert!(!again.curves().unwrap().is_empty());
 }
 
@@ -1449,12 +1464,9 @@ impl BileTransports {
                 bile_field(0.0),
             ];
             let both = |problem: &PerfusionProblem, flow: &PerfusionSolution, field: &FieldSpec| {
-                let plan = TransportPlan::new(problem, flow, field, &options)
-                    .unwrap()
-                    .with_step(DEFAULT_DT)
-                    .unwrap();
+                let plan = batch_at(problem, flow, &[field], &options, DEFAULT_DT);
                 let gpu = on_cuda(problem, flow, field, &options, DEFAULT_DT, dev, double);
-                [Transport::new(plan, THREADS).unwrap(), gpu]
+                [cpu_transport(plan, THREADS).unwrap(), gpu]
             };
             let mut blood = both(&phases.blood, &blood_flow, &fields[0]);
             let mut bile = both(&phases.bile, &bile_flow, &fields[1]);
@@ -1605,7 +1617,15 @@ fn gpu_mri_with_bile_matches_the_cpu_to_1e_10() {
         let (blood, bile) = (&mut both.blood[on], &mut both.bile[on]);
         let model = Arc::clone(&model);
         on_threads(THREADS, || {
-            Cells::new(model, &mut [blood, bile], BILE, THREADS, Precision::Double).unwrap()
+            cells_of(
+                model,
+                &mut [blood, bile],
+                BILE,
+                THREADS,
+                Precision::Double,
+                None,
+            )
+            .unwrap()
         })
     });
     for on in 0..2 {
@@ -1615,7 +1635,7 @@ fn gpu_mri_with_bile_matches_the_cpu_to_1e_10() {
                 let t = SPLIT * f64::from(s);
                 blood.advance(t + SPLIT / 2.0).unwrap();
                 bile.advance(t + SPLIT / 2.0).unwrap();
-                cells.step(&mut [blood, bile], t, t + SPLIT).unwrap();
+                step_cells(cells, &mut [blood, bile], t, t + SPLIT).unwrap();
                 blood.advance(t + SPLIT).unwrap();
                 bile.advance(t + SPLIT).unwrap();
             }

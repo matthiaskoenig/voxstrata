@@ -23,9 +23,9 @@ use std::path::{Path, PathBuf};
 
 use common::ceed;
 use contracts::{LobuleSpec, MeshSource, Scene, Study};
+use lobules::{Lobules, Lobules3d};
 use maps::{Maps, VertexMap};
 use mesh::Mesh;
-use mesher::{Lobules, Lobules3d};
 use pde::Flow;
 use petsc::Petsc;
 
@@ -60,7 +60,7 @@ fn lobules3d(file: &str) -> PathBuf {
 
 /// The mesh of the scene `scene` (of `testdata/studies/lobules3d`) with walls of `wall_um` um,
 /// refined as `prism_tracer.study.json` says, and the flow of the perfusion of that study on it,
-/// with the zonation at the vertices as `slidesim run` computes it ([`Lobules::position`] in 2D,
+/// with the zonation at the vertices as `voxstrata run` computes it ([`Lobules::position`] in 2D,
 /// [`Lobules3d::position`] in 3D).
 fn flow(p: &Petsc, scene: &str, wall_um: f64) -> (Mesh, Flow) {
     let study = Study::load(lobules3d("prism_tracer.study.json")).unwrap();
@@ -72,7 +72,7 @@ fn flow(p: &Petsc, scene: &str, wall_um: f64) -> (Mesh, Flow) {
     let spec = &*spec;
     let mut maps = Maps::default();
     maps.insert_vertices(zonation(spec, scene.dimension));
-    let mesh = Mesh::load(p, &scene, study.mesh.refinements, &mut |_| {}).unwrap();
+    let mesh = Mesh::load(p, &scene, study.mesh.refinements, None, &mut |_| {}).unwrap();
     let flow = Flow::solve(&mesh, study.perfusion.as_ref().unwrap(), &maps, &ceed(), "").unwrap();
     (mesh, flow)
 }

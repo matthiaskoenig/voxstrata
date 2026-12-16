@@ -43,7 +43,6 @@ mod error;
 mod fe;
 mod ksp;
 mod matrix;
-mod metric;
 mod options;
 mod pc;
 mod session;
@@ -73,7 +72,6 @@ pub use ksp::{ConvergedReason, Ksp};
 pub use matrix::{Matrix, ShellOperator};
 #[cfg(feature = "test-counters")]
 pub use matrix::{ThreadedMults, threaded_mults};
-pub use metric::MetricOptions;
 pub use options::{OptionsScope, get as global_option, set_global_reproducible_ptap};
 pub use pc::Pc;
 pub use session::launched_processes;
@@ -181,14 +179,15 @@ impl Petsc {
     /// program name). PETSc can be initialized once per process, since MPI cannot be
     /// initialized again after it is finalized.
     pub fn init(args: &[&str]) -> Result<Petsc> {
-        let args = std::iter::once("slidesim")
+        let args = std::iter::once("voxstrata")
             .chain(args.iter().copied())
             .map(|a| c_string(a, "PETSc option"))
             .collect::<Result<Vec<_>>>()?;
         if INITIALIZED.swap(true, Ordering::SeqCst) {
             return Err(Error::new(
                 sys::PETSC_ERR_ORDER,
-                "PETSc can be initialized once per process",
+                "PETSc can be initialized once per process: run the tests with `cargo nextest run`, \
+                 which runs each test in its own process (docs/development.md)",
             ));
         }
         OWNER.with(|owner| owner.set(true));
@@ -273,30 +272,6 @@ impl Petsc {
     /// `PETSC_COMM_SELF`: this process alone. Borrowed from `self`, as [`Petsc::comm`].
     pub fn comm_self(&self) -> Comm<'_> {
         Comm::self_()
-    }
-
-    /// Whether PETSc was built with the external package `name`, for example `ptscotch`
-    /// (`PetscHasExternalPackage`; case insensitive).
-    pub fn has_external_package(&self, name: &str) -> Result<bool> {
-        let name = c_string(name, "package name")?;
-        let mut has = false;
-        // SAFETY: PETSc reads the name during the call.
-        chk!(unsafe { sys::PetscHasExternalPackage(name.as_ptr(), &mut has) });
-        Ok(has)
-    }
-
-    /// Resets the random generator of the graph partitioner PT-Scotch to its initial seed
-    /// (`SCOTCH_randomReset`), so that the next partitioning gives the same partition as the
-    /// first in this process; does nothing if PETSc has no PT-Scotch. The generator is global and
-    /// otherwise continues from one partitioning to the next. Call it on every process.
-    ///
-    /// The reset alone makes partitions reproducible only with a PT-Scotch built without threads
-    /// and with its deterministic algorithms (`THREADS=OFF`, `SCOTCH_DETERMINISTIC=FULL`, as
-    /// `scripts/deps/build-native.sh` builds it): then the partition depends on the graph and the
-    /// number of processes only.
-    pub fn reset_partitioner_random(&self) {
-        // SAFETY: no arguments; PT-Scotch is initialized lazily.
-        unsafe { sys::petsc_sys_ptscotch_random_reset() };
     }
 
     /// The value of the option `name` (for example `-ksp_type`) in the global options database:

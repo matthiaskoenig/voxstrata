@@ -4,10 +4,22 @@
 import argparse
 import json
 import re
+import sys
 import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+# scripts/release/versions.py, the reader of the workspace's version.
+sys.path.insert(0, str(ROOT / "scripts" / "release"))
+import versions
+
+# How a stale store is replaced; docs/viewer.md, The vessel tree example, says it at length.
+REFRESH = (
+    "Remake it at a clean commit (the bump of sbmlsim-core) with "
+    "scripts/examples/vessels_ged.sh on 16 free cores of a large machine, publish the tar as the "
+    "prerelease example-vessels-ged-<short sha> with the command the script prints, and pin its "
+    "VESSELS_URL and VESSELS_SHA256 in .github/workflows/docs.yml"
+)
 
 
 def main():
@@ -16,17 +28,21 @@ def main():
     args = parser.parse_args()
     root = json.loads((args.store / "zarr.json").read_text())["attributes"]
     run = json.loads((args.store / "run/zarr.json").read_text())["attributes"]
+    # A store written before the rename: its root's version, its run record's build key. The
+    # root of a FEM store carries no build key (that is in run/zarr.json).
+    if root.get("version") == "result/2" or "slidesim" in run:  # voxstrata-rename: keep
+        raise SystemExit(
+            "result/2, written by slidesim: rerun it with voxstrata"  # voxstrata-rename: keep
+        )
     packages = tomllib.loads((ROOT / "Cargo.lock").read_text())["package"]
     engine = next(p["version"] for p in packages if p["name"] == "sbmlsim-abi")
-    simulator = tomllib.loads((ROOT / "crates/slidesim/Cargo.toml").read_text())[
-        "package"
-    ]
+    workspace = versions.read(ROOT / "Cargo.toml", "workspace.package")
     study = json.loads(
         (ROOT / "testdata/studies/vessels/vessels_10_ged.study.json").read_text()
     )
     expected = study["time"]["outputs"]
     if (
-        root.get("version") != "result/2"
+        root.get("version") != "result/4"
         or not root.get("complete")
         or root.get("written") != len(expected)
         or root.get("times") != expected
@@ -36,18 +52,18 @@ def main():
         )
     if run.get("sbmlsim_core") != engine:
         raise SystemExit(
-            f"stale vessel example: sbmlsim-core {run.get('sbmlsim_core')}, expected {engine}"
+            f"stale vessel example: sbmlsim-core {run.get('sbmlsim_core')}, expected {engine}. "
+            f"{REFRESH}"
         )
-    build = run.get("slidesim", {})
-    if build.get("version") != simulator["version"]:
-        raise SystemExit(
-            f"stale vessel example: slidesim {build.get('version')}, expected {simulator['version']}"
-        )
+    # The store's voxstrata version is printed, not held to the workspace's: that changes at each
+    # release cut alone, which would refuse every release commit until the store is remade, and
+    # it never told simulator changes between releases apart. The engine and the commit do.
+    build = run.get("voxstrata", {})
     if not re.fullmatch(r"[0-9a-f]{12,40}", build.get("commit", "")):
         raise SystemExit("vessel example does not identify its simulator commit")
     print(
-        f"vessel example: slidesim {build['version']} ({build['commit']}), "
-        f"sbmlsim-core {engine}, {len(expected)} complete output times"
+        f"vessel example: voxstrata {build.get('version')} ({build['commit']}), "
+        f"workspace {workspace}, sbmlsim-core {engine}, {len(expected)} complete output times"
     )
 
 

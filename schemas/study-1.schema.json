@@ -60,6 +60,32 @@
       },
       "type": "object"
     },
+    "BlockedFace": {
+      "additionalProperties": false,
+      "description": "A face shared by two voxels of an avascular grid.",
+      "properties": {
+        "axis": {
+          "$ref": "#/$defs/FaceAxis",
+          "description": "Positive axis from that voxel to the other."
+        },
+        "voxel": {
+          "description": "Zero-based x, y, z indices of the voxel on the lower side.",
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        }
+      },
+      "required": [
+        "voxel",
+        "axis"
+      ],
+      "type": "object"
+    },
     "BoundarySpec": {
       "additionalProperties": false,
       "description": "Boundary condition on one mesh tag, serialized as\n`{\"tag\": \"...\", \"dirichlet\": 0.1}` or `{\"tag\": \"...\", \"flux\": 1.0}`.",
@@ -341,6 +367,107 @@
       ],
       "type": "object"
     },
+    "ExclusiveCoupling": {
+      "description": "How patch clearance affects the transported phase.",
+      "oneOf": [
+        {
+          "const": "dynamic",
+          "description": "Vacancies fill with mobile fluid and drive a transient Darcy correction.",
+          "type": "string"
+        },
+        {
+          "const": "fixed_vascular",
+          "description": "Perfused blood volume and vessel flows stay fixed. Vacancies are extravascular.",
+          "type": "string"
+        }
+      ]
+    },
+    "ExclusiveOptions": {
+      "additionalProperties": false,
+      "description": "Exclusive HCC patches with SBML hazards and a fixed physical event clock.",
+      "properties": {
+        "center_um": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "coupling": {
+          "$ref": "#/$defs/ExclusiveCoupling"
+        },
+        "resistant_fraction": {
+          "format": "double",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "rotation_deg": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "seed": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "semiaxes_um": {
+          "items": {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "step_s": {
+          "exclusiveMinimum": 0,
+          "format": "double",
+          "type": "number"
+        },
+        "tumor_fraction": {
+          "format": "double",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "version": {
+          "const": "exclusive/1",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "seed",
+        "step_s",
+        "tumor_fraction",
+        "resistant_fraction",
+        "center_um",
+        "semiaxes_um"
+      ],
+      "type": "object"
+    },
+    "FaceAxis": {
+      "description": "The normal of a positive grid face.",
+      "enum": [
+        "x",
+        "y",
+        "z"
+      ],
+      "type": "string"
+    },
     "FieldSpec": {
       "additionalProperties": false,
       "properties": {
@@ -617,6 +744,120 @@
       ],
       "type": "object"
     },
+    "InflowSampling": {
+      "description": "How the transport samples the prescribed concentration of incoming blood.",
+      "oneOf": [
+        {
+          "const": "step_end",
+          "description": "Evaluate each table at the end of the transport step (default).",
+          "type": "string"
+        },
+        {
+          "const": "step_mean",
+          "description": "Integrate the piecewise-linear table over each step and divide by its\nduration. Vessel trees only. Every table must cover the entire run.",
+          "type": "string"
+        }
+      ]
+    },
+    "InitialState": {
+      "anyOf": [
+        {
+          "properties": {
+            "radius_um": {
+              "exclusiveMinimum": 0,
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "radius_um"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "rotation_deg": {
+              "description": "Right-handed rotations about fixed x, then y, then z, in degrees.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "semiaxes_um": {
+              "description": "Positive semi-axis lengths in local x, y, z order in um.",
+              "items": {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            }
+          },
+          "required": [
+            "semiaxes_um"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "A spatial initial profile of a dimensionless parameter governed by an SBML rate rule.\nValues replace the model start once, after its initial assignments, before the first output.",
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "radius_um",
+              "semiaxes_um"
+            ]
+          },
+          {
+            "required": [
+              "radius_um",
+              "rotation_deg"
+            ]
+          }
+        ]
+      },
+      "properties": {
+        "center_um": {
+          "description": "Centre in physical x, y, z coordinates in um.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "id": {
+          "description": "SBML parameter id.",
+          "type": "string"
+        },
+        "inside": {
+          "description": "Value where the voxel centre lies inside or on the surface.",
+          "format": "double",
+          "type": "number"
+        },
+        "outside": {
+          "description": "Value in the rest of the tissue.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "center_um",
+        "inside",
+        "outside"
+      ],
+      "type": "object",
+      "unevaluatedProperties": false
+    },
     "MeshOptions": {
       "additionalProperties": false,
       "properties": {
@@ -725,6 +966,67 @@
         }
       },
       "type": "object"
+    },
+    "Neighborhood": {
+      "additionalProperties": false,
+      "description": "A read-only local signal. An occupancy is a physical fraction of a fixed\nreference volume. It never declares a new material or storage volume.",
+      "properties": {
+        "blocked_faces": {
+          "description": "Contacts excluded in both directions for face_contact only.",
+          "items": {
+            "$ref": "#/$defs/BlockedFace"
+          },
+          "type": "array"
+        },
+        "occupancy": {
+          "description": "Dimensionless SBML occupancy state in [0, 1], governed by a rate rule.",
+          "type": "string"
+        },
+        "operator": {
+          "$ref": "#/$defs/NeighborhoodOperator"
+        },
+        "radius_um": {
+          "description": "Centre-to-centre distance limit for radius_mean only, in um.",
+          "exclusiveMinimum": 0,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "support_target": {
+          "description": "Optional input receiving the share of the full stencil that has support.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "description": "Independent dimensionless SBML input receiving the mean over supported neighbours.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "occupancy",
+        "target",
+        "operator"
+      ],
+      "type": "object"
+    },
+    "NeighborhoodOperator": {
+      "description": "Neighbourhoods exclude the focal voxel and all positions outside the box.",
+      "oneOf": [
+        {
+          "const": "face_contact",
+          "description": "Mean weighted by open area of the six touching faces.",
+          "type": "string"
+        },
+        {
+          "const": "radius_mean",
+          "description": "Mean weighted by physical volume of voxel centres within radius_um.",
+          "type": "string"
+        }
+      ]
     },
     "Perfusion": {
       "additionalProperties": false,
@@ -1004,7 +1306,7 @@
     },
     "ResultOptions": {
       "additionalProperties": false,
-      "description": "Options of the result store `result/2`.",
+      "description": "Options of the result store `result/4`.",
       "properties": {
         "raster": {
           "anyOf": [
@@ -1125,7 +1427,7 @@
           "type": "boolean"
         },
         "dt": {
-          "description": "Time step in s (initial step if adaptive), must be > 0. The voxel engine's transport\nsteps with it, at most each field's diffusion bound.",
+          "description": "Time step in s (initial step if adaptive), must be > 0. The voxel engine's transport\nsteps with it: its advection and its implicit diffusion take any step.",
           "exclusiveMinimum": 0,
           "format": "double",
           "type": "number"
@@ -1173,6 +1475,13 @@
         "cells": {
           "description": "The compartment of the hepatocytes, the rest of the tissue: `1 - porosity`, with bile\n`1 - porosity - bile.fraction`.",
           "type": "string"
+        },
+        "voxel": {
+          "description": "Optional whole voxel compartment. Its physical volume is voxel_um^3 times 1e-15 L.\nThe voxel engine uses this as its unit of volume, including in partially filled voxels.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -1183,8 +1492,15 @@
     },
     "VoxelOptions": {
       "additionalProperties": false,
-      "description": "The options of the voxel engine (`voxel` of a study), for a scene of `format: \"voxels\"`\nonly: the finite elements refuse them ([`check_fem`]).\n\nWhere the voxel engine takes its conditions from: pressures from `perfusion.boundaries` by\nthe tags of [`VoxelTerminals`]; the inflow concentration of a field from its `inflow` table\nfor the tag, or else from the field's constant `dirichlet` boundary on that tag. The step of\nthe transport is the study's `time.dt`, which every field's diffusion bounds.",
+      "description": "The options of the voxel engine (`voxel` of a study), for a scene of `format: \"voxels\"` or\n`\"lobules\"`: the finite elements refuse them ([`check_fem`]), and a study with them runs on\nthe voxel engine ([`runs_on_voxels`]).\n\nWhere the voxel engine takes its conditions from: pressures from `perfusion.boundaries` by\nthe tags of [`VoxelTerminals`] (a lobules scene: its portal and central walls); the inflow\nconcentration of a field from its `inflow` table for the tag, or else from the field's\nconstant `dirichlet` boundary on that tag. The step of the transport is the study's\n`time.dt`, at any length (its diffusion is implicit).",
       "properties": {
+        "cell_outputs": {
+          "description": "Extra images of dimensionless SBML assignment-rule parameters, evaluated on the CPU.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "ct": {
           "anyOf": [
             {
@@ -1205,6 +1521,24 @@
             "null"
           ]
         },
+        "exclusive": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExclusiveOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Opt-in exclusive patch dynamics, with a specified transport coupling."
+        },
+        "fluxes": {
+          "description": "Avascular fields whose total transport flux density is written along x, y and z.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "images": {
           "description": "The images of the store written at each output time and the finest level each is\nwritten from ([`ImageOutput`]): image `i` at output time `t` from the least `level` of\nthe entries that hold both, to the coarsest level; no entry holds them, not written at\n`t` (NaN, its ranges `null`). Empty (default): every image at every output time from\nlevel 0. `mri` and `ct` from at most `mri.level`, so the MRI volume is there wherever\n`mri` is written.",
           "items": {
@@ -1219,6 +1553,17 @@
           },
           "type": "array"
         },
+        "inflow_sampling": {
+          "$ref": "#/$defs/InflowSampling",
+          "description": "Sampling of tabulated inflows, default step_end."
+        },
+        "initial_states": {
+          "description": "Spatial starts for dimensionless cell states, at most one per id.",
+          "items": {
+            "$ref": "#/$defs/InitialState"
+          },
+          "type": "array"
+        },
         "mri": {
           "anyOf": [
             {
@@ -1229,6 +1574,13 @@
             }
           ],
           "description": "The MRI protocol: the signal image of the run and its curves per region. Absent: none."
+        },
+        "neighborhoods": {
+          "description": "Read-only signals evaluated between synchronized cell steps on an avascular grid.",
+          "items": {
+            "$ref": "#/$defs/Neighborhood"
+          },
+          "type": "array"
         },
         "precision": {
           "$ref": "#/$defs/Precision",
@@ -1242,6 +1594,15 @@
           },
           "maxItems": 1000,
           "type": "array"
+        },
+        "voxel_um": {
+          "description": "The edge in um of the voxels of a lobules scene's grid, finite and > 0: required with a\nlobules scene, refused with a voxels scene, which sets its edge in `mesh.voxel_um`\n([`check_voxels`]).",
+          "exclusiveMinimum": 0,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
         }
       },
       "type": "object"

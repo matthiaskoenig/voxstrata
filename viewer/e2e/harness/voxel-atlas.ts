@@ -3,6 +3,7 @@
 // same function), and a compute pass sampling points through shaders/atlas.wgsl, read back.
 import { acquireDevice } from '../../src/gpu/device'
 import { ATLAS_WGSL, Atlas, PageTable } from '../../voxel/gpu/atlas'
+import { put } from './atlas-put'
 
 export type Vec3 = [number, number, number]
 
@@ -11,7 +12,13 @@ export interface AtlasHarness {
   /** A table of levels `dims` (voxels per level) on the grid `minUm`, `voxelUm`: its index. */
   table(dims: Vec3[], minUm: Vec3, voxelUm: number): number
   /** Brick `brick` of `level` filled from `field` (`'absent'`: marked absent): whether it fit. */
-  upload(table: number, level: number, brick: Vec3, absent?: boolean, frame?: number): boolean
+  upload(
+    table: number,
+    level: number,
+    brick: Vec3,
+    absent?: boolean,
+    frame?: number,
+  ): Promise<boolean>
   /** Uploads a brick whose buffer was moved away (given back): the error, '' for none. */
   uploadMoved(table: number, level: number, brick: Vec3): string
   /** `[value, level]` at each point (um), sampling from level `finest` on. */
@@ -64,10 +71,10 @@ window.atlas = {
     )
     return tables.length - 1
   },
-  upload(t, level, brick, absent = false, frame = 0) {
+  async upload(t, level, brick, absent = false, frame = 0) {
     const table = tables[t]
     if (!atlas || !table) throw new Error('no table')
-    if (absent) return atlas.upload(table, level, brick, 'absent', frame)
+    if (absent) return put(atlas, table, level, brick, 'absent', frame)
     const l = table.levels[level]
     if (!l) throw new Error('no level')
     const h = table.voxelUm * 2 ** level
@@ -82,7 +89,7 @@ window.atlas = {
           ) as Vec3
           data[(z * 64 + y) * 64 + x] = field(p)
         }
-    return atlas.upload(table, level, brick, data, frame)
+    return put(atlas, table, level, brick, data, frame)
   },
   uploadMoved(t, level, brick) {
     const table = tables[t]

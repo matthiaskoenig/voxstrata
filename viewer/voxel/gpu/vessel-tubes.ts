@@ -6,7 +6,12 @@
 // concentration, or the tree; a piece's value is one, as the lines show it); a tube of each piece
 // would draw the same pixels tens of times over. They are drawn with `ISO_SAMPLES` samples, as their
 // outline is: into the iso view's pass among its surfaces, and in the volume view into a pass of
-// their own before the volume, whose rays end at that pass's depth (`VolumeFrame.depth`).
+// their own before the volume, whose rays end at that pass's depth (`VolumeFrame.depth`). A pick
+// (pick-pass.ts) draws them as the 3D viewer's picks do (`TubePass.encodePicks`): the depth of the
+// tube under the pixel and its run's id, which `hit` turns into the store's piece there. Only the
+// trees shown are drawn (a bit per tree), at the vessels' opacity: see-through, the nearest layer
+// of the tubes is drawn into a target of its own first (`encodeLayer`), which `encode` then draws
+// over the frame at the opacity, depth tested (the 3D viewer's see-through tubes).
 import { eye, invertMatrix, type Orbit, type Vec3 } from '../../src/gpu3d/orbit'
 import {
   TubePass,
@@ -14,11 +19,13 @@ import {
   VesselState,
   type Bands,
   type TubeFrame,
+  type VesselHit,
 } from '../../src/gpu3d/tubes'
 import type { Box3 } from '../../src/slice/plane'
 import type { Vessels } from '../../src/source/types'
 import { ISO_SAMPLES } from './iso-pass'
 import { multiply } from './plane'
+import { ALL_TREES, treeShown } from './vessel-pass'
 
 /** What a frame draws the tubes with. */
 export interface TubesView {
@@ -30,6 +37,10 @@ export interface TubesView {
   viewport: [number, number]
   /** The cutaway's box kept, um; none: the grid's. */
   clip?: { min: Vec3; max: Vec3 }
+  /** The trees shown, a bit per tree of the store; none: all. */
+  trees?: number
+  /** The tubes' opacity, 0 to 1; none: opaque. */
+  opacity?: number
 }
 
 /** The runs of a store's pieces along straight vessels (`vesselChains`). */
@@ -136,6 +147,39 @@ export function vesselChains(vessels: Vessels): VesselChains {
   }
 }
 
+/**
+ * The piece of `vessels` that point `um` of run `run` of `chains` (`vesselChains(vessels)`) lies
+ * on: the piece whose stretch along the run holds the point's place along it (beyond the run's
+ * ends, a cap, its end piece); its tree's name and its radius. None for no such run.
+ */
+export function chainHit(
+  chains: VesselChains,
+  vessels: Vessels,
+  run: number,
+  um: Vec3,
+): VesselHit | undefined {
+  const runs = chains.vessels
+  if (run < 0 || run >= runs.radius.length) return undefined
+  const { first, pieces, at } = chains
+  const a = ([0, 1, 2] as const).map((k) => runs.start[3 * run + k] ?? 0)
+  const d = ([0, 1, 2] as const).map((k) => (runs.end[3 * run + k] ?? 0) - (a[k] ?? 0))
+  const length2 = (d[0] ?? 0) ** 2 + (d[1] ?? 0) ** 2 + (d[2] ?? 0) ** 2
+  // the point's place along the run, 0 at its start, 1 at its end
+  const along =
+    length2 > 0
+      ? ([0, 1, 2] as const).reduce<number>((s, k) => s + (um[k] - (a[k] ?? 0)) * (d[k] ?? 0), 0) /
+        length2
+      : 0
+  let j = first[run] ?? 0
+  const end = first[run + 1] ?? j + 1
+  while (j + 1 < end && (at[j + 1] ?? Infinity) <= along) j++
+  const piece = pieces[j] ?? 0
+  const tree = vessels.trees[vessels.tree[piece] ?? 0]
+  const radius = vessels.radius[piece]
+  if (tree === undefined || radius === undefined) return undefined
+  return { segment: piece, tree, radius }
+}
+
 export class VesselTubes {
   readonly #state = new VesselState()
   readonly #pass: TubePass
@@ -217,6 +261,10 @@ export class VesselTubes {
 
   /** Writes the uniforms of a frame of `view`: call it before its draws. */
   prepare(view: TubesView): void {
+    const trees = this.#chains?.of.trees ?? []
+    const mask = view.trees ?? ALL_TREES
+    this.#state.shown = trees.filter((_, k) => treeShown(mask, k))
+    this.#state.opacity = view.opacity ?? 1
     const c = this.#centre
     const translate = Float32Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, c[0], c[1], c[2], 1])
     const viewProj = multiply(view.viewProj, translate)
@@ -246,9 +294,48 @@ export class VesselTubes {
     this.#pass.prepare(frame, this.#state)
   }
 
-  /** Draws the tubes into `pass` (`ISO_SAMPLES` samples, an `ISO_DEPTH` depth), after `prepare`. */
+  /** Whether the tubes of the last `prepare` are see-through (drawn through `encodeLayer`). */
+  get seeThrough(): boolean {
+    return this.#state.opacity < 1
+  }
+
+  /**
+   * Draws see-through tubes into their layer of `width` x `height` device px, a pass of its own in
+   * `encoder`, after `prepare` and before the pass `encode` draws them in; nothing for opaque ones.
+   */
+  encodeLayer(encoder: GPUCommandEncoder, width: number, height: number): void {
+    this.#pass.encodeLayer(encoder, width, height)
+  }
+
+  /**
+   * Draws the tubes into `pass` (`ISO_SAMPLES` samples, an `ISO_DEPTH` depth), after `prepare`:
+   * opaque, or see-through their layer over what the pass holds (after `encodeLayer`).
+   */
   encode(pass: GPURenderPassEncoder): void {
     this.#pass.encode(pass)
+  }
+
+  /**
+   * Draws the tubes for a pick of `texel` (device px of a canvas of `size`), after `prepare` (and
+   * `PickPass.ready`): the one texel of `pass` (`PICK_FORMAT`, an `ISO_DEPTH` depth, one sample)
+   * gets the depth of the tube it shows nearest and `PICKED.vessel` plus its run (`hit`).
+   */
+  encodePick(
+    pass: GPURenderPassEncoder,
+    texel: readonly [number, number],
+    size: readonly [number, number],
+  ): void {
+    this.#pass.encodePicks(pass, [texel], size, 0)
+  }
+
+  /**
+   * The store's piece of run `run` (the index a pick reads) at the point `um` on its tube: the
+   * piece whose stretch of the run the point's place along the run falls in; its tree's name and
+   * its radius.
+   */
+  hit(run: number, um: Vec3): VesselHit | undefined {
+    const chains = this.#chains
+    return chains ? chainHit(chains.chains, chains.of, run, um) : undefined
   }
 
   destroy(): void {

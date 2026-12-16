@@ -1,0 +1,243 @@
+{
+  "engine": {
+    "version": "0.2.0-rc.2",
+    "commit": "0ac28c4329a17f1a02daea4f57b2140275efa00c",
+    "dirty": false,
+    "profile": "release",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "cuda": false
+  },
+  "scene": {
+    "version": "scene/1",
+    "dimension": 3,
+    "units": {
+      "length": "um"
+    },
+    "mesh": {
+      "format": "avascular",
+      "bounds_um": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          3000,
+          3000,
+          3000
+        ]
+      ],
+      "voxel_um": 50
+    }
+  },
+  "study": {
+    "version": "study/1",
+    "scene": "scene.json",
+    "fields": [
+      {
+        "id": "lenvatinib",
+        "diffusion": 100,
+        "porosity": 0.2,
+        "initial": 0,
+        "advection": true,
+        "boundaries": [
+          {
+            "tag": "x_min",
+            "dirichlet": 0.000004
+          },
+          {
+            "tag": "x_max",
+            "dirichlet": 0
+          }
+        ]
+      }
+    ],
+    "cells": {
+      "model": "hcc_exclusive.xml",
+      "time_unit_s": 60,
+      "species": [
+        {
+          "species": "lvn_ext",
+          "field": "lenvatinib"
+        }
+      ],
+      "volumes": {
+        "blood": "Vext",
+        "cells": "Vli",
+        "voxel": "Vvoxel"
+      },
+      "parameters": [
+        {
+          "id": "kg_tumor",
+          "value": 0.000001995818057244304
+        },
+        {
+          "id": "kd_tumor",
+          "value": 0.00028651090647357444
+        },
+        {
+          "id": "k_clear_tumor",
+          "value": 0.000022643450649531113
+        },
+        {
+          "id": "Emax_growth_tumor",
+          "value": 3.3401954212488336
+        },
+        {
+          "id": "IC50_lvn",
+          "value": 0.000004
+        },
+        {
+          "id": "phi_ext",
+          "value": 0.2
+        },
+        {
+          "id": "k_resistance_tumor",
+          "value": 0
+        }
+      ],
+      "split_step": 3600,
+      "rtol": 1e-8,
+      "atol": 1e-12,
+      "outputs": []
+    },
+    "voxel": {
+      "cell_outputs": [
+        "f_voxel_ext",
+        "f_voxel_liver",
+        "f_voxel_sensitive",
+        "f_voxel_resistant",
+        "f_voxel_dead",
+        "f_voxel_vacant",
+        "is_liver",
+        "is_sensitive",
+        "is_resistant",
+        "is_dead",
+        "is_vacant",
+        "phi_mobile",
+        "I_lvn"
+      ],
+      "fluxes": [
+        "lenvatinib"
+      ],
+      "exclusive": {
+        "version": "exclusive/1",
+        "seed": 42,
+        "step_s": 3600,
+        "tumor_fraction": 0.2,
+        "resistant_fraction": 0.35323324459385824,
+        "center_um": [
+          1500,
+          1500,
+          1500
+        ],
+        "semiaxes_um": [
+          600,
+          400,
+          500
+        ],
+        "rotation_deg": [
+          0,
+          0,
+          30
+        ]
+      }
+    },
+    "time": {
+      "end": 2419200,
+      "dt": 1800,
+      "adaptive": false,
+      "outputs": [
+        0,
+        21600,
+        86400,
+        172800,
+        259200,
+        345600,
+        432000,
+        518400,
+        604800,
+        691200,
+        777600,
+        864000,
+        950400,
+        1036800,
+        1123200,
+        1209600,
+        1296000,
+        1382400,
+        1468800,
+        1555200,
+        1641600,
+        1728000,
+        1814400,
+        1900800,
+        1987200,
+        2073600,
+        2160000,
+        2246400,
+        2332800,
+        2419200
+      ]
+    },
+    "perfusion": {
+      "viscosity": 0.001,
+      "k_across": 0.001,
+      "boundaries": [
+        {
+          "tag": "x_min",
+          "pressure": 60
+        },
+        {
+          "tag": "x_max",
+          "pressure": 0
+        }
+      ]
+    }
+  },
+  "hashes": {
+    "scene": "018edc44c36d48569ec9c1d5aa43cebb87af000a443b1faca0c96c176393afbb",
+    "study": "6c699e2646cf6ddef7d3ee171185793eb2db5a83507599302c4708e2d39c7ea1",
+    "sbml": "9887f31757fd1bd622173862a008551ccff7a2392f116dfc98601af79add64f6",
+    "wasm": "015963669c6604462326d8fe7cecb8288f19230dbda8ea6446311bab0e9f4ae8",
+    "compiler": "ac35dd54613bd79af38601d9c9c68e93e2b7d79a9c276142d278c987ec122a65",
+    "mathlib": "2a000c2a57cac7f0f22b10ae9433c2a0ce09b8c915a625f6670f7809b0fe8f34",
+    "host": "affb15c7e2baaa73272c7c831bd5eaa4f210b6b5b9ee7174a30672577aa54aa1"
+  },
+  "input_encoding": "Scene and study hashes use UTF-8 JSON.stringify, as in the browser archive.",
+  "hardware": {
+    "cpu": "12th Gen Intel(R) Core(TM) i7-12700",
+    "logical_cpus_available": 20
+  },
+  "resources": {
+    "cores": 8,
+    "wasmMiB": 1024,
+    "resultMiB": 1024,
+    "gpuMiB": 128
+  },
+  "runtime": {
+    "seconds": 723.897125,
+    "numerical_seconds": 721.771,
+    "capture_seconds": 1.629,
+    "load_seconds": 0.123,
+    "setup_seconds": 0.329,
+    "wasm_memory_bytes": 652541952,
+    "result_array_bytes": 777600000,
+    "frames": 30,
+    "pooled_calls": 672
+  },
+  "result": {
+    "accepted_events": 818,
+    "initial_viable_mm3": 0.08089999999999967,
+    "final_viable_mm3": 0.027000000000000114,
+    "fluid_residual_um3": 0.0003662,
+    "solute_residual_mM_um3": -9.479e-7,
+    "residual_precision": "Three decimal digits in scientific notation, as displayed in Run information."
+  },
+  "verification": {
+    "complete": true,
+    "simulation_error": null,
+    "browser_errors": []
+  },
+  "reproduction": "Select the exclusive browser model, 60³ grid, 28 days, seed 42, preserve burden, 60 minute event interval, 4 nM convection at 60 Pa and eight CPU workers. Other settings are the defaults."
+}

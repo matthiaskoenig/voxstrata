@@ -1,11 +1,11 @@
 //! The description of each image of a run's store ([`ImageInfo`]), its group's attribute
-//! `slidesim`: the name to show, the units, a paragraph of what the image shows and how its values
+//! `voxstrata`: the name to show, the units, a paragraph of what the image shows and how its values
 //! come about (the method, the inputs with their compartments, the parameters with their sources
 //! and the level). Each is made from the values the run computes the image with: a field's from
 //! the study ([`field_info`]), a cell state's from the SBML file and the study's `cells`
 //! ([`cell_state_info`]), the MRI's and the CT's from the agents as the observation resolved them
 //! ([`mri_info`], [`ct_info`]), a property's from the perfusion and the bile
-//! ([`property_info`]).
+//! ([`property_info`]), the tags' from the run's geometry ([`tags_info`]).
 //!
 //! A value the study's file gives has the source [`the_study`]; a value the study leaves to its
 //! contract has [`contract_default`], saying what it is the default of ([`StudyKeys`] tells
@@ -63,13 +63,30 @@ impl StudyKeys {
     }
 }
 
+/// How the blood of a run meets its tissue, which the descriptions of its properties tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Geometry {
+    /// A box of tissue with no vessels, immersed in a bath or between pressure faces.
+    Avascular,
+    /// A voxels scene whose trees are simulated: the vessel pieces carved and joined to the
+    /// tissue by the wells of their terminals.
+    Trees,
+    /// A voxels scene with beads: the voxels in the terminals' beads held at their trees'
+    /// pressures, no lumen carved.
+    Beads,
+    /// A lobules scene: the voxels in its veins held at their walls' pressures.
+    Lobules,
+}
+
 /// What the descriptions of a run's images need of the run besides the image's own values: its
-/// study, the keys its file gives, the trees whose vessel pieces each phase simulates and the
-/// relative tolerance its perfusion is solved to.
+/// study, the keys its file gives, its geometry, the trees whose vessel pieces each phase
+/// simulates and the relative tolerance its perfusion is solved to.
 #[derive(Debug, Clone)]
 pub struct RunContext<'a> {
     /// The study as the run loaded it.
     pub study: &'a Study,
+    /// How its blood meets its tissue.
+    pub geometry: Geometry,
     /// The keys its file gives.
     pub keys: &'a StudyKeys,
     /// The trees of the blood's vessel pieces ([`trees`]): A, P and V in the trees mode, none
@@ -152,7 +169,7 @@ pub fn the_study() -> Source {
 /// The source of a value the study leaves out, its contract's default: `what` says what it is.
 pub fn contract_default(what: &str) -> Source {
     Source {
-        citation: format!("the default of slidesim's study contract: {what}"),
+        citation: format!("the default of voxstrata's study contract: {what}"),
         doi: None,
     }
 }
@@ -248,12 +265,25 @@ fn constant(coefficient: &Coefficient) -> Option<f64> {
 pub fn field_info(field: &FieldSpec, run: &RunContext) -> ImageInfo {
     let (study, keys) = (run.study, run.keys);
     let id = field.id.as_str();
-    let phase = phase_name(field.phase);
+    let bath = run.geometry == Geometry::Avascular;
+    let phase = if bath {
+        "extracellular fluid"
+    } else {
+        phase_name(field.phase)
+    };
     let at = keys.field(id);
     let (place, carrier, share) = match field.phase {
         Phase::Blood => (
-            "the blood of the tissue's sinusoids",
-            "the blood's perfusion",
+            if bath {
+                "the extracellular fluid"
+            } else {
+                "the blood of the tissue's sinusoids"
+            },
+            if bath {
+                "pressure-driven interstitial flow"
+            } else {
+                "the blood's perfusion"
+            },
             constant(&field.porosity).map(|phi| {
                 let what = "a field fills all its tissue, the porosity 1";
                 let source = keys.source(&format!("{at}/porosity"), what);
@@ -289,11 +319,23 @@ pub fn field_info(field: &FieldSpec, run: &RunContext) -> ImageInfo {
          the {phase} of the block."
     );
     let mut method = format!(
-        "Finite volumes over the voxels of tissue{pieces}: the advection by the steady flows of \
-         the {phase}'s Darcy solve, first-order upwind and implicit at the end of each step, the \
-         diffusion explicit at its start; each step solved exactly by one sweep over the cells in \
-         the order of their upwind graph (docs/methods/voxel/transport.md)."
+        "Finite volumes over the voxels of tissue{pieces}, each step split in two: the advection \
+         by the steady flows of the {phase}'s Darcy solve, first-order upwind and backward Euler, \
+         solved exactly by one sweep over the cells in the order of their upwind graph, then the \
+         diffusion, backward Euler, solved by the conjugate gradient \
+         (docs/methods/voxel/transport.md)."
     );
+    if bath && field.advection {
+        method = "Directional backward Euler on a uniform box with four sealed sides. \
+            Transverse diffusion precedes a combined implicit solve for axial upwind transport \
+            and diffusion. Reservoirs are half a voxel from the adjacent centres. An outlet \
+            without a reservoir has zero diffusive flux."
+            .into();
+    } else if bath {
+        method = "Finite-volume diffusion with a constant bath at the six outer faces, \
+            half a voxel from the adjacent centres. Backward Euler with conjugate gradients."
+            .into();
+    }
     let mut inputs = Vec::new();
     if field.advection {
         inputs.push(input(
@@ -314,7 +356,11 @@ pub fn field_info(field: &FieldSpec, run: &RunContext) -> ImageInfo {
             continue;
         };
         let tag = &boundary.tag;
-        let role = if inflows.iter().any(|i| &i.tag == tag) {
+        let role = if bath && field.advection {
+            "reservoir concentration for diffusion and for incoming fluid only"
+        } else if bath {
+            "the concentration held on all six outer faces"
+        } else if inflows.iter().any(|i| &i.tag == tag) {
             "the concentration held at the inflow, which voxel.inflow's table at the tag \
              replaces: the transport takes the table"
         } else {
@@ -365,6 +411,41 @@ pub fn field_info(field: &FieldSpec, run: &RunContext) -> ImageInfo {
     }
 }
 
+/// A signed component of an avascular field's flux density at an output time.
+pub fn flux_info(field: &FieldSpec, run: &RunContext, axis: &str) -> ImageInfo {
+    let mut info = field_info(field, run);
+    let id = &field.id;
+    if field.advection {
+        info.long_name = format!("Total flux density of {id} along {axis}");
+        info.units = "mM um/s".into();
+        info.kind = ImageKind::Observation;
+        info.description = format!(
+            "Signed advective plus diffusive flux density of {id} along +{axis} at the output \
+            state. Coarse levels average signed components."
+        );
+        info.derivation.method = "Mean of the two signed face rates divided by area. Each rate \
+            combines Darcy volume flow times upstream concentration with D porosity h times \
+            the low minus high concentration, doubled for diffusion at a reservoir. The \
+            outflow always uses the adjacent tissue concentration for advection."
+            .into();
+        info.derivation
+            .inputs
+            .push(input(id, None, "extracellular concentration"));
+        return info;
+    }
+    info.long_name = format!("Diffusive flux density of {id} along {axis}");
+    info.units = "mM um/s".into();
+    info.kind = ImageKind::Observation;
+    info.description = format!(
+        "Total flux density of {id} along +{axis}. Transport is purely diffusive.          Coarse levels average signed components."
+    );
+    info.derivation.method = format!(
+        "Mean of the signed {axis} face rates divided by face area. Each rate is          D porosity h times the low minus high concentration, doubled on a bath face          at distance h/2. Evaluated at the output state."
+    );
+    info.derivation.inputs = vec![input(id, None, "extracellular concentration")];
+    info
+}
+
 /// The units of an image of a species of the units `units` ([`crate::cells::SpeciesInfo`]):
 /// `mM` for `mmole/litre`, else `units` as they are; empty where unknown.
 fn species_units(units: Option<&str>) -> String {
@@ -386,6 +467,40 @@ pub fn cell_state_info(
     coupling: &CellsSpec,
     keys: &StudyKeys,
 ) -> ImageInfo {
+    if let Some(parameter) = model.parameters.get(state) {
+        let derived = keys
+            .0
+            .pointer("/voxel/cell_outputs")
+            .and_then(Value::as_array)
+            .is_some_and(|ids| ids.iter().any(|id| id == state));
+        let kind = if derived {
+            "assignment-rule output"
+        } else {
+            "rate-rule state"
+        };
+        return ImageInfo {
+            long_name: parameter.name.clone().unwrap_or_else(|| state.to_string()),
+            units: String::new(),
+            kind: ImageKind::CellState,
+            description: format!("Dimensionless {kind} {state} per tissue voxel."),
+            derivation: Derivation {
+                method: if derived {
+                    "SBML assignment rule evaluated at the output time."
+                } else {
+                    "SBML initial value with any voxel.initial_states override, then \
+                         Rodas3 integration coupled to transport by operator splitting."
+                }
+                .into(),
+                inputs: coupling
+                    .species
+                    .iter()
+                    .map(|link| input(&link.field, None, &link.species))
+                    .collect(),
+                parameters: vec![of_study("split step", coupling.split_step, "s")],
+                level: None,
+            },
+        };
+    }
     let species = model.species.get(state);
     let name = species.and_then(|s| s.name.as_deref());
     let compartment = species.map_or("", |s| s.compartment.as_str());
@@ -757,29 +872,46 @@ fn bile_parameters(bile: &Bile, keys: &StudyKeys) -> Vec<Parameter> {
 /// The description of the property `name` of the run `run` (its study's perfusion and bile):
 /// `pressure` and `pressure_bile` (the Darcy solves), `velocity_x`, `_y`, `_z` and
 /// `velocity_bile_x`, `_y`, `_z` (their definition), `lumen_fraction` and `tissue_fraction` (how
-/// the vessel pieces are rasterized, none with beads) and `bead_tag`.
+/// the vessel pieces or the lobules are rasterized, nothing with beads) and a lobule's
+/// `zonation`; the image `tags/` has its own ([`tags_info`]).
 ///
 /// Errors: [`VoxelError::Store`] for a name of no property of a run's store, a property of the
-/// bile of a study without the bile, and a study without perfusion.
+/// bile of a study without the bile, `zonation` of a voxels scene, and a study without
+/// perfusion.
 pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelError> {
     let refused =
         |why: &str| VoxelError::Store(format!("the property '{name}' has no description: {why}"));
-    let perfusion = (run.study.perfusion.as_ref()).ok_or_else(|| refused("no perfusion"))?;
+    let perfusion = run.study.perfusion.as_ref();
     let of_bile = || (run.study.bile.as_ref()).ok_or_else(|| refused("the study has no bile"));
-    let beads = run.blood_trees.is_empty();
+    let geometry = run.geometry;
+    let beads = geometry == Geometry::Beads;
     let fraction = |what: &str, description: String| {
-        let method = if beads {
-            "The beads mode carves no lumen: every voxel is tissue, its lumen fraction 0 and its \
-             tissue fraction 1 (docs/methods/voxel/geometry.md)."
-                .to_string()
-        } else {
-            "64 stratified samples per voxel, the centres of a 4 x 4 x 4 subdivision, tested \
-             against the vessel pieces of every tree of the vessel set, each a capsule (the points \
-             within its radius of the segment between its ends), joined by OR: the lumen fraction \
-             is the share of the samples inside a capsule, a multiple of 1/64, the tissue fraction \
-             the rest. Each coarse level is the plain mean of its block \
-             (docs/methods/voxel/geometry.md)."
-                .to_string()
+        let method = match geometry {
+            Geometry::Avascular => "Every voxel contains tissue and has no vessel lumen.",
+            Geometry::Beads => {
+                "The beads mode carves no lumen: every voxel is tissue, its lumen \
+                 fraction 0 and its tissue fraction 1 \
+                 (docs/methods/voxel/geometry.md)."
+            }
+            Geometry::Trees => {
+                "64 stratified samples per voxel, the centres of a 4 x 4 x 4 \
+                 subdivision, tested against the vessel pieces of every tree of \
+                 the vessel set, each a capsule (the points within its radius of \
+                 the segment between its ends), joined by OR: the lumen fraction \
+                 is the share of the samples inside a capsule, a multiple of 1/64, \
+                 the tissue fraction the rest. Each coarse level is the plain mean \
+                 of its block (docs/methods/voxel/geometry.md)."
+            }
+            Geometry::Lobules => {
+                "64 stratified samples per voxel, the centres of a 4 x 4 x 4 \
+                 subdivision, tested against the lobules' level set: the tissue \
+                 fraction is the share of the samples in the tissue (off the \
+                 veins, inside the outer border and, in 3D, below the slab's \
+                 height), the lumen fraction the share in a vein within the \
+                 outer border (and, in 3D, at or below the slab's height), 0 \
+                 beyond it, each a multiple of 1/64. Each coarse level is the \
+                 plain mean of its block (docs/methods/voxel/geometry.md)."
+            }
         };
         ImageInfo {
             long_name: what.into(),
@@ -787,9 +919,9 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
             kind: ImageKind::Property,
             description,
             derivation: Derivation {
-                method,
+                method: method.into(),
                 inputs: Vec::new(),
-                parameters: (!beads)
+                parameters: (!beads && geometry != Geometry::Avascular)
                     .then(|| Parameter {
                         name: "samples per voxel".into(),
                         value: 64.0,
@@ -802,12 +934,38 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
             },
         }
     };
-    let held = if beads {
-        " and in a voxel a bead holds"
-    } else {
-        ""
+    let held = match geometry {
+        Geometry::Beads => " and in a voxel a bead holds",
+        Geometry::Lobules => " and in a voxel a vein holds",
+        Geometry::Trees | Geometry::Avascular => "",
     };
     let velocity = |phase: Phase, axis: &str| {
+        if geometry == Geometry::Avascular && perfusion.is_some() {
+            return ImageInfo {
+                long_name: format!("Interstitial Darcy velocity along {axis}"),
+                units:"um/s".into(),kind:ImageKind::Property,
+                description:format!("Superficial fluid velocity along +{axis}, volume flow per total area."),
+                derivation:Derivation {
+                    method:"Signed Darcy face flow divided by face area, including at the pressure boundaries. Divide by porosity for pore speed.".into(),
+                    inputs:vec![input("pressure",None,"pressure gradient")],
+                    parameters:Vec::new(),level:None,
+                },
+            };
+        }
+        if geometry == Geometry::Avascular {
+            return ImageInfo {
+                long_name: format!("Extracellular fluid velocity along {axis}"),
+                units: "um/s".into(),
+                kind: ImageKind::Property,
+                description: format!("Fluid velocity along +{axis} in stationary tissue."),
+                derivation: Derivation {
+                    method: "Zero by construction in the avascular diffusion model.".into(),
+                    inputs: Vec::new(),
+                    parameters: Vec::new(),
+                    level: None,
+                },
+            };
+        }
         let of = phase_name(phase);
         let pressure = pressure_of(phase);
         ImageInfo {
@@ -836,21 +994,37 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
         }
     };
     let rtol = run.perfusion_rtol;
-    let unknowns = if beads {
-        "the voxels"
-    } else {
-        "the voxels and the nodes"
+    let unknowns = match geometry {
+        Geometry::Trees => "the voxels and the nodes",
+        Geometry::Beads | Geometry::Lobules | Geometry::Avascular => "the voxels",
     };
-    let carried = if beads {
-        "held at the pressures of the beads at the terminals of A, P and V (bead_tag)".to_string()
-    } else {
-        format!(
+    let carried = match geometry {
+        Geometry::Avascular => String::new(),
+        Geometry::Beads => {
+            "held at the pressures of the beads at the terminals of A, P and V (the image tags/)"
+                .to_string()
+        }
+        Geometry::Lobules => {
+            "held at the pressures of the portal and the central veins (the image tags/), \
+             each face from a free voxel to a vein's wall of the conductance \
+             over the distance from the voxel's centre to the wall"
+                .to_string()
+        }
+        Geometry::Trees => format!(
             "joined to the Poiseuille flow along the vessel pieces of the trees {} through the \
              wells of their terminals, the roots' pressures its boundaries",
             tree_list(&run.blood_trees)
-        )
+        ),
     };
     let info = match name {
+        "pressure" if geometry==Geometry::Avascular => ImageInfo {
+            long_name:"Interstitial pressure".into(), units:"Pa".into(),kind:ImageKind::Property,
+            description:"Steady fluid pressure at voxel centres.".into(),
+            derivation:Derivation {
+                method:"Exact linear Darcy pressure between two opposite faces of a homogeneous box with four impermeable side walls.".into(),
+                inputs:Vec::new(),parameters:blood_parameters(perfusion.ok_or_else(||refused("no perfusion"))?,&[]),level:None,
+            },
+        },
         "pressure" => ImageInfo {
             long_name: "Pressure of the blood".into(),
             units: "Pa".into(),
@@ -872,7 +1046,10 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
                     None,
                     "the share of each voxel the blood flows through",
                 )],
-                parameters: blood_parameters(perfusion, &run.blood_roots),
+                parameters: blood_parameters(
+                    perfusion.ok_or_else(|| refused("no perfusion"))?,
+                    &run.blood_roots,
+                ),
                 level: None,
             },
         },
@@ -909,34 +1086,53 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
         }
         "lumen_fraction" => fraction(
             "Lumen fraction",
-            if beads {
-                "The share of each voxel the lumen of the vessels fills: none, the beads mode \
-                 carves no lumen."
-                    .into()
-            } else {
-                "The share of each voxel the lumen of the vessels fills: those of every tree of \
-                 the vessel set, the blood's of A, P and V and, where the set has it, the bile \
-                 ducts of B."
-                    .into()
-            },
+            match geometry {
+                Geometry::Avascular => "The vessel lumen fraction is zero throughout the tissue.",
+                Geometry::Beads => {
+                    "The share of each voxel the lumen of the vessels fills: \
+                     none, the beads mode carves no lumen."
+                }
+                Geometry::Trees => {
+                    "The share of each voxel the lumen of the vessels fills: \
+                     those of every tree of the vessel set, the blood's of A, P \
+                     and V and, where the set has it, the bile ducts of B."
+                }
+                Geometry::Lobules => {
+                    "The share of each voxel the lumen of a vein fills within \
+                     the lobules' outer border (in 3D at or below the slab's \
+                     height), 0 beyond it (outside the lobules, also where a \
+                     corner's vein reaches past the border)."
+                }
+            }
+            .into(),
         ),
         "tissue_fraction" => fraction(
             "Tissue fraction",
-            "The share of each voxel the tissue fills, 1 less its lumen fraction.".into(),
+            match geometry {
+                Geometry::Lobules => {
+                    "The share of each voxel the tissue fills. With its lumen fraction, a \
+                     vein's within the lobules' outer border, it makes the voxel's share \
+                     within the lobules; the rest lies beyond the border (outside the \
+                     lobules) or above the slab."
+                }
+                _ => "The share of each voxel the tissue fills, 1 less its lumen fraction.",
+            }
+            .into(),
         ),
-        "bead_tag" => ImageInfo {
-            long_name: "Bead".into(),
+        "zonation" if geometry == Geometry::Lobules => ImageInfo {
+            long_name: "Zonation".into(),
             units: String::new(),
             kind: ImageKind::Property,
-            description: "The bead each voxel lies in, in the beads mode: 0 none, 1 arterial, 2 \
-                          portal, 3 venous. A coarse level is the plain mean of its block."
+            description: "The relative position of each voxel's centre between the walls, 0 on \
+                          the portal and 1 on the central walls, NaN in a voxel without a cell \
+                          (no tissue, or held by a vein): the value the study's tables over the \
+                          zonation map read, the cells' parameters among them. A coarse level is \
+                          the plain mean of its block."
                 .into(),
             derivation: Derivation {
-                method: "Each terminal of the trees A, P and V is a bead of the radius \
-                         max(bead_um, the lumen radius of its vessel): every voxel whose centre \
-                         lies within it holds the pressure of its tree's tag (A_terminal, \
-                         P_terminal, V_terminal), a voxel in several beads the one whose surface \
-                         is farthest from its centre (docs/methods/voxel/perfusion.md)."
+                method: "The lobules' relative position at the voxel's centre, as the finite \
+                         elements sample the zonation map at their points \
+                         (docs/methods/voxel/geometry.md)."
                     .into(),
                 inputs: Vec::new(),
                 parameters: Vec::new(),
@@ -946,4 +1142,85 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
         _ => return Err(refused("no property of a run's store is named so")),
     };
     Ok(info)
+}
+
+/// The description of the image `domain/` of a run: the voxels its field covers, a voxel of
+/// tissue held by no bead or vein, where every field of the blood holds a value.
+pub fn domain_info() -> ImageInfo {
+    ImageInfo {
+        long_name: "Domain".into(),
+        units: String::new(),
+        kind: ImageKind::Domain,
+        description: "The voxels the run's field covers: 1 in a voxel of tissue held by no bead \
+                      or vein, where the fields of the blood hold a value, 0 elsewhere. A \
+                      coarse voxel is 1 where a voxel of its block is, as a coarse field's mean \
+                      holds a value where a voxel of its block does."
+            .into(),
+        derivation: Derivation {
+            method: "A voxel is in the domain where its tissue fraction is above 0 and no bead \
+                     or vein holds it (docs/methods/voxel/store.md, \"Domain\")."
+                .into(),
+            inputs: Vec::new(),
+            parameters: Vec::new(),
+            level: None,
+        },
+    }
+}
+
+/// The description of the image `tags/` of a run of the geometry of `run` whose tags are `tags`
+/// (the root's `tags`, bit `k` the tag `tags[k]`): the beads' (`A_terminal`, `P_terminal`,
+/// `V_terminal`), or a lobule's portal walls, central walls and outer cut (the scene's
+/// `corner.tag`, `centre.tag` and `outer_tag`).
+///
+/// Errors: [`VoxelError::Store`] for the trees and an avascular box, whose runs have no tags.
+pub fn tags_info(run: &RunContext, tags: &[String]) -> Result<ImageInfo, VoxelError> {
+    let named = tags.join(", ");
+    let (long_name, what, method) = match run.geometry {
+        Geometry::Trees | Geometry::Avascular => {
+            return Err(VoxelError::Store(format!(
+                "the image tags has no description: a run of the trees or of an avascular box \
+                 has no tags, given [{named}]"
+            )));
+        }
+        Geometry::Beads => (
+            "Beads",
+            format!(
+                "The bead each voxel lies in, a bit per tag of the root's attribute tags \
+                 ({named}): bit 0 an arterial, bit 1 a portal, bit 2 a venous bead."
+            ),
+            "Each terminal of the trees A, P and V is a bead of the radius max(bead_um, the \
+             lumen radius of its vessel): every voxel whose centre lies within it holds the \
+             pressure of its tree's tag and carries its bit, a voxel in several beads the bit of \
+             the one whose surface is farthest from its centre \
+             (docs/methods/voxel/perfusion.md).",
+        ),
+        Geometry::Lobules => (
+            "Walls and outer cut",
+            format!(
+                "The vein each voxel's centre lies in and the lobules' outer cut, a bit per tag \
+                 of the root's attribute tags ({named}): bit 0 a portal vein, bit 1 a central \
+                 vein (a held voxel, which keeps its wall's pressure and its inflow's \
+                 concentration), bit 2 a voxel with tissue and no vein on the outer cut, where \
+                 the tissue of the lobules is cut off."
+            ),
+            "A voxel is held where the signed distance from its centre to the nearest vessel \
+             wall of the lobules is below 0, by the kind of that vessel; in 3D the centre's \
+             height taken within the slab. A free voxel (some tissue, held by no vein) is on \
+             the outer cut where a face of it borders a voxel of no tissue held by no vein or \
+             the grid's side, along x and y and in 3D along z too \
+             (docs/methods/voxel/geometry.md).",
+        ),
+    };
+    Ok(ImageInfo {
+        long_name: long_name.into(),
+        units: String::new(),
+        kind: ImageKind::Tags,
+        description: format!("{what} A coarse voxel is the OR of its block's bits."),
+        derivation: Derivation {
+            method: method.into(),
+            inputs: Vec::new(),
+            parameters: Vec::new(),
+            level: None,
+        },
+    })
 }

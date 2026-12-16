@@ -8,9 +8,11 @@ import {
   isoLevel,
   levelFor,
   wantedForIso,
+  wantedForSample,
   wantedForSlice,
   wantedForVolume,
 } from '../voxel/bricks/want'
+import type { Box3 } from '../src/slice/plane'
 import type { VoxelMeta } from '../voxel/store/meta'
 
 /** A grid of 256 x 192 x 128 voxels of 1 um, a field of 4 levels over 3 times. */
@@ -32,6 +34,7 @@ function meta(written: (level: number, t: number) => boolean = () => true): Voxe
     fields: [{ name: 'c', kind: 'field', levels }],
     properties: [],
     mriLevel: null,
+    vessels: false,
   }
 }
 
@@ -100,6 +103,36 @@ describe('wanted bricks', () => {
     const levels = keys.map((k) => k.level)
     expect(levels).toEqual([...levels].sort((a, b) => b - a))
   })
+  test('a_cutaway_wants_only_the_bricks_on_its_box_s_surface', () => {
+    // the grid of 4 x 3 x 2 bricks of 64 um at level 0, seen close enough that every brick refines
+    // to level 0
+    const eye: [number, number, number] = [128, 96, 2000]
+    const level0 = (surfaceOf?: Box3) =>
+      wantedForVolume(
+        { eye, heightPx: 1e5, ...(surfaceOf ? { surfaceOf } : {}) },
+        meta(),
+        'c',
+        0,
+        1000,
+      )
+        .filter((k) => k.level === 0)
+        .map((k) => `${String(k.x)},${String(k.y)},${String(k.z)}`)
+        .sort()
+    // a volume: the whole grid
+    expect(level0()).toHaveLength(24)
+    // cut at z = 40, the side below kept: the lower layer alone
+    const below = level0({ min: [0, 0, 0], max: [256, 192, 40] })
+    expect(below).toHaveLength(12)
+    expect(below.every((k) => k.endsWith(',0'))).toBe(true)
+    // cut at z = 64, on the layers' border: the upper layer too, which holds the voxels sampled
+    // at the cut
+    expect(level0({ min: [0, 0, 0], max: [256, 192, 64] })).toHaveLength(24)
+    // a box within the grid but along z: the bricks wholly inside it (x 64 to 192, y 64 to 128)
+    // hold none of its faces
+    const inner = level0({ min: [10, 10, -10], max: [250, 186, 138] })
+    expect(inner).toHaveLength(20)
+    for (const k of ['1,1,0', '2,1,0', '1,1,1', '2,1,1']) expect(inner).not.toContain(k)
+  })
 })
 
 describe('iso bricks', () => {
@@ -129,6 +162,40 @@ describe('iso bricks', () => {
       [0, 1, 0],
       [1, 1, 0],
     ])
+  })
+})
+
+describe('sample bricks', () => {
+  /** `meta()` with a property `p` of two levels, its coarsest one brick of 64^3 voxels. */
+  function withProperty(): VoxelMeta {
+    const m = meta()
+    const levels = [0, 1].map((level) => ({
+      level,
+      shape: [64 * (2 - level), 64 * (2 - level), 64 * (2 - level)],
+      scaleUm: 2 ** level,
+      ranges: [[0, 1] as [number, number]],
+    }))
+    return { ...m, properties: [{ name: 'p', kind: 'property', levels }] }
+  }
+
+  test('a_sample_still_to_come_wants_the_coarsest_level_whole_at_its_time', () => {
+    // the field's coarsest level, 32 x 24 x 16 voxels: one brick, at the sample's time
+    expect(wantedForSample(meta(), 'c', 2)).toEqual([
+      { store: 0, image: 'c', level: 3, time: 2, x: 0, y: 0, z: 0 },
+    ])
+    // not written at that time: nothing
+    const gap = meta((level, t) => !(level === 3 && t === 2))
+    expect(wantedForSample(gap, 'c', 2)).toEqual([])
+    // a property's bricks are of time 0, whatever the sample's time
+    expect(wantedForSample(withProperty(), 'p', 2)).toEqual([
+      { store: 0, image: 'p', level: 1, time: 0, x: 0, y: 0, z: 0 },
+    ])
+  })
+
+  test('no_sample_to_come_wants_nothing_of_a_field_or_a_property', () => {
+    expect(wantedForSample(meta(), 'c', undefined)).toEqual([])
+    expect(wantedForSample(withProperty(), 'p', undefined)).toEqual([])
+    expect(wantedForSample(meta(), 'none', 0)).toEqual([])
   })
 })
 

@@ -1,31 +1,32 @@
 //! A voxel run end to end on a CUDA device in single precision ([`voxel::run::run`]): the same
-//! store bit for bit and the same numbers on every run of the same build, the balance of its
-//! totals closed to 1e-6 by their double sums, no concentration below 0, the step of `time.dt` as
-//! on the CPU and one above a field's diffusion bound refused, and a run the device's free memory
-//! cannot hold refused before the perfusion; and the output's levels, made on the device and
-//! copied to the host while it steps on, the bits of the host's. With cells, a run in double
-//! gives the totals of the CPU's run to 1e-10, its balance closes in double and in single, and
-//! the cells take at most [`CELLS_BYTES_PER_VOXEL_MAX`] bytes of the device per voxel; so with the
-//! SPT model's two fields in one law and with a field linked in no law. With the
-//! bile phase, a run in double gives the totals of the CPU's run to 1e-10, and the device memory
-//! it adds is the buffers the engine counts.
+//! store bit for bit and the same numbers on every run of the same build, the balance of its totals
+//! closed to 1e-6 by their double sums, no concentration below 0, the step of `time.dt` as on the
+//! CPU, and a run the device's free memory cannot hold refused before the perfusion; and the
+//! output's levels, made on the device and copied to the host while it steps on, the bits of the
+//! host's. With cells, a run in double gives the totals of the CPU's run to 1e-10, its balance
+//! closes in double and in single, and the cells take at most their model's budget of bytes of the
+//! device per voxel ([`cells_bytes_per_voxel_max`]); so with the SPT model's two fields in one law
+//! and with a field linked in no law. With the bile phase, a run in double gives the totals of the
+//! CPU's run to 1e-10, and the device memory it adds is the buffers the engine counts.
 //!
 //! Each test needs a CUDA device: without one it prints `SKIP: no CUDA device` and passes, and
-//! fails where `SLIDESIM_REQUIRE_CUDA=1` ([`voxel::testing::cuda_or_skip`]).
+//! fails where `VOXSTRATA_REQUIRE_CUDA=1` ([`voxel::testing::cuda_or_skip`]).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLockWriteGuard};
 
-use contracts::{Precision, Study, VoxelPhases, VoxelSummary, VoxelWellLinks, voxel_field};
+use contracts::{
+    PERFUSION_RTOL, Precision, Study, VoxelPhases, VoxelSummary, VoxelWellLinks, voxel_field,
+};
 use cudarc::driver::CudaContext;
 use serde_json::{Value, json};
 use voxel::cells::CellModel;
 use voxel::cuda::memory::{
-    BYTES_PER_VOXEL_MAX, CELLS_BYTES_PER_VOXEL_MAX, FlowCounts, POOL_CHUNK, PhaseNeed, cells_bytes,
-    early_need, ensure_run_fits, flows_buffers, observe_buffers, observe_bytes, output_buffers,
-    solve_bytes, transport_buffers,
+    BYTES_PER_VOXEL_MAX, Diffusing, FieldNeed, FlowCounts, GRANULE, POOL_CHUNK, PhaseNeed,
+    cells_bytes, cells_bytes_per_voxel_max, early_need, ensure_run_fits, flows_buffers,
+    observe_buffers, observe_bytes, output_buffers, solve_bytes, transport_buffers,
 };
 use voxel::observe::Observation;
 use voxel::run::{
@@ -34,7 +35,8 @@ use voxel::run::{
 };
 use voxel::store::{RESULT_STORE, multiscale};
 use voxel::testing::{self, cuda_or_skip, device_pyramid};
-use voxel::transport::{DeviceFlows, PlanSizes, Transport};
+use voxel::transport::batch::Lanes;
+use voxel::transport::{DeviceFlows, PlanSizes, Transport, diffusing_of};
 use voxel::{PerfusionProblem, VoxelError, perfusion};
 use zarrs::array::Array;
 use zarrs::filesystem::FilesystemStore;
@@ -98,8 +100,8 @@ fn numbers(out: &Path) -> Value {
     let text = std::fs::read_to_string(out.join(SUMMARY_FILE)).unwrap();
     let mut summary: Value = serde_json::from_str(&text).unwrap();
     summary.as_object_mut().unwrap().remove("phases");
-    for transport in summary["transport"].as_array_mut().unwrap() {
-        transport.as_object_mut().unwrap().remove("timings");
+    for batch in summary["transport_batches"].as_array_mut().unwrap() {
+        batch.as_object_mut().unwrap().remove("timings");
     }
     summary
 }
@@ -115,10 +117,12 @@ fn a_single_precision_run_is_the_same_on_every_run() {
         for out in &outs {
             let summary = run(&study, out, &RunOptions::new(DeviceChoice::Cuda, Some(1))).unwrap();
             assert_eq!(summary.device.precision, contracts::Precision::Single);
-            for transport in &summary.transport {
+            for batch in &summary.transport_batches {
                 // The trees' well links from their compact table, which the card has room for.
                 let table = (mode == "trees").then_some(VoxelWellLinks::Table);
-                assert_eq!(transport.well_links, table, "{mode}: the well links");
+                assert_eq!(batch.well_links, table, "{mode}: the well links");
+            }
+            for transport in &summary.transport {
                 assert!(
                     transport.residual <= 1e-6,
                     "{mode}: balance residual {:e}",
@@ -141,7 +145,7 @@ fn a_single_precision_run_is_the_same_on_every_run() {
         let root = std::fs::read(outs[0].join(RESULT_STORE).join("zarr.json")).unwrap();
         let root: Value = serde_json::from_slice(&root).unwrap();
         let record: contracts::Provenance =
-            serde_json::from_value(root["attributes"]["slidesim"]["provenance"].clone()).unwrap();
+            serde_json::from_value(root["attributes"]["voxstrata"]["provenance"].clone()).unwrap();
         let devices = &record.infrastructure.devices;
         assert_eq!(devices.len(), 1, "{mode}: {devices:?}");
         assert_eq!(devices[0].name, dev.name(), "{mode}");
@@ -211,7 +215,9 @@ fn a_run_short_of_room_for_the_table_walks_the_bins() {
             .as_ref()
             .is_none_or(|v| v.regions.is_empty() && v.mri.is_none())
     );
-    let need = |table| early_need(&sizes, 1, None, None, Precision::Single, table);
+    let field = &study_spec.fields[0];
+    let diffusing = diffusing_of(field, spec.voxel_um, sizes.dims, study_spec.time.dt);
+    let need = |table| early_need(&sizes, &[diffusing], None, None, Precision::Single, table);
     let (table, bins) = (need(true), need(false));
     eprintln!(
         "{:.2} links per voxel: the table {table} bytes, the bins {bins}",
@@ -229,10 +235,13 @@ fn a_run_short_of_room_for_the_table_walks_the_bins() {
     });
     let [on_the_card, short] = summaries;
     assert_eq!(
-        on_the_card.transport[0].well_links,
+        on_the_card.transport_batches[0].well_links,
         Some(VoxelWellLinks::Table)
     );
-    assert_eq!(short.transport[0].well_links, Some(VoxelWellLinks::Bins));
+    assert_eq!(
+        short.transport_batches[0].well_links,
+        Some(VoxelWellLinks::Bins)
+    );
     // The perfusion's solve chooses by the same rule on its own, smaller, need: the table on the
     // whole card; either way under the cap, named in the summary.
     assert_eq!(
@@ -248,16 +257,17 @@ fn a_run_short_of_room_for_the_table_walks_the_bins() {
         ["table", "bins"].map(|name| store_files(&dir.join(name).join(RESULT_STORE)));
     assert_eq!(first, second, "the stores");
     let mut bins_numbers = numbers(&dir.join("bins"));
-    bins_numbers["transport"][0]["well_links"] = Value::from("table");
+    bins_numbers["transport_batches"][0]["well_links"] = Value::from("table");
     bins_numbers["perfusion"]["well_links"] = Value::from("table");
     assert_eq!(numbers(&dir.join("table")), bins_numbers, "the numbers");
 }
 
-/// A run on a CUDA device steps with the study's `time.dt` as the CPU does: the same step, steps,
-/// diffusion bound and sweep depth, the Courant number to 1e-6; a step above a field's diffusion
-/// bound is refused on the device as on the CPU, before the perfusion (no store).
+/// A run on a CUDA device steps with the study's `time.dt` as the CPU does: the same step, steps
+/// and sweep depth, the Courant number to 1e-6; and its summary reports the implicit diffusion as
+/// the CPU's does, by Jacobi at the same diffusion number to 1e-6 in single, and in double the
+/// CPU's diffusion bit for bit (its diffusion number, preconditioner and iterations).
 #[test]
-fn a_cuda_run_steps_with_time_dt_as_the_cpu_and_refuses_a_step_above_the_bound() {
+fn a_cuda_run_steps_with_time_dt_as_the_cpu() {
     let Some(_dev) = cuda_or_skip() else { return };
     let _shared = voxel::testing::device_shared();
     let dir = scratch("time-dt");
@@ -275,20 +285,17 @@ fn a_cuda_run_steps_with_time_dt_as_the_cpu_and_refuses_a_step_above_the_bound()
     )
     .unwrap();
     let (g, c) = (&on_cuda.transport[0], &on_cpu.transport[0]);
-    let bound = g.bound_dt.expect("set 10 diffuses");
+    let (gb, cb) = (&on_cuda.transport_batches[0], &on_cpu.transport_batches[0]);
     eprintln!(
-        "{} steps of {} s, bound {bound:.4e} s, depth {}, Courant number {:.4e}",
-        g.steps, g.dt, g.depth, g.courant
+        "{} steps of {} s, depth {}, Courant number {:.4e}",
+        gb.steps, gb.dt, gb.depth, g.courant
     );
     let value: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(g.dt, value["time"]["dt"].as_f64().unwrap());
-    assert_eq!(
-        (g.dt, g.steps, g.bound_dt, g.depth),
-        (c.dt, c.steps, c.bound_dt, c.depth)
-    );
+    assert_eq!(gb.dt, value["time"]["dt"].as_f64().unwrap());
+    assert_eq!((gb.dt, gb.steps, gb.depth), (cb.dt, cb.steps, cb.depth));
     // The well links named on the device alone, the sweep's and the perfusion's solve's.
     let table = Some(VoxelWellLinks::Table);
-    assert_eq!((g.well_links, c.well_links), (table, None));
+    assert_eq!((gb.well_links, cb.well_links), (table, None));
     assert_eq!(
         (on_cuda.perfusion.well_links, on_cpu.perfusion.well_links),
         (table, None)
@@ -302,20 +309,41 @@ fn a_cuda_run_steps_with_time_dt_as_the_cpu_and_refuses_a_step_above_the_bound()
         c.courant
     );
     assert!(g.residual <= 1e-6, "{:e}", g.residual);
-
-    let mut long = value.clone();
-    long["time"]["dt"] = Value::from(1.01 * bound);
-    let long_path = dir.join("long.study.json");
-    std::fs::write(&long_path, long.to_string()).unwrap();
-    let out = dir.join("long");
-    let error = run(
-        &long_path,
-        &out,
+    let (gd, cd) = (g.diffusion.unwrap(), c.diffusion.unwrap());
+    eprintln!("the diffusion on the device {gd:?}, on the CPU {cd:?}");
+    assert_eq!(gd.preconditioner, contracts::VoxelPreconditioner::Jacobi);
+    assert_eq!(gd.preconditioner, cd.preconditioner);
+    assert!(
+        (gd.kappa / cd.kappa - 1.0).abs() <= 1e-6,
+        "{gd:?} against {cd:?}"
+    );
+    assert!(gd.iterations_max >= 1, "{gd:?}");
+    // In double the device's diffusion is the CPU's, each run solving its own perfusion.
+    let double = dir.join("double");
+    std::fs::create_dir_all(&double).unwrap();
+    let path = studies::shipped_study(&double, "trees", 1000.0, |study| {
+        study["time"]["end"] = Value::from(20.0);
+        study["time"]["outputs"] = json!([0.0, 10.0, 20.0]);
+        study["voxel"]["precision"] = json!("double");
+    });
+    let on_cuda = run(
+        &path,
+        &double.join("cuda"),
         &RunOptions::new(DeviceChoice::Cuda, Some(1)),
     )
-    .unwrap_err();
-    assert!(matches!(error, VoxelError::Step { .. }), "{error}");
-    assert!(!out.join(RESULT_STORE).exists(), "the run wrote a store");
+    .unwrap();
+    let on_cpu = run(
+        &path,
+        &double.join("cpu"),
+        &RunOptions::new(DeviceChoice::Cpu, Some(1)),
+    )
+    .unwrap();
+    assert_eq!(on_cuda.device.precision, Precision::Double);
+    let (gd, cd) = (
+        on_cuda.transport[0].diffusion,
+        on_cpu.transport[0].diffusion,
+    );
+    assert!(gd.is_some() && gd == cd, "{gd:?} against {cd:?}");
 }
 
 /// The lines the run logs at the info level and above, its progress on stderr in the CLI.
@@ -517,13 +545,13 @@ fn the_device_pyramid_equals_the_host_pyramid_bit_for_bit() {
                 &problem, &flow, &field, &options, DEFAULT_DT, &dev, precision,
             );
             transport.advance(40.0 * DEFAULT_DT).unwrap();
-            let values = transport.tissue().unwrap();
+            let values = transport.tissue(0).unwrap();
             assert!(
                 values.iter().any(|&v| v > 0.0),
                 "{mode} {precision:?}: the field moved"
             );
             for first in [0, 1, 2] {
-                let device = transport.field_levels(first).unwrap();
+                let device = transport.field_levels(0, first).unwrap();
                 assert_eq!(device.first(), first);
                 let device = device.wait().unwrap();
                 let host = host_levels(&dims, &values, &weights, first);
@@ -561,20 +589,15 @@ fn a_cuda_run_writes_what_its_fields_read() {
         let (problem, flows) = on_one_thread(|| {
             let problem = PerfusionProblem::assemble(&spec, &perfusion_spec, &raw).unwrap();
             let (_, on_device) =
-                perfusion::solve_on_device(&problem, &dev, Precision::Single, 1e-10).unwrap();
+                perfusion::solve_on_device(&problem, &dev, Precision::Single, PERFUSION_RTOL)
+                    .unwrap();
             let flows =
                 DeviceFlows::build(&problem, on_device, &dev, VoxelWellLinks::Table).unwrap();
             (problem, flows)
         });
-        let mut transport = Transport::on_device(
-            &flows,
-            &problem,
-            field,
-            &options,
-            study.time.dt,
-            Precision::Single,
-        )
-        .unwrap();
+        let lanes = Lanes::of(&problem, &[field], &options, study.time.dt).unwrap();
+        let mut transport =
+            Transport::on_device(&flows, &problem, lanes, Precision::Single).unwrap();
         let dims = contracts::level_dims(problem.grid.dims);
         let porosity = voxel_field(field, None).unwrap().porosity;
         let weights: Vec<f32> = (problem.fractions.tissue_values().iter())
@@ -591,7 +614,7 @@ fn a_cuda_run_writes_what_its_fields_read() {
         let lumen = (mode == "trees").then(|| retrieve("/vessels/ged"));
         for (i, &t) in study.time.outputs.iter().enumerate() {
             transport.advance(t).unwrap();
-            let values = transport.tissue().unwrap();
+            let values = transport.tissue(0).unwrap();
             let read = host_levels(&dims, &values, &weights, 0);
             for (k, level) in read.iter().enumerate() {
                 let at = &stored[k][i * level.len()..(i + 1) * level.len()];
@@ -602,7 +625,7 @@ fn a_cuda_run_writes_what_its_fields_read() {
                 );
             }
             if let Some(lumen) = &lumen {
-                let nodes = transport.nodes().unwrap();
+                let nodes = transport.nodes(0).unwrap();
                 assert!(!nodes.is_empty());
                 let at = &lumen[i * nodes.len()..(i + 1) * nodes.len()];
                 assert_eq!(
@@ -658,20 +681,14 @@ fn the_output_stays_within_64_bytes_per_voxel_with_the_sweep() {
         };
         let output: u64 = output_buffers(&sizes).iter().sum();
         dev.reset_peak_bytes();
-        let mut transport = Transport::on_device(
-            &flows,
-            &problem,
-            &field,
-            &options,
-            DEFAULT_DT,
-            Precision::Single,
-        )
-        .unwrap();
+        let lanes = Lanes::of(&problem, &[&field], &options, DEFAULT_DT).unwrap();
+        let mut transport =
+            Transport::on_device(&flows, &problem, lanes, Precision::Single).unwrap();
         let mut pending = None;
         for k in 1..=10 {
             transport.advance(k as f64 * DEFAULT_DT).unwrap();
             if k == 5 {
-                pending = Some(transport.field_levels(0).unwrap());
+                pending = Some(transport.field_levels(0, 0).unwrap());
             }
         }
         let levels = pool.install(|| pending.unwrap().wait()).unwrap();
@@ -688,10 +705,12 @@ fn the_output_stays_within_64_bytes_per_voxel_with_the_sweep() {
             peak as f64 / voxels,
             output as f64 / voxels,
         );
+        // Three steps of the free memory below the limit (a GRANULE each, 0.084 bytes per voxel
+        // here): a driver's page more, or a few more nodes of the graph, fails no run.
         assert!(
-            peak as f64 / voxels <= BYTES_PER_VOXEL_MAX as f64,
+            peak + 3 * GRANULE <= BYTES_PER_VOXEL_MAX * problem.grid.len() as u64,
             "source {sourced}: {:.2} bytes per voxel at the peak, the engine's buffers {:.2} and \
-             the driver's graph {:.2}",
+             the driver's graph {:.2}, less than three steps of the free memory below the limit",
             peak as f64 / voxels,
             (peak - graph) as f64 / voxels,
             graph as f64 / voxels
@@ -1085,6 +1104,68 @@ fn a_cuda_spt_run_equals_the_cpu_run_in_double_and_closes_its_balance_in_single(
 }
 
 #[test]
+fn a_2d_lobule_runs_on_cuda_as_on_the_cpu() {
+    // The SPT study of the 2D lobule mapped to the voxel engine at 10 um (`--voxel-um 10`) over
+    // 600 s, its cells taking `position` and `protein_ext` at their voxel's zonation. In double
+    // (the mapping's choice for the study's cells.rtol 1e-6) every total on the device within
+    // 1e-10 of the CPU run's, each run solving its own perfusion to CELLS_PERFUSION_RTOL, with the
+    // same split steps and step attempts. The fields' bits are the CPU's on the same flows (the
+    // device plan's lobule test); here each run has its own perfusion and the device's libm
+    // differs from the host's in the cells. In single (cells.rtol 1e-4, the mapping's choice
+    // then) the law of S and P closes to the rounding of its double sums at every curve time.
+    let Some(_dev) = cuda_or_skip() else { return };
+    let _shared = voxel::testing::device_shared();
+    let dir = scratch("lobule-spt");
+    let study = |rtol: f64| {
+        common::lobule::lobule_study(&dir, "spt_batched.study.json", |study| {
+            study["time"]["end"] = Value::from(600.0);
+            study["time"]["outputs"] = json!([0.0, 300.0, 600.0]);
+            study["cells"]["rtol"] = Value::from(rtol);
+        })
+    };
+    let mapped = |on: DeviceChoice| RunOptions {
+        voxel_um: Some(10.0),
+        ..RunOptions::new(on, Some(THREADS))
+    };
+    let double = study(1e-6);
+    let runs = [("cuda", DeviceChoice::Cuda), ("cpu", DeviceChoice::Cpu)].map(|(name, on)| {
+        let out = dir.join(name);
+        let summary =
+            run_with_perfusion_rtol(&double, &out, &mapped(on), CELLS_PERFUSION_RTOL).unwrap();
+        (summary, totals(&out))
+    });
+    let [(gpu, on_gpu), (cpu, on_cpu)] = &runs;
+    assert_eq!(gpu.device.precision, Precision::Double);
+    assert_eq!(gpu.perfusion.iterations, cpu.perfusion.iterations);
+    let (g, c) = (gpu.cells.as_ref().unwrap(), cpu.cells.as_ref().unwrap());
+    assert_eq!(
+        (g.split_steps, g.steps_accepted, g.steps_rejected),
+        (c.split_steps, c.steps_accepted, c.steps_rejected),
+        "the split steps and the step attempts accepted and rejected"
+    );
+    assert!(
+        on_cpu.contains_key("S.inflow.portal_wall")
+            && on_cpu.contains_key("P.outflow.central_wall")
+    );
+    let worst = worst_total(on_gpu, on_cpu);
+    eprintln!(
+        "the lobule in double: the largest relative difference of a total {:.3e} ({})",
+        worst.0, worst.1
+    );
+    assert!(worst.0 <= 1e-10, "{worst:?}");
+    let single = study(1e-4);
+    let out = dir.join("single");
+    let summary = run(&single, &out, &mapped(DeviceChoice::Cuda)).unwrap();
+    assert_eq!(summary.device.precision, Precision::Single);
+    let totals = totals(&out);
+    let worst = (totals["S.residual"].iter()).fold(0.0f64, |m, r| m.max(r.abs()));
+    let made = *totals["P.outflow.central_wall"].last().unwrap();
+    eprintln!("the lobule in single: the worst balance residual {worst:.3e}; P out {made:.6e}");
+    assert!(worst <= 1e-12, "{worst:e}");
+    assert!(made > 0.0, "no P left at the central walls");
+}
+
+#[test]
 fn a_cuda_spt_run_in_the_trees_mode_builds_one_flows_per_phase_for_its_two_fields() {
     // Set 10 trees at 1000 um with the SPT model's two fields of the blood, S and P, on the device
     // in single over 60 s: the run builds one flows for the phase, which both fields' transports
@@ -1343,7 +1424,8 @@ fn bytes_of_a_run(case: &BytesCase, with_cells: bool) -> (u64, VoxelSummary, Pat
 fn the_cells_and_the_observation_take_at_most_30_bytes_per_voxel() {
     // Per case, single precision: the device's peak from the transports' build to the end of
     // their steps of a run with the cells and the observation less that of the run without them,
-    // over the voxels, is at most CELLS_BYTES_PER_VOXEL_MAX. The engine's count of their buffers
+    // over the voxels, is at most the model's budget (`cells_bytes_per_voxel_max`,
+    // CELLS_BYTES_PER_VOXEL_MAX for the gadoxetate model's). The engine's count of their buffers
     // (`cells_bytes` and the observation's buffers, `observe_buffers`, from the sizes of the
     // problem) is at or above what they added and within 2 % of it; their estimate of the run's
     // check (`cells_bytes` and `observe_bytes`) at or above that count, with what the driver
@@ -1403,7 +1485,7 @@ fn the_cells_and_the_observation_take_at_most_30_bytes_per_voxel() {
             observed as f64 / voxels as f64
         );
         assert!(
-            per_voxel <= CELLS_BYTES_PER_VOXEL_MAX as f64,
+            per_voxel <= cells_bytes_per_voxel_max(&model) as f64,
             "{}: {per_voxel} bytes per voxel",
             case.name
         );
@@ -1445,6 +1527,17 @@ fn peaks_of_a_bile_run(precision: Precision, with_bile: bool) -> (u64, u64) {
     peaks()
 }
 
+/// The diffusion of the bile run's fields at 400 um and a step of 1 s: Jacobi's.
+const JACOBI: Diffusing = Diffusing::Jacobi;
+
+/// A field `id` of the bile run as its early check counts it, diffusing by Jacobi ([`JACOBI`]).
+fn field(id: &str) -> FieldNeed<'_> {
+    FieldNeed {
+        id,
+        diffusing: JACOBI,
+    }
+}
+
 #[test]
 fn the_bile_phase_counts_what_it_adds() {
     // Set 10 trees at 400 um with the blood's field over 5 s, in single and in double precision,
@@ -1476,7 +1569,7 @@ fn the_bile_phase_counts_what_it_adds() {
         // compact table, as a run of this grid chooses on an idle card (`ensure_run_fits`).
         let counts = common::bile::on_threads(THREADS, || {
             let (_, on_device) =
-                perfusion::solve_on_device(&phases.bile, &dev, precision, 1e-10).unwrap();
+                perfusion::solve_on_device(&phases.bile, &dev, precision, PERFUSION_RTOL).unwrap();
             DeviceFlows::build(&phases.bile, on_device, &dev, VoxelWellLinks::Table)
                 .unwrap()
                 .counts()
@@ -1484,7 +1577,7 @@ fn the_bile_phase_counts_what_it_adds() {
         let sink = blood.voxels.div_ceil(64) * 8;
         let counted: u64 = (flows_buffers(&bile, &counts, precision).iter())
             .chain(&output_buffers(&bile))
-            .chain(&transport_buffers(&bile, &counts, precision))
+            .chain(&transport_buffers(&bile, &counts, JACOBI, precision))
             .sum::<u64>()
             + sink;
         // The run's own early check of the run with the bile: the need of its largest part, the
@@ -1495,8 +1588,8 @@ fn the_bile_phase_counts_what_it_adds() {
             fields,
         };
         let early = match ensure_run_fits(
-            &need(&phases.blood, &["ged"]),
-            Some(&need(&phases.bile, &["ged_bile"])),
+            &need(&phases.blood, &[field("ged")]),
+            Some(&need(&phases.bile, &[field("ged_bile")])),
             None,
             None,
             precision,
@@ -1545,7 +1638,7 @@ fn a_cuda_bile_run_equals_the_cpu_run_to_1e_10_in_double() {
     // absolute, each continuity on its field's balance scale, as
     // `a_cuda_run_with_cells_equals_the_cpu_run_to_1e_10_in_double` compares them). Each build
     // of a phase's flows on the device is lengthened by FLOWS_DELAY: it counts in the plan of
-    // the phase's first field and in the transport, so the phases still add up to the total.
+    // the phase's first batch and in the transport, so the phases still add up to the total.
     let Some(_dev) = cuda_or_skip() else { return };
     let alone = voxel::testing::device_alone();
     keep_lines(&alone);
@@ -1567,13 +1660,13 @@ fn a_cuda_bile_run_equals_the_cpu_run_to_1e_10_in_double() {
     .unwrap();
     let lines = LINES.lock().unwrap().clone();
     phases_add_up(&gpu.phases, "trees with bile in Double");
-    for transport in &gpu.transport {
+    for batch in &gpu.transport_batches {
         assert!(
-            transport.timings.plan >= FLOWS_DELAY.as_secs_f64(),
-            "{} of the {} phase: the plan {} s lacks its phase's build of the flows",
-            transport.field,
-            transport.phase.name(),
-            transport.timings.plan
+            batch.timings.plan >= FLOWS_DELAY.as_secs_f64(),
+            "{:?} of the {} phase: the plan {} s lacks its phase's build of the flows",
+            batch.fields,
+            batch.phase.name(),
+            batch.timings.plan
         );
     }
     let at = |mark: &str| {
@@ -1777,13 +1870,13 @@ fn a_single_bile_run_with_cells_closes_its_balance_and_follows_the_double_run() 
         )
         .unwrap();
         assert_eq!(summary.device.precision, precision);
-        for transport in &summary.transport {
+        for batch in &summary.transport_batches {
             assert_eq!(
-                transport.well_links,
+                batch.well_links,
                 Some(VoxelWellLinks::Table),
-                "{precision:?}: {} of the {} phase",
-                transport.field,
-                transport.phase.name()
+                "{precision:?}: {:?} of the {} phase",
+                batch.fields,
+                batch.phase.name()
             );
         }
         let residuals: Vec<f64> = summary.transport.iter().map(|t| t.residual).collect();
@@ -2061,4 +2154,47 @@ fn pci_numbers(id: &str) -> Option<[u32; 4]> {
     let (device, function) = rest.split_once('.')?;
     let hex = |p: &str| (!p.is_empty()).then(|| u32::from_str_radix(p, 16).ok())?;
     Some([hex(domain)?, hex(bus)?, hex(device)?, hex(function)?])
+}
+
+#[test]
+fn exclusive_tree_response_agrees_on_cpu_and_cuda() {
+    let Some(_dev) = cuda_or_skip() else { return };
+    let _shared = voxel::testing::device_shared();
+    let dir = scratch("exclusive-tree");
+    compare_exclusive_tree(&dir, studies::exclusive_tree(4));
+}
+
+#[test]
+fn exclusive_tree_profiles_agree_on_cpu_and_cuda() {
+    let Some(_dev) = cuda_or_skip() else { return };
+    let _shared = voxel::testing::device_shared();
+    let dir = scratch("exclusive-tree-pk");
+    compare_exclusive_tree(&dir, studies::exclusive_tree_profiles());
+}
+
+fn compare_exclusive_tree(dir: &Path, study: Value) {
+    let path = dir.join("study.json");
+    std::fs::write(&path, study.to_string()).unwrap();
+    let [gpu, cpu] =
+        [("cuda", DeviceChoice::Cuda), ("cpu", DeviceChoice::Cpu)].map(|(name, on)| {
+            let out = dir.join(name);
+            let options = RunOptions::new(on, Some(THREADS));
+            let summary =
+                run_with_perfusion_rtol(&path, &out, &options, CELLS_PERFUSION_RTOL).unwrap();
+            assert!(summary.transport[0].residual < 1e-10);
+            out
+        });
+    let (difference, name) = worst_total(&totals(&gpu), &totals(&cpu));
+    assert!(difference < 1e-10, "{name} relative error {difference}");
+    let read =
+        |out: &Path, i, name| std::fs::read(out.join(format!("exclusive/{i}/{name}"))).unwrap();
+    assert_ne!(read(&cpu, 0, "state.u8"), read(&cpu, 2, "state.u8"));
+    for i in 0..3 {
+        for name in ["state.u8", "cell_id.u32", "clone_id.u32", "parent_id.u32"] {
+            assert!(
+                read(&gpu, i, name) == read(&cpu, i, name),
+                "mismatched {name} at output {i}"
+            );
+        }
+    }
 }

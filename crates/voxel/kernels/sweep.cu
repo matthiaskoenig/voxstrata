@@ -12,13 +12,14 @@
 // The slots hold the cells in the plan's order, by wavefront, as the plan's build on the device
 // lays them out (crates/voxel/src/transport/device_plan.rs, kernels/plan.cu): a wavefront is a
 // range of slots, and the empty voxels have none. A slot's word tells a tissue cell (its tissue
-// fraction, the bits of a `float` above 0, with SLOT_BEADS where it has bead links, common.cuh)
+// fraction, the bits of a `float` above 0, with SLOT_HELD where it has held links, common.cuh)
 // from a node (NODE and its index, with BALL where a ball's links flow into it). A tissue cell's
 // six neighbours, in the order of its row (the faces towards -z, -y, -x, +x, +y, +z), are the slots
-// of its voxel's neighbours in the grid (`voxel_slot`, NONE where a voxel is no cell), and its bead
-// links follow from its voxel (the records of beads.cuh); a tissue face keeps its signed flow (from
-// its lower cell to its upper one) and its diffusive conductance at its lower cell's slot, an array
-// per axis, so a cell reads its faces towards -axis at its neighbours'. A tissue cell's volume
+// of its voxel's neighbours in the grid (`voxel_slot`, NONE where a voxel is no cell), and its held
+// links follow from its voxel (the records of held.cuh); a tissue face keeps its signed flow (from
+// its lower cell to its upper one) at its lower cell's slot, an array per axis, so a cell reads its
+// faces towards -axis at its neighbours'. The sweep carries no diffusion: the implicit diffusion
+// follows it on the tissue cells (diffusion.cu, after this file). A tissue cell's volume
 // source, where the flows have one, follows from its voxel's bit and its fraction (`volume_source`,
 // common.cuh). The well links are found at each use (`Arrays::walk`): a tissue cell's from their
 // compact table by slot (`Walk::link_start`), or walking the wells' balls' bins for them, the same
@@ -45,10 +46,13 @@
 // every step. No value is written by two threads, every sum runs in a fixed order and no atomic
 // adds a float (a node's tasks count their finishing with an atomic, but its sum is the same
 // whichever finishes last): a run gives the same bits on every run of the same build on the same
-// device. The engine puts reduce.cuh, wells.cuh and beads.cuh before this file.
+// device. The engine puts reduce.cuh, wells.cuh and held.cuh before this file.
 
 #ifndef WAVEFRONT_THREADS
 #error "the engine defines WAVEFRONT_THREADS, the threads of a block of a wavefront"
+#endif
+#ifndef TREE_FRONTS
+#error "the engine defines TREE_FRONTS, the trees' wavefronts of a launch of tree_wavefronts"
 #endif
 
 // Whether the values are in single precision, with a fixed-point amount per cell.
@@ -119,10 +123,9 @@ struct Arrays {
     const u32* voxel;            // per slot: a tissue cell's voxel, NONE for a node
     const u32* voxel_slot;       // per voxel: its slot, NONE where it is no cell
     u32 dims[4];                 // the grid's voxels along x, y and z, and 0
-    const u32* bead_links;       // the records of the bead links (beads.cuh), or none
+    const u32* held_links;       // the records of the held links (held.cuh), or none
     const Walk* walk;            // what the well links are found with, or none (no wells)
     const REAL* flow;            // per axis and slot: the signed flow of its face towards +axis
-    const REAL* diffusive;       // per axis and slot: the diffusive conductance of that face
     long long* amount;           // per slot in single: its amount in fixed point (see below)
     const REAL* residual;        // the continuity residual, rounded to REAL: in double per cell
                                  // in the order of the bricks (`Parts::brick_first`, then the
@@ -144,6 +147,8 @@ struct Arrays {
     double* task_sums;           // per task in double: the sums of its rows' in-flows and
                                  // terms (two doubles); none in single
     u32* ball_done;              // per node whose balls flow into it: its tasks finished, or 0
+    double* ball_in;             // per well in double with the trees apart: its ball's in-flows
+                                 // into its node (two doubles, `balls_after`); none else
     const u32* node_start;       // per node and one more: its in-flows' start
     const u32* node_split;       // per node: where its roots start among its in-flows
     const u32* node_from;        // per in-flow: the upwind slot of an edge, the boundary of a root
@@ -152,7 +157,7 @@ struct Arrays {
     const u32* bound_of;         // per boundary face: its boundary
     const REAL* bound_flow;      // per boundary face: the flow into the cell
     const REAL* bound_diffusive; // per boundary face: its diffusive conductance
-    const double* bound_hmean;   // per boundary face: the harmonic mean of a bead link's tissue
+    const double* bound_weight;  // per boundary face: its diffusive conductance over `open`
     void* inflow;                // per boundary face: the amount entered, a compensated sum
                                  // (two doubles; in single an i128 in fixed point, two words)
     void* outflow;               // per boundary face: the amount left, alike
@@ -233,39 +238,39 @@ __device__ __forceinline__ void neighbours_of(const Arrays& a, u32 v, u32 ijk[3]
     for (int k = 0; k < 6; ++k) nb[k] = inside[k] ? slot[k] : NONE;
 }
 
-// The bead links of the voxel `v` (bit k for the direction k of its row), its first into
-// `first`: none without beads.
-__device__ __forceinline__ u32 bead_mask(const Arrays& a, u32 v, u32& first) {
+// The held links of the voxel `v` (bit k for the direction k of its row), its first into
+// `first`: none without held voxels.
+__device__ __forceinline__ u32 held_mask(const Arrays& a, u32 v, u32& first) {
     first = 0;
-    return a.bead_links != nullptr ? bead_links_of(a.bead_links, v, first) : 0u;
+    return a.held_links != nullptr ? held_links_of(a.held_links, v, first) : 0u;
 }
 
-// What a tissue cell reads of its neighbours: their slots in the order of its row, and its bead
+// What a tissue cell reads of its neighbours: their slots in the order of its row, and its held
 // links' directions and first.
 struct Around {
     u32 nb[6];
-    u32 beads;
+    u32 held;
     u32 first;
 };
 
 // The neighbours of the tissue cell of the voxel `v` and the word `w` from its voxel
-// ([`neighbours_of`]; its bead links, [`bead_mask`], only where its word has SLOT_BEADS).
+// ([`neighbours_of`]; its held links, [`held_mask`], only where its word has SLOT_HELD).
 __device__ __forceinline__ Around around_of(const Arrays& a, u32 v, u32 w) {
     Around r;
     u32 ijk[3];
     neighbours_of(a, v, ijk, r.nb);
     r.first = 0;
-    r.beads = (w & SLOT_BEADS) ? bead_mask(a, v, r.first) : 0u;
+    r.held = (w & SLOT_HELD) ? held_mask(a, v, r.first) : 0u;
     return r;
 }
 
 // The staged neighbours of the wavefronts of at most `stride` cells (`wavefront`, the host's
 // `stage_stride`, the least of STAGE_CELLS and the plan's cells): per cell of such a wavefront, in
 // the order of its cells, what it reads of its neighbours (`Around`), an array of `stride` per
-// word: its six neighbours' slots, then with beads its bead links' directions and first. The launch
-// of a wavefront stages the next one's beside its own cells, so a cell reads its neighbours in the
-// round of its own word, side by side and coalesced, in place of a round of gathers through the
-// voxels' map after it.
+// word: its six neighbours' slots, then with held voxels its held links' directions and first. The
+// launch of a wavefront stages the next one's beside its own cells, so a cell reads its neighbours
+// in the round of its own word, side by side and coalesced, in place of a round of gathers through
+// the voxels' map after it.
 
 // Stages the cell in slot `s`, the `i`th of its wavefront, into `out` of `stride` cells per word
 // (nothing for a node).
@@ -275,8 +280,8 @@ __device__ __forceinline__ void stage_cell(const Arrays& a, u64 s, u32 i, u32* o
     const Around r = around_of(a, v, w);
 #pragma unroll
     for (int k = 0; k < 6; ++k) out[k * stride + i] = r.nb[k];
-    if (a.bead_links != nullptr) {
-        out[6 * stride + i] = r.beads;
+    if (a.held_links != nullptr) {
+        out[6 * stride + i] = r.held;
         out[7 * stride + i] = r.first;
     }
 }
@@ -287,10 +292,10 @@ __device__ __forceinline__ Around staged_of(const Arrays& a, const u32* in, u32 
     Around r;
 #pragma unroll
     for (int k = 0; k < 6; ++k) r.nb[k] = in[k * stride + i];
-    r.beads = 0;
+    r.held = 0;
     r.first = 0;
-    if (a.bead_links != nullptr) {
-        r.beads = in[6 * stride + i];
+    if (a.held_links != nullptr) {
+        r.held = in[6 * stride + i];
         r.first = in[7 * stride + i];
     }
     return r;
@@ -385,39 +390,57 @@ __device__ __forceinline__ void walked_row(const Arrays& a, u32 w, u32 r, const 
 }
 
 // The new value of the cell in slot `s` of the value `uc`, storage `storage`, out-flows `q_out`
-// and sums `adv` and `dif` at the step `h`, written to `next`: the CPU's `uc + h (adv + dif -
-// q_out uc) / (S + h q_out)`, 0 below 0. Without a volume source `q_out` is the sum of the
-// in-flows `q_in`.
+// and sum `adv` at the step `h`, written to `next`: the CPU's `uc + h (adv - q_out uc) / (S + h
+// q_out)`, 0 below 0. Without a volume source `q_out` is the sum of the in-flows `q_in`.
 __device__ __forceinline__ void finish(u64 s, REAL uc, double storage, double q_out, double adv,
-                                       double dif, double h, REAL* next) {
+                                       double h, REAL* next) {
     const double ucd = (double)uc;
-    double increment = h * (adv + dif - q_out * ucd);
+    double increment = h * (adv - q_out * ucd);
     const double den = storage + h * q_out;
     double value = ucd + increment / den;
     if (value < 0.0) value = 0.0;
     next[s] = (REAL)value;
 }
 
+// How a sweep's tissue cell comes by the in-flows of its well links (from their nodes), which it
+// sums first ("links first"): none (no wells, or a field not advected), walked or read from the
+// compact table by the cell itself (`walked_links`, the one chain with the trees in it), or summed
+// in the pass before the tissue's wavefronts (`LinksIn`, the trees apart).
+constexpr int IN_NONE = 0, IN_CELL = 1, IN_SUMMED = 2;
+
+// The flags of the well links of the group of LINK_GROUP slots of the slot `s` (`link_flags_of`,
+// two bits per group, 16 groups a word): LINK_IN where a link flows from its node into one of the
+// group's cells, LINK_OUT where one flows out of one. A group, not a cell: 2 bits per 32 cells
+// keep the bins' limit of 64 bytes per voxel, and the cells of a group, side by side in their
+// wavefront's Morton order, mostly lie in the same balls or in none.
+constexpr u32 LINK_IN = 1u, LINK_OUT = 2u, LINK_GROUP = 32;
+__device__ __forceinline__ u32 link_bits_of(const u32* bits, u64 s) {
+    const u64 g = s / LINK_GROUP;
+    return (bits[g / 16] >> (2 * (g % 16))) & 3u;
+}
+
 // The new value of the tissue cell in slot `s` of the voxel `v` and the tissue fraction `ts`, its
 // flows taken where `ADVECT` (a field that is not advected has none), its out-flows `q_out` its
 // in-flows and its volume source where the flows have one (the CPU's `q_in + Q_c`; `q_in` itself
-// without, the same operations as before sources). Every load of the cell's faces is issued
-// first, unconditionally and side by side (a load behind a branch waits for the loads the branch
-// tests): a wavefront's time is the latency of its chain of dependent loads, and so (its word and
-// voxel read side by side before) the cell's values and neighbours' slots come in one round, and
-// its faces, values and neighbours' values in the next. A face to no tissue cell reads the cell's
-// own slot, unused.
-template <bool ADVECT>
+// without, the same operations as before sources). Its sums start from its well links' in-flows
+// (links first, the CPU's `link_in_flow`): summed here where `IN` is IN_CELL, read from `summed`
+// (the pass before the tissue's, `links_before`) where IN_SUMMED. Every load of the cell's faces
+// is issued first, unconditionally and side by side (a load behind a branch waits for the loads
+// the branch tests): a wavefront's time is the latency of its chain of dependent loads, and so
+// (its word and voxel read side by side before) the cell's values and neighbours' slots come in
+// one round, and its faces, values and neighbours' values in the next. A face to no tissue cell
+// reads the cell's own slot, unused.
+template <bool ADVECT, int IN>
 __device__ void tissue_cell(const Arrays& a, u64 s, u32 v, float ts, const Around& around, double h,
-                            const REAL* u, REAL* next) {
+                            const REAL* u, REAL* next, const double2* summed) {
     const u64 C = a.cells;
     const REAL uc = u[s];
     const bool sourced = ADVECT && a.source_voxels != nullptr;
     const REAL source =
         sourced ? volume_source(a.source_voxels, a.source_rate, a.volume, v, ts) : (REAL)0;
     const u32* nb = around.nb;
-    const u32 beads = around.beads, first = around.first;
-    REAL q[6], d[6], un[6], nn[6];
+    const u32 held = around.held, first = around.first;
+    REAL q[6], nn[6];
 #pragma unroll
     for (int k = 0; k < 6; ++k) {
         const bool below = k < 3;
@@ -426,48 +449,47 @@ __device__ void tissue_cell(const Arrays& a, u64 s, u32 v, float ts, const Aroun
         // A face towards -axis is kept at the neighbour, one towards +axis at the cell.
         const u64 lower = below ? other : s;
         q[k] = ADVECT ? a.flow[axis * C + lower] : (REAL)0;
-        d[k] = a.diffusive[axis * C + lower];
-        un[k] = u[other];
         nn[k] = next[other];
     }
-    double q_in = 0, adv = 0, dif = 0;
-    // The tissue faces, in the order of the row; the bead links after the well links.
+    // The well links first, in the order of the wells, from 0: the pass's sums, or the cell's.
+    double2 in = make_double2(0.0, 0.0);
+    if constexpr (ADVECT && IN == IN_SUMMED) {
+        if (summed != nullptr) in = *summed;
+    }
+    double q_in = in.x, adv = in.y;
+    if constexpr (ADVECT && IN == IN_CELL) {
+        if (a.walk != nullptr) {
+            walked_links(a, s, v, ts, [&](double ql, u32 slot) {
+                q_in += ql;
+                adv += ql * (double)next[slot];
+            });
+        }
+    }
+    // The tissue faces, in the order of the row; the held links after them.
 #pragma unroll
     for (int k = 0; k < 6; ++k) {
         if (nb[k] == NONE) continue;
-        if (q[k] == (REAL)0 && d[k] == (REAL)0) continue;
         const double into = k < 3 ? (double)q[k] : -(double)q[k];
         if (into > 0.0) {
             q_in += into;
             adv += into * (double)nn[k];
         }
-        if (d[k] > (REAL)0) dif += (double)d[k] * ((double)un[k] - (double)uc);
     }
-    // The well links, in the order of the wells.
-    if (ADVECT && a.walk != nullptr) {
-        walked_links(a, s, v, ts, [&](double ql, u32 slot) {
-            q_in += ql;
-            adv += ql * (double)next[slot];
-        });
-    }
-    // The bead links, in the order of the row: their boundary faces' flows into the cell (the
-    // flow from the bead below, against the flow to the bead above: the CPU's `into`).
+    // The held links, in the order of the row: their boundary faces' flows into the cell (the
+    // flow from the held voxel below, against the flow to the one above: the CPU's `into`).
 #pragma unroll
     for (int k = 0; k < 6; ++k) {
-        if (!(beads >> k & 1u)) continue;
-        const u32 f = bead_link_at(beads, first, k);
-        const REAL qf = ADVECT ? a.bound_flow[f] : (REAL)0, df = a.bound_diffusive[f];
-        if (qf == (REAL)0 && df == (REAL)0) continue;
-        const u32 b = a.bound_of[f];
+        if (!(held >> k & 1u)) continue;
+        const u32 f = held_link_at(held, first, k);
+        const REAL qf = ADVECT ? a.bound_flow[f] : (REAL)0;
         const double into = (double)qf;
         if (into > 0.0) {
             q_in += into;
-            adv += into * inflow_end(a, b);
+            adv += into * inflow_end(a, a.bound_of[f]);
         }
-        if (df > (REAL)0) dif += (double)df * (inflow_start(a, b) - (double)uc);
     }
     const double q_out = sourced ? q_in + (double)source : q_in;
-    finish(s, uc, tissue_storage(a, ts), q_out, adv, dif, h, next);
+    finish(s, uc, tissue_storage(a, ts), q_out, adv, h, next);
 }
 
 // The in-flows of the node `n` over its edges (`roots` false) or its roots (true), added to
@@ -495,7 +517,7 @@ __device__ void node_cell(const Arrays& a, u64 s, u64 n, double h, const REAL* u
         node_inflows(a, n, false, next, q_in, adv);
         node_inflows(a, n, true, next, q_in, adv);
     }
-    finish(s, uc, storage, q_in, adv, 0.0, h, next);
+    finish(s, uc, storage, q_in, adv, h, next);
 }
 
 // The values `q` and `adv` of the 32 lanes of a warp summed in the tree of `tree_combine`, in
@@ -511,40 +533,45 @@ __device__ __forceinline__ void lane_tree(u32 lane, double& q, double& adv) {
     }
 }
 
-// The task `t` by the warp of `lane`: the sums of its 32 rows (a lane per row: each segment's
-// links along it in their order, the segments' sums in theirs) in their tree, written to the
-// task's sums; then, by the warp of the node's task that finishes last, the node: its in-flowing
-// edges, each well's tasks' sums in their tree (a 32-row block each, 32 at a time, in a
-// `TreeStack` of `stack` and `blocks`), and its roots, as the CPU's sweep sums them.
-__device__ void ball_task(const Arrays& a, u64 t, u32 lane, double h, const REAL* u, REAL* next,
-                          double* stack, u32* blocks) {
-    const BallTask task = a.tasks[t];
-    {
-        const u32 rows = a.well_rows[task.well];
-        const u32 r = task.chunk * 32 + lane;
-        // A row past the box's last adds nothing to the tree: -0.0, the identity.
-        double rq = -0.0, radv = -0.0;
-        if (r < rows) walked_row<true>(a, task.well, r, next, rq, radv);
-        lane_tree(lane, rq, radv);
-        u32 last = 0;
-        if (lane == 0) {
-            double* sums = (double*)a.task_sums;
-            sums[2 * t] = rq;
-            sums[2 * t + 1] = radv;
-            // The sums before the count: the warp that counts last reads every task's.
-            __threadfence();
-            last = atomicAdd(&a.ball_done[task.ball], 1u) == task.count - 1;
-        }
-        if (!__shfl_sync(FULL, last, 0)) return;
+// The rows of the task `t` (`task`) by the warp of `lane`: the sums of its 32 rows (a lane per
+// row: each segment's links along it in their order, the segments' sums in theirs) in their tree,
+// written to the task's sums. Whether the warp's task is the last of its node's to finish, the
+// same in every lane: that warp then reads every task's sums of the node.
+__device__ bool ball_rows(const Arrays& a, const BallTask& task, u64 t, u32 lane,
+                          const REAL* next) {
+    const u32 rows = a.well_rows[task.well];
+    const u32 r = task.chunk * 32 + lane;
+    // A row past the box's last adds nothing to the tree: -0.0, the identity.
+    double rq = -0.0, radv = -0.0;
+    if (r < rows) walked_row<true>(a, task.well, r, next, rq, radv);
+    lane_tree(lane, rq, radv);
+    u32 last = 0;
+    if (lane == 0) {
+        double* sums = (double*)a.task_sums;
+        sums[2 * t] = rq;
+        sums[2 * t + 1] = radv;
+        // The sums before the count: the warp that counts last reads every task's.
         __threadfence();
+        last = atomicAdd(&a.ball_done[task.ball], 1u) == task.count - 1;
     }
-    const u64 s = task.slot, n = a.word[s] & ~(NODE | BALL);
-    double q_in = 0, adv = 0;
-    if (lane == 0) node_inflows(a, n, false, next, q_in, adv);
+    if (!__shfl_sync(FULL, last, 0)) return false;
+    __threadfence();
+    return true;
+}
+
+// The in-flows into the node `n` from each of its wells' balls, by the warp of the node's task
+// `task` that finished last (`ball_rows`): each well's tasks' sums in their tree (a 32-row block
+// each, 32 at a time, in a `TreeStack` of `stack` and `blocks`), `f(w, q, adv)` with each well and
+// its sums by lane 0, in the order of the node's wells; the node's counter of its tasks set to 0
+// for the next step.
+template <typename F>
+__device__ void ball_wells(const Arrays& a, const BallTask& task, u64 n, u32 lane, double* stack,
+                           u32* blocks, F f) {
     u64 at = task.first;
     const u32 wells_end = a.node_well_start[n + 1];
     for (u32 i = a.node_well_start[n]; i < wells_end; ++i) {
-        const u32 chunks = (a.well_rows[a.node_wells[i]] + 31) / 32;
+        const u32 w = a.node_wells[i];
+        const u32 chunks = (a.well_rows[w] + 31) / 32;
         TreeStack<2> tree{stack, blocks, 0};
         for (u32 c = 0; c < chunks; c += 32) {
             // A chunk past the box's last adds nothing to the tree: -0.0, the identity.
@@ -564,30 +591,65 @@ __device__ void ball_task(const Arrays& a, u64 t, u32 lane, double h, const REAL
         if (lane == 0) {
             double well[2];
             tree.sum(well);
-            q_in += well[0];
-            adv += well[1];
+            f(w, well[0], well[1]);
         }
         __syncwarp();
         at += chunks;
     }
+    if (lane == 0) a.ball_done[task.ball] = 0;
+}
+
+// The task `t` by the warp of `lane` in the one chain with the trees in it: its rows
+// (`ball_rows`); then, by the warp of the node's task that finishes last, the node: its
+// in-flowing edges, each well's in-flows from its ball (`ball_wells`), and its roots, as the CPU's
+// sweep sums them.
+__device__ void ball_task(const Arrays& a, u64 t, u32 lane, double h, const REAL* u, REAL* next,
+                          double* stack, u32* blocks) {
+    const BallTask task = a.tasks[t];
+    if (!ball_rows(a, task, t, lane, next)) return;
+    const u64 s = task.slot, n = a.word[s] & ~(NODE | BALL);
+    double q_in = 0, adv = 0;
+    if (lane == 0) node_inflows(a, n, false, next, q_in, adv);
+    ball_wells(a, task, n, lane, stack, blocks, [&](u32, double q, double qu) {
+        q_in += q;
+        adv += qu;
+    });
     if (lane != 0) return;
-    a.ball_done[task.ball] = 0;
     node_inflows(a, n, true, next, q_in, adv);
-    finish(s, u[s], a.node_storage[n], q_in, adv, 0.0, h, next);
+    finish(s, u[s], a.node_storage[n], q_in, adv, h, next);
+}
+
+// The new value of the node `n` in slot `s` whose balls flow into it, with the trees apart: its
+// in-flowing edges, each of its wells' in-flows from its ball as the pass after the tissue summed
+// them (`balls_after`, two doubles per well in `ball_in`), and its roots, as the CPU's sweep sums
+// them ([`ball_task`]'s bits).
+__device__ void node_balls(const Arrays& a, u64 s, u64 n, double h, const REAL* u, REAL* next,
+                           const double2* ball_in) {
+    double q_in = 0, adv = 0;
+    node_inflows(a, n, false, next, q_in, adv);
+    const u32 wells_end = a.node_well_start[n + 1];
+    for (u32 i = a.node_well_start[n]; i < wells_end; ++i) {
+        const double2 well = ball_in[a.node_wells[i]];
+        q_in += well.x;
+        adv += well.y;
+    }
+    node_inflows(a, n, true, next, q_in, adv);
+    finish(s, u[s], a.node_storage[n], q_in, adv, h, next);
 }
 
 // --- Single precision: the amounts in fixed point. ---
 //
-// In single precision a step computes in float alone (no double precision on its path) and keeps
-// each cell's amount `A_c` in i64 fixed point, a unit `2^-e` mM um^3 with `e` fixed per field
-// (the host's `transport::gpu::fixed_scale`). Every amount the step moves is an integer `rint(k
-// x)` of a float `x` (a flow times a value, or a diffusive conductance times a difference of
-// values) and `k = h 2^e`, computed by the two cells it moves between from the same float
-// operands, so the one's gain is the other's loss to the unit, and the balance closes exactly:
+// In single precision the sweep of a step computes in float alone (no double precision on its path;
+// the implicit diffusion after it sums its dot products' float products in double, exact as the
+// CPU's, diffusion.cu) and keeps each cell's amount `A_c` in i64 fixed point, a unit `2^-e` mM um^3
+// with `e` fixed per field (the host's `transport::gpu::fixed_scale`). Every amount the step moves
+// is an integer `rint(k x)` of a float `x` (a flow times a value; the implicit diffusion after the
+// sweep a diffusive conductance times a difference of values, diffusion.cu) and `k = h 2^e`,
+// computed by the two cells it moves between from the same float operands, so the one's gain is the
+// other's loss to the unit, and the balance closes exactly:
 //
-// - a cell's sum `num = A_c + sum_in a_f + sum_dif a_f` over its in-flows (each `a_f = rint(k q_f
-//   v_f)`, `q_f v_f` the float product its `adv` adds) and its diffusive faces (`a_f = rint(k D_f
-//   (w_f - u_c))`, antisymmetric: the other cell's is its negative to the bit);
+// - a cell's sum `num = A_c + sum_in a_f` over its in-flows (each `a_f = rint(k q_f v_f)`, `q_f
+//   v_f` the float product its `adv` adds);
 // - its new value in float by the CPU's increment form, the remainder `A_c - rint(2^e S u_c)` of
 //   its amount over its storage times its value added to the increment, so a cell's value
 //   follows its amount (no rounding of a value is lost) and a constant field keeps its bits; a
@@ -742,15 +804,14 @@ __device__ __forceinline__ float volume_source_f(const u64* voxels, float src, u
 }
 
 // The new value in float of a cell of the value `uc`, amount `amount` and storage `storage` with
-// the out-flows `q_out` and the sums `adv` and `dif`: `uc + (h (adv + dif - q_out uc) + r) / (S
-// + h q_out)`, 0 below 0, `r = (A_c - rint(2^e S uc)) 2^-e` the remainder of its amount over its
-// storage times its value.
+// the out-flows `q_out` and the sum `adv`: `uc + (h (adv - q_out uc) + r) / (S + h q_out)`, 0
+// below 0, `r = (A_c - rint(2^e S uc)) 2^-e` the remainder of its amount over its storage times
+// its value.
 __device__ __forceinline__ float new_value_fixed(Fixed& x, float uc, long long amount,
-                                                 float storage, float q_out, float adv,
-                                                 float dif) {
+                                                 float storage, float q_out, float adv) {
     const long long held = units(x, storage * uc, x.two_e);
     const float r = (float)(amount - held) * x.inv_two_e;
-    float increment = x.h * ((adv + dif) - q_out * uc);
+    float increment = x.h * (adv - q_out * uc);
     increment = increment + r;
     const float den = storage + x.h * q_out;
     const float value = uc + increment / den;
@@ -768,6 +829,20 @@ __device__ __forceinline__ float new_value_fixed(Fixed& x, float uc, long long a
 constexpr int WALKED_OUT = SWEEP_WALKED_OUT;
 constexpr u32 WALK_BATCH = SWEEP_WALK_BATCH;
 
+// The bin of the voxel (i, j, k) (`bin_of`) and the voxel's centre in voxels from the bin's lower
+// corner, at which the walk tests the bin's balls' samples (`walk_inside`): one computation for
+// the walk (`walk_covering`) and the passes (`PassLinks`), whose single precision bits its floats
+// feed.
+struct BinCentre {
+    u64 bin;
+    float x, y, z;
+};
+__device__ __forceinline__ BinCentre bin_centre(const Wells& wells, u32 i, u32 j, u32 k) {
+    const u32 e = wells.edge;
+    return {bin_of(wells, i, j, k), (float)(i % e) + 0.5f, (float)(j % e) + 0.5f,
+            (float)(k % e) + 0.5f};
+}
+
 // Calls `f(w, slot, ql)` with the well, its node's slot and the flow of the link from the node
 // into the voxel (i, j, k) of the tissue fraction `t` and the pressure `pv` of each link of the
 // voxel in single precision (`link_flow_single`; 0 left out), the wells in their order
@@ -778,14 +853,9 @@ __device__ __forceinline__ void walk_covering(const Walk& wk, u32 i, u32 j, u32 
                                               float2 pv, F f) {
     const Wells& wells = wk.wells;
     if (wells.count == 0 || !(t > 0.0f)) return;
-    const u32 e = wells.edge;
-    const u32 bi = i / e, bj = j / e, bk = k / e;
-    const u64 bin = bi + (u64)wells.bins[0] * (bj + (u64)wells.bins[1] * bk);
-    // The voxel's centre from the bin's lower corner.
-    const float x = (float)(i - bi * e) + 0.5f, y = (float)(j - bj * e) + 0.5f,
-                z = (float)(k - bk * e) + 0.5f;
-    const u64 end = wells.bin_offsets[bin + 1];
-    for (u64 at = wells.bin_offsets[bin]; at < end; at += WALK_BATCH) {
+    const BinCentre c = bin_centre(wells, i, j, k);
+    const u64 end = wells.bin_offsets[c.bin + 1];
+    for (u64 at = wells.bin_offsets[c.bin]; at < end; at += WALK_BATCH) {
         WalkBall b[WALK_BATCH];
         u32 inside[WALK_BATCH];
 #pragma unroll
@@ -794,9 +864,9 @@ __device__ __forceinline__ void walk_covering(const Walk& wk, u32 i, u32 j, u32 
         }
 #pragma unroll
         for (u32 q = 0; q < WALK_BATCH; ++q) {
-            inside[q] = at + q < end
-                            ? walk_inside(wells, b[q], x, y, z, i, j, k, wk.inner2, wk.outer2)
-                            : 0u;
+            inside[q] = at + q < end ? walk_inside(wells, b[q], c.x, c.y, c.z, i, j, k,
+                                                   wk.inner2, wk.outer2)
+                                     : 0u;
         }
 #pragma unroll
         for (u32 q = 0; q < WALK_BATCH; ++q) {
@@ -842,9 +912,10 @@ __device__ __forceinline__ void table_covering(const Walk& wk, u64 begin, u64 en
 }
 
 // The ways a single precision sweep comes by the well links of a tissue cell: none (no wells),
-// walked from the bins of the balls (`walk_covering`), or read from the compact table
-// (`table_covering`).
-constexpr int NO_LINKS = 0, BINS = 1, TABLE = 2;
+// walked from the bins of the balls (`walk_covering`), read from the compact table
+// (`table_covering`), or summed by the passes before and after the tissue's wavefronts (the trees
+// apart: `links_before`, `links_after`).
+constexpr int NO_LINKS = 0, BINS = 1, TABLE = 2, SUMMED = 3;
 
 // Calls `f(w, slot, ql, n)` with the links of the tissue cell in slot `s` of the voxel (i, j, k),
 // as `walk_covering` (`n` NONE: the node is the ball's) or `table_covering` gives them, by
@@ -896,17 +967,34 @@ __device__ __forceinline__ long long book_link_out(const Arrays& a, Fixed& x, fl
     return in.moved;
 }
 
+// The in-flows of a tissue cell from the nodes of its well links in single precision, as the pass
+// before the tissue's wavefronts sums them (`links_before`, the trees apart) and the cell's sums
+// start from them (links first): `q` and `q u'` in float from 0 in the order of the wells, and
+// the units they carry in, which the cell's amount takes from the nodes'. The Rust emulation's
+// `LinksIn`. 16 bytes a cell (the cell's amount cannot take the units in the pass: its new value
+// is found from its amount at the step's start).
+struct __align__(16) LinksIn {
+    float q;
+    float adv;
+    long long units;
+};
+static_assert(sizeof(LinksIn) == 16, "the sums of a cell's links in single, 16 bytes");
+
 // The new value and amount of the tissue cell in slot `s` of the voxel `v` and the tissue fraction
 // `ts` in single precision, its flows taken where `ADVECT` (above): its value to `next`, its amount
-// to `amount`; returns its continuity's amount. Its loads as `tissue_cell`'s. Walking the wells'
-// balls or reading the compact table (`LINKS` BINS or TABLE, each its own kernel,
-// `wavefront_walked` and `wavefront_table`: in one kernel with main's stored links the walk's code
-// and registers took their step on set 10 trees at 200 um from 22.2 ms to 26.1), the cell books its
-// links into their nodes (`book_link_out`), each node's amounts the cells' sum (no node walks its
-// balls).
+// to `amount`; returns its continuity's amount. Its loads as `tissue_cell`'s. Its sums start from
+// its well links' in-flows (links first, the emulation's `Fixed::links_in`): where `LINKS` is
+// SUMMED (the trees apart) read from `summed`, which the pass before the tissue's wavefronts summed
+// (`links_before`), its links out booked by the pass after them (`links_after`); where BINS or
+// TABLE (the one chain with the trees in it) walked from the wells' balls or read from the compact
+// table by the cell itself, each its own kernel (`wavefront_walked` and `wavefront_table`: in one
+// kernel with main's stored links the walk's code and registers took their step on set 10 trees
+// at 200 um from 22.2 ms to 26.1), the cell then booking its links out into their nodes
+// (`book_link_out`). Each node's amounts are the cells' sum (no node walks its balls).
 template <bool ADVECT, int LINKS = NO_LINKS>
 __device__ long long tissue_fixed(const Arrays& a, Fixed& x, u64 s, u32 v, float ts,
-                                  const Around& around, const float* u, float* next) {
+                                  const Around& around, const float* u, float* next,
+                                  const LinksIn* summed = nullptr) {
     const u64 C = a.cells;
     const float uc = u[s];
     const long long amount = a.amount[s];
@@ -923,9 +1011,14 @@ __device__ long long tissue_fixed(const Arrays& a, Fixed& x, u64 s, u32 v, float
         table = wk.link_start[s];
         table_end = wk.link_start[s + 1];
     }
+    // The pass's sums, loaded with the faces'.
+    LinksIn in = {0.0f, 0.0f, 0};
+    if constexpr (ADVECT && LINKS == SUMMED) {
+        if (summed != nullptr) in = *summed;
+    }
     const u32* nb = around.nb;
-    const u32 beads = around.beads, first = around.first;
-    float q[6], d[6], un[6], nn[6];
+    const u32 held = around.held, first = around.first;
+    float q[6], nn[6];
 #pragma unroll
     for (int k = 0; k < 6; ++k) {
         const bool below = k < 3;
@@ -933,69 +1026,26 @@ __device__ long long tissue_fixed(const Arrays& a, Fixed& x, u64 s, u32 v, float
         const u64 other = nb[k] != NONE ? nb[k] : s;
         const u64 lower = below ? other : s;
         q[k] = ADVECT ? a.flow[axis * C + lower] : 0.0f;
-        d[k] = a.diffusive[axis * C + lower];
-        un[k] = u[other];
         nn[k] = next[other];
     }
-    float q_in = 0.0f, adv = 0.0f, dif = 0.0f, carried = 0.0f, below = 0.0f;
-    long long num = amount;
-    // The tissue faces, in the order of the row; the bead links after the well links.
-#pragma unroll
-    for (int k = 0; k < 6; ++k) {
-        if (nb[k] == NONE) continue;
-        if (q[k] == 0.0f && d[k] == 0.0f) continue;
-        const float into = k < 3 ? q[k] : -q[k];
-        if (into > 0.0f) {
-            q_in += into;
-            const float f = into * nn[k];
-            adv += f;
-            carried += fabsf(f);
-            num += units_unchecked(f, x.k);
-        }
-        if (d[k] > 0.0f) {
-            const float f = d[k] * (un[k] - uc);
-            dif += f;
-            num += units_unchecked(f, x.k);
-            if (k < 3) below += fabsf(f);
-        }
-    }
-    // The faces' products checked at once, by a sum of their magnitudes: a sum in float of terms
-    // at least 0 is at least each of them, as its product with `k` is at least theirs (a rounding
-    // is monotonic), and NaN where one is. The in-flows' `f` are summed in `carried` (in magnitude,
-    // so the bound holds whatever the values' signs); the diffusion's, `d (un - uc)`, in `below`
-    // over the faces below the cell alone: the cell across a face above takes the same product
-    // with its sign flipped (the same `d`, the values swapped) and checks it there, so checking
-    // the faces above instead (`k >= 3`) would check every face as well. The out-flows' products,
-    // each the in-flow of the cell downwind, which checks it, are not checked here.
-    //
-    // The sum may fail the check earlier than its terms would, never later: it is at most nine
-    // times the largest (six in-flows, three diffusions). Within `c_max` the in-flows move at
-    // most what `fixed_scale` allows a face (2^60 units: a cell's in-flow is at most the field's)
-    // and the diffusion a small share of it, so it fails only far past `c_max`.
-    //
-    // No input the tests can build fails this check alone: a product past the range takes a
-    // cell's amount out of it (`check_range` below, or downwind) unless the saturated integers
-    // cancel in pairs, and every chain of such cells ends at a product checked one by one (a
-    // boundary face, a well link) or at a value the next step's `held` checks. The check keeps the
-    // guarantee local, with no such argument, at one check on the wavefronts' chain in place of up
-    // to eighteen (with a check of each the step on set 10 trees at 200 um took 22.8 ms in place
-    // of 21.7).
-    bound(x, carried + below, x.k);
-    // The well links, in the order of the wells: into the cell, the node's amount taken from it;
-    // those out of it kept, with their nodes, their slots and the nodes' values at the step's start
-    // (loaded while the walk goes on), for their amounts at the cell's new value. Indexed at run
-    // time, the kept lists live in the thread's local memory, not in registers
+    float q_in = in.q, adv = in.adv, carried = 0.0f;
+    long long num = amount + in.units;
+    // The well links first, in the order of the wells: into the cell, the node's amount taken from
+    // it; those out of it kept, with their nodes, their slots and the nodes' values at the step's
+    // start (loaded while the walk goes on), for their amounts at the cell's new value. Indexed at
+    // run time, the kept lists live in the thread's local memory, not in registers
     // (`wavefront_walked`'s frame of 256 bytes). From the compact table the cell keeps none: its
     // links out are read again from the table (in the L1 cache) once its value is known, which
     // saves the registers and the local memory the kept ones take (12 links at a time, nothing
     // fetched: a step of 117.1 ms in place of 121.6 with 12 or 16 kept).
-    constexpr int out_kept = LINKS == TABLE ? 0 : WALKED_OUT;
+    constexpr bool OWN = LINKS == BINS || LINKS == TABLE;
+    constexpr int out_kept = LINKS == BINS ? WALKED_OUT : 0;
     constexpr int out_size = out_kept > 0 ? out_kept : 1;
     float out_flow[out_size], out_u[out_size];
     u32 out_node[out_size], out_slot[out_size];
     int outs = 0;
     u32 ijk[3] = {0, 0, 0};
-    if constexpr (ADVECT && LINKS != NO_LINKS) {
+    if constexpr (ADVECT && OWN) {
         const Walk& wk = *a.walk;
         if constexpr (LINKS == BINS) voxel_ijk(a, v, ijk);
         pv = ((const float2*)wk.p)[v];
@@ -1024,28 +1074,52 @@ __device__ long long tissue_fixed(const Arrays& a, Fixed& x, u64 s, u32 v, float
                               }
                           });
     }
-    // The bead links, in the order of the row: their boundary faces' flows into the cell.
+    // The tissue faces, in the order of the row; the held links after them.
 #pragma unroll
     for (int k = 0; k < 6; ++k) {
-        if (!(beads >> k & 1u)) continue;
-        const u32 f = bead_link_at(beads, first, k);
-        const float qf = ADVECT ? a.bound_flow[f] : 0.0f, df = a.bound_diffusive[f];
-        if (qf == 0.0f && df == 0.0f) continue;
-        const u32 b = a.bound_of[f];
+        if (nb[k] == NONE) continue;
+        const float into = k < 3 ? q[k] : -q[k];
+        if (into > 0.0f) {
+            q_in += into;
+            const float f = into * nn[k];
+            adv += f;
+            carried += fabsf(f);
+            num += units_unchecked(f, x.k);
+        }
+    }
+    // The faces' products checked at once, by a sum of their magnitudes: a sum in float of terms
+    // at least 0 is at least each of them, as its product with `k` is at least theirs (a rounding
+    // is monotonic), and NaN where one is. The in-flows' `f` are summed in `carried` (in magnitude,
+    // so the bound holds whatever the values' signs). The out-flows' products, each the in-flow of
+    // the cell downwind, which checks it, are not checked here.
+    //
+    // The sum may fail the check earlier than its terms would, never later: it is at most six
+    // times the largest. Within `c_max` the in-flows move at most what `fixed_scale` allows a face
+    // (2^60 units: a cell's in-flow is at most the field's), so it fails only far past `c_max`.
+    //
+    // No input the tests can build fails this check alone: a product past the range takes a
+    // cell's amount out of it (`check_range` below, or downwind) unless the saturated integers
+    // cancel in pairs, and every chain of such cells ends at a product checked one by one (a
+    // boundary face, a well link) or at a value the next step's `held` checks. The check keeps the
+    // guarantee local, with no such argument, at one check on the wavefronts' chain in place of up
+    // to eighteen (with a check of each the step on set 10 trees at 200 um took 22.8 ms in place
+    // of 21.7).
+    bound(x, carried, x.k);
+    // The held links, in the order of the row: their boundary faces' flows into the cell.
+#pragma unroll
+    for (int k = 0; k < 6; ++k) {
+        if (!(held >> k & 1u)) continue;
+        const u32 f = held_link_at(held, first, k);
+        const float qf = ADVECT ? a.bound_flow[f] : 0.0f;
         if (qf > 0.0f) {
             q_in += qf;
-            const float g = qf * inflow_end_f(a, b);
+            const float g = qf * inflow_end_f(a, a.bound_of[f]);
             adv += g;
-            num += units(x, g, x.k);
-        }
-        if (df > 0.0f) {
-            const float g = df * (inflow_start_f(a, b) - uc);
-            dif += g;
             num += units(x, g, x.k);
         }
     }
     const float q_out = sourced ? q_in + source : q_in;
-    const float value = new_value_fixed(x, uc, amount, x.sv * ts, q_out, adv, dif);
+    const float value = new_value_fixed(x, uc, amount, x.sv * ts, q_out, adv);
     next[s] = value;
     // The amounts the cell's own out-flows carry at its new value: its tissue faces', each the
     // `into` of the cell downwind (`-into` here) times this value as it computes it, the same
@@ -1057,7 +1131,7 @@ __device__ long long tissue_fixed(const Arrays& a, Fixed& x, u64 s, u32 v, float
         const float into = k < 3 ? q[k] : -q[k];
         if (into < 0.0f) out += units_unchecked((-into) * value, x.k);
     }
-    if constexpr (LINKS != NO_LINKS) {
+    if constexpr (OWN) {
         if (outs > out_kept) {
             // More links out of the cell than kept: all of them walked again.
             const Walk& wk = *a.walk;
@@ -1143,27 +1217,26 @@ __device__ long long node_fixed(const Arrays& a, Fixed& x, u64 s, u64 n, const f
     return continuity;
 }
 
-// The cells of a wavefront: the slots `start..start + cells` a thread each (from thread 0; in
-// double a node whose balls flow into it is its tasks'), then the tasks
-// `tasks[task_first..task_first + tasks]` a warp each (from thread `cells` rounded up to a whole
-// warp; none in single), then the next wavefront's cells `next_start..next_start + next_cells`
-// staged into `stage_out` a thread each, where it has at most `stage_stride` (`stage_cell`; none,
-// `next_cells` 0, else). The cells read their neighbours from `stage_in` where the last launch
-// staged them, else through the voxels' map.
-//
-// In single precision the cells' new amounts too (`tissue_fixed`), every warp's lanes together to
-// the end, where the warp books their continuity's amounts (`book_warp`); the well links walked
-// from the bins or read from the compact table by `LINKS`, each node's amounts its cells'.
+// The cells of a wavefront in single precision: the slots `start..start + cells` a thread each
+// (from thread 0), then the next wavefront's cells `next_start..next_start + next_cells` staged
+// into `stage_out` a thread each, from the first thread past `task_threads`, where it has at most
+// `stage_stride` (`stage_cell`; none, `next_cells` 0, else). The cells read their neighbours from
+// `stage_in` where the last launch staged them, else through the voxels' map. The cells' new
+// amounts too (`tissue_fixed`), every warp's lanes together to the end, where the warp books their
+// continuity's amounts (`book_warp`); the well links walked from the bins or read from the compact
+// table by `LINKS`, or summed before (SUMMED: a tissue cell's at `summed[s - summed_first]`, none
+// where `summed` is none), each node's amounts its cells'.
 template <int LINKS>
 __device__ __forceinline__ void wavefront_fixed(const Arrays& a, u32 start, u32 cells,
-                                                u64 task_first, const u32* stage_in,
-                                                u32* stage_out, u32 stage_stride,
-                                                u32 next_start, u32 next_cells, u32 t,
-                                                u32 task_threads) {
+                                                const u32* stage_in, u32* stage_out,
+                                                u32 stage_stride, u32 next_start, u32 next_cells,
+                                                u32 t, u32 task_threads,
+                                                const LinksIn* summed = nullptr,
+                                                u64 summed_first = 0,
+                                                const u32* link_bits = nullptr) {
     Fixed x = fixed_of(a);
     const float* u = (const float*)a.step[1];
     float* next = (float*)a.step[2];
-    const u32 cell_threads = (cells + 31) / 32 * 32;
     if (t >= task_threads) {
         const u32 i = t - task_threads;
         if (i < next_cells) stage_cell(a, (u64)next_start + i, i, stage_out, stage_stride);
@@ -1174,12 +1247,19 @@ __device__ __forceinline__ void wavefront_fixed(const Arrays& a, u32 start, u32 
         const u64 s = start + t;
         // As double's: the word and the voxel side by side, the voxel's load held.
         const u32 w = a.word[s], v = a.voxel[s];
+        // With the passes' sums, whether the cell has any: loaded with the word.
+        const u32 bits = summed != nullptr ? link_bits_of(link_bits, s) : 0u;
         asm volatile("" : : "r"(v));
         const bool staged = stage_in != nullptr;
         if (!(w & NODE)) {
+            // With wells a tissue cell's links are in its part's sums: one launched without
+            // them would sweep on without its links, its balance still closed.
+            if (LINKS == SUMMED && summed == nullptr && a.walk != nullptr) __trap();
             const Around around =
                 staged ? staged_of(a, stage_in, t, stage_stride) : around_of(a, v, w);
-            continuity = tissue_fixed<true, LINKS>(a, x, s, v, slot_tissue(w), around, u, next);
+            const LinksIn* in = (bits & LINK_IN) ? summed + (s - summed_first) : nullptr;
+            continuity =
+                tissue_fixed<true, LINKS>(a, x, s, v, slot_tissue(w), around, u, next, in);
         } else {
             // A ball's node takes its links' amounts from the cells upwind.
             continuity = node_fixed<true>(a, x, s, w & ~(NODE | BALL), u, next);
@@ -1189,24 +1269,126 @@ __device__ __forceinline__ void wavefront_fixed(const Arrays& a, u32 start, u32 
     book_warp(continuity, (long long*)a.continuity);
 }
 
+// The cells of a wavefront of the sweep with the trees apart, and of any sweep without wells: the
+// slots `start..start + cells` a thread each (from thread 0), then the next wavefront's cells
+// staged (`stage_cell`, as `wavefront_fixed`'s). No cell walks a well link: a tissue cell's sums
+// start from its links' in-flows that the pass before the tissue's wavefronts summed
+// (`links_before_*`) at `summed[s - summed_first]` where the flags of its group in `link_bits` say
+// a cell of the group has a link in (none where `summed` is none: no wells, or a wavefront of the
+// trees; a tissue cell launched with wells but no sums traps), its links out booked by the pass
+// after them (`links_after_*`, single);
+// a node whose balls flow into it takes its balls' in-flows that the pass after the tissue summed
+// (`balls_after`, double). Without the links' code and registers the chain of the tissue's
+// wavefronts runs at the latency of the faces' loads alone.
 extern "C" __global__ void __launch_bounds__(WAVEFRONT_THREADS)
-    wavefront(const Arrays a, u32 start, u32 cells, u64 task_first, u32 tasks,
-              const u32* stage_in, u32* stage_out, u32 stage_stride, u32 next_start,
-              u32 next_cells) {
-    constexpr u32 WARPS = WAVEFRONT_THREADS / 32;
-    __shared__ REAL stack[WARPS][2 * 32];
-    __shared__ u32 blocks[WARPS][32];
+    wavefront(const Arrays a, u32 start, u32 cells, const u32* stage_in, u32* stage_out,
+              u32 stage_stride, u32 next_start, u32 next_cells, const void* summed,
+              u64 summed_first, const u32* link_bits) {
     const u32 t = blockIdx.x * WAVEFRONT_THREADS + threadIdx.x;
+    const u32 cell_threads = (cells + 31) / 32 * 32;
     if constexpr (SINGLE) {
-        // Single precision finds the well links in `wavefront_walked` and `wavefront_table`
-        // alone: this kernel would leave them out and the balance would still close, so it
-        // refuses them.
-        if (a.walk != nullptr) __trap();
-        const u32 task_threads = (cells + 31) / 32 * 32 + 32 * tasks;
-        wavefront_fixed<NO_LINKS>(a, start, cells, task_first, stage_in, stage_out, stage_stride,
-                                  next_start, next_cells, t, task_threads);
-        return;
+        wavefront_fixed<SUMMED>(a, start, cells, stage_in, stage_out, stage_stride, next_start,
+                                next_cells, t, cell_threads, (const LinksIn*)summed,
+                                summed_first, link_bits);
     } else {
+        if (t >= cell_threads) {
+            const u32 i = t - cell_threads;
+            if (i < next_cells) stage_cell(a, (u64)next_start + i, i, stage_out, stage_stride);
+            return;
+        }
+        if (t >= cells) return;
+        const double h = step_h(a);
+        const REAL* u = step_u(a);
+        REAL* next = step_next(a);
+        const u64 s = start + t;
+        // As `wavefront_chain`'s: the word and the voxel side by side, the voxel's load held.
+        const u32 w = a.word[s], v = a.voxel[s];
+        const u32 bits = summed != nullptr ? link_bits_of(link_bits, s) : 0u;
+        asm volatile("" : : "r"(v));
+        if (!(w & NODE)) {
+            // As single's: with wells no tissue cell is launched without its part's sums.
+            if (summed == nullptr && a.walk != nullptr) __trap();
+            const Around around =
+                stage_in != nullptr ? staged_of(a, stage_in, t, stage_stride) : around_of(a, v, w);
+            const double2* in =
+                (bits & LINK_IN) ? (const double2*)summed + (s - summed_first) : nullptr;
+            tissue_cell<true, IN_SUMMED>(a, s, v, slot_tissue(w), around, h, u, next, in);
+        } else if (w & BALL) {
+            node_balls(a, s, w & ~(NODE | BALL), h, u, next, (const double2*)a.ball_in);
+        } else {
+            node_cell<true>(a, s, w & ~NODE, h, u, next);
+        }
+    }
+}
+
+// The threads of the block of `tree_wavefronts`: the Rust `transport::gpu::TREE_THREADS`.
+constexpr u32 TREE_THREADS = 256;
+
+// The first slots of up to TREE_FRONTS wavefronts of the trees and the end of the last: the Rust
+// `transport::gpu::TreeFrontsArg`.
+struct TreeFronts {
+    u32 start[TREE_FRONTS + 1];
+};
+static_assert(sizeof(TreeFronts) == (TREE_FRONTS + 1) * 4, "the Rust TreeFrontsArg");
+
+// The wavefronts `0..count` of `fronts` of a phase of the trees with the trees apart (the inflow
+// trees' before the tissue's wavefronts, the draining trees' after them), one after the other in
+// one block: each wavefront's nodes a thread each (TREE_THREADS apart), the block synchronised
+// between wavefronts, which makes a wavefront's values and amounts seen by the next's. Each node
+// as `wavefront` sweeps it. The trees' wavefronts are small (a few hundred nodes at most): one
+// launch of up to TREE_FRONTS of them takes a node of the step's graph (some 7 kB of the card)
+// where one per wavefront took one each, and no launch's latency between them.
+extern "C" __global__ void __launch_bounds__(TREE_THREADS)
+    tree_wavefronts(const Arrays a, const TreeFronts fronts, u32 count) {
+    if constexpr (SINGLE) {
+        Fixed x = fixed_of(a);
+        const float* u = (const float*)a.step[1];
+        float* next = (float*)a.step[2];
+        long long continuity = 0;
+        for (u32 f = 0; f < count; ++f) {
+            const u32 end = fronts.start[f + 1];
+            for (u32 s = fronts.start[f] + threadIdx.x; s < end; s += TREE_THREADS) {
+                const u32 w = a.word[s];
+                continuity += node_fixed<true>(a, x, s, w & ~(NODE | BALL), u, next);
+            }
+            __syncthreads();
+        }
+        flag_range(a, x);
+        book_warp(continuity, (long long*)a.continuity);
+    } else {
+        const double h = step_h(a);
+        const REAL* u = step_u(a);
+        REAL* next = step_next(a);
+        for (u32 f = 0; f < count; ++f) {
+            const u32 end = fronts.start[f + 1];
+            for (u32 s = fronts.start[f] + threadIdx.x; s < end; s += TREE_THREADS) {
+                const u32 w = a.word[s];
+                if (w & BALL) {
+                    node_balls(a, s, w & ~(NODE | BALL), h, u, next, (const double2*)a.ball_in);
+                } else {
+                    node_cell<true>(a, s, w & ~NODE, h, u, next);
+                }
+            }
+            __syncthreads();
+        }
+    }
+}
+
+// The cells of a wavefront in double precision with the trees in the one chain: the slots
+// `start..start + cells` a thread each (from thread 0; a node whose balls flow into it is its
+// tasks'), then the tasks `tasks[task_first..task_first + tasks]` a warp each (from thread `cells`
+// rounded up to a whole warp), then the next wavefront's cells staged (`stage_cell`). A tissue
+// cell walks its well links itself (`walked_links`). Not launched in single, whose chain walks
+// them in `wavefront_walked` and `wavefront_table`.
+extern "C" __global__ void __launch_bounds__(WAVEFRONT_THREADS)
+    wavefront_chain(const Arrays a, u32 start, u32 cells, u64 task_first, u32 tasks,
+                    const u32* stage_in, u32* stage_out, u32 stage_stride, u32 next_start,
+                    u32 next_cells) {
+    if constexpr (!SINGLE) {
+        constexpr u32 WARPS = WAVEFRONT_THREADS / 32;
+        __shared__ REAL stack[WARPS][2 * 32];
+        __shared__ u32 blocks[WARPS][32];
+        const u32 t = blockIdx.x * WAVEFRONT_THREADS + threadIdx.x;
         const double h = step_h(a);
         const REAL* u = step_u(a);
         REAL* next = step_next(a);
@@ -1220,17 +1402,11 @@ extern "C" __global__ void __launch_bounds__(WAVEFRONT_THREADS)
             // staged in the same round.
             const u32 w = a.word[s], v = a.voxel[s];
             asm volatile("" : : "r"(v));
-            if (stage_in != nullptr) {
-                const Around around = staged_of(a, stage_in, t, stage_stride);
-                if (!(w & NODE)) {
-                    tissue_cell<true>(a, s, v, slot_tissue(w), around, h, u, next);
-                } else if (!(w & BALL)) {
-                    node_cell<true>(a, s, w & ~NODE, h, u, next);
-                }
-                return;
-            }
             if (!(w & NODE)) {
-                tissue_cell<true>(a, s, v, slot_tissue(w), around_of(a, v, w), h, u, next);
+                const Around around = stage_in != nullptr
+                                          ? staged_of(a, stage_in, t, stage_stride)
+                                          : around_of(a, v, w);
+                tissue_cell<true, IN_CELL>(a, s, v, slot_tissue(w), around, h, u, next, nullptr);
             } else if (!(w & BALL)) {
                 node_cell<true>(a, s, w & ~NODE, h, u, next);
             }
@@ -1249,9 +1425,9 @@ extern "C" __global__ void __launch_bounds__(WAVEFRONT_THREADS)
     }
 }
 
-// `wavefront` in single precision where the sweep walks the wells' balls (`Arrays::walk`): its
-// tissue cells book their links into the nodes, which have no tasks. Not launched in double, whose
-// `wavefront` walks them.
+// `wavefront_chain` in single precision where the sweep walks the wells' balls (`Arrays::walk`)
+// with the trees in the one chain: its tissue cells book their links into the nodes, which have
+// no tasks. Not launched in double.
 extern "C" __global__ void __launch_bounds__(WAVEFRONT_THREADS)
     wavefront_walked(const Arrays a, u32 start, u32 cells, u64 task_first, u32 tasks,
                      const u32* stage_in, u32* stage_out, u32 stage_stride, u32 next_start,
@@ -1259,8 +1435,8 @@ extern "C" __global__ void __launch_bounds__(WAVEFRONT_THREADS)
     if constexpr (SINGLE) {
         const u32 t = blockIdx.x * WAVEFRONT_THREADS + threadIdx.x;
         const u32 task_threads = (cells + 31) / 32 * 32 + 32 * tasks;
-        wavefront_fixed<BINS>(a, start, cells, task_first, stage_in, stage_out, stage_stride,
-                              next_start, next_cells, t, task_threads);
+        wavefront_fixed<BINS>(a, start, cells, stage_in, stage_out, stage_stride, next_start,
+                              next_cells, t, task_threads);
     }
 }
 
@@ -1275,8 +1451,319 @@ extern "C" __global__ void __launch_bounds__(WAVEFRONT_THREADS, 1)
     if constexpr (SINGLE) {
         const u32 t = blockIdx.x * WAVEFRONT_THREADS + threadIdx.x;
         const u32 task_threads = (cells + 31) / 32 * 32 + 32 * tasks;
-        wavefront_fixed<TABLE>(a, start, cells, task_first, stage_in, stage_out, stage_stride,
-                               next_start, next_cells, t, task_threads);
+        wavefront_fixed<TABLE>(a, start, cells, stage_in, stage_out, stage_stride, next_start,
+                               next_cells, t, task_threads);
+    }
+}
+
+// --- The passes of the sweep with the trees apart, between the trees' wavefronts and the
+// tissue's. ---
+//
+// The pass before the tissue's wavefronts sums each tissue cell's in-flows from the nodes of its
+// well links, the inflow trees' (swept by then): from 0 in the order of the wells, as the cell
+// itself would (links first, the CPU's `link_in_flow`, the emulation's `Fixed::links_in`), into
+// the cell's `summed` (16 bytes); in single precision the units each in-flow carries taken from
+// its node's amount. The pass after them books each tissue cell's links out into the draining
+// trees' nodes (single: their units at the cell's new value added to the node's amount, its even
+// part to the node's even amount, and taken from the cell's) or sums the draining nodes' in-flows
+// from their balls (double: `balls_after`). Each runs over its cells side by side, far from the
+// latency of the wavefronts' chain.
+//
+// In single precision the lanes of a warp (adjacent slots, so mostly the same balls in the same
+// order) take their links one at a time together, and the lanes whose link goes to the same node
+// add their units in one integer atomic (`warp_book`): the sums of integers have no order, so the
+// bits are those of an atomic per link, in a fraction of the atomics on a node's few words.
+
+// The sum of `v` over the lanes of the warp (all present), in every lane.
+__device__ __forceinline__ long long warp_sum_i64(long long v) {
+    for (u32 off = 16; off > 0; off >>= 1) v += __shfl_xor_sync(FULL, v, off);
+    return v;
+}
+
+// The greatest of the warp's `x` (all lanes present), in every lane.
+__device__ __forceinline__ u32 warp_max_u32(u32 x) {
+    for (u32 off = 16; off > 0; off >>= 1) x = max(x, __shfl_xor_sync(FULL, x, off));
+    return x;
+}
+
+// Books the units of each lane's link of the warp (all lanes present) by its node's slot `key`
+// (NONE: no link): per distinct slot one lane calls `f(slot, node, moved, even)` with the sums of
+// the lanes' `moved` and `even` of that slot, and the `node` of its first lane.
+template <typename F>
+__device__ __forceinline__ void warp_book(u32 key, u32 node, long long moved, long long even,
+                                          F f) {
+    const u32 lane = threadIdx.x % 32;
+    u32 pending = __ballot_sync(FULL, key != NONE);
+    while (pending) {
+        const int src = __ffs(pending) - 1;
+        const u32 k0 = __shfl_sync(FULL, key, src);
+        const u32 n0 = __shfl_sync(FULL, node, src);
+        const bool mine = key == k0;
+        const long long m = warp_sum_i64(mine ? moved : 0);
+        const long long e = warp_sum_i64(mine ? even : 0);
+        if (lane == (u32)src) f(k0, n0, m, e);
+        pending &= ~__ballot_sync(FULL, mine);
+    }
+}
+
+// The links of a tissue cell as a pass takes them in single precision, one at a time with the
+// other lanes of its warp (`LINKS` TABLE: its row of the compact table; BINS: the balls of its
+// bin, `walk_covering`'s), in the order of the wells: their count, and the `j`th link's flow from
+// the node into the cell (`link_flow_single`; 0 where the voxel is outside the ball), its node's
+// slot and the ball.
+template <int LINKS>
+struct PassLinks {
+    u64 at = 0;
+    u32 count = 0;
+    float t = 0.0f;
+    float2 pv = make_float2(0.0f, 0.0f);
+    u32 ijk[3] = {0, 0, 0};
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+
+    __device__ __forceinline__ PassLinks(const Arrays& a, const Walk& wk, u64 s, u32 v, float ts,
+                                         bool valid) {
+        if (!valid || !(ts > 0.0f)) return;
+        t = ts;
+        pv = ((const float2*)wk.p)[v];
+        if constexpr (LINKS == TABLE) {
+            at = wk.link_start[s];
+            count = (u32)(wk.link_start[s + 1] - at);
+        } else {
+            const Wells& wells = wk.wells;
+            if (wells.count == 0) return;
+            voxel_ijk(a, v, ijk);
+            const BinCentre c = bin_centre(wells, ijk[0], ijk[1], ijk[2]);
+            x = c.x;
+            y = c.y;
+            z = c.z;
+            at = wells.bin_offsets[c.bin];
+            count = (u32)(wells.bin_offsets[c.bin + 1] - at);
+        }
+    }
+
+    __device__ __forceinline__ float link(const Walk& wk, u32 j, u32& slot, u32& ball) const {
+        if constexpr (LINKS == TABLE) {
+            const u32 entry = wk.link_entry[at + j];
+            const TableBall b = wk.table_balls[link_well(entry)];
+            slot = b.slot;
+            ball = link_well(entry);
+            return link_flow_single(b.gw, link_inside(entry), t, b.p, pv);
+        } else {
+            const WalkBall b = wk.balls[at + j];
+            slot = b.slot;
+            ball = b.ball;
+            const u32 inside =
+                walk_inside(wk.wells, b, x, y, z, ijk[0], ijk[1], ijk[2], wk.inner2, wk.outer2);
+            return inside != 0 ? link_flow_single(b.gw, inside, t, b.p, pv) : 0.0f;
+        }
+    }
+};
+
+// The pass before the tissue's wavefronts in single precision over the tissue cells in the slots
+// `first..first + count`, a thread each: each cell's in-flows from its links' nodes into
+// `out[s - first]`, their units taken from the nodes' amounts, of the cells with a link in by
+// the flags of their group `link_bits` (the others' left as they are: the tissue's cells read
+// none; a cell of such a group without one sums 0).
+template <int LINKS>
+__device__ __forceinline__ void links_before_fixed(const Arrays& a, u64 first, u64 count,
+                                                   LinksIn* out, const u32* link_bits) {
+    const u64 i = (u64)blockIdx.x * SWEEP_THREADS + threadIdx.x;
+    // The warp's lanes all present to its end: a lane past the cells, or of a cell without a link
+    // in, has no links.
+    const u64 s = first + (i < count ? i : 0);
+    const bool valid = i < count && (link_bits_of(link_bits, s) & LINK_IN);
+    if (!__any_sync(FULL, valid)) return;
+    Fixed x = fixed_of(a);
+    const Walk& wk = *a.walk;
+    const u32 w = valid ? a.word[s] : 0, v = valid ? a.voxel[s] : 0;
+    const PassLinks<LINKS> links(a, wk, s, v, slot_tissue(w), valid);
+    const float* next = (const float*)a.step[2];
+    float q = 0.0f, adv = 0.0f;
+    long long units_in = 0;
+    const u32 most = warp_max_u32(links.count);
+    for (u32 j = 0; j < most; ++j) {
+        u32 key = NONE;
+        long long moved = 0;
+        if (j < links.count) {
+            u32 slot, ball;
+            const float ql = links.link(wk, j, slot, ball);
+            if (ql > 0.0f) {
+                q += ql;
+                const float f = ql * next[slot];
+                adv += f;
+                moved = units(x, f, x.k);
+                units_in += moved;
+                key = slot;
+            }
+        }
+        warp_book(key, 0, moved, 0, [&](u32 slot, u32, long long m, long long) {
+            take_from(a, slot, m);
+        });
+    }
+    if (valid) out[i] = LinksIn{q, adv, units_in};
+    flag_range(a, x);
+}
+
+// The pass after the tissue's wavefronts in single precision over the tissue cells in the slots
+// `first..first + count`, a thread each: each cell's links out (`book_link_out`'s units at its new
+// value) added to their nodes' amounts and even amounts, and taken from its own, of the cells
+// of a group with a link out by its flags `link_bits`.
+template <int LINKS>
+__device__ __forceinline__ void links_after_fixed(const Arrays& a, u64 first, u64 count,
+                                                  const u32* link_bits) {
+    const u64 i = (u64)blockIdx.x * SWEEP_THREADS + threadIdx.x;
+    const u64 s = first + (i < count ? i : 0);
+    const bool valid = i < count && (link_bits_of(link_bits, s) & LINK_OUT);
+    if (!__any_sync(FULL, valid)) return;
+    Fixed x = fixed_of(a);
+    const Walk& wk = *a.walk;
+    const u32 w = valid ? a.word[s] : 0, v = valid ? a.voxel[s] : 0;
+    const PassLinks<LINKS> links(a, wk, s, v, slot_tissue(w), valid);
+    const float* u = (const float*)a.step[1];
+    const float value = valid ? ((const float*)a.step[2])[s] : 0.0f;
+    long long out = 0;
+    const u32 most = warp_max_u32(links.count);
+    for (u32 j = 0; j < most; ++j) {
+        u32 key = NONE, node = 0;
+        long long moved = 0, even = 0;
+        if (j < links.count) {
+            u32 slot, ball;
+            const float ql = links.link(wk, j, slot, ball);
+            if (ql < 0.0f) {
+                const InUnits in = in_units(x, -ql, value, u[slot]);
+                moved = in.moved;
+                even = in.even;
+                out += moved;
+                key = slot;
+                node = wk.wells.balls[ball].node;
+            }
+        }
+        warp_book(key, node, moved, even, [&](u32 slot, u32 n, long long m, long long e) {
+            atomicAdd((unsigned long long*)&a.amount[slot], (unsigned long long)m);
+            atomicAdd((unsigned long long*)&a.node_even[n], (unsigned long long)e);
+        });
+    }
+    if (valid && out != 0) {
+        const long long after = a.amount[s] - out;
+        check_range(x, after);
+        a.amount[s] = after;
+    }
+    flag_range(a, x);
+}
+
+// The pass before the tissue's wavefronts in double precision over the tissue cells in the slots
+// `first..first + count`, a thread each: each cell's in-flows from its links' nodes
+// (`walked_links`: from its row of the compact table, or walked from the bins) into
+// `out[s - first]`, of the cells of a group with a link in by its flags `link_bits`.
+__device__ __forceinline__ void links_before_double(const Arrays& a, u64 first, u64 count,
+                                                    double2* out, const u32* link_bits) {
+    const u64 i = (u64)blockIdx.x * SWEEP_THREADS + threadIdx.x;
+    if (i >= count) return;
+    const u64 s = first + i;
+    if (!(link_bits_of(link_bits, s) & LINK_IN)) return;
+    const u32 w = a.word[s], v = a.voxel[s];
+    const REAL* next = step_next(a);
+    double q_in = 0.0, adv = 0.0;
+    walked_links(a, s, v, slot_tissue(w), [&](double ql, u32 slot) {
+        q_in += ql;
+        adv += ql * (double)next[slot];
+    });
+    out[i] = make_double2(q_in, adv);
+}
+
+// The flags of the well links of the tissue cells in the slots `first..first + count`, a thread
+// each, before the transport's first step (its flows are fixed): LINK_IN in its group's flags in
+// `bits` where a link flows from its node into the cell, LINK_OUT where one flows out of it, each
+// link's flow the
+// passes' own (in single `PassLinks`', in double `walked_links`', which gives the links in alone,
+// the double's links out summed by their balls). `bits` all 0 before.
+template <int LINKS>
+__device__ __forceinline__ void link_flags_of(const Arrays& a, u64 first, u64 count, u32* bits) {
+    const u64 i = (u64)blockIdx.x * SWEEP_THREADS + threadIdx.x;
+    if (i >= count) return;
+    const u64 s = first + i;
+    const u32 w = a.word[s], v = a.voxel[s];
+    if (w & NODE) return;
+    u32 flags = 0;
+    if constexpr (SINGLE) {
+        const Walk& wk = *a.walk;
+        const PassLinks<LINKS> links(a, wk, s, v, slot_tissue(w), true);
+        for (u32 j = 0; j < links.count; ++j) {
+            u32 slot, ball;
+            const float ql = links.link(wk, j, slot, ball);
+            flags |= ql > 0.0f ? LINK_IN : (ql < 0.0f ? LINK_OUT : 0u);
+        }
+    } else {
+        walked_links(a, s, v, slot_tissue(w), [&](double, u32) { flags |= LINK_IN; });
+    }
+    const u64 g = s / LINK_GROUP;
+    if (flags != 0) atomicOr(&bits[g / 16], flags << (2 * (g % 16)));
+}
+
+// The flags of the tissue cells' well links reading the compact table.
+extern "C" __global__ void __launch_bounds__(SWEEP_THREADS)
+    link_flags_table(const Arrays a, u64 first, u64 count, u32* bits) {
+    link_flags_of<TABLE>(a, first, count, bits);
+}
+
+// The flags of the tissue cells' well links walking the bins of the wells' balls.
+extern "C" __global__ void __launch_bounds__(SWEEP_THREADS)
+    link_flags_bins(const Arrays a, u64 first, u64 count, u32* bits) {
+    link_flags_of<BINS>(a, first, count, bits);
+}
+
+// The pass before the tissue's wavefronts reading the compact table of the well links.
+extern "C" __global__ void __launch_bounds__(SWEEP_THREADS)
+    links_before_table(const Arrays a, u64 first, u64 count, void* out, const u32* link_bits) {
+    if constexpr (SINGLE) {
+        links_before_fixed<TABLE>(a, first, count, (LinksIn*)out, link_bits);
+    } else {
+        links_before_double(a, first, count, (double2*)out, link_bits);
+    }
+}
+
+// The pass before the tissue's wavefronts walking the bins of the wells' balls.
+extern "C" __global__ void __launch_bounds__(SWEEP_THREADS)
+    links_before_bins(const Arrays a, u64 first, u64 count, void* out, const u32* link_bits) {
+    if constexpr (SINGLE) {
+        links_before_fixed<BINS>(a, first, count, (LinksIn*)out, link_bits);
+    } else {
+        links_before_double(a, first, count, (double2*)out, link_bits);
+    }
+}
+
+// The pass after the tissue's wavefronts in single precision reading the compact table.
+extern "C" __global__ void __launch_bounds__(SWEEP_THREADS)
+    links_after_table(const Arrays a, u64 first, u64 count, const u32* link_bits) {
+    if constexpr (SINGLE) links_after_fixed<TABLE>(a, first, count, link_bits);
+}
+
+// The pass after the tissue's wavefronts in single precision walking the bins.
+extern "C" __global__ void __launch_bounds__(SWEEP_THREADS)
+    links_after_bins(const Arrays a, u64 first, u64 count, const u32* link_bits) {
+    if constexpr (SINGLE) links_after_fixed<BINS>(a, first, count, link_bits);
+}
+
+// The pass after the tissue's wavefronts in double precision: the tasks `0..tasks` a warp each,
+// the rows of each (`ball_rows`), and by the warp of a node's task that finishes last its wells'
+// in-flows from their balls (`ball_wells`) into `Arrays::ball_in`, which the node reads in its
+// wavefront (`node_balls`). Not launched in single, whose cells book their links out.
+extern "C" __global__ void __launch_bounds__(WAVEFRONT_THREADS) balls_after(const Arrays a,
+                                                                           u64 tasks) {
+    if constexpr (!SINGLE) {
+        constexpr u32 WARPS = WAVEFRONT_THREADS / 32;
+        __shared__ double stack[WARPS][2 * 32];
+        __shared__ u32 blocks[WARPS][32];
+        const u64 t = ((u64)blockIdx.x * WAVEFRONT_THREADS + threadIdx.x) / 32;
+        if (t >= tasks) return;
+        const u32 lane = threadIdx.x % 32, warp = threadIdx.x / 32;
+        const BallTask task = a.tasks[t];
+        if (!ball_rows(a, task, t, lane, step_next(a))) return;
+        const u64 n = a.word[task.slot] & ~(NODE | BALL);
+        ball_wells(a, task, n, lane, stack[warp], blocks[warp], [&](u32 w, double q, double qu) {
+            a.ball_in[2 * w] = q;
+            a.ball_in[2 * w + 1] = qu;
+        });
     }
 }
 
@@ -1304,7 +1791,8 @@ extern "C" __global__ void __launch_bounds__(SWEEP_THREADS) still(const Arrays a
         REAL* next = step_next(a);
         const u32 w = a.word[s], v = a.voxel[s];
         if (!(w & NODE)) {
-            tissue_cell<false>(a, s, v, slot_tissue(w), around_of(a, v, w), h, u, next);
+            tissue_cell<false, IN_NONE>(a, s, v, slot_tissue(w), around_of(a, v, w), h, u, next,
+                                        nullptr);
         } else {
             node_cell<false>(a, s, w & ~(NODE | BALL), h, u, next);
         }
@@ -1320,13 +1808,12 @@ __device__ __forceinline__ void add_i128(u64* p, long long x) {
 
 // The amounts of the step at the boundary face `f` in single precision: its blood entering at
 // the inflow at the step's end or leaving at its cell's new value (taken from the cell's amount
-// here), and its diffusion from the values at the step's start, each the cell's own to the unit,
-// added to the face's totals, an i128 each.
+// here), the cell's own to the unit, added to the face's totals, an i128 each (the diffusion's
+// through a held link is `dif_book`'s, diffusion.cu).
 __device__ __forceinline__ void book_face_fixed(const Arrays& a, u64 f) {
     Fixed x = fixed_of(a);
     const u32 s = a.bound_cell[f], b = a.bound_of[f];
     const float q = a.advect ? (float)a.bound_flow[f] : 0.0f;
-    const float d = a.bound_diffusive[f];
     long long in = 0, out = 0;
     if (q > 0.0f) {
         in += units(x, q * inflow_end_f(a, b), x.k);
@@ -1334,15 +1821,6 @@ __device__ __forceinline__ void book_face_fixed(const Arrays& a, u64 f) {
         const long long moved = units(x, (-q) * ((const float*)a.step[2])[s], x.k);
         out += moved;
         take_from(a, s, moved);
-    }
-    if (d > 0.0f) {
-        const float uc = ((const float*)a.step[1])[s];
-        const long long moved = units(x, d * (inflow_start_f(a, b) - uc), x.k);
-        if (moved >= 0) {
-            in += moved;
-        } else {
-            out -= moved;
-        }
     }
     add_i128((u64*)a.inflow + 2 * f, in);
     add_i128((u64*)a.outflow + 2 * f, out);
@@ -1361,7 +1839,6 @@ extern "C" __global__ void __launch_bounds__(SWEEP_THREADS) book_faces(const Arr
     const double h = step_h(a);
     const u32 s = a.bound_cell[f], b = a.bound_of[f];
     const double q = a.advect ? (double)a.bound_flow[f] : 0.0;
-    const REAL d = a.bound_diffusive[f];
     double* inflow = (double*)a.inflow;
     double* outflow = (double*)a.outflow;
     Neumaier in = {inflow[2 * f], inflow[2 * f + 1]};
@@ -1370,14 +1847,6 @@ extern "C" __global__ void __launch_bounds__(SWEEP_THREADS) book_faces(const Arr
         neumaier_add(&in, h * (q * inflow_end(a, b)));
     } else if (q < 0.0) {
         neumaier_add(&out, h * (-q * (double)step_next(a)[s]));
-    }
-    if (d > (REAL)0) {
-        const double amount = h * ((double)d * (inflow_start(a, b) - (double)step_u(a)[s]));
-        if (amount >= 0.0) {
-            neumaier_add(&in, amount);
-        } else {
-            neumaier_add(&out, -amount);
-        }
     }
     inflow[2 * f] = in.sum;
     inflow[2 * f + 1] = in.compensation;
@@ -1559,64 +2028,51 @@ __device__ __forceinline__ double hmean(float x, float y) {
     return 0.0;
 }
 
-// The diffusive conductance of each slot's tissue face towards +x, +y, +z (to the cell of its
-// upper neighbour, 0 where there is none) and of each boundary face, each `open hmean(t_lower,
-// t_upper)` in double rounded to REAL once (the host's `TissueCoefficients::diffusive`; a bead
-// link's harmonic mean the plan's, 0 for a venous bead and a root): a thread per slot and per
-// boundary face.
+// The diffusive conductance of each boundary face, `open hmean(t_cell, t_outside)` in double
+// rounded to REAL once (the host's `TissueCoefficients::diffusive`; a held link's weight the plan's
+// `held_weight`: the harmonic mean, a wall's `t / theta`, 0 for an outflow and a root): a thread
+// per boundary face.
 extern "C" __global__ void __launch_bounds__(SWEEP_THREADS)
-    field_faces(const Arrays a, REAL* diffusive, REAL* bound_diffusive) {
+    field_faces(const Arrays a, REAL* bound_diffusive) {
     const u64 i = (u64)blockIdx.x * SWEEP_THREADS + threadIdx.x;
-    const u64 C = a.cells;
-    if (i < C) {
-        const u32 w = a.word[i];
-        if (!(w & NODE)) {
-            const float t = slot_tissue(w);
-            u32 ijk[3], nb[6];
-            neighbours_of(a, a.voxel[i], ijk, nb);
-            for (int axis = 0; axis < 3; ++axis) {
-                const u32 up = nb[3 + axis];
-                if (up != NONE) {
-                    const float tu = slot_tissue(a.word[up]);
-                    diffusive[axis * C + i] = (REAL)(a.open * hmean(t, tu));
-                }
-            }
-        }
-    }
-    if (i < a.bound_n) bound_diffusive[i] = (REAL)(a.open * a.bound_hmean[i]);
+    if (i < a.bound_n) bound_diffusive[i] = (REAL)(a.open * a.bound_weight[i]);
 }
 
-// The diffusion bound of the tissue cell in slot `s` of the tissue fraction `t`, `0.45 S /
-// sum D` (infinite where nothing diffuses): the sum over its tissue faces in the order of its row
-// (towards -z, -y, -x, +x, +y, +z), then over its bead links in that order, each conductance in
-// double (the host's `diffusion_bound`).
-__device__ __forceinline__ double bound_of_cell(const Arrays& a, u64 s, float t) {
+// The diffusion rate `sum D / S` in 1/s of the tissue cell in slot `s` of the tissue fraction
+// `t`, all in double: the conductances `open hmean(t_lower, t_upper)` of its faces to the tissue
+// cells beside it in the order -x, +x, -y, +y, -z, +z, then those of its held links (of a
+// conductance above 0, in the order of its row), over its storage (the CPU's `diffusive_sum` over
+// `storage`, which the diffusion's `kappa = h max_c rate_c` takes).
+__device__ __forceinline__ double diffusion_rate_of_cell(const Arrays& a, u64 s, float t) {
     const u32 v = a.voxel[s];
     u32 ijk[3], nb[6], first;
     neighbours_of(a, v, ijk, nb);
-    const u32 beads = bead_mask(a, v, first);
+    const u32 links = held_mask(a, v, first);
     double sum = 0.0;
-    for (int k = 0; k < 6; ++k) {
-        if (nb[k] == NONE) continue;
-        const float other = slot_tissue(a.word[nb[k]]);
-        sum += a.open * (k < 3 ? hmean(other, t) : hmean(t, other));
+    // The row's order is -z, -y, -x, +x, +y, +z: the axes' faces below (2 - d) then above (3 + d).
+    for (int d = 0; d < 3; ++d) {
+        const u32 below = nb[2 - d], above = nb[3 + d];
+        if (below != NONE) sum += a.open * hmean(slot_tissue(a.word[below]), t);
+        if (above != NONE) sum += a.open * hmean(t, slot_tissue(a.word[above]));
     }
+    double held = 0.0;
     for (int k = 0; k < 6; ++k) {
-        if (beads >> k & 1u) sum += a.open * a.bound_hmean[bead_link_at(beads, first, k)];
+        if (!(links >> k & 1u)) continue;
+        const double d = a.open * a.bound_weight[held_link_at(links, first, k)];
+        if (d > 0.0) held += d;
     }
-    if (!(sum > 0.0)) return __longlong_as_double(0x7ff0000000000000ll);
-    return 0.45 * tissue_storage(a, t) / sum;
+    return (sum + held) / tissue_storage(a, t);
 }
 
 // The sum of the in-flows of the tissue cell in slot `s` of the tissue fraction `t` in the order
-// of its row: its tissue faces, its well links and its bead links (the host's
-// `TransportPlan::in_flows`).
+// of its row: its tissue faces, its well links and its held links (the host's
+// `PhasePlan::in_flows`).
 __device__ __forceinline__ double tissue_in_flow(const Arrays& a, u64 s, float t) {
     const u64 C = a.cells;
     const u32 v = a.voxel[s];
     u32 ijk[3], nb[6], first;
     neighbours_of(a, v, ijk, nb);
-    const u32 beads = bead_mask(a, v, first);
+    const u32 held = held_mask(a, v, first);
     double q_in = 0.0;
     for (int k = 0; k < 6; ++k) {
         if (nb[k] == NONE) continue;
@@ -1628,15 +2084,15 @@ __device__ __forceinline__ double tissue_in_flow(const Arrays& a, u64 s, float t
     }
     if (a.walk != nullptr) walked_links(a, s, v, t, [&](double ql, u32) { q_in += ql; });
     for (int k = 0; k < 6; ++k) {
-        if (!(beads >> k & 1u)) continue;
-        const double into = (double)a.bound_flow[bead_link_at(beads, first, k)];
+        if (!(held >> k & 1u)) continue;
+        const double into = (double)a.bound_flow[held_link_at(held, first, k)];
         if (into > 0.0) q_in += into;
     }
     return q_in;
 }
 
 // The rate `q_in / S` of the cell in slot `s` of the word `w`: the sum of its in-flows in the
-// order of its row (a tissue cell's tissue faces, well links and bead links; a node's edges, its
+// order of its row (a tissue cell's tissue faces, well links and held links; a node's edges, its
 // wells' links into it, each well's in the shape of every ball sum, and its roots) over its
 // storage. In single a node's in-flows are the sum the build holds (`Arrays::node_in_flow`), the
 // sweep's `q_in` of the node, which walks no ball's rows.
@@ -1679,38 +2135,41 @@ extern "C" __global__ void __launch_bounds__(SWEEP_THREADS)
     rates[s] = a.advect ? rate_of_cell(a, s, a.word[s]) : 0.0;
 }
 
-// The least diffusion bound of the tissue cells and the greatest rate of the cells (0 where the
-// field is not advected) over the slots, in a fixed shape: a thread over the slots its index
-// apart by the threads of all, the block's in a tree, per block into `partial[2 b]` and
-// `partial[2 b + 1]` (the host takes the least and the greatest over the blocks).
+// The greatest diffusion rate of the tissue cells (`diffusion_rate_of_cell`, 0 where the field
+// does not diffuse) and the greatest rate of the cells (0 where the field is not advected) over
+// the slots, in a fixed shape: a thread over the slots its index apart by the threads of all, the
+// block's in a tree, per block into `partial[2 b]` and `partial[2 b + 1]` (the host takes the
+// greatest over the blocks; a maximum has the same bits in any order).
 extern "C" __global__ void __launch_bounds__(SWEEP_THREADS)
     field_bounds(const Arrays a, double* partial) {
-    __shared__ double least[SWEEP_THREADS];
+    __shared__ double diffusion[SWEEP_THREADS];
     __shared__ double most[SWEEP_THREADS];
-    double bound = __longlong_as_double(0x7ff0000000000000ll), rate = 0.0;
+    double spread = 0.0, rate = 0.0;
     for (u64 s = (u64)blockIdx.x * SWEEP_THREADS + threadIdx.x; s < a.cells;
          s += (u64)gridDim.x * SWEEP_THREADS) {
         const u32 w = a.word[s];
-        if (!(w & NODE)) bound = fmin(bound, bound_of_cell(a, s, slot_tissue(w)));
+        if (!(w & NODE) && a.open > 0.0) {
+            spread = fmax(spread, diffusion_rate_of_cell(a, s, slot_tissue(w)));
+        }
         if (a.advect) rate = fmax(rate, rate_of_cell(a, s, w));
     }
-    least[threadIdx.x] = bound;
+    diffusion[threadIdx.x] = spread;
     most[threadIdx.x] = rate;
     __syncthreads();
     for (u32 half = SWEEP_THREADS / 2; half > 0; half >>= 1) {
         if (threadIdx.x < half) {
-            least[threadIdx.x] = fmin(least[threadIdx.x], least[threadIdx.x + half]);
+            diffusion[threadIdx.x] = fmax(diffusion[threadIdx.x], diffusion[threadIdx.x + half]);
             most[threadIdx.x] = fmax(most[threadIdx.x], most[threadIdx.x + half]);
         }
         __syncthreads();
     }
     if (threadIdx.x == 0) {
-        partial[2 * blockIdx.x] = least[0];
+        partial[2 * blockIdx.x] = diffusion[0];
         partial[2 * blockIdx.x + 1] = most[0];
     }
 }
 
-// --- The sinks a step can carry (the host's `TransportPlan::with_step`). ---
+// --- The sinks a step can carry (the host's `PhasePlan::sinks_within`). ---
 
 // The denominator `S + h q_out` in float of the tissue cell in slot `s` of the voxel `v` at the
 // step `h` as `tissue_fixed` computes it, its in-flow (summed in its order) and its volume source
@@ -1746,8 +2205,8 @@ __device__ __forceinline__ float sink_fixed(const Arrays& a, u64 s, u32 v, float
     }
 #pragma unroll
     for (int k = 0; k < 6; ++k) {
-        if (!(around.beads >> k & 1u)) continue;
-        const float qf = a.bound_flow[bead_link_at(around.beads, around.first, k)];
+        if (!(around.held >> k & 1u)) continue;
+        const float qf = a.bound_flow[held_link_at(around.held, around.first, k)];
         if (qf > 0.0f) q_in += qf;
     }
     source = volume_source_f(a.source_voxels, x.src, v, ts);

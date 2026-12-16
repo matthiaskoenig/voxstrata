@@ -2,15 +2,15 @@
 //! nodes (Poiseuille), and the flows they drive.
 //!
 //! The unknowns are the pressures of the free tissue voxels and of every node of the graph. The
-//! voxels of the beads and the roots of the trees are Dirichlet points, eliminated into the
-//! right-hand side; a voxel without any conductance (no tissue, every face closed) is no unknown
-//! and has no pressure. A volume source of the tissue ([`VolumeSource`], the bile's secretion and
-//! the blood's loss of its water) is a flow into each voxel that is an unknown, in the right-hand
-//! side, and a flow into the domain in its balance. The system is symmetric positive definite and
-//! solved by a preconditioned conjugate gradient in double precision whose preconditioner is a
-//! symmetric block Gauss-Seidel sweep over the two blocks: the exact tree solve
-//! ([`tree::TreeSolver`]) with the tissue held, a multigrid V-cycle on the tissue
-//! ([`multigrid::Multigrid`]) with the nodes held, and the tree solve again.
+//! held voxels (the beads, a lobule's veins) and the roots of the trees are Dirichlet points,
+//! eliminated into the right-hand side; a voxel without any conductance (no tissue, every face
+//! closed) is no unknown and has no pressure. A volume source of the tissue ([`VolumeSource`], the
+//! bile's secretion and the blood's loss of its water) is a flow into each voxel that is an
+//! unknown, in the right-hand side, and a flow into the domain in its balance. The system is
+//! symmetric positive definite and solved by a preconditioned conjugate gradient in double
+//! precision whose preconditioner is a symmetric block Gauss-Seidel sweep over the two blocks: the
+//! exact tree solve ([`tree::TreeSolver`]) with the tissue held, a multigrid V-cycle on the tissue
+//! ([`crate::multigrid::Multigrid`]) with the nodes held, and the tree solve again.
 
 pub(crate) mod balance;
 pub(crate) mod cpu;
@@ -18,7 +18,6 @@ pub(crate) mod cuda;
 
 pub use cpu::{velocities, velocity};
 pub use cuda::DevicePerfusion;
-pub mod multigrid;
 pub mod tree;
 
 use std::ops::Range;
@@ -35,7 +34,7 @@ use crate::{CudaDevice, Device, PerfusionProblem, VoxelError};
 #[derive(Debug, Clone, PartialEq)]
 pub struct PerfusionSolution {
     /// The pressure of each voxel in the order of [`crate::Grid::index`]: a free voxel's from the
-    /// solve, a bead voxel's its bead's ([`PerfusionProblem::bead_pa`]), and NaN for a voxel
+    /// solve, a held voxel's its boundary's ([`PerfusionProblem::held`]), and NaN for a voxel
     /// that is no unknown (without tissue, or with every face closed and no well). Shared with the
     /// transport plans of the trees mode, whose well links' flows read it.
     pub tissue_pa: Arc<[f64]>,
@@ -48,9 +47,10 @@ pub struct PerfusionSolution {
     /// The flow along each edge of the graph, positive from its node `a` (towards the root) to
     /// its node `b`.
     pub edge_flow: Vec<f64>,
-    /// The flow out of the beads of each tag 1, 2 and 3 (arterial, portal, venous) into the
-    /// voxels around them, at index `tag - 1`; empty in the trees mode, which has no beads.
-    pub bead_flow: Vec<f64>,
+    /// The flow out of the held voxels of each tag into the voxels around them, at index `tag -
+    /// 1` (of [`PerfusionProblem::held`]): of the beads' arterial, portal and venous tags, or of
+    /// a lobule's portal and central veins; empty in the trees mode, which holds no voxel.
+    pub held_flow: Vec<f64>,
     /// The flow from each root's Dirichlet point into its node, in the order of
     /// [`crate::VesselGraph::roots`].
     pub root_flow: Vec<f64>,
@@ -63,9 +63,9 @@ pub struct PerfusionSolution {
     pub iterations: u32,
     /// The relative residual `|b - A x| / |b|` of the solution, recomputed from it.
     pub residual: f64,
-    /// `|inflow - outflow| / inflow` over the roots, the beads and the volume source (its total
-    /// over the voxels that are unknowns), the flows into the domain positive and those out of it
-    /// negative; 0 where nothing flows.
+    /// `|inflow - outflow| / inflow` over the roots, the held voxels and the volume source (its
+    /// total over the voxels that are unknowns), the flows into the domain positive and those out
+    /// of it negative; 0 where nothing flows.
     pub imbalance: f64,
     /// The tolerance the imbalance was held to ([`Tolerances`]): `max(imbalance,
     /// rounding * eps * S / inflow)` with `S = sum_i (|A| |x| + |b|)_i` over the unknowns at the
@@ -115,6 +115,46 @@ impl VolumeSource {
 }
 
 impl PerfusionSolution {
+    /// No pressure gradient or flow. The CPU sweep uses the equal pressures only for ordering.
+    pub(crate) fn stationary(voxels: usize) -> Self {
+        Self {
+            tissue_pa: vec![0.0; voxels].into(),
+            node_pa: vec![],
+            face_flux: Default::default(),
+            edge_flow: vec![],
+            held_flow: vec![],
+            root_flow: vec![],
+            terminal_flow: vec![],
+            iterations: 0,
+            residual: 0.0,
+            imbalance: 0.0,
+            imbalance_tolerance: 0.0,
+            volume_source: None,
+            well_links: None,
+        }
+    }
+
+    /// Exact steady Darcy solution of the homogeneous box. The pressure drop
+    /// spans both exterior half cells. One shared flow per face avoids subtracting
+    /// nearly equal pressure samples; exterior rates are applied by the plan.
+    pub(crate) fn channel(grid: crate::Grid, channel: contracts::DarcyChannel) -> Self {
+        let d = channel.axis;
+        let [lo, hi] = channel.pressure_pa;
+        let mut solution = Self::stationary(grid.len());
+        solution.face_flux = std::array::from_fn(|_| vec![0.0; grid.len()]);
+        for (v, p) in Arc::make_mut(&mut solution.tissue_pa)
+            .iter_mut()
+            .enumerate()
+        {
+            let i = grid.ijk(v)[d];
+            *p = lo + (hi - lo) * ((i as f64 + 0.5) / grid.dims[d] as f64);
+            if i + 1 < grid.dims[d] {
+                solution.face_flux[d][v] = channel.face_flow;
+            }
+        }
+        solution
+    }
+
     /// The flows of the well `w` of `problem` (the problem solved), from its node into each of its
     /// voxels: the voxels in their order (their positions in the whole grid) and the flows
     /// `g (p_node - p_voxel)` of their links ([`crate::Wells::for_each_link`]).
@@ -272,7 +312,7 @@ fn check_tolerances(tolerances: &Tolerances) -> Result<(), VoxelError> {
 /// The steady perfusion of `problem` on the CUDA device `device` in `precision` ([`solve`]),
 /// converged as [`solve`] is to `rtol`, and on the device the arrays the transport's plan is
 /// built from there ([`DevicePerfusion`], [`crate::transport::DeviceFlows::build`]). The solve
-/// keeps its voxels' pressures on the device (the host's, with the bead voxels at their beads'
+/// keeps its voxels' pressures on the device (the host's, with the held voxels at their boundaries'
 /// pressures and NaN where no unknown) and the problem's face conductances its operator held, 32
 /// bytes per voxel in double, and frees its other buffers. Its wells' links come by as a run's
 /// ([`crate::cuda::wells::WellLinks::Fit`]): from their compact table where the solve with it
@@ -316,21 +356,21 @@ pub(crate) fn sum_blocks(n: usize, f: impl Fn(Range<usize>) -> f64 + Sync) -> f6
 #[derive(Debug, Clone)]
 pub(crate) struct Tissue {
     /// The diagonal: the conductances of the voxel's six faces plus those of its wells; 0 for a
-    /// voxel that is no unknown (a bead voxel, or a voxel without any conductance).
+    /// voxel that is no unknown (a held voxel, or a voxel without any conductance).
     pub diag: Vec<f64>,
-    /// The part of `diag` from the faces to bead voxels, whose far side is held. Only the
+    /// The part of `diag` from the faces to held voxels, whose far side is held. Only the
     /// multigrid's build reads it: the solve empties it after.
     pub held: Vec<f64>,
     /// The part of `diag` from the wells: the sum of the conductances of the wells reaching the
     /// voxel; empty where the problem has no wells, and after the multigrid's build, like
     /// `held`.
     pub well: Vec<f64>,
-    /// The flow the beads drive into the voxel with the free voxels at 0, each face to a bead
-    /// voxel's conductance times the bead's pressure, and the volume source of a voxel that is
-    /// an unknown ([`VolumeSource::at`]).
+    /// The flow the held voxels drive into the voxel with the free voxels at 0, each face to a
+    /// held voxel's conductance times its boundary's pressure, and the volume source of a voxel
+    /// that is an unknown ([`VolumeSource::at`]).
     pub rhs: Vec<f64>,
-    /// The volume source's flow into the domain in um^3/s: its sum over the voxels outside the
-    /// beads, per brick ([`PerfusionProblem::volume_source_total`]), every one of which is an
+    /// The volume source's flow into the domain in um^3/s: its sum over the voxels that are not
+    /// held, per brick ([`PerfusionProblem::volume_source_total`]), every one of which is an
     /// unknown (checked as the block is built); 0 without a source.
     pub source: f64,
 }
@@ -369,6 +409,20 @@ impl Tissue {
             source,
         }
     }
+
+    /// The operator of the tissue block of `problem` for its multigrid
+    /// ([`crate::multigrid::Multigrid::of_operator`]): the voxels of a positive diagonal the
+    /// unknowns, the problem's face conductances between them, the faces to held voxels held and
+    /// the wells as volume terms.
+    pub(crate) fn operator(&self, problem: &PerfusionProblem) -> crate::multigrid::Operator {
+        crate::multigrid::Operator {
+            dims: problem.grid.dims,
+            face: problem.face_g.clone(),
+            held: self.held.clone(),
+            volume: self.well.clone(),
+            unknown: self.diag.par_iter().map(|&d| d > 0.0).collect(),
+        }
+    }
 }
 
 /// The right-hand side of the tissue block of `problem` alone, [`Tissue::rhs`] with its bits,
@@ -394,23 +448,23 @@ struct Row {
     terms: FaceTerms,
     /// Its diagonal: its faces' conductances and its wells'.
     diag: f64,
-    /// Its right-hand side: the flow the beads drive into it and its volume source.
+    /// Its right-hand side: the flow the held voxels drive into it and its volume source.
     rhs: f64,
 }
 
 impl Row {
     /// The row of voxel `i` of `problem`, `well` the sum of the well conductances of each voxel
-    /// (empty for none); `None` for a bead voxel, which is no unknown.
+    /// (empty for none); `None` for a held voxel, which is no unknown.
     ///
     /// # Panics
     ///
-    /// Where a bead voxel, or a voxel that is no unknown, has a volume source.
+    /// Where a held voxel, or a voxel that is no unknown, has a volume source.
     fn of(problem: &PerfusionProblem, well: &[f64], i: usize) -> Option<Row> {
         let volume = problem.grid.voxel_um.powi(3);
         let tissue = problem.fractions.tissue(i);
         let q = (problem.volume_source.as_ref()).map_or(0.0, |s| s.at(i, tissue, volume));
-        if problem.bead_tag.get(i).copied().unwrap_or(0) != 0 {
-            assert!(q == 0.0, "voxel {i} of a bead has a volume source");
+        if problem.held_at(i) != 0 {
+            assert!(q == 0.0, "held voxel {i} has a volume source");
             return None;
         }
         let terms = FaceTerms::of(problem, i);
@@ -435,24 +489,23 @@ impl Row {
 pub(crate) struct FaceTerms {
     /// The conductances of its faces.
     pub all: f64,
-    /// Those of its faces to bead voxels, whose far side is held.
+    /// Those of its faces to held voxels, whose far side is held.
     pub held: f64,
-    /// The flow its beads drive into it with it at 0: each face to a bead voxel's conductance
-    /// times the bead's pressure.
+    /// The flow its held voxels drive into it with it at 0: each face to a held voxel's
+    /// conductance times its boundary's pressure.
     pub driven: f64,
 }
 
 impl FaceTerms {
     /// The terms of the free voxel `i` of `problem`.
     pub(crate) fn of(problem: &PerfusionProblem, i: usize) -> FaceTerms {
-        let bead = |i: usize| problem.bead_tag.get(i).copied().unwrap_or(0);
         let (mut all, mut held, mut driven) = (0.0, 0.0, 0.0);
         for (j, g) in neighbours(&problem.grid, &problem.face_g, i) {
             all += g;
-            let tag = bead(j);
+            let tag = problem.held_at(j);
             if tag != 0 {
                 held += g;
-                driven += g * problem.bead_pa[tag as usize];
+                driven += g * problem.held_pa(tag);
             }
         }
         FaceTerms { all, held, driven }

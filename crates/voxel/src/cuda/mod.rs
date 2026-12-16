@@ -5,8 +5,8 @@
 //! engine builds without a CUDA toolkit and runs where there is none: [`CudaDevice::open`] then
 //! returns [`VoxelError::Cuda`]. The kernels are the sources in `crates/voxel/kernels`, each
 //! compiled once per precision with `-DREAL=float` or `-DREAL=double` for the device's compute
-//! capability; the PTX is kept on disk under `$XDG_CACHE_HOME/slidesim/nvrtc` (else
-//! `~/.cache/slidesim/nvrtc`) by the SHA-256 of the source, the options and NVRTC's version, and
+//! capability; the PTX is kept on disk under `$XDG_CACHE_HOME/voxstrata/nvrtc` (else
+//! `~/.cache/voxstrata/nvrtc`) by the SHA-256 of the source, the options and NVRTC's version, and
 //! in memory per device. Every NVRTC call runs on one engine thread that lives until the process
 //! ends (`cuda::nvrtc`). NVRTC frees its per-thread state when a thread ends, and a thread that
 //! ended while the process was exiting corrupted the heap.
@@ -28,7 +28,7 @@ use cudarc::nvrtc::{CompileOptions, Ptx};
 use sha2::{Digest, Sha256};
 
 use crate::VoxelError;
-use crate::perfusion::multigrid::COARSEST;
+use crate::multigrid::COARSEST;
 use download::Downloads;
 
 /// The source of the definitions every kernel source starts with.
@@ -37,6 +37,11 @@ pub(crate) const COMMON: &str = include_str!("../../kernels/common.cuh");
 /// The source of the sums per fixed brick of the grid ([`crate::reduce`]), which a kernel source
 /// that sums over the voxels is put after.
 pub(crate) const REDUCE: &str = include_str!("../../kernels/reduce.cuh");
+
+/// The source of the geometric multigrid's coarse levels and of its kernels' templates over a
+/// level's operator (`kernels/multigrid.cu`): the perfusion's and the implicit diffusion's, each
+/// with its finest level's operator after it.
+pub(crate) const MULTIGRID: &str = include_str!("../../kernels/multigrid.cu");
 
 /// The blocks of a fixed-order extremum's first pass (the transport's bounds, the build's
 /// depth), and the threads of its second.
@@ -47,6 +52,19 @@ pub(crate) const COARSEST_THREADS: u32 = 512;
 
 // The coarsest level has at most COARSEST cells along each axis, a thread each.
 const _: () = assert!(COARSEST.pow(3) <= COARSEST_THREADS as usize);
+
+/// The threads of a block of the implicit diffusion's kernels over the bricks, the voxels and the
+/// boundary faces (`sweep.cu`'s `SWEEP_THREADS`).
+pub(crate) const DIFFUSION_THREADS: u32 = 256;
+
+/// The blocks of the diffusion's `dif_fluxes` and `dif_apply` on a grid of `bricks` bricks, a warp
+/// per brick: the cells floored and the amounts the floor added `dif_apply` leaves per block
+/// ([`memory::diffusion_buffers`], `transport::diffusion_gpu`).
+pub(crate) fn apply_blocks(bricks: usize) -> usize {
+    bricks
+        .div_ceil(DIFFUSION_THREADS as usize / crate::reduce::LANES)
+        .max(1)
+}
 
 /// The NVRTC options of every module ([`CudaDevice::module`]): no product and sum fused into one
 /// rounding (`--fmad=false`), so each operation of a kernel rounds as on the CPU and the device's
@@ -665,7 +683,7 @@ fn cache_dir() -> Option<PathBuf> {
     let base = (std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()))
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))?;
-    let dir = base.join("slidesim").join("nvrtc");
+    let dir = base.join("voxstrata").join("nvrtc");
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir)
 }

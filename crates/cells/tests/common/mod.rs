@@ -21,7 +21,7 @@ use petsc::Petsc;
 pub fn c_cache() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        let dir = std::env::temp_dir().join("slidesim-cells-tests-c-cache");
+        let dir = std::env::temp_dir().join("voxstrata-cells-tests-c-cache");
         // SAFETY: called first in each test, before the test starts threads or reads the
         // environment elsewhere.
         unsafe { std::env::set_var("SBMLSIM_C_CACHE", dir) };
@@ -51,7 +51,7 @@ pub fn mesh(p: &Petsc, file: &str, refinements: u32) -> Mesh {
         maps: Vec::new(),
         slide: None,
     };
-    Mesh::load(p, &scene, refinements, &mut |_| {}).unwrap()
+    Mesh::load(p, &scene, refinements, None, &mut |_| {}).unwrap()
 }
 
 pub fn ceed() -> Ceed {
@@ -90,6 +90,7 @@ pub fn linear_spec(parameters: Vec<CellParameter>) -> CellsSpec {
             field: "a".to_string(),
         }],
         volumes: VolumeLink {
+            voxel: None,
             blood: "Vext".to_string(),
             cells: "Vli".to_string(),
             bile: None,
@@ -149,6 +150,7 @@ pub fn spt_spec(solver: CellSolverKind) -> CellsSpec {
             })
             .to_vec(),
         volumes: VolumeLink {
+            voxel: None,
             blood: "Vext".to_string(),
             cells: "Vli".to_string(),
             bile: None,

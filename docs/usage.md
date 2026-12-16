@@ -1,34 +1,39 @@
 # Running a study
 
-`slidesim run` runs one `study/1` end to end: it loads the study and its scene, checks them,
+`voxstrata run` runs one `study/1` end to end: it loads the study and its scene, checks them,
 compiles the cell model if the study has one, solves the flow, steps the fields (and the cells)
 to every output time and writes the results.
 
 ```text
-slidesim run <STUDY> --out <DIR> [--threads <N>] [--device <DEVICE>] [--no-vtu] [--no-zarr]
-             [-- <PETSC OPTIONS>...]
+voxstrata run <STUDY> --out <DIR> [--threads <N>] [--engine fem|voxel] [--voxel-um <UM>]
+             [--device <DEVICE>] [--no-vtu] [--no-zarr] [-- <PETSC OPTIONS>...]
 ```
 
 ```bash
-target/debug/slidesim run testdata/studies/tissue_oxygen/study.json --out out
-mpiexec -n 2 target/debug/slidesim run testdata/studies/tissue_oxygen/study.json \
+target/debug/voxstrata run testdata/studies/tissue_oxygen/study.json --out out
+mpiexec -n 2 target/debug/voxstrata run testdata/studies/tissue_oxygen/study.json \
   --out out
 ```
 
 The same command runs on one process or on many under `mpiexec`: the mesh is partitioned over the
-processes (PT-Scotch). With fixed time steps and tight settings, the solves of the transport to
-1e-12 (`solver.linear_rtol`) and the cells to rtol 1e-12 and atol 1e-16 (rtol 1e-14 for a stiff
-model such as SPT, whose step control otherwise decides differently on inputs which differ in the
-last digits), every result agrees across 1, 2 and 3 processes within 1e-10 relative, as the tests
-check. At the default settings (solves to 1e-10, the cell tolerances of the study) runs agree within
-what the tolerances allow: on the generated lobule the fields of 1 and 2 processes differ by 5e-11,
-the cells by up to 1.4e-10, and a cell whose step control decides otherwise by its integration error
-(4e-10 at a cell rtol of 1e-8). The SPT examples solve the linear systems and the cells to 1e-6 for
-speed; how far their runs on different numbers of processes differ is not measured, but it is
-bounded by those errors. `slidesim run --help` describes the outputs.
+processes (by our own partitioner, `voxstrata-multilevel`), and the vertices on the boundary
+between the cells of two processes are owned by one of them, spread over those processes
+(PETSc's `DMPlexSetPartitionBalance`). With fixed time steps and tight settings,
+the solves of the transport to 1e-12 (`solver.linear_rtol`) and the cells to rtol 1e-12 and atol
+1e-16 (rtol 1e-14 for a stiff model such as SPT, whose step control otherwise decides differently on
+inputs which differ in the last digits), every result agrees across 1, 2 and 3 processes within
+1e-10 relative, as the tests check. At the default settings (solves to 1e-10, the cell tolerances of
+the study) runs agree within what the tolerances allow: on the generated lobule the fields of 1 and
+2 processes differ by 5e-11, the cells by up to 1.4e-10, and a cell whose step control decides
+otherwise by its integration error (4e-10 at a cell rtol of 1e-8). The SPT examples solve the linear
+systems and the cells to 1e-6 for speed; how far their runs on different numbers of processes differ
+is not measured, but it is bounded by those errors. `voxstrata run --help` describes the outputs.
 
-A study whose scene is a voxel grid (`mesh.format` `voxels`) runs on the voxel engine instead,
-see [The voxel engine](#the-voxel-engine); `--device` is for it alone.
+A study whose scene is a voxel grid (`mesh.format` `voxels`), or which has a `voxel` section,
+runs on the voxel engine instead, see [The voxel engine](#the-voxel-engine); `--device` is for
+it alone. `--engine` names the engine, `fem` (the finite elements) or `voxel`; by default the
+study's own. With `--engine voxel --voxel-um UM` a lobule study of the finite elements runs on the
+voxel engine, mapped to voxels of `UM` um ([Lobules on the voxel engine](#lobules-on-the-voxel-engine)).
 
 ## What a run does
 
@@ -67,7 +72,7 @@ see [The voxel engine](#the-voxel-engine); `--device` is for it alone.
 | `pressure.vtu` | with perfusion: the pressure, point data `pressure.Pa` |
 | `velocity.vtu` | with perfusion: the point vectors `velocity` (the conservative velocity the fields are carried by) and `primal_velocity` (`-K grad p / mu`), um/s |
 | `summary.json` | per field and output time: norms, amounts and the mass balance; flows, cells and the time per phase |
-| `result.zarr` | the store [`result/2`](contracts.md#result2) for viewers (Zarr v3, zstd): the finest mesh (triangles or tetrahedra, its tagged cells and facets), and per output time every field at its vertices, every value of the cells and the range of each; with `result.raster` in the study (2D only) also the fields as a raster pyramid |
+| `result.zarr` | the store [`result/4`](contracts.md#result4) for viewers (Zarr v3, zstd): the finest mesh (triangles or tetrahedra, its tagged cells and facets), and per output time every field at its vertices, every value of the cells and the range of each; with `result.raster` in the study (2D only) also the fields as a raster pyramid |
 
 ## result.zarr
 
@@ -99,7 +104,7 @@ the store also holds each field sampled on a pixel grid, `raster/<field>/<level>
 f32 in chunks of 256 x 256, level 0 at `um_per_px` over the mesh's bounding box, row 0 at the
 smallest y, NaN outside the mesh, each further level the mean of 2 x 2 pixels of the one before.
 `meta["raster"]` has the pixel size, the origin and the shape of each level; see
-[`result/2`](contracts.md#result2). A viewer overlays it on a slide image of the tissue by the
+[`result/4`](contracts.md#result4). A viewer overlays it on a slide image of the tissue by the
 origin and the pixel size.
 
 ```python
@@ -121,7 +126,8 @@ level0 = root["raster/S/0"][meta["written"] - 1]  # [rows, cols], mM
             "advective": ..., "diffusive": ..., "resupply": ...}}}]}},
  "solver": {"linear_rtol": ...},
  "threads": {"count": <n>, "source": "cli" | "env" | "default"},
- "partition": {"partitioner": "ptscotch", "imbalance": {"owned_vertices": ..., "halo": ...}},
+ "partition": {"partitioner": "voxstrata-multilevel", "imbalance": {"owned_vertices": ..., "halo": ...}},
+ "mesh": {"mesher": "mmg"},
  "perfusion": {"tag_flows": {"<tag>": <um^2/s>},
                "pressure_islands": {"count": <n>, "area_um2": <um^2>}},
  "cells": {"count": <n>, "steps": <n>, "rejected": <n>,
@@ -178,17 +184,22 @@ level0 = root["raster/S/0"][meta["written"] - 1]  # [rows, cols], mM
 
 `threads`
 :   The threads of process 0, its own included (`count`), and where their number came from
-    (`source`): `cli` (`--threads`), `env` (`SLIDESIM_THREADS`) or `default` (see
+    (`source`): `cli` (`--threads`), `env` (`VOXSTRATA_THREADS`) or `default` (see
     [Threads](#threads)). The results do not depend on it.
 
 `partition`
-:   How the mesh is split over the processes: the type of PETSc's partitioner which distributed
-    it (`partitioner`: `ptscotch` where PETSc has PT-Scotch, else `simple`, unless
-    `-petscpartitioner_type` selects another), and the imbalance of the processes (`imbalance`,
-    the most over the fewest of a process) in the vertices of the finest level each owns
-    (`owned_vertices`) and in its halo (`halo`, the vertices it exchanges with the others in a
-    scatter of a vector); 1 on one process, `null` where a process has none and another some. The
+:   How the mesh is split over the processes: the partitioner which distributed it
+    (`partitioner`: `voxstrata-multilevel`, our own, unless `-petscpartitioner_type` selects one of
+    PETSc's, whose type it records then, for example `simple`), and the imbalance of the
+    processes (`imbalance`, the most over the fewest of a process) in the vertices of the finest
+    level each owns (`owned_vertices`) and in its halo (`halo`, the vertices it exchanges with the
+    others in a scatter of a vector); 1 on one process, `null` where a process has none and another some. The
     results depend on the partition, so on the number of processes, never on the threads.
+
+`mesh`
+:   The mesher which made the mesh (`mesher`): `mmg` or `voxstrata-stuffing` (our own isosurface
+    stuffing) for a 3D scene, `voxstrata-delaunay` for a 2D one, and `external` for a mesh made
+    outside the run, a gmsh mesh (see [The volume mesher](#the-volume-mesher)).
 
 `perfusion`
 :   With perfusion: the flow through each pressure tag (`tag_flows`, um^2/s, positive into the
@@ -211,7 +222,8 @@ level0 = root["raster/S/0"][meta["written"] - 1]  # [rows, cols], mM
     of passes without the fixed point of their coefficients (`unconverged`, their remainder given
     back exactly), the tries which needed passes beyond the budget for a remainder the elements
     can give (`guarded`), and the means of the fields clamped at zero for the drive of the cells
-    (`clamped_drives`, a last guard: the transport keeps the fields non-negative, so it stays 0).
+    below zero beyond rounding (`clamped_drives`, a last guard: the transport keeps the fields
+    non-negative, so it stays 0).
 
 `phases`
 :   The wall time of process 0 in each phase of the run (s), separated by barriers: `setup` (from
@@ -230,7 +242,7 @@ from the scene) and also writes `pressure.vtu` and `velocity.vtu`. `testdata/stu
 is an example:
 
 ```bash
-target/debug/slidesim run testdata/studies/lobule_toy/study.json --out out
+target/debug/voxstrata run testdata/studies/lobule_toy/study.json --out out
 ```
 
 ## The voxel engine
@@ -240,15 +252,15 @@ A study of a [`voxels` scene](contracts.md#mesh-sources) runs on the voxel engin
 initializes nor reads options of, on a CUDA GPU or on the CPU.
 
 ```text
-slidesim run <STUDY> --out <DIR> [--threads <N>] [--device auto|cpu|cuda]
+voxstrata run <STUDY> --out <DIR> [--threads <N>] [--device auto|cpu|cuda]
 ```
 
 ```bash
 # The first 10 s of set 10 in the beads mode: about 6 s on 8 CPU threads, 1 s on an RTX 4090.
-target/release/slidesim run testdata/studies/voxels/vessels_10_ged_beads_10s.study.json \
+target/release/voxstrata run testdata/studies/voxels/vessels_10_ged_beads_10s.study.json \
   --out out --device cpu
 # The whole 300 s: about 100 s on 8 CPU threads, 9 s on an RTX 4090 (--device cuda).
-target/release/slidesim run testdata/studies/voxels/vessels_10_ged_beads.study.json \
+target/release/voxstrata run testdata/studies/voxels/vessels_10_ged_beads.study.json \
   --out out --device cpu
 ```
 
@@ -260,15 +272,15 @@ every 30 s between them: the simulated time, the steps, the wall time of the ste
 rate so far, the wall time left.
 
 ```text
-slidesim: voxel run: setup
-slidesim: voxel run: perfusion
-slidesim: voxel run: properties
-slidesim: voxel run: transport of ged: plan
-slidesim: voxel run: transport of ged: steps
-slidesim: voxel run: transport of ged: 0.000 s of 10.000 s, 0 steps, 0.0 s elapsed
-slidesim: voxel run: transport of ged: 5.000 s of 10.000 s, 20 steps, 1.6 s elapsed, about 1.6 s left
-slidesim: voxel run: transport of ged: 10.000 s of 10.000 s, 40 steps, 3.3 s elapsed, about 0.0 s left
-slidesim: voxel run: totals
+voxstrata: voxel run: setup
+voxstrata: voxel run: perfusion
+voxstrata: voxel run: properties
+voxstrata: voxel run: transport of ged: plan
+voxstrata: voxel run: transport of ged: steps
+voxstrata: voxel run: transport of ged: 0.000 s of 10.000 s, 0 steps, 0.0 s elapsed
+voxstrata: voxel run: transport of ged: 5.000 s of 10.000 s, 20 steps, 1.6 s elapsed, about 1.6 s left
+voxstrata: voxel run: transport of ged: 10.000 s of 10.000 s, 40 steps, 3.3 s elapsed, about 0.0 s left
+voxstrata: voxel run: totals
 ```
 
 - `--device`: `auto` (the default) runs on CUDA device 0 where one opens and else on the CPU,
@@ -276,7 +288,7 @@ slidesim: voxel run: totals
   NVRTC cannot compile) fails the run, and the run's last line suggests `--device cpu`. `cuda`
   fails without a device; `cpu` runs the double precision reference. The study's
   `voxel.precision` (single by default) is the precision on the GPU.
-- `--threads` (else `SLIDESIM_THREADS`, else the CPUs of the process) is the number of host
+- `--threads` (else `VOXSTRATA_THREADS`, else the CPUs of the process) is the number of host
   threads: the whole solve on the CPU, the assembly and the store with a GPU. The results do not
   depend on it.
 - PETSc options, `--no-vtu` and `--no-zarr` are refused, as is a run under `mpiexec` on more than
@@ -287,31 +299,78 @@ voxel engine](contracts.md#the-voxel-engine)), then a grid the host has too litt
 refused; only then does the run read the vessel set and replace the outputs of an earlier run in
 `DIR`, `result.zarr` and `summary.json`. It solves the steady perfusion, then transports each field
 of the study through it from time 0 to `time.end` on the same device in steps of `time.dt`
-([Transport](methods/voxel/transport.md#in-a-run)). The transport is an implicit sweep over the
-wavefronts of the flows' upwind graph: the flows allow any step, and only the explicit diffusion
-bounds it, at `0.45 min S / sum D` (a cell's blood volume over the diffusive conductances of its
-faces; 10 s for gadoxetate in the full voxels of 200 um, 2.5 s at 100 um, falling with the square of
-the voxel, and lower where partial tissue voxels meet). A run checks every field's bound before the
-perfusion is solved and refuses a `time.dt` above any of them, naming the field, its bound and the
-voxel of its worst cell. The shipped voxel studies step with 0.25 s, at which the amounts of set 10
+([Transport](methods/voxel/transport.md#in-a-run)). Each step is an implicit sweep over the
+wavefronts of the flows' upwind graph, then one backward Euler step of the diffusion solved by the
+conjugate gradient (preconditioned by the diagonal where the diffusion number `dt max D / S` is at
+most 1, as for the vessel sets at their step, else by a V-cycle of the tissue multigrid): both take
+any step. The shipped voxel studies step with 0.25 s, at which the amounts of set 10
 stay within 3 % of a run at a 16th of the step. The transport stops at every output and curve time:
 whole steps, then the rest in one step, or in two equal ones where it is one to two steps. It writes
-the store [`result/3`](contracts.md#result3) (the tissue's pressure, the voxels' lumen and tissue
+the store [`result/5`](contracts.md#result5) (the tissue's pressure, the voxels' lumen and tissue
 fractions, with beads the bead of each voxel, each field's concentration in the blood at every
 output time, the vessel pieces with their flow and the fields' lumen concentrations, and the totals
 at every output time and every `voxel.curve_dt`: the amounts, the inflow and outflow per tag and the
-balance) and the summary [`voxel-summary/2`](contracts.md#voxel-summary2). It prints the solve's
-iterations, residual and imbalance, the device and the threads in one line, and a line per field
-with its steps, the step and its diffusion bound, the depth of its sweep (its wavefronts; on a GPU
-in the trees mode with the way the sweep came by the well links, `(well links from their table)`
-wherever the run with their compact table leaves a tenth of the card free or takes no more than
-with the bins, else `(well links from the bins)`, walking the bins of the wells' balls at each
-use, fewer bytes and a slower step), the Courant number of the step (which the sweep allows at
-any value) and the balance residual:
+balance) and the summary [`voxel-summary/3`](contracts.md#voxel-summary3). It prints the solve's
+iterations, residual and imbalance, the device and the threads in one line, a line per batch of
+fields that step together (the fields of one phase, advection and coupling to the cells: on the CPU
+one batch of them all, on a GPU a batch per field) with its fields, phase, coupling (`cells` or
+`free`) and lanes, its steps and the step, the depth of its sweep (its wavefronts, `with the
+trees apart` where the sweep takes the inflow trees' nodes first, the tissue, then the draining
+trees' nodes, on the CPU and on a GPU alike, and `in one chain` where it takes them in one chain
+with the tissue, the fallback for a perfusion with draining terminals ([The trees and the
+chain](methods/voxel/transport.md#the-trees-and-the-chain)); on a GPU in the trees mode with the
+way the sweep came by the well links, `(well links from their table)` wherever the run with their
+compact table leaves a tenth of the card free or takes no more than with the bins, else `(well
+links from the bins)`, walking the bins of the wells' balls at each use, fewer bytes and a slower
+step), and a line per field with its implicit diffusion (the diffusion number, its class in the
+batch, the method and its preconditioner, the iterations of a step at most and their mean), the
+Courant number of the step (which the sweep allows at any value) and the balance residual, here of
+the shipped trees study (`vessels_10_ged_trees.study.json`) on the CPU:
 
 ```text
-transport of ged: 1200 steps of 2.500e-1 s (diffusion bound 4.000e1 s), sweep depth 1807, Courant number 1.884e2, balance residual 2.245e-16
+transport of ged (blood, free, 1 lane): 1200 steps of 2.500e-1 s, sweep depth 2924 with the trees apart
+field ged: diffusion number 4.442e-3 (class 0, cg with jacobi, 3 iterations at most, 2.4 mean), Courant number 1.355e2, balance residual 1.016e-15
 ```
+
+### Lobules on the voxel engine
+
+A study of ideal lobules (a scene of `mesh.format` `lobules`) for the finite elements runs on the
+voxel engine as it is, mapped to a voxel grid of the edge `--voxel-um`
+([Lobules on the voxel engine](contracts.md#lobules-on-the-voxel-engine)):
+
+```bash
+# The SPT model on the 2D lobule at 10 um (57 x 65 x 1 voxels) on the CPU.
+target/release/voxstrata run testdata/studies/lobules/spt_batched.study.json \
+  --out out --engine voxel --voxel-um 10 --device cpu
+```
+
+Before the run it prints what the voxel engine runs otherwise than the finite elements, each with
+its key, what either engine runs and why (its `summary.json` keeps them, `mapping`):
+
+```text
+the voxel engine runs the study mapped to voxels of 10 um, 5 differences from the finite elements:
+  perfusion: the finite elements anisotropic: k_along 0.0156 um^2 along the gradient of the map 'zonation', k_across 0.0175 um^2 across it; the voxel engine isotropic: k_across 0.0175 um^2 in every direction
+    why: the voxel engine's permeability is isotropic: a tensor on a voxel grid needs a wider stencil, whose face flows no longer follow one pressure order, which its upwind sweep relies on; k_along differs from k_across by 11 %, and run beside the voxel engine the finite elements take the isotropic variant
+  mesh: the finite elements triangles of 5 um at the vein walls to 20 um in the interior by voxstrata's own Delaunay refinement, 1 uniform refinement; the voxel engine a grid of voxels of 10 um, one voxel thick, each holding its tissue fraction; its amounts and flows are those of a layer 10 um thick (mM um^3, um^3/s): over 10 they are the finite elements' per um (mM um^2, um^2/s)
+    why: ...
+  cells.solver: ...
+  cells.outputs: ...
+  solver: ...
+perfusion: 11 iterations, residual 1.747e-12, imbalance 4.489e-13 (tolerance 1.000e-10); cpu in double precision, 4 threads
+```
+
+The lobule is voxelized at that edge (a 2D lobule one voxel thick), its portal veins held at
+their pressure and the fields' concentrations, its central veins at theirs; the cells' tables
+over the zonation take each voxel's own value. The store has the property `zonation`, the image
+`tags` (a bit per tag: the portal walls, the central walls and the outer cut, `portal_wall`,
+`central_wall` and `field_cut` of this scene) and no vessels; the totals count what enters at the
+portal walls and leaves at the central ones (`<id>.inflow.portal_wall`,
+`<id>.outflow.central_wall`). A 2D lobule's totals and flows are those of its layer one voxel
+thick (mM*um^3, um^3/s): divided by `--voxel-um` they are the finite elements' per um of
+thickness (mM*um^2, um^2/s). `--engine voxel` without `--voxel-um` on such a study, `--voxel-um`
+without `--engine voxel` or on a study of the voxel engine, and `--engine fem` on a study of the
+voxel engine are refused, each with its reason. A study written for the voxel engine (with a
+`voxel` section that gives `voxel.voxel_um`) runs without these options.
 
 A study with `bile` (the trees mode) solves the bile's flow through the tissue to the biliary tree
 B after the blood's, with the hepatocytes' secretion its source and the blood's matching sink
@@ -371,8 +430,8 @@ cells of ged: 12 split steps of at most 5.000e0 s, 7716 steps accepted and 0 rej
 
 The voxel engine compiles the cell model at the start of the run, before the perfusion is solved:
 on the CPU as C++17 with `$CXX -x c++ -std=c++17` (or `c++`), cached as below; on a GPU with NVRTC,
-the model and its coupling in one program, its PTX cached in `$XDG_CACHE_HOME/slidesim/nvrtc` (or
-`~/.cache/slidesim/nvrtc`) as the engine's other kernels. The store gets an image per species state
+the model and its coupling in one program, its PTX cached in `$XDG_CACHE_HOME/voxstrata/nvrtc` (or
+`~/.cache/voxstrata/nvrtc`) as the engine's other kernels. The store gets an image per species state
 the cells store (`cells.<state>`), its concentration in its compartment at every output time.
 
 A study with `voxel.regions`, `voxel.mri` or `voxel.ct` observes the run
@@ -387,7 +446,7 @@ curves of a periportal and a pericentral box:
 ```bash
 # Set 10 at 400 um with beads for 300 s: about 170 s on 8 CPU threads of an Intel Core i7-12700
 # (the trees study about 180 s).
-target/release/slidesim run testdata/studies/voxels/vessels_10_ged_beads_cells.study.json \
+target/release/voxstrata run testdata/studies/voxels/vessels_10_ged_beads_cells.study.json \
   --out out --device cpu
 ```
 
@@ -420,33 +479,35 @@ all: `voxel.images` chooses per output time the images written and the level eac
 from, for example every image from level 1 every 10 s and from level 0 at a few times
 ([Store](methods/voxel/store.md#the-pyramids)).
 
-The memory a run needs grows with the voxels of its box. On a GPU in single precision every phase
-of a run takes at most 64 bytes per voxel of the card: the perfusion's solve, the build of the
+The memory a run needs grows with the voxels of its box. On a GPU in single precision every phase of
+a run takes at most 64 bytes per voxel of the card: the perfusion's solve, the build of the
 transport's flows and plan, the steps and the output, the graph of a step included and the CUDA
 context (0.4 GB) aside. The run logs the bytes its buffers held at the build's peak and during the
 steps (`the steps' peak on the device`). The well links of the trees mode are read from their
 compact table where the run with it leaves a tenth of the card free or takes no more than with the
 bins, else found walking the bins of the wells' balls at each use, with the same bits; the
 perfusion's solve chooses by the tenth alone for its own table
-([Transport](methods/voxel/transport.md#on-the-gpu)). The limit bounds the walk of the bins,
-the way of a card without room for the table. Measured on an RTX 4090 of hu-gpu
-(`the_device_memory_of_each_phase_stays_within_64_bytes_per_voxel` in
-`crates/voxel/tests/memory_cuda.rs`: the perfusion, the build, 20 steps and the output of one
+([Transport](methods/voxel/transport.md#on-the-gpu)). The limit bounds the walk of the bins, the way
+of a card without room for the table. Measured on an RTX 4090 of hu-gpu on 2026-12-11, the field
+diffusing implicitly by Jacobi (`the_device_memory_of_each_phase_stays_within_64_bytes_per_voxel`
+in `crates/voxel/tests/memory_cuda.rs`: the perfusion, the build, 20 steps and the output of one
 time, the solve and the sweep each way), in bytes per voxel with the graph's, and the least of the
 card free in any phase:
 
 | Case | Well links | Perfusion | Plan build | Sweep | Output | Least free |
 | --- | --- | --- | --- | --- | --- | --- |
-| set 10 trees, 200 um (2.5e7 voxels) | bins (the limit's way) | 60.5 | 63.8 | 63.8 | 63.8 | 92 % |
-| set 10 trees, 200 um | table (the run's choice on this card) | 68.6 | 71.5 | 71.5 | 71.5 | 91 % |
-| set 1000 trees, 100 um (2e8 voxels) | bins (the limit's way) | 61.8 | 61.5 | 61.5 | 61.5 | 49 % |
-| set 1000 trees, 100 um | table (the run's choice on this card) | 83.3 | 82.1 | 82.1 | 82.1 | 32 % |
+| set 10 trees, 200 um (2.5e7 voxels) | bins (the limit's way) | 60.5 | 61.5 | 61.5 | 61.5 | 92 % |
+| set 10 trees, 200 um | table (the run's choice on this card) | 68.6 | 70.1 | 70.1 | 70.1 | 91 % |
+| set 1000 trees, 100 um (2e8 voxels) | bins (the limit's way) | 61.8 | 60.2 | 60.2 | 60.2 | 49 % |
+| set 1000 trees, 100 um | table (the run's choice on this card) | 83.3 | 81.7 | 81.7 | 81.7 | 32 % |
 
 The transport makes all its arrays at its build, the output's 9.6 MB among them, so the steps and
-the output hold the build's peak and add nothing; the graph of a step takes 1.85 of these bytes per
-voxel at 200 um and 0.50 at 100 um. Set 1000 at 100 um reads the table of its 6.7e8 well links (3.35
-per voxel, from 3003 balls of 4000 um) on one RTX 4090, 16.4 GB at the sweep, and walks the bins on
-a card with less room, 12.3 GB, at about 1.4 times the step's time (163 ms against 117). At 64 bytes
+the output hold the build's peak and add nothing; the graph of a step takes 1.68 of these bytes per
+voxel at 200 um and 0.43 at 100 um (the sweep with the trees apart,
+[Transport](methods/voxel/transport.md#the-trees-and-the-chain)). Set 1000 at 100 um reads the table
+of its 6.7e8 well links (3.35 per voxel, from 3003 balls of 4000 um) on one RTX 4090, 16.3 GB at the
+sweep, and walks the bins on a card with less room, 12.0 GB, at about 1.12 times the step's time
+(100.0 ms against 89.2 at 46fd1adc, the median of 20 steps on an RTX 4090 of hu-gpu). At 64 bytes
 per voxel with a tenth of the card free, an RTX 4090 holds some 3.5e8 voxels. The cells of the
 gadoxetate model and the observation take their own budget of at most 30 bytes per voxel beside
 these (four stored states and the step in `float` per voxel of tissue): measured on set 10 with
@@ -454,9 +515,9 @@ beads at 200 um, they add 20.3 to the steps' 57.8 bytes per voxel, 78.1 in all, 
 with cells takes some 16 GB. A grid too large is refused right after the perfusion problem is
 assembled, before the solve, the error naming the bytes needed and free; that check counts the
 observation's arrays, which the run makes before the perfusion, with the build of the flows as well
-as with the sweep, and the graph of a step at a depth of eight times the grid's voxels along x, y
-and z together, above the depths measured (at most 7.1 times), and the transport checks again with
-its depth before it allocates. That check counts each part of the run in its order, the perfusion's
+as with the sweep, and the graph of a step at a depth of nine times the grid's voxels along x, y and
+z together, above the depths measured (at most 8.3 times), and the transport checks again with its
+depth before it allocates. That check counts each part of the run in its order, the perfusion's
 solve, the build of the flows and the sweep, and names the part that needs the most. With `bile` the
 bile's solve and the build of its flows come beside the blood's flows, and the steps hold both
 phases' flows: measured before the layout of 64 bytes per voxel, the bile phase with a field added
@@ -466,20 +527,25 @@ phases' flows: measured before the layout of 64 bytes per voxel, the bile phase 
 cells, regions and MRI measured 185 bytes per voxel in single precision on sets 10 and 100 (4.63 GB
 at 200 um, 37.0 and 37.1 GB at 100 um) and 218 on set 1000 at 100 um (43.6 GB) with the stored well
 links of 2026-12-08 ([The hepatobiliary runs](methods/voxel/gadoxetate.md#the-hepatobiliary-runs)).
-With the well links read from their compact table (commit 59358bed, tag `measured/set10000-a100`, an
-A100 80 GB of hu-hpc, the table on every phase), in bytes per voxel at each phase's peak (the
-solve's as its estimate, the builds' and the steps' as held):
+With the well links read from their compact table (the table on every phase, hu-hpc), in bytes per
+voxel at each phase's peak (the solve's as its estimate, the builds' and the steps' as held), sets
+10 and 1000 with the trees apart on the card (commit 4c6c50da, tag `measured/scale-t7-bile`, which
+differs from e616af98 only in the number of the bins' parts, a way these runs on the table do not
+take; set 10 on an H100 NVL, set 1000 on an A100 80 GB), set 10000 in one chain (commit 59358bed,
+tag `measured/set10000-a100`, an A100 80 GB):
 
 | Case | Blood's solve | Blood's build | Bile's solve | Bile's build | Steps |
 | --- | --- | --- | --- | --- | --- |
-| set 10, 200 um | 73.1 | 49.9 | 73.1 | 92.8 | 155.5 |
-| set 1000, 100 um (`bile_100um.study.json`) | 87.3 | 58.7 | 77.5 | 107.6 | 169.5 |
+| set 10, 200 um | 73.1 | 49.9 | 73.1 | 92.8 | 156.8 |
+| set 1000, 100 um (`bile_100um.study.json`) | 87.3 | 58.7 | 77.5 | 106.7 | 171.3 |
 | set 10000, 100 um | 220.2 | 192.1 | 121.8 | 286.8 | 346.9 |
 | set 10000, 100 um, L40S 48 GB, the bins but in the bile's solve | not logged | 112.0 | 121.8 | 146.9 | 155.5 |
 
 The bile's build comes beside the blood's flows and the steps hold both phases' flows with the
-cells and the observation, so the steps are the budget of a bile run: 155.5 to 169.5 bytes per
-voxel on sets 10 and 1000, 346.9 on set 10000 with the table, whose 6.7e9 and 2.2e9 well links of
+cells and the observation, so the steps are the budget of a bile run: 156.8 to 171.3 bytes per
+voxel on sets 10 and 1000 (155.5 and 169.5 in one chain: the trees apart add the sums of a part of
+the tissue and the flags of its links, and their wavefronts' nodes in the step's graph), 346.9 on
+set 10000 with the table, whose 6.7e9 and 2.2e9 well links of
 the blood and the bile take the rest. On an L40S of 48 GB (commit 2ff17baf, tag
 `measured/set10000-l40s`) set 10000 walks the bins of the wells' balls in the blood's solve, which
 logs only its need with the table (220.2 bytes per voxel), in both builds and in the steps, and its
@@ -523,7 +589,7 @@ are vessel pieces without a voxel.
 
 ## On a Slurm cluster
 
-`scripts/slurm` builds slidesim on a Slurm cluster and runs voxel studies there as batch jobs on
+`scripts/slurm` builds voxstrata on a Slurm cluster and runs voxel studies there as batch jobs on
 one GPU each, singly or as a job array; [On a Slurm cluster](slurm.md) covers the setup, the
 build, a run, an array, the resources to request and fetching and viewing the results.
 
@@ -543,7 +609,7 @@ model (`cells.study.json`) and the SPT liver cell model with two linked fields
 (`spt.study.json`):
 
 ```bash
-target/debug/slidesim run testdata/studies/cells_toy/spt.study.json --out out
+target/debug/voxstrata run testdata/studies/cells_toy/spt.study.json --out out
 ```
 
 `cells.solver` chooses the path: `batched` (the default, the cells of a process as one libCEED
@@ -552,28 +618,29 @@ handles).
 
 ## Meshes
 
-`slidesim mesh` writes the mesh of a `scene/1` and its quality, without a run: the mesh a run
+`voxstrata mesh` writes the mesh of a `scene/1` and its quality, without a run: the mesh a run
 makes of the scene before the refinements of the study. A gmsh mesh is read and converted,
 tagged polygons and lobules are meshed ([Meshing](methods/meshing.md)): triangles for a scene of
 dimension 2, tetrahedra for one of dimension 3. It runs on one process (under `mpiexec` with more
 it is a usage error).
 
 ```text
-slidesim mesh <SCENE> --out <DIR>
+voxstrata mesh <SCENE> --out <DIR>
 ```
 
 ```bash
-target/debug/slidesim mesh testdata/studies/lobules/scene.json --out mesh
+target/debug/voxstrata mesh testdata/studies/lobules/scene.json --out mesh
 ```
 
 ```text
-mesh: 5902 triangles, 3093 vertices, min angle 25.46 deg, SICN min 0.641 mean 0.960, edge length / size 0.51 to 1.58
+mesh: mesher voxstrata-delaunay
+mesh: 6022 triangles, 3153 vertices, min angle 25.20 deg, SICN min 0.558 mean 0.952, edge length / size 0.59 to 1.41
 ```
 
 A scene of 3D lobules (`dimension: 3`, [Lobules in 3D](methods/meshing.md#lobules-in-3d)):
 
 ```bash
-target/debug/slidesim mesh testdata/studies/lobules3d/small.scene.json --out mesh3d
+target/debug/voxstrata mesh testdata/studies/lobules3d/small.scene.json --out mesh3d
 ```
 
 The mesher of 3D lobules prints a line as each of its steps ends (the counts, and the seconds
@@ -587,6 +654,7 @@ meshing: cut 2 of 2: 3964 vertices, 17461 tetrahedra (4.0 s)
 meshing: optimized: 4163 vertices, 18402 tetrahedra (4.8 s)
 meshing: tagged: 3734 boundary faces on 10 surfaces (4.8 s)
 meshing: quality: 18402 tetrahedra measured (4.8 s)
+mesh: mesher mmg
 mesh: 18402 tetrahedra, 4163 vertices, dihedral angles 18.32 to 146.76 deg, 100.0 % at least 15 deg, wall deviation / tol 0.55, edge length / size 0.13 to 1.49
 ```
 
@@ -598,7 +666,7 @@ trees ([Why a terminal can be a point](methods/meshing.md#why-a-terminal-can-be-
 mesh tags.
 
 ```bash
-target/debug/slidesim mesh testdata/studies/vessels/vessels_10.scene.json --out mesh-vessels
+target/debug/voxstrata mesh testdata/studies/vessels/vessels_10.scene.json --out mesh-vessels
 ```
 
 Before the lines of the mesher it prints what the vessels cost: how much it carves out, how much
@@ -662,7 +730,33 @@ only for a mesh of vessel trees.
 | `terminals.json` | for a mesh of vessel trees: one row per terminal, with `tree`, `at_um` (the terminal node from the file), `radius_um` and `disc_area_mm2` (the true terminal radius and area), `unmeshed_branch`, `inside_block` (false for a terminal the block does not hold, which only `mesh.clip` lets a mesh be made with at all: there is no tissue there for a study to put its condition in), and `pressure_pa` and `flow_um3_per_s` where the graphs state them (a row whose graph states neither has neither). With `mesh.terminals` at `beads` each row also carries `bead_radius_um` and `bead_area_mm2`, the radius of the bead the mesh carves in the terminal's place and the area of the faces it carries: a solver then scales the transfer at a terminal by `disc_area_mm2 / bead_area_mm2`, and a `bead_area_mm2` of 0 is a terminal with no boundary face at all, swallowed by another lumen or clipped away by the block. With `points` neither is written, because nothing is carved |
 | `terminals.vtu` | for ParaView: the rows of `terminals.json` as points, one vertex cell each, with the point arrays `tree` (0 arterial, 1 portal, 2 venous), `radius_um`, `pressure_Pa`, `flow_um3_per_s`, `unmeshed_branch` and `inside_block`; a value the files do not state is NaN. They are point arrays because `Glyph` carries point data onto the glyph it draws, so `Glyph` coloured by `tree` shows where each tree feeds the tissue and scaled by `radius_um` shows how wide it is there; ASCII |
 | `vessels.vtp` | for ParaView: the four trees as polylines, one two-point line per segment, with the point arrays `radius_um` and `pressure_Pa` (the pressure the tree's graph states at that node, NaN where it states none) and the cell arrays `tree` (3 is the biliary tree) and `meshed` (whether the mesh carved the segment out or the radius cutoff left it to the `porosity` field). `Tube` varying the radius by `radius_um` draws the trees at their true width, at any set size and whether or not the mesh holds them, and colouring that by `pressure_Pa` shows the gradient down the tree; ASCII |
-| `quality.json` | 2D: `triangles`, `vertices`, `min_angle_deg`, `min_sicn`, `mean_sicn`. 3D: `tetrahedra`, `vertices`, `min_dihedral_deg`, `max_dihedral_deg`, `min_dihedral_at` (the centroid of the tetrahedron of the smallest dihedral angle), `dihedral_15_share` (the fraction of the dihedral angles of at least 15 degrees), `components` (the pieces of the mesh, 1 for a generated one) and `wall_deviation` (the largest distance of a vertex of a tagged face from its surface, against the surface's tolerance; null for a gmsh mesh), and for a mesh of vessel trees `vessels` (`union_mm3`, the volume of the whole carved void, the lumina and the terminal beads together; `beads_mm3`, how much of that is tissue the beads take beyond the vessels they stand on; `unmeshed_mm3`, the volume of the vessels the radius cutoff pruned; `below_cutoff`, how many segments those are, and `unreachable`, how many of them the cutoff only cut off from their root; and `terminals`, one entry per inflow or draining tree with its `tree`, `listed` (how many terminals its table lists, which is how many beads it has), `unmeshed_branch` (how many of them end a segment the radius cutoff dropped), `with_face` (how many carry a face of the mesh, which is how many of them are a boundary condition the run actually has), `swallowed` (how many have no tissue where their condition belongs: with beads, how many another lumen covers; with points, how many sit inside a lumen the mesh carved, their own included), `clipped` and `coincident`), which is absent for every other mesh. Both: `edge_ratio`, the smallest and largest ratio of an edge length to the size field (null for a gmsh mesh) |
+| `quality.json` | `mesher`, the mesher which made the mesh (`mmg`, `voxstrata-stuffing`, `voxstrata-delaunay`, or `external` for a gmsh mesh, as `mesh.mesher` of `summary.json`). 2D: `triangles`, `vertices`, `min_angle_deg`, `min_sicn`, `mean_sicn`. 3D: `tetrahedra`, `vertices`, `min_dihedral_deg`, `max_dihedral_deg`, `min_dihedral_at` (the centroid of the tetrahedron of the smallest dihedral angle), `dihedral_15_share` (the fraction of the dihedral angles of at least 15 degrees), `components` (the pieces of the mesh, 1 for a generated one) and `wall_deviation` (the largest distance of a vertex of a tagged face from its surface, against the surface's tolerance; null for a gmsh mesh), and for a mesh of vessel trees `vessels` (`union_mm3`, the volume of the whole carved void, the lumina and the terminal beads together; `beads_mm3`, how much of that is tissue the beads take beyond the vessels they stand on; `unmeshed_mm3`, the volume of the vessels the radius cutoff pruned; `below_cutoff`, how many segments those are, and `unreachable`, how many of them the cutoff only cut off from their root; and `terminals`, one entry per inflow or draining tree with its `tree`, `listed` (how many terminals its table lists, which is how many beads it has), `unmeshed_branch` (how many of them end a segment the radius cutoff dropped), `with_face` (how many carry a face of the mesh, which is how many of them are a boundary condition the run actually has), `swallowed` (how many have no tissue where their condition belongs: with beads, how many another lumen covers; with points, how many sit inside a lumen the mesh carved, their own included), `clipped` and `coincident`), which is absent for every other mesh. Both: `edge_ratio`, the smallest and largest ratio of an edge length to the size field (null for a gmsh mesh) |
+
+### The volume mesher
+
+Mmg meshes the volume of a 3D scene (lobules or vessel trees) unless the scene asks for our own
+mesher, isosurface stuffing, with `"mesher": "own"` in its `mesh`
+([The mesher](methods/meshing.md#the-mesher)). The environment variable `VOXSTRATA_MESHER`
+(`own` or `mmg`) overrides the scene, to compare the two on the same scenes:
+
+- `voxstrata run` and `voxstrata mesh` check it first, before anything else: a value other than
+  `own` and `mmg` (an empty one included) is an error of every run, whatever its engine and its
+  scene;
+- a valid value applies to a 3D scene the run meshes (lobules or vessel trees) alone: a 2D scene
+  is always meshed by our own Delaunay mesher, and a gmsh mesh, a mesh given to the live API and
+  a run of the voxel engine have no mesher to choose;
+- in the browser the scene alone chooses: the module gets no environment.
+
+The stuffing prints its own steps: the lattice, a line per cut, the tagging with its face error
+against the accuracy the domain asks for, and the quality:
+
+```bash
+VOXSTRATA_MESHER=own target/debug/voxstrata mesh testdata/studies/lobules3d/small.scene.json --out mesh3d-own
+```
+
+`voxstrata mesh` names the mesher which ran in a line (`mesh: mesher voxstrata-stuffing`) and in
+`quality.json` (`mesher`); `summary.json` and the run information of `result.zarr` name it too
+(`mesh.mesher`).
 
 ## Figures
 
@@ -698,24 +792,33 @@ in the repository; the script regenerates them from a mesh or run directory.
 
 ## In the browser
 
-The browser build runs a study in a page, a worker or Node: `wasm/js/slidesim.mjs`, the live API
-declared in `wasm/js/slidesim.d.ts` ([Contracts](contracts.md#live-api)), over `slidesim.wasm` and
+The [HCC demo](hcc-demo.md) runs exclusive cellular states with SBML hazards,
+neighbor-dependent division, death, clearance and conservative fluid/drug
+transport. The continuous model remains available as a reference. Both run
+small avascular voxel grids through
+`createVoxelSimulation`, including ellipsoidal tumor initialization and pressure-driven
+delivery. Its scope is one passive extracellular field, uniform coefficients and
+independent SBML cells on a homogeneous Darcy channel. It shares the native CPU
+transport kernel. The finite-element API described below remains `createSimulation`.
+
+The browser build runs a study in a page, a worker or Node: `wasm/js/voxstrata.mjs`, the live API
+declared in `wasm/js/voxstrata.d.ts` ([Contracts](contracts.md#live-api)), over `voxstrata.wasm` and
 sbmlsim-core's `compiler.wasm` and `mathlib.wasm` (`scripts/wasm/build.sh`; its `compile.mjs` and
 `kernel.mjs` beside the glue in `sbmlsim-core/`). The scene's mesh is generated (`lobules`, in 2D or
 3D, the tetrahedra of a 3D lobule bit for bit those of the native build) or given as the `mesh.json`
-of `slidesim mesh`; the cells run on the batched path. The [lobule demo](demo.md) is a page built on
+of `voxstrata mesh`; the cells run on the batched path. The [lobule demo](demo.md) is a page built on
 it. A 3D run needs memory: the demo's slab of 32,035 tetrahedra takes 1.8 GiB with two fields and
 the cells, its slab of 63,974 about 3.6 GiB, of the 4 GiB a wasm32 memory can have.
 
 ```js
-import { createSimulation, lobuleScene } from "./slidesim.mjs";
+import { createSimulation, lobuleScene } from "./voxstrata.mjs";
 
 const scene = lobuleScene({ rings: 0 }, {
   centre: "central_wall", corner: "portal_wall", outer: "field_cut",
   area: "tissue", zonation: "zonation",
 });
 const sim = await createSimulation({
-  slidesim: await (await fetch("slidesim.wasm")).arrayBuffer(),
+  voxstrata: await (await fetch("voxstrata.wasm")).arrayBuffer(),
   compiler: await (await fetch("compiler.wasm")).arrayBuffer(),
   mathlib: await (await fetch("mathlib.wasm")).arrayBuffer(),
   sbml: await (await fetch("spt_liver_cell.xml")).text(),
@@ -731,13 +834,13 @@ sim.free();
 ```
 
 `createSimulation` resolves at output index 0 (time 0); each `step()` advances to the next output
-time and returns its index, `null` at the end. Errors of slidesim are thrown as an `Error` with
+time and returns its index, `null` at the end. Errors of voxstrata are thrown as an `Error` with
 its message, and the simulation goes on. A trap of the module (a panic, an allocation of Rust or
 libCEED past the memory) is an `Error` too, after which that simulation is unusable.
 `memory: { maximumPages }` caps the memory of a simulation (at most 65536 pages, 4 GiB); past it,
 the `Error` names the cap, whether it is an error (PETSc's or Mmg's allocation) or a trap. Without
 it the engine's limit holds: a browser which refuses to grow the memory that far gives an
-out-of-memory `Error` too. Compile `slidesim.wasm` once
+out-of-memory `Error` too. Compile `voxstrata.wasm` once
 (`WebAssembly.compile`) and pass the module to create many simulations, capped or not. A step
 blocks its thread, so a page runs the simulation in a worker, as the demo does.
 
@@ -745,7 +848,7 @@ On a cross-origin isolated page that worker can run the cells on all cores with 
 created once and kept across simulations (the transport stays on the worker's thread):
 
 ```js
-import { createKernelPool, createSimulation } from "./slidesim.mjs";
+import { createKernelPool, createSimulation } from "./voxstrata.mjs";
 
 // A pool needs isolation and at least one kernel worker beside this one.
 const pool = crossOriginIsolated && navigator.hardwareConcurrency > 1
@@ -765,7 +868,7 @@ demo does ([On all cores](demo.md#on-all-cores)).
 
 Each process runs on a pool of threads, its own thread among them, started once at the start of
 the run. Their number per process is `--threads N`, else the environment variable
-`SLIDESIM_THREADS`, else the default: the CPUs the process may run on (its affinity mask, or the
+`VOXSTRATA_THREADS`, else the default: the CPUs the process may run on (its affinity mask, or the
 CPU quota of its cgroup where that is lower, as in a container), divided between the processes of
 its node when their masks overlap, as under an `mpiexec` which does not bind its processes or a
 `taskset` around all of them, and all of them when each process is bound to CPUs of its own. With
@@ -773,9 +876,9 @@ its node when their masks overlap, as under an `mpiexec` which does not bind its
 
 ```bash
 # 2 threads per process: Open MPI told not to bind (MPICH's mpiexec does not bind by default)
-taskset -c 0-9 mpiexec -n 4 --bind-to none target/debug/slidesim run \
+taskset -c 0-9 mpiexec -n 4 --bind-to none target/debug/voxstrata run \
   testdata/studies/lobules/spt.study.json --out out
-target/debug/slidesim run testdata/studies/lobules/spt.study.json --out out --threads 4
+target/debug/voxstrata run testdata/studies/lobules/spt.study.json --out out --threads 4
 ```
 
 Bind each process to CPUs of its own, as many as its threads, ideally one hardware thread per
@@ -785,7 +888,7 @@ more), so give it `--bind-to none` and bind the processes yourself, or `--map-by
 ppr:<processes>:node:PE=<threads> --bind-to core`; `scripts/bench/scaling.sh` binds each process
 by its rank with `taskset` ([development](development.md#the-scaling-study-on-a-large-machine)).
 
-PETSc runs on the thread of the process alone; the other threads run the loops of slidesim
+PETSc runs on the thread of the process alone; the other threads run the loops of voxstrata
 between its calls. The results are the same, byte for byte, on any number of threads, and
 `summary.json` records the threads (`threads`). At a fixed number of processes they are the same
 from run to run too: on several processes the algebraic multigrid of the coarse solves makes its
@@ -807,10 +910,10 @@ prefix `<field id>_`:
 | `-log_view` | PETSc's profile of the run, at its end |
 
 ```bash
-target/debug/slidesim run testdata/studies/tissue_oxygen/study.json --out out \
+target/debug/voxstrata run testdata/studies/tissue_oxygen/study.json --out out \
   -- -oxygen_ts_monitor
 ```
 
-Precedence of the options, lowest first: slidesim's defaults (`-ksp_rtol` of
+Precedence of the options, lowest first: voxstrata's defaults (`-ksp_rtol` of
 `solver.linear_rtol`, 1e-10 unless the study sets it, and solvers which do not converge are
 errors), `solver.petsc_options` of the study, the options after `--`.

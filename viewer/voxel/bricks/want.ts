@@ -3,6 +3,7 @@
 // voxel is about one screen pixel, nearest the view's centre (a slice) or the eye (a volume) first.
 // A finer brick is only wanted under a wanted coarser one, so the levels refine the same region.
 import { FOV_Y, type Vec3 } from '../../src/gpu3d/orbit'
+import type { Box3 } from '../../src/slice/plane'
 import { BRICK, heldAt, imageOf, levelBricks, type VoxelMeta } from '../store/meta'
 import type { BrickKey } from './key'
 
@@ -97,12 +98,32 @@ export function wantedForSlice(
 export interface VolumeView {
   eye: Vec3
   heightPx: number
+  /**
+   * The box whose faces the view draws (the cutaway's), um: only the bricks on its surface are
+   * wanted (those it shows); none: the whole grid's (a volume).
+   */
+  surfaceOf?: Box3
+}
+
+/**
+ * Whether the brick from `lo` to `hi` (um) holds a point of the surface of `box`: it meets the box
+ * (touching counts: the voxels sampled at a face lie on both sides of it) and is not wholly inside
+ * it.
+ */
+function onSurface(lo: Vec3, hi: Vec3, box: Box3): boolean {
+  let inside = true
+  for (const a of [0, 1, 2] as const) {
+    if (hi[a] < box.min[a] || lo[a] > box.max[a]) return false
+    if (lo[a] <= box.min[a] || hi[a] >= box.max[a]) inside = false
+  }
+  return !inside
 }
 
 /**
  * The bricks a volume view wants, at most `maxBricks`: the coarsest held level's whole grid, then
  * level by level each brick refined into its children where a voxel of the brick covers more than
- * a pixel at its distance from the eye, nearest first.
+ * a pixel at its distance from the eye, nearest first. Those of a view of a box's faces
+ * (`surfaceOf`) lie on its surface.
  */
 export function wantedForVolume(
   view: VolumeView,
@@ -119,29 +140,42 @@ export function wantedForVolume(
   const { minUm, voxelUm } = meta.grid
   const time = img.kind === 'field' ? t : 0
   const pxPerRad = view.heightPx / FOV_Y
-  const centre = (level: number, b: [number, number, number]): Vec3 => {
-    const edge = BRICK * voxelUm * 2 ** level
-    return [0, 1, 2].map((a) => (minUm[a] ?? 0) + ((b[a] ?? 0) + 0.5) * edge) as Vec3
-  }
+  const [ex, ey, ez] = view.eye
+  const [mx, my, mz] = minUm
+  /** The distance from the eye to brick `b`'s box at `level` (0 inside it), um. */
   const distance = (level: number, b: [number, number, number]): number => {
-    const c = centre(level, b)
-    const half = (BRICK * voxelUm * 2 ** level) / 2
-    // the distance from the eye to the brick's box (0 inside it)
-    const d = [0, 1, 2].map((a) => Math.max(0, Math.abs((view.eye[a] ?? 0) - (c[a] ?? 0)) - half))
-    return Math.hypot(d[0] ?? 0, d[1] ?? 0, d[2] ?? 0)
+    const edge = BRICK * voxelUm * 2 ** level
+    const half = edge / 2
+    return Math.hypot(
+      Math.max(0, Math.abs(ex - (mx + (b[0] + 0.5) * edge)) - half),
+      Math.max(0, Math.abs(ey - (my + (b[1] + 0.5) * edge)) - half),
+      Math.max(0, Math.abs(ez - (mz + (b[2] + 0.5) * edge)) - half),
+    )
+  }
+  /** Whether brick `b` of `level` is one the view draws. */
+  const shown = (level: number, b: [number, number, number]): boolean => {
+    const box = view.surfaceOf
+    if (!box) return true
+    const edge = BRICK * voxelUm * 2 ** level
+    const lo = [0, 1, 2].map((a) => (minUm[a] ?? 0) + (b[a] ?? 0) * edge) as Vec3
+    return onSurface(lo, [lo[0] + edge, lo[1] + edge, lo[2] + edge], box)
   }
   const top = img.levels[coarsest]
   if (!top) return []
   const n = levelBricks(top)
   let current: [number, number, number][] = []
   for (let z = 0; z < n[2]; z++)
-    for (let y = 0; y < n[1]; y++) for (let x = 0; x < n[0]; x++) current.push([x, y, z])
+    for (let y = 0; y < n[1]; y++)
+      for (let x = 0; x < n[0]; x++) if (shown(coarsest, [x, y, z])) current.push([x, y, z])
   const out: BrickKey[] = []
   const heldSet = new Set(held)
   let level = coarsest
   for (;;) {
-    current.sort((a, b) => distance(level, a) - distance(level, b))
-    for (const b of current) {
+    // each brick's distance worked out once (a turning view asks every frame), nearest first
+    const at = level
+    const ranked = current.map((b) => ({ b, d: distance(at, b) }))
+    ranked.sort((a, b) => a.d - b.d)
+    for (const { b } of ranked) {
       if (out.length >= maxBricks) return out
       out.push({ store: 0, image, level, time, x: b[0], y: b[1], z: b[2] })
     }
@@ -154,15 +188,14 @@ export function wantedForVolume(
     const nf = levelBricks(lv)
     const step = 2 ** (level - finer)
     const next: [number, number, number][] = []
-    for (const b of current) {
-      const d = distance(level, b)
+    for (const { b, d } of ranked) {
       const voxelPx = (voxelUm * 2 ** level * pxPerRad) / Math.max(d, 1e-9)
       if (voxelPx <= 1) continue
       for (let k = 0; k < step; k++)
         for (let j = 0; j < step; j++)
           for (let i = 0; i < step; i++) {
             const c: [number, number, number] = [b[0] * step + i, b[1] * step + j, b[2] * step + k]
-            if (c[0] < nf[0] && c[1] < nf[1] && c[2] < nf[2]) next.push(c)
+            if (c[0] < nf[0] && c[1] < nf[1] && c[2] < nf[2] && shown(finer, c)) next.push(c)
           }
     }
     if (next.length === 0) return out
@@ -213,5 +246,30 @@ export function wantedForIso(
       for (let y = 0; y < n[1]; y++)
         for (let x = 0; x < n[0]; x++) out.push({ store: 0, image, level, time, x, y, z })
   }
+  return out
+}
+
+/**
+ * The bricks a view whose image's sample is still to come wants first (`sample`, the time index of
+ * the sample; none where it has come): the image's coarsest level whole at that time (a property's
+ * at time 0, its only one), where written then; a few bricks, its sample with the first picture
+ * whatever level and time the view draws.
+ */
+export function wantedForSample(
+  meta: VoxelMeta,
+  image: string,
+  sample: number | undefined,
+): BrickKey[] {
+  const img = imageOf(meta, image)
+  if (sample === undefined || !img) return []
+  const coarsest = img.levels.length - 1
+  const time = img.kind === 'property' ? 0 : sample
+  const lv = img.levels[coarsest]
+  if (!lv || !heldAt(img, coarsest, time)) return []
+  const [bx, by, bz] = levelBricks(lv)
+  const out: BrickKey[] = []
+  for (let z = 0; z < bz; z++)
+    for (let y = 0; y < by; y++)
+      for (let x = 0; x < bx; x++) out.push({ store: 0, image, level: coarsest, time, x, y, z })
   return out
 }

@@ -1,7 +1,7 @@
 //! A `study/1` as a simulation in memory ([`Simulation`]): the fields, the Darcy flow and the
 //! cells of a study, stepped from one output time to the next, with the values of each output
 //! time (the fields at the vertices, the values of the cells, the summary) for the caller to
-//! write or show. `slidesim run` is a loop over [`Simulation::next_output`] which writes the
+//! write or show. `voxstrata run` is a loop over [`Simulation::next_output`] which writes the
 //! VTU files and `summary.json`.
 //!
 //! [`Simulation::new`] checks that the maps the study names are in the scene and the `cells`
@@ -32,7 +32,7 @@
 //! `velocity`, the conservative velocity the fields are carried by, and `primal_velocity`, `-K grad
 //! p / mu`, um/s).
 //!
-//! [`ResultWriter`] writes the state of each output time into the store `result/2`,
+//! [`ResultWriter`] writes the state of each output time into the store `result/4`,
 //! `<out>/result.zarr`, for viewers, of a 2D or a 3D mesh: the canonical finest mesh, the fields
 //! at its vertices and the cell values per element, with the range of each per output time (see
 //! its module); [`read_result`] reads such a store. Neither is
@@ -40,7 +40,7 @@
 //! the arrays from memory, from a [`ResultLayout`] and the values of each output time.
 //!
 //! The library prints nothing: what it reports goes to the log the caller gives
-//! [`Simulation::new`] (`slidesim run` prints it, the browser build keeps it as its array `log`),
+//! [`Simulation::new`] (`voxstrata run` prints it, the browser build keeps it as its array `log`),
 //! and the notes of a run are the caller's to show ([`Simulation::notes`]).
 //!
 //! With the feature `native` (the default) the cell model is the SBML of the study, compiled to
@@ -73,20 +73,19 @@ use anyhow::{Context, Result, bail, ensure};
 use ceed::Ceed;
 use cells::CellModel;
 use contracts::{
-    BuildInfo, CellsSummary, FieldSummary, IslandsSummary, LobuleSpec, MeshSource,
+    BuildInfo, CellsSummary, FieldSummary, IslandsSummary, LobuleSpec, MeshSource, MeshSummary,
     PerfusionSummary, RunInfo, Scene, Slide, SolverSummary, Study, Summary, utc_text,
     without_directories,
 };
+use lobules::{Lobules, Lobules3d};
 use maps::{Maps, VertexMap};
 use mesh::Mesh;
-use mesher::{Lobules, Lobules3d, MeshQuality};
+use mesher::MeshQuality;
 use parallel::Parallel;
 use pde::{Flow, PdeError, Problem};
 use petsc::{Comm, Petsc};
 
 use crate::coupled::Coupled;
-#[doc(hidden)]
-pub use crate::coupled::{Limits as DrivenLimits, set_limits as set_driven_limits};
 pub use crate::inputs::Inputs;
 use crate::phases::Phases;
 pub use crate::properties::{Location, Property};
@@ -97,6 +96,8 @@ pub use crate::result::{FlowData, ResultLayout, VesselData, extent};
 pub use crate::solver_counts::{PassCount, PassCounters, SolverCounts};
 pub use crate::threads::{THREADS_ENV, Threads};
 pub use crate::totals::{Total, TotalsLayout};
+#[doc(hidden)]
+pub use ::driven::{Limits as DrivenLimits, set_limits as set_driven_limits};
 
 /// The wall time of process 0 in each phase so far (s), for the summary.
 fn phase_seconds(phases: &Phases<'_>) -> std::collections::BTreeMap<String, f64> {
@@ -108,7 +109,7 @@ fn phase_seconds(phases: &Phases<'_>) -> std::collections::BTreeMap<String, f64>
 }
 
 /// The context of an error which every process meets at the same point of a simulation, with
-/// the same message: a collective error, after which no process waits for another (`slidesim
+/// the same message: a collective error, after which no process waits for another (`voxstrata
 /// run` ends each process alone, without `MPI_Abort`).
 #[derive(Debug)]
 pub struct OnEveryProcess(pub &'static str);
@@ -120,7 +121,7 @@ impl fmt::Display for OnEveryProcess {
 }
 
 /// The error and its causes, `error: cause: cause`, without a cause whose text the ones before
-/// already show (errors which print their source in their own message): how `slidesim run` and
+/// already show (errors which print their source in their own message): how `voxstrata run` and
 /// the browser build report an error.
 pub fn causes(e: &anyhow::Error) -> String {
     let mut text = String::new();
@@ -218,8 +219,8 @@ fn significant(x: f64, digits: i32) -> String {
 /// After [`Simulation::new`] the fields and the cells are at the start, t = 0, and no output
 /// time is reached. Each [`Simulation::next_output`] steps to the next output time and returns
 /// its index; the first returns `Some(0)` without a step if the first output time is 0 (the
-/// initial state, as `slidesim run` writes output 0). The live API of the browser build and
-/// `result/2` (simulation at output index 0 when it is created, each step to the next index) is
+/// initial state, as `voxstrata run` writes output 0). The live API of the browser build and
+/// `result/4` (simulation at output index 0 when it is created, each step to the next index) is
 /// a `Simulation::new` followed by one `next_output`.
 pub struct Simulation<'p> {
     // Declared in the order of their drop: the cells and the problems before what they were
@@ -236,7 +237,7 @@ pub struct Simulation<'p> {
     study: Study,
     /// The scene of the study.
     scene: Scene,
-    /// The options PETSc was initialized with (the command line after `--` of `slidesim run`).
+    /// The options PETSc was initialized with (the command line after `--` of `voxstrata run`).
     petsc_options: Vec<String>,
     /// When the run started (the `started` of [`Simulation::new`]), on the clock of the system.
     started_at: SystemTime,
@@ -281,12 +282,22 @@ impl<'p> Simulation<'p> {
         let comm = petsc.comm();
         let model = cell_model(&comm, &inputs)?;
         let Inputs {
-            study, scene, mesh, ..
+            study,
+            scene,
+            mesh,
+            volume_mesher,
+            ..
         } = inputs;
         // The dimension of a mesh of the inputs matches the scene's (checked above).
         let mesh = match &mesh {
             Some(generated) => Mesh::from_generated(petsc, Some(generated), study.mesh.refinements),
-            None => Mesh::load(petsc, &scene, study.mesh.refinements, &mut *log),
+            None => Mesh::load(
+                petsc,
+                &scene,
+                study.mesh.refinements,
+                volume_mesher,
+                &mut *log,
+            ),
         }
         .map_err(|e| {
             let everywhere = e.is_collective();
@@ -401,6 +412,9 @@ impl<'p> Simulation<'p> {
             solver: SolverSummary { linear_rtol },
             threads: summary::threads(&threads),
             partition: summary::partition(&partition),
+            mesh: MeshSummary {
+                mesher: mesh.mesher(),
+            },
             perfusion: flow.as_ref().map(|flow| PerfusionSummary {
                 tag_flows: flow.tag_flows().iter().cloned().collect(),
                 pressure_islands: IslandsSummary {
@@ -611,7 +625,7 @@ impl<'p> Simulation<'p> {
     }
 
     /// The information of the run so far, of the study file `study` (only its file name is
-    /// kept): the attributes of the group `run` of `result/2` ([`RunInfo`]). Its `phases` are
+    /// kept): the attributes of the group `run` of `result/4` ([`RunInfo`]). Its `phases` are
     /// final, and `finished` is set, after [`Simulation::next_output`] returned `None`. Names no
     /// directory of the machine, no user and no host (see [`RunInfo`]). Not collective.
     pub fn run_info(&self, study: &Path) -> RunInfo {
@@ -628,9 +642,9 @@ impl<'p> Simulation<'p> {
             ),
             study: self.study.without_directories(),
             scene: self.scene.without_directories(),
-            slidesim: BuildInfo {
+            voxstrata: BuildInfo {
                 version: env!("CARGO_PKG_VERSION").to_string(),
-                commit: env!("SLIDESIM_COMMIT").to_string(),
+                commit: env!("VOXSTRATA_COMMIT").to_string(),
             },
             sbmlsim_core: env!("SBMLSIM_CORE_VERSION").to_string(),
             petsc_options: self
@@ -642,6 +656,7 @@ impl<'p> Simulation<'p> {
             processes: self.comm.size(),
             threads: self.summary.threads,
             partition: self.summary.partition.clone(),
+            mesh: self.summary.mesh.clone(),
             phases: self.summary.phases.clone(),
             started: utc(self.started_at),
             finished: self.finished.then(|| utc(SystemTime::now())),
@@ -669,7 +684,7 @@ impl<'p> Simulation<'p> {
     }
 
     /// The totals of the run so far, one value per output time of the study, NaN for those not
-    /// reached ([`totals::totals`] of [`Simulation::summary`]): `totals/<name>` of `result/2`.
+    /// reached ([`totals::totals`] of [`Simulation::summary`]): `totals/<name>` of `result/4`.
     pub fn totals(&self) -> Vec<Total> {
         totals::totals(
             &self.summary,
@@ -745,7 +760,7 @@ impl<'p> Simulation<'p> {
     }
 
     /// The summary: the values of the output times so far and, after the end, the statistics of
-    /// the cells and the phases of the whole run; `summary.json` of `slidesim run`.
+    /// the cells and the phases of the whole run; `summary.json` of `voxstrata run`.
     pub fn summary(&self) -> &Summary {
         &self.summary
     }
@@ -973,7 +988,8 @@ mod tests {
         OnEveryProcess, causes, dead_options, quality_line, significant, step_error, zonation_map,
     };
     use contracts::{MeshSource, Scene};
-    use mesher::{Lobules, Lobules3d, MeshQuality, Quality, TetQuality};
+    use lobules::{Lobules, Lobules3d};
+    use mesher::{MeshQuality, Quality, TetQuality};
     use pde::PdeError;
 
     /// The zonation map of the lobules is their exact relative position between the walls, at

@@ -2,14 +2,20 @@
   A plot over the output times: lanes of their own values and units over the one time axis, a
   line per series in its colour (the categorical palette of theme.css by its number, `--_pin-<n>`)
   with its number at its end, as an SVG plot drawn at the size it is shown (no scaled text), with
-  the time shown marked across the lanes. A line hovered highlights its number everywhere. The
-  time courses of the pinned points (TimeCourse.vue) and the totals of the run (TotalsPlot.vue)
-  draw with it. Without a point to draw, the note instead, in a box of the plot's size.
+  the time shown marked across the lanes. A line hovered highlights its number everywhere. Each
+  point is the pointer's target, with its words; on a line whose points lie closer than
+  TARGET_PX (a voxel store's course of hundreds of times) the point nearest the pointer is the one
+  target, made as the pointer moves and as the plot changes under it: thousands of points made
+  anew with each line's growth took the page's frames. The pointer on it highlights its line,
+  until it leaves the target or the plot. The time courses of the pinned points (TimeCourse.vue)
+  and the totals of the run (TotalsPlot.vue) draw with it. Without a point to draw, the note
+  instead, in a box of the plot's size.
 -->
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { displayUnits, formatNumber, formatTicks, formatTime, type TimeUnit } from './format'
 import { laneAxis, niceTicks, spreadLabels, tickStep } from './ticks'
+import CoursePoints from './CoursePoints.vue'
 import type { PlotLane } from './course-plot'
 
 const props = defineProps<{
@@ -64,9 +70,18 @@ onMounted(() => {
 })
 onBeforeUnmount(() => observer?.disconnect())
 
-/** The room right of the plot for the numbers of the lines, px, and their least distance. */
+/**
+ * The room right of the plot for the numbers of the lines, px, and their least distance: the
+ * letters' 10 px over their cap height, apart by a few px, not stacked touching.
+ */
 const LABEL_ROOM = 16
-const END_GAP = 10
+const END_GAP = 12
+/** The least distance of the points drawn on a line, px. */
+const DENSE_PX = 6
+/** The least distance of the points which are each a target of the pointer, px. */
+const TARGET_PX = 3
+/** How near the pointer a point of a crowded line is its target, px. */
+const REACH_PX = 8
 /** The font size of the tick labels, px, and the width of a digit in it (tabular figures). */
 const TICK_FONT = 11
 const DIGIT = 0.6 * TICK_FONT
@@ -90,8 +105,10 @@ const plot = computed(() => {
       TOP + k * ((several.value ? NAME + innerH : innerH) + GAP) + (several.value ? NAME : 0)
     return { s, ...axis, labels: axis.ticks.map((t) => t.label), top, loading: points.length === 0 }
   })
+  // a lane without any value (every time a gap) has no tick label
   const left =
-    Math.ceil(Math.max(...lanes.flatMap((l) => l.labels.map((label) => label.length))) * DIGIT) + 10
+    Math.ceil(Math.max(0, ...lanes.flatMap((l) => l.labels.map((label) => label.length))) * DIGIT) +
+    10
   const seconds = props.unit.seconds
   // the axis of all written times, the lines along it as far as they are loaded
   const [tFirst, tLast] = props.span
@@ -115,7 +132,7 @@ const plot = computed(() => {
     firstTop: lanes[0]?.top ?? TOP,
     bottom,
     xTicks: xValues.map((v, i) => ({ x: crisp(sx(v * seconds)), label: xLabels[i] ?? '' })),
-    now: crisp(sx(props.time)),
+    sx,
     lanes: lanes.map(({ s, y0, y1, ticks, top, loading }) => {
       const sy = (v: number) => top + (1 - (v - y0) / (y1 - y0)) * innerH
       // each line's number at its end, where the numbers fit apart
@@ -144,6 +161,8 @@ const plot = computed(() => {
         lines: s.lines.map((line) => {
           const finite = line.points.filter((p) => Number.isFinite(p.value))
           const endY = endOf.get(line.n)
+          // closer than TARGET_PX: the point nearest the pointer is the one target (`target`)
+          const crowded = finite.length > 1 && innerW / (finite.length - 1) < TARGET_PX
           return {
             n: line.n,
             name: line.name,
@@ -151,13 +170,31 @@ const plot = computed(() => {
             style: line.style,
             data: line.data,
             end: endY === undefined ? undefined : { x: left + innerW + 5, y: endY },
-            path: finite
-              .map(
-                (p, i) =>
-                  `${i === 0 ? 'M' : 'L'}${sx(p.time).toFixed(2)} ${sy(p.value).toFixed(2)}`,
-              )
+            // broken where a value is none (NaN: a voxel store's absent brick, or a time its
+            // image is not written at)
+            path: line.points
+              .map((p, i) => {
+                if (!Number.isFinite(p.value)) return ''
+                const move = i > 0 && Number.isFinite(line.points[i - 1]?.value) ? 'L' : 'M'
+                return `${move}${sx(p.time).toFixed(2)} ${sy(p.value).toFixed(2)}`
+              })
+              .filter(Boolean)
               .join(' '),
-            circles: finite.map((p) => ({ ...p, cx: sx(p.time), cy: sy(p.value) })),
+            // points closer than their size (a voxel store's totals at many times) would bead the
+            // line over: there the line alone shows, its points the pointer's targets only
+            dense: finite.length > 1 && innerW / (finite.length - 1) < DENSE_PX,
+            crowded,
+            // each point's words made once with the plot, not at each time shown
+            circles: crowded
+              ? []
+              : finite.map((p) => ({
+                  ...p,
+                  cx: sx(p.time),
+                  cy: sy(p.value),
+                  title: pointTitle(line.name, s, p),
+                })),
+            // the places of a crowded line's points, by time
+            places: crowded ? finite.map((p) => ({ ...p, cx: sx(p.time), cy: sy(p.value) })) : [],
           }
         }),
       }
@@ -165,11 +202,152 @@ const plot = computed(() => {
   }
 })
 
+/** A point's words: its line, lane, time and value. */
+function pointTitle(name: string, lane: PlotLane, p: { time: number; value: number }): string {
+  const at = formatTime(p.time, props.unit)
+  return `${name}, ${lane.label} at ${at}: ${formatNumber(p.value)} ${displayUnits(lane.units)}`
+}
+
+/** The target of the pointer on a crowded line: the point nearest it, with its words. */
+const target = ref<{
+  n: number
+  style: Record<string, string>
+  t: number
+  value: number
+  cx: number
+  cy: number
+  title: string
+}>()
+const svg = ref<SVGSVGElement>()
+/** The pointer over the plot, in the page's px (`clientX`, `clientY`); undefined: away. */
+let pointer: [number, number] | undefined
+/** The pointer is on the target: its line is highlighted (its `mouseenter`). */
+let onTarget = false
+
+/**
+ * The point of a crowded line nearest the pointer, within REACH_PX. Where the pointer is on the
+ * plot from the svg's box, as every engine has it (`offsetX` on an svg's child differs).
+ */
+function nearest(): typeof target.value {
+  const p = plot.value
+  // no pointer, no target: a plot drawn anew without it reads no layout
+  if (!p || !pointer) return undefined
+  const box = svg.value?.getBoundingClientRect()
+  if (!box) return undefined
+  const [x, y] = [pointer[0] - box.left, pointer[1] - box.top]
+  let best: typeof target.value
+  let bestD = REACH_PX
+  for (const lane of p.lanes) {
+    if (y < lane.top - REACH_PX || y > lane.bottom + REACH_PX) continue
+    const s = props.lanes.find((l) => l.key === lane.key)
+    for (const line of lane.lines) {
+      if (!line.crowded || !s) continue
+      const places = line.places
+      // the first point at or right of the pointer, by bisection along time; it or the one before
+      let lo = 0
+      let hi = places.length
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1
+        if ((places[mid]?.cx ?? 0) < x) lo = mid + 1
+        else hi = mid
+      }
+      for (const q of [places[lo - 1], places[lo]]) {
+        if (!q) continue
+        const d = Math.hypot(q.cx - x, q.cy - y)
+        if (d >= bestD) continue
+        bestD = d
+        best = {
+          n: line.n,
+          style: line.style,
+          t: q.t,
+          value: q.value,
+          cx: q.cx,
+          cy: q.cy,
+          title: pointTitle(line.name, s, q),
+        }
+      }
+    }
+  }
+  return best
+}
+
+/**
+ * The target made anew for where the pointer is: as it moves, and as the plot changes under it
+ * (a line growing rescales its lane). A target of another line, or none, ends the highlight of
+ * the one the pointer was on: no `mouseleave` comes from a target made anew or gone.
+ */
+function aim(): void {
+  const next = nearest()
+  if (onTarget && next?.n !== target.value?.n) leaveTarget()
+  target.value = next
+}
+
+/** The pointer is on the target: its line highlighted. */
+function enterTarget(n: number): void {
+  onTarget = true
+  emit('highlight', n)
+}
+
+/** The pointer left the target, or the target went: the highlight ends. */
+function leaveTarget(): void {
+  if (!onTarget) return
+  onTarget = false
+  emit('highlight', undefined)
+}
+
+function onPointerMove(event: PointerEvent): void {
+  pointer = [event.clientX, event.clientY]
+  aim()
+}
+
+/** The pointer left the plot: no target, and no highlight of one. */
+function onPointerLeave(): void {
+  pointer = undefined
+  aim()
+  leaveTarget()
+}
+watch(plot, aim)
+
+/**
+ * The mark of the time shown across the lanes, px: apart from the plot, which a new time shown
+ * leaves as it is (playback steps it at up to 10 a second).
+ */
+const now = computed(() => {
+  const p = plot.value
+  return p ? Math.round(p.sx(props.time)) + 0.5 : 0
+})
+
 /** Whether the plot is drawn: points to draw, and room for them (else the note). */
 const drawn = defineModel<boolean>('drawn', { default: false })
 watchEffect(() => {
   drawn.value = plot.value !== undefined
 })
+
+/** A line's point of the plot. */
+interface Circle {
+  t: number
+  value: number
+  cx: number
+  cy: number
+}
+/**
+ * The point of each line at the time shown, where it has one: looked up once per time shown, not
+ * at each of the template's reads, each of which read the time shown through the props at every
+ * point (playback steps it at up to 10 a second, and a voxel store's totals have many points).
+ */
+const current = computed(() => {
+  const t = props.t
+  const found = new Map<object, Circle | undefined>()
+  for (const lane of plot.value?.lanes ?? []) {
+    for (const line of lane.lines) {
+      const point = (line.crowded ? line.places : line.circles).find((p) => p.t === t)
+      found.set(line, point)
+    }
+  }
+  return found
+})
+/** The point of `line` at the time shown, where it has one. */
+const at = (line: object): Circle | undefined => current.value.get(line)
 
 /** A line of number `n`, while another one is highlighted. */
 const dimmed = (n: number) => props.highlight !== undefined && props.highlight !== n
@@ -179,17 +357,20 @@ const dimmed = (n: number) => props.highlight !== undefined && props.highlight !
   <div ref="box" class="plot-box" :style="{ height: `${String(height)}px` }">
     <svg
       v-if="plot"
+      ref="svg"
       :width="width"
       :height="height"
       :viewBox="`0 0 ${String(width)} ${String(height)}`"
       role="img"
       :aria-label="description"
+      @pointermove="onPointerMove"
+      @pointerleave="onPointerLeave"
     >
       <line
         class="now"
         :data-t="String(t)"
-        :x1="plot.now"
-        :x2="plot.now"
+        :x1="now"
+        :x2="now"
         :y1="plot.firstTop"
         :y2="plot.bottom"
       />
@@ -254,24 +435,35 @@ const dimmed = (n: number) => props.highlight !== undefined && props.highlight !
           >
             {{ line.mark }}
           </text>
+          <CoursePoints :points="line.circles" :dense="line.dense" />
+          <!-- the point of the time shown, over the line's own -->
           <circle
-            v-for="p in line.circles"
-            :key="p.t"
-            class="point"
-            :class="{ current: p.t === t }"
-            :cx="p.cx"
-            :cy="p.cy"
-            :r="p.t === t ? 3.5 : 2.5"
-            :data-t="String(p.t)"
-            :data-value="String(p.value)"
-          >
-            <title>
-              {{ line.name }}, {{ lane.label }} at {{ formatTime(p.time, unit) }}:
-              {{ formatNumber(p.value) }} {{ displayUnits(lane.units) }}
-            </title>
-          </circle>
+            v-if="at(line)"
+            class="current"
+            :cx="at(line)?.cx"
+            :cy="at(line)?.cy"
+            r="3.5"
+            :data-t="String(at(line)?.t)"
+            :data-value="String(at(line)?.value)"
+          />
         </g>
       </g>
+      <!-- the target of the pointer on a crowded line -->
+      <circle
+        v-if="target"
+        :key="target.n"
+        class="point target"
+        :style="target.style"
+        :cx="target.cx"
+        :cy="target.cy"
+        r="3"
+        :data-t="String(target.t)"
+        :data-value="String(target.value)"
+        @mouseenter="enterTarget(target.n)"
+        @mouseleave="leaveTarget"
+      >
+        <title>{{ target.title }}</title>
+      </circle>
       <g class="axis">
         <text
           v-for="(tick, i) in plot.xTicks"
@@ -356,16 +548,12 @@ svg {
   pointer-events: stroke;
 }
 
-.point {
-  fill: var(--pin);
-  stroke: var(--_bg);
-  stroke-width: 1;
-}
-
-.point.current {
+/* the point of the time shown: the pointer reaches the line's own point under it */
+.current {
   fill: var(--_bg);
   stroke: var(--pin);
   stroke-width: 2;
+  pointer-events: none;
 }
 
 .line {
@@ -378,6 +566,13 @@ svg {
 
 .line.dimmed {
   opacity: 0.25;
+}
+
+/* the point of a crowded line nearest the pointer */
+.target {
+  fill: var(--pin);
+  stroke: var(--_bg);
+  stroke-width: 1;
 }
 
 /* the number of a line at its end: in the ink of the text, beside the line's colour */

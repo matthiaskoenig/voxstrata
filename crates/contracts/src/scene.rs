@@ -105,7 +105,7 @@ pub enum MeshSource {
         /// file (`Scene::load` stores the absolute path).
         path: PathBuf,
     },
-    /// Tagged polygons (`polygons/1`), meshed by slidesim with the given size field.
+    /// Tagged polygons (`polygons/1`), meshed by voxstrata with the given size field.
     #[serde(rename = "polygons")]
     Polygons {
         /// Path of the `polygons/1` file; relative paths resolve against the directory of the
@@ -114,16 +114,25 @@ pub enum MeshSource {
         /// Target element size over the domain.
         size: SizeField,
     },
-    /// Parametric hexagonal lobules, generated and meshed by slidesim.
+    /// Parametric hexagonal lobules, generated and meshed by voxstrata.
     #[serde(rename = "lobules")]
     Lobules(LobuleSpec),
-    /// A liver vessel set, read from its Arrow graphs and meshed by slidesim. 3D only.
+    /// A liver vessel set, read from its Arrow graphs and meshed by voxstrata. 3D only.
     #[serde(rename = "vessels")]
     Vessels(VesselSpec),
     /// A liver vessel set on a regular voxel grid, run by the voxel engine rather than meshed.
     /// 3D only.
     #[serde(rename = "voxels")]
     Voxels(VoxelSpec),
+    /// A box of tissue without vessels, with a bath or two opposing pressure faces.
+    #[serde(rename = "avascular")]
+    Avascular {
+        /// Lower and upper corners of the tissue in um.
+        bounds_um: [[f64; 3]; 2],
+        /// Edge length of a cubic voxel in um.
+        #[schemars(extend("exclusiveMinimum" = 0))]
+        voxel_um: f64,
+    },
 }
 
 impl MeshSource {
@@ -134,9 +143,22 @@ impl MeshSource {
             // The directory holding `graphs/`, not a file.
             MeshSource::Vessels(spec) => Some(&spec.path),
             MeshSource::Voxels(spec) => Some(&spec.path),
-            MeshSource::Lobules(_) => None,
+            MeshSource::Lobules(_) | MeshSource::Avascular { .. } => None,
         }
     }
+}
+
+/// The volume mesher of a 3D scene, `mesh.mesher` of a `lobules` or a `vessels` source. Absent,
+/// Mmg meshes the volume. The environment variable `VOXSTRATA_MESHER` (`own` or `mmg`) overrides
+/// the scene. A 2D scene is always meshed by voxstrata's own Delaunay mesher: `own` is accepted
+/// there and `mmg` refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MesherKind {
+    /// Mmg's level-set mode.
+    Mmg,
+    /// voxstrata's own mesher: isosurface stuffing in 3D, Delaunay refinement in 2D.
+    Own,
 }
 
 /// Whether a terminal is carved into the mesh as a bead, or is only a point a study puts its
@@ -190,6 +212,10 @@ pub struct VesselSpec {
     /// bounds instead, because a clipped terminal is a missing boundary condition.
     #[serde(default, skip_serializing_if = "is_false")]
     pub clip: bool,
+    /// The volume mesher: `mmg` (Mmg) or `own` (voxstrata's own isosurface stuffing); the
+    /// environment variable `VOXSTRATA_MESHER` overrides it. Absent: Mmg.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesher: Option<MesherKind>,
 }
 
 /// For `skip_serializing_if`: a flag left at its default is left out again.
@@ -323,6 +349,11 @@ pub struct LobuleSpec {
     /// (default: 600 um high, control heights 300 um apart); not allowed in 2D.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub axial: Option<AxialSpec>,
+    /// The mesher: in 3D `mmg` (Mmg) or `own` (voxstrata's own isosurface stuffing), the
+    /// environment variable `VOXSTRATA_MESHER` over it, absent Mmg; a 2D scene is always meshed
+    /// by voxstrata's own Delaunay mesher (`own` allowed, `mmg` refused).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesher: Option<MesherKind>,
 }
 
 /// The axial extent of 3D lobules: a filled volume of height `height_um`, whose vessels are
@@ -741,6 +772,15 @@ impl Scene {
                 spec.path = resolve(&base_dir(origin), &spec.path);
                 spec.validate()?;
             }
+            MeshSource::Avascular {
+                bounds_um,
+                voxel_um,
+            } => {
+                if dimension != 3 {
+                    return Err(invalid("mesh.format avascular requires dimension 3".into()));
+                }
+                crate::grid_dims(*bounds_um, *voxel_um)?;
+            }
             MeshSource::Voxels(_) if dimension != 3 => {
                 return Err(invalid(format!(
                     "mesh.format voxels is 3D: this scene has dimension {dimension}"
@@ -754,6 +794,14 @@ impl Scene {
                 if spec.axial.is_some() && dimension == 2 {
                     return Err(invalid(
                         "mesh.axial is for scenes of dimension 3, this scene has dimension 2"
+                            .to_string(),
+                    ));
+                }
+                if spec.mesher == Some(MesherKind::Mmg) && dimension == 2 {
+                    return Err(invalid(
+                        "mesh.mesher \"mmg\" is for scenes of dimension 3, this scene has \
+                         dimension 2: a 2D scene is always meshed by voxstrata's own mesher \
+                         (leave mesh.mesher out, or set it to \"own\")"
                             .to_string(),
                     ));
                 }

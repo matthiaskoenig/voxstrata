@@ -67,6 +67,7 @@ export class Arrows {
     grid: ArrowGrid,
     range: [number, number],
     log: boolean,
+    cutoff = 0,
   ): void {
     const device = this.#device
     const n = Math.min(MAX_ARROWS, grid.counts[0] * grid.counts[1])
@@ -89,6 +90,7 @@ export class Arrows {
     const data = new ArrayBuffer(FLOW_BYTES)
     const u = new Uint32Array(data)
     const f = new Float32Array(data)
+    f[14] = cutoff
     u[0] = level
     u[3] = log ? 1 : 0
     f[5] = grid.spacingUm

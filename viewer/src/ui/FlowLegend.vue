@@ -1,21 +1,23 @@
 <!--
   The legend of the perfusion drawn, the same in the 2D and the 3D view: the pressure lines (their
-  look and the step of their round levels, flow/pressure-levels.ts), and the flow arrows: the
-  colour bar of their speed (magma from 0.4 to 1, from 0 to the reference speed vmax, the 99th
-  percentile of the cells' speeds, on the length's log scale) with its ticks at 0, a tenth of vmax
-  and "≥ vmax", the length's formula a·ln(1 + |v|/v₀) with its constants at the view's zoom, and
-  where they stand (flow-arrows.ts `arrowLegend`: on the cut or the slice the projection of the
-  velocity, their length of the speed in the plane, their colour of the whole speed). Without a
-  scale (the speed 0 everywhere) it says there are none. `panel` names the panel it is of where
-  the panels' arrows differ.
+  look and the step of their round levels, flow/pressure-levels.ts), and the flow arrows: the colour
+  bar of their speed (magma from 0.4 to 1, from 0 to the reference speed vmax, the 99th percentile
+  of the cells' speeds, on the length's log scale) with its ticks at 0, a tenth of vmax and "≥
+  vmax", the length's formula a·ln(1 + |v|/v₀) with its constants at the view's zoom, and where they
+  stand (flow-arrows.ts `arrowLegend`: on the cut or the slice the projection of the velocity, their
+  length of the speed in the plane, their colour of the whole speed). Without a scale (the speed 0
+  everywhere) it says there are none. `panel` names the panel it is of where the panels' arrows
+  differ. A voxel panel's flow lines and arrows (`voxel`): the colour bar of the speed (magma from
+  0.4 to 1, on the log scale of its range), its ends and its middle, and the arrows' grid and length
+  (flow-arrows.ts `voxelFlowLegend`).
 -->
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { ArrowScale } from '../flow/reference-speed'
 import { COLORMAP_SIZE } from '../gpu/colormap'
 import { SPEED_COLORMAP } from '../gpu3d/arrows'
-import { arrowLegend, type ArrowsWhere } from './flow-arrows'
-import { formatQuantity } from './format'
+import { arrowLegend, voxelFlowLegend, type ArrowsWhere, type VoxelFlowDrawn } from './flow-arrows'
+import { displayUnits, formatQuantity } from './format'
 
 const props = defineProps<{
   /** The step of the pressure lines drawn, Pa; none: none drawn. */
@@ -24,6 +26,8 @@ const props = defineProps<{
   arrows?: { scale: ArrowScale | undefined; where: ArrowsWhere } | undefined
   /** The panel's name, where the panels' arrows differ. */
   panel?: string | undefined
+  /** The flow lines and arrows of a voxel panel: what is drawn, the speed's range. */
+  voxel?: VoxelFlowDrawn | undefined
 }>()
 
 /** The step as written: its own digits (one, two for 2.5). */
@@ -40,24 +44,38 @@ const legend = computed(() => {
   return arrows?.scale ? arrowLegend(arrows.scale, arrows.where) : undefined
 })
 
-const bar = ref<HTMLCanvasElement>()
+const voxelLegend = computed(() => (props.voxel ? voxelFlowLegend(props.voxel) : undefined))
 
-/** The colormap into the bar, once it is there. */
+const bar = ref<HTMLCanvasElement>()
+const voxelBar = ref<HTMLCanvasElement>()
+
+/** A colormap into a bar, once it is there. */
+function paint(canvas: HTMLCanvasElement | undefined, table: Uint8Array): void {
+  const context = canvas?.getContext('2d')
+  if (!context) return
+  const image = context.createImageData(COLORMAP_SIZE, 1)
+  image.data.set(table)
+  context.putImageData(image, 0, 0)
+}
 watch(
   bar,
   (canvas) => {
-    const context = canvas?.getContext('2d')
-    if (!context) return
-    const image = context.createImageData(COLORMAP_SIZE, 1)
-    image.data.set(SPEED_COLORMAP)
-    context.putImageData(image, 0, 0)
+    paint(canvas, SPEED_COLORMAP)
+  },
+  { flush: 'post' },
+)
+// the voxel engine colours its flow lines and arrows as a mesh's arrows (magma from 0.4)
+watch(
+  voxelBar,
+  (canvas) => {
+    paint(canvas, SPEED_COLORMAP)
   },
   { flush: 'post' },
 )
 
 /** A tick's label: the first and last at the bar's ends, the others centred on their speed. */
-const place = (k: number, at: number) => {
-  const last = (legend.value?.ticks.length ?? 0) - 1
+const place = (k: number, at: number, ticks = legend.value?.ticks) => {
+  const last = (ticks?.length ?? 0) - 1
   if (k === 0) return { left: '0' }
   if (k === last) return { right: '0' }
   return { left: `${String(100 * at)}%`, transform: 'translateX(-50%)' }
@@ -65,7 +83,10 @@ const place = (k: number, at: number) => {
 </script>
 
 <template>
-  <section class="flow-legend" :aria-label="panel ? `Perfusion of ${panel}` : 'Perfusion'">
+  <section
+    class="flow-legend"
+    :aria-label="voxel?.label ? 'Vectors' : panel ? `Perfusion of ${panel}` : 'Perfusion'"
+  >
     <p v-if="lines !== undefined" class="pressure-lines" :data-step="String(lines)">
       <span class="line" aria-hidden="true"></span>
       <span>Pressure lines every {{ spacing }}</span>
@@ -116,6 +137,42 @@ const place = (k: number, at: number) => {
         <span class="nowrap">{{ legend.scale }}</span>
       </p>
       <p class="note">{{ legend.grid }}</p>
+    </section>
+    <section
+      v-if="voxel && voxelLegend"
+      class="arrow-legend"
+      :data-lo="String(voxel.range[0])"
+      :data-hi="String(voxel.range[1])"
+      :aria-label="voxel.label ?? 'Legend of the flow speed'"
+    >
+      <h2 class="heading">
+        {{ voxelLegend.title
+        }}<span class="units">
+          ({{ displayUnits(voxel.units ?? 'um/s') }})<template v-if="panel"
+            >, {{ panel }}</template
+          ></span
+        >
+      </h2>
+      <div class="bar-box">
+        <canvas ref="voxelBar" class="bar edged" :width="COLORMAP_SIZE" height="1"></canvas>
+        <span
+          v-for="(tick, k) in voxelLegend.ticks"
+          :key="k"
+          class="mark"
+          :style="{ left: `${String(100 * tick.at)}%` }"
+          aria-hidden="true"
+        ></span>
+      </div>
+      <div class="ticks">
+        <span
+          v-for="(tick, k) in voxelLegend.ticks"
+          :key="k"
+          class="tick"
+          :style="place(k, tick.at, voxelLegend.ticks)"
+          >{{ tick.text }}</span
+        >
+      </div>
+      <p v-for="(note, k) in voxelLegend.notes" :key="k" class="note">{{ note }}</p>
     </section>
   </section>
 </template>
@@ -173,6 +230,12 @@ const place = (k: number, at: number) => {
   border-radius: 2px;
   box-shadow: inset 0 0 0 1px rgb(0 0 0 / 8%);
   image-rendering: auto;
+}
+
+/* the whole of magma starts black: its end outlined, so that it shows on a dark page too */
+.bar.edged {
+  outline: 1px solid color-mix(in srgb, var(--_fg) 18%, transparent);
+  outline-offset: -1px;
 }
 
 /* a tick on the bar: a short line under it */

@@ -1,0 +1,14 @@
+The stores of the voxstrata showcase (the files <name>.result.zarr.tar of this archive) are
+licensed under the Creative Commons Attribution-ShareAlike 4.0 International License (CC BY-SA
+4.0, https://creativecommons.org/licenses/by-sa/4.0/). The rest of the archive (manifest.json) is
+MIT licensed (LICENSE).
+
+The stores are simulations of two SBML models, which are CC BY-SA 4.0: spt_liver_cell.xml (the
+stores lobule-2d and lobule-3d) and gdeobdtpa_liver_bile.xml (the store voxel-bile-1000um). The
+voxel store holds a copy of its model (result.zarr/inputs/<model>.xml).
+
+@MODELS spt_liver_cell.xml gdeobdtpa_liver_bile.xml@
+
+The models are in the voxstrata repository under testdata/models
+(https://github.com/matthiaskoenig/voxstrata/tree/main/testdata/models). Material derived from
+the stores must be shared under CC BY-SA 4.0 with this attribution.

@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use contracts::{
-    FieldSpec, GADOXETATE_R1_CELLS, MriAgent, MriProtocol, Phase, Precision, RESULT_3_CONTRACT,
-    Result3Meta, Shares, VoxelOptions, VoxelRegion, VoxelSummary,
+    FieldSpec, GADOXETATE_R1_CELLS, MriAgent, MriProtocol, PERFUSION_RTOL, Phase, Precision,
+    RESULT_VOXEL_CONTRACT, Shares, VoxelOptions, VoxelRegion, VoxelResultMeta, VoxelSummary,
 };
 use rayon::ThreadPoolBuilder;
 use serde_json::{Value, json};
@@ -22,7 +22,7 @@ use voxel::provenance::images::StudyKeys;
 use voxel::run::{DeviceChoice, RunOptions, SUMMARY_FILE, run};
 use voxel::store::{OutputPlan, RESULT_STORE, Store};
 use voxel::testing::field_infos;
-use voxel::transport::Transport;
+use voxel::transport::{FieldRef, Transport};
 use voxel::{Fractions, Grid, PerfusionProblem};
 use zarrs::array::Array;
 use zarrs::filesystem::FilesystemStore;
@@ -35,7 +35,7 @@ use common::cells::{
 use common::observe::{HU0, K, R2S, four_regions, mri, observed_study, options};
 use common::studies::scratch;
 use common::sweep::random_state;
-use common::transport::{ONE, plan_at, set_10_flow_at, tube, tube_in};
+use common::transport::{ONE, batch_at, cpu_transport, plan_at, set_10_flow_at, tube, tube_in};
 
 /// The threads of the run of the tests of a run.
 const THREADS: usize = 4;
@@ -81,15 +81,17 @@ impl Observed {
         options: VoxelOptions,
     ) -> Observed {
         let plan = plan_at(&problem, &flow, &field, &options, DT);
-        let mut transport = Transport::new(plan, 1).unwrap();
+        let mut transport = cpu_transport(plan, 1).unwrap();
         let model = cells.then(|| Arc::new(gadoxetate().0));
         let cells = (model.as_ref()).map(|model| {
             Cells::new(
                 Arc::clone(model),
                 &mut [&mut transport],
+                &[FieldRef { batch: 0, lane: 0 }],
                 0.0,
                 1,
                 Precision::Double,
+                None,
             )
             .unwrap()
         });
@@ -112,8 +114,8 @@ impl Observed {
     }
 
     /// The transports of the observation.
-    fn transports(&self) -> [&Transport; 1] {
-        [&self.transport]
+    fn transports(&self) -> [(&Transport, usize); 1] {
+        [(&self.transport, 0)]
     }
 
     /// The tissue cells of the transport.
@@ -154,7 +156,7 @@ impl Observed {
                 }
             })
             .collect();
-        self.transport.set_state(&state).unwrap();
+        self.transport.set_state(0, &state).unwrap();
         if self.model.is_some() {
             let (p, ged) = (self.porosity(), self.stored("ged"));
             let tissue = self.problem.fractions.tissue_values();
@@ -380,8 +382,8 @@ fn an_mri_voxel_is_the_mean_of_its_fine_voxels() {
     assert_eq!(names, ["mri", "ct"]);
     let grid = observed.problem.grid;
     let out = dir("mri-mean");
-    let meta = Result3Meta {
-        contract: RESULT_3_CONTRACT.into(),
+    let meta = VoxelResultMeta {
+        contract: RESULT_VOXEL_CONTRACT.into(),
         grid: contracts::GridMeta {
             min_um: grid.min_um,
             voxel_um: grid.voxel_um,
@@ -390,6 +392,9 @@ fn an_mri_voxel_is_the_mean_of_its_fine_voxels() {
         times: vec![0.0],
         fields: vec!["mri".into(), "ct".into()],
         properties: Vec::new(),
+        tags: Vec::new(),
+        tag_kinds: Vec::new(),
+        domain: false,
         mri_level: Some(2),
         provenance: None,
     };
@@ -555,8 +560,11 @@ fn the_regions_sum_to_the_domain() {
     for what in ["blood", "cells"] {
         assert!(close(sum(what), all(what), 1e-12), "{what}");
     }
-    let state = observed.transport.state().unwrap();
-    let storage = observed.transport.plan().unwrap().storage().to_vec();
+    let state = observed.transport.state(0).unwrap();
+    let plan = observed.transport.plan().unwrap();
+    let storage: Vec<f64> = (0..plan.cells())
+        .map(|c| plan.storage(c, observed.porosity()))
+        .collect();
     let tissue_cells = observed.tissue_cells();
     let outside: f64 = (observed.problem.graph.nodes.iter().enumerate())
         .filter(|(_, node)| node.voxel.is_none())
@@ -564,7 +572,7 @@ fn the_regions_sum_to_the_domain() {
         .sum();
     assert!(outside > 0.0, "set 10's roots lie outside its box");
     assert!(close(sum("lumen") + outside, all("lumen"), 1e-12));
-    let amounts = observed.transport.amounts().unwrap();
+    let amounts = observed.transport.amounts(0).unwrap();
     assert!(close(all("blood"), amounts.tissue, 1e-12));
     assert!(close(all("lumen"), amounts.lumen, 1e-12));
     let cells = observed.cells.as_ref().unwrap();
@@ -644,7 +652,7 @@ fn bead_voxels_have_no_signal() {
     let mut observed = Observed::set_10("beads", 1000.0, true, options(0, true, Vec::new()));
     observed.randomize(3);
     let (signal, hu) = observed.signals();
-    let beads = &observed.problem.bead_tag;
+    let beads = &observed.problem.held_tag;
     assert!(beads.iter().any(|&b| b != 0));
     for (v, &bead) in beads.iter().enumerate() {
         let bead = bead != 0;
@@ -677,12 +685,12 @@ fn a_fully_lumen_voxel_shows_its_lumen() {
     // attenuation are those of its lumen, the concentration of its group's pieces, each piece's
     // its own.
     let problem = tube(30.0, 1000.0);
-    let flow = perfusion::solve(&problem, &ONE, Precision::Double, 1e-10).unwrap();
+    let flow = perfusion::solve(&problem, &ONE, Precision::Double, PERFUSION_RTOL).unwrap();
     let field = common::transport::field(0.0, true, &["A_root"], 1.0);
     let mut observed = Observed::of(problem, flow, field, false, options(0, false, Vec::new()));
     assert_eq!(observed.tissue_cells(), 0);
     observed.set(|_| 0.0, |node| 0.1 * (1 + node) as f64, |_| 0.0, |_| 0.0);
-    let nodes = observed.transport.state().unwrap();
+    let nodes = observed.transport.state(0).unwrap();
     let (signal, hu) = observed.signals();
     let protocol = mri(0, None);
     let constants = MriConstants::of(&protocol);
@@ -781,7 +789,7 @@ fn a_cell_state_is_weighted_by_its_compartment() {
                 match model.compartment[k] {
                     CellCompartment::Cells | CellCompartment::Bile => ImageWeight::Cells,
                     CellCompartment::Blood => ImageWeight::Blood,
-                    CellCompartment::Fixed(_) => ImageWeight::Plain,
+                    CellCompartment::Fixed(_) | CellCompartment::Relative(_) => ImageWeight::Plain,
                     CellCompartment::None => panic!("{name} is no species"),
                 }
             }
@@ -928,10 +936,22 @@ fn every_closing_field_of_the_blood_has_its_amount_in_the_cells_per_region() {
     };
     let model = Arc::new(two_laws_model("observe"));
     let mut transports: Vec<Transport> = (fields.iter())
-        .map(|f| Transport::new(plan_at(&problem, &flow, f, &options, DT), 1).unwrap())
+        .map(|f| cpu_transport(plan_at(&problem, &flow, f, &options, DT), 1).unwrap())
         .collect();
     let mut linked: Vec<&mut Transport> = transports.iter_mut().collect();
-    let mut cells = Cells::new(Arc::clone(&model), &mut linked, 0.0, 1, Precision::Double).unwrap();
+    let mut cells = Cells::new(
+        Arc::clone(&model),
+        &mut linked,
+        &[
+            FieldRef { batch: 0, lane: 0 },
+            FieldRef { batch: 1, lane: 0 },
+        ],
+        0.0,
+        1,
+        Precision::Double,
+        None,
+    )
+    .unwrap();
     // Sc at 1 + c and Qc at 3 + c' mM in each voxel's hepatocytes, `(1 - porosity) t` of it.
     let voxels = problem.grid.len();
     let (c, d) = (random_state(voxels, 41), random_state(voxels, 42));
@@ -953,7 +973,7 @@ fn every_closing_field_of_the_blood_has_its_amount_in_the_cells_per_region() {
     cells.set_stored(&stored).unwrap();
     let observation = Observation::new(&problem, None, &options, &fields, Some(&model)).unwrap();
     let names = observation.names();
-    let now = (observation.at(&[&transports[0], &transports[1]], Some(&cells))).unwrap();
+    let now = (observation.at(&[(&transports[0], 0), (&transports[1], 0)], Some(&cells))).unwrap();
     let curves: Vec<(String, f64)> = names.into_iter().zip(now.curves().unwrap()).collect();
     let amounts = cells.amounts().unwrap();
     assert_eq!(amounts.coupled.len(), 2, "two closing links");
@@ -1001,7 +1021,8 @@ fn a_run_writes_the_region_curves_and_the_images() {
     .unwrap();
     let storage = Arc::new(FilesystemStore::new(out.join(RESULT_STORE)).unwrap());
     let root = zarrs::group::Group::open(storage, "/").unwrap();
-    let meta: Result3Meta = serde_json::from_value(root.attributes()["slidesim"].clone()).unwrap();
+    let meta: VoxelResultMeta =
+        serde_json::from_value(root.attributes()["voxstrata"].clone()).unwrap();
     assert_eq!(
         meta.fields,
         [
@@ -1198,8 +1219,8 @@ impl WithBile {
         options: VoxelOptions,
     ) -> WithBile {
         let mut transports = [
-            Transport::new(plan_at(&problem, flows[0], &fields[0], &options, DT), 1).unwrap(),
-            Transport::new(plan_at(&bile, flows[1], &fields[1], &options, DT), 1).unwrap(),
+            cpu_transport(plan_at(&problem, flows[0], &fields[0], &options, DT), 1).unwrap(),
+            cpu_transport(plan_at(&bile, flows[1], &fields[1], &options, DT), 1).unwrap(),
         ];
         let model = cells.then(|| {
             let (spec, dir) = two_links();
@@ -1210,9 +1231,14 @@ impl WithBile {
             Cells::new(
                 Arc::clone(model),
                 &mut [blood, bile],
+                &[
+                    FieldRef { batch: 0, lane: 0 },
+                    FieldRef { batch: 1, lane: 0 },
+                ],
                 BILE,
                 1,
                 Precision::Double,
+                None,
             )
             .unwrap()
         });
@@ -1229,8 +1255,8 @@ impl WithBile {
     }
 
     /// The transports of the observation, in the order of the fields.
-    fn transports(&self) -> [&Transport; 2] {
-        [&self.transports[0], &self.transports[1]]
+    fn transports(&self) -> [(&Transport, usize); 2] {
+        [(&self.transports[0], 0), (&self.transports[1], 0)]
     }
 
     /// The MRI signal and, where the study has CT, the CT attenuation of each voxel.
@@ -1268,7 +1294,7 @@ impl WithBile {
                 }
             })
             .collect();
-        transport.set_state(&state).unwrap();
+        transport.set_state(0, &state).unwrap();
     }
 }
 
@@ -1306,7 +1332,7 @@ fn assert_bile_signal(protocol: MriProtocol, r1_bile: f64) {
     let c = MriConstants::of(&protocol);
     let (signal, _) = with_bile.signals();
     let tissue = &with_bile.problem.fractions.tissue_values();
-    let beads = &with_bile.problem.bead_tag;
+    let beads = &with_bile.problem.held_tag;
     let mut inner = 0;
     for v in 0..signal.len() {
         if beads[v] != 0 {
@@ -1597,7 +1623,7 @@ fn a_study_without_mri_has_no_mri_description() {
     let store = out.join(RESULT_STORE);
     let root: Value =
         serde_json::from_str(&std::fs::read_to_string(store.join("zarr.json")).unwrap()).unwrap();
-    let fields = &root["attributes"]["slidesim"]["fields"];
+    let fields = &root["attributes"]["voxstrata"]["fields"];
     assert_eq!(fields[0], "ged", "{fields}");
     assert_eq!(fields.as_array().unwrap().last().unwrap(), "ct", "{fields}");
     assert!(
@@ -1608,5 +1634,83 @@ fn a_study_without_mri_has_no_mri_description() {
     let ct: Value =
         serde_json::from_str(&std::fs::read_to_string(store.join("fields/ct/zarr.json")).unwrap())
             .unwrap();
-    assert_eq!(ct["attributes"]["slidesim"]["long_name"], "CT attenuation");
+    assert_eq!(ct["attributes"]["voxstrata"]["long_name"], "CT attenuation");
+}
+
+#[test]
+fn the_cells_and_the_observation_read_the_lanes_of_a_batch_as_their_fields_alone() {
+    // On the CPU the cells and the observation take each field's lane of its batch: S and Q of
+    // the two laws' model as one batch of two lanes, stepped, their cells stepped once and
+    // stepped on, give the bits of S and Q each a batch of one lane, the fields' values, the
+    // cells' states and every curve.
+    one_thread();
+    let (problem, flow, field) = set_10_flow_at("trees", 1000.0);
+    let fields = ["S", "Q"].map(|id| FieldSpec {
+        id: id.into(),
+        ..field.clone()
+    });
+    let options = VoxelOptions {
+        regions: four_regions(),
+        ..VoxelOptions::default()
+    };
+    let model = Arc::new(two_laws_model("observe"));
+    let run = |batched: bool| -> Vec<u64> {
+        let mut transports: Vec<Transport> = match batched {
+            true => {
+                let batch = batch_at(&problem, &flow, &[&fields[0], &fields[1]], &options, DT);
+                vec![cpu_transport(batch, 1).unwrap()]
+            }
+            false => (fields.iter())
+                .map(|f| cpu_transport(plan_at(&problem, &flow, f, &options, DT), 1).unwrap())
+                .collect(),
+        };
+        // Each field's place, its batch and its lane, in the order of the fields.
+        let refs: Vec<FieldRef> = (fields.iter().enumerate())
+            .map(|(i, f)| {
+                let batch = if batched { 0 } else { i };
+                let lane = transports[batch].lane_of(&f.id).unwrap();
+                FieldRef { batch, lane }
+            })
+            .collect();
+        let links: Vec<FieldRef> = (model.links.iter())
+            .map(|l| refs[fields.iter().position(|f| f.id == l.field).unwrap()])
+            .collect();
+        let mut linked: Vec<&mut Transport> = transports.iter_mut().collect();
+        let mut cells = Cells::new(
+            Arc::clone(&model),
+            &mut linked,
+            &links,
+            0.0,
+            1,
+            Precision::Double,
+            None,
+        )
+        .unwrap();
+        for transport in linked.iter_mut() {
+            transport.advance(2.0 * DT).unwrap();
+        }
+        cells.step(&mut linked, &links, 0.0, 4.0 * DT).unwrap();
+        for transport in linked.iter_mut() {
+            transport.advance(4.0 * DT).unwrap();
+        }
+        let observation =
+            Observation::new(&problem, None, &options, &fields, Some(&model)).unwrap();
+        let lanes: Vec<(&Transport, usize)> = (refs.iter())
+            .map(|r| (&transports[r.batch], r.lane))
+            .collect();
+        let now = observation.at(&lanes, Some(&cells)).unwrap();
+        let mut bits: Vec<u64> = now.curves().unwrap().iter().map(|x| x.to_bits()).collect();
+        for (transport, k) in lanes {
+            bits.extend(transport.state(k).unwrap().iter().map(|x| x.to_bits()));
+        }
+        for values in cells.stored().unwrap() {
+            bits.extend(values.iter().map(|x| x.to_bits()));
+        }
+        bits
+    };
+    let batched = run(true);
+    assert!(
+        batched == run(false),
+        "the batch's bits differ from its fields' alone"
+    );
 }

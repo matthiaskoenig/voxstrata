@@ -1,17 +1,24 @@
-//! Versioned JSON input contracts of slidesim: `scene/1`, `polygons/1` and `study/1`, and the
-//! output contracts `result/2` and `summary.json` of the finite elements and `result/3` and
-//! `voxel-summary/2` of the voxel engine. A scene of `format: "voxels"` and the `voxel` options
-//! of a study are run by the voxel engine, every other scene by the finite elements.
+//! Versioned JSON input contracts of voxstrata: `scene/1`, `polygons/1` and `study/1`, and the
+//! output contracts `result/4` and `summary.json` of the finite elements and `result/5` and
+//! `voxel-summary/3` of the voxel engine. A scene of `format: "voxels"` and a study with `voxel`
+//! options are run by the voxel engine ([`runs_on_voxels`]), every other study by the finite
+//! elements; a lobule study of the finite elements maps to the voxel engine by
+//! [`lobule_voxel_study`].
 //!
 //! Units are fixed: length um, time s, concentration mM; diffusion um^2/s,
 //! decay 1/s, source mM/s, flux mM*um/s, pressure Pa, permeability um^2, viscosity Pa*s,
 //! velocity um/s, porosity dimensionless, `g0` 1/um.
 
+/// What the refusal of a store written before the rename to voxstrata says to do, after what was
+/// found (the old version of a store or its root attribute).
+pub const PRE_VOXSTRATA_REFUSED: &str = "written by slidesim: rerun it with voxstrata"; // voxstrata-rename: keep
+
 mod error;
+mod lobule_voxels;
 mod polygons;
 mod reserved;
 mod result;
-mod result3;
+mod result_voxel;
 mod run;
 mod scene;
 mod study;
@@ -20,21 +27,25 @@ mod voxel;
 mod voxel_summary;
 
 pub use error::ContractError;
+pub use lobule_voxels::{
+    LobuleMapping, SetupDifference, check_lobule_perfusion, check_voxel_lobules, isotropic_study,
+    lobule_voxel_study,
+};
 pub use polygons::{AreaPolygon, EdgeChain, POLYGONS_VERSION, Polygons, schema_polygons};
 pub use reserved::{RESERVED_TAGS, check_tag_name};
 pub use result::{RESULT_VERSION, RasterMeta, ResultField, ResultMeta, ResultTag, schema_result};
-pub use result3::{
-    CompositionRecord, Derivation, DerivationInput, DeviceRecord, EngineRecord, FieldRuntime,
-    GridMeta, INPUTS_DIR, ImageInfo, ImageKind, InfrastructureRecord, InputFile, Parameter,
-    Provenance, RESULT_3_CONTRACT, Result3Meta, RunRecord, RuntimesRecord, SimulationRecord,
-    Source, VESSEL_ARRAYS, VoxelsRecord, is_file_name, is_input_name, schema_image_info,
-    schema_result3,
+pub use result_voxel::{
+    BatchRuntime, CompositionRecord, Derivation, DerivationInput, DeviceRecord, EngineRecord,
+    GridMeta, INPUTS_DIR, ImageInfo, ImageKind, InfrastructureRecord, InputFile, MAX_TAGS,
+    Parameter, Provenance, RESULT_VOXEL_CONTRACT, RunRecord, RuntimesRecord, SimulationRecord,
+    Source, TagKind, VESSEL_ARRAYS, VoxelResultMeta, VoxelsRecord, is_file_name, is_input_name,
+    schema_image_info, schema_result_voxel,
 };
 pub use run::{BuildInfo, RunInfo, schema_run, utc_text, without_directories};
 pub use scene::{
     AxialSpec, HoleSpec, LengthUnit, LobuleSize, LobuleSpec, MAX_LOBULE_RINGS, MapSpec, MeshSource,
-    SCENE_VERSION, Scene, SizeField, Slide, TerminalKind, Units, VesselSize, VesselSpec,
-    ZonationSpec, schema_scene,
+    MesherKind, SCENE_VERSION, Scene, SizeField, Slide, TerminalKind, Units, VesselSize,
+    VesselSpec, ZonationSpec, schema_scene,
 };
 pub use study::{
     BILE_K_UM2, Bile, BoundarySpec, CellParameter, CellSolverKind, CellsSpec, Coefficient,
@@ -45,22 +56,28 @@ pub use study::{
 };
 pub use summary::{
     Attempts, BalanceSummary, BuildsSummary, CellsSummary, FieldSummary, ImbalanceSummary,
-    InflowSummary, IslandsSummary, PartitionSummary, Passes, PerfusionSummary, Seconds,
-    SolverSummary, Summary, ThreadsSource, ThreadsSummary, schema_summary,
+    InflowSummary, IslandsSummary, MeshSummary, MesherUsed, PartitionSummary, Passes,
+    PerfusionSummary, Seconds, SolverSummary, Summary, ThreadsSource, ThreadsSummary,
+    schema_summary,
 };
 pub use voxel::{
-    CHUNK, CURVE_TIMES_LIMIT, CtAgent, CtProtocol, DEFAULT_CURVE_DT, GADOXETATE_R1_CELLS,
-    ImageOutput, Inflow, MriAgent, MriProtocol, Precision, REGIONS_LIMIT, SINGLE_CELLS_RTOL_MIN,
+    BlockedFace, CHUNK, CURVE_TIMES_LIMIT, CtAgent, CtProtocol, DEFAULT_CURVE_DT,
+    DIFFUSION_RTOL_DOUBLE, DIFFUSION_RTOL_SINGLE, DarcyChannel, ExclusiveCoupling,
+    ExclusiveOptions, FaceAxis, GADOXETATE_R1_CELLS, ImageOutput, Inflow, InflowSampling,
+    InitialRegion, InitialShape, InitialState, MriAgent, MriProtocol, Neighborhood,
+    NeighborhoodOperator, PERFUSION_RTOL, Precision, REGIONS_LIMIT, RoiSpec, SINGLE_CELLS_RTOL_MIN,
     Shares, VoxelField, VoxelOptions, VoxelRegion, VoxelSpec, VoxelTerminals, ZIEMIAN_2021_BILE_R1,
-    ZIEMIAN_2021_BLOOD_R1, check_bile, check_cells_precision, check_fem, check_voxel_bile,
-    check_voxel_cells, check_voxel_perfusion, check_voxels, grid_dims, level_dims,
-    names_voxel_scene, voxel_field,
+    ZIEMIAN_2021_BLOOD_R1, check_bile, check_cells_precision, check_fem, check_observation_grid,
+    check_voxel_bile, check_voxel_cells, check_voxel_perfusion, check_voxels, grid_dims,
+    level_dims, runs_on_voxels, schema_roi, voxel_field,
 };
 pub use voxel_summary::{
     BileTerminalFlow, DeviceChoice, DeviceSummary, TagFlow, TerminalFlow, VOXEL_SUMMARY_VERSION,
-    VoxelBileSummary, VoxelCellLink, VoxelCellsSummary, VoxelCellsTimings, VoxelDevice,
-    VoxelFluidBalance, VoxelLumenCounts, VoxelLumenPhases, VoxelObservationSummary,
-    VoxelObservationTimings, VoxelPerfusionSummary, VoxelPhases, VoxelSummary,
+    VoxelBileSummary, VoxelCellLink, VoxelCellsSummary, VoxelCellsTimings, VoxelCoupling,
+    VoxelDevice, VoxelDiffusionClass, VoxelDiffusionMethod, VoxelDiffusionSummary,
+    VoxelFluidBalance, VoxelLumenCounts, VoxelLumenPhases, VoxelMappingSummary,
+    VoxelObservationSummary, VoxelObservationTimings, VoxelPasses, VoxelPerfusionSummary,
+    VoxelPhases, VoxelPreconditioner, VoxelSummary, VoxelSweepOrder, VoxelTransportBatch,
     VoxelTransportSummary, VoxelTransportTimings, VoxelWellLinks, schema_voxel_summary,
 };
 

@@ -1,0 +1,1551 @@
+{
+  "engine": {
+    "version": "0.2.0-rc.2",
+    "commit": "0ac28c4329a17f1a02daea4f57b2140275efa00c",
+    "dirty": false,
+    "profile": "release",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "cuda": false
+  },
+  "threads": 1,
+  "seconds": 6.193908085,
+  "scene": {
+    "version": "scene/1",
+    "dimension": 3,
+    "units": {
+      "length": "um"
+    },
+    "mesh": {
+      "format": "avascular",
+      "bounds_um": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          3000,
+          3000,
+          3000
+        ]
+      ],
+      "voxel_um": 150
+    }
+  },
+  "study": {
+    "version": "study/1",
+    "scene": "scene.json",
+    "fields": [
+      {
+        "id": "lenvatinib",
+        "diffusion": 100,
+        "porosity": 0.2,
+        "initial": 0,
+        "advection": true,
+        "boundaries": [
+          {
+            "tag": "x_min",
+            "dirichlet": 0.000004
+          },
+          {
+            "tag": "x_max",
+            "dirichlet": 0
+          }
+        ]
+      }
+    ],
+    "cells": {
+      "model": "hcc_exclusive.xml",
+      "time_unit_s": 60,
+      "species": [
+        {
+          "species": "lvn_ext",
+          "field": "lenvatinib"
+        }
+      ],
+      "volumes": {
+        "blood": "Vext",
+        "cells": "Vli",
+        "voxel": "Vvoxel"
+      },
+      "parameters": [
+        {
+          "id": "kg_tumor",
+          "value": 0.000001995818057244304
+        },
+        {
+          "id": "kd_tumor",
+          "value": 0.00028651090647357444
+        },
+        {
+          "id": "k_clear_tumor",
+          "value": 0.000022643450649531113
+        },
+        {
+          "id": "Emax_growth_tumor",
+          "value": 3.3401954212488336
+        },
+        {
+          "id": "IC50_lvn",
+          "value": 0.000004
+        },
+        {
+          "id": "phi_ext",
+          "value": 0.2
+        },
+        {
+          "id": "k_resistance_tumor",
+          "value": 0
+        }
+      ],
+      "split_step": 3600,
+      "rtol": 1e-8,
+      "atol": 1e-12,
+      "outputs": []
+    },
+    "voxel": {
+      "cell_outputs": [
+        "f_voxel_ext",
+        "f_voxel_liver",
+        "f_voxel_sensitive",
+        "f_voxel_resistant",
+        "f_voxel_dead",
+        "f_voxel_vacant",
+        "is_liver",
+        "is_sensitive",
+        "is_resistant",
+        "is_dead",
+        "is_vacant",
+        "phi_mobile",
+        "I_lvn"
+      ],
+      "fluxes": [
+        "lenvatinib"
+      ],
+      "exclusive": {
+        "version": "exclusive/1",
+        "seed": 42,
+        "step_s": 3600,
+        "tumor_fraction": 0.2,
+        "resistant_fraction": 0.35323324459385824,
+        "center_um": [
+          1500,
+          1500,
+          1500
+        ],
+        "semiaxes_um": [
+          600,
+          400,
+          500
+        ],
+        "rotation_deg": [
+          0,
+          0,
+          30
+        ]
+      }
+    },
+    "time": {
+      "end": 2419200,
+      "dt": 1800,
+      "adaptive": false,
+      "outputs": [
+        0,
+        21600,
+        86400,
+        172800,
+        259200,
+        345600,
+        432000,
+        518400,
+        604800,
+        691200,
+        777600,
+        864000,
+        950400,
+        1036800,
+        1123200,
+        1209600,
+        1296000,
+        1382400,
+        1468800,
+        1555200,
+        1641600,
+        1728000,
+        1814400,
+        1900800,
+        1987200,
+        2073600,
+        2160000,
+        2246400,
+        2332800,
+        2419200
+      ]
+    },
+    "perfusion": {
+      "viscosity": 0.001,
+      "k_across": 0.001,
+      "boundaries": [
+        {
+          "tag": "x_min",
+          "pressure": 60
+        },
+        {
+          "tag": "x_max",
+          "pressure": 0
+        }
+      ]
+    }
+  },
+  "hashes": {
+    "scene": "10ac3c1ae249ad37946108f13e19bc0d28113e8b65731c31bb51ecdb45f49d5d",
+    "study": "643ba3d64cc3699ebbbeb3c34254f8f020cf7d9e560a61b7b4971d11b93186fa",
+    "sbml": "9887f31757fd1bd622173862a008551ccff7a2392f116dfc98601af79add64f6",
+    "wasm": "015963669c6604462326d8fe7cecb8288f19230dbda8ea6446311bab0e9f4ae8",
+    "compiler": "ac35dd54613bd79af38601d9c9c68e93e2b7d79a9c276142d278c987ec122a65",
+    "mathlib": "2a000c2a57cac7f0f22b10ae9433c2a0ce09b8c915a625f6670f7809b0fe8f34",
+    "host": "affb15c7e2baaa73272c7c831bd5eaa4f210b6b5b9ee7174a30672577aa54aa1"
+  },
+  "rows": [
+    {
+      "day": 0,
+      "liver_mm3": 21.51900000000304,
+      "sensitive_mm3": 0.05130000000000001,
+      "resistant_mm3": 0.029699999999999997,
+      "dead_mm3": 0,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0,
+      "viable_mm3": 0.08100000000000002,
+      "counts": [
+        7970,
+        19,
+        11,
+        0,
+        0
+      ],
+      "events": 0,
+      "balance": {
+        "biomassAdded": 0,
+        "healthyExported": 0,
+        "debrisCleared": 0,
+        "fluidResidual": 0,
+        "fluidIn": 0,
+        "fluidOut": 0,
+        "fluidStored": 5400000000,
+        "soluteResidual": 0,
+        "soluteIn": 0,
+        "soluteOut": 0,
+        "soluteStored": 0
+      }
+    },
+    {
+      "day": 0.25,
+      "liver_mm3": 21.51900000000304,
+      "sensitive_mm3": 0.04860000000000002,
+      "resistant_mm3": 0.029699999999999997,
+      "dead_mm3": 0.0027,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0,
+      "viable_mm3": 0.07830000000000001,
+      "counts": [
+        7970,
+        18,
+        11,
+        1,
+        0
+      ],
+      "events": 1,
+      "balance": {
+        "biomassAdded": 0,
+        "healthyExported": 0,
+        "debrisCleared": 0,
+        "fluidResidual": 0,
+        "fluidIn": 3888000000,
+        "fluidOut": 3888000000,
+        "fluidStored": 5400000000,
+        "soluteResidual": 8.185452315956354e-12,
+        "soluteIn": 22071.945432865745,
+        "soluteOut": 7810.386127538247,
+        "soluteStored": 14261.559305327506
+      }
+    },
+    {
+      "day": 1,
+      "liver_mm3": 21.51900000000304,
+      "sensitive_mm3": 0.0378,
+      "resistant_mm3": 0.029699999999999997,
+      "dead_mm3": 0.0135,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0,
+      "viable_mm3": 0.0675,
+      "counts": [
+        7970,
+        14,
+        11,
+        5,
+        0
+      ],
+      "events": 4,
+      "balance": {
+        "biomassAdded": 0,
+        "healthyExported": 0,
+        "debrisCleared": 0,
+        "fluidResidual": 0,
+        "fluidIn": 15552000000,
+        "fluidOut": 15552000000,
+        "fluidStored": 5400000000,
+        "soluteResidual": -7.275957614183426e-12,
+        "soluteIn": 71954.29790289522,
+        "soluteOut": 56656.132027192834,
+        "soluteStored": 15298.16587570238
+      }
+    },
+    {
+      "day": 2,
+      "liver_mm3": 21.51900000000304,
+      "sensitive_mm3": 0.0351,
+      "resistant_mm3": 0.029699999999999997,
+      "dead_mm3": 0.0162,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0,
+      "viable_mm3": 0.0648,
+      "counts": [
+        7970,
+        13,
+        11,
+        6,
+        0
+      ],
+      "events": 1,
+      "balance": {
+        "biomassAdded": 0,
+        "healthyExported": 0,
+        "debrisCleared": 0,
+        "fluidResidual": 0,
+        "fluidIn": 31104000000,
+        "fluidOut": 31104000000,
+        "fluidStored": 5400000000,
+        "soluteResidual": -4.3655745685100555e-11,
+        "soluteIn": 138189.65643140153,
+        "soluteOut": 122891.17621894891,
+        "soluteStored": 15298.480212452574
+      }
+    },
+    {
+      "day": 3,
+      "liver_mm3": 21.51900000000304,
+      "sensitive_mm3": 0.029699999999999997,
+      "resistant_mm3": 0.029699999999999997,
+      "dead_mm3": 0.0216,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0,
+      "viable_mm3": 0.059399999999999994,
+      "counts": [
+        7970,
+        11,
+        11,
+        8,
+        0
+      ],
+      "events": 2,
+      "balance": {
+        "biomassAdded": 0,
+        "healthyExported": 0,
+        "debrisCleared": 0,
+        "fluidResidual": 0,
+        "fluidIn": 46656000000,
+        "fluidOut": 46656000000,
+        "fluidStored": 5400000000,
+        "soluteResidual": -8.731149137020111e-11,
+        "soluteIn": 204424.95278324638,
+        "soluteOut": 189126.47256440533,
+        "soluteStored": 15298.480218840978
+      }
+    },
+    {
+      "day": 4,
+      "liver_mm3": 21.51630000000304,
+      "sensitive_mm3": 0.024299999999999995,
+      "resistant_mm3": 0.029699999999999997,
+      "dead_mm3": 0.029699999999999997,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0,
+      "viable_mm3": 0.05399999999999999,
+      "counts": [
+        7969,
+        9,
+        11,
+        11,
+        0
+      ],
+      "events": 4,
+      "balance": {
+        "biomassAdded": 2700000,
+        "healthyExported": 2700000,
+        "debrisCleared": 0,
+        "fluidResidual": 0,
+        "fluidIn": 62208000000,
+        "fluidOut": 62208000000,
+        "fluidStored": 5400000000,
+        "soluteResidual": -1.1641532182693481e-10,
+        "soluteIn": 270660.2491338276,
+        "soluteOut": 255361.76891498634,
+        "soluteStored": 15298.480218841098
+      }
+    },
+    {
+      "day": 5,
+      "liver_mm3": 21.51630000000304,
+      "sensitive_mm3": 0.024299999999999995,
+      "resistant_mm3": 0.029699999999999997,
+      "dead_mm3": 0.026999999999999996,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.0027,
+      "viable_mm3": 0.05399999999999999,
+      "counts": [
+        7969,
+        9,
+        11,
+        10,
+        1
+      ],
+      "events": 1,
+      "balance": {
+        "biomassAdded": 2700000,
+        "healthyExported": 2700000,
+        "debrisCleared": 2700000,
+        "fluidResidual": 0,
+        "fluidIn": 77761147500,
+        "fluidOut": 77758447500,
+        "fluidStored": 5402700000.000001,
+        "soluteResidual": 1.3969838619232178e-9,
+        "soluteIn": 336900.2266739111,
+        "soluteOut": 321594.1240479263,
+        "soluteStored": 15306.102625986208
+      }
+    },
+    {
+      "day": 6,
+      "liver_mm3": 21.51630000000304,
+      "sensitive_mm3": 0.024299999999999995,
+      "resistant_mm3": 0.029699999999999997,
+      "dead_mm3": 0.026999999999999996,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.0027,
+      "viable_mm3": 0.05399999999999999,
+      "counts": [
+        7969,
+        9,
+        11,
+        10,
+        1
+      ],
+      "events": 0,
+      "balance": {
+        "biomassAdded": 2700000,
+        "healthyExported": 2700000,
+        "debrisCleared": 2700000,
+        "fluidResidual": 0,
+        "fluidIn": 93313147500,
+        "fluidOut": 93310447500,
+        "fluidStored": 5402700000.000001,
+        "soluteResidual": 1.664739102125168e-8,
+        "soluteIn": 403137.1632299244,
+        "soluteOut": 387831.07609699026,
+        "soluteStored": 15306.087132950785
+      }
+    },
+    {
+      "day": 7,
+      "liver_mm3": 21.51630000000304,
+      "sensitive_mm3": 0.0189,
+      "resistant_mm3": 0.029699999999999997,
+      "dead_mm3": 0.0324,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.0027,
+      "viable_mm3": 0.0486,
+      "counts": [
+        7969,
+        7,
+        11,
+        12,
+        1
+      ],
+      "events": 2,
+      "balance": {
+        "biomassAdded": 2700000,
+        "healthyExported": 2700000,
+        "debrisCleared": 2700000,
+        "fluidResidual": 0,
+        "fluidIn": 108865147500,
+        "fluidOut": 108862447500,
+        "fluidStored": 5402700000.000001,
+        "soluteResidual": 3.430759534239769e-7,
+        "soluteIn": 469374.1030297927,
+        "soluteOut": 454068.0158974849,
+        "soluteStored": 15306.087132650913
+      }
+    },
+    {
+      "day": 8,
+      "liver_mm3": 21.51630000000304,
+      "sensitive_mm3": 0.0162,
+      "resistant_mm3": 0.029699999999999997,
+      "dead_mm3": 0.0351,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.0027,
+      "viable_mm3": 0.045899999999999996,
+      "counts": [
+        7969,
+        6,
+        11,
+        13,
+        1
+      ],
+      "events": 1,
+      "balance": {
+        "biomassAdded": 2700000,
+        "healthyExported": 2700000,
+        "debrisCleared": 2700000,
+        "fluidResidual": 0,
+        "fluidIn": 124417147500,
+        "fluidOut": 124414447500,
+        "fluidStored": 5402700000.000001,
+        "soluteResidual": 7.381895557045937e-7,
+        "soluteIn": 535611.0428297066,
+        "soluteOut": 520304.95569779386,
+        "soluteStored": 15306.087132650913
+      }
+    },
+    {
+      "day": 9,
+      "liver_mm3": 21.51630000000304,
+      "sensitive_mm3": 0.0162,
+      "resistant_mm3": 0.029699999999999997,
+      "dead_mm3": 0.0351,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.0027,
+      "viable_mm3": 0.045899999999999996,
+      "counts": [
+        7969,
+        6,
+        11,
+        13,
+        1
+      ],
+      "events": 0,
+      "balance": {
+        "biomassAdded": 2700000,
+        "healthyExported": 2700000,
+        "debrisCleared": 2700000,
+        "fluidResidual": 0,
+        "fluidIn": 139969147500,
+        "fluidOut": 139966447500,
+        "fluidStored": 5402700000.000001,
+        "soluteResidual": 0.0000011333031579852104,
+        "soluteIn": 601847.9826296205,
+        "soluteOut": 586541.8954981029,
+        "soluteStored": 15306.087132650913
+      }
+    },
+    {
+      "day": 10,
+      "liver_mm3": 21.51630000000304,
+      "sensitive_mm3": 0.0162,
+      "resistant_mm3": 0.029699999999999997,
+      "dead_mm3": 0.0324,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.0054,
+      "viable_mm3": 0.045899999999999996,
+      "counts": [
+        7969,
+        6,
+        11,
+        12,
+        2
+      ],
+      "events": 1,
+      "balance": {
+        "biomassAdded": 2700000,
+        "healthyExported": 2700000,
+        "debrisCleared": 5400000,
+        "fluidResidual": 0,
+        "fluidIn": 155522295000,
+        "fluidOut": 155516895000,
+        "fluidStored": 5405400000,
+        "soluteResidual": 0.0000015210825949907303,
+        "soluteIn": 668089.4052782475,
+        "soluteOut": 652776.5182176126,
+        "soluteStored": 15312.887062155998
+      }
+    },
+    {
+      "day": 11,
+      "liver_mm3": 21.51630000000304,
+      "sensitive_mm3": 0.0135,
+      "resistant_mm3": 0.029699999999999997,
+      "dead_mm3": 0.0351,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.0054,
+      "viable_mm3": 0.043199999999999995,
+      "counts": [
+        7969,
+        5,
+        11,
+        13,
+        2
+      ],
+      "events": 1,
+      "balance": {
+        "biomassAdded": 2700000,
+        "healthyExported": 2700000,
+        "debrisCleared": 5400000,
+        "fluidResidual": 0,
+        "fluidIn": 171074295000,
+        "fluidOut": 171068895000,
+        "fluidStored": 5405400000,
+        "soluteResidual": 0.000001526903361082077,
+        "soluteIn": 734327.7348332168,
+        "soluteOut": 719014.0349083386,
+        "soluteStored": 15313.699926405143
+      }
+    },
+    {
+      "day": 12,
+      "liver_mm3": 21.51360000000304,
+      "sensitive_mm3": 0.0162,
+      "resistant_mm3": 0.029699999999999997,
+      "dead_mm3": 0.0324,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.008100000000000001,
+      "viable_mm3": 0.045899999999999996,
+      "counts": [
+        7968,
+        6,
+        11,
+        12,
+        3
+      ],
+      "events": 2,
+      "balance": {
+        "biomassAdded": 5400000,
+        "healthyExported": 5400000,
+        "debrisCleared": 8100000,
+        "fluidResidual": 0,
+        "fluidIn": 186627712500,
+        "fluidOut": 186619612500,
+        "fluidStored": 5408100000,
+        "soluteResidual": 0.0000015380792319774628,
+        "soluteIn": 800572.8457561847,
+        "soluteOut": 785250.4529596256,
+        "soluteStored": 15322.392798097088
+      }
+    },
+    {
+      "day": 13,
+      "liver_mm3": 21.51360000000304,
+      "sensitive_mm3": 0.0135,
+      "resistant_mm3": 0.029699999999999997,
+      "dead_mm3": 0.0324,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.0108,
+      "viable_mm3": 0.043199999999999995,
+      "counts": [
+        7968,
+        5,
+        11,
+        12,
+        4
+      ],
+      "events": 2,
+      "balance": {
+        "biomassAdded": 5400000,
+        "healthyExported": 5400000,
+        "debrisCleared": 10800000,
+        "fluidResidual": 0.000030517578125,
+        "fluidIn": 202180995000,
+        "fluidOut": 202170195000.00003,
+        "fluidStored": 5410800000,
+        "soluteResidual": 0.000001528882421553135,
+        "soluteIn": 866818.4744244448,
+        "soluteOut": 851487.8939750724,
+        "soluteStored": 15330.580450901329
+      }
+    },
+    {
+      "day": 14,
+      "liver_mm3": 21.51360000000304,
+      "sensitive_mm3": 0.0135,
+      "resistant_mm3": 0.029699999999999997,
+      "dead_mm3": 0.0324,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.0108,
+      "viable_mm3": 0.043199999999999995,
+      "counts": [
+        7968,
+        5,
+        11,
+        12,
+        4
+      ],
+      "events": 0,
+      "balance": {
+        "biomassAdded": 5400000,
+        "healthyExported": 5400000,
+        "debrisCleared": 10800000,
+        "fluidResidual": 0.000030517578125,
+        "fluidIn": 217732995000,
+        "fluidOut": 217722195000.00003,
+        "fluidStored": 5410800000,
+        "soluteResidual": 0.0000014656689018011093,
+        "soluteIn": 933060.2831647513,
+        "soluteOut": 917729.7017797173,
+        "soluteStored": 15330.581386499527
+      }
+    },
+    {
+      "day": 15,
+      "liver_mm3": 21.51360000000304,
+      "sensitive_mm3": 0.0108,
+      "resistant_mm3": 0.029699999999999997,
+      "dead_mm3": 0.0324,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.0135,
+      "viable_mm3": 0.040499999999999994,
+      "counts": [
+        7968,
+        4,
+        11,
+        12,
+        5
+      ],
+      "events": 2,
+      "balance": {
+        "biomassAdded": 5400000,
+        "healthyExported": 5400000,
+        "debrisCleared": 13500000,
+        "fluidResidual": 0.000030517578125,
+        "fluidIn": 233286412500,
+        "fluidOut": 233272912500.00003,
+        "fluidStored": 5413500000,
+        "soluteResidual": 0.0000012989621609449387,
+        "soluteIn": 999308.4476441268,
+        "soluteOut": 983969.1763900563,
+        "soluteStored": 15339.271255369473
+      }
+    },
+    {
+      "day": 16,
+      "liver_mm3": 21.51360000000304,
+      "sensitive_mm3": 0.0108,
+      "resistant_mm3": 0.026999999999999996,
+      "dead_mm3": 0.0351,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.0135,
+      "viable_mm3": 0.0378,
+      "counts": [
+        7968,
+        4,
+        10,
+        13,
+        5
+      ],
+      "events": 1,
+      "balance": {
+        "biomassAdded": 5400000,
+        "healthyExported": 5400000,
+        "debrisCleared": 13500000,
+        "fluidResidual": 0.000030517578125,
+        "fluidIn": 248838412500,
+        "fluidOut": 248824912500.00003,
+        "fluidStored": 5413500000,
+        "soluteResidual": 0.0000012279488146305084,
+        "soluteIn": 1065551.891836681,
+        "soluteOut": 1050212.6200017978,
+        "soluteStored": 15339.27183611105
+      }
+    },
+    {
+      "day": 17,
+      "liver_mm3": 21.51360000000304,
+      "sensitive_mm3": 0.0108,
+      "resistant_mm3": 0.026999999999999996,
+      "dead_mm3": 0.0351,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.0135,
+      "viable_mm3": 0.0378,
+      "counts": [
+        7968,
+        4,
+        10,
+        13,
+        5
+      ],
+      "events": 0,
+      "balance": {
+        "biomassAdded": 5400000,
+        "healthyExported": 5400000,
+        "debrisCleared": 13500000,
+        "fluidResidual": 0.000030517578125,
+        "fluidIn": 264390412500,
+        "fluidOut": 264376912500.00003,
+        "fluidStored": 5413500000,
+        "soluteResidual": 8.246861398220062e-7,
+        "soluteIn": 1131795.3359144286,
+        "soluteOut": 1116456.0640791422,
+        "soluteStored": 15339.27183611105
+      }
+    },
+    {
+      "day": 18,
+      "liver_mm3": 21.51360000000304,
+      "sensitive_mm3": 0.0108,
+      "resistant_mm3": 0.026999999999999996,
+      "dead_mm3": 0.029699999999999997,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.0189,
+      "viable_mm3": 0.0378,
+      "counts": [
+        7968,
+        4,
+        10,
+        11,
+        7
+      ],
+      "events": 2,
+      "balance": {
+        "biomassAdded": 5400000,
+        "healthyExported": 5400000,
+        "debrisCleared": 18900000,
+        "fluidResidual": 0,
+        "fluidIn": 279944977500,
+        "fluidOut": 279926077500,
+        "fluidStored": 5418900000,
+        "soluteResidual": 5.923211574554443e-7,
+        "soluteIn": 1198050.0147575343,
+        "soluteOut": 1182695.4758847104,
+        "soluteStored": 15354.538873416077
+      }
+    },
+    {
+      "day": 19,
+      "liver_mm3": 21.51360000000304,
+      "sensitive_mm3": 0.0108,
+      "resistant_mm3": 0.026999999999999996,
+      "dead_mm3": 0.026999999999999996,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.0216,
+      "viable_mm3": 0.0378,
+      "counts": [
+        7968,
+        4,
+        10,
+        10,
+        8
+      ],
+      "events": 1,
+      "balance": {
+        "biomassAdded": 5400000,
+        "healthyExported": 5400000,
+        "debrisCleared": 21600000,
+        "fluidResidual": 0,
+        "fluidIn": 295498260000,
+        "fluidOut": 295476660000,
+        "fluidStored": 5421600000,
+        "soluteResidual": 5.981419235467911e-7,
+        "soluteIn": 1264303.2365757127,
+        "soluteOut": 1248939.957805827,
+        "soluteStored": 15363.278770483814
+      }
+    },
+    {
+      "day": 20,
+      "liver_mm3": 21.51360000000304,
+      "sensitive_mm3": 0.0108,
+      "resistant_mm3": 0.026999999999999996,
+      "dead_mm3": 0.026999999999999996,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.0216,
+      "viable_mm3": 0.0378,
+      "counts": [
+        7968,
+        4,
+        10,
+        10,
+        8
+      ],
+      "events": 0,
+      "balance": {
+        "biomassAdded": 5400000,
+        "healthyExported": 5400000,
+        "debrisCleared": 21600000,
+        "fluidResidual": 0,
+        "fluidIn": 311050260000,
+        "fluidOut": 311028660000,
+        "fluidStored": 5421600000,
+        "soluteResidual": 5.855690687894821e-7,
+        "soluteIn": 1330553.2386514759,
+        "soluteOut": 1315189.7018485065,
+        "soluteStored": 15363.536803555027
+      }
+    },
+    {
+      "day": 21,
+      "liver_mm3": 21.51360000000304,
+      "sensitive_mm3": 0.0108,
+      "resistant_mm3": 0.026999999999999996,
+      "dead_mm3": 0.026999999999999996,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.0216,
+      "viable_mm3": 0.0378,
+      "counts": [
+        7968,
+        4,
+        10,
+        10,
+        8
+      ],
+      "events": 0,
+      "balance": {
+        "biomassAdded": 5400000,
+        "healthyExported": 5400000,
+        "debrisCleared": 21600000,
+        "fluidResidual": 0,
+        "fluidIn": 326602260000,
+        "fluidOut": 326580660000,
+        "fluidStored": 5421600000,
+        "soluteResidual": 2.4889595806598663e-7,
+        "soluteIn": 1396803.2933380606,
+        "soluteOut": 1381439.756534024,
+        "soluteStored": 15363.536804285714
+      }
+    },
+    {
+      "day": 22,
+      "liver_mm3": 21.51360000000304,
+      "sensitive_mm3": 0.008100000000000001,
+      "resistant_mm3": 0.026999999999999996,
+      "dead_mm3": 0.029699999999999997,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.0216,
+      "viable_mm3": 0.0351,
+      "counts": [
+        7968,
+        3,
+        10,
+        11,
+        8
+      ],
+      "events": 1,
+      "balance": {
+        "biomassAdded": 5400000,
+        "healthyExported": 5400000,
+        "debrisCleared": 21600000,
+        "fluidResidual": 0,
+        "fluidIn": 342154260000,
+        "fluidOut": 342132660000,
+        "fluidStored": 5421600000,
+        "soluteResidual": -1.778826117515564e-7,
+        "soluteIn": 1463053.3480245187,
+        "soluteOut": 1447689.8112200552,
+        "soluteStored": 15363.536804285714
+      }
+    },
+    {
+      "day": 23,
+      "liver_mm3": 21.51360000000304,
+      "sensitive_mm3": 0.0054,
+      "resistant_mm3": 0.026999999999999996,
+      "dead_mm3": 0.029699999999999997,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.024299999999999995,
+      "viable_mm3": 0.0324,
+      "counts": [
+        7968,
+        2,
+        10,
+        11,
+        9
+      ],
+      "events": 2,
+      "balance": {
+        "biomassAdded": 5400000,
+        "healthyExported": 5400000,
+        "debrisCleared": 24300000,
+        "fluidResidual": 0.00006103515625,
+        "fluidIn": 357707677500,
+        "fluidOut": 357683377500.00006,
+        "fluidStored": 5424300000,
+        "soluteResidual": -5.122274160385132e-7,
+        "soluteIn": 1529309.118089325,
+        "soluteOut": 1513936.9300892814,
+        "soluteStored": 15372.187999531428
+      }
+    },
+    {
+      "day": 24,
+      "liver_mm3": 21.51360000000304,
+      "sensitive_mm3": 0.0054,
+      "resistant_mm3": 0.026999999999999996,
+      "dead_mm3": 0.029699999999999997,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.024299999999999995,
+      "viable_mm3": 0.0324,
+      "counts": [
+        7968,
+        2,
+        10,
+        11,
+        9
+      ],
+      "events": 0,
+      "balance": {
+        "biomassAdded": 5400000,
+        "healthyExported": 5400000,
+        "debrisCleared": 24300000,
+        "fluidResidual": 0.00006103515625,
+        "fluidIn": 373259677500,
+        "fluidOut": 373235377500.00006,
+        "fluidStored": 5424300000,
+        "soluteResidual": -5.231704562902451e-7,
+        "soluteIn": 1595560.706676444,
+        "soluteOut": 1580188.4841759289,
+        "soluteStored": 15372.222499992009
+      }
+    },
+    {
+      "day": 25,
+      "liver_mm3": 21.51360000000304,
+      "sensitive_mm3": 0.0054,
+      "resistant_mm3": 0.026999999999999996,
+      "dead_mm3": 0.029699999999999997,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.024299999999999995,
+      "viable_mm3": 0.0324,
+      "counts": [
+        7968,
+        2,
+        10,
+        11,
+        9
+      ],
+      "events": 0,
+      "balance": {
+        "biomassAdded": 5400000,
+        "healthyExported": 5400000,
+        "debrisCleared": 24300000,
+        "fluidResidual": 0.00006103515625,
+        "fluidIn": 388811677500,
+        "fluidOut": 388787377500.00006,
+        "fluidStored": 5424300000,
+        "soluteResidual": -8.528586477041245e-7,
+        "soluteIn": 1661812.2890874608,
+        "soluteOut": 1646440.0665859068,
+        "soluteStored": 15372.222500701133
+      }
+    },
+    {
+      "day": 26,
+      "liver_mm3": 21.51360000000304,
+      "sensitive_mm3": 0.0027,
+      "resistant_mm3": 0.026999999999999996,
+      "dead_mm3": 0.0324,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.024299999999999995,
+      "viable_mm3": 0.029699999999999997,
+      "counts": [
+        7968,
+        1,
+        10,
+        12,
+        9
+      ],
+      "events": 1,
+      "balance": {
+        "biomassAdded": 5400000,
+        "healthyExported": 5400000,
+        "debrisCleared": 24300000,
+        "fluidResidual": 0.00006103515625,
+        "fluidIn": 404363677500,
+        "fluidOut": 404339377500.00006,
+        "fluidStored": 5424300000,
+        "soluteResidual": -0.000001269858330488205,
+        "soluteIn": 1728063.8714983545,
+        "soluteOut": 1712691.6489963834,
+        "soluteStored": 15372.222500701133
+      }
+    },
+    {
+      "day": 27,
+      "liver_mm3": 21.51360000000304,
+      "sensitive_mm3": 0.0027,
+      "resistant_mm3": 0.026999999999999996,
+      "dead_mm3": 0.0324,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.024299999999999995,
+      "viable_mm3": 0.029699999999999997,
+      "counts": [
+        7968,
+        1,
+        10,
+        12,
+        9
+      ],
+      "events": 0,
+      "balance": {
+        "biomassAdded": 5400000,
+        "healthyExported": 5400000,
+        "debrisCleared": 24300000,
+        "fluidResidual": 0.00006103515625,
+        "fluidIn": 419915677500,
+        "fluidOut": 419891377500.00006,
+        "fluidStored": 5424300000,
+        "soluteResidual": -0.0000016868580132722855,
+        "soluteIn": 1794315.4539092483,
+        "soluteOut": 1778943.2314068603,
+        "soluteStored": 15372.222500701133
+      }
+    },
+    {
+      "day": 28,
+      "liver_mm3": 21.51360000000304,
+      "sensitive_mm3": 0.0027,
+      "resistant_mm3": 0.026999999999999996,
+      "dead_mm3": 0.026999999999999996,
+      "ext_mm3": 5.400000000000765,
+      "vacant_mm3": 0.029699999999999997,
+      "viable_mm3": 0.029699999999999997,
+      "counts": [
+        7968,
+        1,
+        10,
+        10,
+        11
+      ],
+      "events": 2,
+      "balance": {
+        "biomassAdded": 5400000,
+        "healthyExported": 5400000,
+        "debrisCleared": 29700000,
+        "fluidResidual": 0.00006103515625,
+        "fluidIn": 435470377500,
+        "fluidOut": 435440677500.00006,
+        "fluidStored": 5429700000.000001,
+        "soluteResidual": -0.0000018524006009101868,
+        "soluteIn": 1860578.6386657848,
+        "soluteOut": 1845189.6927473634,
+        "soluteStored": 15388.945916569131
+      }
+    }
+  ],
+  "events": [
+    {
+      "time": 16318.16915374463,
+      "appliedS": 18000,
+      "source": 3409,
+      "target": 3409,
+      "from": 1,
+      "to": 3,
+      "clone": 3390,
+      "cellId": 3410,
+      "previousId": 3410,
+      "parentId": 0
+    },
+    {
+      "time": 32758.984741036507,
+      "appliedS": 36000,
+      "source": 3769,
+      "target": 3769,
+      "from": 1,
+      "to": 3,
+      "clone": 3769,
+      "cellId": 3770,
+      "previousId": 3770,
+      "parentId": 0
+    },
+    {
+      "time": 52547.03900695561,
+      "appliedS": 54000,
+      "source": 3410,
+      "target": 3410,
+      "from": 1,
+      "to": 3,
+      "clone": 3390,
+      "cellId": 3411,
+      "previousId": 3411,
+      "parentId": 0
+    },
+    {
+      "time": 54255.79381473735,
+      "appliedS": 57600,
+      "source": 4211,
+      "target": 4211,
+      "from": 1,
+      "to": 3,
+      "clone": 3792,
+      "cellId": 4212,
+      "previousId": 4212,
+      "parentId": 0
+    },
+    {
+      "time": 77129.77410580711,
+      "appliedS": 79200,
+      "source": 4589,
+      "target": 4589,
+      "from": 1,
+      "to": 3,
+      "clone": 4590,
+      "cellId": 4590,
+      "previousId": 4590,
+      "parentId": 0
+    },
+    {
+      "time": 166553.5023694267,
+      "appliedS": 169200,
+      "source": 3808,
+      "target": 3808,
+      "from": 1,
+      "to": 3,
+      "clone": 3809,
+      "cellId": 3809,
+      "previousId": 3809,
+      "parentId": 0
+    },
+    {
+      "time": 184521.7235601049,
+      "appliedS": 187200,
+      "source": 4230,
+      "target": 4230,
+      "from": 1,
+      "to": 3,
+      "clone": 3831,
+      "cellId": 4231,
+      "previousId": 4231,
+      "parentId": 0
+    },
+    {
+      "time": 242540.06305555956,
+      "appliedS": 244800,
+      "source": 3791,
+      "target": 3791,
+      "from": 1,
+      "to": 3,
+      "clone": 3792,
+      "cellId": 3792,
+      "previousId": 3792,
+      "parentId": 0
+    },
+    {
+      "time": 269802.36167408957,
+      "appliedS": 270000,
+      "source": 4610,
+      "target": 4610,
+      "from": 1,
+      "to": 3,
+      "clone": 4590,
+      "cellId": 4611,
+      "previousId": 4611,
+      "parentId": 0
+    },
+    {
+      "time": 293413.4252168543,
+      "appliedS": 295200,
+      "source": 4169,
+      "target": 4569,
+      "from": 0,
+      "to": 1,
+      "clone": 3769,
+      "cellId": 8001,
+      "previousId": 4570,
+      "parentId": 4170
+    },
+    {
+      "time": 297034.914723323,
+      "appliedS": 298800,
+      "source": 4169,
+      "target": 4169,
+      "from": 1,
+      "to": 3,
+      "clone": 3769,
+      "cellId": 4170,
+      "previousId": 4170,
+      "parentId": 0
+    },
+    {
+      "time": 319573.8905938186,
+      "appliedS": 320400,
+      "source": 4609,
+      "target": 4609,
+      "from": 1,
+      "to": 3,
+      "clone": 4590,
+      "cellId": 4610,
+      "previousId": 4610,
+      "parentId": 0
+    },
+    {
+      "time": 410352.63533282955,
+      "appliedS": 410400,
+      "source": 4211,
+      "target": 4211,
+      "from": 3,
+      "to": 4,
+      "clone": 3792,
+      "cellId": 0,
+      "previousId": 4212,
+      "parentId": 0
+    },
+    {
+      "time": 518714.566746413,
+      "appliedS": 522000,
+      "source": 3831,
+      "target": 3831,
+      "from": 1,
+      "to": 3,
+      "clone": 3831,
+      "cellId": 3832,
+      "previousId": 3832,
+      "parentId": 0
+    },
+    {
+      "time": 548417.5459351406,
+      "appliedS": 550800,
+      "source": 3830,
+      "target": 3830,
+      "from": 1,
+      "to": 3,
+      "clone": 3831,
+      "cellId": 3831,
+      "previousId": 3831,
+      "parentId": 0
+    },
+    {
+      "time": 659414.6980694925,
+      "appliedS": 662400,
+      "source": 4208,
+      "target": 4208,
+      "from": 1,
+      "to": 3,
+      "clone": 3809,
+      "cellId": 4209,
+      "previousId": 4209,
+      "parentId": 0
+    },
+    {
+      "time": 861733.4754233852,
+      "appliedS": 864000,
+      "source": 3831,
+      "target": 3831,
+      "from": 3,
+      "to": 4,
+      "clone": 3831,
+      "cellId": 0,
+      "previousId": 3832,
+      "parentId": 0
+    },
+    {
+      "time": 880509.6986793431,
+      "appliedS": 882000,
+      "source": 3389,
+      "target": 3389,
+      "from": 1,
+      "to": 3,
+      "clone": 3390,
+      "cellId": 3390,
+      "previousId": 3390,
+      "parentId": 0
+    },
+    {
+      "time": 955558.0175281744,
+      "appliedS": 957600,
+      "source": 4191,
+      "target": 4591,
+      "from": 0,
+      "to": 1,
+      "clone": 3792,
+      "cellId": 8002,
+      "previousId": 4592,
+      "parentId": 4192
+    },
+    {
+      "time": 975352.8654191304,
+      "appliedS": 975600,
+      "source": 3769,
+      "target": 3769,
+      "from": 3,
+      "to": 4,
+      "clone": 3769,
+      "cellId": 0,
+      "previousId": 3770,
+      "parentId": 0
+    },
+    {
+      "time": 1041065.0752818435,
+      "appliedS": 1044000,
+      "source": 3390,
+      "target": 3390,
+      "from": 1,
+      "to": 3,
+      "clone": 3390,
+      "cellId": 3391,
+      "previousId": 3391,
+      "parentId": 0
+    },
+    {
+      "time": 1088892.7986744293,
+      "appliedS": 1090800,
+      "source": 4610,
+      "target": 4610,
+      "from": 3,
+      "to": 4,
+      "clone": 4590,
+      "cellId": 0,
+      "previousId": 4611,
+      "parentId": 0
+    },
+    {
+      "time": 1210140.899628482,
+      "appliedS": 1213200,
+      "source": 4591,
+      "target": 4591,
+      "from": 1,
+      "to": 3,
+      "clone": 3792,
+      "cellId": 8002,
+      "previousId": 8002,
+      "parentId": 4192
+    },
+    {
+      "time": 1244871.0272525495,
+      "appliedS": 1245600,
+      "source": 3409,
+      "target": 3409,
+      "from": 3,
+      "to": 4,
+      "clone": 3390,
+      "cellId": 0,
+      "previousId": 3410,
+      "parentId": 0
+    },
+    {
+      "time": 1315180.5385132625,
+      "appliedS": 1317600,
+      "source": 3788,
+      "target": 3788,
+      "from": 2,
+      "to": 3,
+      "clone": 3789,
+      "cellId": 3789,
+      "previousId": 3789,
+      "parentId": 0
+    },
+    {
+      "time": 1518743.1101112769,
+      "appliedS": 1519200,
+      "source": 4609,
+      "target": 4609,
+      "from": 3,
+      "to": 4,
+      "clone": 4590,
+      "cellId": 0,
+      "previousId": 4610,
+      "parentId": 0
+    },
+    {
+      "time": 1552170.0983583143,
+      "appliedS": 1555200,
+      "source": 3791,
+      "target": 3791,
+      "from": 3,
+      "to": 4,
+      "clone": 3792,
+      "cellId": 0,
+      "previousId": 3792,
+      "parentId": 0
+    },
+    {
+      "time": 1636885.9810570613,
+      "appliedS": 1638000,
+      "source": 3390,
+      "target": 3390,
+      "from": 3,
+      "to": 4,
+      "clone": 3390,
+      "cellId": 0,
+      "previousId": 3391,
+      "parentId": 0
+    },
+    {
+      "time": 1823162.035150212,
+      "appliedS": 1825200,
+      "source": 4191,
+      "target": 4191,
+      "from": 1,
+      "to": 3,
+      "clone": 3792,
+      "cellId": 4192,
+      "previousId": 4192,
+      "parentId": 0
+    },
+    {
+      "time": 1904503.8998303157,
+      "appliedS": 1908000,
+      "source": 3768,
+      "target": 3768,
+      "from": 1,
+      "to": 3,
+      "clone": 3769,
+      "cellId": 3769,
+      "previousId": 3769,
+      "parentId": 0
+    },
+    {
+      "time": 1966640.5443985725,
+      "appliedS": 1969200,
+      "source": 4589,
+      "target": 4589,
+      "from": 3,
+      "to": 4,
+      "clone": 4590,
+      "cellId": 0,
+      "previousId": 4590,
+      "parentId": 0
+    },
+    {
+      "time": 2224575.07107354,
+      "appliedS": 2224800,
+      "source": 4590,
+      "target": 4590,
+      "from": 1,
+      "to": 3,
+      "clone": 4590,
+      "cellId": 4591,
+      "previousId": 4591,
+      "parentId": 0
+    },
+    {
+      "time": 2366312.233946839,
+      "appliedS": 2368800,
+      "source": 4191,
+      "target": 4191,
+      "from": 3,
+      "to": 4,
+      "clone": 3792,
+      "cellId": 0,
+      "previousId": 4192,
+      "parentId": 0
+    },
+    {
+      "time": 2393778.3023304674,
+      "appliedS": 2394000,
+      "source": 3788,
+      "target": 3788,
+      "from": 3,
+      "to": 4,
+      "clone": 3789,
+      "cellId": 0,
+      "previousId": 3789,
+      "parentId": 0
+    }
+  ]
+}

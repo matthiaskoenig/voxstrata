@@ -1,48 +1,59 @@
 <!--
-  The toolbar: the variables shown, a panel each, as chips (the fields, the cell values and, where
-  the run has them, its steady pressure and its fixed properties, each with its description as its
-  hint): a chip's list switches its panel to another variable in place, its button removes it (not
-  the last one), and the Add menu adds a panel (a menu button: moving through its items adds
-  nothing, choosing one adds it). Then the opacity of the mesh's colours (the tissue's) and the
-  lines over it (edges, the outlines of the tags; with a perfusion, `flow`, the pressure lines and
-  the flow arrows, and the arrows' opacity), the same in every panel, where the view shows vessel
-  trees the trees shown (a check box with its swatch each), whether whole, and their opacity, a fit
-  of the view, and, under a result with a slide, the slide (its name, shown or not, its brightness,
-  contrast and opacity) on a row of its own. The colormap and the range of each panel are in its
-  legend.
+  The toolbar: the variables shown, a panel each, as chips (the fields, the cell values, a voxel
+  store's imaging and, where the run has them, its steady pressure and its fixed properties, each
+  with its description as its hint): a chip's list switches its panel to another variable in
+  place, its button removes it (not the last one), and the Add menu adds a panel (a menu button:
+  moving through its items adds nothing, choosing one adds it).
+
+  Then the settings of the view (ViewSettings.vue): the lines over the picture, the vessels and
+  the vectors. These are each panel's own (panel-view.ts), and the toolbar's set every panel at
+  once: each control shows the value every panel has, and a mixed state where they differ. A
+  panel's own settings are in its popover (PanelSettings.vue), which also holds its view and mode.
+
+  Besides them: the opacity of the mesh's colours (the tissue's), the vessel trees shown (a check
+  box with its swatch each), whether whole (a mesh's) and their opacity, the arrows' opacity, a
+  fit of the view, and, under a result with a slide, the slide (its name, shown or not, its
+  brightness, contrast and opacity) on a row of its own. The colormap and the range of each panel
+  are in its legend.
 -->
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
-import { displayUnits, readable } from './format'
+import { displayUnits } from './format'
 import type { LayerOption } from './types'
+import ViewSettings from './ViewSettings.vue'
+import type { SettingsOff, SettingsOffer, SettingsValue } from './view-settings'
+import type { VesselColour, VesselStyle } from './vessels'
 
 const props = defineProps<{
   layers: LayerOption[]
-  tagNames: string[]
-  /** The colour of a tag's swatch, as CSS (that of its outline among the tags of the mesh). */
-  swatch: (name: string) => string
+  /** What the settings of a view offer, show for every panel at once, and cannot do. */
+  offer: SettingsOffer
+  value: SettingsValue
+  off: SettingsOff
   /** The name of the slide under the mesh, if there is one: its controls are shown. */
   slideName?: string | undefined
   /** A slide resampled onto the result's frame, in short and in full, beside its name. */
   slideNote?: { short: string; full: string } | undefined
-  /** Whether the view draws a perfusion: its lines, arrows and their opacity are shown. */
+  /** Whether the view draws a perfusion: the arrows' opacity is shown. */
   flow?: boolean
   /** The vessel trees of the view, their names and swatches (CSS): none, no controls of them. */
   trees?: { name: string; label: string; colour: string }[] | undefined
+  /** A voxel store: no tissue opacity (a mesh's for now), no whole trees. */
+  voxel?: boolean
+  /** Why the view draws no flow arrows (a voxel store's 3D view): their opacity off. */
+  arrowsOff?: string | undefined
+  /** Why no panel draws a flow (its vectors draw in its place): the arrows' opacity off. */
+  flowOff?: string | undefined
 }>()
 const hasSlide = computed(() => props.slideName !== undefined)
 
 /** The keys of the variables shown, in the order of their panels. */
 const selected = defineModel<string[]>('selected', { required: true })
 const opacity = defineModel<number>('opacity', { required: true })
-const edges = defineModel<boolean>('edges', { required: true })
-const tags = defineModel<string[]>('tags', { required: true })
 const slideOn = defineModel<boolean>('slideOn', { default: true })
 const brightness = defineModel<number>('brightness', { default: 0 })
 const contrast = defineModel<number>('contrast', { default: 1 })
 const slideOpacity = defineModel<number>('slideOpacity', { default: 1 })
-const plines = defineModel<boolean>('plines', { default: false })
-const arrows = defineModel<boolean>('arrows', { default: false })
 const aop = defineModel<number>('aop', { default: 1 })
 const treesShown = defineModel<string[]>('treesShown', { default: () => [] })
 const vesselOpacity = defineModel<number>('vesselOpacity', { default: 1 })
@@ -54,12 +65,24 @@ const percent = (v: number, signed = false) => {
   return `${signed && n > 0 ? '+' : ''}${n < 0 ? '\u2212' : ''}${String(Math.abs(n))}\u00a0%`
 }
 
-const emit = defineEmits<{ fit: [] }>()
+const emit = defineEmits<{
+  fit: []
+  /** The user set one of the settings of the view: every panel takes it. */
+  edges: [on: boolean]
+  tag: [name: string, on: boolean]
+  plines: [on: boolean]
+  arrows: [on: boolean]
+  flines: [on: boolean]
+  vectors: [key: string]
+  vstyle: [value: VesselStyle]
+  vcolour: [value: VesselColour]
+}>()
 
 /** The variables not shown: those Add offers, and each chip's list besides its own. */
 const others = computed(() => props.layers.filter((l) => !selected.value.includes(l.key)))
 const fieldsOf = (list: LayerOption[]) => list.filter((l) => l.kind === 'field')
 const cellsOf = (list: LayerOption[]) => list.filter((l) => l.kind === 'cells')
+const imagingOf = (list: LayerOption[]) => list.filter((l) => l.kind === 'imaging')
 const flowOf = (list: LayerOption[]) => list.filter((l) => l.kind === 'flow')
 const propertiesOf = (list: LayerOption[]) => list.filter((l) => l.kind === 'property')
 /** A variable's name as shown. */
@@ -79,6 +102,7 @@ const groups = computed(() =>
   [
     { label: 'Fields', items: fieldsOf(others.value) },
     { label: 'Cell values', items: cellsOf(others.value) },
+    { label: 'Imaging', items: imagingOf(others.value) },
     { label: 'Perfusion', items: flowOf(others.value) },
     { label: 'Properties', items: propertiesOf(others.value) },
   ].filter((g) => g.items.length > 0),
@@ -197,10 +221,6 @@ function add(key: string): void {
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onOutside, true)
 })
-
-function toggleTag(name: string, on: boolean): void {
-  tags.value = on ? [...tags.value, name] : tags.value.filter((n) => n !== name)
-}
 </script>
 
 <template>
@@ -210,6 +230,7 @@ function toggleTag(name: string, on: boolean): void {
       <div class="chips">
         <span v-for="(l, index) in chips" :key="l.key" class="chip" :data-layer="l.key"
           ><select
+            name="variable"
             class="chip-select"
             :value="l.key"
             :aria-label="`Variable of panel ${String(index + 1)}`"
@@ -223,6 +244,11 @@ function toggleTag(name: string, on: boolean): void {
             </optgroup>
             <optgroup v-if="cellsOf(choicesOf(l.key)).length" label="Cell values">
               <option v-for="o in cellsOf(choicesOf(l.key))" :key="o.key" :value="o.key">
+                {{ optionLabel(o) }}
+              </option>
+            </optgroup>
+            <optgroup v-if="imagingOf(choicesOf(l.key)).length" label="Imaging">
+              <option v-for="o in imagingOf(choicesOf(l.key))" :key="o.key" :value="o.key">
                 {{ optionLabel(o) }}
               </option>
             </optgroup>
@@ -307,35 +333,20 @@ function toggleTag(name: string, on: boolean): void {
         </span>
       </div>
     </div>
-    <div class="control control-lines">
-      <span class="label">Lines</span>
-      <div class="checks">
-        <label class="check">
-          <input v-model="edges" type="checkbox" />
-          <span>Edges</span>
-        </label>
-        <label v-for="name in tagNames" :key="name" class="check">
-          <input
-            type="checkbox"
-            :checked="tags.includes(name)"
-            @change="toggleTag(name, ($event.target as HTMLInputElement).checked)"
-          />
-          <span class="swatch" :style="{ background: swatch(name) }"></span>
-          <span>{{ readable(name) }}</span>
-        </label>
-        <template v-if="flow">
-          <label class="check">
-            <input v-model="plines" type="checkbox" />
-            <span class="swatch swatch-pressure"></span>
-            <span>Pressure lines</span>
-          </label>
-          <label class="check">
-            <input v-model="arrows" type="checkbox" />
-            <span>Flow arrows</span>
-          </label>
-        </template>
-      </div>
-    </div>
+    <ViewSettings
+      layout="bar"
+      :offer="offer"
+      :value="value"
+      :off="off"
+      @edges="(v) => emit('edges', v)"
+      @tag="(name, on) => emit('tag', name, on)"
+      @plines="(v) => emit('plines', v)"
+      @arrows="(v) => emit('arrows', v)"
+      @flines="(v) => emit('flines', v)"
+      @vectors="(v) => emit('vectors', v)"
+      @vstyle="(v) => emit('vstyle', v)"
+      @vcolour="(v) => emit('vcolour', v)"
+    />
     <div
       v-if="trees?.length"
       class="control control-vessels"
@@ -346,6 +357,7 @@ function toggleTag(name: string, on: boolean): void {
       <div class="checks">
         <label v-for="tree in trees" :key="tree.name" class="check" :data-tree="tree.name">
           <input
+            :name="`tree-${tree.name}`"
             type="checkbox"
             :checked="treesShown.includes(tree.name)"
             @change="
@@ -357,19 +369,20 @@ function toggleTag(name: string, on: boolean): void {
           <span class="swatch" :style="{ background: tree.colour }"></span>
           <span>{{ tree.label }}</span>
         </label>
-        <label class="check" title="The trees beyond the mesh's box too">
-          <input v-model="wholeTrees" type="checkbox" />
+        <label v-if="!voxel" class="check" title="The trees beyond the mesh's box too">
+          <input v-model="wholeTrees" name="whole-trees" type="checkbox" />
           <span>Whole trees</span>
         </label>
       </div>
     </div>
     <!-- how the picture looks: wraps as one, so that no slider is left on a row alone -->
     <div class="control-look">
-      <label class="control control-opacity">
+      <label v-if="!voxel" class="control control-opacity">
         <span class="label">Tissue</span>
         <span class="slider-body">
           <input
             v-model.number="opacity"
+            name="tissue-opacity"
             type="range"
             min="0"
             max="1"
@@ -384,6 +397,7 @@ function toggleTag(name: string, on: boolean): void {
         <span class="slider-body">
           <input
             v-model.number="vesselOpacity"
+            name="vessels-opacity"
             type="range"
             min="0"
             max="1"
@@ -398,12 +412,13 @@ function toggleTag(name: string, on: boolean): void {
         <span class="slider-body">
           <input
             v-model.number="aop"
+            name="arrows-opacity"
             type="range"
             min="0"
             max="1"
             step="0.05"
             aria-label="Arrows opacity"
-            :disabled="!arrows"
+            :disabled="value.arrows === false || !!arrowsOff || !!flowOff"
           />
           <span class="slider-value">{{ percent(aop) }}</span>
         </span>
@@ -419,7 +434,7 @@ function toggleTag(name: string, on: boolean): void {
         <span class="label">Slide</span>
         <div class="checks">
           <label class="check">
-            <input v-model="slideOn" type="checkbox" aria-label="Show the slide" />
+            <input v-model="slideOn" name="slide" type="checkbox" aria-label="Show the slide" />
             <span>Show</span>
           </label>
           <span class="slide-name" :title="slideName">{{ slideName }}</span>
@@ -433,6 +448,7 @@ function toggleTag(name: string, on: boolean): void {
         <span class="slider-body">
           <input
             v-model.number="brightness"
+            name="brightness"
             type="range"
             min="-0.5"
             max="0.5"
@@ -448,6 +464,7 @@ function toggleTag(name: string, on: boolean): void {
         <span class="slider-body">
           <input
             v-model.number="contrast"
+            name="contrast"
             type="range"
             min="0"
             max="3"
@@ -463,6 +480,7 @@ function toggleTag(name: string, on: boolean): void {
         <span class="slider-body">
           <input
             v-model.number="slideOpacity"
+            name="slide-opacity"
             type="range"
             min="0"
             max="1"
@@ -535,7 +553,6 @@ function toggleTag(name: string, on: boolean): void {
   color: var(--_fg);
   font-family: inherit;
   font-size: var(--_font-size);
-  field-sizing: content;
   cursor: pointer;
 }
 
@@ -690,6 +707,11 @@ function toggleTag(name: string, on: boolean): void {
   margin: 0;
 }
 
+/* a check box the view takes no part of (a voxel store's arrows in 3D) */
+.check:has(input:disabled) {
+  color: var(--_fg-soft);
+}
+
 .slide-name {
   overflow: hidden;
   max-width: 28ch;
@@ -707,12 +729,6 @@ function toggleTag(name: string, on: boolean): void {
   font-size: 0.9em;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* a pressure line as the canvas draws it: white on a soft dark halo */
-.swatch-pressure {
-  background: #fff;
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 45%);
 }
 
 /* the slide's controls start a row of their own */

@@ -1,12 +1,15 @@
-// Synthetic result/3 stores of the voxel engine for the voxel viewer's tests, in the layout the
-// engine writes (docs/methods/voxel/store.md): the root's attributes `slidesim` (contract, grid,
+// Synthetic result/5 stores of the voxel engine for the voxel viewer's tests, in the layout the
+// engine writes (docs/methods/voxel/store.md): the root's attributes `voxstrata` (contract, grid,
 // times, field and property names, mri_level), `fields/<name>` and `properties/<name>` as
 // OME-Zarr 0.5 multiscale images (axes t, z, y, x and z, y, x; float32, NaN fill, zstd, each
 // level's attribute `range`: per output time for a field, `null` where the level is not written),
 // `vessels/` (start, end, radius, tree and per field the lumen concentration over time) and
-// `totals/` (`time` and the time courses, named in the group's attribute `names`); where the
-// caller gives them, the record of the run (the root's `slidesim.provenance`), each image's
-// description (its group's `slidesim`) and the stored inputs (plain files under `inputs/`).
+// `totals/` (`time` and the time courses, named in the group's attribute `names`), the tags image
+// `tags/` (a bit mask per voxel, uint8 for at most 8 tags, else uint16, fill 0, the coarse levels
+// the OR of their blocks, named by the root's `voxstrata.tags`, each of its kind,
+// `voxstrata.tag_kinds`); where the caller gives them, the
+// record of the run (the root's `voxstrata.provenance`), each image's
+// description (its group's `voxstrata`) and the stored inputs (plain files under `inputs/`).
 // `exampleProvenance`, `GED_INFO` and `MRI_INFO` are those of a run of the engine (the
 // hepatobiliary trees study at 1000 um), abridged.
 //
@@ -18,7 +21,8 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import FileSystemStore from '@zarrita/storage/fs'
 import * as zarr from 'zarrita'
-import type { ImageInfo, Provenance } from '../voxel/store/meta'
+import { totalLabel } from '../src/ui/totals'
+import type { ImageInfo, Provenance, TagKind } from '../voxel/store/meta'
 
 export type Vec3 = [number, number, number]
 
@@ -32,7 +36,7 @@ export interface FieldFixture {
   /** Whether `level` is written at `t` (default: all). */
   written?: (level: number, t: number) => boolean
   units?: string
-  /** The description of the image (its group's attribute `slidesim`). */
+  /** The description of the image (its group's attribute `voxstrata`). */
   info?: ImageInfo
 }
 
@@ -41,6 +45,24 @@ export interface PropertyFixture {
   levels: number
   value: (level: number, x: number, y: number, z: number) => number
   units?: string
+  info?: ImageInfo
+}
+
+/**
+ * The tags image: bit k of a voxel is `names[k]`; at most 8 names write uint8, more uint16, as
+ * the engine writes them (docs/methods/voxel/store.md, "Tags").
+ */
+export interface TagsFixture {
+  names: string[]
+  /**
+   * The kind of each tag (the root's `voxstrata.tag_kinds`): a boundary of the field on its
+   * outside (a lobule's walls) or its inside (its outer cut), or a region of voxels (a bead).
+   */
+  kinds: TagKind[]
+  levels: number
+  /** The bits of voxel (`x`, `y`, `z`) of level 0; a coarse voxel is the OR of its block. */
+  bits: (x: number, y: number, z: number) => number
+  /** The description of the image (its group's attribute `voxstrata`, of the kind `tags`). */
   info?: ImageInfo
 }
 
@@ -60,14 +82,29 @@ export interface VoxelFixture {
   fields: FieldFixture[]
   properties?: PropertyFixture[]
   vessels?: VesselsFixture
-  /** `time` and the time courses by name, each with its units where `units` names them. */
-  totals?: { time: number[]; series: Record<string, number[]>; units?: Record<string, string> }
+  tags?: TagsFixture
+  /**
+   * The domain (the image `domain/`, the root's `domain`): the voxels of level 0 the field covers
+   * (`inside`), a coarse voxel inside where a voxel of its block is, of `levels` levels.
+   */
+  domain?: { inside: (x: number, y: number, z: number) => boolean; levels: number }
+  /**
+   * `time` and the time courses by name, each with its units where `units` names them and its
+   * name in words (`long_name`) as `longNames` names it, else as the engine words a total of the
+   * blood (`totalLabel`).
+   */
+  totals?: {
+    time: number[]
+    series: Record<string, number[]>
+    units?: Record<string, string>
+    longNames?: Record<string, string>
+  }
   /** The edge of a chunk (default 64). */
   chunk?: number
-  /** The contract in the root's attributes (default `result/3`). */
+  /** The contract in the root's attributes (default `result/5`). */
   contract?: string
   mriLevel?: number | null
-  /** The record of the run (the root's `slidesim.provenance`). */
+  /** The record of the run (the root's `voxstrata.provenance`). */
   provenance?: Provenance
   /** The stored inputs: their content by their path in the store (`inputs/<name>`). */
   inputs?: Record<string, string>
@@ -148,13 +185,15 @@ export async function fixtureVoxel(dir: string, fixture: VoxelFixture): Promise<
   const { grid, times } = fixture
   await zarr.create(store, {
     attributes: {
-      slidesim: {
-        contract: fixture.contract ?? 'result/3',
+      voxstrata: {
+        contract: fixture.contract ?? 'result/5',
         grid: { min_um: grid.minUm, voxel_um: grid.voxelUm, dims: grid.dims },
         times,
         fields: fixture.fields.map((f) => f.name),
         properties: (fixture.properties ?? []).map((p) => p.name),
         mri_level: fixture.mriLevel ?? null,
+        ...(fixture.tags ? { tags: fixture.tags.names, tag_kinds: fixture.tags.kinds } : {}),
+        ...(fixture.domain ? { domain: true } : {}),
         ...(fixture.provenance ? { provenance: fixture.provenance } : {}),
       },
     },
@@ -174,7 +213,7 @@ export async function fixtureVoxel(dir: string, fixture: VoxelFixture): Promise<
             { name: field.name, axes: axes(true), datasets: datasets(fixture, field.levels, true) },
           ],
         },
-        ...(field.info ? { slidesim: field.info } : {}),
+        ...(field.info ? { voxstrata: field.info } : {}),
       },
     })
     for (let level = 0; level < field.levels; level++) {
@@ -226,7 +265,7 @@ export async function fixtureVoxel(dir: string, fixture: VoxelFixture): Promise<
             },
           ],
         },
-        ...(property.info ? { slidesim: property.info } : {}),
+        ...(property.info ? { voxstrata: property.info } : {}),
       },
     })
     for (let level = 0; level < property.levels; level++) {
@@ -256,6 +295,14 @@ export async function fixtureVoxel(dir: string, fixture: VoxelFixture): Promise<
       }
     }
   }
+  if (fixture.tags) {
+    await writeBits(store, fixture, edge, 'tags', fixture.tags, fixture.tags.names.length > 8)
+  }
+  if (fixture.domain) {
+    const { inside, levels } = fixture.domain
+    const mask = { levels, bits: (x: number, y: number, z: number) => (inside(x, y, z) ? 1 : 0) }
+    await writeBits(store, fixture, edge, 'domain', { ...mask, info: DOMAIN_INFO }, false)
+  }
   if (fixture.vessels) await writeVessels(store, fixture)
   if (fixture.totals) await writeTotals(store, fixture.totals)
 }
@@ -275,6 +322,107 @@ function* chunksOf(dims: Vec3, edge: number): Generator<Vec3> {
 }
 
 type Root = zarr.Location<FileSystemStore>
+
+/**
+ * The levels of the tags of `dims` (x fastest, then y, then z), level 0 of `bits` and each next
+ * the OR of the 2 x 2 x 2 blocks of the one before (a block at the end along an odd axis smaller).
+ */
+export function tagLevels(
+  dims: Vec3,
+  levels: number,
+  bits: (x: number, y: number, z: number) => number,
+): Uint16Array[] {
+  const first = new Uint16Array(dims[0] * dims[1] * dims[2])
+  for (let z = 0; z < dims[2]; z++)
+    for (let y = 0; y < dims[1]; y++)
+      for (let x = 0; x < dims[0]; x++) first[(z * dims[1] + y) * dims[0] + x] = bits(x, y, z)
+  const out = [first]
+  for (let level = 1; level < levels; level++) {
+    const [fine, d] = [out[level - 1] ?? first, levelDims(dims, level - 1)]
+    const c = levelDims(dims, level)
+    const coarse = new Uint16Array(c[0] * c[1] * c[2])
+    for (let z = 0; z < d[2]; z++)
+      for (let y = 0; y < d[1]; y++)
+        for (let x = 0; x < d[0]; x++) {
+          const i = ((z >> 1) * c[1] + (y >> 1)) * c[0] + (x >> 1)
+          coarse[i] = (coarse[i] ?? 0) | (fine[(z * d[1] + y) * d[0] + x] ?? 0)
+        }
+    out.push(coarse)
+  }
+  return out
+}
+
+/**
+ * Writes the image `name` of a bit mask per voxel (the tags', the domain's): `levels` levels of
+ * `bits` at level 0, a coarse voxel the OR of its block, uint16 where `wide` else uint8, fill 0
+ * (a chunk of no bit not written), each level's range [0, OR of all], described by `info`.
+ */
+async function writeBits(
+  root: Root,
+  fixture: VoxelFixture,
+  edge: number,
+  name: string,
+  mask: { levels: number; bits: (x: number, y: number, z: number) => number; info?: ImageInfo },
+  wide: boolean,
+): Promise<void> {
+  const group = root.resolve(name)
+  await zarr.create(group, {
+    attributes: {
+      ome: {
+        version: '0.5',
+        multiscales: [{ name, axes: axes(false), datasets: datasets(fixture, mask.levels, false) }],
+      },
+      ...(mask.info ? { voxstrata: mask.info } : {}),
+    },
+  })
+  const levels = tagLevels(fixture.grid.dims, mask.levels, mask.bits)
+  for (const [level, values] of levels.entries()) {
+    const dims = levelDims(fixture.grid.dims, level)
+    const or = values.reduce((a, b) => a | b, 0)
+    const array = await zarr.create(group.resolve(String(level)), {
+      shape: [dims[2], dims[1], dims[0]],
+      chunkShape: [edge, edge, edge],
+      dtype: wide ? 'uint16' : 'uint8',
+      codecs: ZSTD,
+      fillValue: 0,
+      dimensionNames: ['z', 'y', 'x'],
+      attributes: { range: [0, or] },
+    })
+    // a chunk without a tag is not written: it reads as the fill, 0
+    for (const c of chunksOf(dims, edge)) {
+      const shape = [0, 1, 2].map((a) =>
+        Math.min(edge, (dims[2 - a] ?? 0) - (c[2 - a] ?? 0) * edge),
+      ) as Vec3
+      const data = wide
+        ? new Uint16Array(shape[0] * shape[1] * shape[2])
+        : new Uint8Array(shape[0] * shape[1] * shape[2])
+      let any = false
+      for (let k = 0; k < shape[0]; k++)
+        for (let j = 0; j < shape[1]; j++)
+          for (let i = 0; i < shape[2]; i++) {
+            const [x, y, z] = [c[0] * edge + i, c[1] * edge + j, c[2] * edge + k]
+            const b = values[(z * dims[1] + y) * dims[0] + x] ?? 0
+            data[(k * shape[1] + j) * shape[2] + i] = b
+            if (b !== 0) any = true
+          }
+      if (!any) continue
+      const stride = [shape[1] * shape[2], shape[2], 1]
+      if (data instanceof Uint16Array) {
+        await zarr.set(array as zarr.Array<'uint16', FileSystemStore>, slices(c, edge, shape), {
+          data,
+          shape,
+          stride,
+        })
+      } else {
+        await zarr.set(array as zarr.Array<'uint8', FileSystemStore>, slices(c, edge, shape), {
+          data,
+          shape,
+          stride,
+        })
+      }
+    }
+  }
+}
 
 async function whole<D extends 'float64' | 'float32' | 'uint8'>(
   root: Root,
@@ -327,7 +475,10 @@ async function writeTotals(root: Root, totals: NonNullable<VoxelFixture['totals'
       'float64',
       [n],
       Float64Array.from(totals.series[name] ?? []),
-      ...(totals.units?.[name] !== undefined ? [{ units: totals.units[name] }] : []),
+      {
+        long_name: totals.longNames?.[name] ?? totalLabel(name),
+        ...(totals.units?.[name] !== undefined ? { units: totals.units[name] } : {}),
+      },
     )
   }
 }
@@ -345,7 +496,7 @@ const THE_STUDY = { citation: 'the study', doi: null }
 
 /** The default of the study contract `what` is (crates/voxel/src/provenance/images.rs). */
 function contractDefault(what: string): { citation: string; doi: null } {
-  return { citation: `the default of slidesim's study contract: ${what}`, doi: null }
+  return { citation: `the default of voxstrata's study contract: ${what}`, doi: null }
 }
 
 /**
@@ -410,7 +561,7 @@ export function exampleProvenance(grid: VoxelFixture['grid']): Provenance {
       pieces: { A: 332, B: 394, P: 391, V: 396 },
       terminals: { A: 11, B: 11, P: 11, V: 11 },
       roots: { A: 1, B: 1, P: 1, V: 1 },
-      bead_voxels: 0,
+      held_voxels: 0,
       secreting_voxels: 192910,
     },
     settings: {
@@ -422,7 +573,7 @@ export function exampleProvenance(grid: VoxelFixture['grid']): Provenance {
     run: {
       started_utc: '2026-12-09T13:57:32Z',
       ended_utc: '2026-12-09T13:58:06Z',
-      command: ['slidesim', 'run', 'voxel.study.json', '--out', 'voxel', '--device', 'cpu'],
+      command: ['voxstrata', 'run', 'voxel.study.json', '--out', 'voxel', '--device', 'cpu'],
       threads: 4,
       ranks: 1,
       device_requested: 'cpu',
@@ -441,9 +592,9 @@ export function exampleProvenance(grid: VoxelFixture['grid']): Provenance {
         total: 34.662140391,
         transport: 27.902938984,
       },
-      fields: [
-        { field: 'ged', plan_s: 0.043992455, steps_s: 14.54796216, output_s: 1.200101588 },
-        { field: 'ged_bile', plan_s: 0.039734283, steps_s: 13.271250086, output_s: 1.139159279 },
+      batches: [
+        { fields: ['ged'], plan_s: 0.043992455, steps_s: 14.54796216, output_s: 1.200101588 },
+        { fields: ['ged_bile'], plan_s: 0.039734283, steps_s: 13.271250086, output_s: 1.139159279 },
       ],
       host_peak_bytes: 164425728,
       device_peak_bytes: [],
@@ -471,7 +622,7 @@ export const GED_INFO: ImageInfo = {
     'perfusion and diffusing in the tissue.',
   derivation: {
     method:
-      "Finite volumes over the voxels of tissue and the vessel pieces of A, P and V: the advection by the steady flows of the blood's Darcy solve, first-order upwind and implicit at the end of each step, the diffusion explicit at its start (docs/methods/voxel/transport.md).",
+      "Finite volumes over the voxels of tissue and the vessel pieces of A, P and V, each step split in two: the advection by the steady flows of the blood's Darcy solve, first-order upwind and backward Euler, solved exactly by one sweep over the cells in the order of their upwind graph, then the diffusion, backward Euler, solved by the conjugate gradient (docs/methods/voxel/transport.md).",
     inputs: [
       {
         name: 'pressure',
@@ -537,4 +688,169 @@ export const MRI_INFO: ImageInfo = {
     ],
     level: 1,
   },
+}
+
+/** The description of a domain image (crates/voxel/src/provenance/images.rs, abridged). */
+export const DOMAIN_INFO: ImageInfo = {
+  long_name: 'Domain',
+  units: '',
+  kind: 'domain',
+  description: "The voxels the run's field covers, 1 in a voxel with a value and 0 elsewhere.",
+  derivation: { method: 'The voxels of the scene.', inputs: [], parameters: [], level: null },
+}
+
+/** The description of a lobule's tags image (crates/voxel/src/provenance/images.rs, abridged). */
+export const LOBULE_TAGS_INFO: ImageInfo = {
+  long_name: 'Walls and outer cut',
+  units: '',
+  kind: 'tags',
+  description:
+    "The tags of each voxel, a bit per tag: the lobule's portal and central walls, the voxels " +
+    'whose centre lies in a portal or a central vein, and its outer cut, where the tissue of the ' +
+    'lobules is cut off.',
+  derivation: { method: 'The voxels of the scene.', inputs: [], parameters: [], level: null },
+}
+
+/** The value of the flat fixture's voxel (`x`, `y`) of `level` at output time `t`. */
+export function flatValue(level: number, t: number, x: number, y: number): number {
+  return 1 + 100 * level + 10 * t + 0.5 * x + 0.25 * y
+}
+
+/** The options of `flatFixture`, each with its default. */
+export interface FlatOptions {
+  /** The voxels along x and y (default 100 x 80). */
+  dims?: [number, number]
+  /** The corner of the grid, um (default the origin). */
+  minUm?: Vec3
+  /** The edge of a voxel, um (default 10). */
+  voxelUm?: number
+  /** The output times, s (default 0 and 60). */
+  times?: number[]
+  /** The levels of each image (default 2): a flat grid's stay one voxel thick. */
+  levels?: number
+  /**
+   * The images a run writes beside `S` (default none): `pressure`, with a value in the veins
+   * (each its wall's) and in the tissue, `tissue_fraction`, 0 past the tissue, and the field
+   * `mri`, a signal past the tissue too and none in the veins.
+   */
+  images?: boolean
+}
+
+/**
+ * A flat store, as the voxel engine writes for a 2D lobule: by default 100 x 80 x 1 voxels of 10
+ * um, every level one voxel thick (100 x 80 x 1, 50 x 40 x 1); as the engine writes a lobule: its
+ * tissue a hexagon around the grid's centre (its circumradius 0.4 of the grid's width, its corners
+ * on the x axis) less its veins (the voxels whose centre lies within 0.06 of the grid's width of a
+ * corner, the portal veins, or of the centre, the central vein); the field `S` (mM) of
+ * [`flatValue`] at the times 0 and 60 s and the property `zonation` there, NaN elsewhere (in the
+ * veins too); the tags of a lobule, each a boundary of the field (`portal_wall` the voxels of the
+ * portal veins, `central_wall` those of the central vein, `field_cut` the voxels of tissue with a
+ * side towards a voxel neither tissue nor vein, or the grid's side); the totals of S at its portal
+ * walls and no vessels.
+ */
+export function flatFixture(options: FlatOptions = {}): VoxelFixture {
+  const [nx, ny] = options.dims ?? [100, 80]
+  const dims: Vec3 = [nx, ny, 1]
+  const levels = options.levels ?? 2
+  const [cx, cy, radius] = [nx / 2, ny / 2, 0.4 * nx]
+  /** The distance of voxel (`x`, `y`) of `level` from the grid's centre, in voxels of level 0. */
+  const fromCentre = (level: number, x: number, y: number): number => {
+    const f = 2 ** level
+    return Math.hypot((x + 0.5) * f - cx, (y + 0.5) * f - cy)
+  }
+  const inside = (level: number, x: number, y: number): boolean => {
+    const f = 2 ** level
+    const [u, v] = [(x + 0.5) * f - cx, (y + 0.5) * f - cy]
+    const [a, b] = [Math.abs(u), Math.abs(v)]
+    return b <= radius * (Math.sqrt(3) / 2) && Math.sqrt(3) * a + b <= radius * Math.sqrt(3)
+  }
+  const wall = 0.06 * nx
+  const corners = Array.from({ length: 6 }, (_, k) => [
+    cx + radius * Math.cos((k * Math.PI) / 3),
+    cy + radius * Math.sin((k * Math.PI) / 3),
+  ])
+  /** The vein of voxel (`x`, `y`) of `level` by its centre: portal 1, central 2, none 0. */
+  const vein = (level: number, x: number, y: number): number => {
+    const f = 2 ** level
+    const [u, v] = [(x + 0.5) * f, (y + 0.5) * f]
+    if (corners.some(([a = 0, b = 0]) => Math.hypot(u - a, v - b) <= wall)) return 1
+    return Math.hypot(u - cx, v - cy) <= wall ? 2 : 0
+  }
+  /** Whether voxel (`x`, `y`) of `level` holds tissue: in the hexagon, in no vein. */
+  const tissue = (level: number, x: number, y: number) =>
+    inside(level, x, y) && vein(level, x, y) === 0
+  /** The bits of voxel (`x`, `y`) of level 0: portal wall 1, central wall 2, field cut 4. */
+  const bits = (x: number, y: number): number => {
+    const held = vein(0, x, y)
+    if (held > 0) return held
+    if (!tissue(0, x, y)) return 0
+    const out = (i: number, j: number) =>
+      i < 0 || j < 0 || i >= nx || j >= ny || (!tissue(0, i, j) && vein(0, i, j) === 0)
+    return out(x - 1, y) || out(x + 1, y) || out(x, y - 1) || out(x, y + 1) ? 4 : 0
+  }
+  return {
+    grid: { minUm: options.minUm ?? [0, 0, 0], voxelUm: options.voxelUm ?? 10, dims },
+    times: options.times ?? [0, 60],
+    fields: [
+      {
+        name: 'S',
+        levels,
+        value: (level, t, x, y) => (tissue(level, x, y) ? flatValue(level, t, x, y) : NaN),
+        units: 'mM',
+      },
+      ...(options.images
+        ? [
+            {
+              name: 'mri',
+              levels,
+              value: (level: number, _t: number, x: number, y: number) =>
+                vein(level, x, y) > 0 ? NaN : tissue(level, x, y) ? 0.5 : 0.2,
+            },
+          ]
+        : []),
+    ],
+    properties: [
+      {
+        name: 'zonation',
+        levels,
+        value: (level, x, y) =>
+          tissue(level, x, y) ? Math.min(1, fromCentre(level, x, y) / radius) : NaN,
+      },
+      ...(options.images
+        ? [
+            {
+              name: 'pressure',
+              levels,
+              value: (level: number, x: number, y: number) => {
+                const held = vein(level, x, y)
+                if (held > 0) return held === 1 ? 400 : 0
+                return tissue(level, x, y) ? 400 * (1 - fromCentre(level, x, y) / radius) : NaN
+              },
+              units: 'Pa',
+            },
+            {
+              name: 'tissue_fraction',
+              levels,
+              value: (level: number, x: number, y: number) => (tissue(level, x, y) ? 1 : 0),
+            },
+          ]
+        : []),
+    ],
+    tags: {
+      names: ['portal_wall', 'central_wall', 'field_cut'],
+      kinds: ['boundary_outside', 'boundary_outside', 'boundary_inside'],
+      levels,
+      bits,
+      info: LOBULE_TAGS_INFO,
+    },
+    domain: { inside: (x, y) => tissue(0, x, y), levels },
+    totals: {
+      time: [0, 30, 60],
+      series: {
+        'S.inflow.portal_wall': [0, 4e7, 8e7],
+        'S.residual': [0, 0, 0],
+      },
+      units: { 'S.inflow.portal_wall': 'mM um^3', 'S.residual': '1' },
+    },
+  }
 }

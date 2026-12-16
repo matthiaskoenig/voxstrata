@@ -1,0 +1,7 @@
+[package]
+name = "driven"
+description = "The arithmetic of the driven coupling of cells and transport, shared by the finite elements and the voxel engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false

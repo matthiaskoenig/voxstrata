@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use contracts::{CellParameter, CellsSpec, Coefficient, FieldSpec, Phase, Precision};
+use contracts::{CellParameter, CellsSpec, Coefficient, FieldSpec, Phase, Precision, Replace};
 use sbmlsim_abi::{Entity, EntityKind};
 use sbmlsim_c::{BuildOptions, ConservationLaw, CudaSource, Library, generate_cuda_model};
 use sbmlsim_ir::{Expr, Model, Op, SelectionKind, SpeciesValue, Symbol};
@@ -40,6 +40,8 @@ pub const CELL_MAX_STEPS: i32 = 10_000;
 /// Where the value of a state of the cell model lives in a voxel.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CellCompartment {
+    /// A species in a compartment of constant size relative to the voxel.
+    Relative(f64),
     /// A species in the compartment `volumes.blood`, which is the voxel's blood.
     Blood,
     /// A species in the compartment `volumes.cells`, which is the voxel's hepatocytes.
@@ -52,6 +54,56 @@ pub enum CellCompartment {
     /// A state which is no species (a parameter or a compartment of a rate rule, or a species
     /// stored as its concentration).
     None,
+}
+
+/// The value of a study's parameter (`cells.parameters`) in the voxels: one number in every
+/// voxel, or a table over a map of the scene (the lobules' zonation) with its `replace`, taken at
+/// the map's value of each voxel ([`CellParameterValue::at`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum CellParameterValue {
+    /// The number of every voxel: a number without a `replace`.
+    Constant(f64),
+    /// A value per voxel: a table over the map, or a number, with the `replace` where given.
+    Mapped {
+        /// The value: a number or a table over the map.
+        value: Coefficient,
+        /// The value which replaces it where the map is above a threshold.
+        replace: Option<Replace>,
+    },
+}
+
+impl CellParameterValue {
+    /// The value of the study's parameter `parameter`: [`CellParameterValue::Constant`] for a
+    /// number without a `replace`, else [`CellParameterValue::Mapped`].
+    pub fn of(parameter: &CellParameter) -> CellParameterValue {
+        match (&parameter.value, &parameter.replace) {
+            (Coefficient::Constant(value), None) => CellParameterValue::Constant(*value),
+            (value, replace) => CellParameterValue::Mapped {
+                value: value.clone(),
+                replace: replace.clone(),
+            },
+        }
+    }
+
+    /// The value in a voxel of the map's value `map`: the number of a constant; of a mapped
+    /// value its table at `map` ([`Coefficient::eval`]), and `replace.value` at `map` where `map`
+    /// is above `replace.above`. The finite elements take the means of the maps over an element
+    /// (`mean > above`); a voxel takes the map at its centre, its own value.
+    pub fn at(&self, map: f64) -> f64 {
+        match self {
+            CellParameterValue::Constant(value) => *value,
+            CellParameterValue::Mapped {
+                replace: Some(replace),
+                ..
+            } if map > replace.above => replace.value.eval(map),
+            CellParameterValue::Mapped { value, .. } => value.eval(map),
+        }
+    }
+
+    /// Whether the value is one per voxel ([`CellParameterValue::Mapped`]).
+    pub fn is_mapped(&self) -> bool {
+        matches!(self, CellParameterValue::Mapped { .. })
+    }
 }
 
 /// The value a state of the cell model starts at in a voxel.
@@ -93,6 +145,80 @@ pub struct CellLaw {
     pub closing: Option<usize>,
 }
 
+/// One dimensionless output, with just the rules it reads, in evaluation order.
+#[derive(Debug, Clone)]
+pub struct CellOutput {
+    pub(super) initial: Vec<f64>,
+    pub(super) point: Vec<usize>,
+    pub(super) rules: Vec<sbmlsim_ir::Assignment>,
+    pub(super) target: usize,
+}
+
+impl CellOutput {
+    fn new(
+        ir: &Model,
+        source: &CudaSource,
+        info: &ModelInfo,
+        id: &str,
+    ) -> Result<Self, VoxelError> {
+        let invalid = || {
+            refused(format!(
+                "voxel.cell_outputs: '{id}' must name a dimensionless parameter with an assignment rule"
+            ))
+        };
+        let Some(symbol @ Symbol::Param(target)) = ir.symbol(id) else {
+            return Err(invalid());
+        };
+        if !info
+            .parameters
+            .get(id)
+            .is_some_and(|p| p.units.as_deref() == Some("dimensionless"))
+            || !ir.assignment_rules.iter().any(|a| a.target == symbol)
+        {
+            return Err(invalid());
+        }
+        let mut needed = std::collections::HashSet::from([symbol]);
+        let mut rules = Vec::new();
+        for rule in ir.assignment_rules.iter().rev() {
+            if needed.contains(&rule.target) {
+                rule.expr.visit_symbols(&mut |s| {
+                    needed.insert(s);
+                });
+                rules.push(rule.clone());
+            }
+        }
+        rules.reverse();
+        let initial = ir
+            .parameters
+            .iter()
+            .map(|p| {
+                source
+                    .description
+                    .parameters
+                    .iter()
+                    .find(|q| q.id == p.id)
+                    .map_or(p.default, |q| q.initial)
+            })
+            .collect();
+        let point = source
+            .parameter_ids
+            .iter()
+            .map(|p| {
+                let Some(Symbol::Param(i)) = ir.symbol(p) else {
+                    unreachable!("the point parameters are model parameters")
+                };
+                i as usize
+            })
+            .collect();
+        Ok(Self {
+            initial,
+            point,
+            rules,
+            target: target as usize,
+        })
+    }
+}
+
 /// The cell model of a voxel run, see the module documentation. The states are those of the
 /// source, [`CudaSource::state_ids`], and so are their indices here.
 #[derive(Debug, Clone)]
@@ -115,11 +241,21 @@ pub struct CellModel {
     pub initial: Vec<CellInitial>,
     /// Whether the model's bile compartment `volumes.bile` is a point parameter, the third.
     pub bile: bool,
+    /// With a whole voxel compartment, the initial phase sizes relative to its volume.
+    /// Only phases with initial assignments prescribe shares (blood, cells, bile).
+    pub voxel_shares: Option<[Option<f64>; 3]>,
+    /// Whole voxel and any auxiliary volumes and extensive inputs, per litre of voxel.
+    pub relative: Vec<f64>,
+    /// Requested dimensionless assignment rules, in the order of voxel.cell_outputs.
+    pub outputs: Vec<CellOutput>,
     /// The sizes in litres (the model's defaults) of the compartments of a fixed size of the
-    /// model's species, point parameters after the voxel's phases, in their order.
+    /// model's species, point parameters after the phases and voxel-relative inputs.
     pub fixed: Vec<f64>,
-    /// The values of the study's parameters, in the order of `cells.parameters`.
-    pub parameters: Vec<f64>,
+    /// The values of the study's parameters, in the order of `cells.parameters`: the mapped ones
+    /// take a value per voxel ([`CellModel::mapped_at`]).
+    pub parameters: Vec<CellParameterValue>,
+    /// Independent SBML inputs set synchronously from stored occupancy states.
+    pub neighborhood_inputs: usize,
     /// Seconds per time unit of the model.
     pub time_unit_s: f64,
     /// The relative tolerance of the integration.
@@ -169,6 +305,8 @@ pub struct ModelInfo {
 /// A parameter of an SBML model as its file declares it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParameterInfo {
+    /// SBML units, where explicitly declared.
+    pub units: Option<String>,
     /// Its `name`, where it has one.
     pub name: Option<String>,
     /// Its `value`, where it has one.
@@ -244,6 +382,7 @@ impl ModelInfo {
         let parameters = (list("listOfParameters"))
             .filter_map(|p| {
                 let info = ParameterInfo {
+                    units: attribute(p, "units"),
                     name: attribute(p, "name"),
                     value: p.attribute("value").and_then(|v| v.parse().ok()),
                 };
@@ -300,6 +439,38 @@ fn references(element: roxmltree::Node) -> Vec<String> {
 }
 
 impl CellModel {
+    /// Whether a stored state is an explicitly dimensionless SBML parameter.
+    pub(crate) fn dimensionless(&self, k: usize) -> bool {
+        !self.species[k]
+            && self
+                .info
+                .parameters
+                .get(&self.source.state_ids[k])
+                .is_some_and(|p| p.units.as_deref() == Some("dimensionless"))
+    }
+
+    /// Resolve profile ids against the stored states, before any device or output setup.
+    pub(crate) fn profiles<'a>(
+        &self,
+        starts: &'a [contracts::InitialState],
+    ) -> Result<Vec<(usize, &'a contracts::InitialState)>, VoxelError> {
+        starts
+            .iter()
+            .map(|start| {
+                let matches = |&k: &usize| {
+                    self.source.state_ids[k] == start.id && self.dimensionless(k)
+                };
+                let Some(j) = self.stored.iter().position(matches) else {
+                    return Err(refused(format!(
+                        "voxel.initial_states: '{}' must be a dimensionless parameter with a rate rule",
+                        start.id
+                    )));
+                };
+                Ok((j, start))
+            })
+            .collect()
+    }
+
     /// The cell model of `spec`, its SBML model relative to `study_dir`, its links to the fields
     /// `fields` of the study (each link's phase its field's): the CUDA source of the model with
     /// the point parameters `[volumes.blood, volumes.cells, volumes.bile (where given), the fixed
@@ -323,8 +494,8 @@ impl CellModel {
     /// changes or a parameter of the study sets (the voxel engine holds it at its default size);
     /// a species in a compartment of a default size which is no positive number; a model whose
     /// start reads the compartments' sizes or the amounts other than as a species' initial
-    /// concentration times its own compartment (the engine starts each voxel from the start at
-    /// the model's default sizes), naming the start; and a model a rate of which is not
+    /// concentration times its own compartment or a volume or extensive input proportional to
+    /// the voxel, naming the start; and a model an extensive rate of which is not
     /// homogeneous of degree 1 in its compartments' sizes and amounts by the form of its math (a
     /// reaction's rate or a rate rule of an amount of another degree than 1, a rate rule of
     /// another state of another than 0, a threshold on an amount or a volume), naming the
@@ -334,33 +505,103 @@ impl CellModel {
         fields: &[FieldSpec],
         study_dir: &Path,
     ) -> Result<CellModel, VoxelError> {
+        Self::load_with_outputs(spec, fields, study_dir, &[], &[])
+    }
+
+    pub(crate) fn load_with_outputs(
+        spec: &CellsSpec,
+        fields: &[FieldSpec],
+        study_dir: &Path,
+        outputs: &[String],
+        neighborhoods: &[contracts::Neighborhood],
+    ) -> Result<CellModel, VoxelError> {
         let path = study_dir.join(&spec.model);
         let sbml = std::fs::read_to_string(&path)
             .map_err(|e| refused(format!("cannot read {}: {e}", path.display())))?;
         // The guards of `contracts::check_voxel_cells`: the spec comes unchecked.
         let linked = linked_phases(spec, fields)?;
-        let parameters = (spec.parameters.iter().enumerate())
-            .map(|(i, p)| match (&p.value, &p.replace) {
-                (Coefficient::Constant(value), None) => Ok(*value),
-                _ => Err(refused(format!(
-                    "cells.parameters[{i}] '{}': the voxel engine takes a number",
-                    p.id
-                ))),
-            })
-            .collect::<Result<Vec<f64>, VoxelError>>()?;
+        one_map(&spec.parameters)?;
+        let parameters: Vec<CellParameterValue> =
+            spec.parameters.iter().map(CellParameterValue::of).collect();
         let document = sbmlsim_sbml::read(&sbml).map_err(|e| refused(e.to_string()))?;
         let info = ModelInfo::read(&sbml)?;
         let mut ir = sbmlsim_ir::build(&document).map_err(|e| refused(e.to_string()))?;
         check_study_parameters(&ir, &spec.parameters)?;
         with_study_values(&mut ir, &spec.parameters, &parameters);
+        let neighborhood_ids: Vec<_> = neighborhoods.iter().flat_map(|n| n.targets()).collect();
+        for n in neighborhoods {
+            let dimensionless = |id: &str| {
+                info.parameters
+                    .get(id)
+                    .is_some_and(|p| p.units.as_deref() == Some("dimensionless"))
+            };
+            if !dimensionless(&n.occupancy) || !ir.rate_rules.contains(&n.occupancy) {
+                return Err(refused(format!(
+                    "voxel.neighborhoods: occupancy '{}' must be a dimensionless parameter \
+                     with a rate rule",
+                    n.occupancy
+                )));
+            }
+            for id in n.targets() {
+                let independent = matches!(ir.symbol(id), Some(symbol @ Symbol::Param(i))
+                    if ir.parameters[i as usize].settable
+                        && !ir.initial.iter().any(|a| a.target == symbol)
+                        && !ir.assignment_rules.iter().any(|a| a.target == symbol));
+                if !dimensionless(id) || !independent {
+                    return Err(refused(format!(
+                        "voxel.neighborhoods: target '{id}' must be an independent \
+                         dimensionless SBML parameter"
+                    )));
+                }
+            }
+        }
+        starts_read_no_mapped(&ir, &spec.parameters, &parameters, &neighborhood_ids)?;
         let (blood, cells) = (&spec.volumes.blood, &spec.volumes.cells);
         let bile = spec.volumes.bile.as_ref();
+        let voxel = spec.volumes.voxel.as_ref().or_else(|| {
+            ir.parameters
+                .iter()
+                .find(|p| p.id == "Vvoxel" && p.kind == sbmlsim_ir::EntityKind::Compartment)
+                .map(|p| &p.id)
+        });
         let phases: Vec<&String> = [blood, cells].into_iter().chain(bile).collect();
-        let fixed_ids = fixed_compartments(&ir, &phases, &spec.parameters)?;
-        let volumes: Vec<&String> = phases.iter().copied().chain(&fixed_ids).collect();
-        start_at_any_scale(&ir, &volumes)?;
-        let point_parameters: Vec<String> = (phases.iter().copied())
-            .chain(&fixed_ids)
+        if let Some(id) = voxel {
+            let valid = matches!(ir.symbol(id), Some(Symbol::Param(i))
+                if ir.parameters[i as usize].kind == sbmlsim_ir::EntityKind::Compartment
+                    && ir.parameters[i as usize].settable
+                    && !ir.assignment_rules.iter().any(|r| r.target == Symbol::Param(i)));
+            if !valid || phases.contains(&id) || spec.parameters.iter().any(|p| p.id == *id) {
+                return Err(refused(format!(
+                    "cells.volumes.voxel '{id}' must name an independent compartment, distinct \
+                     from the phase volumes and cells.parameters"
+                )));
+            }
+        }
+        // An auxiliary compartment or extensive input may start proportional to the
+        // voxel. Validate the dependence before using its normalized value at each point.
+        let mut relative_ids: Vec<_> = voxel.into_iter().collect();
+        if let Some(whole) = voxel.and_then(|id| ir.symbol(id)) {
+            for start in &ir.initial {
+                let id = &ir.entity(start.target).id;
+                if !matches!(start.target, Symbol::Param(_))
+                    || phases.contains(&id)
+                    || ir.assignment_rules.iter().any(|r| r.target == start.target)
+                {
+                    continue;
+                }
+                let mut reads = false;
+                start.expr.visit_symbols(&mut |s| reads |= s == whole);
+                if reads {
+                    relative_ids.push(id);
+                }
+            }
+        }
+        let bound: Vec<_> = phases.iter().chain(&relative_ids).copied().collect();
+        let fixed_ids = fixed_compartments(&ir, &bound, &spec.parameters)?;
+        let volumes: Vec<&String> = bound.into_iter().chain(&fixed_ids).collect();
+        start_at_any_scale(&ir, &volumes, voxel)?;
+        let point_parameters: Vec<String> = (volumes.iter().copied())
+            .chain(neighborhood_ids.iter().copied())
             .chain(spec.parameters.iter().map(|p| &p.id))
             .cloned()
             .collect();
@@ -397,6 +638,39 @@ impl CellModel {
         let mut links = links;
         let laws = laws(&source.conservation, &mut links, &source.state_ids)?;
         let compartments = &source.description.parameters;
+        let mut relative = Vec::new();
+        let voxel_shares = if let Some(id) = voxel {
+            let whole = default_size(compartments, id)?;
+            for name in &relative_ids {
+                let p = compartments
+                    .iter()
+                    .find(|p| p.id == **name)
+                    .ok_or_else(|| refused(format!("missing point parameter '{name}'")))?;
+                let value = p.initial / whole;
+                if !value.is_finite() || (p.kind == EntityKind::Compartment && value <= 0.0) {
+                    return Err(refused(format!("invalid normalized value for '{name}'")));
+                }
+                relative.push(value);
+            }
+            let mut shares = [None; 3];
+            for (slot, phase) in shares.iter_mut().zip(phases) {
+                let target = ir.symbol(phase);
+                if spec.volumes.voxel.is_some()
+                    && ir.initial.iter().any(|a| Some(a.target) == target)
+                {
+                    let share = default_size(compartments, phase)? / whole;
+                    if !(share > 0.0 && share < 1.0) {
+                        return Err(refused(format!(
+                            "the initial share {phase}/{id} must be in (0, 1), got {share}"
+                        )));
+                    }
+                    *slot = Some(share);
+                }
+            }
+            Some(shares)
+        } else {
+            None
+        };
         let fixed = (fixed_ids.iter())
             .map(|c| default_size(compartments, c))
             .collect::<Result<Vec<f64>, VoxelError>>()?;
@@ -410,6 +684,9 @@ impl CellModel {
             let amount = amount_of(state);
             let place = match amount {
                 None => CellCompartment::None,
+                Some(c) if let Some(i) = relative_ids.iter().position(|f| *f == c) => {
+                    CellCompartment::Relative(relative[i])
+                }
                 Some(c) if c == blood => CellCompartment::Blood,
                 Some(c) if c == cells => CellCompartment::Cells,
                 Some(c) if Some(c) == bile => CellCompartment::Bile,
@@ -439,7 +716,11 @@ impl CellModel {
             compartment.push(place);
             initial.push(start);
         }
-        homogeneous(&ir, &volumes, &spec.parameters)?;
+        let outputs = outputs
+            .iter()
+            .map(|id| CellOutput::new(&ir, &source, &info, id))
+            .collect::<Result<Vec<_>, _>>()?;
+        homogeneous(&ir, &volumes, &point_parameters, &outputs)?;
         Ok(CellModel {
             stored: (0..states.len())
                 .filter(|&k| links.iter().all(|l| l.state != k))
@@ -450,8 +731,12 @@ impl CellModel {
             compartment,
             initial,
             bile: bile.is_some(),
+            voxel_shares,
+            relative,
+            outputs,
             fixed,
             parameters,
+            neighborhood_inputs: neighborhood_ids.len(),
             time_unit_s: spec.time_unit_s,
             rtol: spec.rtol,
             atol: spec.atol,
@@ -503,23 +788,71 @@ impl CellModel {
     }
 
     /// The point parameters of a voxel of the tissue fraction `tissue` and the phases `shares`,
-    /// `volume_um3` um^3 in all, in double in the order of [`CudaSource::parameter_ids`]: the
-    /// compartments in units of the voxel's volume, the blood `phi t`, the hepatocytes
-    /// `(1 - phi - beta) t`, the bile `beta t` (where the model has it), each fixed compartment
-    /// its litres over the voxel's, `litres / (h^3 LITRES_PER_UM3)` (so a compartment of a fixed
-    /// size is that size in litres in every voxel); then the study's parameters. The CUDA kernel
-    /// computes the same values with the same operations.
-    pub fn point(
-        &self,
+    /// `volume_um3` um^3 in all, the values of the mapped parameters `mapped` (one per mapped
+    /// parameter, in their order: [`CellModel::mapped_at`] of the voxel's map), in double in the
+    /// order of [`CudaSource::parameter_ids`]: the compartments in units of the voxel's volume,
+    /// the blood `phi t`, the hepatocytes `(1 - phi - beta) t`, the bile `beta t` (where the model
+    /// has it), then the whole voxel (one) and any voxel-relative inputs, then each fixed
+    /// compartment its litres over the voxel's, `litres / (h^3
+    /// LITRES_PER_UM3)` (so a compartment of a fixed size is that size in litres in every voxel);
+    /// then the frozen neighbourhood inputs and the study's parameters, a constant its
+    /// number, a mapped one its value of `mapped`.
+    /// The CUDA kernel computes the same values with the same operations, and reads the same
+    /// mapped values.
+    ///
+    /// # Panics
+    ///
+    /// Where `mapped` lacks the neighbourhood inputs followed by one value per mapped parameter.
+    pub fn point<'a>(
+        &'a self,
         shares: PhaseShares,
         tissue: f64,
         volume_um3: f64,
-    ) -> impl Iterator<Item = f64> + '_ {
+        mapped: &'a [f64],
+    ) -> impl Iterator<Item = f64> + 'a {
+        assert_eq!(
+            mapped.len(),
+            self.input_count(),
+            "a value per spatial input"
+        );
         let phases = [shares.blood * tissue, shares.cells() * tissue];
         let bile = self.bile.then_some(shares.bile * tissue);
+        let (neighbors, mapped) = mapped.split_at(self.neighborhood_inputs);
+        let mut mapped = mapped.iter();
         (phases.into_iter().chain(bile))
+            .chain(self.relative.iter().copied())
             .chain((self.fixed.iter()).map(move |&litres| fixed_size(litres, volume_um3)))
-            .chain(self.parameters.iter().copied())
+            .chain(neighbors.iter().copied())
+            .chain(self.parameters.iter().map(move |p| match p {
+                CellParameterValue::Constant(value) => *value,
+                CellParameterValue::Mapped { .. } => *mapped.next().expect("a mapped value"),
+            }))
+    }
+
+    /// The ids of the study's parameters ([`CellModel::parameters`]), in their order: the last
+    /// point parameters ([`CellModel::point`]).
+    pub fn parameter_ids(&self) -> &[String] {
+        let ids = &self.source.parameter_ids;
+        &ids[ids.len() - self.parameters.len()..]
+    }
+
+    /// Values supplied per cell to `point` at a synchronized step.
+    pub(super) fn input_count(&self) -> usize {
+        self.neighborhood_inputs + self.mapped_count()
+    }
+
+    /// The number of the study's parameters which take a value per voxel
+    /// ([`CellParameterValue::Mapped`]).
+    pub fn mapped_count(&self) -> usize {
+        self.parameters.iter().filter(|p| p.is_mapped()).count()
+    }
+
+    /// The values of the mapped parameters ([`CellParameterValue::Mapped`]) in their order in a
+    /// voxel of the map's value `map` ([`CellParameterValue::at`]).
+    pub fn mapped_at(&self, map: f64) -> impl Iterator<Item = f64> + '_ {
+        (self.parameters.iter())
+            .filter(|p| p.is_mapped())
+            .map(move |p| p.at(map))
     }
 
     /// The integrator's absolute tolerance of the amounts in units of the voxel's volume in a
@@ -880,16 +1213,111 @@ fn check_study_parameters(ir: &Model, parameters: &[CellParameter]) -> Result<()
 /// in the model `ir` to the study's value and drops its own start (an initial assignment): the
 /// model's start is then evaluated with the study's values, so a start which reads such a
 /// parameter (an initial concentration `c` set by the study, say) starts the voxels where the
-/// study's model starts, not at the model's default. The parameters are the CUDA source's point
-/// parameters, which take the study's value per point anyway; each is a parameter of the model
-/// which no assignment rule sets ([`check_study_parameters`]).
-fn with_study_values(ir: &mut Model, parameters: &[CellParameter], values: &[f64]) {
-    for (p, &value) in parameters.iter().zip(values) {
+/// study's model starts, not at the model's default. A mapped parameter, a value per voxel, has
+/// no one value: it keeps the model's default, its start dropped as well, and no start may read
+/// it ([`starts_read_no_mapped`]). The parameters are the CUDA source's point parameters, which
+/// take the study's value per point anyway; each is a parameter of the model which no
+/// assignment rule sets ([`check_study_parameters`]).
+fn with_study_values(ir: &mut Model, parameters: &[CellParameter], values: &[CellParameterValue]) {
+    for (p, value) in parameters.iter().zip(values) {
         if let Some(Symbol::Param(i)) = ir.symbol(&p.id) {
-            ir.parameters[i as usize].default = value;
+            if let CellParameterValue::Constant(value) = value {
+                ir.parameters[i as usize].default = *value;
+            }
             ir.initial.retain(|a| a.target != Symbol::Param(i));
         }
     }
+}
+
+/// Checks that the study's parameters `parameters` (`cells.parameters`) name one map in all
+/// their tables and replaces: the cells take one map's value per voxel (the lobules' zonation,
+/// which `contracts::check_voxel_lobules` requires).
+///
+/// Errors: [`VoxelError::Cells`] naming the first parameter of another map, the map and the
+/// first map.
+fn one_map(parameters: &[CellParameter]) -> Result<(), VoxelError> {
+    let mut first: Option<&str> = None;
+    for (i, p) in parameters.iter().enumerate() {
+        let replace = p
+            .replace
+            .iter()
+            .flat_map(|r| [Some(r.map.as_str()), r.value.maps()]);
+        for map in std::iter::once(p.value.maps()).chain(replace).flatten() {
+            match first {
+                None => first = Some(map),
+                Some(first) if first != map => {
+                    return Err(refused(format!(
+                        "cells.parameters[{i}] '{}': map '{map}': the voxel engine takes the cell \
+                         parameters' tables over one map, the lobules' zonation, and they name \
+                         '{first}' as well",
+                        p.id
+                    )));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Checks that no start of the model `ir` (with the study's values, [`with_study_values`])
+/// reads a parameter of the study's `parameters` of a value per voxel (`values`,
+/// [`CellParameterValue::Mapped`]), directly or through an assignment rule: the engine starts
+/// every voxel from one start ([`CellInitial`]), which the model evaluates at the parameter's
+/// default. An assignment rule reading one is evaluated per point, so it is allowed; a start
+/// which reads its value is not.
+///
+/// Errors: [`VoxelError::Cells`] naming the start and the parameter or the rule it reads.
+fn starts_read_no_mapped(
+    ir: &Model,
+    parameters: &[CellParameter],
+    values: &[CellParameterValue],
+    neighbors: &[&String],
+) -> Result<(), VoxelError> {
+    let mut params = vec![false; ir.parameters.len()];
+    let mut states = vec![false; ir.states.len()];
+    for id in neighbors {
+        if let Some(Symbol::Param(i)) = ir.symbol(id) {
+            params[i as usize] = true;
+        }
+    }
+    for (p, value) in parameters.iter().zip(values) {
+        if let (true, Some(Symbol::Param(i))) = (value.is_mapped(), ir.symbol(&p.id)) {
+            params[i as usize] = true;
+        }
+    }
+    // The starts in their order of dependency, the assignment rules' among them.
+    for start in &ir.initial {
+        let mut read = None;
+        start.expr.visit_symbols(&mut |symbol| {
+            let mapped = match symbol {
+                Symbol::Param(i) => params[i as usize],
+                Symbol::State(k) => states[k as usize],
+                _ => false,
+            };
+            if read.is_none() && mapped {
+                read = Some(symbol);
+            }
+        });
+        let Some(read) = read else { continue };
+        let target = start.target;
+        if (ir.assignment_rules.iter()).any(|r| r.target == target) {
+            match target {
+                Symbol::Param(i) => params[i as usize] = true,
+                Symbol::State(k) => states[k as usize] = true,
+                _ => {}
+            }
+            continue;
+        }
+        return Err(refused(format!(
+            "the start of '{}' reads '{}', which the spatial cell inputs set per \
+             voxel: the voxel engine starts every voxel from one start, so a start may not read \
+             such a parameter",
+            ir.entity(target).id,
+            ir.entity(read).id
+        )));
+    }
+    Ok(())
 }
 
 /// Checks that the start of the model `ir` is the same at every scale of its compartments' sizes
@@ -900,7 +1328,8 @@ fn with_study_values(ir: &mut Model, parameters: &[CellParameter], values: &[f64
 /// (the species stored as amounts), directly or through other starts and assignment rules, would
 /// start the voxel elsewhere than the model at the voxel's sizes: an amount set from a volume (`P
 /// = 2 Vb` of a species in `Vc`), a parameter or a state which is no species set from one, or a
-/// compartment the engine sizes set from another. Allowed is the one form which is a
+/// compartment the engine sizes set from another. Volumes and extensive inputs may start
+/// proportional to the whole voxel. The other allowed starts are a
 /// concentration, a species' amount as a value which reads none of them times the species' own
 /// compartment (an initial concentration, or an initial assignment of one), and an assignment
 /// rule, which is evaluated at the voxel's sizes ([`homogeneous`] checks its degree). A
@@ -908,7 +1337,12 @@ fn with_study_values(ir: &mut Model, parameters: &[CellParameter], values: &[f64
 /// replaced it ([`with_study_values`]).
 ///
 /// Errors: [`VoxelError::Cells`] naming the start and what it reads.
-fn start_at_any_scale(ir: &Model, volumes: &[&String]) -> Result<(), VoxelError> {
+fn start_at_any_scale(
+    ir: &Model,
+    volumes: &[&String],
+    voxel: Option<&String>,
+) -> Result<(), VoxelError> {
+    let whole = voxel.and_then(|id| ir.symbol(id));
     let mut params = vec![false; ir.parameters.len()];
     let mut states = vec![false; ir.states.len()];
     for volume in volumes {
@@ -947,6 +1381,28 @@ fn start_at_any_scale(ir: &Model, volumes: &[&String]) -> Result<(), VoxelError>
         };
         let target = start.target;
         let rule = (ir.assignment_rules.iter()).any(|r| r.target == target);
+        // Volumes and extensive inputs may start proportional to the voxel. Their only scale
+        // must be that compartment. The run also checks the shares against the transport.
+        if let Some(whole) = whole
+            && target != whole
+            && volumes.iter().any(|id| ir.symbol(id) == Some(target))
+            && !rule
+        {
+            let read_degree = |s| {
+                if s == whole {
+                    Ok(Degree::Of(1.0))
+                } else if is_scaled(&params, &states, s) {
+                    Err("another volume or amount".to_string())
+                } else {
+                    Ok(Degree::Of(0.0))
+                }
+            };
+            if matches!(degree(&start.expr, &read_degree), Ok(Degree::Of(d))
+                if (d - 1.0).abs() <= DEGREE_TOLERANCE)
+            {
+                continue;
+            }
+        }
         // A species' amount as a concentration times its own compartment.
         let concentration = match (target, &start.expr) {
             (
@@ -1032,7 +1488,8 @@ const DEGREE_TOLERANCE: f64 = 1e-9;
 fn homogeneous(
     ir: &Model,
     volumes: &[&String],
-    parameters: &[CellParameter],
+    parameters: &[String],
+    outputs: &[CellOutput],
 ) -> Result<(), VoxelError> {
     let mut degrees: Vec<Option<Result<Degree, String>>> = vec![None; ir.parameters.len()];
     let mut state_degrees: Vec<Option<Result<Degree, String>>> = vec![None; ir.states.len()];
@@ -1040,7 +1497,7 @@ fn homogeneous(
         let target = Symbol::Param(i as u32);
         let changed = (ir.assignment_rules.iter()).any(|r| r.target == target)
             || (ir.initial.iter()).any(|a| a.target == target)
-            || parameters.iter().any(|q| q.id == p.id);
+            || parameters.contains(&p.id);
         if p.default == 0.0 && !changed {
             degrees[i] = Some(Ok(Degree::Zero));
         }
@@ -1079,6 +1536,19 @@ fn homogeneous(
         }
     }
     let read = |symbol: Symbol| symbol_degree(&degrees, &state_degrees, symbol);
+    for output in outputs {
+        let symbol = Symbol::Param(output.target as u32);
+        match read(symbol) {
+            Ok(Degree::Zero) => {}
+            Ok(Degree::Of(d)) if d.abs() <= DEGREE_TOLERANCE => {}
+            _ => {
+                return Err(refused(format!(
+                    "voxel.cell_outputs: '{}' must have degree zero in sizes and amounts",
+                    ir.entity(symbol).id
+                )));
+            }
+        }
+    }
     let reactions = (ir.selections.iter())
         .filter(|s| s.kind == SelectionKind::ReactionRate)
         .map(|s| (format!("the reaction '{}'", s.id), &s.expr, 1.0));

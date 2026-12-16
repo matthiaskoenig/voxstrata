@@ -12,6 +12,13 @@ concurrency:
 
 # CI runs the fast tests (the nextest profile ci of .config/nextest.toml); the full suite, the
 # heavy mesher sweeps and the rest run locally before a pull request (scripts/check.sh).
+#
+# The jobs run side by side, so that a run takes about as long as its longest chain (some 15 min
+# with main's caches): the tests are built once per MPI implementation (the jobs openmpi and
+# mpich, rust.yml) and run on several runners at once, the viewer's end-to-end tests too (the job
+# viewer-e2e),
+# and the browser build's tests on two runners (wasm.yml). The checks which need no build of the
+# workspace run in the job lint.
 env:
   # -O2 with PETSc's debugging checks (scripts/deps/build-native.sh), several times faster than debug.
   DEPS_MODE: check
@@ -20,154 +27,98 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
-  check:
-    name: check (${{ matrix.os }}, ${{ matrix.mpi }})
-    # Fixed images: the cached dependencies are built against their compilers and MPI.
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Both MPI implementations (their handles and their output to mpiexec differ). MPICH on
-        # 22.04: the MPICH 4.2.0 package of Ubuntu 24.04 is built against PMIx, which its own
-        # mpiexec (hydra) does not serve, so that every process runs alone (MPI_COMM_WORLD of
-        # size 1).
-        include:
-          - os: ubuntu-24.04
-            mpi: openmpi
-            mpi-packages: openmpi-bin libopenmpi-dev
-          - os: ubuntu-22.04
-            mpi: mpich
-            mpi-packages: mpich libmpich-dev
+  lint:
+    # The checks which do not depend on the image or the MPI implementation and need no build of
+    # the workspace: the format, the width of the comments, the old names, the CPUs of the tests,
+    # actionlint, Ruff, the tests of the Python scripts, the third-party notice and the generated
+    # cell models.
+    name: lint
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: Install system packages
-        # cmake and m4 build PT-Scotch, Mmg and bison (flex and bison come from pinned tarballs);
-        # Mmg's CMake project also needs the C++ compiler of the image.
-        run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y ${{ matrix.mpi-packages }} pkg-config python3 cmake m4
       - name: Install Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
-      - name: Install wasi-sdk
-        # bindgen uses wasi-sdk's libclang for every target (petsc-sys/build.rs).
-        run: |
-          . deps/versions.env
-          WASI_SDK_PATH="$RUNNER_TEMP/wasi-sdk"
-          archive="$RUNNER_TEMP/wasi-sdk.tar.gz"
-          curl -fsSL -o "$archive" "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-${WASI_SDK_VERSION%%.*}/wasi-sdk-${WASI_SDK_VERSION}-x86_64-linux.tar.gz"
-          echo "$WASI_SDK_SHA256  $archive" | sha256sum --check --strict
-          mkdir -p "$WASI_SDK_PATH"
-          tar xzf "$archive" --strip-components=1 -C "$WASI_SDK_PATH"
-          rm "$archive"
-          echo "WASI_SDK_PATH=$WASI_SDK_PATH" >> "$GITHUB_ENV"
-      - name: Native dependencies cache key
-        # The runner's OS release and MPI, the pinned versions (but sbmlsim-core's, which only
-        # the job wasm uses), the build scripts (PETSc's configure) and the patches of the
-        # dependencies.
-        id: deps-key
-        run: |
-          . /etc/os-release
-          mpi="$(dpkg-query --showformat='${Package}-${Version}+' --show ${{ matrix.mpi-packages }})"
-          versions="$(grep -v '^SBMLSIM_CORE_' deps/versions.env | sha256sum | cut -c1-16)"
-          echo "key=deps-${{ env.DEPS_MODE }}-$ID-$VERSION_ID-$(uname -m)-${mpi%+}-$versions-${{ hashFiles('scripts/deps/*.sh', 'scripts/deps/patches/*.patch') }}" >> "$GITHUB_OUTPUT"
-      - name: Restore native dependencies
-        id: deps-cache
-        uses: actions/cache/restore@v5
-        with:
-          path: deps/install
-          key: ${{ steps.deps-key.outputs.key }}
-      - name: Build native dependencies
-        if: steps.deps-cache.outputs.cache-hit != 'true'
-        run: scripts/deps/build-native.sh ${{ env.DEPS_MODE }}
-      - name: Save native dependencies
-        # At once, not at the end of the job: a later failing step keeps the build. The job wasm
-        # may have saved them under the same key meanwhile, which only warns.
-        if: steps.deps-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: deps/install
-          key: ${{ steps.deps-key.outputs.key }}
-      - name: Cache the Cargo registry and target directory
-        # The dependencies' build artifacts (not the workspace's crates), keyed by the native
-        # dependencies they are built against (and by rust-cache by the toolchain, the Cargo
-        # manifests and locks, and the CARGO_* and RUST* environment). Saved by main only, when
-        # the key is new: pull requests restore main's entries, and write none of their own into
-        # the 10 GB of the repository's caches.
-        uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ steps.deps-key.outputs.key }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Format
         run: cargo fmt --all --check
       - name: Width of the comments
         # rustfmt wraps code at 100 columns and never rewraps a comment, so a comment past the
-        # limit passes the format step above. Checked once: it does not depend on the image.
-        if: matrix.os == 'ubuntu-24.04'
+        # limit passes the format step above.
         run: python3 scripts/tests/comment_width.py
-      - name: Process hygiene of the scripts
-        # No process a script starts outlives it (scripts/lib/proc.sh); needs setpriv and setsid.
-        run: bash scripts/tests/proc_kill.sh
-      - name: Clippy
-        run: |
-          . deps/install/native-check/env.sh
-          cargo clippy --workspace --all-targets -- -D warnings
-      - name: Dependencies of the voxel engine
-        # crates/voxel is free of the finite element stack (scripts/tests/voxel_deps.sh).
-        run: |
-          . deps/install/native-check/env.sh
-          bash scripts/tests/voxel_deps.sh
+      - name: Rename check
+        # No old name outside the records (scripts/rename/voxstrata.py).
+        run: python3 scripts/rename/voxstrata.py --check
       - name: CPUs of the tests
         # Every test which starts mpiexec or threads is in the lists of .config/nextest.toml
         # (threads-required, alone in the profile ci). Its tomllib needs Python 3.11: Ubuntu 24.04
-        # has 3.12, 22.04 3.10.
-        if: matrix.os == 'ubuntu-24.04'
+        # has 3.12.
         run: python3 scripts/tests/nextest_config.py
-      - uses: astral-sh/setup-uv@v10.2.0
-        if: matrix.os == 'ubuntu-24.04'
+      - name: Version of cargo-about
+        # The version scripts/licenses/notices.sh pins, for the third-party notice below and the
+        # tests of the Python scripts (scripts/tests/test_notices.py).
+        id: cargo-about
+        run: echo "version=$(scripts/licenses/notices.sh --cargo-about-version)" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-about@${{ steps.cargo-about.outputs.version }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Workflow lint
         # An invalid workflow (a YAML error, an unknown key or expression) runs no job; the
         # scripts of its steps through ShellCheck, pinned as in scripts/check.sh.
-        if: matrix.os == 'ubuntu-24.04'
         run: >-
           uvx --from actionlint-py==1.7.12.25 --with shellcheck-py==0.11.0.1
           actionlint .github/workflows/*.yml
+      - name: Python lint
+        # The ruff steps of scripts/check.sh: the same pin (keep the two in step), the same files.
+        run: |
+          mapfile -t python_scripts < <(git ls-files '*.py')
+          uvx --from ruff==0.17.6 ruff check "${python_scripts[@]}"
+          uvx --from ruff==0.17.6 ruff format --check "${python_scripts[@]}"
       - name: Tests of the Python scripts
         # scripts/render_vtu.py: the slices of tetrahedral meshes, the reader of PETSc's VTU;
         # scripts/calibration/perfusion.py: the fit of the perfusion's totals
-        if: matrix.os == 'ubuntu-24.04'
-        run: uvx --with numpy --with matplotlib pytest -q scripts/tests
-      - name: Generated cell model
+        run: uvx --with numpy --with matplotlib --with 'zarr>=3.1,<4' pytest -q scripts/tests
+      - name: Third-party notices
+        # The notice of @voxstrata/wasm (scripts/licenses/notices.sh --check): the hand entries
+        # against their pins, every crate of the browser build within the allowed licenses of
+        # about.toml with a license text of its own.
+        run: scripts/licenses/notices.sh --check
+      - name: Generated cell models
         # testdata/models/gdeobdtpa_liver_bile.xml is scripts/models/bile_variant.py's output
-        # from the plain model, byte for byte (scripts/tests/bile_variant_current.sh).
-        if: matrix.os == 'ubuntu-24.04'
-        run: bash scripts/tests/bile_variant_current.sh
-      - name: Test
-        # .config/nextest.toml: the profile ci (the fast tests; the slow ones and the runs on 3
-        # processes are local only), tests which start mpiexec run alone on the 4 CPUs of a
-        # runner, and a timeout.
+        # from the plain model, byte for byte (scripts/tests/bile_variant_current.sh), and
+        # testdata/models/spt_release_only.xml scripts/models/release_only_variant.py's
+        # (scripts/tests/release_only_variant_current.sh).
         run: |
-          . deps/install/native-check/env.sh
-          cargo nextest run --workspace --profile ci --no-tests=pass
-      - name: Doctests
-        # nextest does not run doctests; among them the compile_fail tests of the bindings.
-        run: |
-          . deps/install/native-check/env.sh
-          cargo test --doc --workspace
-      - name: API docs
-        # Without warnings: a broken or private intra-doc link fails.
-        env:
-          RUSTDOCFLAGS: -D warnings
-        run: |
-          . deps/install/native-check/env.sh
-          cargo doc --no-deps --workspace
+          bash scripts/tests/bile_variant_current.sh
+          bash scripts/tests/release_only_variant_current.sh
+
+  openmpi:
+    # The workspace on Ubuntu 24.04 with Open MPI (rust.yml): the whole profile ci, each of the
+    # slowest tests on a runner of its own and the rest in eight parts by the hash of their names.
+    name: ubuntu-24.04, openmpi
+    uses: ./.github/workflows/rust.yml
+    with:
+      os: ubuntu-24.04
+      mpi: openmpi
+      mpi-packages: openmpi-bin libopenmpi-dev
+      parts: '["slow-1", "slow-2", "slow-3", "1/8", "2/8", "3/8", "4/8", "5/8", "6/8", "7/8", "8/8"]'
+
+  mpich:
+    # The workspace on Ubuntu 22.04 with MPICH (rust.yml), as the job openmpi: both MPI
+    # implementations, as their handles and their output to mpiexec differ. MPICH on 22.04: the
+    # MPICH 4.2.0 package of Ubuntu 24.04 is built against PMIx, which its own mpiexec (hydra) does
+    # not serve, so that every process runs alone (MPI_COMM_WORLD of size 1). The tests in two
+    # parts, all but those of the voxel engine's crates, which use no MPI.
+    name: ubuntu-22.04, mpich
+    uses: ./.github/workflows/rust.yml
+    with:
+      os: ubuntu-22.04
+      mpi: mpich
+      mpi-packages: mpich libmpich-dev
+      parts: '["1/2", "2/2"]'
 
   viewer:
-    # The viewer (viewer/): eslint and prettier, the type check (vue-tsc), the unit tests in Node
-    # against synthetic result/2 stores served over HTTP, and the end-to-end tests of the
-    # renderer in headless Chromium with WebGPU on SwiftShader (Playwright). The tests against a
-    # store of `slidesim run` need the native build and run in scripts/check.sh, those of the live
-    # page need the browser build and run in the job wasm; here they are skipped.
+    # The viewer (viewer/): eslint and prettier, the type check (vue-tsc) and the unit tests in
+    # Node against synthetic result/4 stores served over HTTP.
     name: viewer
     runs-on: ubuntu-24.04
     steps:
@@ -183,168 +134,80 @@ jobs:
         run: npm run typecheck --prefix viewer
       - name: Test
         run: npm test --prefix viewer
-      - name: End-to-end tests
+
+  viewer-e2e:
+    # The end-to-end tests of the viewer's renderer in headless Chromium with WebGPU on
+    # SwiftShader (Playwright), on six runners: each runs every sixth test (--shard with
+    # --fully-parallel, so that the long files spread over the runners too), one at a time as
+    # locally. The tests against a store of `voxstrata run` need the native build and run in
+    # scripts/check.sh, those of the live pages need the browser build and run in the job wasm;
+    # here they are skipped.
+    name: viewer e2e (${{ matrix.shard }}/6)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Install
         run: |
+          npm ci --prefix viewer
           (cd viewer && npx playwright install --with-deps chromium)
-          npm run e2e --prefix viewer
+      - name: End-to-end tests
+        run: npm run e2e --prefix viewer -- --shard=${{ matrix.shard }}/6 --fully-parallel
       - name: Upload the end-to-end tests' results
         # the pictures and contexts a failed test leaves (viewer/test-results), to be looked at
         if: failure()
         uses: actions/upload-artifact@v6
         with:
-          name: viewer-test-results
+          name: viewer-test-results-${{ matrix.shard }}
           path: viewer/test-results
           retention-days: 7
 
   wasm:
-    # The browser build (scripts/wasm/build.sh): slidesim.wasm against the wasi builds of PETSc,
-    # libCEED and Mmg, the batched kernel of sbmlsim-core, and the wasmtime host whose tests
-    # compare it with the native build (on the native dependencies of the Open MPI leg of the
-    # job check, from the same cache, built here on a miss), the JavaScript glue of wasm/js in
-    # Node, and the live page in Chromium. It runs beside the job check.
+    # The browser build and its tests (wasm.yml), beside the job check.
     name: wasm
+    uses: ./.github/workflows/wasm.yml
+
+  contract:
+    # The contract packages, @voxstrata/contract and @voxstrata/wasm (packages.yml,
+    # scripts/contract/build.sh): the schemas current, the golden stores of the release voxstrata
+    # against the schemas, both packages packed and tested, uploaded as the artifact packages.
+    # Beside the jobs check and wasm, on every pull request and every push to main, as release.yml
+    # makes them on a tag. Its target directory is cached under a key of its own, saved by main.
+    name: contract
+    uses: ./.github/workflows/packages.yml
+
+  caches:
+    # On main, after the jobs which save caches: of the repository's caches on main, only the
+    # newest of each kind of the large ones stays (a kind is a key with its hashes left out: the
+    # native dependencies of one image, the target directories of the browser build or of the
+    # packages, the Cargo cache of one job), so that superseded entries do not fill the 10 GB the
+    # repository has and push the current ones out (a pull request then misses them and builds
+    # from scratch: the native dependencies alone take 7 to 10 min). Pull requests only read
+    # main's entries.
+    name: caches
+    needs: [openmpi, mpich, wasm, contract]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    env:
-      MPI_PACKAGES: openmpi-bin libopenmpi-dev
+    permissions:
+      actions: write
     steps:
-      - uses: actions/checkout@v7
-      - name: Install system packages
-        run: |
-          # shellcheck disable=SC2086 # MPI_PACKAGES is a list of packages, one word each
-          sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y $MPI_PACKAGES pkg-config python3 cmake m4
-      - name: Install Rust toolchain
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-      - name: Install wasi-sdk
-        run: |
-          . deps/versions.env
-          WASI_SDK_PATH="$RUNNER_TEMP/wasi-sdk"
-          archive="$RUNNER_TEMP/wasi-sdk.tar.gz"
-          curl -fsSL -o "$archive" "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-${WASI_SDK_VERSION%%.*}/wasi-sdk-${WASI_SDK_VERSION}-x86_64-linux.tar.gz"
-          echo "$WASI_SDK_SHA256  $archive" | sha256sum --check --strict
-          mkdir -p "$WASI_SDK_PATH"
-          tar xzf "$archive" --strip-components=1 -C "$WASI_SDK_PATH"
-          rm "$archive"
-          echo "WASI_SDK_PATH=$WASI_SDK_PATH" >> "$GITHUB_ENV"
-      - name: Dependencies cache keys
-        # The native key as the check job computes it on this image; the wasi key of the pinned
-        # versions, the build scripts and the patches; sbmlsim-core's of its revision.
-        id: deps-key
-        run: |
-          . /etc/os-release
-          # shellcheck disable=SC2086 # MPI_PACKAGES is a list of packages, one word each
-          mpi="$(dpkg-query --showformat='${Package}-${Version}+' --show $MPI_PACKAGES)"
-          versions="$(grep -v '^SBMLSIM_CORE_' deps/versions.env | sha256sum | cut -c1-16)"
-          scripts="${{ hashFiles('scripts/deps/*.sh', 'scripts/deps/patches/*.patch') }}"
-          native="deps-${{ env.DEPS_MODE }}-$ID-$VERSION_ID-$(uname -m)-${mpi%+}-$versions-$scripts"
-          {
-            echo "native=$native"
-            echo "wasi=deps-wasi-$(uname -m)-$versions-$scripts"
-            echo "sbmlsim-js=sbmlsim-js-$(. deps/versions.env && echo "$SBMLSIM_CORE_KERNEL_REV")"
-            # The target directories: the native and wasi dependencies (their versions and
-            # scripts are in the native key), the locks, the toolchain, the Cargo configuration,
-            # the flags of build.sh, and this workflow (its environment, e.g.
-            # CARGO_PROFILE_DEV_DEBUG, and the commands of the build).
-            echo "target=target-wasm-$native-${{ hashFiles('Cargo.lock', 'crates/slidesim-wasm/Cargo.lock', 'wasm/host/Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'scripts/wasm/build.sh', '.github/workflows/ci.yml') }}"
-          } >> "$GITHUB_OUTPUT"
-      - name: Restore native dependencies
-        id: native-cache
-        uses: actions/cache/restore@v5
-        with:
-          path: deps/install
-          key: ${{ steps.deps-key.outputs.native }}
-      - name: Build native dependencies
-        if: steps.native-cache.outputs.cache-hit != 'true'
-        run: scripts/deps/build-native.sh ${{ env.DEPS_MODE }}
-      - name: Save native dependencies
-        # As the job check does, which may have saved them under the same key meanwhile.
-        if: steps.native-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: deps/install
-          key: ${{ steps.deps-key.outputs.native }}
-      - name: Cache wasi dependencies
-        id: wasi-cache
-        uses: actions/cache@v5
-        with:
-          path: deps/install/wasi
-          key: ${{ steps.deps-key.outputs.wasi }}
-      - name: Build wasi dependencies
-        if: steps.wasi-cache.outputs.cache-hit != 'true'
-        run: scripts/deps/build-wasi.sh
-      - name: Cache sbmlsim-core's compiler and mathlib
-        uses: actions/cache@v5
-        with:
-          path: deps/install/sbmlsim-js
-          key: ${{ steps.deps-key.outputs.sbmlsim-js }}
-      - name: Cache the Cargo registry
-        # Saved by main only, as in the job check.
-        uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ steps.deps-key.outputs.native }}
-          cache-targets: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Restore the target directories
-        # The three workspaces (the native one, slidesim-wasm and the wasmtime host) build into
-        # nested target directories (target, target/wasm, target/wasm/host), which rust-cache
-        # would clean with the packages of one workspace each, so the whole of target is cached
-        # as built, under the exact key of everything its artifacts depend on: no fallback to an
-        # older entry, whose stale artifacts would pile up from one key to the next (a new key
-        # builds once from scratch). Saved below, by main only.
-        id: target-cache
-        uses: actions/cache/restore@v5
-        with:
-          path: target
-          key: ${{ steps.deps-key.outputs.target }}
-      - name: Build
-        run: NATIVE_DEPS=native-${{ env.DEPS_MODE }} scripts/wasm/build.sh
-      - name: Format and clippy
-        # The crates of the browser build (their paths without the feature native, for
-        # wasm32-wasip1), the wasm crate and the host.
-        run: |
-          cargo fmt --manifest-path crates/slidesim-wasm/Cargo.toml --check
-          cargo fmt --manifest-path wasm/host/Cargo.toml --check
-          (
-            . deps/install/wasi/env.sh
-            export CARGO_TARGET_DIR=target/wasm
-            cargo clippy --locked --target wasm32-wasip1 -p simulation -p cells -p maps --no-default-features --lib -- -D warnings
-            cargo clippy --locked --target wasm32-wasip1 --manifest-path crates/slidesim-wasm/Cargo.toml --release -- -D warnings
-          )
-          CARGO_TARGET_DIR=target/wasm/host cargo clippy --manifest-path wasm/host/Cargo.toml --all-targets --locked -- -D warnings
-      - name: Host tests
-        # slidesim.wasm in wasmtime against the native build.
+      - name: Delete superseded caches
         env:
-          HWLOC_COMPONENTS: -gl
-        run: CARGO_TARGET_DIR=target/wasm/host cargo test --manifest-path wasm/host/Cargo.toml --locked
-      - name: Save the target directories
-        # After the last step which compiles (the build, Clippy and the host tests all write into
-        # target), whether or not the JavaScript glue passes; by main only, on a new key.
-        if: github.ref == 'refs/heads/main' && steps.target-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: target
-          key: ${{ steps.deps-key.outputs.target }}
-      - name: JavaScript glue
-        # slidesim.mjs and its declarations: the type check of slidesim.d.ts and the Node tests
-        # (the lobule study, bitwise against the wasmtime host, and the kernel pool).
-        env:
-          HWLOC_COMPONENTS: -gl
+          GH_TOKEN: ${{ github.token }}
         run: |
-          npm ci --prefix wasm/js
-          npm run typecheck --prefix wasm/js
-          npm test --prefix wasm/js
-      - name: Live page
-        # The lobule demo, the viewer in live mode, bundled with this browser build
-        # (scripts/wasm/bundle.sh) and run in headless Chromium (Playwright): on the kernel pool
-        # and on one thread, bitwise as Node. The job viewer skips it: it has no browser build.
-        # SLIDESIM_VIEWER_NO_RUNS: none of the stores of the native slidesim, which the global
-        # setup of the viewer's tests writes when target/release/slidesim is there (it is, from
-        # the build above) and which these tests do not read.
-        env:
-          SLIDESIM_VIEWER_NO_RUNS: 1
-        run: |
-          npm ci --prefix viewer
-          (cd viewer && npx playwright install --with-deps chromium)
-          (cd viewer && npx playwright test e2e/live.spec.ts)
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&per_page=100" \
+            --jq '.actions_caches[]' |
+            jq -rs 'map(select(.key | test("^(deps-|target-|v0-rust-)")))
+                    | group_by(.key | gsub("[0-9a-f]{8,}"; "#"))
+                    | map(sort_by(.created_at) | .[:-1][]) | .[] | "\(.id) \(.key)"' |
+            while read -r id key; do
+              echo "deleting $key"
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" ||
+                echo "::warning::could not delete the cache $key"
+            done

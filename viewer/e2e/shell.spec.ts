@@ -13,6 +13,7 @@ import {
   GRID,
   writeFixtureResult,
 } from '../scripts/fixture-result'
+import { colormaps, sampleColormap } from '../src/gpu/colormap'
 import { View } from '../src/gpu/view'
 import { formatQuantity, formatTime, timeUnit } from '../src/ui/format'
 import { bounds, cellIndexOfTriangles } from '../src/gpu/geometry'
@@ -33,6 +34,17 @@ const TIMES = [0, 60, 120, 180, 240]
 const UNIT = timeUnit(TIMES)
 /** A second cell value of the grid's store: four variables in all. */
 const ATP = 'atp'
+/** The width of the grid, um. */
+const GRID_WIDTH = (GRID.cols - 1) * GRID.spacing
+/** S of the decades store at `x`: from 1 at the grid's left edge to 1000 at its right, linear. */
+const decadesS = (x: number) => 1 + (999 * (x - GRID.x0)) / GRID_WIDTH
+/** S of the rising store at `x`: 0 on the left half of the grid, then up to 1000 at its right. */
+const risingS = (x: number) =>
+  Math.max(0, (1000 * (x - GRID.x0 - GRID_WIDTH / 2)) / (GRID_WIDTH / 2))
+/** S of the flat store at `x`: from 1 at the grid's left edge to 1 + 5e-7 at its right. */
+const flatS = (x: number) => 1 + (5e-7 * (x - GRID.x0)) / GRID_WIDTH
+/** S of the tiny store at `x`: `risingS` times 1e-7, up to 1e-4. */
+const tinyS = (x: number) => 1e-7 * risingS(x)
 /** The times of a store of many: its range over all times takes a while. */
 const LONG_TIMES = Array.from({ length: 40 }, (_, k) => 60 * k)
 
@@ -62,9 +74,17 @@ let server: Served
 let delay: (path: string) => number = () => 0
 let gridUrl: string
 let partialUrl: string
+/** S over [1, 1000], `decadesS`. */
+let decadesUrl: string
+/** S over [0, 1000], `risingS`. */
+let risingUrl: string
+/** S over [1, 1 + 5e-7], `flatS`. */
+let flatUrl: string
+/** S over [0, 1e-4], `tinyS`. */
+let tinyUrl: string
 
 test.beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'slidesim-viewer-shell-'))
+  dir = await mkdtemp(join(tmpdir(), 'voxstrata-viewer-shell-'))
   const options = { ...MESH, times: TIMES, field: gridField }
   await writeFixtureResult(join(dir, 'grid'), {
     ...options,
@@ -85,8 +105,25 @@ test.beforeAll(async () => {
     field: gridField,
     written: LONG_TIMES.length,
   })
+  for (const [name, S] of [
+    ['decades', decadesS],
+    ['rising', risingS],
+    ['flat', flatS],
+    ['tiny', tinyS],
+  ] as const) {
+    await writeFixtureResult(join(dir, name), {
+      ...MESH,
+      times: [0],
+      written: 1,
+      field: (id, t) => (id === 'S' ? nodal(S) : gridField(id, t)),
+    })
+  }
   gridUrl = `${server.url}grid/result.zarr`
   partialUrl = `${server.url}partial/result.zarr`
+  decadesUrl = `${server.url}decades/result.zarr`
+  risingUrl = `${server.url}rising/result.zarr`
+  flatUrl = `${server.url}flat/result.zarr`
+  tinyUrl = `${server.url}tiny/result.zarr`
 })
 
 test.afterAll(async () => {
@@ -99,7 +136,7 @@ let copies = 0
 
 /**
  * The run of the copy `store` of `partial` goes on to the 4 written times of `partial-next`: the
- * chunks first, the root attributes last (as slidesim run writes them).
+ * chunks first, the root attributes last (as voxstrata run writes them).
  */
 async function growPartial(store: string): Promise<void> {
   const next = join(dir, 'partial-next/result.zarr')
@@ -303,7 +340,7 @@ test.describe('the shell on a synthetic store', () => {
     await expect(loop).toHaveAttribute('aria-pressed', 'false')
     // every frame the canvas shows, in order
     await page.evaluate(() => {
-      const root = document.querySelector('slidesim-viewer')?.shadowRoot
+      const root = document.querySelector('voxstrata-viewer')?.shadowRoot
       const viewer = root?.querySelector('.viewer')
       if (!viewer) throw new Error('no viewer')
       const seen: string[] = []
@@ -326,6 +363,18 @@ test.describe('the shell on a synthetic store', () => {
     await page.getByRole('button', { name: 'Play' }).click()
     await expect(page.getByRole('button', { name: 'Play' })).toBeVisible({ timeout: 10_000 })
     await expect(timeSlider(page)).toHaveValue('4')
+  })
+
+  test('a_store_too_slow_for_the_speed_says_so_over_the_panels', async ({ page }) => {
+    await open(page)
+    // the frames of the later times 1 s on their way: 10 a second cannot be kept
+    delay = (path) => (/\/result\.zarr\/fields\/S\/c\/[1-9]/.test(path) ? 1_000 : 0)
+    await page.getByLabel('Speed').selectOption('10')
+    await page.getByRole('button', { name: 'Play' }).click()
+    const note = page.locator('.play-note[role="status"]')
+    await expect(note).toContainText('The store cannot keep 10/s', { timeout: 10_000 })
+    await page.getByRole('button', { name: 'Pause' }).click()
+    await expect(note).toHaveText('')
   })
 
   test('range_modes', async ({ page }) => {
@@ -505,7 +554,9 @@ test.describe('the shell on a synthetic store', () => {
         w.urlTimes.push(url ? new URL(url, location.href).searchParams.get('time') : null)
         replace(data, unused, url)
       }
-      const viewer = document.querySelector('slidesim-viewer')?.shadowRoot?.querySelector('.viewer')
+      const viewer = document
+        .querySelector('voxstrata-viewer')
+        ?.shadowRoot?.querySelector('.viewer')
       if (!viewer) throw new Error('no viewer')
       new MutationObserver(() => w.frames++).observe(viewer, {
         attributes: true,
@@ -551,7 +602,7 @@ test.describe('the shell on a synthetic store', () => {
     await rename(join(store, 'zarr.json'), join(store, 'zarr.json.away'))
     await page.getByRole('button', { name: 'Refresh' }).click()
     const alert = page.locator('.stage-errors')
-    await expect(alert).toContainText('No result/2 store at')
+    await expect(alert).toContainText('No result/4 store at')
     expect(await page.locator(CANVAS).boundingBox()).toEqual(canvas)
     await rename(join(store, 'zarr.json.away'), join(store, 'zarr.json'))
     await page.getByRole('button', { name: 'Refresh' }).click()
@@ -650,29 +701,63 @@ test.describe('the shell on a synthetic store', () => {
     const viewer = page.locator('.viewer')
     await expect(viewer).toHaveAttribute('data-state', 'error')
     const alert = page.getByRole('alert')
-    await expect(alert).toContainText(`No result/2 store at ${later}`)
+    await expect(alert).toContainText(`No store at ${later}`)
     await expect(page.getByLabel('Result URL')).toHaveValue(later)
     // the same URL again, still missing: opened again, the same message
     let asked = 0
     page.on('request', (request) => {
       if (request.url() === `${later}/zarr.json`) asked++
     })
-    await page.getByRole('button', { name: 'Open' }).click()
+    await page.getByRole('button', { name: 'Open', exact: true }).click()
     await expect.poll(() => asked).toBe(1)
     await expect(viewer).toHaveAttribute('data-state', 'error')
     // the store appears: the same URL opens it
     await cp(join(dir, 'grid'), laterDir, { recursive: true })
-    await page.getByRole('button', { name: 'Open' }).click()
+    await page.getByRole('button', { name: 'Open', exact: true }).click()
     await expect(viewer).toHaveAttribute('data-state', 'ready')
     await firstFrames(page, ['field:S'])
     // another store opens from the form, and goes into the page's URL
     await page.goto(`/?result=${encodeURIComponent(`${server.url}none/result.zarr`)}`)
     await expect(viewer).toHaveAttribute('data-state', 'error')
     await page.getByLabel('Result URL').fill(gridUrl)
-    await page.getByRole('button', { name: 'Open' }).click()
+    await page.getByRole('button', { name: 'Open', exact: true }).click()
     await expect(viewer).toHaveAttribute('data-state', 'ready')
     await firstFrames(page, ['field:S'])
     expect(new URL(page.url()).searchParams.get('result')).toBe(gridUrl)
+  })
+
+  test('a_store_opens_from_a_local_folder', async ({ page }) => {
+    // the browser's folder picker answers with the grid's store: a directory handle over the test
+    // server, as File System Access gives one over the disk
+    await page.addInitScript((base: string) => {
+      const directory = (url: string, name: string): unknown => ({
+        kind: 'directory',
+        name,
+        getDirectoryHandle: (child: string) => Promise.resolve(directory(`${url}${child}/`, child)),
+        async getFileHandle(child: string) {
+          const response = await fetch(`${url}${child}`)
+          if (!response.ok) throw new DOMException(`${child} not found`, 'NotFoundError')
+          const bytes = await response.arrayBuffer()
+          return {
+            kind: 'file',
+            name: child,
+            getFile: () => Promise.resolve(new File([bytes], child)),
+          }
+        },
+      })
+      Object.assign(window, {
+        showDirectoryPicker: () => Promise.resolve(directory(base, 'result.zarr')),
+      })
+    }, `${gridUrl}/`)
+    expectedErrors = [/404/]
+    await page.goto(`/?result=${encodeURIComponent(`${server.url}none/result.zarr`)}`)
+    const viewer = page.locator('.viewer')
+    await expect(viewer).toHaveAttribute('data-state', 'error')
+    await page.getByRole('button', { name: 'Open folder' }).click()
+    await expect(viewer).toHaveAttribute('data-state', 'ready')
+    await firstFrames(page, ['field:S'])
+    // a folder has no URL: the page's stays as it was
+    expect(new URL(page.url()).searchParams.get('result')).toBe(`${server.url}none/result.zarr`)
   })
 
   test('an_unreachable_store_names_cors', async ({ page }) => {
@@ -681,7 +766,7 @@ test.describe('the shell on a synthetic store', () => {
     await page.goto(`/?result=${encodeURIComponent('http://127.0.0.1:9/x/result.zarr')}`)
     await expect(page.locator('.viewer')).toHaveAttribute('data-state', 'error')
     await expect(page.getByRole('alert')).toHaveText(
-      'Cannot read the result/2 store at http://127.0.0.1:9/x/result.zarr: the URL is ' +
+      'Cannot read the store at http://127.0.0.1:9/x/result.zarr: the URL is ' +
         'unreachable, or its server does not let this page read it (CORS).',
     )
   })
@@ -709,7 +794,7 @@ test.describe('the shell on a synthetic store', () => {
     await page.emulateMedia({ colorScheme: 'light' })
     expect(await colours(viewer)).toEqual(['rgb(255, 255, 255)', 'rgb(27, 31, 36)'])
     // the theme attribute wins over the page's scheme
-    await page.locator('slidesim-viewer').evaluate((element) => {
+    await page.locator('voxstrata-viewer').evaluate((element) => {
       element.setAttribute('theme', 'dark')
     })
     expect(await colours(viewer)).toEqual(['rgb(20, 23, 28)', 'rgb(230, 233, 238)'])
@@ -1013,7 +1098,7 @@ test.describe('several variables on a synthetic store', () => {
     await page.getByLabel('Range maximum of S').fill('2.5')
     await page.getByLabel('Range maximum of S').press('Enter')
     await page.getByLabel(`Range of ${ATP}`, { exact: true }).selectOption('time')
-    await page.locator('slidesim-viewer').evaluate((element, url) => {
+    await page.locator('voxstrata-viewer').evaluate((element, url) => {
       element.setAttribute('result', url)
     }, partialUrl)
     await expect(page.locator('.status')).toHaveText('2 of 5 times written')
@@ -1071,7 +1156,7 @@ test.describe('several variables on a synthetic store', () => {
     await page.keyboard.press('ArrowLeft')
     await drawnAll(page, [S, P], 3)
     await page.evaluate(() => {
-      const root = document.querySelector('slidesim-viewer')?.shadowRoot
+      const root = document.querySelector('voxstrata-viewer')?.shadowRoot
       const viewer = root?.querySelector('.viewer')
       if (!viewer) throw new Error('no viewer')
       const seen: string[] = []
@@ -1149,7 +1234,7 @@ test.describe('several variables on a synthetic store', () => {
 async function checkLayout(page: Page, width: number): Promise<void> {
   const overflow = await page.evaluate(() => ({
     page: document.documentElement.scrollWidth,
-    viewer: document.querySelector('slidesim-viewer')?.shadowRoot?.querySelector('.viewer')
+    viewer: document.querySelector('voxstrata-viewer')?.shadowRoot?.querySelector('.viewer')
       ?.scrollWidth,
   }))
   expect(overflow.page).toBeLessThanOrEqual(width)
@@ -1197,6 +1282,26 @@ function tenth(um: [number, number]): [number, number] {
 /** `?pins=` of `points`, as the viewer writes it. */
 function pinsQuery(points: [number, number][]): string {
   return points.map((um) => tenth(um).join(',')).join(';')
+}
+
+/** The values of `S` (of x) at the vertices of the grid. */
+function nodal(S: (x: number) => number): Float64Array {
+  return Float64Array.from({ length: V }, (_, v) => S(MESH.vertices[2 * v] ?? 0))
+}
+
+/** The distance of `um` to the nearest edge of the grid's triangles. */
+function edgeDistance([x, y]: [number, number]): number {
+  let least = Infinity
+  for (let k = 0; k < N; k++) {
+    for (let e = 0; e < 3; e++) {
+      const [ax, ay] = vertex(MESH.triangles[3 * k + e] ?? 0)
+      const [bx, by] = vertex(MESH.triangles[3 * k + ((e + 1) % 3)] ?? 0)
+      const [dx, dy] = [bx - ax, by - ay]
+      const f = Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy), 0), 1)
+      least = Math.min(least, Math.hypot(x - ax - f * dx, y - ay - f * dy))
+    }
+  }
+  return least
 }
 
 /** The value of field `id` at time `t` at the point `um` of the mesh, as the store holds it. */
@@ -1430,7 +1535,7 @@ test.describe('several pinned points on a synthetic store', () => {
     await page.getByRole('button', { name: 'Remove point 2' }).click()
     await expect.poll(() => markers(page)).toEqual(['1', '3'])
     // another store of the same scene: the points keep their numbers and colours
-    await page.locator('slidesim-viewer').evaluate((e, next) => {
+    await page.locator('voxstrata-viewer').evaluate((e, next) => {
       e.setAttribute('result', next)
     }, url)
     await firstFrames(page, [S])
@@ -1490,7 +1595,7 @@ test.describe('several pinned points on a synthetic store', () => {
 
   test('the_host_sets_points_without_a_pins_event', async ({ page }) => {
     await open(page)
-    const element = page.locator('slidesim-viewer')
+    const element = page.locator('voxstrata-viewer')
     await element.evaluate((e) => {
       const events: string[] = []
       e.addEventListener('pins', (event) => events.push((event as CustomEvent<[string]>).detail[0]))
@@ -1620,6 +1725,168 @@ test.describe('pinned points by touch', () => {
   })
 })
 
+test.describe('a log colour scale', () => {
+  test.use({ viewport: { width: 1280, height: 800 } })
+
+  /** The canvas's pixel at the point nearest `um` not within 4 um of an edge, and its centre. */
+  async function pixelAt(
+    page: Page,
+    um: [number, number],
+  ): Promise<{ colour: [number, number, number]; um: [number, number] }> {
+    const png = await shot(page)
+    const box = await page.locator(CANVAS).boundingBox()
+    if (!box) throw new Error('no canvas')
+    const view = new View()
+    view.setSize({ width: box.width, height: box.height, dpr: 1 })
+    view.setBounds(bounds(MESH.vertices))
+    // up the column of `um` to the first place 4 um from every edge drawn
+    const [x0, y0] = view.toPx(um)
+    for (let dy = 0; dy < 40; dy++) {
+      for (const y of [y0 + dy, y0 - dy]) {
+        const [px, py] = [Math.floor(x0), Math.floor(y)]
+        const centre = view.toUm([px + 0.5, py + 0.5])
+        if (edgeDistance(centre) < 4) continue
+        const i = 4 * (py * png.width + px)
+        return {
+          colour: [png.data[i] ?? 0, png.data[i + 1] ?? 0, png.data[i + 2] ?? 0],
+          um: centre,
+        }
+      }
+    }
+    throw new Error('no pixel off the edges')
+  }
+  /** The P1 value of S of `S` at `um`, as the mesh draws it. */
+  function sAt(S: (x: number) => number, um: [number, number]): number {
+    const hit = new MeshLocator({ vertices: MESH.vertices, cells: MESH.triangles }).find(...um)
+    if (!hit) throw new Error('off the mesh')
+    return interpolate(hit, nodal(S))
+  }
+  const worst = (a: readonly number[], b: readonly number[]) =>
+    Math.max(...a.map((v, c) => Math.abs(v - (b[c] ?? 0))))
+  const logBox = (page: Page) =>
+    page.locator('.legend').first().getByRole('checkbox', { name: 'Log scale of S' })
+
+  test('the_log_switch_colours_decades_evenly', async ({ page }) => {
+    const viewer = await open(page, decadesUrl)
+    await expect(viewer).toHaveAttribute('data-drawn-range', '1,1000')
+    await expect(viewer).toHaveAttribute('data-drawn-scale', 'linear')
+    // S is 31.6 here: in log over [1, 1000] half way, the colormap's middle
+    const x = GRID.x0 + (GRID_WIDTH * 30.6) / 999
+    const linear = await pixelAt(page, [x, GRID.y0 + 200])
+    const v = sAt(decadesS, linear.um)
+    expect(Math.abs(v - 31.6)).toBeLessThan(1)
+    expect(
+      worst(linear.colour, sampleColormap(colormaps.viridis, (v - 1) / 999)),
+    ).toBeLessThanOrEqual(2)
+    await logBox(page).check()
+    await expect(viewer).toHaveAttribute('data-drawn-scale', 'log')
+    await expect(viewer).toHaveAttribute('data-busy', 'false')
+    await expect(viewer).toHaveAttribute('data-drawn-range', '1,1000')
+    const log = await pixelAt(page, [x, GRID.y0 + 200])
+    expect(worst(log.colour, sampleColormap(colormaps.viridis, 0.5))).toBeLessThanOrEqual(2)
+    expect(
+      worst(log.colour, sampleColormap(colormaps.viridis, Math.log(v) / Math.log(1000))),
+    ).toBeLessThanOrEqual(2)
+    // the legend says so, its ticks the ends and the decades between them
+    const legend = page.locator('.legend').first()
+    await expect(legend.locator('.note')).toHaveText('Range of the one time, log')
+    expect(
+      await legend
+        .locator('.ticks > span')
+        .evaluateAll((spans) => spans.map((s) => Number(s.getAttribute('data-value')))),
+    ).toEqual([1, 10, 100, 1000])
+    // off again: linear
+    await logBox(page).uncheck()
+    await expect(viewer).toHaveAttribute('data-drawn-scale', 'linear')
+    await expect(viewer).toHaveAttribute('data-busy', 'false')
+    expect(
+      worst((await pixelAt(page, [x, GRID.y0 + 200])).colour, linear.colour),
+    ).toBeLessThanOrEqual(1)
+  })
+
+  test('log_on_a_range_from_0_starts_by_the_rule_of_its_mode', async ({ page }) => {
+    // S is 0 on the left half of the grid and rises to 1000 on the right: its range is [0, 1000].
+    // Over all times (the one time here) log starts six decades below the top, whatever was shown
+    // before; over this time at its least value above 0. The values below the low end take the
+    // first colour (P1 between a vertex of 0 and one above: the part below the low end), never
+    // NaN's.
+    const viewer = await open(page, risingUrl)
+    const legend = page.locator('.legend').first()
+    await expect(viewer).toHaveAttribute('data-drawn-range', '0,1000')
+    await logBox(page).check()
+    await expect(viewer).toHaveAttribute('data-drawn-scale', 'log')
+    await expect(viewer).toHaveAttribute('data-busy', 'false')
+    const drawnRange = async () =>
+      ((await viewer.getAttribute('data-drawn-range')) ?? '').split(',').map(Number)
+    async function coloursFrom(lo: number) {
+      const place = (v: number) => (v > lo ? Math.log(v / lo) / Math.log(1000 / lo) : 0)
+      for (const x of [50, 250, 380, 450, 600, 700]) {
+        const { colour, um } = await pixelAt(page, [GRID.x0 + x, GRID.y0 + 200])
+        const expected = sampleColormap(colormaps.viridis, place(sAt(risingS, um)))
+        expect(worst(colour, expected), `at x = ${String(x)}`).toBeLessThanOrEqual(2)
+      }
+    }
+    expect(await drawnRange()).toEqual([1e-3, 1000])
+    await expect(legend.locator('.note')).toHaveText('Range of the one time, log over 6 decades')
+    await coloursFrom(1e-3)
+
+    await page.getByLabel('Range of S', { exact: true }).selectOption('time')
+    const lo = Math.min(...nodal(risingS).filter((v) => v > 0))
+    await expect(viewer).toHaveAttribute('data-drawn-range', `${String(lo)},1000`)
+    await expect(viewer).toHaveAttribute('data-busy', 'false')
+    await expect(legend.locator('.note')).toHaveText(
+      'Range of this time, log from the least value above 0',
+    )
+    await coloursFrom(lo)
+  })
+
+  test('the_labels_of_a_log_scale_keep_apart', async ({ page }) => {
+    // over [1e-10, 1e-4] (six decades below 1e-4): long labels at the ends, the decades between
+    // thinned so that every label keeps 12 px from the next (TICK_GAP), measured in their font
+    const viewer = await open(page, tinyUrl)
+    await logBox(page).check()
+    await expect(viewer).toHaveAttribute('data-drawn-scale', 'log')
+    const legend = page.locator('.legend').first()
+    await expect(legend.locator('.tick-lo')).toHaveText('1.00e\u221210 mM')
+    const boxes = await legend
+      .locator('.log-ticks > span')
+      .evaluateAll((spans) => spans.map((s) => s.getBoundingClientRect()))
+    expect(boxes.length).toBeGreaterThan(2)
+    boxes.sort((a, b) => a.left - b.left)
+    for (const [k, box] of boxes.entries()) {
+      if (k > 0) expect(box.left - (boxes[k - 1]?.right ?? 0)).toBeGreaterThanOrEqual(11.5)
+    }
+  })
+
+  test('a_nearly_flat_range_in_log_is_coloured_as_in_linear', async ({ page }) => {
+    // S spans [1, 1 + 5e-7]: the f32 log of so near 1 is noise, and log and linear differ by less
+    // than 1e-7 there; log asked for draws the linear places, smooth, and the status and the
+    // legend say linear (range.ts `logRatio`: one rule for the legend, the status and the shaders)
+    const viewer = await open(page, flatUrl)
+    await expect(viewer).toHaveAttribute('data-drawn-scale', 'linear')
+    const [lo = NaN, hi = NaN] = ((await viewer.getAttribute('data-drawn-range')) ?? '')
+      .split(',')
+      .map(Number)
+    expect(hi / lo).toBeLessThan(1.000001)
+    const xs = [0.15, 0.3, 0.45, 0.6, 0.85].map((f) => GRID.x0 + f * GRID_WIDTH)
+    const linear = []
+    for (const x of xs) linear.push(await pixelAt(page, [x, GRID.y0 + 200]))
+    await logBox(page).check()
+    await expect(page.getByText('linear: the range is too narrow for log')).toBeVisible()
+    await expect(viewer).toHaveAttribute('data-drawn-scale', 'linear')
+    await expect(viewer).toHaveAttribute('data-busy', 'false')
+    for (const [k, x] of xs.entries()) {
+      const { colour, um } = await pixelAt(page, [x, GRID.y0 + 200])
+      const place = (sAt(flatS, um) - lo) / (hi - lo)
+      expect(
+        worst(colour, sampleColormap(colormaps.viridis, place)),
+        `at x = ${String(x)}`,
+      ).toBeLessThanOrEqual(2)
+      expect(worst(colour, linear[k]?.colour ?? [])).toBeLessThanOrEqual(1)
+    }
+  })
+})
+
 test.describe('the shell at 390 px', () => {
   test.use({ viewport: { width: 390, height: 844 } })
 
@@ -1687,7 +1954,7 @@ test.describe('the shell at 1280 px', () => {
     await open(page)
     // embedded 400 px wide in the wide page: the narrow layout, its canvas 72 % of the element's
     // width tall (not of the page's: 60 % of its height, 480 px)
-    await page.locator('slidesim-viewer').evaluate((e: HTMLElement) => {
+    await page.locator('voxstrata-viewer').evaluate((e: HTMLElement) => {
       e.style.width = '400px'
       e.style.height = 'auto'
     })
@@ -1796,9 +2063,9 @@ for (const size of SIZES) {
   }
 }
 
-test.describe('the shell on a store of slidesim run', () => {
+test.describe('the shell on a store of voxstrata run', () => {
   const run = process.env[LOBULE_RUN_ENV]
-  test.skip(run === undefined, 'needs target/release/slidesim (scripts/check.sh)')
+  test.skip(run === undefined, 'needs target/release/voxstrata (scripts/check.sh)')
 
   let lobule: Served | undefined
   let store: string

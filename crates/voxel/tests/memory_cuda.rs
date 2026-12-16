@@ -6,8 +6,8 @@
 //! bounds (a card with room takes the table, `voxel::cuda::memory::table_fits`).
 //!
 //! The test is heavy (set 1000 trees at 100 um takes some 13 GB of a card) and runs on hu-gpu,
-//! on the study named by `SLIDESIM_STUDY`, ignored but for `--run-ignored`; without a CUDA device
-//! it prints `SKIP: no CUDA device` and passes, and fails where `SLIDESIM_REQUIRE_CUDA=1`
+//! on the study named by `VOXSTRATA_STUDY`, ignored but for `--run-ignored`; without a CUDA device
+//! it prints `SKIP: no CUDA device` and passes, and fails where `VOXSTRATA_REQUIRE_CUDA=1`
 //! ([`voxel::testing::cuda_or_skip`]).
 
 use std::time::Instant;
@@ -15,17 +15,16 @@ use std::time::Instant;
 use contracts::{FieldSpec, MeshSource, Precision, Scene, Study, VoxelOptions, VoxelWellLinks};
 use vessels::VesselTrees;
 use voxel::cuda::memory::{
-    BYTES_PER_VOXEL_MAX, PhaseNeed, ensure_run_fits, run_need, solve_bytes, table_fits,
+    BYTES_PER_VOXEL_MAX, FieldNeed, GRANULE, PhaseNeed, ensure_run_fits, run_need, solve_bytes,
+    table_fits,
 };
 use voxel::testing::{self, WellLinks, cuda_or_skip};
-use voxel::transport::{DeviceFlows, PlanSizes, Transport};
+use voxel::transport::batch::Lanes;
+use voxel::transport::{DeviceFlows, PlanSizes, Transport, diffusing_of};
 use voxel::{CudaDevice, PerfusionProblem, VoxelError};
 
 /// The steps of the sweep's phase.
 const STEPS: u32 = 20;
-
-/// The perfusion's relative tolerance, the run's.
-const PERFUSION_RTOL: f64 = 1e-10;
 
 /// The most host threads of the assembly and the build.
 const THREADS: usize = 32;
@@ -93,11 +92,11 @@ struct Case {
 }
 
 impl Case {
-    /// The study of `SLIDESIM_STUDY` (its scene's voxels at `SLIDESIM_STUDY_UM` um where given),
+    /// The study of `VOXSTRATA_STUDY` (its scene's voxels at `VOXSTRATA_STUDY_UM` um where given),
     /// or `None` after printing `SKIP` where the variable is not set.
     fn from_env() -> Option<Case> {
-        let Ok(path) = std::env::var("SLIDESIM_STUDY") else {
-            eprintln!("SKIP: SLIDESIM_STUDY is not set");
+        let Ok(path) = std::env::var("VOXSTRATA_STUDY") else {
+            eprintln!("SKIP: VOXSTRATA_STUDY is not set");
             return None;
         };
         let study = Study::load(&path).unwrap();
@@ -105,8 +104,8 @@ impl Case {
         let MeshSource::Voxels(mut spec) = scene.mesh else {
             panic!("{path}: not a voxels scene");
         };
-        if let Ok(um) = std::env::var("SLIDESIM_STUDY_UM") {
-            spec.voxel_um = um.parse().expect("SLIDESIM_STUDY_UM: a voxel size in um");
+        if let Ok(um) = std::env::var("VOXSTRATA_STUDY_UM") {
+            spec.voxel_um = um.parse().expect("VOXSTRATA_STUDY_UM: a voxel size in um");
         }
         let raw = VesselTrees::load(&spec.path).unwrap();
         let threads = (std::thread::available_parallelism()).map_or(1, |n| n.get().min(THREADS));
@@ -157,7 +156,7 @@ impl Case {
                         problem,
                         device,
                         single,
-                        PERFUSION_RTOL,
+                        contracts::PERFUSION_RTOL,
                         solve_links,
                     )
                 })
@@ -177,7 +176,8 @@ impl Case {
                     "the flows' well links as asked"
                 );
                 let (field, options) = (&self.field, &self.options);
-                Transport::on_device(&flows, problem, field, options, self.dt, single)
+                let lanes = Lanes::of(problem, &[field], options, self.dt)?;
+                Transport::on_device(&flows, problem, lanes, single)
             },
         )?;
         let graph = build.graph;
@@ -198,11 +198,11 @@ impl Case {
             "output",
             |_| graph,
             || {
-                transport.amounts()?;
-                transport.boundary()?;
-                let levels = pool.install(|| transport.field_levels(0)?.wait())?;
+                transport.amounts(0)?;
+                transport.boundary(0)?;
+                let levels = pool.install(|| transport.field_levels(0, 0)?.wait())?;
                 assert!(!levels.is_empty(), "the field's levels read");
-                transport.nodes()?;
+                transport.nodes(0)?;
                 Ok(())
             },
         )?;
@@ -229,9 +229,9 @@ impl Case {
 }
 
 #[test]
-#[ignore = "heavy: hu-gpu, SLIDESIM_STUDY"]
+#[ignore = "heavy: hu-gpu, VOXSTRATA_STUDY"]
 fn the_device_memory_of_each_phase_stays_within_64_bytes_per_voxel() {
-    // The study SLIDESIM_STUDY (its voxels at SLIDESIM_STUDY_UM um where given) in single
+    // The study VOXSTRATA_STUDY (its voxels at VOXSTRATA_STUDY_UM um where given) in single
     // precision on one card with the well links found as a run finds them on a card without room
     // for their compact table, walking the bins, the way BYTES_PER_VOXEL_MAX bounds: a card of
     // BYTES_PER_VOXEL_MAX bytes per voxel holds the run so and its solve and its flows walk the
@@ -250,10 +250,14 @@ fn the_device_memory_of_each_phase_stays_within_64_bytes_per_voxel() {
     let before = device.live_bytes();
     let sizes = PlanSizes::of(&case.problem);
     let single = Precision::Single;
+    let diffusing = diffusing_of(&case.field, case.problem.grid.voxel_um, sizes.dims, case.dt);
     let blood = PhaseNeed {
         sizes,
         solve: solve_bytes(&case.problem, false, single).unwrap(),
-        fields: &["field"],
+        fields: &[FieldNeed {
+            id: "field",
+            diffusing,
+        }],
     };
     let way = |card: u64| ensure_run_fits(&blood, None, None, None, single, card, card);
     let budget = BYTES_PER_VOXEL_MAX * voxels;
@@ -325,10 +329,13 @@ fn the_device_memory_of_each_phase_stays_within_64_bytes_per_voxel() {
     );
     for phase in &gated {
         let per_voxel = |bytes: u64| bytes as f64 / voxels as f64;
+        // Three steps of the free memory below the limit (a GRANULE each, by which the free
+        // memory the phases are measured by moves): a driver's page more, or a few more nodes of
+        // the graph, fails no run.
         assert!(
-            phase.bytes() <= BYTES_PER_VOXEL_MAX * voxels,
+            phase.bytes() + 3 * GRANULE <= BYTES_PER_VOXEL_MAX * voxels,
             "{}, {bounded:?}, {}: {:.2} bytes per voxel (the engine's {:.2}, the graph's {:.2}), \
-             above {BYTES_PER_VOXEL_MAX}",
+             less than three steps of the free memory below {BYTES_PER_VOXEL_MAX}",
             case.name,
             phase.name,
             per_voxel(phase.bytes()),

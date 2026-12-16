@@ -1,4 +1,4 @@
-// The page of the 3D renderer's end-to-end tests: the mesh of a result/2 store drawn by the 3D
+// The page of the 3D renderer's end-to-end tests: the mesh of a result/4 store drawn by the 3D
 // renderer, and its 2D slice by the 2D renderer on a second canvas (the reference of the cut
 // face), driven by the tests through `window.harness`. The tests send the values themselves.
 import type { ColormapName } from '../../src/gpu/colormap'
@@ -20,12 +20,13 @@ export interface Harness3d {
   open(url: string): Promise<Box3>
   /** Sets the camera, then draws. */
   look(orbit: Orbit): Promise<void>
-  /** The values (NaN: missing), the colormap and its range, then draws. */
+  /** The values (NaN: missing), the colormap and its range, linear or `log`, then draws. */
   values(
     kind: ValueKind,
     values: number[],
     colormap: ColormapName,
     range: [number, number],
+    log?: boolean,
   ): Promise<void>
   /** The clip plane and its state, then draws; the planes the renderer told `sliced` of. */
   clip(plane: SlicePlane, clip: Clip): Promise<number>
@@ -196,10 +197,10 @@ window.harness3d = {
     renderer.setOrbit(orbit)
     await renderer.draw()
   },
-  async values(kind, values, colormap, range) {
+  async values(kind, values, colormap, range, log = false) {
     const { renderer } = ready()
     renderer.setValues(kind, Float64Array.from(values))
-    renderer.setColormap(colormap, range)
+    renderer.setColormap(colormap, range, log)
     await renderer.draw()
   },
   async clip(plane, clip) {
@@ -305,7 +306,7 @@ window.harness3d = {
     reference.setSlice(plane)
     reference.view.fit()
     reference.setValues(kind, Float64Array.from(values))
-    reference.setColormap(colormap, range)
+    reference.setColormap(colormap, range, false)
     await reference.draw()
   },
   toPx2d(points, axis) {

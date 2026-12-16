@@ -8,6 +8,28 @@ import {
   VESSEL_OPACITY,
   vesselView,
 } from '../src/ui/vessels'
+import { usePanelSettings } from '../src/ui/panel-view'
+
+/** The vessels of the panels of `keys`, as the shell binds them. */
+function panelVessels(
+  given: () => { vstyle: string | undefined; vcolour: string | undefined },
+  keys: () => string[],
+  report: (name: string, text: string) => void,
+  note: (name: string, note: string) => void,
+) {
+  const settings = usePanelSettings({
+    given,
+    keys,
+    report,
+    note,
+    tags: { names: [], shown: [] },
+    vectors: [],
+    // a voxel store, which draws its vessels as lines as well
+    vesselStyles: ['tubes', 'lines', 'off'],
+    edges: false,
+  })
+  return { style: settings.vstyle, colour: settings.vcolour }
+}
 
 const TREES = ['A', 'P', 'V', 'B']
 
@@ -170,5 +192,108 @@ describe('the vessels of the view and the address', () => {
     const { reported, notes } = made({ trees: 'A', vop: 'x' }, [])
     expect(reported).toEqual([])
     expect(Object.values(notes).filter(Boolean)).toEqual([])
+  })
+})
+
+describe("the vessels' style and colour of each panel", () => {
+  test('vstyle_and_vcolour_are_per_panel_in_panel_order', async () => {
+    const keys = ref(['field:ged', 'cells:ged', 'imaging:mri'])
+    const host = ref<{ vstyle: string | undefined; vcolour: string | undefined }>({
+      vstyle: 'tubes;;lines',
+      vcolour: ';tree',
+    })
+    const reported: [string, string][] = []
+    const notes: Record<string, string> = {}
+    const vessels = panelVessels(
+      () => host.value,
+      () => keys.value,
+      (name, text) => reported.push([name, text]),
+      (name, note) => (notes[name] = note),
+    )
+    const styles = () => keys.value.map((key) => vessels.style.of(key))
+    const colours = () => keys.value.map((key) => vessels.colour.of(key))
+    expect(styles()).toEqual(['tubes', 'tubes', 'lines'])
+    expect(colours()).toEqual(['lumen', 'tree', 'lumen'])
+    // the host's values, all taken (empty: the default): nothing reported, nothing said
+    expect(reported).toEqual([])
+    expect([notes.vstyle, notes.vcolour]).toEqual(['', ''])
+    // the user's choice of the second panel: every panel's value written
+    vessels.style.set('cells:ged', 'lines')
+    expect(reported.at(-1)).toEqual(['vstyle', 'tubes;lines;lines'])
+    // the first panel goes: the others' values move up in the address
+    keys.value = ['cells:ged', 'imaging:mri']
+    await nextTick()
+    expect(styles()).toEqual(['lines', 'lines'])
+    expect(colours()).toEqual(['tree', 'lumen'])
+    expect(reported.slice(-2)).toEqual([
+      ['vstyle', 'lines'],
+      ['vcolour', 'tree;lumen'],
+    ])
+    // the host's later values shown, not reported back; but a value the view does not take,
+    // which is said, and the address told what it shows
+    const before = reported.length
+    host.value = { vstyle: 'cones;tubes', vcolour: undefined }
+    await nextTick()
+    expect(styles()).toEqual(['tubes', 'tubes'])
+    expect(colours()).toEqual(['lumen', 'lumen'])
+    expect(reported.slice(before)).toEqual([['vstyle', 'tubes']])
+    expect(notes.vstyle).toBe(
+      "A panel's vessel style cones is none of tubes, lines, off: tubes is shown.",
+    )
+  })
+
+  test('a_panel_keeps_its_values_when_its_variable_is_switched_in_place', async () => {
+    const keys = ref(['field:ged', 'cells:ged'])
+    const host = ref({ vstyle: 'lines;tubes', vcolour: 'tree;lumen' })
+    const reported: [string, string][] = []
+    const vessels = panelVessels(
+      () => host.value,
+      () => keys.value,
+      (name, text) => reported.push([name, text]),
+      () => undefined,
+    )
+    // the first panel's chip switched to mri: the panel keeps its lines by tree
+    keys.value = ['imaging:mri', 'cells:ged']
+    await nextTick()
+    expect(vessels.style.of('imaging:mri')).toBe('lines')
+    expect(vessels.colour.of('imaging:mri')).toBe('tree')
+    expect(reported).toEqual([])
+    // ged, gone, added again: a panel of its own with the defaults, not its old values
+    keys.value = ['imaging:mri', 'cells:ged', 'field:ged']
+    await nextTick()
+    expect(vessels.style.of('field:ged')).toBe('tubes')
+    expect(vessels.colour.of('field:ged')).toBe('lumen')
+    expect(reported.slice(-2)).toEqual([
+      ['vstyle', 'lines;tubes;tubes'],
+      ['vcolour', 'tree;lumen;lumen'],
+    ])
+  })
+
+  test('a_panel_may_draw_no_vessels_at_all', () => {
+    const reported: [string, string][] = []
+    const vessels = panelVessels(
+      () => ({ vstyle: 'off;tubes', vcolour: undefined }),
+      () => ['field:ged', 'cells:ged'],
+      (name, text) => reported.push([name, text]),
+      () => undefined,
+    )
+    expect(vessels.style.of('field:ged')).toBe('off')
+    expect(reported).toEqual([])
+    vessels.style.set('cells:ged', 'off')
+    expect(reported.at(-1)).toEqual(['vstyle', 'off'])
+  })
+
+  test('a_value_chosen_back_to_the_default_is_written_so_a_page_s_own_stays_off', () => {
+    // a page whose element has `vstyle="lines"`: the user's Tubes is written, not left out (a
+    // reload would show the page's lines again)
+    const reported: [string, string][] = []
+    const vessels = panelVessels(
+      () => ({ vstyle: 'lines', vcolour: undefined }),
+      () => ['field:ged'],
+      (name, text) => reported.push([name, text]),
+      () => undefined,
+    )
+    vessels.style.set('field:ged', 'tubes')
+    expect(reported).toEqual([['vstyle', 'tubes']])
   })
 })

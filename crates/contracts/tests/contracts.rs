@@ -1,10 +1,11 @@
 use std::path::{Path, PathBuf};
 
 use contracts::{
-    AxialSpec, Bile, Coefficient, Condition, ContractError, Inflow, MeshSource, MriProtocol, Phase,
-    Polygons, Precision, ResultMeta, Scene, Study, Table, TerminalKind, VesselSize, VesselSpec,
-    VoxelOptions, VoxelSpec, VoxelTerminals, check_fem, check_maps, check_voxels, grid_dims,
-    level_dims, names_voxel_scene, voxel_field,
+    AxialSpec, Bile, Coefficient, Condition, ContractError, Inflow, MeshSource, MesherKind,
+    MesherUsed, MriProtocol, Phase, Polygons, Precision, ResultMeta, Scene, Study, Table,
+    TerminalKind, VesselSize, VesselSpec, VoxelOptions, VoxelSpec, VoxelTerminals, check_fem,
+    check_maps, check_voxels, grid_dims, isotropic_study, level_dims, lobule_voxel_study,
+    runs_on_voxels, voxel_field,
 };
 
 fn data(name: &str) -> PathBuf {
@@ -96,7 +97,7 @@ fn bad_outputs() {
 }
 
 /// `time.outputs` is at least one time, strictly increasing from >= 0 to `time.end` (which keeps
-/// the times of `result/2` strictly increasing and the run ending at the last output): `load`
+/// the times of `result/4` strictly increasing and the run ending at the last output): `load`
 /// refuses every other list, naming `time.outputs`, and the schema what it can express.
 #[test]
 fn outputs_increase_to_the_end() {
@@ -232,13 +233,14 @@ fn schemas_are_current() {
         ("scene-1.schema.json", contracts::schema_scene()),
         ("polygons-1.schema.json", contracts::schema_polygons()),
         ("study-1.schema.json", contracts::schema_study()),
-        ("result-2.schema.json", contracts::schema_result()),
-        ("result-2-run.schema.json", contracts::schema_run()),
+        ("roi-1.schema.json", contracts::schema_roi()),
+        ("result-4.schema.json", contracts::schema_result()),
+        ("result-4-run.schema.json", contracts::schema_run()),
         ("summary.schema.json", contracts::schema_summary()),
-        ("result-3.schema.json", contracts::schema_result3()),
+        ("result-5.schema.json", contracts::schema_result_voxel()),
         ("image-info.schema.json", contracts::schema_image_info()),
         (
-            "voxel-summary-2.schema.json",
+            "voxel-summary-3.schema.json",
             contracts::schema_voxel_summary(),
         ),
     ] {
@@ -251,7 +253,33 @@ fn schemas_are_current() {
     }
 }
 
-/// A `voxel-summary/2` of a run of one field on the CPU in `phases` with the cells `cells` and the
+/// A batch of the blood's advected free fields `fields` of a run's transport, its lanes those
+/// fields, nothing diffusing.
+fn transport_batch(fields: &[&str]) -> contracts::VoxelTransportBatch {
+    contracts::VoxelTransportBatch {
+        fields: fields.iter().map(|&f| f.into()).collect(),
+        phase: contracts::Phase::Blood,
+        coupling: contracts::VoxelCoupling::Free,
+        lanes: fields.len() as u32,
+        tile: fields.len() as u32,
+        diffusion_tile: 0,
+        diffuses: Vec::new(),
+        diffusion_classes: Vec::new(),
+        dt: 0.25,
+        steps: 20,
+        depth: 3,
+        order: contracts::VoxelSweepOrder::TreesApart,
+        well_links: Some(contracts::VoxelWellLinks::Table),
+        passes: None,
+        timings: contracts::VoxelTransportTimings {
+            plan: 0.1,
+            steps: 0.2,
+            output: 0.01,
+        },
+    }
+}
+
+/// A `voxel-summary/3` of a run of one field on the CPU in `phases` with the cells `cells` and the
 /// observation `observation`.
 fn voxel_summary(
     phases: contracts::VoxelPhases,
@@ -275,10 +303,11 @@ fn voxel_summary(
             dims: [100, 100, 20],
         },
         perfusion: contracts::VoxelPerfusionSummary {
-            terminals: VoxelTerminals::Beads,
+            terminals: Some(VoxelTerminals::Beads),
             nodes: 0,
             roots: Vec::new(),
-            beads: Vec::new(),
+            held: Vec::new(),
+            faces: Vec::new(),
             terminal_flows: Vec::new(),
             iterations: 10,
             well_links: None,
@@ -288,39 +317,130 @@ fn voxel_summary(
             bile: None,
             fluid: None,
         },
+        transport_batches: vec![transport_batch(&["ged"])],
         transport: vec![contracts::VoxelTransportSummary {
             field: "ged".into(),
             phase: contracts::Phase::Blood,
-            dt: 0.25,
-            bound_dt: Some(1.0),
-            steps: 20,
-            depth: 3,
-            well_links: Some(contracts::VoxelWellLinks::Table),
+            batch: 0,
+            diffusion: None,
             courant: 0.5,
             residual: 1e-14,
-            timings: contracts::VoxelTransportTimings {
-                plan: 0.1,
-                steps: 0.2,
-                output: 0.01,
-            },
         }],
         cells,
         observation,
         phases,
+        mapping: None,
     }
 }
 
-/// `voxel-summary/2` names the way a run on a CUDA device came by the well links, `table` (their
-/// compact table) or `bins` (the balls' bins walked), for the sweep of each field and for the
-/// blood's and the bile's perfusion solves: a summary with either validates and reads back, its
-/// version exactly `voxel-summary/2`; the ways of `voxel-summary/1`, `stored` and `walked`, are
-/// refused by the schema and by the reader, as is the version `voxel-summary/1`.
+/// `voxel-summary/3` reports the transport per batch: a run of the fields f0, f2 (one diffusion
+/// class, linked to the cells) and f1 (free, nothing diffusing, its sweep cut into parts) holds
+/// two batches, each with its lanes, its tiles, its diffusion set and classes, its step, its
+/// steps, its sweep and its timings, and each field's own entry names its batch, its diffusion
+/// (its class and its method) and its Courant number. The summary validates against the schema
+/// and reads back; the version is exactly `voxel-summary/3`, and a field's entry with the
+/// batch's `dt` (the shape of `voxel-summary/2`) is refused by the schema and by the reader.
 #[test]
-fn a_voxel_summary_2_names_the_way_to_the_well_links() {
-    assert_eq!(contracts::VOXEL_SUMMARY_VERSION, "voxel-summary/2");
+fn a_voxel_summary_3_has_its_batches() {
+    assert_eq!(contracts::VOXEL_SUMMARY_VERSION, "voxel-summary/3");
     let schema = contracts::schema_voxel_summary();
     assert_eq!(
-        schema["properties"]["version"]["const"], "voxel-summary/2",
+        schema["properties"]["version"]["const"], "voxel-summary/3",
+        "{schema}"
+    );
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let phases = contracts::VoxelPhases {
+        setup: 0.5,
+        perfusion: 1.0,
+        bile: 0.0,
+        transport: 2.0,
+        cells: 1.0,
+        observation: 0.0,
+        output: 0.25,
+        total: 4.75,
+    };
+    let mut summary = voxel_summary(phases, None, None);
+    let linked = contracts::VoxelTransportBatch {
+        coupling: contracts::VoxelCoupling::Cells,
+        diffusion_tile: 2,
+        diffuses: vec!["f0".into(), "f2".into()],
+        diffusion_classes: vec![contracts::VoxelDiffusionClass {
+            porosity: 0.15,
+            diffusion: 300.0,
+            fields: vec!["f0".into(), "f2".into()],
+        }],
+        well_links: None,
+        ..transport_batch(&["f0", "f2"])
+    };
+    let free = contracts::VoxelTransportBatch {
+        passes: Some(contracts::VoxelPasses {
+            min: 1,
+            mean: 2.5,
+            max: 4,
+        }),
+        order: contracts::VoxelSweepOrder::Chain,
+        ..transport_batch(&["f1"])
+    };
+    summary.transport_batches = vec![linked, free];
+    let diffusion = contracts::VoxelDiffusionSummary {
+        kappa: 0.088,
+        class: 0,
+        method: contracts::VoxelDiffusionMethod::Cg,
+        preconditioner: contracts::VoxelPreconditioner::Jacobi,
+        iterations_max: 9,
+        iterations_mean: 7.5,
+    };
+    let field = |id: &str, batch: u32, diffusion| contracts::VoxelTransportSummary {
+        field: id.into(),
+        phase: contracts::Phase::Blood,
+        batch,
+        diffusion,
+        courant: 0.5,
+        residual: 1e-14,
+    };
+    summary.transport = vec![
+        field("f0", 0, Some(diffusion)),
+        field("f1", 1, None),
+        field("f2", 0, Some(diffusion)),
+    ];
+    let text = serde_json::to_string_pretty(&summary).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let errors: Vec<String> = validator.iter_errors(&doc).map(|e| e.to_string()).collect();
+    assert!(errors.is_empty(), "{errors:?}\n{doc}");
+    assert_eq!(doc["version"], "voxel-summary/3");
+    assert_eq!(doc["transport_batches"][0]["coupling"], "cells");
+    assert_eq!(doc["transport_batches"][1]["coupling"], "free");
+    assert_eq!(
+        doc["transport_batches"][0]["passes"],
+        serde_json::Value::Null
+    );
+    assert_eq!(doc["transport_batches"][1]["passes"]["max"], 4);
+    assert_eq!(doc["transport"][2]["batch"], 0);
+    assert_eq!(doc["transport"][0]["diffusion"]["method"], "cg");
+    assert_eq!(doc["transport"][0]["diffusion"]["class"], 0);
+    let read: contracts::VoxelSummary = serde_json::from_str(&text).unwrap();
+    assert_eq!(read, summary);
+    // A field's entry of `voxel-summary/2`, with the step its batch now holds.
+    let mut old = doc.clone();
+    old["transport"][0]["dt"] = serde_json::json!(0.25);
+    assert!(!validator.is_valid(&old), "a field's entry with its dt");
+    assert!(serde_json::from_value::<contracts::VoxelSummary>(old).is_err());
+    let mut old = doc;
+    old["version"] = serde_json::json!("voxel-summary/2");
+    assert!(!validator.is_valid(&old), "the version before");
+}
+
+/// `voxel-summary/3` names the way a run on a CUDA device came by the well links, `table` (their
+/// compact table) or `bins` (the balls' bins walked), for the sweep of each batch and for the
+/// blood's and the bile's perfusion solves: a summary with either validates and reads back, its
+/// version exactly `voxel-summary/3`; the ways of `voxel-summary/1`, `stored` and `walked`, are
+/// refused by the schema and by the reader, as are the versions before.
+#[test]
+fn a_voxel_summary_3_names_the_way_to_the_well_links() {
+    assert_eq!(contracts::VOXEL_SUMMARY_VERSION, "voxel-summary/3");
+    let schema = contracts::schema_voxel_summary();
+    assert_eq!(
+        schema["properties"]["version"]["const"], "voxel-summary/3",
         "{schema}"
     );
     let validator = jsonschema::validator_for(&schema).unwrap();
@@ -339,7 +459,7 @@ fn a_voxel_summary_2_names_the_way_to_the_well_links() {
         (contracts::VoxelWellLinks::Bins, "bins"),
     ] {
         let mut summary = voxel_summary(phases, None, None);
-        summary.transport[0].well_links = Some(way);
+        summary.transport_batches[0].well_links = Some(way);
         summary.perfusion.well_links = Some(way);
         summary.perfusion.bile = Some(contracts::VoxelBileSummary {
             iterations: 9,
@@ -353,7 +473,7 @@ fn a_voxel_summary_2_names_the_way_to_the_well_links() {
             terminal_flows: Vec::new(),
         });
         let doc = serde_json::to_value(&summary).unwrap();
-        assert_eq!(doc["transport"][0]["well_links"], name);
+        assert_eq!(doc["transport_batches"][0]["well_links"], name);
         assert_eq!(doc["perfusion"]["well_links"], name);
         assert_eq!(doc["perfusion"]["bile"]["well_links"], name);
         let errors: Vec<String> = validator.iter_errors(&doc).map(|e| e.to_string()).collect();
@@ -367,7 +487,7 @@ fn a_voxel_summary_2_names_the_way_to_the_well_links() {
         for at in ["transport", "perfusion"] {
             let mut doc = doc.clone();
             match at {
-                "transport" => doc["transport"][0]["well_links"] = old.into(),
+                "transport" => doc["transport_batches"][0]["well_links"] = old.into(),
                 _ => doc["perfusion"]["well_links"] = old.into(),
             }
             assert!(!validator.is_valid(&doc), "the way '{old}' of the {at}");
@@ -378,12 +498,14 @@ fn a_voxel_summary_2_names_the_way_to_the_well_links() {
         }
     }
 
-    let mut doc = doc;
-    doc["version"] = "voxel-summary/1".into();
-    assert!(!validator.is_valid(&doc), "the version voxel-summary/1");
+    for version in ["voxel-summary/1", "voxel-summary/2"] {
+        let mut doc = doc.clone();
+        doc["version"] = version.into();
+        assert!(!validator.is_valid(&doc), "the version {version}");
+    }
 }
 
-/// The schema of `voxel-summary/2` has the cells of a run, `null` without them, every key of
+/// The schema of `voxel-summary/3` has the cells of a run, `null` without them, every key of
 /// theirs required, and the wall time of the phase `cells`, required: a summary with cells and
 /// one without validate, one without the phase does not.
 #[test]
@@ -480,18 +602,18 @@ fn the_voxel_summary_schema_has_the_cells() {
     );
 }
 
-/// A `voxel-summary/2` of a run of the SPT model with two links of the blood, S_ext to S (which
+/// A `voxel-summary/3` of a run of the SPT model with two links of the blood, S_ext to S (which
 /// closes the law S_ext + S + P + P_ext) and P_ext to P (which does not), and a link of the bile in
 /// no law: it validates against the schema and reads back as it was written; the version is
-/// `voxel-summary/2`, and a summary of the version before, with the cells' one `field`, is
+/// `voxel-summary/3`, and a summary of `voxel-summary/1`, with the cells' one `field`, is
 /// refused.
 #[test]
-fn a_voxel_summary_2_round_trips_with_its_links() {
-    assert_eq!(contracts::VOXEL_SUMMARY_VERSION, "voxel-summary/2");
+fn a_voxel_summary_3_round_trips_with_its_links() {
+    assert_eq!(contracts::VOXEL_SUMMARY_VERSION, "voxel-summary/3");
     let schema = contracts::schema_voxel_summary();
     assert_eq!(
         schema["properties"]["version"]["const"],
-        serde_json::json!("voxel-summary/2")
+        serde_json::json!("voxel-summary/3")
     );
     let validator = jsonschema::validator_for(&schema).unwrap();
     let phases = contracts::VoxelPhases {
@@ -542,7 +664,7 @@ fn a_voxel_summary_2_round_trips_with_its_links() {
     let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
     let errors: Vec<String> = validator.iter_errors(&doc).map(|e| e.to_string()).collect();
     assert!(errors.is_empty(), "{errors:?}\n{doc}");
-    assert_eq!(doc["version"], "voxel-summary/2");
+    assert_eq!(doc["version"], "voxel-summary/3");
     assert_eq!(
         doc["cells"]["links"][1],
         serde_json::json!({"field": "P", "species": "P_ext", "phase": "blood", "closes": false})
@@ -552,19 +674,19 @@ fn a_voxel_summary_2_round_trips_with_its_links() {
     // The cells of `voxel-summary/1`: one field of the blood and one of the bile, one law.
     let mut old = doc.clone();
     old["version"] = serde_json::json!("voxel-summary/1");
-    assert!(!validator.is_valid(&old), "the version before");
+    assert!(!validator.is_valid(&old), "the version voxel-summary/1");
     let cells = old["cells"].as_object_mut().unwrap();
     cells.remove("links");
     cells.remove("laws");
     cells.insert("field".into(), serde_json::json!("S"));
     cells.insert("species".into(), serde_json::json!("S_ext"));
     cells.insert("law".into(), serde_json::json!(["S_ext", "S"]));
-    old["version"] = serde_json::json!("voxel-summary/2");
-    assert!(!validator.is_valid(&old), "the cells of the version before");
+    old["version"] = serde_json::json!("voxel-summary/3");
+    assert!(!validator.is_valid(&old), "the cells of voxel-summary/1");
     assert!(serde_json::from_value::<contracts::VoxelSummary>(old).is_err());
 }
 
-/// The schema of `voxel-summary/2` has the bile's solve and the fluid balance of a run with the
+/// The schema of `voxel-summary/3` has the bile's solve and the fluid balance of a run with the
 /// bile phase, each `null` without it, every key of theirs required, the phase of each field's
 /// transport and the wall time of the bile's solve, required: a summary with the bile and one
 /// without validate and read back, one without the phase `bile` or a field's `phase` does not.
@@ -649,6 +771,7 @@ fn the_voxel_summary_schema_has_the_bile_and_the_fluid_balance() {
         residual: -6e-10,
         tolerance: 4.2e-9,
     });
+    with_bile.transport_batches[0].phase = contracts::Phase::Bile;
     with_bile.transport[0].phase = contracts::Phase::Bile;
     for summary in [with_bile, voxel_summary(phases, None, None)] {
         let doc = serde_json::to_value(&summary).unwrap();
@@ -678,7 +801,7 @@ fn the_voxel_summary_schema_has_the_bile_and_the_fluid_balance() {
     );
 }
 
-/// The schema of `voxel-summary/2` has the observation of a run, `null` without regions, MRI or
+/// The schema of `voxel-summary/3` has the observation of a run, `null` without regions, MRI or
 /// CT, every key of its required but the MRI's level (`null` without MRI), and the wall time of
 /// the phase `observation`, required: a summary with an observation and one without validate,
 /// one without the phase does not.
@@ -779,13 +902,13 @@ fn the_voxel_summary_schema_has_the_observation() {
     );
 }
 
-/// The root attributes of `result/3` take the level of the MRI volume in `fields/mri`, `null`
+/// The root attributes of `result/5` take the level of the MRI volume in `fields/mri`, `null`
 /// without MRI: the schema validates both; a level without the image `mri`, or above the coarsest
 /// level of the grid, is refused naming the key.
 #[test]
-fn result3_meta_takes_the_mri_level() {
-    let meta = |fields: &[&str], mri_level: Option<u32>| contracts::Result3Meta {
-        contract: contracts::RESULT_3_CONTRACT.into(),
+fn result_voxel_meta_takes_the_mri_level() {
+    let meta = |fields: &[&str], mri_level: Option<u32>| contracts::VoxelResultMeta {
+        contract: contracts::RESULT_VOXEL_CONTRACT.into(),
         grid: contracts::GridMeta {
             min_um: [0.0; 3],
             voxel_um: 400.0,
@@ -794,10 +917,13 @@ fn result3_meta_takes_the_mri_level() {
         times: vec![0.0, 60.0],
         fields: fields.iter().map(|f| f.to_string()).collect(),
         properties: vec!["pressure".into()],
+        tags: Vec::new(),
+        tag_kinds: Vec::new(),
+        domain: false,
         mri_level,
         provenance: None,
     };
-    let schema = contracts::schema_result3();
+    let schema = contracts::schema_result_voxel();
     assert_eq!(
         schema["properties"]["mri_level"]["type"],
         serde_json::json!(["integer", "null"]),
@@ -814,7 +940,7 @@ fn result3_meta_takes_the_mri_level() {
         let doc = serde_json::to_value(&m).unwrap();
         assert!(validator.is_valid(&doc), "{doc}");
         assert_eq!(doc["mri_level"], serde_json::json!(m.mri_level));
-        let read: contracts::Result3Meta = serde_json::from_value(doc).unwrap();
+        let read: contracts::VoxelResultMeta = serde_json::from_value(doc).unwrap();
         assert_eq!(read, m);
     }
     let e = meta(&["ged"], Some(0)).check().unwrap_err().to_string();
@@ -1026,14 +1152,15 @@ fn schemas_match_load() {
 
 /// The files of the example studies whose names `keep` accepts, sorted: every file under
 /// `testdata/studies` at any depth, but those of `m2_real_slide` and `m3_real_slide` (their scenes
-/// are written from slides outside the repository) and the inside of the zarr stores of the maps.
+/// are written from slides outside the repository), of `live` (the live demo's study, which its
+/// readers complete) and the inside of the zarr stores of the maps.
 fn example_files(keep: impl Fn(&str) -> bool) -> Vec<PathBuf> {
     fn walk(dir: &Path, keep: &dyn Fn(&str) -> bool, found: &mut Vec<PathBuf>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             let name = path.file_name().unwrap().to_str().unwrap();
             if path.is_dir() {
-                if !name.ends_with("_real_slide") && !name.ends_with(".zarr") {
+                if !name.ends_with("_real_slide") && !name.ends_with(".zarr") && name != "live" {
                     walk(&path, keep, found);
                 }
             } else if keep(name) {
@@ -1052,7 +1179,7 @@ fn example_files(keep: impl Fn(&str) -> bool) -> Vec<PathBuf> {
 }
 
 /// The studies of `testdata/studies` (`study.json` and `<variant>.study.json` at any depth, run
-/// end to end by the `slidesim` tests; `m2_real_slide` and `m3_real_slide` have a test of their
+/// end to end by the `voxstrata` tests; `m2_real_slide` and `m3_real_slide` have a test of their
 /// own) are valid: by the schemas, and by `Study::load` and `Scene::load`, which resolve the scene
 /// and the mesh.
 #[test]
@@ -1156,6 +1283,24 @@ fn lobule_3d_example_scenes_are_those_measured() {
             serde_json::from_str(&std::fs::read_to_string(dir.join(name)).unwrap()).unwrap();
         assert_eq!(found, expected, "{name}");
     }
+}
+
+/// The live demo's study, `testdata/studies/live/demo.study.json`, is a template: the viewer's live
+/// page and the tests of the browser build give it its end and output times and a scene of their
+/// own (its `scene.json` is not in the repository), and `@voxstrata/wasm` ships it as
+/// `live/demo.study.json`. With an end and output times it is valid by the schema.
+#[test]
+fn live_demo_study_is_valid_once_completed() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/studies/live/demo.study.json");
+    let mut doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert!(doc["time"].get("end").is_none(), "{}", doc["time"]);
+    assert!(doc["time"].get("outputs").is_none(), "{}", doc["time"]);
+    doc["time"]["end"] = serde_json::json!(60.0);
+    doc["time"]["outputs"] = serde_json::json!([0.0, 60.0]);
+    let schema = jsonschema::validator_for(&contracts::schema_study()).unwrap();
+    assert!(schema.is_valid(&doc), "live/demo.study.json");
 }
 
 /// The studies of the end-to-end runs on a real slide (`testdata/studies/m2_real_slide`,
@@ -1526,7 +1671,7 @@ fn cells_split_step_positive() {
 
 #[test]
 fn lobules_scene_loads_with_defaults() {
-    let dir = std::env::temp_dir().join(format!("slidesim-lobules-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("voxstrata-lobules-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("scene.json");
     std::fs::write(
@@ -1844,7 +1989,7 @@ fn result_meta_round_trip() {
 fn result_meta_round_trips_dimension_3() {
     let name = "result-meta-3d.json";
     let meta = result_meta(name).unwrap();
-    assert_eq!(meta.version, "result/2");
+    assert_eq!(meta.version, "result/4");
     assert_eq!(meta.dimension, 3);
     let dims: Vec<(&str, u32)> = meta.tags.iter().map(|t| (t.name.as_str(), t.dim)).collect();
     assert_eq!(
@@ -1854,7 +1999,7 @@ fn result_meta_round_trips_dimension_3() {
     let original: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(data(name)).unwrap()).unwrap();
     assert_eq!(serde_json::to_value(&meta).unwrap(), original);
-    // The 2D fixtures read as result/2 of dimension 2.
+    // The 2D fixtures read as result/4 of dimension 2.
     for name in ["result-meta-minimal.json", "result-meta-raster.json"] {
         assert_eq!(result_meta(name).unwrap().dimension, 2, "{name}");
     }
@@ -1916,13 +2061,13 @@ fn optional_groups_are_named() {
 #[test]
 fn result_1_is_refused() {
     let e = result_meta("result-meta-bad-version.json").unwrap_err();
-    assert_eq!(e, "result/1 is no longer read: rerun with this slidesim");
+    assert_eq!(e, "result/1 is no longer read: rerun with this voxstrata");
     let mut doc = json("result-meta-minimal.json");
-    doc["version"] = serde_json::json!("result/3");
+    doc["version"] = serde_json::json!("result/5");
     let meta: ResultMeta = serde_json::from_value(doc).unwrap();
     assert_eq!(
         meta.check().unwrap_err().to_string(),
-        "unsupported contract version 'result/3', expected 'result/2'"
+        "unsupported contract version 'result/5', expected 'result/4'"
     );
 }
 
@@ -1932,7 +2077,7 @@ fn result_meta_rejects() {
         ("unknown-field", "extra"),
         (
             "version",
-            "result/1 is no longer read: rerun with this slidesim",
+            "result/1 is no longer read: rerun with this voxstrata",
         ),
         ("dimension", "dimension must be 2 or 3, got 4"),
         ("written", "written"),
@@ -1980,7 +2125,7 @@ fn result_schema_rejects_what_it_can_express() {
 
 #[test]
 fn reserved_tag_names_are_refused() {
-    for name in ["depth", "_boundary_", "_regions_", "pde_floating"] {
+    for name in ["depth", "marker", "pde_floating"] {
         assert!(contracts::RESERVED_TAGS.contains(&name), "{name}");
     }
     let read = |name: &str| -> serde_json::Value {
@@ -2000,6 +2145,43 @@ fn reserved_tag_names_are_refused() {
             .to_string();
         assert!(e.contains("area_tag") && e.contains("reserved"), "{e}");
     }
+}
+
+/// A tag names a node of a store (`mesh/tags/<tag>` of `result/4`, a bit of `tags/` of
+/// `result/5`, a total `<field>.inflow.<tag>`): a tag holding `/` is refused where it is given, in
+/// the four tags of a lobules scene and in a polygon, naming the key.
+#[test]
+fn a_tag_holding_a_slash_is_refused_where_it_is_given() {
+    assert!(
+        contracts::check_tag_name("field/cut")
+            .unwrap_err()
+            .contains("'/'")
+    );
+    let read = |name: &str| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(data(name)).unwrap()).unwrap()
+    };
+    for (key, pointer) in [
+        ("outer_tag", "/mesh/outer_tag"),
+        ("area_tag", "/mesh/area_tag"),
+        ("centre.tag", "/mesh/centre/tag"),
+        ("corner.tag", "/mesh/corner/tag"),
+    ] {
+        let mut s = read("scene-lobules.json");
+        *s.pointer_mut(pointer).unwrap() = serde_json::json!("a/b");
+        let e = Scene::from_value(s, &data("scene-lobules.json"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains(key) && e.contains("'a/b'") && e.contains("'/'"),
+            "{e}"
+        );
+    }
+    let mut p = read("polygons-minimal.geojson");
+    p["features"][0]["properties"]["tag"] = serde_json::json!("a/b");
+    let e = Polygons::from_value(p, &data("polygons-minimal.geojson"))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("'a/b'") && e.contains("'/'"), "{e}");
 }
 
 /// `solver.linear_rtol`: 1e-10 by default, a number in (0, 1) otherwise; 0 and 1 are refused,
@@ -2188,6 +2370,119 @@ fn dimension_rules_of_the_sources() {
         "scene-bad-axial-spacing.json",
     ] {
         assert!(!schema_accepts(contracts::schema_scene(), f), "{f}");
+    }
+}
+
+/// `mesh.mesher` of a lobules and a vessels source: absent by default, and then left out again;
+/// `"mmg"` and `"own"` read and written back as given; another value is a parse error which names
+/// it and the two the field takes. The schema has the two values.
+#[test]
+fn scene_mesher_field_round_trips() {
+    let value = json("scene-lobules-3d.json");
+    let scene = Scene::from_value(value.clone(), &data("scene-lobules-3d.json")).unwrap();
+    let MeshSource::Lobules(spec) = &scene.mesh else {
+        panic!("not lobules: {:?}", scene.mesh)
+    };
+    assert_eq!(spec.mesher, None);
+    assert_eq!(serde_json::to_value(&scene).unwrap(), value);
+    for (file, text, kind) in [
+        ("scene-lobules-3d.json", "mmg", MesherKind::Mmg),
+        ("scene-lobules-3d.json", "own", MesherKind::Own),
+        ("scene-vessels.json", "mmg", MesherKind::Mmg),
+        ("scene-vessels.json", "own", MesherKind::Own),
+    ] {
+        let mut value = json(file);
+        value["mesh"]["mesher"] = serde_json::json!(text);
+        let scene = Scene::from_value(value, &data(file)).unwrap();
+        let mesher = match &scene.mesh {
+            MeshSource::Lobules(spec) => spec.mesher,
+            MeshSource::Vessels(spec) => spec.mesher,
+            other => panic!("{file}: {other:?}"),
+        };
+        assert_eq!(mesher, Some(kind), "{file}");
+        let back = serde_json::to_value(&scene.mesh).unwrap();
+        assert_eq!(back["mesher"], serde_json::json!(text), "{file}");
+    }
+    let mut value = json("scene-lobules-3d.json");
+    value["mesh"]["mesher"] = serde_json::json!("gmsh");
+    let e = Scene::from_value(value, &data("scene-lobules-3d.json")).unwrap_err();
+    assert!(matches!(e, ContractError::Parse { .. }), "{e:?}");
+    let e = e.to_string();
+    assert!(
+        e.contains("gmsh") && e.contains("mmg") && e.contains("own"),
+        "{e}"
+    );
+    let schema = contracts::schema_scene();
+    let values: Vec<&str> = (schema["$defs"]["MesherKind"]["oneOf"].as_array())
+        .unwrap()
+        .iter()
+        .map(|v| v["const"].as_str().unwrap())
+        .collect();
+    assert_eq!(values, ["mmg", "own"], "{schema}");
+}
+
+/// A 2D scene is always meshed by voxstrata's own mesher: `mesh.mesher` `"mmg"` there is refused
+/// with a message which names the field, `"own"` is accepted.
+#[test]
+fn mmg_in_a_2d_scene_is_refused() {
+    let mut value = json("scene-lobules.json");
+    assert_eq!(value["dimension"], 2);
+    value["mesh"]["mesher"] = serde_json::json!("mmg");
+    match Scene::from_value(value.clone(), &data("scene-lobules.json")) {
+        Err(ContractError::Invalid(m)) => {
+            assert!(
+                m.contains("mesh.mesher") && m.contains("dimension 2"),
+                "{m}"
+            )
+        }
+        other => panic!("{other:?}"),
+    }
+    value["mesh"]["mesher"] = serde_json::json!("own");
+    let scene = Scene::from_value(value, &data("scene-lobules.json")).unwrap();
+    let MeshSource::Lobules(spec) = &scene.mesh else {
+        panic!("not lobules: {:?}", scene.mesh)
+    };
+    assert_eq!(spec.mesher, Some(MesherKind::Own));
+}
+
+/// The schemas of `summary.json` and of the run information have the mesh of the run: the mesher
+/// which made it, required, one of the four values.
+#[test]
+fn summary_schema_covers_mesh() {
+    for schema in [contracts::schema_summary(), contracts::schema_run()] {
+        assert!(
+            schema["required"]
+                .as_array()
+                .unwrap()
+                .contains(&"mesh".into()),
+            "{schema}"
+        );
+        let mesh = &schema["$defs"]["MeshSummary"];
+        assert_eq!(mesh["required"], serde_json::json!(["mesher"]), "{mesh}");
+        assert_eq!(mesh["additionalProperties"], false, "{mesh}");
+        let values: Vec<&str> = (schema["$defs"]["MesherUsed"]["oneOf"].as_array())
+            .unwrap()
+            .iter()
+            .map(|v| v["const"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            values,
+            [
+                "mmg",
+                "voxstrata-stuffing",
+                "voxstrata-delaunay",
+                "external"
+            ]
+        );
+    }
+    // The name of each value is its JSON.
+    for mesher in [
+        MesherUsed::Mmg,
+        MesherUsed::VoxstrataStuffing,
+        MesherUsed::VoxstrataDelaunay,
+        MesherUsed::External,
+    ] {
+        assert_eq!(serde_json::to_value(mesher).unwrap(), mesher.name());
     }
 }
 
@@ -2390,6 +2685,7 @@ fn vessel_spec() -> VesselSpec {
             bead_um: Some(1633.5),
         },
         clip: false,
+        mesher: None,
     }
 }
 
@@ -2839,9 +3135,19 @@ fn fem_run_refuses_a_voxel_scene_and_voxel_options() {
     study.voxel = Some(VoxelOptions::default());
     let error = check_fem(&study, &scene).unwrap_err().to_string();
     assert!(error.contains("voxel"), "{error}");
-    // The voxel engine refuses them as well: they name no voxel grid there either.
+    // The voxel engine runs a lobules scene only with its voxel edge.
     let error = check_voxels(&study, &scene).unwrap_err().to_string();
-    assert!(error.contains("voxel"), "{error}");
+    assert!(error.contains("voxel.voxel_um"), "{error}");
+    // On a scene of the finite elements it says how to run there: leave voxel out.
+    let scene = Scene::load(data("scene-minimal.json")).unwrap();
+    let error = check_voxels(&study, &scene).unwrap_err().to_string();
+    assert!(
+        error.ends_with(
+            "this scene is gmsh: the study's voxel options name no voxel grid; leave voxel out to \
+             run it on the finite elements"
+        ),
+        "{error}"
+    );
 
     // A voxel scene, with or without the options.
     let (mut study, scene) = voxel_study("vessels_10_ged_beads.study.json");
@@ -3089,11 +3395,8 @@ fn a_perfusion_tag_of_the_other_terminal_mode_is_refused() {
 }
 
 #[test]
-fn a_study_names_a_voxel_scene_by_the_raw_json_alone() {
-    let dir = std::env::temp_dir().join(format!(
-        "contracts-names-voxel-scene-{}",
-        std::process::id()
-    ));
+fn a_study_runs_on_voxels_by_the_raw_json_alone() {
+    let dir = std::env::temp_dir().join(format!("contracts-runs-on-voxels-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("scenes")).unwrap();
     let write = |name: &str, value: serde_json::Value| {
         std::fs::write(dir.join(name), value.to_string()).unwrap();
@@ -3108,21 +3411,572 @@ fn a_study_names_a_voxel_scene_by_the_raw_json_alone() {
         "scenes/mesh.scene.json",
         serde_json::json!({"mesh": {"format": "gmsh"}}),
     );
-    let invalid = serde_json::json!({"voxel": {"curve_dt": 0}, "fields": []});
+    let invalid = serde_json::json!({"fields": []});
     let mut voxel = invalid.clone();
     voxel["scene"] = "scenes/grid.scene.json".into();
-    assert!(names_voxel_scene(&write("voxel.study.json", voxel)));
+    assert!(runs_on_voxels(&write("voxel.study.json", voxel)));
     let mut fem = invalid.clone();
     fem["scene"] = "scenes/mesh.scene.json".into();
-    assert!(!names_voxel_scene(&write("fem.study.json", fem)));
+    assert!(!runs_on_voxels(&write("fem.study.json", fem)));
     let mut missing = invalid.clone();
     missing["scene"] = "scenes/none.scene.json".into();
-    assert!(!names_voxel_scene(&write("missing.study.json", missing)));
-    assert!(!names_voxel_scene(&write("no-scene.study.json", invalid)));
+    assert!(!runs_on_voxels(&write("missing.study.json", missing)));
+    assert!(!runs_on_voxels(&write("no-scene.study.json", invalid)));
     std::fs::write(dir.join("broken.study.json"), "{").unwrap();
-    assert!(!names_voxel_scene(&dir.join("broken.study.json")));
-    assert!(!names_voxel_scene(&dir.join("absent.study.json")));
+    assert!(!runs_on_voxels(&dir.join("broken.study.json")));
+    assert!(!runs_on_voxels(&dir.join("absent.study.json")));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_study_with_a_voxel_section_runs_on_voxels() {
+    let dir = std::env::temp_dir().join(format!("contracts-voxel-section-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |name: &str, value: serde_json::Value| {
+        std::fs::write(dir.join(name), value.to_string()).unwrap();
+        dir.join(name)
+    };
+    write(
+        "lobule.scene.json",
+        serde_json::json!({"mesh": {"format": "lobules"}}),
+    );
+    let fem = serde_json::json!({"scene": "lobule.scene.json", "fields": []});
+    assert!(!runs_on_voxels(&write("fem.study.json", fem.clone())));
+    // Any voxel section, even one that does not load: the voxel engine's loading reports it.
+    for section in [
+        serde_json::json!({"voxel_um": 5.0}),
+        serde_json::json!({}),
+        serde_json::json!({"voxel_um": 0}),
+    ] {
+        let mut voxel = fem.clone();
+        voxel["voxel"] = section.clone();
+        assert!(
+            runs_on_voxels(&write("voxel.study.json", voxel)),
+            "{section}"
+        );
+    }
+    // A voxel section on a study without a scene runs on voxels too, which report the scene.
+    let lone = serde_json::json!({"voxel": {"voxel_um": 5.0}});
+    assert!(runs_on_voxels(&write("lone.study.json", lone)));
+    // `null` is no section.
+    let mut null = fem.clone();
+    null["voxel"] = serde_json::Value::Null;
+    assert!(!runs_on_voxels(&write("null.study.json", null)));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The directory of the lobule studies.
+fn lobules_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/studies/lobules")
+}
+
+/// The lobule study `name` of `testdata/studies/lobules` and its scene, both as loaded.
+fn lobule_study(name: &str) -> (Study, Scene) {
+    let study = Study::load(lobules_dir().join(name)).unwrap();
+    let scene = Scene::load(&study.scene).unwrap();
+    (study, scene)
+}
+
+/// The error of mapping the SPT lobule study at 5 um after `change`.
+fn lobule_mapping_err(change: impl FnOnce(&mut Study)) -> String {
+    let (mut study, scene) = lobule_study("spt_batched.study.json");
+    change(&mut study);
+    lobule_voxel_study(&study, &scene, 5.0, None)
+        .unwrap_err()
+        .to_string()
+}
+
+#[test]
+fn the_spt_lobule_study_maps_with_its_differences_listed() {
+    let (study, scene) = lobule_study("spt_batched.study.json");
+    let mapping = lobule_voxel_study(&study, &scene, 5.0, None).unwrap();
+    let keys: Vec<&str> = (mapping.differences.iter())
+        .map(|d| d.key.as_str())
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "perfusion",
+            "mesh",
+            "cells.solver",
+            "cells.outputs",
+            "solver"
+        ]
+    );
+    let perfusion = &mapping.differences[0];
+    assert!(
+        perfusion.fem.contains("0.0156") && perfusion.fem.contains("0.0175"),
+        "{perfusion:?}"
+    );
+    assert!(perfusion.voxel.contains("0.0175"), "{perfusion:?}");
+    assert!(perfusion.why.contains("11 %"), "{perfusion:?}");
+    let mesh = &mapping.differences[1];
+    assert!(
+        mesh.fem.contains("5 um")
+            && mesh.fem.contains("20 um")
+            && mesh.fem.contains("by voxstrata's own Delaunay refinement")
+            && mesh.fem.contains("1 uniform refinement"),
+        "{mesh:?}"
+    );
+    // A 2D lobule's voxels are a layer one voxel thick: its amounts and flows are per that
+    // layer, not per um as the finite elements' are.
+    assert_eq!(
+        mesh.voxel,
+        "a grid of voxels of 5 um, one voxel thick, each holding its tissue fraction; its \
+         amounts and flows are those of a layer 5 um thick (mM um^3, um^3/s): over 5 they are \
+         the finite elements' per um (mM um^2, um^2/s)"
+    );
+    assert!(
+        mapping.differences[2].fem.contains("batched")
+            && mapping.differences[2].voxel.contains("Rodas3"),
+        "{:?}",
+        mapping.differences[2]
+    );
+    // The FEM computes the model's outputs, the voxel engine does not: listed, and cleared in
+    // the mapped study, so its run does not report them as not run.
+    let outputs = &mapping.differences[3];
+    assert!(outputs.fem.contains("protein"), "{outputs:?}");
+    // The cells' default rtol of 1e-6 is below what single holds: the mapping runs in double, and
+    // says so beside the tolerances, which are the engine's own constants.
+    let solver = &mapping.differences[4];
+    assert!(solver.fem.contains("1e-6"), "{solver:?}");
+    for part in [
+        format!("relative residual of {:e}", contracts::PERFUSION_RTOL),
+        format!("{:e} in double", contracts::DIFFUSION_RTOL_DOUBLE),
+        format!("{:e} in single", contracts::DIFFUSION_RTOL_SINGLE),
+        "voxel.precision double".to_string(),
+    ] {
+        assert!(solver.voxel.contains(&part), "{part}: {solver:?}");
+    }
+    for d in &mapping.differences {
+        assert!(!d.why.is_empty(), "{d:?}");
+    }
+
+    let mapped = &mapping.study;
+    let voxel = mapped.voxel.as_ref().unwrap();
+    assert_eq!(voxel.voxel_um, Some(5.0));
+    assert_eq!(voxel.precision, Precision::Double);
+    let perfusion = mapped.perfusion.as_ref().unwrap();
+    assert_eq!(perfusion.k_along, None);
+    assert_eq!(perfusion.direction, None);
+    assert_eq!(perfusion.k_across, Coefficient::Constant(0.0175));
+    // What only the finite elements read is dropped; the rest is the study's.
+    assert_eq!(mapped.mesh, contracts::MeshOptions::default());
+    assert_eq!(mapped.solver, contracts::SolverOptions::default());
+    assert_eq!(mapped.fields, study.fields);
+    // The cells' solver and outputs are the finite elements': listed, and their defaults in the
+    // mapped study, so its run does not report them again as not run.
+    let mut cells = study.cells.clone().unwrap();
+    cells.outputs.clear();
+    cells.solver = contracts::CellSolverKind::Batched;
+    assert_eq!(mapped.cells, Some(cells));
+    // With cells, the curve times are the ends of the split steps, as the engine's default.
+    assert_eq!(voxel.curve_dt, None);
+    assert_eq!(mapped.time, study.time);
+    // The mapped study is one the voxel engine takes, its zonated parameters included.
+    check_voxels(mapped, &scene).unwrap();
+    // The finite elements run the study as it is, the comparison its isotropic variant.
+    let isotropic = isotropic_study(&study);
+    assert_eq!(isotropic.perfusion.as_ref(), Some(perfusion));
+    assert_eq!(isotropic.mesh, study.mesh);
+    assert_eq!(isotropic.voxel, None);
+    check_fem(&isotropic, &scene).unwrap();
+
+    // Without the model's outputs, four differences.
+    let mut quiet = study.clone();
+    quiet.cells.as_mut().unwrap().outputs.clear();
+    let mapping = lobule_voxel_study(&quiet, &scene, 5.0, None).unwrap();
+    let keys: Vec<&str> = (mapping.differences.iter())
+        .map(|d| d.key.as_str())
+        .collect();
+    assert_eq!(keys, ["perfusion", "mesh", "cells.solver", "solver"]);
+}
+
+#[test]
+fn a_lobule_study_without_cells_maps_its_curve_times_to_its_steps() {
+    // Without cells the voxel engine's totals default to a curve time a second, each a stop of
+    // the transport: a study of 10 s steps would take ten steps of 1 s each. The mapping takes
+    // the study's step instead, as the finite elements' courses have a point a step.
+    let (mut study, scene) = lobule_study("spt_batched.study.json");
+    study.cells = None;
+    study.time.dt = 10.0;
+    let mapping = lobule_voxel_study(&study, &scene, 5.0, None).unwrap();
+    let voxel = mapping.study.voxel.as_ref().unwrap();
+    assert_eq!(voxel.curve_dt, Some(10.0));
+    assert_eq!(mapping.study.curve_dt(), 10.0);
+}
+
+/// The line of the mesh names the volume mesher the finite elements run with: in 3D the one
+/// given over the scene's (`VOXSTRATA_MESHER` of `voxstrata run`), else the scene's; in 2D always
+/// our own Delaunay refinement.
+#[test]
+fn the_mapping_names_the_mesher_the_finite_elements_run() {
+    let (study, mut scene) = lobule_study("spt_batched.study.json");
+    let mesh_line = |scene: &Scene, given: Option<MesherKind>| {
+        let mapping = lobule_voxel_study(&study, scene, 5.0, given).unwrap();
+        (mapping.differences.iter())
+            .find(|d| d.key == "mesh")
+            .unwrap()
+            .fem
+            .clone()
+    };
+    assert_eq!(scene.dimension, 2);
+    for given in [None, Some(MesherKind::Own)] {
+        let line = mesh_line(&scene, given);
+        assert!(
+            line.contains("by voxstrata's own Delaunay refinement"),
+            "{line}"
+        );
+    }
+    scene.dimension = 3;
+    let MeshSource::Lobules(spec) = &mut scene.mesh else {
+        panic!("not a lobules scene")
+    };
+    spec.axial = Some(AxialSpec {
+        height_um: 20.0,
+        spacing_um: 20.0,
+    });
+    for (scene_mesher, given, expected) in [
+        (None, None, "by Mmg"),
+        (
+            Some(MesherKind::Own),
+            None,
+            "by voxstrata's own isosurface stuffing",
+        ),
+        (
+            None,
+            Some(MesherKind::Own),
+            "by voxstrata's own isosurface stuffing",
+        ),
+        (Some(MesherKind::Own), Some(MesherKind::Mmg), "by Mmg"),
+    ] {
+        let MeshSource::Lobules(spec) = &mut scene.mesh else {
+            unreachable!()
+        };
+        spec.mesher = scene_mesher;
+        let line = mesh_line(&scene, given);
+        assert!(
+            line.contains("tetrahedra") && line.contains(expected),
+            "{scene_mesher:?} given {given:?}: {line}"
+        );
+    }
+}
+
+#[test]
+fn the_mapping_runs_in_single_where_the_cells_tolerance_allows_and_says_so() {
+    let (mut study, scene) = lobule_study("spt_batched.study.json");
+    study.cells.as_mut().unwrap().rtol = contracts::SINGLE_CELLS_RTOL_MIN;
+    let mapping = lobule_voxel_study(&study, &scene, 5.0, None).unwrap();
+    let voxel = mapping.study.voxel.as_ref().unwrap();
+    assert_eq!(voxel.precision, Precision::Single);
+    let solver = (mapping.differences.iter())
+        .find(|d| d.key == "solver")
+        .unwrap();
+    assert!(
+        solver.voxel.contains("voxel.precision single"),
+        "{solver:?}"
+    );
+    assert!(solver.fem.contains("double"), "{solver:?}");
+    // Without cells, single too.
+    study.cells = None;
+    let mapping = lobule_voxel_study(&study, &scene, 5.0, None).unwrap();
+    let voxel = mapping.study.voxel.as_ref().unwrap();
+    assert_eq!(voxel.precision, Precision::Single);
+}
+
+#[test]
+fn the_mapping_drops_and_lists_what_only_the_fem_reads() {
+    let (mut study, scene) = lobule_study("spt_batched.study.json");
+    study.result = Some(contracts::ResultOptions {
+        raster: Some(contracts::RasterOptions {
+            um_per_px: 2.0,
+            origin_um: None,
+            levels: 3,
+        }),
+    });
+    let isotropic = isotropic_study(&study);
+    let mapping = lobule_voxel_study(&isotropic, &scene, 10.0, None).unwrap();
+    let keys: Vec<&str> = (mapping.differences.iter())
+        .map(|d| d.key.as_str())
+        .collect();
+    // An isotropic study differs in no perfusion.
+    assert_eq!(
+        keys,
+        [
+            "mesh",
+            "cells.solver",
+            "cells.outputs",
+            "solver",
+            "result.raster"
+        ]
+    );
+    assert!(
+        mapping.differences[4].fem.contains("2 um"),
+        "{:?}",
+        mapping.differences[4]
+    );
+    assert_eq!(mapping.study.result, None);
+    assert_eq!(mapping.study.voxel.as_ref().unwrap().voxel_um, Some(10.0));
+}
+
+#[test]
+fn the_mapping_refuses_what_has_no_voxel_counterpart_naming_its_key() {
+    let table = Coefficient::Table(Table {
+        map: "zonation".into(),
+        points: vec![[0.0, 600.0], [1.0, 800.0]],
+    });
+    type Change = Box<dyn FnOnce(&mut Study)>;
+    let cases: Vec<(&str, Change)> = vec![
+        ("time.adaptive", Box::new(|s| s.time.adaptive = true)),
+        (
+            "cells.areas",
+            Box::new(|s| s.cells.as_mut().unwrap().areas = Some(vec!["tissue".into()])),
+        ),
+        (
+            "field 'S': decay",
+            Box::new(|s| s.fields[0].decay = Coefficient::Constant(0.1)),
+        ),
+        (
+            "field 'P': source",
+            Box::new(|s| s.fields[1].source = Coefficient::Constant(0.1)),
+        ),
+        (
+            "field 'S': diffusion",
+            Box::new(move |s| s.fields[0].diffusion = table),
+        ),
+        (
+            "voxel",
+            Box::new(|s| s.voxel = Some(VoxelOptions::default())),
+        ),
+    ];
+    for (key, change) in cases {
+        let error = lobule_mapping_err(change);
+        assert!(error.contains(key), "{key}: {error}");
+    }
+    let (study, scene) = lobule_study("spt_batched.study.json");
+    for voxel_um in [0.0, -5.0, f64::NAN, f64::INFINITY] {
+        let error = lobule_voxel_study(&study, &scene, voxel_um, None)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("voxel_um"), "{voxel_um}: {error}");
+    }
+    let (voxels, voxels_scene) = voxel_study("vessels_10_ged_beads.study.json");
+    let error = lobule_voxel_study(&voxels, &voxels_scene, 5.0, None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("lobules") && error.contains("voxels"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_lobule_study_with_a_flux_boundary_is_refused_naming_it() {
+    let error = lobule_mapping_err(|s| {
+        s.fields[0].boundaries[0].condition = Condition::Flux { value: 1.0 };
+    });
+    assert!(
+        error.contains("field 'S': boundary 'portal_wall'") && error.contains("flux"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_field_without_a_concentration_at_the_portal_walls_is_refused_naming_it() {
+    // Without a dirichlet at the portal walls the voxel engine would hold the field at 0 there, a
+    // sink, where the finite elements have a wall without diffusive flux: refused, not mapped.
+    let error = lobule_mapping_err(|s| s.fields[1].boundaries.clear());
+    assert!(
+        error.ends_with(
+            "field 'P': no dirichlet on 'portal_wall': the voxel engine holds a field at the \
+             portal walls at the concentration given there, which the blood carries in; \
+             without one it would hold it at 0, a sink where the finite elements have a wall \
+             without diffusive flux"
+        ),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_dirichlet_on_the_central_wall_is_refused() {
+    let error = lobule_mapping_err(|s| {
+        s.fields[1].boundaries.push(contracts::BoundarySpec {
+            tag: "central_wall".into(),
+            condition: Condition::Dirichlet { value: 0.0 },
+        });
+    });
+    assert!(
+        error.ends_with(
+            "field 'P': boundary 'central_wall': the voxel engine takes a concentration where \
+             the blood enters a lobule, at 'portal_wall'"
+        ),
+        "{error}"
+    );
+    // So is a table of `voxel.inflow` there, on a study of the voxel engine.
+    let (study, scene) = lobule_study("spt_batched.study.json");
+    let mut mapped = lobule_voxel_study(&study, &scene, 5.0, None).unwrap().study;
+    mapped.voxel.as_mut().unwrap().inflow = vec![Inflow {
+        tag: "central_wall".into(),
+        field: "S".into(),
+        points: vec![[0.0, 1.0]],
+    }];
+    let error = check_voxels(&mapped, &scene).unwrap_err().to_string();
+    assert!(
+        error.contains("voxel.inflow[0]") && error.contains("at 'portal_wall'"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_portal_pressure_not_above_the_central_is_refused() {
+    for portal in [0.0, -10.0] {
+        let error = lobule_mapping_err(|s| {
+            s.perfusion.as_mut().unwrap().boundaries[0].pressure = portal;
+        });
+        assert!(
+            error.contains("perfusion.boundaries")
+                && error.contains("'portal_wall'")
+                && error.contains("'central_wall'")
+                && error.contains("above"),
+            "{portal}: {error}"
+        );
+    }
+    let error = lobule_mapping_err(|s| {
+        s.perfusion.as_mut().unwrap().boundaries.pop();
+    });
+    assert!(
+        error.contains("perfusion.boundaries") && error.contains("'central_wall'"),
+        "{error}"
+    );
+    let error = lobule_mapping_err(|s| {
+        s.perfusion.as_mut().unwrap().boundaries[1].tag = "field_cut".into();
+    });
+    assert!(error.contains("'field_cut'"), "{error}");
+    let error = lobule_mapping_err(|s| s.perfusion = None);
+    assert!(error.contains("perfusion"), "{error}");
+}
+
+#[test]
+fn a_parameter_table_over_another_map_is_refused() {
+    let error = lobule_mapping_err(|s| {
+        let cells = s.cells.as_mut().unwrap();
+        let Coefficient::Table(table) = &mut cells.parameters[1].value else {
+            panic!("position is a table");
+        };
+        table.map = "necrosis".into();
+    });
+    assert!(
+        error.contains("cells.parameters[1] 'position'")
+            && error.contains("'necrosis'")
+            && error.contains("'zonation'"),
+        "{error}"
+    );
+    let error = lobule_mapping_err(|s| {
+        s.cells.as_mut().unwrap().parameters[0].replace = Some(contracts::Replace {
+            map: "necrosis".into(),
+            above: 0.5,
+            value: Coefficient::Constant(1.0),
+        });
+    });
+    assert!(
+        error.contains("cells.parameters[0] 'pattern'") && error.contains("'necrosis'"),
+        "{error}"
+    );
+    // A replace over the zonation, with a table over it, maps.
+    let (mut study, scene) = lobule_study("spt_batched.study.json");
+    study.cells.as_mut().unwrap().parameters[0].replace = Some(contracts::Replace {
+        map: "zonation".into(),
+        above: 0.5,
+        value: Coefficient::Table(Table {
+            map: "zonation".into(),
+            points: vec![[0.0, 1.0], [1.0, 2.0]],
+        }),
+    });
+    lobule_voxel_study(&study, &scene, 5.0, None).unwrap();
+}
+
+#[test]
+fn a_zonated_parameter_on_a_lobule_scene_is_accepted() {
+    // The SPT study's tables over the zonation (position, protein_ext), and a replace over it,
+    // pass the mapping and the voxel checks unchanged: the voxel engine takes each at the
+    // zonation of the voxel's centre.
+    let (mut study, scene) = lobule_study("spt_batched.study.json");
+    let parameters = &mut study.cells.as_mut().unwrap().parameters;
+    parameters[2].replace = Some(contracts::Replace {
+        map: "zonation".into(),
+        above: 0.5,
+        value: Coefficient::Constant(0.75),
+    });
+    let expected = parameters.clone();
+    assert!(matches!(expected[1].value, Coefficient::Table(_)));
+    let mapped = lobule_voxel_study(&study, &scene, 10.0, None)
+        .unwrap()
+        .study;
+    assert_eq!(mapped.cells.as_ref().unwrap().parameters, expected);
+    check_voxels(&mapped, &scene).unwrap();
+}
+
+#[test]
+fn a_voxels_scene_refuses_voxel_um() {
+    let (mut study, scene) = voxel_study("vessels_10_ged_beads.study.json");
+    check_voxels(&study, &scene).unwrap();
+    study
+        .voxel
+        .get_or_insert_with(VoxelOptions::default)
+        .voxel_um = Some(10.0);
+    let error = check_voxels(&study, &scene).unwrap_err().to_string();
+    assert!(
+        error.ends_with("voxel.voxel_um: a voxels scene sets its voxel edge in mesh.voxel_um"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_lobules_scene_on_voxels_needs_voxel_um() {
+    let (study, scene) = lobule_study("spt_batched.study.json");
+    let mut mapped = lobule_voxel_study(&study, &scene, 5.0, None).unwrap().study;
+    check_voxels(&mapped, &scene).unwrap();
+    mapped.voxel.as_mut().unwrap().voxel_um = None;
+    let error = check_voxels(&mapped, &scene).unwrap_err().to_string();
+    assert!(error.contains("voxel.voxel_um"), "{error}");
+    mapped.voxel = None;
+    let error = check_voxels(&mapped, &scene).unwrap_err().to_string();
+    assert!(error.contains("voxel.voxel_um"), "{error}");
+    // As it loads: a voxel edge is finite and above 0.
+    for bad in ["0", "-1"] {
+        let mut value =
+            serde_json::to_value(lobule_voxel_study(&study, &scene, 5.0, None).unwrap().study)
+                .unwrap();
+        value["voxel"]["voxel_um"] = serde_json::from_str(bad).unwrap();
+        let error = Study::from_value(value, &lobules_dir().join("x.study.json"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("voxel.voxel_um"), "{bad}: {error}");
+    }
+}
+
+#[test]
+fn a_lobules_scene_on_voxels_has_no_bile_and_an_isotropic_tissue() {
+    let (study, scene) = lobule_study("spt_batched.study.json");
+    let mapped = lobule_voxel_study(&study, &scene, 5.0, None).unwrap().study;
+    let mut bile = mapped.clone();
+    bile.bile = Some(
+        serde_json::from_value(serde_json::json!({
+            "fraction": 0.02, "secretion_per_s": 1e-4, "viscosity": 0.001, "k": 1.0,
+            "root_pressure_pa": 0.0
+        }))
+        .unwrap(),
+    );
+    let error = check_voxels(&bile, &scene).unwrap_err().to_string();
+    assert!(
+        error.contains("bile: a lobules scene has no biliary tree"),
+        "{error}"
+    );
+    // `check_voxels` refuses the anisotropic tissue the mapping makes isotropic.
+    let mut anisotropic = mapped.clone();
+    anisotropic.perfusion = study.perfusion.clone();
+    let error = check_voxels(&anisotropic, &scene).unwrap_err().to_string();
+    assert!(error.contains("perfusion.direction"), "{error}");
 }
 
 /// `check_voxels` of the voxel study `name` with its perfusion changed by `change`: the error.
@@ -3173,71 +4027,89 @@ fn check_voxels_refuses_a_perfusion_the_voxel_engine_does_not_run() {
 }
 
 #[test]
-fn a_transport_that_nothing_bounds_writes_its_bound_as_null() {
-    // A field that nothing diffuses has no diffusion bound: `null`, which reads back as `None`,
-    // where an infinite `f64` would be written as `null` and fail to read back as a number.
+fn a_transport_writes_its_diffusion_or_null_where_nothing_diffuses() {
+    // A field that nothing diffuses has no implicit diffusion: `null`, which reads back as
+    // `None`; a diffusing field's diffusion names its class, its method and its preconditioner
+    // in snake case.
     let transport = contracts::VoxelTransportSummary {
         field: "ged".into(),
         phase: contracts::Phase::Blood,
-        dt: 0.25,
-        bound_dt: None,
-        steps: 4,
-        depth: 1,
-        well_links: None,
+        batch: 0,
+        diffusion: None,
         courant: 0.5,
         residual: 0.0,
-        timings: contracts::VoxelTransportTimings {
-            plan: 0.0,
-            steps: 0.0,
-            output: 0.0,
-        },
     };
     let value = serde_json::to_value(&transport).unwrap();
-    assert_eq!(value["bound_dt"], serde_json::Value::Null);
+    assert_eq!(value["diffusion"], serde_json::Value::Null);
     let back: contracts::VoxelTransportSummary = serde_json::from_value(value).unwrap();
     assert_eq!(back, transport);
-    let bounded = contracts::VoxelTransportSummary {
-        bound_dt: Some(10.0),
-        ..transport
-    };
-    let value = serde_json::to_value(&bounded).unwrap();
-    assert_eq!(value["bound_dt"], 10.0);
+    for (preconditioner, named) in [
+        (contracts::VoxelPreconditioner::Jacobi, "jacobi"),
+        (contracts::VoxelPreconditioner::VCycle, "v_cycle"),
+    ] {
+        let diffusing = contracts::VoxelTransportSummary {
+            diffusion: Some(contracts::VoxelDiffusionSummary {
+                kappa: 280.0,
+                class: 1,
+                method: contracts::VoxelDiffusionMethod::Cg,
+                preconditioner,
+                iterations_max: 9,
+                iterations_mean: 7.5,
+            }),
+            ..transport.clone()
+        };
+        let value = serde_json::to_value(&diffusing).unwrap();
+        assert_eq!(value["diffusion"]["preconditioner"], named);
+        assert_eq!(value["diffusion"]["method"], "cg");
+        assert_eq!(value["diffusion"]["class"], 1);
+        assert_eq!(value["diffusion"]["kappa"], 280.0);
+        let back: contracts::VoxelTransportSummary = serde_json::from_value(value).unwrap();
+        assert_eq!(back, diffusing);
+    }
 }
 
 #[test]
-fn a_transport_names_how_its_sweep_came_by_the_well_links() {
+fn a_batch_names_how_its_sweep_came_by_the_well_links() {
     // The well links of a sweep on a CUDA device: `table` or `bins`, `null` on the CPU and
     // without wells; each reads back.
-    let transport = contracts::VoxelTransportSummary {
-        field: "ged".into(),
-        phase: contracts::Phase::Blood,
-        dt: 0.25,
-        bound_dt: Some(1.0),
-        steps: 4,
-        depth: 1,
-        well_links: None,
-        courant: 0.5,
-        residual: 0.0,
-        timings: contracts::VoxelTransportTimings {
-            plan: 0.0,
-            steps: 0.0,
-            output: 0.0,
-        },
-    };
+    let batch = transport_batch(&["ged"]);
     for (links, named) in [
         (None, serde_json::Value::Null),
         (Some(contracts::VoxelWellLinks::Table), "table".into()),
         (Some(contracts::VoxelWellLinks::Bins), "bins".into()),
     ] {
-        let transport = contracts::VoxelTransportSummary {
+        let batch = contracts::VoxelTransportBatch {
             well_links: links,
-            ..transport.clone()
+            ..batch.clone()
         };
-        let value = serde_json::to_value(&transport).unwrap();
+        let value = serde_json::to_value(&batch).unwrap();
         assert_eq!(value["well_links"], named);
-        let back: contracts::VoxelTransportSummary = serde_json::from_value(value).unwrap();
-        assert_eq!(back, transport);
+        let back: contracts::VoxelTransportBatch = serde_json::from_value(value).unwrap();
+        assert_eq!(back, batch);
     }
+}
+
+#[test]
+fn a_batch_names_how_its_sweep_ordered_the_trees() {
+    // The order of the sweep: `trees_apart` or `chain` (the fallback where a link runs against
+    // the trees apart); each reads back, and a batch without it is refused.
+    let batch = transport_batch(&["ged"]);
+    for (order, named) in [
+        (contracts::VoxelSweepOrder::TreesApart, "trees_apart"),
+        (contracts::VoxelSweepOrder::Chain, "chain"),
+    ] {
+        let batch = contracts::VoxelTransportBatch {
+            order,
+            ..batch.clone()
+        };
+        let value = serde_json::to_value(&batch).unwrap();
+        assert_eq!(value["order"], named);
+        let back: contracts::VoxelTransportBatch = serde_json::from_value(value).unwrap();
+        assert_eq!(back, batch);
+    }
+    let mut without = serde_json::to_value(&batch).unwrap();
+    without.as_object_mut().unwrap().remove("order");
+    assert!(serde_json::from_value::<contracts::VoxelTransportBatch>(without).is_err());
 }
 
 /// The beads study of set 10 with a gadoxetate cell section that passes `check_voxel_cells`.
@@ -3547,13 +4419,24 @@ fn voxel_cells_take_no_areas() {
     );
 }
 
+/// `check_voxels` of the beads study of [`voxel_cells_study`] after `change`: the error.
+fn voxel_cells_scene_err(change: impl FnOnce(&mut contracts::CellsSpec)) -> String {
+    let mut study = voxel_cells_study();
+    let (_, scene) = voxel_study("vessels_10_ged_beads.study.json");
+    check_voxels(&study, &scene).unwrap();
+    change(study.cells.as_mut().unwrap());
+    check_voxels(&study, &scene).unwrap_err().to_string()
+}
+
 #[test]
-fn voxel_cell_parameters_are_numbers() {
+fn a_parameter_table_on_a_voxels_scene_is_refused() {
+    // A voxels scene has no map: a table, and a replace over any map, are refused, naming the
+    // parameter.
     let table = Coefficient::Table(Table {
         map: "m".into(),
         points: vec![[0.0, 0.0], [1.0, 1.0]],
     });
-    let error = voxel_cells_err(|c| {
+    let error = voxel_cells_scene_err(|c| {
         c.parameters.push(contracts::CellParameter {
             id: "p".into(),
             value: table.clone(),
@@ -3564,7 +4447,7 @@ fn voxel_cell_parameters_are_numbers() {
         error.contains("cells.parameters[1] 'p': the voxel engine takes a number"),
         "{error}"
     );
-    let error = voxel_cells_err(|c| {
+    let error = voxel_cells_scene_err(|c| {
         c.parameters[0].replace = Some(contracts::Replace {
             map: "m".into(),
             above: 0.5,
@@ -4511,7 +5394,7 @@ fn sample_provenance() -> contracts::Provenance {
         simulation: contracts::SimulationRecord {
             study: input_file("study.json", Some("inputs/study.json")),
             scene: input_file("scene.json", None),
-            vessels: input_file("vessels.h5", None),
+            vessels: Some(input_file("vessels.h5", None)),
             cell_model: None,
         },
         engine: contracts::EngineRecord {
@@ -4538,14 +5421,14 @@ fn sample_provenance() -> contracts::Provenance {
             pieces: trees(10),
             terminals: trees(5),
             roots: trees(1),
-            bead_voxels: 0,
+            held_voxels: 0,
             secreting_voxels: Some(2_500_000),
         },
         settings: serde_json::json!({"threads": 4, "precision": "single"}),
         run: contracts::RunRecord {
             started_utc: "2026-12-09T10:00:00Z".into(),
             ended_utc: None,
-            command: vec!["slidesim".into(), "run".into()],
+            command: vec!["voxstrata".into(), "run".into()],
             threads: 4,
             ranks: 1,
             device_requested: contracts::DeviceChoice::Auto,
@@ -4555,8 +5438,8 @@ fn sample_provenance() -> contracts::Provenance {
         },
         runtimes: Some(contracts::RuntimesRecord {
             phases: BTreeMap::from([("plan".to_string(), 1.5)]),
-            fields: vec![contracts::FieldRuntime {
-                field: "ged".into(),
+            batches: vec![contracts::BatchRuntime {
+                fields: vec!["S".into(), "P".into()],
                 plan_s: 0.5,
                 steps_s: 10.0,
                 output_s: 0.25,
@@ -4586,12 +5469,12 @@ fn sample_provenance() -> contracts::Provenance {
     }
 }
 
-/// The record of a run rides in the root attributes of `result/3`, round trips, validates against
+/// The record of a run rides in the root attributes of `result/5`, round trips, validates against
 /// the schema and is absent from the JSON where the writer keeps none.
 #[test]
-fn a_result3_meta_with_provenance_round_trips() {
-    let mut meta = contracts::Result3Meta {
-        contract: contracts::RESULT_3_CONTRACT.into(),
+fn a_result_voxel_meta_with_provenance_round_trips() {
+    let mut meta = contracts::VoxelResultMeta {
+        contract: contracts::RESULT_VOXEL_CONTRACT.into(),
         grid: contracts::GridMeta {
             min_um: [0.0; 3],
             voxel_um: 20.0,
@@ -4600,12 +5483,15 @@ fn a_result3_meta_with_provenance_round_trips() {
         times: vec![0.0, 60.0],
         fields: vec!["ged".into()],
         properties: vec!["pressure".into()],
+        tags: Vec::new(),
+        tag_kinds: Vec::new(),
+        domain: false,
         mri_level: None,
         provenance: None,
     };
     let json = serde_json::to_value(&meta).unwrap();
     assert!(json.get("provenance").is_none(), "{json}");
-    let validator = jsonschema::validator_for(&contracts::schema_result3()).unwrap();
+    let validator = jsonschema::validator_for(&contracts::schema_result_voxel()).unwrap();
     assert!(validator.is_valid(&json), "{json}");
 
     meta.provenance = Some(sample_provenance());
@@ -4613,8 +5499,193 @@ fn a_result3_meta_with_provenance_round_trips() {
     let json = serde_json::to_value(&meta).unwrap();
     assert!(json["provenance"]["run"]["ended_utc"].is_null(), "{json}");
     assert!(validator.is_valid(&json), "{json}");
-    let back: contracts::Result3Meta = serde_json::from_value(json).unwrap();
+    let back: contracts::VoxelResultMeta = serde_json::from_value(json).unwrap();
     assert_eq!(back, meta);
+}
+
+/// The record of a run on a scene without a vessel set (a lobule) has no vessels input: it round
+/// trips with `vessels` null and validates against the schema.
+#[test]
+fn a_provenance_without_vessels_round_trips() {
+    let mut provenance = sample_provenance();
+    provenance.simulation.vessels = None;
+    let meta = contracts::VoxelResultMeta {
+        contract: contracts::RESULT_VOXEL_CONTRACT.into(),
+        grid: contracts::GridMeta {
+            min_um: [0.0; 3],
+            voxel_um: 20.0,
+            dims: [250, 250, 50],
+        },
+        times: vec![0.0, 60.0],
+        fields: vec!["ged".into()],
+        properties: vec!["pressure".into()],
+        tags: Vec::new(),
+        tag_kinds: Vec::new(),
+        domain: false,
+        mri_level: None,
+        provenance: Some(provenance),
+    };
+    meta.check().unwrap();
+    let json = serde_json::to_value(&meta).unwrap();
+    assert!(
+        json["provenance"]["simulation"]["vessels"].is_null(),
+        "{json}"
+    );
+    let validator = jsonschema::validator_for(&contracts::schema_result_voxel()).unwrap();
+    assert!(validator.is_valid(&json), "{json}");
+    let back: contracts::VoxelResultMeta = serde_json::from_value(json).unwrap();
+    assert_eq!(back, meta);
+}
+
+/// The root attributes of a `result/5` store of a small grid with the tags `tags`.
+fn tagged_voxel_meta(tags: &[&str]) -> contracts::VoxelResultMeta {
+    contracts::VoxelResultMeta {
+        contract: contracts::RESULT_VOXEL_CONTRACT.into(),
+        grid: contracts::GridMeta {
+            min_um: [0.0; 3],
+            voxel_um: 10.0,
+            dims: [128, 64, 8],
+        },
+        times: vec![0.0],
+        fields: vec!["S".into()],
+        properties: vec!["pressure".into()],
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        tag_kinds: (0..tags.len())
+            .map(|k| match k {
+                2 => contracts::TagKind::BoundaryInside,
+                _ => contracts::TagKind::BoundaryOutside,
+            })
+            .collect(),
+        domain: !tags.is_empty(),
+        mri_level: None,
+        provenance: None,
+    }
+}
+
+/// The names of the tags of a store's image `tags/` ride in the root attributes, bit `k` the tag
+/// `tags[k]`: they round trip and validate against the schema, and a store without tags has no
+/// key `tags`.
+#[test]
+fn a_result_voxel_meta_with_tags_round_trips() {
+    let validator = jsonschema::validator_for(&contracts::schema_result_voxel()).unwrap();
+    let plain = tagged_voxel_meta(&[]);
+    plain.check().unwrap();
+    let json = serde_json::to_value(&plain).unwrap();
+    assert!(json.get("tags").is_none(), "{json}");
+    assert!(json.get("tag_kinds").is_none(), "{json}");
+    assert!(validator.is_valid(&json), "{json}");
+    let back: contracts::VoxelResultMeta = serde_json::from_value(json).unwrap();
+    assert_eq!(back, plain);
+
+    let meta = tagged_voxel_meta(&["portal_wall", "central_wall", "field_cut"]);
+    meta.check().unwrap();
+    let json = serde_json::to_value(&meta).unwrap();
+    assert_eq!(
+        json["tags"],
+        serde_json::json!(["portal_wall", "central_wall", "field_cut"])
+    );
+    assert_eq!(
+        json["tag_kinds"],
+        serde_json::json!(["boundary_outside", "boundary_outside", "boundary_inside"])
+    );
+    assert!(validator.is_valid(&json), "{json}");
+    let back: contracts::VoxelResultMeta = serde_json::from_value(json).unwrap();
+    assert_eq!(back, meta);
+    assert_eq!(contracts::MAX_TAGS, 16);
+}
+
+/// Each tag of the image `tags/` has its kind, the voxels on the inside or the outside of a
+/// boundary of the field (drawn where the field ends, as the finite elements draw it) or a region
+/// of voxels (the border of its set), one per tag in the order of `tags`: kinds of another count
+/// are refused by the check, a kind of another name (the side left out too) by the schema and by
+/// serde.
+#[test]
+fn the_tags_have_a_kind_each() {
+    let validator = jsonschema::validator_for(&contracts::schema_result_voxel()).unwrap();
+    let mut beads = tagged_voxel_meta(&["A_terminal", "P_terminal", "V_terminal"]);
+    beads.tag_kinds = vec![contracts::TagKind::Region; 3];
+    beads.check().unwrap();
+    let json = serde_json::to_value(&beads).unwrap();
+    assert_eq!(
+        json["tag_kinds"],
+        serde_json::json!(["region", "region", "region"])
+    );
+    assert!(validator.is_valid(&json), "{json}");
+    for kinds in [0, 2, 4] {
+        let mut meta = tagged_voxel_meta(&["portal_wall", "central_wall", "field_cut"]);
+        meta.tag_kinds = vec![contracts::TagKind::BoundaryOutside; kinds];
+        let e = meta.check().unwrap_err().to_string();
+        assert!(
+            e.contains("tag_kinds")
+                && e.contains(&format!("{kinds} kinds"))
+                && e.contains("3 tags"),
+            "{kinds}: {e}"
+        );
+    }
+    for kind in ["surface", "boundary"] {
+        let mut json = serde_json::to_value(&beads).unwrap();
+        json["tag_kinds"][0] = serde_json::json!(kind);
+        assert!(!validator.is_valid(&json), "{json}");
+        assert!(serde_json::from_value::<contracts::VoxelResultMeta>(json).is_err());
+    }
+    assert!(contracts::TagKind::BoundaryInside.is_boundary());
+    assert!(contracts::TagKind::BoundaryOutside.is_boundary());
+    assert!(!contracts::TagKind::Region.is_boundary());
+}
+
+/// A store whose tags include a boundary of the field has its domain, the image `domain/` of the
+/// voxels the field covers, where the boundary is drawn: `domain` true rides in the JSON (absent
+/// where false), and boundary tags without it are refused naming both.
+#[test]
+fn a_store_with_boundary_tags_has_its_domain() {
+    let validator = jsonschema::validator_for(&contracts::schema_result_voxel()).unwrap();
+    let mut meta = tagged_voxel_meta(&["portal_wall", "central_wall", "field_cut"]);
+    meta.check().unwrap();
+    let json = serde_json::to_value(&meta).unwrap();
+    assert_eq!(json["domain"], serde_json::json!(true));
+    assert!(validator.is_valid(&json), "{json}");
+    let back: contracts::VoxelResultMeta = serde_json::from_value(json).unwrap();
+    assert_eq!(back, meta);
+    meta.domain = false;
+    let e = meta.check().unwrap_err().to_string();
+    assert!(e.contains("domain") && e.contains("boundary"), "{e}");
+    // regions need none; a store of no tags has its domain all the same, as every run writes it
+    meta.tag_kinds = vec![contracts::TagKind::Region; 3];
+    meta.check().unwrap();
+    assert!(serde_json::to_value(&meta).unwrap().get("domain").is_none());
+    let mut plain = tagged_voxel_meta(&[]);
+    plain.domain = true;
+    plain.check().unwrap();
+}
+
+/// A tag is the name of a bit of the store's image `tags/`, which a viewer shows by name: an
+/// empty name, one holding `/` and one named twice are refused naming it.
+#[test]
+fn a_tag_name_with_a_slash_is_refused() {
+    for (tags, says) in [
+        (&["portal/wall"][..], "'portal/wall'"),
+        (&["portal_wall", ""][..], "''"),
+        (&["portal_wall", "portal_wall"][..], "named twice"),
+    ] {
+        let e = tagged_voxel_meta(tags).check().unwrap_err().to_string();
+        assert!(e.contains("tags") && e.contains(says), "{tags:?}: {e}");
+    }
+}
+
+/// The image `tags/` holds a bit per tag in at most 16 bits: 16 tags are taken, 17 refused by the
+/// check and by the schema.
+#[test]
+fn seventeen_tags_are_refused() {
+    let names: Vec<String> = (0..17).map(|k| format!("tag_{k}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let validator = jsonschema::validator_for(&contracts::schema_result_voxel()).unwrap();
+    let sixteen = tagged_voxel_meta(&names[..16]);
+    sixteen.check().unwrap();
+    assert!(validator.is_valid(&serde_json::to_value(&sixteen).unwrap()));
+    let seventeen = tagged_voxel_meta(&names);
+    let e = seventeen.check().unwrap_err().to_string();
+    assert!(e.contains("17 tags") && e.contains("at most 16"), "{e}");
+    assert!(!validator.is_valid(&serde_json::to_value(&seventeen).unwrap()));
 }
 
 /// An image description with its sources round trips and validates against its schema
@@ -4680,4 +5751,152 @@ fn an_image_info_round_trips_with_its_sources() {
     }
     let back: contracts::ImageInfo = serde_json::from_value(json).unwrap();
     assert_eq!(back, info);
+}
+
+/// A store of the FEM version written before the rename is refused naming what to do.
+#[test]
+fn a_pre_voxstrata_result_store_is_refused() {
+    let mut doc = json("result-meta-minimal.json");
+    doc["version"] = serde_json::json!("result/2"); // voxstrata-rename: keep
+    let e = ResultMeta::from_value(doc.clone()).unwrap_err().to_string();
+    assert_eq!(e, format!("result/2: {}", contracts::PRE_VOXSTRATA_REFUSED)); // voxstrata-rename: keep
+    let meta: ResultMeta = serde_json::from_value(doc).unwrap();
+    assert!(
+        meta.check()
+            .unwrap_err()
+            .to_string()
+            .contains(contracts::PRE_VOXSTRATA_REFUSED)
+    );
+}
+
+/// The attributes of the voxel contract written before the rename are refused naming what to do.
+#[test]
+fn a_pre_voxstrata_voxel_meta_is_refused() {
+    let meta = contracts::VoxelResultMeta {
+        contract: "result/3".into(), // voxstrata-rename: keep
+        grid: contracts::GridMeta {
+            min_um: [0.0; 3],
+            voxel_um: 20.0,
+            dims: [2, 2, 2],
+        },
+        times: vec![0.0],
+        fields: vec![],
+        properties: vec![],
+        tags: Vec::new(),
+        tag_kinds: Vec::new(),
+        domain: false,
+        mri_level: None,
+        provenance: None,
+    };
+    let e = meta.check().unwrap_err().to_string();
+    assert_eq!(e, format!("result/3: {}", contracts::PRE_VOXSTRATA_REFUSED)); // voxstrata-rename: keep
+}
+
+/// `result/1` is refused as before the rename, with its own message.
+#[test]
+fn result_1_is_still_refused_as_before() {
+    let e = result_meta("result-meta-bad-version.json").unwrap_err();
+    assert_eq!(e, "result/1 is no longer read: rerun with this voxstrata");
+}
+
+#[test]
+fn avascular_channel_requires_opposite_pressure_faces_and_upstream_concentration() {
+    use serde_json::json;
+    let scene = Scene::from_value(
+        json!({
+            "version":"scene/1","dimension":3,"units":{"length":"um"},
+            "mesh":{"format":"avascular","bounds_um":[[0,0,0],[3000,3000,3000]],"voxel_um":100}
+        }),
+        &data("scene.json"),
+    )
+    .unwrap();
+    let study = json!({
+        "version":"study/1","scene":"scene.json",
+        "fields":[{"id":"solute","diffusion":100,"porosity":0.2,"advection":true,
+            "boundaries":[{"tag":"x_min","dirichlet":4e-6}]}],
+        "perfusion":{"viscosity":0.001,"k_across":0.001,
+            "boundaries":[{"tag":"x_min","pressure":60},{"tag":"x_max","pressure":0}]},
+        "time":{"dt":1,"end":10,"outputs":[0,10]}
+    });
+    check_voxels_json(study.clone(), &scene).unwrap();
+    for (key, value, reason) in [
+        (
+            "/perfusion/boundaries/1/tag",
+            json!("y_max"),
+            "opposite pressure faces",
+        ),
+        ("/perfusion/boundaries/1/pressure", json!(61), "upstream"),
+        ("/fields/0/boundaries/0/tag", json!("bath"), "upstream"),
+        ("/fields/0/boundaries/0/dirichlet", json!(-1), "nonnegative"),
+        ("/fields/0/advection", json!(false), "advection=true"),
+        ("/perfusion", json!(null), "advection needs"),
+    ] {
+        let mut bad = study.clone();
+        *bad.pointer_mut(key).unwrap() = value;
+        let error = check_voxels_json(bad, &scene).unwrap_err().to_string();
+        assert!(error.contains(reason), "{key}: {error}");
+    }
+    for coefficient in ["source", "decay"] {
+        let mut bad = study.clone();
+        bad["fields"][0][coefficient] = json!(1.0);
+        let error = check_voxels_json(bad, &scene).unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("without a {coefficient}")),
+            "{error}"
+        );
+    }
+    let mut mixed = study.clone();
+    let mut second = study["fields"][0].clone();
+    second["id"] = json!("second");
+    second["boundaries"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"tag":"x_max","dirichlet":0}));
+    mixed["fields"].as_array_mut().unwrap().push(second);
+    let error = check_voxels_json(mixed, &scene).unwrap_err().to_string();
+    assert!(error.contains("same reservoir faces"), "{error}");
+    let mut matched = study;
+    matched["perfusion"]["boundaries"][0]["pressure"] = json!(0);
+    matched["fields"][0]["boundaries"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"tag":"x_max","dirichlet":0}));
+    check_voxels_json(matched, &scene).unwrap();
+}
+
+#[test]
+fn spatial_starts_accept_only_one_shape() {
+    use contracts::InitialState;
+    use serde_json::{from_value, json};
+    let schema =
+        jsonschema::validator_for(&schemars::schema_for!(InitialState).to_value()).unwrap();
+    let base = json!({"id":"f", "center_um":[1,2,3], "inside":1.0, "outside":0.0});
+    for shape in [
+        json!({}),
+        json!({"radius_um": 1, "semiaxes_um":[1,2,3]}),
+        json!({"radius_um": 1, "rotation_deg":[1,2,3]}),
+        json!({"semiaxes_um":[1,2,3], "extra":true}),
+        json!({"semiaxes_um":[1,2]}),
+    ] {
+        let mut profile = base.clone();
+        profile
+            .as_object_mut()
+            .unwrap()
+            .extend(shape.as_object().unwrap().clone());
+        assert!(!schema.is_valid(&profile), "{profile}");
+        assert!(from_value::<InitialState>(profile).is_err());
+    }
+    let mut profile = base;
+    profile["semiaxes_um"] = json!([4, 2, 1]);
+    profile["rotation_deg"] = json!([90, 0, 90]);
+    assert!(schema.is_valid(&profile));
+    let region = from_value::<InitialState>(profile.clone())
+        .unwrap()
+        .region();
+    // Local x maps to y, local y to z and local z to x.
+    assert!(region.contains([1., 6., 3.]));
+    assert!(region.contains([1., 2., 5.]));
+    assert!(!region.contains([3., 2., 3.]));
+    profile["semiaxes_um"] = json!([4, 0, 1]);
+    assert!(!schema.is_valid(&profile));
 }

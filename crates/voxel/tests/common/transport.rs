@@ -3,16 +3,20 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use contracts::{
-    Coefficient, FieldSpec, MeshSource, Perfusion, Phase, Precision, Scene, Study, TerminalTree,
-    VoxelOptions, VoxelSpec,
+    Coefficient, FieldSpec, MeshSource, PERFUSION_RTOL, Perfusion, Phase, Precision, Scene, Study,
+    TerminalTree, VoxelOptions, VoxelSpec,
 };
 use rayon::ThreadPoolBuilder;
 use vessels::{RawSegment, RawTerminal, RawTree, TreeId, VesselTrees};
+use voxel::partition::Partition;
+use voxel::partition::emulate::PartedSweep;
 use voxel::perfusion::{self, PerfusionSolution};
-use voxel::transport::{Transport, TransportPlan};
-use voxel::{Device, Fractions, Grid, PerfusionProblem, Root, VesselGraph};
+use voxel::transport::batch::Lanes;
+use voxel::transport::{PhasePlan, Transport};
+use voxel::{Device, Fractions, Grid, PerfusionProblem, Root, VesselGraph, VoxelError};
 
 use super::MU;
 
@@ -106,8 +110,9 @@ pub fn tube_in(r_um: f64, dp: f64, across: usize) -> PerfusionProblem {
     PerfusionProblem {
         grid,
         face_g: std::array::from_fn(|_| vec![0.0; grid.len()]),
-        bead_pa: [f64::NAN; 4],
-        bead_tag: Vec::new(),
+        held_tag: Vec::new(),
+        held: Vec::new(),
+        wall_faces: Vec::new(),
         wells: Default::default(),
         graph,
         root_pa: vec![dp, 0.0],
@@ -118,16 +123,73 @@ pub fn tube_in(r_um: f64, dp: f64, across: usize) -> PerfusionProblem {
     }
 }
 
-/// The plan of `problem` and `flow` for `field` with `options` and the sweep's step `dt` s,
-/// built on one thread.
+/// A batch as the tests build it: the plan of its phase and its lanes ([`batch_at`]).
+pub type Batch = (Arc<PhasePlan>, Lanes);
+
+/// The batch of `field` alone through `problem` and `flow` with `options` at the sweep's step
+/// `dt` s ([`batch_at`]), its plan built on one thread.
 pub fn plan_at(
     problem: &PerfusionProblem,
     flow: &PerfusionSolution,
     field: &FieldSpec,
     options: &VoxelOptions,
     dt: f64,
-) -> TransportPlan {
-    on_one_thread(|| TransportPlan::new(problem, flow, field, options)?.with_step(dt)).unwrap()
+) -> Batch {
+    batch_at(problem, flow, &[field], options, dt)
+}
+
+/// The storage of each cell of the first lane of `batch` ([`PhasePlan::storages`]), on one
+/// thread.
+pub fn storage_of(batch: &Batch) -> Vec<f64> {
+    on_one_thread(|| batch.0.storages(batch.1.lanes[0].porosity))
+}
+
+/// The batch of `fields` (one phase and advection, in their order as its lanes) through `problem`
+/// and `flow` with `options` at the step `dt` s: the plan of its phase, built on one thread, and
+/// its lanes.
+pub fn batch_at(
+    problem: &PerfusionProblem,
+    flow: &PerfusionSolution,
+    fields: &[&FieldSpec],
+    options: &VoxelOptions,
+    dt: f64,
+) -> Batch {
+    let phase = on_one_thread(|| PhasePlan::new(problem, flow, fields[0].advection)).unwrap();
+    let lanes = Lanes::of(problem, fields, options, dt).unwrap();
+    (Arc::new(phase), lanes)
+}
+
+/// The transport on the CPU on `threads` threads of `batch` ([`Transport::new`]).
+pub fn cpu_transport(batch: Batch, threads: usize) -> Result<Transport, VoxelError> {
+    let (phase, lanes) = batch;
+    Transport::new(phase, lanes, threads)
+}
+
+/// [`cpu_transport`] cut into the parts of `partition` ([`Transport::on_parts`]).
+pub fn parts_transport(
+    batch: Batch,
+    partition: &Partition,
+    threads: usize,
+) -> Result<Transport, VoxelError> {
+    let (phase, lanes) = batch;
+    Transport::on_parts(phase, lanes, partition, threads)
+}
+
+/// The sweep of `batch` cut by `partition`, emulated in `precision` ([`PartedSweep::new`]).
+pub fn parted_sweep(
+    batch: &Batch,
+    partition: &Partition,
+    precision: Precision,
+) -> Result<PartedSweep, VoxelError> {
+    let (phase, lanes) = batch.clone();
+    PartedSweep::new(phase, lanes, partition, precision)
+}
+
+/// [`cpu_transport`] with the trees in one chain with the tissue
+/// ([`voxel::testing::transport_in_one_chain`]).
+pub fn one_chain_transport(batch: Batch, threads: usize) -> Result<Transport, VoxelError> {
+    let (phase, lanes) = batch;
+    voxel::testing::transport_in_one_chain(phase, lanes, threads)
 }
 
 /// The study, the scene's voxel grid at `voxel_um` and the vessel set of set 10 in a mode, with
@@ -202,6 +264,22 @@ pub fn set_10_recorded_flow_at(
     flow_on(set_10_recorded(mode, voxel_um), 1)
 }
 
+/// [`set_10_flow_on`] on the vessel set in the directory `vessels` in place of set 10 (as
+/// `scripts/slurm/derive_study.py --vessels` swaps it: set 1000 and set 10000, outside the
+/// repository), the study's perfusion and field kept.
+pub fn set_10_flow_on_vessels(
+    mode: &str,
+    voxel_um: f64,
+    vessels: &Path,
+    threads: usize,
+) -> (PerfusionProblem, PerfusionSolution, FieldSpec) {
+    let (mut spec, perfusion, field, _) = set_10(mode, voxel_um);
+    spec.path = vessels.to_path_buf();
+    let raw = VesselTrees::load(&spec.path)
+        .unwrap_or_else(|e| panic!("the vessel set {}: {e}", vessels.display()));
+    flow_on((spec, perfusion, field, raw), threads)
+}
+
 /// The problem of a scene's voxels, perfusion, field and vessels, and its perfusion on `threads`
 /// CPU threads.
 fn flow_on(
@@ -216,7 +294,7 @@ fn flow_on(
         .install(|| PerfusionProblem::assemble(&spec, &perfusion, &raw))
         .unwrap();
     let device = Device::Cpu { threads };
-    let flow = perfusion::solve(&problem, &device, Precision::Double, 1e-10).unwrap();
+    let flow = perfusion::solve(&problem, &device, Precision::Double, PERFUSION_RTOL).unwrap();
     (problem, flow, field)
 }
 
@@ -228,10 +306,66 @@ pub fn set_10_flow(mode: &str) -> (PerfusionProblem, PerfusionSolution, FieldSpe
 /// `amount(t) - amount(0) - inflow + outflow - continuity` over `amount(0) + inflow`, the
 /// balance of `transport` since its amount was `start`.
 pub fn balance(transport: &Transport, start: f64) -> f64 {
-    let amounts = transport.amounts().unwrap();
-    let totals = transport.boundary().unwrap();
+    let amounts = transport.amounts(0).unwrap();
+    let totals = transport.boundary(0).unwrap();
     let inflow: f64 = totals.inflow.iter().sum();
     let outflow: f64 = totals.outflow.iter().sum();
     let amount = amounts.tissue + amounts.lumen;
     (amount - start - inflow + outflow - totals.continuity) / (start + inflow)
+}
+
+/// The diffusion coefficient of the SPT model in um^2/s.
+pub const D_SPT: f64 = 700.0;
+
+/// A perfusion solution without any flow for `problem`, which has neither nodes nor wells.
+pub fn no_flow(problem: &PerfusionProblem) -> PerfusionSolution {
+    let n = problem.grid.len();
+    PerfusionSolution {
+        tissue_pa: vec![0.0; n].into(),
+        node_pa: Vec::new(),
+        face_flux: std::array::from_fn(|_| vec![0.0; n]),
+        edge_flow: Vec::new(),
+        held_flow: vec![0.0; 3],
+        root_flow: Vec::new(),
+        terminal_flow: Vec::new(),
+        iterations: 0,
+        residual: 0.0,
+        imbalance: 0.0,
+        imbalance_tolerance: 0.0,
+        volume_source: None,
+        well_links: None,
+    }
+}
+
+/// A block of `n^3` voxels of `h` um of tissue alone, without flow, beads or trees.
+pub fn block(n: usize, h: f64) -> PerfusionProblem {
+    block_of([n; 3], h)
+}
+
+/// A block of `dims` voxels of `h` um of tissue alone, without flow, beads or trees.
+pub fn block_of(dims: [usize; 3], h: f64) -> PerfusionProblem {
+    let grid = Grid::new([[0.0; 3], dims.map(|n| n as f64 * h)], h).unwrap();
+    assert_eq!(grid.dims, dims, "the block's voxels");
+    PerfusionProblem {
+        grid,
+        face_g: std::array::from_fn(|_| vec![0.0; grid.len()]),
+        held_tag: Vec::new(),
+        held: Vec::new(),
+        wall_faces: Vec::new(),
+        wells: Default::default(),
+        graph: super::empty_graph(),
+        root_pa: Vec::new(),
+        fractions: Fractions::new(&grid, &[], &[], false),
+        phase: Phase::Blood,
+        volume_source: None,
+        bile: None,
+    }
+}
+
+/// A field that is not advected, of the diffusion `d` um^2/s (porosity 0.15), at `initial` mM,
+/// held at `inflow` mM on the inflow `tags`.
+pub fn still_field(d: f64, initial: f64, tags: &[&str], inflow: f64) -> FieldSpec {
+    let mut field = field(initial, false, tags, inflow);
+    field.diffusion = Coefficient::Constant(d);
+    field
 }

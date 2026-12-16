@@ -1,9 +1,9 @@
 // The inputs of the lobule demo: its scene, the 2D lobule of the panel's parameters (the `lobules`
-// source of scene/1, built by `lobuleScene` of slidesim.mjs) or one of the two 3D slabs, and the
+// source of scene/1, built by `lobuleScene` of voxstrata.mjs) or one of the two 3D slabs, and the
 // SPT study on it.
-import DEMO_STUDY from './demo.study.json' with { type: 'json' }
+import DEMO_STUDY from '../../../testdata/studies/live/demo.study.json' with { type: 'json' }
 
-/** The tag and map names of the demo's lobules: slidesim fixes none. */
+/** The tag and map names of the demo's lobules: voxstrata fixes none. */
 export const TAGS = {
   centre: 'central_wall',
   corner: 'portal_wall',
@@ -175,9 +175,9 @@ export const STUDY_NAMES: Record<SceneId, string> = {
 
 /**
  * The SPT study of the demo on the batched path (testdata/studies/lobules/spt_batched, its split
- * step 30 s, its time step 15 s), `minutes` long with an output every minute: `demo.study.json`
- * (the study without its end and output times, which the tests of the browser build read too)
- * with those.
+ * step 30 s, its time step 15 s), `minutes` long with an output every minute:
+ * testdata/studies/live/demo.study.json (the study without its end and output times, which the
+ * tests of the browser build and @voxstrata/wasm's live/ read too) with those.
  */
 export function demoStudy(minutes: number): object {
   const end = minutes * 60

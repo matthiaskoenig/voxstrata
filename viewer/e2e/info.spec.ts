@@ -56,7 +56,7 @@ function writeInfo(name: string, written: number): Promise<string> {
 }
 
 test.beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'slidesim-viewer-info-'))
+  dir = await mkdtemp(join(tmpdir(), 'voxstrata-viewer-info-'))
   await writeInfo('info', TIMES.length)
   await writeFixtureResult(join(dir, 'plain'), { ...MESH, times: TIMES, written: TIMES.length })
   await fixtureBox3d(join(dir, 'box'), {
@@ -316,10 +316,11 @@ test.describe('the totals', () => {
     // letters, not the numbers of the pinned points
     await expect(entries.locator('.badge')).toHaveText(['A', 'B'])
     await expect(totals.locator('.line[data-total="S.amount"] .end-label')).toHaveText('A')
-    // each value in mol with its own prefix, as the live page's totals
+    // each value in mol with its own prefix, as the live page's totals; a zero, which has none,
+    // in its lane's
     await expect(entries.locator('.total-value')).toHaveText([
       `1.00${NBSP}fmol/µm`,
-      `0.00${NBSP}mol/µm`,
+      `0.00${NBSP}fmol/µm`,
     ])
     // the colours of the totals, not those of the points
     const colour = await entries
@@ -419,7 +420,7 @@ test.describe('the totals', () => {
     await open(page, infoUrl, '&time=60', ['field:S@1'])
     const totals = page.locator('.totals-plot')
     await expect(totals.locator('.now')).toHaveAttribute('data-t', '1')
-    await expect(totals.locator('.line[data-total="S.amount"] .point.current')).toHaveAttribute(
+    await expect(totals.locator('.line[data-total="S.amount"] .current')).toHaveAttribute(
       'data-value',
       '1.05',
     )
@@ -434,17 +435,23 @@ test.describe('the totals', () => {
     await totals.locator('.total-entry').nth(1).hover()
     await expect(totals.locator('.line.highlighted')).toHaveAttribute('data-total', 'P.amount')
     await expect(totals.locator('.line.dimmed')).toHaveAttribute('data-total', 'S.amount')
-    // a name cut in the legend's row (beside its value): whole in the hint once its entry has
-    // the focus, as by the keyboard or a touch
+    // a name longer than the legend's row (beside its value) wraps there, whole, onto a second
+    // line, not cut; its description in the hint once its entry has the focus, as by the
+    // keyboard or a touch
     await totals.getByRole('button', { name: 'Choose' }).click()
     await totals.getByRole('checkbox', { name: 'S exchange with the cells' }).check()
     await page.mouse.move(0, 0)
     await expect(totals.locator('.totals-choice .totals-hint')).toHaveText('')
     await expect(totals.locator('.totals-legend + .totals-hint')).toHaveText('')
     const cut = totals.locator('.total-entry[data-total="S.exchange"]')
-    expect(
-      await cut.locator('.total-name').evaluate((name) => name.scrollWidth > name.clientWidth),
-    ).toBe(true)
+    const name = cut.locator('.total-name')
+    await expect(name).toHaveText('S exchange with the cells')
+    const [whole, lines] = await name.evaluate((e) => [
+      e.scrollWidth <= e.clientWidth,
+      Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)),
+    ])
+    expect(whole).toBe(true)
+    expect(lines).toBe(2)
     await cut.focus()
     await expect(totals.locator('.totals-legend + .totals-hint')).toHaveText(
       "S exchange with the cells: the fixture's S.exchange",
@@ -512,7 +519,7 @@ test.describe('about this run', () => {
     await expect(about.locator('dt')).toHaveText([
       'Study',
       'Scene',
-      'slidesim',
+      'voxstrata',
       'sbmlsim-core',
       'Processes',
       'Threads',
@@ -526,7 +533,7 @@ test.describe('about this run', () => {
     await expect(about.locator('dd[data-fact="Scene"]')).toHaveText(
       'fixture.scene.json (lobules, 2D)',
     )
-    await expect(about.locator('dd[data-fact="slidesim"]')).toHaveText('0.1.0 (0123456789ab)')
+    await expect(about.locator('dd[data-fact="voxstrata"]')).toHaveText('0.1.0 (0123456789ab)')
     await expect(about.locator('dd[data-fact="Wall time"]')).toHaveText(`48.0${NBSP}s`)
     await expect(about.locator('.phases th')).toHaveText([
       'setup',

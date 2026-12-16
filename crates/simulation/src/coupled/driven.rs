@@ -11,7 +11,8 @@
 //!    ([`Problem::set_element_terms`]): per cell `i` the implicit sink `-kappa_i u` with the
 //!    clearance coefficient `kappa_i` (1/s) and the explicit source `f_i` (an amount rate), of
 //!    the pass before (of the split step before in the first pass, zero in the first split step);
-//! 3. the cells advance driven along a linear path of the blood ([`CellSolver::advance_driven`]):
+//! 3. the cells advance driven along a linear path of the blood ([`CellSolver::advance_driven`],
+//!    [`driven::drive`]):
 //!    the path has the mean of the field over the element and the step as the transport
 //!    integrated it, `mbar_i` ([`Problem::time_means`], the time mean of [`Exchange::means`] by
 //!    the weights of the BDF steps; with a sink `(f_i h - Etilde_i) / (kappa_i V_i h)`,
@@ -21,26 +22,30 @@
 //!    exchange is what the transport carried, also for steps long against the time in which the
 //!    flow refills an element, and the means of two passes, whose secant gives the slope of the
 //!    exchange in the blood, are of the same kind. The exchange of the cells `E_i` (model amounts
-//!    times `V_i / Vb_i`) gives the coefficients of the next pass ([`coefficients`]): with the
-//!    exchange linear in the blood, `E_i = a_i - b_i m` (`b_i` from the secant through two
-//!    passes, kept from pass to pass and step to step), the clearance `b_i / (h V_i)` and the
+//!    times `V_i / Vb_i`) gives the coefficients of the next pass ([`driven::coefficients`]):
+//!    with the exchange linear in the blood, `E_i = a_i - b_i m` (`b_i` from the secant through
+//!    two passes, kept from pass to pass and step to step), the clearance `b_i / (h V_i)` and the
 //!    release `a_i / h` together; else (no `b_i` yet, or `a_i < 0`) the chord, `kappa_i = -E_i /
 //!    (h V_i cbar_i)` for an uptake (`cbar_i` the mean of the path), `f_i = E_i / h` for a
-//!    release;
-//! 4. the coefficients are at their fixed point when
+//!    release. The secant is taken only where the blood of the element holds more than the cells
+//!    resolve and its slope is finite, and the coefficients only where they are finite (the
+//!    guard of `driven`): without it, in the voxel engine's spike of this coupling, a secant
+//!    from means near zero gave a slope which overflowed and took the field to NaN (the finite
+//!    elements never met it in their tests);
+//! 4. the coefficients are at their fixed point when ([`driven::distance`])
 //!    `|E_i - P_i| <= ACCEPT_TOL max(|E_i|, G_i) + a_i` for every cell and linked species, `P_i =
 //!    (f_i - kappa_i V_i cbar_i) h` the exchange the coefficients of the pass give along its path,
 //!    `G_i` the amount the element holds at `t1` and `a_i = atol V_i / Vb_i` what the cells resolve
 //!    of an amount (their absolute tolerance). The step is accepted at the fixed point, or after
 //!    [`MAX_PASSES`] passes without it, unless giving the remainder back would take more than
-//!    the element holds (`Etilde_i - E_i > G_i + a_i`): then the passes go on, up to
-//!    [`SAFE_PASSES`], until it would not; if it still would, the safe pass nearest to the fixed
-//!    point is repeated (with the coefficients it used, which give it again exactly) and
-//!    accepted, and if no pass was safe, the fields and the cells go back to `t0` and the split
-//!    step is halved (on every process alike), down to `time.dt`, where such a step is an error
-//!    naming the element, the species and the time. A pass at its fixed point ends the passes
-//!    whatever its remainder (more passes would repeat it): an unsafe one gives way to the safe
-//!    pass nearest to the fixed point, or, if no pass was safe, the step is halved at once;
+//!    the element holds (`Etilde_i - E_i > G_i + a_i`, [`driven::safety_ratio`]): then the passes
+//!    go on, up to [`SAFE_PASSES`], until it would not; if it still would, the safe pass nearest
+//!    to the fixed point is repeated (with the coefficients it used, which give it again
+//!    exactly) and accepted, and if no pass was safe, the fields and the cells go back to `t0`
+//!    and the split step is halved (on every process alike), down to `time.dt`, where such a step
+//!    is an error naming the element, the species and the time. A pass at its fixed point ends the
+//!    passes whatever its remainder (more passes would repeat it): an unsafe one gives way to the
+//!    safe pass nearest to the fixed point, or, if no pass was safe, the step is halved at once;
 //! 5. the remainder `E_i - Etilde_i` goes into the field at `t1` ([`Exchange::give_back`]): mass
 //!    stays exact, and the remainder is the coupling error of the step; where it would take more
 //!    than the element holds by less than the floor `a_i` (what the cells resolve), it takes what
@@ -48,13 +53,28 @@
 //!    cells differ from it by at most their absolute tolerance).
 //!
 //! The drive is the mean of the field, which the transport keeps non-negative; it and the time
-//! mean are clamped at zero as a last guard, counted ([`Driven::clamped`]), which never fires.
+//! mean are clamped at zero as a last guard, counted ([`Driven::clamped`]) where below zero
+//! beyond the rounding of the values they come from ([`driven::beyond_rounding`]), which never
+//! fires; the means at the end of a pass count at any value below zero. A remainder which empties
+//! an element leaves its mean below zero by rounding (at most 2.6e-16 of what it held, measured):
+//! the next steps clamp it at zero without counting it, against what the element held last.
 //! At an output the cells show the blood as the field has it, the mean over their element after
 //! the remainder ([`Driven::blood`]).
 //!
+//! The arithmetic (the drive, the coefficients with their guard, the distance and the safety
+//! ratio) is the crate `driven`'s, written for the voxel engine as well; the halvings and the
+//! repeat of the safe pass nearest to the fixed point are this module's own. A pass at its fixed
+//! point whose remainder is unsafe, which [`driven::verdict`] accepts, is never accepted here:
+//! this module repeats its best safe pass or halves the step.
+//!
 //! [`ACCEPT_TOL`], [`MAX_PASSES`] and [`SAFE_PASSES`] are internal constants, not settings of a
-//! study; tests and benchmarks set others with [`set_limits`].
+//! study; tests and benchmarks set others with [`driven::set_limits`].
+//!
+//! [`ACCEPT_TOL`]: driven::ACCEPT_TOL
+//! [`MAX_PASSES`]: driven::MAX_PASSES
+//! [`SAFE_PASSES`]: driven::SAFE_PASSES
 
+use ::driven::{Before, Limits};
 use anyhow::{Context, Result, anyhow};
 use cells::CellSolver;
 use contracts::{CellsSpec, Passes, Study};
@@ -66,75 +86,6 @@ use super::{CELLS, Coupled, step_to};
 use crate::OnEveryProcess;
 use crate::phases::Phases;
 use crate::solver_counts::SolverCounts;
-
-/// The relative change of the exchange of a cell between the coefficients of a pass and the
-/// ones it finds, relative to the larger of the exchange and the amount the element holds,
-/// within which the coefficients are at their fixed point (see the module documentation and
-/// `docs/methods/cells.md`).
-pub(crate) const ACCEPT_TOL: f64 = 1e-3;
-
-/// The most passes of a split step: one without its fixed point by then is accepted with its
-/// remainder.
-pub(crate) const MAX_PASSES: usize = 3;
-
-/// The most passes of a split step whose remainder would take more than an element holds after
-/// [`MAX_PASSES`] passes: the passes go on (the coefficients towards their
-/// fixed point, the remainder down) until it is safe, and the step is halved only after these.
-pub(crate) const SAFE_PASSES: usize = 20;
-
-/// The largest remainder an accepted step takes from an element, relative to the amount the
-/// element holds at its end: giving back more would take more than the element holds (the
-/// positivity safeguard of [`Exchange::give_back`] would bind).
-const REMAINDER: f64 = 1.0;
-
-/// The constants of the driven coupling which a test or a benchmark may set instead of
-/// [`MAX_PASSES`], [`SAFE_PASSES`] and [`ACCEPT_TOL`] ([`set_limits`]); not settings of a study.
-#[doc(hidden)]
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Limits {
-    pub max_passes: usize,
-    pub safe_passes: usize,
-    pub accept_tol: f64,
-}
-
-impl Default for Limits {
-    fn default() -> Limits {
-        Limits {
-            max_passes: MAX_PASSES,
-            safe_passes: SAFE_PASSES,
-            accept_tol: ACCEPT_TOL,
-        }
-    }
-}
-
-/// The limits set by [`set_limits`], `None` for the constants.
-static LIMITS: std::sync::Mutex<Option<Limits>> = std::sync::Mutex::new(None);
-
-/// Sets the constants of the driven coupling of the simulations made from now on in this process
-/// (`None`: [`MAX_PASSES`], [`SAFE_PASSES`] and [`ACCEPT_TOL`]): for tests and benchmarks, which
-/// set the same on every process. Not a setting of a study.
-///
-/// Panics for a limit which is not positive.
-#[doc(hidden)]
-pub fn set_limits(limits: Option<Limits>) {
-    if let Some(l) = limits {
-        assert!(
-            l.max_passes > 0 && l.safe_passes > 0 && l.accept_tol > 0.0,
-            "positive limits: {l:?}"
-        );
-    }
-    *LIMITS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = limits;
-}
-
-/// The limits of the simulations made now.
-fn limits() -> Limits {
-    LIMITS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .unwrap_or_default()
-}
 
 /// The state of the driven coupling: the coefficients of the next pass, the vectors of a pass
 /// and the counts of the passes.
@@ -158,6 +109,14 @@ pub(super) struct Driven {
     means0: Vec<Vec<f64>>,
     means1: Vec<Vec<f64>>,
     carried: Vec<Vec<f64>>,
+    /// Per linked species and cell: the rounding scale of the element's values at the start of
+    /// the next step (mM; 0 before the first step), the magnitude of what they were computed from
+    /// ([`driven::beyond_rounding`]): the mean over the element at the end of the step accepted
+    /// last, before its remainder, or, where that is 0 (the element holds nothing), the scale it
+    /// had (what it held last). A remainder which empties an element leaves its values below zero
+    /// by the rounding of what it held, also in the steps after it while it stays empty, which
+    /// are clamped at zero without being counted ([`means`], the drive's scale).
+    scale: Vec<Vec<f64>>,
     /// Per linked species and cell: the time mean of the field over the element and the step as
     /// the transport integrated it (mM).
     mbar: Vec<Vec<f64>>,
@@ -165,9 +124,12 @@ pub(super) struct Driven {
     /// amounts, then amounts of the fields).
     path: Vec<[f64; 2]>,
     exchange: Vec<f64>,
+    /// Per cell and linked species: the mean of the path of the drive, the time mean of the
+    /// blood the cells saw (mM).
+    mean: Vec<f64>,
     /// Per cell and linked species, of the pass before: the mean of its drive and the exchange
-    /// it found, for the secant of the exchange in the blood ([`coefficients`]).
-    history: Vec<Option<[f64; 2]>>,
+    /// it found, for the secant of the exchange in the blood ([`driven::coefficients`]).
+    history: Vec<Option<Before>>,
     /// The split steps of the grid to the outputs, a halved one counted once (the same on every
     /// process).
     pub(super) split_steps: u64,
@@ -181,12 +143,13 @@ pub(super) struct Driven {
     /// The tries of a step which needed passes beyond the most for a safe remainder
     /// ([`SAFE_PASSES`]; the same on every process).
     pub(super) guarded: u64,
-    /// The means and the time means of this process clamped at zero for the drive.
+    /// The means and the time means of this process clamped at zero for the drive below zero
+    /// beyond rounding ([`driven::beyond_rounding`]).
     pub(super) clamped: u64,
     /// Per cell and linked species: how much less the cells take up (or more they give) per
     /// mM more blood, per s (mM*um^2/(mM*s); mM*um^3/(mM*s) in 3D), from the secant of their
     /// exchange over two passes; 0 where none is known yet. Kept from pass to pass and from step
-    /// to step ([`coefficients`]).
+    /// to step ([`driven::coefficients`]).
     slope: Vec<f64>,
     /// Per cell and linked species: the mean of the field over the element after the step
     /// accepted last (its remainder given back), the blood of the cells at an output (mM).
@@ -198,7 +161,7 @@ pub(super) struct Driven {
 }
 
 /// The cell and linked species whose remainder takes the most from its element, against the
-/// bound: the ratio, and the values there.
+/// bound: the ratio's [`driven::reduction_key`] (infinite for a NaN ratio), and the values there.
 #[derive(Debug, Default, Clone, Copy)]
 struct Worst {
     ratio: f64,
@@ -226,13 +189,13 @@ enum Try {
 
 impl Driven {
     /// The driven coupling of `n` cells of this process with the species of `spec`, whose
-    /// smallest split step is `dt` (`time.dt`), with the limits of [`set_limits`].
+    /// smallest split step is `dt` (`time.dt`), with the limits of [`driven::set_limits`].
     pub(super) fn new(n: usize, spec: &CellsSpec, dt: f64) -> Driven {
         let Limits {
             max_passes,
             safe_passes,
             accept_tol,
-        } = limits();
+        } = ::driven::limits();
         let safe_passes = safe_passes.max(max_passes);
         let ns = spec.species.len();
         let per_cell = || vec![vec![0.0; n]; ns];
@@ -248,9 +211,11 @@ impl Driven {
             means0: per_cell(),
             means1: per_cell(),
             carried: per_cell(),
+            scale: per_cell(),
             mbar: per_cell(),
             path: vec![[0.0; 2]; n * ns],
             exchange: vec![0.0; n * ns],
+            mean: vec![0.0; n * ns],
             history: vec![None; n * ns],
             split_steps: 0,
             passes: Passes::default(),
@@ -265,17 +230,42 @@ impl Driven {
     }
 }
 
-/// The means of the field of `problem` over the cells of `exchange` into `out`, clamped at zero
-/// (the count of the values clamped added to `clamped`). Collective.
-fn means(exchange: &Exchange, problem: &Problem, out: &mut [f64], clamped: &mut u64) -> Result<()> {
+/// The means of the field of `problem` over the cells of `exchange` into `out`, clamped at zero.
+/// A mean below zero is counted in `clamped` where it is [`driven::beyond_rounding`] of
+/// `scale[i]`, the magnitude of the values it was computed from; without a scale (`None`, the
+/// means at the end of a pass, which the transport keeps non-negative) every mean below zero is
+/// counted. Collective.
+fn means(
+    exchange: &Exchange,
+    problem: &Problem,
+    out: &mut [f64],
+    scale: Option<&[f64]>,
+    clamped: &mut u64,
+) -> Result<()> {
     exchange.means(problem, out)?;
-    for m in out.iter_mut() {
+    for (i, m) in out.iter_mut().enumerate() {
         if *m < 0.0 {
+            if ::driven::beyond_rounding(*m, scale.map_or(0.0, |s| s[i])) {
+                *clamped += 1;
+            }
             *m = 0.0;
-            *clamped += 1;
         }
     }
     Ok(())
+}
+
+/// The larger of `acc` (a reduction so far) and the [`driven::reduction_key`] of `x`: a NaN `x`
+/// makes it infinite, which is neither at the fixed point nor safe (`f64::max` would drop it).
+fn larger(acc: f64, x: f64) -> f64 {
+    acc.max(::driven::reduction_key(x))
+}
+
+/// The amount of a remainder `remainder` given back to an element which holds `held`: the
+/// remainder, or `-held` where it would take more (the element emptied). A NaN remainder stays
+/// NaN, so that `Exchange::give_back` refuses it with an error on every process, instead of
+/// emptying the element as `remainder.max(-held)` would.
+fn given_back(remainder: f64, held: f64) -> f64 {
+    if remainder < -held { -held } else { remainder }
 }
 
 /// The error of the restore of the cells of this process, on every process: `local` if no
@@ -288,87 +278,6 @@ fn agreed(comm: &Comm, local: cells::Result<()>) -> Result<()> {
             Err(anyhow!("another process cannot restore its cells").context(CELLS))
         }
         Ok(()) => Ok(()),
-    }
-}
-
-/// The drive of a cell over a step of length `h` whose blood has the means `m0` at its start and
-/// `m1` at its end and the time mean `mbar` (as the transport integrated it): the linear path
-/// `[value, slope]` of the mean `mbar` which ends at `m1` (from `2 mbar - m1`, or from 0 to
-/// `2 mbar` where that start would be below zero), never negative. A time mean below zero beyond
-/// the rounding of the means is set to zero and counted in `clamped` (a guard which never fires:
-/// the transport keeps the field non-negative).
-fn drive([m0, m1]: [f64; 2], h: f64, mut mbar: f64, clamped: &mut u64) -> [f64; 2] {
-    if mbar < 0.0 {
-        if mbar < -1e-12 * m0.max(m1) {
-            *clamped += 1;
-        }
-        mbar = 0.0;
-    }
-    let start = 2.0 * mbar - m1;
-    if start >= 0.0 {
-        [start, (m1 - start) / h]
-    } else {
-        [0.0, 2.0 * mbar / h]
-    }
-}
-
-/// The coefficients `[kappa, release]` of the next pass of a cell whose pass drove it at the mean
-/// `mean` of the blood and found the exchange `exchanged` over a step of length `h`, of an
-/// element of the blood volume `v`, with `floor` the amount the cells resolve; `before` the mean
-/// and the exchange of the pass before in the same step, if any, and `slope` the slope of the
-/// exchange in the blood of the cell (per s), kept from pass to pass and step to step.
-///
-/// The exchange is taken as linear in the blood, `E = a - b m` (`b = slope h`): `b` from the secant
-/// through two passes, where their means differ by more than 1e-3 of them and the secant is
-/// positive (the cells take up more, or give less, from more blood), else the `b` known from
-/// before. With a `b` and `a = E + b m >= 0`, both terms at once: the clearance `b / (h v)` and the
-/// release `a / h`, a relaxation of the blood towards `a / b` with the rate of the cells, which the
-/// transport makes implicit (so the release a cell gives with blood present comes back as a smaller
-/// net release where the blood rises, instead of overshooting it in elements of a small blood
-/// volume). Otherwise one term (the chord): a net uptake as the clearance `-E / (h v m)`, a net
-/// release as the release `E / h`, nothing within the floor.
-fn coefficients(
-    before: Option<[f64; 2]>,
-    slope: &mut f64,
-    [mean, exchanged]: [f64; 2],
-    h: f64,
-    v: f64,
-    floor: f64,
-) -> [f64; 2] {
-    if let Some([m0, e0]) = before {
-        let dm = mean - m0;
-        if dm.abs() > 1e-3 * mean.abs().max(m0.abs()) {
-            let b = -(exchanged - e0) / dm;
-            if b > 0.0 && b.is_finite() {
-                *slope = b / h;
-            }
-        }
-    }
-    if *slope > 0.0 && v > 0.0 {
-        let b = *slope * h;
-        let a = exchanged + b * mean;
-        if a >= 0.0 {
-            return [b / (h * v), a / h];
-        }
-    }
-    if exchanged < -floor && mean > 0.0 && v > 0.0 {
-        [-exchanged / (h * v * mean), 0.0]
-    } else if exchanged > floor {
-        [0.0, exchanged / h]
-    } else {
-        [0.0, 0.0]
-    }
-}
-
-/// How far `value` is beyond `bound`, relative to it: at most 1 where `value <= bound` (0 for
-/// both 0), infinite for a positive `value` over a zero `bound`.
-fn beyond(value: f64, bound: f64) -> f64 {
-    if bound > 0.0 {
-        value / bound
-    } else if value <= bound {
-        0.0
-    } else {
-        f64::INFINITY
     }
 }
 
@@ -503,7 +412,13 @@ impl Coupled {
             let problem = &mut problems[*field];
             problem.start_carried()?;
             checkpoints.push(problem.checkpoint()?);
-            means(exchange, problem, &mut d.means0[s], &mut d.clamped)?;
+            means(
+                exchange,
+                problem,
+                &mut d.means0[s],
+                Some(&d.scale[s]),
+                &mut d.clamped,
+            )?;
         }
         d.history.fill(None);
         phases.end("exchange")?;
@@ -555,15 +470,17 @@ impl Coupled {
                     exchange,
                     &problems[*field],
                     &mut d.means1[s],
+                    None,
                     &mut d.clamped,
                 )?;
                 for i in 0..n {
-                    d.path[i * ns + s] = drive(
-                        [d.means0[s][i], d.means1[s][i]],
-                        h,
-                        d.mbar[s][i],
-                        &mut d.clamped,
-                    );
+                    // The magnitude of the values the time mean comes from: those at the start
+                    // (what they came from where a remainder left them at rounding) and at the end.
+                    let scale = d.means0[s][i].max(d.scale[s][i]).max(d.means1[s][i]);
+                    let drive = ::driven::drive(d.means1[s][i], d.mbar[s][i], h, scale);
+                    d.clamped += u64::from(drive.clamped);
+                    d.path[i * ns + s] = [drive.start, drive.slope];
+                    d.mean[i * ns + s] = drive.mean;
                 }
             }
             phases.end("exchange")?;
@@ -587,16 +504,19 @@ impl Coupled {
                     let floor = d.atol * self.scale[i];
                     let held = d.means1[s][i] * v;
                     let carried = d.carried[s][i];
-                    let [value, slope] = d.path[k];
-                    let mean = value + 0.5 * slope * h;
-                    let (kappa, release) = (d.kappa[s][i], d.release[s][i]);
-                    let given = (release - kappa * v * mean) * h;
-                    let scale = exchanged.abs().max(held);
-                    distance = distance.max(beyond(
-                        (exchanged - given).abs(),
-                        d.accept_tol * scale + floor,
+                    let mean = d.mean[k];
+                    let used = ::driven::Coefficients {
+                        kappa: d.kappa[s][i],
+                        source: d.release[s][i],
+                    };
+                    let given = ::driven::history(used, v, mean, h);
+                    distance = larger(
+                        distance,
+                        ::driven::distance(exchanged, given, held, floor, d.accept_tol),
+                    );
+                    let ratio = ::driven::reduction_key(::driven::safety_ratio(
+                        carried, exchanged, held, floor,
                     ));
-                    let ratio = (carried - exchanged) / (REMAINDER * held + floor);
                     if ratio > worst.ratio {
                         worst = Worst {
                             ratio,
@@ -607,15 +527,17 @@ impl Coupled {
                             held,
                         };
                     }
-                    [d.kappa[s][i], d.release[s][i]] = coefficients(
+                    let next = ::driven::coefficients(
                         d.history[k],
                         &mut d.slope[k],
-                        [mean, exchanged],
+                        mean,
+                        exchanged,
                         h,
                         v,
                         floor,
                     );
-                    d.history[k] = Some([mean, exchanged]);
+                    [d.kappa[s][i], d.release[s][i]] = [next.kappa, next.source];
+                    d.history[k] = Some(Before { mean, exchanged });
                 }
             }
             // On every process alike.
@@ -667,12 +589,13 @@ impl Coupled {
         }
         // The remainder into the fields at t1, exactly, but where it would take more than the
         // element holds by less than what the cells resolve (the floor of the guard): there it
-        // takes what the element holds, so that no value of the field falls below zero.
+        // takes what the element holds, so that no value of the field falls below zero. A NaN
+        // remainder stays NaN, which `give_back` refuses on every process.
         for (s, (field, exchange)) in self.links.iter().enumerate() {
             let delta: Vec<f64> = (0..n)
                 .map(|i| {
                     let remainder = d.exchange[i * ns + s] - d.carried[s][i];
-                    remainder.max(-d.means1[s][i] * volumes[i]) / volumes[i]
+                    given_back(remainder, d.means1[s][i] * volumes[i]) / volumes[i]
                 })
                 .collect();
             exchange.give_back(&mut problems[*field], &delta)?;
@@ -681,6 +604,13 @@ impl Coupled {
                 .map(|i| d.carried[s][i] + delta[i] * volumes[i])
                 .sum();
             self.exchanged[s] += comm.sum_real(local)?;
+            // The rounding scale of the next step's values at its start: the means before the
+            // remainder, where the element holds something; else what it held last.
+            for (scale, &m) in d.scale[s].iter_mut().zip(&d.means1[s]) {
+                if m > 0.0 {
+                    *scale = m;
+                }
+            }
             // The blood of the cells at t1: the field with the remainder.
             exchange.means(&problems[*field], &mut d.means1[s])?;
             for i in 0..n {
@@ -690,5 +620,30 @@ impl Coupled {
         self.t = t1;
         phases.end("exchange")?;
         Ok(Try::Accepted { passes })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{given_back, larger};
+
+    /// A NaN distance or ratio of one cell makes the reduction infinite: the pass is neither at
+    /// its fixed point nor safe (`f64::max` would have dropped the NaN and read the pass by its
+    /// other cells). A NaN remainder is not an emptied element: it stays NaN for `give_back` to
+    /// refuse. Finite values reduce and give back as before.
+    #[test]
+    fn a_nan_distance_ratio_or_remainder_is_never_converged_safe_or_emptied() {
+        assert_eq!(f64::NAN.max(0.5), 0.5);
+        let reduced = [0.5, f64::NAN, 0.25].iter().fold(0.0, |m, x| larger(m, *x));
+        assert_eq!(reduced, f64::INFINITY);
+        assert!(reduced > 1.0, "not at the fixed point, not safe: {reduced}");
+        assert_eq!(
+            [0.5, -2.0, 0.25].iter().fold(0.0, |m, x| larger(m, *x)),
+            0.5
+        );
+        assert!(given_back(f64::NAN, 1.0).is_nan());
+        assert_eq!(given_back(-3.0, 1.0), -1.0);
+        assert_eq!(given_back(-0.5, 1.0), -0.5);
+        assert_eq!(given_back(2.0, 0.0), 2.0);
     }
 }

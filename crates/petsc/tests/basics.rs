@@ -71,6 +71,7 @@ fn init_twice_is_error() {
     let _p = Petsc::init(&[]).unwrap();
     let e = Petsc::init(&[]).err().unwrap();
     assert!(e.message.contains("once per process"), "{e}");
+    assert!(e.message.contains("cargo nextest run"), "{e}");
 }
 
 #[test]
@@ -268,7 +269,7 @@ fn aij_coo_honors_matrix_type() {
 #[test]
 fn native_vector_and_coo_interop() {
     use petsc::{AsVec, MemoryType};
-    let cuda = std::env::var_os("SLIDESIM_TEST_CUDA_INTEROP").is_some();
+    let cuda = std::env::var_os("VOXSTRATA_TEST_CUDA_INTEROP").is_some();
     let options = if cuda {
         &["-mat_type", "aijcusparse"][..]
     } else {
@@ -505,7 +506,7 @@ fn petsc_dropped_during_mult_stays_initialized() {
 }
 
 /// Set in the run of [`abort_ends_every_process`] under `mpiexec`.
-const ABORT_RUN: &str = "SLIDESIM_TEST_ABORT_RUN";
+const ABORT_RUN: &str = "VOXSTRATA_TEST_ABORT_RUN";
 
 #[test]
 fn abort_ends_every_process() {
@@ -551,7 +552,7 @@ fn abort_ends_every_process() {
 }
 
 /// Set in the run of [`panic_ends_every_process`] under `mpiexec`.
-const PANIC_RUN: &str = "SLIDESIM_TEST_PANIC_RUN";
+const PANIC_RUN: &str = "VOXSTRATA_TEST_PANIC_RUN";
 
 /// With [`Petsc::abort_world_on_panic`], a panic on one process ends every process, the others
 /// waiting for it in a collective call: no hang in `PetscFinalize` while unwinding.

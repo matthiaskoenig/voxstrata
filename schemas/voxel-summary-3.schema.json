@@ -1,0 +1,1343 @@
+{
+  "$defs": {
+    "BileTerminalFlow": {
+      "additionalProperties": false,
+      "description": "A terminal of the biliary tree B and the flow through it.",
+      "properties": {
+        "at_um": {
+          "description": "The terminal point in um, as the vessel set gives it (in mm there).",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "flow_um3_per_s": {
+          "description": "The flow in um^3/s from the terminal's vessel into the tissue, negative: the bile the\nterminal drains.",
+          "format": "double",
+          "type": "number"
+        },
+        "row": {
+          "description": "The row of the vessel set's `T.arrow` that lists the terminal, from 0.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "row",
+        "at_um",
+        "flow_um3_per_s"
+      ],
+      "type": "object"
+    },
+    "DeviceChoice": {
+      "description": "The device a voxel run asks for (`voxstrata run --device`).",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "A CUDA device where one opens, else the CPU. The default.",
+          "type": "string"
+        },
+        {
+          "const": "cpu",
+          "description": "The CPU reference, in double precision.",
+          "type": "string"
+        },
+        {
+          "const": "cuda",
+          "description": "A CUDA device; a run without one is an error.",
+          "type": "string"
+        }
+      ]
+    },
+    "DeviceSummary": {
+      "additionalProperties": false,
+      "description": "The device of a voxel run.",
+      "properties": {
+        "precision": {
+          "$ref": "#/$defs/Precision",
+          "description": "The precision of the states on the device used: always `double` on the CPU, the study's\n`voxel.precision` on a GPU."
+        },
+        "requested": {
+          "$ref": "#/$defs/DeviceChoice",
+          "description": "The device asked for, `auto` by default."
+        },
+        "used": {
+          "$ref": "#/$defs/VoxelDevice",
+          "description": "The device the run ran on: with `auto`, CUDA where a device opened, else the CPU."
+        }
+      },
+      "required": [
+        "requested",
+        "used",
+        "precision"
+      ],
+      "type": "object"
+    },
+    "GridMeta": {
+      "additionalProperties": false,
+      "description": "The voxel grid of a store, as `voxel::Grid` holds it: voxel `(i, j, k)` spans `min_um + [i, i\n+ 1) * voxel_um` along x, and alike along y and z.",
+      "properties": {
+        "dims": {
+          "description": "The number of voxels along x, y and z, each at least 1. The arrays of the store run z, y,\nx: level 0 of an image is `[dims[2], dims[1], dims[0]]`.",
+          "items": {
+            "format": "uint",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "min_um": {
+          "description": "The lower corner of the grid's box in um, x, y and z.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "voxel_um": {
+          "description": "The edge of a voxel in um, > 0.",
+          "exclusiveMinimum": 0,
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "min_um",
+        "voxel_um",
+        "dims"
+      ],
+      "type": "object"
+    },
+    "Phase": {
+      "description": "The phase of the tissue a field lives in.",
+      "oneOf": [
+        {
+          "const": "blood",
+          "description": "The blood of the sinusoids, the field's `porosity` of the tissue, carried by the\nperfusion through the trees A, P and V.",
+          "type": "string"
+        },
+        {
+          "const": "bile",
+          "description": "The bile of the canaliculi, [`Bile::fraction`] of the tissue, carried by the bile flow\nthrough the biliary tree B to its root `B_root` (voxel engine only).",
+          "type": "string"
+        }
+      ]
+    },
+    "Precision": {
+      "description": "The floating point precision of the voxel engine's states and kernels on a GPU\n(`voxel.precision`). The CPU reference always computes in double whatever is asked, and the\nGPU's single and double precision are checked against it; sums of amounts and balances are\ndouble on both.",
+      "oneOf": [
+        {
+          "const": "single",
+          "description": "32-bit states, the default.",
+          "type": "string"
+        },
+        {
+          "const": "double",
+          "description": "64-bit states.",
+          "type": "string"
+        }
+      ]
+    },
+    "SetupDifference": {
+      "additionalProperties": false,
+      "description": "One difference in setup between a lobule study on the finite elements and its mapping to the\nvoxel engine ([`lobule_voxel_study`]), for the app and the command line to list beside the\nresults (a mapped run's summary keeps them, [`crate::VoxelMappingSummary`]): the key of the\nstudy it concerns, what each engine runs and why they differ.",
+      "properties": {
+        "fem": {
+          "description": "What the finite elements run.",
+          "type": "string"
+        },
+        "key": {
+          "description": "The key of the study, such as `perfusion` or `cells.solver`.",
+          "type": "string"
+        },
+        "voxel": {
+          "description": "What the voxel engine runs.",
+          "type": "string"
+        },
+        "why": {
+          "description": "Why the two differ.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "fem",
+        "voxel",
+        "why"
+      ],
+      "type": "object"
+    },
+    "TagFlow": {
+      "additionalProperties": false,
+      "description": "The pressure of a tag and the flow through it.",
+      "properties": {
+        "flow_um3_per_s": {
+          "description": "The flow in um^3/s, positive into the domain.",
+          "format": "double",
+          "type": "number"
+        },
+        "pressure_pa": {
+          "description": "The pressure in Pa.",
+          "format": "double",
+          "type": "number"
+        },
+        "tag": {
+          "description": "The tag: `A_root`, `P_root`, `V_root` or `A_terminal`, `P_terminal`, `V_terminal`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tag",
+        "pressure_pa",
+        "flow_um3_per_s"
+      ],
+      "type": "object"
+    },
+    "TerminalFlow": {
+      "additionalProperties": false,
+      "description": "A terminal of a tree and the flow through it into the tissue.",
+      "properties": {
+        "at_um": {
+          "description": "The terminal point in um, as the vessel set gives it (in mm there).",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "flow_um3_per_s": {
+          "description": "The flow in um^3/s from the terminal's vessel into the tissue, negative where it drains\nthe tissue (the venous tree's terminals, a portal terminal below the pressure around it).",
+          "format": "double",
+          "type": "number"
+        },
+        "row": {
+          "description": "The row of the vessel set's `T.arrow` that lists the terminal, its terminal unit, from\n0: with `tree` it names the terminal.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tree": {
+          "$ref": "#/$defs/TerminalTree",
+          "description": "The tree: `A`, `P` or `V`."
+        }
+      },
+      "required": [
+        "tree",
+        "row",
+        "at_um",
+        "flow_um3_per_s"
+      ],
+      "type": "object"
+    },
+    "TerminalTree": {
+      "description": "A vessel tree with terminals, which meet the tissue through wells.",
+      "oneOf": [
+        {
+          "const": "A",
+          "description": "Arterial, an inflow tree.",
+          "type": "string"
+        },
+        {
+          "const": "P",
+          "description": "Portal, an inflow tree.",
+          "type": "string"
+        },
+        {
+          "const": "V",
+          "description": "Hepatic vein, the draining tree.",
+          "type": "string"
+        }
+      ]
+    },
+    "ThreadsSource": {
+      "description": "Where the number of threads came from: `voxstrata run --threads` (`cli`), the environment\nvariable `VOXSTRATA_THREADS` (`env`), or the default, the CPUs the process may use (its\naffinity mask, or the CPU quota of its cgroup where that is lower), shared with the processes\nof its node whose masks overlap it (`default`).",
+      "enum": [
+        "cli",
+        "env",
+        "default"
+      ],
+      "type": "string"
+    },
+    "ThreadsSummary": {
+      "additionalProperties": false,
+      "description": "The threads of the run: those of the pool of process 0, its own thread included.",
+      "properties": {
+        "count": {
+          "format": "uint",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "source": {
+          "$ref": "#/$defs/ThreadsSource"
+        }
+      },
+      "required": [
+        "count",
+        "source"
+      ],
+      "type": "object"
+    },
+    "VoxelBileSummary": {
+      "additionalProperties": false,
+      "description": "The steady flow of the bile: the secretion of the tissue drained through the biliary tree B\nto its root. The root's pressure and flow are among [`VoxelPerfusionSummary::roots`]\n(`B_root`). Flows in um^3/s, pressures in Pa.",
+      "properties": {
+        "dry_tissue_um3": {
+          "description": "The tissue volume in um^3 that secretes nothing: tissue that reaches no ball of a terminal\nof B through the bile's open faces, or none of A, P or V through the blood's (cut off by\nthe lumen or the box). Its bile pressure is NaN, being no unknown of the bile's solve,\nexcept in the voxels of B's balls.",
+          "format": "double",
+          "type": "number"
+        },
+        "highest_pressure_pa": {
+          "description": "The highest bile pressure of a tissue voxel.",
+          "format": "double",
+          "type": "number"
+        },
+        "imbalance": {
+          "description": "`|inflow - outflow| / inflow` over B's root and the secretion.",
+          "format": "double",
+          "type": "number"
+        },
+        "imbalance_tolerance": {
+          "description": "The tolerance the imbalance was held to, as the blood's\n([`VoxelPerfusionSummary::imbalance_tolerance`]), relative to the secretion.",
+          "format": "double",
+          "type": "number"
+        },
+        "iterations": {
+          "description": "The conjugate gradient's iterations.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "residual": {
+          "description": "The relative residual `|b - A x| / |b|` of the bile's pressure solution.",
+          "format": "double",
+          "type": "number"
+        },
+        "secretion_um3_per_s": {
+          "description": "The secretion, the bile's inflow: `bile.secretion_per_s` times the tissue volume of the\nvoxels that secrete, summed per brick.",
+          "format": "double",
+          "type": "number"
+        },
+        "terminal_flows": {
+          "description": "Each terminal of B and the flow from its vessel into the tissue, negative: B drains the\nbile there. In the order of the vessel set's `T.arrow`.",
+          "items": {
+            "$ref": "#/$defs/BileTerminalFlow"
+          },
+          "type": "array"
+        },
+        "well_links": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VoxelWellLinks"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the bile's solve came by the voxels' well links, as the blood's\n([`VoxelPerfusionSummary::well_links`])."
+        }
+      },
+      "required": [
+        "iterations",
+        "residual",
+        "imbalance",
+        "imbalance_tolerance",
+        "secretion_um3_per_s",
+        "dry_tissue_um3",
+        "highest_pressure_pa",
+        "terminal_flows"
+      ],
+      "type": "object"
+    },
+    "VoxelCellLink": {
+      "additionalProperties": false,
+      "description": "A species of the cell model linked to a field: the voxel's amount of the field in its phase is\nthe species' state.",
+      "properties": {
+        "closes": {
+          "description": "Whether the link closes its conservation law: its field takes what the law leaves for it\nafter the cells' step, and its totals (`<field>.amount.cells`, `<field>.residual`) count\nthe cells and every other field of the law. The first link of the blood phase in a law\ncloses it, else its first link; a link in no law closes none.",
+          "type": "boolean"
+        },
+        "field": {
+          "description": "The field, of `phase`.",
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/Phase",
+          "description": "The phase of the field: the species is in the voxel's blood (`cells.volumes.blood`) or\nits bile (`cells.volumes.bile`)."
+        },
+        "species": {
+          "description": "The species of the model that is the field in the voxel's phase.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "species",
+        "phase",
+        "closes"
+      ],
+      "type": "object"
+    },
+    "VoxelCellsSummary": {
+      "additionalProperties": false,
+      "description": "The cells of a voxel run: in every tissue voxel one instance of the study's cell model,\ncoupled to the fields its species are linked to, in the voxel's blood and bile, by Strang\nsplitting (half a split step of the transport, the cells over the whole split step, the other\nhalf of the transport), each integrated by Rodas3.",
+      "properties": {
+        "atol": {
+          "description": "The absolute tolerance of the integration, `cells.atol`.",
+          "format": "double",
+          "type": "number"
+        },
+        "laws": {
+          "description": "The conservation laws of the model, each the ids of its states in the order of the model's\nstates: the voxel keeps each law's total, the linked fields' amounts in it among them.",
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "links": {
+          "description": "The links of the model's species to the fields the cells exchange with, in the order of\n`cells.species`.",
+          "items": {
+            "$ref": "#/$defs/VoxelCellLink"
+          },
+          "type": "array"
+        },
+        "model": {
+          "description": "The SBML model, `cells.model` as the study names it.",
+          "type": "string"
+        },
+        "projection": {
+          "description": "The largest move of the projection onto a conservation law after a split step, `|T - s| /\nmax(T, atol sum_k |w_k|)` of the law's total `T` before and its sum `s` after the\nintegration (`w_k` its coefficients, `atol` the integration's): what the integration's\nerror moved of a conserved pool, relative to the pool, or to the law's absolute tolerance\nwhere the pool is below it; over the voxels, the laws and the split steps.",
+          "format": "double",
+          "type": "number"
+        },
+        "rtol": {
+          "description": "The relative tolerance of the integration, `cells.rtol`.",
+          "format": "double",
+          "type": "number"
+        },
+        "split_step": {
+          "description": "The split step in s, `cells.split_step`: the split steps keep to its multiples from time\n0, and an output time inside one ends it there.",
+          "format": "double",
+          "type": "number"
+        },
+        "split_steps": {
+          "description": "The split steps the cells took from time 0 to `time.end`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "states": {
+          "description": "The ids of the states each tissue voxel stores, every state of the model but the linked\nspecies (which the fields hold), in the order of the model's states.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "steps_accepted": {
+          "description": "The accepted steps of the integration, over the voxels and the split steps.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "steps_rejected": {
+          "description": "The rejected steps of the integration, over the voxels and the split steps.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timings": {
+          "$ref": "#/$defs/VoxelCellsTimings",
+          "description": "The time of the cells."
+        }
+      },
+      "required": [
+        "model",
+        "links",
+        "states",
+        "laws",
+        "split_step",
+        "split_steps",
+        "rtol",
+        "atol",
+        "steps_accepted",
+        "steps_rejected",
+        "projection",
+        "timings"
+      ],
+      "type": "object"
+    },
+    "VoxelCellsTimings": {
+      "additionalProperties": false,
+      "description": "The time in s of the cells of a voxel run: the wall time on the CPU; on a CUDA device the\nsetup's wall time and the time the device ran the kernels of the split steps.",
+      "properties": {
+        "setup": {
+          "description": "The model's code generated and compiled for the device the run is on, and the cells'\nstates made.",
+          "format": "double",
+          "type": "number"
+        },
+        "steps": {
+          "description": "The split steps of the cells, their exchange with the blood included, and their totals at\nthe output and the curve times: on a CUDA device the time the device ran their kernels,\nfrom CUDA events around each launch, the copies of their counts and amounts aside.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "setup",
+        "steps"
+      ],
+      "type": "object"
+    },
+    "VoxelCoupling": {
+      "description": "How the fields of a batch step beside the cells of a voxel run.",
+      "oneOf": [
+        {
+          "const": "cells",
+          "description": "Linked to the cells: stepped by the split steps (Strang's halves).",
+          "type": "string"
+        },
+        {
+          "const": "free",
+          "description": "Not linked to the cells: stepped from stop to stop (an output or a curve time).",
+          "type": "string"
+        }
+      ]
+    },
+    "VoxelDevice": {
+      "description": "The device a voxel run ran on.",
+      "oneOf": [
+        {
+          "const": "cpu",
+          "description": "The CPU reference.",
+          "type": "string"
+        },
+        {
+          "const": "cuda",
+          "description": "A CUDA device.",
+          "type": "string"
+        }
+      ]
+    },
+    "VoxelDiffusionClass": {
+      "additionalProperties": false,
+      "description": "A class of a batch's diffusion set: its fields of one porosity and one diffusion coefficient\n(to the bit), which share one operator of the implicit diffusion.",
+      "properties": {
+        "diffusion": {
+          "description": "The diffusion coefficient of its fields in um^2/s.",
+          "format": "double",
+          "type": "number"
+        },
+        "fields": {
+          "description": "The ids of its fields, in the order of the batch's lanes.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "porosity": {
+          "description": "The porosity of its fields.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "porosity",
+        "diffusion",
+        "fields"
+      ],
+      "type": "object"
+    },
+    "VoxelDiffusionMethod": {
+      "description": "The method that solves a voxel run's implicit diffusion.",
+      "oneOf": [
+        {
+          "const": "cg",
+          "description": "The preconditioned conjugate gradient, each field of a tile of the class solved in turn.",
+          "type": "string"
+        },
+        {
+          "const": "directional_implicit",
+          "description": "Direct backward Euler line solves, combining axial advection and diffusion.",
+          "type": "string"
+        }
+      ]
+    },
+    "VoxelDiffusionSummary": {
+      "additionalProperties": false,
+      "description": "The implicit diffusion of a field's steps in a voxel run: one backward Euler step of the\ndiffusion after each sweep, its class's operator solved by the class's method.",
+      "properties": {
+        "class": {
+          "description": "The field's diffusion class, by its index in its batch's\n[`VoxelTransportBatch::diffusion_classes`].",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "iterations_max": {
+          "description": "The most iterations of a step.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "iterations_mean": {
+          "description": "The mean iterations of a step.",
+          "format": "double",
+          "type": "number"
+        },
+        "kappa": {
+          "description": "The diffusion number of the step, `dt max D / S` over the cells with a cell's blood volume\n`S` and the sum `D` of the diffusive conductances of its faces: how far a step spreads a\ncell into its neighbours (0.088 or less for the vessel sets at their shipped step, about\n1680 in a lobule at 5 um and 10 s).",
+          "format": "double",
+          "type": "number"
+        },
+        "method": {
+          "$ref": "#/$defs/VoxelDiffusionMethod",
+          "description": "The method that solves its class's steps."
+        },
+        "preconditioner": {
+          "$ref": "#/$defs/VoxelPreconditioner",
+          "description": "The preconditioner of the conjugate gradient: a V-cycle of the tissue multigrid where\n`kappa` is above 1, else the diagonal (the two cost a step alike on a CUDA device from\n`kappa` 0.35 to 1.4; on the CPU the V-cycle becomes the cheaper from 1 to 2)."
+        }
+      },
+      "required": [
+        "kappa",
+        "class",
+        "method",
+        "preconditioner",
+        "iterations_max",
+        "iterations_mean"
+      ],
+      "type": "object"
+    },
+    "VoxelFluidBalance": {
+      "additionalProperties": false,
+      "description": "The balance of the fluid of a study with the bile phase: the blood that enters at A and P\nleaves at V and, secreted into the bile, at B. Flows in um^3/s, positive.",
+      "properties": {
+        "biliary_um3_per_s": {
+          "description": "The outflow of the bile at the root of B, `B`.",
+          "format": "double",
+          "type": "number"
+        },
+        "inflow_um3_per_s": {
+          "description": "The inflow of the blood at the roots of A and P, `A + P`.",
+          "format": "double",
+          "type": "number"
+        },
+        "residual": {
+          "description": "`(A + P - V - B) / (A + P)`.",
+          "format": "double",
+          "type": "number"
+        },
+        "secretion_um3_per_s": {
+          "description": "The secretion, the water the blood loses to the bile\n([`VoxelBileSummary::secretion_um3_per_s`]): `B` to the bile's imbalance.",
+          "format": "double",
+          "type": "number"
+        },
+        "tolerance": {
+          "description": "The bound of `|residual|`: the sum of the blood's and the bile's imbalance tolerances,\nwhat the two solves hold their flows to, both relative to `A + P`: the blood's as it is,\nthe bile's, relative to the secretion, times `secretion / (A + P)`.",
+          "format": "double",
+          "type": "number"
+        },
+        "venous_um3_per_s": {
+          "description": "The outflow of the blood at the root of V, `V`.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "inflow_um3_per_s",
+        "venous_um3_per_s",
+        "biliary_um3_per_s",
+        "secretion_um3_per_s",
+        "residual",
+        "tolerance"
+      ],
+      "type": "object"
+    },
+    "VoxelLumenCounts": {
+      "additionalProperties": false,
+      "description": "The voxels with lumen of a phase's lumen map.",
+      "properties": {
+        "reached": {
+          "description": "The voxels with lumen of the phase that reach a voxel holding vessel pieces of the phase\nthrough its voxels with lumen: their lumen counts at the concentration of those pieces.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unreached": {
+          "description": "The voxels with lumen of the phase that reach none: their lumen counts with concentration\n0.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reached",
+        "unreached"
+      ],
+      "type": "object"
+    },
+    "VoxelLumenPhases": {
+      "additionalProperties": false,
+      "description": "The voxels with lumen of each phase's lumen map of a voxel run's observation: a voxel holding\nthe lumen of both phases counts in each.",
+      "properties": {
+        "bile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VoxelLumenCounts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The bile's: the voxels with lumen of the biliary tree B; `None` (`null`) without a field\nof the bile phase, whose lumen map the run does not make."
+        },
+        "blood": {
+          "$ref": "#/$defs/VoxelLumenCounts",
+          "description": "The blood's: the voxels with lumen of the trees A, P and V (their share of the voxel's\nlumen, B's share left out)."
+        }
+      },
+      "required": [
+        "blood"
+      ],
+      "type": "object"
+    },
+    "VoxelMappingSummary": {
+      "additionalProperties": false,
+      "description": "The mapping of a lobule study of the finite elements to the voxel engine a run ran\n([`VoxelSummary::mapping`]).",
+      "properties": {
+        "differences": {
+          "description": "Every difference in setup between the finite elements' run of the study and the voxel\nengine's, in the order of [`crate::LobuleMapping::differences`].",
+          "items": {
+            "$ref": "#/$defs/SetupDifference"
+          },
+          "type": "array"
+        },
+        "voxel_um": {
+          "description": "The voxel edge in um the study was mapped at.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "voxel_um",
+        "differences"
+      ],
+      "type": "object"
+    },
+    "VoxelObservationSummary": {
+      "additionalProperties": false,
+      "description": "The observation of a voxel run: the region curves at every output and curve time, and the\nimages of the MRI signal and the CT attenuation at every output time.",
+      "properties": {
+        "lumen": {
+          "$ref": "#/$defs/VoxelLumenPhases",
+          "description": "The voxels with lumen of each phase's lumen map."
+        },
+        "mri_level": {
+          "description": "The level of the image `mri` that is the MRI volume, `voxel.mri.level`; `None` (`null`)\nwithout MRI.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "regions": {
+          "description": "The regions of the curves, `all` (the whole grid) first, then the study's\n`voxel.regions` in their order.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "timings": {
+          "$ref": "#/$defs/VoxelObservationTimings",
+          "description": "The time of the observation."
+        }
+      },
+      "required": [
+        "regions",
+        "lumen",
+        "timings"
+      ],
+      "type": "object"
+    },
+    "VoxelObservationTimings": {
+      "additionalProperties": false,
+      "description": "The wall time in s of the observation of a voxel run.",
+      "properties": {
+        "curves": {
+          "description": "The region curves at the output and curve times.",
+          "format": "double",
+          "type": "number"
+        },
+        "volumes": {
+          "description": "The images at the output times: the signals, the attenuation and the cells' states per\nvoxel and their levels (handing them to the store's writer counts as output).",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "curves",
+        "volumes"
+      ],
+      "type": "object"
+    },
+    "VoxelPasses": {
+      "additionalProperties": false,
+      "description": "The passes of the steps of a sweep cut into the parts of a partition.",
+      "properties": {
+        "max": {
+          "description": "The most passes of a step.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mean": {
+          "description": "The mean passes of a step.",
+          "format": "double",
+          "type": "number"
+        },
+        "min": {
+          "description": "The fewest passes of a step.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "min",
+        "mean",
+        "max"
+      ],
+      "type": "object"
+    },
+    "VoxelPerfusionSummary": {
+      "additionalProperties": false,
+      "description": "The steady perfusion of a voxel run. Flows in um^3/s, positive into the tissue and the trees\nfrom outside the domain.",
+      "properties": {
+        "bile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VoxelBileSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The bile's solve of a study with the bile phase (`bile`); `None` (`null`) without it."
+        },
+        "faces": {
+          "description": "Opposing pressure faces of an avascular box, ordered by coordinate.\nFlow is positive into the domain. No voxel is held.",
+          "items": {
+            "$ref": "#/$defs/TagFlow"
+          },
+          "type": "array"
+        },
+        "fluid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VoxelFluidBalance"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The balance of the fluid of a study with the bile phase, `A + P = V + B`; `None` (`null`)\nwithout it."
+        },
+        "held": {
+          "description": "The voxels held at a tag's pressure, per tag (none with trees): the beads `A_terminal`,\n`P_terminal`, `V_terminal`, or a lobule's veins, its portal and its central walls\n(`corner.tag`, `centre.tag`); their pressure and the flow out of them into the tissue\naround (negative where the blood drains into them).",
+          "items": {
+            "$ref": "#/$defs/TagFlow"
+          },
+          "type": "array"
+        },
+        "imbalance": {
+          "description": "`|inflow - outflow| / inflow` over the roots and the held voxels.",
+          "format": "double",
+          "type": "number"
+        },
+        "imbalance_tolerance": {
+          "description": "The tolerance the imbalance was held to: `max(rtol, eps * S / inflow)`, `S` the sum over\nthe unknowns of `|A| |x| + |b|` (the magnitudes the residual is computed from, whose\nrounding the imbalance cannot fall below) and `eps` the double precision's machine\nepsilon.",
+          "format": "double",
+          "type": "number"
+        },
+        "iterations": {
+          "description": "The conjugate gradient's iterations.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "nodes": {
+          "description": "The vessel pieces of the trees' graph (trees mode); 0 with beads and for lobules.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "residual": {
+          "description": "The relative residual `|b - A x| / |b|` of the pressure solution.",
+          "format": "double",
+          "type": "number"
+        },
+        "roots": {
+          "description": "Each root of the trees (trees mode; none with beads and for lobules), in the order of the\ngraph: the tree's root tag, the pressure at the root point and the flow from it into the\ntree. With the bile phase the biliary tree's root `B_root` comes last, from the bile's\nsolve, its flow negative: the bile leaves there.",
+          "items": {
+            "$ref": "#/$defs/TagFlow"
+          },
+          "type": "array"
+        },
+        "terminal_flows": {
+          "description": "Each terminal of the arterial, portal and venous trees and the flow from its vessel into\nthe tissue (trees mode; empty with beads and for lobules), in the order of the vessel\nset's `T.arrow`: row by row, the trees of a row in the order of its columns.",
+          "items": {
+            "$ref": "#/$defs/TerminalFlow"
+          },
+          "type": "array"
+        },
+        "terminals": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VoxelTerminals"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the terminals of a voxels scene's trees meet the tissue; `None` (`null`) for a\nlobules scene, whose blood enters and leaves at its veins' walls."
+        },
+        "well_links": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VoxelWellLinks"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the blood's solve on a CUDA device came by the voxels' well links of the trees mode:\nfrom their compact table where the table holds the wells and the solve with it leaves a\ntenth of the card free, else walking the bins of the wells' balls, with the same bits (the\nrule of a batch's [`VoxelTransportBatch::well_links`]); `None` (`null`) on the CPU\nand without wells (the beads mode)."
+        }
+      },
+      "required": [
+        "nodes",
+        "roots",
+        "held",
+        "terminal_flows",
+        "iterations",
+        "residual",
+        "imbalance",
+        "imbalance_tolerance"
+      ],
+      "type": "object"
+    },
+    "VoxelPhases": {
+      "additionalProperties": false,
+      "description": "The time in s of each phase of a voxel run: the wall time, but the cells' split steps on a\nCUDA device ([`VoxelCellsTimings::steps`]).",
+      "properties": {
+        "bile": {
+          "description": "The steady solve of the bile's flow; 0 for a study without the bile phase.",
+          "format": "double",
+          "type": "number"
+        },
+        "cells": {
+          "description": "The cells: their setup ([`VoxelCellsTimings::setup`]) and their split steps\n([`VoxelCellsTimings::steps`]), on a CUDA device the time the device ran their kernels;\n0 for a study without them. There the copies of the cells' counts and amounts between\nthe host and the device count in no phase.",
+          "format": "double",
+          "type": "number"
+        },
+        "observation": {
+          "description": "The observation: its setup (the regions, the lumen map), its curves at the stops\n([`VoxelObservationTimings::curves`]) and its images at the output times\n([`VoxelObservationTimings::volumes`]); with cells and without regions, MRI or CT their\nimages alone.",
+          "format": "double",
+          "type": "number"
+        },
+        "output": {
+          "description": "The wall time the run waited for its store: the properties and the vessels (in the beads\nmode with the trees' graph) handed to the store's writer, the fields at the output times\n(their levels made and handed to it, the steps going on while it writes them), the wait\nfor the writer to finish and the totals.",
+          "format": "double",
+          "type": "number"
+        },
+        "perfusion": {
+          "description": "The steady perfusion solve of the blood.",
+          "format": "double",
+          "type": "number"
+        },
+        "setup": {
+          "description": "The study, the scene, the vessel set and the perfusion problem (with the bile phase the\nbile's beside it); the output directory prepared.",
+          "format": "double",
+          "type": "number"
+        },
+        "total": {
+          "description": "The whole run, up to the summary.",
+          "format": "double",
+          "type": "number"
+        },
+        "transport": {
+          "description": "The transport of the fields: their plans, their steps and their totals.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "setup",
+        "perfusion",
+        "bile",
+        "transport",
+        "cells",
+        "observation",
+        "output",
+        "total"
+      ],
+      "type": "object"
+    },
+    "VoxelPreconditioner": {
+      "description": "The preconditioner of a voxel run's implicit diffusion.",
+      "oneOf": [
+        {
+          "const": "jacobi",
+          "description": "The diagonal of the system.",
+          "type": "string"
+        },
+        {
+          "const": "v_cycle",
+          "description": "One V-cycle of the tissue multigrid.",
+          "type": "string"
+        },
+        {
+          "const": "none",
+          "description": "No preconditioner for a direct solve.",
+          "type": "string"
+        }
+      ]
+    },
+    "VoxelSweepOrder": {
+      "description": "How the sweep of a voxel run ordered the nodes of the vessel trees and the tissue cells; each\ncell is swept after every cell whose flow runs into it either way, with the same bits.",
+      "oneOf": [
+        {
+          "const": "trees_apart",
+          "description": "The trees apart from the tissue: the nodes of the inflow trees (arterial and portal)\nfirst, then the tissue with its in-flows from the terminals' balls summed in a pass before\nit, then the nodes of the draining trees (hepatic vein, bile) with their in-flows from\ntheir balls summed in a pass after it. The order of every run where no tissue drains into\nan inflow tree's terminal and no draining tree's terminal feeds tissue, and of every run\nwithout trees (the beads mode: the tissue alone).",
+          "type": "string"
+        },
+        {
+          "const": "chain",
+          "description": "The trees in one chain with the tissue, the well links on it: the cells in the wavefronts\nof the whole upwind graph. The order of a run where some tissue drains into an inflow\ntree's terminal or a draining tree's terminal feeds tissue, against the order of the\ntrees apart; the CPU's and a CUDA device's alike.",
+          "type": "string"
+        }
+      ]
+    },
+    "VoxelTerminals": {
+      "description": "How the terminals of the vessel trees meet the tissue of a voxel grid.",
+      "oneOf": [
+        {
+          "const": "beads",
+          "description": "As the finite elements' beads: every voxel whose centre lies in a terminal's bead is held\nat the pressure of its tree's tag (`A_terminal`, `P_terminal`, `V_terminal`) and, for the\ninflow trees, at the inflow concentration. The trees themselves are not simulated.",
+          "type": "string"
+        },
+        {
+          "const": "trees",
+          "description": "The trees are simulated: their roots carry the tags `A_root`, `P_root` and `V_root`, and\neach terminal exchanges with the blood of the voxels in a ball around it.",
+          "type": "string"
+        }
+      ]
+    },
+    "VoxelTransportBatch": {
+      "additionalProperties": false,
+      "description": "A batch of the fields of a voxel run: the fields of one phase, advection and coupling to the\ncells, which share one sweep operator and step together, each field a lane of the batch, its\nvalues side by side with the others'. Every field's results are those of its field alone, bit\nfor bit.",
+      "properties": {
+        "coupling": {
+          "$ref": "#/$defs/VoxelCoupling",
+          "description": "How its fields step beside the cells."
+        },
+        "depth": {
+          "description": "The depth of the sweep: the wavefronts of the order `order` names, each a set of cells\nsolved together after the cells upwind of them (with the trees apart the inflow trees',\nthe tissue's and the draining trees' wavefronts together).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "diffuses": {
+          "description": "The ids of its fields that diffuse (its diffusion set), in the order of its lanes: those\nof a diffusion coefficient above 0 where a cell has a diffusive face. The others keep the\nsweep's values.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "diffusion_classes": {
+          "description": "The classes of its diffusion set, each the fields of one porosity and one diffusion\ncoefficient, which share one operator of the implicit diffusion.",
+          "items": {
+            "$ref": "#/$defs/VoxelDiffusionClass"
+          },
+          "type": "array"
+        },
+        "diffusion_tile": {
+          "description": "The lanes of its largest tile of the implicit diffusion, the lanes one solve takes\ntogether; 0 where none of its fields diffuses.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "dt": {
+          "description": "The step in s, the study's `time.dt`. A step that ends past an output or a curve time is\nshortened to it; a rest of one to two steps before it takes two equal steps.",
+          "format": "double",
+          "type": "number"
+        },
+        "fields": {
+          "description": "The ids of its fields in the order of its lanes: grouped by their diffusion class (their\nporosity and diffusion coefficient), in the study's order within a class.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "lanes": {
+          "description": "Its lanes, one per field.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "order": {
+          "$ref": "#/$defs/VoxelSweepOrder",
+          "description": "How the sweep ordered the trees' nodes and the tissue, chosen before the run from the\nperfusion's well links; the same bits either way."
+        },
+        "passes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VoxelPasses"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The passes of the steps of a sweep cut into the parts of a partition, each step's until\nno value received across a cut changed; `None` (`null`) for a sweep of the whole grid."
+        },
+        "phase": {
+          "$ref": "#/$defs/Phase",
+          "description": "The phase of its fields."
+        },
+        "steps": {
+          "description": "The steps taken from time 0 to `time.end`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tile": {
+          "description": "The lanes of a tile of its sweep, the lanes one chain of the sweep takes together.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timings": {
+          "$ref": "#/$defs/VoxelTransportTimings",
+          "description": "The wall time of the batch's transport, every field's together."
+        },
+        "well_links": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VoxelWellLinks"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the sweep on a CUDA device came by the well links of the trees mode: from their\ncompact table where the table holds the wells and the run with it leaves a tenth of the\ncard free or takes no more than with the bins, else walking the bins of the wells' balls,\nwith the same bits; `None` (`null`) on the CPU and without wells (the beads mode)."
+        }
+      },
+      "required": [
+        "fields",
+        "phase",
+        "coupling",
+        "lanes",
+        "tile",
+        "diffusion_tile",
+        "diffuses",
+        "diffusion_classes",
+        "dt",
+        "steps",
+        "depth",
+        "order",
+        "timings"
+      ],
+      "type": "object"
+    },
+    "VoxelTransportSummary": {
+      "additionalProperties": false,
+      "description": "The transport of one field of a voxel run: what is its own beside its batch's\n([`VoxelTransportBatch`]), its implicit diffusion, its Courant number and its balance.",
+      "properties": {
+        "batch": {
+          "description": "Its batch, by its index in [`VoxelSummary::transport_batches`].",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "courant": {
+          "description": "The Courant number of the batch's step for the field's porosity, `dt max (sum Q_in) / S`\nover the cells with the flows into each: how many times its own blood volume the fastest\ncell takes in during a step, which the implicit sweep allows at any value.",
+          "format": "double",
+          "type": "number"
+        },
+        "diffusion": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VoxelDiffusionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The implicit diffusion of the field's steps: its diffusion number, its class, its method,\nits preconditioner and the iterations of its conjugate gradient, on the CPU and on a CUDA\ndevice alike. `None` (`null`) where nothing diffuses (a diffusion of 0, or no cell with a\ndiffusive face)."
+        },
+        "field": {
+          "description": "The field, its `id` in the study.",
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/Phase",
+          "description": "The phase of the tissue the field lives in, the field's `phase`."
+        },
+        "residual": {
+          "description": "The largest balance residual over the curve times, in magnitude: `|amount(t) -\namount(0) - inflow + outflow - continuity| / (amount(0) + inflow)`, the totals'\n`<field>.residual`. For a field whose link closes a conservation law of the cell model,\nthe balance of the law: the field's amounts and the cells' and every other linked field of\nthe law (in the closing field's units), which reports it too, having none of its own (the\nbile's field of the gadoxetate variant reports the blood's, `P` of the SPT model `S`'s).\nFor a field whose linked species is in no law, the field's own balance less the amount\nthe cells gave it, `<field>.exchanged.cells`.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "field",
+        "phase",
+        "batch",
+        "courant",
+        "residual"
+      ],
+      "type": "object"
+    },
+    "VoxelTransportTimings": {
+      "additionalProperties": false,
+      "description": "The wall time in s of the transport of a batch of fields.",
+      "properties": {
+        "output": {
+          "description": "The wall time the transport waited for its output at the output times: its fields' levels\nmade (on a CUDA device only queued there) and they and their lumen concentrations handed to\nthe store's writer, which writes them while the steps go on (also counted in the phase\n`output`).",
+          "format": "double",
+          "type": "number"
+        },
+        "plan": {
+          "description": "The plan (the finite volumes, the order of the sweep) and the transport on its device; the\nfirst batch of a phase also plans the phase (on the CPU its finite volumes, which the\nbatches of its phase and advection share; on a CUDA device its flows, which every batch\nof the phase shares).",
+          "format": "double",
+          "type": "number"
+        },
+        "steps": {
+          "description": "The steps from time 0 to `time.end`, with the totals of its fields at the curve times.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "plan",
+        "steps",
+        "output"
+      ],
+      "type": "object"
+    },
+    "VoxelWellLinks": {
+      "description": "The way the sweep of a voxel run on a CUDA device came by the well links of the trees mode,\nthe links between the wells' nodes and the voxels of their balls; each link's flow is found\nfrom the pressures at each use, with the same bits either way.",
+      "oneOf": [
+        {
+          "const": "table",
+          "description": "Read from their compact table, a well and its voxel's samples per link: the faster step.",
+          "type": "string"
+        },
+        {
+          "const": "bins",
+          "description": "Found walking the bins of the wells' balls: fewer bytes per voxel, a slower step.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The summary of a run of the voxel engine.",
+  "properties": {
+    "cells": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VoxelCellsSummary"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The cells of the study's `cells` section, coupled to the blood of a field; `None` (`null`)\nfor a study without them."
+    },
+    "device": {
+      "$ref": "#/$defs/DeviceSummary",
+      "description": "The device asked for and the one used."
+    },
+    "grid": {
+      "$ref": "#/$defs/GridMeta",
+      "description": "The voxel grid."
+    },
+    "mapping": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VoxelMappingSummary"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The mapping of a lobule study of the finite elements to the voxel engine the run ran\n(`voxstrata run --engine voxel --voxel-um UM`, [`crate::lobule_voxel_study`]): its voxel\nedge and every difference in setup from the finite elements' run; `None` (`null`) for a\nstudy run as it is."
+    },
+    "observation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VoxelObservationSummary"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The observation of the study's `voxel.regions`, `voxel.mri` and `voxel.ct`; `None`\n(`null`) for a study without any of them."
+    },
+    "perfusion": {
+      "$ref": "#/$defs/VoxelPerfusionSummary",
+      "description": "The steady perfusion."
+    },
+    "phases": {
+      "$ref": "#/$defs/VoxelPhases",
+      "description": "The time of each phase."
+    },
+    "threads": {
+      "$ref": "#/$defs/ThreadsSummary",
+      "description": "The threads of the run on the CPU, and where their number came from."
+    },
+    "transport": {
+      "description": "The transport of each field, in the order of the study's fields: what is the field's own\nbeside its batch's.",
+      "items": {
+        "$ref": "#/$defs/VoxelTransportSummary"
+      },
+      "type": "array"
+    },
+    "transport_batches": {
+      "description": "The batches of the study's fields, each the fields that step together in one sweep: those\nof one phase, advection and coupling to the cells, the groups in the order of their first\nfield. A group's fields are ordered by their diffusion class (in the order of each class's\nfirst field, the study's order within a class) and cut in that order into batches of at\nmost a device's lanes (on the CPU one batch a group; on a CUDA device a batch a field), so\na group's batches follow its fields' classes, not the study's order.",
+      "items": {
+        "$ref": "#/$defs/VoxelTransportBatch"
+      },
+      "type": "array"
+    },
+    "version": {
+      "const": "voxel-summary/3",
+      "description": "The version, exactly `voxel-summary/3`.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "version",
+    "device",
+    "threads",
+    "grid",
+    "perfusion",
+    "transport_batches",
+    "transport",
+    "phases"
+  ],
+  "title": "VoxelSummary",
+  "type": "object"
+}

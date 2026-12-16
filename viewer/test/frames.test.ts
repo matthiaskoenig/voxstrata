@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import { extent, FrameLoader, isAbort, type Layer } from '../src/ui/frames'
-import type { ResultSource } from '../src/source/types'
+import { FrameLoader, isAbort, spanOf, type Layer } from '../src/ui/frames'
+import type { MeshSource } from '../src/source/types'
 
 interface Read {
   id: string
@@ -11,7 +11,7 @@ interface Read {
 }
 
 /** A source whose reads wait until the test answers them. */
-function fakeSource(): { source: ResultSource; reads: Read[] } {
+function fakeSource(): { source: MeshSource; reads: Read[] } {
   const reads: Read[] = []
   const read = (id: string, t: number, signal?: AbortSignal) =>
     new Promise<Float64Array>((resolve, reject) => {
@@ -23,7 +23,7 @@ function fakeSource(): { source: ResultSource; reads: Read[] } {
   const source = {
     field: read,
     cells: (name: string, t: number, signal?: AbortSignal) => read(`cells:${name}`, t, signal),
-  } as unknown as ResultSource
+  } as unknown as MeshSource
   return { source, reads }
 }
 
@@ -120,7 +120,7 @@ describe('frame loader', () => {
     const reads: ((values: Float64Array) => void)[] = []
     const source = {
       field: () => new Promise<Float64Array>((resolve) => reads.push(resolve)),
-    } as unknown as ResultSource
+    } as unknown as MeshSource
     const loader = new FrameLoader(source, { cacheBytes: 64 })
     const controller = new AbortController()
     const given = loader.load(S, 0, { signal: controller.signal })
@@ -194,8 +194,12 @@ describe('frame loader', () => {
     await expect(new FrameLoader(source).load(P, 0)).rejects.toThrow(/no steady pressure/)
   })
 
-  test('extent_of_finite_values', () => {
-    expect(extent(Float64Array.of(NaN, 2, -Infinity, -3))).toEqual([-3, 2])
-    expect(extent(Float64Array.of(NaN))).toBeUndefined()
+  test('extent_of_finite_values_and_the_least_above_0', () => {
+    expect(spanOf(Float64Array.of(NaN, 2, -Infinity, -3, 0.5, 0, Infinity))).toEqual({
+      extent: [-3, 2],
+      leastPositive: 0.5,
+    })
+    expect(spanOf(Float64Array.of(0, -1))).toEqual({ extent: [-1, 0], leastPositive: undefined })
+    expect(spanOf(Float64Array.of(NaN))).toEqual({ extent: undefined, leastPositive: undefined })
   })
 })

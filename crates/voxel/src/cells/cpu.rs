@@ -9,13 +9,14 @@ use rayon::ThreadPool;
 use rayon::prelude::*;
 
 use super::coupling::{CellScratch, CellState, HostIntegrator, LinkState, Voxel, couple};
+use super::neighborhood::NeighborhoodPlan;
 use super::{
     CellAmounts, CellInitial, CellModel, CellStats, EachState, PhaseShares, failure, size,
 };
 use crate::VoxelError;
 use crate::reduce::{Accumulator, Neumaier, grid_sum};
 use crate::transport::plan::NONE;
-use crate::transport::{TransportPlan, as_value};
+use crate::transport::{PhasePlan, as_value};
 
 /// The cells of a block, the unit of work of the pool.
 const BLOCK: usize = 16;
@@ -28,9 +29,12 @@ pub struct CpuCells {
     model: Arc<CellModel>,
     /// Its integrator, in double.
     integrator: HostIntegrator<f64>,
-    /// The plan of the transport of each linked field, in the order of the model's links: their
+    /// The plan of the phase of each linked field, in the order of the model's links: their
     /// tissue cells are the same, in the same order.
-    plans: Vec<Arc<TransportPlan>>,
+    plans: Vec<Arc<PhasePlan>>,
+    /// The porosity of each linked field, of which its storages follow
+    /// ([`PhasePlan::storage`]), in the order of the model's links.
+    porosity: Vec<f64>,
     /// The shares of the tissue's phases, the blood's the porosity of the fields of the blood
     /// phase.
     shares: PhaseShares,
@@ -40,6 +44,9 @@ pub struct CpuCells {
     voxels: Vec<u64>,
     /// Per cell its step and then its stored states, a cell after the other.
     cells: Vec<f64>,
+    neighborhoods: Vec<NeighborhoodPlan>,
+    /// Per cell the frozen spatial inputs, empty for a model without spatial parameters.
+    mapped: Vec<f64>,
     /// The links in no law ([`super::CellLink::law`]), by their places among the model's links:
     /// the fields whose exchange with the cells the cells book.
     unlawed: Vec<usize>,
@@ -67,27 +74,181 @@ struct Block {
 }
 
 impl CpuCells {
-    /// The cells of the tissue cells of the plans `plans` of the linked fields (one per link of
-    /// `model`, in their order) with the cell model `model` and the tissue's phases `shares`, on
-    /// a pool of `threads` threads, each cell's stored states from [`CellModel::initial`] in its
-    /// voxel, its step 0.
+    /// Evaluate one assignment image at the live state, with linked species in the same
+    /// normalized amounts as the integrator. Each worker reuses one scratch point.
+    pub(crate) fn output(
+        &self,
+        index: usize,
+        lanes: &[crate::transport::CpuLane<'_>],
+    ) -> Result<Vec<f32>, VoxelError> {
+        use sbmlsim_ir::Symbol;
+        let model = &self.model;
+        let output = &model.outputs[index];
+        let plan = self.plan();
+        let volume = plan.grid.voxel_volume_um3();
+        let mapped = model.input_count();
+        self.pool.install(|| {
+            plan.voxel_cell
+                .par_iter()
+                .enumerate()
+                .map_init(
+                    || (output.initial.clone(), vec![0.0; model.species.len()]),
+                    |(p, y), (v, &c)| {
+                        let Some(stored) = self.stored(v as u64) else {
+                            return Ok(f32::NAN);
+                        };
+                        let c = c as usize;
+                        let values = &self.mapped[c * mapped..(c + 1) * mapped];
+                        let tissue = f64::from(plan.fractions.tissue(v));
+                        for (&i, value) in output.point.iter().zip(model.point(
+                            self.shares,
+                            tissue,
+                            volume,
+                            values,
+                        )) {
+                            p[i] = value;
+                        }
+                        for (&k, &value) in model.stored.iter().zip(stored) {
+                            y[k] = value;
+                        }
+                        for (link, lane) in model.links.iter().zip(lanes) {
+                            y[link.state] = lane.value(c) * lane.storage(c) / volume;
+                        }
+                        for rule in &output.rules {
+                            let value = sbmlsim_ir::eval::eval(&rule.expr, &|s| match s {
+                                Symbol::Param(i) => p[i as usize],
+                                Symbol::State(i) => y[i as usize],
+                                _ => f64::NAN,
+                            });
+                            match rule.target {
+                                Symbol::Param(i) => p[i as usize] = value,
+                                Symbol::State(i) => y[i as usize] = value,
+                                _ => unreachable!("a rule sets a state or parameter"),
+                            }
+                        }
+                        let value = as_value(p[output.target]);
+                        if !value.is_finite() {
+                            return Err(super::invalid(format!(
+                                "voxel.cell_outputs[{index}] is not finite at voxel {v}"
+                            )));
+                        }
+                        Ok(value)
+                    },
+                )
+                .collect()
+        })
+    }
+
+    /// Resolve the operators and freeze the first input after spatial initialization.
+    pub(crate) fn set_neighborhoods(
+        &mut self,
+        inputs: &[contracts::Neighborhood],
+    ) -> Result<(), VoxelError> {
+        if inputs.is_empty() {
+            return Ok(());
+        }
+        let grid = self.plan().grid;
+        // Avascular cells fill the box, one per voxel in grid order.
+        if self.model.mapped_count() != 0
+            || self.voxels.len() != grid.len()
+            || self.voxels.iter().enumerate().any(|(i, &v)| i as u64 != v)
+        {
+            return Err(super::invalid(
+                "voxel.neighborhoods requires a full avascular grid".into(),
+            ));
+        }
+        self.neighborhoods = inputs
+            .iter()
+            .map(|n| NeighborhoodPlan::new(n, &self.model, grid))
+            .collect::<Result<_, _>>()?;
+        let len = grid
+            .len()
+            .checked_mul(self.model.neighborhood_inputs)
+            .ok_or_else(|| super::invalid("voxel.neighborhoods input count overflow".into()))?;
+        self.mapped.try_reserve_exact(len).map_err(|e| {
+            super::invalid(format!(
+                "voxel.neighborhoods cannot allocate {len} inputs: {e}"
+            ))
+        })?;
+        self.mapped.resize(len, 0.0);
+        self.refresh_neighborhoods()
+    }
+
+    /// No worker sees a partially updated neighbour. All states have reached the same
+    /// split time before this pass, which writes only the next frozen input buffer.
+    fn refresh_neighborhoods(&mut self) -> Result<(), VoxelError> {
+        if self.neighborhoods.is_empty() {
+            return Ok(());
+        }
+        let grid = self.plan().grid;
+        let width = self.model.stored.len() + 1;
+        let states = &self.cells;
+        let plans = &self.neighborhoods;
+        let inputs = &mut self.mapped;
+        self.pool.install(|| {
+            inputs
+                .par_chunks_mut(self.model.neighborhood_inputs)
+                .enumerate()
+                .try_for_each(|(v, row)| {
+                    let xyz = grid.ijk(v);
+                    let mut at = 0;
+                    for p in plans {
+                        at += p.evaluate(grid, xyz, states, width, &mut row[at..])?;
+                    }
+                    Ok(())
+                })
+        })
+    }
+
+    /// Apply spatial starts once to the live cells in their grid coordinates.
+    pub(crate) fn initialize(&mut self, profiles: &[(usize, &contracts::InitialState)]) {
+        if profiles.is_empty() {
+            return;
+        }
+        let grid = self.plan().grid;
+        let width = self.model.stored.len() + 1;
+        let regions: Vec<_> = profiles
+            .iter()
+            .map(|&(j, start)| (j, start, start.region()))
+            .collect();
+        for (cell, &v) in self.cells.chunks_mut(width).zip(&self.voxels) {
+            let xyz = grid.centre_um(grid.ijk(v as usize));
+            for &(j, start, ref region) in &regions {
+                cell[1 + j] = if region.contains(xyz) {
+                    start.inside
+                } else {
+                    start.outside
+                };
+            }
+        }
+    }
+
+    /// The cells of the tissue cells of the linked fields `lanes`, each the plan of its phase and
+    /// its porosity (one per link of `model`, in their order), with the cell model `model` and the
+    /// tissue's phases `shares`, on a pool of `threads` threads, each cell's stored states from
+    /// [`CellModel::initial`] in its voxel, its step 0, its values of the mapped parameters at the
+    /// value of `map` (one per voxel of the grid; `None` for a model without mapped parameters) in
+    /// its voxel.
     ///
-    /// Errors: [`VoxelError::Contract`] for other than a plan per link and for plans whose tissue
-    /// cells are not the first's; [`VoxelError::Cells`] where the host build of the model fails;
-    /// [`VoxelError::Solver`] where the pool cannot be built.
+    /// Errors: [`VoxelError::Contract`] for other than a field per link, for plans whose tissue
+    /// cells are not the first's, and for a model with mapped parameters without a map or a map of
+    /// another number of values than the grid's voxels; [`VoxelError::Cells`] where the host build
+    /// of the model fails; [`VoxelError::Solver`] where the pool cannot be built.
     pub(crate) fn new(
         model: Arc<CellModel>,
-        plans: Vec<Arc<TransportPlan>>,
+        lanes: Vec<(Arc<PhasePlan>, f64)>,
         shares: PhaseShares,
         threads: usize,
+        map: Option<&[f32]>,
     ) -> Result<CpuCells, VoxelError> {
-        if plans.len() != model.links.len() {
+        if lanes.len() != model.links.len() {
             return Err(super::invalid(format!(
                 "the cells take a transport per linked field, {}, got {}",
                 model.links.len(),
-                plans.len()
+                lanes.len()
             )));
         }
+        let (plans, porosity): (Vec<_>, Vec<_>) = lanes.into_iter().unzip();
         let plan = &plans[0];
         for other in &plans[1..] {
             if !(other.fractions.shares_samples_with(&plan.fractions)
@@ -101,6 +262,9 @@ impl CpuCells {
                 ));
             }
         }
+        // The map again here, the cells' own: a mapped parameter read without one would read past
+        // the cells' values.
+        let map = super::check_map(&model, map, plan.voxel_cell.len())?;
         let integrator = HostIntegrator::new(&model)?;
         let pool = (rayon::ThreadPoolBuilder::new().num_threads(threads).build())
             .map_err(|e| VoxelError::Solver(format!("a pool of {threads} threads: {e}")))?;
@@ -123,6 +287,12 @@ impl CpuCells {
                 };
             }
         }
+        let mapped: Vec<f64> = match map {
+            Some(map) => (voxels.iter())
+                .flat_map(|&v| model.mapped_at(f64::from(map[v as usize])))
+                .collect(),
+            None => Vec::new(),
+        };
         let unlawed: Vec<usize> = (model.links.iter().enumerate())
             .filter(|(_, l)| l.law.is_none())
             .map(|(l, _)| l)
@@ -134,21 +304,24 @@ impl CpuCells {
             model,
             integrator,
             plans,
+            porosity,
             shares,
             pool,
             voxels,
             cells,
+            mapped,
+            neighborhoods: Vec::new(),
             stats: CellStats::default(),
         })
     }
 
-    /// The plans of the transports of the linked fields, in the order of the model's links.
-    pub(crate) fn plans(&self) -> &[Arc<TransportPlan>] {
+    /// The plans of the phases of the linked fields, in the order of the model's links.
+    pub(crate) fn plans(&self) -> &[Arc<PhasePlan>] {
         &self.plans
     }
 
     /// The plan the cells' voxels and tissue fractions are read from, the first link's.
-    fn plan(&self) -> &TransportPlan {
+    fn plan(&self) -> &PhasePlan {
         &self.plans[0]
     }
 
@@ -175,17 +348,21 @@ impl CpuCells {
     ) -> Result<(), VoxelError> {
         assert_eq!(fields.len(), self.model.links.len(), "a field per link");
         let width = self.model.stored.len() + 1;
-        let (model, integrator, plans, voxels, shares) = (
+        let (model, integrator, plans, porosity, voxels, shares) = (
             &self.model,
             &self.integrator,
             &self.plans,
+            &self.porosity,
             &self.voxels,
             self.shares,
         );
+        let (mapped, per_cell) = (&self.mapped, model.input_count());
         let plan = &plans[0];
-        // The storage of a cell in a field of each phase, from a plan of the phase.
-        let of_phase = |phase: Phase| (model.phase_links(phase).next()).map(|(l, _)| &plans[l]);
-        let (blood_plan, bile_plan) = (of_phase(Phase::Blood), of_phase(Phase::Bile));
+        // The storage of a cell in a field of each phase, from the plan and the porosity of a
+        // linked field of the phase.
+        let of_phase = |phase: Phase| (model.phase_links(phase).next()).map(|(l, _)| l);
+        let (blood_link, bile_link) = (of_phase(Phase::Blood), of_phase(Phase::Bile));
+        let storage = |l: usize, c: usize| plans[l].storage(c, porosity[l]);
         let volume = plan.grid.voxel_volume_um3();
         let cells = &mut self.cells;
         let unlawed = &self.unlawed;
@@ -226,15 +403,16 @@ impl CpuCells {
                             shares,
                             volume,
                             storage: [
-                                blood_plan.map_or(0.0, |p| p.storage[c]),
-                                bile_plan.map_or(0.0, |p| p.storage[c]),
+                                blood_link.map_or(0.0, |l| storage(l, c)),
+                                bile_link.map_or(0.0, |l| storage(l, c)),
                             ],
+                            mapped: &mapped[c * per_cell..(c + 1) * per_cell],
                         };
                         let (h, stored) = cell.split_first_mut().expect("a cell's step");
                         // The amount of each field in no law before the step.
                         let held = |fields: &[&mut [f64]], k: usize| {
                             let l = unlawed[k];
-                            plans[l].storage[c] * fields[l][i]
+                            storage(l, c) * fields[l][i]
                         };
                         for (k, e) in exchange.iter_mut().enumerate() {
                             e[i] = held(&fields, k);
@@ -290,7 +468,7 @@ impl CpuCells {
             stats.rejected += block.rejected;
             stats.projection = stats.projection.max(block.projection);
         }
-        Ok(())
+        self.refresh_neighborhoods()
     }
 
     /// The cell model.
@@ -378,6 +556,29 @@ impl CpuCells {
                 })
                 .collect()
         })
+    }
+
+    pub(crate) fn set_identity(&mut self, codes: &[u8]) {
+        for (&voxel, value) in self.voxels.iter().zip(&mut self.mapped) {
+            *value = f64::from(codes[voxel as usize]);
+        }
+    }
+
+    /// Per mapped parameter its value per voxel, NaN where the voxel holds no cell
+    /// ([`super::Cells::mapped_values`]).
+    pub(crate) fn mapped_values(&self) -> Vec<Vec<f64>> {
+        let per_cell = self.model.mapped_count();
+        let plan = self.plan();
+        (0..per_cell)
+            .map(|m| {
+                (plan.voxel_cell.iter())
+                    .map(|&c| match c {
+                        NONE => f64::NAN,
+                        c => self.mapped[c as usize * per_cell + m],
+                    })
+                    .collect()
+            })
+            .collect()
     }
 
     /// The counts of the steps so far.

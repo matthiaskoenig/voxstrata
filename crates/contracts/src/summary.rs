@@ -1,4 +1,4 @@
-//! The summary of a simulation ([`Summary`]), `summary.json` of `slidesim run` and `summary()` of
+//! The summary of a simulation ([`Summary`]), `summary.json` of `voxstrata run` and `summary()` of
 //! the live API (`schemas/summary.schema.json`):
 //!
 //! ```text
@@ -15,6 +15,7 @@
 //!  "threads": {"count": <n>, "source": "cli" | "env" | "default"},
 //!  "partition": {"partitioner": "<type>",
 //!                "imbalance": {"owned_vertices": <ratio> | null, "halo": <ratio> | null}},
+//!  "mesh": {"mesher": "mmg" | "voxstrata-stuffing" | "voxstrata-delaunay" | "external"},
 //!  "perfusion": {"tag_flows": {"<tag>": <um^2/s>},
 //!                "pressure_islands": {"count": <n>, "area_um2": <um^2>}},
 //!  "cells": {"count": <n>, "steps": <n>, "rejected": <n>, "seconds": {"mean": ..., "max": ...},
@@ -51,9 +52,9 @@
 //! of the fields if they set one per field): the residuals of the balances scale with it.
 //! `threads` holds the threads of the pool of process 0, its own thread included, and where their
 //! number came from ([`ThreadsSource`]); the values of the run do not depend on it.
-//! `partition` is how the mesh is split over the processes ([`PartitionSummary`]): the type of
-//! PETSc's partitioner which distributed it (`ptscotch` where PETSc has PT-Scotch, else `simple`,
-//! unless `-petscpartitioner_type` selects another; on one process the one which would have), and
+//! `partition` is how the mesh is split over the processes ([`PartitionSummary`]): the
+//! partitioner which distributed it (`voxstrata-multilevel`, ours, unless `-petscpartitioner_type`
+//! selects one of PETSc's, whose type it is then; on one process the one which would have), and
 //! the imbalance over the processes, the most over the fewest, of the vertices of the finest
 //! level a process owns (`owned_vertices`, essential ones included, so not quite the rows of a
 //! field) and of its halo (`halo`: the vertices it exchanges with the other processes in a
@@ -61,6 +62,11 @@
 //! processes have as ghosts, once per such process, which it sends); 1 on one process (no halo),
 //! `null` where a process has none and another some. The values of a run depend on the
 //! partition, so on the number of processes, never on the threads.
+//! `mesh` is the mesh of the run ([`MeshSummary`]): `mesher`, the mesher which made it
+//! ([`MesherUsed`]): `mmg` or `voxstrata-stuffing` (our own isosurface stuffing) for a 3D scene,
+//! after `mesh.mesher` of the scene and the environment variable `VOXSTRATA_MESHER` of
+//! `voxstrata run` over it, `voxstrata-delaunay` (our own Delaunay refinement) for a 2D scene, and
+//! `external` for a mesh made outside the run (a gmsh file, or a mesh given to the live API).
 //! `cells` is there for a study with cells: their number, the steps and rejected steps of their
 //! integrators summed over the cells and the run, the time of a process in its cells (s, the mean
 //! over the processes and the largest; the phase `cells` is the largest and the wait of the others
@@ -85,7 +91,7 @@
 //! flow, zero without perfusion), `transport` (the steps of the fields), `exchange` (the means of
 //! the fields over the cells and the changes given back), `cells` (the steps of the cells) and
 //! `output` (the values of the summary and what the caller does between the output times, the files
-//! of `slidesim run`); together the time of the run but the writing of `summary.json` itself.
+//! of `voxstrata run`); together the time of the run but the writing of `summary.json` itself.
 //!
 //! Units: as above for a 2D scene, whose measure is an area (um^2). In a 3D scene the measure is
 //! a volume (um^3), so amounts are in mM*um^3 (`total_mass`, `cells.exchanged`, `cells.amounts`),
@@ -106,6 +112,7 @@ pub struct Summary {
     pub solver: SolverSummary,
     pub threads: ThreadsSummary,
     pub partition: PartitionSummary,
+    pub mesh: MeshSummary,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub perfusion: Option<PerfusionSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -137,9 +144,44 @@ pub struct ThreadsSummary {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PartitionSummary {
-    /// The type of PETSc's partitioner, for example `ptscotch` or `simple`.
+    /// The partitioner: `voxstrata-multilevel` (ours), or the type of PETSc's partitioner which
+    /// `-petscpartitioner_type` selects, for example `simple`.
     pub partitioner: String,
     pub imbalance: ImbalanceSummary,
+}
+
+/// The mesh of the run (see the module documentation).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MeshSummary {
+    pub mesher: MesherUsed,
+}
+
+/// The mesher which made the mesh of a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum MesherUsed {
+    /// Mmg's level-set mode, for a 3D scene.
+    Mmg,
+    /// voxstrata's own isosurface stuffing, for a 3D scene.
+    VoxstrataStuffing,
+    /// voxstrata's own Delaunay refinement, for a 2D scene.
+    VoxstrataDelaunay,
+    /// None in the run: the mesh was made outside it (a gmsh file, or a mesh given to the live
+    /// API).
+    External,
+}
+
+impl MesherUsed {
+    /// Its name, as in the JSON: `mmg`, `voxstrata-stuffing`, `voxstrata-delaunay` or `external`.
+    pub fn name(self) -> &'static str {
+        match self {
+            MesherUsed::Mmg => "mmg",
+            MesherUsed::VoxstrataStuffing => "voxstrata-stuffing",
+            MesherUsed::VoxstrataDelaunay => "voxstrata-delaunay",
+            MesherUsed::External => "external",
+        }
+    }
 }
 
 /// The most over the fewest of a process, over the processes: 1 where all have as many, `None`
@@ -155,8 +197,8 @@ pub struct ImbalanceSummary {
     pub halo: Option<f64>,
 }
 
-/// Where the number of threads came from: `slidesim run --threads` (`cli`), the environment
-/// variable `SLIDESIM_THREADS` (`env`), or the default, the CPUs the process may use (its
+/// Where the number of threads came from: `voxstrata run --threads` (`cli`), the environment
+/// variable `VOXSTRATA_THREADS` (`env`), or the default, the CPUs the process may use (its
 /// affinity mask, or the CPU quota of its cgroup where that is lower), shared with the processes
 /// of its node whose masks overlap it (`default`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -224,8 +266,10 @@ pub struct CellsSummary {
     /// The tries of a split step of the driven coupling which needed passes beyond the budget
     /// for a remainder the elements can give.
     pub guarded: u64,
-    /// The means of the fields below zero which the driven coupling clamped at zero for the
-    /// drive of the cells (a last guard: the transport keeps the fields non-negative).
+    /// The means of the fields below zero beyond rounding (1e-12 of the values they come from;
+    /// the means at the end of a pass at any value below zero) which the driven coupling clamped
+    /// at zero for the drive of the cells (a last guard: the transport keeps the fields
+    /// non-negative).
     pub clamped_drives: u64,
     /// Per linked field and output time, the amount the cells gave to the field since t = 0:
     /// mM*um^2 (mM*um^3 in 3D).

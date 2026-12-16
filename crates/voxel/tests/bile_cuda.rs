@@ -3,14 +3,15 @@
 //! precision.
 //!
 //! Each test needs a CUDA device: without one it prints `SKIP: no CUDA device` and passes, and
-//! fails where `SLIDESIM_REQUIRE_CUDA=1` ([`voxel::testing::cuda_or_skip`]).
+//! fails where `VOXSTRATA_REQUIRE_CUDA=1` ([`voxel::testing::cuda_or_skip`]).
 
 use contracts::{Precision, VoxelOptions};
 use voxel::Device;
 use voxel::testing::{self, cuda_or_skip};
-use voxel::transport::{Transport, TransportPlan};
 
 mod common;
+
+use common::transport::{batch_at, cpu_transport};
 
 use common::assert_matches;
 use common::bile::{ONE, bile_field, on_threads, set_10_bile, set_10_phases, solve};
@@ -96,11 +97,8 @@ fn gpu_double_bile_field_equals_the_cpu_bit_for_bit() {
     let phases = set_10_phases(1000.0, bile.secretion_per_s);
     let flow = solve("bile", &phases.bile, &ONE, Precision::Double);
     let (field, options, dt) = (bile_field(1.0), VoxelOptions::default(), 1.0);
-    let plan = on_threads(1, || {
-        TransportPlan::new(&phases.bile, &flow, &field, &options).and_then(|p| p.with_step(dt))
-    })
-    .unwrap();
-    let mut cpu = Transport::new(plan, 1).unwrap();
+    let batch = on_threads(1, || batch_at(&phases.bile, &flow, &[&field], &options, dt));
+    let mut cpu = cpu_transport(batch, 1).unwrap();
     let mut gpu = on_cuda(
         &phases.bile,
         &flow,
@@ -115,7 +113,7 @@ fn gpu_double_bile_field_equals_the_cpu_bit_for_bit() {
         cpu.advance(t).unwrap();
         gpu.advance(t).unwrap();
     }
-    assert_eq!(gpu.boundaries(), cpu.boundaries());
-    assert!(cpu.boundary().unwrap().outflow[0] > 0.0);
+    assert_eq!(gpu.boundaries(0), cpu.boundaries(0));
+    assert!(cpu.boundary(0).unwrap().outflow[0] > 0.0);
     assert!(results(&gpu) == results(&cpu), "the device's bits differ");
 }

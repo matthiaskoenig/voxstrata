@@ -4,7 +4,7 @@ A study with `cells` puts an SBML model into every element of the coarse mesh (t
 its refinements) whose area tag is in `cells.areas`: one ODE system per element, a "cell". The
 linked species of the model exchange with the fields of the blood, and the fields step on the
 finest level, coupled to the cells by the driven coupling: the cells follow the blood of the
-fields, and the transport carries what they exchange. The model is data: slidesim knows its
+fields, and the transport carries what they exchange. The model is data: voxstrata knows its
 species, parameters and compartments only by the ids the study maps.
 
 ## Parameters and volumes per cell
@@ -31,14 +31,18 @@ the amounts they exchanged, their steps and rejected steps. The study chooses th
 ### Engine path
 
 One instance of sbmlsim-core's engine per cell (its `Stepper`): CVODE, or IDA for a model with
-algebraic rules, with KLU, the events and discontinuities of an interval handled as sbmlsim-core's
-`simulate` handles them. The model is translated by sbmlsim-core's C target into point functions
-(initial values, rates, the analytic sparse Jacobian, roots, triggers, event assignments),
-compiled with the system C compiler at the start of the run, cached by the hash of the source and
-the flags, and loaded: native model code, no WebAssembly in a run. The solver memory of a cell
-stays between calls and is reinitialized from the state it is given. This path takes every model
-sbmlsim-core takes and is the reference of the batched path, but for one limitation of the
-driven coupling: a model with events or algebraic rules is refused (below).
+algebraic rules, with the engine's sparse direct solver above 6 states (dense below), the events
+and discontinuities of an interval handled as sbmlsim-core's `simulate` handles them. The model is
+translated by sbmlsim-core's C target into point functions (initial values, rates, the analytic
+sparse Jacobian, roots, triggers, event assignments), compiled with the system C compiler at the
+start of the run, cached by the hash of the source and the flags, and loaded: native model code, no
+WebAssembly in a run. Every math function of the model whose result is not exact (`exp`, `log`,
+`pow`, the trigonometric and hyperbolic functions, `erf`, ...) is that of sbmlsim-core's mathlib,
+which its C target writes into the source of the model (since sbmlsim-core 0.88.0), so a cell
+gives the bits of sbmlsim-core's WebAssembly model on every CPU. The solver memory of a cell stays between calls and is reinitialized from the
+state it is given. This path takes every model sbmlsim-core takes and is the reference of the
+batched path, but for one limitation of the driven coupling: a model with events or algebraic rules
+is refused (below).
 
 ### Batched path
 
@@ -72,7 +76,7 @@ small to advance the time, or after \(10^6\) step attempts in one advance.
 The browser build runs the batched path without native code: on the batched kernel of
 sbmlsim-core (`kernel/2`), the model with the same RODAS4 integrator and step control in one
 WebAssembly module, which the host compiles from the SBML of the study (`compileKernel` of
-sbmlsim-core's compiler) and links to slidesim with slidesim's memory. One call advances every
+sbmlsim-core's compiler) and links to voxstrata with voxstrata's memory. One call advances every
 cell of the process (one process in the browser), with the same `H_MIN`, step attempts and
 failures as the QFunction, so a cell takes the steps it takes on the batched path; its math is
 that of sbmlsim-core's mathlib, which agrees with the C library within the last bits (the run of
@@ -148,6 +152,23 @@ step `[t0, t1]` of length `h` (equal steps of at most `cells.split_step`, ending
    whose cells take up and give back several times what its blood holds per step (the product of
    SPT on the slide field `281mg_m1`) from cycling between a release and a clearance: the chord's
    release responds to the blood with a gain far above 1 there.
+
+   **The guard.** The secant is taken only where the blood holds more than the cells resolve,
+   `max(|cbar_i|, |cbar0_i|) V_i > a_i` (`cbar0_i` the mean of the pass before, `a_i` the floor of
+   step 4), and where its slope `b_i / h` is finite; the relaxation only where both its
+   coefficients are finite, and the chord only where it is finite; otherwise the slope stays and
+   the chord (or nothing) is taken. Its reason: in the voxel engine's spike of this coupling (the
+   bile study), cells released into a field near zero by an export which does not read it, while
+   their other links changed what they read between passes, so that the release changed too:
+   a secant from means 2e-13 mM apart gave `b_i` 1.5e308 and `b_i / h` infinite, and the
+   infinite coefficients took the field to NaN. A secant from a blood that holds less than the
+   cells resolve measures their tolerance, not their slope. On the finite elements no run of the
+   tests reached the overflow: a release that does not read the blood is the same in every pass
+   where nothing else the cells read changes, so its secant is 0 and none is taken (the SPT
+   model with the release-only export, whose S stays 0). The floor fires in the tests whose blood
+   starts at zero, and moves their totals by at most 2.8e-6 relative
+   (`remainder_never_takes_more_than_the_element_holds`; `front_arrival_from_zero_field` 1.3e-9,
+   `driven_conservation` 4.4e-11).
 4. The coefficients are at their fixed point when `|E_i - P_i| <= ACCEPT_TOL max(|E_i|, G_i) + a_i`
    for every element and linked species: `P_i` the exchange the coefficients of the pass give along
    its path, `G_i` the amount the element holds at `t1`, `a_i` the absolute tolerance of the cells
@@ -167,8 +188,10 @@ step `[t0, t1]` of length `h` (equal steps of at most `cells.split_step`, ending
    field closes exactly over every output interval (the carried part and the remainder are both
    its `exchange`), and the remainder is the coupling error of the step. A remainder which would
    take more than the element holds by less than `a_i` (the guard lets it pass: the cells resolve
-   no less) takes what the element holds, so that no value of the field falls below zero; the
-   field's `exchanged` is what it got, the cells differ from it by at most their tolerance.
+   no less) takes what the element holds, so that no value of the field falls below zero beyond
+   rounding (the emptied element's values are those it held minus their share of the amount, a
+   rounding below zero of at most 2.6e-16 of its mean before, measured); the field's `exchanged`
+   is what it got, the cells differ from it by at most their tolerance.
 
 Driven by the transport's own time mean, the cells see the blood the transport had: for an uptake
 linear in the blood their exchange at the fixed point is what the transport carried, also for
@@ -178,15 +201,35 @@ lobules). The linear path from `m0` to `m1` would not do: the cells would integr
 of a step of `time.dt`, as `kappa_i V_i h m1`, apart by `kappa_i h V_i |m1 - m0| / 2` at the fixed
 point. On the toy lobule that is 1.5 % of `G_i` at `time.dt`; on a channel of `k L / v` = 10 it
 took 33 passes and 5 halvings against 5 passes and none. The drive is the mean of the field,
-which the transport keeps non-negative; it and the time mean are clamped at zero as a last guard
-(`clamped_drives`, 0 in every test and example run). At an output the cells show the blood of
+which the transport keeps non-negative; it and the time mean are clamped at zero as a last guard,
+and counted (`clamped_drives`) only below zero beyond the rounding of the values it comes from
+(`driven::beyond_rounding`, by more than 1e-12 of them, `driven::CLAMP_ROUNDING`): a mean at the
+start of a step against the element's mean before the remainder of the step before, or, where the
+element then held nothing, against what it held last (an element which stays empty keeps that
+scale); the time mean against the larger of that and the ends. The means at the end of a pass,
+which the transport keeps non-negative, count at any value below zero (a scale of 0). Below the
+rounding it is that of an element the remainder emptied: SPT with the release-only
+export at split steps of 5 s empties 2783 elements at 140 s, 1067 of whose means are then below
+zero by at most 2.6e-16 of what they held, which a count of every value below zero counted as
+1067 clamped drives (`a_remainder_that_empties_an_element_counts_no_clamped_drive`). Counted so,
+`clamped_drives` is 0 in every test and example run. At an output the cells show the blood of
 their element as the field has it after the remainder (the drive ends there, or at twice the time
 mean where that is less than half of it).
 
+The arithmetic of steps 3 and 4 (the drive, the coefficients with their guard, the distance from
+the fixed point and the safety ratio of the remainder) and the constants are those of the crate
+`driven` (`crates/driven`), written for the voxel engine's port as well; the finite elements keep
+their own handling of the passes: the repeat of the safe pass nearest to the fixed point, and the
+halvings. The finite elements never accept a pass at its fixed point whose remainder is unsafe:
+they repeat their best safe pass or halve the step. Their largest distance and ratio are reduced
+by `driven::reduction_key`, so a NaN reads as neither converged nor safe, and a NaN remainder is
+refused by `Exchange::give_back` with an error on every process, never taken as an emptied
+element.
+
 The constants are internal; a test or a benchmark sets others through a hidden setter of the
-library (`simulation::set_driven_limits`), never through the environment, and they are not
-settings of a study. Measured on the generated lobule over 1 h at split steps of 120 s and
-`time.dt` 10 s (30 split steps; SPT with `f_metabolism` 1, 10 and 100,
+library (`simulation::set_driven_limits`, the crate's `driven::set_limits`), never through the
+environment, and they are not settings of a study. Measured on the generated lobule over 1 h at
+split steps of 120 s and `time.dt` 10 s (30 split steps; SPT with `f_metabolism` 1, 10 and 100,
 [results](../results/2026-11-driven-coupling.md)), as passes per split step, split steps
 accepted without the fixed point, tries which needed passes for a safe remainder, and whether
 the goals of the coupling hold against the reference at 5 s:
@@ -273,7 +316,7 @@ was built at).
   conservation (`coupled_conservation_on_generated_lobule`), and 1, 2 and 3 processes within
   1e-10 (`cells_parallel_matches_one_on_generated_lobule`, with the linear solves and the cells
   to 1e-12).
-- The driven coupling end to end (the tests `driven` of slidesim): exact balances, non-negative
+- The driven coupling end to end (the tests `driven` of voxstrata): exact balances, non-negative
   fields and cells in both regimes of SPT, the parallel tube of a channel for `k L / v` from 0.1
   to 10, 1, 2 and 3 processes within 1e-10 at the test settings, a front into an empty field,
   outputs off the grid of the split steps, the errors of a failing cell and of a step which cannot
@@ -292,7 +335,7 @@ was built at).
 The first model is the SPT model of pkdb_models (`testdata/models/spt_liver_cell.xml`): a
 substrate S from the blood is taken up and converted by the zonated enzyme CYP2E1 into a product
 P and a toxic product T; when T stays above a threshold the cell dies (`necrosis`). Its variant
-for slidesim is plain SBML (no `comp`, no `distrib`) with a pattern 7, in which the protein is a
+for voxstrata is plain SBML (no `comp`, no `distrib`) with a pattern 7, in which the protein is a
 parameter `protein_ext` set from outside: from the slide's CYP2E1 readout, or by pattern 6, the
 CYP2E1 profile of control mice by zonation position, where the measured necrosis has removed the
 staining. Acetaminophen is the case behind it; comparing its necrosis with the one measured on

@@ -963,6 +963,18 @@ export async function warmTubes(
   )
 }
 
+/**
+ * Makes `TubePass`'s pipelines `names` into targets of `format` at once (where those made ahead
+ * failed): the passes take them as made.
+ */
+export function makeTubes(
+  device: GPUDevice,
+  format: GPUTextureFormat,
+  names: readonly TubePipeline[],
+): void {
+  for (const name of names) renderPipeline(device, tubeDescriptor(device, format, name))
+}
+
 /** Whether `TubePass`'s pipelines `names` into targets of `format` are made. */
 export function tubesWarm(
   device: GPUDevice,

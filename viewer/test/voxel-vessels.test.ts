@@ -1,9 +1,16 @@
 import { describe, expect, test } from 'vitest'
 import { colormaps, sampleColormap } from '../src/gpu/colormap'
 import { MAX_TREES, treeColour, tubeSet, tubesWithin } from '../src/gpu3d/tubes'
+import type { Box3 } from '../src/slice/plane'
 import type { Vessels } from '../src/source/types'
-import { pieceColours, piecesWithin } from '../voxel/gpu/vessel-pass'
-import { vesselChains } from '../voxel/gpu/vessel-tubes'
+import {
+  ALL_TREES,
+  pieceColours,
+  piecesWithin,
+  treeMask,
+  treeShown,
+} from '../voxel/gpu/vessel-pass'
+import { chainHit, vesselChains } from '../voxel/gpu/vessel-tubes'
 
 const VESSELS: Vessels = {
   start: Float64Array.from([0, 0, 0, 1, 1, 1, 2, 2, 2]),
@@ -26,6 +33,31 @@ describe('the colours of the vessel pieces', () => {
     expect(bytes(colours[1])).toEqual([...top, 255])
     // no value: the colour of its tree
     expect(bytes(colours[2])).toEqual([...treeColour('V', VESSELS.trees), 255])
+  })
+
+  test('worked_out_in_parts_they_are_those_worked_out_whole', () => {
+    const values = Float32Array.from([0, 10, NaN])
+    const order = Uint32Array.from([2, 0, 1])
+    const whole = pieceColours(VESSELS, values, [0, 10], false, 'viridis', order)
+    const out = new Uint32Array(3)
+    pieceColours(VESSELS, values, [0, 10], false, 'viridis', order, out, 0, 1)
+    expect(out[1]).toBe(0)
+    pieceColours(VESSELS, values, [0, 10], false, 'viridis', order, out, 1, 3)
+    expect([...out]).toEqual([...whole])
+  })
+
+  test('the_lines_count_the_pieces_of_the_trees_shown', () => {
+    const box: Box3 = { min: [0, 0, 0], max: [3, 3, 3] }
+    expect(piecesWithin(VESSELS, box)).toBe(3)
+    // trees A (0) and V (2): the pieces of tree P (3) left out
+    expect(piecesWithin(VESSELS, box, 0b101)).toBe(2)
+    expect(piecesWithin(VESSELS, box, 0)).toBe(0)
+    expect([0, 1, 2, 3].map((k) => treeShown(0b101, k))).toEqual([true, false, true, false])
+    // the mask of the trees shown, by name: every one where all are (also past 32 trees)
+    expect(treeMask(['V', 'A'], VESSELS.trees)).toBe(0b101)
+    expect(treeMask([...VESSELS.trees], VESSELS.trees)).toBe(ALL_TREES)
+    expect(treeShown(ALL_TREES, 40)).toBe(true)
+    expect(treeMask([], VESSELS.trees)).toBe(0)
   })
 
   test('by_tree_without_values', () => {
@@ -54,6 +86,40 @@ function pieces(list: [number[], number[], number, number][]): Vessels {
 }
 
 describe('the runs of pieces along straight vessels', () => {
+  test('a_pick_on_a_run_names_the_piece_of_the_run_there', () => {
+    // a run of three pieces of tree P (one given out of order), and one of tree V of its own
+    const vessels = pieces([
+      [[100, 0, 0], [300, 0, 0], 50, 1],
+      [[0, 0, 0], [100, 0, 0], 50, 1],
+      [[300, 0, 0], [400, 0, 0], 50, 1],
+      [[0, 500, 0], [100, 500, 0], 20, 2],
+    ])
+    const chains = vesselChains(vessels)
+    const piece = (run: number, um: [number, number, number]) =>
+      chainHit(chains, vessels, run, um)?.segment
+    // on the run's axis or on its wall (off the axis), the piece whose stretch it lies in
+    expect(piece(0, [50, 0, 50])).toBe(1)
+    expect(piece(0, [100, 0, 0])).toBe(0)
+    expect(piece(0, [299, 40, 0])).toBe(0)
+    expect(piece(0, [350, 0, -50])).toBe(2)
+    // a cap a little beyond either end: the end piece
+    expect(piece(0, [-2, 0, 0])).toBe(1)
+    expect(piece(0, [402, 0, 0])).toBe(2)
+    expect(chainHit(chains, vessels, 1, [50, 520, 0])).toEqual({
+      segment: 3,
+      tree: 'V',
+      radius: 20,
+    })
+    expect(chainHit(chains, vessels, 0, [200, 50, 0])).toEqual({
+      segment: 0,
+      tree: 'P',
+      radius: 50,
+    })
+    // no such run
+    expect(chainHit(chains, vessels, 2, [0, 0, 0])).toBeUndefined()
+    expect(chainHit(chains, vessels, -1, [0, 0, 0])).toBeUndefined()
+  })
+
   test('pieces_in_a_line_of_one_radius_are_one_run_their_starts_along_it', () => {
     // given out of order: the run follows the pieces from its first
     const chains = vesselChains(

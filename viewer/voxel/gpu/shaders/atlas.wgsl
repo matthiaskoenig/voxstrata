@@ -12,6 +12,9 @@ struct VoxelTable {
   slotsY: u32,
   // per level: its voxels along x, y, z and the offset of its entries in `pages`
   dims: array<vec4u, 12>,
+  categoryCount: u32,
+  discrete: u32,
+  palette: array<vec4f, 8>,
 }
 
 @group(1) @binding(0) var atlasTex: texture_3d<f32>;
@@ -56,25 +59,26 @@ fn voxelAt(L: u32, iv: vec3i) -> f32 {
   return texel(slotOrigin(entry), c - vec3i(b * BRICK));
 }
 
-// The value at `p` (um) and the level it came from; level -1 where no level holds it (outside the
-// grid, or nothing loaded yet), the value NaN where the store holds no data. Trilinear between the
-// eight voxel centres around `p`, across brick borders; the nearest voxel where a neighbour has no
-// value.
-fn sampleVoxel(p: vec3f) -> vec2f {
+// The value at `p` (um), the level it came from, and whether it is the field's between voxels:
+// level -1 where no level holds it (outside the grid, or nothing loaded yet), the value NaN where
+// the store holds no data. Trilinear between the eight voxel centres around `p`, across brick
+// borders (z 1); the nearest voxel's value where a neighbour has none (z 0: a step at each voxel's
+// border, not the field, which the iso-lines leave out).
+fn sampleAtlas(p: vec3f) -> vec3f {
   for (var L = vtab.finest; L < vtab.levels; L++) {
     let d = vtab.dims[L];
     let h = vtab.voxelUm * f32(1u << L);
     let q = (p - vtab.minUm) / h - vec3f(0.5);
     let extent = vec3f(d.xyz);
     if (any(q < vec3f(-0.5)) || any(q >= extent - vec3f(0.5))) {
-      return vec2f(nanValue(), -1.0);
+      return vec3f(nanValue(), -1.0, 0.0);
     }
     let iv = clamp(vec3i(floor(q + vec3f(0.5))), vec3i(0), vec3i(d.xyz) - vec3i(1));
     let b = vec3u(iv) / BRICK;
     let nb = (d.xyz + vec3u(BRICK - 1u)) / BRICK;
     let entry = pages[d.w + b.x + nb.x * (b.y + nb.y * b.z)];
     if (entry == ABSENT) {
-      return vec2f(nanValue(), f32(L));
+      return vec3f(nanValue(), f32(L), 0.0);
     }
     if (entry == NOT_RESIDENT) {
       continue;
@@ -82,6 +86,9 @@ fn sampleVoxel(p: vec3f) -> vec2f {
     let origin = slotOrigin(entry);
     let first = vec3i(b * BRICK);
     let nearest = texel(origin, iv - first);
+    if (vtab.discrete != 0u) {
+      return vec3f(nearest, f32(L), 0.0);
+    }
     let fl = floor(q);
     let f = q - fl;
     let l0 = vec3i(fl);
@@ -101,7 +108,7 @@ fn sampleVoxel(p: vec3f) -> vec2f {
     }
     for (var k = 0u; k < 8u; k++) {
       if (isNan(c[k])) {
-        return vec2f(nearest, f32(L));
+        return vec3f(nearest, f32(L), 0.0);
       }
     }
     let x00 = mix(c[0], c[1], f.x);
@@ -109,7 +116,43 @@ fn sampleVoxel(p: vec3f) -> vec2f {
     let x01 = mix(c[4], c[5], f.x);
     let x11 = mix(c[6], c[7], f.x);
     let v = mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
-    return vec2f(v, f32(L));
+    return vec3f(v, f32(L), 1.0);
   }
-  return vec2f(nanValue(), -1.0);
+  return vec3f(nanValue(), -1.0, 0.0);
+}
+
+// `sampleAtlas`'s value and level.
+fn sampleVoxel(p: vec3f) -> vec2f {
+  return sampleAtlas(p).xy;
+}
+
+// The value of voxel `iv` of level `L` from the finest level from `L` up which holds its brick (in
+// a coarser one, the voxel which holds it): x the value (NaN where the store holds none), y 0
+// where no level holds its brick yet, else 1.
+fn heldVoxel(L: u32, iv: vec3i) -> vec2f {
+  for (var l = L; l < vtab.levels; l++) {
+    let d = vtab.dims[l];
+    let c = clamp(iv >> vec3u(l - L), vec3i(0), vec3i(d.xyz) - vec3i(1));
+    let b = vec3u(c) / BRICK;
+    let nb = (d.xyz + vec3u(BRICK - 1u)) / BRICK;
+    let entry = pages[d.w + b.x + nb.x * (b.y + nb.y * b.z)];
+    if (entry == ABSENT) {
+      return vec2f(nanValue(), 1.0);
+    }
+    if (entry != NOT_RESIDENT) {
+      return vec2f(texel(slotOrigin(entry), c - vec3i(b * BRICK)), 1.0);
+    }
+  }
+  return vec2f(nanValue(), 0.0);
+}
+
+// Whether voxel `iv` of level `L` draws nothing: outside the grid, without a value, or held by no
+// level yet.
+fn voxelEmpty(L: u32, iv: vec3i) -> bool {
+  let d = vec3i(vtab.dims[L].xyz);
+  if (any(iv < vec3i(0)) || any(iv >= d)) {
+    return true;
+  }
+  let held = heldVoxel(L, iv);
+  return held.y == 0.0 || isNan(held.x);
 }

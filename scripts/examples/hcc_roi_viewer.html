@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>HCC response and liver transport - Voxstrata</title>
+    <link rel="icon" href="assets/brand/voxstrata-viewer/favicon.svg" />
+    <script type="module" src="viewer/voxstrata-viewer.js"></script>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        font:
+          13px system-ui,
+          sans-serif;
+        background: #f7f8fb;
+        color: #142137;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+      }
+      header {
+        display: flex;
+        gap: 12px;
+        flex-wrap: wrap;
+        align-items: center;
+        padding: 12px 16px;
+        border-bottom: 1px solid #dbe1eb;
+        background: white;
+      }
+      h1 {
+        font-size: 15px;
+        margin: 0;
+      }
+      nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+      }
+      a {
+        color: #3155bd;
+      }
+      a[aria-current] {
+        font-weight: 700;
+        text-decoration: none;
+      }
+      header p {
+        margin: 0;
+        color: #526174;
+      }
+      voxstrata-viewer {
+        display: block;
+        flex: 1;
+        min-height: 500px;
+      }
+      @media (prefers-color-scheme: dark) {
+        html,
+        body {
+          background: #121722;
+          color: #e8edf7;
+        }
+        header {
+          background: #151c28;
+          border-color: #323d4d;
+        }
+        header p {
+          color: #acb9ce;
+        }
+        a {
+          color: #a7b9ff;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Lenvatinib and HCC</h1>
+      <nav aria-label="Simulation views">
+        <a id="roi" href="?run=roi">Tumour region</a>
+        <a id="global" href="?run=global">Full liver box</a>
+        <a href="reports/pk.png" target="_blank">Plasma profiles</a>
+        <a href="reports/delivery.png" target="_blank">Drug delivery</a>
+        <a href="reports/roi/summary.png" target="_blank">Tumour volumes</a>
+        <a href="reports/roi/fractions.png" target="_blank">Voxel fractions</a>
+      </nav>
+      <p id="context">
+        12 mg daily · 50 µm cellular grid · Drug sampled from 500 µm transport
+      </p>
+    </header>
+    <voxstrata-viewer
+      id="result"
+      view="3d"
+      mode="volume"
+      vars="cells.state,lenvatinib"
+      budget="768"
+      trees="A,P,V"
+      wtrees="0"
+      vop="0.45"
+      clip="on"
+      slice="z:10000"
+      time="2419200"
+    ></voxstrata-viewer>
+    <script>
+      const globalRun =
+        new URLSearchParams(location.search).get("run") === "global";
+      const run = globalRun ? "global" : "roi";
+      const viewer = document.getElementById("result");
+      document.getElementById(run).setAttribute("aria-current", "page");
+      if (globalRun) {
+        viewer.setAttribute("vars", "lenvatinib");
+        viewer.setAttribute("vectors", "flux.lenvatinib");
+        viewer.setAttribute("arrows", "1");
+        viewer.setAttribute("mode", "volume");
+        viewer.setAttribute("wtrees", "1");
+        viewer.setAttribute("time", "7200");
+        document.getElementById("context").textContent =
+          "12 mg daily · 500 µm vascular transport · Arterial and portal plasma inputs";
+      }
+      viewer.setAttribute("result", "reports/" + run + "/result.zarr");
+    </script>
+  </body>
+</html>

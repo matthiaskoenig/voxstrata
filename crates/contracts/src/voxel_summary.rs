@@ -1,24 +1,27 @@
-//! `voxel-summary/2`: the summary `<out>/summary.json` of a run of the voxel engine.
+//! `voxel-summary/3`: the summary `<out>/summary.json` of a run of the voxel engine.
 //!
 //! The device the run asked for and the one it ran on, its threads, the voxel grid, the steady
 //! perfusion (the flows by the roots, the beads and the terminals, the solver's iterations,
 //! residual and imbalance; with the bile phase the bile's solve and the fluid balance), the
-//! transport of each field (its phase, its step, the step's diffusion bound, the steps taken, the
-//! depth of its sweep, how it holds the well links, its Courant number, its balance and timings),
-//! the cells coupled to the fields (the model, its links and laws, its split steps and their
-//! integration), the
-//! observation (the regions of the curves, the MRI's level, the lumen map) and the wall time of
-//! each phase. Units: flows um^3/s, pressures Pa, times s.
+//! transport of each batch of fields that step together (its fields, phase and coupling, its
+//! lanes and tiles, its diffusion set and classes, its step, the steps taken, the depth of its
+//! sweep, how it holds the well links and its timings) and of each field (its batch, its implicit
+//! diffusion, its Courant number and its balance), the cells coupled to the fields (the model,
+//! its links and laws, its split steps and their integration), the observation (the regions of
+//! the curves, the MRI's level, the lumen map) and the wall time of each phase. Units: flows
+//! um^3/s, pressures Pa, times s.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{GridMeta, Phase, Precision, TerminalTree, ThreadsSummary, VoxelTerminals};
+use crate::{
+    GridMeta, Phase, Precision, SetupDifference, TerminalTree, ThreadsSummary, VoxelTerminals,
+};
 
 /// The version of the summary, the value of [`VoxelSummary::version`].
-pub const VOXEL_SUMMARY_VERSION: &str = "voxel-summary/2";
+pub const VOXEL_SUMMARY_VERSION: &str = "voxel-summary/3";
 
-/// The device a voxel run asks for (`slidesim run --device`).
+/// The device a voxel run asks for (`voxstrata run --device`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum DeviceChoice {
@@ -45,8 +48,8 @@ pub enum VoxelDevice {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VoxelSummary {
-    /// The version, exactly `voxel-summary/2`.
-    #[schemars(extend("const" = "voxel-summary/2"))]
+    /// The version, exactly `voxel-summary/3`.
+    #[schemars(extend("const" = "voxel-summary/3"))]
     pub version: String,
     /// The device asked for and the one used.
     pub device: DeviceSummary,
@@ -56,7 +59,15 @@ pub struct VoxelSummary {
     pub grid: GridMeta,
     /// The steady perfusion.
     pub perfusion: VoxelPerfusionSummary,
-    /// The transport of each field, in the order of the study's fields.
+    /// The batches of the study's fields, each the fields that step together in one sweep: those
+    /// of one phase, advection and coupling to the cells, the groups in the order of their first
+    /// field. A group's fields are ordered by their diffusion class (in the order of each class's
+    /// first field, the study's order within a class) and cut in that order into batches of at
+    /// most a device's lanes (on the CPU one batch a group; on a CUDA device a batch a field), so
+    /// a group's batches follow its fields' classes, not the study's order.
+    pub transport_batches: Vec<VoxelTransportBatch>,
+    /// The transport of each field, in the order of the study's fields: what is the field's own
+    /// beside its batch's.
     pub transport: Vec<VoxelTransportSummary>,
     /// The cells of the study's `cells` section, coupled to the blood of a field; `None` (`null`)
     /// for a study without them.
@@ -66,6 +77,23 @@ pub struct VoxelSummary {
     pub observation: Option<VoxelObservationSummary>,
     /// The time of each phase.
     pub phases: VoxelPhases,
+    /// The mapping of a lobule study of the finite elements to the voxel engine the run ran
+    /// (`voxstrata run --engine voxel --voxel-um UM`, [`crate::lobule_voxel_study`]): its voxel
+    /// edge and every difference in setup from the finite elements' run; `None` (`null`) for a
+    /// study run as it is.
+    pub mapping: Option<VoxelMappingSummary>,
+}
+
+/// The mapping of a lobule study of the finite elements to the voxel engine a run ran
+/// ([`VoxelSummary::mapping`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VoxelMappingSummary {
+    /// The voxel edge in um the study was mapped at.
+    pub voxel_um: f64,
+    /// Every difference in setup between the finite elements' run of the study and the voxel
+    /// engine's, in the order of [`crate::LobuleMapping::differences`].
+    pub differences: Vec<SetupDifference>,
 }
 
 /// The time in s of each phase of a voxel run: the wall time, but the cells' split steps on a
@@ -119,34 +147,40 @@ pub struct DeviceSummary {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VoxelPerfusionSummary {
-    /// How the terminals meet the tissue.
-    pub terminals: VoxelTerminals,
-    /// The vessel pieces of the trees' graph (trees mode); 0 with beads.
+    /// How the terminals of a voxels scene's trees meet the tissue; `None` (`null`) for a
+    /// lobules scene, whose blood enters and leaves at its veins' walls.
+    pub terminals: Option<VoxelTerminals>,
+    /// The vessel pieces of the trees' graph (trees mode); 0 with beads and for lobules.
     pub nodes: usize,
-    /// Each root of the trees (trees mode; none with beads), in the order of the graph: the
-    /// tree's root tag, the pressure at the root point and the flow from it into the tree. With
-    /// the bile phase the biliary tree's root `B_root` comes last, from the bile's solve, its flow
-    /// negative: the bile leaves there.
+    /// Each root of the trees (trees mode; none with beads and for lobules), in the order of the
+    /// graph: the tree's root tag, the pressure at the root point and the flow from it into the
+    /// tree. With the bile phase the biliary tree's root `B_root` comes last, from the bile's
+    /// solve, its flow negative: the bile leaves there.
     pub roots: Vec<TagFlow>,
-    /// The beads of each tag (beads mode; none with trees), `A_terminal`, `P_terminal`,
-    /// `V_terminal`: their pressure and the flow out of them into the tissue around (negative
-    /// for the draining beads).
-    pub beads: Vec<TagFlow>,
+    /// The voxels held at a tag's pressure, per tag (none with trees): the beads `A_terminal`,
+    /// `P_terminal`, `V_terminal`, or a lobule's veins, its portal and its central walls
+    /// (`corner.tag`, `centre.tag`); their pressure and the flow out of them into the tissue
+    /// around (negative where the blood drains into them).
+    pub held: Vec<TagFlow>,
+    /// Opposing pressure faces of an avascular box, ordered by coordinate.
+    /// Flow is positive into the domain. No voxel is held.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub faces: Vec<TagFlow>,
     /// Each terminal of the arterial, portal and venous trees and the flow from its vessel into
-    /// the tissue (trees mode; empty with beads), in the order of the vessel set's `T.arrow`:
-    /// row by row, the trees of a row in the order of its columns.
+    /// the tissue (trees mode; empty with beads and for lobules), in the order of the vessel
+    /// set's `T.arrow`: row by row, the trees of a row in the order of its columns.
     pub terminal_flows: Vec<TerminalFlow>,
     /// The conjugate gradient's iterations.
     pub iterations: u32,
     /// How the blood's solve on a CUDA device came by the voxels' well links of the trees mode:
     /// from their compact table where the table holds the wells and the solve with it leaves a
     /// tenth of the card free, else walking the bins of the wells' balls, with the same bits (the
-    /// rule of the transport's [`VoxelTransportSummary::well_links`]); `None` (`null`) on the CPU
+    /// rule of a batch's [`VoxelTransportBatch::well_links`]); `None` (`null`) on the CPU
     /// and without wells (the beads mode).
     pub well_links: Option<VoxelWellLinks>,
     /// The relative residual `|b - A x| / |b|` of the pressure solution.
     pub residual: f64,
-    /// `|inflow - outflow| / inflow` over the roots and the beads.
+    /// `|inflow - outflow| / inflow` over the roots and the held voxels.
     pub imbalance: f64,
     /// The tolerance the imbalance was held to: `max(rtol, eps * S / inflow)`, `S` the sum over
     /// the unknowns of `|A| |x| + |b|` (the magnitudes the residual is computed from, whose
@@ -256,8 +290,95 @@ pub struct TagFlow {
     pub flow_um3_per_s: f64,
 }
 
-/// The transport of one field of a voxel run, the implicit sweep: its step, the step's diffusion
-/// bound, the steps it took, the depth of its sweep, its balance and its timings.
+/// A batch of the fields of a voxel run: the fields of one phase, advection and coupling to the
+/// cells, which share one sweep operator and step together, each field a lane of the batch, its
+/// values side by side with the others'. Every field's results are those of its field alone, bit
+/// for bit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VoxelTransportBatch {
+    /// The ids of its fields in the order of its lanes: grouped by their diffusion class (their
+    /// porosity and diffusion coefficient), in the study's order within a class.
+    pub fields: Vec<String>,
+    /// The phase of its fields.
+    pub phase: Phase,
+    /// How its fields step beside the cells.
+    pub coupling: VoxelCoupling,
+    /// Its lanes, one per field.
+    pub lanes: u32,
+    /// The lanes of a tile of its sweep, the lanes one chain of the sweep takes together.
+    pub tile: u32,
+    /// The lanes of its largest tile of the implicit diffusion, the lanes one solve takes
+    /// together; 0 where none of its fields diffuses.
+    pub diffusion_tile: u32,
+    /// The ids of its fields that diffuse (its diffusion set), in the order of its lanes: those
+    /// of a diffusion coefficient above 0 where a cell has a diffusive face. The others keep the
+    /// sweep's values.
+    pub diffuses: Vec<String>,
+    /// The classes of its diffusion set, each the fields of one porosity and one diffusion
+    /// coefficient, which share one operator of the implicit diffusion.
+    pub diffusion_classes: Vec<VoxelDiffusionClass>,
+    /// The step in s, the study's `time.dt`. A step that ends past an output or a curve time is
+    /// shortened to it; a rest of one to two steps before it takes two equal steps.
+    pub dt: f64,
+    /// The steps taken from time 0 to `time.end`.
+    pub steps: u64,
+    /// The depth of the sweep: the wavefronts of the order `order` names, each a set of cells
+    /// solved together after the cells upwind of them (with the trees apart the inflow trees',
+    /// the tissue's and the draining trees' wavefronts together).
+    pub depth: u64,
+    /// How the sweep ordered the trees' nodes and the tissue, chosen before the run from the
+    /// perfusion's well links; the same bits either way.
+    pub order: VoxelSweepOrder,
+    /// How the sweep on a CUDA device came by the well links of the trees mode: from their
+    /// compact table where the table holds the wells and the run with it leaves a tenth of the
+    /// card free or takes no more than with the bins, else walking the bins of the wells' balls,
+    /// with the same bits; `None` (`null`) on the CPU and without wells (the beads mode).
+    pub well_links: Option<VoxelWellLinks>,
+    /// The passes of the steps of a sweep cut into the parts of a partition, each step's until
+    /// no value received across a cut changed; `None` (`null`) for a sweep of the whole grid.
+    pub passes: Option<VoxelPasses>,
+    /// The wall time of the batch's transport, every field's together.
+    pub timings: VoxelTransportTimings,
+}
+
+/// How the fields of a batch step beside the cells of a voxel run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VoxelCoupling {
+    /// Linked to the cells: stepped by the split steps (Strang's halves).
+    Cells,
+    /// Not linked to the cells: stepped from stop to stop (an output or a curve time).
+    Free,
+}
+
+/// A class of a batch's diffusion set: its fields of one porosity and one diffusion coefficient
+/// (to the bit), which share one operator of the implicit diffusion.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VoxelDiffusionClass {
+    /// The porosity of its fields.
+    pub porosity: f64,
+    /// The diffusion coefficient of its fields in um^2/s.
+    pub diffusion: f64,
+    /// The ids of its fields, in the order of the batch's lanes.
+    pub fields: Vec<String>,
+}
+
+/// The passes of the steps of a sweep cut into the parts of a partition.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VoxelPasses {
+    /// The fewest passes of a step.
+    pub min: u32,
+    /// The mean passes of a step.
+    pub mean: f64,
+    /// The most passes of a step.
+    pub max: u32,
+}
+
+/// The transport of one field of a voxel run: what is its own beside its batch's
+/// ([`VoxelTransportBatch`]), its implicit diffusion, its Courant number and its balance.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VoxelTransportSummary {
@@ -265,28 +386,16 @@ pub struct VoxelTransportSummary {
     pub field: String,
     /// The phase of the tissue the field lives in, the field's `phase`.
     pub phase: Phase,
-    /// The step in s, the study's `time.dt`. A step that ends past an output or a curve time is
-    /// shortened to it; a rest of one to two steps before it takes two equal steps.
-    pub dt: f64,
-    /// The diffusion bound in s, the longest step the field's explicit diffusion allows: `0.45
-    /// min S / sum D` over the cells, with a cell's blood volume `S` and the diffusive
-    /// conductances `D` of its faces; `dt` is at most this. `None` (`null`) where nothing
-    /// diffuses, no cell having a diffusive face (a grid of free voxels none of which touch):
-    /// then no bound holds the step.
-    pub bound_dt: Option<f64>,
-    /// The steps taken from time 0 to `time.end`.
-    pub steps: u64,
-    /// The depth of the sweep: the wavefronts of the upwind graph of the flows, each a set of
-    /// cells solved together after the cells upwind of them.
-    pub depth: u64,
-    /// How the sweep on a CUDA device came by the well links of the trees mode: from their
-    /// compact table where the table holds the wells and the run with it leaves a tenth of the
-    /// card free or takes no more than with the bins, else walking the bins of the wells' balls,
-    /// with the same bits; `None` (`null`) on the CPU and without wells (the beads mode).
-    pub well_links: Option<VoxelWellLinks>,
-    /// The Courant number of the step, `dt max (sum Q_in) / S` over the cells with the flows into
-    /// each: how many times its own blood volume the fastest cell takes in during a step, which
-    /// the implicit sweep allows at any value.
+    /// Its batch, by its index in [`VoxelSummary::transport_batches`].
+    pub batch: u32,
+    /// The implicit diffusion of the field's steps: its diffusion number, its class, its method,
+    /// its preconditioner and the iterations of its conjugate gradient, on the CPU and on a CUDA
+    /// device alike. `None` (`null`) where nothing diffuses (a diffusion of 0, or no cell with a
+    /// diffusive face).
+    pub diffusion: Option<VoxelDiffusionSummary>,
+    /// The Courant number of the batch's step for the field's porosity, `dt max (sum Q_in) / S`
+    /// over the cells with the flows into each: how many times its own blood volume the fastest
+    /// cell takes in during a step, which the implicit sweep allows at any value.
     pub courant: f64,
     /// The largest balance residual over the curve times, in magnitude: `|amount(t) -
     /// amount(0) - inflow + outflow - continuity| / (amount(0) + inflow)`, the totals'
@@ -297,8 +406,53 @@ pub struct VoxelTransportSummary {
     /// For a field whose linked species is in no law, the field's own balance less the amount
     /// the cells gave it, `<field>.exchanged.cells`.
     pub residual: f64,
-    /// The wall time of the transport of the field.
-    pub timings: VoxelTransportTimings,
+}
+
+/// The implicit diffusion of a field's steps in a voxel run: one backward Euler step of the
+/// diffusion after each sweep, its class's operator solved by the class's method.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VoxelDiffusionSummary {
+    /// The diffusion number of the step, `dt max D / S` over the cells with a cell's blood volume
+    /// `S` and the sum `D` of the diffusive conductances of its faces: how far a step spreads a
+    /// cell into its neighbours (0.088 or less for the vessel sets at their shipped step, about
+    /// 1680 in a lobule at 5 um and 10 s).
+    pub kappa: f64,
+    /// The field's diffusion class, by its index in its batch's
+    /// [`VoxelTransportBatch::diffusion_classes`].
+    pub class: u32,
+    /// The method that solves its class's steps.
+    pub method: VoxelDiffusionMethod,
+    /// The preconditioner of the conjugate gradient: a V-cycle of the tissue multigrid where
+    /// `kappa` is above 1, else the diagonal (the two cost a step alike on a CUDA device from
+    /// `kappa` 0.35 to 1.4; on the CPU the V-cycle becomes the cheaper from 1 to 2).
+    pub preconditioner: VoxelPreconditioner,
+    /// The most iterations of a step.
+    pub iterations_max: u32,
+    /// The mean iterations of a step.
+    pub iterations_mean: f64,
+}
+
+/// The method that solves a voxel run's implicit diffusion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VoxelDiffusionMethod {
+    /// The preconditioned conjugate gradient, each field of a tile of the class solved in turn.
+    Cg,
+    /// Direct backward Euler line solves, combining axial advection and diffusion.
+    DirectionalImplicit,
+}
+
+/// The preconditioner of a voxel run's implicit diffusion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VoxelPreconditioner {
+    /// The diagonal of the system.
+    Jacobi,
+    /// One V-cycle of the tissue multigrid.
+    VCycle,
+    /// No preconditioner for a direct solve.
+    None,
 }
 
 /// The way the sweep of a voxel run on a CUDA device came by the well links of the trees mode,
@@ -313,18 +467,38 @@ pub enum VoxelWellLinks {
     Bins,
 }
 
-/// The wall time in s of the transport of one field.
+/// How the sweep of a voxel run ordered the nodes of the vessel trees and the tissue cells; each
+/// cell is swept after every cell whose flow runs into it either way, with the same bits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VoxelSweepOrder {
+    /// The trees apart from the tissue: the nodes of the inflow trees (arterial and portal)
+    /// first, then the tissue with its in-flows from the terminals' balls summed in a pass before
+    /// it, then the nodes of the draining trees (hepatic vein, bile) with their in-flows from
+    /// their balls summed in a pass after it. The order of every run where no tissue drains into
+    /// an inflow tree's terminal and no draining tree's terminal feeds tissue, and of every run
+    /// without trees (the beads mode: the tissue alone).
+    TreesApart,
+    /// The trees in one chain with the tissue, the well links on it: the cells in the wavefronts
+    /// of the whole upwind graph. The order of a run where some tissue drains into an inflow
+    /// tree's terminal or a draining tree's terminal feeds tissue, against the order of the
+    /// trees apart; the CPU's and a CUDA device's alike.
+    Chain,
+}
+
+/// The wall time in s of the transport of a batch of fields.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VoxelTransportTimings {
-    /// The plan (the finite volumes, the order of the sweep) and the transport on its device; on
-    /// a CUDA device the plan of the first field of a phase also builds the flows of the phase,
-    /// which its fields share.
+    /// The plan (the finite volumes, the order of the sweep) and the transport on its device; the
+    /// first batch of a phase also plans the phase (on the CPU its finite volumes, which the
+    /// batches of its phase and advection share; on a CUDA device its flows, which every batch
+    /// of the phase shares).
     pub plan: f64,
-    /// The steps from time 0 to `time.end`, with the totals at the curve times.
+    /// The steps from time 0 to `time.end`, with the totals of its fields at the curve times.
     pub steps: f64,
-    /// The wall time the transport waited for its output at the output times: the field's levels
-    /// made (on a CUDA device only queued there) and they and its lumen concentrations handed to
+    /// The wall time the transport waited for its output at the output times: its fields' levels
+    /// made (on a CUDA device only queued there) and they and their lumen concentrations handed to
     /// the store's writer, which writes them while the steps go on (also counted in the phase
     /// `output`).
     pub output: f64,

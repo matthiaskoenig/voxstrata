@@ -3,7 +3,7 @@
 !!! success "Implemented on the CPU and on the GPU"
 
     A voxel run computes an MRI signal and a CT attenuation for every voxel, writes them as
-    images of `result/3`, and reports the amounts, the mean concentrations and the signals over
+    images of `result/5`, and reports the amounts, the mean concentrations and the signals over
     the regions of the study as time courses (`crates/voxel/src/observe/`, on a GPU
     `crates/voxel/kernels/observe.cu`). The study asks for them with `voxel.regions`,
     `voxel.mri` and `voxel.ct` ([the contracts](../../contracts.md#the-voxel-engine)).
@@ -34,10 +34,14 @@ fractions](geometry.md#volume-fractions)): \(\lambda_v^{\text{bile}}\) is the sh
 inside a capsule of B, \(\lambda_v^{\text{blood}} = 1 - \theta_v - \lambda_v^{\text{bile}}\) the
 rest, so the two add up to the voxel's lumen exactly (a sample inside both B's and another tree's
 capsule is B's). B's lumen holds bile, never blood: in a study without a field of the bile phase it
-holds no agent and counts in no term. A bead voxel holds none of the compartments: its signal and
-its attenuation are NaN, and every mean below leaves it out. A field the cells do not take up, or a
-run without cells, has no concentration in the hepatocytes. The beads mode does not transport the
-trees, so its voxels have no lumen.
+holds no agent and counts in no term. A held voxel (a bead's, or a lobule's vein's) holds none of
+the compartments: its signal and its attenuation are NaN, and every mean below leaves it out. A
+field the cells do not take up, or a run without cells, has no concentration in the hepatocytes.
+The beads mode does not transport the trees, so its voxels have no lumen. A lobule's grid holds no
+vessels either: a voxel without tissue (in a vein's lumen but not held, or past the lobules' outer
+border) shows the baseline signal, of no agent. The agent in the veins themselves is not
+transported, so a lobule's MRI never shows it there: its veins read as unobserved (NaN) or
+baseline, not as free of agent.
 
 **The lumen map.** Each phase has its lumen map, of the pieces of its trees. The vessel pieces of
 a phase's graph lie each in the voxel of its midpoint ([Grid and geometry](geometry.md)), and a
@@ -53,7 +57,7 @@ vessel so takes the pieces of the middle voxel of its own cross-section, rather 
 voxel along the vessel's axis that the search reaches in as many steps. A voxel with lumen that the
 search does not reach (its lumen touches no voxel holding pieces of the phase) counts with
 concentration 0; the summary counts per map the voxels with lumen reached and those not reached
-([voxel-summary/2](../../contracts.md#voxel-summary2)). A bile duct beside a portal vein
+([voxel-summary/3](../../contracts.md#voxel-summary3)). A bile duct beside a portal vein
 so takes B's pieces for its lumen and the vein's voxels the portal pieces, even where the two
 touch: each phase's lumen counts at its own concentration. The maps are built once per run on the
 host, in parallel, the same on any number of threads; the bile's where a field is of the bile
@@ -185,8 +189,8 @@ region and per field:
 - the mean MRI signal and the mean attenuation over the region's voxels with a finite signal.
 
 The lumen of a region is that of the pieces of the field's phase lying in its voxels; `all` adds the
-pieces outside the box, which lie in no region. These are the totals `region.<r>.*` of `result/3`
-([the contracts](../../contracts.md#result3)).
+pieces outside the box, which lie in no region. These are the totals `region.<r>.*` of `result/5`
+([the contracts](../../contracts.md#result5)).
 
 **Reduction.** Every sum over voxels runs per fixed brick of \(16^3\) voxels, the voxels of a
 brick dealt to 32 lanes in a fixed order, with compensated (Neumaier) sums in double, and the

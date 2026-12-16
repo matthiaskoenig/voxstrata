@@ -1,10 +1,10 @@
 //! PETSc's make variables (`$PETSC_DIR/lib/petsc/conf/petscvariables`) and the compiler and
-//! linker flags in them, for example `PTSCOTCH_INCLUDE` and `PTSCOTCH_LIB`: where an external
+//! linker flags in them, for example `CUDA_INCLUDE` and `CUDA_LIB`: where an external
 //! package PETSc was built with lives, which need not be inside `PETSC_DIR` (`--with-<pkg>-dir`,
 //! Spack, conda-forge, cluster modules).
 //!
-//! Standard library only: build scripts include it (`#[path]`), and `tests/petscvariables.rs`
-//! tests it.
+//! Standard library only: the build script includes it (`#[path]`), and
+//! `tests/petscvariables.rs` tests it.
 
 use std::path::{Path, PathBuf};
 
@@ -26,7 +26,7 @@ pub fn files(petsc_dir: &Path) -> [PathBuf; 2] {
     ]
 }
 
-/// The flags of the external package `name` (PETSc's name in capitals, for example `PTSCOTCH`) of
+/// The flags of the external package `name` (PETSc's name in capitals, for example `CUDA`) of
 /// the PETSc installation `petsc_dir`: `None` if its `petscconf.h` does not define
 /// `PETSC_HAVE_<name>`. An error (a message) if a file cannot be read, or if PETSc has the package
 /// but `petscvariables` lacks `<name>_INCLUDE` or `<name>_LIB`, or the latter names no library.

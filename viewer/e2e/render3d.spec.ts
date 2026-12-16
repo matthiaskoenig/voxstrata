@@ -103,7 +103,7 @@ const WALLS = [
 const WALLS_TAGS = [...BOX3D_TAGS, ...WALLS.map((wall) => wall.name)]
 
 test.beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'slidesim-viewer-e2e-3d-'))
+  dir = await mkdtemp(join(tmpdir(), 'voxstrata-viewer-e2e-3d-'))
   await fixtureBox3d(join(dir, 'box'), { n: BOX_N, times: [0], written: 1 })
   // a wall inside the cube at x = 300, and more facet tags than a triangle knows
   await fixtureBox3d(join(dir, 'walls'), {
@@ -163,6 +163,20 @@ function values(page: Page, kind: ValueKind, data: number[]): Promise<void> {
     RANGE,
   ] as const)
 }
+
+/** The range of the log tests: three decades. */
+const LOG_RANGE: [number, number] = [1, 1000]
+
+/** The nodal `data` in a log scale of `LOG_RANGE`, drawn. */
+function logValues(page: Page, data: number[]): Promise<void> {
+  return page.evaluate(([d, r]) => window.harness3d.values('nodal', d, 'viridis', r, true), [
+    data,
+    LOG_RANGE,
+  ] as const)
+}
+
+/** The place of `v` in the log scale of `LOG_RANGE`: its decade over three. */
+const logPlace = (v: number) => Math.min(Math.max(Math.log10(v) / 3, 0), 1)
 
 /** The clip plane and its state, drawn; the `sliced` events of the renderer so far. */
 function clip(page: Page, plane: SlicePlane, state: Clip): Promise<number> {
@@ -464,6 +478,25 @@ test.describe('the 3D renderer: surface, clip and cut face', () => {
     }
   })
 
+  test('boundary colours in a log scale take the place of the value per pixel', async ({
+    page,
+  }) => {
+    // from 1 to 1000 along x, linear: P1 on the faces, so the log place of the value at the pixel
+    const f = (p: Vec3) => 1 + (999 * p[0]) / L
+    await open(page)
+    await logValues(page, nodal(f))
+    await clip(page, { axis: 2, position: L / 2 }, OFF)
+    await look(page, DOWN)
+    const png = await shot(page)
+    const top = await facePixels(page, [TOP], 3)
+    expect(top.length).toBeGreaterThan(5000)
+    const lit = HEADLIGHT.ambient + HEADLIGHT.diffuse
+    for (const { px, p } of top) {
+      const expected = sampleColormap(colormaps.viridis, logPlace(f(p))).map((c) => c * lit)
+      expect(diff(rgb(png, px[0], px[1]), expected), `top at ${String(p)}`).toBeLessThanOrEqual(2)
+    }
+  })
+
   // P1 values interpolated on the plane, cell values flat per tetrahedron; across each axis, with
   // a field which varies along both axes of the plane
   const z: SlicePlane = { axis: 2, position: 500 }
@@ -521,7 +554,8 @@ test.describe('the 3D renderer: surface, clip and cut face', () => {
     await save(page, testInfo, 'clip-top-oblique.png')
     const png = await shot(page)
     const top = await facePixels(page, [TOP], 6)
-    expect(top.length).toBeGreaterThan(3000)
+    // the default view keeps a margin to the canvas's edges: about 2 900 of the face's pixels
+    expect(top.length).toBeGreaterThan(2500)
     for (const { px, p } of top) {
       expect(
         diff(rgb(png, px[0], px[1]), colour(fx(p))),
@@ -594,7 +628,7 @@ test.describe('the 3D renderer: surface, clip and cut face', () => {
     await save(page, testInfo, 'clip-off.png')
     const whole = await shot(page)
     const top = await facePixels(page, [TOP], 6)
-    expect(top.length).toBeGreaterThan(3000)
+    expect(top.length).toBeGreaterThan(2500)
     for (const { px, p } of top) {
       const expected = colour(fx(p), light(oblique, TOP.normal))
       expect(diff(rgb(whole, px[0], px[1]), expected), `top at ${String(p)}`).toBeLessThanOrEqual(2)
@@ -1085,9 +1119,9 @@ test.describe('the 3D renderer: edges, walls and picking', () => {
     expect(await page.evaluate((u) => window.harness3d.supersede(u), url)).toBe(1)
   })
 
-  test.describe('on the tiny 3D lobule of slidesim run', () => {
+  test.describe('on the tiny 3D lobule of voxstrata run', () => {
     const run = process.env[LOBULE3D_RUN_ENV]
-    test.skip(run === undefined, 'needs target/release/slidesim (scripts/check.sh)')
+    test.skip(run === undefined, 'needs target/release/voxstrata (scripts/check.sh)')
     let lobule: Served | undefined
     test.beforeAll(async () => {
       if (run !== undefined) lobule = await serve(run)
@@ -1241,6 +1275,30 @@ test.describe('the 3D renderer: iso-surfaces', () => {
           ).toBeLessThanOrEqual(2)
         }
       }
+    }
+  })
+
+  test('iso colours in a log scale are the log places of their levels', async ({ page }) => {
+    // 1 + 0.0612 fxyz: the level of 31.6, half way in the log scale of [1, 1000], on the plane
+    // fxyz = 500 through the middle of the box
+    await open(page)
+    await logValues(
+      page,
+      nodal((p) => 1 + 0.0612 * fxyz(p)),
+    )
+    await clip(page, { axis: 2, position: L / 2 }, OFF)
+    await opacity(page, 0)
+    const oblique = defaultOrbit(BOX, 800 / 600)
+    await look(page, oblique)
+    const lit = twoSided(oblique, [1, 2, 3].map((v) => v / Math.sqrt(14)) as Vec3)
+    const level = 10 ** 1.5
+    await mode(page, 'iso', [level])
+    const png = await shot(page)
+    const pixels = await planePixels(page, (3.6 * (level - 1)) / 0.0612, 20)
+    expect(pixels.length).toBeGreaterThan(100)
+    const expected = sampleColormap(colormaps.viridis, 0.5).map((c) => c * lit)
+    for (const { px, p } of pixels) {
+      expect(diff(rgb(png, px[0], px[1]), expected), `at ${String(p)}`).toBeLessThanOrEqual(2)
     }
   })
 
@@ -1485,13 +1543,19 @@ test.describe('the 3D renderer: the volume', () => {
    * in the range) through the length, the colour the colormap's at t.
    */
   function cloud(value: number, alpha: number, length: number): [number, number, number] {
-    const t = Math.min(Math.max((value - RANGE[0]) / (RANGE[1] - RANGE[0]), 0), 1)
+    return cloudAt(
+      Math.min(Math.max((value - RANGE[0]) / (RANGE[1] - RANGE[0]), 0), 1),
+      alpha,
+      length,
+    )
+  }
+
+  /** The colour of a cloud as `cloud`'s, of a value at the place `t` of its colour scale. */
+  function cloudAt(t: number, alpha: number, length: number): [number, number, number] {
     const a = 1 - Math.exp(-alpha * t * t * DENSITY * length)
-    return colour(value).map((c, k) => a * c + (1 - a) * (BACKGROUND[k] ?? 0)) as [
-      number,
-      number,
-      number,
-    ]
+    return sampleColormap(colormaps.viridis, t).map(
+      (c, k) => a * c + (1 - a) * (BACKGROUND[k] ?? 0),
+    ) as [number, number, number]
   }
 
   /**
@@ -1546,6 +1610,23 @@ test.describe('the 3D renderer: the volume', () => {
     const slanted = await crossings(page, L, 0)
     expect(slanted.length).toBeGreaterThan(100)
     expect(worst(await shot(page), slanted, 500, 1)).toBeLessThanOrEqual(2)
+  })
+
+  test('a cloud in a log scale is as dense and coloured as its log place', async ({ page }) => {
+    // 31.6 of [1, 1000]: half way in log (in linear 3 %, nearly clear)
+    await open(page)
+    await logValues(page, uniform(10 ** 1.5))
+    await clip(page, { axis: 2, position: L / 2 }, OFF)
+    await look(page, DOWN)
+    await opacity(page, 1)
+    await mode(page, 'volume')
+    const through = await crossings(page, L, 0)
+    expect(through.length).toBeGreaterThan(150)
+    const png = await shot(page)
+    const seen = through.map(({ px, length }) =>
+      diff(rgb(png, px[0], px[1]), cloudAt(0.5, 1, length)),
+    )
+    expect(Math.max(...seen)).toBeLessThanOrEqual(2)
   })
 
   test('values at or below the low end of the range are clear', async ({ page }) => {

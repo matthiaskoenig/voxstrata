@@ -1,15 +1,11 @@
-// The view of a 3D result in the page's URL (src/ui/view3d.ts): what each parameter takes, the
-// default for anything else and the note which says so; the scene a panel reports.
+// The state of a 3D result the panels share, in the page's URL (src/ui/view3d.ts): what each
+// parameter takes, the default for anything else and the note which says so; the scene a panel
+// reports. Each panel's own view and mode are in panel-view.test.ts.
 import { describe, expect, it } from 'vitest'
-import { camNote, parseClip, parseMode, parseSide, parseView, scene3d } from '../src/ui/view3d'
+import { camNote, parseClip, parseSide, scene3d } from '../src/ui/view3d'
 
 describe('the 3D view in the URL', () => {
   it('takes the values it knows, silently', () => {
-    expect(parseView('3d')).toEqual({ value: '3d', note: '' })
-    expect(parseView('2d')).toEqual({ value: '2d', note: '' })
-    expect(parseMode('cutaway')).toEqual({ value: 'cutaway', note: '' })
-    expect(parseMode('iso')).toEqual({ value: 'iso', note: '' })
-    expect(parseMode('volume')).toEqual({ value: 'volume', note: '' })
     expect(parseClip('on')).toEqual({ value: true, note: '' })
     expect(parseClip('off')).toEqual({ value: false, note: '' })
     expect(parseSide('below')).toEqual({ value: 'below', note: '' })
@@ -18,22 +14,12 @@ describe('the 3D view in the URL', () => {
 
   it('none is the default, silently', () => {
     for (const none of [undefined, '']) {
-      expect(parseView(none)).toEqual({ value: '2d', note: '' })
-      expect(parseMode(none)).toEqual({ value: 'cutaway', note: '' })
       expect(parseClip(none)).toEqual({ value: true, note: '' })
       expect(parseSide(none)).toEqual({ value: 'below', note: '' })
     }
   })
 
   it('another value is the default, said', () => {
-    expect(parseView('3D')).toEqual({
-      value: '2d',
-      note: 'The view 3D is not known: the 2D slice is shown.',
-    })
-    expect(parseMode('cloud')).toEqual({
-      value: 'cutaway',
-      note: 'The 3D mode cloud is not known: the cutaway is shown.',
-    })
     expect(parseClip('yes')).toEqual({
       value: true,
       note: 'The clip yes is neither on nor off: the clip is on.',

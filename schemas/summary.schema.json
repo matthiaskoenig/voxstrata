@@ -114,7 +114,7 @@
           "description": "The step attempts of a process ([`Attempts`])."
         },
         "clamped_drives": {
-          "description": "The means of the fields below zero which the driven coupling clamped at zero for the\ndrive of the cells (a last guard: the transport keeps the fields non-negative).",
+          "description": "The means of the fields below zero beyond rounding (1e-12 of the values they come from;\nthe means at the end of a pass at any value below zero) which the driven coupling clamped\nat zero for the drive of the cells (a last guard: the transport keeps the fields\nnon-negative).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -352,6 +352,44 @@
       ],
       "type": "object"
     },
+    "MeshSummary": {
+      "additionalProperties": false,
+      "description": "The mesh of the run (see the module documentation).",
+      "properties": {
+        "mesher": {
+          "$ref": "#/$defs/MesherUsed"
+        }
+      },
+      "required": [
+        "mesher"
+      ],
+      "type": "object"
+    },
+    "MesherUsed": {
+      "description": "The mesher which made the mesh of a run.",
+      "oneOf": [
+        {
+          "const": "mmg",
+          "description": "Mmg's level-set mode, for a 3D scene.",
+          "type": "string"
+        },
+        {
+          "const": "voxstrata-stuffing",
+          "description": "voxstrata's own isosurface stuffing, for a 3D scene.",
+          "type": "string"
+        },
+        {
+          "const": "voxstrata-delaunay",
+          "description": "voxstrata's own Delaunay refinement, for a 2D scene.",
+          "type": "string"
+        },
+        {
+          "const": "external",
+          "description": "None in the run: the mesh was made outside it (a gmsh file, or a mesh given to the live\nAPI).",
+          "type": "string"
+        }
+      ]
+    },
     "PartitionSummary": {
       "additionalProperties": false,
       "description": "How the mesh is split over the processes (see the module documentation).",
@@ -360,7 +398,7 @@
           "$ref": "#/$defs/ImbalanceSummary"
         },
         "partitioner": {
-          "description": "The type of PETSc's partitioner, for example `ptscotch` or `simple`.",
+          "description": "The partitioner: `voxstrata-multilevel` (ours), or the type of PETSc's partitioner which\n`-petscpartitioner_type` selects, for example `simple`.",
           "type": "string"
         }
       },
@@ -448,7 +486,7 @@
       "type": "object"
     },
     "ThreadsSource": {
-      "description": "Where the number of threads came from: `slidesim run --threads` (`cli`), the environment\nvariable `SLIDESIM_THREADS` (`env`), or the default, the CPUs the process may use (its\naffinity mask, or the CPU quota of its cgroup where that is lower), shared with the processes\nof its node whose masks overlap it (`default`).",
+      "description": "Where the number of threads came from: `voxstrata run --threads` (`cli`), the environment\nvariable `VOXSTRATA_THREADS` (`env`), or the default, the CPUs the process may use (its\naffinity mask, or the CPU quota of its cgroup where that is lower), shared with the processes\nof its node whose masks overlap it (`default`).",
       "enum": [
         "cli",
         "env",
@@ -496,6 +534,9 @@
       },
       "type": "object"
     },
+    "mesh": {
+      "$ref": "#/$defs/MeshSummary"
+    },
     "partition": {
       "$ref": "#/$defs/PartitionSummary"
     },
@@ -529,6 +570,7 @@
     "solver",
     "threads",
     "partition",
+    "mesh",
     "phases"
   ],
   "title": "Summary",

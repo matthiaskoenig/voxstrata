@@ -11,6 +11,8 @@
 // hide. Drawn twice, over the samples of the nearest solid of its pixel (`fs`) and over the others
 // (`fs_others`: an outline's, a tube's beside one nearer or beside none; their ray ends at the
 // farthest of them), so that an outline has no halo: each sample has the volume before its own.
+// While the view moves (`depthMode` 2) it is drawn once into the canvas, over the tubes resolved
+// into it, each pixel's ray ending at the nearest of its samples' solids.
 
 struct Volume {
   invViewProj: mat4x4f,
@@ -26,7 +28,8 @@ struct Volume {
   viewport: vec2f,
   mode: u32,
   valueMode: u32,
-  // 1: the rays end at `depth`, of the target's size
+  // 1: the rays end at `depth`, of the target's size, a ray over each sample's solid; 2: the
+  // target of one sample, each pixel's ray ending at the nearest of its samples' solids
   depthMode: u32,
   pad: u32,
 }
@@ -122,9 +125,46 @@ struct Drawn {
   @builtin(sample_mask) mask: u32,
 }
 
+// Visit the exact voxels the ray crosses, shading the first visible face.
+// A uniform march can skip narrow corners and blur labels while the view moves.
+fn labelled(near: vec3f, dir: vec3f, start: f32, end: f32, entry: vec3f) -> vec4f {
+  let h = vtab.voxelUm;
+  let p = (near + dir * start - vtab.minUm) / h;
+  var cell = clamp(floor(p), vec3f(0.0), vec3f(vtab.dims[0].xyz) - 1.0);
+  let forward = dir > vec3f(0.0);
+  let delta = h / max(abs(dir), vec3f(1e-12));
+  var next = start + select(p - cell, cell + 1.0 - p, forward) * delta;
+  var face = entry >= vec3f(start);
+  var at = start;
+  for (var k = 0u; k < 4096u && at < end; k++) {
+    let stop = min(next.x, min(next.y, next.z));
+    if (stop > at) {
+      let code = sampleVoxel(vtab.minUm + h * (cell + 0.5)).x;
+      if (code >= 0.0 && code < f32(vtab.categoryCount)) {
+        let color = vtab.palette[u32(code)];
+        if (color.a > 0.0) {
+          if (volume.valueMode == 1u) {
+            // Just inside the visible voxel for sampling and rounding pins. PICKED.volume = 4.
+            return vec4f(min(at + h * 0.01, (at + min(stop, end)) * 0.5), 4.0, 0.0, 1.0);
+          }
+          let shade = max(max(select(0.0, 0.84, face.x), select(0.0, 0.68, face.y)), select(0.0, 1.0, face.z));
+          return vec4f(color.rgb * shade, 1.0);
+        }
+      }
+    }
+    face = next <= vec3f(stop);
+    cell += select(vec3f(0.0), sign(dir), face);
+    next += select(vec3f(0.0), delta, face);
+    at = stop;
+  }
+  return vec4f(0.0);
+}
+
 // The ray of pixel `frag` over its samples of the nearest solid (`others` false) or over the rest.
 fn ray(frag: vec4f, others: bool) -> Drawn {
-  let ndc = vec2f(frag.x / volume.viewport.x * 2.0 - 1.0, 1.0 - frag.y / volume.viewport.y * 2.0);
+  let picking = vtab.categoryCount > 0u && volume.valueMode == 1u;
+  let pixel = frag.xy + select(vec2f(0.0), volume.range, picking);
+  let ndc = vec2f(pixel.x / volume.viewport.x * 2.0 - 1.0, 1.0 - pixel.y / volume.viewport.y * 2.0);
   let near = unproject(vec3f(ndc, 0.0));
   let far = unproject(vec3f(ndc, 1.0));
   let span = far - near;
@@ -143,7 +183,13 @@ fn ray(frag: vec4f, others: bool) -> Drawn {
   }
   var mask = 0xffffffffu;
   var end = tmax;
-  if (volume.depthMode == 1u) {
+  if (volume.depthMode == 2u) {
+    // one ray for the pixel, to the nearest of its samples' solids
+    let samples = min(textureNumSamples(depth), 32u);
+    for (var k = 0u; k < samples; k++) {
+      end = min(end, endOf(frag, ndc, near, dir, k, tmin, tmax));
+    }
+  } else if (volume.depthMode == 1u) {
     // where each sample's ray ends: the solid it shows, else the ray's end
     let samples = min(textureNumSamples(depth), 32u);
     var nearest = tmax;
@@ -173,6 +219,9 @@ fn ray(frag: vec4f, others: bool) -> Drawn {
     if (mask == 0u) {
       discard;
     }
+  }
+  if (vtab.categoryCount > 0u) {
+    return Drawn(labelled(near, dir, tmin, end, min(t0, t1)), mask);
   }
   var g = Gathered(vec3f(0.0), 0.0, -3.4e38, -1.0, false);
   gather(near, dir, tmin, end, &g);

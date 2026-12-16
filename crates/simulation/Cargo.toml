@@ -1,7 +1,7 @@
 [package]
 name = "simulation"
 description = "A study/1 as a simulation: the fields, the flow and the cells stepped from output to output, in memory"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
@@ -11,6 +11,8 @@ anyhow = "1"
 cells = { path = "../cells", default-features = false }
 ceed = { path = "../ceed" }
 contracts = { path = "../contracts" }
+driven = { path = "../driven" }
+lobules = { path = "../lobules" }
 maps = { path = "../maps" }
 mesh = { path = "../mesh" }
 mesher = { path = "../mesher" }

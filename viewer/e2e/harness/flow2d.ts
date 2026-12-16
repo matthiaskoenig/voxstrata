@@ -1,11 +1,11 @@
 // The page of the end-to-end tests of the pressure lines and flow arrows of the 2D renderer
-// (flow2d.spec.ts): a result/2 store with its perfusion drawn by the renderer, driven by the
+// (flow2d.spec.ts): a result/4 store with its perfusion drawn by the renderer, driven by the
 // tests through `window.flowHarness`, beside the CPU's geometry (flow2d.ts), the oracle.
 import { flowGeometry } from '../../src/gpu/flow2d'
 import { createRenderer, type FlowKey, type Renderer } from '../../src/gpu/renderer'
 import { locateTet } from '../../src/slice/locate3d'
 import type { SlicePlane } from '../../src/slice/plane'
-import type { ResultSource } from '../../src/source/types'
+import type { MeshSource } from '../../src/source/types'
 import { openZarrResult } from '../../src/source/zarr'
 
 /** What the tests call. */
@@ -64,9 +64,9 @@ declare global {
 const canvas = document.querySelector('canvas')
 if (!canvas) throw new Error('the harness has no canvas')
 let renderer: Renderer | undefined
-let source: ResultSource | undefined
+let source: MeshSource | undefined
 
-function ready(): { renderer: Renderer; source: ResultSource } {
+function ready(): { renderer: Renderer; source: MeshSource } {
   if (!renderer || !source) throw new Error('open a store first')
   return { renderer, source }
 }
@@ -83,7 +83,7 @@ window.flowHarness = {
   async field(id, t, range) {
     const { renderer, source } = ready()
     renderer.setValues('nodal', await source.field(id, t))
-    renderer.setColormap('viridis', range)
+    renderer.setColormap('viridis', range, false)
     await renderer.draw()
   },
   async slice(axis, position) {

@@ -5,18 +5,63 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use contracts::{CellsSpec, Coefficient, FieldSpec, Precision, SpeciesLink, Study, VolumeLink};
+use contracts::{
+    CellsSpec, Coefficient, FieldSpec, PERFUSION_RTOL, Precision, SpeciesLink, Study, VolumeLink,
+};
 use sbmlsim_abi::{IntegratorSettings, Tolerance};
 use sbmlsim_c::{CModel, Library};
 use sbmlsim_engine::Stepper;
 use serde_json::{Value, json};
-use voxel::cells::{CellModel, PhaseShares};
+use voxel::cells::{CellModel, Cells, PhaseShares};
 use voxel::fractions::tissue_of;
 use voxel::perfusion::{self, PerfusionSolution};
-use voxel::{Device, PerfusionProblem};
+use voxel::transport::{FieldRef, Transport};
+use voxel::{Device, PerfusionProblem, VoxelError};
 
 use super::box_with_bead_faces;
 use super::transport::field;
+
+/// The places of the fields of `model`'s links among `transports`, each a batch of one field:
+/// for each link the transport of its field, found by its id, and its lane 0; a link whose field
+/// has no transport there the place of no batch, which the cells refuse.
+pub fn links_of(model: &CellModel, transports: &[&mut Transport]) -> Vec<FieldRef> {
+    (model.links.iter())
+        .map(|link| {
+            let batch = (transports.iter())
+                .position(|t| t.field(0) == link.field)
+                .unwrap_or(transports.len());
+            FieldRef { batch, lane: 0 }
+        })
+        .collect()
+}
+
+/// [`Cells::new`] over `transports`, each a batch of one field, the field of each link found by
+/// its id ([`links_of`]).
+pub fn cells_of(
+    model: Arc<CellModel>,
+    transports: &mut [&mut Transport],
+    bile_share: f64,
+    threads: usize,
+    precision: contracts::Precision,
+    map: Option<&[f32]>,
+) -> Result<Cells, VoxelError> {
+    let links = links_of(&model, transports);
+    Cells::new(
+        model, transports, &links, bile_share, threads, precision, map,
+    )
+}
+
+/// [`Cells::step`] of `cells` from `t0` to `t1` s over `transports`, each a batch of one field,
+/// the field of each link found by its id ([`links_of`]).
+pub fn step_cells(
+    cells: &mut Cells,
+    transports: &mut [&mut Transport],
+    t0: f64,
+    t1: f64,
+) -> Result<(), VoxelError> {
+    let links = links_of(cells.model(), transports);
+    cells.step(transports, &links, t0, t1)
+}
 
 /// The blood's share of the tissue in the study of set 10.
 pub const POROSITY: f64 = 0.15;
@@ -44,10 +89,10 @@ pub fn tissue_fractions() -> Vec<f64> {
         .collect()
 }
 
-/// The inner voxels of `problem`, which are no bead, in the order of their index.
+/// The inner voxels of `problem`, which are not held, in the order of their index.
 pub fn inner(problem: &PerfusionProblem) -> Vec<usize> {
     (0..problem.grid.len())
-        .filter(|&v| problem.bead_tag[v] == 0)
+        .filter(|&v| problem.held_tag[v] == 0)
         .collect()
 }
 
@@ -73,7 +118,7 @@ pub fn tissue_box_at(
         voxel::testing::set_lumen_samples(&mut problem.fractions, v, samples);
     }
     let device = Device::Cpu { threads: 1 };
-    let flow = perfusion::solve(&problem, &device, Precision::Double, 1e-10).unwrap();
+    let flow = perfusion::solve(&problem, &device, Precision::Double, PERFUSION_RTOL).unwrap();
     (problem, flow)
 }
 
@@ -165,6 +210,7 @@ pub fn inline_model_linking(
             })
             .collect(),
         volumes: VolumeLink {
+            voxel: None,
             blood: "Vb".into(),
             cells: "Vc".into(),
             bile: bile.map(String::from),
@@ -438,6 +484,7 @@ pub fn spt_cells() -> (CellsSpec, PathBuf) {
         model: PathBuf::from("../../models/spt_liver_cell.xml"),
         species: vec![link("S_ext", "S"), link("P_ext", "P")],
         volumes: VolumeLink {
+            voxel: None,
             blood: "Vext".into(),
             cells: "Vli".into(),
             bile: None,
@@ -621,7 +668,7 @@ pub fn engine_states(
     let (mut starts, mut ends) = (Vec::new(), Vec::new());
     for &t in tissue {
         let changes: Vec<(String, f64)> = (model.source.parameter_ids.iter().cloned())
-            .zip(model.point(SHARES, t, VOXEL_UM.powi(3)))
+            .zip(model.point(SHARES, t, VOXEL_UM.powi(3), &[]))
             .chain([(format!("[{linked}]"), blood)])
             .collect();
         let mut stepper = Stepper::new(
@@ -629,6 +676,7 @@ pub fn engine_states(
             Arc::clone(&description),
             settings.clone(),
             &changes,
+            None,
         )
         .unwrap();
         let y0 = stepper.state().to_vec();

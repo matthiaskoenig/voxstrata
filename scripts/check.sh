@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The checks of slidesim, in two tiers (docs/development.md, Tests):
+# The checks of voxstrata, in two tiers (docs/development.md, Tests):
 #
 # - `--fast`, the checks of each development task, a few minutes with a warm build: 1 and 2
 #   below with the fast tests (the profile fast of .config/nextest.toml, what CI runs), ShellCheck
@@ -12,11 +12,15 @@
 # 1. the format, the width of the comments rustfmt does not rewrap
 #    (scripts/tests/comment_width.py), the process hygiene of the scripts
 #    (scripts/tests/proc_kill.sh), the CPUs of the tests in .config/nextest.toml
-#    (scripts/tests/nextest_config.py), the lint of the workflows of CI (actionlint, with
-#    ShellCheck on their scripts), the tests of the Python scripts (pytest), the generated cell
-#    model of the bile phase against its generator (scripts/tests/bile_variant_current.sh), Clippy
-#    and the dependencies of the voxel engine, free of the finite element stack (PETSc, libCEED,
-#    Mmg, the mesher, pde, parallel, cells, simulation; scripts/tests/voxel_deps.sh);
+#    (scripts/tests/nextest_config.py), no old name outside the records
+#    (scripts/rename/voxstrata.py --check), the lint of the workflows of CI (actionlint, with
+#    ShellCheck on their scripts), the tests of the Python scripts (pytest), the third-party
+#    notice of @voxstrata/wasm (scripts/licenses/notices.sh --check), the generated cell
+#    models against their generators (scripts/tests/bile_variant_current.sh,
+#    scripts/tests/release_only_variant_current.sh), Clippy
+#    and the dependencies of the voxel engine and of the lobule geometry, free of the finite
+#    element stack (PETSc, libCEED, Mmg, the mesher, pde, parallel, cells, simulation;
+#    scripts/tests/voxel_deps.sh);
 # 2. the full test suite (the default profile of .config/nextest.toml; CI runs the profile ci,
 #    the fast tests, those which take several CPUs alone), the doctests and the API docs without
 #    warnings (`cargo doc`, broken or private links fail);
@@ -24,7 +28,7 @@
 #    the 2D one (quality_sweep_heavy_*: rings 1 to 4, 22 meshes) and the 3D meshes of more than
 #    10^5 tetrahedra (tests/volume.rs: the default one-lobule slab, a tall cylinder, rings 1, the
 #    specs at the edge of the contract), its tests beside each other, and the sweeps beside the
-#    steps 4 to 6;
+#    steps 4 to 7;
 # 4. the test of the scaling study's script (scripts/bench/test_scaling.sh, on stand-ins),
 #    ShellCheck and Ruff on the scripts and the strict build of the documentation (zensical, as
 #    the job docs of CI);
@@ -32,18 +36,25 @@
 #    docs/development.md): scripts/wasm/build.sh, the format and Clippy of its crates, the tests
 #    of wasm/host and, when the packages of wasm/js are installed (npm ci --prefix wasm/js), its
 #    type check and its Node tests;
-# 6. the viewer when its packages are installed (npm ci --prefix viewer): its lint, its type check
+# 6. the contract packages, as the job contract of CI (.github/workflows/packages.yml): the release
+#    build of voxstrata and scripts/contract/build.sh into target/contract (schemas/ current, the
+#    golden stores against the schemas, @voxstrata/contract with its type test, with the browser
+#    build of 5 @voxstrata/wasm and its packed test in Node, the tests of the packing scripts on
+#    the golden stores); it needs Node and npm;
+# 7. the viewer when its packages are installed (npm ci --prefix viewer): its lint, its type check
 #    and its unit and end-to-end tests (Playwright's Chromium: cd viewer && npx playwright install
-#    chromium), among them those against stores of the release build of slidesim and those of
-#    the live page on the browser build of 5, and its timing gates (the Playwright project perf,
-#    on the machine's GPU where it has one; not in CI).
+#    chromium), among them those against stores of the release build of voxstrata of 6 and those
+#    of the live page on the browser build of 5, and its timing gates (the Playwright project
+#    perf, on the machine's GPU where it has one; not in CI).
 #
 # Usage: scripts/check.sh [--fast | --ci]
-#   --ci: only what the job check of CI runs, as it runs it (1, the profile ci with the doctests
-#   and the API docs, debug builds with line tables only, 4 test threads).
+#   --ci: only what the jobs lint, check and test of CI run, as they run it (1, the profile ci
+#   with the doctests and the API docs, debug builds with line tables only, 4 test threads; CI
+#   splits the tests over several runners).
 #   --fast: see above.
 # It needs uv (uvx runs actionlint, ShellCheck, pytest, Ruff and zensical at pinned versions or
-# their latest) and the native-check dependencies.
+# their latest), cargo-about at the version scripts/licenses/notices.sh pins (it names the install
+# command) and the native-check dependencies.
 # Every step runs through `run_sim` of scripts/lib/proc.sh: on the CPUs PROC_CPUS (default 0-9)
 # at nice 10, with a wall-clock limit, and no process left behind when the script ends. nextest
 # runs on as many test threads as PROC_CPUS has CPUs (4 with --ci; TEST_THREADS overrides it), each
@@ -87,8 +98,8 @@ read -r load _ </proc/loadavg
 CHECK_TIMEOUT_SCALE="${CHECK_TIMEOUT_SCALE:-$(awk -v l="$load" -v n="$cpus" \
   'BEGIN { s = int(l / n); if (s < l / n) s++; if (s < 3) s = 3; print s }')}"
 echo "==> backstop timeouts times $CHECK_TIMEOUT_SCALE (load $load on $cpus CPUs)"
-export SLIDESIM_TEST_TIMEOUT_SCALE=$CHECK_TIMEOUT_SCALE
-export SLIDESIM_TEST_TIMEOUT_MAX=$((600 * CHECK_TIMEOUT_SCALE - 60))
+export VOXSTRATA_TEST_TIMEOUT_SCALE=$CHECK_TIMEOUT_SCALE
+export VOXSTRATA_TEST_TIMEOUT_MAX=$((600 * CHECK_TIMEOUT_SCALE - 60))
 LIMIT="${LIMIT:-$((60 * CHECK_TIMEOUT_SCALE))m}"
 # .config/nextest.toml with each slow-timeout period scaled (terminate-after counts periods).
 NEXTEST_CONFIG=target/check/nextest.toml
@@ -122,6 +133,8 @@ step format cargo fmt --all --check
 # rustfmt wraps code at 100 columns and never rewraps a comment, so a comment past the limit
 # passes `cargo fmt --check` (scripts/tests/comment_width.py).
 step "comment width" python3 scripts/tests/comment_width.py
+# No old name outside the records (scripts/rename/voxstrata.py; it lists what it finds).
+step "rename check" python3 scripts/rename/voxstrata.py --check
 step "process hygiene" bash scripts/tests/proc_kill.sh
 # The lists of the tests on several CPUs (scripts/tests/nextest_config.py); before the full
 # suite also every name in them a test of the built binaries.
@@ -134,11 +147,17 @@ fi
 # ShellCheck checks the scripts of their steps, as on the runners of CI, which have it.
 step "workflow lint" uvx --from actionlint-py==1.7.12.25 --with shellcheck-py==0.11.0.1 \
   actionlint .github/workflows/*.yml
-step "script tests" uvx --with numpy --with matplotlib pytest -q scripts/tests
-# The generated bile variant of the gadoxetate cell model is its generator's output.
+step "script tests" uvx --with numpy --with matplotlib --with 'zarr>=3.1,<4' pytest -q scripts/tests
+# The third-party notice of @voxstrata/wasm: the hand entries against their pins, and every crate
+# of the browser build within the allowed licenses with a license text of its own.
+step "third-party notices" bash scripts/licenses/notices.sh --check
+# The generated cell models (the bile variant of the gadoxetate model, the release-only variant
+# of the SPT model) are their generators' output.
 step "generated cell model" bash scripts/tests/bile_variant_current.sh
+step "generated release-only model" bash scripts/tests/release_only_variant_current.sh
 step clippy cargo clippy --workspace --all-targets -- -D warnings
-# The voxel engine stays free of the finite element stack (scripts/tests/voxel_deps.sh).
+# The voxel engine and the lobule geometry stay free of the finite element stack
+# (scripts/tests/voxel_deps.sh).
 step "voxel dependencies" bash scripts/tests/voxel_deps.sh
 if [[ "$CI_ONLY" == 1 ]]; then
   step "tests (profile ci)" cargo nextest run --workspace --config-file "$NEXTEST_CONFIG" \
@@ -155,7 +174,8 @@ step rustdoc env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --qu
 
 mapfile -t shell_scripts < <(git ls-files '*.sh' '*.sbatch')
 mapfile -t python_scripts < <(git ls-files '*.py')
-# Ruff at one version for its lint and its format: a new release must not change either unseen
+# Ruff at one version for its lint and its format: a new release must not change either unseen.
+# The step "Python lint" of .github/workflows/ci.yml pins the same version: keep the two in step.
 ruff=(uvx --from ruff==0.17.6 ruff)
 if [[ "$FAST" == 1 ]]; then
   step shellcheck uvx --from shellcheck-py==0.11.0.1 shellcheck -x "${shell_scripts[@]}"
@@ -197,7 +217,7 @@ elif [[ "$CI_ONLY" == 0 ]]; then
   if [[ -f deps/install/wasi/env.sh && -x "$WASI_SDK_PATH/bin/clang" ]]; then
     export WASI_SDK_PATH
     step "browser build" bash scripts/wasm/build.sh
-    step "format of the browser build" cargo fmt --manifest-path crates/slidesim-wasm/Cargo.toml \
+    step "format of the browser build" cargo fmt --manifest-path crates/voxstrata-wasm/Cargo.toml \
       --check
     step "format of the host" cargo fmt --manifest-path wasm/host/Cargo.toml --check
     (
@@ -206,8 +226,8 @@ elif [[ "$CI_ONLY" == 0 ]]; then
       step "clippy of the browser crates" env CARGO_TARGET_DIR=target/wasm cargo clippy --locked \
         --target wasm32-wasip1 -p simulation -p cells -p maps --no-default-features --lib -- \
         -D warnings
-      step "clippy of slidesim-wasm" env CARGO_TARGET_DIR=target/wasm cargo clippy --locked \
-        --target wasm32-wasip1 --manifest-path crates/slidesim-wasm/Cargo.toml --release \
+      step "clippy of voxstrata-wasm" env CARGO_TARGET_DIR=target/wasm cargo clippy --locked \
+        --target wasm32-wasip1 --manifest-path crates/voxstrata-wasm/Cargo.toml --release \
         --all-features -- -D warnings
     )
     step "clippy of the host" env CARGO_TARGET_DIR=target/wasm/host cargo clippy \
@@ -216,7 +236,7 @@ elif [[ "$CI_ONLY" == 0 ]]; then
     step "host tests" env CARGO_TARGET_DIR=target/wasm/host HWLOC_COMPONENTS=-gl cargo test \
       --manifest-path wasm/host/Cargo.toml --locked
     if [[ -d wasm/js/node_modules ]]; then
-      step "type check of slidesim.d.ts" npm run typecheck --prefix wasm/js
+      step "type check of voxstrata.d.ts" npm run typecheck --prefix wasm/js
       step "Node tests" env HWLOC_COMPONENTS=-gl npm test --prefix wasm/js
     else
       echo "==> tests of wasm/js skipped: no wasm/js/node_modules (npm ci --prefix wasm/js)"
@@ -225,11 +245,16 @@ elif [[ "$CI_ONLY" == 0 ]]; then
     echo "==> browser build skipped: no deps/install/wasi or no wasi-sdk at $WASI_SDK_PATH"
   fi
 
+  # The contract packages, as the job contract of CI: with the browser build above also
+  # @voxstrata/wasm, else build.sh says it skipped it.
+  step "release build of voxstrata" cargo build --release --locked -p voxstrata
+  step contract bash scripts/contract/build.sh "${CARGO_TARGET_DIR:-target}/release/voxstrata" \
+    target/contract
+
   if [[ -d viewer/node_modules ]]; then
-    # zarr_source_matches_slidesim_run and renders_a_slidesim_run read stores of
-    # target/release/slidesim, which the job viewer of CI lacks; e2e/live.spec.ts bundles the
-    # browser build of 5 (the job wasm of CI runs it); the timing gates are local only.
-    step "release build of slidesim" cargo build --release --locked -p slidesim
+    # zarr_source_matches_voxstrata_run and renders_a_voxstrata_run read stores of
+    # target/release/voxstrata (built above), which the job viewer of CI lacks; e2e/live.spec.ts
+    # bundles the browser build of 5 (the job wasm of CI runs it); the timing gates are local only.
     step "lint of the viewer" npm run lint --prefix viewer
     step "type check of the viewer" npm run typecheck --prefix viewer
     step "viewer tests" env HWLOC_COMPONENTS=-gl npm test --prefix viewer

@@ -1,11 +1,11 @@
 // The fixed properties (`properties/`), the totals over time (`totals/`) and the run information
-// (`run`) of a result/2 store (docs/contracts.md), read by the store's source (zarr.ts) only where
+// (`run`) of a result/4 store (docs/contracts.md), read by the store's source (zarr.ts) only where
 // the root attributes name them. The properties are read whole at the opening (written once,
 // with the mesh); the totals and the run information when asked for, again once more times are
-// written (`slidesim run` rewrites them at each output time and at its end), past any HTTP cache.
+// written (`voxstrata run` rewrites them at each output time and at its end), past any HTTP cache.
 // A group names its arrays in its attribute `names`: a reader over HTTP cannot list a group.
 import type * as zarr from 'zarrita'
-import type { Property, ResultMeta, RunInfo, Total } from './types'
+import type { Property, ResultMeta, RunInfo, Total, Totals } from './types'
 
 /** How the readers reach the store: given by the source, which owns its requests. */
 export interface StoreAccess {
@@ -92,13 +92,14 @@ export function checkProperties(
 }
 
 /**
- * The totals of the store over its `T` output times, as `meta()` has them written: read once per
- * number of times written, NaN for the times not reached.
+ * The totals of the store over its output times `times`, as `meta()` has them written: read once
+ * per number of times written, NaN for the times not reached.
  */
 export function totalsReader(
   access: StoreAccess,
   meta: () => ResultMeta,
-): (signal?: AbortSignal) => Promise<Total[]> {
+  times: Float64Array,
+): (signal?: AbortSignal) => Promise<Totals> {
   /** The arrays, opened at the first call (their names fixed at the run's setup). */
   let arrays: Promise<{ name: string; array: zarr.Array<'float64'> }[]> | undefined
   let last: { written: number; read: Promise<Total[]> } | undefined
@@ -144,9 +145,9 @@ export function totalsReader(
         }
       })
     }
-    const totals = await last.read
+    const series = await last.read
     signal?.throwIfAborted()
-    return totals
+    return { time: times, series }
   }
 }
 
@@ -155,7 +156,7 @@ const RUN_KEYS: Record<string, 'string' | 'object' | 'number'> = {
   study_file: 'string',
   study: 'object',
   scene: 'object',
-  slidesim: 'object',
+  voxstrata: 'object',
   sbmlsim_core: 'string',
   petsc_options: 'object',
   solver: 'object',
@@ -183,7 +184,7 @@ export function runReader(
     for (const [key, type] of Object.entries(RUN_KEYS)) {
       const value = attributes[key]
       if (typeof value !== type || value === null) {
-        throw access.error(`run: ${key} is not a ${type}, the run information of result/2`)
+        throw access.error(`run: ${key} is not a ${type}, the run information of result/4`)
       }
     }
     const threads = attributes.threads as Record<string, unknown>
@@ -194,7 +195,7 @@ export function runReader(
     ) {
       throw access.error(
         `run: threads is not a count from ${THREAD_SOURCES.join(', ')}, the run information of ` +
-          'result/2',
+          'result/4',
       )
     }
     return attributes as unknown as RunInfo

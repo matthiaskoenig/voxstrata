@@ -123,7 +123,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "Tagged polygons (`polygons/1`), meshed by slidesim with the given size field.",
+          "description": "Tagged polygons (`polygons/1`), meshed by voxstrata with the given size field.",
           "properties": {
             "format": {
               "const": "polygons",
@@ -147,7 +147,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "Parametric hexagonal lobules, generated and meshed by slidesim.",
+          "description": "Parametric hexagonal lobules, generated and meshed by voxstrata.",
           "properties": {
             "area_tag": {
               "description": "Tag of the tissue area; no default.",
@@ -223,6 +223,17 @@
               "format": "double",
               "type": "number"
             },
+            "mesher": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MesherKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The mesher: in 3D `mmg` (Mmg) or `own` (voxstrata's own isosurface stuffing), the\nenvironment variable `VOXSTRATA_MESHER` over it, absent Mmg; a 2D scene is always meshed\nby voxstrata's own Delaunay mesher (`own` allowed, `mmg` refused)."
+            },
             "outer_tag": {
               "description": "Tag of the outer boundary of the domain; no default.",
               "type": "string"
@@ -266,7 +277,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "A liver vessel set, read from its Arrow graphs and meshed by slidesim. 3D only.",
+          "description": "A liver vessel set, read from its Arrow graphs and meshed by voxstrata. 3D only.",
           "properties": {
             "bounds_um": {
               "description": "Lower and upper corner of the block in um. Given here rather than read from the data,\nbecause the block is deliberately larger than the box the trees were generated in.",
@@ -290,6 +301,17 @@
             "format": {
               "const": "vessels",
               "type": "string"
+            },
+            "mesher": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MesherKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The volume mesher: `mmg` (Mmg) or `own` (voxstrata's own isosurface stuffing); the\nenvironment variable `VOXSTRATA_MESHER` overrides it. Absent: Mmg."
             },
             "path": {
               "description": "Path of the directory holding `graphs/`; relative paths resolve against the directory of\nthe scene file (`Scene::load` stores the absolute path).",
@@ -390,6 +412,58 @@
             "terminals"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A box of tissue without vessels, with a bath or two opposing pressure faces.",
+          "properties": {
+            "bounds_um": {
+              "description": "Lower and upper corners of the tissue in um.",
+              "items": {
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "format": {
+              "const": "avascular",
+              "type": "string"
+            },
+            "voxel_um": {
+              "description": "Edge length of a cubic voxel in um.",
+              "exclusiveMinimum": 0,
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "format",
+            "bounds_um",
+            "voxel_um"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "MesherKind": {
+      "description": "The volume mesher of a 3D scene, `mesh.mesher` of a `lobules` or a `vessels` source. Absent,\nMmg meshes the volume. The environment variable `VOXSTRATA_MESHER` (`own` or `mmg`) overrides\nthe scene. A 2D scene is always meshed by voxstrata's own Delaunay mesher: `own` is accepted\nthere and `mmg` refused.",
+      "oneOf": [
+        {
+          "const": "mmg",
+          "description": "Mmg's level-set mode.",
+          "type": "string"
+        },
+        {
+          "const": "own",
+          "description": "voxstrata's own mesher: isosurface stuffing in 3D, Delaunay refinement in 2D.",
+          "type": "string"
         }
       ]
     },
