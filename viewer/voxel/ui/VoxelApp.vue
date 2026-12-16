@@ -603,7 +603,7 @@ function drawFrame(e: VoxelEngine): void {
   if (said.some((n, k) => n !== notes.value[k])) notes.value = said
   const s = e.stats()
   const t = s.deviceLost
-    ? `the GPU was lost (${s.deviceLost}): reload, with a smaller ?budget= (MiB) where it repeats`
+    ? `the GPU was lost (${s.deviceLost}): reload, with a smaller budget (MiB) where it repeats`
     : s.failed > 0
       ? `${String(s.failed)} bricks failed to load: ${s.lastFailure}`
       : e.budgetNote
@@ -650,7 +650,7 @@ function play(e: VoxelEngine, c: PlaybackClock, now: number, count: number): voi
   const slower = c.slower()
   const note =
     partial || !fits
-      ? 'the GPU budget holds the next times only in part: open with a larger ?budget= (MiB)'
+      ? 'the GPU budget holds the next times only in part: open with a larger budget (MiB)'
       : slower !== undefined
         ? `the store cannot keep ${formatNumber(c.speed)}/s: playing at ${formatNumber(Number(slower.toPrecision(2)))}/s`
         : c.waiting(now)
