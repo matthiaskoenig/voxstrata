@@ -1,0 +1,293 @@
+{
+  "case": "Rectangle_quad_1000, first six simulated hours of the 50 um cellular response using completed 500 um vascular transport",
+  "environment": {
+    "host": "hu-gpu",
+    "cpu": "AMD EPYC 7763 64-Core Processor",
+    "gpu": 3,
+    "gpu_model": "NVIDIA GeForce RTX 4090",
+    "driver": "580.173.02",
+    "device_memory_mib": 24564,
+    "threads": 64,
+    "nice": 10,
+    "build": "release"
+  },
+  "caveat": "Single trials on a shared host with a concurrent run on GPU 4. Load varied between trials. No runtime extrapolation.",
+  "inputs_sha256": {
+    "response_study_6h": "aadeeceb298fdbd67d038f4c8c67a3f01432f0c1b40a8a86c763bc9207e08bb3",
+    "roi": "867a6ebdffca6f65fc635dc762898ad96ea9b1ad49f292789a328291dc0e23e9",
+    "scene": "7cf707e9d98ccf90e4b7e5a3903e13ebc22e8a9a29d606ee368626e7bdfeb79a",
+    "hcc_vascular_xml": "7cbc06cbc2b01f6a833ba915f33f491dd29d98307a34aa93bbec758b92528df4"
+  },
+  "configuration": {
+    "source_study_sha256": "76b2a85ce386454e8a11825091080910ed37a386c687c71b7172561217fe80ad",
+    "source_grid": {
+      "min_um": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "voxel_um": 500.0,
+      "dims": [
+        200,
+        200,
+        40
+      ]
+    },
+    "grid": {
+      "min_um": [
+        39000.0,
+        41000.0,
+        3000.0
+      ],
+      "voxel_um": 50.0,
+      "dims": [
+        440,
+        360,
+        280
+      ]
+    },
+    "field": "lenvatinib",
+    "porosity": 0.2,
+    "times": [
+      0.0,
+      3600.0,
+      7200.0,
+      14400.0,
+      21600.0
+    ],
+    "event_step_s": 3600.0,
+    "interpolation": "tissue_weighted_trilinear",
+    "exposure_sampling": "event_midpoint",
+    "snapshot_sampling": "output_time",
+    "model_time_unit_s": 60.0,
+    "full_lineage_indices": [
+      0,
+      4
+    ],
+    "ticks": 6,
+    "voxels": 44352000,
+    "tissue_voxels": 36697002,
+    "device": "cuda",
+    "fallback_voxels": 0,
+    "seed": {
+      "anchor_ijk": [
+        219,
+        179,
+        139
+      ],
+      "component_voxels": 14359549,
+      "excluded_components": 15,
+      "excluded_voxels": 19,
+      "excluded_tissue_um3": 199218.75
+    },
+    "transport_dt_s": 60,
+    "scheduler_seed": 42
+  },
+  "timing": "Wall time covers the process. Solver time ends at the final snapshot before writer shutdown. Output includes endpoint sampling and snapshots. Unattributed time is solver time minus the measured phases. Frame times are cumulative and rounded to 0.1 s.",
+  "baseline": {
+    "source_commit": "fd2957af48b18d45454074b8092abef367785dd2",
+    "binary_sha256": "3a21989fabbf63906e381829265979164d9a44f384ec36da46062052c22698dd",
+    "wall_s": 62.46,
+    "solver_s": 60.582299,
+    "frame_elapsed_s": [
+      31.9,
+      40.2,
+      44.5,
+      52.0,
+      60.5
+    ],
+    "peak_rss_kib": 14766496,
+    "peak_device_bytes": 3370752080,
+    "minor_page_faults": 11949102
+  },
+  "optimized": {
+    "implementation_commit": "0073b4a5c2c803e95197b5f8914e42d3a740f581",
+    "built_from": "Baseline tree with the native runtime changes applied before commit.",
+    "binary_sha256": "5231f38e67acd33f6fe2334eb8d632739588c8608e1adf90b11be70e881b8330",
+    "wall_s": 54.97,
+    "solver_s": 50.190705,
+    "frame_elapsed_s": [
+      32.5,
+      37.4,
+      40.4,
+      44.2,
+      50.2
+    ],
+    "peak_rss_kib": 14918188,
+    "peak_device_bytes": 3370752080,
+    "minor_page_faults": 7055862,
+    "phases_s": {
+      "midpoint_sampling": 0.399256,
+      "output": 12.861373,
+      "sbml_with_transfers": 7.407757,
+      "scheduler_with_events": 1.084063,
+      "setup": 28.164661,
+      "unattributed": 0.273595
+    }
+  },
+  "instrumented_trials": {
+    "baseline_phase_timing": {
+      "wall_s": 138.26,
+      "solver_s": 134.365462,
+      "frame_elapsed_s": [
+        43.7,
+        63.9,
+        82.6,
+        111.2,
+        134.3
+      ],
+      "peak_rss_kib": 14670748,
+      "peak_device_bytes": 3370752080,
+      "minor_page_faults": 12407288,
+      "phases_s": {
+        "midpoint_sampling": 0.893467,
+        "output": 21.441525,
+        "sbml_with_transfers": 44.454676,
+        "scheduler_with_events": 29.128084,
+        "setup": 37.866242,
+        "unattributed": 0.581469
+      }
+    },
+    "baseline_detailed_timing": {
+      "wall_s": 97.72,
+      "solver_s": 95.79031,
+      "frame_elapsed_s": [
+        41.1,
+        55.6,
+        71.0,
+        86.4,
+        95.8
+      ],
+      "peak_rss_kib": 14156784,
+      "peak_device_bytes": 3370752080,
+      "minor_page_faults": 12334623,
+      "phases_s": {
+        "midpoint_sampling": 0.689526,
+        "output": 15.366826,
+        "sbml_with_transfers": 23.556321,
+        "scheduler_with_events": 20.471512,
+        "setup": 35.322009,
+        "unattributed": 0.384117
+      },
+      "gpu_per_tick_s": {
+        "upload": [
+          0.1957,
+          0.6067,
+          0.171,
+          0.0896,
+          0.1174,
+          0.0976
+        ],
+        "kernel": [
+          0.376,
+          0.0451,
+          0.045,
+          0.045,
+          0.045,
+          0.045
+        ],
+        "download": [
+          5.9389,
+          5.2326,
+          4.4669,
+          1.9089,
+          2.0449,
+          1.5941
+        ]
+      },
+      "scheduler_per_tick_s": {
+        "race": [
+          4.4045,
+          4.5171,
+          5.4537,
+          1.1869,
+          1.1921,
+          1.1509
+        ],
+        "release": [
+          0.242,
+          0.8033,
+          0.2936,
+          0.2633,
+          0.2385,
+          0.2405
+        ],
+        "events": [
+          0.038,
+          0.193,
+          0.0704,
+          0.0681,
+          0.0603,
+          0.0549
+        ]
+      }
+    },
+    "reused_host_arrays_serial_scheduler": {
+      "wall_s": 75.02,
+      "solver_s": 73.098961,
+      "frame_elapsed_s": [
+        39.9,
+        49.7,
+        57.0,
+        67.9,
+        73.1
+      ],
+      "peak_rss_kib": 14382048,
+      "peak_device_bytes": 3370752080,
+      "minor_page_faults": 7527126,
+      "phases_s": {
+        "midpoint_sampling": 0.44814,
+        "output": 12.763449,
+        "sbml_with_transfers": 8.999862,
+        "scheduler_with_events": 16.430262,
+        "setup": 34.284241,
+        "unattributed": 0.173008
+      },
+      "gpu_per_tick_s": {
+        "upload": [
+          0.1695,
+          0.0727,
+          0.6703,
+          0.0646,
+          0.0614,
+          0.0612
+        ],
+        "kernel": [
+          0.3653,
+          0.045,
+          0.0477,
+          0.045,
+          0.045,
+          0.0417
+        ],
+        "download": [
+          2.0329,
+          2.0803,
+          2.1804,
+          0.287,
+          0.1913,
+          0.2063
+        ]
+      }
+    }
+  },
+  "baseline_vs_optimized": {
+    "method": "Pairwise SHA-256 over event log, exclusive snapshots, and all field and property files. Manifest hashes use relative filenames sorted by path components and sha256sum format. Run-specific provenance is excluded.",
+    "matched_files": 109,
+    "different_files": 0,
+    "manifest_sha256": "7202eade45297d51a85ddc4d4ee3ed557407865e4241a86d26040feaa7f1a3ca",
+    "exclusive.jsonl_sha256": "006e88696defcad7c5eed36d535f77836b9bc78e381b9a5917d83ecc7af2ab08",
+    "snapshots": {
+      "count": 14,
+      "manifest_sha256": "5ae028b61f61de694495c03caa2ce278a008b70f615a1842836aecde934e2a56"
+    },
+    "fields": {
+      "count": 61,
+      "manifest_sha256": "d73276eeb8fbf9bc43e9dba90796279363013a5b24355115dba858cf58624560"
+    },
+    "properties": {
+      "count": 33,
+      "manifest_sha256": "1033889817764508897467219a2527b37c845f90fcd8dcb51b4ffcad4c8ae788"
+    }
+  }
+}

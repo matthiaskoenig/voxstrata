@@ -572,7 +572,7 @@ impl BatchSteps {
         h: f64,
     ) -> Result<(), VoxelError> {
         let k_lanes = lanes.len();
-        let inflow = sweep::inflows_at(lanes, t + h);
+        let inflow = sweep::step_inflows(lanes, t, h);
         for (i, class) in self.set.classes.iter().enumerate() {
             if self.prepared[i].to_bits() != h.to_bits() {
                 self.method.prepare(class, h)?;

@@ -79,3 +79,21 @@ pub fn exclusive_tree(dose_nm: u32) -> Value {
     study["time"]["outputs"] = json!([0., 3600., 7200.]);
     study
 }
+
+/// A piecewise-linear arterial pulse train and a distinct affine portal
+/// profile. Each delivers a 4 nM mean over two hours. At one hour only
+/// the portal concentration mean differs, at 2 nM.
+pub fn exclusive_tree_profiles() -> Value {
+    let mut study = exclusive_tree(4);
+    let peaks: Vec<_> = (0..=16)
+        .map(|i| json!([450 * i, if i % 2 == 0 { 0. } else { 8e-6 }]))
+        .collect();
+    study["time"]["dt"] = json!(900.);
+    study["fields"][0]["boundaries"] = json!([]);
+    study["voxel"]["inflow_sampling"] = json!("step_mean");
+    study["voxel"]["inflow"] = json!([
+        {"tag":"A_root","field":"lenvatinib","points":peaks},
+        {"tag":"P_root","field":"lenvatinib","points":[[0.,0.],[7200.,8e-6]]}
+    ]);
+    study
+}

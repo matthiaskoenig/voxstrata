@@ -2161,16 +2161,31 @@ fn exclusive_tree_response_agrees_on_cpu_and_cuda() {
     let Some(_dev) = cuda_or_skip() else { return };
     let _shared = voxel::testing::device_shared();
     let dir = scratch("exclusive-tree");
-    let study = studies::exclusive_tree(4);
+    compare_exclusive_tree(&dir, studies::exclusive_tree(4));
+}
+
+#[test]
+fn exclusive_tree_profiles_agree_on_cpu_and_cuda() {
+    let Some(_dev) = cuda_or_skip() else { return };
+    let _shared = voxel::testing::device_shared();
+    let dir = scratch("exclusive-tree-pk");
+    compare_exclusive_tree(&dir, studies::exclusive_tree_profiles());
+}
+
+fn compare_exclusive_tree(dir: &Path, study: Value) {
     let path = dir.join("study.json");
     std::fs::write(&path, study.to_string()).unwrap();
     let [gpu, cpu] =
         [("cuda", DeviceChoice::Cuda), ("cpu", DeviceChoice::Cpu)].map(|(name, on)| {
             let out = dir.join(name);
             let options = RunOptions::new(on, Some(THREADS));
-            run(&path, &out, &options).unwrap();
+            let summary =
+                run_with_perfusion_rtol(&path, &out, &options, CELLS_PERFUSION_RTOL).unwrap();
+            assert!(summary.transport[0].residual < 1e-10);
             out
         });
+    let (difference, name) = worst_total(&totals(&gpu), &totals(&cpu));
+    assert!(difference < 1e-10, "{name} relative error {difference}");
     let read =
         |out: &Path, i, name| std::fs::read(out.join(format!("exclusive/{i}/{name}"))).unwrap();
     assert_ne!(read(&cpu, 0, "state.u8"), read(&cpu, 2, "state.u8"));

@@ -7,7 +7,7 @@
 //! with its storage `S_c` ([`PhasePlan::storage`]), split per step into the advection and the
 //! diffusion.
 //! The advection `S_c (u_c' - u_c) = dt sum_in Q_f u_up' - dt q_out u_c'` with `q_out = sum_in Q_f
-//! + Q_c`, the blood entering at a boundary at its inflow concentration at the step's end, is
+//! + Q_c`, blood entering at the prescribed step concentration (end value or step mean), is
 //! solved exactly by one sweep; the diffusion `S_c (u_c'' - u_c') = dt sum_f D_f (w_f - u_c'')`
 //! over the tissue cells after it by the conjugate gradient ([`Diffusion`]). The cell's volume
 //! source `Q_c` ([`PhasePlan::source`], 0 without one) is agent-free water its out-flows carry
@@ -1767,10 +1767,10 @@ impl Transport {
     /// leaves carries the concentration of the cell it leaves. The held links of an inflow also
     /// diffuse towards the inflow concentration (a Dirichlet boundary, as the finite elements'
     /// beads); those of an outflow do not (the finite elements' natural condition), and roots do
-    /// not. The sweep books a face's blood, entering at the inflow concentration at the step's
-    /// end or leaving at the cell's new value; the diffusion books a link's flux at the step's
-    /// end ([`Diffusion`]) by its sign: a field diffusing back into an inflow's held voxel leaves
-    /// through it.
+    /// not. The sweep books each face using the same prescribed concentration as transport
+    /// (end value or step mean) or the exiting cell's new value. Diffusion books the flux at the
+    /// step's end ([`Diffusion`]) by its sign: a field diffusing back into an inflow's held voxel
+    /// leaves through it.
     ///
     /// Errors: [`VoxelError::Cuda`] where a copy from a CUDA device fails.
     ///

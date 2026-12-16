@@ -55,8 +55,8 @@ use crate::transport::diffusion::DiffusionSteps;
 use crate::transport::gpu::{FixedBounds, fixed_scale};
 use crate::transport::order::{Spatial, TreesApart, phase_of};
 use crate::transport::sweep::{
-    CELLS_PER_TASK, LinkSums, Rows, Span, Sums, ball_in_flow_row, by_width, column, inflows_at,
-    link_in_flow_row, set_column, sums_in, update,
+    CELLS_PER_TASK, LinkSums, Rows, Span, Sums, ball_in_flow_row, by_width, column,
+    link_in_flow_row, set_column, step_inflows, sums_in, update,
 };
 use crate::transport::{DiffusedStep, PhasePlan, check_batch};
 
@@ -621,7 +621,7 @@ impl PartedSweep {
     ) -> Result<(EmulatedState, StepPasses), VoxelError> {
         let plan = &*self.plan;
         let lanes = self.lanes();
-        let end = inflows_at(&self.lanes, t + h);
+        let end = step_inflows(&self.lanes, t, h);
         let end_f = self.end_floats(&end);
         let p = self.parts;
         let slots = self.slots();
@@ -920,7 +920,7 @@ impl PartedSweep {
             scratch.queued.len(),
             self.slots()
         );
-        let end = inflows_at(&self.lanes, t + h);
+        let end = step_inflows(&self.lanes, t, h);
         let end_f = self.end_floats(&end);
         let p = self.parts;
         let whole = &next.u;

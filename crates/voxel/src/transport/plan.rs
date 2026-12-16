@@ -28,7 +28,8 @@
 //! diffusion is implicit too and takes any step ([`super::Diffusion`]).
 
 use contracts::{
-    Condition, ContractError, FieldSpec, Phase, Precision, VoxelField, VoxelOptions, voxel_field,
+    Condition, ContractError, FieldSpec, InflowSampling, Phase, Precision, VoxelField,
+    VoxelOptions, voxel_field,
 };
 use rayon::prelude::*;
 use vessels::TreeId;
@@ -39,6 +40,7 @@ use super::order::{SweepOrder, TreesApart};
 pub(crate) use super::wells::{PlanWells, WellLink};
 use crate::perfusion::{PerfusionSolution, VolumeSource};
 use crate::problem::harmonic_mean;
+use crate::reduce::{Accumulator, Neumaier};
 use crate::wells::BallSum;
 use crate::{Fractions, Grid, PerfusionProblem, VoxelError, WellSizes};
 
@@ -58,6 +60,7 @@ fn invalid(message: String) -> VoxelError {
 /// before the first and after the last (`VoxelOptions::inflow`'s tables, or a constant).
 #[derive(Debug, Clone, PartialEq)]
 pub struct InflowTable {
+    sampling: InflowSampling,
     /// `[time s, concentration mM]`, the times strictly increasing.
     points: Vec<[f64; 2]>,
 }
@@ -85,12 +88,16 @@ impl InflowTable {
                 w[1][0], w[0][0]
             )));
         }
-        Ok(InflowTable { points })
+        Ok(InflowTable {
+            sampling: InflowSampling::StepEnd,
+            points,
+        })
     }
 
     /// The constant concentration `c` mM at all times.
     pub fn constant(c: f64) -> InflowTable {
         InflowTable {
+            sampling: InflowSampling::StepEnd,
             points: vec![[0.0, c]],
         }
     }
@@ -99,6 +106,35 @@ impl InflowTable {
     /// linear table takes no other).
     pub fn max(&self) -> f64 {
         self.points.iter().fold(0.0, |c, &[_, x]| c.max(x))
+    }
+
+    /// Concentration used for both transport and the boundary mass ledger
+    /// over the physical step [t, t+h]. With steady flow, using the mean
+    /// injects Q times the exact piecewise-linear concentration integral.
+    pub(crate) fn for_step(&self, t: f64, h: f64) -> f64 {
+        let end = t + h;
+        if self.sampling == InflowSampling::StepEnd {
+            return self.at(end);
+        }
+        let first = self.points.partition_point(|p| p[0] <= t);
+        let mut left = self.at(t);
+        let right = self.at(end);
+        let mut start = t;
+        let mut mean = Neumaier::default();
+        for &[knot, c] in &self.points[first..] {
+            if knot >= end {
+                break;
+            }
+            mean.add(((knot - start) / h) * (0.5 * left + 0.5 * c));
+            start = knot;
+            left = c;
+        }
+        if start == t {
+            // Common case: an affine segment, including a constant plateau.
+            return 0.5 * left + 0.5 * right;
+        }
+        mean.add(((end - start) / h) * (0.5 * left + 0.5 * right));
+        mean.value()
     }
 
     /// The concentration in mM at time `t` s.
@@ -438,12 +474,14 @@ impl PlanSizes {
 /// `dirichlet` boundary on the tag, else 0 (blood that brings none of the field).
 fn inflow(field: &FieldSpec, options: &VoxelOptions, tag: &str) -> Result<InflowTable, VoxelError> {
     if let Some(table) = (options.inflow.iter()).find(|i| i.tag == tag && i.field == field.id) {
-        return InflowTable::new(table.points.clone()).map_err(|e| {
+        let mut result = InflowTable::new(table.points.clone()).map_err(|e| {
             invalid(format!(
                 "voxel.inflow (tag '{tag}', field '{}'): {e}",
                 field.id
             ))
-        });
+        })?;
+        result.sampling = options.inflow_sampling;
+        return Ok(result);
     }
     let dirichlet = field.boundaries.iter().find_map(|b| match b.condition {
         Condition::Dirichlet { value } if b.tag == tag => Some(value),
@@ -1570,6 +1608,26 @@ pub(crate) mod tests {
     use std::sync::Arc;
 
     use crate::{Edge, Fractions, Grid, Node, Root, VesselGraph, Wells};
+
+    #[test]
+    fn step_mean_integrates_affine_segments_and_interior_knots() {
+        let mut table =
+            InflowTable::new(vec![[0., 0.], [2., 4.], [3., 4.], [4., 0.], [6., 0.]]).unwrap();
+        // Historical bolus tables sample the right endpoint, even at a peak.
+        assert_eq!(table.for_step(0., 2.), 4.);
+        assert_eq!(table.for_step(0., 6.), 0.);
+        table.sampling = InflowSampling::StepMean;
+        assert_eq!(table.for_step(0.5, 1.), 2.);
+        assert_eq!(table.for_step(2., 1.), 4.);
+        assert_eq!(table.for_step(3.5, 0.5), 1.);
+        // The clipped step spans three interior knots: area 3 + 4 + 2.
+        assert_eq!(table.for_step(1., 4.), 2.25);
+        let area: f64 = [(0., 1.25), (1.25, 2.25), (3.5, 2.5)]
+            .into_iter()
+            .map(|(t, h)| h * table.for_step(t, h))
+            .sum();
+        assert!((area - 10.).abs() < 1e-14);
+    }
 
     /// A block of 4 x 3 x 3 tissue voxels of 100 um with flows along every axis of either sign
     /// and of magnitudes over five decades (none at the box's upper faces), some 0, without

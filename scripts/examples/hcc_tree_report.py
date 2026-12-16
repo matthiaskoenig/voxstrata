@@ -309,7 +309,7 @@ def enrich(store):
     return rows, meta.get("provenance", {})
 
 
-def plot(rows, path):
+def summary_axes(rows):
     import matplotlib.pyplot as plt
 
     fig, axes = plt.subplots(1, 2, figsize=(10, 4), layout="constrained")
@@ -326,7 +326,6 @@ def plot(rows, path):
         )
     axes[0].set(title="Patch volumes", ylabel="Volume (mm³)")
     axes[0].legend(frameon=False, fontsize=9)
-    axes[1].plot(days, [r["blood_lenvatinib_nM"] for r in rows], ".-", color="#067563")
     axes[1].set(title="Perfused tissue blood", ylabel="Mean lenvatinib (nM)")
     for ax in axes:
         ax.set_xlabel("Time (days)")
@@ -337,6 +336,23 @@ def plot(rows, path):
             line.set_clip_on(False)
         ax.grid(axis="y", alpha=0.25)
         ax.spines[["top", "right"]].set_visible(False)
+    return fig, axes
+
+
+def plot(rows, path):
+    import matplotlib.pyplot as plt
+
+    fig, axes = summary_axes(rows)
+    axes[1].plot(
+        [r["day"] for r in rows],
+        [r["blood_lenvatinib_nM"] for r in rows],
+        ".-",
+        color="#067563",
+        zorder=3,
+        clip_on=False,
+    )
+    axes[1].autoscale(axis="y")
+    axes[1].set_ylim(bottom=0)
     fig.savefig(path, dpi=180)
     plt.close(fig)
 

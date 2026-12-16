@@ -1394,3 +1394,40 @@ fn exclusive_tree_drug_reaches_tumor_and_induces_death() {
     assert!(!control.1.contains(&3));
     assert!(treated.1.contains(&3));
 }
+
+#[test]
+fn exclusive_tree_captures_pk_peaks_between_transport_times() {
+    let dir = dir("exclusive-tree-pk");
+    let [reference, driver] = [
+        common::studies::exclusive_tree(4),
+        common::studies::exclusive_tree_profiles(),
+    ]
+    .map(|study| {
+        let name = if study["voxel"]["inflow"].is_array() {
+            "profile"
+        } else {
+            "constant"
+        };
+        let path = dir.join(format!("{name}.json"));
+        std::fs::write(&path, study.to_string()).unwrap();
+        let out = dir.join(name);
+        let summary = run(
+            &path,
+            &out,
+            &RunOptions::new(DeviceChoice::Cpu, Some(THREADS)),
+        )
+        .unwrap();
+        assert!(summary.transport[0].residual < 1e-10);
+        ["A_root", "P_root"].map(|tag| total(&out, &format!("lenvatinib.inflow.{tag}")))
+    });
+    for (root, (expected, actual)) in reference.iter().zip(driver.iter()).enumerate() {
+        assert!(expected[1] > 0.);
+        let first = if root == 0 {
+            expected[1]
+        } else {
+            0.5 * expected[1]
+        };
+        assert!((actual[1] / first - 1.).abs() < 1e-12);
+        assert!((actual[2] / expected[2] - 1.).abs() < 1e-12);
+    }
+}

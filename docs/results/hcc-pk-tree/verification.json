@@ -1,0 +1,909 @@
+{
+  "version": "hcc-pk-tree-verification/1",
+  "source_pk": {
+    "source": "lenvatinib_body_flat.xml",
+    "sha256": "fa51b5eb62265e855b4912765d8b4c9ee8d2fb99f185159ded186723f01346cf",
+    "model": "lenvatinib_body",
+    "sex": "male",
+    "fit_ids": [
+      "PD_20261212_160353__c7ab1",
+      "PK_20261212_052405__8a168",
+      "TUMOR_20261212_054625__c7ce7"
+    ],
+    "reference": "pkdb_models.models.lenvatinib Fig8Hcc / Finn2024 LVN12",
+    "preinit_changes": {
+      "BW": 75,
+      "CA_severity": 1.0,
+      "CP_severity": 1,
+      "FED": 0.0
+    },
+    "oral": {
+      "state": "PODOSE_lvn",
+      "dose_mg": 12,
+      "interval_s": 86400,
+      "events": [
+        {
+          "time_s": 0,
+          "pre_mg": 0.0,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 86400,
+          "pre_mg": 2.2516610165405673e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 172800,
+          "pre_mg": -4.133487942717823e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 259200,
+          "pre_mg": 1.3137961555096153e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 345600,
+          "pre_mg": -5.350556733802492e-26,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 432000,
+          "pre_mg": -4.61855275715946e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 518400,
+          "pre_mg": -2.8199900992434366e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 604800,
+          "pre_mg": -2.802437024783404e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 691200,
+          "pre_mg": 4.370301515380229e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 777600,
+          "pre_mg": 4.443473552620425e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 864000,
+          "pre_mg": 4.483288039017001e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 950400,
+          "pre_mg": 4.505151509383474e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 1036800,
+          "pre_mg": 4.517213627305393e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 1123200,
+          "pre_mg": 4.523869834524871e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 1209600,
+          "pre_mg": 4.527567796298551e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 1296000,
+          "pre_mg": 4.529615630357036e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 1382400,
+          "pre_mg": 4.530747032539998e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 1468800,
+          "pre_mg": 4.531386268286538e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 1555200,
+          "pre_mg": 4.531727330052967e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 1641600,
+          "pre_mg": 4.531929550952173e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 1728000,
+          "pre_mg": 4.532025718837693e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 1814400,
+          "pre_mg": 4.532094626944164e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 1900800,
+          "pre_mg": 4.532121979089572e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 1987200,
+          "pre_mg": 4.53214492761831e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 2073600,
+          "pre_mg": 4.53215297843909e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 2160000,
+          "pre_mg": 4.532159356535719e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 2246400,
+          "pre_mg": 4.532163354742905e-25,
+          "post_mg": 12.0
+        },
+        {
+          "time_s": 2332800,
+          "pre_mg": 4.53216049922149e-25,
+          "post_mg": 12.0
+        }
+      ]
+    },
+    "end_s": 2419200,
+    "sample_s": 60,
+    "negative_tolerance_mM": 1e-14,
+    "negative_samples_zeroed": 0,
+    "coupling": "one-way, piecewise-linear unbound plasma, step mean, no outlet feedback",
+    "root_free_plasma_mM": {
+      "A_root": "Car_free_lvn",
+      "P_root": "Cpo_free_lvn"
+    },
+    "total_plasma_mM": [
+      "[Car_lvn]",
+      "[Cpo_lvn]"
+    ],
+    "solver": {
+      "relative_tolerance": 1e-08,
+      "maximum_num_steps": 100000,
+      "maximum_time_step": 0.0,
+      "initial_time_step": 0.0,
+      "stiff": true,
+      "linear_solver": "auto",
+      "jacobian": "auto",
+      "absolute_tolerance": {
+        "per_state": [
+          1e-12,
+          1e-12,
+          1e-12,
+          1e-12,
+          1e-12,
+          1e-12,
+          1e-12,
+          1e-12,
+          1e-12,
+          1e-12,
+          1e-12,
+          1e-12,
+          3.3389999999999997e-13,
+          3.17205e-13,
+          3.17205e-13,
+          7.847349599999998e-13,
+          7.45498212e-13,
+          7.45498212e-13,
+          2.6330399999999995e-15,
+          2.501388e-15,
+          2.501388e-15,
+          1e-12,
+          1e-12,
+          5.8e-14,
+          1e-12,
+          1e-12,
+          5.8e-14,
+          1e-12,
+          1e-12,
+          5.8e-14,
+          3.9749999999999997e-13,
+          5.000000000000001e-13,
+          3.77625e-13,
+          3.77625e-13,
+          3.1799999999999995e-14,
+          3.3e-13,
+          3.021e-14,
+          3.021e-14,
+          3.3e-13,
+          3.816e-14,
+          1.394230769230769e-12,
+          3.6252e-14,
+          3.6252e-14,
+          1.394230769230769e-12,
+          3.18e-13,
+          1.8e-12,
+          3.0210000000000005e-13,
+          4.1405825242718455e-13,
+          1.3859417475728152e-12,
+          3.0210000000000005e-13,
+          4.1405825242718455e-13,
+          1.3859417475728152e-12,
+          6.36e-14,
+          2.9523809523809517e-13,
+          6.042000000000001e-14,
+          6.042000000000001e-14,
+          3.1799999999999995e-14,
+          1.4354066985645933e-13,
+          3.021e-14,
+          3.021e-14,
+          1.908e-13,
+          9.760765550239235e-13,
+          2.8e-14,
+          7.818999999999999e-15,
+          1.9550000000000003e-14,
+          1.9550000000000003e-14,
+          2.904e-14,
+          2.904e-14,
+          2.093e-15,
+          2.093e-15,
+          2.1109999999999998e-15,
+          2.1109999999999998e-15,
+          2.296e-15,
+          2.296e-15,
+          1e-12,
+          1e-12,
+          1e-12,
+          1e-12,
+          1e-12,
+          1e-12,
+          1e-12,
+          1e-12,
+          1e-12,
+          1e-12,
+          1e-12,
+          1.8126000000000003e-13,
+          2.8e-14,
+          7.818999999999999e-15,
+          1.9550000000000003e-14,
+          1.9550000000000003e-14,
+          2.904e-14,
+          2.904e-14,
+          2.093e-15,
+          2.093e-15,
+          2.1109999999999998e-15,
+          2.1109999999999998e-15,
+          2.296e-15,
+          2.296e-15,
+          1.8126000000000003e-13,
+          2.8e-14,
+          7.818999999999999e-15,
+          1.9550000000000003e-14,
+          1.9550000000000003e-14,
+          2.904e-14,
+          2.904e-14,
+          2.093e-15,
+          2.093e-15,
+          2.1109999999999998e-15,
+          2.1109999999999998e-15,
+          2.296e-15,
+          2.296e-15,
+          4.4519999999999996e-14,
+          1.4150943396226413e-13,
+          4.2294e-14,
+          4.2294e-14,
+          1.908e-14,
+          1.4e-13,
+          1.8126e-14,
+          1.8126e-14,
+          4.4519999999999996e-13,
+          2.9000000000000003e-11,
+          4.2294e-13,
+          4.2294e-13,
+          2.9000000000000003e-11,
+          9.54e-14,
+          2.9999999999999993e-12,
+          9.063000000000001e-14,
+          9.063000000000001e-14,
+          2.9999999999999993e-12,
+          1.59e-13,
+          1.8697e-11,
+          1.5105000000000002e-13,
+          1.5105000000000002e-13,
+          1.8697e-11,
+          2.2259999999999998e-13,
+          8.076923076923078e-12,
+          2.1147e-13,
+          2.1147e-13,
+          8.076923076923078e-12,
+          1.272e-15,
+          3.365384615384615e-14,
+          1.2084e-15,
+          1.2084e-15,
+          3.365384615384615e-14
+        ]
+      }
+    },
+    "versions": {
+      "sbmlsim": "0.79.2",
+      "sbmlsim-core": "0.91.1",
+      "python-libsbml": "5.22.0",
+      "numpy": "2.5.5",
+      "pandas": "3.1.2"
+    }
+  },
+  "global": {
+    "grid": {
+      "min_um": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "voxel_um": 500.0,
+      "dims": [
+        200,
+        200,
+        40
+      ]
+    },
+    "frames": 1345,
+    "viewer_frames": 116,
+    "transport_steps": 40320,
+    "max_balance_residual": 3.8870461695673757e-16,
+    "engine": {
+      "version": "0.2.0-rc.2",
+      "commit": "e978c843adf27696ae283ddb2ffd34e52b40a6b4",
+      "dirty": false,
+      "profile": "release",
+      "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+      "cuda": true
+    },
+    "runtimes": {
+      "phases": {
+        "bile": 0.0,
+        "cells": 0.0,
+        "observation": 6.7e-07,
+        "output": 9.378904395000003,
+        "perfusion": 2.511667231,
+        "setup": 0.597771854,
+        "total": 508.236338306,
+        "transport": 495.180074847
+      },
+      "batches": [
+        {
+          "fields": [
+            "lenvatinib"
+          ],
+          "plan_s": 10.571797985,
+          "steps_s": 484.608276862,
+          "output_s": 8.830992671000002
+        }
+      ],
+      "host_peak_bytes": 672198656,
+      "device_peak_bytes": [
+        201482284
+      ]
+    },
+    "run": {
+      "started_utc": "2026-12-15T22:22:17Z",
+      "ended_utc": "2026-12-15T22:30:45Z",
+      "command": [
+        "voxstrata",
+        "run",
+        "global.study.json",
+        "--out",
+        "global",
+        "--threads",
+        "64",
+        "--device",
+        "cuda"
+      ],
+      "threads": 64,
+      "ranks": 1,
+      "device_requested": "cuda",
+      "device_used": "cuda",
+      "precision_requested": "double",
+      "precision_used": "double"
+    },
+    "infrastructure": {
+      "host": "gpu1",
+      "os": "Ubuntu 24.04.5 LTS",
+      "kernel": "6.8.0-139-generic",
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "cores": 256,
+      "memory_bytes": 2151589687296,
+      "devices": [
+        {
+          "index": 0,
+          "name": "NVIDIA GeForce RTX 4090",
+          "compute_capability": [
+            8,
+            9
+          ],
+          "memory_bytes": 25250627584,
+          "driver": "13.0",
+          "cuda_runtime": "13.0",
+          "nvrtc": "13.0",
+          "pci_bus_id": "0000:A1:00.0",
+          "uuid": "GPU-d1cd9d9e-60ca-0c55-4437-d7fc251e7ebd"
+        }
+      ]
+    },
+    "binary_sha256": "6509e24108ffc186856fdb3490e461a0221e425229cbf460b1c6bfb491f12f56",
+    "binary_hash_source": "Read from /proc/378382/exe while the native transport process was running."
+  },
+  "roi": {
+    "summary": {
+      "version": "roi-result/1",
+      "source_store": "runs/global/result.zarr",
+      "source_study_sha256": "76b2a85ce386454e8a11825091080910ed37a386c687c71b7172561217fe80ad",
+      "source_grid": {
+        "min_um": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "voxel_um": 500.0,
+        "dims": [
+          200,
+          200,
+          40
+        ]
+      },
+      "grid": {
+        "min_um": [
+          39000.0,
+          41000.0,
+          3000.0
+        ],
+        "voxel_um": 50.0,
+        "dims": [
+          440,
+          360,
+          280
+        ]
+      },
+      "field": "lenvatinib",
+      "porosity": 0.2,
+      "times": [
+        0.0,
+        3600.0,
+        7200.0,
+        14400.0,
+        21600.0,
+        43200.0,
+        64800.0,
+        86400.0,
+        108000.0,
+        129600.0,
+        151200.0,
+        172800.0,
+        194400.0,
+        216000.0,
+        237600.0,
+        259200.0,
+        280800.0,
+        302400.0,
+        324000.0,
+        345600.0,
+        367200.0,
+        388800.0,
+        410400.0,
+        432000.0,
+        453600.0,
+        475200.0,
+        496800.0,
+        518400.0,
+        540000.0,
+        561600.0,
+        583200.0,
+        604800.0,
+        626400.0,
+        648000.0,
+        669600.0,
+        691200.0,
+        712800.0,
+        734400.0,
+        756000.0,
+        777600.0,
+        799200.0,
+        820800.0,
+        842400.0,
+        864000.0,
+        885600.0,
+        907200.0,
+        928800.0,
+        950400.0,
+        972000.0,
+        993600.0,
+        1015200.0,
+        1036800.0,
+        1058400.0,
+        1080000.0,
+        1101600.0,
+        1123200.0,
+        1144800.0,
+        1166400.0,
+        1188000.0,
+        1209600.0,
+        1231200.0,
+        1252800.0,
+        1274400.0,
+        1296000.0,
+        1317600.0,
+        1339200.0,
+        1360800.0,
+        1382400.0,
+        1404000.0,
+        1425600.0,
+        1447200.0,
+        1468800.0,
+        1490400.0,
+        1512000.0,
+        1533600.0,
+        1555200.0,
+        1576800.0,
+        1598400.0,
+        1620000.0,
+        1641600.0,
+        1663200.0,
+        1684800.0,
+        1706400.0,
+        1728000.0,
+        1749600.0,
+        1771200.0,
+        1792800.0,
+        1814400.0,
+        1836000.0,
+        1857600.0,
+        1879200.0,
+        1900800.0,
+        1922400.0,
+        1944000.0,
+        1965600.0,
+        1987200.0,
+        2008800.0,
+        2030400.0,
+        2052000.0,
+        2073600.0,
+        2095200.0,
+        2116800.0,
+        2138400.0,
+        2160000.0,
+        2181600.0,
+        2203200.0,
+        2224800.0,
+        2246400.0,
+        2268000.0,
+        2289600.0,
+        2311200.0,
+        2332800.0,
+        2354400.0,
+        2376000.0,
+        2397600.0,
+        2419200.0
+      ],
+      "event_step_s": 3600.0,
+      "interpolation": "tissue_weighted_trilinear",
+      "exposure_sampling": "event_midpoint",
+      "snapshot_sampling": "output_time",
+      "model_time_unit_s": 60.0,
+      "fallback_limit_um": 1000.0,
+      "full_lineage_indices": [
+        0,
+        115
+      ],
+      "lineage_version": "exclusive-snapshots/1",
+      "frame_count": 116,
+      "ticks": 672,
+      "voxels": 44352000,
+      "device": "cuda",
+      "cuda_required_bytes": 3388997632,
+      "cuda_free_bytes": 24836177920,
+      "voxel_volume_um3": 125000.0,
+      "check_only": false,
+      "fallback_voxels": 0,
+      "fallback_max_distance_um": 0.0,
+      "tissue_voxels": 36697002,
+      "seed": {
+        "anchor_ijk": [
+          219,
+          179,
+          139
+        ],
+        "component_voxels": 14359549,
+        "excluded_components": 15,
+        "excluded_voxels": 19,
+        "excluded_tissue_um3": 199218.75
+      },
+      "device_peak_bytes": [
+        3370752080
+      ],
+      "elapsed_s": 957.123900935,
+      "phases_s": {
+        "midpoint_sampling": 55.45980240999998,
+        "output": 166.79868384999997,
+        "sbml_with_transfers": 627.2494571159995,
+        "scheduler_with_events": 77.10726002899995,
+        "setup": 25.516362852,
+        "total": 957.123900935
+      }
+    },
+    "engine": {
+      "version": "0.2.0-rc.2",
+      "commit": "0073b4a5c2c803e95197b5f8914e42d3a740f581",
+      "dirty": false,
+      "profile": "release",
+      "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+      "cuda": true
+    },
+    "runtimes": {
+      "phases": {
+        "midpoint_sampling": 55.45980240999998,
+        "output": 166.79868384999997,
+        "sbml_with_transfers": 627.2494571159995,
+        "scheduler_with_events": 77.10726002899995,
+        "setup": 25.516362852,
+        "total": 957.123900935
+      },
+      "batches": [],
+      "host_peak_bytes": 15909646336,
+      "device_peak_bytes": [
+        3370752080
+      ]
+    },
+    "run": {
+      "started_utc": "2026-12-15T22:52:33Z",
+      "ended_utc": "2026-12-15T23:08:31Z",
+      "command": [
+        "voxstrata",
+        "run-roi",
+        "roi.json",
+        "--exposure",
+        "result.zarr",
+        "--out",
+        "roi-fast",
+        "--device",
+        "cuda",
+        "--threads",
+        "64"
+      ],
+      "threads": 64,
+      "ranks": 1,
+      "device_requested": "cuda",
+      "device_used": "cuda",
+      "precision_requested": "double",
+      "precision_used": "double"
+    },
+    "infrastructure": {
+      "host": "gpu1",
+      "os": "Ubuntu 24.04.5 LTS",
+      "kernel": "6.8.0-139-generic",
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "cores": 256,
+      "memory_bytes": 2151589687296,
+      "devices": [
+        {
+          "index": 0,
+          "name": "NVIDIA GeForce RTX 4090",
+          "compute_capability": [
+            8,
+            9
+          ],
+          "memory_bytes": 25250627584,
+          "driver": "13.0",
+          "cuda_runtime": "13.0",
+          "nvrtc": "13.0",
+          "pci_bus_id": "0000:A1:00.0",
+          "uuid": "GPU-d1cd9d9e-60ca-0c55-4437-d7fc251e7ebd"
+        }
+      ]
+    },
+    "binary_sha256": "bdd814ac0a82b321b6e2cc87426f10ed5e266b516fbde81e25662ff27b3a6d13",
+    "report_sha256": "db8d7e97870d5b8cee175c62b04110c8483f917d2a71a5f6afaccb881a473f1a",
+    "max_phase_budget_error_mm3": 9.094947017729282e-13,
+    "phase_budget_frames_checked": 116,
+    "native_state_frames_replayed": 116,
+    "exact_lineage_checkpoints": [
+      0,
+      115
+    ],
+    "viewer_totals": {
+      "series": [
+        "region.ROI.viable_volume",
+        "region.ROI.sensitive_volume",
+        "region.ROI.resistant_volume",
+        "region.ROI.dead_volume",
+        "region.ROI.vacant_volume",
+        "region.ROI.retained_volume"
+      ],
+      "timepoints": 116,
+      "metadata_sha256": "46bed407e4e65379d4acc8306622a2ccdb26227e1ec3288892ae7ca1f48ea540"
+    },
+    "summary_figure_provenance": {
+      "script_sha256": "086c526e65779ca910b117e1ebe7234bc9fba49e2f45a080233a6296a3b1205d",
+      "shared_helper_sha256": "802da80a6f3d96d5bc97e0fe4e19684e21885720cb6f064583f96704790d508a",
+      "timecourse_sha256": "fb95baafb7a668660126b185557b3e6e54f540fb8d33214d61d37636cbcd5464",
+      "delivery_sha256": "708cb1d72d16f1d143b5e7c30a801416b203041d002b6286cb31c6f2b152338d",
+      "figure_sha256": "969f7d350be04ef4937f12f943f55e566abe1b5c169f1ce0760cdd766c749504",
+      "roi_snapshots": 116,
+      "whole_box_samples": 1345
+    },
+    "initial": {
+      "time_s": 0.0,
+      "day": 0.0,
+      "events": 0.0,
+      "liver_mm3": 2213.3860359375008,
+      "liver_fraction": 0.39923990547213206,
+      "sensitive_mm3": 919.5790234375003,
+      "sensitive_fraction": 0.16586923222177127,
+      "resistant_mm3": 504.06608750000015,
+      "resistant_fraction": 0.09092101145382396,
+      "dead_mm3": 0.0,
+      "dead_fraction": 0.0,
+      "vacant_mm3": 0.0,
+      "vacant_fraction": 0.0,
+      "blood_mm3": 909.2577867187503,
+      "blood_fraction": 0.16400753728693182,
+      "lumen_mm3": 997.7110664062502,
+      "lumen_fraction": 0.1799623135653409,
+      "tissue_mm3": 3637.031146875001,
+      "tissue_fraction": 0.6560301491477273,
+      "viable_mm3": 1423.6451109375005,
+      "retained_mm3": 1423.6451109375005,
+      "blood_lenvatinib_nM": 0.0
+    },
+    "final": {
+      "time_s": 2419200.0,
+      "day": 28.0,
+      "events": 39055.0,
+      "liver_mm3": 2213.2896812500003,
+      "liver_fraction": 0.3992225254779942,
+      "sensitive_mm3": 3.937879687500001,
+      "sensitive_fraction": 0.0007102957589285715,
+      "resistant_mm3": 480.72662343750017,
+      "resistant_fraction": 0.08671115141369048,
+      "dead_mm3": 455.1955687500001,
+      "dead_fraction": 0.08210598281926408,
+      "vacant_mm3": 483.88139375000014,
+      "vacant_fraction": 0.08728019367784993,
+      "blood_mm3": 909.2577867187503,
+      "blood_fraction": 0.16400753728693182,
+      "lumen_mm3": 997.7110664062502,
+      "lumen_fraction": 0.1799623135653409,
+      "tissue_mm3": 3637.031146875001,
+      "tissue_fraction": 0.6560301491477273,
+      "viable_mm3": 484.6645031250002,
+      "retained_mm3": 939.8600718750004,
+      "blood_lenvatinib_nM": 1.4234420291853618
+    },
+    "viable_reduction_percent": 65.95608699096096,
+    "retained_reduction_percent": 33.98213749660668
+  },
+  "reference_comparison": {
+    "reference": "roi-connected",
+    "optimized": "roi-fast",
+    "optimized_commit": "0073b4a5c2c803e95197b5f8914e42d3a740f581",
+    "reference_commit": "fd2957af48b18d45454074b8092abef367785dd2",
+    "matched_sidecars": {
+      "exclusive/0/state.u8": "7740c4e2258bac849fc6dda27f00aaef658ebe959ed7340f42f618600ae4a55a",
+      "exclusive/0/birth_s.f64": "43267f72534c865c4c0ab218d80e131edd16d6882ca07c43ea26dc9cf6c85324",
+      "exclusive/0/parent_id.u32": "ffac524248f47676dd1238f063317ce66dca0fd72fdde615fb2ac52c462d6dbc",
+      "exclusive/0/clone_id.u32": "8246a96d75af44f67c0f20d8ee5e714a9e56ff3aebf7adfa07a3ccfac67442f8",
+      "exclusive/0/cell_id.u32": "00952735c8cdfb76fc8022c3d3ce99d6adcc120ee7a899ce024475f2f13b57e9",
+      "exclusive/1/state.u8": "5d4496943f0307be4d393aad90eb49602a0011cef350571c724c7f5fe485c428",
+      "exclusive/2/state.u8": "8ec4ecd0d5f520dc50b072b30e67c169db346a69c9ea683738ec39ac929d5705",
+      "exclusive/3/state.u8": "6fedf97464873970b88d9c10d955690fa78189d46ec792f5d95492da4f9e946e",
+      "exclusive/4/state.u8": "42b7b1fb6b543af02f7064d02e6c492a11cf26fcd85360b6e65e03fd150251f9",
+      "exclusive/5/state.u8": "1b57512ac161bb09385ac059c8fad0efca89300bbcccd2dbd93c3c37875b6271",
+      "exclusive/6/state.u8": "1884a6fa5baa59bd5cf73a410f3120aa67d8e0a0c276be7cb183879e72d7e655",
+      "exclusive/7/state.u8": "7e2781666096c2c994241e8888a4c82ffefd00a400561008741a13a94ada1e06",
+      "exclusive/8/state.u8": "8b4ed1f0b6439cbbb74254f62421867b64ff645c3617e6a0c575afbbae31639e",
+      "exclusive/9/state.u8": "145b7b898d8f81989ddeacf69f45de2dcaed3a4b29b4d790319b76127f8c491b",
+      "exclusive/10/state.u8": "f469fdeb6de64bd8a862febe4ace1a95a2e9572ca2c51db32c95d1d659ffd8e7",
+      "exclusive/11/state.u8": "6f3c04e1b96c2da4016dabe01055846fcd5ba94165460687b358e3080dcf0960",
+      "exclusive/12/state.u8": "396f9c2c92e0bffb2d9c6b9f220683c1a35dcb4d5a69b7ae64904adc316815c9",
+      "exclusive/13/state.u8": "2dbb97aae6b028a720ce92fab6692bdc52190614dbbf4b48b18f3e3aa70602b5",
+      "exclusive/14/state.u8": "fea7a63ebbd820fa2204f5bf60e3e1edc704caf0dbbe3201c1d6c05e9e34b793",
+      "exclusive/15/state.u8": "72df379759155db594feaf4148aa30b51c5a9801deca032faec41783918e5c84",
+      "exclusive/16/state.u8": "cc90a8233f13ba5a0be7ba3240ac8a70a83fb5368f44a1bbd0fd233580735b56",
+      "exclusive/17/state.u8": "05d08f12cae36c11c82620d19daf12348f7b3ad2c545d33c3e6dfa6cbf1f0b7a",
+      "exclusive/18/state.u8": "3bf43eb864f8089dc5c3451fa0ecd16cc3bf9987b872f2ec027084b1e0f8c5d1",
+      "exclusive/19/state.u8": "21f391db98eba919f6e9a00602fb7dee062d353cc11495e4f6fd18dd04c1fa63",
+      "exclusive/20/state.u8": "729525a78f2925d46565cedadf6fc35676fbe0a7d45f9bb5e11abc98085e9d41",
+      "exclusive/21/state.u8": "c07ab3ed423f7fb90f2fccf80385f8cb729347f79a0a3c2319fb9a829ed7c11c",
+      "exclusive/22/state.u8": "65e44bd68fd72655610225c096a7a934df793500fc668990a43897ebcf1426e8",
+      "exclusive/23/state.u8": "6ed43121cf6c06cc640ebb22ef8f9cb1fe6f81f991c8161fcf7a5c33d67fad5c",
+      "exclusive/24/state.u8": "07ae134cf3c2a0729c47e607aae20798d9591f9a1a616846426d7e8f8abe3e7b",
+      "exclusive/25/state.u8": "962f39c86719e4786566b2b9f2ccfbdb4a373ce9e4b50d6eea42353c7c9242dd",
+      "exclusive/26/state.u8": "240810c64d00b8d195965161f67a4576b6778294c2bec0fa46f3d57d9ebe013b",
+      "exclusive/27/state.u8": "8d4e422248804df1dc39ddd03b967fec653b02ffdaaa19c53b8d31448b992751",
+      "exclusive/28/state.u8": "a10ee5fb4a0810c402c9569482471c63a4af51167de89822b3ca63b4080a30f2",
+      "exclusive/29/state.u8": "b602c3e566a79960affec92d40bc6f21f6327285d59a789bde275e753dfe754d",
+      "exclusive/30/state.u8": "762fd93fe4028115a4221e60669dc6f766f3c8c848001e875ded4f122750ebde",
+      "exclusive/31/state.u8": "97ca4b8ee5fa7bdb996ad4bd6924f3900c317640c306f1187fcc544a59334305",
+      "exclusive/32/state.u8": "1a0611206f091ff165ca24638ce8569ee867f40e41ed2320fb3c9a865c40eee8",
+      "exclusive/33/state.u8": "8daabdae92408504c8b608bcfe847bfba78fb7e6222f1d8ca178cc15a9d513e4",
+      "exclusive/34/state.u8": "7e6e839376e36c31448c9b8d7bae101b65dfb03553916fa261640f5e9ef38b8c",
+      "exclusive/35/state.u8": "daeaa68f82607586994c781bcd132f650d4acded5dc66e97a29c227c0b511ef6",
+      "exclusive/36/state.u8": "7e58480180bf87f12aaaf3bfd62b00b8379a8f564e5a7700f5761a0bb53c2207",
+      "exclusive/37/state.u8": "00dc192e9d779a513b915b983e3cfcb90eb9b0d8bf1d20c6d1d389f262bda993",
+      "exclusive/38/state.u8": "5461a6a4a8877f511a8442d48c49147d7069e5279b66f86f017b0c29de632594",
+      "exclusive/39/state.u8": "ae92b8d2aaebe04f03732473dc6c5debaf82477b89cd863f1861747665ae0aeb",
+      "exclusive/40/state.u8": "9cd07eba96f37932fee3474102f70215b9047367e5c57242271ceb6c903df19a",
+      "exclusive/41/state.u8": "1dd095d4645d442386b003a7479ba6d9f6dff37e39acc9e21890915d95347dd7",
+      "exclusive/42/state.u8": "e02556efe4dd3437f6ff9db2bdeb574f81791b9a0a7c719e80225f2b877a2fd8",
+      "exclusive/43/state.u8": "605d78d32c40b2f6b57890ddfcbeffabfe43ddd0cf0aee7410bdd80f048faabe",
+      "exclusive/44/state.u8": "6a91899d91d9d652aa89787fa4ab50ef0dd272b4618d9b14e723d1be92083797",
+      "exclusive/45/state.u8": "c0efa370433f11b5dde989a3bc4df140ff957aab100041b19c46d8d8b0033a40",
+      "exclusive/46/state.u8": "2df5d03ed23b2b47baa7519f261556e0c4a7c6a68cf8e6f6c08f3c14c6104f7a",
+      "exclusive/47/state.u8": "a7af01918c119a997db3a5c0a727a8fcc2ba9124425b3fc7ad05ce0428c98a4c",
+      "exclusive/48/state.u8": "0dec0513bd79dc3a7776e001a765b85de19c5a34c6736e51de0b34a0d123453e",
+      "exclusive/49/state.u8": "7dc4d945e0cc93e8ab6522f71d7eb957bb26bf4470bfab026851cf0f4db453bd",
+      "exclusive/50/state.u8": "5e5ea2cfb6083e20559a4a46cba91d90f6800c4af61fc4065387818f247e96ca",
+      "exclusive/51/state.u8": "8da947044b88eaf0d754c51c61f57e0ff0b2e41b8c8fd60cd06624ce9c569427"
+    },
+    "event_prefix_bytes": 1745856364,
+    "event_prefix_sha256": "b05f627dcd33c77e5636ccc9c1c2ec3f2f07e9f72c0690c472f5d2db6e8e963f",
+    "different_files": 0,
+    "stop_reason": "Completed optimized trajectory replaces reference; all complete reference state and lineage sidecars and its event-log prefix match exactly.",
+    "matched_state_frames": 52,
+    "last_state_time_s": 1036800.0
+  },
+  "method": "One-way coupling. The cellular region uses its own fine geometry. Tissue-weighted trilinear samples of global lenvatinib drive the cells at event-step midpoints. Displayed concentrations and vessel values use snapshot times. No flow or transport is solved on the cellular grid. Blood means weight those samples by local tissue blood volume. Physical fractions use the whole region. Tissue excludes porous blood and resolved lumen. Vacant denotes cleared interstitial volume. Retained volume includes viable and dead tumour.",
+  "browser": {
+    "roi": {
+      "attributes": {
+        "data-v-6f44776a": "",
+        "class": "viewer",
+        "data-state": "ready",
+        "data-drawn": "cells:state@115 field:lenvatinib@115",
+        "data-drawn-range": "0,4 0,0.000013914064766140655",
+        "data-drawn-scale": "linear linear",
+        "data-drawn-slice": "3d:z:10000:below 3d:z:10000:below",
+        "data-busy": "false",
+        "id": "result"
+      },
+      "errors": [],
+      "mobileOverflow": false
+    },
+    "global": {
+      "attributes": {
+        "data-v-6f44776a": "",
+        "class": "viewer",
+        "data-state": "ready",
+        "data-drawn": "field:lenvatinib@2",
+        "data-drawn-range": "0,0.000013941221368440893",
+        "data-drawn-scale": "linear",
+        "data-drawn-slice": "3d:z:10000:below",
+        "data-busy": "false",
+        "id": "result"
+      },
+      "errors": [],
+      "mobileOverflow": false
+    }
+  },
+  "artifacts_sha256": {
+    "delivery.csv": "708cb1d72d16f1d143b5e7c30a801416b203041d002b6286cb31c6f2b152338d",
+    "pk.svg": "b21a7ebfe916662d9d1e09373e67425bc4d83d1e509d681223c8e5c52e96fc0d",
+    "fractions.json": "a03471d059df4052164e49622b5cbd7ac3cea457e1a90b21f1eba3dfd1ee1f27",
+    "delivery.svg": "f2c68a79b7dcf12f9a597e0938099d0da6972bafbfbdceddde848f77b995acf8",
+    "fractions.png": "3d1dcf245cfbf597fad89e554cd6f1257cd50d2542c84b0a9bd79d42b0876563",
+    "fractions.svg": "1837cb05b81f059683c64153af2618bbd16fc00e7da35972177909212648e5d7",
+    "tumor-timecourse.csv": "fb95baafb7a668660126b185557b3e6e54f540fb8d33214d61d37636cbcd5464",
+    "delivery.png": "bb4d35d63c684fdbcdcf715b156e476fca1acb60ae8690e3a2bb24d859cbdbbf",
+    "tumor-summary.json": "9f0f8b4c64ee2866d1c424294af0f4cae9ced194aaa770c368c8b457433c1dfd",
+    "performance.json": "54a26f23c50d96642b1b03adff068fd67f5614c9207e06e8da47cc59d91e5e8f",
+    "tumor-summary.png": "969f7d350be04ef4937f12f943f55e566abe1b5c169f1ce0760cdd766c749504"
+  }
+}

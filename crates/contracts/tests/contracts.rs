@@ -233,6 +233,7 @@ fn schemas_are_current() {
         ("scene-1.schema.json", contracts::schema_scene()),
         ("polygons-1.schema.json", contracts::schema_polygons()),
         ("study-1.schema.json", contracts::schema_study()),
+        ("roi-1.schema.json", contracts::schema_roi()),
         ("result-4.schema.json", contracts::schema_result()),
         ("result-4-run.schema.json", contracts::schema_run()),
         ("summary.schema.json", contracts::schema_summary()),

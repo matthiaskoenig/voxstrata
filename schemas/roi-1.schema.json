@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A one-way response grid driven by a separate result/5 blood field.\nThe study scene is the global vessel geometry. Only the cellular grid\nuses these bounds and this voxel edge.",
+  "properties": {
+    "bounds_um": {
+      "items": {
+        "items": {
+          "format": "double",
+          "type": "number"
+        },
+        "maxItems": 3,
+        "minItems": 3,
+        "type": "array"
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "field": {
+      "type": "string"
+    },
+    "study": {
+      "description": "Relative to the configuration file.",
+      "type": "string"
+    },
+    "version": {
+      "const": "roi/1",
+      "type": "string"
+    },
+    "voxel_um": {
+      "exclusiveMinimum": 0,
+      "format": "double",
+      "type": "number"
+    }
+  },
+  "required": [
+    "version",
+    "study",
+    "bounds_um",
+    "voxel_um",
+    "field"
+  ],
+  "title": "RoiSpec",
+  "type": "object"
+}

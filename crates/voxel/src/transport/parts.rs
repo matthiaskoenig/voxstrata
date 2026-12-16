@@ -864,7 +864,7 @@ impl PartSweep for CpuPart {
     fn begin(&mut self, t: f64, h: f64) -> Result<(), VoxelError> {
         self.inflows = Inflows {
             h,
-            end: sweep::inflows_at(&self.shared.lanes, t + h),
+            end: sweep::step_inflows(&self.shared.lanes, t, h),
         };
         let (u, lanes) = (&self.u, self.shared.lanes());
         for route in &mut self.halo {

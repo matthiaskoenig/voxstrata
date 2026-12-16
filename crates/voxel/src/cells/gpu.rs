@@ -29,6 +29,8 @@
 //! bricks' sums combined on the host by [`tree_combine`], the CPU's shape ([`crate::reduce`]): in
 //! double the CPU's sums of the same values.
 
+pub(crate) mod driven;
+
 use std::sync::{Arc, Mutex};
 
 use cudarc::driver::{CudaEvent, CudaFunction, CudaStream, DeviceRepr, PushKernelArg, sys};

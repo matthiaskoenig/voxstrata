@@ -255,3 +255,75 @@ fn pure_lumen_is_neither_a_founder_nor_a_division_target() {
     assert!(run.events.is_empty());
     assert_eq!(run.patches[1].cell_id, 0);
 }
+
+#[test]
+fn masked_ellipsoid_keeps_the_central_tissue_component() {
+    let mut o = options();
+    o.center_um = [3.5, 0.5, 0.5];
+    o.semiaxes_um = [4., 1., 1.];
+    o.resistant_fraction = 0.25;
+    let tissue = [0.125, 0., 1., 1., 1., 0.25, 0., 0.5];
+    // Ordinary seeding remains strict.
+    assert!(matches!(
+        Scheduler::new(
+            [8, 1, 1],
+            1.,
+            tissue.iter().map(|&v| v > 0.).collect(),
+            &o,
+            [0.; 3]
+        ),
+        Err("the seed is not face connected at this grid resolution")
+    ));
+    let (run, seed) = Scheduler::new_in_region([8, 1, 1], 1., &tissue, &o, [0.; 3]).unwrap();
+    assert_eq!(seed.anchor_ijk, Some([3, 0, 0]));
+    assert_eq!(seed.component_voxels, 4);
+    assert_eq!(seed.excluded_components, 2);
+    assert_eq!(seed.excluded_voxels, 2);
+    assert_eq!(seed.excluded_tissue_um3, 0.625);
+    for i in [0, 7] {
+        assert_eq!(run.patches[i].state, Liver);
+        assert_eq!(run.patches[i].cell_id, i as u32 + 1);
+        assert_eq!(run.patches[i].clone_id, 0);
+    }
+    for i in [1, 6] {
+        assert_eq!(run.patches[i].cell_id, 0);
+    }
+    for i in [2, 4, 5] {
+        assert_eq!(run.patches[i].state, Sensitive);
+    }
+    assert_eq!(run.patches[3].state, Resistant);
+    o.tumor_fraction = 0.5;
+    let (partial, _) = Scheduler::new_in_region([8, 1, 1], 1., &tissue, &o, [0.; 3]).unwrap();
+    assert_eq!(
+        partial.patches.iter().filter(|p| p.clone_id != 0).count(),
+        2
+    );
+    assert_eq!(partial.patches[2].state, Sensitive);
+    assert_eq!(partial.patches[3].state, Resistant);
+}
+
+#[test]
+#[cfg(feature = "parallel")]
+fn parallel_proposals_preserve_each_event_and_lineage() {
+    let mut options = options();
+    options.center_um = [64., 64., 2.];
+    options.semiaxes_um = [61., 53., 6.];
+    options.resistant_fraction = 0.3;
+    let new = || Scheduler::new([128, 128, 4], 1., vec![true; 65536], &options, [0.; 3]).unwrap();
+    let mut reference = new();
+    let mut parallel = new();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap();
+    for _ in 0..6 {
+        let increments = |i: usize| [4., 0.1 + 0.01 * (i % 13) as f64, 0.15, 3., 0.2, 1.3];
+        reference.finish_tick_with(increments).unwrap();
+        pool.install(|| parallel.finish_tick_parallel(increments))
+            .unwrap();
+        assert_eq!(reference.patches, parallel.patches);
+        assert_eq!(reference.events, parallel.events);
+        assert_eq!(reference.next_id, parallel.next_id);
+    }
+    assert!(reference.events.iter().any(|e| e.source != e.target));
+}
