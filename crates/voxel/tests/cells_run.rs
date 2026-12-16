@@ -339,7 +339,8 @@ fn the_cells_leave_the_other_fields_alone() {
     };
     assert_eq!(steps_of(&with), steps_of(&without));
     assert_eq!(with.transport[1].residual, without.transport[1].residual);
-    let mut names = vec!["amount.blood", "amount.lumen", "continuity", "residual"]
+    // beads: no lumen in the transport, no amount in it
+    let mut names = vec!["amount.blood", "continuity", "residual"]
         .into_iter()
         .map(String::from)
         .collect::<Vec<_>>();
@@ -762,15 +763,16 @@ fn a_field_linked_in_no_law_balances_with_the_cells_exchange() {
         values
     };
     let (inflow, outflow) = (sum("inflow"), sum("outflow"));
-    let (blood, lumen) = (
-        total(&out, "ged.amount.blood"),
-        total(&out, "ged.amount.lumen"),
+    // beads: the amount in the blood alone, no lumen in the transport
+    assert!(
+        !store.join("ged.amount.lumen").exists(),
+        "beads carry no lumen"
     );
+    let blood = total(&out, "ged.amount.blood");
     let continuity = total(&out, "ged.continuity");
     let last = gave.len() - 1;
-    let start = blood[0] + lumen[0];
-    let without = (blood[last] + lumen[last] - start - inflow[last] + outflow[last]
-        - continuity[last])
+    let start = blood[0];
+    let without = (blood[last] - start - inflow[last] + outflow[last] - continuity[last])
         / (start + inflow[last]);
     eprintln!(
         "the worst residual {worst:.3e}; the cells gave {:.6e} of an inflow of {:.6e} mM um^3; \
