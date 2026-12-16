@@ -2548,17 +2548,21 @@ fn voxel_study_runs_without_petsc_and_writes_result_5() {
             "pressure",
             "lumen_fraction",
             "tissue_fraction",
-            "held_tag",
             "velocity_x",
             "velocity_y",
             "velocity_z"
         ])
     );
+    // The beads' tags, a bit each in the image tags/.
+    assert_eq!(
+        meta["tags"],
+        serde_json::json!(["A_terminal", "P_terminal", "V_terminal"])
+    );
+    assert!(store.join("tags/0/zarr.json").is_file());
     for property in [
         "pressure",
         "lumen_fraction",
         "tissue_fraction",
-        "held_tag",
         "velocity_x",
         "velocity_y",
         "velocity_z",
@@ -2758,7 +2762,7 @@ fn terminals_on_the_lower_faces_reached_from_outside_end_their_vessels_there() {
     assert_success(&run);
     assert!(!run.stderr.contains("no vessels"), "{}", run.stderr);
     let store = out.join("result.zarr");
-    assert!(store.join("properties/held_tag/0/zarr.json").is_file());
+    assert!(store.join("tags/0/zarr.json").is_file());
     // Each tree's one segment of about 22 mm, in pieces of at most a voxel (2 mm), the last
     // ending at the terminal on the box's lower corner in y and z; no piece lies in the box.
     let (shape, start) = zarr_array::<f64>(&out, "/vessels/start");
@@ -2836,7 +2840,7 @@ fn a_beads_run_goes_on_without_the_vessels_its_trees_cannot_give() {
         run.stderr
     );
     let store = out.join("result.zarr");
-    assert!(store.join("properties/held_tag/0/zarr.json").is_file());
+    assert!(store.join("tags/0/zarr.json").is_file());
     assert!(!store.join("vessels").exists());
     // The portal beads, at the highest pressure, feed the venous ones.
     let summary = summary_json(&out);
@@ -2935,14 +2939,14 @@ fn voxel_run_writes_fields_at_every_output_time() {
 
     let (shape, values) = zarr_array::<f32>(&out, "/fields/ged/0");
     assert_eq!(shape, [3, 20, 100, 100]);
-    let (_, bead) = zarr_array::<f32>(&out, "/properties/held_tag/0");
+    let (_, bead) = zarr_array::<u8>(&out, "/tags/0");
     let voxels = bead.len();
     for (t, at) in values.chunks(voxels).enumerate() {
         for (n, (&u, &tag)) in at.iter().zip(&bead).enumerate() {
             assert_eq!(
                 u.is_nan(),
-                tag > 0.0,
-                "time {t}, voxel {n}: {u} with bead {tag}"
+                tag > 0,
+                "time {t}, voxel {n}: {u} with the bead bits {tag}"
             );
             assert!(u.is_nan() || u >= 0.0, "time {t}, voxel {n}: {u}");
         }
@@ -3552,7 +3556,7 @@ fn a_voxel_run_with_cells_builds_its_cell_model_before_the_perfusion() {
 }
 
 /// A run into the directory of an earlier one replaces its store and summary: a trees run after
-/// a beads run leaves no `held_tag`; a run refused for its study or scene alone leaves them in
+/// a beads run leaves no image `tags/`; a run refused for its study or scene alone leaves them in
 /// place; and a run that fails later leaves neither behind, nor a partial store of its own.
 #[test]
 fn a_voxel_run_replaces_the_outputs_of_an_earlier_one() {
@@ -3564,14 +3568,14 @@ fn a_voxel_run_replaces_the_outputs_of_an_earlier_one() {
         &out,
         &[],
     )));
-    assert!(store.join("properties/held_tag/zarr.json").is_file());
+    assert!(store.join("tags/zarr.json").is_file());
 
     assert_success(&voxstrata(&args(
         &voxel_study(&dir, "trees", 1000.0),
         &out,
         &[],
     )));
-    assert!(!store.join("properties/held_tag").exists());
+    assert!(!store.join("tags").exists());
     assert!(store.join("properties/pressure/0/zarr.json").is_file());
     let summary = summary_json(&out);
     assert_eq!(summary["perfusion"]["terminals"], "trees");

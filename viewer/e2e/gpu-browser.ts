@@ -2,7 +2,8 @@
 // (WebGPU on Vulkan) where it finds one, else on SwiftShader, the CPU implementation of Vulkan the
 // e2e project draws with (playwright.config.ts); `VOXSTRATA_PERF_BACKEND=swiftshader` takes
 // SwiftShader anyway. The gates hold on a GPU only: on SwiftShader their numbers are printed.
-import { chromium, type Browser } from '@playwright/test'
+import { chromium, test, type Browser } from '@playwright/test'
+import { quietMachine, QUIET_WAIT_MS } from './machine'
 
 /** Chromium on the machine's GPU. */
 export const HARDWARE = [
@@ -44,7 +45,9 @@ export async function adapterOf(browser: Browser, url: string): Promise<string |
 /**
  * Chromium on the machine's GPU where it finds one, else on SwiftShader (and always with
  * `VOXSTRATA_PERF_BACKEND=swiftshader`), its adapter asked for on the page at `url`: the browser,
- * its adapter and whether that is the GPU.
+ * its adapter and whether that is the GPU. On the GPU it waits for a quiet machine first (machine.ts:
+ * the card it draws on and the load, `QUIET_WAIT_MS` at most, the test's time grown by it), and
+ * skips the test where the machine stays busy, saying so, rather than gating on a shared card.
  */
 export async function launchChromium(url: string): Promise<{
   browser: Browser
@@ -59,6 +62,16 @@ export async function launchChromium(url: string): Promise<{
     await browser.close()
     browser = await chromium.launch({ args: SWIFTSHADER })
     adapter = await adapterOf(browser, url)
+  }
+  if (hardware) {
+    test.setTimeout(test.info().timeout + QUIET_WAIT_MS)
+    const machine = await quietMachine()
+    const waited = machine.waitedMs > 0 ? ` after ${(machine.waitedMs / 1000).toFixed(0)} s` : ''
+    console.log(`machine: ${machine.text}${waited}`)
+    if (!machine.quiet) {
+      await browser.close()
+      test.skip(true, `machine busy: ${machine.busy ?? machine.text}`)
+    }
   }
   return { browser, adapter, hardware }
 }

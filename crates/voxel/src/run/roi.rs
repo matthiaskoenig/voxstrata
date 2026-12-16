@@ -23,8 +23,9 @@ use super::{
     exclusive::{self, ExclusiveRun},
 };
 use crate::cells::{CellInitial, CellModel, DrivenGpu, PhaseShares, coupling::HostIntegrator};
+use crate::provenance::{self, images};
 use crate::store::Store;
-use crate::{CudaDevice, Fractions, Grid, VoxelError, provenance};
+use crate::{CudaDevice, Fractions, Grid, VoxelError};
 use exposure::{Sampler, Source};
 use solver::{Solver, Step};
 
@@ -317,6 +318,9 @@ fn execute(
         times: times.clone(),
         fields: vec![spec.field.clone()],
         properties: vec!["tissue_fraction".into(), "lumen_fraction".into()],
+        tags: vec![],
+        tag_kinds: vec![],
+        domain: true,
         mri_level: None,
         provenance: Some(provenance),
     };
@@ -355,6 +359,9 @@ fn execute(
         &fractions.lumen_values(),
         None,
     )?;
+    // The domain: the voxels of tissue, where the field holds a value (no bead or vein holds one).
+    let inside: Vec<u8> = tissue.par_iter().map(|&t| u8::from(t > 0.)).collect();
+    writer.write_domain(&images::domain_info(), &inside)?;
     let (scheduler, seed) =
         Scheduler::new_in_region(grid.dims, grid.voxel_um, &tissue, event, grid.min_um)
             .map_err(invalid)?;

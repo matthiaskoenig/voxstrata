@@ -1,12 +1,15 @@
 // What a worker of the decode pool does (decode.worker.ts), apart from the worker: opens the
 // viewer's stores with the metadata the page read (none read again: only the metadata of an array
-// it reads a chunk of), reads the bricks it is asked for (the chunk's bytes, zstd, float32) and
-// hands each back without a copy, so the main thread never decodes; or, asked for a few voxels of
-// a brick (a time course's points), only their values, keeping the buffer it read the brick into
-// for the next brick. The page gives the bricks' buffers back once it has uploaded them
-// (`recycle`), and the worker reads the next bricks into them: the page makes no garbage of 1 MiB
-// a brick, which made its collector run every few frames while playing. A buffer it does not hand
-// on (an absent chunk, an aborted or failed read) it keeps.
+// it reads a chunk of), reads the bricks it is asked for (the chunk's bytes, zstd, float32; the
+// tags image's of uint8 or uint16, its bits made float32 here, open.ts `chunk`) and hands each back
+// without a copy, so the main thread never decodes; or, asked for a few voxels of a brick (a time
+// course's points), only their values, keeping the buffer it read the brick into for the next
+// brick; or the vessels' lumen values of a field at a time (`vessels/<field>`), read and
+// decoded here too (a set of 576 000 pieces took the page 180 to 230 ms a time). The page gives the
+// bricks' buffers back once it has uploaded them (`recycle`), and the worker reads the next bricks
+// into them: the page makes no garbage of 1 MiB a brick, which made its collector run every few
+// frames while playing. A buffer it does not hand on (an absent chunk, an aborted or failed read)
+// it keeps.
 import { imageOf, type VoxelMeta } from '../store/meta'
 import { openVoxelStore, type OpenOptions, type VoxelStore } from '../store/open'
 
@@ -23,6 +26,8 @@ export type WorkerRequest =
       /** The voxels wanted, by their index in the brick: their values only are handed back. */
       at?: number[]
     }
+  /** The lumen values of the vessels' pieces of `field` at time `time`: none where not stored. */
+  | { type: 'lumen'; id: number; store: number; field: string; time: number }
   | { type: 'abort'; id: number }
   | { type: 'recycle'; brick: Float32Array }
 
@@ -72,6 +77,18 @@ export function decoder(
       keep(request.brick)
       return
     }
+    if (request.type === 'lumen') {
+      try {
+        const opening = stores.get(request.store)
+        if (!opening) throw new Error(`no store ${String(request.store)} in the worker`)
+        const values = await (await opening).vesselValues(request.field, request.time)
+        if (values) post({ id: request.id, data: values }, [values.buffer])
+        else post({ id: request.id, absent: true })
+      } catch (error) {
+        post({ id: request.id, error: error instanceof Error ? error.message : String(error) })
+      }
+      return
+    }
     const controller = new AbortController()
     loads.set(request.id, controller)
     const into = free.pop()
@@ -101,7 +118,9 @@ export function decoder(
         post({ id: request.id, data }, [data.buffer])
       }
     } catch (error) {
-      post({ id: request.id, error: String(error), aborted: controller.signal.aborted })
+      // its message alone, not `Error: ...`: the page says it in a sentence of its own
+      const message = error instanceof Error ? error.message : String(error)
+      post({ id: request.id, error: message, aborted: controller.signal.aborted })
     } finally {
       loads.delete(request.id)
       // a buffer not handed on (an absent chunk, an aborted or failed read) is used again

@@ -435,17 +435,23 @@ test.describe('the totals', () => {
     await totals.locator('.total-entry').nth(1).hover()
     await expect(totals.locator('.line.highlighted')).toHaveAttribute('data-total', 'P.amount')
     await expect(totals.locator('.line.dimmed')).toHaveAttribute('data-total', 'S.amount')
-    // a name cut in the legend's row (beside its value): whole in the hint once its entry has
-    // the focus, as by the keyboard or a touch
+    // a name longer than the legend's row (beside its value) wraps there, whole, onto a second
+    // line, not cut; its description in the hint once its entry has the focus, as by the
+    // keyboard or a touch
     await totals.getByRole('button', { name: 'Choose' }).click()
     await totals.getByRole('checkbox', { name: 'S exchange with the cells' }).check()
     await page.mouse.move(0, 0)
     await expect(totals.locator('.totals-choice .totals-hint')).toHaveText('')
     await expect(totals.locator('.totals-legend + .totals-hint')).toHaveText('')
     const cut = totals.locator('.total-entry[data-total="S.exchange"]')
-    expect(
-      await cut.locator('.total-name').evaluate((name) => name.scrollWidth > name.clientWidth),
-    ).toBe(true)
+    const name = cut.locator('.total-name')
+    await expect(name).toHaveText('S exchange with the cells')
+    const [whole, lines] = await name.evaluate((e) => [
+      e.scrollWidth <= e.clientWidth,
+      Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)),
+    ])
+    expect(whole).toBe(true)
+    expect(lines).toBe(2)
     await cut.focus()
     await expect(totals.locator('.totals-legend + .totals-hint')).toHaveText(
       "S exchange with the cells: the fixture's S.exchange",

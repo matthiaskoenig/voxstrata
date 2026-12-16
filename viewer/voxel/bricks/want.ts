@@ -3,6 +3,7 @@
 // voxel is about one screen pixel, nearest the view's centre (a slice) or the eye (a volume) first.
 // A finer brick is only wanted under a wanted coarser one, so the levels refine the same region.
 import { FOV_Y, type Vec3 } from '../../src/gpu3d/orbit'
+import type { Box3 } from '../../src/slice/plane'
 import { BRICK, heldAt, imageOf, levelBricks, type VoxelMeta } from '../store/meta'
 import type { BrickKey } from './key'
 
@@ -97,12 +98,32 @@ export function wantedForSlice(
 export interface VolumeView {
   eye: Vec3
   heightPx: number
+  /**
+   * The box whose faces the view draws (the cutaway's), um: only the bricks on its surface are
+   * wanted (those it shows); none: the whole grid's (a volume).
+   */
+  surfaceOf?: Box3
+}
+
+/**
+ * Whether the brick from `lo` to `hi` (um) holds a point of the surface of `box`: it meets the box
+ * (touching counts: the voxels sampled at a face lie on both sides of it) and is not wholly inside
+ * it.
+ */
+function onSurface(lo: Vec3, hi: Vec3, box: Box3): boolean {
+  let inside = true
+  for (const a of [0, 1, 2] as const) {
+    if (hi[a] < box.min[a] || lo[a] > box.max[a]) return false
+    if (lo[a] <= box.min[a] || hi[a] >= box.max[a]) inside = false
+  }
+  return !inside
 }
 
 /**
  * The bricks a volume view wants, at most `maxBricks`: the coarsest held level's whole grid, then
  * level by level each brick refined into its children where a voxel of the brick covers more than
- * a pixel at its distance from the eye, nearest first.
+ * a pixel at its distance from the eye, nearest first. Those of a view of a box's faces
+ * (`surfaceOf`) lie on its surface.
  */
 export function wantedForVolume(
   view: VolumeView,
@@ -131,12 +152,21 @@ export function wantedForVolume(
       Math.max(0, Math.abs(ez - (mz + (b[2] + 0.5) * edge)) - half),
     )
   }
+  /** Whether brick `b` of `level` is one the view draws. */
+  const shown = (level: number, b: [number, number, number]): boolean => {
+    const box = view.surfaceOf
+    if (!box) return true
+    const edge = BRICK * voxelUm * 2 ** level
+    const lo = [0, 1, 2].map((a) => (minUm[a] ?? 0) + (b[a] ?? 0) * edge) as Vec3
+    return onSurface(lo, [lo[0] + edge, lo[1] + edge, lo[2] + edge], box)
+  }
   const top = img.levels[coarsest]
   if (!top) return []
   const n = levelBricks(top)
   let current: [number, number, number][] = []
   for (let z = 0; z < n[2]; z++)
-    for (let y = 0; y < n[1]; y++) for (let x = 0; x < n[0]; x++) current.push([x, y, z])
+    for (let y = 0; y < n[1]; y++)
+      for (let x = 0; x < n[0]; x++) if (shown(coarsest, [x, y, z])) current.push([x, y, z])
   const out: BrickKey[] = []
   const heldSet = new Set(held)
   let level = coarsest
@@ -165,7 +195,7 @@ export function wantedForVolume(
         for (let j = 0; j < step; j++)
           for (let i = 0; i < step; i++) {
             const c: [number, number, number] = [b[0] * step + i, b[1] * step + j, b[2] * step + k]
-            if (c[0] < nf[0] && c[1] < nf[1] && c[2] < nf[2]) next.push(c)
+            if (c[0] < nf[0] && c[1] < nf[1] && c[2] < nf[2] && shown(finer, c)) next.push(c)
           }
     }
     if (next.length === 0) return out

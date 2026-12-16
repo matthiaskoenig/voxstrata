@@ -917,6 +917,9 @@ fn result_voxel_meta_takes_the_mri_level() {
         times: vec![0.0, 60.0],
         fields: fields.iter().map(|f| f.to_string()).collect(),
         properties: vec!["pressure".into()],
+        tags: Vec::new(),
+        tag_kinds: Vec::new(),
+        domain: false,
         mri_level,
         provenance: None,
     };
@@ -2142,6 +2145,43 @@ fn reserved_tag_names_are_refused() {
             .to_string();
         assert!(e.contains("area_tag") && e.contains("reserved"), "{e}");
     }
+}
+
+/// A tag names a node of a store (`mesh/tags/<tag>` of `result/4`, a bit of `tags/` of
+/// `result/5`, a total `<field>.inflow.<tag>`): a tag holding `/` is refused where it is given, in
+/// the four tags of a lobules scene and in a polygon, naming the key.
+#[test]
+fn a_tag_holding_a_slash_is_refused_where_it_is_given() {
+    assert!(
+        contracts::check_tag_name("field/cut")
+            .unwrap_err()
+            .contains("'/'")
+    );
+    let read = |name: &str| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(data(name)).unwrap()).unwrap()
+    };
+    for (key, pointer) in [
+        ("outer_tag", "/mesh/outer_tag"),
+        ("area_tag", "/mesh/area_tag"),
+        ("centre.tag", "/mesh/centre/tag"),
+        ("corner.tag", "/mesh/corner/tag"),
+    ] {
+        let mut s = read("scene-lobules.json");
+        *s.pointer_mut(pointer).unwrap() = serde_json::json!("a/b");
+        let e = Scene::from_value(s, &data("scene-lobules.json"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains(key) && e.contains("'a/b'") && e.contains("'/'"),
+            "{e}"
+        );
+    }
+    let mut p = read("polygons-minimal.geojson");
+    p["features"][0]["properties"]["tag"] = serde_json::json!("a/b");
+    let e = Polygons::from_value(p, &data("polygons-minimal.geojson"))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("'a/b'") && e.contains("'/'"), "{e}");
 }
 
 /// `solver.linear_rtol`: 1e-10 by default, a number in (0, 1) otherwise; 0 and 1 are refused,
@@ -5443,6 +5483,9 @@ fn a_result_voxel_meta_with_provenance_round_trips() {
         times: vec![0.0, 60.0],
         fields: vec!["ged".into()],
         properties: vec!["pressure".into()],
+        tags: Vec::new(),
+        tag_kinds: Vec::new(),
+        domain: false,
         mri_level: None,
         provenance: None,
     };
@@ -5476,6 +5519,9 @@ fn a_provenance_without_vessels_round_trips() {
         times: vec![0.0, 60.0],
         fields: vec!["ged".into()],
         properties: vec!["pressure".into()],
+        tags: Vec::new(),
+        tag_kinds: Vec::new(),
+        domain: false,
         mri_level: None,
         provenance: Some(provenance),
     };
@@ -5489,6 +5535,157 @@ fn a_provenance_without_vessels_round_trips() {
     assert!(validator.is_valid(&json), "{json}");
     let back: contracts::VoxelResultMeta = serde_json::from_value(json).unwrap();
     assert_eq!(back, meta);
+}
+
+/// The root attributes of a `result/5` store of a small grid with the tags `tags`.
+fn tagged_voxel_meta(tags: &[&str]) -> contracts::VoxelResultMeta {
+    contracts::VoxelResultMeta {
+        contract: contracts::RESULT_VOXEL_CONTRACT.into(),
+        grid: contracts::GridMeta {
+            min_um: [0.0; 3],
+            voxel_um: 10.0,
+            dims: [128, 64, 8],
+        },
+        times: vec![0.0],
+        fields: vec!["S".into()],
+        properties: vec!["pressure".into()],
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        tag_kinds: (0..tags.len())
+            .map(|k| match k {
+                2 => contracts::TagKind::BoundaryInside,
+                _ => contracts::TagKind::BoundaryOutside,
+            })
+            .collect(),
+        domain: !tags.is_empty(),
+        mri_level: None,
+        provenance: None,
+    }
+}
+
+/// The names of the tags of a store's image `tags/` ride in the root attributes, bit `k` the tag
+/// `tags[k]`: they round trip and validate against the schema, and a store without tags has no
+/// key `tags`.
+#[test]
+fn a_result_voxel_meta_with_tags_round_trips() {
+    let validator = jsonschema::validator_for(&contracts::schema_result_voxel()).unwrap();
+    let plain = tagged_voxel_meta(&[]);
+    plain.check().unwrap();
+    let json = serde_json::to_value(&plain).unwrap();
+    assert!(json.get("tags").is_none(), "{json}");
+    assert!(json.get("tag_kinds").is_none(), "{json}");
+    assert!(validator.is_valid(&json), "{json}");
+    let back: contracts::VoxelResultMeta = serde_json::from_value(json).unwrap();
+    assert_eq!(back, plain);
+
+    let meta = tagged_voxel_meta(&["portal_wall", "central_wall", "field_cut"]);
+    meta.check().unwrap();
+    let json = serde_json::to_value(&meta).unwrap();
+    assert_eq!(
+        json["tags"],
+        serde_json::json!(["portal_wall", "central_wall", "field_cut"])
+    );
+    assert_eq!(
+        json["tag_kinds"],
+        serde_json::json!(["boundary_outside", "boundary_outside", "boundary_inside"])
+    );
+    assert!(validator.is_valid(&json), "{json}");
+    let back: contracts::VoxelResultMeta = serde_json::from_value(json).unwrap();
+    assert_eq!(back, meta);
+    assert_eq!(contracts::MAX_TAGS, 16);
+}
+
+/// Each tag of the image `tags/` has its kind, the voxels on the inside or the outside of a
+/// boundary of the field (drawn where the field ends, as the finite elements draw it) or a region
+/// of voxels (the border of its set), one per tag in the order of `tags`: kinds of another count
+/// are refused by the check, a kind of another name (the side left out too) by the schema and by
+/// serde.
+#[test]
+fn the_tags_have_a_kind_each() {
+    let validator = jsonschema::validator_for(&contracts::schema_result_voxel()).unwrap();
+    let mut beads = tagged_voxel_meta(&["A_terminal", "P_terminal", "V_terminal"]);
+    beads.tag_kinds = vec![contracts::TagKind::Region; 3];
+    beads.check().unwrap();
+    let json = serde_json::to_value(&beads).unwrap();
+    assert_eq!(
+        json["tag_kinds"],
+        serde_json::json!(["region", "region", "region"])
+    );
+    assert!(validator.is_valid(&json), "{json}");
+    for kinds in [0, 2, 4] {
+        let mut meta = tagged_voxel_meta(&["portal_wall", "central_wall", "field_cut"]);
+        meta.tag_kinds = vec![contracts::TagKind::BoundaryOutside; kinds];
+        let e = meta.check().unwrap_err().to_string();
+        assert!(
+            e.contains("tag_kinds")
+                && e.contains(&format!("{kinds} kinds"))
+                && e.contains("3 tags"),
+            "{kinds}: {e}"
+        );
+    }
+    for kind in ["surface", "boundary"] {
+        let mut json = serde_json::to_value(&beads).unwrap();
+        json["tag_kinds"][0] = serde_json::json!(kind);
+        assert!(!validator.is_valid(&json), "{json}");
+        assert!(serde_json::from_value::<contracts::VoxelResultMeta>(json).is_err());
+    }
+    assert!(contracts::TagKind::BoundaryInside.is_boundary());
+    assert!(contracts::TagKind::BoundaryOutside.is_boundary());
+    assert!(!contracts::TagKind::Region.is_boundary());
+}
+
+/// A store whose tags include a boundary of the field has its domain, the image `domain/` of the
+/// voxels the field covers, where the boundary is drawn: `domain` true rides in the JSON (absent
+/// where false), and boundary tags without it are refused naming both.
+#[test]
+fn a_store_with_boundary_tags_has_its_domain() {
+    let validator = jsonschema::validator_for(&contracts::schema_result_voxel()).unwrap();
+    let mut meta = tagged_voxel_meta(&["portal_wall", "central_wall", "field_cut"]);
+    meta.check().unwrap();
+    let json = serde_json::to_value(&meta).unwrap();
+    assert_eq!(json["domain"], serde_json::json!(true));
+    assert!(validator.is_valid(&json), "{json}");
+    let back: contracts::VoxelResultMeta = serde_json::from_value(json).unwrap();
+    assert_eq!(back, meta);
+    meta.domain = false;
+    let e = meta.check().unwrap_err().to_string();
+    assert!(e.contains("domain") && e.contains("boundary"), "{e}");
+    // regions need none; a store of no tags has its domain all the same, as every run writes it
+    meta.tag_kinds = vec![contracts::TagKind::Region; 3];
+    meta.check().unwrap();
+    assert!(serde_json::to_value(&meta).unwrap().get("domain").is_none());
+    let mut plain = tagged_voxel_meta(&[]);
+    plain.domain = true;
+    plain.check().unwrap();
+}
+
+/// A tag is the name of a bit of the store's image `tags/`, which a viewer shows by name: an
+/// empty name, one holding `/` and one named twice are refused naming it.
+#[test]
+fn a_tag_name_with_a_slash_is_refused() {
+    for (tags, says) in [
+        (&["portal/wall"][..], "'portal/wall'"),
+        (&["portal_wall", ""][..], "''"),
+        (&["portal_wall", "portal_wall"][..], "named twice"),
+    ] {
+        let e = tagged_voxel_meta(tags).check().unwrap_err().to_string();
+        assert!(e.contains("tags") && e.contains(says), "{tags:?}: {e}");
+    }
+}
+
+/// The image `tags/` holds a bit per tag in at most 16 bits: 16 tags are taken, 17 refused by the
+/// check and by the schema.
+#[test]
+fn seventeen_tags_are_refused() {
+    let names: Vec<String> = (0..17).map(|k| format!("tag_{k}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let validator = jsonschema::validator_for(&contracts::schema_result_voxel()).unwrap();
+    let sixteen = tagged_voxel_meta(&names[..16]);
+    sixteen.check().unwrap();
+    assert!(validator.is_valid(&serde_json::to_value(&sixteen).unwrap()));
+    let seventeen = tagged_voxel_meta(&names);
+    let e = seventeen.check().unwrap_err().to_string();
+    assert!(e.contains("17 tags") && e.contains("at most 16"), "{e}");
+    assert!(!validator.is_valid(&serde_json::to_value(&seventeen).unwrap()));
 }
 
 /// An image description with its sources round trips and validates against its schema
@@ -5585,6 +5782,9 @@ fn a_pre_voxstrata_voxel_meta_is_refused() {
         times: vec![0.0],
         fields: vec![],
         properties: vec![],
+        tags: Vec::new(),
+        tag_kinds: Vec::new(),
+        domain: false,
         mri_level: None,
         provenance: None,
     };

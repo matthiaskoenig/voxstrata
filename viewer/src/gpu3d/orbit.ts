@@ -31,8 +31,12 @@ const centre = (box: Box3): Vec3 => [
 const radius = (box: Box3): number =>
   Math.hypot(box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]) / 2
 
-/** The room around the box in the default view, as a factor of the distance. */
-const FIT_MARGIN = 1.03
+/**
+ * The share of the panel's half width and height the default view fills: a margin of 4 % of the
+ * panel on each side (at 900 px wide, two panels across, about 17 px), so that nothing of the box
+ * touches its edge.
+ */
+const FIT_FILL = 0.92
 
 /** The 8 corners of the box. */
 export const corners = (box: Box3): Vec3[] =>
@@ -58,15 +62,17 @@ export function defaultOrbit(box: Box3, aspect: number): Orbit {
 
 /**
  * From above and the side, looking at `target` (the pivot of a drag), at the distance where the
- * points `points` (`[x, y, z, ...]`, um) fit the view of the real aspect, with a margin. A point at
- * `s` along the view direction and `x` across it needs the eye at least `|x| / tan(half angle) -
- * s` from the target. The picture is not centred when the perspective makes the near points
- * larger, or the points lie off the target.
+ * points `points` (`[x, y, z, ...]`, um) fit the view of the real aspect, with a margin
+ * (`FIT_FILL`). A point at `s` along the view direction and `x` across it needs the eye at least
+ * `|x| / tan(half angle) - s` from the target, the half angle's that of the share filled. The
+ * picture is not centred when the perspective makes the near points larger, or the points lie off
+ * the target.
  */
 export function fitOrbit(target: Vec3, points: ArrayLike<number>, aspect: number): Orbit {
   const o: Orbit = { target: [...target], yaw: -Math.PI / 4, pitch: Math.PI / 4, distance: 0 }
   const { right, up, forward } = basis(o)
-  const tanY = Math.tan(FOV_Y / 2)
+  // the view's half angles, of the share it fills
+  const tanY = Math.tan(FOV_Y / 2) * FIT_FILL
   const tanX = tanY * aspect
   let distance = 0
   for (let k = 0; k + 2 < points.length; k += 3) {
@@ -83,7 +89,7 @@ export function fitOrbit(target: Vec3, points: ArrayLike<number>, aspect: number
     )
   }
   // A box of no extent still gets a positive distance.
-  o.distance = Math.max(distance * FIT_MARGIN, 1)
+  o.distance = Math.max(distance, 1)
   return o
 }
 

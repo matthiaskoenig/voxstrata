@@ -6,11 +6,16 @@
 // and a tube halfway down a deep grid (`throughVolume`), the volume at a given extinction over it.
 // The 3D pick (voxel/gpu/pick-pass.ts) on a canvas of the same size: of the iso-surface of a
 // sphere field, of tubes, and of the grid's box in a volume view; and a pointer's sweep of picks
-// through its queue.
+// through its queue. The cutaway (voxel/gpu/faces-pass.ts) of a grid of 128 x 64 x 64 voxels of 1
+// um of the linear field, cut at a height, seen from straight above or from the side
+// orthographically into a multisampled target with depth, as the viewer's 3D view draws it; and
+// the slice of that grid (voxel/gpu/slice-pass.ts) from above, to compare.
 import { acquireDevice } from '../../src/gpu/device'
 import { eye, PITCH_LIMIT, projMatrix, viewMatrix, type Orbit } from '../../src/gpu3d/orbit'
 import type { Box3 } from '../../src/slice/plane'
 import { Atlas, PageTable } from '../../voxel/gpu/atlas'
+import { MASK_DOMAIN, MASK_LUMEN } from '../../voxel/store/meta'
+import { FacesPass } from '../../voxel/gpu/faces-pass'
 import { put } from './atlas-put'
 import { IsoPass, ISO_DEPTH, ISO_SAMPLES } from '../../voxel/gpu/iso-pass'
 import {
@@ -20,7 +25,8 @@ import {
   type PickScene,
   type VoxelPick,
 } from '../../voxel/gpu/pick-pass'
-import { multiply, orthoFromAbove } from '../../voxel/gpu/plane'
+import { multiply, orthoForPlane, orthoFromAbove } from '../../voxel/gpu/plane'
+import { SlicePass } from '../../voxel/gpu/slice-pass'
 import { VesselTubes } from '../../voxel/gpu/vessel-tubes'
 import { VolumePass } from '../../voxel/gpu/volume-pass'
 
@@ -70,6 +76,12 @@ export interface VoxelVolumeHarness {
    */
   pickTubes(at: Vec3[]): Promise<(VoxelPick | null)[]>
   /**
+   * Picks at the pixels of the points `at` (um) of the cutaway of `pickTubes`' grid and tubes,
+   * seen from straight above, the side below z = `cut` kept: its faces opaque, the tubes clipped
+   * by them.
+   */
+  pickCutaway(at: Vec3[], cut: number): Promise<(VoxelPick | null)[]>
+  /**
    * Picks at the pixels of the points `at` (um) of a volume view of the grid of 128 x 64 x 8
    * voxels of 1 um (kept within `clip`) without surfaces, seen from above and the side in
    * perspective, and at the picture's corner pixel (1, 1); the eye.
@@ -78,6 +90,30 @@ export interface VoxelVolumeHarness {
     at: Vec3[],
     clip?: { min: Vec3; max: Vec3 },
   ): Promise<{ picks: (VoxelPick | null)[]; corner: VoxelPick | null; eye: Vec3 }>
+  /**
+   * RGBA bytes of the cutaway of the grid of 128 x 64 x 64 voxels of 1 um of the linear field (row
+   * 0 at y = 0 seen from above, at z = 0 seen from the side), cut by the plane z = `cut` with the
+   * side `side` of it kept, coloured over the range 1 to 89 (viridis): seen from straight above
+   * (`above`, a pixel per voxel column) or from the side (`side`: from y below 0, x to the right
+   * and z up, a pixel per um), the faces on the grid's boundary lit by a light at the camera. From
+   * above at `pxPerUm` (none: a pixel per voxel column, the whole grid): its part about the grid's
+   * centre; with the voxels' edges where `edges`; of the grid with a lumen through it (no value
+   * from x = 62 to 64 um, a vessel's lumen as the voxels' mask says) where `holed`. With `front`,
+   * of a field constant along y (1 + 0.5 x + 0.125 z) whose voxels of y 0 to 8 um are `tissue`
+   * (its values), or have no value and are a vessel's `lumen` or the outside of the field (`void`)
+   * as the mask says.
+   */
+  faces(options: {
+    cut: number
+    side: 'below' | 'above'
+    view: 'above' | 'side'
+    pxPerUm?: number
+    edges?: boolean
+    holed?: boolean
+    front?: 'tissue' | 'lumen' | 'void'
+  }): Promise<number[]>
+  /** RGBA bytes of the slice z = `z` of the cutaway's grid seen from straight above, as `faces`. */
+  facesSlice(z: number): Promise<number[]>
   /**
    * A pointer swept over `pickIso`'s sphere through a `PickQueue`: 10 positions asked in one
    * frame, then 10 more while that frame's pick is in flight. The most picks in flight at once,
@@ -241,6 +277,88 @@ async function tubesUnderVolume(
   return [...new Uint8Array(bytes)]
 }
 
+/**
+ * The grid of the cutaway (`faces`), its bricks of the linear field uploaded once; `holed`: the
+ * linear field with no value from x = 62 to 64 um (a lumen through the grid), its own table; the
+ * fronts (`faces`' `front`): a field constant along y, with no value on y 0 to 8 um but `tissue`.
+ */
+const CUT: Vec3 = [128, 64, 64]
+type CutKind = 'linear' | 'holed' | 'tissue' | 'lumen' | 'void'
+const cutTables = new Map<CutKind, PageTable>()
+/** The voxels' masks of the cut grids which have one (none: every voxel has a value). */
+const cutMasks = new Map<CutKind, PageTable>()
+/** The range the cutaway and its slice are coloured over: the linear field's on the grid. */
+const CUT_RANGE: [number, number] = [1, 89]
+
+/** The value of the cut grid `kind` at level 0's voxel `g`; NaN where it has none. */
+function cutValue(kind: CutKind, g: Vec3): number {
+  if (kind === 'holed' && g[0] >= 62 && g[0] < 64) return NaN
+  if (kind === 'linear' || kind === 'holed')
+    return fields.linear([g[0] + 0.5, g[1] + 0.5, g[2] + 0.5])
+  if (kind !== 'tissue' && g[1] < 8) return NaN
+  return 1 + 0.5 * (g[0] + 0.5) + 0.125 * (g[2] + 0.5)
+}
+
+/** The mask of the cut grid `kind` at level 0's voxel `g` (meta.ts `MASK_IMAGE`). */
+function cutMask(kind: CutKind, g: Vec3): number {
+  const valued = !Number.isNaN(cutValue(kind, g))
+  const lumen = (kind === 'holed' || kind === 'lumen') && !valued
+  return (valued ? MASK_DOMAIN : 0) | (lumen ? MASK_LUMEN : 0)
+}
+
+async function cutGrid(
+  gpu: GPUDevice,
+  shownAtlas: Atlas,
+  kind: CutKind = 'linear',
+): Promise<{ table: PageTable; mask?: PageTable }> {
+  const cut = cutTables.get(kind)
+  const masked = cutMasks.get(kind)
+  if (cut) return { table: cut, ...(masked ? { mask: masked } : {}) }
+  // a key of its own each (the atlas holds bricks by their table's key)
+  const made = new PageTable(gpu, `cutaway ${kind}`, [{ dims: CUT }], [0, 0, 0], 1)
+  const mask =
+    kind === 'linear'
+      ? undefined
+      : new PageTable(gpu, `cutaway mask ${kind}`, [{ dims: CUT }], [0, 0, 0], 1)
+  for (const bx of [0, 1]) {
+    const data = new Float32Array(64 ** 3)
+    const bits = new Float32Array(64 ** 3)
+    for (let z = 0; z < 64; z++)
+      for (let y = 0; y < 64; y++)
+        for (let x = 0; x < 64; x++) {
+          const g: Vec3 = [bx * 64 + x, y, z]
+          data[(z * 64 + y) * 64 + x] = cutValue(kind, g)
+          bits[(z * 64 + y) * 64 + x] = cutMask(kind, g)
+        }
+    // put as the engine puts a brick: through a staging buffer, flushed to its slot
+    if (!(await put(shownAtlas, made, 0, [bx, 0, 0], data))) {
+      throw new Error(`brick ${String(bx)} found no slot or no free staging buffer in the atlas`)
+    }
+    if (mask && !(await put(shownAtlas, mask, 0, [bx, 0, 0], bits))) {
+      throw new Error(`mask brick ${String(bx)} found no slot in the atlas`)
+    }
+  }
+  cutTables.set(kind, made)
+  if (mask) cutMasks.set(kind, mask)
+  return { table: made, ...(mask ? { mask } : {}) }
+}
+
+/**
+ * The orthographic view of the cutaway's grid from the side: from y below 0 towards +y, x from
+ * left to right and z from bottom to top over the target, depth from 0 at y = 0 to 1 at its far
+ * side.
+ */
+function fromTheSide(dims: Vec3): Float32Array {
+  const m = new Float32Array(16)
+  m[0] = 2 / dims[0]
+  m[9] = 2 / dims[2]
+  m[6] = 1 / dims[1]
+  m[12] = -1
+  m[13] = -1
+  m[15] = 1
+  return m
+}
+
 /** The sphere's grid and its iso-surface, built once; the picks' pass. */
 const SPHERE: Vec3 = [64, 64, 64]
 let sphere: { iso: IsoPass; grid: Box3 } | undefined
@@ -299,10 +417,60 @@ function pixelOf(scene: PickScene, p: Vec3): [number, number] {
   return [(((c[0] ?? 0) / w + 1) / 2) * W, ((1 - (c[1] ?? 0) / w) / 2) * H]
 }
 
+/**
+ * Picks at the pixels of the points `at` (um) of the grid of 64^3 voxels of 1 um seen from straight
+ * above, with the tubes of two pieces of tree V (radius 4 um, from (10, 32, 32) to (32, 32, 32) and
+ * on to (54, 32, 32) um) and one of tree A (radius 2 um, from (10, 50, 32) to (54, 50, 32) um);
+ * with `cut`, the cutaway keeping the side below z = `cut`: its faces opaque, the tubes clipped.
+ */
+async function pickTubesIn(at: Vec3[], cut?: number): Promise<(VoxelPick | null)[]> {
+  if (!device) throw new Error('init first')
+  const grid: Box3 = { min: [0, 0, 0], max: [...SPHERE] }
+  const tubes = new VesselTubes(device, 'rgba8unorm')
+  tubes.set(
+    {
+      start: Float64Array.of(10, 32, 32, 32, 32, 32, 10, 50, 32),
+      end: Float64Array.of(32, 32, 32, 54, 32, 32, 54, 50, 32),
+      radius: Float64Array.of(4, 4, 2),
+      tree: Uint32Array.of(2, 2, 0),
+      trees: ['A', 'P', 'V'],
+    },
+    grid,
+    undefined,
+  )
+  const orbit: Orbit = {
+    target: [32, 32, 32],
+    yaw: -Math.PI / 2,
+    pitch: PITCH_LIMIT,
+    distance: 90,
+  }
+  const kept: Box3 | undefined =
+    cut === undefined ? undefined : { min: [0, 0, 0], max: [SPHERE[0], SPHERE[1], cut] }
+  const scene: PickScene = {
+    ...sceneOf(orbit, grid),
+    tubes,
+    ...(kept ? { kept, entry: true, opaque: true } : {}),
+  }
+  tubes.prepare({
+    viewProj: scene.viewProj,
+    orbit,
+    viewport: [W, H],
+    ...(kept ? { clip: kept } : {}),
+  })
+  picks ??= new PickPass(device)
+  await picks.ready()
+  const out: (VoxelPick | null)[] = []
+  for (const p of at) out.push((await pickAt(picks, scene, pixelOf(scene, p))) ?? null)
+  tubes.destroy()
+  return out
+}
+
 window.voxelVolume = {
   async init(kind) {
     device = await acquireDevice()
-    atlas = await Atlas.create(device, 8 * 1024 ** 2)
+    // room for every grid the page draws at once (the cutaway's grids and their masks among them),
+    // so that none is put out of the atlas by another's bricks
+    atlas = await Atlas.create(device, 32 * 1024 ** 2)
     field = fields[kind]
     table = new PageTable(
       device,
@@ -437,36 +605,8 @@ window.voxelVolume = {
     for (const at of pixels) out.push((await pickAt(pass, scene, at)) ?? null)
     return { picks: out, eye: eye(scene.orbit) }
   },
-  async pickTubes(at) {
-    if (!device) throw new Error('init first')
-    const grid: Box3 = { min: [0, 0, 0], max: [...SPHERE] }
-    const tubes = new VesselTubes(device, 'rgba8unorm')
-    tubes.set(
-      {
-        start: Float64Array.of(10, 32, 32, 32, 32, 32, 10, 50, 32),
-        end: Float64Array.of(32, 32, 32, 54, 32, 32, 54, 50, 32),
-        radius: Float64Array.of(4, 4, 2),
-        tree: Uint32Array.of(2, 2, 0),
-        trees: ['A', 'P', 'V'],
-      },
-      grid,
-      undefined,
-    )
-    const orbit: Orbit = {
-      target: [32, 32, 32],
-      yaw: -Math.PI / 2,
-      pitch: PITCH_LIMIT,
-      distance: 90,
-    }
-    const scene: PickScene = { ...sceneOf(orbit, grid), tubes }
-    tubes.prepare({ viewProj: scene.viewProj, orbit, viewport: [W, H] })
-    picks ??= new PickPass(device)
-    await picks.ready()
-    const out: (VoxelPick | null)[] = []
-    for (const p of at) out.push((await pickAt(picks, scene, pixelOf(scene, p))) ?? null)
-    tubes.destroy()
-    return out
-  },
+  pickTubes: (at) => pickTubesIn(at),
+  pickCutaway: (at, cut) => pickTubesIn(at, cut),
   async pickEntry(at, clip) {
     if (!device) throw new Error('init first')
     const grid: Box3 = { min: [0, 0, 0], max: [...DIMS] }
@@ -478,6 +618,90 @@ window.voxelVolume = {
     for (const p of at) out.push((await pickAt(picks, scene, pixelOf(scene, p))) ?? null)
     const corner = (await pickAt(picks, scene, [1, 1])) ?? null
     return { picks: out, corner, eye: eye(orbit) }
+  },
+  async faces({ cut, side, view, pxPerUm, edges, holed, front }) {
+    if (!device || !atlas) throw new Error('init first')
+    const gpu = device
+    const { table: shown, mask } = await cutGrid(gpu, atlas, front ?? (holed ? 'holed' : 'linear'))
+    const box: Box3 =
+      side === 'below'
+        ? { min: [0, 0, 0], max: [CUT[0], CUT[1], cut] }
+        : { min: [0, 0, cut], max: [...CUT] }
+    const zoom = pxPerUm ?? 1
+    // from above: the part of W x H px about the grid's centre, at `zoom` px per um
+    const from: Vec3 = [CUT[0] / 2 - W / 2 / zoom, CUT[1] / 2 - H / 2 / zoom, 0]
+    const viewProj =
+      view === 'above' ? orthoFromAbove(from, [W / zoom, H / zoom, CUT[2]], 1) : fromTheSide(CUT)
+    const toEye: Vec3 = view === 'above' ? [0, 0, 1] : [0, -1, 0]
+    // the views are orthographic: an eye far along `toEye`, its rays all but parallel
+    const far = [0, 1, 2].map((a) => (CUT[a] ?? 0) / 2 + (toEye[a] ?? 0) * 1e6) as Vec3
+    const target = (format: GPUTextureFormat) =>
+      gpu.createTexture({
+        size: [W, H],
+        format,
+        sampleCount: ISO_SAMPLES,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT,
+      })
+    const colour = target('rgba8unorm')
+    const depth = target(ISO_DEPTH)
+    const pass = new FacesPass(gpu, atlas, 'rgba8unorm')
+    const bytes = await render('rgba8unorm', 4, (encoder, resolve) => {
+      const p = encoder.beginRenderPass({
+        colorAttachments: [
+          {
+            view: colour.createView(),
+            resolveTarget: resolve,
+            loadOp: 'clear',
+            storeOp: 'discard',
+            clearValue: [0, 0, 0, 0],
+          },
+        ],
+        depthStencilAttachment: {
+          view: depth.createView(),
+          depthClearValue: 1,
+          depthLoadOp: 'clear',
+          depthStoreOp: 'discard',
+        },
+      })
+      pass.draw(p, {
+        table: shown,
+        box,
+        viewProj,
+        finest: 0,
+        range: CUT_RANGE,
+        log: false,
+        colormap: 'viridis',
+        toEye,
+        eye: far,
+        edges: edges === true,
+        ...(mask ? { mask } : {}),
+      })
+      p.end()
+    })
+    colour.destroy()
+    depth.destroy()
+    pass.destroy()
+    return [...new Uint8Array(bytes)]
+  },
+  async facesSlice(z) {
+    if (!device || !atlas) throw new Error('init first')
+    const { table: shown } = await cutGrid(device, atlas)
+    const pass = new SlicePass(device, atlas, 'rgba8unorm', 'colour')
+    const viewProj = orthoForPlane(2, [0, 0, 0], CUT, 1)
+    const bytes = await draw('rgba8unorm', 4, (p) => {
+      pass.draw(p, {
+        table: shown,
+        axis: 2,
+        positionUm: z,
+        viewProj,
+        finest: 0,
+        range: CUT_RANGE,
+        log: false,
+        colormap: 'viridis',
+      })
+    })
+    pass.destroy()
+    return [...new Uint8Array(bytes)]
   },
   async sweep() {
     const scene = await sphereScene()

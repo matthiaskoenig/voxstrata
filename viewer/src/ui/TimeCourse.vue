@@ -91,8 +91,12 @@ const levelHint = computed(() =>
 /** The plot is drawn (else its note). */
 const drawn = ref(false)
 
-/** Where point `pin` is, in words. */
-const where = (pin: Pin) => formatWhere(pin.um)
+/**
+ * Where point `pin` is, in words, by its coordinates (`x 30125.0,`, ..., `z 10045.0 µm`): the
+ * entry wraps between them where the column is narrow, never within one, so that every digit
+ * shows.
+ */
+const where = (pin: Pin): string[] => formatWhere(pin.um).split(/(?<=,) /)
 /** The variable in the heading, when there is one lane. */
 const alone = computed(() => (props.series.length > 1 ? undefined : props.series[0]))
 /** The plot in words. */
@@ -199,7 +203,10 @@ function remove(n: number, event: Event): void {
       >
         <span class="pin-badge" aria-hidden="true">{{ p.n }}</span>
         <span class="pin-where"
-          ><span class="visually-hidden">Point {{ p.n }}: </span>{{ where(p) }}</span
+          ><span class="visually-hidden">Point {{ p.n }}: </span
+          ><template v-for="(part, k) in where(p)" :key="k"
+            >{{ k > 0 ? ' ' : '' }}<span class="coordinate">{{ part }}</span></template
+          ></span
         >
         <button
           type="button"
@@ -297,7 +304,7 @@ function remove(n: number, event: Event): void {
   display: flex;
   gap: 8px;
   align-items: center;
-  height: 24px;
+  min-height: 24px;
   padding: 0 1px 0 3px;
   border-radius: 5px;
 }
@@ -324,11 +331,15 @@ function remove(n: number, event: Event): void {
 }
 
 .pin-where {
-  overflow: hidden;
   flex: 1 1 auto;
   min-width: 0;
+  padding: 2px 0;
   font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
+  line-height: 1.35;
+}
+
+/* a coordinate whole on its line: the entry wraps between them */
+.coordinate {
   white-space: nowrap;
 }
 

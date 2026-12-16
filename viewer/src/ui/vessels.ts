@@ -2,10 +2,20 @@
 // the result's; `none`: none), `vop=0.5` the vessels' opacity (absent: 1, opaque), `wtrees=1`
 // the whole trees (absent: cut by the mesh's box). A value the view does not take is shown as
 // the default, with a note which says so (view3d.ts `Parsed`): a tree the result has not is left
-// out (all of them shown when it names none the result has).
+// out (all of them shown when it names none the result has). A voxel store's panels each draw
+// their vessels in a style and a colour of their own: `vstyle=tubes;tubes;lines` (`tubes` or
+// `lines`), `vcolour=lumen;tree` (by the lumen concentration of the panel's field, or by tree), in
+// the panels' order, an empty entry the first of each.
 import { computed, type WritableComputedRef } from 'vue'
 import type { Parsed } from './view3d'
-import { opacityParam, useViewParam, type ViewParam } from './view-param'
+import {
+  opacityParam,
+  usePerPanel,
+  useViewParam,
+  type PanelParam,
+  type PerPanel,
+  type ViewParam,
+} from './view-param'
 
 /** The word of `trees=` for no tree shown (empty is all of them). */
 export const NO_TREES = 'none'
@@ -56,8 +66,26 @@ export function formatWholeTrees(on: boolean): string {
 
 const WHOLE_TREES: ViewParam<boolean> = { parse: parseWholeTrees, format: formatWholeTrees }
 
+/** How a voxel panel draws its vessels: as tubes of their radii, or as lines. */
+export type VesselStyle = 'tubes' | 'lines'
+/** What a voxel panel's vessels are coloured by: the lumen concentration of its field, or tree. */
+export type VesselColour = 'lumen' | 'tree'
+
+/** The style of a voxel panel's vessels of `vstyle=`: tubes where none is given. */
+export const VESSEL_STYLE: PanelParam<VesselStyle> = {
+  values: ['tubes', 'lines'],
+  fallback: 'tubes',
+  what: "A panel's vessel style",
+}
+/** The colour of a voxel panel's vessels of `vcolour=`: their lumen where none is given. */
+export const VESSEL_COLOUR: PanelParam<VesselColour> = {
+  values: ['lumen', 'tree'],
+  fallback: 'lumen',
+  what: "A panel's vessel colour",
+}
+
 /** The parameters of the address of the vessels. */
-export type VesselParam = 'trees' | 'vop' | 'wtrees'
+export type VesselParam = 'trees' | 'vop' | 'wtrees' | 'vstyle' | 'vcolour'
 
 /** What the vessels' controls and canvases share: the trees shown and their opacity. */
 export interface VesselView {
@@ -67,6 +95,39 @@ export interface VesselView {
   opacity: WritableComputedRef<number>
   /** The whole trees (else cut by the mesh's box); set by the user, it is reported. */
   whole: WritableComputedRef<boolean>
+}
+
+/** How each panel of a voxel store draws its vessels, by the panel's key. */
+export interface PanelVessels {
+  style: PerPanel<VesselStyle>
+  colour: PerPanel<VesselColour>
+}
+
+/**
+ * The style and the colour of the vessels of each panel of `keys()` (in their order) of a voxel
+ * store, from the host's `vstyle=` and `vcolour=` (`given`), as view-param.ts `usePerPanel` keeps
+ * them: what the view does not take is shown as the default and said, the user's choices and the
+ * values of the panels left when one goes are reported as the address holds them.
+ */
+export function panelVessels(
+  given: () => { vstyle: string | undefined; vcolour: string | undefined },
+  keys: () => readonly string[],
+  report: (name: VesselParam, text: string) => void,
+  note: (name: VesselParam, note: string) => void,
+): PanelVessels {
+  const bind = <T extends string>(name: 'vstyle' | 'vcolour', param: PanelParam<T>) =>
+    usePerPanel(
+      param,
+      () => given()[name],
+      keys,
+      (text) => {
+        report(name, text)
+      },
+      (said) => {
+        note(name, said)
+      },
+    )
+  return { style: bind('vstyle', VESSEL_STYLE), colour: bind('vcolour', VESSEL_COLOUR) }
 }
 
 /**
@@ -83,7 +144,7 @@ export function vesselView(
   report: (name: VesselParam, text: string) => void,
   note: (name: VesselParam, note: string) => void,
 ): VesselView {
-  const bind = <T>(name: VesselParam, param: ViewParam<T>) =>
+  const bind = <T>(name: 'trees' | 'vop' | 'wtrees', param: ViewParam<T>) =>
     useViewParam(
       param,
       () => (trees.length > 0 ? given()[name] : undefined),

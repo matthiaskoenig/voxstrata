@@ -37,9 +37,13 @@ const props = defineProps<{
    * box: there the point is said, whatever the rows read. In the volume of the 3D view (`entry`
    * given) a line below the point says that it is where the ray enters the grid (no
    * surface under the pointer); the line is there also without it, so that nothing below moves.
-   * In the iso mode of the 3D view (`iso`) only a surface (an iso-surface, a tube) gives a point.
    */
-  grid?: { inside: boolean; entry?: boolean; iso?: boolean } | undefined
+  grid?: { inside: boolean; entry?: boolean } | undefined
+  /**
+   * The iso mode of the 3D view, of a mesh or a voxel store: only a surface (an iso-surface, a
+   * tube, the mesh's boundary) gives a point, and the probe asks for one as a click there does.
+   */
+  iso?: boolean
 }>()
 
 /**
@@ -119,7 +123,7 @@ const surfaceText = computed(() =>
 )
 const where = computed(() => {
   const on = props.grid ? 'grid' : 'mesh'
-  if (!props.um) return props.grid?.iso ? 'Point at a surface' : `Point at the ${on}`
+  if (!props.um) return props.iso ? 'Point at a surface' : `Point at the ${on}`
   if (!shown.value) return `Off the ${on}`
   return formatWhere(props.um)
 })

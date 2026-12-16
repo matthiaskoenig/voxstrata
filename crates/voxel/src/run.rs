@@ -16,7 +16,7 @@ use contracts::{
     BatchRuntime, BileTerminalFlow, CellSolverKind, ContractError, FieldSpec, GridMeta, ImageInfo,
     LobuleSpec, MeshOptions, MeshSource, MesherKind, PERFUSION_RTOL, Phase, Provenance,
     RESULT_VOXEL_CONTRACT, RunRecord, RuntimesRecord, Scene, SolverOptions, Study, TagFlow,
-    TerminalFlow, ThreadsSource, ThreadsSummary, VOXEL_SUMMARY_VERSION, VoxelBileSummary,
+    TagKind, TerminalFlow, ThreadsSource, ThreadsSummary, VOXEL_SUMMARY_VERSION, VoxelBileSummary,
     VoxelDevice, VoxelFluidBalance, VoxelMappingSummary, VoxelObservationSummary,
     VoxelObservationTimings, VoxelPerfusionSummary, VoxelPhases, VoxelResultMeta, VoxelSpec,
     VoxelSummary, VoxelTerminals, VoxelTransportBatch, VoxelWellLinks, check_cells_precision,
@@ -37,7 +37,7 @@ use crate::observe::{self, Observation};
 use crate::perfusion::{self, PerfusionSolution};
 use crate::problem::terminal_tree;
 use crate::provenance::{self, images};
-use crate::store::{OutputPlan, RESULT_STORE, Store, Total};
+use crate::store::{OutputPlan, RESULT_STORE, Store, Total, TotalWords};
 use crate::transport::batch::{Lanes, batches};
 use crate::transport::{DeviceFlows, PhasePlan, Transport};
 use crate::{CudaDevice, Device, Grid, PerfusionProblem, VesselGraph, VoxelError, host};
@@ -50,14 +50,13 @@ pub const THREADS_ENV: &str = "VOXSTRATA_THREADS";
 /// The name of the summary in the output directory.
 pub const SUMMARY_FILE: &str = "summary.json";
 
-/// The properties of every run's store, in their order; then [`HELD_TAG`] with beads and for a
-/// lobule, [`ZONATION`] for a lobule, the tissue's Darcy velocities ([`VELOCITIES`]) and, with
-/// the bile phase, [`BILE_PROPERTIES`].
+/// The properties of every run's store, in their order; then [`ZONATION`] for a lobule, the
+/// tissue's Darcy velocities ([`VELOCITIES`]) and, with the bile phase, [`BILE_PROPERTIES`].
+/// Beside them, with beads and for a lobule, the image `tags/` ([`Store::write_tags`]): the held
+/// boundary each voxel lies in, bit `k` the `k + 1`-th of [`crate::PerfusionProblem::held`] (the
+/// beads' tags, the lobule's portal and central walls), and for a lobule its outer cut
+/// ([`LobuleVoxels::outer_cut`]), the bit after them, named by the scene's `outer_tag`.
 const PROPERTIES: [&str; 3] = ["pressure", "lumen_fraction", "tissue_fraction"];
-
-/// The property of the held boundary each voxel lies in: 0 none, `k` the `k`-th of the group's
-/// attribute `tags` (the beads' or the lobule's walls' tags, [`crate::PerfusionProblem::held`]).
-pub const HELD_TAG: &str = "held_tag";
 
 /// The property of a lobule's zonation at each voxel ([`LobuleVoxels::zonation`]).
 pub const ZONATION: &str = "zonation";
@@ -113,11 +112,15 @@ const BILE_PROPERTIES: [&str; 4] = [
 /// from stop to stop, as without cells. It writes the store:
 ///
 /// - the properties `pressure` (the tissue's, Pa, NaN in a voxel without one), `lumen_fraction`
-///   and `tissue_fraction` (each voxel's share, 1), with beads and for a lobule `held_tag` (the
-///   held voxels' tag, 0 none and k the k-th of the group's attribute `tags`: a bead's
-///   `A_terminal`, `P_terminal`, `V_terminal`, a lobule's `portal_wall`, `central_wall`), for a
-///   lobule `zonation` (0 on the portal walls to 1 at the central vein, NaN in a voxel without
-///   a cell: no tissue, or held by a vein), every coarse level the plain mean;
+///   and `tissue_fraction` (each voxel's share, 1), for a lobule `zonation` (0 on the portal
+///   walls to 1 at the central vein, NaN in a voxel without a cell: no tissue, or held by a
+///   vein), every coarse level the plain mean;
+/// - the image `domain/` ([`Store::write_domain`]): 1 in each voxel the fields of the blood
+///   cover (tissue held by no bead or vein), 0 elsewhere, every coarse level the OR of its block;
+/// - with beads and for a lobule the image `tags/` ([`Store::write_tags`]), a bit per tag of the
+///   root's `tags`: the held voxels' (a bead's `A_terminal`, `P_terminal`, `V_terminal`, a
+///   lobule's `corner.tag` and `centre.tag`) and a lobule's outer cut (its `outer_tag`), every
+///   coarse level the OR of its block;
 /// - each field's concentration in its phase at the output times (mM, NaN in a voxel outside it:
 ///   one held by a bead or a vein, or without tissue), every coarse level the mean weighted by
 ///   the phase's volume, `porosity * tissue_fraction` (a field of the bile phase's porosity the
@@ -518,9 +521,11 @@ fn run_solving_to(
     drop((study_bytes, scene_bytes));
     prepare_out(out)?;
     let ran = pool.install(|| {
-        // A lobule's zonation, the one part of its voxels the run reads after the assembly (the
-        // store's property, the cells' map); the rest dropped with them.
+        // A lobule's zonation and outer cut, the parts of its voxels the run reads after the
+        // assembly (the store's property and tags, the cells' map); the rest dropped with them.
         let mut zonation: Option<Vec<f32>> = None;
+        let mut outer_cut: Option<(String, Vec<bool>)> = None;
+        let mut lobule_lumen: Option<Vec<f32>> = None;
         let problem = match (&geometry, lobule.take()) {
             (RunScene::Avascular(grid), _) => PerfusionProblem::avascular(*grid)?,
             (RunScene::Vessels(spec), _) => {
@@ -530,6 +535,8 @@ fn run_solving_to(
             (RunScene::Lobules { spec, .. }, Some(voxels)) => {
                 let problem = PerfusionProblem::assemble_lobule(&voxels, spec, perfusion())?;
                 zonation = Some(voxels.zonation);
+                outer_cut = Some((spec.outer_tag.clone(), voxels.outer_cut));
+                lobule_lumen = Some(voxels.lumen);
                 problem
             }
             (RunScene::Lobules { .. }, None) => unreachable!("the lobules are voxelized"),
@@ -559,9 +566,30 @@ fn run_solving_to(
         let grid = problem.grid;
         let terminals = geometry.terminals();
         let beads = terminals == Some(VoxelTerminals::Beads);
-        // The tags of the blood's held voxels, of its totals and its store's `held_tag`: the
+        // The tags of the blood's held voxels, of its totals and its store's image `tags/`: the
         // beads' or the lobule's walls; the trees' roots are their own.
         let held_tags: Vec<String> = problem.held.iter().map(|h| h.tag.clone()).collect();
+        // The tags of the store's image `tags/`: the held voxels' and a lobule's outer cut.
+        let store_tags: Vec<String> = (held_tags.iter().cloned())
+            .chain(outer_cut.as_ref().map(|(tag, _)| tag.clone()))
+            .collect();
+        // Their kinds: a bead is a region of voxels; a lobule's walls (the voxels of its veins,
+        // outside the domain) and its outer cut (the layer of tissue on the cut, inside it) are
+        // boundaries of the field, where the finite elements tag their facets.
+        let held_kind = if beads {
+            TagKind::Region
+        } else {
+            TagKind::BoundaryOutside
+        };
+        let tag_kinds: Vec<TagKind> = (held_tags.iter().map(|_| held_kind))
+            .chain(outer_cut.as_ref().map(|_| TagKind::BoundaryInside))
+            .collect();
+        // Its bits a byte per voxel (`OutputJob::Tags`): the beads' 3 tags or a lobule's 3 fit.
+        if store_tags.len() > 8 {
+            return Err(VoxelError::Store(format!(
+                "the run's tags {store_tags:?} take more than the 8 bits of a byte"
+            )));
+        }
         // The observation of the regions, the MRI and the CT, and the images of the cells, of the
         // fields of both phases, from the blood's problem's grid and tissue and each phase's
         // vessel pieces.
@@ -732,11 +760,9 @@ fn run_solving_to(
             Some(_) => &BILE_PROPERTIES[..],
             None => &[],
         };
-        let held_property = (!held_tags.is_empty()).then_some(HELD_TAG);
         let zonation_property = zonation.as_ref().map(|_| ZONATION);
         let properties: Vec<String> = (PROPERTIES.iter())
             .filter(|&&name| !avascular || channel.is_some() || name != "pressure")
-            .chain(&held_property)
             .chain(&zonation_property)
             .chain(&VELOCITIES)
             .chain(bile_properties)
@@ -786,6 +812,9 @@ fn run_solving_to(
             times: study.time.outputs.clone(),
             fields: images,
             properties,
+            tags: store_tags.clone(),
+            tag_kinds,
+            domain: true,
             mri_level: options.mri.as_ref().map(|m| m.level),
             provenance: Some(record),
         };
@@ -841,7 +870,6 @@ fn run_solving_to(
                 info: info(name)?,
                 values,
                 weight: None,
-                tags: None,
             })
         };
         // A velocity's coarse levels are its means weighted by the tissue's volume: the tissue
@@ -854,7 +882,6 @@ fn run_solving_to(
                 info: info(name)?,
                 values,
                 weight: Some(Arc::clone(&tissue)),
-                tags: None,
             })
         };
         // The velocities first: made with the solves, they are held anyway, and written first
@@ -875,17 +902,50 @@ fn run_solving_to(
                 solution.tissue_pa.iter().map(|&p| p as f32).collect(),
             )?;
         }
-        property("lumen_fraction", problem.fractions.lumen_values())?;
+        // The share of each voxel the vessels' lumen fills; a lobule's its veins' within its outer
+        // border (`LobuleVoxels::lumen`), none beyond it (outside the lobules, a corner's vein
+        // past the border among it), so that a viewer tells a vein's lumen from the space about
+        // the lobules.
+        let lumen = lobule_lumen
+            .take()
+            .unwrap_or_else(|| problem.fractions.lumen_values());
+        property("lumen_fraction", lumen)?;
         property("tissue_fraction", problem.fractions.tissue_values())?;
-        if !held_tags.is_empty() {
-            writer.submit(OutputJob::Property {
-                name: HELD_TAG.into(),
-                info: info(HELD_TAG)?,
-                values: problem.held_tag.iter().map(|&t| f32::from(t)).collect(),
-                weight: None,
-                tags: Some(held_tags.clone()),
+        if !store_tags.is_empty() {
+            // A byte per voxel: bit k - 1 for the k-th held boundary, then a lobule's outer cut.
+            let cut = outer_cut.take().map(|(_, cut)| cut);
+            let cut_bit = 1u8 << held_tags.len();
+            let bits = (problem.held_tag.par_iter().enumerate())
+                .map(|(v, &t)| {
+                    let held = if t == 0 { 0 } else { 1u8 << (t - 1) };
+                    let on_cut = cut.as_ref().is_some_and(|cut| cut[v]);
+                    held | if on_cut { cut_bit } else { 0 }
+                })
+                .collect();
+            writer.submit(OutputJob::Tags {
+                info: images::tags_info(&context, &store_tags)?,
+                bits,
             })?;
         }
+        // The domain: the voxels the field covers, tissue held by no bead or vein, where a
+        // viewer draws the boundaries of the field. The trees hold no voxel (an empty
+        // `held_tag`); beads and a lobule's veins a tag per voxel.
+        let holds = !problem.held_tag.is_empty();
+        assert!(
+            !holds || problem.held_tag.len() == problem.grid.len(),
+            "held_tag: {} voxels of {}",
+            problem.held_tag.len(),
+            problem.grid.len()
+        );
+        let held = |v: usize| holds && problem.held_tag[v] != 0;
+        let inside = (0..problem.grid.len())
+            .into_par_iter()
+            .map(|v| u8::from(!held(v) && problem.fractions.tissue(v) > 0.0))
+            .collect();
+        writer.submit(OutputJob::Domain {
+            info: images::domain_info(),
+            inside,
+        })?;
         if let Some(zonation) = &zonation {
             // The zonation where the voxel holds a cell (tissue and no vein), as the cells read
             // it; NaN elsewhere.
@@ -979,6 +1039,7 @@ fn run_solving_to(
         };
         let mut totals = vec![Total {
             name: "time".into(),
+            long_name: "time".into(),
             units: "s".into(),
             description: "the times of the time courses: the output and the curve times".into(),
             values: stops.iter().map(|s| s.t).collect(),
@@ -1161,6 +1222,15 @@ fn run_solving_to(
             blood_tags: &blood_tags,
             vessels: vessel_rows,
             observation: observation.as_ref(),
+            // the lumen of the pieces the transports carry, the trees': none with beads, for a
+            // lobule or in an avascular box, whose blood phase is the extracellular fluid
+            words: TotalWords {
+                extracellular: avascular,
+                lumen: [
+                    vessel_rows.is_some(),
+                    vessel_rows.is_some_and(|rows| rows.bile > 0),
+                ],
+            },
         };
         let stepped = steps(&run, transports, cells, &writer)?;
         if let Device::Cuda(gpu) = &on {

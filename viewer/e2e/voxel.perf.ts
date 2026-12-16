@@ -15,14 +15,31 @@
 // 3D scene turns once more with the pointer moving over a panel every frame and eight points
 // pinned, so that the probe picks under it, the markers look behind the volume and the time
 // courses are drawn
-// (`turning_with_the_pointer_moving_keeps_16_ms`). The gates read the engine
+// (`turning_with_the_pointer_moving_keeps_16_ms`). The cutaway (`view=3d&mode=cutaway`: the faces
+// of the box the clip keeps, the tubes among them), the 3D view's default, has its first picture
+// gated as the volume's, and turns in a scene of four panels of its own
+// (`turning_the_cutaway_of_four_panels_keeps_16_ms`); so do four volumes with the vessels at half
+// their opacity (`turning_see_through_tubes_of_four_panels_keeps_16_ms`). The voxels' edges on: the
+// slice moved, zoomed in until the 200 um run's grid shows, and the cutaway turned close over its
+// cut face (`the_voxels_edges_keep_the_slice_move_and_the_cutaway_turning`). A cutaway whose cut
+// face holds no value over most of it (a ball of tissue in a box without values, made for the
+// gate), so that most of its pixels are lumens whose floors are looked for along the view's rays
+// (`turning_a_cutaway_mostly_without_values_keeps_16_ms`). A store with tags (veins as lumens,
+// their walls and the box's outer cut tagged, made for the gate), their outlines drawn as they are
+// at first: the slice moved, and the cutaway turned over its cut face
+// (`tag_outlines_keep_the_slice_move_and_the_cutaway_turning`). The gates read the engine
 // through the shell's test hook `window.voxelEngine` and move the view through the viewer
 // element's attributes, as a page embedding it does.
 import { existsSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { expect, test, type Page, type Request } from '@playwright/test'
+import { PNG } from 'pngjs'
+import { fixtureVoxel, type FieldFixture } from '../scripts/fixture-voxel'
 import { serve, type Served } from '../scripts/serve'
 import { launchChromium } from './gpu-browser'
+import { cardNote } from './machine'
 
 const REFERENCE = '/datam2/workspaces/slidesim-reference'
 const STORE_200 = process.env.VOXSTRATA_VOXEL_STORE ?? `${REFERENCE}/bile-200um/result.zarr`
@@ -106,7 +123,7 @@ const FOUR = 'ged,cells.ged,ged_bile,mri'
 
 /** A gates' scene: its name and the query of the shell's page. */
 interface Scene {
-  name: '2D' | '3D' | 'iso'
+  name: '2D' | '3D' | 'iso' | 'cutaway'
   query: string
 }
 
@@ -177,6 +194,26 @@ async function open(page: Page, base: string, url: string, scene: Scene): Promis
     `${base}/?result=${encodeURIComponent(url)}&budget=${String(ATLAS_MIB)}&${scene.query}`,
   )
   await until(page, 'ready', 60_000)
+}
+
+/**
+ * Moves the slice by the element's attribute to `z`: the first frame drawn after the move, and
+ * until everything it wants has arrived, both ms from the move.
+ */
+async function moveSlice(page: Page, z: string): Promise<{ first: number; full: number }> {
+  return page.evaluate(async (z) => {
+    const v = window.voxelEngine
+    if (!v) throw new Error('no engine')
+    const frames = v.stats()?.frames ?? 0
+    const start = performance.now()
+    document.querySelector('voxstrata-viewer')?.setAttribute('slice', `z:${z}`)
+    while ((v.stats()?.frames ?? 0) <= frames)
+      await new Promise((done) => requestAnimationFrame(done))
+    const first = performance.now() - start
+    await new Promise((done) => requestAnimationFrame(done))
+    while ((v.stats()?.loading ?? 0) > 0) await new Promise((done) => requestAnimationFrame(done))
+    return { first, full: performance.now() - start }
+  }, z)
 }
 
 /** The first picture, ms from the store's opening (the page's marks). */
@@ -510,7 +547,7 @@ for (const [name, store] of [
     /** Gate `value` in `scene`: every bound measured, then the test fails on those missed. */
     const gate = (scene: string, value: number, budget: number, what: string): void => {
       console.log(
-        `${what} (${name}, ${scene}; ${adapter ?? 'no adapter'}): ${value.toFixed(1)} ms, budget ${String(budget)} ms`,
+        `${what} (${name}, ${scene}; ${adapter ?? 'no adapter'}${cardNote()}): ${value.toFixed(1)} ms, budget ${String(budget)} ms`,
       )
       if (hardware) expect.soft(value, `${what} (${scene})`).toBeLessThan(budget)
     }
@@ -589,23 +626,7 @@ for (const [name, store] of [
           // the slice moved by the element's attribute to a third of the grid's height: the
           // first frame drawn after the move, then until everything it wants has arrived, both
           // from the move
-          const moved = await page.evaluate(
-            async (z) => {
-              const v = window.voxelEngine
-              if (!v) throw new Error('no engine')
-              const frames = v.stats()?.frames ?? 0
-              const start = performance.now()
-              document.querySelector('voxstrata-viewer')?.setAttribute('slice', `z:${z}`)
-              while ((v.stats()?.frames ?? 0) <= frames)
-                await new Promise((done) => requestAnimationFrame(done))
-              const first = performance.now() - start
-              await new Promise((done) => requestAnimationFrame(done))
-              while ((v.stats()?.loading ?? 0) > 0)
-                await new Promise((done) => requestAnimationFrame(done))
-              return { first, full: performance.now() - start }
-            },
-            zAt(grid, 1 / 3),
-          )
+          const moved = await moveSlice(page, zAt(grid, 1 / 3))
           await expect(page.locator('input[aria-label="Slice position"]')).toHaveValue(
             zAt(grid, 1 / 3),
           )
@@ -620,6 +641,49 @@ for (const [name, store] of [
           `bricks (${scene.name}): ${String(bricks.length)} timed, median ${String(bricks[Math.floor(bricks.length / 2)])} ms, p90 ${String(bricks[Math.floor(0.9 * bricks.length)])} ms; atlas ${String((stats?.atlasBytes ?? 0) / 1024 ** 2)} MiB, resident ${String(stats?.resident)}`,
         )
         expect(stats?.atlasBytes).toBeLessThanOrEqual(ATLAS_MIB * 1024 ** 2)
+        expect(errors).toEqual([])
+        await page.close()
+      }
+
+      // the cutaway, the 3D view's default: its first picture, its faces drawn once their pipeline
+      // (made ahead while the store opens) is made
+      {
+        const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+        const errors: string[] = []
+        page.on('pageerror', (error) => errors.push(String(error)))
+        const cutaway: Scene = {
+          name: 'cutaway',
+          query: `vars=${FOUR}&time=${String(grid.times[OPEN_TIME])}&slice=z:${zAt(grid, 0.5)}&view=3d&mode=cutaway`,
+        }
+        await open(page, baseURL ?? '', url, cutaway)
+        gate(cutaway.name, await firstPicture(page), FIRST_PICTURE_MS, 'first picture')
+        await until(page, 'loaded', 120_000)
+        // at the default budget the panels' own bricks rank before the voxels' mask's finer
+        // levels: no finer mask brick held while one of a panel's image's is left out (its level
+        // kept, the mask's coarser), its coarsest level always held
+        for (let i = 0; i < 4; i++) {
+          const bricks = await page.evaluate((i) => window.voxelEngine?.wantedOf(i) ?? [], i)
+          // the mask's coarsest level ranks with the images (the outlines and lumens always
+          // drawn), its finer ones below them
+          const coarsest = Math.max(
+            ...bricks.filter((b) => b.image === '#mask').map((b) => b.level),
+          )
+          const count = (mask: boolean, state: string, finer = false) =>
+            bricks.filter(
+              (b) =>
+                (b.image === '#mask') === mask &&
+                b.state === state &&
+                (!finer || b.level < coarsest),
+            ).length
+          console.log(
+            `cutaway panel ${String(i)} (${name}): own ${String(count(false, 'held'))} held, ${String(count(false, 'cut'))} left out; mask ${String(count(true, 'held'))} held, ${String(count(true, 'cut'))} left out`,
+          )
+          expect(count(true, 'cut') - count(true, 'cut', true), `panel ${String(i)}: base`).toBe(0)
+          expect(
+            count(false, 'cut') > 0 && count(true, 'held', true) > 0,
+            `panel ${String(i)}`,
+          ).toBe(false)
+        }
         expect(errors).toEqual([])
         await page.close()
       }
@@ -672,6 +736,55 @@ for (const [name, store] of [
     }
   })
 }
+
+test('the_cutaway_keeps_its_images_level_at_the_default_budget', async ({ baseURL }) => {
+  // the four panels' cutaway of the bile run at 100 um on a screen of 2560 x 1600 px, at the
+  // default 256 MiB: their faces want more bricks (theirs and their voxels' masks') than the atlas
+  // holds, and the mask's rank below the images': no mask brick held while one of an image's is
+  // left out, so the images keep the level the budget gives them alone (but for the mask's
+  // coarsest level, ranked with them, which is always held: the lumens drawn)
+  test.skip(!existsSync(STORE_100), `no store at ${STORE_100}`)
+  test.setTimeout(600_000)
+  const server: Served = await serve(dirname(STORE_100))
+  const { browser, adapter } = await launchChromium(`${baseURL ?? ''}/e2e/harness/slice.html`)
+  try {
+    const url = `${server.url}${STORE_100.split('/').at(-1) ?? ''}`
+    const grid = await gridOf(url)
+    const page = await browser.newPage({ viewport: { width: 2560, height: 1600 } })
+    await open(page, baseURL ?? '', url, {
+      name: 'cutaway',
+      query: `vars=${FOUR}&time=${String(grid.times[OPEN_TIME])}&slice=z:${zAt(grid, 0.5)}&view=3d&mode=cutaway`,
+    })
+    await until(page, 'loaded', 180_000)
+    let [left, held] = [0, 0]
+    for (let i = 0; i < 4; i++) {
+      const bricks = await page.evaluate((i) => window.voxelEngine?.wantedOf(i) ?? [], i)
+      const coarsest = Math.max(...bricks.filter((b) => b.image === '#mask').map((b) => b.level))
+      const count = (mask: boolean, state: string, finer = false) =>
+        bricks.filter(
+          (b) =>
+            (b.image === '#mask') === mask && b.state === state && (!finer || b.level < coarsest),
+        ).length
+      console.log(
+        `cutaway at 2560 x 1600, panel ${String(i)} (100 um; ${adapter ?? 'no adapter'}${cardNote()}): own ${String(count(false, 'held'))} held, ${String(count(false, 'cut'))} left out; mask ${String(count(true, 'held'))} held, ${String(count(true, 'cut'))} left out`,
+      )
+      left += count(false, 'cut') + count(true, 'cut')
+      // the mask's coarsest level held (the lumens drawn), no finer one before the image's
+      expect(count(true, 'cut') - count(true, 'cut', true), `panel ${String(i)}: base`).toBe(0)
+      expect(count(false, 'cut') > 0 && count(true, 'held', true) > 0, `panel ${String(i)}`).toBe(
+        false,
+      )
+      held += count(false, 'held')
+    }
+    // the budget reached: bricks left out, the images' held
+    expect(left).toBeGreaterThan(0)
+    expect(held).toBeGreaterThan(0)
+    await page.close()
+  } finally {
+    await browser.close()
+    await server.close()
+  }
+})
 
 for (const [name, store] of [
   ['200 um', STORE_200],
@@ -734,7 +847,7 @@ for (const [name, store] of [
       const longText = long.map((ms) => ms.toFixed(0)).join(' ') || 'none'
       console.log(
         [
-          `turning, 4 panels (${name}; ${adapter ?? 'no adapter'}):`,
+          `turning, 4 panels (${name}; ${adapter ?? 'no adapter'}${cardNote()}):`,
           `${median(still).toFixed(1)} ms without the pointer,`,
           `${median(moving).toFixed(1)} ms with it moving`,
           `(median of ${String(moving.length)} frames; ${String(picked)} picks in them,`,
@@ -760,6 +873,407 @@ for (const [name, store] of [
   })
 }
 
+for (const [name, store] of [
+  ['200 um', STORE_200],
+  ['100 um', STORE_100],
+] as const) {
+  // the 3D scene's four panels in the cutaway (the faces of the box below the plane at mid-height,
+  // the tubes among them), and as volumes with the tubes at half their opacity (their layer
+  // composited over the volume), turning a step a frame (its warm-up, then 90 frames)
+  for (const { gate, mode, extra, what } of [
+    {
+      gate: 'turning_the_cutaway_of_four_panels_keeps_16_ms',
+      mode: 'cutaway',
+      extra: '',
+      what: 'turning the cutaway, 4 panels',
+    },
+    {
+      gate: 'turning_see_through_tubes_of_four_panels_keeps_16_ms',
+      mode: 'volume',
+      extra: '&vop=0.5',
+      what: 'turning 4 volumes, tubes at 50 %',
+    },
+  ]) {
+    test(`${gate} at ${name}`, async ({ baseURL }) => {
+      test.skip(!existsSync(store), `no store at ${store}`)
+      test.setTimeout(600_000)
+      const server: Served = await serve(dirname(store))
+      const { browser, adapter, hardware } = await launchChromium(
+        `${baseURL ?? ''}/e2e/harness/slice.html`,
+      )
+      try {
+        const url = `${server.url}${store.split('/').at(-1) ?? ''}`
+        const grid = await gridOf(url)
+        const turning = scenes(grid).find((s) => s.name === '3D')
+        if (!turning) throw new Error('no 3D scene')
+        const scene = {
+          ...turning,
+          query: `${turning.query.replace('mode=volume', `mode=${mode}`)}${extra}`,
+        }
+        const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+        const errors: string[] = []
+        page.on('pageerror', (error) => errors.push(String(error)))
+        await open(page, baseURL ?? '', url, scene)
+        await expect(page.getByLabel('3D mode')).toHaveValue(mode)
+        await until(page, 'loaded', 120_000)
+        await totalsShown(page)
+        const warmup = await turnFrames(page, 'until loaded')
+        const turned = await turnFrames(page, 90)
+        const tubes = await page.evaluate(() => window.voxelEngine?.stats()?.tubes ?? 0)
+        // the scene's tubes drawn (and see-through where it asks for them), not a scene without
+        expect(tubes, 'the tubes drawn').toBeGreaterThan(0)
+        if (extra) await expect(page.getByLabel('Vessels opacity')).toHaveValue('0.5')
+        console.log(
+          [
+            `${what} (${name}; ${adapter ?? 'no adapter'}${cardNote()}):`,
+            `${median(turned).toFixed(1)} ms (median of ${String(turned.length)} frames),`,
+            `warm-up p90 ${percentile(warmup, 0.9).toFixed(1)} ms of ${String(warmup.length)};`,
+            `${String(tubes)} tubes`,
+          ].join(' '),
+        )
+        if (hardware) {
+          expect.soft(percentile(warmup, 0.9), `${what}, warm-up`).toBeLessThan(TURN_WARMUP_P90_MS)
+          expect.soft(median(turned), what).toBeLessThan(TURN_MS)
+        }
+        expect(errors).toEqual([])
+        await page.close()
+      } finally {
+        await browser.close()
+        await server.close()
+      }
+    })
+  }
+}
+
+/** The stage's note of the voxels' edges hidden, of any panel. */
+const edgesHidden = (page: Page) => page.locator('.stage-notice').filter({ hasText: 'edges' })
+
+test('the_voxels_edges_keep_the_slice_move_and_the_cutaway_turning', async ({ baseURL }) => {
+  // the 200 um run's four panels with Edges on: the 2D slices zoomed in until the grid of the
+  // level drawn shows (no note of it hidden), the slice moved; the cutaway seen from 15 mm over
+  // the middle of its cut face (its 200 um voxels about 6 px), turned
+  test.skip(!existsSync(STORE_200), `no store at ${STORE_200}`)
+  test.setTimeout(600_000)
+  const server: Served = await serve(dirname(STORE_200))
+  const { browser, adapter, hardware } = await launchChromium(
+    `${baseURL ?? ''}/e2e/harness/slice.html`,
+  )
+  try {
+    const url = `${server.url}${STORE_200.split('/').at(-1) ?? ''}`
+    const grid = await gridOf(url)
+    const [slice, cutaway] = scenes(grid)
+    if (!slice || !cutaway) throw new Error('no scenes')
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(String(error)))
+    await open(page, baseURL ?? '', url, slice)
+    await until(page, 'loaded', 120_000)
+    await totalsShown(page)
+    await page.getByRole('checkbox', { name: 'Edges' }).check()
+    await expect(edgesHidden(page)).toHaveCount(1)
+    const canvas = page.locator('.voxel-view canvas').first()
+    const box = await canvas.boundingBox()
+    if (!box) throw new Error('no canvas')
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    for (let k = 0; k < 40 && (await edgesHidden(page).count()) > 0; k++) {
+      await page.mouse.wheel(0, -200)
+      await page.waitForTimeout(50)
+    }
+    // two more steps in: well past the least width
+    for (let k = 0; k < 2; k++) await page.mouse.wheel(0, -200)
+    await until(page, 'loaded', 120_000)
+    await expect(edgesHidden(page)).toHaveCount(0)
+    const moved = await moveSlice(page, zAt(grid, 1 / 3))
+    console.log(
+      `slice move with the edges (200 um, 2D; ${adapter ?? 'no adapter'}${cardNote()}): first frame ${moved.first.toFixed(1)} ms, full ${moved.full.toFixed(1)} ms`,
+    )
+    if (hardware) {
+      expect
+        .soft(moved.first, 'slice move with the edges, first frame')
+        .toBeLessThan(SLICE_COARSE_MS)
+      expect.soft(moved.full, 'slice move with the edges, full').toBeLessThan(SLICE_FULL_MS)
+    }
+    await page.close()
+
+    const middle = ([0, 1, 2] as const).map(
+      (a) => grid.minUm[a] + (grid.dims[a] * grid.voxelUm) / 2,
+    )
+    const turning = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+    turning.on('pageerror', (error) => errors.push(String(error)))
+    await open(turning, baseURL ?? '', url, {
+      name: 'cutaway',
+      query:
+        cutaway.query.replace('mode=volume', 'mode=cutaway') +
+        `&cam=${middle.map((v) => v.toFixed(1)).join(',')},-60,50,15000`,
+    })
+    await until(turning, 'loaded', 120_000)
+    await totalsShown(turning)
+    await turning.getByRole('checkbox', { name: 'Edges' }).check()
+    const warmup = await turnFrames(turning, 'until loaded')
+    const turned = await turnFrames(turning, 90)
+    await expect(edgesHidden(turning)).toHaveCount(0)
+    console.log(
+      `turning the cutaway with the edges, 4 panels (200 um; ${adapter ?? 'no adapter'}${cardNote()}): ${median(turned).toFixed(1)} ms (median of ${String(turned.length)} frames), warm-up p90 ${percentile(warmup, 0.9).toFixed(1)} ms of ${String(warmup.length)}`,
+    )
+    if (hardware) {
+      expect
+        .soft(percentile(warmup, 0.9), 'with the edges, warm-up')
+        .toBeLessThan(TURN_WARMUP_P90_MS)
+      expect.soft(median(turned), 'turning the cutaway with the edges').toBeLessThan(TURN_MS)
+    }
+    expect(errors).toEqual([])
+    await turning.close()
+  } finally {
+    await browser.close()
+    await server.close()
+  }
+})
+
+/**
+ * A ball of tissue in a box without values: 512 x 512 x 256 voxels of 10 um, three levels, the
+ * four images of the scenes with a value only in voxels which meet the ball (radius 0.3 of the
+ * box's width about its centre), the chunks wholly outside it not written. A voxel of a coarser
+ * level has no value where none of the finer ones in it has, as the engine's means. The store has
+ * no mask (no tags, domain or lumen fraction): no voxel without a value is a lumen, all of them
+ * lie outside the field, as past a lobule's border.
+ */
+async function ballStore(dir: string): Promise<string> {
+  const dims: [number, number, number] = [512, 512, 256]
+  const voxelUm = 10
+  const centre = dims.map((d) => (d * voxelUm) / 2)
+  const radius = 0.3 * dims[0] * voxelUm
+  /** The distance from the ball's centre to the nearest point of the cube [lo, hi] (um). */
+  const reach = (lo: number[], hi: number[]) =>
+    Math.hypot(
+      ...[0, 1, 2].map((a) =>
+        Math.max(0, (lo[a] ?? 0) - (centre[a] ?? 0), (centre[a] ?? 0) - (hi[a] ?? 0)),
+      ),
+    )
+  const meets = (level: number, x: number, y: number, z: number, n = 1) => {
+    const size = voxelUm * 2 ** level
+    return (
+      reach([x * size, y * size, z * size], [(x + n) * size, (y + n) * size, (z + n) * size]) <
+      radius
+    )
+  }
+  const field = (name: string): FieldFixture => ({
+    name,
+    levels: 3,
+    units: 'mM',
+    value: (level, _t, x, y, z) =>
+      meets(level, x, y, z) ? 0.1 + (0.4 * x * 2 ** level) / dims[0] : NaN,
+    chunk: (level, _t, cx, cy, cz) => meets(level, 64 * cx, 64 * cy, 64 * cz, 64),
+  })
+  const store = join(dir, 'ball.zarr')
+  await fixtureVoxel(store, {
+    grid: { minUm: [0, 0, 0], voxelUm, dims },
+    times: [0],
+    fields: ['ged', 'cells.ged', 'ged_bile', 'mri'].map(field),
+    totals: {
+      time: [0],
+      series: { 'ged.amount.blood': [0] },
+      units: { 'ged.amount.blood': 'mM um^3' },
+    },
+  })
+  return store
+}
+
+test('turning_a_cutaway_mostly_without_values_keeps_16_ms', async ({ baseURL }) => {
+  // four panels of the ball's images in the cutaway, the box below its middle kept, fitted: the
+  // cut face is a disc of tissue in a square without values, over 70 % of it outside the field,
+  // where the faces look through the box for the field's surface (the ball's, or none down to
+  // its bottom, 128 voxels down, where the page shows)
+  test.setTimeout(900_000)
+  const dir = await mkdtemp(join(tmpdir(), 'voxstrata-perf-ball-'))
+  try {
+    const started = performance.now()
+    const store = await ballStore(dir)
+    console.log(`the ball's store made in ${((performance.now() - started) / 1000).toFixed(1)} s`)
+    const server: Served = await serve(dirname(store))
+    const { browser, adapter, hardware } = await launchChromium(
+      `${baseURL ?? ''}/e2e/harness/slice.html`,
+    )
+    try {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+      const errors: string[] = []
+      page.on('pageerror', (error) => errors.push(String(error)))
+      await open(page, baseURL ?? '', `${server.url}ball.zarr`, {
+        name: 'cutaway',
+        query: `vars=${FOUR}&time=0&slice=z:1280&view=3d&mode=cutaway`,
+      })
+      await until(page, 'loaded', 120_000)
+      // the scene as meant: no grey slab of lumens (neutral, lit or not: 0.5 times 0.4 to 1) over
+      // the box, which is outside the field: the ball's surface and the page show there (the
+      // panel's name in its corner, its dark text on white, left out)
+      const png = PNG.sync.read(await page.locator('.voxel-view canvas').first().screenshot())
+      const rgb = (i: number) => [0, 1, 2].map((k) => png.data[4 * i + k] ?? 0)
+      const page0 = rgb(png.width * (png.height - 1))
+      let [grey, box] = [0, 0]
+      for (let i = 40 * png.width; i < png.width * png.height; i++) {
+        const [r = 0, g = 0, b = 0] = rgb(i)
+        if (Math.max(...[r, g, b].map((v, k) => Math.abs(v - (page0[k] ?? 0)))) <= 6) continue
+        box++
+        if (Math.abs(r - g) <= 3 && Math.abs(g - b) <= 3 && r >= 45 && r <= 135) grey++
+      }
+      const share = grey / Math.max(1, box)
+      console.log(`grey over ${(100 * share).toFixed(0)} % of the first panel's drawn pixels`)
+      expect(share).toBeLessThan(0.05)
+      const warmup = await turnFrames(page, 'until loaded')
+      const turned = await turnFrames(page, 90)
+      console.log(
+        `turning a cutaway mostly without values, 4 panels (${adapter ?? 'no adapter'}${cardNote()}): ${median(turned).toFixed(1)} ms (median of ${String(turned.length)} frames), warm-up p90 ${percentile(warmup, 0.9).toFixed(1)} ms of ${String(warmup.length)}`,
+      )
+      if (hardware) {
+        expect
+          .soft(percentile(warmup, 0.9), 'without values, warm-up')
+          .toBeLessThan(TURN_WARMUP_P90_MS)
+        expect.soft(median(turned), 'turning a cutaway mostly without values').toBeLessThan(TURN_MS)
+      }
+      expect(errors).toEqual([])
+      await page.close()
+    } finally {
+      await browser.close()
+      await server.close()
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+/**
+ * A store of lobules with tags: 384 x 384 x 96 voxels of 10 um, three levels, the four images of
+ * the scenes with no value in the veins (vertical cylinders of 120 um radius every 960 um, as
+ * lumens) and the tags of a lobule (`portal_wall` the voxels of every other vein, `central_wall`
+ * those of the rest, `field_cut` the box's outer layer), its tags image's coarse levels the OR of
+ * their blocks.
+ */
+async function lobulesStore(dir: string): Promise<string> {
+  const dims: [number, number, number] = [384, 384, 96]
+  const voxelUm = 10
+  /** The vein of voxel (x, y) of level 0 (its index, x then y), or -1. */
+  const vein = (x: number, y: number) => {
+    const [i, j] = [Math.round(x / 96), Math.round(y / 96)]
+    return Math.hypot(x + 0.5 - 96 * i, y + 0.5 - 96 * j) < 12 ? i + 5 * j : -1
+  }
+  const field = (name: string): FieldFixture => ({
+    name,
+    levels: 3,
+    units: 'mM',
+    value: (level, _t, x, y) => {
+      const f = 2 ** level
+      // a coarse voxel without a value where its block's first voxel has none (near enough)
+      return vein(x * f, y * f) >= 0 ? NaN : 0.1 + (0.4 * x * f) / dims[0]
+    },
+  })
+  const store = join(dir, 'lobules.zarr')
+  await fixtureVoxel(store, {
+    grid: { minUm: [0, 0, 0], voxelUm, dims },
+    times: [0],
+    fields: ['ged', 'cells.ged', 'ged_bile', 'mri'].map(field),
+    tags: {
+      names: ['portal_wall', 'central_wall', 'field_cut'],
+      kinds: ['boundary_outside', 'boundary_outside', 'boundary_inside'],
+      levels: 3,
+      bits: (x, y, z) => {
+        const v = vein(x, y)
+        if (v >= 0) return v % 2 === 0 ? 1 : 2
+        const side = [x, y, z].some((c, a) => c === 0 || c === (dims[a] ?? 0) - 1)
+        return side ? 4 : 0
+      },
+    },
+    // the voxels the field covers: all but the veins'
+    domain: { inside: (x, y) => vein(x, y) < 0, levels: 3 },
+    totals: {
+      time: [0],
+      series: { 'ged.amount.blood': [0] },
+      units: { 'ged.amount.blood': 'mM um^3' },
+    },
+  })
+  return store
+}
+
+test('tag_outlines_keep_the_slice_move_and_the_cutaway_turning', async ({ baseURL }) => {
+  // the lobules' four panels with their tags outlined (all of them, as at first): the 2D slices
+  // fitted, then zoomed in two steps, the slice moved; the cutaway seen from above the middle of
+  // its cut face, turned
+  test.setTimeout(900_000)
+  const dir = await mkdtemp(join(tmpdir(), 'voxstrata-perf-lobules-'))
+  try {
+    const started = performance.now()
+    const store = await lobulesStore(dir)
+    console.log(`the lobules' store made in ${((performance.now() - started) / 1000).toFixed(1)} s`)
+    const server: Served = await serve(dirname(store))
+    const { browser, adapter, hardware } = await launchChromium(
+      `${baseURL ?? ''}/e2e/harness/slice.html`,
+    )
+    try {
+      const url = `${server.url}lobules.zarr`
+      const grid = await gridOf(url)
+      const [slice] = scenes(grid, 0)
+      if (!slice) throw new Error('no scene')
+      const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+      const errors: string[] = []
+      page.on('pageerror', (error) => errors.push(String(error)))
+      await open(page, baseURL ?? '', url, slice)
+      await until(page, 'loaded', 120_000)
+      await expect(page.getByRole('list', { name: 'Outlines' }).getByRole('listitem')).toHaveText([
+        'portal wall',
+        'central wall',
+        'field cut',
+      ])
+      const canvas = page.locator('.voxel-view canvas').first()
+      const box = await canvas.boundingBox()
+      if (!box) throw new Error('no canvas')
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      for (let k = 0; k < 2; k++) await page.mouse.wheel(0, -200)
+      await until(page, 'loaded', 120_000)
+      const moved = await moveSlice(page, zAt(grid, 1 / 3))
+      console.log(
+        `slice move with the tags' outlines (2D; ${adapter ?? 'no adapter'}${cardNote()}): first frame ${moved.first.toFixed(1)} ms, full ${moved.full.toFixed(1)} ms`,
+      )
+      if (hardware) {
+        expect
+          .soft(moved.first, 'slice move with the outlines, first frame')
+          .toBeLessThan(SLICE_COARSE_MS)
+        expect.soft(moved.full, 'slice move with the outlines, full').toBeLessThan(SLICE_FULL_MS)
+      }
+      await page.close()
+
+      const middle = ([0, 1, 2] as const).map(
+        (a) => grid.minUm[a] + (grid.dims[a] * grid.voxelUm) / 2,
+      )
+      const turning = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+      turning.on('pageerror', (error) => errors.push(String(error)))
+      await open(turning, baseURL ?? '', url, {
+        name: 'cutaway',
+        query:
+          slice.query.replace('view=2d', 'view=3d&mode=cutaway') +
+          `&cam=${middle.map((v) => v.toFixed(1)).join(',')},-60,50,6000`,
+      })
+      await until(turning, 'loaded', 120_000)
+      await expect(turning.getByRole('list', { name: 'Outlines' })).toBeVisible()
+      const warmup = await turnFrames(turning, 'until loaded')
+      const turned = await turnFrames(turning, 90)
+      console.log(
+        `turning the cutaway with the tags' outlines, 4 panels (${adapter ?? 'no adapter'}${cardNote()}): ${median(turned).toFixed(1)} ms (median of ${String(turned.length)} frames), warm-up p90 ${percentile(warmup, 0.9).toFixed(1)} ms of ${String(warmup.length)}`,
+      )
+      if (hardware) {
+        expect
+          .soft(percentile(warmup, 0.9), 'with the outlines, warm-up')
+          .toBeLessThan(TURN_WARMUP_P90_MS)
+        expect.soft(median(turned), 'turning the cutaway with the outlines').toBeLessThan(TURN_MS)
+      }
+      expect(errors).toEqual([])
+      await turning.close()
+    } finally {
+      await browser.close()
+      await server.close()
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('flow_lines_from_256_seeds_take_under_200_ms', async ({ baseURL }) => {
   // the harness's uniform channel (e2e/harness/voxel-flow.ts), 16 x 16 seeds on a plane, 256
   // steps each (half each way): from the trace's start to its lines read back
@@ -781,7 +1295,7 @@ test('flow_lines_from_256_seeds_take_under_200_ms', async ({ baseURL }) => {
     }
     const best = Math.min(...times)
     console.log(
-      `flow lines, 256 seeds (${adapter ?? 'no adapter'}): ${times.map((t) => t.toFixed(1)).join(', ')} ms, budget 200 ms`,
+      `flow lines, 256 seeds (${adapter ?? 'no adapter'}${cardNote()}): ${times.map((t) => t.toFixed(1)).join(', ')} ms, budget 200 ms`,
     )
     if (hardware) expect(best).toBeLessThan(200)
   } finally {
@@ -823,7 +1337,7 @@ for (const [name, store] of [
         const plan = await page.evaluate(() => window.voxelEngine?.playback())
         const rate = await page.evaluate(() => window.voxelEngine?.stats()?.brickRate)
         console.log(
-          `playback (${name}, ${scene.name}; ${adapter ?? 'no adapter'}): warm-up ${String(warm.steps.length)} steps (${intervals(
+          `playback (${name}, ${scene.name}; ${adapter ?? 'no adapter'}${cardNote()}): warm-up ${String(warm.steps.length)} steps (${intervals(
             warm.steps,
           )
             .map((ms) => ms.toFixed(0))
@@ -911,14 +1425,27 @@ test('playback_of_118_000_tubes_steps_within_a_frame', async ({ baseURL }) => {
       { timeout: 120_000 },
     )
     await until(page, 'loaded', 120_000)
+    // the page's long tasks while it plays: the lumen values of each time read and decoded in the
+    // decoding workers, not on the page's thread (there 180 to 230 ms a time)
+    await page.evaluate(() => {
+      const w = window as unknown as { longTasks: number[] }
+      w.longTasks = []
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) w.longTasks.push(entry.duration)
+      }).observe({ type: 'longtask' })
+    })
     await page.getByRole('button', { name: 'Play' }).click()
     await watchSteps(page, PLAY_WARMUP_STEPS, 120_000, true)
     const played = await watchSteps(page, PLAY_STEPS + 1, 120_000)
     const most = Math.max(...played.frames)
+    const longest = await page.evaluate(() =>
+      Math.max(0, ...(window as unknown as { longTasks: number[] }).longTasks),
+    )
     console.log(
-      `118 000 tubes at ${String(PLAY_SPEED)}/s (${adapter ?? 'no adapter'}): the longest frame ${most.toFixed(1)} ms of ${String(played.frames.length)}, ${String(await page.evaluate(() => window.voxelEngine?.stats()?.tubes))} tubes`,
+      `118 000 tubes at ${String(PLAY_SPEED)}/s (${adapter ?? 'no adapter'}${cardNote()}): the longest frame ${most.toFixed(1)} ms of ${String(played.frames.length)}, the longest task ${longest.toFixed(0)} ms, ${String(await page.evaluate(() => window.voxelEngine?.stats()?.tubes))} tubes`,
     )
     if (hardware) expect(most, 'the longest frame while playing').toBeLessThan(TUBES_STEP_MS)
+    if (hardware) expect(longest, 'the longest task while playing').toBeLessThan(TUBES_STEP_MS)
     expect(errors).toEqual([])
   } finally {
     await browser.close()
@@ -960,7 +1487,7 @@ test('an_idle_iso_panel_on_its_default_values_keeps_the_frame', async ({ baseURL
     })
     const p90 = percentile(frames, 0.9)
     console.log(
-      `idle iso panels (${adapter ?? 'no adapter'}): frames p50 ${percentile(frames, 0.5).toFixed(1)} ms, p90 ${p90.toFixed(1)} ms of ${String(frames.length)}`,
+      `idle iso panels (${adapter ?? 'no adapter'}${cardNote()}): frames p50 ${percentile(frames, 0.5).toFixed(1)} ms, p90 ${p90.toFixed(1)} ms of ${String(frames.length)}`,
     )
     if (hardware) expect(p90, 'the frames of idle iso panels').toBeLessThan(IDLE_FRAME_MS)
   } finally {

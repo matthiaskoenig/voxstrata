@@ -667,7 +667,7 @@ test.describe('the shell on the tiny 3D lobule of voxstrata run', () => {
 
   test('the hexagonal lobule fills the panel in the 3D view', async ({ page }) => {
     // the default view fits the kept part's geometry, not its box: the hexagon, inscribed in its
-    // box, fills at least 80 % of the panel's axis it limits, at both widths
+    // box, fills at least 75 % of the panel's axis it limits (within its margin), at both widths
     const mid = Math.round(((bounds.min[2] + bounds.max[2]) / 2) * 10) / 10
     for (const [width, height] of [
       [1280, 800],
@@ -676,7 +676,7 @@ test.describe('the shell on the tiny 3D lobule of voxstrata run', () => {
       await page.setViewportSize({ width, height })
       await open3d(page, url, '', scene3d(`z:${String(mid)}`))
       const [w, h] = spans(await shot3d(page))
-      expect(Math.max(w, h), `the lobule at ${String(width)} px`).toBeGreaterThanOrEqual(0.8)
+      expect(Math.max(w, h), `the lobule at ${String(width)} px`).toBeGreaterThanOrEqual(0.75)
     }
   })
 
@@ -1146,7 +1146,8 @@ test.describe('the 3D view', () => {
   test('thin slab fills the panel', async ({ page }) => {
     // Review Focus 1: a slab 75 um high and 600 um wide, and a block of the tree's shape (5:1),
     // at their real aspect; the default view fits the part the clip keeps (the lower half) to the
-    // axis of the panel it fills first (wide panels: the height)
+    // axis of the panel it fills first (wide panels: the height), at least 75 % of it (within the
+    // default view's margin)
     const shapes = [
       { name: 'thin', n: 8, nz: 1, slice: 'z:37.5' },
       { name: 'block', n: 10, nz: 2, slice: 'z:60' },
@@ -1170,8 +1171,8 @@ test.describe('the 3D view', () => {
         const limits = extent(0) >= extent(1) ? 0 : 1
         const fill = spans(await shot3d(page))
         const what = `${name} at ${String(width)} px`
-        expect(fill[limits], what).toBeGreaterThanOrEqual(0.8)
-        if (width === 390) expect(fill[0], what).toBeGreaterThanOrEqual(0.8)
+        expect(fill[limits], what).toBeGreaterThanOrEqual(0.75)
+        if (width === 390) expect(fill[0], what).toBeGreaterThanOrEqual(0.75)
       }
     }
     // the clip reaches every z of the slab
@@ -2365,6 +2366,24 @@ test.describe('the iso mode', () => {
       if (!same) await writeDiff(page, testInfo, name, shot, cutaway)
       expect(same, `the picture of the iso mode at ${String(width)} px (${name}-*.png)`).toBe(true)
     }
+  })
+
+  test('the_probe_of_the_iso_mode_asks_for_a_surface_as_a_click_there_does', async ({ page }) => {
+    // beside the surfaces (the canvas's corner, off the mesh) the pointer reads no point: the
+    // probe asks for a surface, in the words a click there answers with
+    await open3d(page, boxUrl, `&cam=${FROM_ABOVE}&clip=off&mode=iso&iso=2,off,off`, '3d:off')
+    await isoDrawn(page, [2])
+    const rect = await page.locator(CANVAS3D).first().boundingBox()
+    if (!rect) throw new Error('no canvas')
+    await page.mouse.move(rect.x + 4, rect.y + 4)
+    await expect(page.locator('.probe-where')).toHaveText('Point at a surface')
+    await page.mouse.click(rect.x + 4, rect.y + 4)
+    await expect(page.locator('.course-status')).toHaveText('Click a surface to pin a point.')
+    await expect(page.locator('.pin-marker')).toHaveCount(0)
+    // the cutaway: the mesh again
+    await modeSelect(page).selectOption('cutaway')
+    await page.mouse.move(rect.x + 5, rect.y + 5)
+    await expect(page.locator('.probe-where')).toHaveText('Point at the mesh')
   })
 
   test('iso colours are their levels', async ({ page }) => {

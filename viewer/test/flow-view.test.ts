@@ -84,6 +84,56 @@ describe('the perfusion in the URL', () => {
     expect(view.plines.value).toBe(false)
   })
 
+  test('the_flow_lines_are_a_switch_of_each_panel_in_panel_order', async () => {
+    const params = reactive<{ flines?: string }>({ flines: ';1;yes' })
+    const keys = ['field:ged', 'field:mri', 'flow:pressure']
+    const reported: [string, string][] = []
+    const notes: Record<string, string> = {}
+    const view = useFlowView(
+      () => params,
+      (name, text) => reported.push([name, text]),
+      (name, note) => (notes[name] = note),
+      () => keys,
+    )
+    expect(keys.map((key) => view.flines.of(key))).toEqual(['0', '1', '0'])
+    // what it does not take: off, said, and the address as shown, every panel's
+    expect(notes.flines).toBe("A panel's flow lines yes is none of 1, 0: off is shown.")
+    expect(reported).toEqual([['flines', '0;1;0']])
+    view.flines.set('field:ged', '1')
+    expect(reported.at(-1)).toEqual(['flines', '1;1;0'])
+    expect(notes.flines).toBe('')
+    view.flines.set('field:mri', '0')
+    expect(reported.at(-1)).toEqual(['flines', '1;0;0'])
+    params.flines = ';;1'
+    await nextTick()
+    expect(keys.map((key) => view.flines.of(key))).toEqual(['0', '0', '1'])
+  })
+
+  test('flow_lines_switched_off_are_written_0_so_a_page_s_own_stay_off', () => {
+    // a page whose element has `flines="1"`: switched off by the user, `0` (a reload would show
+    // the page's flow lines again were it left out), as `plines` and `arrows`
+    const reported: [string, string][] = []
+    const view = useFlowView(
+      () => ({ flines: '1' }),
+      (name, text) => reported.push([name, text]),
+      () => undefined,
+      () => ['field:ged'],
+    )
+    expect(view.flines.of('field:ged')).toBe('1')
+    view.flines.set('field:ged', '0')
+    expect(reported).toEqual([['flines', '0']])
+    // and the address's `0` is taken back as off, nothing said
+    const notes: Record<string, string> = {}
+    const again = useFlowView(
+      () => ({ flines: '0' }),
+      () => undefined,
+      (name, note) => (notes[name] = note),
+      () => ['field:ged'],
+    )
+    expect(again.flines.of('field:ged')).toBe('0')
+    expect(notes.flines).toBe('')
+  })
+
   test('a_value_given_at_first_which_the_view_does_not_take_is_told_and_said', () => {
     const reported: string[] = []
     const notes: Record<string, string> = {}
@@ -98,6 +148,7 @@ describe('the perfusion in the URL', () => {
       plines: 'The pressure lines yes are neither 1 nor 0: they are off.',
       arrows: '',
       aop: "The arrows' opacity 2 is not a share from 0 to 1: they are opaque.",
+      flines: '',
     })
     // the user's choice ends the note of its own parameter
     view.aop.value = 0.5

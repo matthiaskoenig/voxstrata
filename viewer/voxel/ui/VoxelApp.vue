@@ -22,6 +22,7 @@ import { pictureSign, toPicture } from '../../src/slice/plane'
 import type { BrickKey } from '../bricks/key'
 import type { Totals } from '../../src/source/types'
 import { planeAxes } from '../gpu/plane'
+import { ALL_TREES } from '../gpu/vessel-pass'
 import { aheadAt, nextTime, PlaybackClock, timesAhead } from './playback'
 import {
   defaultExtinction,
@@ -254,7 +255,9 @@ function viewOf(panel: PanelState): PanelView {
 function vesselsOf(panel: PanelState): Pick<PanelView, 'vessels'> {
   const style = panel.vessels ?? 'tubes'
   if (panel.view === 'slice' || style === 'none') return {}
-  return { vessels: { style, colour: panel.vesselColour ?? 'lumen' } }
+  return {
+    vessels: { style, colour: panel.vesselColour ?? 'lumen', trees: ALL_TREES, opacity: 1 },
+  }
 }
 
 /** The pressure lines' levels: evenly inside the default range of their image. */
@@ -600,7 +603,7 @@ function drawFrame(e: VoxelEngine): void {
   if (said.some((n, k) => n !== notes.value[k])) notes.value = said
   const s = e.stats()
   const t = s.deviceLost
-    ? `the GPU was lost (${s.deviceLost}): reload, with a smaller ?budget= (MiB) where it repeats`
+    ? `the GPU was lost (${s.deviceLost}): reload, with a smaller budget (MiB) where it repeats`
     : s.failed > 0
       ? `${String(s.failed)} bricks failed to load: ${s.lastFailure}`
       : e.budgetNote
@@ -647,7 +650,7 @@ function play(e: VoxelEngine, c: PlaybackClock, now: number, count: number): voi
   const slower = c.slower()
   const note =
     partial || !fits
-      ? 'the GPU budget holds the next times only in part: open with a larger ?budget= (MiB)'
+      ? 'the GPU budget holds the next times only in part: open with a larger budget (MiB)'
       : slower !== undefined
         ? `the store cannot keep ${formatNumber(c.speed)}/s: playing at ${formatNumber(Number(slower.toPrecision(2)))}/s`
         : c.waiting(now)

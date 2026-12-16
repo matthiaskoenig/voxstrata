@@ -392,6 +392,9 @@ fn an_mri_voxel_is_the_mean_of_its_fine_voxels() {
         times: vec![0.0],
         fields: vec!["mri".into(), "ct".into()],
         properties: Vec::new(),
+        tags: Vec::new(),
+        tag_kinds: Vec::new(),
+        domain: false,
         mri_level: Some(2),
         provenance: None,
     };

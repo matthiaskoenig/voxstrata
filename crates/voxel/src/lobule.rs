@@ -30,6 +30,12 @@
 //!   pressure and the concentration drop from `v`'s centre to the wall, through `v`'s tissue.
 //! - **Zonation.** Each voxel's zonation is the lobules' relative position at its centre (0 on
 //!   the portal walls, 1 on the central walls), as the finite elements sample the zonation map.
+//! - **Outer cut.** A free voxel (some tissue, held by no vein) lies on the outer cut, where the
+//!   tissue of the lobules is cut off (the scene's `outer_tag`), when one of its faces borders
+//!   the outside of the lobules: a voxel of no tissue held by no vein (past the outer border), or
+//!   no voxel (the grid's side).
+//!   In 2D only the faces along x and y count, the geometry being the same at every `z`; in 3D
+//!   the slab's bottom and top count too, as the finite elements tag them `outer_tag`.
 //!
 //! Every vein must hold a voxel beside the tissue, or its wall would hold no voxel and no blood
 //! would cross it: a voxel edge too coarse for a vein's radius, or a portal vein at a corner of
@@ -80,6 +86,17 @@ pub struct LobuleVoxels {
     /// The relative position between the walls at each voxel's centre, 0 on the portal walls and
     /// 1 on the central walls ([`lobules::Lobules::position`]).
     pub zonation: Vec<f32>,
+    /// Whether each voxel lies on the outer cut (see the module): a free voxel with a face
+    /// beside the grid's side or beside a voxel of no tissue held by no vein.
+    pub outer_cut: Vec<bool>,
+    /// The share of each voxel a vein's lumen fills within the lobules: of its [`SAMPLES`]
+    /// samples those in a vein (the signed distance to its wall below 0), within the outer
+    /// border (its signed distance above 0, [`lobules::Lobules::border_distance`]) and, in 3D, at
+    /// or below `H`. None past the border (a corner's vein reaching past it lies outside the
+    /// lobules) nor above `H`: a voxel of the partial top layer counts its part below `H`, so
+    /// that a vein's top voxel there whose centre lies above `H` (held all the same, its centre's
+    /// `z` taken within the slab) is a lumen too.
+    pub lumen: Vec<f32>,
 }
 
 /// The geometry of the lobules of a scene of either dimension.
@@ -111,6 +128,22 @@ impl Geometry {
             Geometry::Flat(_) => p,
             Geometry::Slab { height, .. } => [p[0], p[1], p[2].clamp(0.0, *height)],
         }
+    }
+
+    /// The signed distance from `p` to the lobules' outer border ([`Lobules::border_distance`]),
+    /// positive within it; 1-Lipschitz.
+    fn border(&self, p: [f64; 3]) -> f64 {
+        match self {
+            Geometry::Flat(lobules) => lobules.border_distance([p[0], p[1]]),
+            Geometry::Slab { lobules, .. } => lobules.border_distance(p),
+        }
+    }
+
+    /// Whether `p` lies in a vein's lumen within the lobules: in a vein (its wall's signed
+    /// distance below 0), within the outer border ([`Geometry::border`] above 0) and, in 3D, at
+    /// or below `H`.
+    fn in_lumen(&self, p: [f64; 3]) -> bool {
+        p[2] <= self.top() && self.border(p) > 0.0 && self.vessel(p).0 < 0.0
     }
 
     /// The signed distance from `p` to the nearest vessel wall and that vessel
@@ -264,14 +297,16 @@ impl LobuleVoxels {
         let mut tissue = vec![0u8; n];
         let mut held_tag = vec![0u8; n];
         let mut zonation = vec![0f32; n];
+        let mut lumen = vec![0f32; n];
         (
             tissue.par_chunks_mut(layer),
             held_tag.par_chunks_mut(layer),
             zonation.par_chunks_mut(layer),
+            lumen.par_chunks_mut(layer),
         )
             .into_par_iter()
             .enumerate()
-            .for_each(|(k, (tissue, held, zonation))| {
+            .for_each(|(k, (tissue, held, zonation, lumen))| {
                 for m in 0..layer {
                     let ijk = grid.ijk(m + layer * k);
                     let centre = grid.centre_um(ijk);
@@ -279,6 +314,7 @@ impl LobuleVoxels {
                     let (d, vessel) = geometry.vessel(centre);
                     held[m] = tag_of(d, vessel);
                     zonation[m] = geometry.position(centre) as f32;
+                    lumen[m] = f32::from(lumen_samples(&geometry, &grid, ijk)) / SAMPLES as f32;
                 }
             });
         let fractions = Fractions::from_tissue_samples(&tissue);
@@ -301,14 +337,42 @@ impl LobuleVoxels {
                 spec.centre.radius_um
             ))));
         }
+        let outer_cut = outer_cut(&grid, &fractions, &held_tag, dimension);
         Ok(LobuleVoxels {
             grid,
             fractions,
             held_tag,
             wall_faces,
             zonation,
+            outer_cut,
+            lumen,
         })
     }
+}
+
+/// Whether each voxel of `grid` lies on the outer cut: a free voxel (some tissue of `fractions`,
+/// not held by `held_tag`) with a face beside the grid's side or beside a voxel of no tissue
+/// that no vein holds; the faces along z only in 3D (`dimension` 3). On the threads of the
+/// rayon pool it is called in.
+fn outer_cut(grid: &Grid, fractions: &Fractions, held_tag: &[u8], dimension: u8) -> Vec<bool> {
+    let dims = grid.dims;
+    let axes = if dimension == 3 { 3 } else { 2 };
+    let stride = [1, dims[0], dims[0] * dims[1]];
+    let outside = |v: usize| held_tag[v] == 0 && fractions.tissue(v) == 0.0;
+    (0..grid.len())
+        .into_par_iter()
+        .map(|v| {
+            if held_tag[v] != 0 || fractions.tissue(v) == 0.0 {
+                return false;
+            }
+            let ijk = grid.ijk(v);
+            (0..axes).any(|a| {
+                let below = ijk[a] == 0 || outside(v - stride[a]);
+                let above = ijk[a] + 1 == dims[a] || outside(v + stride[a]);
+                below || above
+            })
+        })
+        .collect()
 }
 
 /// The wall faces of the free voxels of `grid` (some tissue of `fractions`, not held by
@@ -448,6 +512,63 @@ fn tissue_samples(geometry: &Geometry, grid: &Grid, ijk: [usize; 3]) -> u8 {
     (per_height * heights) as u8
 }
 
+/// The samples of the voxel `ijk` of `grid` in a vein's lumen within the lobules of `geometry`
+/// ([`Geometry::in_lumen`]), at most [`SAMPLES`]: the stratified samples of [`tissue_samples`],
+/// with its shortcuts. None where the voxel's centre lies farther from every vein, or farther
+/// beyond the border, than its samples reach; every sample of a height within the slab where it
+/// lies deeper in a vein and within the border than that (the vessel's and the border's signed
+/// distances are 1-Lipschitz, the vessel's taken with `z` within the slab); and in 2D the samples
+/// of one height, the same at every height.
+fn lumen_samples(geometry: &Geometry, grid: &Grid, ijk: [usize; 3]) -> u8 {
+    let h = grid.voxel_um;
+    let n = SAMPLES_PER_AXIS;
+    let at = |axis: usize, s: usize| {
+        grid.min_um[axis] + (ijk[axis] as f64 + (s as f64 + 0.5) / n as f64) * h
+    };
+    // The samples' heights at or below the slab's height, the same for every sample of a height.
+    let top = geometry.top();
+    let heights = (0..n).filter(|&c| at(2, c) <= top).count();
+    if heights == 0 {
+        return 0;
+    }
+    let reach = (REACH_OVER_VOXEL + MARGIN_OVER_VOXEL) * h;
+    let centre = grid.centre_um(ijk);
+    let (vessel, border) = (geometry.vessel(centre).0, geometry.border(centre));
+    let per_height = if vessel > reach || border < -reach {
+        0
+    } else if vessel < -reach && border > reach {
+        n * n
+    } else if let Geometry::Flat(_) = geometry {
+        let z = at(2, 0);
+        (0..n)
+            .flat_map(|b| (0..n).map(move |a| (a, b)))
+            .filter(|&(a, b)| geometry.in_lumen([at(0, a), at(1, b), z]))
+            .count()
+    } else {
+        return all_lumen_samples(geometry, grid, ijk);
+    };
+    (per_height * heights) as u8
+}
+
+/// The samples of the voxel `ijk` of `grid` in a vein's lumen within the lobules of `geometry`,
+/// each of its [`SAMPLES`] tested, no shortcut taken.
+fn all_lumen_samples(geometry: &Geometry, grid: &Grid, ijk: [usize; 3]) -> u8 {
+    let n = SAMPLES_PER_AXIS;
+    let at = |axis: usize, s: usize| {
+        grid.min_um[axis] + (ijk[axis] as f64 + (s as f64 + 0.5) / n as f64) * grid.voxel_um
+    };
+    let mut inside = 0;
+    for c in 0..n {
+        for b in 0..n {
+            for a in 0..n {
+                inside += usize::from(geometry.in_lumen([at(0, a), at(1, b), at(2, c)]));
+            }
+        }
+    }
+    debug_assert!(inside <= SAMPLES);
+    inside as u8
+}
+
 /// The `theta` of the wall face from the free voxel's centre `from` to the held voxel's centre
 /// `to` (see the module): the signed distance to the vessel walls, at least 0 at `from` and below
 /// 0 at `to`, bisected along the segment to [`BISECTION_TOLERANCE`] of its length, the voxel
@@ -473,6 +594,46 @@ mod tests {
     use contracts::{MeshSource, Scene};
 
     use super::*;
+
+    /// The scene `path` of `testdata/studies/`'s lobules.
+    fn scene(path: &str) -> LobuleSpec {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/studies")
+            .join(path);
+        let MeshSource::Lobules(spec) = Scene::load(path).unwrap().mesh else {
+            panic!("no lobules scene");
+        };
+        spec
+    }
+
+    #[test]
+    fn a_voxel_s_lumen_samples_are_the_same_with_and_without_the_shortcuts() {
+        // Every voxel of the 2D lobule at 5 um and of slabs of 75 um (its top layer half) and
+        // 72 um (a quarter) at 10 um: the shortcuts of `lumen_samples` (none far from the veins
+        // or beyond the border, all deep in a vein within it, one height in 2D) count what each
+        // sample tested counts, and each shortcut is taken somewhere.
+        let slab = scene("lobules3d/slab_h75.scene.json");
+        let mut low = slab.clone();
+        low.axial.as_mut().unwrap().height_um = 72.0;
+        for (spec, dimension, h) in [(flat(), 2, 5.0), (slab, 3, 10.0), (low, 3, 10.0)] {
+            let (geometry, grid) = geometry_and_grid(&spec, dimension, h).unwrap();
+            let reach = (REACH_OVER_VOXEL + MARGIN_OVER_VOXEL) * h;
+            let (mut none, mut all) = (0, 0);
+            for v in 0..grid.len() {
+                let ijk = grid.ijk(v);
+                let samples = lumen_samples(&geometry, &grid, ijk);
+                assert_eq!(samples, all_lumen_samples(&geometry, &grid, ijk), "{ijk:?}");
+                let c = grid.centre_um(ijk);
+                let (vessel, border) = (geometry.vessel(c).0, geometry.border(c));
+                none += usize::from(vessel > reach || border < -reach);
+                all += usize::from(vessel < -reach && border > reach);
+            }
+            assert!(
+                none > 0 && all > 0,
+                "dimension {dimension}: {none} none, {all} all"
+            );
+        }
+    }
 
     /// The 2D lobule of rings 0 (`testdata/studies/lobules/scene.json`).
     fn flat() -> LobuleSpec {

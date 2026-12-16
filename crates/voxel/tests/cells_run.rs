@@ -339,7 +339,8 @@ fn the_cells_leave_the_other_fields_alone() {
     };
     assert_eq!(steps_of(&with), steps_of(&without));
     assert_eq!(with.transport[1].residual, without.transport[1].residual);
-    let mut names = vec!["amount.blood", "amount.lumen", "continuity", "residual"]
+    // beads: no lumen in the transport, no amount in it
+    let mut names = vec!["amount.blood", "continuity", "residual"]
         .into_iter()
         .map(String::from)
         .collect::<Vec<_>>();
@@ -762,15 +763,16 @@ fn a_field_linked_in_no_law_balances_with_the_cells_exchange() {
         values
     };
     let (inflow, outflow) = (sum("inflow"), sum("outflow"));
-    let (blood, lumen) = (
-        total(&out, "ged.amount.blood"),
-        total(&out, "ged.amount.lumen"),
+    // beads: the amount in the blood alone, no lumen in the transport
+    assert!(
+        !store.join("ged.amount.lumen").exists(),
+        "beads carry no lumen"
     );
+    let blood = total(&out, "ged.amount.blood");
     let continuity = total(&out, "ged.continuity");
     let last = gave.len() - 1;
-    let start = blood[0] + lumen[0];
-    let without = (blood[last] + lumen[last] - start - inflow[last] + outflow[last]
-        - continuity[last])
+    let start = blood[0];
+    let without = (blood[last] - start - inflow[last] + outflow[last] - continuity[last])
         / (start + inflow[last]);
     eprintln!(
         "the worst residual {worst:.3e}; the cells gave {:.6e} of an inflow of {:.6e} mM um^3; \
@@ -974,6 +976,98 @@ fn avascular_bath_is_half_a_cell_from_each_exterior_centre() {
     run(&path, &out, &RunOptions::new(DeviceChoice::Cpu, Some(1))).unwrap();
     // Six faces with D dt / h^2 = 1 and distance h/2. Backward Euler gives 12/(1+12).
     assert_eq!(images(&out)[0].1, vec![0.0, 12.0 / 13.0]);
+}
+
+#[test]
+fn an_avascular_box_has_every_voxel_in_its_domain_and_no_tags() {
+    // A box of tissue without vessels holds no voxel: its field covers every voxel, where a
+    // viewer draws the boundary of the field, and it has no tags.
+    let scratch = avascular_dir("avascular-domain");
+    let dir = scratch.path();
+    let mut study = avascular_study(dir);
+    study["cells"] = Value::Null;
+    study["voxel"] = Value::Null;
+    study["time"] = json!({"dt":1,"end":1,"outputs":[0,1]});
+    let path = dir.join("study.json");
+    std::fs::write(&path, study.to_string()).unwrap();
+    let out = dir.join("run");
+    run(&path, &out, &RunOptions::new(DeviceChoice::Cpu, Some(1))).unwrap();
+    let store = out.join(RESULT_STORE);
+    let root: Value =
+        serde_json::from_slice(&std::fs::read(store.join("zarr.json")).unwrap()).unwrap();
+    let meta = &root["attributes"]["voxstrata"];
+    assert_eq!(meta["domain"], true);
+    assert!(
+        meta.get("tags").is_none() && meta.get("tag_kinds").is_none(),
+        "{meta}"
+    );
+    let parsed: contracts::VoxelResultMeta = serde_json::from_value(meta.clone()).unwrap();
+    parsed.check().unwrap();
+    assert!(!store.join("tags").exists());
+    let storage = Arc::new(FilesystemStore::new(&store).unwrap());
+    let domain = Array::open(storage, "/domain/0").unwrap();
+    let inside: Vec<u8> = domain.retrieve_array_subset(&domain.subset_all()).unwrap();
+    assert_eq!(inside, vec![1; 27]);
+}
+
+#[test]
+fn an_avascular_box_s_totals_name_its_extracellular_fluid_and_have_no_lumen() {
+    // A box of tissue has no vessels: its field's totals keep the key of the blood phase but
+    // name and describe the extracellular fluid it is, and it has no amount in a lumen, which
+    // would read 0 throughout; with a region, nor have the region's curves.
+    let scratch = avascular_dir("avascular-totals");
+    let dir = scratch.path();
+    let mut study = avascular_study(dir);
+    study["cells"] = Value::Null;
+    study["voxel"] =
+        json!({"regions": [{"id": "core", "min_um": [-3, 0, 6], "max_um": [3, 6, 12]}]});
+    study["time"] = json!({"dt":1,"end":1,"outputs":[0,1]});
+    let path = dir.join("study.json");
+    std::fs::write(&path, study.to_string()).unwrap();
+    let out = dir.join("run");
+    run(&path, &out, &RunOptions::new(DeviceChoice::Cpu, Some(1))).unwrap();
+    let store = out.join(RESULT_STORE);
+    let attributes = |name: &str| -> Value {
+        let path = store.join("totals").join(name).join("zarr.json");
+        serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap()["attributes"]
+            .clone()
+    };
+    let group: Value =
+        serde_json::from_slice(&std::fs::read(store.join("totals/zarr.json")).unwrap()).unwrap();
+    let names: Vec<&str> = (group["attributes"]["names"].as_array().unwrap().iter())
+        .map(|n| n.as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"ged.amount.blood"), "{names:?}");
+    assert!(names.contains(&"region.core.ged.mean.blood"), "{names:?}");
+    assert!(!names.iter().any(|n| n.contains("lumen")), "{names:?}");
+    let amount = attributes("ged.amount.blood");
+    assert_eq!(amount["long_name"], "ged in the extracellular fluid");
+    assert_eq!(
+        amount["description"],
+        "the amount of ged in the extracellular fluid"
+    );
+    let residual = attributes("ged.residual");
+    assert_eq!(residual["long_name"], "ged balance residual");
+    let words = residual["description"].as_str().unwrap();
+    assert!(
+        words.ends_with("the amount is that in the extracellular fluid"),
+        "{words}"
+    );
+    assert_eq!(
+        attributes("region.core.ged.mean.blood")["long_name"],
+        "ged mean in the extracellular fluid (core)"
+    );
+    assert_eq!(
+        attributes("ged.inflow.bath")["long_name"],
+        "ged in through bath"
+    );
+    for name in &names {
+        let text = attributes(name).to_string();
+        assert!(
+            !text.contains("blood") && !text.contains("lumen"),
+            "{name}: {text}"
+        );
+    }
 }
 
 #[test]

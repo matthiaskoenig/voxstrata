@@ -307,6 +307,16 @@ plan finds a link's \(\vartheta\).
 **Zonation.** A voxel's zonation is the lobules' relative position at its centre, 0 on the portal
 walls and 1 on the central walls, as the finite elements sample the zonation map.
 
+**Outer cut.** Where the tissue of the lobules is cut off, the finite elements tag the boundary
+`outer_tag`: the lobules' outer border and, in 3D, the slab's bottom and top. A free voxel (some
+tissue, held by no vein) lies on the outer cut where one of its faces borders a voxel of no
+tissue held by no vein (past the outer border) or the grid's side, along x and y in 2D (the
+geometry is the same at every \(z\)) and along every axis in 3D. The store tags these voxels
+`outer_tag` beside the veins' tags ([Result store](store.md#tags)): the portal walls bit 0, the
+central walls bit 1 and the outer cut bit 2 of the image `tags/`. A run writes at most 8 tags, the
+bits of a byte, and refuses more; the store would hold 16. The run's physics does not read
+them.
+
 **Veins too thin for the grid.** Every vein must hold a voxel beside the tissue, or its wall would
 hold no voxel and no blood would cross it there. A voxel edge too coarse for a vein (the portal
 radius of 25 um at 60 um voxels) or a portal vein at a corner of the outer border cut to a sliver

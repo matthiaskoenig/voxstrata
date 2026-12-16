@@ -3,8 +3,9 @@
 //!
 //! Its root attributes are `{"voxstrata": <VoxelResultMeta>}`. `docs/contracts.md` has the layout
 //! of the store: the images `fields/<name>` (`t, z, y, x`) and `properties/<name>` (`z, y, x`),
-//! each a pyramid of float32 levels in shards of 4 x 4 x 4 chunks of 64^3 voxels, the vessel pieces
-//! `vessels/*` and the time courses `totals/*`.
+//! each a pyramid of float32 levels in shards of 4 x 4 x 4 chunks of 64^3 voxels, the image
+//! `tags/` (`z, y, x`, a bit per tag of [`VoxelResultMeta::tags`] in uint8 or uint16), the vessel
+//! pieces `vessels/*` and the time courses `totals/*`.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -15,6 +16,10 @@ use crate::{ContractError, DeviceChoice, PRE_VOXSTRATA_REFUSED, Precision, Voxel
 
 /// The contract of the store, the value of [`VoxelResultMeta::contract`].
 pub const RESULT_VOXEL_CONTRACT: &str = "result/5";
+
+/// The most tags of a store's image `tags/` ([`VoxelResultMeta::tags`]): a bit each in its
+/// `uint16` voxels.
+pub const MAX_TAGS: usize = 16;
 
 /// The contract before the rename to voxstrata, refused with [`PRE_VOXSTRATA_REFUSED`].
 const RESULT_VOXEL_CONTRACT_3: &str = "result/3"; // voxstrata-rename: keep
@@ -52,6 +57,23 @@ pub struct VoxelResultMeta {
     pub fields: Vec<String>,
     /// The names of the images `properties/<name>`, fixed over the run, in order.
     pub properties: Vec<String>,
+    /// The names of the tags of the image `tags/`, at most 16 ([`MAX_TAGS`]): bit `k` of a
+    /// voxel's value is the tag `tags[k]`. Empty (absent from the JSON) for a store without the
+    /// image.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = MAX_TAGS), extend("uniqueItems" = true))]
+    pub tags: Vec<String>,
+    /// The kind of each tag of [`Self::tags`], in its order: the voxels on the inside or the
+    /// outside of a boundary of the field, or a region of voxels ([`TagKind`]). Empty (absent
+    /// from the JSON) for a store without tags.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = MAX_TAGS))]
+    pub tag_kinds: Vec<TagKind>,
+    /// Whether the store has its domain, the image `domain/` of the voxels the field covers
+    /// (where it holds a value), a viewer's boundary of the field ([`TagKind::is_boundary`]). Every
+    /// run of the engine writes it; false (absent from the JSON) for a store without it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub domain: bool,
     /// The level of the image `fields/mri` that is the MRI volume (its voxel `2^m` voxels of the
     /// grid on a side), one of the grid's levels ([`crate::level_dims`]); `None` (`null`) without
     /// the image.
@@ -68,7 +90,9 @@ impl VoxelResultMeta {
     /// names of the fields and of the properties each unique among them, none empty and none
     /// holding `/` (a name is a node of the store), no field named as an array of the vessel
     /// pieces (`start`, `end`, `radius`, `tree`, `flow`), beside which `vessels/<field>` holds
-    /// its lumen concentrations, an `mri_level` exactly beside the image `mri`, at most the
+    /// its lumen concentrations, the names of the tags alike and at most [`MAX_TAGS`] of them,
+    /// a kind each (`tag_kinds`), a boundary tag only beside the domain (`domain`),
+    /// an `mri_level` exactly beside the image `mri`, at most the
     /// coarsest level of the grid, and in a record (`provenance`) input files named by file names
     /// ([`is_file_name`]), each with a SHA-256 of 64 lowercase hex digits and, where it is
     /// stored, the path of its copy, `inputs/<name>`, `<name>` as [`is_input_name`] says.
@@ -116,7 +140,11 @@ impl VoxelResultMeta {
                 w[1], w[0]
             )));
         }
-        for (what, names) in [("fields", &self.fields), ("properties", &self.properties)] {
+        for (what, names) in [
+            ("fields", &self.fields),
+            ("properties", &self.properties),
+            ("tags", &self.tags),
+        ] {
             let mut seen = HashSet::new();
             for name in names {
                 if name.is_empty() || name.contains('/') {
@@ -129,6 +157,26 @@ impl VoxelResultMeta {
                     return Err(invalid(format!("{what}: '{name}' is named twice")));
                 }
             }
+        }
+        if self.tags.len() > MAX_TAGS {
+            return Err(invalid(format!(
+                "tags: {} tags, at most {MAX_TAGS} (a bit each of the image tags/)",
+                self.tags.len()
+            )));
+        }
+        if self.tag_kinds.len() != self.tags.len() {
+            return Err(invalid(format!(
+                "tag_kinds: {} kinds for {} tags, a kind each in the order of tags",
+                self.tag_kinds.len(),
+                self.tags.len()
+            )));
+        }
+        if !self.domain && self.tag_kinds.iter().any(|k| k.is_boundary()) {
+            return Err(invalid(
+                "tag_kinds: a boundary tag without the store's domain (domain true, the image \
+                 domain/), where the field ends and the boundary is drawn"
+                    .into(),
+            ));
         }
         // A field's lumen concentrations are `vessels/<field>`, beside the pieces' arrays.
         if let Some(name) = (self.fields.iter()).find(|f| VESSEL_ARRAYS.contains(&f.as_str())) {
@@ -480,6 +528,33 @@ pub struct DeviceRecord {
     pub uuid: Option<String>,
 }
 
+/// What the voxels of a tag of the image `tags/` are, which says how a viewer outlines it. A
+/// boundary of the field lies where the field ends, between a voxel of the domain (`domain/`) and
+/// one outside it, as the finite elements tag its facets; its tag's voxels lie on one side of it,
+/// which its kind names, so that a viewer takes the tag from that side alone (a coarse voxel
+/// holding both a vein and the outer cut's layer is inside the domain: the vein's wall is not
+/// drawn from it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TagKind {
+    /// The voxels inside the domain along a boundary of the field, as a lobule's outer cut (the
+    /// layer of tissue on the cut) is.
+    BoundaryInside,
+    /// The voxels outside the domain along a boundary of the field, as a lobule's walls (the
+    /// voxels of its veins) are.
+    BoundaryOutside,
+    /// A region of voxels, as a bead is: its border is the border of its set.
+    Region,
+}
+
+impl TagKind {
+    /// Whether the tag marks a boundary of the field (on either side), outlined where the
+    /// domain ends.
+    pub fn is_boundary(self) -> bool {
+        matches!(self, Self::BoundaryInside | Self::BoundaryOutside)
+    }
+}
+
 /// What an image of the store shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -492,6 +567,12 @@ pub enum ImageKind {
     Observation,
     /// A property of the tissue, fixed over the run.
     Property,
+    /// The tags of the voxels, fixed over the run: the image `tags/`, a bit per tag of the
+    /// root's `tags` in each voxel.
+    Tags,
+    /// The domain of the run's field, fixed over the run: the image `domain/`, 1 in a voxel the
+    /// field covers and 0 elsewhere.
+    Domain,
 }
 
 /// The description of one image of the store.
@@ -576,6 +657,9 @@ mod tests {
             fields: vec!["ged".into()],
             properties: vec!["pressure".into(), "tissue_fraction".into()],
             provenance: None,
+            tags: Vec::new(),
+            tag_kinds: Vec::new(),
+            domain: false,
             mri_level: None,
         }
     }

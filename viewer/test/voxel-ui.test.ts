@@ -6,15 +6,24 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import FileSystemStore from '@zarrita/storage/fs'
 import { describe, expect, test, vi } from 'vitest'
-import { nextTick, ref } from 'vue'
+import { nextTick, ref, type Ref } from 'vue'
 import { fixtureVoxel, type VoxelFixture } from '../scripts/fixture-voxel'
 import { serve } from '../scripts/serve'
 import { openVoxelSource } from '../src/source/voxel'
 import type { Pin, Point } from '../src/ui/pins'
 import type { PanelModel } from '../src/ui/types'
 import { createVoxelPanel } from '../src/ui/voxel-panel'
+import { COURSE_MS } from '../src/ui/panel'
+import { throttleGroup } from '../src/ui/throttle'
 import { workers, type Held, type Read } from './decode-workers'
-import { DEFAULT_BUDGET, HELD_IN_PART, panelSentences, parseBudget } from '../src/ui/voxel-shell'
+import {
+  DEFAULT_BUDGET,
+  HELD_IN_PART,
+  NOT_WRITTEN,
+  drawnFrom,
+  panelSentences,
+  parseBudget,
+} from '../src/ui/voxel-shell'
 import {
   provenanceOf,
   type DeviceRecord,
@@ -602,6 +611,29 @@ describe('the budget of the atlas', () => {
     ])
   })
 
+  test('a_panel_whose_image_is_not_written_at_the_time_shown_says_so', () => {
+    expect(NOT_WRITTEN).toBe('Not written at this time.')
+    expect(panelSentences(0, [], false, false)).toEqual([NOT_WRITTEN])
+    expect(panelSentences(2, [], false, false)).toEqual([NOT_WRITTEN, HELD_IN_PART])
+    expect(panelSentences(0, [], true, false)).toEqual([NOT_WRITTEN])
+    expect(panelSentences(0, [], false, true)).toEqual([])
+  })
+
+  test('a_panel_held_in_part_says_the_level_it_is_drawn_from', () => {
+    expect(drawnFrom(1)).toBe(
+      'Drawn from level 1 where the budget holds it, from coarser levels elsewhere.',
+    )
+    expect(panelSentences(46, [], false, true, 1)).toEqual([HELD_IN_PART, drawnFrom(1)])
+    expect(panelSentences(46, [], false, false, 0)).toEqual([
+      NOT_WRITTEN,
+      HELD_IN_PART,
+      drawnFrom(0),
+    ])
+    // whole, or playing (playback's note says it): no level said
+    expect(panelSentences(0, [], false, true, 1)).toEqual([])
+    expect(panelSentences(46, [], true, true, 1)).toEqual([])
+  })
+
   test('a_budget_which_is_no_number_of_mib_above_0_is_said_and_the_default_used', () => {
     expect(DEFAULT_BUDGET).toBe(256)
     expect(parseBudget(undefined)).toEqual({ value: 256, note: '' })
@@ -641,6 +673,8 @@ describe('the panel of a voxel store', () => {
         probe: ref(),
         pins: ref([]),
         courseKeys: () => [],
+        pictured: ref(true),
+        courseTicks: throttleGroup(COURSE_MS),
       })
       expect(panel.rangeMode).toBe('all')
       expect(panel.log).toBe(false)
@@ -686,6 +720,8 @@ describe('the panel of a voxel store', () => {
         probe: ref(),
         pins: ref([{ n: 1, um: [125, 35, 45] }]),
         courseKeys: () => ['field:ged'],
+        pictured: ref(true),
+        courseTicks: throttleGroup(COURSE_MS),
       })
       const line = () => panel.courses['1@125,35,45']?.map((p) => p.value)
       // voxel (12, 3, 4) of level 0
@@ -734,7 +770,13 @@ describe('the time courses of a voxel panel', () => {
       held,
       failing,
       before,
-    }: { held?: Held; failing?: RegExp; before?: (path: string) => Promise<void> } = {},
+      pictured = ref(true),
+    }: {
+      held?: Held
+      failing?: RegExp
+      before?: (path: string) => Promise<void>
+      pictured?: Ref<boolean>
+    } = {},
   ) {
     const dir = await mkdtemp(join(tmpdir(), 'voxstrata-voxel-courses-'))
     const server = await serve(dir, {
@@ -763,6 +805,8 @@ describe('the time courses of a voxel panel', () => {
       probe: ref(),
       pins: pinned,
       courseKeys: () => ['field:ged'],
+      pictured,
+      courseTicks: throttleGroup(COURSE_MS),
     })
     const close = async (): Promise<void> => {
       panel.dispose()
@@ -806,6 +850,27 @@ describe('the time courses of a voxel panel', () => {
       // the first's line not made anew while the second's grew: its plot and words stay
       expect(panel.courses['1@125,35,45']).toBe(first)
       expect(panel.courseLevel).toBe(0)
+    } finally {
+      await close()
+    }
+  })
+
+  test('the_courses_wait_for_the_first_picture', async () => {
+    // as the totals do: the panels' first bricks come first, the courses' reads after them; the
+    // course says it loads meanwhile
+    const pictured = ref(false)
+    const { panel, reads, calls, close } = await coursePanel(store(), [one], { pictured })
+    try {
+      await new Promise((done) => setTimeout(done, 200))
+      expect(calls).toEqual([])
+      expect(reads).toEqual([])
+      expect(panel.courseProgress).toEqual([0, 3])
+      pictured.value = true
+      await vi.waitFor(() => {
+        expect(line(panel, one)).toEqual(AT_A)
+        expect(panel.courseProgress).toBeUndefined()
+      })
+      expect(calls).toHaveLength(1)
     } finally {
       await close()
     }

@@ -1,7 +1,9 @@
 // A slice of the voxel grid: an axis-aligned plane over the grid's extent, each fragment sampling
 // the atlas (atlas.wgsl, prepended) at its position. Value mode writes the value and the level
-// drawn (r, g); colour mode maps the value through the range (linear or log) to the colormap, NaN to
-// the background colour.
+// drawn (r, g); colour mode maps the value through the range (linear or log) to the colormap, NaN
+// to the background colour, with the edges of the voxels of the level drawn where `edges`
+// (`withVoxelEdges`, edges.wgsl, prepended). The iso-lines of another image (`fsLines`) and the
+// outlines of the tags (`fsTags`) are drawn over it in draws of their own.
 
 struct Slice {
   viewProj: mat4x4f,
@@ -13,6 +15,10 @@ struct Slice {
   logMode: u32,
   valueMode: u32,
   nanColour: vec4f,
+  // the voxels' edges: their colour (RGBA), drawn (1) or not, a voxel's least width, device px
+  edgeColour: vec4f,
+  edges: u32,
+  edgeMinPx: f32,
 }
 
 @group(0) @binding(0) var<uniform> slice: Slice;
@@ -59,8 +65,18 @@ fn normalized(v: f32) -> f32 {
   return clamp((v - lo) / (hi - lo), 0.0, 1.0);
 }
 
+// The plane's two axes, after its normal.
+fn inPlane() -> vec2u {
+  if (slice.axis == 0u) { return vec2u(1u, 2u); }
+  if (slice.axis == 1u) { return vec2u(0u, 2u); }
+  return vec2u(0u, 1u);
+}
+
 @fragment
 fn fs(in: Out) -> @location(0) vec4f {
+  // the change of the point a px across and down the screen (here, in uniform control flow)
+  let dpx = dpdx(in.world);
+  let dpy = dpdy(in.world);
   // the position along the plane's normal is exactly the plane's (no interpolation error there)
   var p = in.world;
   if (slice.axis == 0u) { p.x = slice.position; }
@@ -79,42 +95,50 @@ fn fs(in: Out) -> @location(0) vec4f {
   }
   let t = normalized(s.x);
   let index = i32(floor(t * 255.0 + 0.5));
-  return vec4f(textureLoad(colormap, vec2i(index, 0), 0).rgb, 1.0);
+  var colour = textureLoad(colormap, vec2i(index, 0), 0).rgb;
+  if (slice.edges == 1u) {
+    let uv = inPlane();
+    colour = withVoxelEdges(
+      colour, p, dpx, dpy, uv.x, uv.y, s.y, slice.edgeColour, slice.edgeMinPx, false, false,
+    );
+  }
+  return vec4f(colour, 1.0);
 }
 
 // The iso-lines of an image on the slice (pressure lines): drawn in a pass of their own over the
-// slice, from the image's page table bound in place of the slice's. A pixel is covered where the
-// value lies within half the line's width (in pixels, by the value's screen-space change) of a
-// level, antialiased over one pixel; NaN and pixels away from every level are left clear.
-struct Lines {
-  colour: vec4f,
-  count: u32,
-  widthPx: f32,
-  pad0: u32,
-  pad1: u32,
-  levels: array<vec4f, 8>,
-}
-
-@group(0) @binding(2) var<uniform> lines: Lines;
-
+// slice, from the image's page table bound in place of the slice's (`lineColour`, lines-style.ts
+// `LINES_WGSL`, prepended): their core over their halo; NaN and pixels away from every level are
+// left clear.
 @fragment
 fn fsLines(in: Out) -> @location(0) vec4f {
   var p = in.world;
   if (slice.axis == 0u) { p.x = slice.position; }
   else if (slice.axis == 1u) { p.y = slice.position; }
   else { p.z = slice.position; }
-  let v = sampleVoxel(p).x;
-  // the value's change per pixel, in uniform control flow before any branch
-  let w = fwidth(v);
-  var d = 3.4e38;
-  for (var k = 0u; k < min(lines.count, 32u); k++) {
-    d = min(d, abs(v - lines.levels[k / 4u][k % 4u]));
-  }
-  // a value that does not change across the pixel: on a line only where it is the level itself
-  let px = select(d / w, select(1e9, 0.0, d == 0.0), !(w > 0.0));
-  let coverage = clamp(0.5 * lines.widthPx + 0.5 - px, 0.0, 1.0);
-  if (!(coverage > 0.0) || isNan(v)) {
+  let s = sampleAtlas(p);
+  let c = lineColour(s.x, s.z);
+  if (!(c.a > 0.0)) {
     discard;
   }
-  return vec4f(lines.colour.rgb, lines.colour.a * coverage);
+  return c;
+}
+
+// The outlines of the tags on the slice: drawn in a pass of their own over it, from the tags
+// image's page table bound in place of the slice's (`tagOutline`, tags-style.ts `TAGS_WGSL`,
+// prepended); pixels away from every outline are left clear.
+@fragment
+fn fsTags(in: Out) -> @location(0) vec4f {
+  // the change of the point a px across and down the screen (here, in uniform control flow)
+  let dpx = dpdx(in.world);
+  let dpy = dpdy(in.world);
+  var p = in.world;
+  if (slice.axis == 0u) { p.x = slice.position; }
+  else if (slice.axis == 1u) { p.y = slice.position; }
+  else { p.z = slice.position; }
+  let uv = inPlane();
+  let c = tagOutline(p, dpx, dpy, uv.x, uv.y);
+  if (!(c.a > 0.0)) {
+    discard;
+  }
+  return c;
 }

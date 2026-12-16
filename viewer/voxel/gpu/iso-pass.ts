@@ -67,6 +67,7 @@ export function isoPickPipeline(device: GPUDevice): Promise<GPURenderPipeline> {
 }
 
 export class IsoPass {
+  #destroyed = false
   readonly #device: GPUDevice
   readonly #atlas: Atlas
   readonly #march: GPUComputePipeline
@@ -233,6 +234,8 @@ export class IsoPass {
    * buffer was full: the surfaces are cut).
    */
   async counts(): Promise<{ drawn: number; made: number }> {
+    // given back: nothing to read (its buffers are destroyed)
+    if (this.#destroyed) return { drawn: 0, made: 0 }
     const device = this.#device
     const count = device.createBuffer({
       size: 32,
@@ -357,7 +360,13 @@ export class IsoPass {
     pass.drawIndirect(this.#indirect, 0)
   }
 
+  /** Whether `destroy` gave its buffers back. */
+  get destroyed(): boolean {
+    return this.#destroyed
+  }
+
   destroy(): void {
+    this.#destroyed = true
     this.#pick?.destroy()
     this.#build.destroy()
     this.#cases.destroy()

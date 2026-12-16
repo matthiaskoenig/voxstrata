@@ -1,13 +1,21 @@
 // The decoding workers' part (voxel/bricks/decoder.ts) on a store of the test's own: a brick's
 // buffer given back (`recycle`) is the one the next brick is read into and handed on, moved; one
 // not handed on (an absent chunk, an aborted or a failed read) is kept for the next; a read of a
-// few voxels (a time course's) hands on their values only and keeps the brick. And the
-// metadata a worker gets (pool.ts `workerMeta`): no record of the run, no descriptions.
+// few voxels (a time course's) hands on their values only and keeps the brick; the vessels' lumen
+// values of a field at a time are read and handed on, moved. And the
+// metadata a worker gets (pool.ts `workerMeta`): no record of the run, no descriptions; the tags
+// image's levels, whose bricks of uint8 or uint16 the worker decodes to float32 (a store of
+// scripts/fixture-voxel.ts served over HTTP).
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
+import { fixtureVoxel } from '../scripts/fixture-voxel'
+import { serve } from '../scripts/serve'
 import { decoder, RECYCLED_KEPT, type WorkerReply } from '../voxel/bricks/decoder'
 import { workerMeta } from '../voxel/bricks/pool'
-import type { VoxelMeta } from '../voxel/store/meta'
-import type { VoxelStore } from '../voxel/store/open'
+import { MASK_DOMAIN, MASK_IMAGE, MASK_LUMEN, type VoxelMeta } from '../voxel/store/meta'
+import { openVoxelStore, type VoxelStore } from '../voxel/store/open'
 
 const BRICK = 64 ** 3
 
@@ -43,6 +51,9 @@ function fakeStore(): VoxelStore {
         })
       return Promise.resolve((into ?? new Float32Array(BRICK)).fill(7))
     },
+    // the lumen values of `data`'s pieces at each time; none of the other fields
+    vesselValues: (field, t) =>
+      Promise.resolve(field === 'data' ? Float32Array.of(t, t + 1, t + 2) : undefined),
   } as VoxelStore
 }
 
@@ -63,6 +74,18 @@ function start() {
 }
 
 describe('the decoding workers', () => {
+  test('the_vessels_lumen_values_are_read_and_handed_on_moved', async () => {
+    const { d, replies } = start()
+    await d.handle({ type: 'lumen', id: 41, store: 0, field: 'data', time: 2 })
+    const got = replies.at(-1)
+    const reply = got?.reply
+    expect(reply && 'data' in reply ? [...reply.data] : undefined).toEqual([2, 3, 4])
+    expect(got?.transfer.length).toBe(1)
+    // a field whose values the store does not hold: none
+    await d.handle({ type: 'lumen', id: 42, store: 0, field: 'absent', time: 0 })
+    expect(replies.at(-1)?.reply).toEqual({ id: 42, absent: true })
+  })
+
   test('a_brick_given_back_is_the_one_the_next_brick_is_read_into_and_moved', async () => {
     const { d, load } = start()
     const given = new Float32Array(BRICK)
@@ -134,6 +157,47 @@ describe('the decoding workers', () => {
     for (let k = 0; k < RECYCLED_KEPT + 3; k++)
       await d.handle({ type: 'recycle', brick: new Float32Array(BRICK) })
     expect(d.kept()).toBe(RECYCLED_KEPT)
+  })
+
+  test('a_worker_decodes_the_mask_of_a_store_from_the_page_s_metadata', async () => {
+    // the page's metadata, lean, is all the worker opens the store with: the voxels' mask read
+    // and made there from the tags' and the domain's chunks, the bits of each voxel as float32
+    const dir = await mkdtemp(join(tmpdir(), 'voxstrata-decoder-'))
+    const served = await serve(dir)
+    try {
+      await fixtureVoxel(join(dir, 'tagged.zarr'), {
+        grid: { minUm: [0, 0, 0], voxelUm: 10, dims: [16, 8, 4] },
+        times: [0],
+        fields: [{ name: 'S', levels: 1, value: () => 1 }],
+        tags: {
+          names: ['bead_a', 'bead_b'],
+          kinds: ['region', 'region'],
+          levels: 1,
+          bits: (x, y, z) => (x === 3 && y === 4 && z === 1 ? 3 : 0),
+        },
+        domain: { inside: (x) => x >= 8, levels: 1 },
+      })
+      const url = `${served.url}tagged.zarr`
+      const page = await openVoxelStore(url)
+      const lean = workerMeta(page.meta)
+      expect(lean.tags?.names).toEqual(['bead_a', 'bead_b'])
+      const replies: WorkerReply[] = []
+      const d = decoder((reply) => replies.push(reply))
+      await d.handle({ type: 'open', store: 0, source: url, meta: lean })
+      const request = { type: 'load', store: 0, image: MASK_IMAGE, level: 0, time: 0 } as const
+      await d.handle({ ...request, id: 1, brick: [0, 0, 0] })
+      const reply = replies.at(-1)
+      if (!reply || !('data' in reply) || !(reply.data instanceof Float32Array)) {
+        throw new Error(`no brick: ${JSON.stringify(reply)}`)
+      }
+      // a bead's voxel outside the domain is a lumen
+      expect(reply.data[(1 * 64 + 4) * 64 + 3]).toBe(3 | MASK_LUMEN)
+      expect(reply.data[(1 * 64 + 4) * 64 + 4]).toBe(0)
+      expect(reply.data[(1 * 64 + 4) * 64 + 8]).toBe(MASK_DOMAIN)
+    } finally {
+      await served.close()
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   test('a_worker_s_metadata_has_no_record_and_no_descriptions', () => {

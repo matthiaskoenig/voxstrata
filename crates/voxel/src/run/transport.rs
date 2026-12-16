@@ -9,7 +9,7 @@ use contracts::{FieldSpec, Phase, Precision, VoxelWellLinks};
 
 use crate::cells::{CellAmounts, CellModel};
 use crate::cuda::memory::{FieldNeed, ObserveSizes, PhaseNeed, ensure_run_fits, solve_bytes};
-use crate::store::Total;
+use crate::store::{Total, TotalWords, tag_words};
 use crate::transport::plan::{check_dt, field_coefficients};
 use crate::transport::{PlanSizes, Transport, check_sizes, diffusing_of};
 use crate::{PerfusionProblem, VoxelError};
@@ -482,10 +482,14 @@ impl Curves {
 }
 
 /// The totals of the field `id` from its time courses `curves`, in this order (amounts in mM
-/// um^3, the residual relative):
+/// um^3, the residual relative), each named in words as `words` say the run means its places
+/// ([`TotalWords`]: an avascular box's blood phase is its extracellular fluid):
 ///
-/// - `<id>.amount.<phase>`, `<id>.amount.lumen`: the amounts in the tissue's share of the field's
-///   phase (`blood` or `bile`) and in the lumen of the phase's trees;
+/// - `<id>.amount.<phase>`: the amount in the tissue's share of the field's phase (`blood` or
+///   `bile`; the extracellular fluid of an avascular box, its key `blood`);
+/// - `<id>.amount.lumen`, where the field's phase has a lumen (the trees mode): the amount in the
+///   lumen of the phase's trees; none with beads, for a lobule and in an avascular box, where the
+///   lumen holds nothing;
 /// - `<id>.inflow.<tag>`, `<id>.outflow.<tag>` for each tag of the field's phase ([`phase_tags`]):
 ///   the amounts that entered and left through the tag's held voxels or roots since time 0, 0
 ///   throughout for a tag without any (a tree that does not enter the box); a field of the bile
@@ -515,38 +519,59 @@ impl Curves {
 ///
 /// - `cells.<state>.amount` for each species state the cells store, in the order of the model's
 ///   states: its amount in the cells.
-pub(super) fn field_totals(id: &str, curves: Curves) -> Vec<Total> {
-    let total = |name: String, units: &str, description: String, values: Vec<f64>| Total {
+pub(super) fn field_totals(id: &str, curves: Curves, words: &TotalWords) -> Vec<Total> {
+    let total = |name: String, long_name: String, units: &str, description: String, values| Total {
         name,
+        long_name,
         units: units.into(),
         description,
         values,
     };
     let amount = "mM um^3";
-    let phase = curves.phase.name();
-    let mut totals = vec![
-        total(
-            format!("{id}.amount.{phase}"),
-            amount,
-            format!("the amount of {id} in the tissue's {phase}"),
-            curves.tissue,
-        ),
-        total(
+    let phase = curves.phase;
+    let key = phase.name();
+    let lumen = words.has_lumen(phase);
+    // The phase in words, and the places a balance counts: the phase, its lumen where it has
+    // one, and the cells.
+    let (in_phase, tissue) = (words.phase(phase), words.tissue(phase));
+    let places = |cells: bool| {
+        let mut places = vec![format!("the {in_phase}")];
+        places.extend(lumen.then(|| "the lumen".to_string()));
+        places.extend(cells.then(|| "the cells".to_string()));
+        match places.split_last() {
+            Some((last, [])) => last.clone(),
+            Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+            None => unreachable!("the phase is always among the places"),
+        }
+    };
+    let mut totals = vec![total(
+        format!("{id}.amount.{key}"),
+        format!("{id} in the {in_phase}"),
+        amount,
+        format!("the amount of {id} in {tissue}"),
+        curves.tissue,
+    )];
+    if lumen {
+        totals.push(total(
             format!("{id}.amount.lumen"),
+            format!("{id} in the lumen"),
             amount,
-            format!("the amount of {id} in the lumen of the {phase}'s trees"),
+            format!("the amount of {id} in the lumen of the {key}'s trees"),
             curves.lumen,
-        ),
-    ];
+        ));
+    }
     for ((tag, inflow), outflow) in curves.tags.iter().zip(curves.inflow).zip(curves.outflow) {
+        let words = tag_words(tag);
         totals.push(total(
             format!("{id}.inflow.{tag}"),
+            format!("{id} in through {words}"),
             amount,
             format!("the amount of {id} that entered through {tag} since time 0"),
             inflow,
         ));
         totals.push(total(
             format!("{id}.outflow.{tag}"),
+            format!("{id} out through {words}"),
             amount,
             match tag.as_str() {
                 "B_root" => {
@@ -559,6 +584,7 @@ pub(super) fn field_totals(id: &str, curves: Curves) -> Vec<Total> {
     }
     totals.push(total(
         format!("{id}.continuity"),
+        format!("{id} continuity compensation"),
         amount,
         format!(
             "the amount of {id} the compensation of the flows' continuity residual added since \
@@ -573,31 +599,33 @@ pub(super) fn field_totals(id: &str, curves: Curves) -> Vec<Total> {
         )
     };
     let description = match &curves.balance {
-        Balance::Law(others) if others.is_empty() => {
-            Some(own(&format!("the {phase}, the lumen and the cells")))
-        }
+        Balance::Law(others) if others.is_empty() => Some(own(&places(true))),
         Balance::Law(others) => Some(format!(
             "the balance of {id} and {}, which the cells link in one conservation law of their \
              model: amount - amount(0) - inflow + outflow - continuity, relative to amount(0) + \
-             inflow, the amount that of {id} in the {phase}, the lumen and the cells and that of \
-             each other field in its phase and its lumen (counted in units of {id} by the law), \
-             the inflow, the outflow and the continuity those of every field",
-            others.join(", ")
+             inflow, the amount that of {id} in {} and that of each other field in its phase{} \
+             (counted in units of {id} by the law), the inflow, the outflow and the continuity \
+             those of every field",
+            others.join(", "),
+            places(true),
+            if lumen { " and its lumen" } else { "" },
         )),
         Balance::Own if curves.cells.as_ref().is_some_and(|c| c.exchanged.is_some()) => {
             Some(format!(
                 "the balance of {id}, amount - amount(0) - inflow + outflow - continuity - \
                  exchanged, relative to amount(0) + inflow (and the exchanged where above 0); \
-                 the amount is that in the {phase} and the lumen, the exchanged what the cells \
-                 gave {id} (the cell model's species linked to it is in no conservation law)"
+                 the amount is that in {}, the exchanged what the cells gave {id} (the cell \
+                 model's species linked to it is in no conservation law)",
+                places(false)
             ))
         }
-        Balance::Own => Some(own(&format!("the {phase} and the lumen"))),
+        Balance::Own => Some(own(&places(false))),
         Balance::Linked => None,
     };
     if let Some(description) = description {
         totals.push(total(
             format!("{id}.residual"),
+            format!("{id} balance residual"),
             "1",
             description,
             curves.residual,
@@ -607,6 +635,7 @@ pub(super) fn field_totals(id: &str, curves: Curves) -> Vec<Total> {
         if let Some((_, coupled)) = cells.coupled {
             totals.push(total(
                 format!("{id}.amount.cells"),
+                format!("{id} held by the cells"),
                 amount,
                 format!("the amount of {id} in the cells"),
                 coupled,
@@ -615,6 +644,7 @@ pub(super) fn field_totals(id: &str, curves: Curves) -> Vec<Total> {
         if let Some((_, exchanged)) = cells.exchanged {
             totals.push(total(
                 format!("{id}.exchanged.cells"),
+                format!("{id} from the cells since the start"),
                 amount,
                 format!(
                     "the amount the cells gave {id} since time 0, below 0 where they took (the \
@@ -626,6 +656,7 @@ pub(super) fn field_totals(id: &str, curves: Curves) -> Vec<Total> {
         for (state, values) in cells.species.into_iter().zip(cells.amounts) {
             totals.push(total(
                 format!("cells.{state}.amount"),
+                format!("{state} in the cells"),
                 amount,
                 format!("the amount of the cell model's species {state} in the cells"),
                 values,

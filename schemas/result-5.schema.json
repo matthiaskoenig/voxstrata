@@ -602,6 +602,26 @@
       ],
       "type": "object"
     },
+    "TagKind": {
+      "description": "What the voxels of a tag of the image `tags/` are, which says how a viewer outlines it. A\nboundary of the field lies where the field ends, between a voxel of the domain (`domain/`) and\none outside it, as the finite elements tag its facets; its tag's voxels lie on one side of it,\nwhich its kind names, so that a viewer takes the tag from that side alone (a coarse voxel\nholding both a vein and the outer cut's layer is inside the domain: the vein's wall is not\ndrawn from it).",
+      "oneOf": [
+        {
+          "const": "boundary_inside",
+          "description": "The voxels inside the domain along a boundary of the field, as a lobule's outer cut (the\nlayer of tissue on the cut) is.",
+          "type": "string"
+        },
+        {
+          "const": "boundary_outside",
+          "description": "The voxels outside the domain along a boundary of the field, as a lobule's walls (the\nvoxels of its veins) are.",
+          "type": "string"
+        },
+        {
+          "const": "region",
+          "description": "A region of voxels, as a bead is: its border is the border of its set.",
+          "type": "string"
+        }
+      ]
+    },
     "VoxelDevice": {
       "description": "The device a voxel run ran on.",
       "oneOf": [
@@ -687,6 +707,10 @@
       "description": "The contract, exactly `result/5`.",
       "type": "string"
     },
+    "domain": {
+      "description": "Whether the store has its domain, the image `domain/` of the voxels the field covers\n(where it holds a value), a viewer's boundary of the field ([`TagKind::is_boundary`]). Every\nrun of the engine writes it; false (absent from the JSON) for a store without it.",
+      "type": "boolean"
+    },
     "fields": {
       "description": "The names of the images `fields/<name>`, which change over time, in order: the study's\nfields, then with cells `cells.<state>` per species state the cells store, then `mri` and\n`ct` where the study has those protocols.",
       "items": {
@@ -724,6 +748,23 @@
         }
       ],
       "description": "What the run was made of and on: the record of the run. Absent (`None`) where the writer\nkeeps no record."
+    },
+    "tag_kinds": {
+      "description": "The kind of each tag of [`Self::tags`], in its order: the voxels on the inside or the\noutside of a boundary of the field, or a region of voxels ([`TagKind`]). Empty (absent\nfrom the JSON) for a store without tags.",
+      "items": {
+        "$ref": "#/$defs/TagKind"
+      },
+      "maxItems": 16,
+      "type": "array"
+    },
+    "tags": {
+      "description": "The names of the tags of the image `tags/`, at most 16 ([`MAX_TAGS`]): bit `k` of a\nvoxel's value is the tag `tags[k]`. Empty (absent from the JSON) for a store without the\nimage.",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 16,
+      "type": "array",
+      "uniqueItems": true
     },
     "times": {
       "description": "The output times in s, strictly increasing: the indices along `t` of every field.",

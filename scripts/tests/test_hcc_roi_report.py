@@ -127,6 +127,7 @@ def test_replay_and_subsample(tmp_path):
     totals = root["totals"]
     time = totals["time"]
     assert time.attrs["units"] == "s"
+    assert time.attrs["long_name"] == "time"
     assert time.dtype == np.dtype("float64")
     assert time.chunks == (len(rows),)
     np.testing.assert_equal(time[:], [0, 3600, 7200])
@@ -135,6 +136,7 @@ def test_replay_and_subsample(tmp_path):
     for key in keys:
         series = totals[f"region.ROI.{key}_volume"]
         assert series.attrs["units"] == "mm^3"
+        assert series.attrs["long_name"].endswith(" volume")
         assert series.shape == series.chunks == time.shape
         np.testing.assert_equal(series[:], [r[key + "_mm3"] for r in rows])
     assert [r["events"] for r in rows] == [0, 1, 0]

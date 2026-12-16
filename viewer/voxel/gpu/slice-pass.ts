@@ -1,8 +1,21 @@
 // Draws a slice of the voxel grid (shaders/slice.wgsl): an axis-aligned plane through the atlas,
-// in colour (the colormap over the range) or as values (the value and the level drawn, for the
-// tests; the probe reads the bricks on the host, voxel/bricks/host-cache.ts).
+// in colour (the colormap over the range, the voxels' edges over it where asked) or as values (the
+// value and the level drawn, for the tests; the probe reads the bricks on the host,
+// voxel/bricks/host-cache.ts); over it, in draws of their own, the iso-lines of another image
+// (`drawLines`) and the outlines of the tags (`drawTags`, of the tags image's table).
 import { colormaps, COLORMAP_SIZE, type ColormapName } from '../../src/gpu/colormap'
+import { EDGE_MIN_PX, EDGE_STYLE } from '../../src/gpu/style'
+import {
+  bindGroupLayout,
+  pipelineLayout,
+  renderPipeline,
+  renderPipelineAsync,
+  shaderModule,
+} from '../../src/gpu/compiled'
 import { ATLAS_WGSL, Atlas, type PageTable } from './atlas'
+import { LINES_BYTES, LINES_WGSL, linesUniform, PRESSURE_LOOK, type LinesLook } from './lines-style'
+import { TAGS_BYTES, TAGS_WGSL, tagsUniform, type TagsLook } from './tags-style'
+import edgesCode from './shaders/edges.wgsl?raw'
 import sliceCode from './shaders/slice.wgsl?raw'
 
 export interface SliceFrame {
@@ -18,13 +31,14 @@ export interface SliceFrame {
   colormap: ColormapName
   /** The colour of NaN (no data), RGBA 0..1; default transparent. */
   nanColour?: [number, number, number, number]
+  /**
+   * The edges of the voxels of the level drawn over the colours (`EDGE_STYLE`'s colour, 1 device
+   * px wide), where a voxel is `EDGE_MIN_PX` device px across or more; default none.
+   */
+  edges?: boolean
 }
 
-const UNIFORM_BYTES = 64 + 16 + 16 + 16 + 16
-/** The iso-lines' uniform: colour, count and width, 32 levels. */
-const LINES_BYTES = 16 + 16 + 32 * 4
-/** The most levels of iso-lines on a slice. */
-export const MAX_LINE_LEVELS = 32
+const UNIFORM_BYTES = 64 + 16 + 16 + 16 + 16 + 16 + 16
 
 /** The iso-lines of an image on a slice: its table, the levels, the colour and width. */
 export interface LinesFrame {
@@ -33,15 +47,89 @@ export interface LinesFrame {
   positionUm: number
   viewProj: Float32Array
   finest: number
-  /** The values whose level sets are drawn (at most `MAX_LINE_LEVELS`). */
+  /** The values whose level sets are drawn (at most lines-style.ts `MAX_LINE_LEVELS`). */
   levels: number[]
-  /** RGBA 0..1; default a dark grey, mostly opaque. */
-  colour?: [number, number, number, number]
-  /** The lines' width, px; default 1.5. */
-  widthPx?: number
+  /** Their look (default the pressure lines', white over a dark halo), its widths CSS px. */
+  look?: LinesLook
+  /** Device px per CSS px; default 1. */
+  dpr?: number
+}
+
+/**
+ * The outlines of the tags on a slice: the voxels' mask's table (meta.ts `MASK_IMAGE`: the tags'
+ * bits and the store's domain, where a boundary tag's outline lies), the tags shown, their
+ * colours.
+ */
+export interface TagsFrame extends TagsLook {
+  table: PageTable
+  axis: 0 | 1 | 2
+  positionUm: number
+  viewProj: Float32Array
+  finest: number
+}
+
+/**
+ * The bind group layouts of the slice's tags: the plane's uniform and the tags'; the atlas with
+ * the voxels' mask's table.
+ */
+function tagsLayouts(device: GPUDevice): [GPUBindGroupLayout, GPUBindGroupLayout] {
+  return [
+    bindGroupLayout(device, {
+      label: 'voxel slice tags',
+      entries: [
+        {
+          binding: 0,
+          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+          buffer: { type: 'uniform' },
+        },
+        { binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+      ],
+    }),
+    Atlas.layout(device, GPUShaderStage.FRAGMENT),
+  ]
+}
+
+/**
+ * The tags' pipeline of a slice into targets of `format`: the outlines blended over the slice.
+ * The device's, made once: ahead (`SlicePass.warmTags`) where a store has tags.
+ */
+function tagsDescriptor(device: GPUDevice, format: GPUTextureFormat): GPURenderPipelineDescriptor {
+  const module = shaderModule(device, {
+    label: 'voxel slice tags',
+    code: ATLAS_WGSL + LINES_WGSL + TAGS_WGSL + edgesCode + sliceCode,
+  })
+  return {
+    label: 'voxel slice tags',
+    layout: pipelineLayout(device, { bindGroupLayouts: tagsLayouts(device) }),
+    vertex: { module, entryPoint: 'vs' },
+    fragment: {
+      module,
+      entryPoint: 'fsTags',
+      targets: [
+        {
+          format,
+          blend: {
+            color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' },
+            alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+          },
+        },
+      ],
+    },
+    primitive: { topology: 'triangle-list' },
+  }
 }
 
 export class SlicePass {
+  /** Compiles the tags' pipeline into `format` ahead, off a frame's path (a store with tags). */
+  static async warmTags(device: GPUDevice, format: GPUTextureFormat): Promise<void> {
+    await renderPipelineAsync(device, tagsDescriptor(device, format))
+  }
+
+  /** Makes the tags' pipeline of `warmTags` at once (where the one made ahead failed). */
+  static makeTags(device: GPUDevice, format: GPUTextureFormat): void {
+    renderPipeline(device, tagsDescriptor(device, format))
+  }
+
   readonly #device: GPUDevice
   readonly #atlas: Atlas
   readonly #pipeline: GPURenderPipeline
@@ -51,16 +139,22 @@ export class SlicePass {
   readonly #uniform: GPUBuffer
   readonly #linesUniform: GPUBuffer
   readonly #linesSlice: GPUBuffer
+  /** The tags' uniform and their copy of the plane's, made at the first outlines. */
+  #tags: { uniform: GPUBuffer; slice: GPUBuffer } | undefined
   readonly #colormaps = new Map<ColormapName, GPUTexture>()
   readonly #groups = new WeakMap<PageTable, GPUBindGroup>()
   readonly #linesGroups = new WeakMap<PageTable, GPUBindGroup>()
+  readonly #tagsGroups = new WeakMap<PageTable, GPUBindGroup>()
   readonly #value: boolean
 
   constructor(device: GPUDevice, atlas: Atlas, format: GPUTextureFormat, mode: 'colour' | 'value') {
     this.#device = device
     this.#atlas = atlas
     this.#value = mode === 'value'
-    const module = device.createShaderModule({ label: 'voxel slice', code: ATLAS_WGSL + sliceCode })
+    const module = device.createShaderModule({
+      label: 'voxel slice',
+      code: ATLAS_WGSL + LINES_WGSL + TAGS_WGSL + edgesCode + sliceCode,
+    })
     this.#module = module
     this.#format = format
     this.#pipeline = device.createRenderPipeline({
@@ -106,7 +200,7 @@ export class SlicePass {
   /** The plane's uniform of `frame` (value mode as the pass's). */
   #planeData(
     frame: Pick<SliceFrame, 'table' | 'axis' | 'positionUm' | 'viewProj'> &
-      Partial<Pick<SliceFrame, 'range' | 'log' | 'nanColour'>>,
+      Partial<Pick<SliceFrame, 'range' | 'log' | 'nanColour' | 'edges'>>,
   ): ArrayBuffer {
     const { table } = frame
     const dims = table.levels[0]?.dims ?? [1, 1, 1]
@@ -126,6 +220,9 @@ export class SlicePass {
     u[26] = frame.log ? 1 : 0
     u[27] = this.#value ? 1 : 0
     f.set(frame.nanColour ?? [0, 0, 0, 0], 28)
+    f.set(EDGE_STYLE.colour, 32)
+    u[36] = frame.edges === true && !this.#value ? 1 : 0
+    f[37] = EDGE_MIN_PX
     return data
   }
 
@@ -156,14 +253,7 @@ export class SlicePass {
     const pipeline = this.#linesPipeline
     table.sync(this.#device, frame.finest, this.#atlas.axes[0], this.#atlas.axes[1])
     this.#device.queue.writeBuffer(this.#linesSlice, 0, this.#planeData(frame))
-    const data = new ArrayBuffer(LINES_BYTES)
-    const f = new Float32Array(data)
-    const u = new Uint32Array(data)
-    f.set(frame.colour ?? [0.08, 0.08, 0.1, 0.85], 0)
-    const levels = frame.levels.slice(0, MAX_LINE_LEVELS)
-    u[4] = levels.length
-    f[5] = frame.widthPx ?? 1.5
-    f.set(levels, 8)
+    const data = linesUniform(frame.levels, frame.look ?? PRESSURE_LOOK, frame.dpr ?? 1)
     this.#device.queue.writeBuffer(this.#linesUniform, 0, data)
     const group0 = this.#device.createBindGroup({
       label: 'voxel slice lines',
@@ -179,6 +269,51 @@ export class SlicePass {
     if (!group1) {
       group1 = this.#atlas.bindGroup(pipeline.getBindGroupLayout(1), table)
       this.#linesGroups.set(table, group1)
+    }
+    pass.setBindGroup(1, group1)
+    pass.draw(6)
+  }
+
+  /**
+   * Draws the outlines of the tags `frame.shown` of `frame.table` (the voxels' mask's) on the plane,
+   * each in its colour: none in value mode, nor where no tag is shown.
+   */
+  drawTags(pass: GPURenderPassEncoder, frame: TagsFrame): void {
+    if (this.#value || frame.shown === 0) return
+    const { table } = frame
+    // the one made ahead (`warmTags`), else made now
+    const pipeline = renderPipeline(this.#device, tagsDescriptor(this.#device, this.#format))
+    const layouts = tagsLayouts(this.#device)
+    this.#tags ??= {
+      uniform: this.#device.createBuffer({
+        label: 'voxel slice tags',
+        size: TAGS_BYTES,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      }),
+      // the outlines' own copy of the plane's uniform, as the lines'
+      slice: this.#device.createBuffer({
+        label: 'voxel slice tags plane',
+        size: UNIFORM_BYTES,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      }),
+    }
+    table.sync(this.#device, frame.finest, this.#atlas.axes[0], this.#atlas.axes[1])
+    this.#device.queue.writeBuffer(this.#tags.slice, 0, this.#planeData(frame))
+    this.#device.queue.writeBuffer(this.#tags.uniform, 0, tagsUniform(frame))
+    const group0 = this.#device.createBindGroup({
+      label: 'voxel slice tags',
+      layout: layouts[0],
+      entries: [
+        { binding: 0, resource: { buffer: this.#tags.slice } },
+        { binding: 3, resource: { buffer: this.#tags.uniform } },
+      ],
+    })
+    pass.setPipeline(pipeline)
+    pass.setBindGroup(0, group0)
+    let group1 = this.#tagsGroups.get(table)
+    if (!group1) {
+      group1 = this.#atlas.bindGroup(layouts[1], table)
+      this.#tagsGroups.set(table, group1)
     }
     pass.setBindGroup(1, group1)
     pass.draw(6)
@@ -232,6 +367,8 @@ export class SlicePass {
     this.#uniform.destroy()
     this.#linesUniform.destroy()
     this.#linesSlice.destroy()
+    this.#tags?.uniform.destroy()
+    this.#tags?.slice.destroy()
     for (const t of this.#colormaps.values()) t.destroy()
   }
 }
