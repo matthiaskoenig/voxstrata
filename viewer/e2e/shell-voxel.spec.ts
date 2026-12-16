@@ -172,8 +172,27 @@ test.beforeAll(async () => {
     })),
   })
   // a store whose domain covers every voxel: every brick of its voxels' mask is written
+  // with a lumen fraction above 0 in a corner and a bead (a region tag) on x 200 to 400 um, y
+  // 200 to 400 um: lumens the cutaway reads from the mask, and an outline
+  const domained = fixture()
   await fixtureVoxel(join(dir, 'domained.zarr'), {
-    ...fixture(),
+    ...domained,
+    properties: [
+      ...(domained.properties ?? []),
+      lumenFraction(2, (level, x, y) => x < 4 / 2 ** level && y < 4 / 2 ** level),
+    ],
+    domain: { inside: () => true, levels: 2 },
+    tags: {
+      names: ['bead'],
+      kinds: ['region'],
+      levels: 2,
+      bits: (x, y) => (x >= 20 && x < 40 && y >= 20 && y < 40 ? 1 : 0),
+    },
+  })
+  // the same without a lumen or a tag (a bath's): its lumen fraction 0 throughout
+  await fixtureVoxel(join(dir, 'lumenless.zarr'), {
+    ...domained,
+    properties: [...(domained.properties ?? []), lumenFraction(2, () => false)],
     domain: { inside: () => true, levels: 2 },
   })
   // a store whose coarse chunk of the first time does not decode (a damaged file)
@@ -2720,11 +2739,65 @@ test('the_flow_and_the_lines_keep_their_bricks_when_the_panels_fill_the_budget',
 test('the_cutaway_keeps_its_image_s_bricks_before_the_mask_s_under_the_budget', async ({
   page,
 }) => {
-  // the cutaway of a store whose domain covers every voxel (a mask brick for every face brick):
-  // in an atlas that holds the image's own bricks and not all of the mask's too, the image keeps
-  // every brick of its level (no "drawn from level" note) and the mask is held in part, said as
-  // the lumens; under any budget no mask brick is held while one of the image's is left out
+  // the cutaway of a store whose domain covers every voxel (a mask brick for every face brick)
+  // with lumens and a bead: the mask's coarsest level ranks with the image, its finer levels
+  // below it. In an atlas that holds the image's bricks and the mask's coarsest only, the image
+  // keeps every brick of its level (no "drawn from level" note), the mask its coarsest level
+  // (the outlines and the lumens drawn coarser, said so); under any budget no finer mask brick is
+  // held while one of the image's is left out
   const query = '&view=3d&mode=cutaway&time=0&slice=z:45'
+  const bricksAt = async (store: string, budget: number) => {
+    await page.goto(
+      `/?result=${encodeURIComponent(`${server.url}${store}`)}&budget=${String(budget)}${query}`,
+    )
+    await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+    await settled(page, 'field:ged@0')
+    return page.evaluate(() => window.voxelEngine?.wantedOf(0) ?? [])
+  }
+  const whole = await bricksAt('domained.zarr', 256)
+  const own = whole.filter((b) => b.image === 'ged').length
+  const masks = whole.filter((b) => b.image === '#mask')
+  const coarsest = Math.max(...masks.map((b) => b.level))
+  const base = masks.filter((b) => b.level === coarsest).length
+  expect(own).toBeGreaterThan(0)
+  expect(masks.length).toBeGreaterThan(base)
+  // the atlas keeps 0.9 of its slots of 1 MiB: room for the image's bricks and the mask's
+  // coarsest, not the mask's finer ones too
+  const budget = Math.ceil((own + base) / 0.9)
+  expect(Math.floor(0.9 * budget)).toBeLessThan(own + masks.length)
+  const tight = await bricksAt('domained.zarr', budget)
+  const count = (image: string, s: string, level?: number) =>
+    tight.filter((b) => b.image === image && b.state === s && (level ?? b.level) === b.level).length
+  expect(count('ged', 'cut'), 'the image left out').toBe(0)
+  expect(count('#mask', 'cut', coarsest), "the mask's coarsest level left out").toBe(0)
+  expect(count('#mask', 'cut'), 'the mask left out').toBeGreaterThan(0)
+  await expect(page.locator('.stage-notice', { hasText: /drawn from level/i })).toHaveCount(0)
+  await expect(
+    page.locator('.stage-notice', {
+      hasText: 'the tag outlines and the lumens only in part, drawn coarser',
+    }),
+  ).toHaveCount(1)
+  for (const budget of [2, 3, 4]) {
+    const bricks = await bricksAt('domained.zarr', budget)
+    const imageCut = bricks.some((b) => b.image === 'ged' && b.state === 'cut')
+    const finerHeld = bricks.some(
+      (b) => b.image === '#mask' && b.level < coarsest && b.state === 'held',
+    )
+    expect(imageCut && finerHeld, `${String(budget)} MiB: the mask held before the image`).toBe(
+      false,
+    )
+  }
+  // a store of no lumen and no tag (a bath's): the cutaway wants no mask, its note names none
+  const lumenless = await bricksAt('lumenless.zarr', 256)
+  expect(lumenless.filter((b) => b.image === '#mask')).toHaveLength(0)
+})
+
+test('the_tag_outlines_stay_drawn_when_the_budget_holds_the_image_alone', async ({ page }) => {
+  // the 2D slice of the bead's store in an atlas with room for the image's bricks alone: the
+  // mask's coarsest level ranks with the image and is held all the same (a few of the image's
+  // finest bricks give way), so the outline is drawn, from that level, and the note does not
+  // say that some of it is missing
+  const query = '&time=0&slice=z:45'
   const bricksAt = async (budget: number) => {
     await page.goto(
       `/?result=${encodeURIComponent(`${server.url}domained.zarr`)}&budget=${String(budget)}${query}`,
@@ -2734,28 +2807,29 @@ test('the_cutaway_keeps_its_image_s_bricks_before_the_mask_s_under_the_budget', 
     return page.evaluate(() => window.voxelEngine?.wantedOf(0) ?? [])
   }
   const whole = await bricksAt(256)
+  const masks = whole.filter((b) => b.image === '#mask')
+  const coarsest = Math.max(...masks.map((b) => b.level))
   const own = whole.filter((b) => b.image === 'ged').length
-  const mask = whole.filter((b) => b.image === '#mask').length
-  expect(own).toBeGreaterThan(0)
-  expect(mask).toBeGreaterThan(1)
-  // the atlas keeps 0.9 of its slots of 1 MiB: room for the image's bricks, not the mask's too
+  const base = masks.filter((b) => b.level === coarsest).length
   const budget = Math.ceil(own / 0.9)
-  expect(Math.floor(0.9 * budget)).toBeLessThan(own + mask)
+  expect(Math.floor(0.9 * budget)).toBeLessThan(own + base)
   const tight = await bricksAt(budget)
-  const state = (image: string, s: string) =>
-    tight.filter((b) => b.image === image && b.state === s).length
-  expect(state('ged', 'cut'), 'the image left out').toBe(0)
-  expect(state('#mask', 'cut'), 'the mask left out').toBeGreaterThan(0)
-  await expect(page.locator('.stage-notice', { hasText: /drawn from level/i })).toHaveCount(0)
-  await expect(page.locator('.stage-notice', { hasText: 'the lumens' }).first()).toBeVisible()
-  for (const budget of [2, 3, 4]) {
-    const bricks = await bricksAt(budget)
-    const imageCut = bricks.some((b) => b.image === 'ged' && b.state === 'cut')
-    const maskHeld = bricks.some((b) => b.image === '#mask' && b.state === 'held')
-    expect(imageCut && maskHeld, `${String(budget)} MiB: the mask held before the image`).toBe(
-      false,
-    )
+  const held = tight.filter((b) => b.image === '#mask' && b.level === coarsest)
+  expect(held.length).toBe(base)
+  expect(held.every((b) => b.state === 'held' || b.state === 'absent')).toBe(true)
+  const png = await shot(page)
+  // the bead's outline in its colour somewhere on the slice
+  const [r, g, b] = tagColour('bead', ['bead'])
+  let inked = 0
+  for (let i = 0; i < png.width * png.height; i++) {
+    const near =
+      Math.abs((png.data[4 * i] ?? 0) - r) <= 6 &&
+      Math.abs((png.data[4 * i + 1] ?? 0) - g) <= 6 &&
+      Math.abs((png.data[4 * i + 2] ?? 0) - b) <= 6
+    if (near) inked++
   }
+  expect(inked, 'pixels of the outline').toBeGreaterThan(20)
+  await expect(page.locator('.stage-notice', { hasText: 'some of it not drawn' })).toHaveCount(0)
 })
 
 test('the_lines_of_a_panel_s_own_image_are_not_said_to_be_held_in_part', async ({ page }) => {

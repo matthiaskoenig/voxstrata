@@ -196,7 +196,9 @@ export async function openVoxelStore(
     const at = `/${String(level)}`
     if (img === meta.mask) {
       const coords = [...brick].reverse()
-      const lumen = lumenFraction(meta.properties)
+      // the lumen fraction where it is above 0 somewhere (none to read in a bath)
+      const share = lumenFraction(meta.properties)
+      const lumen = (share?.levels[0]?.ranges[0]?.[1] ?? 0) > 0 ? share : undefined
       const [tags, domain, fraction] = await Promise.all([
         meta.tags?.image.levels[level]
           ? read(`tags${at}`, ['uint8', 'uint16'] as const, coords, signal)

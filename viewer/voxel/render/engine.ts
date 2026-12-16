@@ -43,7 +43,7 @@ import { VesselTubes } from '../gpu/vessel-tubes'
 import { Kept } from './kept'
 import { makeTubes, warmTubes } from '../../src/gpu3d/tubes'
 import { VolumePass, type VolumeFrame } from '../gpu/volume-pass'
-import { flatAxis, imageOf, levelDims, MASK_IMAGE, type VoxelMeta } from '../store/meta'
+import { flatAxis, hasLumens, imageOf, levelDims, MASK_IMAGE, type VoxelMeta } from '../store/meta'
 import type { VoxelStore } from '../store/open'
 import { planPanel } from './plan'
 
@@ -562,27 +562,34 @@ function allFinite(values: Float32Array): boolean {
 }
 
 /**
- * The images panel view `v` draws over its own: the flow's velocity or flux, the lines' image, the
- * voxels' mask of the outlines and the cutaway's lumens.
+ * The images panel view `v` of a store of `meta` draws over its own: the flow's velocity or flux,
+ * the lines' image, the voxels' mask of the outlines and the cutaway's lumens.
  */
-function overlaysOf(v: PanelView): string[] {
+function overlaysOf(v: PanelView, meta: VoxelMeta | undefined): string[] {
   const names: string[] = []
   if (v.flow && (v.flow.lines || v.flow.arrows))
     names.push(...(v.flow.components ?? VELOCITY_IMAGES))
-  names.push(...planeOverlaysOf(v))
+  names.push(...planeOverlaysOf(v, meta))
   return names
 }
 
+/** Whether panel view `v` of a store of `meta` draws lumens the voxels' mask tells. */
+function drawsLumens(v: PanelView, meta: VoxelMeta | undefined): boolean {
+  return v.view === 'faces' && meta !== undefined && hasLumens(meta)
+}
+
 /**
- * The images panel view `v` draws over its plane (a slice, the cutaway's faces): the lines' image,
- * and the voxels' mask (`MASK_IMAGE`: the tags' bits with the store's domain, loaded whatever
- * image the view draws) where it outlines tags, or on the cutaway's faces, whose voxels without a
- * value it tells apart (a vessel's lumen, the outside of the field).
+ * The images panel view `v` of a store of `meta` draws over its plane (a slice, the cutaway's
+ * faces): the lines' image, and the voxels' mask (`MASK_IMAGE`: the tags' bits with the store's
+ * domain, loaded whatever image the view draws) where it outlines tags, or on the cutaway's faces
+ * of a store with lumens (`hasLumens`), whose voxels without a value it tells apart (a vessel's
+ * lumen, the outside of the field); none for a store of no lumen (a bath), whose voxels without a
+ * value are all outside it.
  */
-function planeOverlaysOf(v: PanelView): string[] {
+function planeOverlaysOf(v: PanelView, meta: VoxelMeta | undefined): string[] {
   return [
     ...(v.lines ? [v.lines.image] : []),
-    ...((v.tags && v.tags.shown !== 0) || v.view === 'faces' ? [MASK_IMAGE] : []),
+    ...((v.tags && v.tags.shown !== 0) || drawsLumens(v, meta) ? [MASK_IMAGE] : []),
   ]
 }
 
@@ -1097,7 +1104,7 @@ export class VoxelEngine {
       )
       finest = levelFor(zoom.umPerPixel, meta, view.image, view.time)
       // the lines' and the tags' images on the same plane, after the image's own bricks
-      for (const name of planeOverlaysOf(view)) {
+      for (const name of planeOverlaysOf(view, meta)) {
         const over = imageOf(meta, name)
         if (!over) continue
         const more = wantedForSlice(
@@ -1139,7 +1146,7 @@ export class VoxelEngine {
       finest = keys.reduce((m, k) => Math.min(m, k.level), Infinity)
       if (!Number.isFinite(finest)) finest = 0
       // the lines' and the tags' images on the cutaway's faces, after the image's own bricks
-      for (const name of view.view === 'faces' ? planeOverlaysOf(view) : []) {
+      for (const name of view.view === 'faces' ? planeOverlaysOf(view, meta) : []) {
         const over = imageOf(meta, name)
         if (!over) continue
         const more = wantedForVolume(
@@ -1663,10 +1670,11 @@ export class VoxelEngine {
       if (!p) continue
       // the panel's flow and lines first among its own bricks (not before another panel's image:
       // one panel's velocity does not make another panel's image coarser); the voxels' mask after
-      // them (`MASK_IMAGE`, ranked below everything drawn now: read where the image has no value
-      // and by the outlines, each climbing to a coarser held level, it never makes the image
-      // coarser)
-      const names = overlaysOf(view).filter((n) => n !== view.image)
+      // them (`MASK_IMAGE`: its coarsest level ranked with the images, its finer ones below
+      // everything drawn now; read where the image has no value and by the outlines, each
+      // climbing to a coarser held level, it is always drawn, at worst from its coarsest level,
+      // and never makes the image coarser but for that level's few bricks)
+      const names = overlaysOf(view, this.stores[view.store]?.meta).filter((n) => n !== view.image)
       const keys = this.#wanted(view, p.canvas.width, p.canvas.height).keys
       const over = keys.filter((k) => names.includes(k.image))
       overlaid.set(id, { keys: over, view })
@@ -1693,7 +1701,7 @@ export class VoxelEngine {
     for (const v of views.values()) {
       const meta = this.stores[v.store]?.meta
       if (!meta) continue
-      for (const name of overlaysOf(v).filter((n) => n !== MASK_IMAGE)) {
+      for (const name of overlaysOf(v, meta).filter((n) => n !== MASK_IMAGE)) {
         const img = imageOf(meta, name)
         if (img) overlays.add(this.#tableKey(v.store, name, img.kind === 'property' ? 0 : v.time))
       }
@@ -1721,10 +1729,12 @@ export class VoxelEngine {
     for (const k of shown) {
       const meta = this.stores[k.store]?.meta
       const property = meta && imageOf(meta, k.image)?.kind === 'property'
+      // the mask's coarsest level with the images: the outlines and the lumens always drawn
+      const maskBase = k.image === MASK_IMAGE && k.level === (meta?.mask?.levels.length ?? 0) - 1
       ranks.set(
         k,
         property
-          ? propertyTables.has(this.#tableKey(k.store, k.image, 0))
+          ? propertyTables.has(this.#tableKey(k.store, k.image, 0)) || maskBase
             ? 0
             : 1
           : sampled.has(this.#tableKey(k.store, k.image, k.time))
@@ -1755,14 +1765,22 @@ export class VoxelEngine {
         ...(left.some((k) => k.image === MASK_IMAGE)
           ? [
               ...(view.tags && view.tags.shown !== 0 ? ['the tag outlines'] : []),
-              ...(view.view === 'faces' ? ['the lumens'] : []),
+              ...(drawsLumens(view, this.stores[view.store]?.meta) ? ['the lumens'] : []),
             ]
           : []),
       ]
+      // drawn coarser where a coarser level of each left out is held; not drawn there where one
+      // of its coarsest level is left out too
+      const meta = this.stores[view.store]?.meta
+      const gone = left.some((k) => {
+        const img = meta && imageOf(meta, k.image)
+        return img !== undefined && k.level === img.levels.length - 1
+      })
+      const how = gone ? 'some of it not drawn' : 'drawn coarser'
       overlayNotes.set(
         id,
         what.length > 0
-          ? `the GPU budget holds ${what.join(' and ')} only in part, drawn coarser: open with a larger ?budget= (MiB)`
+          ? `the GPU budget holds ${what.join(' and ')} only in part, ${how}: open with a larger budget (MiB)`
           : '',
       )
     }

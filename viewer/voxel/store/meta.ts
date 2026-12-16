@@ -288,6 +288,18 @@ export const MASK_DOMAIN = 1 << 16
  */
 export const MASK_LUMEN = 1 << 17
 
+/**
+ * Whether a voxel of the store without a value can be a vessel's lumen, which its mask tells
+ * (`MASK_LUMEN`): its `lumen_fraction` above 0 somewhere (the range of its finest level: the trees'
+ * pieces, a lobule's veins), or a region tag (a bead). A bath or a channel has none.
+ */
+export function hasLumens(meta: VoxelMeta): boolean {
+  const lumen = meta.properties.find((p) => p.name === 'lumen_fraction')
+  return (
+    (lumen?.levels[0]?.ranges[0]?.[1] ?? 0) > 0 || (meta.tags?.kinds.includes('region') ?? false)
+  )
+}
+
 /** The edge of a brick: the chunks of every level are 64^3 voxels (at one time). */
 export const BRICK = 64
 
