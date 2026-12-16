@@ -2111,6 +2111,21 @@ test('a_store_without_tags_filters_by_the_vessel_trees', async ({ page }) => {
   await expect(legend).toHaveCount(0)
 })
 
+test('a_store_with_tags_lists_its_trees_where_its_view_outlines_none', async ({ page }) => {
+  // tagged.zarr has tags and vessel trees: in the volume view, which outlines no tag, the legend
+  // lists the trees the tubes are coloured by (not an empty list of outlines); in the cutaway,
+  // which outlines them, its tags
+  await open(page, '&view=3d&mode=volume&vcolour=tree&time=0', 'field:ged@0', 'tagged.zarr')
+  const trees = page.getByRole('list', { name: 'Vessel trees' })
+  await expect(trees.getByRole('listitem')).toHaveText(['Arterial', 'Portal', 'Venous', 'Biliary'])
+  await expect(page.getByRole('list', { name: 'Outlines' })).toHaveCount(0)
+  await page.getByLabel('3D mode').selectOption('cutaway')
+  await expect(page.getByRole('list', { name: 'Outlines' }).getByRole('listitem')).toHaveText(
+    TAGGED.map((t) => t.replace(/_/g, ' ')),
+  )
+  await expect(trees).toHaveCount(0)
+})
+
 test('the_cutaway_of_a_voxel_store_shows_the_faces_the_clip_keeps', async ({ page }) => {
   // the 2D slice z = 45, then the 3D cutaway seen from straight above with the side below z = 45
   // kept: its top is the cut face, unlit, each point the colour the slice has there (away from

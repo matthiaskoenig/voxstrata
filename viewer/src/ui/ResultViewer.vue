@@ -1729,15 +1729,16 @@ const tagsOff = computed(() =>
 )
 /**
  * The tag legend: the tags outlined (a mesh's, a voxel store's where its view draws them); of a
- * voxel store without tags, in the 3D view, the vessel trees shown, its filters there, where the
- * vessels drawn take their trees' colours.
+ * voxel store in the 3D view where it outlines none (it has no tags, they are off, or its volume
+ * and iso views draw none), the vessel trees shown, its filters there, where the vessels drawn
+ * take their trees' colours.
  */
 const tagLegend = computed(() => {
-  if (tagNames.length > 0 || !voxelSource || !is3d.value) {
-    const drawn = tagsOff.value ? [] : tagsShown.value
+  const outlined = tagsOff.value ? [] : tagsShown.value
+  if (!voxelSource || !is3d.value || outlined.length > 0) {
     return {
       label: 'Outlines',
-      entries: drawn.map((name) => ({ name, label: readable(name), colour: swatch(name) })),
+      entries: outlined.map((name) => ({ name, label: readable(name), colour: swatch(name) })),
     }
   }
   // the trees' colours where the vessels drawn take them (by tree, or a piece without a lumen
