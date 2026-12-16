@@ -20,6 +20,7 @@ import {
   exampleProvenance,
   fixtureVoxel,
   flatFixture,
+  flatValue,
   GED_INFO,
   MRI_INFO,
   type FieldFixture,
@@ -1099,6 +1100,36 @@ test('the_probe_follows_the_view_under_a_resting_pointer', async ({ page }) => {
   await page.mouse.move(b[0], rect.y + rect.height + 150, { steps: 4 })
   await page.mouse.up()
   await expect(page.locator('.probe-where')).toHaveText('Point at the grid')
+})
+
+test('the_probe_reads_where_the_pointer_rests_after_a_slow_read', async ({ page }) => {
+  // the plane z = 45 um at 60 s: x of 125 and 400 um in the first brick of level 0 (x below
+  // 640 um), 900 um in the second
+  await open(page, '&slice=z:45&time=60', 'field:ged@1')
+  const { at } = await fittedZ(page)
+  const row = page.locator('.probe-cursor[data-layer="field:ged"]')
+  const resting = String(value(0, 1, 12, 3, 4))
+  // where the pointer rests read first: its brick is on the host from then on
+  await page.mouse.move(...at([125, 35]))
+  await expect(row).toHaveAttribute('data-value', resting)
+  await page.mouse.move(...at([405, 35]))
+  await expect(row).toHaveAttribute('data-value', String(value(0, 1, 40, 3, 4)))
+  // every brick read from now on held 1.5 s: the second brick's read is in flight while the
+  // pointer moves back to rest, whose value is on the host
+  let held = 0
+  await page.route(/a\.zarr\/fields\/.*\/c\//, async (route) => {
+    held++
+    await new Promise((done) => setTimeout(done, 1500))
+    await route.continue().catch(() => undefined)
+  })
+  await page.mouse.move(...at([905, 35]))
+  await expect.poll(() => held).toBeGreaterThan(0)
+  await page.mouse.move(...at([125, 35]))
+  await expect(row).toHaveAttribute('data-value', resting)
+  // the slow read ends and leaves the value where the pointer rests
+  await page.waitForTimeout(2500)
+  await expect(row).toHaveAttribute('data-value', resting)
+  await expect(row).not.toHaveAttribute('data-reading')
 })
 
 test('a_tap_on_a_touch_screen_reads_the_probe_there', async ({ browser }) => {
@@ -2497,7 +2528,7 @@ test('the_slice_bar_moves_the_cut_of_a_volume', async ({ page }) => {
 })
 
 // the Lines bar of a voxel store: the pressure lines and the flow on a slice, the vessel trees in
-// 3D (the voxel page's tests, on the shell's controls)
+// 3D
 
 /** The straight vessels of tubes.zarr: their axis's y (um), their radius (um). */
 const TUBES = [
@@ -2675,7 +2706,7 @@ test('pressure_lines_and_flow_on_one_slice_draw_both', async ({ page }) => {
 })
 
 test('a_store_without_velocities_turns_flow_off_with_a_note', async ({ page }) => {
-  // a run before the velocities were stored: its pressure lines as the voxel page drew them, no
+  // a run before the velocities were stored: its pressure lines as ever, no
   // flow controls, a note of the flow the URL asked for, nothing traced
   await open(page, '&plines=1&time=0', 'field:ged@0', 'still.zarr')
   await expect(page.getByRole('checkbox', { name: 'Pressure lines' })).toBeChecked()
@@ -3930,6 +3961,52 @@ test('a_flat_store_opens_as_a_2d_result', async ({ page }) => {
   await expect(page.locator('.pin-where')).toHaveText(/^Point 1: x [\d.]+, y [\d.]+ µm$/)
   // its course reads the layer's middle
   await expect(page.locator('.course .line')).toHaveCount(1, { timeout: 30_000 })
+})
+
+test('a_flat_store_reads_and_draws_its_stored_values', async ({ page }) => {
+  // flat.zarr (100 x 80 x 1 voxels of 10 um, a 2D lobule's) at 60 s: the probe at a voxel's
+  // centre reads its stored value at level 0, and the picture there is that value's colour
+  await open(page, '&time=60', 'field:S@1', 'flat.zarr')
+  await expect(page.locator('.stage-notice')).toHaveCount(0)
+  const rect = await page.locator(CANVAS).first().boundingBox()
+  if (!rect) throw new Error('no canvas')
+  const row = page.locator('.probe-cursor[data-layer="field:S"]')
+  // voxels of tissue, away from the veins
+  for (const [x, y] of [
+    [35, 40],
+    [30, 25],
+    [70, 60],
+  ] as const) {
+    const [cx, cy] = await canvasPoint(page, [10 * x + 5, 10 * y + 5, 5])
+    await page.mouse.move(rect.x + cx, rect.y + cy)
+    // within the rounding of the pointer's position (the value grows by 0.5 a voxel along x)
+    await expect
+      .poll(async () => Number(await row.getAttribute('data-value')))
+      .toBeCloseTo(flatValue(0, 1, x, y), 4)
+    await expect(row.locator('.probe-level')).toHaveText('level 0')
+  }
+  await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height + 200)
+  // drawn over a fixed range: each pixel at a voxel's centre its value's colour
+  const [lo, hi] = [20, 80]
+  await page.getByLabel('Range of S', { exact: true }).selectOption('fixed')
+  await page.getByLabel('Range minimum of S').fill(String(lo))
+  await page.getByLabel('Range maximum of S').fill(String(hi))
+  await page.getByLabel('Range maximum of S').press('Enter')
+  await expect(viewer(page)).toHaveAttribute('data-drawn-range', `${String(lo)},${String(hi)}`)
+  await settled(page, 'field:S@1')
+  const png = await shot(page)
+  const viridis = colormaps.viridis
+  for (const [x, y] of [
+    [35, 45],
+    [40, 30],
+    [65, 50],
+  ] as const) {
+    const at = await canvasPoint(page, [10 * x + 5, 10 * y + 5, 5])
+    const want = sampleColormap(viridis, (flatValue(0, 1, x, y) - lo) / (hi - lo))
+    expect(colourGap(pixel(png, at), want), `voxel ${String(x)}, ${String(y)}`).toBeLessThanOrEqual(
+      tableStep(viridis) + 2,
+    )
+  }
 })
 
 test('a_store_flat_along_x_says_why_its_volume_draws_nothing', async ({ page }) => {

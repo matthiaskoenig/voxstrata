@@ -76,8 +76,8 @@ export interface PanelView {
   /** The volume's extinction at the top of the range, per um of path (`defaultExtinction`). */
   extinction: number
   /**
-   * Its bricks wanted, not drawn yet: its range waits for its image's sample (VoxelApp
-   * `waitsForSample`), so that its first picture is in the range it keeps.
+   * Its bricks wanted, not drawn yet: its range waits for its image's sample (the shell's
+   * `SAMPLE_HOLD_MS`, src/ui/voxel-shell.ts), so that its first picture is in the range it keeps.
    */
   held?: boolean
   /**
@@ -739,7 +739,7 @@ export class VoxelEngine {
 
   /**
    * Called with each brick of an image's coarsest level as it arrives, its values before they go
-   * to the GPU (absent: none): the samples of the images' values (VoxelApp), from the first
+   * to the GPU (absent: none): the samples of the images' values (src/ui/voxel-sample.ts), from the first
    * picture's own bricks, no read of their own.
    */
   onCoarseBrick: ((k: BrickKey, data: Float32Array | 'absent') => void) | undefined

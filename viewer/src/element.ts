@@ -1,8 +1,10 @@
 // The custom element of the viewer, `<voxstrata-viewer result="<url>" slide="<url>" vars="S,P"
-// pins="x1,y1;x2,y2" slice="z:150" time="960" view="3d" cam="..." clip="on" side="below">`
-// or, in live mode, `<voxstrata-viewer live="<url>">`, with an open shadow root which holds the
-// shell and its styles: a page embeds the viewer without its styles reaching the page or the
-// page's reaching it (but for the theme tokens, `theme.css`).
+// pins="x1,y1;x2,y2" slice="z:150" time="960" view="3d" cam="..." clip="on" side="below">` on a
+// store of the finite elements (result/4), the same on a store of the voxel engine (result/5) with
+// its atlas's budget and its panels' flow lines and vessels (`budget="512" flines="1;"
+// vstyle="tubes;lines" vcolour=";tree"`), or, in live mode, `<voxstrata-viewer live="<url>">`, with
+// an open shadow root which holds the shell and its styles: a page embeds the viewer without its
+// styles reaching the page or the page's reaching it (but for the theme tokens, `theme.css`).
 import { defineCustomElement } from 'vue'
 import App from './App.vue'
 import type { LiveRun } from './live/run'

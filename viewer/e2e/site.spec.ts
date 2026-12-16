@@ -637,8 +637,8 @@ test('the voxel page opens a store of another origin', async ({ page }) => {
 })
 
 /**
- * The voxel page's title and its link to the docs, and its store in the one viewer (no other
- * element on the page) drawn in the 3D view's volume of ged, every brick arrived.
+ * The voxel page's title and its link to the docs, and its store in the one viewer drawn in the 3D
+ * view's volume of ged, every brick arrived.
  */
 async function shown(page: Page): Promise<void> {
   await expect(page).toHaveTitle('Voxel example - Viewer - voxstrata')
@@ -647,7 +647,6 @@ async function shown(page: Page): Promise<void> {
     '../#voxel-results',
   )
   await expect(page.locator('voxstrata-viewer')).toHaveCount(1)
-  await expect(page.locator('voxstrata-voxel-viewer')).toHaveCount(0)
   const viewer = page.locator('voxstrata-viewer .viewer')
   await expect(viewer).toHaveAttribute('data-state', 'ready', { timeout: 60_000 })
   await expect(viewer).toHaveAttribute('data-drawn', /^field:ged@\d+$/, { timeout: 60_000 })

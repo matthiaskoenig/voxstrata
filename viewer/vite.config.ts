@@ -7,10 +7,9 @@ import { defineConfig } from 'vitest/config'
 // all of them.
 //
 // The build (`npm run build`) is the module of the viewer's pages, `src/main.ts`, as
-// `dist/voxstrata-viewer.js`, and that of the voxel viewer's, `voxel/main.ts`, as
-// `dist/voxstrata-voxel-viewer.js`: a stable name, which the pages of the docs load (the chunks it
+// `dist/voxstrata-viewer.js`: a stable name, which the pages of the docs load (the chunks it
 // imports carry a hash), with the styles inside; scripts/wasm/bundle.sh places it beside the live
-// page. Its URLs are relative to the module (`base: './'`), wherever a page loads it from. The
+// page. It opens the stores of the finite elements and of the voxel engine alike. Its URLs are relative to the module (`base: './'`), wherever a page loads it from. The
 // largest chunks are the codecs of numcodecs with their WebAssembly (zstd, blosc), which load
 // only when a store or slide needs them. The CSS stays as written for the browsers with WebGPU
 // (`cssTarget`): for older targets the minifier would rewrite `light-dark()` into variables which
@@ -20,7 +19,7 @@ import { defineConfig } from 'vitest/config'
 // @voxstrata/wasm ships in live/ too (scripts/contract/pack-wasm.sh): the dev server serves that
 // directory beside its own root (`server.fs.allow`).
 //
-// The dev server's pages (index.html, voxel.html) take the viewer's icons from the identity's set
+// The dev server's page (index.html) takes the viewer's icons from the identity's set
 // of the docs, docs/assets/brand/voxstrata-viewer, served at the root (`publicDir`); the build
 // leaves them out (`copyPublicDir: false`): the pages of the docs link the site's copy.
 //
@@ -49,8 +48,11 @@ export default defineConfig({
     cssTarget: ['chrome123', 'edge123', 'firefox120', 'safari17.5'],
     chunkSizeWarningLimit: 800,
     rolldownOptions: {
-      input: { 'voxstrata-viewer': 'src/main.ts', 'voxstrata-voxel-viewer': 'voxel/main.ts' },
+      input: { 'voxstrata-viewer': 'src/main.ts' },
       output: {
+        // the voxel engine (voxel/) a chunk of its own beside the viewer's module, which imports
+        // it: one module of both would be past the chunks' bound
+        codeSplitting: { groups: [{ name: 'voxel-engine', test: /[\\/]viewer[\\/]voxel[\\/]/ }] },
         entryFileNames: '[name].js',
         chunkFileNames: 'chunks/[name]-[hash].js',
         assetFileNames: 'assets/[name]-[hash][extname]',
