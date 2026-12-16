@@ -2275,6 +2275,42 @@ test.describe('the iso mode', () => {
     await settled(page)
   })
 
+  test('a failed table is still told when the panel drew before its values', async ({ page }) => {
+    // a panel whose values come after its mesh draws the mesh in grey first, and the extraction
+    // of the grey (nodal values, no levels, no table) is under way while the table of the cell
+    // values fails: settling after it, it says nothing of the picture, whose levels are not the
+    // ones it drew, and the notice of the failure stays
+    await page.route(/average\.worker/, (route) =>
+      route.fulfill({
+        contentType: 'text/javascript',
+        body: "self.onmessage = () => { throw new Error('no table here') }",
+      }),
+    )
+    // the values once the renderer of the panel is there: it sizes the backing store of its
+    // canvas as it is made (300 px wide without one), and until the values come the panel draws
+    // the mesh in grey
+    await page.route(/result\.zarr\/cells\/protein\/c\//, async (route) => {
+      await expect
+        .poll(() => page.locator(CANVAS3D).evaluate((canvas: HTMLCanvasElement) => canvas.width), {
+          timeout: FIRST_FRAMES_TIMEOUT,
+        })
+        .not.toBe(300)
+      await route.continue()
+    })
+    await open3d(page, boxUrl, '&vars=protein&mode=iso&iso=1,off,off&clip=off', '3d:off', [
+      'cells:protein',
+    ])
+    await isoDrawn(page, [1])
+    const why = /The iso-surfaces could not be drawn \(.*no table here\)\./
+    await expect(page.locator('.stage-notices')).toContainText(why)
+    // the frames of a turn settle the extraction of the grey, which leaves the notice as it is
+    await page.locator(CANVAS3D).focus()
+    await page.keyboard.press('ArrowLeft')
+    await expect(page.locator('.viewer')).toHaveAttribute('data-busy', 'false')
+    await settled(page)
+    await expect(page.locator('.stage-notices')).toContainText(why)
+  })
+
   test('iso levels close together are labelled on the bar of the legend', async ({ page }) => {
     await open3d(page, boxUrl, '&mode=iso&iso=2.002,2,2.001')
     await isoDrawn(page, [2.002, 2, 2.001])

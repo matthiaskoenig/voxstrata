@@ -1032,7 +1032,10 @@ class WebGPURenderer3d implements Renderer3d {
       () => {
         if (this.destroyed || this.gpu !== gpu || gpu.iso !== iso) return
         iso.settled = Math.max(iso.settled, key)
-        if (iso.settled === iso.asked) {
+        // the picture is of the extraction asked for last: an older one settling after it would
+        // else take the notice of a failed table of the average away, which settled the newer
+        // one as empty and so put the count settled at the one asked for
+        if (key === iso.asked) {
           this.isoTruncated = iso.pass.truncated
           this.isoFailure = ''
           this.tell()
