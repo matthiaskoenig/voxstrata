@@ -740,6 +740,25 @@ impl Drop for ForgottenSums {
     }
 }
 
+/// While the guard lives, the CUDA sweeps built keep the well links' passes in the chain's own
+/// stream, in place of the stream beside it on which they run while the tissue's wavefronts sweep:
+/// the same launches with the same arguments, one after the other, which a step must equal bit for
+/// bit. One test at a time in a process.
+pub fn the_passes_in_the_chains_stream() -> PassesInChain {
+    crate::transport::gpu::PASSES_IN_CHAIN.store(true, std::sync::atomic::Ordering::Relaxed);
+    PassesInChain(())
+}
+
+/// The guard of [`the_passes_in_the_chains_stream`].
+#[derive(Debug)]
+pub struct PassesInChain(());
+
+impl Drop for PassesInChain {
+    fn drop(&mut self) {
+        crate::transport::gpu::PASSES_IN_CHAIN.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// The most links out of a tissue cell the single precision walk of the bins keeps while it
 /// walks them (`sweep.cu`'s `WALKED_OUT`): a cell with more walks its balls again.
 pub const WALKED_OUT: u32 = crate::transport::gpu::WALKED_OUT;

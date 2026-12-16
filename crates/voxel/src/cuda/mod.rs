@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use contracts::Precision;
-use cudarc::driver::{CudaContext, CudaFunction, CudaModule, CudaStream, LaunchConfig};
+use cudarc::driver::{CudaContext, CudaEvent, CudaFunction, CudaModule, CudaStream, LaunchConfig};
 use cudarc::nvrtc::{CompileOptions, Ptx};
 use sha2::{Digest, Sha256};
 
@@ -424,6 +424,14 @@ impl CudaDevice {
     /// Errors: [`VoxelError::Cuda`] where the driver fails.
     pub(crate) fn capture_stream(&self) -> Result<Arc<CudaStream>, VoxelError> {
         (self.inner.ctx.new_stream()).map_err(|e| cuda_error("a stream to capture a graph on", e))
+    }
+
+    /// A new event of the device's context, without timing, by which one stream of a capture waits
+    /// for another's work.
+    ///
+    /// Errors: [`VoxelError::Cuda`] where the driver fails.
+    pub(crate) fn event(&self) -> Result<CudaEvent, VoxelError> {
+        (self.inner.ctx.new_event(None)).map_err(|e| cuda_error("an event of the device", e))
     }
 
     /// The copies of the output to the host ([`Downloads`]), made on the first call.

@@ -2876,7 +2876,9 @@ fn gpu_sweep_timings_on_set_10() {
     // VOXSTRATA_TIMINGS_CASES (`beads:100` or a study's `path.study.json:100`, say) runs other
     // cases (set 10's perfusion on the CPU's 32 threads below 200 um, on CUDA from 200 um; a
     // study's on CUDA). VOXSTRATA_TIMINGS_LINKS `bins` walks the balls' bins for the well links,
-    // else they are read from their compact table.
+    // else they are read from their compact table. VOXSTRATA_TIMINGS_PASSES `chain` keeps the
+    // well links' passes in the chain's own stream, one after the other, in place of the stream
+    // beside it on which they run while the tissue's wavefronts sweep.
     let Some(dev) = cuda_or_skip() else { return };
     let _alone = voxel::testing::device_alone();
     let steps: u32 = std::env::var("VOXSTRATA_TIMINGS_STEPS").map_or(20, |s| s.parse().unwrap());
@@ -2884,6 +2886,8 @@ fn gpu_sweep_timings_on_set_10() {
         Ok("bins") => VoxelWellLinks::Bins,
         _ => VoxelWellLinks::Table,
     };
+    let _chain = (std::env::var("VOXSTRATA_TIMINGS_PASSES").as_deref() == Ok("chain"))
+        .then(voxel::testing::the_passes_in_the_chains_stream);
     for (mode, voxel_um) in timing_cases() {
         let start = Instant::now();
         let (spec, perfusion_spec, field, raw, options) = timing_case(&mode, voxel_um);

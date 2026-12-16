@@ -709,6 +709,65 @@ fn a_tissue_cell_without_its_link_sums_fails_the_step(precision: Precision) {
     );
 }
 
+/// Set 10 trees at `voxel_um` in `precision` on the device with the trees apart, 20 steps of the
+/// bolus: the well links' passes beside the chain ([`voxel::transport::gpu`]'s `Marks`: a part's
+/// pass before it while the two parts before it sweep, the pass after a part while the parts after
+/// it sweep) give the step the bits of the same passes in the chain's own stream, one after the
+/// other ([`voxel::testing::the_passes_in_the_chains_stream`]), and the balance of the fixed point
+/// closes alike. The passes read and write what no wavefront beside them touches, so the order
+/// of the launches cannot move a value; the test holds the wiring to it.
+fn the_passes_beside_the_chain_equal_the_chains_own(voxel_um: f64, precision: Precision) {
+    const STEPS: usize = 20;
+    let Some(dev) = cuda_or_skip() else { return };
+    let _shared = voxel::testing::device_shared();
+    let (problem, flow, field, options) = perfused("trees", voxel_um);
+    let run = |beside: bool| {
+        let _chain = (!beside).then(voxel::testing::the_passes_in_the_chains_stream);
+        let mut gpu = on_threads(THREADS, || {
+            on_cuda(
+                &problem, &flow, &field, &options, DEFAULT_DT, &dev, precision,
+            )
+        });
+        assert_eq!(gpu.sweep_order(), VoxelSweepOrder::TreesApart);
+        for k in 1..=STEPS {
+            gpu.advance(k as f64 * DEFAULT_DT).unwrap();
+        }
+        (
+            bits(&gpu.state(0).unwrap()),
+            sums(&gpu),
+            gpu.fixed_balance(0).unwrap(),
+        )
+    };
+    let (chain_state, chain_sums, chain_balance) = run(false);
+    let (state, sums, balance) = run(true);
+    let differing: Vec<usize> = (0..state.len())
+        .filter(|&i| state[i] != chain_state[i])
+        .collect();
+    assert!(
+        differing.is_empty(),
+        "{voxel_um} um in {precision:?}: {} of {} concentrations differ after {STEPS} steps, the \
+         first cell {:?}",
+        differing.len(),
+        state.len(),
+        differing.first(),
+    );
+    assert_eq!(sums, chain_sums, "{voxel_um} um in {precision:?}: the sums");
+    assert_eq!(
+        balance, chain_balance,
+        "{voxel_um} um in {precision:?}: the balance of the fixed point"
+    );
+}
+
+#[test]
+fn the_passes_beside_the_chain_equal_the_chains_own_in_single() {
+    the_passes_beside_the_chain_equal_the_chains_own(200.0, Precision::Single);
+}
+
+#[test]
+fn the_passes_beside_the_chain_equal_the_chains_own_in_double() {
+    the_passes_beside_the_chain_equal_the_chains_own(400.0, Precision::Double);
+}
+
 #[test]
 fn a_tissue_cell_without_its_link_sums_fails_the_step_in_single() {
     a_tissue_cell_without_its_link_sums_fails_the_step(Precision::Single);

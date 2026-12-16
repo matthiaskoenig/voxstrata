@@ -37,7 +37,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use cudarc::driver::{
-    CudaFunction, CudaGraph, CudaStream, DeviceRepr, LaunchConfig, PushKernelArg, sys,
+    CudaEvent, CudaFunction, CudaGraph, CudaStream, DeviceRepr, LaunchConfig, PushKernelArg, sys,
 };
 use rayon::prelude::*;
 
@@ -51,8 +51,8 @@ use super::sweep::boundary_totals;
 use super::{BallChunkSums, DeviceBlood, PendingLevels};
 use crate::VoxelError;
 use crate::cuda::memory::{
-    Buffer, Diffusing, Released, link_bit_words, stage_words, transport_bytes, transport_part,
-    transport_values,
+    Buffer, Diffusing, Released, SUMMED_BYTES, SUMMED_HALVES, link_bit_words, stage_words,
+    transport_bytes, transport_part, transport_values,
 };
 use crate::cuda::wells::wells_source;
 use crate::cuda::{CudaDevice, EXTREMUM_BLOCKS, MULTIGRID, REDUCE, Real, cuda_error, linear};
@@ -420,6 +420,12 @@ pub(crate) static REWALK: AtomicBool = AtomicBool::new(false);
 /// of the links' in-flows, for the tests ([`crate::testing::forget_the_link_sums`]): their cells
 /// then trap.
 pub(crate) static FORGET_LINK_SUMS: AtomicBool = AtomicBool::new(false);
+
+/// Whether the sweeps built now keep the well links' passes in the chain's own stream in place of
+/// the stream beside it ([`Marks`]), for the tests
+/// ([`crate::testing::the_passes_in_the_chains_stream`]): the same launches with the same
+/// arguments, one after the other.
+pub(crate) static PASSES_IN_CHAIN: AtomicBool = AtomicBool::new(false);
 
 /// The most out-flows of a tissue cell into its balls' nodes that the single precision walk of
 /// the bins keeps while it walks them (`sweep.cu`'s `WALKED_OUT`); a cell with more walks them
@@ -792,12 +798,81 @@ struct BallBuffers {
     /// With the trees apart the in-flows of the tissue cells of a part of the tissue's
     /// wavefronts from their links' nodes ([`crate::cuda::memory::FlowCounts::summed`], 16
     /// bytes each): two floats and an i64 of fixed point in single, two doubles in double; one
-    /// cell's else.
+    /// cell's else. Two halves, the part `k`'s the `k % 2`th, so that the pass before a part
+    /// writes one half while the wavefronts of the part before read the other ([`Marks`]).
     summed: Buffer<f64>,
     /// With the trees apart the flags of the well links of each group of 32 slots, two bits a
     /// group ([`link_bit_words`], `sweep.cu`'s `link_flags_*`), by which the passes and the
     /// tissue's wavefronts skip the groups without links in or out; a single value else.
     link_bits: Buffer<u32>,
+}
+
+/// The events that order the well links' passes on the stream beside the chain against the
+/// tissue's wavefronts, where a sweep has one ([`Sweep::beside`]). They are recorded into the
+/// step's graph at its capture, where each becomes an edge of the graph and no node of it; at a
+/// step the graph carries the order and the events are not touched.
+///
+/// The halves of the parts' sums ([`BallBuffers::summed`]) are what the order turns on: the pass
+/// before part `k` writes the half `k % 2`, which the wavefronts of part `k - 2` are the last to
+/// read. So the pass before a part runs while the two parts before it sweep, and the pass after a
+/// part while every later part sweeps.
+struct Marks {
+    /// The inflow trees' wavefronts are swept: the first pass before a part may start.
+    trees: Option<CudaEvent>,
+    /// Per part the pass before it has summed its cells, and its wavefronts are swept.
+    parts: Vec<[CudaEvent; 2]>,
+    /// Every pass is done: the draining trees' wavefronts may start.
+    done: Option<CudaEvent>,
+}
+
+impl Marks {
+    /// No marks: a sweep without a stream beside the chain.
+    fn none() -> Marks {
+        Marks {
+            trees: None,
+            parts: Vec::new(),
+            done: None,
+        }
+    }
+
+    /// The marks of a sweep of `parts` parts on `device`.
+    ///
+    /// Errors: [`VoxelError::Cuda`] where the driver fails.
+    fn of(device: &CudaDevice, parts: usize) -> Result<Marks, VoxelError> {
+        let event = || device.event();
+        Ok(Marks {
+            trees: Some(event()?),
+            parts: (0..parts)
+                .map(|_| Ok([event()?, event()?]))
+                .collect::<Result<_, VoxelError>>()?,
+            done: Some(event()?),
+        })
+    }
+
+    /// The mark of the pass before the part `k`.
+    fn summed(&self, k: usize) -> &CudaEvent {
+        &self.parts[k][0]
+    }
+
+    /// The mark of the wavefronts of the part `k`.
+    fn swept(&self, k: usize) -> &CudaEvent {
+        &self.parts[k][1]
+    }
+}
+
+/// Marks `event` at the work recorded on `stream` so far, an edge of the step's graph from it.
+///
+/// Errors: [`VoxelError::Cuda`] where the driver fails.
+fn mark(event: &CudaEvent, stream: &CudaStream) -> Result<(), VoxelError> {
+    (event.record(stream)).map_err(|e| cuda_error("a mark of the passes beside the chain", e))
+}
+
+/// Holds what `stream` records next until the work `event` marks is done, an edge of the step's
+/// graph to it.
+///
+/// Errors: [`VoxelError::Cuda`] where the driver fails.
+fn after(stream: &CudaStream, event: &CudaEvent) -> Result<(), VoxelError> {
+    (stream.wait(event)).map_err(|e| cuda_error("a wait of the passes beside the chain", e))
 }
 
 /// A part of the tissue's wavefronts with the trees apart, whose cells' in-flows from their
@@ -846,7 +921,8 @@ fn summed_parts_of<R: Real>(flows: &Flows<R>) -> Vec<SummedPart> {
 /// The kernel launches of a step of an advected field's sweep on `flows`, the nodes of its graph
 /// the wavefronts take: a launch per wavefront of the tissue (of every wavefront in the one
 /// chain), with the trees apart one per [`TREE_FRONTS`] wavefronts of each phase of the trees, one
-/// per part of the tissue's wavefronts summed before it ([`summed_parts_of`]) and the pass after.
+/// per part of the tissue's wavefronts summed before it ([`summed_parts_of`]) and the pass after
+/// them, which in single precision beside the chain is a launch per part as well.
 pub(crate) fn step_launches<R: Real>(flows: &Flows<R>) -> u64 {
     let depth = flows.wavefronts.len();
     let fronts = match flows.apart {
@@ -857,7 +933,14 @@ pub(crate) fn step_launches<R: Real>(flows: &Flows<R>) -> u64 {
         }
         None => depth,
     };
-    (fronts + summed_parts_of(flows).len() + 1) as u64
+    let parts = summed_parts_of(flows).len();
+    // Beside the chain (more than one part) single precision books each part's links out as the
+    // part is swept; double's one pass over the balls' tasks stays one launch.
+    let after = match parts > 1 && R::PRECISION == contracts::Precision::Single {
+        true => parts,
+        false => 1,
+    };
+    (fronts + parts + after) as u64
 }
 
 /// The implicit sweep of one field on a CUDA device in the precision of `R`, on its flows.
@@ -895,6 +978,13 @@ pub(crate) struct Sweep<R: Real> {
     /// With the trees apart and wells, the parts of the tissue's wavefronts whose cells' in-flows
     /// from their links' nodes the pass before each sums ([`SummedPart`]); empty else.
     summed_parts: Vec<SummedPart>,
+    /// The stream beside the chain's on which the well links' passes run, where more than one part
+    /// gives them something to run beside ([`Sweep::record`]); `None` else, and the passes run in
+    /// the chain's own stream.
+    beside: Option<Arc<CudaStream>>,
+    /// The marks that order the passes beside the chain against the tissue's wavefronts, made with
+    /// the sweep and recorded into its graph ([`Marks`]); empty without a stream beside.
+    marks: Marks,
     /// The amount that entered through each boundary face, a compensated sum (two doubles); in
     /// single precision an i128 of fixed point (two words, [`i128_of`]).
     inflow: Buffer<f64>,
@@ -1078,7 +1168,10 @@ impl<R: Real> Sweep<R> {
                 task_sums: Buffer::zeros(&device, if single { 0 } else { 2 * w.task_count })?,
                 ball_done: Buffer::zeros(&device, w.count.max(1))?,
                 ball_in: Buffer::zeros(&device, if single { 1 } else { 2 * w.count })?,
-                summed: Buffer::zeros(&device, 2 * (flows.counts.summed as usize).max(1))?,
+                summed: Buffer::zeros(
+                    &device,
+                    SUMMED_HALVES as usize * 2 * (flows.counts.summed as usize).max(1),
+                )?,
                 link_bits: Buffer::zeros(
                     &device,
                     match flows.counts.summed {
@@ -1101,6 +1194,18 @@ impl<R: Real> Sweep<R> {
         };
         // In single the overflow word after the slots and their totals.
         let continuity_words = if single { OVERFLOW_WORD + 1 } else { 2 * parts };
+        // The well links' passes run beside the chain where the tissue's wavefronts are cut into
+        // more than one part: a pass then has the wavefronts of other parts to run beside, and the
+        // two halves of the parts' sums keep them apart ([`Marks`]). One part (a small case, or
+        // the one chain, which has none) keeps the passes in the chain's own stream.
+        let beside = match summed_parts.len() > 1 && !PASSES_IN_CHAIN.load(Ordering::Relaxed) {
+            true => Some(device.capture_stream()?),
+            false => None,
+        };
+        let marks = match &beside {
+            Some(_) => Marks::of(&device, summed_parts.len())?,
+            None => Marks::none(),
+        };
         let mut sweep = Sweep {
             device: device.clone(),
             k,
@@ -1114,6 +1219,8 @@ impl<R: Real> Sweep<R> {
             bound_diffusive: Buffer::zeros(&device, bound_n)?,
             balls,
             chain: wavefront != "wavefront",
+            beside,
+            marks,
             summed_parts,
             inflow: Buffer::zeros(&device, 2 * bound_n)?,
             outflow: Buffer::zeros(&device, 2 * bound_n)?,
@@ -1575,18 +1682,33 @@ impl<R: Real> Sweep<R> {
             if self.flows.apart.is_some() {
                 self.record_trees(stream, 0..tissue)?;
             }
-            let summed = self
-                .balls
-                .as_ref()
-                .map_or(0, |b| address(&b.summed, stream));
             let bits = self.link_bits(stream);
-            let mut part = self.summed_parts.iter().peekable();
+            // With a stream beside the chain the passes run there: the inflow trees' wavefronts
+            // let it start, the passes before the first two parts are recorded ahead of the
+            // tissue, and each part's wavefronts then let the pass before the second part after
+            // it and the pass after it follow ([`Marks`]).
+            if let (Some(side), Some(trees)) = (&self.beside, &self.marks.trees) {
+                mark(trees, stream)?;
+                after(side, trees)?;
+                for k in 0..self.summed_parts.len().min(2) {
+                    self.record_before(side, &self.summed_parts[k], self.summed_half(stream, k))?;
+                    mark(self.marks.summed(k), side)?;
+                }
+            }
+            let mut part = self.summed_parts.iter().enumerate().peekable();
             let mut summed_first: Option<u64> = None;
+            let mut at: Option<usize> = None;
+            let mut summed_at = 0;
             for d in tissue..draining {
                 let w = &fronts[d];
-                if let Some(p) = part.next_if(|p| p.front == d) {
-                    self.record_before(stream, p, summed)?;
-                    summed_first = Some(p.first);
+                if let Some((k, p)) = part.next_if(|(_, p)| p.front == d) {
+                    match &self.beside {
+                        // The wavefronts of the part wait for its own pass before.
+                        Some(_) => after(stream, self.marks.summed(k))?,
+                        None => self.record_before(stream, p, self.summed_half(stream, k))?,
+                    }
+                    (summed_first, at, summed_at) =
+                        (Some(p.first), Some(k), self.summed_half(stream, k));
                 }
                 // The first of these wavefronts reads its neighbours unstaged: no launch of the
                 // trees' wavefronts stages them.
@@ -1623,7 +1745,7 @@ impl<R: Real> Sweep<R> {
                     // A tissue wavefront's cells read the sums of their part's pass.
                     let (sums, first) = summed_first
                         .filter(|_| !FORGET_LINK_SUMS.load(Ordering::Relaxed))
-                        .map_or((0, 0), |first| (summed, first));
+                        .map_or((0, 0), |first| (summed_at, first));
                     launch!(
                         stream,
                         self.k.wavefront,
@@ -1641,11 +1763,35 @@ impl<R: Real> Sweep<R> {
                         &bits
                     )?;
                 }
+                // The part's last wavefront frees its half of the sums and its cells' new values:
+                // beside the chain the pass before the second part after it and the pass after it
+                // follow.
+                let last = match part.peek() {
+                    Some((_, p)) => p.front == d + 1,
+                    None => d + 1 == draining,
+                };
+                if let (Some(side), Some(k), true) = (&self.beside, at, last) {
+                    mark(self.marks.swept(k), stream)?;
+                    after(side, self.marks.swept(k))?;
+                    if let Some((next, p)) = (k + 2 < self.summed_parts.len())
+                        .then(|| (k + 2, &self.summed_parts[k + 2]))
+                    {
+                        self.record_before(side, p, self.summed_half(stream, next))?;
+                        mark(self.marks.summed(next), side)?;
+                    }
+                    self.record_after_part(side, k)?;
+                }
             }
             // With the trees apart and wells: the pass after the tissue's wavefronts, before the
-            // draining trees'.
+            // draining trees'. Beside the chain the single precision passes after the parts have
+            // run already; double's one pass over the balls' tasks waits for every wavefront.
             if self.flows.apart.is_some() {
-                if self.k.passes.is_some() {
+                if let Some(side) = &self.beside {
+                    let done = self.marks.done.as_ref().expect("the passes' mark");
+                    mark(done, side)?;
+                    after(stream, done)?;
+                }
+                if self.k.passes.is_some() && !(self.beside.is_some() && self.fixed.is_some()) {
                     self.record_after(stream)?;
                 }
                 self.record_trees(stream, draining..fronts.len())?;
@@ -1741,6 +1887,38 @@ impl<R: Real> Sweep<R> {
             &part.first,
             &part.count,
             &summed,
+            &bits
+        )
+    }
+
+    /// The address of the half of the parts' sums the part `k` takes ([`BallBuffers::summed`],
+    /// the `k % 2`th of two), 0 without balls.
+    fn summed_half(&self, stream: &CudaStream, k: usize) -> u64 {
+        let bytes = SUMMED_BYTES * self.flows.counts.summed;
+        match &self.balls {
+            Some(b) => address(&b.summed, stream) + (k % 2) as u64 * bytes,
+            None => 0,
+        }
+    }
+
+    /// Launches on `stream` the pass after the part `k` of the tissue's wavefronts in single
+    /// precision with the trees apart: its cells' links out booked into their nodes. The pass
+    /// after a part runs beside the wavefronts of the parts after it.
+    ///
+    /// Errors: [`VoxelError::Cuda`] where the launch fails.
+    fn record_after_part(&self, stream: &CudaStream, k: usize) -> Result<(), VoxelError> {
+        let (Some([_, after]), Some(_)) = (&self.k.passes, self.fixed) else {
+            return Ok(());
+        };
+        let part = &self.summed_parts[k];
+        let bits = self.link_bits(stream);
+        launch!(
+            stream,
+            after,
+            linear(part.count as usize, SWEEP_THREADS),
+            &self.arrays,
+            &part.first,
+            &part.count,
             &bits
         )
     }

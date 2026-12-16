@@ -407,6 +407,12 @@ pub fn link_bit_words(cells: u64) -> u64 {
 /// doubles in double.
 pub const SUMMED_BYTES: u64 = 16;
 
+/// The halves of the parts' sums the sweep holds, which the parts take in turn: the pass before a
+/// part writes one while the wavefronts of the part before it read the other, so that the passes
+/// run beside the tissue's chain (`transport::gpu::Marks`). A sweep of one part keeps both halves
+/// and uses the first.
+pub const SUMMED_HALVES: u64 = 2;
+
 /// The slots of a group of the flags of the well links with the trees apart ([`link_bit_words`]).
 pub const LINK_GROUP: u64 = 32;
 
@@ -764,7 +770,7 @@ pub fn transport_buffers(
             bytes(task_sums, 8),
             bytes(s.wells.wells, 4),
             bytes(ball_in, 8),
-            bytes(counts.summed, SUMMED_BYTES),
+            bytes(counts.summed, SUMMED_HALVES * SUMMED_BYTES),
             bytes(link_bits, 4),
         ]);
     }
