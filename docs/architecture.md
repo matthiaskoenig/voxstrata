@@ -103,10 +103,6 @@ Nothing in voxstrata is specific to an organ or a model: maps, tags, fields and 
 of the contracts. "Portal", "central" and "zonation" appear only as names in the scenes and
 studies of the liver.
 
-Nothing in voxstrata is specific to an organ or a model: maps, tags, fields and models are data
-of the contracts. "Portal", "central" and "zonation" appear only as names in the scenes and
-studies of the liver.
-
 ## From a study to the picture
 
 ```mermaid

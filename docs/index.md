@@ -33,8 +33,8 @@ On CPUs, on GPUs and in the browser.</p>
 
 <figure class="vx-live">
   <voxstrata-viewer result="viewer/voxel/example/result.zarr" budget="128"
-    view="3d" mode="volume" vars="cells.ged" pins="30000,40000,10000;70000,62000,10000"
-    autoplay="1">
+    view="3d" mode="volume" vars="cells.ged" vcolour="tree"
+    pins="30000,40000,10000;70000,62000,10000" autoplay="1">
     <p class="vx-live__fallback">The live viewer did not load here: it needs a browser with
     WebGPU and the viewer's build, which the published site carries.
     <a href="viewer/voxel/index.html">Open the voxel example</a>.</p>
