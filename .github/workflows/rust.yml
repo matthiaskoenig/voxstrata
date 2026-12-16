@@ -50,45 +50,16 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-nextest
-      - name: Install wasi-sdk
-        # bindgen uses wasi-sdk's libclang for every target (petsc-sys/build.rs).
-        run: |
-          . deps/versions.env
-          WASI_SDK_PATH="$RUNNER_TEMP/wasi-sdk"
-          archive="$RUNNER_TEMP/wasi-sdk.tar.gz"
-          curl -fsSL -o "$archive" "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-${WASI_SDK_VERSION%%.*}/wasi-sdk-${WASI_SDK_VERSION}-x86_64-linux.tar.gz"
-          echo "$WASI_SDK_SHA256  $archive" | sha256sum --check --strict
-          mkdir -p "$WASI_SDK_PATH"
-          tar xzf "$archive" --strip-components=1 -C "$WASI_SDK_PATH"
-          rm "$archive"
-          echo "WASI_SDK_PATH=$WASI_SDK_PATH" >> "$GITHUB_ENV"
-      - name: Native dependencies cache key
-        # The runner's OS release and MPI, the pinned versions (but sbmlsim-core's, which only
-        # the job wasm uses), the build scripts (PETSc's configure) and the patches of the
-        # dependencies. The job test computes it again, a copy of this step.
-        id: deps-key
-        run: |
-          . /etc/os-release
-          mpi="$(dpkg-query --showformat='${Package}-${Version}+' --show ${{ inputs.mpi-packages }})"
-          versions="$(grep -v '^SBMLSIM_CORE_' deps/versions.env | sha256sum | cut -c1-16)"
-          echo "key=deps-${{ env.DEPS_MODE }}-$ID-$VERSION_ID-$(uname -m)-${mpi%+}-$versions-${{ hashFiles('scripts/deps/*.sh', 'scripts/deps/patches/*.patch') }}" >> "$GITHUB_OUTPUT"
-      - name: Restore native dependencies
-        id: deps-cache
-        uses: actions/cache/restore@v5
+      - name: Dependencies
+        # wasi-sdk and the native dependencies, built and saved on a miss
+        # (.github/actions/deps, the one definition of their key).
+        id: deps
+        uses: ./.github/actions/deps
         with:
-          path: deps/install
-          key: ${{ steps.deps-key.outputs.key }}
-      - name: Build native dependencies
-        if: steps.deps-cache.outputs.cache-hit != 'true'
-        run: scripts/deps/build-native.sh ${{ env.DEPS_MODE }}
-      - name: Save native dependencies
-        # At once, not at the end of the job: a later failing step keeps the build. The job wasm
-        # (wasm.yml) may have saved them under the same key meanwhile, which only warns.
-        if: steps.deps-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: deps/install
-          key: ${{ steps.deps-key.outputs.key }}
+          mode: ${{ env.DEPS_MODE }}
+          mpi-packages: ${{ inputs.mpi-packages }}
+          native: build
+          wasi-sdk: 'true'
       - name: Cache the Cargo registry and target directory
         # The dependencies' build artifacts (not the workspace's crates), keyed by the native
         # dependencies they are built against (and by rust-cache by the toolchain, the Cargo
@@ -97,7 +68,7 @@ jobs:
         # the 10 GB of the repository's caches.
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ steps.deps-key.outputs.key }}
+          key: ${{ steps.deps.outputs.native-key }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Process hygiene of the scripts
         # No process a script starts outlives it (scripts/lib/proc.sh); needs setpriv and setsid.
@@ -190,21 +161,14 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-nextest
-      - name: Native dependencies cache key
-        # As the job check computes it (a copy of its step).
-        id: deps-key
-        run: |
-          . /etc/os-release
-          mpi="$(dpkg-query --showformat='${Package}-${Version}+' --show ${{ inputs.mpi-packages }})"
-          versions="$(grep -v '^SBMLSIM_CORE_' deps/versions.env | sha256sum | cut -c1-16)"
-          echo "key=deps-${{ env.DEPS_MODE }}-$ID-$VERSION_ID-$(uname -m)-${mpi%+}-$versions-${{ hashFiles('scripts/deps/*.sh', 'scripts/deps/patches/*.patch') }}" >> "$GITHUB_OUTPUT"
-      - name: Restore native dependencies
-        # The job check has restored or saved them under this key.
-        uses: actions/cache/restore@v5
+      - name: Dependencies
+        # The native dependencies the job check has restored or saved under this key
+        # (.github/actions/deps): a miss fails the job instead of building them again.
+        uses: ./.github/actions/deps
         with:
-          path: deps/install
-          key: ${{ steps.deps-key.outputs.key }}
-          fail-on-cache-miss: true
+          mode: ${{ env.DEPS_MODE }}
+          mpi-packages: ${{ inputs.mpi-packages }}
+          native: require
       - uses: actions/download-artifact@v7
         with:
           name: nextest-${{ inputs.mpi }}

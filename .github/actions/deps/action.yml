@@ -1,0 +1,152 @@
+name: dependencies
+description: >-
+  wasi-sdk and the cached dependencies of the build, in one definition for every workflow: the keys
+  of the native dependencies (deps/install/native-<mode>), of the wasi ones (deps/install/wasi) and
+  of sbmlsim-core's compiler and mathlib, and the restore, the build on a miss and the save of
+  each. rust.yml, wasm.yml, packages.yml and docs.yml all call this action, so that their entries
+  cannot drift apart (issue #11): one key is computed here and nowhere else, and the caller takes
+  it from the outputs for the keys of its own target directories.
+
+inputs:
+  mode:
+    description: the build of the native dependencies (scripts/deps/build-native.sh), debug, check or opt
+    required: false
+    default: check
+  mpi-packages:
+    description: >-
+      the image's MPI packages, which the native dependencies are built against, one word each;
+      needed whenever native is not `none`, as the key names their versions
+    required: false
+    default: ''
+  native:
+    description: >-
+      the native dependencies: `build` restores them and builds them on a miss,
+      `require` restores them and fails on a miss (a job whose build has already made them),
+      `none` leaves them out
+    required: false
+    default: none
+  save:
+    description: >-
+      save the native dependencies when they had to be built, true or false; a tag's run saves
+      nothing, as its entry would serve no other run
+    required: false
+    default: 'true'
+  wasi:
+    description: the wasi dependencies (deps/install/wasi), built on a miss, true or false
+    required: false
+    default: 'false'
+  sbmlsim-js:
+    description: sbmlsim-core's compiler and mathlib (deps/install/sbmlsim-js), true or false
+    required: false
+    default: 'false'
+  wasi-sdk:
+    description: >-
+      install wasi-sdk and put WASI_SDK_PATH in the environment, true or false; every native build
+      needs it too, as bindgen uses its libclang for every target (petsc-sys/build.rs)
+    required: false
+    default: 'false'
+
+outputs:
+  native-key:
+    description: the key of the native dependencies, which the callers hash into their own keys
+    value: ${{ steps.keys.outputs.native }}
+  wasi-key:
+    description: the key of the wasi dependencies
+    value: ${{ steps.keys.outputs.wasi }}
+  sbmlsim-js-key:
+    description: the key of sbmlsim-core's compiler and mathlib
+    value: ${{ steps.keys.outputs.sbmlsim-js }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install wasi-sdk
+      if: inputs.wasi-sdk == 'true'
+      shell: bash
+      run: |
+        . deps/versions.env
+        WASI_SDK_PATH="$RUNNER_TEMP/wasi-sdk"
+        archive="$RUNNER_TEMP/wasi-sdk.tar.gz"
+        curl -fsSL --retry 5 --retry-all-errors -o "$archive" \
+          "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-${WASI_SDK_VERSION%%.*}/wasi-sdk-${WASI_SDK_VERSION}-x86_64-linux.tar.gz"
+        echo "$WASI_SDK_SHA256  $archive" | sha256sum --check --strict
+        mkdir -p "$WASI_SDK_PATH"
+        tar xzf "$archive" --strip-components=1 -C "$WASI_SDK_PATH"
+        rm "$archive"
+        echo "WASI_SDK_PATH=$WASI_SDK_PATH" >> "$GITHUB_ENV"
+
+    - name: Dependencies cache keys
+      # The native key: the runner's OS release and MPI, the pinned versions (but sbmlsim-core's,
+      # which only the browser build uses), the build scripts (PETSc's configure) and the patches.
+      # The wasi key: the same versions and scripts, no MPI and no image (wasi-sdk builds them).
+      # sbmlsim-core's: its revision. The native key is empty without `mpi-packages`, so that a job
+      # which asks for the native dependencies without naming its MPI fails here instead of
+      # restoring something built against another one.
+      id: keys
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        MPI_PACKAGES: ${{ inputs.mpi-packages }}
+        NATIVE: ${{ inputs.native }}
+      run: |
+        versions="$(grep -v '^SBMLSIM_CORE_' deps/versions.env | sha256sum | cut -c1-16)"
+        scripts="${{ hashFiles('scripts/deps/*.sh', 'scripts/deps/patches/*.patch') }}"
+        native=''
+        if [ "$NATIVE" != none ]; then
+          [ -n "$MPI_PACKAGES" ] ||
+            { echo "::error::the native dependencies need the input mpi-packages"; exit 1; }
+          . /etc/os-release
+          # shellcheck disable=SC2086 # MPI_PACKAGES is a list of packages, one word each
+          mpi="$(dpkg-query --showformat='${Package}-${Version}+' --show $MPI_PACKAGES)"
+          native="deps-$MODE-$ID-$VERSION_ID-$(uname -m)-${mpi%+}-$versions-$scripts"
+        fi
+        {
+          echo "native=$native"
+          echo "wasi=deps-wasi-$(uname -m)-$versions-$scripts"
+          echo "sbmlsim-js=sbmlsim-js-$(. deps/versions.env && echo "$SBMLSIM_CORE_KERNEL_REV")"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore the native dependencies
+      if: inputs.native != 'none'
+      id: native-cache
+      uses: actions/cache/restore@v5
+      with:
+        path: deps/install
+        key: ${{ steps.keys.outputs.native }}
+        # `require`: the caller's build has already made them, so a miss is a mistake in the
+        # workflow, not work to redo.
+        fail-on-cache-miss: ${{ inputs.native == 'require' }}
+
+    - name: Build the native dependencies
+      if: inputs.native == 'build' && steps.native-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: scripts/deps/build-native.sh ${{ inputs.mode }}
+
+    - name: Save the native dependencies
+      # At once, not at the end of the job: a later failing step keeps the build. Another job may
+      # have saved them under the same key meanwhile, which only warns.
+      if: inputs.native == 'build' && inputs.save == 'true' && steps.native-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: deps/install
+        key: ${{ steps.keys.outputs.native }}
+
+    - name: Cache the wasi dependencies
+      if: inputs.wasi == 'true'
+      id: wasi-cache
+      uses: actions/cache@v5
+      with:
+        path: deps/install/wasi
+        key: ${{ steps.keys.outputs.wasi }}
+
+    - name: Build the wasi dependencies
+      if: inputs.wasi == 'true' && steps.wasi-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: scripts/deps/build-wasi.sh
+
+    - name: Cache sbmlsim-core's compiler and mathlib
+      if: inputs.sbmlsim-js == 'true'
+      uses: actions/cache@v5
+      with:
+        path: deps/install/sbmlsim-js
+        key: ${{ steps.keys.outputs.sbmlsim-js }}
