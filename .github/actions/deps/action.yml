@@ -60,51 +60,24 @@ outputs:
 runs:
   using: composite
   steps:
+    # The two scripts beside this file, not inline shell: `git ls-files '*.sh'` finds them, so
+    # ShellCheck reads them with the rest of the repository's shell (scripts/check.sh), which
+    # actionlint does for a workflow but not for an action.
     - name: Install wasi-sdk
       if: inputs.wasi-sdk == 'true'
       shell: bash
-      run: |
-        . deps/versions.env
-        WASI_SDK_PATH="$RUNNER_TEMP/wasi-sdk"
-        archive="$RUNNER_TEMP/wasi-sdk.tar.gz"
-        curl -fsSL --retry 5 --retry-all-errors -o "$archive" \
-          "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-${WASI_SDK_VERSION%%.*}/wasi-sdk-${WASI_SDK_VERSION}-x86_64-linux.tar.gz"
-        echo "$WASI_SDK_SHA256  $archive" | sha256sum --check --strict
-        mkdir -p "$WASI_SDK_PATH"
-        tar xzf "$archive" --strip-components=1 -C "$WASI_SDK_PATH"
-        rm "$archive"
-        echo "WASI_SDK_PATH=$WASI_SDK_PATH" >> "$GITHUB_ENV"
+      run: bash .github/actions/deps/wasi-sdk.sh
 
     - name: Dependencies cache keys
-      # The native key: the runner's OS release and MPI, the pinned versions (but sbmlsim-core's,
-      # which only the browser build uses), the build scripts (PETSc's configure) and the patches.
-      # The wasi key: the same versions and scripts, no MPI and no image (wasi-sdk builds them).
-      # sbmlsim-core's: its revision. The native key is empty without `mpi-packages`, so that a job
-      # which asks for the native dependencies without naming its MPI fails here instead of
-      # restoring something built against another one.
       id: keys
       shell: bash
       env:
         MODE: ${{ inputs.mode }}
         MPI_PACKAGES: ${{ inputs.mpi-packages }}
         NATIVE: ${{ inputs.native }}
-      run: |
-        versions="$(grep -v '^SBMLSIM_CORE_' deps/versions.env | sha256sum | cut -c1-16)"
-        scripts="${{ hashFiles('scripts/deps/*.sh', 'scripts/deps/patches/*.patch') }}"
-        native=''
-        if [ "$NATIVE" != none ]; then
-          [ -n "$MPI_PACKAGES" ] ||
-            { echo "::error::the native dependencies need the input mpi-packages"; exit 1; }
-          . /etc/os-release
-          # shellcheck disable=SC2086 # MPI_PACKAGES is a list of packages, one word each
-          mpi="$(dpkg-query --showformat='${Package}-${Version}+' --show $MPI_PACKAGES)"
-          native="deps-$MODE-$ID-$VERSION_ID-$(uname -m)-${mpi%+}-$versions-$scripts"
-        fi
-        {
-          echo "native=$native"
-          echo "wasi=deps-wasi-$(uname -m)-$versions-$scripts"
-          echo "sbmlsim-js=sbmlsim-js-$(. deps/versions.env && echo "$SBMLSIM_CORE_KERNEL_REV")"
-        } >> "$GITHUB_OUTPUT"
+        # Only a workflow expression computes it, so it is given to the script.
+        SCRIPTS_HASH: ${{ hashFiles('scripts/deps/*.sh', 'scripts/deps/patches/*.patch') }}
+      run: bash .github/actions/deps/keys.sh
 
     - name: Restore the native dependencies
       if: inputs.native != 'none'
