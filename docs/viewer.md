@@ -1135,7 +1135,9 @@ The viewer's pages (`viewer/app/`, `viewer/app3d/`, `viewer/vessels/` and `viewe
   the first panel and nothing in the second. Switching them updates it, the tags by name (so that
   a page whose viewer outlines its own keeps the ones chosen). A tag the result has not leaves
   the panel's as they are, with a note; a style the result does not draw, or any other value it
-  does not know, is shown as the default, with a note.
+  does not know, is shown as the default, with a note. A tag whose name holds a comma or a
+  semicolon, or one named `none`, is none the URL can name: it is outlined as any other, and a
+  note says that a link does not carry it.
 - `?time=960`: the time shown, in s of the result: the output time nearest it (the earlier of two
   as near), a time before the first or after the last the run's first or last; without it, or
   with one which is no number, the first. A store still written shows its last written time until

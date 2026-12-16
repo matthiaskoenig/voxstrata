@@ -116,7 +116,7 @@ import type {
 } from './types'
 import { formatVars, parseVars, selectionOf } from './vars'
 import PanelSettings from './PanelSettings.vue'
-import { usePanelSettings, type PanelParamName } from './panel-view'
+import { NO_TAGS, tagInUrl, usePanelSettings, type PanelParamName } from './panel-view'
 import type { SettingsOff, SettingsOffer, SettingsValue } from './view-settings'
 import { useViewParam } from './view-param'
 import { vesselView, type VesselStyle } from './vessels'
@@ -1546,6 +1546,7 @@ const flowLegendsShown = computed(() => {
 const stageNotices = computed(() =>
   [
     ...Object.values(urlNotes.value),
+    tagNameNote.value,
     noFlowNote.value,
     ...panelNotices.value,
     ...voxelNotices.value,
@@ -1553,6 +1554,21 @@ const stageNotices = computed(() =>
     voxelShell?.note.value ?? '',
   ].filter(Boolean),
 )
+/**
+ * What a result whose tags the address cannot name says (panel-view.ts `tagInUrl`): they are
+ * outlined as any other tag, and left out of `tags=`, which a link then does not carry.
+ */
+const tagNameNote = computed(() => {
+  const odd = tagNames.filter((name) => !tagInUrl(name))
+  if (odd.length === 0) return ''
+  const many = odd.length > 1
+  return (
+    `The address cannot name the tag${many ? 's' : ''} ${odd.join(', ')} ` +
+    `(a comma lists the tags of a panel, a semicolon the panels', ${NO_TAGS} is none of them): ` +
+    `${many ? 'they are' : 'it is'} outlined as any other, and a link does not carry ` +
+    `${many ? 'them' : 'it'}.`
+  )
+})
 /**
  * What a voxel store without the velocity (a run before it was stored) says where the host asks
  * for its flow, and one without its pressure where it asks for the pressure lines: none drawn,

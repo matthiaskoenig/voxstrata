@@ -40,18 +40,31 @@ export const PANEL_MODE: PanelParam<Mode3d> = enumParam<Mode3d>({
 export const NO_TAGS = 'none'
 
 /**
+ * Whether `tags=` can name the tag `name`: a result carries any name but an empty one and one
+ * holding `/` (contracts `check_tag_name`), while a comma lists the tags of a panel, a semicolon
+ * tells the panels apart and `none` is the word for none of them. A tag of such a name is
+ * outlined as any other and left out of the address, which says so (ResultViewer.vue).
+ */
+export function tagInUrl(name: string): boolean {
+  return name !== NO_TAGS && !name.includes(',') && !name.includes(';')
+}
+
+/**
  * The tags a panel outlines, of the result's `names` in their order: `wall,outer`, `none` for
  * none, an empty entry for `shown` (a mesh's walls, a voxel store's every tag). A name the result
  * has not is the default, said. The tags chosen are written by name, the default set as itself,
- * so that they stay over the `tags` attribute of a page whose viewer has its own.
+ * so that they stay over the `tags` attribute of a page whose viewer has its own; those the
+ * address cannot name (`tagInUrl`) are left out of it, outlined all the same.
  */
 export function tagsParam(
   names: readonly string[],
   shown: readonly string[],
 ): PanelParam<readonly string[]> {
   const fallback = names.filter((name) => shown.includes(name))
-  /** None outlined; a result without tags holds nothing of them in the URL. */
-  const none = names.length > 0 ? NO_TAGS : ''
+  /** The tags the address names, in the result's order. */
+  const held = names.filter(tagInUrl)
+  /** None outlined; a result of no tag it can name holds nothing of them in the URL. */
+  const none = held.length > 0 ? NO_TAGS : ''
   return {
     what: 'The tags outlined',
     fallback,
@@ -65,7 +78,7 @@ export function tagsParam(
       return names.filter((name) => given.includes(name))
     },
     write(value) {
-      const kept = names.filter((name) => value.includes(name))
+      const kept = held.filter((name) => value.includes(name))
       return kept.length === 0 ? none : kept.join(',')
     },
     noteOf(text) {

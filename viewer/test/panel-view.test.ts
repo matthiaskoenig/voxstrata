@@ -7,6 +7,7 @@ import {
   NO_VECTORS,
   PANEL_MODE,
   PANEL_VIEW,
+  tagInUrl,
   tagsParam,
   usePanelSettings,
   vectorsParam,
@@ -157,6 +158,23 @@ describe('the parameters of a panel', () => {
     expect(param.write(['bead', 'wall'])).toBe('wall,bead')
     expect(param.read(param.write(['bead', 'outer']))).toEqual(['outer', 'bead'])
     expect(param.read(param.write(param.fallback))).toEqual(param.fallback)
+  })
+
+  test('a_tag_the_address_cannot_name_is_outlined_and_left_out_of_it', () => {
+    // a result may carry any tag name but an empty one and one holding `/` (contracts.rs
+    // `check_tag_name`): a comma lists a panel's tags, a semicolon the panels', `none` is none
+    expect(tagInUrl('wall')).toBe(true)
+    expect(tagInUrl('a;b')).toBe(false)
+    expect(tagInUrl('a,b')).toBe(false)
+    expect(tagInUrl(NO_TAGS)).toBe(false)
+    const names = ['wall', 'a;b', 'a,b', NO_TAGS]
+    const param = tagsParam(names, names)
+    // outlined as any other tag, and left out of what the URL holds, which stays unambiguous
+    expect(param.fallback).toEqual(names)
+    expect(param.write(names)).toBe('wall')
+    expect(param.write(['a;b', NO_TAGS])).toBe(NO_TAGS)
+    // a result whose every tag is one of those holds nothing of them
+    expect(tagsParam(['a;b'], ['a;b']).write(['a;b'])).toBe('')
   })
 
   test('the_vectors_of_a_panel_are_a_layer_s_key_empty_for_none', () => {
