@@ -22,6 +22,7 @@ fn grid(n: usize, drop: f64) -> Grid {
 
 fn options() -> ExclusiveOptions {
     ExclusiveOptions {
+        coupling: Default::default(),
         version: "exclusive/1".into(),
         seed: 42,
         step_s: 3600.,
@@ -240,4 +241,17 @@ fn the_two_stage_event_clock_converges_under_step_refinement() {
     }
     assert!(errors.windows(2).all(|p| p[1] < p[0]), "{errors:?}");
     assert!(errors[3] < 0.05, "{errors:?}");
+}
+
+#[test]
+fn pure_lumen_is_neither_a_founder_nor_a_division_target() {
+    let mut o = options();
+    o.center_um = [1.5, 0.5, 0.5];
+    o.semiaxes_um = [1.1; 3];
+    let mut run = Scheduler::new([3, 1, 1], 1., vec![true, false, false], &o, [0.; 3]).unwrap();
+    assert_eq!(run.patches[0].state, Sensitive);
+    assert_eq!(run.patches[1].cell_id, 0);
+    run.finish_tick(&[[600., 0., 0., 0., 0., 0.]; 3]).unwrap();
+    assert!(run.events.is_empty());
+    assert_eq!(run.patches[1].cell_id, 0);
 }

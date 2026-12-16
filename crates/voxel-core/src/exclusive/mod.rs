@@ -73,9 +73,44 @@ fn uniform(seed: u32, tick: u64, source: usize, lane: u64) -> f64 {
     ((bits >> 12) as f64 + 0.5) / ((1u64 << 52) as f64)
 }
 
+/// A regular lattice, indexed x fastest. A missing face points back to its
+/// source so it contributes no available target to a division race.
+struct Lattice {
+    dims: [usize; 3],
+    h: f64,
+    tissue: Vec<bool>,
+}
+
+impl Lattice {
+    fn coordinates(&self, i: usize) -> [usize; 3] {
+        let [nx, ny, _] = self.dims;
+        [i % nx, i / nx % ny, i / (nx * ny)]
+    }
+
+    fn neighbors(&self, i: usize) -> [usize; 6] {
+        let [nx, ny, _] = self.dims;
+        let strides = [1, nx, nx * ny];
+        let at = self.coordinates(i);
+        std::array::from_fn(|d| {
+            let axis = d / 2;
+            if d % 2 == 0 {
+                if at[axis] == 0 {
+                    return i;
+                }
+                i - strides[axis]
+            } else {
+                if at[axis] + 1 == self.dims[axis] {
+                    return i;
+                }
+                i + strides[axis]
+            }
+        })
+    }
+}
+
 /// Expand in ellipsoidal distance, keeping every prefix face connected.
 /// Positive finite radius bits have the same ordering as the radii themselves.
-fn grow(t: &Transport, allowed: &[bool], radii: &[f64], start: usize, count: usize) -> Vec<usize> {
+fn grow(t: &Lattice, allowed: &[bool], radii: &[f64], start: usize, count: usize) -> Vec<usize> {
     let mut visited = vec![false; allowed.len()];
     let mut queue = BinaryHeap::from([Reverse((radii[start].to_bits(), start))]);
     visited[start] = true;
@@ -96,7 +131,7 @@ fn grow(t: &Transport, allowed: &[bool], radii: &[f64], start: usize, count: usi
 }
 
 fn initialize(
-    t: &Transport,
+    t: &Lattice,
     options: &ExclusiveOptions,
     min: [f64; 3],
 ) -> Result<Vec<Patch>, &'static str> {
@@ -111,17 +146,17 @@ fn initialize(
         },
     }
     .region();
-    let n = t.grid.len();
+    let n = t.tissue.len();
     let mut allowed = vec![false; n];
     let mut radii = vec![0.; n];
     let mut nearest = None;
     let mut best = f64::INFINITY;
     for (i, accept) in allowed.iter_mut().enumerate() {
-        let coords = t.grid.coordinates(i);
-        let center = std::array::from_fn(|d| min[d] + (coords[d] as f64 + 0.5) * t.grid.h);
+        let coords = t.coordinates(i);
+        let center = std::array::from_fn(|d| min[d] + (coords[d] as f64 + 0.5) * t.h);
         let distance = region.normalized_radius(center);
         radii[i] = distance;
-        *accept = distance <= 1.;
+        *accept = t.tissue[i] && distance <= 1.;
         if *accept && distance < best {
             nearest = Some(i);
             best = distance;
@@ -129,7 +164,7 @@ fn initialize(
     }
     let mut patches: Vec<_> = (0..n)
         .map(|i| Patch {
-            cell_id: i as u32 + 1,
+            cell_id: if t.tissue[i] { i as u32 + 1 } else { 0 },
             ..Patch::default()
         })
         .collect();
@@ -175,42 +210,43 @@ fn initialize(
     Ok(patches)
 }
 
-pub struct Exclusive {
+/// Synchronous patch dynamics shared by the channel and vessel-tree solvers.
+/// Pure lumen voxels are masked out of seeding, division and lineage.
+pub struct Scheduler {
     pub patches: Vec<Patch>,
-    pub transport: Transport,
     pub events: Vec<Event>,
     pub tick: u64,
     pub step_s: f64,
+    lattice: Lattice,
     seed: u32,
     next_id: u32,
-    mobile: Vec<f64>,
 }
 
-impl Exclusive {
+impl Scheduler {
     pub fn new(
-        grid: Grid,
-        initial: f64,
+        dims: [usize; 3],
+        h: f64,
+        tissue: Vec<bool>,
         options: &ExclusiveOptions,
         min_um: [f64; 3],
     ) -> Result<Self, &'static str> {
-        let transport = Transport::new(grid, initial)?;
-        let patches = initialize(&transport, options, min_um)?;
+        let n = tissue.len();
+        if n == 0
+            || n >= u32::MAX as usize
+            || dims.into_iter().try_fold(1usize, usize::checked_mul) != Some(n)
+        {
+            return Err("invalid exclusive tissue grid size");
+        }
+        let lattice = Lattice { dims, h, tissue };
         Ok(Self {
-            patches,
-            transport,
+            patches: initialize(&lattice, options, min_um)?,
+            lattice,
             events: Vec::new(),
             tick: 0,
             step_s: options.step_s,
             seed: options.seed,
-            next_id: grid.len() as u32 + 1,
-            mobile: vec![grid.porosity; grid.len()],
+            next_id: n as u32 + 1,
         })
-    }
-
-    /// Advance the first transport half-step. Expose transport.concentration
-    /// and patches to the SBML solver before calling finish_tick.
-    pub fn begin_tick(&mut self) -> Result<(), &'static str> {
-        self.transport.step(self.step_s / 2., &self.mobile)
     }
 
     /// Integrated, dimensionless hazard increments in CLOCKS order. Events
@@ -236,10 +272,12 @@ impl Exclusive {
             {
                 return Err("invalid SBML hazard increment");
             }
-            let mut targets = self.transport.neighbors(i);
+            let mut targets = self.lattice.neighbors(i);
             let mut available = 0;
             for k in 0..6 {
-                if matches!(self.patches[targets[k]].state, Liver | Vacant) {
+                if self.lattice.tissue[targets[k]]
+                    && matches!(self.patches[targets[k]].state, Liver | Vacant)
+                {
                     targets.swap(k, available);
                     available += 1;
                 }
@@ -266,8 +304,6 @@ impl Exclusive {
             proposals.push((fraction, i, target, to));
         }
         proposals.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let g = self.transport.grid;
-        let patch = (1. - g.porosity) * g.h.powi(3);
         for (fraction, source, target, to) in proposals {
             let time = (self.tick as f64 + fraction) * self.step_s;
             let old = self.patches[target];
@@ -276,10 +312,6 @@ impl Exclusive {
                 if !matches!(old.state, Liver | Vacant) {
                     continue;
                 } // earlier proposal won
-                if old.state == Liver {
-                    self.transport.balance.healthy_exported += patch;
-                }
-                self.transport.balance.biomass_added += patch;
                 let id = self.next_id;
                 self.next_id = id.checked_add(1).ok_or("cell ID overflow")?;
                 Patch {
@@ -290,7 +322,6 @@ impl Exclusive {
                     birth_s: time,
                 }
             } else if to == Vacant {
-                self.transport.balance.debris_cleared += patch;
                 Patch {
                     state: Vacant,
                     ..Patch::default()
@@ -299,7 +330,6 @@ impl Exclusive {
                 Patch { state: to, ..old }
             };
             self.patches[target] = next;
-            self.mobile[target] = if to == Vacant { 1. } else { g.porosity };
             self.events.push(Event {
                 time,
                 applied_s: (self.tick + 1) as f64 * self.step_s,
@@ -313,9 +343,72 @@ impl Exclusive {
                 parent_id: next.parent,
             });
         }
-        self.transport.step(self.step_s / 2., &self.mobile)?;
         self.tick += 1;
         Ok(())
+    }
+}
+
+pub struct Exclusive {
+    pub transport: Transport,
+    scheduler: Scheduler,
+    mobile: Vec<f64>,
+}
+
+impl std::ops::Deref for Exclusive {
+    type Target = Scheduler;
+    fn deref(&self) -> &Scheduler {
+        &self.scheduler
+    }
+}
+
+impl std::ops::DerefMut for Exclusive {
+    fn deref_mut(&mut self) -> &mut Scheduler {
+        &mut self.scheduler
+    }
+}
+
+impl Exclusive {
+    pub fn new(
+        grid: Grid,
+        initial: f64,
+        options: &ExclusiveOptions,
+        min_um: [f64; 3],
+    ) -> Result<Self, &'static str> {
+        Ok(Self {
+            transport: Transport::new(grid, initial)?,
+            scheduler: Scheduler::new(grid.dims, grid.h, vec![true; grid.len()], options, min_um)?,
+            mobile: vec![grid.porosity; grid.len()],
+        })
+    }
+
+    /// Advance the first transport half-step before integrating the SBML clocks.
+    pub fn begin_tick(&mut self) -> Result<(), &'static str> {
+        self.transport
+            .step(self.scheduler.step_s / 2., &self.mobile)
+    }
+
+    pub fn finish_tick(&mut self, integrals: &[[f64; 6]]) -> Result<(), &'static str> {
+        let cursor = self.scheduler.events.len();
+        self.scheduler.finish_tick(integrals)?;
+        let g = self.transport.grid;
+        let patch = (1. - g.porosity) * g.h.powi(3);
+        for event in &self.scheduler.events[cursor..] {
+            if event.source != event.target {
+                if event.from == Liver as u8 {
+                    self.transport.balance.healthy_exported += patch;
+                }
+                self.transport.balance.biomass_added += patch;
+            } else if event.to == Vacant as u8 {
+                self.transport.balance.debris_cleared += patch;
+            }
+            self.mobile[event.target] = if event.to == Vacant as u8 {
+                1.
+            } else {
+                g.porosity
+            };
+        }
+        self.transport
+            .step(self.scheduler.step_s / 2., &self.mobile)
     }
 }
 

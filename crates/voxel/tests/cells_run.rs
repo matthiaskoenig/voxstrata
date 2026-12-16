@@ -1317,3 +1317,80 @@ fn avascular_channel_matches_single_lane_images_and_balances_in_a_batch() {
         }
     }
 }
+
+#[test]
+fn exclusive_tree_applies_sbml_hazards_and_preserves_lineage() {
+    let dir = dir("exclusive-tree");
+    let mut study = common::studies::exclusive_tree(4);
+    // Force switching to isolate lineage retention and the update of the
+    // mapped SBML input from the stochastic birth and death outcomes.
+    for p in study["cells"]["parameters"].as_array_mut().unwrap() {
+        match p["id"].as_str().unwrap() {
+            "kg_tumor" | "kd_tumor" => p["value"] = json!(0.),
+            "k_resistance_tumor" => p["value"] = json!(2.),
+            _ => (),
+        }
+    }
+    study["voxel"]["cell_outputs"] = json!(["is_sensitive"]);
+    let path = dir.join("study.json");
+    std::fs::write(&path, study.to_string()).unwrap();
+    let out = dir.join("out");
+    run(
+        &path,
+        &out,
+        &RunOptions::new(DeviceChoice::Cpu, Some(THREADS)),
+    )
+    .unwrap();
+    let read = |i, key| std::fs::read(out.join(format!("exclusive/{i}/{key}"))).unwrap();
+    let before = read(0, "state.u8");
+    let after = read(1, "state.u8");
+    assert!(before.contains(&1));
+    assert!(before.contains(&2));
+    assert!(before.contains(&255));
+    let fields = images(&out);
+    let sensitive = &fields
+        .iter()
+        .find(|f| f.0 == "cells.is_sensitive")
+        .unwrap()
+        .1;
+    for (i, &code) in before.iter().enumerate() {
+        if code != 255 {
+            assert_eq!(sensitive[i], f32::from(code == 1));
+            assert_eq!(sensitive[i + before.len()], 0.);
+        }
+    }
+    assert_eq!(after, read(2, "state.u8"));
+    for (a, b) in before.iter().zip(&after) {
+        assert_eq!(*b, if *a == 1 { 2 } else { *a });
+    }
+    assert_eq!(read(0, "cell_id.u32"), read(1, "cell_id.u32"));
+    assert_eq!(read(0, "clone_id.u32"), read(1, "clone_id.u32"));
+    let events = std::fs::read_to_string(out.join("exclusive.jsonl")).unwrap();
+    assert_eq!(
+        events.lines().count(),
+        before.iter().filter(|&&s| s == 1).count()
+    );
+}
+
+#[test]
+fn exclusive_tree_drug_reaches_tumor_and_induces_death() {
+    let dir = dir("exclusive-tree-dose");
+    let [control, treated] = [0, 4].map(|dose| {
+        let study = common::studies::exclusive_tree(dose);
+        let path = dir.join(format!("{dose}.json"));
+        std::fs::write(&path, study.to_string()).unwrap();
+        let out = dir.join(dose.to_string());
+        let summary = run(
+            &path,
+            &out,
+            &RunOptions::new(DeviceChoice::Cpu, Some(THREADS)),
+        )
+        .unwrap();
+        assert!(summary.transport[0].residual < 1e-10);
+        let load = |i| std::fs::read(out.join(format!("exclusive/{i}/state.u8"))).unwrap();
+        (load(0), load(2))
+    });
+    assert!(control.0 == treated.0);
+    assert!(!control.1.contains(&3));
+    assert!(treated.1.contains(&3));
+}

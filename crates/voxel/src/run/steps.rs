@@ -121,6 +121,7 @@ impl Batch<'_> {
 
 /// The cells of a run, coupled to the fields their model links.
 pub(super) struct CellRun {
+    exclusive: Option<super::exclusive::ExclusiveRun>,
     /// The cells.
     cells: Cells,
     /// Their model.
@@ -151,8 +152,10 @@ impl CellRun {
         fields: Vec<usize>,
         links: Vec<FieldRef>,
         setup: f64,
+        exclusive: Option<super::exclusive::ExclusiveRun>,
     ) -> CellRun {
         CellRun {
+            exclusive,
             cells,
             model,
             spec,
@@ -381,6 +384,9 @@ pub(super) fn steps(
                 let mut transports: Vec<&mut Transport> =
                     batches.iter_mut().map(|b| &mut b.run.transport).collect();
                 (cells.cells).step(&mut transports, &cells.links, t, t1)?;
+                if let Some(exclusive) = &mut cells.exclusive {
+                    exclusive.advance(&mut cells.cells, t1)?;
+                }
                 cells.steps += stepping.elapsed();
                 for batch in batches.iter_mut().filter(|b| b.linked) {
                     batch.advance(t1, run.end)?;
@@ -408,6 +414,9 @@ pub(super) fn steps(
         let in_cells = match &mut cells {
             Some(cells) => {
                 let taking = Instant::now();
+                if let (Some(exclusive), Some(index)) = (&mut cells.exclusive, stop.output) {
+                    exclusive.snapshot(index)?;
+                }
                 let amounts = cells.cells.amounts()?;
                 cells.steps += taking.elapsed();
                 Some(amounts)

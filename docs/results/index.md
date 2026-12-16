@@ -6,6 +6,10 @@ the repository, their figures in a folder of the same name beside them, and the 
 them are named in their "Reproduce" sections. The slides are not in the repository, so these runs
 are not part of CI.
 
+- **[Vessel-tree HCC and lenvatinib](../hcc-tree.md)**: CUDA simulations on hu-gpu
+  coupling resolved vessel delivery to exclusive tumor states, with a five-minute
+  loading transient and matched 28-day untreated and 4 nM courses.
+
 - **[M2: perfusion on a real slide](2026-11-m2-real-slide.md)**: the chain from a slide pair to
   slidesim without manual steps, Darcy flow from 5 portal to 13 central wall pieces of a 1500 um
   field, interstitial velocities against the literature, a sucrose front, the mass balance and
