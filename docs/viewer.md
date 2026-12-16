@@ -1169,6 +1169,11 @@ entries than panels are left out, with a note; fewer, and the rest are the defau
 A panel keeps its settings when its variable is switched in place, a panel removed or moved takes
 its own with it, and a variable added again is a new panel with the defaults.
 
+The button over a panel's top right corner opens that panel's own controls, and a button there
+gives every panel what the panel shows. The tool bar holds the same controls for every panel at
+once: where the panels differ, a check box is in between and a menu reads **Mixed**. A viewer of
+one panel has no button, because the tool bar is already that panel's settings.
+
 The toolbar's settings and the 2D/3D switch of the slice bar are of every panel at once: each
 shows the value every panel has, a dash or **Mixed** where they differ, and writes to every panel.
 A panel's own are behind the small button over its top right corner, which opens its settings and

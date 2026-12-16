@@ -176,4 +176,17 @@ test.describe('the settings of a panel', () => {
     await page.locator('.tools').click({ position: { x: 2, y: 2 } })
     await expect(panel.getByRole('dialog')).toBeHidden()
   })
+
+  test('one panel has no settings button, the tool bar being its own', async ({ page }) => {
+    // nothing of the controls lies over a lone picture: the tool bar holds that panel's settings
+    await page.goto(`/?result=${encodeURIComponent(boxUrl)}&vars=S&slice=${SLICE}`, {
+      waitUntil: 'commit',
+    })
+    await expect(page.locator('.viewer')).toHaveAttribute('data-state', 'ready', {
+      timeout: 60_000,
+    })
+    await firstFrames(page, ['field:S'])
+    await expect(page.getByRole('button', { name: /^Settings of / })).toHaveCount(0)
+    await expect(page.getByRole('checkbox', { name: 'Edges', exact: true })).toBeVisible()
+  })
 })

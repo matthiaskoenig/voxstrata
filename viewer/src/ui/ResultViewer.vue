@@ -2107,11 +2107,11 @@ const tagLegend = computed(() => {
               panelLabel(p.key)
             }}</span>
             <PanelSettings
+              v-if="panels.length > 1"
               :label="panelLabel(p.key)"
               :offer="panelOffer"
               :value="valueOf(p.key)"
               :off="offOf(p.key)"
-              :several="panels.length > 1"
               @view="(v) => chooseView(v, p.key)"
               @mode="(v) => chooseMode(v, p.key)"
               @edges="(on) => chooseEdges(on, p.key)"
@@ -2163,11 +2163,11 @@ const tagLegend = computed(() => {
               panelLabel(p.key)
             }}</span>
             <PanelSettings
+              v-if="panels.length > 1"
               :label="panelLabel(p.key)"
               :offer="panelOffer"
               :value="valueOf(p.key)"
               :off="offOf(p.key)"
-              :several="panels.length > 1"
               @view="(v) => chooseView(v, p.key)"
               @mode="(v) => chooseMode(v, p.key)"
               @edges="(on) => chooseEdges(on, p.key)"

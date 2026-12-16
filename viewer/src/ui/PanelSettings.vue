@@ -4,7 +4,8 @@
   tag outlines, its pressure lines, flow arrows and flow lines, its vessels and its vectors - and
   a button which gives every panel what this one shows. The popover closes on Escape, on a click
   outside it and when the focus leaves it; it scrolls where the panel is short. Panels are small:
-  the controls live here and not in a row of their own over every canvas.
+  the controls live here and not in a row of their own over every canvas. A viewer of one panel
+  has no button: the tool bar is that panel's settings, and nothing of it is left over a picture.
 -->
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref } from 'vue'
@@ -20,8 +21,6 @@ const props = defineProps<{
   offer: SettingsOffer
   value: SettingsValue
   off: SettingsOff
-  /** Several panels: the popover offers to give every panel what this one shows. */
-  several: boolean
 }>()
 
 const emit = defineEmits<{
@@ -154,7 +153,6 @@ onBeforeUnmount(() => {
         @vcolour="(v) => emit('vcolour', v)"
       />
       <button
-        v-if="several"
         type="button"
         class="button small all"
         title="Every panel takes the settings of this one"
