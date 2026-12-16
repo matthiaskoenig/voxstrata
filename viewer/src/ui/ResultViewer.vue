@@ -474,8 +474,9 @@ function chooseMode(next: Mode3d, key?: string): void {
   const opened = next === 'iso' && before !== 'iso'
   if (key === undefined) settings.mode.setAll(next)
   else settings.mode.set(key, next)
-  // the iso mode opens on the default levels of every panel, but for those the user entered
-  if (opened) resetIso()
+  // the iso mode opens on the default levels of the panels it opens in, but for those the user
+  // entered
+  if (opened) resetIso(key)
 }
 function chooseClip(next: boolean): void {
   clip.value = next
@@ -1024,12 +1025,14 @@ function editIso(key: string, k: number, slot: IsoSlot): void {
   setIso({ ...isoSlots.value, [key]: slots })
 }
 /** Every panel's levels back to the default, but for those the user entered: they stay. */
-function resetIso(): void {
+function resetIso(only?: string): void {
   setIso(
     Object.fromEntries(
       panelKeys().map((key) => [
         key,
-        slotsOf(key).map((slot, k) => (isoEntered[key]?.[k] ? slot : 'auto')),
+        only !== undefined && key !== only
+          ? slotsOf(key)
+          : slotsOf(key).map((slot, k) => (isoEntered[key]?.[k] ? slot : 'auto')),
       ]),
     ),
   )

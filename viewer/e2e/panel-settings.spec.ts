@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { fixtureBox3d } from '../scripts/fixture-result'
 import { serve, type Served } from '../scripts/serve'
+import { firstFrames } from './first-load'
 
 const BOX_N = 6
 const TIMES = [0]
@@ -32,14 +33,10 @@ test.afterAll(async () => {
 
 /** Opens the app on the box with `query`, two panels, and waits for both drawn. */
 async function open(page: Page, query = ''): Promise<void> {
-  await page.goto(`/?result=${encodeURIComponent(boxUrl)}&vars=S,P${query}`)
+  // the page of the first test loads the dev server's modules: the suite's own timeout is short
+  await page.goto(`/?result=${encodeURIComponent(boxUrl)}&vars=S,P${query}`, { timeout: 45_000 })
   await expect(page.locator('.viewer')).toHaveAttribute('data-state', 'ready')
-  await expect(page.locator('.viewer')).toHaveAttribute(
-    'data-drawn',
-    LAYERS.map((layer) => `${layer}@0`).join(' '),
-    { timeout: 20_000 },
-  )
-  await expect(page.locator('.viewer')).toHaveAttribute('data-busy', 'false', { timeout: 20_000 })
+  await firstFrames(page, LAYERS)
 }
 
 /** The scene each panel draws, in their order: `z:300` on the slice, `3d:z:300:below` in 3D. */
@@ -64,6 +61,9 @@ async function param(page: Page, name: string): Promise<string> {
 }
 
 test.describe('the settings of a panel', () => {
+  // SwiftShader draws two panels of a 3D fixture on the CPU: a page takes its time
+  test.slow()
+
   test('a panel opens in the 3D view while the other keeps the 2D slice', async ({ page }) => {
     await open(page, `&slice=${SLICE}&view=3d;2d`)
     expect(await scenes(page)).toEqual([`3d:${SLICE}:below`, SLICE])
