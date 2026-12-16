@@ -245,12 +245,15 @@ attributes, so a voxel may carry several tags at once.
 Each tag has its kind, the root's `tag_kinds` (a list as long as `tags`, in its order), which says
 what its voxels are and so how a viewer outlines them. A **boundary** tag marks the voxels on one
 side of a boundary of the field, the boundary lying where the store's domain ends
-([Domain](#domain)): a lobule's walls (the voxels of its veins, outside the domain) and its outer
-cut (the layer of tissue on the cut, inside it). A viewer draws it there, once, where the finite
-elements tag their facets, whatever image it shows, not on the side of the outer cut's layer towards
-the tissue nor on a vein's part past the tissue. A **region** tag marks a set of voxels whose border
-is its outline: a bead, its voxels with tissue on every side. A store with boundary tags has its
-domain.
+([Domain](#domain)), and its kind names that side: `boundary_outside` for a lobule's walls (the
+voxels of its veins, outside the domain), `boundary_inside` for its outer cut (the layer of tissue
+on the cut, inside it). A viewer draws it there, once, where the finite elements tag their facets,
+whatever image it shows, not on the side of the outer cut's layer towards the tissue nor on a
+vein's part past the tissue, and takes a tag from the voxel on its side alone: at a coarse level a
+voxel of a block holding both a vein and the outer cut's layer is inside the domain and carries
+both bits (the OR below), and beside empty space it is the cut that the border shows, not the vein
+whose wall lies elsewhere. A **region** tag marks a set of voxels whose border is its outline: a
+bead, its voxels with tissue on every side. A store with boundary tags has its domain.
 
 At most 16 tags fit (`contracts::MAX_TAGS`): the levels are of `uint8` for up to 8 tags, a byte per
 voxel, and of `uint16` for more. A run of the engine writes at most 8: it builds the bits of a voxel

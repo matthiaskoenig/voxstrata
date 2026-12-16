@@ -1,37 +1,50 @@
 // The page of the slices' end-to-end test (e2e/voxel-slice.spec.ts): an atlas with one page table
-// on a grid of 128 x 64 x 8 voxels of 1 um (two levels), bricks filled from a field of the position,
-// and a slice pass (voxel/gpu/slice-pass.ts) drawing a plane face on into an offscreen target, as
-// the viewer draws it (the FEM viewer's picture: y downwards across z, z upwards across x and y;
-// the whole plane, or a part of it zoomed in, with the voxels' edges or without, and the outlines
-// of the tags of a second table on the same grid, a tags image's), read back.
+// on a grid of 128 x 64 x 8 voxels of 1 um (or of other dims; two levels), bricks filled from a
+// field of the position, and a slice pass (voxel/gpu/slice-pass.ts) drawing a plane face on into
+// an offscreen target, as the viewer draws it (the FEM viewer's picture: y downwards across z, z
+// upwards across x and y; the whole plane, or a part of it zoomed in, with the voxels' edges or
+// without, and the outlines of the tags of a second table on the same grid, a voxels' mask's: the
+// tags' bits and the domain, meta.ts `MASK_IMAGE`), read back.
 import { acquireDevice } from '../../src/gpu/device'
 import type { ColormapName } from '../../src/gpu/colormap'
 import { Atlas, PageTable } from '../../voxel/gpu/atlas'
 import { put } from './atlas-put'
 import { SlicePass } from '../../voxel/gpu/slice-pass'
 import { orthoForCamera, planeAxes } from '../../voxel/gpu/plane'
+import { MASK_DOMAIN } from '../../voxel/store/meta'
 import { toPicture } from '../../src/slice/plane'
 
 type Vec3 = [number, number, number]
-const DIMS: Vec3 = [128, 64, 8]
+let DIMS: Vec3 = [128, 64, 8]
+
+/** The tags of the harness's grid (`SliceHarness.uploadMask`). */
+export type TagsPattern = 'blocks' | 'seam' | 'skin' | 'junction' | 'far' | 'edge'
+/** The domain of the harness's grid (`SliceHarness.uploadMask`). */
+export type DomainPattern = 'cut' | 'vein' | 'junction' | 'all'
 
 export interface SliceHarness {
-  init(field: 'linear' | 'decades' | 'holed'): Promise<void>
+  /** The grid of `dims` voxels (default 128 x 64 x 8), its level 1 half as many (rounded up). */
+  init(field: 'linear' | 'decades' | 'holed', dims?: Vec3): Promise<void>
   upload(level: number, brick: Vec3, absent?: boolean): Promise<boolean>
   /**
-   * The tags image's brick of `level`, its bits as the engine streams them (float32), a coarse
-   * voxel the OR of its block; `blocks`: level 0's voxels of x 40 to 55, y 20 to 35, and of x 0 to
-   * 7, y 40 to 55, on the grid's side, every z carry bit 0; `seam`: those of x 62 and x 65, y 20
-   * to 35, every z, on either side of the border x = 64 of the bricks along x; `skin`: those of x
-   * 60, y 24 to 39, every z, the layer beside the field's end at x = 60 um (the field `cut`).
+   * The voxels' mask's brick of `level`, its bits as the engine streams them (float32): the tags'
+   * bits of `pattern` and, with `domain`, `MASK_DOMAIN` where a voxel lies in the domain; a coarse
+   * voxel the OR of its block. Tags, of level 0's voxels, every z: `blocks`, bit 0 on x 40 to 55,
+   * y 20 to 35, and on x 0 to 7, y 40 to 55, on the grid's side; `seam`, bit 0 on x 62 and x 65,
+   * y 20 to 35, either side of the border x = 64 of the bricks along x; `skin`, bit 0 on x 60, y
+   * 24 to 39, the layer beside the field's end at x = 60 um (the domain `cut`); `junction`, a vein
+   * (bit 0) on x 44 to 55, y 21 to 35, and the outer cut (bit 1) on x 44 beside it, the domain's
+   * layer beside nothing (the domain `junction`); `far`, bit 0 on the last 9 voxels along x, y 20
+   * to 35, on the grid's far side; `edge`, bit 0 on x 0, y 40 to 55, on the grid's side. Domain:
+   * `cut`, x 60 on; `vein`, x 44 on but the block x 40 to 55, y 20 to 35 (a vein reaching past
+   * the tissue); `junction`, x 44 on but the vein of `junction`; `all`, every voxel.
    */
-  uploadTags(level: number, brick: Vec3, pattern?: 'blocks' | 'seam' | 'skin'): Promise<boolean>
-  /**
-   * The domain's brick of `level` (1 in a voxel the field covers; a coarse voxel inside where a
-   * voxel of its block is): `cut`, level 0's voxels of x 60 on; `vein`, those of x 44 on but the
-   * block of `uploadTags`' `blocks` (x 40 to 55, y 20 to 35, a vein reaching past the tissue).
-   */
-  uploadDomain(level: number, brick: Vec3, pattern: 'cut' | 'vein'): Promise<boolean>
+  uploadMask(
+    level: number,
+    brick: Vec3,
+    pattern?: TagsPattern,
+    domain?: DomainPattern,
+  ): Promise<boolean>
   /**
    * The plane drawn in value mode: per pixel its value and level, row 0 at the picture's bottom
    * (the plane's high y across z, its low z across x and y).
@@ -66,8 +79,12 @@ export interface SliceHarness {
       shown: number
       colours: [number, number, number][]
       dpr?: number
-      /** The tags of `shown` which are boundaries of the field (outlined where it ends). */
-      boundary?: number
+      /**
+       * The boundary tags (outlined where the field ends) whose voxels lie outside the domain (a
+       * vein's wall) and inside it (the outer cut); the others are regions.
+       */
+      outside?: number
+      inside?: number
     }
     /** Only the outlines, over a clear picture (none of the slice's colours). */
     tagsOnly?: boolean
@@ -96,9 +113,35 @@ declare global {
 let device: GPUDevice | undefined
 let atlas: Atlas | undefined
 let table: PageTable | undefined
-let tagTable: PageTable | undefined
-let domainTable: PageTable | undefined
+let maskTable: PageTable | undefined
 let field: (p: Vec3) => number = () => 0
+
+/** The tags' bits of each pattern at level 0's voxel (x, y). */
+const TAGS: Record<TagsPattern, (x: number, y: number) => number> = {
+  blocks: (x, y) =>
+    (x >= 40 && x < 56 && y >= 20 && y < 36) || (x < 8 && y >= 40 && y < 56) ? 1 : 0,
+  seam: (x, y) => ((x === 62 || x === 65) && y >= 20 && y < 36 ? 1 : 0),
+  skin: (x, y) => (x === 60 && y >= 24 && y < 40 ? 1 : 0),
+  junction: (x, y) => (junctionVein(x, y) ? 1 : x === 44 && !junctionVein(x, y) ? 2 : 0),
+  far: (x, y) => (x >= DIMS[0] - 9 && y >= 20 && y < 36 ? 1 : 0),
+  edge: (x, y) => (x === 0 && y >= 40 && y < 56 ? 1 : 0),
+}
+
+/** The vein of the pattern `junction`: x 44 to 55 um, y 21 to 35 um. */
+function junctionVein(x: number, y: number): boolean {
+  return x >= 44 && x < 56 && y >= 21 && y < 36
+}
+
+/** Whether level 0's voxel (x, y) lies in each domain. */
+const DOMAINS: Record<DomainPattern, (x: number, y: number) => boolean> = {
+  cut: (x) => x >= 60,
+  vein: (x, y) => x >= 44 && !(x >= 40 && x < 56 && y >= 20 && y < 36),
+  junction: (x, y) => x >= 44 && !junctionVein(x, y),
+  all: () => true,
+}
+
+/** The level-1 dims of a grid of `dims`. */
+const halved = (dims: Vec3): Vec3 => dims.map((d) => Math.ceil(d / 2)) as Vec3
 
 const linear = (p: Vec3) => 1 + 0.5 * p[0] + 0.25 * p[1] + 0.125 * p[2]
 const fields = {
@@ -177,52 +220,23 @@ async function draw(
 }
 
 window.slice = {
-  async init(kind) {
+  async init(kind, dims = [128, 64, 8]) {
     device = await acquireDevice()
     atlas = await Atlas.create(device, 8 * 1024 ** 2)
     field = fields[kind]
-    table = new PageTable(device, 'slice', [{ dims: DIMS }, { dims: [64, 32, 4] }], [0, 0, 0], 1)
-    tagTable = new PageTable(device, 'tags', [{ dims: DIMS }, { dims: [64, 32, 4] }], [0, 0, 0], 1)
-    domainTable = new PageTable(
-      device,
-      'domain',
-      [{ dims: DIMS }, { dims: [64, 32, 4] }],
-      [0, 0, 0],
-      1,
-    )
+    DIMS = dims
+    const levels = [{ dims }, { dims: halved(dims) }]
+    table = new PageTable(device, 'slice', levels, [0, 0, 0], 1)
+    maskTable = new PageTable(device, 'mask', levels, [0, 0, 0], 1)
   },
-  async uploadDomain(level, brick, pattern) {
-    if (!atlas || !domainTable) throw new Error('init first')
-    const l = domainTable.levels[level]
+  async uploadMask(level, brick, pattern = 'blocks', domain) {
+    if (!atlas || !maskTable) throw new Error('init first')
+    const l = maskTable.levels[level]
     if (!l) throw new Error('no level')
     const h = 2 ** level
     const data = new Float32Array(64 ** 3).fill(NaN)
-    const inside = (x: number, y: number) =>
-      pattern === 'cut' ? x >= 60 : x >= 44 && !(x >= 40 && x < 56 && y >= 20 && y < 36)
-    for (let z = 0; z < 64; z++)
-      for (let y = 0; y < 64; y++)
-        for (let x = 0; x < 64; x++) {
-          const g: Vec3 = [brick[0] * 64 + x, brick[1] * 64 + y, brick[2] * 64 + z]
-          if (g[0] >= l.dims[0] || g[1] >= l.dims[1] || g[2] >= l.dims[2]) continue
-          let any = 0
-          for (let i = 0; i < h; i++)
-            for (let j = 0; j < h; j++) if (inside(g[0] * h + i, g[1] * h + j)) any = 1
-          data[(z * 64 + y) * 64 + x] = any
-        }
-    return put(atlas, domainTable, level, brick, data)
-  },
-  async uploadTags(level, brick, pattern = 'blocks') {
-    if (!atlas || !tagTable) throw new Error('init first')
-    const l = tagTable.levels[level]
-    if (!l) throw new Error('no level')
-    const h = 2 ** level
-    const data = new Float32Array(64 ** 3).fill(NaN)
-    const tagged = (x: number, y: number) =>
-      pattern === 'seam'
-        ? (x === 62 || x === 65) && y >= 20 && y < 36
-        : pattern === 'skin'
-          ? x === 60 && y >= 24 && y < 40
-          : (x >= 40 && x < 56 && y >= 20 && y < 36) || (x < 8 && y >= 40 && y < 56)
+    const tags = TAGS[pattern]
+    const inside = domain ? DOMAINS[domain] : () => false
     for (let z = 0; z < 64; z++)
       for (let y = 0; y < 64; y++)
         for (let x = 0; x < 64; x++) {
@@ -230,10 +244,14 @@ window.slice = {
           if (g[0] >= l.dims[0] || g[1] >= l.dims[1] || g[2] >= l.dims[2]) continue
           let bits = 0
           for (let i = 0; i < h; i++)
-            for (let j = 0; j < h; j++) if (tagged(g[0] * h + i, g[1] * h + j)) bits = 1
+            for (let j = 0; j < h; j++) {
+              const [fx, fy] = [g[0] * h + i, g[1] * h + j]
+              if (fx >= DIMS[0] || fy >= DIMS[1]) continue
+              bits |= tags(fx, fy) | (inside(fx, fy) ? MASK_DOMAIN : 0)
+            }
           data[(z * 64 + y) * 64 + x] = bits
         }
-    return put(atlas, tagTable, level, brick, data)
+    return put(atlas, maskTable, level, brick, data)
   },
   async upload(level, brick, absent = false) {
     if (!atlas || !table) throw new Error('init first')
@@ -286,10 +304,6 @@ window.slice = {
     const shown = table
     const pass = new SlicePass(device, atlas, 'rgba8unorm', 'colour')
     const viewProj = wholePlane(view.axis, view.width, view.height, view.pxPerUm, view.panPx)
-    // the domain's table synced as the engine syncs it, the tags' outlines reading it
-    const domain = domainTable
-    if (!domain) throw new Error('init first')
-    domain.sync(device, 0, atlas.axes[0], atlas.axes[1])
     const bytes = await draw('rgba8unorm', view.width, view.height, 4, (p) => {
       if (!view.tagsOnly) {
         pass.draw(p, {
@@ -304,9 +318,9 @@ window.slice = {
           edges: view.edges === true,
         })
       }
-      if (view.tags && tagTable) {
+      if (view.tags && maskTable) {
         pass.drawTags(p, {
-          table: tagTable,
+          table: maskTable,
           axis: view.axis,
           positionUm: view.positionUm,
           viewProj,
@@ -314,8 +328,8 @@ window.slice = {
           shown: view.tags.shown,
           colours: view.tags.colours,
           dpr: view.tags.dpr ?? 1,
-          boundary: view.tags.boundary ?? 0,
-          domain,
+          outside: view.tags.outside ?? 0,
+          inside: view.tags.inside ?? 0,
         })
       }
     })

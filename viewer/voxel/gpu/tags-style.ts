@@ -1,37 +1,50 @@
 // The outlines of a voxel store's tags (docs/methods/voxel/store.md, "Tags") on a slice and on the
-// cutaway's faces: the WGSL both shaders share, after atlas.wgsl, over the tags image's page table
-// (its voxels' bits as float32) and the table of the store's domain (the voxels its field covers,
-// "Domain"), and its uniform. The outline is a mesh's (style.ts `tagStyles`): a line
-// `TAG_LINE_WIDTH` CSS px wide in the tag's colour over a dark halo `TAG_HALO` wide, both times the
-// device px per CSS px, centred on a border between two voxels of the plane, antialiased (each
-// pixel inked by its distance from the nearest border outlined, so that a line keeps its width at
-// every phase of the pixels), round where borders meet. A region tag (a bead) is outlined on the
-// border of its set: where a voxel carries it and its neighbour does not. A boundary tag (a
-// lobule's walls and outer cut) is outlined where the finite elements draw it, on the boundary of
-// the field: where the domain ends, one of the two voxels in it and the other not (or past the
-// grid's side), the tag carried on either side (the outer voxel's tags first: a vein's wall is its
-// vein's); once, and the same whatever image the panel draws. On the grid's side, past which
-// nothing is drawn, the outline lies wholly inside it. Where several tags draw a border, the first
-// of them (its lowest bit) does. Two voxels are compared at one level: where one is held only at a
-// coarser level (its brick still to come, or left out by the GPU budget), the other is taken at
-// that level too, so that a coarse voxel's tags (the OR of its block) are not set against one fine
-// voxel's; the domain at that level too. The borders a pixel's outline can come from lie among the
-// 5 x 5 voxels about it where a voxel is at least half the outline's reach across on the screen
-// (halo / 2 + 0.5 px, 1.25 px at 1 device px per CSS px); where they are smaller (the slice draws
-// voxels of 0.5 to 1 px when zoomed out, want.ts `levelFor`) the outline is drawn from the next
-// level up whose voxels are as large.
+// cutaway's faces: the WGSL both shaders share, after atlas.wgsl, over the page table of the
+// voxels' mask (meta.ts `MASK_IMAGE`: each voxel's tags' bits, whether it lies in the store's
+// domain, the voxels its field covers, "Domain"; one brick, so that both are read at one level),
+// and its uniform. The outline is a mesh's (style.ts `tagStyles`): a line `TAG_LINE_WIDTH` CSS px
+// wide in the tag's colour over a dark halo `TAG_HALO` wide, both times the device px per CSS px,
+// centred on a border between two voxels of the plane, antialiased (each pixel inked by its
+// distance from the nearest border outlined, so that a line keeps its width at every phase of the
+// pixels), round where borders meet. A region tag (a bead) is outlined on the border of its set:
+// where a voxel carries it and its neighbour does not. A boundary tag (a lobule's walls and outer
+// cut) is outlined where the finite elements draw it, on the boundary of the field: where the
+// domain ends, one of the two voxels in it and the other not (or past the grid's side), the tag
+// taken from the voxel on its own side of the boundary (`outside`: a vein's wall, from the voxel
+// outside the domain; `inside`: the outer cut, from the voxel inside it), the outside's first (a
+// vein's wall is its vein's, not the outer cut's beside it); once, and the same whatever image the
+// panel draws. A coarse voxel inside the domain carries a vein's bit too where its block holds
+// some of the vein (the OR): beside empty space the border is the cut's, not a wall's. On the
+// grid's side, past which nothing is drawn, the outline lies wholly inside it. Where several tags
+// draw a border, the first of them (its lowest bit) does. Two voxels are compared at one level:
+// where one is held only at a coarser level (its brick still to come, or left out by the GPU
+// budget), the other is taken at that level too, so that a coarse voxel's tags (the OR of its
+// block) are not set against one fine voxel's; a voxel past the grid's side stays outside at every
+// level. The borders a pixel's outline can come from lie among the 5 x 5 voxels about it where a
+// voxel is at least half the outline's reach across on the screen (halo / 2 + 0.5 px, 1.25 px at
+// 1 device px per CSS px); where they are smaller (the slice draws voxels of 0.5 to 1 px when
+// zoomed out, want.ts `levelFor`) the outline is drawn from the next level up whose voxels are as
+// large.
 import { TAG_HALO, TAG_LINE_WIDTH } from '../../src/gpu/style'
-import { MAX_TAGS } from '../store/meta'
+import { MASK_DOMAIN, MASK_LUMEN, MASK_TAGS, MAX_TAGS } from '../store/meta'
 
-/** The tags' uniform (`TAGS_WGSL`): the tags shown, the widths, the halo's colour, the colours. */
-export const TAGS_BYTES = 16 + 16 + MAX_TAGS * 16
+/** The tags' uniform (`TAGS_WGSL`): the tags shown, the widths, the sides, the halo, the colours. */
+export const TAGS_BYTES = 16 + 16 + 16 + MAX_TAGS * 16
 
 /** The outlines drawn: the tags shown (a bit per tag) and each tag's colour (sRGB bytes). */
 export interface TagsLook {
   shown: number
   colours: readonly (readonly [number, number, number])[]
-  /** The tags (a bit each) which are boundaries of the field; default none: all regions. */
-  boundary?: number
+  /**
+   * The tags (a bit each) which are boundaries of the field on its outside (a vein's wall: their
+   * voxels outside the domain); default none.
+   */
+  outside?: number
+  /**
+   * The tags (a bit each) which are boundaries of the field on its inside (the outer cut: their
+   * voxels inside the domain); default none. The others are regions.
+   */
+  inside?: number
   /** Device px per CSS px; default 1. */
   dpr?: number
 }
@@ -47,18 +60,20 @@ export function tagsUniform(look: TagsLook): ArrayBuffer {
   u[0] = look.shown & all
   f[1] = TAG_LINE_WIDTH * dpr
   f[2] = TAG_HALO.width * dpr
-  u[3] = (look.boundary ?? 0) & all
-  f.set(TAG_HALO.colour, 4)
+  const outside = (look.outside ?? 0) & all
+  u[4] = outside
+  u[5] = (look.inside ?? 0) & all & ~outside
+  f.set(TAG_HALO.colour, 8)
   for (let k = 0; k < n; k++) {
     const [r = 0, g = 0, b = 0] = look.colours[k] ?? []
-    f.set([r / 255, g / 255, b / 255, 1], 8 + 4 * k)
+    f.set([r / 255, g / 255, b / 255, 1], 12 + 4 * k)
   }
   return data
 }
 
 /**
- * The tags' uniform at `@group(0) @binding(3)`, the domain's table at `@group(2)` (atlas.ts
- * `tableLayout`) and `tagOutline(p, dpx, dpy, u, v)`: the colour (non-premultiplied RGBA) of the
+ * The tags' uniform at `@group(0) @binding(3)` (the voxels' mask's page table the atlas's, at
+ * `@group(1)`) and `tagOutline(p, dpx, dpy, u, v)`: the colour (non-premultiplied RGBA) of the
  * outlines at `p` (um) on a plane of in-plane axes `u` and `v`, `dpx` and `dpy` the change of `p`
  * a px across and down the screen; alpha 0 away from them.
  */
@@ -67,14 +82,23 @@ struct Tags {
   shown: u32,
   widthPx: f32,
   haloPx: f32,
-  boundary: u32,
+  pad0: u32,
+  // the boundary tags whose voxels lie outside the domain (walls), inside it (the outer cut)
+  outside: u32,
+  inside: u32,
+  pad1: u32,
+  pad2: u32,
   halo: vec4f,
   colours: array<vec4f, ${String(MAX_TAGS)}>,
 }
 
 @group(0) @binding(3) var<uniform> tags: Tags;
-@group(2) @binding(0) var<storage, read> domainPages: array<u32>;
-@group(2) @binding(1) var<uniform> domainTab: VoxelTable;
+
+// A voxel's mask's bits (meta.ts): its tags', whether it lies in the store's domain, whether it is
+// a vessel's lumen.
+const MASK_TAGS: u32 = ${String(MASK_TAGS)}u;
+const MASK_DOMAIN: u32 = ${String(MASK_DOMAIN)}u;
+const MASK_LUMEN: u32 = ${String(MASK_LUMEN)}u;
 
 // The level the tags at \`p\` (um) are drawn from: the finest from \`least\` (and the view's
 // finest) up whose brick holding \`p\` is resident or absent (no tag in it); -1 outside the grid or
@@ -95,9 +119,9 @@ fn tagLevel(p: vec3f, least: u32) -> i32 {
   return -1;
 }
 
-// Voxel \`iv\` of level \`L\` from the finest level from \`L\` up which holds its brick: x its bits
-// (none in an absent brick, nor outside the grid), y 1 where known (0: no level holds its brick
-// yet), z the level it was read at.
+// Voxel \`iv\` of level \`L\` from the finest level from \`L\` up which holds its brick: x its mask's
+// bits (none in an absent brick, nor outside the grid: outside the domain), y 1 where known (0: no
+// level holds its brick yet), z the level it was read at.
 fn tagVoxel(L: u32, iv: vec3i) -> vec3u {
   if (any(iv < vec3i(0)) || any(iv >= vec3i(vtab.dims[L].xyz))) {
     return vec3u(0u, 1u, L);
@@ -119,61 +143,47 @@ fn tagVoxel(L: u32, iv: vec3i) -> vec3u {
   return vec3u(0u, 0u, L);
 }
 
-// Whether voxel \`iv\` of level \`L\` lies in the store's domain (the voxels its field covers),
-// read at level \`L\` alone: x 1 inside, 0 outside (as past the grid's side, and in an absent
-// brick); y 1 where known, 0 where its brick of that level is not held (yet).
-fn domainAt(L: u32, iv: vec3i) -> vec2u {
-  if (L >= domainTab.levels) {
-    return vec2u(0u, 0u);
+// Voxel \`iv\` of level \`L\` taken at the coarser level \`at\`: past the grid's side at \`L\` it
+// stays outside (no bits, known; its index halved would land inside the grid on a side of odd
+// voxels), else the voxel of \`at\` which holds it.
+fn tagCoarser(L: u32, iv: vec3i, at: u32) -> vec3u {
+  if (any(iv < vec3i(0)) || any(iv >= vec3i(vtab.dims[L].xyz))) {
+    return vec3u(0u, 1u, at);
   }
-  let d = domainTab.dims[L];
-  if (any(iv < vec3i(0)) || any(iv >= vec3i(d.xyz))) {
-    return vec2u(0u, 1u);
-  }
-  let b = vec3u(iv) / BRICK;
-  let nb = (d.xyz + vec3u(BRICK - 1u)) / BRICK;
-  let entry = domainPages[d.w + b.x + nb.x * (b.y + nb.y * b.z)];
-  if (entry == ABSENT) {
-    return vec2u(0u, 1u);
-  }
-  if (entry == NOT_RESIDENT) {
-    return vec2u(0u, 0u);
-  }
-  return vec2u(select(0u, 1u, texel(slotOrigin(entry), iv - vec3i(b * BRICK)) > 0.5), 1u);
+  return tagVoxel(at, iv >> vec3u(at - L));
 }
 
 // The tags shown outlined on the border between voxels \`a\` and \`b\` of level \`L\` (as
 // \`tagVoxel\` read them, \`va\` and \`vb\`), compared at one level (the one read finer taken
 // again at the other's level). A region tag: where its bit differs. A boundary tag: where the
-// domain ends across the border (the domain read at that level too), one voxel in it and the
-// other not; the boundary tags of the voxel outside it (a vein's wall), else those of the voxel
-// inside it (the outer cut's layer), so that a wall is its vein's, not the outer cut's beside it.
-// None where a voxel or the domain there is not known.
+// domain ends across the border, one voxel in it and the other not; the outside tags of the voxel
+// outside it (a vein's wall), else the inside tags of the voxel inside it (the outer cut's layer),
+// so that a wall is its vein's, not the outer cut's beside it, and a coarse voxel inside the
+// domain whose block holds some of a vein gives no wall. None where a voxel is not known.
 fn tagBorder(L: u32, a: vec3i, b: vec3i, va: vec3u, vb: vec3u) -> u32 {
   var x = va;
   var y = vb;
   for (var k = 0u; k < 3u && x.z != y.z; k++) {
     if (x.z < y.z) {
-      x = tagVoxel(y.z, a >> vec3u(y.z - L));
+      x = tagCoarser(L, a, y.z);
     } else {
-      y = tagVoxel(x.z, b >> vec3u(x.z - L));
+      y = tagCoarser(L, b, x.z);
     }
   }
   if (x.y == 0u || y.y == 0u || x.z != y.z) {
     return 0u;
   }
-  let region = (x.x ^ y.x) & tags.shown & ~tags.boundary;
-  if (((x.x | y.x) & tags.boundary) == 0u) {
+  let boundary = tags.outside | tags.inside;
+  let tx = x.x & MASK_TAGS;
+  let ty = y.x & MASK_TAGS;
+  let region = (tx ^ ty) & tags.shown & ~boundary;
+  let dx = (x.x & MASK_DOMAIN) != 0u;
+  let dy = (y.x & MASK_DOMAIN) != 0u;
+  if (dx == dy) {
     return region;
   }
-  let at = vec3u(x.z - L);
-  let da = domainAt(x.z, a >> at);
-  let db = domainAt(x.z, b >> at);
-  if (da.y == 0u || db.y == 0u || da.x == db.x) {
-    return region;
-  }
-  let outside = select(x.x, y.x, da.x == 1u) & tags.boundary;
-  let inside = select(y.x, x.x, da.x == 1u) & tags.boundary;
+  let outside = select(tx, ty, dx) & tags.outside;
+  let inside = select(ty, tx, dx) & tags.inside;
   return region | (select(inside, outside, outside != 0u) & tags.shown);
 }
 

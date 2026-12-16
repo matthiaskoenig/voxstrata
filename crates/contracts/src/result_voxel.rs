@@ -63,13 +63,14 @@ pub struct VoxelResultMeta {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = MAX_TAGS), extend("uniqueItems" = true))]
     pub tags: Vec<String>,
-    /// The kind of each tag of [`Self::tags`], in its order: a boundary of the field or a region
-    /// of voxels ([`TagKind`]). Empty (absent from the JSON) for a store without tags.
+    /// The kind of each tag of [`Self::tags`], in its order: the voxels on the inside or the
+    /// outside of a boundary of the field, or a region of voxels ([`TagKind`]). Empty (absent
+    /// from the JSON) for a store without tags.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = MAX_TAGS))]
     pub tag_kinds: Vec<TagKind>,
     /// Whether the store has its domain, the image `domain/` of the voxels the field covers
-    /// (where it holds a value), a viewer's boundary of the field ([`TagKind::Boundary`]). Every
+    /// (where it holds a value), a viewer's boundary of the field ([`TagKind::is_boundary`]). Every
     /// run of the engine writes it; false (absent from the JSON) for a store without it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub domain: bool,
@@ -170,7 +171,7 @@ impl VoxelResultMeta {
                 self.tags.len()
             )));
         }
-        if !self.domain && self.tag_kinds.contains(&TagKind::Boundary) {
+        if !self.domain && self.tag_kinds.iter().any(|k| k.is_boundary()) {
             return Err(invalid(
                 "tag_kinds: a boundary tag without the store's domain (domain true, the image \
                  domain/), where the field ends and the boundary is drawn"
@@ -527,17 +528,31 @@ pub struct DeviceRecord {
     pub uuid: Option<String>,
 }
 
-/// What the voxels of a tag of the image `tags/` are, which says how a viewer outlines it.
+/// What the voxels of a tag of the image `tags/` are, which says how a viewer outlines it. A
+/// boundary of the field lies where the field ends, between a voxel of the domain (`domain/`) and
+/// one outside it, as the finite elements tag its facets; its tag's voxels lie on one side of it,
+/// which its kind names, so that a viewer takes the tag from that side alone (a coarse voxel
+/// holding both a vein and the outer cut's layer is inside the domain: the vein's wall is not
+/// drawn from it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TagKind {
-    /// The voxels on one side of a boundary of the field, as a lobule's walls (the voxels of its
-    /// veins) and its outer cut (the layer of tissue on the cut) are: the boundary lies where
-    /// the field ends, between a voxel with a value and one without, as the finite elements tag
-    /// its facets.
-    Boundary,
+    /// The voxels inside the domain along a boundary of the field, as a lobule's outer cut (the
+    /// layer of tissue on the cut) is.
+    BoundaryInside,
+    /// The voxels outside the domain along a boundary of the field, as a lobule's walls (the
+    /// voxels of its veins) are.
+    BoundaryOutside,
     /// A region of voxels, as a bead is: its border is the border of its set.
     Region,
+}
+
+impl TagKind {
+    /// Whether the tag marks a boundary of the field (on either side), outlined where the
+    /// domain ends.
+    pub fn is_boundary(self) -> bool {
+        matches!(self, Self::BoundaryInside | Self::BoundaryOutside)
+    }
 }
 
 /// What an image of the store shows.

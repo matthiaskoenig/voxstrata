@@ -14,6 +14,7 @@ import { PNG } from 'pngjs'
 import { EDGE_STYLE, TAG_HALO, TAG_LINE_WIDTH } from '../src/gpu/style'
 import { fixtureVoxel, flatFixture, flatValue } from '../scripts/fixture-voxel'
 import { serve, type Served } from '../scripts/serve'
+import type { DomainPattern, TagsPattern } from './harness/voxel-slice'
 
 type Vec3 = [number, number, number]
 const linear = (p: Vec3): number => 1 + 0.5 * p[0] + 0.25 * p[1] + 0.125 * p[2]
@@ -33,10 +34,14 @@ test.afterEach(() => {
   expect(errors).toEqual([])
 })
 
-async function open(page: Page, field: 'linear' | 'decades' | 'holed' = 'linear'): Promise<void> {
+async function open(
+  page: Page,
+  field: 'linear' | 'decades' | 'holed' = 'linear',
+  dims?: Vec3,
+): Promise<void> {
   await page.goto('/e2e/harness/voxel-slice.html')
   await page.waitForFunction(() => 'slice' in window)
-  await page.evaluate((f) => window.slice.init(f), field)
+  await page.evaluate(({ field, dims }) => window.slice.init(field, dims), { field, dims })
 }
 
 test('a_level_0_slice_equals_the_stored_values', async ({ page }) => {
@@ -354,34 +359,32 @@ test('pressure_lines_stop_where_the_field_falls_back_to_the_nearest_voxel', asyn
 type Rgb = [number, number, number]
 
 /**
- * The tags of the harness's grid (`pattern`) uploaded at level 0 (bricks 0 and 1 along x) and the
- * values with them; with `coarse`, the tags' brick 1 at level 1 only (level 1's one brick).
+ * The voxels' mask of the harness's grid (its tags `pattern`, its `domain` where given) uploaded
+ * at level 0 (bricks 0 and 1 along x) and the values with them; with `coarse`, the mask's brick 1
+ * at level 1 only (level 1's one brick); with `coarse` `'all'`, the whole mask at level 1 only.
  */
 async function tagged(
   page: Page,
-  pattern: 'blocks' | 'seam' | 'skin' = 'blocks',
-  coarse = false,
-  domain?: 'cut' | 'vein',
+  pattern: TagsPattern = 'blocks',
+  coarse: boolean | 'all' = false,
+  domain?: DomainPattern,
 ): Promise<void> {
   await open(page)
-  if (domain) {
-    for (const x of [0, 1]) {
-      const b: Vec3 = [x, 0, 0]
-      await page.evaluate(({ b, domain }) => window.slice.uploadDomain(0, b, domain), { b, domain })
-    }
-  }
   for (const x of [0, 1]) {
     const b: Vec3 = [x, 0, 0]
     await page.evaluate((b) => window.slice.upload(0, b), b)
-    if (x === 0 || !coarse) {
-      await page.evaluate(({ b, pattern }) => window.slice.uploadTags(0, b, pattern), {
-        b,
-        pattern,
-      })
+    if (coarse === false || (coarse === true && x === 0)) {
+      await page.evaluate(
+        ({ b, pattern, domain }) => window.slice.uploadMask(0, b, pattern, domain),
+        { b, pattern, domain },
+      )
     }
   }
-  if (coarse) {
-    await page.evaluate((pattern) => window.slice.uploadTags(1, [0, 0, 0], pattern), pattern)
+  if (coarse !== false) {
+    await page.evaluate(
+      ({ pattern, domain }) => window.slice.uploadMask(1, [0, 0, 0], pattern, domain),
+      { pattern, domain },
+    )
   }
 }
 
@@ -392,7 +395,7 @@ async function drawn(
     width: number
     height: number
     px: number
-    tags?: { shown: number; colours: Rgb[]; dpr?: number; boundary?: number }
+    tags?: { shown: number; colours: Rgb[]; dpr?: number; outside?: number; inside?: number }
     tagsOnly?: boolean
     panPx?: number
   },
@@ -586,12 +589,13 @@ test('a_boundary_tag_is_outlined_once_where_the_field_ends', async ({ page }) =>
   // field (x = 61 um) nor across its ends (y = 24 and 40 um); as a region, on its whole border
   await tagged(page, 'skin', false, 'cut')
   const [W, H, PX] = [256, 192, 8]
-  const draw = (boundary: number) =>
+  // the outer cut's voxels lie inside the domain
+  const draw = (inside: number) =>
     drawn(page, {
       width: W,
       height: H,
       px: PX,
-      tags: { shown: 1, colours: [[255, 0, 0]], boundary },
+      tags: { shown: 1, colours: [[255, 0, 0]], inside },
       tagsOnly: true,
     })
   // pixel (c, j)'s alpha, row j from the top: x = 64 + (c + 0.5 - 128) / 8, y = 32 + (j + 0.5 -
@@ -627,12 +631,13 @@ test('a_wall_is_outlined_where_it_meets_the_field', async ({ page }) => {
   // y = 20 and 36 um before x = 44 um); as a region, on its whole border
   await tagged(page, 'blocks', false, 'vein')
   const [W, H, PX] = [256, 192, 4]
-  const draw = (boundary: number) =>
+  // a vein's voxels lie outside the domain
+  const draw = (outside: number) =>
     drawn(page, {
       width: W,
       height: H,
       px: PX,
-      tags: { shown: 1, colours: [[255, 0, 0]], boundary },
+      tags: { shown: 1, colours: [[255, 0, 0]], outside },
       tagsOnly: true,
     })
   const alpha = (rgba: number[], c: number, j: number) => rgba[4 * ((H - 1 - j) * W + c) + 3] ?? 0
@@ -654,6 +659,133 @@ test('a_wall_is_outlined_where_it_meets_the_field', async ({ page }) => {
   const region = await draw(0)
   expect(across(region, col(40), row(28), 'x'), 'x = 40 um, as a region').toBe(255)
   expect(across(region, col(41), row(20), 'y'), 'y = 20 um at x = 41, as a region').toBe(255)
+})
+
+/** The colour (RGB) and alpha of pixel (`c`, `j`) of `rgba` drawn `w` px wide, `h` high, row j from the top. */
+function pixelOf(rgba: number[], w: number, h: number, c: number, j: number): [Rgb, number] {
+  const i = 4 * ((h - 1 - j) * w + c)
+  return [[rgba[i] ?? 0, rgba[i + 1] ?? 0, rgba[i + 2] ?? 0], rgba[i + 3] ?? 0]
+}
+
+/** The colour of the most opaque of the pixels `pixels` (the core of a line across them). */
+function coreOf(rgba: number[], w: number, h: number, pixels: [number, number][]): Rgb {
+  const seen = pixels.map(([c, j]) => pixelOf(rgba, w, h, c, j))
+  return seen.reduce((best, p) => (p[1] > best[1] ? p : best))[0]
+}
+
+const VEIN: Rgb = [255, 0, 0]
+const CUT: Rgb = [0, 0, 255]
+
+test('a_wall_takes_its_vein_s_colour_where_it_meets_the_outer_cut', async ({ page }) => {
+  // a vein (bit 0, its voxels outside the domain) on x 44 to 56 um, y 21 to 36 um, beside the
+  // outer cut (bit 1, its voxels inside it) on x 44 to 45 um, the domain's layer beside nothing
+  // (x < 44 um): where the cut's voxel (44, 20) meets the vein's (44, 21) the domain ends, both
+  // carry a boundary tag, and the border is the vein's wall (the outer voxel's tag first), as the
+  // finite elements tag that facet; where the cut meets nothing (x = 44 um, y = 12 um) it is the
+  // cut; where the vein meets the tissue (x = 56 um), the wall
+  await tagged(page, 'junction', false, 'junction')
+  const [W, H, PX] = [512, 384, 8]
+  const rgba = await drawn(page, {
+    width: W,
+    height: H,
+    px: PX,
+    tags: { shown: 3, colours: [VEIN, CUT], outside: 1, inside: 2 },
+    tagsOnly: true,
+  })
+  const col = (x: number) => Math.floor(W / 2 + (x - 64) * PX)
+  const row = (y: number) => Math.floor(H / 2 + (y - 32) * PX)
+  const across = (c: number, j: number, along: 'x' | 'y'): [number, number][] =>
+    [-1, 0].map((k) => (along === 'x' ? [c + k, j] : [c, j + k]))
+  expect(coreOf(rgba, W, H, across(col(44.5), row(21), 'y')), 'the cut meets the vein').toEqual(
+    VEIN,
+  )
+  expect(coreOf(rgba, W, H, across(col(44), row(12), 'x')), 'the cut meets nothing').toEqual(CUT)
+  expect(coreOf(rgba, W, H, across(col(56), row(28), 'x')), 'the vein meets the tissue').toEqual(
+    VEIN,
+  )
+})
+
+test('a_coarse_voxel_takes_a_boundary_tag_from_its_own_side', async ({ page }) => {
+  // the vein and the outer cut of the test before, the mask held at level 1 only (voxels of 2 um):
+  // the coarse voxel x 44 to 46 um, y 20 to 22 um holds the cut's voxel (44, 20), tissue and the
+  // vein's voxels (44, 21) and (45, 21), so it is inside the domain (the OR) and carries both
+  // bits; beside the empty coarse voxel x 42 to 44 um, the border x = 44 um is the cut's (its tag
+  // inside the domain), not the vein's, whose wall lies elsewhere. The coarse voxel below it, all
+  // vein, meets it on y = 22 um with the vein's wall: a boundary drawn from a coarse level
+  await tagged(page, 'junction', 'all', 'junction')
+  const [W, H, PX] = [512, 384, 8]
+  const rgba = await drawn(page, {
+    width: W,
+    height: H,
+    px: PX,
+    tags: { shown: 3, colours: [VEIN, CUT], outside: 1, inside: 2 },
+    tagsOnly: true,
+  })
+  const col = (x: number) => Math.floor(W / 2 + (x - 64) * PX)
+  const row = (y: number) => Math.floor(H / 2 + (y - 32) * PX)
+  const across = (c: number, j: number, along: 'x' | 'y'): [number, number][] =>
+    [-1, 0].map((k) => (along === 'x' ? [c + k, j] : [c, j + k]))
+  expect(coreOf(rgba, W, H, across(col(44), row(21), 'x')), 'x = 44 um at y = 21 um').toEqual(CUT)
+  expect(coreOf(rgba, W, H, across(col(50), row(22), 'y')), 'y = 22 um at x = 50 um').toEqual(VEIN)
+})
+
+test('a_tag_on_the_grid_s_far_side_keeps_its_line_where_the_side_s_brick_is_coarser', async ({
+  page,
+}) => {
+  // a grid of 129 voxels along x (its level 1 of 65): a tag on its last 9 voxels along x, y 20 to
+  // 36 um, its level 0 held but for brick 2 (x 128 um alone), held at level 1. A fragment of brick
+  // 1 near the side x = 129 um draws from level 0, its side's voxel 128 from level 1: the voxel
+  // past the side stays outside there (its index halved would be the side's own coarse voxel), so
+  // the line along the side is whole, at 1.5 px per voxel as at any zoom
+  await open(page, 'linear', [129, 64, 8])
+  for (const x of [0, 1]) {
+    const b: Vec3 = [x, 0, 0]
+    await page.evaluate((b) => window.slice.uploadMask(0, b, 'far'), b)
+    await page.evaluate((b) => window.slice.uploadMask(1, b, 'far'), b)
+  }
+  const [W, H, PX] = [256, 128, 1.5]
+  const rgba = await drawn(page, {
+    width: W,
+    height: H,
+    px: PX,
+    tags: { shown: 1, colours: [VEIN] },
+    tagsOnly: true,
+  })
+  // the side x = 129 um on the screen, about the plane's centre (64.5, 32) um
+  const side = W / 2 + (129 - 64.5) * PX
+  for (const y of [24, 28, 32]) {
+    const j = Math.floor(H / 2 + (y - 32) * PX)
+    let ink = 0
+    for (let c = Math.floor(side) - 6; c < Math.ceil(side); c++)
+      ink += pixelOf(rgba, W, H, c, j)[1] / 255
+    expect(ink, `the halo's ink across the side at y = ${String(y)} um`).toBeGreaterThan(
+      TAG_HALO.width - 1,
+    )
+  }
+})
+
+test('a_side_line_ends_round_past_its_end_at_coarse_zoom', async ({ page }) => {
+  // a boundary tag inside the domain (as the outer cut) on the grid's side x = 0, y 40 to 56 um,
+  // every voxel in the domain: its line along the side at 1.5 px per voxel ends round past y = 56
+  // um, the halo's half on (the side's voxels within the window's reach looked at), and nothing
+  // past the halo
+  await tagged(page, 'edge', false, 'all')
+  const [W, H, PX] = [256, 128, 1.5]
+  const rgba = await drawn(page, {
+    width: W,
+    height: H,
+    px: PX,
+    tags: { shown: 1, colours: [CUT], inside: 1 },
+    tagsOnly: true,
+  })
+  const side = Math.round(W / 2 + (0 - 64) * PX)
+  const end = H / 2 + (56 - 32) * PX
+  const alpha = (c: number, j: number) => pixelOf(rgba, W, H, c, j)[1]
+  // the line's middle, half its halo inside the side
+  const c = side + 2
+  expect(alpha(c, Math.floor(end) - 3), 'before its end').toBe(255)
+  expect(alpha(c, Math.floor(end) + 1), 'just past its end: the cap').toBeGreaterThan(0)
+  expect(alpha(c, Math.floor(end) + 5), 'past the cap').toBe(0)
 })
 
 // A flat store, as the voxel engine writes for a 2D lobule (scripts/fixture-voxel.ts, flatFixture:

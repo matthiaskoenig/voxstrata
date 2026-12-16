@@ -1,7 +1,8 @@
 // Draws the cutaway of the voxel grid (shaders/faces.wgsl): the faces of the box the clip keeps of
 // the grid, each fragment sampling the atlas at its point as the slice does (slice-pass.ts),
 // coloured by the colormap over the range, the voxels' edges over it where asked; a voxel without a
-// value (a vessel's lumen) in `LUMEN_COLOUR`, at the depth of the lumen's floor. Drawn with depth
+// value which the voxels' mask says is a vessel's lumen in `LUMEN_COLOUR`, at the depth of the
+// lumen's floor, one outside the field the field's surface behind it, else nothing. Drawn with depth
 // into the 3D view's multisampled target (`ISO_SAMPLES` samples, `ISO_DEPTH`), before the vessels'
 // tubes and lines and the flow: a face hides the tubes inside the box, the tubes in front of it
 // show, and so does what lies in a lumen, over its grey, not what lies under its floor. Its depth
@@ -46,6 +47,12 @@ export interface FacesFrame {
   /** The eye, um: the floors of the lumens lie along its rays. */
   eye: [number, number, number]
   /**
+   * The voxels' mask's table (meta.ts `MASK_IMAGE`), which tells a vessel's lumen (grey at its
+   * floor) from the outside of the field (the field's surface behind it, or nothing); none: no
+   * voxel without a value is a lumen.
+   */
+  mask?: PageTable
+  /**
    * The edges of the voxels of the level drawn over the colours (`EDGE_STYLE`'s colour, 1 device
    * px wide), where a voxel is `EDGE_MIN_PX` device px across or more; default none.
    */
@@ -65,11 +72,12 @@ export interface FacesLinesFrame {
   dpr?: number
 }
 
-/** The outlines of the tags over the faces (`drawTags`): the tags image's table, the tags shown. */
+/**
+ * The outlines of the tags over the faces (`drawTags`): the voxels' mask's table (the tags' bits
+ * and the store's domain), the tags shown.
+ */
 export interface FacesTagsFrame extends TagsLook {
   table: PageTable
-  /** The store's domain's table: where the field ends, a boundary tag's outline. */
-  domain: PageTable
   /** The finest level to draw. */
   finest: number
 }
@@ -87,11 +95,12 @@ export class FacesPass {
   readonly #atlas: Atlas
   readonly #format: GPUTextureFormat
   readonly #layouts: [GPUBindGroupLayout, GPUBindGroupLayout]
+  readonly #maskLayout: GPUBindGroupLayout
   readonly #uniform: GPUBuffer
   readonly #colormaps = new Map<ColormapName, GPUTexture>()
   readonly #groups = new WeakMap<PageTable, GPUBindGroup>()
-  /** The domains' tables as the tags' outlines' second table. */
-  readonly #valueGroups = new WeakMap<PageTable, GPUBindGroup>()
+  /** The voxels' masks' tables as the lumens' second table. */
+  readonly #maskGroups = new WeakMap<PageTable, GPUBindGroup>()
   /** The lines' uniform and bind group, made at the first lines. */
   #lines: { uniform: GPUBuffer; group: GPUBindGroup } | undefined
   /** The tags' uniform and bind group, made at the first outlines. */
@@ -102,6 +111,7 @@ export class FacesPass {
     this.#atlas = atlas
     this.#format = format
     this.#layouts = facesLayouts(device)
+    this.#maskLayout = lumenLayouts(device)[2]
     this.#uniform = device.createBuffer({
       label: 'voxel faces',
       size: UNIFORM_BYTES,
@@ -174,6 +184,7 @@ export class FacesPass {
     f.set(LUMEN_COLOUR, 40)
     f[43] = 1
     f.set(frame.eye, 44)
+    u[47] = frame.mask ? 1 : 0
     f.set(EDGE_STYLE.colour, 48)
     this.#device.queue.writeBuffer(this.#uniform, 0, data)
     const group0 = this.#device.createBindGroup({
@@ -193,8 +204,18 @@ export class FacesPass {
     pass.setBindGroup(0, group0)
     pass.setBindGroup(1, group1)
     pass.draw(36)
-    // the lumens where the faces left a voxel without a value out, with the same groups
+    // where the faces left a voxel without a value out: a lumen, or the field's surface behind
+    // it, with the same groups and the mask's table (none: the image's own, unread)
+    if (frame.mask)
+      frame.mask.sync(this.#device, frame.finest, this.#atlas.axes[0], this.#atlas.axes[1])
+    const masked = frame.mask ?? table
+    let group2 = this.#maskGroups.get(masked)
+    if (!group2) {
+      group2 = this.#atlas.tableBindGroup(this.#maskLayout, masked)
+      this.#maskGroups.set(masked, group2)
+    }
     pass.setPipeline(renderPipeline(this.#device, lumenDescriptor(this.#device, this.#format)))
+    pass.setBindGroup(2, group2)
     pass.draw(36)
   }
 
@@ -239,7 +260,7 @@ export class FacesPass {
   }
 
   /**
-   * Draws the outlines of the tags `frame.shown` of `frame.table` (the tags image's) over the faces
+   * Draws the outlines of the tags `frame.shown` of `frame.table` (the voxels' mask's) over the faces
    * and lumens `draw` drew last into `pass`: after `draw`, in the same pass; none where no tag is
    * shown.
    */
@@ -247,7 +268,6 @@ export class FacesPass {
     if (frame.shown === 0) return
     const { table } = frame
     table.sync(this.#device, frame.finest, this.#atlas.axes[0], this.#atlas.axes[1])
-    frame.domain.sync(this.#device, frame.finest, this.#atlas.axes[0], this.#atlas.axes[1])
     if (!this.#tags) {
       const uniform = this.#device.createBuffer({
         label: 'voxel faces tags',
@@ -270,15 +290,9 @@ export class FacesPass {
       group1 = this.#atlas.bindGroup(this.#layouts[1], table)
       this.#groups.set(table, group1)
     }
-    let group2 = this.#valueGroups.get(frame.domain)
-    if (!group2) {
-      group2 = this.#atlas.tableBindGroup(tagsLayouts(this.#device)[2], frame.domain)
-      this.#valueGroups.set(frame.domain, group2)
-    }
     pass.setPipeline(renderPipeline(this.#device, tagsDescriptor(this.#device, this.#format)))
     pass.setBindGroup(0, this.#tags.group)
     pass.setBindGroup(1, group1)
-    pass.setBindGroup(2, group2)
     pass.draw(36)
   }
 
@@ -321,12 +335,20 @@ function linesLayouts(device: GPUDevice): [GPUBindGroupLayout, GPUBindGroupLayou
 }
 
 /**
- * The bind group layouts of the faces' tags: the faces' uniforms and the tags'; the atlas with the
- * tags image's table; the domain's table.
+ * The bind group layouts of the faces' lumens: the faces' (their uniforms and colormap; the atlas
+ * with the image's table) and the voxels' mask's table.
  */
-function tagsLayouts(
+function lumenLayouts(
   device: GPUDevice,
 ): [GPUBindGroupLayout, GPUBindGroupLayout, GPUBindGroupLayout] {
+  return [...facesLayouts(device), Atlas.tableLayout(device, GPUShaderStage.FRAGMENT)]
+}
+
+/**
+ * The bind group layouts of the faces' tags: the faces' uniforms and the tags'; the atlas with the
+ * voxels' mask's table.
+ */
+function tagsLayouts(device: GPUDevice): [GPUBindGroupLayout, GPUBindGroupLayout] {
   const both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT
   return [
     bindGroupLayout(device, {
@@ -337,7 +359,6 @@ function tagsLayouts(
       ],
     }),
     Atlas.layout(device, GPUShaderStage.FRAGMENT),
-    Atlas.tableLayout(device, GPUShaderStage.FRAGMENT),
   ]
 }
 
@@ -436,14 +457,15 @@ function descriptors(device: GPUDevice, format: GPUTextureFormat): GPURenderPipe
 
 /**
  * The lumens' pipeline into targets of `format`, as the faces': their fragments at the depth of
- * the lumen's floor (`fsLumen`), written, so that what lies in a lumen, drawn after them, shows
- * over them and what lies under the floor does not.
+ * the lumen's floor, or of the field's surface behind the outside of the field (`fsLumen`),
+ * written, so that what lies in a lumen, drawn after them, shows over them and what lies under the
+ * floor does not.
  */
 function lumenDescriptor(device: GPUDevice, format: GPUTextureFormat): GPURenderPipelineDescriptor {
   const module = facesModule(device)
   return {
     label: 'voxel faces lumen',
-    layout: pipelineLayout(device, { bindGroupLayouts: facesLayouts(device) }),
+    layout: pipelineLayout(device, { bindGroupLayouts: lumenLayouts(device) }),
     vertex: { module, entryPoint: 'vs' },
     fragment: { module, entryPoint: 'fsLumen', targets: [{ format }] },
     primitive: { topology: 'triangle-list', cullMode: 'back', frontFace: 'ccw' },

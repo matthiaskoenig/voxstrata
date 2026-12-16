@@ -24,8 +24,9 @@ import {
   imageOf,
   type Provenance,
   provenanceOf,
-  TAGS_IMAGE,
-  DOMAIN_IMAGE,
+  MASK_DOMAIN,
+  MASK_IMAGE,
+  MASK_LUMEN,
 } from '../voxel/store/meta'
 import { workerMeta } from '../voxel/bricks/pool'
 import { inputUrlOf, openVoxelStore } from '../voxel/store/open'
@@ -81,14 +82,29 @@ const TAGGED: VoxelFixture = {
   grid: TAG_GRID,
   times: [0],
   fields: [{ name: 'S', levels: 2, value: () => 1 }],
+  // a vessel's lumen at x 10 to 11, y 0, z 0 (level 0); level 1 its block's mean
+  properties: [
+    {
+      name: 'lumen_fraction',
+      levels: 2,
+      value: (level, x, y, z) =>
+        level === 0
+          ? (x === 10 || x === 11) && y === 0 && z === 0
+            ? 0.5
+            : 0
+          : x === 5 && y === 0 && z === 0
+            ? 0.125
+            : 0,
+    },
+  ],
   tags: {
     names: ['portal_wall', 'central_wall'],
-    kinds: ['boundary', 'region'],
+    kinds: ['boundary_outside', 'region'],
     levels: 2,
     bits: tagBits(3),
   },
-  // the voxels the field covers: those of x 70 on
-  domain: { inside: (x) => x >= 70, levels: 2 },
+  // the voxels the field covers: those of x 70 to 127
+  domain: { inside: (x) => x >= 70 && x < 128, levels: 2 },
 }
 const NINE_TAGS = Array.from({ length: 9 }, (_, k) => `tag_${String(k)}`)
 const WIDE: VoxelFixture = {
@@ -390,61 +406,89 @@ describe('voxel store', () => {
     const store = await openVoxelStore(`${server.url}tagged.zarr`)
     const tags = store.meta.tags
     expect(tags?.names).toEqual(['portal_wall', 'central_wall'])
-    // each of its kind, a boundary of the field or a region of voxels
-    expect(tags?.kinds).toEqual(['boundary', 'region'])
+    // each of its kind, a boundary of the field (on its outside) or a region of voxels
+    expect(tags?.kinds).toEqual(['boundary_outside', 'region'])
     // its levels as a property's, each level's range the OR of its tags
     expect(tags?.image.kind).toBe('property')
     expect(tags?.image.levels.map((l) => [l.shape, l.ranges])).toEqual([
       [[8, 20, 130], [[0, 3]]],
       [[4, 10, 65], [[0, 3]]],
     ])
-    // read as a property's chunks, decoded to float32: the bits of each voxel
-    const at = (x: number, y: number, z: number) => (z * 64 + y) * 64 + (x % 64)
-    const first = await store.chunk(TAGS_IMAGE, 0, null, [0, 0, 0])
-    const second = await store.chunk(TAGS_IMAGE, 0, null, [1, 0, 0])
-    if (!(first instanceof Float32Array) || !(second instanceof Float32Array)) {
-      throw new Error('no data')
-    }
-    expect(first[at(3, 4, 5)]).toBe(1)
-    expect(second[at(100, 10, 2)]).toBe(3)
-    expect(first[at(4, 4, 5)]).toBe(0)
-    expect(second[at(101, 10, 2)]).toBe(0)
-    // a brick without a tag (x from 128 on): its chunk is not written, the fill 0
-    expect(await store.chunk(TAGS_IMAGE, 0, null, [2, 0, 0])).toBe('absent')
-    // level 1: the OR of each block
-    const coarse = await store.chunk(TAGS_IMAGE, 1, null, [0, 0, 0])
-    if (!(coarse instanceof Float32Array)) throw new Error('no data')
-    expect(coarse[at(1, 2, 2)]).toBe(1)
-    expect(coarse[at(50, 5, 1)]).toBe(3)
-    const plain = await openVoxelStore(url)
-    expect(plain.meta.tags).toBeUndefined()
-    expect(imageOf(plain.meta, TAGS_IMAGE)).toBeUndefined()
-  })
-
-  test('the_domain_of_a_store_is_read_as_a_mask', async () => {
-    // the image domain/ (uint8, 1 where the field has a value) read as a property's, its bricks
-    // float32; a brick of no voxel inside absent; the worker's metadata keeps it
-    const store = await openVoxelStore(`${server.url}tagged.zarr`)
-    const domain = store.meta.domain
-    expect(domain?.kind).toBe('property')
-    expect(domain?.levels.map((l) => [l.shape, l.ranges])).toEqual([
+    // and the domain's
+    expect(store.meta.domain?.levels.map((l) => [l.shape, l.ranges])).toEqual([
       [[8, 20, 130], [[0, 1]]],
       [[4, 10, 65], [[0, 1]]],
     ])
-    expect(imageOf(store.meta, DOMAIN_IMAGE)).toBe(domain)
-    expect(await store.chunk(DOMAIN_IMAGE, 0, null, [0, 0, 0])).toBe('absent')
-    const inside = await store.chunk(DOMAIN_IMAGE, 0, null, [1, 0, 0])
-    if (!(inside instanceof Float32Array)) throw new Error('no data')
-    expect(inside[(2 * 64 + 10) * 64 + (69 - 64)]).toBe(0)
-    expect(inside[(2 * 64 + 10) * 64 + (70 - 64)]).toBe(1)
-    // level 1: x 35 holds fine x 70
-    const coarse = await store.chunk(DOMAIN_IMAGE, 1, null, [0, 0, 0])
+  })
+
+  test('the_mask_of_a_store_holds_its_tags_domain_and_lumens_in_one_brick', async () => {
+    // the voxels' mask, read as a property's chunks from those of tags/, domain/ and
+    // lumen_fraction: a voxel's tags' bits, MASK_DOMAIN where it is in the domain, MASK_LUMEN where
+    // it is a vessel's lumen (its lumen fraction above 0, or outside the domain with a tag of
+    // the outside of a boundary: a vein)
+    const store = await openVoxelStore(`${server.url}tagged.zarr`)
+    const mask = store.meta.mask
+    expect(imageOf(store.meta, MASK_IMAGE)).toBe(mask)
+    expect(mask?.kind).toBe('property')
+    expect(mask?.levels.map((l) => l.shape)).toEqual([
+      [8, 20, 130],
+      [4, 10, 65],
+    ])
+    const at = (x: number, y: number, z: number) => (z * 64 + y) * 64 + (x % 64)
+    const first = await store.chunk(MASK_IMAGE, 0, null, [0, 0, 0])
+    const second = await store.chunk(MASK_IMAGE, 0, null, [1, 0, 0])
+    if (!(first instanceof Float32Array) || !(second instanceof Float32Array)) {
+      throw new Error('no data')
+    }
+    // a vein's voxel outside the domain: its tag, and a lumen
+    expect(first[at(3, 4, 5)]).toBe(1 | MASK_LUMEN)
+    expect(first[at(4, 4, 5)]).toBe(0)
+    // a vessel's lumen by its lumen fraction
+    expect(first[at(10, 0, 0)]).toBe(MASK_LUMEN)
+    expect(first[at(12, 0, 0)]).toBe(0)
+    // both tags inside the domain: no lumen
+    expect(second[at(100, 10, 2)]).toBe(3 | MASK_DOMAIN)
+    expect(second[at(101, 10, 2)]).toBe(MASK_DOMAIN)
+    expect(second[at(69, 10, 2)]).toBe(0)
+    // a brick without a tag, the domain or a lumen (x from 128 on): absent
+    expect(await store.chunk(MASK_IMAGE, 0, null, [2, 0, 0])).toBe('absent')
+    // level 1: the OR of each block, its lumen fraction the block's mean
+    const coarse = await store.chunk(MASK_IMAGE, 1, null, [0, 0, 0])
     if (!(coarse instanceof Float32Array)) throw new Error('no data')
-    expect(coarse[(1 * 64 + 2) * 64 + 34]).toBe(0)
-    expect(coarse[(1 * 64 + 2) * 64 + 35]).toBe(1)
-    expect(workerMeta(store.meta).domain?.levels).toEqual(domain?.levels)
+    expect(coarse[at(1, 2, 2)]).toBe(1 | MASK_LUMEN)
+    expect(coarse[at(5, 0, 0)]).toBe(MASK_LUMEN)
+    expect(coarse[at(50, 5, 1)]).toBe(3 | MASK_DOMAIN)
+    expect(coarse[at(34, 5, 1)]).toBe(0)
+    expect(coarse[at(35, 5, 1)]).toBe(MASK_DOMAIN)
+    // the workers' metadata keeps it
+    expect(workerMeta(store.meta).mask?.levels).toEqual(mask?.levels)
+    // a store of none of the three has no mask
     const plain = await openVoxelStore(url)
-    expect(plain.meta.domain).toBeUndefined()
+    expect(plain.meta.tags).toBeUndefined()
+    expect(plain.meta.mask).toBeUndefined()
+    expect(imageOf(plain.meta, MASK_IMAGE)).toBeUndefined()
+  })
+
+  test('a_field_named_tags_or_domain_is_the_store_s_field', async () => {
+    // the mask is named apart from any field or property: a field named tags or domain is shown
+    // as the field it is, not as the tags' or the domain's bits
+    await fixtureVoxel(join(dir, 'named.zarr'), {
+      ...TAGGED,
+      fields: [
+        { name: 'tags', levels: 2, value: () => 7 },
+        { name: 'domain', levels: 2, value: () => 9 },
+      ],
+    })
+    const store = await openVoxelStore(`${server.url}named.zarr`)
+    for (const [name, v] of [
+      ['tags', 7],
+      ['domain', 9],
+    ] as const) {
+      expect(imageOf(store.meta, name)?.kind, name).toBe('field')
+      const data = await store.chunk(name, 0, 0, [0, 0, 0])
+      if (!(data instanceof Float32Array)) throw new Error('no data')
+      expect(data[0], name).toBe(v)
+    }
   })
 
   test('a_store_whose_tags_lack_a_kind_is_refused_naming_it', async () => {
@@ -453,23 +497,41 @@ describe('voxel store', () => {
     const root = JSON.parse(await readFile(rootFile, 'utf8')) as {
       attributes: { voxstrata: Record<string, unknown> }
     }
-    root.attributes.voxstrata.tag_kinds = ['boundary']
-    await writeFile(rootFile, JSON.stringify(root))
-    await expect(openVoxelStore(`${server.url}unkinded.zarr`)).rejects.toThrow(
-      /tag_kinds.*1 kinds for 2 tags/,
-    )
-    root.attributes.voxstrata.tag_kinds = ['boundary', 'surface']
-    await writeFile(rootFile, JSON.stringify(root))
-    await expect(openVoxelStore(`${server.url}unkinded.zarr`)).rejects.toThrow(/tag_kinds/)
+    const refused = async (change: (s: Record<string, unknown>) => void, message: RegExp) => {
+      const s = { ...root.attributes.voxstrata }
+      change(s)
+      await writeFile(rootFile, JSON.stringify({ ...root, attributes: { voxstrata: s } }))
+      await expect(openVoxelStore(`${server.url}unkinded.zarr`)).rejects.toThrow(message)
+    }
+    await refused((s) => (s.tag_kinds = ['boundary_outside']), /tag_kinds.*1 kinds for 2 tags/)
+    await refused((s) => (s.tag_kinds = ['boundary_outside', 'surface']), /tag_kinds/)
+    // a boundary without its side, as before the sides
+    await refused((s) => (s.tag_kinds = ['boundary', 'region']), /tag_kinds/)
+    // a boundary tag, of either side, without the domain where it is drawn
+    for (const kind of ['boundary_outside', 'boundary_inside']) {
+      await refused((s) => {
+        s.tag_kinds = [kind, 'region']
+        delete s.domain
+      }, /boundary tag without the domain/)
+    }
+    // more tags than the 16 bits of the image, and a name twice
+    const many = Array.from({ length: 17 }, (_, k) => `tag_${String(k)}`)
+    await refused((s) => {
+      s.tags = many
+      s.tag_kinds = many.map(() => 'region')
+    }, /17 tags, at most 16/)
+    await refused((s) => {
+      s.tags = ['portal_wall', 'portal_wall']
+    }, /'portal_wall' twice/)
   })
 
   test('nine_tags_read_from_uint16', async () => {
     const store = await openVoxelStore(`${server.url}wide.zarr`)
     expect(store.meta.tags?.names).toEqual(NINE_TAGS)
     expect(store.meta.tags?.image.levels[0]?.ranges).toEqual([[0, 256 + 3]])
-    const data = await store.chunk(TAGS_IMAGE, 0, null, [1, 0, 0])
+    const data = await store.chunk(MASK_IMAGE, 0, null, [1, 0, 0])
     if (!(data instanceof Float32Array)) throw new Error('no data')
-    expect(data[(2 * 64 + 10) * 64 + 36]).toBe(256 + 3)
+    expect(data[(2 * 64 + 10) * 64 + 36]).toBe(256 + 3 + MASK_DOMAIN)
   })
 
   test('a_store_of_another_contract_is_refused_naming_it', async () => {

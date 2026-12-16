@@ -555,17 +555,16 @@ fn run_solving_to(
         let store_tags: Vec<String> = (held_tags.iter().cloned())
             .chain(outer_cut.as_ref().map(|(tag, _)| tag.clone()))
             .collect();
-        // Their kinds: a bead is a region of voxels; a lobule's walls (the voxels of its veins)
-        // and its outer cut (the layer of tissue on the cut) are boundaries of the field, where
-        // the finite elements tag their facets.
-        let tag_kinds: Vec<TagKind> = (store_tags.iter())
-            .map(|_| {
-                if beads {
-                    TagKind::Region
-                } else {
-                    TagKind::Boundary
-                }
-            })
+        // Their kinds: a bead is a region of voxels; a lobule's walls (the voxels of its veins,
+        // outside the domain) and its outer cut (the layer of tissue on the cut, inside it) are
+        // boundaries of the field, where the finite elements tag their facets.
+        let held_kind = if beads {
+            TagKind::Region
+        } else {
+            TagKind::BoundaryOutside
+        };
+        let tag_kinds: Vec<TagKind> = (held_tags.iter().map(|_| held_kind))
+            .chain(outer_cut.as_ref().map(|_| TagKind::BoundaryInside))
             .collect();
         // Its bits a byte per voxel (`OutputJob::Tags`): the beads' 3 tags or a lobule's 3 fit.
         if store_tags.len() > 8 {

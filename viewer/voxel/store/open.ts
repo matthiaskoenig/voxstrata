@@ -4,8 +4,8 @@
 // the root and each image level's metadata (small JSON files, concurrently), or takes them from an
 // opening before (the decoding workers take the page's); a refresh reads them again past any HTTP
 // cache, as a run writes more times; a chunk is read when asked for, as one 64^3 brick of float32
-// (the tags image's of uint8 or uint16, its bits). The run's inputs, which the store keeps as
-// plain files under `inputs/`, are read whole when asked for.
+// (the voxels' mask's from the chunks of the tags, the domain and the lumen fraction). The run's
+// inputs, which the store keeps as plain files under `inputs/`, are read whole when asked for.
 import * as zarr from 'zarrita'
 import type { RequestFetch } from '../../src/source/index-fetch'
 import { NO_STORE, readerOf, type RootNode } from '../../src/source/location'
@@ -16,8 +16,11 @@ import {
   imageOf,
   levelMeta,
   rootMeta,
-  DOMAIN_IMAGE,
-  TAGS_IMAGE,
+  MASK_DOMAIN,
+  MASK_IMAGE,
+  MASK_LUMEN,
+  MASK_TAGS,
+  type TagKind,
   type VoxelImage,
   type VoxelLevel,
   type VoxelMeta,
@@ -35,12 +38,12 @@ export interface VoxelStore {
   /**
    * The brick (`x`, `y`, `z`) of `level` of image `name` at output time index `t` (`null` for a
    * property): 64^3 float32, x fastest, NaN past the grid's edge; `'absent'` where the store holds
-   * no data there (an all-NaN chunk is not written). The tags image (`TAGS_IMAGE`) reads as a
-   * property, its bits of uint8 or uint16 as float32, `'absent'` where no voxel of the brick has a
-   * tag (a chunk of the fill 0 is not written); the domain (`DOMAIN_IMAGE`) alike, its 1 and 0.
-   * Read into `into` where given (a brick of
-   * 64^3 float32 to be used again: the decoding workers' buffers), else into a new brick. Rejects
-   * naming the image where it fails.
+   * no data there (an all-NaN chunk is not written). The voxels' mask (`MASK_IMAGE`) reads as a
+   * property, made of the chunks of the tags (`tags/`, uint8 or uint16), the domain (`domain/`,
+   * uint8) and `lumen_fraction` where the store has them: per voxel its tags' bits, `MASK_DOMAIN`
+   * and `MASK_LUMEN` (`maskOf`), `'absent'` where every voxel's is 0 (none of the three chunks
+   * written). Read into `into` where given (a brick of 64^3 float32 to be used again: the decoding
+   * workers' buffers), else into a new brick. Rejects naming the image where it fails.
    */
   chunk(
     name: string,
@@ -158,6 +161,26 @@ export async function openVoxelStore(
     return true
   }
 
+  /** The chunk `coords` of the array at `path`, of one of `types`; rejects naming it. */
+  async function read<T extends 'float32' | 'uint8' | 'uint16'>(
+    path: string,
+    types: readonly T[],
+    coords: number[],
+    signal?: AbortSignal,
+  ): Promise<zarr.Chunk<T>> {
+    const array = await openArray(path)
+    if (!types.some((t) => array.is(t))) {
+      throw error(`${path} is ${array.dtype}, not ${types.join(' or ')}`)
+    }
+    try {
+      // of a data type checked above
+      return await (array as zarr.Array<T, Store>).getChunk(coords, signal ? { signal } : {})
+    } catch (e) {
+      if (signal?.aborted) throw e
+      throw error(`cannot read the chunk ${coords.join(',')} of ${path}: ${messageOf(e)}`)
+    }
+  }
+
   async function chunk(
     name: string,
     level: number,
@@ -166,31 +189,31 @@ export async function openVoxelStore(
     signal?: AbortSignal,
     into?: Float32Array,
   ): Promise<Float32Array | 'absent'> {
-    const img = imageOf(self.meta, name)
+    const meta = self.meta
+    const img = imageOf(meta, name)
     const lv = img?.levels[level]
     if (!img || !lv) throw error(`no level ${String(level)} of ${name}`)
-    const domain = img === self.meta.domain
-    // a mask of bits (the tags', the domain's), not values
-    const tags = img === self.meta.tags?.image || domain
-    const path = `${domain ? DOMAIN_IMAGE : groupOf(img.kind, name, tags)}/${String(level)}`
-    const array = await openArray(path)
-    if (tags ? !array.is('uint8') && !array.is('uint16') : !array.is('float32')) {
-      throw error(`${path} is ${array.dtype}, not ${tags ? 'uint8 or uint16' : 'float32'}`)
+    const at = `/${String(level)}`
+    if (img === meta.mask) {
+      const coords = [...brick].reverse()
+      const lumen = meta.properties.find((p) => p.name === LUMEN_FRACTION)
+      const [tags, domain, fraction] = await Promise.all([
+        meta.tags?.image.levels[level]
+          ? read(`tags${at}`, ['uint8', 'uint16'] as const, coords, signal)
+          : undefined,
+        meta.domain?.levels[level]
+          ? read(`domain${at}`, ['uint8'] as const, coords, signal)
+          : undefined,
+        lumen?.levels[level]
+          ? read(`properties/${LUMEN_FRACTION}${at}`, ['float32'] as const, coords, signal)
+          : undefined,
+      ])
+      return maskOf(lv, brick, { tags, domain, fraction }, meta.tags?.kinds ?? [], into)
     }
+    const path = `${img.kind === 'field' ? 'fields' : 'properties'}/${name}${at}`
     const coords =
       img.kind === 'field' ? [t ?? 0, brick[2], brick[1], brick[0]] : [...brick].reverse()
-    let got: zarr.Chunk<'float32' | 'uint8' | 'uint16'>
-    try {
-      // of the data types checked above
-      got = await (array as zarr.Array<'float32' | 'uint8' | 'uint16', Store>).getChunk(
-        coords,
-        signal ? { signal } : {},
-      )
-    } catch (e) {
-      if (signal?.aborted) throw e
-      throw error(`cannot read the chunk ${coords.join(',')} of ${path}: ${messageOf(e)}`)
-    }
-    return toBrick(got, lv, brick, into, tags)
+    return toBrick(await read(path, ['float32'] as const, coords, signal), lv, brick, into)
   }
 
   let vesselsRead: Promise<Vessels | undefined> | undefined
@@ -254,10 +277,9 @@ async function readMeta(
   const image = async (
     name: string,
     kind: 'field' | 'property',
-    tags = false,
-    at?: string,
+    at = `${kind === 'field' ? 'fields' : 'properties'}/${name}`,
   ): Promise<VoxelImage> => {
-    const group = at ?? groupOf(kind, name, tags)
+    const group = at
     const ga = await groupAttributes(root, group, error)
     const datasets = multiscaleDatasets(ga, group, error)
     let units: string | undefined
@@ -287,9 +309,9 @@ async function readMeta(
     Promise.all(head.fields.map((n) => image(n, 'field'))),
     Promise.all(head.properties.map((n) => image(n, 'property'))),
     // the tags' bits, fixed as a property: where the root names tags
-    head.tags.length > 0 ? image(TAGS_IMAGE, 'property', true) : undefined,
+    head.tags.length > 0 ? image('tags', 'property', 'tags') : undefined,
     // the voxels the field covers, fixed as a property: where the root says the store has it
-    head.domain ? image(DOMAIN_IMAGE, 'property', true, DOMAIN_IMAGE) : undefined,
+    head.domain ? image('domain', 'property', 'domain') : undefined,
     // whether the store has the vessel trees, and their names: their group's metadata alone; a
     // group not there is none, any other failure (a server's error, the network) no answer,
     // which fails the opening rather than hide the trees for the page's life
@@ -307,6 +329,8 @@ async function readMeta(
         },
       ),
   ])
+  // the voxels' mask, of the levels of the images it is made of (the same grid's)
+  const of = domain ?? tags ?? properties.find((p) => p.name === LUMEN_FRACTION)
   return {
     href,
     grid: head.grid,
@@ -317,6 +341,7 @@ async function readMeta(
     ...vessels,
     ...(tags ? { tags: { names: head.tags, kinds: head.tagKinds, image: tags } } : {}),
     ...(domain ? { domain } : {}),
+    ...(of ? { mask: { name: MASK_IMAGE, kind: 'property', levels: of.levels } } : {}),
     ...(head.provenance !== undefined ? { provenance: head.provenance } : {}),
   }
 }
@@ -354,22 +379,82 @@ function mediaType(path: string): string {
 }
 
 /** The group of image `name` of `kind`: `fields/<name>`, `properties/<name>`, or `tags`. */
-function groupOf(kind: 'field' | 'property', name: string, tags: boolean): string {
-  if (tags) return 'tags'
-  return `${kind === 'field' ? 'fields' : 'properties'}/${name}`
+/** The property of each voxel's share of a vessel's lumen, a voxel of the lumen where above 0. */
+const LUMEN_FRACTION = 'lumen_fraction'
+
+/** A brick of 64^3 float32: `into` where it is one, else a new one; NaN throughout. */
+function brickOf(into?: Float32Array): Float32Array {
+  return (
+    into?.length === BRICK * BRICK * BRICK ? into : new Float32Array(BRICK * BRICK * BRICK)
+  ).fill(NaN)
+}
+
+/**
+ * The voxels' mask of a brick of `level` from its chunks of the tags, the domain and the lumen
+ * fraction (those the store has): per voxel its tags' bits, `MASK_DOMAIN` where it is in the
+ * domain and `MASK_LUMEN` where it is a vessel's lumen, its lumen fraction above 0 or, outside the
+ * domain, a tag of `kinds` other than the inside of a boundary (a vein's wall, a bead), as float32
+ * (exact below 2^24), NaN past the grid's edge (`into` where given); `'absent'` where every
+ * voxel's is 0.
+ */
+function maskOf(
+  level: VoxelLevel,
+  brick: [number, number, number],
+  chunks: {
+    tags?: zarr.Chunk<'uint8' | 'uint16'> | undefined
+    domain?: zarr.Chunk<'uint8'> | undefined
+    fraction?: zarr.Chunk<'float32'> | undefined
+  },
+  kinds: readonly TagKind[],
+  into?: Float32Array,
+): Float32Array | 'absent' {
+  const held = kinds.reduce((m, kind, k) => (kind === 'boundary_inside' ? m : m | (1 << k)), 0)
+  const s = level.shape
+  const dims = [s[s.length - 1] ?? 0, s[s.length - 2] ?? 0, s[s.length - 3] ?? 0]
+  const out = brickOf(into)
+  /** A chunk's value at the brick's voxel (x, y, z); 0 past its shape. */
+  const valueOf = (
+    c: zarr.Chunk<'float32' | 'uint8' | 'uint16'> | undefined,
+    x: number,
+    y: number,
+    z: number,
+  ): number => {
+    if (!c) return 0
+    const n = c.shape.length
+    if (z >= (c.shape[n - 3] ?? 0) || y >= (c.shape[n - 2] ?? 0) || x >= (c.shape[n - 1] ?? 0))
+      return 0
+    return (
+      c.data[
+        z * (c.stride[n - 3] ?? 0) + y * (c.stride[n - 2] ?? 0) + x * (c.stride[n - 1] ?? 0)
+      ] ?? 0
+    )
+  }
+  let any = false
+  for (let z = 0; z < BRICK && brick[2] * BRICK + z < (dims[2] ?? 0); z++) {
+    for (let y = 0; y < BRICK && brick[1] * BRICK + y < (dims[1] ?? 0); y++) {
+      for (let x = 0; x < BRICK && brick[0] * BRICK + x < (dims[0] ?? 0); x++) {
+        const tags = valueOf(chunks.tags, x, y, z) & MASK_TAGS
+        const inside = valueOf(chunks.domain, x, y, z) > 0
+        const fraction = valueOf(chunks.fraction, x, y, z)
+        const lumen = fraction > 0 || (!inside && (tags & held) !== 0)
+        const bits = tags | (inside ? MASK_DOMAIN : 0) | (lumen ? MASK_LUMEN : 0)
+        out[(z * BRICK + y) * BRICK + x] = bits
+        if (bits !== 0) any = true
+      }
+    }
+  }
+  return any ? out : 'absent'
 }
 
 /**
  * The chunk as a 64^3 brick of float32 (`into` where given, else a new one): padded with NaN past
- * the grid's edge; all NaN reads `'absent'`, and so does a chunk of `tags` (the tags image's bits)
- * without a tag (all 0).
+ * the grid's edge; all NaN reads `'absent'`.
  */
 function toBrick(
-  got: zarr.Chunk<'float32' | 'uint8' | 'uint16'>,
+  got: zarr.Chunk<'float32'>,
   level: VoxelLevel,
   brick: [number, number, number],
   into?: Float32Array,
-  tags = false,
 ): Float32Array | 'absent' {
   const n = got.shape.length
   const d = got.shape[n - 3] ?? 0
@@ -380,9 +465,7 @@ function toBrick(
   const sx = got.stride[n - 1] ?? 0
   const s = level.shape
   const dims = [s[s.length - 1] ?? 0, s[s.length - 2] ?? 0, s[s.length - 3] ?? 0]
-  const out = (
-    into?.length === BRICK * BRICK * BRICK ? into : new Float32Array(BRICK * BRICK * BRICK)
-  ).fill(NaN)
+  const out = brickOf(into)
   let any = false
   for (let z = 0; z < Math.min(d, BRICK); z++) {
     if (brick[2] * BRICK + z >= (dims[2] ?? 0)) break
@@ -392,7 +475,7 @@ function toBrick(
         if (brick[0] * BRICK + x >= (dims[0] ?? 0)) break
         const v = got.data[z * sz + y * sy + x * sx] ?? NaN
         out[(z * BRICK + y) * BRICK + x] = v
-        if (tags ? v !== 0 : v === v) any = true
+        if (v === v) any = true
       }
     }
   }

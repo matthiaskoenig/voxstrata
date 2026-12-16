@@ -40,10 +40,14 @@ export interface VoxelLevel {
 
 /**
  * What the voxels of a tag are (`voxstrata.tag_kinds`): the voxels on one side of a boundary of
- * the field (a lobule's walls, the voxels of its veins, and its outer cut, the layer of tissue on
- * the cut), the boundary lying where the field ends; or a region of voxels (a bead).
+ * the field, the boundary lying where the field ends, outside the domain (a lobule's walls, the
+ * voxels of its veins) or inside it (its outer cut, the layer of tissue on the cut); or a region
+ * of voxels (a bead).
  */
-export type TagKind = 'boundary' | 'region'
+export type TagKind = 'boundary_outside' | 'boundary_inside' | 'region'
+
+/** The kinds of tag (`TagKind`), as the store names them. */
+const TAG_KINDS: readonly TagKind[] = ['boundary_outside', 'boundary_inside', 'region']
 
 /** A field (`fields/<name>`, over time) or a property (`properties/<name>`, fixed). */
 export interface VoxelImage {
@@ -71,18 +75,25 @@ export interface VoxelMeta {
   /**
    * The tags of its voxels, where it has them (a bead or lobule run's): their names (the root's
    * `voxstrata.tags`, bit k of a voxel is `names[k]`), the kind of each (`voxstrata.tag_kinds`:
-   * a boundary of the field, outlined where the field ends, or a region of voxels, outlined on
-   * its set's border) and the image `tags/` of the bits, read as a property's (`TAGS_IMAGE` by
-   * `imageOf`; its chunks of uint8 or uint16 as float32).
+   * a boundary of the field on its outside or its inside, outlined where the field ends, or a
+   * region of voxels, outlined on its set's border) and the image `tags/` of the bits, read into
+   * the mask (`mask`).
    */
   tags?: { names: string[]; kinds: TagKind[]; image: VoxelImage }
   /**
    * Its domain, where it has one (every run of the engine writes it, the root's
    * `voxstrata.domain`): the image `domain/` of the voxels the run's field covers (1, else 0),
-   * read as a property's (`DOMAIN_IMAGE` by `imageOf`; its chunks of uint8 as float32). A boundary
-   * tag is outlined where it ends.
+   * read into the mask (`mask`). A boundary tag is outlined where it ends.
    */
   domain?: VoxelImage
+  /**
+   * The voxels' mask, where the store has its tags, its domain or the property `lumen_fraction`
+   * (`MASK_IMAGE` by `imageOf`, a property's levels): a brick of it holds per voxel the bits of
+   * its tags (`MASK_TAGS`), whether it lies in the domain (`MASK_DOMAIN`) and whether it is a
+   * vessel's lumen (`MASK_LUMEN`), read together from the three images, so that the outlines and
+   * the cutaway find them at one level in one brick of the atlas.
+   */
+  mask?: VoxelImage
   /**
    * The record of the run, its sections as written; a section of a shape other than its contract's
    * is left out, the others kept. Undefined where the store has none.
@@ -253,32 +264,37 @@ export interface Source {
   doi: string | null
 }
 
-/**
- * The name of the domain image (`domain/`, docs/methods/voxel/store.md "Domain") among the images
- * (`imageOf`): no field or property of a store is named so.
- */
-export const DOMAIN_IMAGE = 'domain'
-
 /** The most tags a store holds (`contracts::MAX_TAGS`): a bit each of a uint16. */
 export const MAX_TAGS = 16
 
 /**
- * The name of the tags image (`tags/`, docs/methods/voxel/store.md "Tags") among the images
- * (`imageOf`): no field or property of a store is named so.
+ * The name of the voxels' mask (`VoxelMeta.mask`) among the images (`imageOf`): of a character no
+ * name of the engine's images holds (letters, digits, `_` and `.`), so that no field or property
+ * of a store, `tags` or `domain` among them, is taken for it.
  */
-export const TAGS_IMAGE = 'tags'
+export const MASK_IMAGE = '#mask'
+
+/** The bits of a voxel's tags in its mask, bit k the store's tag k. */
+export const MASK_TAGS = 0xffff
+
+/** The bit of a voxel's mask set where it lies in the store's domain (`domain/`). */
+export const MASK_DOMAIN = 1 << 16
+
+/**
+ * The bit of a voxel's mask set where it is a vessel's lumen: its `lumen_fraction` above 0, or a
+ * voxel outside the domain held by a tag (a lobule's vein, a bead), not the inside of a boundary.
+ */
+export const MASK_LUMEN = 1 << 17
 
 /** The edge of a brick: the chunks of every level are 64^3 voxels (at one time). */
 export const BRICK = 64
 
 /**
- * The image `name` of the store, field or property, or its tags image (`TAGS_IMAGE`) or domain
- * (`DOMAIN_IMAGE`); undefined
+ * The image `name` of the store, field or property, or its voxels' mask (`MASK_IMAGE`); undefined
  * where it has none.
  */
 export function imageOf(meta: VoxelMeta, name: string): VoxelImage | undefined {
-  if (name === TAGS_IMAGE) return meta.tags?.image
-  if (name === DOMAIN_IMAGE) return meta.domain
+  if (name === MASK_IMAGE) return meta.mask
   return meta.fields.find((f) => f.name === name) ?? meta.properties.find((p) => p.name === name)
 }
 
@@ -362,8 +378,17 @@ export function rootMeta(
   }
   const mri = s.mri_level
   const tags = s.tags === undefined ? [] : names('tags')
+  if (tags.length > MAX_TAGS) {
+    throw error(
+      `the root attribute voxstrata.tags names ${String(tags.length)} tags, at most ${String(MAX_TAGS)} (a bit each of the image tags/)`,
+    )
+  }
+  const twice = tags.find((t, k) => tags.indexOf(t) !== k)
+  if (twice !== undefined) {
+    throw error(`the root attribute voxstrata.tags names '${twice}' twice`)
+  }
   const tagKinds = tagKindsOf(s.tag_kinds, tags.length, error)
-  if (tagKinds.includes('boundary') && s.domain !== true) {
+  if (tagKinds.some((k) => k !== 'region') && s.domain !== true) {
     throw error(
       'the root attribute voxstrata.tag_kinds names a boundary tag without the domain ' +
         '(domain/), where it is drawn',
@@ -385,8 +410,8 @@ export function rootMeta(
 /** The kinds of the store's `count` tags (`voxstrata.tag_kinds`): one each, else refused. */
 function tagKindsOf(v: unknown, count: number, error: (message: string) => Error): TagKind[] {
   const kinds = v === undefined ? [] : v
-  if (!Array.isArray(kinds) || !kinds.every((k) => k === 'boundary' || k === 'region')) {
-    throw error('the root attribute voxstrata.tag_kinds is not a list of boundary and region')
+  if (!Array.isArray(kinds) || !kinds.every((k) => TAG_KINDS.includes(k as TagKind))) {
+    throw error(`the root attribute voxstrata.tag_kinds is not a list of ${TAG_KINDS.join(', ')}`)
   }
   if (kinds.length !== count) {
     throw error(

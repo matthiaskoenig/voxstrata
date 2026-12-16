@@ -1158,10 +1158,11 @@ along `t` of every field), the names of the images of `fields` and `properties`,
 the names of the tags of the image `tags/` (bit `k` of a voxel the tag `tags[k]`; at most 16
 (`contracts::MAX_TAGS`), each unique, not empty and without `/`; the key is absent for a store
 without the image; a run of the engine writes at most 8, the bits of a byte, and refuses more),
-`tag_kinds`, the kind of each tag in the order of `tags`, `boundary` (the voxels on one side of a
-boundary of the field, outlined where the field ends: a lobule's walls and outer cut) or `region` (a
-set of voxels outlined on its border: a bead); as long as `tags` (`TagKind`), absent with it, a
-boundary tag only in a store with its domain; `domain`, true where the store has the image `domain/`
+`tag_kinds`, the kind of each tag in the order of `tags`, `boundary_outside` or `boundary_inside`
+(the voxels outside or inside the domain along a boundary of the field, outlined where the field
+ends: a lobule's walls and its outer cut) or `region` (a set of voxels outlined on its border: a
+bead); as long as `tags` (`TagKind`), absent with it, a boundary tag only in a store with its
+domain; `domain`, true where the store has the image `domain/`
 of the voxels its field covers (every run of the engine writes it; the key absent where false); and
 `mri_level`, the level of the image `mri` that is the MRI volume (`voxel.mri.level`; given exactly
 with the image, `null` without it; at most the grid's coarsest level), and `provenance`, the record

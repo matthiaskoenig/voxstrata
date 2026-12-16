@@ -815,10 +815,11 @@ fn a_lobule_store_has_its_walls_and_outer_cut_as_tags() {
         meta["tags"],
         json!([spec.corner.tag, spec.centre.tag, spec.outer_tag])
     );
-    // each a boundary of the field, where the finite elements draw its facets
+    // each a boundary of the field, where the finite elements draw its facets: the walls the
+    // voxels of the veins, outside the domain, the outer cut the layer of tissue inside it
     assert_eq!(
         meta["tag_kinds"],
-        json!(["boundary", "boundary", "boundary"])
+        json!(["boundary_outside", "boundary_outside", "boundary_inside"])
     );
     assert!(!store.join("properties/held_tag").exists());
     let names: Vec<&str> = (meta["properties"].as_array().unwrap().iter())
@@ -861,6 +862,13 @@ fn a_lobule_store_has_its_walls_and_outer_cut_as_tags() {
         if b & 0b100 != 0 {
             assert!(tissue[v] > 0.0, "voxel {:?}", grid.ijk(v));
             cut += 1;
+        }
+        // each tag on the side of the domain its kind names
+        if b & 0b11 != 0 {
+            assert_eq!(inside[v], 0, "wall voxel {:?}", grid.ijk(v));
+        }
+        if b & 0b100 != 0 {
+            assert_eq!(inside[v], 1, "cut voxel {:?}", grid.ijk(v));
         }
     }
     // The hexagon's border of six sides of 300 um less the portal veins at its corners: a voxel

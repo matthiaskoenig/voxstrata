@@ -56,12 +56,12 @@ export interface LinesFrame {
 }
 
 /**
- * The outlines of the tags on a slice: the tags image's table, the tags shown, their colours; the
- * store's domain's table (`domain`: where the field ends, a boundary tag's outline).
+ * The outlines of the tags on a slice: the voxels' mask's table (meta.ts `MASK_IMAGE`: the tags'
+ * bits and the store's domain, where a boundary tag's outline lies), the tags shown, their
+ * colours.
  */
 export interface TagsFrame extends TagsLook {
   table: PageTable
-  domain: PageTable
   axis: 0 | 1 | 2
   positionUm: number
   viewProj: Float32Array
@@ -70,11 +70,9 @@ export interface TagsFrame extends TagsLook {
 
 /**
  * The bind group layouts of the slice's tags: the plane's uniform and the tags'; the atlas with
- * the tags image's table; the domain's table.
+ * the voxels' mask's table.
  */
-function tagsLayouts(
-  device: GPUDevice,
-): [GPUBindGroupLayout, GPUBindGroupLayout, GPUBindGroupLayout] {
+function tagsLayouts(device: GPUDevice): [GPUBindGroupLayout, GPUBindGroupLayout] {
   return [
     bindGroupLayout(device, {
       label: 'voxel slice tags',
@@ -88,7 +86,6 @@ function tagsLayouts(
       ],
     }),
     Atlas.layout(device, GPUShaderStage.FRAGMENT),
-    Atlas.tableLayout(device, GPUShaderStage.FRAGMENT),
   ]
 }
 
@@ -148,7 +145,6 @@ export class SlicePass {
   readonly #groups = new WeakMap<PageTable, GPUBindGroup>()
   readonly #linesGroups = new WeakMap<PageTable, GPUBindGroup>()
   readonly #tagsGroups = new WeakMap<PageTable, GPUBindGroup>()
-  readonly #valueGroups = new WeakMap<PageTable, GPUBindGroup>()
   readonly #value: boolean
 
   constructor(device: GPUDevice, atlas: Atlas, format: GPUTextureFormat, mode: 'colour' | 'value') {
@@ -279,7 +275,7 @@ export class SlicePass {
   }
 
   /**
-   * Draws the outlines of the tags `frame.shown` of `frame.table` (the tags image's) on the plane,
+   * Draws the outlines of the tags `frame.shown` of `frame.table` (the voxels' mask's) on the plane,
    * each in its colour: none in value mode, nor where no tag is shown.
    */
   drawTags(pass: GPURenderPassEncoder, frame: TagsFrame): void {
@@ -302,7 +298,6 @@ export class SlicePass {
       }),
     }
     table.sync(this.#device, frame.finest, this.#atlas.axes[0], this.#atlas.axes[1])
-    frame.domain.sync(this.#device, frame.finest, this.#atlas.axes[0], this.#atlas.axes[1])
     this.#device.queue.writeBuffer(this.#tags.slice, 0, this.#planeData(frame))
     this.#device.queue.writeBuffer(this.#tags.uniform, 0, tagsUniform(frame))
     const group0 = this.#device.createBindGroup({
@@ -321,12 +316,6 @@ export class SlicePass {
       this.#tagsGroups.set(table, group1)
     }
     pass.setBindGroup(1, group1)
-    let group2 = this.#valueGroups.get(frame.domain)
-    if (!group2) {
-      group2 = this.#atlas.tableBindGroup(layouts[2], frame.domain)
-      this.#valueGroups.set(frame.domain, group2)
-    }
-    pass.setBindGroup(2, group2)
     pass.draw(6)
   }
 

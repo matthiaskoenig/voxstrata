@@ -1092,7 +1092,7 @@ async function lobulesStore(dir: string): Promise<string> {
     fields: ['ged', 'cells.ged', 'ged_bile', 'mri'].map(field),
     tags: {
       names: ['portal_wall', 'central_wall', 'field_cut'],
-      kinds: ['boundary', 'boundary', 'boundary'],
+      kinds: ['boundary_outside', 'boundary_outside', 'boundary_inside'],
       levels: 3,
       bits: (x, y, z) => {
         const v = vein(x, y)

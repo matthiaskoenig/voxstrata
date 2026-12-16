@@ -5549,7 +5549,12 @@ fn tagged_voxel_meta(tags: &[&str]) -> contracts::VoxelResultMeta {
         fields: vec!["S".into()],
         properties: vec!["pressure".into()],
         tags: tags.iter().map(|t| t.to_string()).collect(),
-        tag_kinds: vec![contracts::TagKind::Boundary; tags.len()],
+        tag_kinds: (0..tags.len())
+            .map(|k| match k {
+                2 => contracts::TagKind::BoundaryInside,
+                _ => contracts::TagKind::BoundaryOutside,
+            })
+            .collect(),
         domain: !tags.is_empty(),
         mri_level: None,
         provenance: None,
@@ -5580,7 +5585,7 @@ fn a_result_voxel_meta_with_tags_round_trips() {
     );
     assert_eq!(
         json["tag_kinds"],
-        serde_json::json!(["boundary", "boundary", "boundary"])
+        serde_json::json!(["boundary_outside", "boundary_outside", "boundary_inside"])
     );
     assert!(validator.is_valid(&json), "{json}");
     let back: contracts::VoxelResultMeta = serde_json::from_value(json).unwrap();
@@ -5588,10 +5593,11 @@ fn a_result_voxel_meta_with_tags_round_trips() {
     assert_eq!(contracts::MAX_TAGS, 16);
 }
 
-/// Each tag of the image `tags/` has its kind, a boundary of the field (drawn where the field ends,
-/// as the finite elements draw it) or a region of voxels (the border of its set), one per tag in
-/// the order of `tags`: kinds of another count are refused by the check, a kind of another name by
-/// the schema and by serde.
+/// Each tag of the image `tags/` has its kind, the voxels on the inside or the outside of a
+/// boundary of the field (drawn where the field ends, as the finite elements draw it) or a region
+/// of voxels (the border of its set), one per tag in the order of `tags`: kinds of another count
+/// are refused by the check, a kind of another name (the side left out too) by the schema and by
+/// serde.
 #[test]
 fn the_tags_have_a_kind_each() {
     let validator = jsonschema::validator_for(&contracts::schema_result_voxel()).unwrap();
@@ -5606,7 +5612,7 @@ fn the_tags_have_a_kind_each() {
     assert!(validator.is_valid(&json), "{json}");
     for kinds in [0, 2, 4] {
         let mut meta = tagged_voxel_meta(&["portal_wall", "central_wall", "field_cut"]);
-        meta.tag_kinds = vec![contracts::TagKind::Boundary; kinds];
+        meta.tag_kinds = vec![contracts::TagKind::BoundaryOutside; kinds];
         let e = meta.check().unwrap_err().to_string();
         assert!(
             e.contains("tag_kinds")
@@ -5615,10 +5621,15 @@ fn the_tags_have_a_kind_each() {
             "{kinds}: {e}"
         );
     }
-    let mut json = serde_json::to_value(&beads).unwrap();
-    json["tag_kinds"][0] = serde_json::json!("surface");
-    assert!(!validator.is_valid(&json), "{json}");
-    assert!(serde_json::from_value::<contracts::VoxelResultMeta>(json).is_err());
+    for kind in ["surface", "boundary"] {
+        let mut json = serde_json::to_value(&beads).unwrap();
+        json["tag_kinds"][0] = serde_json::json!(kind);
+        assert!(!validator.is_valid(&json), "{json}");
+        assert!(serde_json::from_value::<contracts::VoxelResultMeta>(json).is_err());
+    }
+    assert!(contracts::TagKind::BoundaryInside.is_boundary());
+    assert!(contracts::TagKind::BoundaryOutside.is_boundary());
+    assert!(!contracts::TagKind::Region.is_boundary());
 }
 
 /// A store whose tags include a boundary of the field has its domain, the image `domain/` of the

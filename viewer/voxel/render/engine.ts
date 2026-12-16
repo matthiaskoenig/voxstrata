@@ -43,14 +43,7 @@ import { VesselTubes } from '../gpu/vessel-tubes'
 import { Kept } from './kept'
 import { makeTubes, warmTubes } from '../../src/gpu3d/tubes'
 import { VolumePass, type VolumeFrame } from '../gpu/volume-pass'
-import {
-  DOMAIN_IMAGE,
-  flatAxis,
-  imageOf,
-  levelDims,
-  TAGS_IMAGE,
-  type VoxelMeta,
-} from '../store/meta'
+import { flatAxis, imageOf, levelDims, MASK_IMAGE, type VoxelMeta } from '../store/meta'
 import type { VoxelStore } from '../store/open'
 import { planPanel } from './plan'
 
@@ -99,15 +92,20 @@ export interface PanelView {
    */
   lines?: { image: string; levels: number[] }
   /**
-   * The outlines of the store's tags (its tags image, `TAGS_IMAGE`) on a slice and on the
+   * The outlines of the store's tags (from its voxels' mask, `MASK_IMAGE`) on a slice and on the
    * cutaway's faces: those of `shown` (a bit per tag, bit k the store's tag k), each in its colour
    * (`colours[k]`, sRGB bytes: style.ts `tagColour`), in a mesh's outline (style.ts `tagStyles`,
    * times the device px per CSS px) on each border of the plane between two voxels whose bits of a
-   * tag shown differ; those of `boundary` (the store's boundary tags, a bit each) where the
-   * store's domain ends (`DOMAIN_IMAGE`, the same for every view), the boundary the finite
-   * elements draw (tags-style.ts).
+   * tag shown differ; the store's boundary tags (a bit each), those of `outside` (a vein's wall)
+   * and of `inside` (the outer cut), where the store's domain ends (the same for every view), the
+   * boundary the finite elements draw, each from the voxel on its side (tags-style.ts).
    */
-  tags?: { shown: number; colours: [number, number, number][]; boundary: number }
+  tags?: {
+    shown: number
+    colours: [number, number, number][]
+    outside: number
+    inside: number
+  }
   /**
    * The edges of the voxels of the level drawn on a slice and on the cutaway's faces (style.ts
    * `EDGE_STYLE`'s colour, 1 device px wide), where a voxel is `EDGE_MIN_PX` device px across or
@@ -565,7 +563,7 @@ function allFinite(values: Float32Array): boolean {
 
 /**
  * The images panel view `v` draws over its own: the flow's velocity or flux, the lines' image, the
- * tags image of the outlines.
+ * voxels' mask of the outlines and the cutaway's lumens.
  */
 function overlaysOf(v: PanelView): string[] {
   const names: string[] = []
@@ -577,14 +575,14 @@ function overlaysOf(v: PanelView): string[] {
 
 /**
  * The images panel view `v` draws over its plane (a slice, the cutaway's faces): the lines' image,
- * the tags image of the outlines shown and, with boundary tags among them, the store's domain,
- * loaded with the tags whatever image the view draws.
+ * and the voxels' mask (`MASK_IMAGE`: the tags' bits with the store's domain, loaded whatever
+ * image the view draws) where it outlines tags, or on the cutaway's faces, whose voxels without a
+ * value it tells apart (a vessel's lumen, the outside of the field).
  */
 function planeOverlaysOf(v: PanelView): string[] {
   return [
     ...(v.lines ? [v.lines.image] : []),
-    ...(v.tags && v.tags.shown !== 0 ? [TAGS_IMAGE] : []),
-    ...(v.tags && (v.tags.shown & v.tags.boundary) !== 0 ? [DOMAIN_IMAGE] : []),
+    ...((v.tags && v.tags.shown !== 0) || v.view === 'faces' ? [MASK_IMAGE] : []),
   ]
 }
 
@@ -1719,8 +1717,8 @@ export class VoxelEngine {
           ? ['the flow']
           : []),
         ...(left.some((k) => k.image === view.lines?.image) ? ['the lines'] : []),
-        ...(left.some((k) => k.image === TAGS_IMAGE || k.image === DOMAIN_IMAGE)
-          ? ['the tag outlines']
+        ...(left.some((k) => k.image === MASK_IMAGE)
+          ? [view.tags && view.tags.shown !== 0 ? 'the tag outlines' : 'the lumens']
           : []),
       ]
       overlayNotes.set(
@@ -2091,9 +2089,8 @@ export class VoxelEngine {
           })
         }
         const tags = this.#sliceTags === 'ready' ? view.tags : undefined
-        const tagsTable = tags && this.table(view.store, TAGS_IMAGE, 0)
-        // the store's domain, where its boundary tags are drawn (none: none of them)
-        const domain = tags && this.table(view.store, DOMAIN_IMAGE, 0)
+        // the voxels' mask: the tags' bits and the store's domain, where its boundary tags are drawn
+        const tagsTable = tags && this.table(view.store, MASK_IMAGE, 0)
         if (tags && tagsTable) {
           p.slice.drawTags(pass, {
             table: tagsTable,
@@ -2103,8 +2100,8 @@ export class VoxelEngine {
             finest: Math.min(finest, tagsTable.levels.length - 1),
             shown: tags.shown,
             colours: tags.colours,
-            boundary: domain ? tags.boundary : 0,
-            domain: domain ?? tagsTable,
+            outside: tags.outside,
+            inside: tags.inside,
             dpr: devicePixelRatio,
           })
         }
@@ -2401,6 +2398,7 @@ export class VoxelEngine {
         const o = this.#orbitOf(store.meta, view, width, height)
         const e = eye(o)
         const toEye = [0, 1, 2].map((a) => (e[a as 0] - o.target[a as 0]) / o.distance) as Vec3
+        const mask = this.table(view.store, MASK_IMAGE, 0)
         p.faces.draw(pass, {
           table,
           box: this.#keptBox(view),
@@ -2412,6 +2410,8 @@ export class VoxelEngine {
           toEye,
           eye: e,
           edges: view.edges === true && p.edgeNote === '',
+          // what the faces' voxels without a value are: a lumen, the outside of the field
+          ...(mask ? { mask } : {}),
         })
         // the pressure lines over the faces and the lumens
         const lines = view.lines
@@ -2426,16 +2426,15 @@ export class VoxelEngine {
         }
         // the tags' outlines over them
         const tags = view.tags
-        const tagsTable = tags && this.table(view.store, TAGS_IMAGE, 0)
-        const domain = tags && this.table(view.store, DOMAIN_IMAGE, 0)
+        const tagsTable = tags && this.table(view.store, MASK_IMAGE, 0)
         if (tags && tagsTable) {
           p.faces.drawTags(pass, {
             table: tagsTable,
             finest: Math.min(finest, tagsTable.levels.length - 1),
             shown: tags.shown,
             colours: tags.colours,
-            boundary: domain ? tags.boundary : 0,
-            domain: domain ?? tagsTable,
+            outside: tags.outside,
+            inside: tags.inside,
             dpr: devicePixelRatio,
           })
         }

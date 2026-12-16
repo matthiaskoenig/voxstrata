@@ -22,7 +22,7 @@ import { dirname, join } from 'node:path'
 import FileSystemStore from '@zarrita/storage/fs'
 import * as zarr from 'zarrita'
 import { totalLabel } from '../src/ui/totals'
-import type { ImageInfo, Provenance } from '../voxel/store/meta'
+import type { ImageInfo, Provenance, TagKind } from '../voxel/store/meta'
 
 export type Vec3 = [number, number, number]
 
@@ -55,10 +55,10 @@ export interface PropertyFixture {
 export interface TagsFixture {
   names: string[]
   /**
-   * The kind of each tag (the root's `voxstrata.tag_kinds`): a boundary of the field (a lobule's
-   * walls and outer cut) or a region of voxels (a bead).
+   * The kind of each tag (the root's `voxstrata.tag_kinds`): a boundary of the field on its
+   * outside (a lobule's walls) or its inside (its outer cut), or a region of voxels (a bead).
    */
-  kinds: ('boundary' | 'region')[]
+  kinds: TagKind[]
   levels: number
   /** The bits of voxel (`x`, `y`, `z`) of level 0; a coarse voxel is the OR of its block. */
   bits: (x: number, y: number, z: number) => number
@@ -838,7 +838,7 @@ export function flatFixture(options: FlatOptions = {}): VoxelFixture {
     ],
     tags: {
       names: ['portal_wall', 'central_wall', 'field_cut'],
-      kinds: ['boundary', 'boundary', 'boundary'],
+      kinds: ['boundary_outside', 'boundary_outside', 'boundary_inside'],
       levels,
       bits,
       info: LOBULE_TAGS_INFO,

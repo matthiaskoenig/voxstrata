@@ -14,7 +14,7 @@ import { fixtureVoxel } from '../scripts/fixture-voxel'
 import { serve } from '../scripts/serve'
 import { decoder, RECYCLED_KEPT, type WorkerReply } from '../voxel/bricks/decoder'
 import { workerMeta } from '../voxel/bricks/pool'
-import { TAGS_IMAGE, type VoxelMeta } from '../voxel/store/meta'
+import { MASK_DOMAIN, MASK_IMAGE, MASK_LUMEN, type VoxelMeta } from '../voxel/store/meta'
 import { openVoxelStore, type VoxelStore } from '../voxel/store/open'
 
 const BRICK = 64 ** 3
@@ -159,9 +159,9 @@ describe('the decoding workers', () => {
     expect(d.kept()).toBe(RECYCLED_KEPT)
   })
 
-  test('a_worker_decodes_the_tags_of_a_store_from_the_page_s_metadata', async () => {
-    // the page's metadata, lean, is all the worker opens the store with: its tags image read
-    // and decoded there, the bits of each voxel as float32
+  test('a_worker_decodes_the_mask_of_a_store_from_the_page_s_metadata', async () => {
+    // the page's metadata, lean, is all the worker opens the store with: the voxels' mask read
+    // and made there from the tags' and the domain's chunks, the bits of each voxel as float32
     const dir = await mkdtemp(join(tmpdir(), 'voxstrata-decoder-'))
     const served = await serve(dir)
     try {
@@ -170,27 +170,30 @@ describe('the decoding workers', () => {
         times: [0],
         fields: [{ name: 'S', levels: 1, value: () => 1 }],
         tags: {
-          names: ['portal_wall', 'central_wall'],
+          names: ['bead_a', 'bead_b'],
           kinds: ['region', 'region'],
           levels: 1,
           bits: (x, y, z) => (x === 3 && y === 4 && z === 1 ? 3 : 0),
         },
+        domain: { inside: (x) => x >= 8, levels: 1 },
       })
       const url = `${served.url}tagged.zarr`
       const page = await openVoxelStore(url)
       const lean = workerMeta(page.meta)
-      expect(lean.tags?.names).toEqual(['portal_wall', 'central_wall'])
+      expect(lean.tags?.names).toEqual(['bead_a', 'bead_b'])
       const replies: WorkerReply[] = []
       const d = decoder((reply) => replies.push(reply))
       await d.handle({ type: 'open', store: 0, source: url, meta: lean })
-      const request = { type: 'load', store: 0, image: TAGS_IMAGE, level: 0, time: 0 } as const
+      const request = { type: 'load', store: 0, image: MASK_IMAGE, level: 0, time: 0 } as const
       await d.handle({ ...request, id: 1, brick: [0, 0, 0] })
       const reply = replies.at(-1)
       if (!reply || !('data' in reply) || !(reply.data instanceof Float32Array)) {
         throw new Error(`no brick: ${JSON.stringify(reply)}`)
       }
-      expect(reply.data[(1 * 64 + 4) * 64 + 3]).toBe(3)
+      // a bead's voxel outside the domain is a lumen
+      expect(reply.data[(1 * 64 + 4) * 64 + 3]).toBe(3 | MASK_LUMEN)
       expect(reply.data[(1 * 64 + 4) * 64 + 4]).toBe(0)
+      expect(reply.data[(1 * 64 + 4) * 64 + 8]).toBe(MASK_DOMAIN)
     } finally {
       await served.close()
       await rm(dir, { recursive: true, force: true })

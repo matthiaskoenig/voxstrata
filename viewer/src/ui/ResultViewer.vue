@@ -366,11 +366,17 @@ const voxelTags = ref([...voxelTagNames])
 const voxelTagColours = voxelTagNames.map(
   (name) => [...tagColour(name, voxelTagNames)] as [number, number, number],
 )
-/** The voxel store's tags which are boundaries of the field, a bit each: outlined where it ends. */
-const voxelTagBoundary = (voxelSource?.meta.tags?.kinds ?? []).reduce(
-  (mask, kind, k) => (kind === 'boundary' ? mask | (1 << k) : mask),
-  0,
-)
+/**
+ * The voxel store's tags of `kind`, a bit each: those which are boundaries of the field on its
+ * outside (a vein's wall) and on its inside (the outer cut), outlined where it ends.
+ */
+const voxelTagsOf = (kind: 'boundary_outside' | 'boundary_inside'): number =>
+  (voxelSource?.meta.tags?.kinds ?? []).reduce(
+    (mask, of, k) => (of === kind ? mask | (1 << k) : mask),
+    0,
+  )
+const voxelTagOutside = voxelTagsOf('boundary_outside')
+const voxelTagInside = voxelTagsOf('boundary_inside')
 if (box) {
   // what is not a view, a mode, a clip, a side or a camera leaves the address as the view shows
   // it, and a note
@@ -695,7 +701,8 @@ function voxelLinesOf(p: PanelModel): VoxelLines {
           tags: {
             shown: voxelTagMask.value,
             colours: voxelTagColours,
-            boundary: voxelTagBoundary,
+            outside: voxelTagOutside,
+            inside: voxelTagInside,
           },
         }
       : {}),
