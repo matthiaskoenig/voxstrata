@@ -1,14 +1,51 @@
 # Results
 
-Each milestone ends with runs on real slides, recorded with every number, table and figure in one
-document per run. The pages of this section are those documents: they live in `docs/results/` of
-the repository, their figures in a folder of the same name beside them, and the scripts that made
-them are named in their "Reproduce" sections. The slides are not in the repository, so these runs
-are not part of CI.
+Each milestone ends with runs on real slides or vessel trees, recorded with every number, table
+and figure in one document per run. The pages of this section are those documents: they live in
+`docs/results/` of the repository, their figures in a folder of the same name beside them, and the
+scripts that made them are named in their "Reproduce" sections. The slides are not in the
+repository, so these runs are not part of CI. For what voxstrata does today, start with the
+[overview](../index.md), the [methods](../methods/index.md) and the [viewer](../viewer.md).
 
-- **[Vessel-tree HCC and lenvatinib](../hcc-tree.md)**: CUDA simulations on hu-gpu
+<figure markdown="span">
+  ![Sucrose at 1, 3 and 10 s](2026-11-m2-real-slide/sucrose.png)
+  <figcaption>Sucrose entering a real field at the portal walls, at 1, 3 and 10 s (milestone 2).</figcaption>
+</figure>
+
+## The milestones at a glance
+
+| Milestone | What it brought | Results |
+| --- | --- | --- |
+| 0 | Spike: PETSc and libCEED driven from Rust in `wasm32-wasip1`, a 2D Poisson problem in wasmtime and Node, within 3.3e-16 of the native run | |
+| 1 | Diffusion-reaction on slideviz meshes, P1 on DMPlex, libCEED operators, BDF2, geometric multigrid, MPI | |
+| 2 | Maps in the scene, coefficients as tables over maps, anisotropic Darcy perfusion, advection with SUPG, mass balance | [Perfusion on a real slide](2026-11-m2-real-slide.md) |
+| 3 | Conservative Darcy velocity, SBML cell models on every element (engine and batched libCEED paths), Strang coupling, performance | [Wall classes](2026-11-m3-wall-classes.md), [performance](2026-11-m3-performance.md) |
+| 4 | Meshing in Rust (tagged polygons and parametric lobules), faster transport solves, the `result/1` output, the browser build in WebAssembly | [Meshing real slides](2026-11-m4-meshing.md), [transport solves](2026-11-m4-performance.md), [split step](2026-11-m4-split-step.md) |
+| Driven coupling | The cells driven by their blood, positivity-preserving transport, the regimes of uptake | [Regimes and split steps](2026-11-driven-coupling.md) |
+| Browser on all cores | The cells of the browser build on a pool of kernel workers, bitwise as one thread | [The browser on all cores](2026-11-browser-multicore.md) |
+| Viewer v1 | The web viewer (WebGPU): the fields and cell values of a `result/1` store (`result/4` since the 3D lobules) or a live run on the mesh over time, the slide under it; on this site with an example result and as the lobule demo | [Viewer](../viewer.md), [lobule demo](../demo.md) |
+| Native threads | The transport and the cells on the threads of a process beside MPI, bit for bit on every thread count | [The transport and the cells in parallel](2026-11-parallel.md) |
+| Lobules in 3D | Tetrahedral meshes whose vessel walls Mmg's level-set mode cuts, the solvers of 2D on tetrahedra, the `result/4` store of 2D and 3D, the viewer's slice of a 3D result, native 3D examples, the 3D example on this site and 3D slabs in the lobule demo | [Meshes](2026-11-lobule-3d-meshing.md), [solvers](2026-12-lobule-3d-solvers.md), [examples](2026-12-lobule-3d-examples.md), [renderer](2026-12-viewer-3d-benchmark.md), [viewer and browser](2026-12-lobule-3d-viewer.md) |
+| Vessel trees | The liver block meshed in tetrahedra around four vascular trees pruned at a radius, the terminals as carved beads or as points, the unmeshed lumina as a porosity field, the trees and their terminals written beside the mesh | [Meshing vessel trees](../methods/meshing.md#vessel-trees) |
+
+Later milestones bring GPUs (libCEED's CUDA and HIP backends) and 3D meshes from stacks of serial
+sections, by the route of the 3D lobules; the cell models on the dosed slides, calibrated to their
+necrosis, wait for larger hardware ([deferred](m3-dosed-slides.md)).
+
+## Applications
+
+Studies on the voxel engine with a tumor model, run on GPUs.
+
+- **[Vessel-tree HCC and lenvatinib](hcc-tree.md)**: CUDA simulations on hu-gpu
   coupling resolved vessel delivery to exclusive tumor states, with a five-minute
   loading transient and matched 28-day untreated and 4 nM courses.
+- **[Daily PK and a 50 µm tumor](hcc-pk-tree.md)**: the 1,000-terminal vessel trees at 500 um
+  coupled to a 50 µm cellular tumor region of 44 million voxels, daily lenvatinib inputs from a
+  PBPK/PD model.
+
+## Milestones
+
+The runs that closed milestones 2 to 4 and the driven coupling.
 
 - **[M2: perfusion on a real slide](2026-11-m2-real-slide.md)**: the chain from a slide pair to
   slidesim without manual steps, Darcy flow from 5 portal to 13 central wall pieces of a 1500 um
@@ -37,10 +74,14 @@ are not part of CI.
   120 s for `f_metabolism` 1 and 10, 15 s for 100 (30 s at the edge), 60 s on 7 lobules; at 120 s
   3.1, 1.5 and 1.27 times faster than the Strang splitting at 30 s (2.3 times slower at 15 s);
   nothing negative.
-- **[The browser on all cores](2026-11-browser-multicore.md)**: the kernel pool of the browser
-  build on 1, 7 and 19 lobules in Node and the demo in Chromium: the cells about 3 times faster
-  with 4 kernel workers, bitwise as one thread; the run 1.25 to 1.4 times, near the bound of the
-  serial transport.
+- **[Cells on dosed slides (deferred)](m3-dosed-slides.md)**: the SPT cell model for 24 h on
+  dosed slides, the simulated necrosis against the measured one; deferred to later, larger
+  hardware, not part of milestone 3.
+
+## 3D lobules
+
+Meshing, solving and viewing lobules in tetrahedra.
+
 - **[The meshes of 3D lobules](2026-11-lobule-3d-meshing.md)**: `slidesim mesh` of one lobule
   and of seven at the heights of the 3D examples, without the 12-segment floor of the wall size
   in 3D (the user's decision) and with a final optimisation pass of Mmg: at `wall_um` 20 and
@@ -49,19 +90,6 @@ are not part of CI.
   all but 2 tetrahedra at a portal wall (4.80 degrees, accepted); the bound of `wall_um` at 0.8
   times the vessel radius; and the tags at the creases of the portal tracts with the border,
   fixed after these runs found them wrong at large `interior_um`.
-- **[The transport and the cells in parallel](2026-11-parallel.md)**: where the fifth of the
-  transport in `KSPSetUp` comes from: one Chebyshev eigenvalue estimate per Newton iteration, as
-  `PCMG` gives the finest smoother the Newton Jacobian, not the rebuilds of the multigrid (0.4 to
-  3.9 % of the estimates); the estimate replaced by a Gershgorin bound of the Jacobian, the
-  transport 17 to 20 % faster at unchanged accuracy, the goal of phase 1 met; the flux
-  correction, the values of the Jacobian, the mat-vecs and the vector ops on the threads of a
-  process, bit for bit the numbers of one thread; the reductions of the vector ops in fixed blocks,
-  more accurate than PETSc's serial sums, move the goals by at most 1.9e-10 of a tenth of their
-  margins; on several processes the work is balanced (PT-Scotch, owned rows within 1 %), the
-  scatter imbalance of 9.3 that of 4 processes on 3 cores, and the insertion of the Jacobian on
-  3 threads 47 % faster, bit for bit `MatSetValuesCOO`; the stand-in acceptance: on 5 threads
-  the cells 4.7 times faster, the transport 1.75 and the stepping time 2.18 times (PETSc's serial
-  half of the transport bounds one process near 2), bit for bit on every thread count.
 - **[The solvers in 3D](2026-12-lobule-3d-solvers.md)**: Darcy, the transport and the driven
   coupling on tetrahedra by the code path of 2D: the first 3D runs and their costs (the small
   lobule, the prism and part A's slab of 6.4 x 10^4 tetrahedra: the Krylov iterations per Newton
@@ -92,6 +120,28 @@ are not part of CI.
   per tetrahedron and field, 1804 MiB on the 75 um slab (the default, within 2 GiB) and 3658 MiB
   on the 150 um slab (within the 4 GiB of wasm32) in wasmtime, Node, Chromium and Firefox; the
   first frame of the default slab in 10 to 12 s (the spec's 60 s).
+
+## Performance
+
+Where the time goes, and the changes that made the runs faster.
+
+- **[The browser on all cores](2026-11-browser-multicore.md)**: the kernel pool of the browser
+  build on 1, 7 and 19 lobules in Node and the demo in Chromium: the cells about 3 times faster
+  with 4 kernel workers, bitwise as one thread; the run 1.25 to 1.4 times, near the bound of the
+  serial transport.
+- **[The transport and the cells in parallel](2026-11-parallel.md)**: where the fifth of the
+  transport in `KSPSetUp` comes from: one Chebyshev eigenvalue estimate per Newton iteration, as
+  `PCMG` gives the finest smoother the Newton Jacobian, not the rebuilds of the multigrid (0.4 to
+  3.9 % of the estimates); the estimate replaced by a Gershgorin bound of the Jacobian, the
+  transport 17 to 20 % faster at unchanged accuracy, the goal of phase 1 met; the flux
+  correction, the values of the Jacobian, the mat-vecs and the vector ops on the threads of a
+  process, bit for bit the numbers of one thread; the reductions of the vector ops in fixed blocks,
+  more accurate than PETSc's serial sums, move the goals by at most 1.9e-10 of a tenth of their
+  margins; on several processes the work is balanced (PT-Scotch, owned rows within 1 %), the
+  scatter imbalance of 9.3 that of 4 processes on 3 cores, and the insertion of the Jacobian on
+  3 threads 47 % faster, bit for bit `MatSetValuesCOO`; the stand-in acceptance: on 5 threads
+  the cells 4.7 times faster, the transport 1.75 and the stepping time 2.18 times (PETSc's serial
+  half of the transport bounds one process near 2), bit for bit on every thread count.
 - **[What the gadoxetate run costs, and where the cost is](2026-12-vessels-ged-runtime.md)**:
   the coupled run of the vessel trees, 553,482 tetrahedra with a liver cell model in every
   element. The transport is 83 % of it, and it costs a fixed start of 178 s plus 1.661 s per
@@ -106,9 +156,6 @@ are not part of CI.
   `solver.petsc_options` which carried the field's prefix was dropped in silence, and the mass
   balance's reconstruction of a step followed BDF2 only, so any study with cells died under
   backward Euler.
-- **[Cells on dosed slides (deferred)](m3-dosed-slides.md)**: the SPT cell model for 24 h on
-  dosed slides, the simulated necrosis against the measured one; deferred to later, larger
-  hardware, not part of milestone 3.
 - **[Native CPU and GPU performance](2026-12-performance.md)**: shared geometry and assembly
   storage, smaller cell buffers, coarse-solver experiments, and paired CPU/CUDA benchmarks with full
   field and cell result comparisons on `hu-gpu`.
@@ -140,8 +187,3 @@ are not part of CI.
 
 The [perfusion parameters](../parameters/m2-perfusion-mouse.md) of the mouse liver lobule, from
 the literature, are the parameters of these runs.
-
-<figure markdown="span">
-  ![Sucrose at 1, 3 and 10 s](2026-11-m2-real-slide/sucrose.png)
-  <figcaption>Sucrose entering a real field at the portal walls, at 1, 3 and 10 s (milestone 2).</figcaption>
-</figure>
