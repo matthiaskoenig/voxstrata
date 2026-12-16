@@ -725,6 +725,46 @@ for (const [name, store] of [
   })
 }
 
+test('the_cutaway_keeps_its_images_level_at_the_default_budget', async ({ baseURL }) => {
+  // the four panels' cutaway of the bile run at 100 um on a screen of 2560 x 1600 px, at the
+  // default 256 MiB: their faces want more bricks (theirs and their voxels' masks') than the atlas
+  // holds, and the mask's rank below the images': no mask brick held while one of an image's is
+  // left out, so the images keep the level the budget gives them alone
+  test.skip(!existsSync(STORE_100), `no store at ${STORE_100}`)
+  test.setTimeout(600_000)
+  const server: Served = await serve(dirname(STORE_100))
+  const { browser, adapter } = await launchChromium(`${baseURL ?? ''}/e2e/harness/slice.html`)
+  try {
+    const url = `${server.url}${STORE_100.split('/').at(-1) ?? ''}`
+    const grid = await gridOf(url)
+    const page = await browser.newPage({ viewport: { width: 2560, height: 1600 } })
+    await open(page, baseURL ?? '', url, {
+      name: 'cutaway',
+      query: `vars=${FOUR}&time=${String(grid.times[OPEN_TIME])}&slice=z:${zAt(grid, 0.5)}&view=3d&mode=cutaway`,
+    })
+    await until(page, 'loaded', 180_000)
+    let [left, held] = [0, 0]
+    for (let i = 0; i < 4; i++) {
+      const bricks = await page.evaluate((i) => window.voxelEngine?.wantedOf(i) ?? [], i)
+      const count = (mask: boolean, state: string) =>
+        bricks.filter((b) => (b.image === '#mask') === mask && b.state === state).length
+      console.log(
+        `cutaway at 2560 x 1600, panel ${String(i)} (100 um; ${adapter ?? 'no adapter'}${cardNote()}): own ${String(count(false, 'held'))} held, ${String(count(false, 'cut'))} left out; mask ${String(count(true, 'held'))} held, ${String(count(true, 'cut'))} left out`,
+      )
+      left += count(false, 'cut') + count(true, 'cut')
+      expect(count(false, 'cut') > 0 && count(true, 'held') > 0, `panel ${String(i)}`).toBe(false)
+      held += count(false, 'held')
+    }
+    // the budget reached: bricks left out, the images' held
+    expect(left).toBeGreaterThan(0)
+    expect(held).toBeGreaterThan(0)
+    await page.close()
+  } finally {
+    await browser.close()
+    await server.close()
+  }
+})
+
 for (const [name, store] of [
   ['200 um', STORE_200],
   ['100 um', STORE_100],
