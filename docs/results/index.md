@@ -6,6 +6,11 @@ the repository, their figures in a folder of the same name beside them, and the 
 them are named in their "Reproduce" sections. The slides are not in the repository, so these runs
 are not part of CI.
 
+- **[A tumor lit up by gadoxetate on the set 100 vessel trees](2026-12-16-showcase-set100.md)**:
+  the hepatobiliary gadoxetate run, the 28-day lenvatinib response and a combined run on one
+  geometry, where viable tumor takes up three times the gadoxetate of healthy liver and is
+  bright in the image, with the clinical direction and a 200 um grid beside it.
+
 - **[Vessel-tree HCC and lenvatinib](../hcc-tree.md)**: CUDA simulations on hu-gpu
   coupling resolved vessel delivery to exclusive tumor states, with a five-minute
   loading transient and matched 28-day untreated and 4 nM courses.

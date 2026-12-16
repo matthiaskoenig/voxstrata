@@ -41,7 +41,7 @@ const props = defineProps<{
   log: boolean
   opacity: number
   edges: boolean
-  tags: string[]
+  tags: readonly string[]
   /** The pinned points, by number. */
   pins: Pin[]
   /** The number of the point highlighted. */

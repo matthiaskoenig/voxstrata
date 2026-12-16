@@ -13,6 +13,14 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "release"))
 import versions
 
+# How a stale store is replaced; docs/viewer.md, The vessel tree example, says it at length.
+REFRESH = (
+    "Remake it at a clean commit (the bump of sbmlsim-core) with "
+    "scripts/examples/vessels_ged.sh on 16 free cores of a large machine, publish the tar as the "
+    "prerelease example-vessels-ged-<short sha> with the command the script prints, and pin its "
+    "VESSELS_URL and VESSELS_SHA256 in .github/workflows/docs.yml"
+)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -44,7 +52,8 @@ def main():
         )
     if run.get("sbmlsim_core") != engine:
         raise SystemExit(
-            f"stale vessel example: sbmlsim-core {run.get('sbmlsim_core')}, expected {engine}"
+            f"stale vessel example: sbmlsim-core {run.get('sbmlsim_core')}, expected {engine}. "
+            f"{REFRESH}"
         )
     # The store's voxstrata version is printed, not held to the workspace's: that changes at each
     # release cut alone, which would refuse every release commit until the store is remade, and

@@ -41,8 +41,8 @@ export interface PanelContext {
   written: Ref<number>
   /** The time index shown. */
   t: Ref<number>
-  /** The slice shown of a 3D result (`z:150`, plane.ts `formatSlice`); empty in 2D. */
-  slice: Ref<string>
+  /** What the panel of `key` shows besides its values (`z:150`, `3d:z:150:below`). */
+  slice: (key: string) => string
   hoverHit: Ref<Hit | undefined>
   /** The pinned points, by number: each its key (`pinKey`) and its place in the mesh. */
   pins: Ref<PinnedHit[]>
@@ -396,7 +396,7 @@ function panelState(key: string, layer: Layer, ctx: PanelContext) {
     return (
       drawn.value === frameKey(layer, t.value) &&
       drawnRange.value === `${String(r[0])},${String(r[1])}` &&
-      drawnSlice.value === ctx.slice.value &&
+      drawnSlice.value === ctx.slice(key) &&
       drawnScale.value === scaleOf(r, log.value)
     )
   })
