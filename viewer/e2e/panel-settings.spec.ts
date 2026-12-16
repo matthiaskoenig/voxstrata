@@ -42,6 +42,21 @@ async function open(page: Page, query = ''): Promise<void> {
   await firstFrames(page, LAYERS)
 }
 
+/**
+ * Opens the store again in the same page, as a host setting the element's `result` does: another
+ * viewer on the session of the page, which keeps what the panels were last set to together.
+ */
+async function openAgain(page: Page): Promise<void> {
+  const viewer = page.locator('.viewer')
+  await page.evaluate(() => document.querySelector('voxstrata-viewer')?.setAttribute('result', ''))
+  await expect(viewer).toHaveAttribute('data-state', 'empty')
+  await page.evaluate((url) => {
+    document.querySelector('voxstrata-viewer')?.setAttribute('result', url)
+  }, boxUrl)
+  await expect(viewer).toHaveAttribute('data-state', 'ready', { timeout: 60_000 })
+  await firstFrames(page, LAYERS)
+}
+
 /** The scene each panel draws, in their order: `z:300` on the slice, `3d:z:300:below` in 3D. */
 async function scenes(page: Page): Promise<string[]> {
   const text = (await page.locator('.viewer').getAttribute('data-drawn-slice')) ?? ''
@@ -145,6 +160,27 @@ test.describe('the settings of a panel', () => {
     await expect
       .poll(async () => (await scenes(page)).join(' '), { timeout: 20_000 })
       .toBe(`3d:${SLICE}:below 3d:${SLICE}:below`)
+  })
+
+  test('a panel which gives its settings to all sets the edges of the session', async ({
+    page,
+  }) => {
+    await open(page, `&slice=${SLICE}`)
+    const popover = await settings(page, 0)
+    await popover.getByRole('checkbox', { name: 'Edges' }).uncheck()
+    await popover.getByRole('button', { name: 'Apply to all panels' }).click()
+    await expect.poll(() => param(page, 'edges'), { timeout: 10_000 }).toBe('0')
+    await page.keyboard.press('Escape')
+    // the panels were last set to no edges together: a panel added in the store opened next has
+    // none either, as one added after the toolbar's box has
+    await openAgain(page)
+    await page.getByRole('button', { name: 'Add variable' }).click()
+    await page
+      .getByRole('group', { name: 'Cell values' })
+      .getByRole('menuitem', { name: /^protein/ })
+      .click()
+    await firstFrames(page, [...LAYERS, 'cells:protein'])
+    expect(await param(page, 'edges')).toBe('0')
   })
 
   test('each panel outlines its own tags', async ({ page }) => {

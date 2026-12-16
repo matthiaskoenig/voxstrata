@@ -1906,12 +1906,16 @@ function setTag(name: string, on: boolean, key?: string): void {
   if (key === undefined) settings.tags.update(next)
   else settings.tags.set(key, next(settings.tags.of(key)))
 }
-/** Every panel takes the settings of the panel of `key`. */
+/**
+ * Every panel takes the settings of the panel of `key`: through the choices of the controls of
+ * every panel, so that the mode opens its iso levels and the edges stay for the store which
+ * opens next, as the toolbar's own controls do.
+ */
 function applyToAll(key: string): void {
   viewChanged()
   settings.view.setAll(settings.view.of(key))
-  settings.mode.setAll(settings.mode.of(key))
-  settings.edges.setAll(settings.edges.of(key))
+  chooseMode(settings.mode.of(key))
+  chooseEdges(edgesOf(key))
   settings.tags.setAll(settings.tags.of(key))
   settings.plines.setAll(settings.plines.of(key))
   settings.arrows.setAll(settings.arrows.of(key))
