@@ -23,6 +23,7 @@ import {
   GED_INFO,
   MRI_INFO,
   type FieldFixture,
+  type PropertyFixture,
   type VoxelFixture,
 } from '../scripts/fixture-voxel'
 import { serve, type Served } from '../scripts/serve'
@@ -89,6 +90,22 @@ function fixture(dims: [number, number, number] = DIMS): VoxelFixture {
         ]),
       ),
     },
+  }
+}
+
+/**
+ * The property `lumen_fraction` of `levels` levels of a store whose field has no value in a
+ * vessel's lumen, as the engine writes it: above 0 where `lumen` holds of a voxel of a level (the
+ * voxels' mask then says a lumen, which the cutaway draws grey at its floor), else 0.
+ */
+function lumenFraction(
+  levels: number,
+  lumen: (level: number, x: number, y: number, z: number) => boolean,
+): PropertyFixture {
+  return {
+    name: 'lumen_fraction',
+    levels,
+    value: (level, x, y, z) => (lumen(level, x, y, z) ? 1 : 0),
   }
 }
 
@@ -169,6 +186,10 @@ test.beforeAll(async () => {
           }
         : f,
     ),
+    properties: [
+      ...(lumen.properties ?? []),
+      lumenFraction(2, (level, x) => (level === 0 ? x >= 60 && x < 70 : x >= 30 && x < 35)),
+    ],
   })
   // a lumen at every level: x from 600 to 700 um of ged has no value (NaN)
   const hollow = fixture()
@@ -185,6 +206,13 @@ test.beforeAll(async () => {
           }
         : f,
     ),
+    properties: [
+      ...(hollow.properties ?? []),
+      lumenFraction(2, (level, x) => {
+        const um = (x + 0.5) * VOXEL_UM * 2 ** level
+        return um >= 600 && um < 700
+      }),
+    ],
   })
   await writeFile(join(dir, 'broken.zarr', 'fields', 'ged', '1', 'c', '0', '0', '0', '0'), 'nope')
   // 12 times 10 s apart on a small grid: quick frames on SwiftShader
@@ -276,26 +304,29 @@ test.beforeAll(async () => {
           }
         : f,
     ),
+    properties: [...(lumens.properties ?? []), lumenFraction(2, inLumen)],
     vessels: tubes((_t, i) => (i === 4 ? 0 : i === 5 ? NaN : 1e9)),
   })
   // tree A's vessel in its lumen as in lumens.zarr, and 110 um under it in the tissue, across it,
   // a vessel of tree V (x = 525 um, z = 40 um) whose lumen the field does not hold
   const xray = fixture(small)
+  const inA = (level: number, x: number, y: number, z: number) => {
+    const size = VOXEL_UM * 2 ** level
+    const at = (i: number) => (i + 0.5) * size
+    return at(x) >= 150 && Math.hypot(at(y) - 250, at(z) - 150) < 20 + size / 2
+  }
   await fixtureVoxel(join(dir, 'xray.zarr'), {
     ...xray,
     fields: xray.fields.map((f) =>
       f.name === 'ged'
         ? {
             ...f,
-            value: (level: number, t: number, x: number, y: number, z: number) => {
-              const size = VOXEL_UM * 2 ** level
-              const at = (i: number) => (i + 0.5) * size
-              const inA = at(x) >= 150 && Math.hypot(at(y) - 250, at(z) - 150) < 20 + size / 2
-              return inA ? NaN : value(level, t, x, y, z)
-            },
+            value: (level: number, t: number, x: number, y: number, z: number) =>
+              inA(level, x, y, z) ? NaN : value(level, t, x, y, z),
           }
         : f,
     ),
+    properties: [...(xray.properties ?? []), lumenFraction(2, inA)],
     vessels: {
       start: [150, 250, 150, 525, 150, 40],
       end: [800, 250, 150, 525, 350, 40],
@@ -311,21 +342,23 @@ test.beforeAll(async () => {
   // tissue below it, and in the tissue's first voxel under the plane a thin vessel of tree A
   // (z = 155 um): a cut at z = 160 lies on the voxels' border, its face samples the lumen above it
   const rim = fixture(small)
+  const inRim = (level: number, x: number, y: number, z: number) => {
+    const size = VOXEL_UM * 2 ** level
+    const at = (i: number) => (i + 0.5) * size
+    return at(x) >= 150 && at(y) >= 200 && at(y) < 300 && at(z) >= 160 && at(z) < 200
+  }
   await fixtureVoxel(join(dir, 'rim.zarr'), {
     ...rim,
     fields: rim.fields.map((f) =>
       f.name === 'ged'
         ? {
             ...f,
-            value: (level: number, t: number, x: number, y: number, z: number) => {
-              const size = VOXEL_UM * 2 ** level
-              const at = (i: number) => (i + 0.5) * size
-              const lumen = at(x) >= 150 && at(y) >= 200 && at(y) < 300 && at(z) >= 160
-              return lumen && at(z) < 200 ? NaN : value(level, t, x, y, z)
-            },
+            value: (level: number, t: number, x: number, y: number, z: number) =>
+              inRim(level, x, y, z) ? NaN : value(level, t, x, y, z),
           }
         : f,
     ),
+    properties: [...(rim.properties ?? []), lumenFraction(2, inRim)],
     vessels: {
       start: [150, 250, 155],
       end: [800, 250, 155],
@@ -364,7 +397,9 @@ test.beforeAll(async () => {
           }
         : { ...f, chunk: () => false },
     ),
-    properties: [],
+    properties: [
+      lumenFraction(2, (level, _x, _y, z) => hollowAt((z + 0.5) * VOXEL_UM * 2 ** level)),
+    ],
     vessels: {
       start: [0, 320, 600],
       end: [640, 320, 600],

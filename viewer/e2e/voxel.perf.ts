@@ -39,6 +39,7 @@ import { PNG } from 'pngjs'
 import { fixtureVoxel, type FieldFixture } from '../scripts/fixture-voxel'
 import { serve, type Served } from '../scripts/serve'
 import { launchChromium } from './gpu-browser'
+import { cardNote } from './machine'
 
 const REFERENCE = '/datam2/workspaces/slidesim-reference'
 const STORE_200 = process.env.VOXSTRATA_VOXEL_STORE ?? `${REFERENCE}/bile-200um/result.zarr`
@@ -957,7 +958,9 @@ test('the_voxels_edges_keep_the_slice_move_and_the_cutaway_turning', async ({ ba
  * A ball of tissue in a box without values: 512 x 512 x 256 voxels of 10 um, three levels, the
  * four images of the scenes with a value only in voxels which meet the ball (radius 0.3 of the
  * box's width about its centre), the chunks wholly outside it not written. A voxel of a coarser
- * level has no value where none of the finer ones in it has, as the engine's means.
+ * level has no value where none of the finer ones in it has, as the engine's means. The store has
+ * no mask (no tags, domain or lumen fraction): no voxel without a value is a lumen, all of them
+ * lie outside the field, as past a lobule's border.
  */
 async function ballStore(dir: string): Promise<string> {
   const dims: [number, number, number] = [512, 512, 256]
@@ -1002,8 +1005,9 @@ async function ballStore(dir: string): Promise<string> {
 
 test('turning_a_cutaway_mostly_without_values_keeps_16_ms', async ({ baseURL }) => {
   // four panels of the ball's images in the cutaway, the box below its middle kept, fitted: the
-  // cut face is a disc of tissue in a square without values, over 70 % of it lumen, whose floors
-  // the faces look for through the box (most of them its bottom, 128 voxels down)
+  // cut face is a disc of tissue in a square without values, over 70 % of it outside the field,
+  // where the faces look through the box for the field's surface (the ball's, or none down to
+  // its bottom, 128 voxels down, where the page shows)
   test.setTimeout(900_000)
   const dir = await mkdtemp(join(tmpdir(), 'voxstrata-perf-ball-'))
   try {
@@ -1023,8 +1027,8 @@ test('turning_a_cutaway_mostly_without_values_keeps_16_ms', async ({ baseURL }) 
         query: `vars=${FOUR}&time=0&slice=z:1280&view=3d&mode=cutaway`,
       })
       await until(page, 'loaded', 120_000)
-      // the scene as meant: the lumens' grey (neutral, lit or not: the faces of the box's boundary
-      // are lit) over most of the box in the first panel, the page about it left out
+      // the scene as meant: no grey slab of lumens (neutral, lit or not) over the box, which is
+      // outside the field: the ball's surface and the page show there
       const png = PNG.sync.read(await page.locator('.voxel-view canvas').first().screenshot())
       const rgb = (i: number) => [0, 1, 2].map((k) => png.data[4 * i + k] ?? 0)
       const page0 = rgb(0)
@@ -1036,8 +1040,8 @@ test('turning_a_cutaway_mostly_without_values_keeps_16_ms', async ({ baseURL }) 
         if (Math.abs(r - g) <= 3 && Math.abs(g - b) <= 3) grey++
       }
       const share = grey / Math.max(1, box)
-      console.log(`the lumens' grey over ${(100 * share).toFixed(0)} % of the first panel's box`)
-      expect(share).toBeGreaterThan(0.5)
+      console.log(`grey over ${(100 * share).toFixed(0)} % of the first panel's drawn pixels`)
+      expect(share).toBeLessThan(0.05)
       const warmup = await turnFrames(page, 'until loaded')
       const turned = await turnFrames(page, 90)
       console.log(

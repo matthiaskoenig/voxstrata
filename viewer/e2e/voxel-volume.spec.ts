@@ -550,6 +550,56 @@ test('cut_face_edges_against_a_lumen_carry_one_pixel_of_ink_at_every_phase', asy
   }
 })
 
+test('the_cutaway_shows_the_field_s_surface_behind_its_outside_and_grey_in_a_lumen', async ({
+  page,
+}) => {
+  // a field constant along y whose voxels of y 0 to 8 um have no value: outside the field (the
+  // voxels' mask: neither in the domain nor a lumen), the cutaway seen from the side shows the
+  // field's surface behind them, y = 8 um, as the face of the field with values there (its
+  // colours along x and z, lit as the grid's boundary), not a grey slab; seen from above, the cut
+  // face over them shows the page (the rays find no surface down to the grid's bottom). Where the
+  // mask says they are a vessel's lumen, they are grey, from the side and from above
+  await open(page, 'linear')
+  const draw = (front: 'tissue' | 'lumen' | 'void', view: 'side' | 'above') =>
+    page.evaluate(
+      ({ front, view }) => window.voxelVolume.faces({ cut: 45, side: 'below', view, front }),
+      { front, view },
+    )
+  const [tissue, outside, lumen] = [
+    await draw('tissue', 'side'),
+    await draw('void', 'side'),
+    await draw('lumen', 'side'),
+  ]
+  const rgba = (bytes: number[], i: number) => bytes.slice(4 * i, 4 * i + 4)
+  // faces-pass.ts `LUMEN_COLOUR`, 0.5, lit facing the camera by the whole of `HEADLIGHT`
+  const grey = 128
+  for (const x of [2, 40, 64, 100, 125]) {
+    for (const z of [2, 20, 43]) {
+      const i = z * 128 + x
+      const where = `x ${String(x)}, z ${String(z)}`
+      const [seen, behind] = [rgba(tissue, i), rgba(outside, i)]
+      expect(behind[3], where).toBe(255)
+      for (const k of [0, 1, 2]) {
+        const off = Math.abs((behind[k] ?? 0) - (seen[k] ?? 0))
+        expect(off, `${where}, channel ${String(k)}`).toBeLessThanOrEqual(1)
+      }
+      for (const c of rgba(lumen, i).slice(0, 3))
+        expect(Math.abs(c - grey), where).toBeLessThanOrEqual(1)
+    }
+  }
+  const [voidAbove, lumenAbove] = [await draw('void', 'above'), await draw('lumen', 'above')]
+  for (const x of [10, 64, 120]) {
+    for (const y of [1, 4, 7]) {
+      const i = y * 128 + x
+      expect(rgba(voidAbove, i)[3], `above, x ${String(x)}, y ${String(y)}`).toBe(0)
+      for (const c of rgba(lumenAbove, i).slice(0, 3))
+        expect(Math.abs(c - grey)).toBeLessThanOrEqual(1)
+    }
+    // the cut face with values beside them, as ever
+    expect(rgba(voidAbove, 20 * 128 + x)[3]).toBe(255)
+  }
+})
+
 test('the_kept_side_follows_side', async ({ page }) => {
   // seen from the side (a row per um of z): the side above z = 45 kept shows its faces from z = 45
   // up, nothing below; the side below the opposite

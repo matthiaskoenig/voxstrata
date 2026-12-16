@@ -1,21 +1,25 @@
 // The faces of a box of the voxel grid (the cutaway's kept box), drawn with depth among the
-// vessels' tubes: six faces of two triangles each, made from the box's corners by the vertex
-// index, wound counterclockwise seen from outside (the faces turned away are culled). Each
-// fragment samples the atlas (atlas.wgsl, prepended) at its point, as the slice does (the
-// coordinate along the face's normal exactly the face's), and maps the value through the range
-// (linear or log) to the colormap, with the edges of the voxels of the level drawn where `edges`
-// (`withVoxelEdges`, edges.wgsl, prepended). A face on the grid's boundary is lit by a light at
-// the camera as the FEM viewer's surface is (`lit`; Lambert on its normal plus ambient); a cut
-// face, inside the grid, is unlit, its colours those of the legend, as the slice's. Where the
-// store holds no value (NaN, a vessel's lumen) the face is left out (`fs`), and the lumen is drawn
-// in its own pipeline (`fsLumen`): its neutral colour (`lumen`), the same on either theme, at the
-// depth of its floor (`lumenFloor`, where the eye's ray meets a voxel with a value), so that what
-// lies in the lumen (a tube, the vessels as lines) shows over it and what lies under its floor,
-// in the tissue, does not; an empty lumen (a tree hidden) reads as a lumen, not as the page. The
-// iso-lines of another image (the pressure lines, `fsLines`) and the outlines of the tags
-// (`fsTags`, of the tags image) are drawn over the faces and the lumens in draws of their own,
-// from that image's page table, as the slice's (`lineColour`, lines-style.ts, and `tagOutline`,
-// tags-style.ts, prepended).
+// vessels' tubes: six faces of two triangles each, made from the box's corners by the vertex index,
+// wound counterclockwise seen from outside (the faces turned away are culled). Each fragment
+// samples the atlas (atlas.wgsl, prepended) at its point, as the slice does (the coordinate along
+// the face's normal exactly the face's), and maps the value through the range (linear or log) to
+// the colormap, with the edges of the voxels of the level drawn where `edges` (`withVoxelEdges`,
+// edges.wgsl, prepended). A face on the grid's boundary is lit by a light at the camera as the FEM
+// viewer's surface is (`lit`; Lambert on its normal plus ambient); a cut face, inside the grid, is
+// unlit, its colours those of the legend, as the slice's. Where the store holds no value (NaN) the
+// face is left out (`fs`), and what lies there is drawn in a pipeline of its own (`fsLumen`), as
+// the voxels' mask (meta.ts `MASK_IMAGE`, its table at group 2) tells: a vessel's lumen
+// (`MASK_LUMEN`) in its neutral colour (`lumen`), the same on either theme, at the depth of its
+// floor (`floorOf`, where the eye's ray meets a voxel with a value), so that what lies in the lumen
+// (a tube, the vessels as lines) shows over it and what lies under its floor, in the tissue, does
+// not, and an empty lumen (a tree hidden) reads as a lumen, not as the page; a voxel outside the
+// field which is no lumen (past a lobule's border) as nothing: the eye looks on along its ray to
+// the field's surface (the tissue's wall, as the finite elements' prism shows it), drawn there in
+// its voxel's colour, lit as a face of the grid's boundary, else to the page. The iso-lines of
+// another image (the pressure lines, `fsLines`) and the outlines of the tags (`fsTags`, of the
+// voxels' mask) are drawn over the faces and the lumens in draws of their own, from that image's
+// page table, as the slice's (`lineColour`, lines-style.ts, and `tagOutline`, tags-style.ts,
+// prepended).
 
 struct Faces {
   viewProj: mat4x4f,
@@ -41,13 +45,18 @@ struct Faces {
   lumen: vec4f,
   // the eye, um: the floors of the lumens lie along its rays
   eye: vec3f,
-  pad1: f32,
+  // the voxels' mask's table bound at group 2 (1), which tells a lumen from the outside of the
+  // field; none (0): no voxel without a value is a lumen
+  masked: u32,
   // the voxels' edges' colour, RGBA
   edgeColour: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> faces: Faces;
 @group(0) @binding(1) var colormap: texture_2d<f32>;
+// the voxels' mask's page table (the lumens' pipeline's alone), in the same atlas
+@group(2) @binding(0) var<storage, read> maskPages: array<u32>;
+@group(2) @binding(1) var<uniform> maskTab: VoxelTable;
 
 struct Out {
   @builtin(position) clip: vec4f,
@@ -181,17 +190,28 @@ fn fsTags(in: Out) -> @location(0) vec4f {
 // not hold): past them, the floor is where it stopped.
 const LUMEN_STEPS: u32 = 256u;
 
-// The floor of the lumen under `p` (um, a point of a face without a value) as the eye sees it: the
-// first point along the eye's ray through `p` in a voxel of level `L` with a value (or of which no
-// level is held yet), the voxel just past the face first; else where the ray leaves the box drawn,
-// or where the march stopped. The march steps from voxel to voxel of level `L` by their integer
-// indices, along the ray from `p` in the grid's voxels (no step lost to the precision of large
-// coordinates), and crosses a brick of level `L` the store does not hold (absent: no value in any
-// of its voxels) in one step. Coarser levels are not trusted to tell empty space: a coarse voxel
-// is NaN where its block has no weight, which a voxel with a value and no weight has too. At least
-// a quarter of a voxel behind the face, so that a tube's cap on the face (as near as the face) is
-// drawn over it.
-fn lumenFloor(p: vec3f, L: u32) -> vec3f {
+// Where the eye's ray through a point of a face without a value meets what lies behind it: the
+// point (um), what it is (`hit`: 0 the ray leaves the box drawn or the march stopped, 1 a voxel
+// with a value, 2 a voxel of which no level is held yet), that voxel of level `L` (`cell`)
+// and the axis of the border the ray entered it across (`across`).
+struct Floor {
+  point: vec3f,
+  hit: u32,
+  cell: vec3i,
+  across: u32,
+}
+
+// The floor under `p` (um, a point of a face without a value, on a face of normal axis `axis`)
+// as the eye sees it: the first point along the eye's ray through `p` in a voxel of level `L`
+// with a value (or of which no level is held yet), the voxel just past the face first; else where
+// the ray leaves the box drawn, or where the march stopped. The march steps from voxel to voxel
+// of level `L` by their integer indices, along the ray from `p` in the grid's voxels (no step
+// lost to the precision of large coordinates), and crosses a brick of level `L` the store does
+// not hold (absent: no value in any of its voxels) in one step. Coarser levels are not trusted to
+// tell empty space: a coarse voxel is NaN where its block has no weight, which a voxel with a
+// value and no weight has too. At least a quarter of a voxel behind the face, so that a tube's cap
+// on the face (as near as the face) is drawn over it.
+fn floorOf(p: vec3f, L: u32, axis: u32) -> Floor {
   let d = normalize(p - faces.eye);
   let h = vtab.voxelUm * f32(1u << L);
   // in voxels of level `L` from the grid's low corner: the point, and the ray's change per um
@@ -215,9 +235,10 @@ fn lumenFloor(p: vec3f, L: u32) -> vec3f {
   }
   let least = 0.25 * h;
   var t = 0.0;
+  var across = axis;
   for (var k = 0u; k < LUMEN_STEPS; k++) {
     if (t >= exit || any(iv < vec3i(0)) || any(iv >= n)) {
-      return p + d * max(min(t, exit), least);
+      return Floor(p + d * max(min(t, exit), least), 0u, iv, across);
     }
     let b = vec3u(iv) / BRICK;
     let entry = pages[vtab.dims[L].w + b.x + nb.x * (b.y + nb.y * b.z)];
@@ -229,13 +250,15 @@ fn lumenFloor(p: vec3f, L: u32) -> vec3f {
       size = brick;
     } else {
       let held = heldVoxel(L, iv);
-      if (held.y == 0.0 || !isNan(held.x)) {
-        return p + d * max(t, least);
+      if (held.y == 0.0) {
+        return Floor(p + d * max(t, least), 2u, iv, across);
+      }
+      if (!isNan(held.x)) {
+        return Floor(p + d * max(t, least), 1u, iv, across);
       }
     }
     // where the ray leaves the cell, by its integer borders, and across which
     var out = 1e30;
-    var across = 0u;
     for (var a = 0u; a < 3u; a++) {
       if (abs(dv[a]) > 1e-12) {
         let border = f32(first[a] + select(0, size, dv[a] > 0.0));
@@ -254,10 +277,30 @@ fn lumenFloor(p: vec3f, L: u32) -> vec3f {
     }
     iv[across] = select(first[across] - 1, first[across] + size, dv[across] > 0.0);
   }
-  return p + d * max(min(t, exit), least);
+  return Floor(p + d * max(min(t, exit), least), 0u, iv, across);
 }
 
-// A lumen: its colour, at the depth of its floor.
+// The voxels' mask at voxel `iv` of level `L`, from the finest level from `L` up which holds
+// its brick: x its bits (none in an absent brick), y 1 where known (0: no level holds it yet).
+fn maskAt(L: u32, iv: vec3i) -> vec2u {
+  for (var l = L; l < maskTab.levels; l++) {
+    let d = maskTab.dims[l];
+    let c = clamp(iv >> vec3u(l - L), vec3i(0), vec3i(d.xyz) - vec3i(1));
+    let b = vec3u(c) / BRICK;
+    let nb = (d.xyz + vec3u(BRICK - 1u)) / BRICK;
+    let entry = maskPages[d.w + b.x + nb.x * (b.y + nb.y * b.z)];
+    if (entry == ABSENT) {
+      return vec2u(0u, 1u);
+    }
+    if (entry != NOT_RESIDENT) {
+      let v = texel(slotOrigin(entry), c - vec3i(b * BRICK));
+      return vec2u(select(u32(v + 0.5), 0u, isNan(v)), 1u);
+    }
+  }
+  return vec2u(0u, 0u);
+}
+
+// What lies behind a point of a face without a value: its colour, at its depth.
 struct Lumen {
   @builtin(frag_depth) depth: f32,
   @location(0) colour: vec4f,
@@ -275,16 +318,39 @@ fn fsLumen(in: Out) -> Lumen {
   }
   // the level the face drew there (none loaded: the finest wanted)
   let level = select(vtab.finest, u32(s.y), s.y >= 0.0);
-  let c = faces.viewProj * vec4f(lumenFloor(p, level), 1.0);
+  let behind = floorOf(p, level, in.axis);
+  // a vessel's lumen, as the mask says (where it is held): its grey at the depth of its floor
+  var lumen = false;
+  if (faces.masked == 1u) {
+    let iv = vec3i(floor((p - vtab.minUm) / (vtab.voxelUm * f32(1u << level))));
+    let m = maskAt(level, iv);
+    lumen = m.y == 1u && (m.x & MASK_LUMEN) != 0u;
+  }
   var colour = faces.lumen.rgb * in.light;
-  // the share of its valued neighbours' borders' lines this pixel covers
-  if (faces.edges == 1u) {
+  var depthAt = behind.point;
+  if (!lumen) {
+    // outside the field: the field's surface where the ray meets it, else nothing
+    if (behind.hit != 1u) {
+      discard;
+    }
+    let value = heldVoxel(level, behind.cell).x;
+    let index = i32(floor(normalized(value) * 255.0 + 0.5));
+    var n = vec3f(0.0);
+    n[behind.across] = select(1.0, -1.0, (behind.point - faces.eye)[behind.across] > 0.0);
+    var light = 1.0;
+    if (faces.lit == 1u) {
+      light = faces.light.x + faces.light.y * max(dot(n, faces.toEye), 0.0);
+    }
+    colour = textureLoad(colormap, vec2i(index, 0), 0).rgb * light;
+  } else if (faces.edges == 1u) {
+    // the share of its valued neighbours' borders' lines this pixel covers
     let u = (in.axis + 1u) % 3u;
     let v = (in.axis + 2u) % 3u;
     colour = withVoxelEdges(
       colour, p, dpx, dpy, u, v, s.y, faces.edgeColour, faces.edgeMinPx, true, true,
     );
   }
+  let c = faces.viewProj * vec4f(depthAt, 1.0);
   // short of the far plane (the depth cleared to): a floor on the box's far side, at the far
   // plane, still draws
   return Lumen(clamp(c.z / c.w, 0.0, 0.9999999), vec4f(colour, 1.0));

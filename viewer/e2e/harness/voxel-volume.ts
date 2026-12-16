@@ -14,6 +14,7 @@ import { acquireDevice } from '../../src/gpu/device'
 import { eye, PITCH_LIMIT, projMatrix, viewMatrix, type Orbit } from '../../src/gpu3d/orbit'
 import type { Box3 } from '../../src/slice/plane'
 import { Atlas, PageTable } from '../../voxel/gpu/atlas'
+import { MASK_DOMAIN, MASK_LUMEN } from '../../voxel/store/meta'
 import { FacesPass } from '../../voxel/gpu/faces-pass'
 import { put } from './atlas-put'
 import { IsoPass, ISO_DEPTH, ISO_SAMPLES } from '../../voxel/gpu/iso-pass'
@@ -97,7 +98,10 @@ export interface VoxelVolumeHarness {
    * and z up, a pixel per um), the faces on the grid's boundary lit by a light at the camera. From
    * above at `pxPerUm` (none: a pixel per voxel column, the whole grid): its part about the grid's
    * centre; with the voxels' edges where `edges`; of the grid with a lumen through it (no value
-   * from x = 62 to 64 um) where `holed`.
+   * from x = 62 to 64 um, a vessel's lumen as the voxels' mask says) where `holed`. With `front`,
+   * of a field constant along y (1 + 0.5 x + 0.125 z) whose voxels of y 0 to 8 um are `tissue`
+   * (its values), or have no value and are a vessel's `lumen` or the outside of the field (`void`)
+   * as the mask says.
    */
   faces(options: {
     cut: number
@@ -106,6 +110,7 @@ export interface VoxelVolumeHarness {
     pxPerUm?: number
     edges?: boolean
     holed?: boolean
+    front?: 'tissue' | 'lumen' | 'void'
   }): Promise<number[]>
   /** RGBA bytes of the slice z = `z` of the cutaway's grid seen from straight above, as `faces`. */
   facesSlice(z: number): Promise<number[]>
@@ -273,37 +278,68 @@ async function tubesUnderVolume(
 
 /**
  * The grid of the cutaway (`faces`), its bricks of the linear field uploaded once; `holed`: the
- * linear field with no value from x = 62 to 64 um (a lumen through the grid), its own table.
+ * linear field with no value from x = 62 to 64 um (a lumen through the grid), its own table; the
+ * fronts (`faces`' `front`): a field constant along y, with no value on y 0 to 8 um but `tissue`.
  */
 const CUT: Vec3 = [128, 64, 64]
-const cutTables = new Map<'linear' | 'holed', PageTable>()
+type CutKind = 'linear' | 'holed' | 'tissue' | 'lumen' | 'void'
+const cutTables = new Map<CutKind, PageTable>()
+/** The voxels' masks of the cut grids which have one (none: every voxel has a value). */
+const cutMasks = new Map<CutKind, PageTable>()
 /** The range the cutaway and its slice are coloured over: the linear field's on the grid. */
 const CUT_RANGE: [number, number] = [1, 89]
+
+/** The value of the cut grid `kind` at level 0's voxel `g`; NaN where it has none. */
+function cutValue(kind: CutKind, g: Vec3): number {
+  if (kind === 'holed' && g[0] >= 62 && g[0] < 64) return NaN
+  if (kind === 'linear' || kind === 'holed')
+    return fields.linear([g[0] + 0.5, g[1] + 0.5, g[2] + 0.5])
+  if (kind !== 'tissue' && g[1] < 8) return NaN
+  return 1 + 0.5 * (g[0] + 0.5) + 0.125 * (g[2] + 0.5)
+}
+
+/** The mask of the cut grid `kind` at level 0's voxel `g` (meta.ts `MASK_IMAGE`). */
+function cutMask(kind: CutKind, g: Vec3): number {
+  const valued = !Number.isNaN(cutValue(kind, g))
+  const lumen = (kind === 'holed' || kind === 'lumen') && !valued
+  return (valued ? MASK_DOMAIN : 0) | (lumen ? MASK_LUMEN : 0)
+}
 
 async function cutGrid(
   gpu: GPUDevice,
   shownAtlas: Atlas,
-  kind: 'linear' | 'holed' = 'linear',
-): Promise<PageTable> {
+  kind: CutKind = 'linear',
+): Promise<{ table: PageTable; mask?: PageTable }> {
   const cut = cutTables.get(kind)
-  if (cut) return cut
-  const made = new PageTable(gpu, 'cutaway', [{ dims: CUT }], [0, 0, 0], 1)
+  const masked = cutMasks.get(kind)
+  if (cut) return { table: cut, ...(masked ? { mask: masked } : {}) }
+  // a key of its own each (the atlas holds bricks by their table's key)
+  const made = new PageTable(gpu, `cutaway ${kind}`, [{ dims: CUT }], [0, 0, 0], 1)
+  const mask =
+    kind === 'linear'
+      ? undefined
+      : new PageTable(gpu, `cutaway mask ${kind}`, [{ dims: CUT }], [0, 0, 0], 1)
   for (const bx of [0, 1]) {
     const data = new Float32Array(64 ** 3)
+    const bits = new Float32Array(64 ** 3)
     for (let z = 0; z < 64; z++)
       for (let y = 0; y < 64; y++)
         for (let x = 0; x < 64; x++) {
-          const g = bx * 64 + x
-          data[(z * 64 + y) * 64 + x] =
-            kind === 'holed' && g >= 62 && g < 64 ? NaN : fields.linear([g + 0.5, y + 0.5, z + 0.5])
+          const g: Vec3 = [bx * 64 + x, y, z]
+          data[(z * 64 + y) * 64 + x] = cutValue(kind, g)
+          bits[(z * 64 + y) * 64 + x] = cutMask(kind, g)
         }
     // put as the engine puts a brick: through a staging buffer, flushed to its slot
     if (!(await put(shownAtlas, made, 0, [bx, 0, 0], data))) {
       throw new Error(`brick ${String(bx)} found no slot or no free staging buffer in the atlas`)
     }
+    if (mask && !(await put(shownAtlas, mask, 0, [bx, 0, 0], bits))) {
+      throw new Error(`mask brick ${String(bx)} found no slot in the atlas`)
+    }
   }
   cutTables.set(kind, made)
-  return made
+  if (mask) cutMasks.set(kind, mask)
+  return { table: made, ...(mask ? { mask } : {}) }
 }
 
 /**
@@ -431,7 +467,9 @@ async function pickTubesIn(at: Vec3[], cut?: number): Promise<(VoxelPick | null)
 window.voxelVolume = {
   async init(kind) {
     device = await acquireDevice()
-    atlas = await Atlas.create(device, 8 * 1024 ** 2)
+    // room for every grid the page draws at once (the cutaway's grids and their masks among them),
+    // so that none is put out of the atlas by another's bricks
+    atlas = await Atlas.create(device, 32 * 1024 ** 2)
     field = fields[kind]
     table = new PageTable(device, 'volume', [{ dims: DIMS }], [0, 0, 0], 1)
   },
@@ -564,10 +602,10 @@ window.voxelVolume = {
     const corner = (await pickAt(picks, scene, [1, 1])) ?? null
     return { picks: out, corner, eye: eye(orbit) }
   },
-  async faces({ cut, side, view, pxPerUm, edges, holed }) {
+  async faces({ cut, side, view, pxPerUm, edges, holed, front }) {
     if (!device || !atlas) throw new Error('init first')
     const gpu = device
-    const shown = await cutGrid(gpu, atlas, holed ? 'holed' : 'linear')
+    const { table: shown, mask } = await cutGrid(gpu, atlas, front ?? (holed ? 'holed' : 'linear'))
     const box: Box3 =
       side === 'below'
         ? { min: [0, 0, 0], max: [CUT[0], CUT[1], cut] }
@@ -619,6 +657,7 @@ window.voxelVolume = {
         toEye,
         eye: far,
         edges: edges === true,
+        ...(mask ? { mask } : {}),
       })
       p.end()
     })
@@ -629,7 +668,7 @@ window.voxelVolume = {
   },
   async facesSlice(z) {
     if (!device || !atlas) throw new Error('init first')
-    const shown = await cutGrid(device, atlas)
+    const { table: shown } = await cutGrid(device, atlas)
     const pass = new SlicePass(device, atlas, 'rgba8unorm', 'colour')
     const viewProj = orthoForPlane(2, [0, 0, 0], CUT, 1)
     const bytes = await draw('rgba8unorm', 4, (p) => {
