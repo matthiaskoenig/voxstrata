@@ -66,3 +66,255 @@
   --vx-accent: #8c9eff;
   --vx-a: #ef5350; --vx-p: #ce93d8; --vx-v: #64b5f6; --vx-tissue: #81c784; --vx-warm: #ffb74d;
 }
+
+/* The overview (docs/index.md): the hero, its badges, the live viewer under it and the cards. The
+   page hides the navigation and the table of contents, so the hero takes the width of the page. */
+.md-typeset .vx-hero {
+  margin: .4rem 0 1.2rem;
+}
+.md-typeset .vx-hero h1.vx-display {
+  margin: 0 0 .5rem;
+}
+.md-typeset .vx-hero__lead {
+  max-width: 40rem;
+  margin: 0 0 .9rem;
+  font-size: 1.05rem;
+  line-height: 1.55;
+  color: var(--vx-ink-muted);
+}
+/* the badges in a row, without the gaps of the line breaks between them */
+.md-typeset p.vx-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .3rem;
+  margin: 0 0 1.1rem;
+}
+.md-typeset p.vx-badges img {
+  display: block;
+  height: 20px;
+}
+.md-typeset p.vx-badges a {
+  text-decoration: none;
+}
+/* the icons in the buttons, set on the baseline of their text */
+.md-typeset .md-button .twemoji {
+  margin-right: .25em;
+  vertical-align: -.15em;
+}
+
+/* The live viewer of the overview: `<voxstrata-viewer>`, whose shadow root holds its interface,
+   on the surface of the page in the page's scheme and type (theme.css of the viewer reads the
+   `--sbmlsim-*` tokens of the page). Its height leaves the hero's buttons above the fold on a
+   laptop's screen; on a narrow screen the viewer sets its own height and the page scrolls. */
+.md-typeset figure.vx-live {
+  display: block;
+  max-width: none;
+  margin: 0 0 1.6rem;
+}
+.vx-live voxstrata-viewer {
+  display: block;
+  height: clamp(440px, 68vh, 720px);
+  border: 1px solid var(--vx-rule);
+  background: var(--vx-surface);
+  --sbmlsim-bg: var(--vx-surface);
+  --sbmlsim-bg-soft: var(--vx-canvas);
+  --sbmlsim-bg-card: var(--vx-surface);
+  --sbmlsim-fg: var(--vx-ink);
+  --sbmlsim-fg-soft: var(--vx-ink-muted);
+  --sbmlsim-line: var(--vx-rule);
+  --sbmlsim-radius: 2px;
+  --sbmlsim-font: "Public Sans", system-ui, sans-serif;
+  --sbmlsim-font-mono: "JetBrains Mono", ui-monospace, monospace;
+  text-align: left;
+}
+[data-md-color-scheme="default"] .vx-live voxstrata-viewer { color-scheme: light; }
+[data-md-color-scheme="slate"] .vx-live voxstrata-viewer { color-scheme: dark; }
+@media (max-width: 719px) {
+  .vx-live voxstrata-viewer { height: auto; min-height: 440px; }
+}
+.md-typeset figure.vx-live figcaption {
+  max-width: none;
+  margin: .6rem 0 0;
+  font-size: .72rem;
+  line-height: 1.55;
+  color: var(--vx-ink-muted);
+  font-style: normal;
+  text-align: left;
+}
+/* until the viewer's module defines the element: a word if it never does (a local build of the
+   docs without the viewer's build, or a browser that cannot load it) */
+.vx-live__fallback {
+  margin: 0;
+  padding: 6rem 1.5rem;
+  color: var(--vx-ink-muted);
+  text-align: center;
+}
+voxstrata-viewer:not(:defined) .vx-live__fallback { animation: vx-appear 0s 3s both; }
+voxstrata-viewer:defined .vx-live__fallback { display: none; }
+@keyframes vx-appear { from { visibility: hidden; } to { visibility: visible; } }
+
+/* Cards (`grid cards`): square, on the surface, the icon in the accent, a hairline that darkens on
+   hover; the heading link without its underline. */
+.md-typeset .grid.cards > ul > li,
+.md-typeset .grid.cards > ol > li {
+  border: 1px solid var(--vx-rule);
+  border-radius: 0;
+  background: var(--vx-surface);
+  box-shadow: none;
+  transition: border-color 120ms;
+}
+.md-typeset .grid.cards > ul > li:hover,
+.md-typeset .grid.cards > ol > li:hover {
+  border-color: color-mix(in srgb, var(--vx-ink) 45%, transparent);
+  box-shadow: none;
+}
+.md-typeset .grid.cards > ul > li > hr {
+  margin: .5rem 0;
+  border-bottom-color: var(--vx-rule);
+}
+.md-typeset .grid.cards p {
+  font-size: .72rem;
+  line-height: 1.55;
+}
+.md-typeset .grid.cards .vx-icon {
+  color: var(--vx-accent);
+}
+.md-typeset .grid.cards .lg {
+  height: 1.5em;
+  width: 1.5em;
+  vertical-align: -.35em;
+  margin-right: .2em;
+}
+.md-typeset .grid.cards strong a {
+  text-decoration: none;
+}
+
+/* Mermaid diagrams in the colours of the identity, in both schemes. */
+:root,
+[data-md-color-scheme] {
+  --md-mermaid-font-family: var(--md-text-font-family), sans-serif;
+  --md-mermaid-edge-color: color-mix(in srgb, var(--vx-ink) 55%, transparent);
+  --md-mermaid-node-bg-color: color-mix(in srgb, var(--vx-ink) 5%, var(--vx-surface));
+  --md-mermaid-node-fg-color: color-mix(in srgb, var(--vx-ink) 45%, transparent);
+  --md-mermaid-label-bg-color: var(--vx-canvas);
+  --md-mermaid-label-fg-color: var(--vx-ink);
+}
+.md-typeset .mermaid {
+  margin: 1.2em 0;
+  text-align: center;
+}
+
+/* the overview's hero has no edit button beside its title */
+.md-content__inner:has(.vx-hero) > .md-content__button {
+  display: none;
+}
+
+/* the four features of the overview: four in a row on a wide screen, two on a narrower one, one
+   on a phone; never three and an orphan */
+.md-typeset .grid.cards.vx-features {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media screen and (min-width: 76.25em) {
+  .md-typeset .grid.cards.vx-features {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media screen and (max-width: 44.9375em) {
+  .md-typeset .grid.cards.vx-features {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Layer and store diagrams of the architecture page (docs/architecture.md): HTML, so that they
+   reflow on a narrow screen and take the colours of the scheme. A layer is a row of chips after
+   its name; the rows read from the entry points down to the foundations. */
+.md-typeset .vx-stack {
+  margin: 1.2em 0;
+  border: 1px solid var(--vx-rule);
+  background: var(--vx-surface);
+}
+.md-typeset .vx-stack__row {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+  gap: .4rem;
+  align-items: center;
+  padding: .6rem .7rem;
+}
+.md-typeset .vx-stack__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+}
+.md-typeset .vx-stack__row + .vx-stack__row {
+  border-top: 1px dashed var(--vx-rule);
+}
+.md-typeset .vx-stack__label {
+  font-size: .64rem;
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--vx-ink-muted);
+}
+.md-typeset .vx-chip {
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: .3rem .6rem;
+  border: 1px solid color-mix(in srgb, var(--vx-ink) 28%, transparent);
+  background: color-mix(in srgb, var(--vx-ink) 4%, var(--vx-surface));
+  font-family: var(--md-code-font-family);
+  font-size: .68rem;
+  line-height: 1.35;
+  color: var(--vx-ink);
+}
+.md-typeset .vx-chip small {
+  font-family: var(--md-text-font-family);
+  font-size: .6rem;
+  color: var(--vx-ink-muted);
+}
+.md-typeset .vx-chip--strong {
+  border-color: var(--vx-ink);
+  border-width: 1.5px;
+}
+.md-typeset .vx-chip--accent {
+  border-color: var(--vx-accent);
+  background: color-mix(in srgb, var(--vx-accent) 8%, var(--vx-surface));
+}
+.md-typeset .vx-chip--external {
+  border-style: dashed;
+}
+@media screen and (max-width: 44.9375em) {
+  .md-typeset .vx-stack__row { grid-template-columns: minmax(0, 1fr); }
+}
+.md-typeset .vx-stores {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: .6rem;
+  margin: 1.2em 0;
+}
+.md-typeset .vx-store {
+  border: 1px solid var(--vx-rule);
+  background: var(--vx-surface);
+  padding: .6rem .8rem;
+}
+.md-typeset .vx-store__title {
+  font-weight: 600;
+  margin-bottom: .3rem;
+}
+.md-typeset .vx-store__title small {
+  float: right;
+  font-weight: 400;
+  color: var(--vx-ink-muted);
+}
+.md-typeset .vx-store ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.md-typeset .vx-store ul > li {
+  margin: 0;
+  padding: .25rem 0;
+  border-top: 1px solid var(--vx-rule);
+  font-size: .7rem;
+  line-height: 1.45;
+}
