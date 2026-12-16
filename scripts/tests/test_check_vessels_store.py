@@ -90,6 +90,8 @@ def test_a_store_of_another_sbmlsim_core_is_refused(tmp_path):
     assert (
         f"stale vessel example: sbmlsim-core 0.0.1, expected {ENGINE}" in result.stderr
     )
+    assert "scripts/examples/vessels_ged.sh" in result.stderr
+    assert "VESSELS_SHA256" in result.stderr
 
 
 def test_a_store_without_its_commit_is_refused(tmp_path):
