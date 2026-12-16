@@ -101,11 +101,18 @@ export function voxelFlowLegend(flow: VoxelFlowDrawn): VoxelFlowLegendText {
         : 'Lines trace the instantaneous vector field.',
       'Colour shows magnitude on a log scale across all times.',
     ]
-    if (flow.units !== 'um/s') notes.push('Vectors below the scale are hidden.')
+    // a flux below the scale is hidden, not drawn at its end: its low end unmarked; a velocity's
+    // colour is clamped at both ends, as the Lines bar's flow says
+    const hidden = flow.units !== 'um/s'
+    if (hidden) notes.push('Vectors below the scale are hidden.')
     return {
       title,
       notes,
-      ticks: [lo, Math.sqrt(lo * hi), hi].map((x, i) => ({ at: i / 2, text: formatNumber(x) })),
+      ticks: [
+        { at: 0, text: hidden ? formatNumber(lo) : `\u2264${NBSP}${formatNumber(lo)}` },
+        { at: 0.5, text: formatNumber(Math.sqrt(lo * hi)) },
+        { at: 1, text: `\u2265${NBSP}${formatNumber(hi)}` },
+      ],
     }
   }
   const title = flow.lines ? (flow.arrows ? 'Flow lines and arrows' : 'Flow lines') : 'Flow arrows'

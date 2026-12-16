@@ -52,6 +52,19 @@ describe('the legend of the flow of a voxel store', () => {
     }
   })
 
+  test('the_vectors_legend_marks_its_ends_as_the_lines_bar_s_does', () => {
+    // a velocity chosen in Vectors: its colour clamped at both ends, as the Lines bar's flow of
+    // the same velocity says it; a flux: hidden below its scale, its low end unmarked
+    const velocity = { range: [0.0481, 48.1] as [number, number], lines: false, arrows: true }
+    const lines = voxelFlowLegend(velocity).ticks.map((t) => t.text)
+    const vectors = voxelFlowLegend({ ...velocity, label: 'Fluid velocity', units: 'um/s' })
+    expect(vectors.ticks.map((t) => t.text)).toEqual(lines)
+    expect(lines).toEqual(['≤\u00a00.0481', '1.52', '≥\u00a048.1'])
+    const flux = voxelFlowLegend({ ...velocity, label: 'ged flux', units: 'mM um/s' })
+    expect(flux.ticks.map((t) => t.text)).toEqual(['0.0481', '1.52', '≥\u00a048.1'])
+    expect(flux.notes).toContain('Vectors below the scale are hidden.')
+  })
+
   test('the_arrows_scale_is_their_spacing_and_their_length_by_the_speed_log', () => {
     const legend = voxelFlowLegend({ range: [0.01, 10], lines: true, arrows: true, spacing: 20 })
     expect(legend.title).toBe('Flow lines and arrows')
