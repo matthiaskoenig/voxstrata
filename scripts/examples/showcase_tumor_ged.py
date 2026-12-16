@@ -8,7 +8,7 @@ uv run scripts/examples/showcase_tumor_ged.py STORE OUT_PREFIX
 
 STORE is the `result.zarr` of a run of the `hcc_ged` study, enriched by
 `scripts/examples/hcc_tree_report.py` so that it carries `fields/cells.state`.
-Writes OUT_PREFIX.csv and OUT_PREFIX.svg: at every output time the mean
+Writes OUT_PREFIX.csv, OUT_PREFIX.svg and OUT_PREFIX.png: at every output time the mean
 hepatocyte gadoxetate and the mean T1-weighted signal of viable tumor and of
 healthy liver, and their ratios. Nothing is recomputed: both come from the
 saved images.
@@ -126,7 +126,9 @@ def main() -> int:
         writer = csv.DictWriter(stream, fieldnames=list(data[0]))
         writer.writeheader()
         writer.writerows(data)
-    plot(data, args.prefix.with_suffix(".svg"))
+    # the vector figure for the page, the raster one for a slide
+    for suffix in (".svg", ".png"):
+        plot(data, args.prefix.with_suffix(suffix))
     last = data[-1]
     print(
         f"at {last['minute']:.0f} min: hepatocyte gadoxetate "
