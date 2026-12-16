@@ -340,9 +340,13 @@ swatches, where the vessels drawn take their trees' colours (by tree, or a piece
 value) and are drawn at all. The bricks' workers read the tags' chunks (`uint8` or `uint16`), the
 domain's and the lumen fraction's into one float32 brick, the voxels' mask (a voxel's tags' bits,
 whether it lies in the domain and whether it is a vessel's lumen), as they read the lumen values:
-the outlines and the cutaway read it, always the tags and the domain at one level. Its bricks rank
-below every brick the panels draw now: under the GPU budget the mask is held coarser (and the note
-over the panels names the tag outlines or the lumens it holds in part), never the image.
+the outlines and the cutaway read it, always the tags and the domain at one level. Its coarsest
+level ranks with the images and its finer levels below every brick the panels draw now: under the
+GPU budget the mask is drawn coarser, at worst from its coarsest level, so that the outlines and the
+lumens never vanish (the note over the panels names the tag outlines or the lumens it holds in part,
+drawn coarser, or says that some of them are not drawn where even that level is left out), and it
+never makes an image coarser but for that level's few bricks. A store whose voxels without a value
+can be no lumen (no lumen fraction above 0 and no bead, as a bath's) loads no mask for its cutaway.
 
 [The voxel viewer](viewer/voxel/index.html) (`viewer/voxel/`, its page `viewer/voxel.html`, the
 element `<voxstrata-voxel-viewer>`) shows the `result/5` stores of the voxel engine
