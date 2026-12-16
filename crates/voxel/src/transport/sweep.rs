@@ -1109,15 +1109,14 @@ pub(crate) fn chunk_continuity(
     });
 }
 
-/// The inflow of each boundary of a plan at the time `t` of each of `lanes` (their inflow
-/// tables), `[boundary][K]`.
-pub(crate) fn inflows_at(lanes: &[Lane], t: f64) -> Vec<f64> {
+/// Inflow concentrations of the step from `t` by `h`, in `[boundary][K]` order.
+pub(crate) fn step_inflows(lanes: &[Lane], t: f64, h: f64) -> Vec<f64> {
     let boundaries = lanes.first().map_or(0, |lane| lane.boundaries.len());
     (0..boundaries)
         .flat_map(|b| {
             lanes
                 .iter()
-                .map(move |lane| lane.boundaries[b].inflow.at(t))
+                .map(move |lane| lane.boundaries[b].inflow.for_step(t, h))
         })
         .collect()
 }
@@ -1186,7 +1185,7 @@ impl Sweep {
     /// chain of the studies whose terminals drain against the trees apart, which uncalibrated
     /// perfusions and set 10's frozen references run. The two give the same bits.
     pub(crate) fn step(&mut self, plan: &PhasePlan, lanes: &[Lane], t: f64, h: f64) {
-        let end = inflows_at(lanes, t + h);
+        let end = step_inflows(lanes, t, h);
         let (porosity, u, next) = (&self.porosity, &self.u, &self.next);
         match plan.trees_apart().filter(|_| self.apart) {
             Some(order) => {

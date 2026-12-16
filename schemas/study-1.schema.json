@@ -367,6 +367,98 @@
       ],
       "type": "object"
     },
+    "ExclusiveCoupling": {
+      "description": "How patch clearance affects the transported phase.",
+      "oneOf": [
+        {
+          "const": "dynamic",
+          "description": "Vacancies fill with mobile fluid and drive a transient Darcy correction.",
+          "type": "string"
+        },
+        {
+          "const": "fixed_vascular",
+          "description": "Perfused blood volume and vessel flows stay fixed. Vacancies are extravascular.",
+          "type": "string"
+        }
+      ]
+    },
+    "ExclusiveOptions": {
+      "additionalProperties": false,
+      "description": "Exclusive HCC patches with SBML hazards and a fixed physical event clock.",
+      "properties": {
+        "center_um": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "coupling": {
+          "$ref": "#/$defs/ExclusiveCoupling"
+        },
+        "resistant_fraction": {
+          "format": "double",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "rotation_deg": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "seed": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "semiaxes_um": {
+          "items": {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "step_s": {
+          "exclusiveMinimum": 0,
+          "format": "double",
+          "type": "number"
+        },
+        "tumor_fraction": {
+          "format": "double",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "version": {
+          "const": "exclusive/1",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "seed",
+        "step_s",
+        "tumor_fraction",
+        "resistant_fraction",
+        "center_um",
+        "semiaxes_um"
+      ],
+      "type": "object"
+    },
     "FaceAxis": {
       "description": "The normal of a positive grid face.",
       "enum": [
@@ -652,9 +744,85 @@
       ],
       "type": "object"
     },
+    "InflowSampling": {
+      "description": "How the transport samples the prescribed concentration of incoming blood.",
+      "oneOf": [
+        {
+          "const": "step_end",
+          "description": "Evaluate each table at the end of the transport step (default).",
+          "type": "string"
+        },
+        {
+          "const": "step_mean",
+          "description": "Integrate the piecewise-linear table over each step and divide by its\nduration. Vessel trees only. Every table must cover the entire run.",
+          "type": "string"
+        }
+      ]
+    },
     "InitialState": {
-      "additionalProperties": false,
-      "description": "A spherical initial profile of a dimensionless parameter governed by an SBML rate rule.\nValues replace the model start once, after its initial assignments, before the first output.",
+      "anyOf": [
+        {
+          "properties": {
+            "radius_um": {
+              "exclusiveMinimum": 0,
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "radius_um"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "rotation_deg": {
+              "description": "Right-handed rotations about fixed x, then y, then z, in degrees.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "semiaxes_um": {
+              "description": "Positive semi-axis lengths in local x, y, z order in um.",
+              "items": {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            }
+          },
+          "required": [
+            "semiaxes_um"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "A spatial initial profile of a dimensionless parameter governed by an SBML rate rule.\nValues replace the model start once, after its initial assignments, before the first output.",
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "radius_um",
+              "semiaxes_um"
+            ]
+          },
+          {
+            "required": [
+              "radius_um",
+              "rotation_deg"
+            ]
+          }
+        ]
+      },
       "properties": {
         "center_um": {
           "description": "Centre in physical x, y, z coordinates in um.",
@@ -671,7 +839,7 @@
           "type": "string"
         },
         "inside": {
-          "description": "Value where the voxel centre lies inside or on the sphere.",
+          "description": "Value where the voxel centre lies inside or on the surface.",
           "format": "double",
           "type": "number"
         },
@@ -679,22 +847,16 @@
           "description": "Value in the rest of the tissue.",
           "format": "double",
           "type": "number"
-        },
-        "radius_um": {
-          "description": "Radius in um.",
-          "exclusiveMinimum": 0,
-          "format": "double",
-          "type": "number"
         }
       },
       "required": [
         "id",
         "center_um",
-        "radius_um",
         "inside",
         "outside"
       ],
-      "type": "object"
+      "type": "object",
+      "unevaluatedProperties": false
     },
     "MeshOptions": {
       "additionalProperties": false,
@@ -1359,6 +1521,17 @@
             "null"
           ]
         },
+        "exclusive": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExclusiveOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Opt-in exclusive patch dynamics, with a specified transport coupling."
+        },
         "fluxes": {
           "description": "Avascular fields whose total transport flux density is written along x, y and z.",
           "items": {
@@ -1379,6 +1552,10 @@
             "$ref": "#/$defs/Inflow"
           },
           "type": "array"
+        },
+        "inflow_sampling": {
+          "$ref": "#/$defs/InflowSampling",
+          "description": "Sampling of tabulated inflows, default step_end."
         },
         "initial_states": {
           "description": "Spatial starts for dimensionless cell states, at most one per id.",

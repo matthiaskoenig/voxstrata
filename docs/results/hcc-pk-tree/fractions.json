@@ -1,0 +1,56 @@
+{
+  "grid": {
+    "min_um": [
+      39000.0,
+      41000.0,
+      3000.0
+    ],
+    "voxel_um": 50.0,
+    "dims": [
+      440,
+      360,
+      280
+    ]
+  },
+  "frame_indices": [
+    0,
+    31,
+    115
+  ],
+  "times_s": [
+    0,
+    604800,
+    2419200
+  ],
+  "z_index": 140,
+  "z_center_mm": 10.025,
+  "extent_mm": [
+    39.0,
+    61.0,
+    41.0,
+    59.0
+  ],
+  "porosity": 0.2,
+  "method": "Level 0 physical volume fractions on the cellular grid. Upper central z voxel, zero-based indices, absolute x and y. Masked where tissue fraction is zero.",
+  "hash_format": "SHA-256 of the unmasked plane as little-endian float32 in y,x order, x fastest.",
+  "tissue_fraction_sha256": "9c2504586cd4a6443cbebea52ad7b868b7717dc0d819c23830b8b42108b4adfe",
+  "plane_sha256": {
+    "fields/cells.f_voxel_sensitive/0": [
+      "1b372918867c36895586d29c6a4e68279ba26c97f2178f5dcddee1c317a3eb7c",
+      "14e1b5cc8f1ec3e606223e060b79b88c69a7b6e00adee6af80c43849988b8844",
+      "28610b490793a685eb6b20fa9ea284ef1bba0b9ec0a917a93e0a5bb43547be8e"
+    ],
+    "fields/cells.f_voxel_resistant/0": [
+      "a21862c1edcb7c6131221f57a54c59d94faf6a0f6bb54a9fc4a58d8a9a9a8125",
+      "b6e3b99265bc76b9bf17f3f6047964a5422c48836be66aaec71dd38064ca08b4",
+      "0109f608f227c79b583e7572e84f7c843408f8919d2ad31260d99e9004579237"
+    ],
+    "fields/cells.f_voxel_dead/0": [
+      "9a366b921fd6542efffd3536c34a9b2a333580229ce9c1bc970808188208b044",
+      "1f036eefe70319eb0248fa694b34d6723aaa74e4307621b443705c58e0a7f5f2",
+      "827d79c2525b73f13d2333105306df02d83223fbe2e050487dc9f8c92d355ff2"
+    ]
+  },
+  "report_sha256": "db8d7e97870d5b8cee175c62b04110c8483f917d2a71a5f6afaccb881a473f1a",
+  "script_sha256": "3232ace844c9f4dbe88b21be86ec5639450a7281d2d66ef0d0ae2257f035087b"
+}

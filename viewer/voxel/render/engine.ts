@@ -17,7 +17,6 @@ import {
 import { EDGE_MIN_PX } from '../../src/gpu/style'
 import { View, type Camera } from '../../src/gpu/view'
 import { fromPicture, planeBounds, type Box3 } from '../../src/slice/plane'
-import { isFolder } from '../../src/source/location'
 import type { StoreLocation, Vessels } from '../../src/source/types'
 import { brickId, type BrickKey } from '../bricks/key'
 import { DecodePool } from '../bricks/pool'
@@ -115,11 +114,11 @@ export interface PanelView {
   /** The iso view's levels of the image. */
   iso?: { levels: number[] }
   /**
-   * Steady velocity or instantaneous substance flux: lines from seeds on the slice plane, arrows on
+   * Fluid velocity or instantaneous substance flux: lines from seeds on the slice plane, arrows on
    * a slice (at `arrowOpacity`, none: opaque).
    */
   flow?: {
-    /** Timed flux components in x, y, z order. Omit for steady velocity properties. */
+    /** Timed vector components in x, y, z order. Omit for steady velocity properties. */
     components?: [string, string, string]
     lines: boolean
     arrows: boolean
@@ -815,17 +814,9 @@ export class VoxelEngine {
    * decoding workers, which open the same location with the store's metadata); its index.
    */
   addStore(store: VoxelStore, location: StoreLocation): number {
-    // a URL as the store resolved it: a relative one would resolve against the workers' module
-    const at = typeof location === 'string' ? store.meta.href : location
-    if (typeof at !== 'string' && !isFolder(at)) {
-      throw new Error(
-        `the store at ${store.meta.href} is held in the page: ` +
-          'the engine reads its bricks from a URL or a folder',
-      )
-    }
     const index = this.stores.length
     this.stores.push(store)
-    this.#pool.register(index, at, store.meta)
+    this.#pool.addStore(index, location, store)
     if (store.meta.tags && this.#sliceTags === undefined) this.#warmSliceTags()
     this.#dirty = true
     return index
@@ -1038,6 +1029,7 @@ export class VoxelEngine {
         img.levels.map((l) => ({ dims: levelDims(l) })),
         s.meta.grid.minUm,
         s.meta.grid.voxelUm,
+        img.display,
       )
       this.#tables.set(key, table)
     }
@@ -1433,6 +1425,10 @@ export class VoxelEngine {
         view.vessels?.style === 'tubes' && panel.tubesShown
           ? this.#prepareTubes(panel, view, viewProj)
           : undefined
+      const labels =
+        view.view === 'volume' && imageOf(store.meta, view.image)?.display?.categories
+          ? this.table(view.store, view.image, t)
+          : undefined
       return await pickAt(
         picks,
         {
@@ -1446,6 +1442,7 @@ export class VoxelEngine {
           kept: this.#keptBox(view),
           entry: view.view === 'volume' || view.view === 'faces',
           opaque: view.view === 'faces',
+          ...(labels ? { labels: { atlas: this.atlas, table: labels } } : {}),
         },
         [(x * width) / clientWidth, (y * height) / clientHeight],
       )

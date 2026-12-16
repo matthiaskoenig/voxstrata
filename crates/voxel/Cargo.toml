@@ -7,6 +7,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+voxel-core = { path = "../voxel-core", features = ["parallel"] }
 contracts = { path = "../contracts" }
 # The CUDA driver API and NVRTC, both loaded at run time (no CUDA toolkit to build, and a build
 # that runs without NVIDIA, which then has no CUDA device); the bindings of CUDA 12.0, hu-gpu's

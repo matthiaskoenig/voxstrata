@@ -27,6 +27,7 @@ const CONSTANTS = [
   ['VoxelResultMeta', 'RESULT_VOXEL'],
   ['Scene', 'SCENE'],
   ['Study', 'STUDY'],
+  ['RoiSpec', 'ROI'],
   ['FeatureCollection', 'POLYGONS'],
   ['VoxelSummary', 'VOXEL_SUMMARY'],
 ];

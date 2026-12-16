@@ -233,6 +233,7 @@ fn schemas_are_current() {
         ("scene-1.schema.json", contracts::schema_scene()),
         ("polygons-1.schema.json", contracts::schema_polygons()),
         ("study-1.schema.json", contracts::schema_study()),
+        ("roi-1.schema.json", contracts::schema_roi()),
         ("result-4.schema.json", contracts::schema_result()),
         ("result-4-run.schema.json", contracts::schema_run()),
         ("summary.schema.json", contracts::schema_summary()),
@@ -5861,4 +5862,41 @@ fn avascular_channel_requires_opposite_pressure_faces_and_upstream_concentration
         .unwrap()
         .push(json!({"tag":"x_max","dirichlet":0}));
     check_voxels_json(matched, &scene).unwrap();
+}
+
+#[test]
+fn spatial_starts_accept_only_one_shape() {
+    use contracts::InitialState;
+    use serde_json::{from_value, json};
+    let schema =
+        jsonschema::validator_for(&schemars::schema_for!(InitialState).to_value()).unwrap();
+    let base = json!({"id":"f", "center_um":[1,2,3], "inside":1.0, "outside":0.0});
+    for shape in [
+        json!({}),
+        json!({"radius_um": 1, "semiaxes_um":[1,2,3]}),
+        json!({"radius_um": 1, "rotation_deg":[1,2,3]}),
+        json!({"semiaxes_um":[1,2,3], "extra":true}),
+        json!({"semiaxes_um":[1,2]}),
+    ] {
+        let mut profile = base.clone();
+        profile
+            .as_object_mut()
+            .unwrap()
+            .extend(shape.as_object().unwrap().clone());
+        assert!(!schema.is_valid(&profile), "{profile}");
+        assert!(from_value::<InitialState>(profile).is_err());
+    }
+    let mut profile = base;
+    profile["semiaxes_um"] = json!([4, 2, 1]);
+    profile["rotation_deg"] = json!([90, 0, 90]);
+    assert!(schema.is_valid(&profile));
+    let region = from_value::<InitialState>(profile.clone())
+        .unwrap()
+        .region();
+    // Local x maps to y, local y to z and local z to x.
+    assert!(region.contains([1., 6., 3.]));
+    assert!(region.contains([1., 2., 5.]));
+    assert!(!region.contains([3., 2., 3.]));
+    profile["semiaxes_um"] = json!([4, 0, 1]);
+    assert!(!schema.is_valid(&profile));
 }

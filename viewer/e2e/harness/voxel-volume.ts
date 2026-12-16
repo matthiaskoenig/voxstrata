@@ -38,7 +38,7 @@ const W = 128
 const H = 64
 
 export interface VoxelVolumeHarness {
-  init(field: 'linear' | 'constant'): Promise<void>
+  init(field: 'linear' | 'constant' | 'labels'): Promise<void>
   upload(level: number, brick: Vec3, absent?: boolean): Promise<boolean>
   /** RGBA bytes per pixel, row 0 at y = 0. */
   colours(options: {
@@ -144,6 +144,7 @@ let field: (p: Vec3) => number = () => 0
 const fields = {
   linear: (p: Vec3) => 1 + 0.5 * p[0] + 0.25 * p[1] + 0.125 * p[2],
   constant: () => 1,
+  labels: (p: Vec3) => (p[2] === 3.5 && p[0] < 64 ? (p[0] < 32 ? 1 : 2) : 0),
 }
 
 /** Draws one pass (cleared) into a target of `format`, read back. */
@@ -471,7 +472,22 @@ window.voxelVolume = {
     // so that none is put out of the atlas by another's bricks
     atlas = await Atlas.create(device, 32 * 1024 ** 2)
     field = fields[kind]
-    table = new PageTable(device, 'volume', [{ dims: DIMS }], [0, 0, 0], 1)
+    table = new PageTable(
+      device,
+      'volume',
+      [{ dims: DIMS }],
+      [0, 0, 0],
+      1,
+      kind === 'labels'
+        ? {
+            categories: [
+              { label: 'Background', color: '#113355', hidden: true },
+              { label: 'Left', color: '#ff5500', hidden: false },
+              { label: 'Right', color: '#0077ff', hidden: false },
+            ],
+          }
+        : undefined,
+    )
   },
   async upload(level, brick, absent = false) {
     if (!atlas || !table) throw new Error('init first')
@@ -596,6 +612,7 @@ window.voxelVolume = {
     const grid: Box3 = { min: [0, 0, 0], max: [...DIMS] }
     const orbit: Orbit = { target: [64, 32, 4], yaw: 0.4, pitch: 0.6, distance: 320 }
     const scene: PickScene = { ...sceneOf(orbit, grid), kept: clip ?? grid, entry: true }
+    if (field === fields.labels && atlas && table) scene.labels = { atlas, table }
     picks ??= new PickPass(device)
     const out: (VoxelPick | null)[] = []
     for (const p of at) out.push((await pickAt(picks, scene, pixelOf(scene, p))) ?? null)

@@ -144,22 +144,99 @@ impl DarcyChannel {
     }
 }
 
-/// A spherical initial profile of a dimensionless parameter governed by an SBML rate rule.
+/// A spatial initial profile of a dimensionless parameter governed by an SBML rate rule.
 /// Values replace the model start once, after its initial assignments, before the first output.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[schemars(extend(
+    "unevaluatedProperties" = false,
+    "not" = {"anyOf": [
+        {"required": ["radius_um", "semiaxes_um"]},
+        {"required": ["radius_um", "rotation_deg"]}
+    ]}
+))]
 pub struct InitialState {
     /// SBML parameter id.
     pub id: String,
     /// Centre in physical x, y, z coordinates in um.
     pub center_um: [f64; 3],
-    /// Radius in um.
-    #[schemars(extend("exclusiveMinimum" = 0))]
-    pub radius_um: f64,
-    /// Value where the voxel centre lies inside or on the sphere.
+    #[serde(flatten)]
+    pub shape: InitialShape,
+    /// Value where the voxel centre lies inside or on the surface.
     pub inside: f64,
     /// Value in the rest of the tissue.
     pub outside: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum InitialShape {
+    Sphere {
+        #[schemars(extend("exclusiveMinimum" = 0))]
+        radius_um: f64,
+    },
+    Ellipsoid {
+        /// Positive semi-axis lengths in local x, y, z order in um.
+        #[schemars(extend("items" = {"type":"number", "exclusiveMinimum":0}))]
+        semiaxes_um: [f64; 3],
+        /// Right-handed rotations about fixed x, then y, then z, in degrees.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rotation_deg: Option<[f64; 3]>,
+    },
+}
+
+/// Precomputed physical region for repeated voxel-centre tests.
+pub struct InitialRegion {
+    center: [f64; 3],
+    axes: [f64; 3],
+    local: Option<[[f64; 3]; 3]>,
+}
+
+impl InitialState {
+    /// Prepare a validated start once per grid.
+    pub fn region(&self) -> InitialRegion {
+        let center = self.center_um;
+        let (axes, angles) = match self.shape {
+            InitialShape::Sphere { radius_um } => ([radius_um; 3], None),
+            InitialShape::Ellipsoid {
+                semiaxes_um,
+                rotation_deg,
+            } => (semiaxes_um, rotation_deg),
+        };
+        // Rows of the inverse rotation (Rz Ry Rx)^T.
+        let local = angles.map(|angles| {
+            let [(sx, cx), (sy, cy), (sz, cz)] =
+                angles.map(|deg| (deg % 360.0).to_radians().sin_cos());
+            [
+                [cz * cy, sz * cy, -sy],
+                [cz * sy * sx - sz * cx, sz * sy * sx + cz * cx, cy * sx],
+                [cz * sy * cx + sz * sx, sz * sy * cx - cz * sx, cy * cx],
+            ]
+        });
+        InitialRegion {
+            center,
+            axes,
+            local,
+        }
+    }
+}
+
+impl InitialRegion {
+    pub fn contains(&self, xyz: [f64; 3]) -> bool {
+        self.normalized_radius(xyz) <= 1.0
+    }
+
+    /// Distance from the center in ellipsoid coordinates; the boundary is one.
+    pub fn normalized_radius(&self, xyz: [f64; 3]) -> f64 {
+        let [x, y, z] = std::array::from_fn(|i| xyz[i] - self.center[i]);
+        let [a, b, c] = self.axes;
+        if a == b && b == c {
+            return x.hypot(y).hypot(z) / a;
+        }
+        let [u, v, w] = self.local.map_or([x, y, z], |rows| {
+            rows.map(|[i, j, k]| i * x + j * y + k * z)
+        });
+        (u / a).hypot(v / b).hypot(w / c)
+    }
 }
 
 /// A read-only local signal. An occupancy is a physical fraction of a fixed
@@ -507,6 +584,24 @@ pub enum Precision {
     Double,
 }
 
+/// How the transport samples the prescribed concentration of incoming blood.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InflowSampling {
+    /// Evaluate each table at the end of the transport step (default).
+    #[default]
+    StepEnd,
+    /// Integrate the piecewise-linear table over each step and divide by its
+    /// duration. Vessel trees only. Every table must cover the entire run.
+    StepMean,
+}
+
+impl InflowSampling {
+    fn is_step_end(&self) -> bool {
+        *self == Self::StepEnd
+    }
+}
+
 /// The concentration of a field at an inflow tag over time: piecewise linear between the points,
 /// constant before the first and after the last.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -527,6 +622,113 @@ pub struct Inflow {
 /// and without cells.
 pub const DEFAULT_CURVE_DT: f64 = 1.0;
 
+/// A one-way response grid driven by a separate result/5 blood field.
+/// The study scene is the global vessel geometry. Only the cellular grid
+/// uses these bounds and this voxel edge.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RoiSpec {
+    #[schemars(extend("const" = "roi/1"))]
+    pub version: String,
+    /// Relative to the configuration file.
+    pub study: std::path::PathBuf,
+    pub bounds_um: [[f64; 3]; 2],
+    #[schemars(extend("exclusiveMinimum" = 0))]
+    pub voxel_um: f64,
+    pub field: String,
+}
+
+pub fn schema_roi() -> serde_json::Value {
+    serde_json::to_value(schemars::schema_for!(RoiSpec)).expect("schema is JSON")
+}
+
+/// How patch clearance affects the transported phase.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExclusiveCoupling {
+    /// Vacancies fill with mobile fluid and drive a transient Darcy correction.
+    #[default]
+    Dynamic,
+    /// Perfused blood volume and vessel flows stay fixed. Vacancies are extravascular.
+    FixedVascular,
+}
+
+impl ExclusiveCoupling {
+    fn is_dynamic(&self) -> bool {
+        *self == Self::Dynamic
+    }
+}
+
+/// Exclusive HCC patches with SBML hazards and a fixed physical event clock.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExclusiveOptions {
+    #[serde(default, skip_serializing_if = "ExclusiveCoupling::is_dynamic")]
+    pub coupling: ExclusiveCoupling,
+    #[schemars(extend("const" = "exclusive/1"))]
+    pub version: String,
+    pub seed: u32,
+    #[schemars(extend("exclusiveMinimum" = 0))]
+    pub step_s: f64,
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub tumor_fraction: f64,
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub resistant_fraction: f64,
+    pub center_um: [f64; 3],
+    #[schemars(extend("items" = {"type":"number", "exclusiveMinimum":0}))]
+    pub semiaxes_um: [f64; 3],
+    #[serde(default)]
+    pub rotation_deg: [f64; 3],
+}
+
+/// Both transport halves of one cell split must consist of whole steps.
+fn whole_transport_halves(split: f64, dt: f64) -> bool {
+    let k = (split / (2.0 * dt)).round();
+    k >= 1.0 && (split - 2.0 * k * dt).abs() <= 1e-9 * split.abs()
+}
+
+impl ExclusiveOptions {
+    fn validate(&self, time: &TimeSpec, cells: Option<&CellsSpec>) -> Result<(), ContractError> {
+        let aligned = |t: f64| {
+            let n = t / self.step_s;
+            n.is_finite() && (n - n.round()).abs() <= 1e-9
+        };
+        if self.version != "exclusive/1"
+            || !self.step_s.is_finite()
+            || self.step_s <= 0.0
+            || !self.tumor_fraction.is_finite()
+            || !(0.0..=1.0).contains(&self.tumor_fraction)
+            || !self.resistant_fraction.is_finite()
+            || !(0.0..=1.0).contains(&self.resistant_fraction)
+            || !self
+                .center_um
+                .iter()
+                .chain(&self.rotation_deg)
+                .all(|x| x.is_finite())
+            || !self.semiaxes_um.iter().all(|x| x.is_finite() && *x > 0.0)
+        {
+            return Err(invalid("voxel.exclusive needs exclusive/1, finite geometry, positive step_s and fractions in [0,1]".into()));
+        }
+        let Some(cells) = cells else {
+            return Err(invalid(
+                "voxel.exclusive requires an SBML cell model".into(),
+            ));
+        };
+        if time.adaptive
+            || time.outputs.first() != Some(&0.0)
+            || !aligned(time.end)
+            || !time.outputs.iter().all(|&t| aligned(t))
+            || (cells.split_step - self.step_s).abs() > 1e-9
+            || !whole_transport_halves(self.step_s, time.dt)
+            || (self.coupling == ExclusiveCoupling::Dynamic
+                && (time.dt - self.step_s / 2.0).abs() > 1e-9)
+        {
+            return Err(invalid("voxel.exclusive requires fixed steps, output zero, output/end times aligned with step_s, cells.split_step=step_s and time.dt=step_s/2 (fixed_vascular also allows an integer number of transport steps per half)".into()));
+        }
+        Ok(())
+    }
+}
+
 /// The options of the voxel engine (`voxel` of a study), for a scene of `format: "voxels"` or
 /// `"lobules"`: the finite elements refuse them ([`check_fem`]), and a study with them runs on
 /// the voxel engine ([`runs_on_voxels`]).
@@ -539,6 +741,9 @@ pub const DEFAULT_CURVE_DT: f64 = 1.0;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VoxelOptions {
+    /// Opt-in exclusive patch dynamics, with a specified transport coupling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclusive: Option<ExclusiveOptions>,
     /// Read-only signals evaluated between synchronized cell steps on an avascular grid.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub neighborhoods: Vec<Neighborhood>,
@@ -560,6 +765,9 @@ pub struct VoxelOptions {
     /// The precision of the states on a GPU, `single` (default) or `double`.
     #[serde(default)]
     pub precision: Precision,
+    /// Sampling of tabulated inflows, default step_end.
+    #[serde(default, skip_serializing_if = "InflowSampling::is_step_end")]
+    pub inflow_sampling: InflowSampling,
     /// Inflow concentrations over time, at most one per tag and field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inflow: Vec<Inflow>,
@@ -834,6 +1042,12 @@ impl VoxelOptions {
         time: &TimeSpec,
         cells: Option<&CellsSpec>,
     ) -> Result<(), ContractError> {
+        if let Some(exclusive) = &self.exclusive {
+            exclusive.validate(time, cells)?;
+            if !self.neighborhoods.is_empty() || !self.initial_states.is_empty() {
+                return Err(invalid("voxel.exclusive owns its cellular state map and cannot combine with initial_states or neighborhoods".into()));
+            }
+        }
         let mut targets = HashSet::new();
         for (i, n) in self.neighborhoods.iter().enumerate() {
             let at = format!("voxel.neighborhoods[{i}]");
@@ -895,14 +1109,24 @@ impl VoxelOptions {
                     "voxel.initial_states[{i}] needs cells and a unique nonempty state id"
                 )));
             }
-            if !(start.radius_um.is_finite()
-                && start.radius_um > 0.0
+            let positive = |length: f64| length.is_finite() && length > 0.0;
+            let valid = match start.shape {
+                InitialShape::Sphere { radius_um } => positive(radius_um),
+                InitialShape::Ellipsoid {
+                    semiaxes_um,
+                    rotation_deg,
+                } => {
+                    semiaxes_um.into_iter().all(positive)
+                        && rotation_deg.into_iter().flatten().all(f64::is_finite)
+                }
+            };
+            if !(valid
                 && start.center_um.iter().all(|x| x.is_finite())
                 && start.inside.is_finite()
                 && start.outside.is_finite())
             {
                 return Err(invalid(format!(
-                    "voxel.initial_states[{i}] needs finite values and radius_um > 0"
+                    "voxel.initial_states[{i}] needs finite values and positive radius_um or semiaxes_um"
                 )));
             }
         }
@@ -916,6 +1140,11 @@ impl VoxelOptions {
                 )));
             }
             check_curve_times(curve_dt, time.end)?;
+        }
+        if self.inflow_sampling == InflowSampling::StepMean && self.inflow.is_empty() {
+            return Err(invalid(
+                "voxel.inflow_sampling step_mean needs voxel.inflow tables".into(),
+            ));
         }
         let mut pairs = HashSet::new();
         for (n, inflow) in self.inflow.iter().enumerate() {
@@ -944,6 +1173,15 @@ impl VoxelOptions {
             }
             if inflow.points.is_empty() {
                 return Err(invalid(format!("{at}: points must not be empty")));
+            }
+            if self.inflow_sampling == InflowSampling::StepMean
+                && (inflow.points[0][0] != 0.
+                    || inflow.points[inflow.points.len() - 1][0] < time.end)
+            {
+                return Err(invalid(format!(
+                    "{at}: step_mean needs a table from time 0 through time.end ({} s)",
+                    time.end
+                )));
             }
             for &[t, c] in &inflow.points {
                 if !(t.is_finite() && t >= 0.0 && c.is_finite() && c >= 0.0) {
@@ -1307,6 +1545,34 @@ pub(crate) fn format_name(mesh: &MeshSource) -> &'static str {
 /// ([`check_observation_grid`]); cell parameters which are numbers (a voxel grid has no map to
 /// tabulate them over).
 pub fn check_voxels(study: &Study, scene: &Scene) -> Result<(), ContractError> {
+    if study
+        .voxel
+        .as_ref()
+        .is_some_and(|v| v.inflow_sampling == InflowSampling::StepMean)
+        && !matches!(&scene.mesh, MeshSource::Voxels(spec) if spec.terminals == VoxelTerminals::Trees)
+    {
+        return Err(invalid(
+            "voxel.inflow_sampling step_mean requires vessel trees".into(),
+        ));
+    }
+    if let Some(exclusive) = study.voxel.as_ref().and_then(|v| v.exclusive.as_ref()) {
+        match (&scene.mesh, exclusive.coupling) {
+            (MeshSource::Avascular { .. }, ExclusiveCoupling::Dynamic) => (),
+            (MeshSource::Voxels(spec), ExclusiveCoupling::FixedVascular)
+                if spec.terminals == VoxelTerminals::Trees && study.bile.is_none() => (),
+            _ => return Err(invalid("voxel.exclusive requires an avascular scene for dynamic coupling or a vessel-tree scene without bile for fixed_vascular coupling".into())),
+        }
+        if study
+            .cells
+            .iter()
+            .flat_map(|c| &c.parameters)
+            .any(|p| p.id == "state_code")
+        {
+            return Err(invalid(
+                "voxel.exclusive owns cells parameter state_code".into(),
+            ));
+        }
+    }
     if !matches!(scene.mesh, MeshSource::Avascular { .. })
         && study.voxel.as_ref().is_some_and(|v| !v.fluxes.is_empty())
     {
@@ -1770,9 +2036,7 @@ pub fn check_voxel_cells(study: &Study) -> Result<(), ContractError> {
         ));
     }
     let (s, dt) = (cells.split_step, study.time.dt);
-    let k = (s / (2.0 * dt)).round();
-    // Written as a negation so that a NaN split step is refused too.
-    if !(k >= 1.0 && (s - 2.0 * k * dt).abs() <= 1e-9 * s.abs()) {
+    if !whole_transport_halves(s, dt) {
         return Err(invalid(format!(
             "cells.split_step ({s}) must be an even multiple of time.dt ({dt}): the cells run \
              between two halves of whole transport steps"

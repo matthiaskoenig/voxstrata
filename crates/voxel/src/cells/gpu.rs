@@ -29,6 +29,8 @@
 //! bricks' sums combined on the host by [`tree_combine`], the CPU's shape ([`crate::reduce`]): in
 //! double the CPU's sums of the same values.
 
+pub(crate) mod driven;
+
 use std::sync::{Arc, Mutex};
 
 use cudarc::driver::{CudaEvent, CudaFunction, CudaStream, DeviceRepr, PushKernelArg, sys};
@@ -191,6 +193,8 @@ trait OnDevice: std::fmt::Debug + Send + Sync {
 
     /// [`DeviceCells::stored`].
     fn stored(&self) -> Result<Vec<Vec<f64>>, VoxelError>;
+
+    fn set_identity(&mut self, codes: &[u8]) -> Result<(), VoxelError>;
 
     /// [`DeviceCells::mapped_values`].
     fn mapped_values(&self) -> Result<Vec<Vec<f64>>, VoxelError>;
@@ -371,6 +375,10 @@ impl DeviceCells {
     /// Errors: [`VoxelError::Cuda`] where a copy fails.
     pub(crate) fn stored(&self) -> Result<Vec<Vec<f64>>, VoxelError> {
         self.inner.stored()
+    }
+
+    pub(crate) fn set_identity(&mut self, codes: &[u8]) -> Result<(), VoxelError> {
+        self.inner.set_identity(codes)
     }
 
     /// The value of each mapped parameter per voxel in double ([`super::Cells::mapped_values`]).
@@ -998,6 +1006,21 @@ impl<R: CellsReal> OnDevice for GpuCells<R> {
             Ok(())
         })?;
         Ok(stored)
+    }
+
+    fn set_identity(&mut self, codes: &[u8]) -> Result<(), VoxelError> {
+        // Device cells are in transport order, including slots for vessel nodes.
+        let mut values = vec![R::from_f64(0.0); self.flows.cells];
+        for (&slot, &code) in self.flows.voxel_slot.iter().zip(codes) {
+            if slot != NONE {
+                values[slot as usize] = R::from_f64(f64::from(code));
+            }
+        }
+        let mapped = self.mapped.as_mut().expect("state_code is mapped");
+        self.device
+            .stream()
+            .memcpy_htod(&values, &mut mapped.slice)
+            .map_err(|e| cuda_error("exclusive state_code to the device", e))
     }
 
     fn mapped_values(&self) -> Result<Vec<Vec<f64>>, VoxelError> {

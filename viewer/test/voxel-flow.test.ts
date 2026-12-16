@@ -49,6 +49,24 @@ describe('result/5 vectors', () => {
     expect(volume?.lines).toBe(true)
   })
 
+  test('dynamic fluid velocity uses the selected output for arrows and lines', () => {
+    const meta = store()
+    meta.properties = []
+    meta.fields.forEach((img, i) => {
+      img.name = 'velocity_' + 'xyz'.charAt(i)
+      img.units = 'um/s'
+    })
+    const [fluid] = vectorLayers(meta, 4)
+    expect(fluid?.key).toBe('velocity')
+    expect(vectorsAt(fluid, 1, true).flow?.components).toEqual([
+      'velocity_x',
+      'velocity_y',
+      'velocity_z',
+    ])
+    expect(vectorsAt(fluid, 2, false).note).toContain('below the display threshold')
+    expect(vectorsAt(fluid, 3, true).note).toContain('unavailable')
+  })
+
   test('incomplete_or_mixed_unit_triplets_are_not_offered', () => {
     const meta = store()
     meta.fields.pop()

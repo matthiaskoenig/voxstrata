@@ -1,7 +1,9 @@
 //! A voxel study end to end ([`run`]): the steady perfusion, the transport of the fields, the
 //! store `result/5` and the summary `voxel-summary/3`, without PETSc.
 
+mod exclusive;
 pub mod output;
+pub mod roi;
 mod steps;
 mod transport;
 
@@ -340,6 +342,15 @@ fn run_solving_to(
     };
     let avascular = matches!(scene.mesh, MeshSource::Avascular { .. });
     let options = study.voxel.clone().unwrap_or_default();
+    if options
+        .exclusive
+        .as_ref()
+        .is_some_and(|e| e.coupling != contracts::ExclusiveCoupling::FixedVascular)
+    {
+        return Err(VoxelError::Contract(ContractError::Invalid(
+            "native voxel.exclusive requires fixed_vascular coupling on a vessel tree; dynamic coupling runs in the browser".into(),
+        )));
+    }
     let geometry = match &scene.mesh {
         MeshSource::Avascular {
             bounds_um,
@@ -373,7 +384,12 @@ fn run_solving_to(
     // stops the run before the device.
     let generating = Instant::now();
     let study_dir = study_path.parent().unwrap_or(Path::new(""));
-    let cell_model = match &study.cells {
+    let exclusive_spec = options
+        .exclusive
+        .as_ref()
+        .and(study.cells.as_ref())
+        .map(exclusive::with_identity);
+    let cell_model = match exclusive_spec.as_ref().or(study.cells.as_ref()) {
         Some(spec) => Some(Arc::new(CellModel::load_with_outputs(
             spec,
             &study.fields,
@@ -1162,6 +1178,9 @@ fn run_solving_to(
                 let links: Vec<_> = linked.iter().map(|&i| refs[i]).collect();
                 let mut of_batches: Vec<&mut Transport> =
                     transports.iter_mut().map(|b| &mut b.transport).collect();
+                // The initial identity map is installed as soon as the
+                // transport layout identifies voxels with tissue.
+                let initial = options.exclusive.as_ref().map(|_| vec![0f32; grid.len()]);
                 let mut cells = Cells::new(
                     Arc::clone(model),
                     &mut of_batches,
@@ -1169,12 +1188,17 @@ fn run_solving_to(
                     study.bile.as_ref().map_or(0.0, |b| b.fraction),
                     threads.count,
                     on.precision_used(precision),
-                    zonation.as_deref(),
+                    initial.as_deref().or(zonation.as_deref()),
                 )?;
                 if let Cells::Cpu(cpu) = &mut cells {
                     cpu.initialize(&profiles);
                     cpu.set_neighborhoods(&options.neighborhoods)?;
                 }
+                let exclusive = options
+                    .exclusive
+                    .as_ref()
+                    .map(|options| exclusive::ExclusiveRun::new(options, grid, &mut cells, out))
+                    .transpose()?;
                 let setup = generated + building.elapsed().as_secs_f64();
                 Some(CellRun::new(
                     cells,
@@ -1183,6 +1207,7 @@ fn run_solving_to(
                     linked,
                     links,
                     setup,
+                    exclusive,
                 ))
             }
             _ => None,
@@ -1719,6 +1744,7 @@ fn prepare_out(out: &Path) -> Result<(), VoxelError> {
         VoxelError::Store(format!("cannot {what} {}: {e}", path.display()))
     };
     std::fs::create_dir_all(out).map_err(|e| failed("create", out, e))?;
+    exclusive::clean(out)?;
     let store = out.join(RESULT_STORE);
     if store.is_dir() {
         std::fs::remove_dir_all(&store).map_err(|e| failed("remove the earlier", &store, e))?;

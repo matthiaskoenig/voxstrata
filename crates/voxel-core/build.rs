@@ -1,4 +1,4 @@
-//! What the engine record of a run names of the build ([`voxel::provenance::engine_record`]):
+//! What the engine record of a run names of the build ([`voxel_core::engine_record`]):
 //! the git commit of the source (`VOXEL_COMMIT`, 40 hex digits), whether the working tree had
 //! changes beyond it (`VOXEL_DIRTY`, `true` or `false`), both empty outside a git checkout of
 //! the engine or without git; the version of the Rust compiler (`VOXEL_RUSTC`, as
@@ -17,18 +17,23 @@ use std::path::Path;
 use std::process::Command;
 
 // The decisions on git's answers, shared with the crate for their tests.
-#[path = "src/provenance/git.rs"]
+#[path = "src/git.rs"]
 mod git;
 
 /// The sources of the engine, relative to the crate: its own, its CUDA kernels and the workspace
 /// crates it is built from.
-const SOURCES: [&str; 6] = [
+const SOURCES: &[&str] = &[
     "src",
-    "kernels",
     "build.rs",
     "Cargo.toml",
     "../contracts/src",
     "../vessels/src",
+    "../voxel/src",
+    "../voxel/kernels",
+    "../voxel/Cargo.toml",
+    "../voxstrata-wasm/src",
+    "../voxstrata-wasm/Cargo.toml",
+    "../cells/src",
 ];
 
 fn main() {

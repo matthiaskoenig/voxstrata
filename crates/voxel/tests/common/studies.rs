@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// An empty directory for the test `name` of the test binary `binary`, under the target's
 /// temporary directory.
@@ -63,4 +63,37 @@ pub fn shipped_named_study(
     let path = dir.join(format!("{name}.study.json"));
     std::fs::write(&path, study.to_string()).unwrap();
     path
+}
+
+/// Two hourly steps of the shipped tree model, with the original geometry,
+/// clocks and initial founder distribution.
+pub fn exclusive_tree(dose_nm: u32) -> Value {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/studies/hcc_tree");
+    let mut study: Value = serde_json::from_slice(
+        &std::fs::read(fixture.join(format!("{dose_nm}nM.study.json"))).unwrap(),
+    )
+    .unwrap();
+    study["scene"] = json!(fixture.join("scene.json"));
+    study["cells"]["model"] = json!(fixture.join("hcc_vascular.xml"));
+    study["time"]["end"] = json!(7200.);
+    study["time"]["outputs"] = json!([0., 3600., 7200.]);
+    study
+}
+
+/// A piecewise-linear arterial pulse train and a distinct affine portal
+/// profile. Each delivers a 4 nM mean over two hours. At one hour only
+/// the portal concentration mean differs, at 2 nM.
+pub fn exclusive_tree_profiles() -> Value {
+    let mut study = exclusive_tree(4);
+    let peaks: Vec<_> = (0..=16)
+        .map(|i| json!([450 * i, if i % 2 == 0 { 0. } else { 8e-6 }]))
+        .collect();
+    study["time"]["dt"] = json!(900.);
+    study["fields"][0]["boundaries"] = json!([]);
+    study["voxel"]["inflow_sampling"] = json!("step_mean");
+    study["voxel"]["inflow"] = json!([
+        {"tag":"A_root","field":"lenvatinib","points":peaks},
+        {"tag":"P_root","field":"lenvatinib","points":[[0.,0.],[7200.,8e-6]]}
+    ]);
+    study
 }

@@ -353,11 +353,14 @@ export function useVoxelShell(
     const plane = shared.plane.value
     const is3d = shared.view.value === '3d' && plane !== undefined
     const mode = shared.mode.value
+    const info = imageOf(source.meta, image)?.display
+    // An iso-surface between two category IDs has no physical meaning: the volume shows them.
+    const iso = mode === 'iso' && !info?.categories && !info?.nearest
     const view: PanelView['view'] = !is3d
       ? 'slice'
-      : mode === 'iso'
+      : iso
         ? 'iso'
-        : mode === 'volume'
+        : mode === 'iso' || mode === 'volume'
           ? 'volume'
           : 'faces'
     const at = plane ?? flatPlane

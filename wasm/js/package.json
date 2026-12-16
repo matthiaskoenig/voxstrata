@@ -39,7 +39,7 @@
     "access": "public"
   },
   "scripts": {
-    "test": "node --test --test-concurrency=1 test/node.test.mjs test/pool.test.mjs",
+    "test": "node --test --test-concurrency=1 test/node.test.mjs test/pool.test.mjs test/voxel.test.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "engines": {

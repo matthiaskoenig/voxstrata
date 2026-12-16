@@ -792,6 +792,15 @@ in the repository; the script regenerates them from a mesh or run directory.
 
 ## In the browser
 
+The [HCC demo](hcc-demo.md) runs exclusive cellular states with SBML hazards,
+neighbor-dependent division, death, clearance and conservative fluid/drug
+transport. The continuous model remains available as a reference. Both run
+small avascular voxel grids through
+`createVoxelSimulation`, including ellipsoidal tumor initialization and pressure-driven
+delivery. Its scope is one passive extracellular field, uniform coefficients and
+independent SBML cells on a homogeneous Darcy channel. It shares the native CPU
+transport kernel. The finite-element API described below remains `createSimulation`.
+
 The browser build runs a study in a page, a worker or Node: `wasm/js/voxstrata.mjs`, the live API
 declared in `wasm/js/voxstrata.d.ts` ([Contracts](contracts.md#live-api)), over `voxstrata.wasm` and
 sbmlsim-core's `compiler.wasm` and `mathlib.wasm` (`scripts/wasm/build.sh`; its `compile.mjs` and

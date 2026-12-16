@@ -2,9 +2,12 @@
 // values) to the worker with the fewest loads in flight; an aborted load is cancelled in its worker
 // too. The workers are the page's, or of a
 // test's own (`spawn`: the decoder in its thread).
+import { isFolder } from '../../src/source/location'
+import type { StoreLocation } from '../../src/source/types'
+import type { VoxelStore } from '../store/open'
 import type { BrickKey } from './key'
 import type { VoxelImage, VoxelMeta } from '../store/meta'
-import type { WorkerReply, WorkerRequest } from './decoder'
+import { RECYCLED_KEPT, type WorkerReply, type WorkerRequest } from './decoder'
 import DecodeWorker from './decode.worker?worker'
 
 /** A decoding worker, as the pool talks to it: a `Worker` of decode.worker.ts, or a test's. */
@@ -25,7 +28,7 @@ interface Pending {
 }
 
 export class DecodePool {
-  readonly #workers: PoolWorker[]
+  readonly #workers: PoolWorker[] = []
   readonly #busy: number[]
   readonly #pending = new Map<number, Pending>()
   /** The stores the workers know, for a worker that replaces a crashed one. */
@@ -33,6 +36,8 @@ export class DecodePool {
     number,
     { source: string | FileSystemDirectoryHandle; meta: VoxelMeta }
   >()
+  readonly #local = new Map<number, VoxelStore>()
+  readonly #buffers: Float32Array[] = []
   #next = 1
   /** The buffers given back so far: the next goes to the next worker. */
   #recycled = 0
@@ -45,8 +50,7 @@ export class DecodePool {
     spawn: () => PoolWorker = decodeWorker,
   ) {
     this.#spawn = spawn
-    this.#workers = Array.from({ length: size }, (_, w) => this.#make(w))
-    this.#busy = this.#workers.map(() => 0)
+    this.#busy = Array<number>(size).fill(0)
   }
 
   /** Worker `w`: its replies settle its loads; if it crashes, they fail and a new one takes over. */
@@ -74,7 +78,7 @@ export class DecodePool {
   }
 
   get size(): number {
-    return this.#workers.length
+    return this.#busy.length
   }
 
   /**
@@ -82,10 +86,19 @@ export class DecodePool {
    * page read of it (`meta`): no worker reads them again.
    */
   register(index: number, source: string | FileSystemDirectoryHandle, meta: VoxelMeta): void {
+    // Live, uncompressed stores need no background decoders. Start them on the first external store.
+    while (this.#workers.length < this.size) this.#workers.push(this.#make(this.#workers.length))
     const lean = workerMeta(meta)
     this.#sources.set(index, { source, meta: lean })
     const request: WorkerRequest = { type: 'open', store: index, source, meta: lean }
     for (const worker of this.#workers) worker.postMessage(request)
+  }
+
+  /** An in-memory live store grows on the page. Cloning it into a worker loses later frames. */
+  addStore(index: number, location: StoreLocation, store: VoxelStore): void {
+    if (typeof location === 'string') this.register(index, store.meta.href, store.meta)
+    else if (isFolder(location)) this.register(index, location, store.meta)
+    else this.#local.set(index, store)
   }
 
   load(k: BrickKey, signal: AbortSignal): Promise<Float32Array | 'absent'> {
@@ -129,6 +142,17 @@ export class DecodePool {
     signal: AbortSignal,
     at?: number[],
   ): Promise<Float32Array | Float64Array | 'absent'> {
+    const local = this.#local.get(k.store)
+    if (local) {
+      return local
+        .chunk(k.image, k.level, k.time, [k.x, k.y, k.z], signal, this.#buffers.pop())
+        .then((data) => {
+          if (!at || data === 'absent') return data
+          const values = Float64Array.from(at, (i) => data[i] ?? NaN)
+          this.recycle(data)
+          return values
+        })
+    }
     const id = this.#next++
     const w = this.#idlest()
     const worker = this.#workers[w]
@@ -159,10 +183,14 @@ export class DecodePool {
 
   /**
    * Gives `brick`'s buffer back to a worker, to read a brick into again, once the page is done
-   * with it (uploaded, or no longer wanted): moved, not copied; `brick` is empty after.
+   * with it (uploaded, or no longer wanted): moved to the worker or kept here for a local store.
    */
   recycle(brick: Float32Array): void {
     if (brick.byteLength === 0) return
+    if (!this.#workers.length) {
+      if (this.#buffers.length < RECYCLED_KEPT) this.#buffers.push(brick)
+      return
+    }
     const worker = this.#workers[this.#recycled++ % this.#workers.length]
     worker?.postMessage({ type: 'recycle', brick } satisfies WorkerRequest, [brick.buffer])
   }
@@ -171,6 +199,8 @@ export class DecodePool {
     for (const worker of this.#workers) worker.terminate()
     for (const p of this.#pending.values()) p.reject(new Error('the decode pool was closed'))
     this.#pending.clear()
+    this.#local.clear()
+    this.#buffers.length = 0
   }
 
   #settle(w: number, reply: WorkerReply): void {

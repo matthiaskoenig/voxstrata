@@ -1,5 +1,4 @@
-// Vector overlays in result/5. A velocity is steady. A substance flux is a
-// time-dependent field and belongs to the selected output, like the scalar below it.
+// A velocity can be steady or a time-dependent field like a substance flux.
 import type { PanelView } from '../../voxel/render/engine'
 import { imageOf, type VoxelMeta } from '../../voxel/store/meta'
 import { displayUnits, formatQuantity } from './format'
@@ -42,7 +41,12 @@ export function vectorLayers(meta: VoxelMeta, written: number): VectorLayer[] {
     const peak = bounds.reduce<number>((m, bound) => Math.max(m, bound ?? 0), 0)
     layers.push({ key, label, units, bounds, peak, ...(timed ? { components: names } : {}) })
   }
-  add('velocity', 'Fluid velocity', ['velocity_x', 'velocity_y', 'velocity_z'], false)
+  add(
+    'velocity',
+    'Fluid velocity',
+    ['velocity_x', 'velocity_y', 'velocity_z'],
+    imageOf(meta, 'velocity_x')?.kind === 'field',
+  )
   for (const { name } of meta.fields) {
     const id = /^flux\.(.+)\.x$/.exec(name)?.[1]
     if (id) add(`flux.${id}`, `${id} flux`, [name, `flux.${id}.y`, `flux.${id}.z`], true)

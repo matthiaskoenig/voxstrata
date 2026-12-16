@@ -1,9 +1,9 @@
 # Contracts
 
-voxstrata reads three versioned contracts and writes four more. Each has one Rust definition
-(serde, crate `contracts`) and a JSON Schema generated from it. It reads `scene/1`, `polygons/1`
-and `study/1` (`schemas/scene-1.schema.json`, `schemas/polygons-1.schema.json` and
-`schemas/study-1.schema.json`), and writes `result/4` (`schemas/result-4.schema.json`) and
+voxstrata reads four versioned contracts and writes four more. Each has one Rust definition
+(serde, crate `contracts`) and a JSON Schema generated from it. It reads `scene/1`, `polygons/1`,
+`study/1` and `roi/1` (`schemas/scene-1.schema.json`, `schemas/polygons-1.schema.json`,
+`schemas/study-1.schema.json` and `schemas/roi-1.schema.json`). It writes `result/4` (`schemas/result-4.schema.json`) and
 `summary.json` (`schemas/summary.schema.json`) of a run of the finite elements, and `result/5`
 (`schemas/result-5.schema.json`, its images' descriptions `schemas/image-info.schema.json`) and
 `voxel-summary/3` (`schemas/voxel-summary-3.schema.json`) of a run of the voxel engine (including scenes of
@@ -520,8 +520,9 @@ The options of the engine, `voxel`, all optional:
 | `precision` | the precision of the states and kernels on a GPU, `single` (default) or `double`; the CPU, the reference, always computes in double, and the sums of amounts and balances are double on both |
 | `fluxes` | optional list of distinct field ids for avascular tissue. Writes `flux.<id>.x`, `flux.<id>.y` and `flux.<id>.z` at each output time in mM um/s |
 | `cell_outputs` | optional list of distinct dimensionless assignment-rule parameters to write as images on the CPU. See [Voxel volumes and outputs](#voxel-volumes-and-outputs) |
-| `initial_states` | optional list of spherical starts for dimensionless SBML states, one per id. See [Spatial cell starts](#spatial-cell-starts) |
+| `initial_states` | optional list of spherical or ellipsoidal starts for dimensionless SBML states, one per id. See [Spatial cell starts](#spatial-cell-starts) |
 | `neighborhoods` | optional [neighborhood inputs](#neighborhood-inputs) from occupancy states on an avascular CPU grid |
+| `exclusive` | optional versioned exclusive HCC patch dynamics for the browser engine. See [Exclusive HCC](#exclusive-hcc) |
 | `inflow` | the inflow concentration of a field at an inflow tag over time, `[{"tag", "field", "points"}]`: at most one table per tag and field, the field one of the study's, `points` `[time s, concentration mM]` pairs, at least one, the times finite, >= 0 and strictly increasing, the concentrations finite and >= 0; piecewise linear between the points, constant before the first and after the last. Without a table the field's constant `dirichlet` boundary on the tag gives it |
 | `images` | the images of the result written at each output time and the level each is written from, `[{"images", "times", "level"}]`: `images` a list of at least one of the run's images (a field id, `mri` where `mri` is given, `ct` where `ct` is, `cells.<state>` with `cells`, the state one the cells store; absent, every image), `times` at least one output time, each one of `time.outputs`, strictly increasing (absent, every output time), `level` the finest level written (default 0, at most the coarsest level of the grid). Image `i` at output time `t` is written from the least `level` of the entries that hold both to the coarsest level; no entry holds them, it is not written at `t` (NaN, its ranges `null`). `mri` and `ct` from at most `mri.level`. Empty (default): every image at every output time from level 0 |
 | `curve_dt` | the step in s of the time courses of the totals (amounts, inflow, outflow), finite and > 0, default 1 and with `cells` their `split_step`, giving at most a million curve times over `time.end` (the end among them; the error names the least step); with `cells` a whole multiple of `cells.split_step` (to 1e-9 relative), else curve times would cut the split steps and the cells run more often; the transport stops at each, the step before it shortened to it |
@@ -616,8 +617,12 @@ governed by rate rules. Each parameter must declare `units="dimensionless"`. The
 evaluates the model's initial assignments first, then applies these overrides once
 before the initial output. It does not recompute other initial values from the overrides.
 All entries use physical x, y, z coordinates in um. A voxel gets `inside` when its centre
-lies inside or on the sphere and `outside` otherwise. Values and coordinates must be
-finite and the radius positive.
+lies inside or on the surface and `outside` otherwise. Values, coordinates and angles
+must be finite. Choose a positive `radius_um` for a sphere or three positive
+`semiaxes_um` for an ellipsoid. The latter are radii along local x, y and z.
+Only ellipsoids accept `rotation_deg`. Its three angles rotate the ellipsoid about
+its centre, around fixed x, then y, then z by the right-hand rule (Rz Ry Rx).
+The default aligns the ellipsoid with the grid.
 
 ```json
 {
@@ -627,6 +632,13 @@ finite and the radius positive.
   ]
 }
 ```
+
+For example, replace `"radius_um": 500` with
+`"semiaxes_um": [1000, 500, 250], "rotation_deg": [0, 0, 30]` to preserve the
+geometric volume and rotate the long axis 30 degrees from x towards y.
+The sampled volume may differ because each voxel is either inside or outside.
+In the HCC study, fractions evolve locally within the seeded region. The model
+does not simulate invasion into surrounding voxels.
 
 Spatial starts and avascular scenes require the CPU. The default `--device auto` selects
 the CPU for either, and an explicit `--device cuda` is refused.
@@ -798,6 +810,40 @@ field of the blood phase. `voxel.ct` takes agents of the blood phase alone.
 
 The linked fields and the maps named by `parameters` must exist (checked with the study); the
 `outputs` are checked against the compiled model at the start of the run.
+
+## roi/1
+
+The native command `voxstrata run-roi roi.json --exposure global/result.zarr --out response`
+runs a cellular response in a region of a completed vessel simulation. The npm package
+exports the type `RoiSpec` and the format constant `ROI`. Replace `--out response` with
+`--check` to validate the configuration and estimate device memory before allocating the region.
+
+| Key | Meaning |
+| --- | --- |
+| `version` | Exactly `roi/1`. |
+| `study` | Path to the `study/1` response file, relative to this configuration. It uses the original global scene and a `fixed_vascular` exclusive cell model. |
+| `field` | Name of the single prescribed blood concentration in mM. |
+| `bounds_um` | Lower and upper XYZ corners of the region in global coordinates, both inside the source grid. |
+| `voxel_um` | Positive edge length of the response voxels, at most the source voxel edge length. |
+
+The cell-free source must contain a frame at every event interval midpoint and every
+response output time. The solver holds the midpoint concentration fixed during each interval.
+It samples the output frames at their own times. Sampling uses trilinear weights multiplied by
+the source tissue fractions and normalized over the contributors. If the total weight is zero,
+the nearest source tissue must lie within two source voxel widths. The run records the fallback
+count and maximum distance in `roi-summary.json`.
+
+The response grid samples the original vessel geometry to determine its own tissue fractions.
+Within the initial ellipsoid, the seed starts at the tissue voxel closest to its centre by
+normalized ellipsoidal radius. Ties follow x-fastest index order. The tumor fraction applies to
+the tissue component reachable through shared faces inside the ellipsoid, and the resistant
+fraction to the resulting tumor. Other tissue islands start as liver. The `seed` entry in
+`roi-summary.json` records the anchor, component size, excluded island and voxel counts, and
+the excluded tissue volume in µm³.
+The source supplies all flow and transport. Cell events have no effect on the source.
+The response `result/5` stores the prescribed concentration and the regional tissue and lumen
+fractions. The `exclusive/` snapshots contain identity states at each output and lineage arrays
+at the first and last outputs. The intervening lineage changes are in `exclusive.jsonl`.
 
 ## result/4
 
@@ -987,7 +1033,44 @@ Attributes (`ResultMeta`):
 | `raster` | optional, 2D only, `{um_per_px, origin_um, levels, shapes}`: pixel size of level 0 (> 0), the um of the corner of pixel (0, 0), the number of levels (>= 1) and `[rows, cols]` per level, level 0 first |
 | `flow`, `vessels`, `properties`, `totals`, `run` | optional, each `true` when the store has the group of that name, absent (or `false`) without it; a store of `voxstrata run` has `properties`, `totals` and `run` |
 
+### Exclusive HCC
+
+`voxel.exclusive` opts into `exclusive/1`, with `seed`, `step_s`,
+`tumor_fraction`, `resistant_fraction`, `center_um`, `semiaxes_um` and optional
+`rotation_deg`. It requires an avascular scene, the dedicated SBML hazard model,
+fixed steps with `cells.split_step = step_s` and `time.dt = step_s/2`, and output
+times (starting at zero) aligned to the physical event clock. It owns its state
+map and cannot be combined with `initial_states` or `neighborhoods`.
+
+The engine updates an exclusive healthy/sensitive/resistant/dead/cleared state,
+lineage and material transfers, coupled to three-dimensional fluid and solute
+transport. This is a separate model from the continuous fraction ODEs. The
+[browser example](hcc-demo.md) describes the initialization choices and numerical
+scope. The ordinary native CLI rejects this option until its adapter is implemented.
+
 ### Live API
+
+For avascular voxel studies, `createVoxelSimulation(options)` uses the same WASM,
+compiler, mathlib, SBML, scene and study options. It supports a uniform channel with
+opposite pressure faces, one passive extracellular solute and independent SBML cells,
+with at most 60 voxels per axis. Equal pressures give the matched diffusion control.
+It rejects unsupported settings rather than approximating vessel networks or coupled
+uptake. See the [HCC browser simulation](hcc-demo.md).
+
+Its `times` and `time` are seconds. Call `step()` to obtain output index 0 before
+reading the initial state; later calls advance to the next output, and return `null`
+when none remain. `field(id)` and `cellValues(id)` return copies of the current
+volume, with x varying fastest. Cell output ids come from `voxel.cell_outputs`.
+`property("pressure")` returns Pa; `property("vx"|"vy"|"vz")` returns superficial
+Darcy velocity in µm/s. `flux(field, axis)` returns the mean of the two signed face
+flux densities along that axis in mM µm/s, including advection and diffusion.
+With `exclusive/1`, these arrays include categorical state and lineage previews,
+and pressure/velocity change with material-volume transfers. `events()` returns
+the proposed and synchronously applied events since the preceding output;
+`balance()` returns cumulative fluid, solute and material-volume accounting.
+Exact lineage is exported separately from float32 preview images.
+`free()` releases the simulation. The HCC page wraps these arrays as a live `result/5`
+store for the standard voxel viewer.
 
 The browser build exposes the same arrays for a running simulation of a 2D or a 3D scene, but the
 extents, which a caller takes from the rows it holds; the declarations are in

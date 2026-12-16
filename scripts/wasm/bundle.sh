@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Assembles the live page, the lobule demo, with the browser build into a site a static server
-# serves, as the documentation's site has it: the page in <site>/demo/lobule/ with
+# Assembles the lobule and HCC live pages with the browser build into a static site:
+# <site>/demo/lobule/ and <site>/demo/hcc/.
 #
 # - the page of docs/demo/lobule (index.html), its simulation worker worker.mjs and its service
 #   worker coi.js, which makes the page cross-origin isolated;
@@ -55,8 +55,23 @@ cp "$ROOT"/wasm/js/{voxstrata.mjs,pool.mjs,kernel-worker.mjs} "$OUT/"
 cp "$ROOT/wasm/js/sbmlsim-core/compile.mjs" "$ROOT/wasm/js/sbmlsim-core/kernel.mjs" "$OUT/sbmlsim-core/"
 cp "$ROOT/target/wasm/voxstrata.wasm" "$JS/compiler.wasm" "$JS/mathlib.wasm" "$OUT/"
 cp "$ROOT/testdata/models/spt_liver_cell.xml" "$OUT/"
+# The voxel example uses the same WASM build and SBML compiler. Its inputs are pinned generated
+# fixtures from voxstrata-models; the controls change a copy, never the source model.
+HCC="$SITE/demo/hcc"
+mkdir -p "$HCC/sbmlsim-core"
+rm -rf "$HCC/viewer"
+cp -R "$ROOT/viewer/dist" "$HCC/viewer"
+cp "$ROOT/docs/demo/hcc/index.html" "$HCC/"
+cp "$ROOT/docs/demo/lobule/coi.js" "$HCC/"
+cp "$ROOT"/wasm/js/{voxstrata.mjs,pool.mjs,kernel-worker.mjs} "$HCC/"
+cp "$ROOT/wasm/js/sbmlsim-core/compile.mjs" "$ROOT/wasm/js/sbmlsim-core/kernel.mjs" "$HCC/sbmlsim-core/"
+cp "$ROOT/target/wasm/voxstrata.wasm" "$JS/compiler.wasm" "$JS/mathlib.wasm" "$HCC/"
+cp "$ROOT"/testdata/studies/hcc_browser/{scene.json,4nM.study.json,hcc_lenvatinib.xml,composition.json} "$HCC/"
+mkdir -p "$HCC/exclusive"
+cp "$ROOT"/testdata/studies/hcc_browser_exclusive/{scene.json,4nM.study.json,hcc_exclusive.xml,composition.json} "$HCC/exclusive/"
 cp "$ROOT/docs/viewer/page.js" "$ROOT/docs/viewer/page.css" "$SITE/viewer/"
 mkdir -p "$SITE/assets/brand"
 rm -rf "$SITE/assets/brand/voxstrata-viewer"
 cp -R "$ROOT/docs/assets/brand/voxstrata-viewer" "$SITE/assets/brand/"
 echo "the lobule demo in $OUT ($(du -sh "$OUT" | cut -f1))"
+echo "the HCC demo in $HCC ($(du -sh "$HCC" | cut -f1))"

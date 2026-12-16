@@ -273,7 +273,7 @@ export function infrastructureFacts(m: InfrastructureRecord): Fact[] {
     { label: 'System', value: m.os },
     { label: 'Kernel', value: m.kernel },
     { label: 'CPU', value: `${m.cpu}, ${String(m.cores)} logical CPUs` },
-    { label: 'Memory', value: formatBytes(m.memory_bytes) },
+    { label: 'Memory', value: m.memory_bytes ? formatBytes(m.memory_bytes) : 'Unknown' },
     ...m.devices.flatMap((d) => [
       {
         label: `GPU ${String(d.index)}`,

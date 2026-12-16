@@ -154,9 +154,18 @@ fn fs(in: Out) -> @location(0) vec4f {
   if (isNan(s.x)) {
     discard;
   }
-  let t = normalized(s.x);
-  let index = i32(floor(t * 255.0 + 0.5));
-  var colour = textureLoad(colormap, vec2i(index, 0), 0).rgb * in.light;
+  var colour: vec3f;
+  if (vtab.categoryCount > 0u) {
+    // a category's colour, as the slice and the volume draw it; a code of none is not drawn
+    if (s.x < 0.0 || s.x >= f32(vtab.categoryCount)) {
+      discard;
+    }
+    colour = vtab.palette[u32(s.x)].rgb * in.light;
+  } else {
+    let t = normalized(s.x);
+    let index = i32(floor(t * 255.0 + 0.5));
+    colour = textureLoad(colormap, vec2i(index, 0), 0).rgb * in.light;
+  }
   if (faces.edges == 1u) {
     let u = (in.axis + 1u) % 3u;
     let v = (in.axis + 2u) % 3u;

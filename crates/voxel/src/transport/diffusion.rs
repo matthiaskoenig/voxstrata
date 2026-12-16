@@ -1305,7 +1305,7 @@ impl DiffusionSteps {
         solve: impl FnOnce(&mut Diffusion, &[f64]) -> Result<Solved, VoxelError>,
     ) -> Result<DiffusedStep, VoxelError> {
         let end: Vec<f64> = (lane.boundaries.iter())
-            .map(|b| b.inflow.at(t + h))
+            .map(|b| b.inflow.for_step(t, h))
             .collect();
         let n = end.len();
         let mut totals = BoundaryTotals {

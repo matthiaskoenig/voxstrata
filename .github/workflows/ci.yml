@@ -157,7 +157,7 @@ jobs:
         # scripts/render_vtu.py: the slices of tetrahedral meshes, the reader of PETSc's VTU;
         # scripts/calibration/perfusion.py: the fit of the perfusion's totals
         if: matrix.os == 'ubuntu-24.04'
-        run: uvx --with numpy --with matplotlib pytest -q scripts/tests
+        run: uvx --with numpy --with matplotlib --with 'zarr>=3.1,<4' pytest -q scripts/tests
       - name: Third-party notices
         # The notice of @voxstrata/wasm (scripts/licenses/notices.sh --check): the hand entries
         # against their pins, every crate of the browser build within the allowed licenses of
@@ -370,8 +370,8 @@ jobs:
           npm ci --prefix wasm/js
           npm run typecheck --prefix wasm/js
           npm test --prefix wasm/js
-      - name: Live page
-        # The lobule demo, the viewer in live mode, bundled with this browser build
+      - name: Live pages
+        # The lobule and HCC demos, bundled with this browser build
         # (scripts/wasm/bundle.sh) and run in headless Chromium (Playwright): on the kernel pool
         # and on one thread, bitwise as Node. The job viewer skips it: it has no browser build.
         # VOXSTRATA_VIEWER_NO_RUNS: none of the stores of the native voxstrata, which the global
@@ -382,7 +382,7 @@ jobs:
         run: |
           npm ci --prefix viewer
           (cd viewer && npx playwright install --with-deps chromium)
-          (cd viewer && npx playwright test e2e/live.spec.ts)
+          (cd viewer && npx playwright test e2e/live.spec.ts e2e/hcc-live.spec.ts)
 
   contract:
     # The contract packages, @voxstrata/contract and @voxstrata/wasm (packages.yml,

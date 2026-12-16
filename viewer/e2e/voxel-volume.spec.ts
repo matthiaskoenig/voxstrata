@@ -24,7 +24,7 @@ test.afterEach(() => {
   expect(errors).toEqual([])
 })
 
-async function open(page: Page, field: 'linear' | 'constant'): Promise<void> {
+async function open(page: Page, field: 'linear' | 'constant' | 'labels'): Promise<void> {
   await page.goto('/e2e/harness/voxel-volume.html')
   await page.waitForFunction(() => 'voxelVolume' in window)
   await page.evaluate((f) => window.voxelVolume.init(f), field)
@@ -621,4 +621,28 @@ test('the_kept_side_follows_side', async ({ page }) => {
       expect(alpha(below, x, z)).toBe(0)
     }
   }
+})
+
+test('categorical voxels keep their colors across a boundary with hidden background', async ({
+  page,
+}) => {
+  await open(page, 'labels')
+  const rgba = await page.evaluate(async () => {
+    await window.voxelVolume.upload(0, [0, 0, 0])
+    await window.voxelVolume.upload(0, [1, 0, 0])
+    return window.voxelVolume.colours({ mode: 'composite', opacity: 0.1 })
+  })
+  const pixel = (x: number) => rgba.slice(x * 4, x * 4 + 4)
+  expect(pixel(31)).toEqual([255, 85, 0, 255])
+  expect(pixel(32)).toEqual([0, 119, 255, 255])
+  expect(pixel(64)).toEqual([0, 0, 0, 0])
+  const { picks } = await page.evaluate(() =>
+    window.voxelVolume.pickEntry([
+      [40, 32, 3.5],
+      [96, 32, 3.5],
+    ]),
+  )
+  expect(picks[0]?.surface).toBe('face')
+  expect(Math.floor(picks[0]?.um[2] ?? -1)).toBe(3)
+  expect(picks[1]).toBeNull()
 })

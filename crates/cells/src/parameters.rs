@@ -172,11 +172,8 @@ impl CellSetup {
 
     /// Cells of the parameters `parameters` (one list of changes per cell) on `comm`, without a
     /// mesh: numbered from 0, their element ids their numbers, their centroids the origin of the
-    /// plane (for [`crate::probe`]).
-    pub(crate) fn from_parameters(
-        comm: &Comm,
-        parameters: Vec<Vec<(String, f64)>>,
-    ) -> Result<CellSetup> {
+    /// plane. Grid callers supply their physical centroids and dimension after construction.
+    pub fn from_parameters(comm: &Comm, parameters: Vec<Vec<(String, f64)>>) -> Result<CellSetup> {
         let n = parameters.len();
         Ok(CellSetup {
             cells: (0..n).collect(),

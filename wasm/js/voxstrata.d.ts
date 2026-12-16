@@ -373,3 +373,77 @@ export function createKernelPool(options: KernelPoolOptions): Promise<KernelPool
  * reject with an `Error` (see the top of this file).
  */
 export function createSimulation(options: CreateOptions): Promise<Simulation>;
+
+/** Exclusive patch transition, time in seconds and zero-based x-fastest voxel indices.
+ * IDs are stable and one-based. Zero means absent. */
+export interface VoxelEvent {
+  /** Proposed time in the race. A new cell's birth_s has this value. */
+  time: number;
+  /** End of the synchronous tick when the change takes effect. */
+  appliedS: number;
+  source: number;
+  target: number;
+  from: number;
+  to: number;
+  clone: number;
+  cellId: number;
+  previousId: number;
+  parentId: number;
+}
+
+/** Cumulative boundary budgets and current storage in um³ (solute in mM um³).
+ * Residual = stored - initial - inflow + outflow. */
+export interface VoxelBalance {
+  biomassAdded: number;
+  healthyExported: number;
+  debrisCleared: number;
+  fluidIn: number;
+  fluidOut: number;
+  fluidStored: number;
+  fluidResidual: number;
+  soluteIn: number;
+  soluteOut: number;
+  soluteStored: number;
+  soluteResidual: number;
+}
+
+/** One passive extracellular solute and SBML cells on an avascular
+ * Darcy channel. Give two pressure faces (equal for diffusion alone), at most
+ * 30 voxels per axis. All volume arrays are copies with x varying fastest. */
+export interface VoxelSimulation {
+  /** Bytes of the main simulation's linear memory. Excludes compiler and pool workers. */
+  readonly memoryBytes: number;
+  /** Number of distinct SBML points for this grid and these initial profiles. */
+  readonly groupedCells: number;
+  readonly times: Float64Array;
+  /** Current time in seconds. */
+  readonly time: number;
+  /** Advance to the next output, starting at index zero. Returns null after the final output. */
+  step(): number | null;
+  field(id: string): Float64Array;
+  /** A cell output named in voxel.cell_outputs. */
+  cellValues(id: string): Float64Array;
+  /** Exclusive mode only. Accepted transitions since the preceding output. */
+  events(): VoxelEvent[];
+  /** Exclusive mode only. Integrated material and flux accounting. */
+  balance(): VoxelBalance;
+  /** The build metadata of the WebAssembly engine. */
+  buildInfo(): {
+    version: string;
+    commit: string | null;
+    dirty: boolean | null;
+    profile: string;
+    rustc: string;
+    cuda: false;
+  };
+  /** The study with contract defaults applied and directory names removed. */
+  resolvedStudy(): object;
+  /** Pressure in Pa or a component of Darcy velocity in um/s. */
+  property(id: "pressure" | "vx" | "vy" | "vz"): Float64Array;
+  /** Mean of the two signed face flux densities in mM um/s. */
+  flux(id: string, axis: 0 | 1 | 2): Float64Array;
+  free(): void;
+}
+
+/** Call step() once before reading the initial volume. */
+export function createVoxelSimulation(options: CreateOptions): Promise<VoxelSimulation>;

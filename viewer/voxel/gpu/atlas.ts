@@ -4,7 +4,7 @@
 // fall back to a coarser level; nothing in the atlas grows with the stores. A brick goes to the
 // GPU through a staging buffer mapped in the page (see `Atlas.upload`).
 import { bindGroupLayout } from '../../src/gpu/compiled'
-import { BRICK } from '../store/meta'
+import { BRICK, MAX_CATEGORIES, type VoxelDisplay } from '../store/meta'
 import { BRICK_BYTES, SlotAllocator, slotLayout } from './slots'
 import atlasCode from './shaders/atlas.wgsl?raw'
 
@@ -25,7 +25,7 @@ export const STAGING_BRICKS = 32
  */
 export type Upload = 'put' | 'staging' | 'full'
 /** The bytes of the uniform `VoxelTable`. */
-const TABLE_UNIFORM_BYTES = 32 + 16 * MAX_LEVELS
+const TABLE_UNIFORM_BYTES = 32 + 16 * MAX_LEVELS + 16 + 16 * MAX_CATEGORIES
 
 /** The WGSL every pass that samples the atlas includes. */
 export const ATLAS_WGSL = atlasCode
@@ -57,6 +57,7 @@ export class PageTable {
     levels: TableLevel[],
     minUm: [number, number, number],
     voxelUm: number,
+    private readonly display?: VoxelDisplay,
   ) {
     if (levels.length > MAX_LEVELS)
       throw new Error(`a table holds at most ${String(MAX_LEVELS)} levels`)
@@ -136,6 +137,17 @@ export class PageTable {
     u[7] = slotsY
     this.levels.forEach((l, k) => {
       u.set([l.dims[0], l.dims[1], l.dims[2], l.offset], 8 + 4 * k)
+    })
+    const offset = 8 + 4 * MAX_LEVELS
+    const categories = this.display?.categories
+    u[offset] = categories?.length ?? 0
+    u[offset + 1] = categories || this.display?.nearest ? 1 : 0
+    categories?.forEach(({ color, hidden }, i) => {
+      const rgb = parseInt(color.slice(1), 16)
+      f.set(
+        [(rgb >> 16) / 255, ((rgb >> 8) & 255) / 255, (rgb & 255) / 255, hidden ? 0 : 1],
+        offset + 4 + 4 * i,
+      )
     })
     device.queue.writeBuffer(this.uniform, 0, data)
   }

@@ -13,6 +13,7 @@ import type { StoreLocation, Totals, Vessels } from '../../src/source/types'
 import {
   BRICK,
   imageInfoOf,
+  displayOf,
   imageOf,
   levelMeta,
   rootMeta,
@@ -225,6 +226,11 @@ export async function openVoxelStore(
   }
 
   async function vesselValues(field: string, t: number): Promise<Float32Array | undefined> {
+    // Cell states live in fields/ but have no lumen values. Observations can have their
+    // own vessel arrays, and older stores can lack image descriptions.
+    const image = imageOf(self.meta, field)
+    if (!self.meta.vessels || image?.kind !== 'field' || image.info?.kind === 'cell_state')
+      return undefined
     let array: zarr.Array<zarr.DataType, Store>
     try {
       array = await openArray(`vessels/${field}`)
@@ -299,12 +305,14 @@ async function readMeta(
       }),
     )
     const info = imageInfoOf(ga.voxstrata)
+    const display = displayOf(ga.display)
     return {
       name,
       kind,
       levels,
       ...(units !== undefined ? { units } : {}),
       ...(info !== undefined ? { info } : {}),
+      ...(display ? { display } : {}),
     }
   }
   const [fields, properties, tags, domain, vessels] = await Promise.all([

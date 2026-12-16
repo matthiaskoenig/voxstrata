@@ -146,7 +146,7 @@ fi
 # ShellCheck checks the scripts of their steps, as on the runners of CI, which have it.
 step "workflow lint" uvx --from actionlint-py==1.7.12.25 --with shellcheck-py==0.11.0.1 \
   actionlint .github/workflows/*.yml
-step "script tests" uvx --with numpy --with matplotlib pytest -q scripts/tests
+step "script tests" uvx --with numpy --with matplotlib --with 'zarr>=3.1,<4' pytest -q scripts/tests
 # The third-party notice of @voxstrata/wasm: the hand entries against their pins, and every crate
 # of the browser build within the allowed licenses with a license text of its own.
 step "third-party notices" bash scripts/licenses/notices.sh --check

@@ -57,6 +57,7 @@ export interface VoxelImage {
   units?: string
   /** What the image is and how its values come about; undefined where the store has none. */
   info?: ImageInfo
+  display?: VoxelDisplay
 }
 
 export interface VoxelMeta {
@@ -224,6 +225,13 @@ export interface DeviceRecord {
    */
   pci_bus_id?: string | null
   uuid?: string | null
+}
+
+export const MAX_CATEGORIES = 8
+export interface VoxelDisplay {
+  /** Optional codebook indexed by integer voxel value. Hidden labels remain visible on slices. */
+  categories?: { label: string; color: string; hidden: boolean }[]
+  nearest?: boolean
 }
 
 /** The description of an image (its group's `voxstrata`). */
@@ -556,6 +564,27 @@ const SECTIONS: { [K in keyof Provenance]: Shape } = {
       }),
     ),
   }),
+}
+
+const DISPLAY = object({
+  nearest: optional(bool),
+  categories: optional(
+    (v) =>
+      Array.isArray(v) &&
+      v.length > 0 &&
+      v.length <= MAX_CATEGORIES &&
+      list(
+        object({
+          label: str,
+          color: (color) => typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color),
+          hidden: bool,
+        }),
+      )(v),
+  ),
+})
+/** Viewer hints live outside the result/5 image-info record. */
+export function displayOf(v: unknown): VoxelDisplay | undefined {
+  return DISPLAY(v) ? (v as VoxelDisplay) : undefined
 }
 
 /** The shape of an image's description (`ImageInfo`). */

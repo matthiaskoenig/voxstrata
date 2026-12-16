@@ -63,7 +63,7 @@ function numeric(row: ProbeRow): number | undefined {
 function valueText(row: ProbeRow): string {
   const value = valueOf(row)
   if (value === undefined) return ''
-  return Number.isNaN(value) ? 'no value' : formatQuantity(value, row.units)
+  return row.category ?? (Number.isNaN(value) ? 'no value' : formatQuantity(value, row.units))
 }
 
 /** The rows of the vessel, there also without one. */

@@ -35,7 +35,7 @@ import { inputUrlOf, openVoxelStore } from '../voxel/store/open'
 const value = (level: number, t: number, x: number, y: number, z: number): number =>
   level * 1000 + t * 100 + x + 3 * y + 7 * z
 
-const FIXTURE: VoxelFixture = {
+const FIXTURE = {
   grid: { minUm: [10, 20, 30], voxelUm: 50, dims: [70, 66, 40] },
   times: [0, 10, 20],
   fields: [
@@ -66,7 +66,7 @@ const FIXTURE: VoxelFixture = {
     values: { ged: (t, i) => t + i / 10 },
   },
   totals: { time: [0, 5, 10, 15, 20], series: { 'ged_bile.outflow.B_root': [0, 1, 2, 3, 4] } },
-}
+} satisfies VoxelFixture
 
 /**
  * A store with the tags `portal_wall` (bit 0) and `central_wall` (bit 1) on a grid of two bricks
@@ -571,6 +571,33 @@ describe('voxel store', () => {
     const values = await store.vesselValues('ged', 2)
     expect(Array.from(values ?? [])).toEqual([2, Math.fround(2.1)])
     expect(await store.vesselValues('mri', 0)).toBeUndefined()
+  })
+
+  test('cell_states_and_properties_skip_lumen_reads_but_observations_can_have_values', async () => {
+    await fixtureVoxel(join(dir, 'cells.zarr'), {
+      ...RECORDED,
+      vessels: {
+        ...FIXTURE.vessels,
+        values: { ...FIXTURE.vessels.values, mri: () => 0.2 },
+      },
+      fields: [
+        ...RECORDED.fields,
+        { name: 'cells.state', levels: 1, value, info: { ...GED_INFO, kind: 'cell_state' } },
+      ],
+    })
+    const requests: string[] = []
+    const store = await openVoxelStore(`${server.url}cells.zarr`, {
+      fetch: (request: Request) => {
+        requests.push(request.url)
+        return fetch(request)
+      },
+    })
+    requests.length = 0
+    expect(await store.vesselValues('cells.state', 0)).toBeUndefined()
+    expect(await store.vesselValues('pressure', 0)).toBeUndefined()
+    expect(requests).toEqual([])
+    expect(await store.vesselValues('ged', 0)).toEqual(new Float32Array([0, 0.1]))
+    expect(await store.vesselValues('mri', 0)).toEqual(new Float32Array([0.2, 0.2]))
   })
 
   test('the_totals_read_over_their_own_times', async () => {

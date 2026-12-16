@@ -207,11 +207,14 @@ impl CpuCells {
         }
         let grid = self.plan().grid;
         let width = self.model.stored.len() + 1;
+        let regions: Vec<_> = profiles
+            .iter()
+            .map(|&(j, start)| (j, start, start.region()))
+            .collect();
         for (cell, &v) in self.cells.chunks_mut(width).zip(&self.voxels) {
             let xyz = grid.centre_um(grid.ijk(v as usize));
-            for &(j, start) in profiles {
-                let [x, y, z] = std::array::from_fn(|i| xyz[i] - start.center_um[i]);
-                cell[1 + j] = if x.hypot(y).hypot(z) <= start.radius_um {
+            for &(j, start, ref region) in &regions {
+                cell[1 + j] = if region.contains(xyz) {
                     start.inside
                 } else {
                     start.outside
@@ -553,6 +556,12 @@ impl CpuCells {
                 })
                 .collect()
         })
+    }
+
+    pub(crate) fn set_identity(&mut self, codes: &[u8]) {
+        for (&voxel, value) in self.voxels.iter().zip(&mut self.mapped) {
+            *value = f64::from(codes[voxel as usize]);
+        }
     }
 
     /// Per mapped parameter its value per voxel, NaN where the voxel holds no cell
