@@ -125,7 +125,7 @@ jobs:
           echo "key=deps-${{ env.DEPS_MODE }}-$ID-$VERSION_ID-$(uname -m)-${mpi%+}-$versions-${{ hashFiles('scripts/deps/*.sh', 'scripts/deps/patches/*.patch') }}" >> "$GITHUB_OUTPUT"
       - name: Restore native dependencies
         id: deps-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: deps/install
           key: ${{ steps.deps-key.outputs.key }}
@@ -177,7 +177,7 @@ jobs:
           archive="voxstrata-showcase-$VERSION.tar"
           ls -l "$archive"
           echo "the showcase: $(du -b "$archive" | cut -f1) bytes" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: showcase
           path: voxstrata-showcase-*.tar
@@ -227,7 +227,7 @@ jobs:
         run: |
           scripts/release/sources.sh "$VERSION" "$RUNNER_TEMP/sources"
           tar -tvf "$RUNNER_TEMP/sources/voxstrata-sources-$VERSION.tar"
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: sources
           path: ${{ runner.temp }}/sources/voxstrata-sources-*.tar
@@ -242,15 +242,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: packages
           path: assets
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: showcase
           path: assets
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: sources
           path: assets
@@ -269,7 +269,7 @@ jobs:
           done
           ls -l
           cat ./*.sha256
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: assets
           path: assets/*
@@ -287,14 +287,14 @@ jobs:
     permissions:
       contents: write # the release of the tag and its assets
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: assets
           path: assets
       - name: Check the assets
         run: cd assets && sha256sum --check --strict ./*.sha256
       - name: Put them on the release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           prerelease: ${{ contains(github.ref_name, '-rc.') }}
           generate_release_notes: true
@@ -328,7 +328,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           # No registry-url: its .npmrc would carry a token placeholder; npm publishes to
           # registry.npmjs.org by default and authenticates there by OIDC.

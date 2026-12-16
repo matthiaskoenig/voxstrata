@@ -73,7 +73,7 @@ jobs:
           echo "key=deps-${{ env.DEPS_MODE }}-$ID-$VERSION_ID-$(uname -m)-${mpi%+}-$versions-${{ hashFiles('scripts/deps/*.sh', 'scripts/deps/patches/*.patch') }}" >> "$GITHUB_OUTPUT"
       - name: Restore native dependencies
         id: deps-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: deps/install
           key: ${{ steps.deps-key.outputs.key }}
@@ -84,7 +84,7 @@ jobs:
         # At once, not at the end of the job: a later failing step keeps the build. The job wasm
         # (wasm.yml) may have saved them under the same key meanwhile, which only warns.
         if: steps.deps-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: deps/install
           key: ${{ steps.deps-key.outputs.key }}
@@ -132,7 +132,7 @@ jobs:
           done < "$RUNNER_TEMP/executables"
           cargo nextest archive --workspace --locked --zstd-long --archive-file "$RUNNER_TEMP/nextest.tar.zst"
           ls -l "$RUNNER_TEMP/nextest.tar.zst"
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: nextest-${{ inputs.mpi }}
           path: ${{ runner.temp }}/nextest.tar.zst
@@ -198,12 +198,12 @@ jobs:
           echo "key=deps-${{ env.DEPS_MODE }}-$ID-$VERSION_ID-$(uname -m)-${mpi%+}-$versions-${{ hashFiles('scripts/deps/*.sh', 'scripts/deps/patches/*.patch') }}" >> "$GITHUB_OUTPUT"
       - name: Restore native dependencies
         # The job check has restored or saved them under this key.
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: deps/install
           key: ${{ steps.deps-key.outputs.key }}
           fail-on-cache-miss: true
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: nextest-${{ inputs.mpi }}
           path: ${{ runner.temp }}

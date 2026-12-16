@@ -123,7 +123,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: Install
@@ -150,7 +150,7 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: Install
@@ -162,7 +162,7 @@ jobs:
       - name: Upload the end-to-end tests' results
         # the pictures and contexts a failed test leaves (viewer/test-results), to be looked at
         if: failure()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: viewer-test-results-${{ matrix.shard }}
           path: viewer/test-results
