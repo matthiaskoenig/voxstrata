@@ -131,7 +131,7 @@ jobs:
     # runner of its own and the rest in eight parts by the hash of their names
     # (`--partition hash:k/8`); on MPICH all but the tests of the voxel engine's crates, which
     # use no MPI (scripts/tests/voxel_deps.sh holds them free of it) and so test nothing there
-    # that Open MPI does not, in three parts. A test which runs on several CPUs runs alone, as in
+    # that Open MPI does not, in four parts. A test which runs on several CPUs runs alone, as in
     # one run of the profile (the 4 CPUs of a runner).
     name: test (${{ matrix.part }})
     needs: check

@@ -111,17 +111,18 @@ jobs:
     # The workspace on Ubuntu 22.04 with MPICH (rust.yml), as the job openmpi: both MPI
     # implementations, as their handles and their output to mpiexec differ. MPICH on 22.04: the
     # MPICH 4.2.0 package of Ubuntu 24.04 is built against PMIx, which its own mpiexec (hydra) does
-    # not serve, so that every process runs alone (MPI_COMM_WORLD of size 1). The tests in three
-    # parts, all but those of the voxel engine's crates, which use no MPI: its job check runs some
-    # 3 min longer than the Open MPI one, so its tests are cut finer to keep the two chains the
-    # same length (on two parts the longer one ran 5.6 min and made the whole run wait).
+    # not serve, so that every process runs alone (MPI_COMM_WORLD of size 1). The tests in four
+    # parts, all but those of the voxel engine's crates, which use no MPI. Four and not two: the
+    # tests are some 9.5 min of runner time (163, 185 and 229 s on three parts), and the job
+    # check before them takes 8 to 11 min, as long as the Open MPI leg's at its slowest, so on
+    # two parts the chain ran 16.1 min and was the whole run's time.
     name: ubuntu-22.04, mpich
     uses: ./.github/workflows/rust.yml
     with:
       os: ubuntu-22.04
       mpi: mpich
       mpi-packages: mpich libmpich-dev
-      parts: '["1/3", "2/3", "3/3"]'
+      parts: '["1/4", "2/4", "3/4", "4/4"]'
 
   viewer:
     # The viewer (viewer/): eslint and prettier, the type check (vue-tsc) and the unit tests in
