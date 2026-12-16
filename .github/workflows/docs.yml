@@ -85,13 +85,14 @@ jobs:
           retention-days: 7
 
   example:
-    # The viewer's pages (docs/viewer/app, docs/viewer/app3d and docs/viewer/vessels) with their
-    # examples: the native voxstrata, built against the native dependencies of the Open MPI leg of
-    # the job check of rust.yml from the same cache (built here on a miss), runs
+    # The viewer's pages (docs/viewer/app, docs/viewer/app3d, docs/viewer/vessels and
+    # docs/viewer/voxel) with their examples: the native voxstrata, built against the native
+    # dependencies of the Open MPI leg of the job check of rust.yml from the same cache (built
+    # here on a miss), runs
     # testdata/studies/lobules/viewer_example.study.json (the default lobule, 30 min, an output
     # every minute) and testdata/studies/lobules3d/viewer_example.study.json (a 3D lobule of
     # 130,505 tetrahedra, 30 min, an output every 2 min) and the voxel engine's bile study at
-    # 1000 um; the store of the vessel tree example and the runs of the voxel viewer's page are
+    # 1000 um; the store of the vessel tree example and the runs of the voxel example's page are
     # downloaded (too long runs for the runner); and scripts/viewer/bundle.sh puts each store
     # beside its page with the viewer's build, and the pages' shared colour scheme and styles
     # beside them, into the viewer's folder of the site. Nothing of it is committed.
@@ -199,17 +200,17 @@ jobs:
           tar -xf "$dir/store.tar" -C "$dir" result.zarr
           rm "$dir/store.tar"
           python3 scripts/examples/check_vessels_store.py "$dir/result.zarr"
-      - name: Run the voxel viewer's example
+      - name: Run the voxel example
         # The voxel engine on testdata/studies/voxels/vessels_10_ged_trees_bile.study.json at 1000 um
         # over its first 600 s (scripts/examples/voxel_example_study.py; 200,000 voxels, about
-        # 30 MB of store, 50 s), on the CPU: the store of the voxel viewer's page.
+        # 30 MB of store, 50 s), on the CPU: the site's own run of the voxel example's page.
         run: |
           dir="$RUNNER_TEMP/voxelstudy"
           python3 scripts/examples/voxel_example_study.py "$dir"
           target/release/voxstrata run "$dir/voxel.study.json" --out "$RUNNER_TEMP/voxel" \
             --device cpu --threads 2
-      - name: Fetch the voxel viewer's runs
-        # The runs of the bile study the voxel viewer's page offers (docs/viewer.md, The runs on
+      - name: Fetch the voxel example's runs
+        # The runs of the bile study the voxel example's page offers (docs/viewer.md, The runs on
         # the site): too long for the runner, so each is made once on one RTX 4090 of hu-gpu and
         # published as the asset of a prerelease of voxstrata, example-voxel-<name>-<short sha>.
         # A new store is a new release and a new pin here: each download must have the sha256
@@ -254,9 +255,10 @@ jobs:
       - name: Test the viewer's pages on their stores
         # The end-to-end tests of the site's pages (viewer/e2e/site.spec.ts) on the stores just
         # bundled, the 3D example's of the run above, the vessel tree example's of the release
-        # (SI at 300 s, its walls, the cut through the beads) and the voxel viewer's (the run
-        # above and the runs of the releases, each opened from its link), in Chromium with WebGPU on
-        # SwiftShader as the job viewer-e2e of ci.yml runs them; their global setup runs nothing
+        # (SI at 300 s, its walls, the cut through the beads) and the voxel example's (the one
+        # viewer on the run above and the runs of the releases, each opened from its link), in
+        # Chromium with WebGPU on SwiftShader as the job viewer-e2e of ci.yml runs them; their
+        # global setup runs nothing
         # (VOXSTRATA_VIEWER_NO_RUNS).
         env:
           VOXSTRATA_VIEWER_NO_RUNS: '1'

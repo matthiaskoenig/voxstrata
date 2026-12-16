@@ -4,7 +4,7 @@
 [Open your result](viewer/app/index.html?open=1){ .md-button }
 [Open the 3D example](viewer/app3d/index.html){ .md-button }
 [Open the vessel tree example](viewer/vessels/index.html){ .md-button }
-[Open the voxel viewer](viewer/voxel/index.html){ .md-button }
+[Open the voxel example](viewer/voxel/index.html){ .md-button }
 { .button-row }
 
 The viewer (`viewer/`) shows the results of voxstrata in the browser: the fields and cell values of
@@ -190,7 +190,7 @@ the scalar, time in seconds and overlay. For example, append
 to the viewer page for a study with those images. Use `vectors=velocity` for the
 fluid instead. Local folder access stays in that browser session.
 
-## The voxel viewer
+## Voxel results
 
 The viewer's pages open a `result/5` store by `?result=` (or **Open folder**) in the same shell as a
 result on a mesh: the store's images as its variables (the fields, the cells', the imaging, the
@@ -357,75 +357,63 @@ drawn coarser, or not drawn in places where even that level is left out), and it
 never makes an image coarser but for that level's few bricks. A store whose voxels without a value
 can be no lumen (no lumen fraction above 0 and no bead, as a bath's) loads no mask for its cutaway.
 
-[The voxel viewer](viewer/voxel/index.html) (`viewer/voxel/`, its page `viewer/voxel.html`, the
-element `<voxstrata-voxel-viewer>`) shows the `result/5` stores of the voxel engine
-([Result store](methods/voxel/store.md)): the fields over time and the fixed properties of a grid
-of any size. Its page on the site offers the [runs on the site](#the-runs-on-the-site) of the
-hepatobiliary trees study (`testdata/studies/voxels/vessels_10_ged_trees_bile.study.json`): it
-opens set 1000 at 500 um, the links of its header open the others (`?store=<name>/result.zarr`),
-and the tables below the viewer give each run's voxels, store, wall time and phases, GPU and
-commit.
+The site's [voxel example](viewer/voxel/index.html) (`docs/viewer/voxel/index.html`) is the one
+viewer, `<voxstrata-viewer result="bile-set1000-500um/result.zarr" budget="128" view="3d"
+mode="volume" vars="ged">`, on the [runs on the site](#the-runs-on-the-site) of the hepatobiliary
+trees study (`testdata/studies/voxels/vessels_10_ged_trees_bile.study.json`): it opens set 1000
+at 500 um in the 3D view's volume of `ged`, the links of its header open the others in the same
+view (`?result=<name>/result.zarr&view=3d&mode=volume`), and the tables below the viewer give
+each run's voxels, store, wall time and phases, GPU and commit. Its `?result=` opens any other
+store, of another origin too, and its other parameters are those of every viewer's page ([URL
+parameters](#url-parameters)).
 
-A store opens from a URL (`?store=`, several comma separated; the server must answer byte ranges,
-as the chunks of a sharded store are read as ranges of its shards) or from a local folder
-(**Open folder**, Chrome and Edge), so that a store of many gigabytes opens without a server.
-`node scripts/serve.ts <directory> <port>` (in `viewer/`) serves a directory with ranges. A host
-may gzip its files, as GitHub Pages does: the viewer reads a shard's index by a suffix range
-(`bytes=-n`), never by the length a `HEAD` reports, which is the gzipped one there. A suffix range
-is no simple header of CORS, so a server of another origin than the viewer's page must answer the
-browser's preflight (`OPTIONS`) allowing `Range`, as `scripts/serve.ts` does.
+A voxel store opens from a URL (`?result=`, or **Result URL** in the viewer's form; the server
+must answer byte ranges, as the chunks of a sharded store are read as ranges of its shards) or
+from a local folder (**Open folder**, Chrome and Edge), so that a store of many gigabytes opens
+without a server. `node scripts/serve.ts <directory> <port>` (in `viewer/`) serves a directory
+with ranges. A host may gzip its files, as GitHub Pages does: the viewer reads a shard's index by
+a suffix range (`bytes=-n`), never by the length a `HEAD` reports, which is the gzipped one there.
+A suffix range is no simple header of CORS, so a server of another origin than the viewer's page
+must answer the browser's preflight (`OPTIONS`) allowing `Range`, as `scripts/serve.ts` does.
 
-Panels show one image each, a field or a property, as a **volume** (ray marched, the camera turned
-by a drag and zoomed by the wheel), as **iso-surfaces** (up to four values, typed in the panel's
-field; by default three inside its range) or as a **slice** (one plane along x, y or z, panned by a
-drag and zoomed by the wheel). The panels share the time, the camera and the slice positions (um);
-a panel of a store on another grid says so. A slice view's pan and zoom are kept per axis. A store
-one voxel thick (a 2D lobule's, `voxstrata run --engine voxel`) opens in a slice across its flat
-axis, the one plane it has; a volume or iso-surfaces of it draw nothing and say that they need
-more than one layer.
+What each control does on a voxel store:
 
-The time slider steps through the output times. **Play** plays them at a speed of 0.5, 1, 2, 5 or
-10 output times a second (the menu beside it; 1 by default), and the loop toggle (off by default)
-starts again at the first time after the last; without it playback stops at the last time, and
-**Play** there starts at the first. Both are kept in the URL. Playing loads the next times ahead
-(a second's worth, up to eight) at the level the speed allows: the finest at which a time's bricks
-arrive within a step at the rate the store has delivered so far, at most two levels coarser than
-at rest, and coarser still where the GPU's atlas (`?budget=`) has no room for the next time
-beside the time shown and the properties drawn (the flow's, the pressure lines'); the panels draw
-that level, with half the volume's samples, while playing and refine when paused. The clock steps
-only once every brick of the next time has arrived at that level (and the vessels' lumen values),
-so no frame goes blank or falls back to a coarser level; where the store cannot keep the speed
-even so, playback slows to what it delivers and says so in a note over the panels' corner (the
-rate of its last steps), and where the atlas holds the next times only in part it steps with what
-fits and says so too. It holds while the time slider is dragged and while the page is hidden, and
-goes on from there on its beat. The bricks are fetched and decoded on the CPU, which is what
-limits the speed; the GPU only draws, and the integrated one of the timing gates below plays both
-reference runs at every speed. A view whose URL names no time, and the first store opened into an
-empty viewer, open at the time the first panel's image shows the most (its largest value, from
-the ranges the store records): a dose's first time shows nothing but the vessels.
-A panel's header groups its controls: the view (the image and its `i`, the view, the axis and the
-plane), the colour (the colormap, **log**, an iso view's values) and the layers (the pressure
-lines, **flow** and **arrows**, the cutaway, the vessels); a narrow panel wraps them a group at a
-time, and the panels of a row line up their pictures. The volume's opacity is per um of path, a
-ray across the grid's mean edge at the top of the range letting 5 % through: a grid of 200 um
-looks as the same box at 1000 um, the vessels' tubes showing through.
-Each panel's legend states its colour range and scale: by default over all output times, from the
-value ranges the store records per level, linear; on a log scale where a sample of the image's
-values (its coarsest level, a brick or a few, at the first time it is shown: the first picture's
-own bricks, which every view wants first) spans more than three decades in its bulk (5th to 95th
-percentile of its positive values). The stored ranges alone do not decide it: their lows are each
-time's single least voxel (1e-44 mM somewhere in set 100), far below the bulk. A panel waits for
-its image's sample (at most 0.7 s from the store's opening) before its first picture, which so
-opens in the range it keeps. An iso view's default values are the sample's quartiles. The
-**log** box switches it: on a range from 0, from the sample's 1st percentile of its positive values
-(a log scale from 0 draws every voxel at its top).
-A pointer over a slice reads the value under it at the finest level the store has written at the
-time shown, which it names (finer than the level drawn where that is coarser); a read in flight
-gives way to the newest point the pointer rests on. A volume or iso
-panel draws the vessel trees as tubes of their radii (or as lines, or not: the panel's menu),
-coloured by the lumen concentration of its field or by tree. Below the panels a plot shows the
-time courses of `totals/` (the excreted amount at the biliary root first where the store has it),
-its range an amount in mol with an SI prefix (the engine's mM um^3 is amol: `0 to 20.3 µmol`).
+- **Variables** (the toolbar's chips): the store's images, a panel each, grouped as the chips'
+  menu groups them (the fields, the cells', the imaging, the perfusion's and the other
+  properties); the `i` beside a name opens the image's description.
+- **2D slice** and **3D view** (the slice bar): the slice of every panel along **Slice axis**,
+  at **Slice position** (um), panned by a drag and zoomed by the wheel, a z slice drawn as the
+  finite elements' picture (y downwards); or the 3D view, turned by a drag, in the **3D mode**
+  of every panel: the **cutaway** (above), the **iso** surfaces or the **volume**, cut by the
+  slice's plane where the clip is on (**Flip the clip** keeps the other side). A store opens on
+  its z slice at mid-height. The panels share the time, the slice, the camera and the orbit. A
+  store one voxel thick along z has no slice bar: it is a 2D result.
+- The **volume** is ray marched through the bricks; its opacity is per um of path, a ray across
+  the grid's mean edge at the top of the range letting 5 % through: a grid of 200 um looks as the
+  same box at 1000 um, the vessels' tubes showing through.
+- The **iso** mode draws three iso-surfaces a panel, by default at 25, 50 and 75 % of its colour
+  range, each set (or switched off) in the panel's legend. A panel builds them by marching cubes
+  on the GPU over every brick of one level (the finest of at most 160 bricks, a coarser one
+  standing in until it has arrived, one level so that the surfaces have no seams), again when
+  the time, the level or the values change.
+- The **time bar**: the slider steps through the output times written; **Play** plays them at
+  **Speed** 0.5, 1, 2, 5 or 10 output times a second (1 at first), and **Loop** starts again at
+  the first time after the last. A view whose URL names no time opens at the time the first
+  panel's image shows the most (its largest value, from the ranges the store records): a dose's
+  first time shows nothing but the vessels.
+- The **Lines** bar: the voxels' edges, the pressure lines, the flow arrows and lines, the vessel
+  trees and the tags, as above; **Vectors** shows the velocity or a substance's flux instead of
+  the bar's flow ([Open a voxel result and show vectors](#open-a-voxel-result-and-show-vectors)).
+- The **legend** of each panel: its colormap, its range (**Auto, this time**, **Auto, all times**
+  or **Fixed**; a property's **Auto** or **Fixed**) and **log**. By default the range is over all
+  output times, from the value ranges the store records per level, on a log scale where a sample
+  of the image's values (its coarsest level at the last time written) spans more than three
+  decades in its bulk (5th to 95th percentile of its positive values): the stored ranges alone do
+  not decide it, their lows being each time's single least voxel (1e-44 mM somewhere in set 100),
+  far below the bulk. A panel waits for its image's sample (at most 0.7 s from the store's
+  opening) before its first picture, which so opens in the range it keeps.
+- The **Probe**, the pinned points and their time courses, the **Totals over time** and **About
+  this run**, as above.
 
 A store says how it came about
 ([The record of a run](methods/voxel/store.md#the-record-of-a-run)). **About this run** opens its
@@ -436,8 +424,8 @@ pieces, terminals, roots and lumen), the run (when, how long, the command line, 
 processes, the device and the precision asked for and used), its runtimes (the wall time of each
 phase and field, the memory at its peak), the engine (version, commit, build), the machine (each
 GPU by its index in the run's process and the physical card's PCI bus id and UUID) and the
-settings, the study as the run loaded it (`study.resolved.json`, also downloadable); with several
-stores, a menu picks one. The `i` beside a panel's image opens the image's description
+settings, the study as the run loaded it (`study.resolved.json`, also downloadable). The `i`
+beside a panel's image opens the image's description
 ([The description of an image](methods/voxel/store.md#the-description-of-an-image)): its name,
 units and kind, what it shows, and its derivation: the method, the level it is made at, its inputs
 and its parameters with their values, units and sources, each source once, numbered, a DOI a link.
@@ -446,24 +434,21 @@ says "Not recorded" in both places; a record which could not be read says why in
 the record not of its contract's shape (a damaged store) says so alone, and a download that fails
 says why beside its link.
 
-The layers over a panel, from the panel's menu and boxes:
-
-- **Pressure lines** on a slice: the iso-lines of `pressure` (or `pressure_bile`) at twelve values
-  inside its range, drawn over the slice white over a soft dark halo (as a mesh's), of the same
-  width at any zoom.
-- **Flow**: the flow lines of the tissue's Darcy velocity (the store's `velocity_x`, `velocity_y`
-  and `velocity_z`), traced on the GPU by RK4 through the bricks both ways from 16 x 16 seeds on the
-  slice plane (the panel's axis and its plane, set in every view), until they leave the tissue;
-  coloured by the speed (log, magma from 0.4). On a slice, **arrows** show the velocity's part in
-  the plane on a grid of 28 px, their length by the speed. A store written before the velocities
-  were stored turns the flow off and says so.
-- **Cut** in a volume or iso view: what lies before the panel's plane along its axis is cut away,
-  so the inside shows; the panel's slider moves the plane.
-
-An iso view builds its surfaces by marching cubes on the GPU over every brick of one level (the
-finest of at most 160 bricks, a coarser one standing in until it has arrived, one level so that
-the surfaces have no seams), again when the time, the level or the values change; the flow is
-traced at a level of at most 64 bricks the same way.
+Playing loads the next times ahead (a second's worth, up to eight) at the level the speed allows:
+the finest at which a time's bricks arrive within a step at the rate the store has delivered so
+far, at most two levels coarser than at rest, and coarser still where the GPU's atlas
+(`?budget=`) has no room for the next time beside the time shown and the properties drawn (the
+flow's, the pressure lines'); the panels draw that level, with half the volume's samples, while
+playing and refine when paused. The clock steps only once every brick of the next time has
+arrived at that level (and the vessels' lumen values), so no frame goes blank or falls back to a
+coarser level; where the store cannot keep the speed even so, playback slows to what it delivers
+and says so in a note over the panels (the rate of its last steps), and where the atlas holds the
+next times only in part it steps with what fits and says so too. It holds while the time slider
+is dragged and while the page is hidden, and goes on from there on its beat. The bricks are
+fetched and decoded on the CPU, which is what limits the speed; the GPU only draws, and the
+integrated one of the timing gates below plays both reference runs at every speed. The flow lines
+are traced on the GPU by RK4 through the bricks both ways from their seeds, until they leave the
+tissue, at a level of at most 64 bricks.
 
 The viewer streams the pyramids as a slide viewer streams tiles: each frame asks for the bricks
 (64^3 voxels of one level and time) its panels show, the coarsest level first so that every panel
@@ -494,7 +479,7 @@ starts to move never waits behind a queue of refinements. The vessels' tubes joi
 picture a frame after it (or, where no brick shows, once nothing more is loading), their pipelines
 compiled while the stores open. A new time colours them anew without making them again: the
 pieces' colours through a table of the colormap, written to the GPU alone (118 000 tubes of set
-10 000 at 200 um, 576 000 pieces). The view state is kept in the URL.
+10 000 at 200 um, 576 000 pieces). The view is kept in the URL ([URL parameters](#url-parameters)).
 
 Its timing gates (`viewer/e2e/voxel.perf.ts`, the local `perf` project) open the one viewer's page
 on the hepatobiliary runs of set 10 at 200 um, 25 million voxels, and at 100 um, 200 million
@@ -564,7 +549,7 @@ to the workers, when a major collection of the page's heap came every few frames
 Two gates of this machine's GPU only (not CI, whose GPU is SwiftShader): playback at 2/s of set
 10 000 at 200 um (`bile-set10000-200um`, 118 000 tubes of 576 000 pieces, one volume panel:
 `vars=ged&view=3d&mode=volume`), its longest frame within 80 ms (23 to 26 ms, 25 ms at the median
-of the three runs, the old voxel page 35 to 55 ms: the tubes and the volume drawn again; 80 to 330
+of the three runs, the standalone voxel page it replaced 35 to 55 ms: the tubes and the volume drawn again; 80 to 330
 ms before the pieces' colours were written alone). The colours of each time ahead are worked out
 once its lumen values have arrived and the page is idle, so a step's frame only writes them (they
 took 6 to 12 ms of it, and 100 ms and more on a loaded CPU); and two idle iso panels of default values (`view=3d&mode=iso`) at the
@@ -575,7 +560,7 @@ three; the first trace of a page also compiles its shader, 0.6 s).
 
 ### The runs on the site
 
-The voxel viewer's page offers two runs of the bile study made on one RTX 4090 of hu-gpu, beside
+The voxel example's page offers two runs of the bile study made on one RTX 4090 of hu-gpu, beside
 the run the site's build makes on the CI runner's CPU (set 10 at 1000 um over its first 600 s,
 `scripts/examples/voxel_example_study.py`,
 on 2 threads, its timing in its **About this run**). Each is the release build of `4833f8f0`,
@@ -599,7 +584,7 @@ and 1800 s:
 | `bile-set1000-500um` | Set 1000 at 500 um, 31 output times | 1 600 000 (200 x 200 x 40) | 162 MB | 1 min 26 s | 0.7 s | 0.3 s | 1 min 22 s (11.3 ms a step) | 0.2 s | 1.5 s | 1.3 s | RTX 4090 | single | 2026-12-13 | `4833f8f0` |
 
 The wall time, the phases (`summary.json`), the GPU and the precision are those of the store's
-record ([About this run](#the-voxel-viewer)); the store is `du -sb result.zarr`. A step of the
+record ([About this run](#voxel-results)); the store is `du -sb result.zarr`. A step of the
 transport is one of both fields (7200 of 0.25 s each). At 400 um no selection worth showing fits:
 the shipped selection writes 1.24 GB there (set 10, 206 s), of which the properties (the pressures
 and the velocities, written once) take 95 MB alone, and the four images 5.7 MB an output time from
@@ -609,7 +594,7 @@ publishes (455 MB without them, the job docs of `3f314650`).
 
 Each store is the asset of a prerelease of voxstrata, `example-voxel-<name>-<short sha>`, a tar of
 its `result.zarr` packed as `scripts/examples/vessels_ged.sh` packs its own (the same bytes for the
-same store), whose URL and sha256 the step "Fetch the voxel viewer's runs" of
+same store), whose URL and sha256 the step "Fetch the voxel example's runs" of
 `.github/workflows/docs.yml` pins; `scripts/viewer/bundle.sh` puts each beside the page as
 `<name>/result.zarr`. A new run is a new release, a new pin there, a link in the page's header
 (`docs/viewer/voxel/index.html`, which `viewer/e2e/site.spec.ts` opens one by one) and a row of
@@ -624,7 +609,7 @@ description of every image and the velocities. Each is the bile study
 card. They live on the workstation in `/datam2/workspaces/slidesim-reference/<name>/`, each with
 its `result.zarr`, `summary.json` and `run.log` (the run's progress and `/usr/bin/time -v`). They
 are too large for the repository and the site. The wall time, the GPU and the precision are those
-of the store's record ([About this run](#the-voxel-viewer)); the size is that of the store's files.
+of the store's record ([About this run](#voxel-results)); the size is that of the store's files.
 
 Three were made on 2026-12-09 from main at `b3d0c88c` on hu-gpu (`--device cuda --threads 32`),
 `bile-200um` again on 2026-12-12 at `308f3c98`, after the rename to voxstrata:
@@ -633,7 +618,7 @@ Three were made on 2026-12-09 from main at `b3d0c88c` on hu-gpu (`--device cuda 
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ------- | ----------- | -------- | --------- |
 | `bile-200um`  | Set 10 with trees and the bile phase (the bile study at 200 um): `ged`, `ged_bile`, the cells and the MRI over 1800 s, 181 output times, every image from level 1 at each time and from level 0 at 0, 600, 1200 and 1800 s | 25 000 000 (500 x 500 x 100)  | 9.6 GB  | 6 min 12 s  | RTX 4090 | single    |
 | `trees-200um` | The same without the bile phase: no `bile`, no `ged_bile`, the cell model `gdeobdtpa_liver.xml` (that of `vessels_10_ged_trees_cells.study.json`)                                                                       | 25 000 000 (500 x 500 x 100)  | 7.3 GB  | 2 min 56 s  | RTX 4090 | single    |
-| `docs-1000um` | The example of the site's voxel viewer as `.github/workflows/docs.yml` makes it: the bile study at 1000 um over its first 600 s, 61 output times, the MRI and the images at level 1 (CI runs it on the CPU)                 | 200 000 (100 x 100 x 20)      | 35 MB   | 12.3 s      | RTX 4090 | single    |
+| `docs-1000um` | The site's own run of the voxel example as `.github/workflows/docs.yml` makes it: the bile study at 1000 um over its first 600 s, 61 output times, the MRI and the images at level 1 (CI runs it on the CPU)                 | 200 000 (100 x 100 x 20)      | 35 MB   | 12.3 s      | RTX 4090 | single    |
 
 Four were made on 2026-12-09 and 10 from main at `b3f2aef8` on hu-hpc, the cluster of
 [On a Slurm cluster](slurm.md) (`scripts/slurm/submit.sh run` with 16 CPUs, `--threads 16`): the
@@ -664,9 +649,8 @@ To open one, serve the directory and the viewer's page, in `viewer/`:
 )
 ```
 
-and open `http://localhost:5173/voxel.html?store=http://127.0.0.1:8010/bile-200um/result.zarr`
-(or another run's name; several stores comma separated). **Open folder** opens a
-store's `result.zarr` without a server.
+and open `http://localhost:5173/index.html?result=http://127.0.0.1:8010/bile-200um/result.zarr&view=3d&mode=volume`
+(or another run's name). **Open folder** opens a store's `result.zarr` without a server.
 
 ## What it shows
 
@@ -706,10 +690,10 @@ store's `result.zarr` without a server.
   log (its note says `linear: the range is too narrow for log`, in the FEM and the voxel views
   alike). A range with no value above 0 stays linear, and says so. The default iso levels lie at 25,
   50 and 75 % of the decades. A voxel store's image opens in log where a sample of its values
-  spans more than three decades in its bulk (as [the voxel viewer](#the-voxel-viewer) decides
-  it), and a log range from 0 there starts at the bulk's low end (the sample's 1st percentile
-  above 0, at most six decades below the high end) in every range mode, else three decades below
-  the high end (`log over 3 decades`). The sample is the image's coarsest level at the last time
+  spans more than three decades in its bulk (as [Voxel results](#voxel-results) says), and a
+  log range from 0 there starts at the bulk's low end (the sample's 1st percentile above 0, at
+  most six decades below the high end) in every range mode, else three decades below the high end
+  (`log over 3 decades`). The sample is the image's coarsest level at the last time
   written, so the same whatever time the session opened at; a store being written takes it again
   at its newest time.
 - **The session**: looping, the edges (a mesh's and a voxel store's apart) and each variable's
@@ -1099,7 +1083,7 @@ tetrahedra is resampled and drawn in about 65 ms (the gate is 500 ms). These are
 
 ## URL parameters
 
-The viewer's pages (`viewer/app/`, `viewer/app3d/` and `viewer/vessels/`) take:
+The viewer's pages (`viewer/app/`, `viewer/app3d/`, `viewer/vessels/` and `viewer/voxel/`) take:
 
 - `?open=1` opens the [URL and folder picker](viewer/app/index.html?open=1) on an
   example page. A `?result=` URL takes precedence.
@@ -1109,7 +1093,7 @@ The viewer's pages (`viewer/app/`, `viewer/app3d/` and `viewer/vessels/`) take:
   another origin needs a server which allows it (CORS), as `scripts/serve.ts` does (see [A real
   slide, locally](#a-real-slide-locally)). The viewer tells the kind of store by its root
   `zarr.json`: a `result/4` store and a `result/5` store of the voxel engine open here (the latter
-  as [The voxel viewer](#the-voxel-viewer) says), and any other version is refused naming it. A
+  as [Voxel results](#voxel-results) says), and any other version is refused naming it. A
   store written before the rename is refused with `written by slidesim: rerun it with voxstrata`. <!-- voxstrata-rename: keep -->
   Without a store, the viewer's form opens one by its URL or, in Chrome and Edge, from a local
   folder (**Open folder**).
@@ -1393,8 +1377,8 @@ scripts/viewer/bundle.sh target/viewer vessels /tmp/vessels/result.zarr
 # open http://localhost:8000/vessels/
 ```
 
-The voxel viewer's page with the runs of its releases ([The runs on the site](#the-runs-on-the-site),
-pinned in the workflow's step "Fetch the voxel viewer's runs"), the first of them also as the
+The voxel example's page with the runs of its releases ([The runs on the site](#the-runs-on-the-site),
+pinned in the workflow's step "Fetch the voxel example's runs"), the first of them also as the
 page's own example (the site's build makes that one); its shards are read by ranges, which
 `viewer/scripts/serve.ts` answers and `python3 -m http.server` does not:
 

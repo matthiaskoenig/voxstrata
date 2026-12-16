@@ -3,13 +3,13 @@
 # (site/viewer), which a static server serves:
 #
 # - the page of docs/viewer/<page> (index.html; `app`, the viewer's page, `app3d`, the page of
-#   the 3D example, `vessels`, that of the vessel tree example, or `voxel`, the voxel viewer's
-#   page on a result/5 store) in <page>/, the viewer on
-#   `example/result.zarr` by default;
+#   the 3D example, `vessels`, that of the vessel tree example, or `voxel`, that of the voxel
+#   example, on result/5 stores of the voxel engine) in <page>/, the viewer on
+#   `example/result.zarr` by default (the page voxel on its first run);
 # - the viewer, built here (`npm run build --prefix viewer`), in <page>/viewer/;
 # - the store, copied to <page>/example/result.zarr;
 # - for the page voxel, any further stores given as <name>=<result.zarr>, each copied to
-#   <page>/<name>/result.zarr (the runs its page offers, `?store=<name>/result.zarr`);
+#   <page>/<name>/result.zarr (the runs its page offers, `?result=<name>/result.zarr`);
 # - the colour scheme and styles every page loads from the folder above it, docs/viewer/page.js
 #   and docs/viewer/page.css, as the site's build puts them there;
 # - the viewer's icons (favicons, touch icon, web manifest), docs/assets/brand/voxstrata-viewer, in

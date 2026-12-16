@@ -12,7 +12,9 @@
 // of the vessel tree example (docs/viewer/vessels) opens its store in the 3D view on SI at 300 s,
 // cut across z through the terminal beads: the store of the release which
 // VOXSTRATA_VIEWER_SITE_VESSELS_STORE names (its result.zarr), else a 3D fixture of its times and
-// walls.
+// walls. The page of the voxel example (docs/viewer/voxel) is the one viewer on result/5 stores:
+// it opens its first run in the 3D view's volume, each run from its link with its record, and a
+// store of another origin by `?result=`.
 // The site is served under /voxstrata/, as GitHub Pages serves a project site.
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -43,18 +45,19 @@ const SITE3D_STORE_ENV = 'VOXSTRATA_VIEWER_SITE3D_STORE'
  * result.zarr of the release asset the docs workflow downloads), else a 3D fixture standing in for
  * it, with its times and its walls. */
 const VESSELS_STORE_ENV = 'VOXSTRATA_VIEWER_SITE_VESSELS_STORE'
-/** The store of the voxel viewer's page (a result/5 store), as the docs workflow bundles it. */
+/** The store of the voxel example's page (a result/5 store), as the docs workflow bundles it. */
 const VOXEL_STORE_ENV = 'VOXSTRATA_VIEWER_SITE_VOXEL_STORE'
-/** A directory of the runs the voxel viewer's page offers, `<name>/result.zarr` each (the stores
- * of the releases the docs workflow downloads), else the page's store standing in for each. */
+/** A directory of the runs the voxel example's page offers, `<name>/result.zarr` each (the
+ * stores of the releases the docs workflow downloads), else the page's store standing in for each. */
 const VOXEL_RUNS_ENV = 'VOXSTRATA_VIEWER_SITE_VOXEL_RUNS'
-/** The runs of the releases the voxel viewer's page offers: the names of its links
- * `?store=<name>/result.zarr` but its own example's (`example`, the run of the docs workflow). */
+/** The runs of the releases the voxel example's page offers: the names of its links
+ * `?result=<name>/result.zarr&...` but its own example's (`example`, the run of the docs
+ * workflow). */
 const VOXEL_RUNS = [
   ...new Set(
     [
       ...readFileSync(join(REPO, 'docs/viewer/voxel/index.html'), 'utf8').matchAll(
-        /href="\?store=([a-z0-9-]+)\/result\.zarr"/g,
+        /href="\?result=([a-z0-9-]+)\/result\.zarr[&"]/g,
       ),
     ].flatMap((m) => (m[1] && m[1] !== 'example' ? [m[1]] : [])),
   ),
@@ -574,7 +577,13 @@ test('the vessel example opens in the 3D view', async ({ page }) => {
   expect(new URL(page.url()).search).toBe(real ? '' : '?vars=S')
 })
 
-test('the voxel viewer opens its first run', async ({ page }) => {
+/** The view the voxel example's links open their runs in, as its own store opens. */
+const VOXEL_VIEW = '&view=3d&mode=volume'
+
+/** The link of the voxel example's page to the run `name`. */
+const runLink = (name: string): string => `?result=${name}/result.zarr${VOXEL_VIEW}`
+
+test('the voxel example opens in the one viewer', async ({ page }) => {
   test.setTimeout(120_000)
   await page.setViewportSize({ width: 1280, height: 800 })
   // on GitHub Pages: a shard's index is read by a suffix range, not by a HEAD's gzipped length
@@ -582,9 +591,11 @@ test('the voxel viewer opens its first run', async ({ page }) => {
   await shown(page)
   const runs = page.getByRole('navigation', { name: 'Runs' }).getByRole('link')
   await expect(runs.first()).toHaveAttribute('aria-current', 'page')
+  // the page's own view, out of the URL
+  expect(new URL(page.url()).search).toBe('')
 })
 
-test('the voxel viewer opens each of its runs from its link, with its record', async ({ page }) => {
+test('the voxel page opens each of its runs from its link, with its record', async ({ page }) => {
   test.setTimeout(60_000 + 120_000 * (VOXEL_RUNS.length + 1))
   await page.setViewportSize({ width: 1280, height: 800 })
   expect(VOXEL_RUNS.length).toBeGreaterThan(0)
@@ -592,20 +603,17 @@ test('the voxel viewer opens each of its runs from its link, with its record', a
   for (const name of [...VOXEL_RUNS, 'example']) {
     await page.goto(`${pages.url}voxstrata/viewer/voxel/`)
     const nav = page.getByRole('navigation', { name: 'Runs' })
-    await nav.locator(`a[href="?store=${name}/result.zarr"]`).click()
+    await nav.locator(`a[href="${runLink(name)}"]`).click()
     await expect
-      .poll(() => new URL(page.url()).searchParams.get('store'))
+      .poll(() => new URL(page.url()).searchParams.get('result'))
       .toBe(`${name}/result.zarr`)
     await shown(page)
-    await expect(nav.locator('a[aria-current="page"]')).toHaveAttribute(
-      'href',
-      `?store=${name}/result.zarr`,
-    )
+    await expect(nav.locator('a[aria-current="page"]')).toHaveAttribute('href', runLink(name))
     // the table below names it
-    await expect(page.locator(`main.runs a[href="?store=${name}/result.zarr"]`)).not.toHaveCount(0)
+    await expect(page.locator(`main.runs a[href="${runLink(name)}"]`)).not.toHaveCount(0)
     // the record of the run: its wall time, its phases and its batches' runtimes (each of the bile
     // study: its two fields, of two phases, are two batches)
-    const viewer = page.locator('voxstrata-voxel-viewer')
+    const viewer = page.locator('voxstrata-viewer')
     await viewer.getByRole('button', { name: 'About this run' }).click()
     const about = viewer.getByRole('dialog', { name: 'About this run' })
     await expect(about.locator('[data-section="Run"] dt:text-is("Wall time") + dd')).toHaveText(
@@ -616,34 +624,38 @@ test('the voxel viewer opens each of its runs from its link, with its record', a
   }
 })
 
-test('the voxel viewer opens a store of another origin', async ({ page }) => {
+test('the voxel page opens a store of another origin', async ({ page }) => {
   // the page from one server, the store from another (a local viewer and `scripts/serve.ts`, or a
   // host of the stores): the shard's index by an explicit range, which needs no CORS preflight
   test.setTimeout(120_000)
   await page.setViewportSize({ width: 1280, height: 800 })
   const store = `${server.url}voxstrata/viewer/voxel/example/result.zarr`
-  await page.goto(`${pages.url}voxstrata/viewer/voxel/?store=${encodeURIComponent(store)}`)
+  await page.goto(
+    `${pages.url}voxstrata/viewer/voxel/?result=${encodeURIComponent(store)}${VOXEL_VIEW}`,
+  )
   await shown(page)
 })
 
-/** The voxel page's title and its example drawn, every brick arrived. */
+/**
+ * The voxel page's title and its link to the docs, and its store in the one viewer (no other
+ * element on the page) drawn in the 3D view's volume of ged, every brick arrived.
+ */
 async function shown(page: Page): Promise<void> {
-  await expect(page).toHaveTitle('Voxel viewer - Viewer - voxstrata')
-  await expect(page.getByRole('link', { name: 'about the voxel viewer' })).toHaveAttribute(
+  await expect(page).toHaveTitle('Voxel example - Viewer - voxstrata')
+  await expect(page.getByRole('link', { name: 'about voxel results' })).toHaveAttribute(
     'href',
-    '../#the-voxel-viewer',
+    '../#voxel-results',
   )
-  await page.waitForFunction(() => window.voxelViewer?.ready === true, null, { timeout: 60_000 })
-  await page.waitForFunction(
-    () => {
-      const s = window.voxelViewer?.stats()
-      return s?.loading === 0 && s.resident > 0 && s.frames > 0
-    },
-    null,
-    { timeout: 60_000 },
-  )
-  const stats = await page.evaluate(() => window.voxelViewer?.stats())
+  await expect(page.locator('voxstrata-viewer')).toHaveCount(1)
+  await expect(page.locator('voxstrata-voxel-viewer')).toHaveCount(0)
+  const viewer = page.locator('voxstrata-viewer .viewer')
+  await expect(viewer).toHaveAttribute('data-state', 'ready', { timeout: 60_000 })
+  await expect(viewer).toHaveAttribute('data-drawn', /^field:ged@\d+$/, { timeout: 60_000 })
+  await expect(viewer).toHaveAttribute('data-busy', 'false', { timeout: 60_000 })
+  await expect(page.getByRole('radio', { name: '3D view' })).toBeChecked()
+  await expect(page.getByLabel('3D mode')).toHaveValue('volume')
+  const stats = await page.evaluate(() => window.voxelEngine?.stats())
+  expect(stats?.resident).toBeGreaterThan(0)
   expect(stats?.failed).toBe(0)
-  const state = await page.evaluate(() => window.voxelViewer?.state())
-  expect(state?.panels[0]?.view).toBe('volume')
+  expect(stats?.frames).toBeGreaterThan(0)
 }
