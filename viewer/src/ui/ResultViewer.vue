@@ -602,6 +602,11 @@ const opacity = ref(1)
  * session keeps what the panels were last set to together, for the store which opens next.
  */
 const edgesOf = (key: string) => settings.edges.of(key) === '1'
+/** No tree at all, one array for every panel which draws none: a new one would draw again. */
+const NO_TREES: readonly string[] = []
+/** The vessel trees the panel of `key` draws: none where its vessels are off. */
+const treesOf = (key: string): readonly string[] =>
+  settings.vstyle.of(key) === 'off' ? NO_TREES : vessels.shown.value
 /** The user set the edges of the panel of `key` (every panel without one, kept in the session). */
 function chooseEdges(on: boolean, key?: string): void {
   if (key === undefined) {
@@ -2024,7 +2029,7 @@ const tagLegend = computed(() => {
               :log="p.log"
               :opacity="opacity"
               :edges="edgesOf(p.key)"
-              :tags="[...settings.tags.of(p.key)]"
+              :tags="settings.tags.of(p.key)"
               :pins="points"
               :highlight="highlight"
               :cursor="probe3d?.panel === p.key ? undefined : probe3d?.um"
@@ -2040,7 +2045,7 @@ const tagLegend = computed(() => {
               :arrows="arrowsOn(p.key)"
               :arrow-opacity="aop"
               :vessels="meshSource?.vessels"
-              :trees="settings.vstyle.of(p.key) === 'off' ? [] : vessels.shown.value"
+              :trees="treesOf(p.key)"
               :vessel-opacity="vessels.opacity.value"
               :whole-trees="vessels.whole.value"
               @arrows="
@@ -2071,7 +2076,7 @@ const tagLegend = computed(() => {
               :log="p.log"
               :opacity="opacity"
               :edges="edgesOf(p.key)"
-              :tags="[...settings.tags.of(p.key)]"
+              :tags="settings.tags.of(p.key)"
               :pins="points"
               :highlight="highlight"
               :cursor="hoverPanel === p.key ? undefined : hover"
