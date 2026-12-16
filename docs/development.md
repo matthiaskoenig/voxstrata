@@ -674,16 +674,18 @@ takes about as long as its longest chain, some 15 min with `main`'s caches. The 
 what needs no build of the workspace: the format, the width of the comments, the rename check, the
 check of the CPUs of the tests, actionlint, Ruff, the tests of the Python scripts, the check of the
 third-party notice of `@voxstrata/wasm` (cargo-about at its pinned version) and the generated cell
-models. The job `check` builds the workspace on Ubuntu 24.04 with Open MPI and on Ubuntu 22.04
-with MPICH, against the `native-check` dependencies, which it caches (the key covers
+models. The jobs `openmpi` and `mpich` (the reusable workflow `.github/workflows/rust.yml`, so
+that the tests of each start as soon as its own build is done) run its jobs `check` and `test`:
+`check` builds the workspace on Ubuntu 24.04 with Open MPI and on Ubuntu 22.04 with MPICH, against the `native-check` dependencies, which it caches (the key covers
 `deps/versions.env` but for the revision of sbmlsim-core, the build scripts and the patches; saved
 right after their build), with the Cargo registry and the dependencies' build artifacts in the
 target directory (rust-cache, keyed by the native dependencies): the process hygiene of the
 scripts, Clippy, the tests built once into an archive of nextest (`cargo nextest archive`, the
 artifact `nextest-<mpi>`), the doctests and the API docs. The job `test` runs the fast tests (the
 profile `ci`, [above](#tests)) from that archive on several runners at once, without cargo (the
-archive extracted into the checkout, where the job `check` built it): on Open MPI the whole
-profile, the slowest tests each on a runner of their own (their filters `SLOW_*` in the job) and
+archive extracted into the checkout, where the job `check` built it, and `target/tmp` made, the
+`CARGO_TARGET_TMPDIR` the archive does not hold): on Open MPI the whole profile, the slowest tests
+each on a runner of their own (their filters `SLOW_*` in the job) and
 the rest in eight parts by the hash of their names (`--partition hash:k/8`); on MPICH, in two
 parts, all but the tests of the voxel engine's crates, which use no MPI
 (`scripts/tests/voxel_deps.sh` holds `crates/voxel` free of it). The full suite, the heavy quality
@@ -734,8 +736,8 @@ reports) into `viewer/app3d/`.
 
 Before a pull request is merged, check on its CI run that `fixture_mesh_is_stable`
 (`crates/mesher/tests/mesher.rs`) and its 3D twin `straight_lobule_is_a_prism`
-(`crates/mesher/tests/volume.rs`, its tests `mmg` and `stuffing`) passed on both legs of the job
-`test`: they compare the hash of the mesher's mesh of a fixture with the stored `FIXTURE_HASH`
+(`crates/mesher/tests/volume.rs`, its tests `mmg` and `stuffing`) passed on both legs (the jobs
+`openmpi` and `mpich`): they compare the hash of the mesher's mesh of a fixture with the stored `FIXTURE_HASH`
 (triangles, our own refinement and improvement), `FIXTURE_HASH_3D` (tetrahedra, Mmg's mmg3d and
 mmg3dls) and `FIXTURE_HASH_3D_STUFFING` (tetrahedra, our isosurface stuffing, plain Rust like the
 2D mesher, so the same on every target). The 2D hash depends

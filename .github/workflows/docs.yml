@@ -87,7 +87,7 @@ jobs:
   example:
     # The viewer's pages (docs/viewer/app, docs/viewer/app3d and docs/viewer/vessels) with their
     # examples: the native voxstrata, built against the native dependencies of the Open MPI leg of
-    # the job check of ci.yml from the same cache (built here on a miss), runs
+    # the job check of rust.yml from the same cache (built here on a miss), runs
     # testdata/studies/lobules/viewer_example.study.json (the default lobule, 30 min, an output
     # every minute) and testdata/studies/lobules3d/viewer_example.study.json (a 3D lobule of
     # 130,505 tetrahedra, 30 min, an output every 2 min) and the voxel engine's bile study at
@@ -128,7 +128,7 @@ jobs:
           rm "$archive"
           echo "WASI_SDK_PATH=$WASI_SDK_PATH" >> "$GITHUB_ENV"
       - name: Native dependencies cache key
-        # As the job check of ci.yml computes it on this image.
+        # As the job check of rust.yml computes it on this image.
         id: deps-key
         run: |
           . /etc/os-release
@@ -146,7 +146,7 @@ jobs:
         if: steps.deps-cache.outputs.cache-hit != 'true'
         run: scripts/deps/build-native.sh ${{ env.DEPS_MODE }}
       - name: Save native dependencies
-        # As the job check of ci.yml does, which may have saved them under the same key meanwhile.
+        # As the job check of rust.yml does, which may have saved them under the same key meanwhile.
         if: steps.deps-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:

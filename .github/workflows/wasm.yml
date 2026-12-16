@@ -3,8 +3,9 @@ name: wasm
 # The browser build (scripts/wasm/build.sh): voxstrata.wasm against the wasi builds of PETSc,
 # libCEED and Mmg, the batched kernel of sbmlsim-core, and the wasmtime host whose tests compare
 # it with the native build (on the native dependencies of the Open MPI leg of the job check of
-# ci.yml, from the same cache, built here on a miss), the JavaScript glue of wasm/js in Node, and
-# the live pages in Chromium. Called by the job wasm of ci.yml, beside its job check. A workflow
+# rust.yml, from the same cache, built here on a miss), the JavaScript glue of wasm/js in Node,
+# and the live pages in Chromium. Called by the job wasm of ci.yml, beside the builds of the
+# workspace (rust.yml). A workflow
 # of its own so that the key of its target directories hashes this file, not ci.yml: a change of
 # the other jobs of ci.yml keeps the cached build.
 on:
@@ -57,8 +58,8 @@ jobs:
           rm "$archive"
           echo "WASI_SDK_PATH=$WASI_SDK_PATH" >> "$GITHUB_ENV"
       - name: Dependencies cache keys
-        # The native key as the job check of ci.yml computes it on this image; the wasi key of the
-        # pinned versions, the build scripts and the patches; sbmlsim-core's of its revision.
+        # The native key as the job check of rust.yml computes it on this image; the wasi key of
+        # the pinned versions, the build scripts and the patches; sbmlsim-core's of its revision.
         # packages.yml derives the same four keys again (a copy of this step; release.yml only
         # calls packages.yml): the job contract restores this job's target directory under the
         # target key when main has not saved its own yet (the key contract of packages.yml). A
@@ -112,7 +113,7 @@ jobs:
           path: deps/install/sbmlsim-js
           key: ${{ steps.deps-key.outputs.sbmlsim-js }}
       - name: Cache the Cargo registry
-        # Saved by main only, as in the job check of ci.yml.
+        # Saved by main only, as in the job check of rust.yml.
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ steps.deps-key.outputs.native }}

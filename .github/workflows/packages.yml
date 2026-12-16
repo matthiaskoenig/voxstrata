@@ -75,8 +75,8 @@ jobs:
           rm "$archive"
           echo "WASI_SDK_PATH=$WASI_SDK_PATH" >> "$GITHUB_ENV"
       - name: Dependencies cache keys
-        # As the step "Dependencies cache keys" of wasm.yml computes them on this
-        # image, a copy of it: the native key of the job check's Open MPI leg, the wasi key,
+        # As the step "Dependencies cache keys" of wasm.yml computes them on this image, a copy
+        # of it: the native key of the Open MPI leg of the job check of rust.yml, the wasi key,
         # sbmlsim-core's, and the key of the whole target directory the job wasm saves on main.
         # A change there goes here too. The key of this job's own target directory, which main
         # saves (below), is the wasm key's with packages.yml and the packing scripts in its hash
@@ -107,7 +107,7 @@ jobs:
         if: steps.native-cache.outputs.cache-hit != 'true'
         run: scripts/deps/build-native.sh ${{ env.DEPS_MODE }}
       - name: Save native dependencies
-        # As the job check of ci.yml does, which may have saved them under the same key meanwhile.
+        # As the job check of rust.yml does, which may have saved them under the same key meanwhile.
         if: steps.native-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:

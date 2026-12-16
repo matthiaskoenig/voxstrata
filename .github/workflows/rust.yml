@@ -1,0 +1,221 @@
+name: rust
+
+# The workspace on one MPI implementation, called by ci.yml once for each (its jobs openmpi and
+# mpich), so that the tests of one start as soon as its own build is done: the job check builds
+# it (Clippy, the tests into a nextest archive, the doctests and the API docs), the job test runs
+# the archive in parts on several runners at once.
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: the runner's image, on which the cached native dependencies are built
+        type: string
+        required: true
+      mpi:
+        description: openmpi or mpich
+        type: string
+        required: true
+      mpi-packages:
+        description: the image's packages of that MPI
+        type: string
+        required: true
+      parts:
+        description: the parts of the job test, a JSON list (see its step Test)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  # As the env of ci.yml (the keys of rust-cache hash the CARGO_* environment).
+  DEPS_MODE: check
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  check:
+    # The build of the workspace: Clippy, the tests built once into a nextest archive (the
+    # artifact nextest-<mpi>, which the job test runs), the doctests and the API docs.
+    name: check
+    # A fixed image: the cached dependencies are built against its compilers and MPI.
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install system packages
+        # cmake builds Mmg, whose CMake project also needs the C++ compiler of the image.
+        run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y ${{ inputs.mpi-packages }} pkg-config python3 cmake
+      - name: Install Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-nextest
+      - name: Install wasi-sdk
+        # bindgen uses wasi-sdk's libclang for every target (petsc-sys/build.rs).
+        run: |
+          . deps/versions.env
+          WASI_SDK_PATH="$RUNNER_TEMP/wasi-sdk"
+          archive="$RUNNER_TEMP/wasi-sdk.tar.gz"
+          curl -fsSL -o "$archive" "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-${WASI_SDK_VERSION%%.*}/wasi-sdk-${WASI_SDK_VERSION}-x86_64-linux.tar.gz"
+          echo "$WASI_SDK_SHA256  $archive" | sha256sum --check --strict
+          mkdir -p "$WASI_SDK_PATH"
+          tar xzf "$archive" --strip-components=1 -C "$WASI_SDK_PATH"
+          rm "$archive"
+          echo "WASI_SDK_PATH=$WASI_SDK_PATH" >> "$GITHUB_ENV"
+      - name: Native dependencies cache key
+        # The runner's OS release and MPI, the pinned versions (but sbmlsim-core's, which only
+        # the job wasm uses), the build scripts (PETSc's configure) and the patches of the
+        # dependencies. The job test computes it again, a copy of this step.
+        id: deps-key
+        run: |
+          . /etc/os-release
+          mpi="$(dpkg-query --showformat='${Package}-${Version}+' --show ${{ inputs.mpi-packages }})"
+          versions="$(grep -v '^SBMLSIM_CORE_' deps/versions.env | sha256sum | cut -c1-16)"
+          echo "key=deps-${{ env.DEPS_MODE }}-$ID-$VERSION_ID-$(uname -m)-${mpi%+}-$versions-${{ hashFiles('scripts/deps/*.sh', 'scripts/deps/patches/*.patch') }}" >> "$GITHUB_OUTPUT"
+      - name: Restore native dependencies
+        id: deps-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: deps/install
+          key: ${{ steps.deps-key.outputs.key }}
+      - name: Build native dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: scripts/deps/build-native.sh ${{ env.DEPS_MODE }}
+      - name: Save native dependencies
+        # At once, not at the end of the job: a later failing step keeps the build. The job wasm
+        # (wasm.yml) may have saved them under the same key meanwhile, which only warns.
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: deps/install
+          key: ${{ steps.deps-key.outputs.key }}
+      - name: Cache the Cargo registry and target directory
+        # The dependencies' build artifacts (not the workspace's crates), keyed by the native
+        # dependencies they are built against (and by rust-cache by the toolchain, the Cargo
+        # manifests and locks, and the CARGO_* and RUST* environment). Saved by main only, when
+        # the key is new: pull requests restore main's entries, and write none of their own into
+        # the 10 GB of the repository's caches.
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ steps.deps-key.outputs.key }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Process hygiene of the scripts
+        # No process a script starts outlives it (scripts/lib/proc.sh); needs setpriv and setsid.
+        run: bash scripts/tests/proc_kill.sh
+      - name: Clippy
+        run: |
+          . deps/install/native-check/env.sh
+          cargo clippy --workspace --all-targets -- -D warnings
+      - name: Dependencies of the voxel engine
+        # crates/voxel is free of the finite element stack (scripts/tests/voxel_deps.sh); the
+        # job test leaves its tests out on MPICH for it.
+        run: |
+          . deps/install/native-check/env.sh
+          bash scripts/tests/voxel_deps.sh
+      - name: Build the tests
+        # Every test binary of the workspace and the binaries its tests run, in an archive of
+        # nextest, which the job test extracts into this same path of its own checkout (the
+        # tests hold their paths: CARGO_MANIFEST_DIR, CARGO_BIN_EXE_*, CARGO_TARGET_TMPDIR).
+        # --zstd-long: the test binaries share most of their code (the dependencies each links),
+        # which the long window finds across binaries; the plain archive was 2.7 GB, and each of
+        # the runners of the job test downloads it.
+        run: |
+          . deps/install/native-check/env.sh
+          cargo nextest archive --workspace --locked --zstd-long --archive-file "$RUNNER_TEMP/nextest.tar.zst"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: nextest-${{ inputs.mpi }}
+          path: ${{ runner.temp }}/nextest.tar.zst
+          if-no-files-found: error
+          # zstd already
+          compression-level: 0
+          retention-days: 1
+      - name: Doctests
+        # nextest does not run doctests; among them the compile_fail tests of the bindings.
+        run: |
+          . deps/install/native-check/env.sh
+          cargo test --doc --workspace
+      - name: API docs
+        # Without warnings: a broken or private intra-doc link fails.
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          . deps/install/native-check/env.sh
+          cargo doc --no-deps --workspace
+
+  test:
+    # The profile ci of .config/nextest.toml on the archive of the job check, on several runners at
+    # once: on Open MPI the whole of it, each of the slowest tests (measured on this leg) on a
+    # runner of its own and the rest in eight parts by the hash of their names
+    # (`--partition hash:k/8`); on MPICH all but the tests of the voxel engine's crates, which
+    # use no MPI (scripts/tests/voxel_deps.sh holds them free of it) and so test nothing there
+    # that Open MPI does not, in two parts. A test which runs on several CPUs runs alone, as in
+    # one run of the profile (the 4 CPUs of a runner).
+    name: test (${{ matrix.part }})
+    needs: check
+    runs-on: ${{ inputs.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.parts) }}
+    env:
+      # The slowest tests of the profile ci, each part on a runner of its own: the time error
+      # and the front's order of the default step (294 s and 270 s alone on a runner), the
+      # batched CPU sweep on 1, 8 and 32 threads and the batches against their pins (119 s and
+      # 116 s). A part whose filter matches no test fails (a test renamed or left out of the
+      # profile: update its filter here); the other parts leave all of them out.
+      SLOW_1: binary_id(voxel::accuracy) & test(=the_front_error_halves_with_the_step)
+      SLOW_2: binary_id(voxel::accuracy) & test(=the_default_step_keeps_its_time_error_and_its_pinned_amounts_at_1000_um)
+      SLOW_3: >-
+        (binary_id(voxel::transport) & test(=the_batched_cpu_sweep_gives_the_same_bits_on_1_8_and_32_threads))
+        | (binary_id(voxel::batch_pins) & test(=batches_of_any_width_on_one_mode_equal_their_pins_on_the_cpu))
+      # The crates without MPI, left out on MPICH.
+      NO_MPI: package(voxel) | package(voxel-core) | package(contracts) | package(lobules)
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install system packages
+        run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y ${{ inputs.mpi-packages }}
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-nextest
+      - name: Native dependencies cache key
+        # As the job check computes it (a copy of its step).
+        id: deps-key
+        run: |
+          . /etc/os-release
+          mpi="$(dpkg-query --showformat='${Package}-${Version}+' --show ${{ inputs.mpi-packages }})"
+          versions="$(grep -v '^SBMLSIM_CORE_' deps/versions.env | sha256sum | cut -c1-16)"
+          echo "key=deps-${{ env.DEPS_MODE }}-$ID-$VERSION_ID-$(uname -m)-${mpi%+}-$versions-${{ hashFiles('scripts/deps/*.sh', 'scripts/deps/patches/*.patch') }}" >> "$GITHUB_OUTPUT"
+      - name: Restore native dependencies
+        # The job check has restored or saved them under this key.
+        uses: actions/cache/restore@v5
+        with:
+          path: deps/install
+          key: ${{ steps.deps-key.outputs.key }}
+          fail-on-cache-miss: true
+      - uses: actions/download-artifact@v7
+        with:
+          name: nextest-${{ inputs.mpi }}
+          path: ${{ runner.temp }}
+      - name: Test
+        # The archive's target directory extracted into the checkout's (where the job check built
+        # it), run without cargo; nextest reads the profile ci and the [env] of .cargo/config.toml
+        # from the checkout.
+        env:
+          MPI: ${{ inputs.mpi }}
+          PART: ${{ matrix.part }}
+        run: |
+          . deps/install/native-check/env.sh
+          # CARGO_TARGET_TMPDIR, which cargo makes when it builds the tests and the archive does
+          # not hold (an empty directory): tests write into it as it is (petsc's viewer tests).
+          mkdir -p target/tmp
+          slow="($SLOW_1) | ($SLOW_2) | ($SLOW_3)"
+          case "$MPI/$PART" in
+            openmpi/slow-1) args=(-E "$SLOW_1" --no-tests=fail) ;;
+            openmpi/slow-2) args=(-E "$SLOW_2" --no-tests=fail) ;;
+            openmpi/slow-3) args=(-E "$SLOW_3" --no-tests=fail) ;;
+            openmpi/*) args=(-E "not ($slow)" --partition "hash:$PART" --no-tests=pass) ;;
+            mpich/*) args=(-E "not ($NO_MPI)" --partition "hash:$PART" --no-tests=pass) ;;
+            *) echo "no tests for the part $PART on $MPI" >&2; exit 2 ;;
+          esac
+          cargo-nextest nextest run --profile ci --archive-file "$RUNNER_TEMP/nextest.tar.zst" \
+            --workspace-remap . --extract-to . --extract-overwrite "${args[@]}"
