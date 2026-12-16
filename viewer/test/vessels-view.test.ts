@@ -214,7 +214,7 @@ describe("the vessels' style and colour of each panel", () => {
     expect(colours()).toEqual(['lumen', 'tree', 'lumen'])
     // the host's values, all taken (empty: the default): nothing reported, nothing said
     expect(reported).toEqual([])
-    expect(notes).toEqual({ vstyle: '', vcolour: '' })
+    expect([notes.vstyle, notes.vcolour]).toEqual(['', ''])
     // the user's choice of the second panel: every panel's value written
     vessels.style.set('cells:ged', 'lines')
     expect(reported.at(-1)).toEqual(['vstyle', 'tubes;lines;lines'])

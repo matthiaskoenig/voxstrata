@@ -1865,7 +1865,7 @@ function offOf(key: string): SettingsOff {
     ...(!is3d && vesselStyles.value.length > 0
       ? { vessels: 'The vessel trees are drawn in the 3D view' }
       : {}),
-    ...(!is3d ? { mode: 'The mode is that of the 3D view' } : {}),
+    ...(!is3d ? { mode: 'The panel shows the 2D slice: the mode is of the 3D view' } : {}),
   }
 }
 /** Why a setting cannot apply to any panel: the same reason of each, else it still applies. */
@@ -1885,8 +1885,9 @@ const commonOff = computed<SettingsOff>(() => {
 })
 /** The user switched the tag of `name` in the panel of `key`, or in every panel. */
 function setTag(name: string, on: boolean, key?: string): void {
+  // in the result's order, whatever order the user switched them on in: as the URL reads them
   const next = (shown: readonly string[]) =>
-    on ? [...shown, name] : shown.filter((n) => n !== name)
+    on ? tagNames.filter((n) => n === name || shown.includes(n)) : shown.filter((n) => n !== name)
   if (key === undefined) settings.tags.update(next)
   else settings.tags.set(key, next(settings.tags.of(key)))
 }

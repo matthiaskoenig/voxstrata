@@ -179,7 +179,7 @@ describe("the panels' settings in the URL", () => {
     const { settings, reported } = made({ tags: 'wall;bead' })
     expect(settings.tags.of('field:ged')).toEqual(['wall'])
     expect(settings.tags.of('imaging:mri')).toEqual(['bead'])
-    settings.tags.update((shown) => [...shown, 'outer'])
+    settings.tags.update((shown) => TAGS.filter((n) => n === 'outer' || shown.includes(n)))
     expect(settings.tags.of('field:ged')).toEqual(['wall', 'outer'])
     expect(settings.tags.of('imaging:mri')).toEqual(['outer', 'bead'])
     expect(reported.at(-1)).toEqual(['tags', 'wall,outer;outer,bead'])
