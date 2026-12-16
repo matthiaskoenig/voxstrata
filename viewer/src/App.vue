@@ -234,8 +234,9 @@ function onTags(next: string): void {
   emit('tags', next)
 }
 /**
- * The perfusion drawn and the vessel trees shown (flow-view.ts, vessels.ts): kept as stores open
- * and runs start, each as its attribute and its event take it.
+ * The perfusion drawn, the edges, the vessel trees shown and how the panels draw them
+ * (panel-view.ts, flow-view.ts, vessels.ts): kept as stores open and runs start, each as its
+ * attribute and its event take it. The tag outlines are not: they are of one store's tags.
  */
 const KEPT = [
   'vectors',
