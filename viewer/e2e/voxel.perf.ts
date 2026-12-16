@@ -1027,17 +1027,18 @@ test('turning_a_cutaway_mostly_without_values_keeps_16_ms', async ({ baseURL }) 
         query: `vars=${FOUR}&time=0&slice=z:1280&view=3d&mode=cutaway`,
       })
       await until(page, 'loaded', 120_000)
-      // the scene as meant: no grey slab of lumens (neutral, lit or not) over the box, which is
-      // outside the field: the ball's surface and the page show there
+      // the scene as meant: no grey slab of lumens (neutral, lit or not: 0.5 times 0.4 to 1) over
+      // the box, which is outside the field: the ball's surface and the page show there (the
+      // panel's name in its corner, its dark text on white, left out)
       const png = PNG.sync.read(await page.locator('.voxel-view canvas').first().screenshot())
       const rgb = (i: number) => [0, 1, 2].map((k) => png.data[4 * i + k] ?? 0)
-      const page0 = rgb(0)
+      const page0 = rgb(png.width * (png.height - 1))
       let [grey, box] = [0, 0]
-      for (let i = 0; i < png.width * png.height; i++) {
+      for (let i = 40 * png.width; i < png.width * png.height; i++) {
         const [r = 0, g = 0, b = 0] = rgb(i)
         if (Math.max(...[r, g, b].map((v, k) => Math.abs(v - (page0[k] ?? 0)))) <= 6) continue
         box++
-        if (Math.abs(r - g) <= 3 && Math.abs(g - b) <= 3) grey++
+        if (Math.abs(r - g) <= 3 && Math.abs(g - b) <= 3 && r >= 45 && r <= 135) grey++
       }
       const share = grey / Math.max(1, box)
       console.log(`grey over ${(100 * share).toFixed(0)} % of the first panel's drawn pixels`)
