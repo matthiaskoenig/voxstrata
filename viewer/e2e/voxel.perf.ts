@@ -658,19 +658,31 @@ for (const [name, store] of [
         await open(page, baseURL ?? '', url, cutaway)
         gate(cutaway.name, await firstPicture(page), FIRST_PICTURE_MS, 'first picture')
         await until(page, 'loaded', 120_000)
-        // at the default budget the panels' own bricks rank before the voxels' mask's: no mask
-        // brick held while one of a panel's image's is left out (its level kept, the mask's
-        // coarser)
+        // at the default budget the panels' own bricks rank before the voxels' mask's finer
+        // levels: no finer mask brick held while one of a panel's image's is left out (its level
+        // kept, the mask's coarser), its coarsest level always held
         for (let i = 0; i < 4; i++) {
           const bricks = await page.evaluate((i) => window.voxelEngine?.wantedOf(i) ?? [], i)
-          const count = (mask: boolean, state: string) =>
-            bricks.filter((b) => (b.image === '#mask') === mask && b.state === state).length
+          // the mask's coarsest level ranks with the images (the outlines and lumens always
+          // drawn), its finer ones below them
+          const coarsest = Math.max(
+            ...bricks.filter((b) => b.image === '#mask').map((b) => b.level),
+          )
+          const count = (mask: boolean, state: string, finer = false) =>
+            bricks.filter(
+              (b) =>
+                (b.image === '#mask') === mask &&
+                b.state === state &&
+                (!finer || b.level < coarsest),
+            ).length
           console.log(
             `cutaway panel ${String(i)} (${name}): own ${String(count(false, 'held'))} held, ${String(count(false, 'cut'))} left out; mask ${String(count(true, 'held'))} held, ${String(count(true, 'cut'))} left out`,
           )
-          expect(count(false, 'cut') > 0 && count(true, 'held') > 0, `panel ${String(i)}`).toBe(
-            false,
-          )
+          expect(count(true, 'cut') - count(true, 'cut', true), `panel ${String(i)}: base`).toBe(0)
+          expect(
+            count(false, 'cut') > 0 && count(true, 'held', true) > 0,
+            `panel ${String(i)}`,
+          ).toBe(false)
         }
         expect(errors).toEqual([])
         await page.close()
@@ -729,7 +741,8 @@ test('the_cutaway_keeps_its_images_level_at_the_default_budget', async ({ baseUR
   // the four panels' cutaway of the bile run at 100 um on a screen of 2560 x 1600 px, at the
   // default 256 MiB: their faces want more bricks (theirs and their voxels' masks') than the atlas
   // holds, and the mask's rank below the images': no mask brick held while one of an image's is
-  // left out, so the images keep the level the budget gives them alone
+  // left out, so the images keep the level the budget gives them alone (but for the mask's
+  // coarsest level, ranked with them, which is always held: the lumens drawn)
   test.skip(!existsSync(STORE_100), `no store at ${STORE_100}`)
   test.setTimeout(600_000)
   const server: Served = await serve(dirname(STORE_100))
@@ -746,13 +759,21 @@ test('the_cutaway_keeps_its_images_level_at_the_default_budget', async ({ baseUR
     let [left, held] = [0, 0]
     for (let i = 0; i < 4; i++) {
       const bricks = await page.evaluate((i) => window.voxelEngine?.wantedOf(i) ?? [], i)
-      const count = (mask: boolean, state: string) =>
-        bricks.filter((b) => (b.image === '#mask') === mask && b.state === state).length
+      const coarsest = Math.max(...bricks.filter((b) => b.image === '#mask').map((b) => b.level))
+      const count = (mask: boolean, state: string, finer = false) =>
+        bricks.filter(
+          (b) =>
+            (b.image === '#mask') === mask && b.state === state && (!finer || b.level < coarsest),
+        ).length
       console.log(
         `cutaway at 2560 x 1600, panel ${String(i)} (100 um; ${adapter ?? 'no adapter'}${cardNote()}): own ${String(count(false, 'held'))} held, ${String(count(false, 'cut'))} left out; mask ${String(count(true, 'held'))} held, ${String(count(true, 'cut'))} left out`,
       )
       left += count(false, 'cut') + count(true, 'cut')
-      expect(count(false, 'cut') > 0 && count(true, 'held') > 0, `panel ${String(i)}`).toBe(false)
+      // the mask's coarsest level held (the lumens drawn), no finer one before the image's
+      expect(count(true, 'cut') - count(true, 'cut', true), `panel ${String(i)}: base`).toBe(0)
+      expect(count(false, 'cut') > 0 && count(true, 'held', true) > 0, `panel ${String(i)}`).toBe(
+        false,
+      )
       held += count(false, 'held')
     }
     // the budget reached: bricks left out, the images' held
