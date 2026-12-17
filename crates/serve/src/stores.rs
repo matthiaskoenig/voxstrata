@@ -1,19 +1,21 @@
 //! The stores under the served directory ([`list_stores`]): each directory that holds
 //! `result.zarr/zarr.json`, with its format, its output times written so far and its state.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use contracts::serve::{StoreEntry, StoreState};
 use contracts::{RESULT_VERSION, RESULT_VOXEL_CONTRACT};
 use serde_json::Value;
 
-use crate::{RESULT_STORE, STATE_DIR};
+use crate::{RESULT_STORE, STATE_DIR, resolve_inside};
 
 /// The stores under `dir`, at any depth, sorted by their path: each directory that holds
 /// `result.zarr/zarr.json` of `result/4` or `result/5`. The server's own directory
-/// `.voxstrata-serve` is skipped, so is every symbolic link (the walk never leaves `dir` and
-/// never loops), and a store's `result.zarr` is not searched further.
+/// `.voxstrata-serve` is skipped, so is every symbolic link to a directory (the walk never loops),
+/// and a store's `result.zarr` is not searched further. Every file read is resolved inside `dir`
+/// first ([`resolve_inside`]): a store whose `result.zarr` or metadata is a link out of `dir` is
+/// not listed, and nothing outside `dir` is read.
 ///
 /// `format` is the root attributes' `version` (result/4) or `voxstrata.contract` (result/5),
 /// `times` the number of their output times and `written` the output times written so far: the
@@ -54,11 +56,7 @@ fn walk(dir: &Path, rel: &str, stores: &mut Vec<StoreEntry>) {
         } else {
             format!("{rel}/{name}")
         };
-        if dir
-            .join(&path)
-            .join(RESULT_STORE)
-            .join("zarr.json")
-            .is_file()
+        if inside_file(dir, &format!("{path}/{RESULT_STORE}/zarr.json")).is_some()
             && let Some(store) = store_entry(dir, &path)
         {
             stores.push(store);
@@ -71,8 +69,8 @@ fn walk(dir: &Path, rel: &str, stores: &mut Vec<StoreEntry>) {
 /// (`done` or `failed`); `None` where its root attributes cannot be read or are of no format of
 /// [`crate::FORMATS`].
 pub(crate) fn store_entry(dir: &Path, path: &str) -> Option<StoreEntry> {
-    let store = dir.join(path).join(RESULT_STORE);
-    let root = read_json(&store.join("zarr.json"))?;
+    let store = format!("{path}/{RESULT_STORE}");
+    let root = read_json(&inside_file(dir, &format!("{store}/zarr.json"))?)?;
     let attributes = root.get("attributes")?;
     let (format, written, times) =
         if attributes.get("version").and_then(Value::as_str) == Some(RESULT_VERSION) {
@@ -87,7 +85,7 @@ pub(crate) fn store_entry(dir: &Path, path: &str) -> Option<StoreEntry> {
             let times = meta.get("times")?.as_array()?;
             (
                 RESULT_VOXEL_CONTRACT,
-                voxel_written(&store, meta, times),
+                voxel_written(dir, &store, meta, times),
                 times.len(),
             )
         };
@@ -107,7 +105,8 @@ pub(crate) fn store_entry(dir: &Path, path: &str) -> Option<StoreEntry> {
     })
 }
 
-/// The output times written so far of the result/5 store `store` of the root attributes `meta`
+/// The output times written so far of the result/5 store `<dir>/<store>` (its `result.zarr`) of
+/// the root attributes `meta`
 /// (under `voxstrata`) and the output times `times`, which the store does not hold as a number:
 /// every output time once the record of the run says it ended (`provenance.run.ended_utc`);
 /// before, the leading output times at which every image the study writes there
@@ -115,7 +114,7 @@ pub(crate) fn store_entry(dir: &Path, path: &str) -> Option<StoreEntry> {
 /// the writer sets after the level's shards). Where the record holds no study, every image of
 /// `fields` counts at every time: stricter than a viewer, which takes any image, as the server
 /// marks the shards below `written` immutable.
-fn voxel_written(store: &Path, meta: &Value, times: &[Value]) -> u64 {
+fn voxel_written(dir: &Path, store: &str, meta: &Value, times: &[Value]) -> u64 {
     let ended = meta
         .pointer("/provenance/run/ended_utc")
         .is_some_and(Value::is_string);
@@ -127,7 +126,7 @@ fn voxel_written(store: &Path, meta: &Value, times: &[Value]) -> u64 {
     }
     let schedule = meta.pointer("/provenance/settings").and_then(Schedule::of);
     let held: Vec<Vec<bool>> = (fields.iter())
-        .map(|name| held_times(store, name, times.len()))
+        .map(|name| held_times(dir, store, name, times.len()))
         .collect();
     let mut written = 0;
     for (t, time) in times.iter().enumerate() {
@@ -144,16 +143,19 @@ fn voxel_written(store: &Path, meta: &Value, times: &[Value]) -> u64 {
     written
 }
 
-/// Per output time of `times`, whether some level of the image `fields/<name>` of `store` has a
-/// range there; false for each where its levels cannot be read.
-fn held_times(store: &Path, name: &str, times: usize) -> Vec<bool> {
+/// Per output time of `times`, whether some level of the image `fields/<name>` of the store
+/// `<dir>/<store>` (its `result.zarr`) has a range there; false for each where its levels cannot
+/// be read, lie outside `dir` or `name` is no plain name.
+fn held_times(dir: &Path, store: &str, name: &str, times: usize) -> Vec<bool> {
     let mut held = vec![false; times];
-    let image = store.join("fields").join(name);
+    if name.contains('/') {
+        return held;
+    }
     for level in 0.. {
-        let path = image.join(level.to_string()).join("zarr.json");
-        if !path.is_file() {
+        let Some(path) = inside_file(dir, &format!("{store}/fields/{name}/{level}/zarr.json"))
+        else {
             break;
-        }
+        };
         let Some(level) = read_json(&path) else {
             continue;
         };
@@ -233,6 +235,12 @@ impl Schedule {
 /// Whether `a` and `b` are the same output time in s, as the study and the store each write it.
 fn same_time(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-9 * a.abs().max(1.0)
+}
+
+/// The regular file `<dir>/<rel>`, resolved inside `dir` ([`resolve_inside`]); `None` where it is
+/// missing, no regular file or out of `dir`.
+fn inside_file(dir: &Path, rel: &str) -> Option<PathBuf> {
+    resolve_inside(dir, rel).filter(|path| path.is_file())
 }
 
 /// The JSON of the file `path`; `None` where it is missing or is no JSON. A file that does not

@@ -197,6 +197,38 @@ async fn paths_outside_the_directory_are_refused() {
     assert_eq!(serve::resolve_inside(&dir, "../secret.txt"), None);
     assert_eq!(serve::resolve_inside(&dir, "/etc/passwd"), None);
     assert_eq!(serve::resolve_inside(&dir, "a/result.zarr/link"), None);
+
+    // stores whose `result.zarr`, root or level metadata are links out of the directory: the
+    // outside stores are neither listed nor read
+    let symlink = |to: &std::path::Path, at: &std::path::Path| {
+        std::fs::create_dir_all(at.parent().expect("a parent")).expect("the directories");
+        std::os::unix::fs::symlink(to, at).expect("the symlink");
+    };
+    let elsewhere = fem_store(top.path(), "elsewhere", 7, 9);
+    symlink(&elsewhere, &dir.join("b/result.zarr"));
+    symlink(
+        &elsewhere.join("zarr.json"),
+        &dir.join("c/result.zarr/zarr.json"),
+    );
+    let outside_voxel = voxel_store(top.path(), "elsewhere-voxel", 3, 3);
+    let inside_voxel = voxel_store(&dir, "v", 0, 3);
+    std::fs::remove_file(inside_voxel.join("fields/c/0/zarr.json")).expect("the level");
+    symlink(
+        &outside_voxel.join("fields/c/0/zarr.json"),
+        &inside_voxel.join("fields/c/0/zarr.json"),
+    );
+    let listed: Vec<_> = (serve::list_stores(&dir).into_iter())
+        .map(|s| (s.path, s.written))
+        .collect();
+    assert_eq!(listed, [("a".to_string(), 1), ("v".to_string(), 0)]);
+    for uri in [
+        "/stores/b/result.zarr/zarr.json",
+        "/stores/c/result.zarr/zarr.json",
+        "/stores/v/result.zarr/fields/c/0/zarr.json",
+    ] {
+        let (status, _, _) = get(&router, uri, &[]).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+    }
     let inside = serve::resolve_inside(&dir, "a/result.zarr/zarr.json").expect("inside");
     assert!(inside.ends_with("served/a/result.zarr/zarr.json"));
 }
@@ -251,4 +283,54 @@ fn a_public_bind_needs_a_token() {
     let config = args.config().expect("a public bind with a token");
     assert_eq!(config.token.as_deref(), Some("s3cret"));
     assert_eq!(config.cors, ["https://a.example", "https://b.example"]);
+}
+
+/// A metadata document replaced in place by one of the same length within the same tick of the
+/// clock, and a chunk replaced by a rename alike: their tags change, so the old tag gives the new
+/// bytes and not a 304.
+#[tokio::test]
+async fn a_replaced_file_is_not_taken_for_the_old_one() {
+    let dir = temp_dir();
+    let store = fem_store(dir.path(), "a", 1, 3);
+    let router = router(dir.path());
+
+    let root = store.join("zarr.json");
+    let chunk = store.join("fields/c/c/0/0");
+    for (path, uri) in [
+        (&root, "/stores/a/result.zarr/zarr.json"),
+        (&chunk, "/stores/a/result.zarr/fields/c/c/0/0"),
+    ] {
+        let (_, headers, old_body) = get(&router, uri, &[]).await;
+        let old_tag = header(&headers, "etag").to_string();
+        let modified = std::fs::metadata(path)
+            .and_then(|m| m.modified())
+            .expect("the modification time");
+        let new_body: Vec<u8> = if path == &root {
+            String::from_utf8(old_body.to_vec())
+                .expect("text")
+                .replace("\"written\":1", "\"written\":2")
+                .into_bytes()
+        } else {
+            old_body.iter().map(|b| b ^ 1).collect()
+        };
+        assert_eq!(new_body.len(), old_body.len());
+        assert_ne!(&new_body[..], &old_body[..]);
+        if path == &root {
+            // in place, the same inode
+            std::fs::write(path, &new_body).expect("the new root");
+        } else {
+            // by a rename, as the writers replace a chunk
+            let partial = path.with_extension("partial");
+            std::fs::write(&partial, &new_body).expect("the new chunk");
+            std::fs::rename(&partial, path).expect("the rename");
+        }
+        (std::fs::File::options().write(true).open(path))
+            .and_then(|f| f.set_modified(modified))
+            .expect("the old modification time");
+
+        let (status, headers, body) = get(&router, uri, &[("if-none-match", &old_tag)]).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert_eq!(&body[..], &new_body[..], "{uri}");
+        assert_ne!(header(&headers, "etag"), old_tag, "{uri}");
+    }
 }

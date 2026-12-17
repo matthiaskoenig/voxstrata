@@ -35,10 +35,7 @@ pub fn resolve_inside(dir: &Path, rel: &str) -> Option<PathBuf> {
         return None;
     }
     let parts: Vec<&str> = rel.split('/').collect();
-    let plain = |p: &&str| {
-        !p.is_empty() && *p != "." && *p != ".." && !p.contains('\0') && !p.contains('\\')
-    };
-    if !parts.iter().all(plain) {
+    if !parts.iter().all(|p| is_plain(p)) {
         return None;
     }
     let root = dir.canonicalize().ok()?;
@@ -66,6 +63,12 @@ pub fn resolve_inside(dir: &Path, rel: &str) -> Option<PathBuf> {
     Some(path)
 }
 
+/// Whether `part` is a plain component of a path: not empty, not `.` or `..`, without a NUL or a
+/// backslash.
+fn is_plain(part: &str) -> bool {
+    !part.is_empty() && part != "." && part != ".." && !part.contains(['\0', '\\'])
+}
+
 /// Splits the path of a file of a store, as the URL gives it after `/stores/`, into the store's
 /// path and the key under its `result.zarr`, each component percent-decoded: `None` where a
 /// component does not decode to a plain name ([`resolve_inside`]), there is no `result.zarr`
@@ -74,10 +77,7 @@ fn store_and_key(raw: &str) -> Option<(String, String)> {
     let parts: Vec<String> = (raw.split('/'))
         .map(percent_decode)
         .collect::<Option<Vec<_>>>()?;
-    if parts
-        .iter()
-        .any(|p| p.is_empty() || p == "." || p == ".." || p.contains(['/', '\\', '\0']))
-    {
+    if !parts.iter().all(|p| is_plain(p) && !p.contains('/')) {
         return None;
     }
     let at = parts.iter().position(|p| p == RESULT_STORE)?;
@@ -123,21 +123,23 @@ pub(crate) async fn store_file(
     let dir = app.config.dir.clone();
     let found = tokio::task::spawn_blocking(move || {
         let path = resolve_inside(&dir, &format!("{store}/{RESULT_STORE}/{key}"))?;
-        let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
         // the store's output times written, read where the key could be final
         let fin = is_final_candidate(&key)
             && store_entry(&dir, &store)
                 .is_some_and(|entry| is_final(&entry.format, &key, entry.written));
-        Some((path, meta, fin))
+        Some((path, fin))
     })
     .await;
-    let Ok(Some((path, meta, fin))) = found else {
+    let Ok(Some((path, fin))) = found else {
         return not_found();
     };
-    match file_response(&path, &meta, fin, &headers, key_is_json(uri.path())).await {
-        Ok(response) => response,
+    match file_response(&path, fin, &headers, key_is_json(uri.path())).await {
+        Ok(Some(response)) => response,
+        Ok(None) => not_found(),
         Err(e) => {
-            log::warn!("{}: {e}", path.display());
+            if e.kind() != std::io::ErrorKind::NotFound {
+                log::warn!("{}: {e}", path.display());
+            }
             not_found()
         }
     }
@@ -154,20 +156,34 @@ fn key_is_json(path: &str) -> bool {
     path.ends_with("/zarr.json")
 }
 
-/// The answer for the file `path` of the metadata `meta`: `Cache-Control` immutable where it is
-/// final (`fin`), else `no-cache`; 304 for a matching `If-None-Match` (or, without one, an
-/// `If-Modified-Since` not before its modification); the range of a `Range` of one range (`If-Range`
-/// permitting), 416 for one past its end; the whole file else.
+/// The answer for the file `path`, `None` where it is no regular file: `Cache-Control` immutable
+/// where it is final (`fin`), else `no-cache`; 304 for a matching `If-None-Match` (or, without
+/// one, an `If-Modified-Since` not before its modification); the range of a `Range` of one range
+/// (`If-Range` permitting), 416 for one past its end; the whole file else. The tag and the bytes
+/// are of the one file opened: a Zarr metadata document (`json`) is read whole and tagged by its
+/// bytes, as its writers replace it with one of the same length within the same tick of the
+/// clock; any other file is tagged by its identity, size and modification time
+/// ([`file_etag`]) and streamed.
 async fn file_response(
     path: &Path,
-    meta: &std::fs::Metadata,
     fin: bool,
     headers: &HeaderMap,
     json: bool,
-) -> std::io::Result<Response> {
-    let len = meta.len();
+) -> std::io::Result<Option<Response>> {
+    let mut file = tokio::fs::File::open(path).await?;
+    let meta = file.metadata().await?;
+    if !meta.is_file() {
+        return Ok(None);
+    }
     let modified = meta.modified()?;
-    let etag = etag(len, modified);
+    let (etag, bytes) = if json {
+        let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+        file.read_to_end(&mut bytes).await?;
+        (bytes_etag(&bytes), Some(bytes))
+    } else {
+        (file_etag(&meta, modified), None)
+    };
+    let len = bytes.as_ref().map_or(meta.len(), |b| b.len() as u64);
     let last_modified = httpdate::fmt_http_date(modified);
     let mut common = HeaderMap::new();
     common.insert(header::ETAG, value(&etag));
@@ -179,7 +195,7 @@ async fn file_response(
     common.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
 
     if not_modified(headers, &etag, modified) {
-        return Ok((StatusCode::NOT_MODIFIED, common).into_response());
+        return Ok(Some((StatusCode::NOT_MODIFIED, common).into_response()));
     }
     let range = match headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
         Some(range) if if_range_holds(headers, &etag, modified) => parse_range(range, len),
@@ -194,14 +210,23 @@ async fn file_response(
         }
         Ranged::Unsatisfiable => {
             common.insert(header::CONTENT_RANGE, value(&format!("bytes */{len}")));
-            return Ok((StatusCode::RANGE_NOT_SATISFIABLE, common).into_response());
+            let response = (StatusCode::RANGE_NOT_SATISFIABLE, common).into_response();
+            return Ok(Some(response));
         }
     };
-    let mut file = tokio::fs::File::open(path).await?;
-    if start > 0 {
-        file.seek(SeekFrom::Start(start)).await?;
-    }
-    let body = Body::from_stream(ReaderStream::new(file.take(count)));
+    let body = match bytes {
+        Some(mut bytes) => {
+            // the range lies within the bytes: parse_range cuts it to them
+            bytes.truncate((start + count) as usize);
+            Body::from(bytes.split_off(start as usize))
+        }
+        None => {
+            if start > 0 {
+                file.seek(SeekFrom::Start(start)).await?;
+            }
+            Body::from_stream(ReaderStream::new(file.take(count)))
+        }
+    };
     common.insert(header::CONTENT_LENGTH, value(&count.to_string()));
     common.insert(
         header::CONTENT_TYPE,
@@ -211,15 +236,23 @@ async fn file_response(
             "application/octet-stream"
         }),
     );
-    Ok((status, common, body).into_response())
+    Ok(Some((status, common, body).into_response()))
 }
 
-/// The `ETag` of a file of `len` bytes modified at `modified`: the sha256 of both, quoted.
-fn etag(len: u64, modified: SystemTime) -> String {
+/// The `ETag` of a file of the metadata `meta`, modified at `modified`: the sha256 of its device,
+/// its inode (a file replaced by a rename is another), its size and its modification time, quoted.
+fn file_etag(meta: &std::fs::Metadata, modified: SystemTime) -> String {
+    use std::os::unix::fs::MetadataExt;
     let nanos = modified
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let digest = Sha256::digest(format!("{len}:{nanos}").as_bytes());
+    let identity = format!("{}:{}:{}:{nanos}", meta.dev(), meta.ino(), meta.len());
+    bytes_etag(identity.as_bytes())
+}
+
+/// The `ETag` of the bytes `bytes`: their sha256, quoted.
+fn bytes_etag(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
     let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     format!("\"{hex}\"")
 }
