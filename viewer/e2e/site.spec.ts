@@ -19,19 +19,17 @@
 import { spawn } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { PNG } from 'pngjs'
 import { fixtureBox3d, fixtureGrid, writeFixtureResult } from '../scripts/fixture-result'
 import { SLIDE_UM_PER_PX, writeFixtureSlide, type Rgb } from '../scripts/fixture-slide'
 import { exampleProvenance, fixtureVoxel, type VoxelFixture } from '../scripts/fixture-voxel'
 import { serve, type Served } from '../scripts/serve'
+import { REPO } from './live-site'
 import { tagColour, tagNamesOf } from '../src/gpu/style'
 import { box3 } from '../src/slice/plane'
 import { openZarrResult } from '../src/source/zarr'
-
-const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
 /** The longest a bundle may take (a build of the viewer). */
 const BUNDLE_MS = 120_000

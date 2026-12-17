@@ -9,17 +9,24 @@ import { expect, type Page } from '@playwright/test'
 
 export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
-/** What bundle.sh copies of the browser build (scripts/wasm/build.sh makes them). */
-const BROWSER_BUILD = [
-  'target/wasm/voxstrata.wasm',
-  'target/wasm/artifacts.env',
-  'deps/install/sbmlsim-js/compiler.wasm',
-  'deps/install/sbmlsim-js/mathlib.wasm',
-  'wasm/js/sbmlsim-core/compile.mjs',
-  'wasm/js/sbmlsim-core/kernel.mjs',
-].map((path) => join(REPO, path))
+/** The package of the browser build, which bundle.sh copies and the Node runs of the tests load. */
+export const WASM_PACKAGE = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  '../node_modules/@voxstrata/wasm',
+)
 
-/** Whether the browser build exists, which the bundle needs. */
+/** What bundle.sh copies of @voxstrata/wasm: its files are there once `npm ci` has run. */
+const BROWSER_BUILD = [
+  'voxstrata.wasm',
+  'voxstrata.mjs',
+  'sbmlsim-core/compiler.wasm',
+  'sbmlsim-core/mathlib.wasm',
+  'sbmlsim-core/compile.mjs',
+  'sbmlsim-core/kernel.mjs',
+  'live/spt_liver_cell.xml',
+].map((path) => join(WASM_PACKAGE, path))
+
+/** Whether the package of the browser build is installed, which the bundle needs. */
 export const HAS_BROWSER_BUILD = BROWSER_BUILD.every((file) => existsSync(file))
 
 /** The longest the bundle may take. */

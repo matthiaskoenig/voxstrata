@@ -1,7 +1,9 @@
 // The inputs of the lobule demo: its scene, the 2D lobule of the panel's parameters (the `lobules`
 // source of scene/1, built by `lobuleScene` of voxstrata.mjs) or one of the two 3D slabs, and the
 // SPT study on it.
-import DEMO_STUDY from '../../../testdata/studies/live/demo.study.json' with { type: 'json' }
+import DEMO_STUDY from '@voxstrata/wasm/live/demo.study.json' with { type: 'json' }
+import SLAB_150 from '@voxstrata/wasm/live/slab.scene.json' with { type: 'json' }
+import SLAB_75 from '@voxstrata/wasm/live/slab_h75.scene.json' with { type: 'json' }
 
 /** The tag and map names of the demo's lobules: voxstrata fixes none. */
 export const TAGS = {
@@ -89,40 +91,13 @@ export function sceneOf(text: string | undefined): SceneId {
   return SCENES.find((s) => s.id === text)?.id ?? 'lobule2d'
 }
 
-/**
- * The slab `height_um` high: one lobule of part A's 3D plan, as
- * testdata/studies/lobules3d/slab_h75.scene.json (75 µm) and slab.scene.json (150 µm) have it,
- * which a test holds these to.
- */
-function slabScene(heightUm: number) {
-  return {
-    version: 'scene/1',
-    dimension: 3,
-    units: { length: 'um' },
-    mesh: {
-      format: 'lobules',
-      lobule_radius_um: 300.0,
-      rings: 0,
-      jitter: 0.1,
-      seed: 0,
-      centre: { radius_um: 30.0, tag: TAGS.centre },
-      corner: { radius_um: 25.0, tag: TAGS.corner },
-      outer_tag: TAGS.outer,
-      area_tag: TAGS.area,
-      size: { wall_um: 20.0, interior_um: 50.0 },
-      zonation: { map: TAGS.zonation },
-      axial: { height_um: heightUm, spacing_um: 300.0 },
-    },
-  } as const
-}
-
 /** A slab of the demo, which the panel tells. */
 export interface Slab {
   /** Its `scene/1`. */
-  scene: ReturnType<typeof slabScene>
+  scene: typeof SLAB_75
   /**
-   * Its tetrahedra (its mesh, the same in every build: `wasm/host/tests/lobule3d.rs` and
-   * `wasm/js/test/node.test.mjs` hold them to it).
+   * Its tetrahedra (its mesh, the same in every build: the tests of @voxstrata/wasm hold them to
+   * it).
    */
   tetrahedra: number
   /**
@@ -140,12 +115,12 @@ export interface Slab {
 export const SMALL_MEMORY_GIB = 2
 
 /**
- * The slabs: 75 µm high, the default, within `SMALL_MEMORY_GIB`, and part A's slab, 150 µm high,
+ * The slabs, the scenes @voxstrata/wasm ships (live/slab_h75.scene.json, live/slab.scene.json): 75 µm high, the default, within `SMALL_MEMORY_GIB`, and part A's slab, 150 µm high,
  * which takes most of the 4 GiB of wasm32 and runs where the browser grows a memory that far.
  */
 export const SLABS: Record<SlabId, Slab> = {
-  slab3d: { scene: slabScene(75.0), tetrahedra: 32_035, memoryGiB: 1.8 },
-  slab3d150: { scene: slabScene(150.0), tetrahedra: 63_974, memoryGiB: 3.6 },
+  slab3d: { scene: SLAB_75, tetrahedra: 32_035, memoryGiB: 1.8 },
+  slab3d150: { scene: SLAB_150, tetrahedra: 63_974, memoryGiB: 3.6 },
 }
 
 /** The parameters of both slabs as the panel shows them (fixed: its inputs are disabled). */
@@ -175,9 +150,8 @@ export const STUDY_NAMES: Record<SceneId, string> = {
 
 /**
  * The SPT study of the demo on the batched path (testdata/studies/lobules/spt_batched, its split
- * step 30 s, its time step 15 s), `minutes` long with an output every minute:
- * testdata/studies/live/demo.study.json (the study without its end and output times, which the
- * tests of the browser build and @voxstrata/wasm's live/ read too) with those.
+ * step 30 s, its time step 15 s), `minutes` long with an output every minute: live/demo.study.json
+ * of @voxstrata/wasm (the study without its end and output times) with those.
  */
 export function demoStudy(minutes: number): object {
   const end = minutes * 60

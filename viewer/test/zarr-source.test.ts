@@ -1,9 +1,6 @@
-import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join, relative } from 'node:path'
 import FileSystemStore from '@zarrita/storage/fs'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import * as zarr from 'zarrita'
@@ -22,9 +19,7 @@ import {
 import type { LayerId, ResultMeta, MeshSource } from '../src/source/types'
 import { openZarrResult } from '../src/source/zarr'
 import { serve, type Served } from '../scripts/serve'
-
-const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const VOXSTRATA = join(REPO, 'target/release/voxstrata')
+import { copyGolden } from './golden'
 
 /** A grid of `n` x `n` vertices 10 um apart, two counterclockwise triangles per square. */
 function grid(n: number): { vertices: Float64Array; triangles: Uint32Array } {
@@ -568,93 +563,69 @@ describe('the source of a result/4 store', () => {
     }
   })
 
-  test.skipIf(!existsSync(VOXSTRATA))(
-    'zarr_source_matches_voxstrata_run',
-    async () => {
-      // The default lobule (testdata/studies/lobules/scene.json) with the SPT model, for 3 outputs
-      // over 10 min.
-      const lobules = join(REPO, 'testdata/studies/lobules')
-      const study = JSON.parse(await readFile(join(lobules, 'spt_quick.study.json'), 'utf8')) as {
-        scene: string
-        cells: { model: string }
-        time: { end: number; outputs: number[] }
-      }
-      study.scene = join(lobules, study.scene)
-      study.cells.model = join(lobules, study.cells.model)
-      study.time.end = 600
-      study.time.outputs = [0, 300, 600]
-      const run = join(dir, 'run')
-      const file = join(dir, 'run.study.json')
-      await writeFile(file, JSON.stringify(study))
-      const done = spawnSync(VOXSTRATA, ['run', file, '--out', run], {
-        encoding: 'utf8',
-        timeout: 120_000,
-        env: { ...process.env, HWLOC_COMPONENTS: '-gl' },
-      })
-      expect(done.status, `${done.stdout}\n${done.stderr}`).toBe(0)
+  test('zarr_source_matches_the_golden_store', async () => {
+    // the default lobule with the SPT model, for 3 outputs over 10 min
+    const golden = await copyGolden('fem-2d-lobule', dir)
+    const path = join(golden, 'result.zarr')
+    const source = await openZarrResult(`${server.url}${relative(dir, path)}`)
+    const store = zarr.root(new FileSystemStore(path))
+    const group = await zarr.open.v3(store, { kind: 'group' })
+    const meta = group.attrs as unknown as ResultMeta
+    expect(source.meta).toEqual(meta)
+    expect(meta.written).toBe(3)
+    const read = async (name: string) =>
+      (await zarr.get(await zarr.open.v3(store.resolve(name), { kind: 'array' }))).data
+    const chunk = async (name: string, t: number) =>
+      (await zarr.get(await zarr.open.v3(store.resolve(name), { kind: 'array' }), [t, null])).data
 
-      const path = join(run, 'result.zarr')
-      const source = await openZarrResult(`${server.url}${relative(dir, path)}`)
-      const store = zarr.root(new FileSystemStore(path))
-      const group = await zarr.open.v3(store, { kind: 'group' })
-      const meta = group.attrs as unknown as ResultMeta
-      expect(source.meta).toEqual(meta)
-      expect(meta.written).toBe(3)
-      const read = async (name: string) =>
-        (await zarr.get(await zarr.open.v3(store.resolve(name), { kind: 'array' }))).data
-      const chunk = async (name: string, t: number) =>
-        (await zarr.get(await zarr.open.v3(store.resolve(name), { kind: 'array' }), [t, null])).data
-
-      expectBitwise('time', source.times, (await read('time')) as Float64Array)
-      expectBitwise('vertices', source.mesh.vertices, (await read('mesh/vertices')) as Float64Array)
-      expect(source.mesh.dimension).toBe(2)
-      expectBitwise('cells', source.mesh.cells, (await read('mesh/cells')) as Uint32Array)
-      expectBitwise('element', source.mesh.element, (await read('mesh/element')) as BigUint64Array)
-      expectBitwise(
-        'cells/element',
-        source.cellElement,
-        (await read('cells/element')) as BigUint64Array,
-      )
-      const names = [...source.mesh.tags, ...source.mesh.facets].map((t) => t.name).sort()
-      expect(names).toEqual(meta.tags.map((t) => t.name).sort())
-      expect(source.mesh.facets.length).toBeGreaterThan(0)
-      for (const tag of source.mesh.tags) {
-        expect(meta.tags.find((t) => t.name === tag.name)?.dim).toBe(2)
-        expectBitwise(tag.name, tag.cells, (await read(`mesh/tags/${tag.name}`)) as Uint32Array)
+    expectBitwise('time', source.times, (await read('time')) as Float64Array)
+    expectBitwise('vertices', source.mesh.vertices, (await read('mesh/vertices')) as Float64Array)
+    expect(source.mesh.dimension).toBe(2)
+    expectBitwise('cells', source.mesh.cells, (await read('mesh/cells')) as Uint32Array)
+    expectBitwise('element', source.mesh.element, (await read('mesh/element')) as BigUint64Array)
+    expectBitwise(
+      'cells/element',
+      source.cellElement,
+      (await read('cells/element')) as BigUint64Array,
+    )
+    const names = [...source.mesh.tags, ...source.mesh.facets].map((t) => t.name).sort()
+    expect(names).toEqual(meta.tags.map((t) => t.name).sort())
+    expect(source.mesh.facets.length).toBeGreaterThan(0)
+    for (const tag of source.mesh.tags) {
+      expect(meta.tags.find((t) => t.name === tag.name)?.dim).toBe(2)
+      expectBitwise(tag.name, tag.cells, (await read(`mesh/tags/${tag.name}`)) as Uint32Array)
+    }
+    for (const tag of source.mesh.facets) {
+      expect(meta.tags.find((t) => t.name === tag.name)?.dim).toBe(1)
+      const stored = (await read(`mesh/facets/${tag.name}`)) as Uint32Array
+      expectBitwise(tag.name, tag.vertices, stored)
+    }
+    expect(meta.fields.length).toBeGreaterThan(0)
+    expect(meta.cell_values.length).toBeGreaterThan(0)
+    for (let t = 0; t < meta.written; t++) {
+      for (const { id } of meta.fields) {
+        const values = await source.field(id, t)
+        expectBitwise(
+          `${id} at ${String(t)}`,
+          values,
+          (await chunk(`fields/${id}`, t)) as Float64Array,
+        )
       }
-      for (const tag of source.mesh.facets) {
-        expect(meta.tags.find((t) => t.name === tag.name)?.dim).toBe(1)
-        const stored = (await read(`mesh/facets/${tag.name}`)) as Uint32Array
-        expectBitwise(tag.name, tag.vertices, stored)
+      for (const name of meta.cell_values) {
+        const values = await source.cells(name, t)
+        expectBitwise(
+          `${name} at ${String(t)}`,
+          values,
+          (await chunk(`cells/${name}`, t)) as Float64Array,
+        )
       }
-      expect(meta.fields.length).toBeGreaterThan(0)
-      expect(meta.cell_values.length).toBeGreaterThan(0)
-      for (let t = 0; t < meta.written; t++) {
-        for (const { id } of meta.fields) {
-          const values = await source.field(id, t)
-          expectBitwise(
-            `${id} at ${String(t)}`,
-            values,
-            (await chunk(`fields/${id}`, t)) as Float64Array,
-          )
-        }
-        for (const name of meta.cell_values) {
-          const values = await source.cells(name, t)
-          expectBitwise(
-            `${name} at ${String(t)}`,
-            values,
-            (await chunk(`cells/${name}`, t)) as Float64Array,
-          )
-        }
-      }
-      // voxstrata's extents are those of its frames
-      expect(await expectExtentsOfTheFrames(source)).toBe(
-        3 * (meta.fields.length + meta.cell_values.length),
-      )
-      // the run moved: S is not uniform at the last time
-      const S = await source.field('S', 2)
-      expect(Math.max(...S)).toBeGreaterThan(Math.min(...S))
-    },
-    180_000,
-  )
+    }
+    // voxstrata's extents are those of its frames
+    expect(await expectExtentsOfTheFrames(source)).toBe(
+      3 * (meta.fields.length + meta.cell_values.length),
+    )
+    // the run moved: S is not uniform at the last time
+    const S = await source.field('S', 2)
+    expect(Math.max(...S)).toBeGreaterThan(Math.min(...S))
+  }, 180_000)
 })

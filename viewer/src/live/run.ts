@@ -499,8 +499,8 @@ function number(value: unknown): number {
 
 /** What a copy of the site without the bundle lacks. */
 const NO_BUILD =
-  'This copy of the site has no browser build: scripts/wasm/build.sh --browser, then ' +
-  'scripts/wasm/bundle.sh into the site.'
+  'This copy of the site has no browser build: scripts/wasm/bundle.sh into the site, from the ' +
+  'package @voxstrata/wasm.'
 
 /** A message as a sentence. */
 function sentence(message: string): string {

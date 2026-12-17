@@ -1,11 +1,11 @@
 // The controls change a copy of the archived native study. All reaction parameters,
 // species, tissue fractions and time integration settings come from that study and its SBML.
 import type { EngineRecord, InputFile, SimulationRecord } from '../../voxel/store/meta'
-import type { KernelPoolStats, VoxelSimulation } from '../../../wasm/js/voxstrata'
-import exclusiveStudy from '../../../testdata/studies/hcc_browser_exclusive/4nM.study.json'
-import exclusiveScene from '../../../testdata/studies/hcc_browser_exclusive/scene.json'
-import nativeStudy from '../../../testdata/studies/hcc_browser/4nM.study.json'
-import nativeScene from '../../../testdata/studies/hcc_browser/scene.json'
+import type { KernelPoolStats, VoxelSimulation } from '@voxstrata/wasm'
+import exclusiveStudy from '@voxstrata/wasm/live/hcc/exclusive/4nM.study.json'
+import exclusiveScene from '@voxstrata/wasm/live/hcc/exclusive/scene.json'
+import nativeStudy from '@voxstrata/wasm/live/hcc/4nM.study.json'
+import nativeScene from '@voxstrata/wasm/live/hcc/scene.json'
 
 export type Vec3 = [number, number, number]
 export interface HccResources {

@@ -1,5 +1,4 @@
 import vue from '@vitejs/plugin-vue'
-import { searchForWorkspaceRoot } from 'vite'
 import { defineConfig } from 'vitest/config'
 
 // Every component is compiled as a custom element's (`features.customElement`): the viewer lives
@@ -18,13 +17,12 @@ import { defineConfig } from 'vitest/config'
 // `light-dark()` into variables which only a `color-scheme` of the same stylesheet sets, and the
 // shadow root's tokens would be lost.
 //
-// The live demo's study is testdata/studies/live/demo.study.json of the repository, which
-// @voxstrata/wasm ships in live/ too (scripts/contract/pack-wasm.sh): the dev server serves that
-// directory beside its own root (`server.fs.allow`).
+// The live demo's study and scenes are those @voxstrata/wasm ships in live/, imported from the
+// package.
 //
-// The dev server's page (index.html) takes the viewer's icons from the identity's set
-// of the docs, docs/assets/brand/voxstrata-viewer, served at the root (`publicDir`); the build
-// leaves them out (`copyPublicDir: false`): the pages of the docs link the site's copy.
+// The dev server's page (index.html) takes the viewer's icons from public/, served at the root
+// (`publicDir`); the build leaves them out (`copyPublicDir: false`): the pages of the docs link the
+// site's copy.
 //
 // The benchmark of the 3D renderers (bench/, with vtk.js, a devDependency) is served by the dev
 // server only: the build has the inputs below and never reaches it (bench/README.md).
@@ -36,13 +34,10 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   plugins: [vue({ features: { customElement: true } })],
   base: './',
-  publicDir: '../docs/assets/brand/voxstrata-viewer',
+  publicDir: 'public',
   // the pages' console stays in the browser: the end-to-end tests read it themselves, and the
   // messages the lost-device tests provoke on purpose are no news in the runner's output
-  server: {
-    forwardConsole: false,
-    fs: { allow: [searchForWorkspaceRoot(process.cwd()), '../testdata/studies/live'] },
-  },
+  server: { forwardConsole: false },
   build: {
     target: 'es2022',
     sourcemap: true,

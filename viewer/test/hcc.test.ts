@@ -1,7 +1,7 @@
 import { unzipSync } from 'fflate'
 import { expect, test, vi } from 'vitest'
-import scene from '../../testdata/studies/hcc_browser/scene.json'
-import study from '../../testdata/studies/hcc_browser/4nM.study.json'
+import scene from '@voxstrata/wasm/live/hcc/scene.json'
+import study from '@voxstrata/wasm/live/hcc/4nM.study.json'
 import {
   configure,
   previewRun,

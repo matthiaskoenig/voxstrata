@@ -1,21 +1,13 @@
 // Real SBML/WASM runs through the public HCC page, including its downloaded result/5 store.
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { unzipSync } from 'fflate'
 import { serve, type Served } from '../scripts/serve'
-import { BUNDLE_MS, bundleSite, REPO } from './live-site'
+import { BUNDLE_MS, bundleSite, HAS_BROWSER_BUILD } from './live-site'
 
-const hasBuild = [
-  'target/wasm/voxstrata.wasm',
-  'deps/install/sbmlsim-js/compiler.wasm',
-  'deps/install/sbmlsim-js/mathlib.wasm',
-  'wasm/js/sbmlsim-core/compile.mjs',
-  'wasm/js/sbmlsim-core/kernel.mjs',
-].every((file) => existsSync(join(REPO, file)))
-test.skip(!hasBuild, 'no browser build: scripts/wasm/build.sh --browser')
+test.skip(!HAS_BROWSER_BUILD, 'no @voxstrata/wasm package: npm ci')
 test.describe.configure({ timeout: 120_000 })
 
 let dir: string

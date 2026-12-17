@@ -1,4 +1,4 @@
-import type { KernelPool, VoxelSimulation } from '../../../wasm/js/voxstrata'
+import type { KernelPool, VoxelSimulation } from '@voxstrata/wasm'
 import {
   configure,
   categories,
@@ -32,7 +32,7 @@ async function run({ base, settings }: HccRequest) {
   const url = new URL('voxstrata.mjs', base).href
   const [library, voxstrata, compiler, mathlib, sbml, composition, study, scene] =
     await Promise.all([
-      import(/* @vite-ignore */ url) as Promise<typeof import('../../../wasm/js/voxstrata')>,
+      import(/* @vite-ignore */ url) as Promise<typeof import('@voxstrata/wasm')>,
       compile('voxstrata.wasm'),
       compile('compiler.wasm'),
       compile('mathlib.wasm'),
