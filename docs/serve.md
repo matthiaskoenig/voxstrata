@@ -12,6 +12,7 @@ The routes, messages and events are the contract `serve-1` ([Contracts](contract
 ```bash
 voxstrata serve results/ --cors https://matthiaskoenig.github.io
 # listening on 127.0.0.1:8787
+# viewer: https://matthiaskoenig.github.io/voxstrata-viewer/?store=http://127.0.0.1:8787/#token=3f9c...
 ```
 
 `--cors` is what lets the viewer's site read the server: without it the browser gives the page no
@@ -20,13 +21,17 @@ default origin.
 
 The server lists every directory below `results/` that holds `result.zarr/zarr.json`, a `result/4`
 (finite elements) or `result/5` (voxel engine) store, and the stores that appear later. It binds to
-`127.0.0.1:8787`, which only the machine itself reaches; the first line it prints is the address it
-listens on, which differs from `--bind` where the port was 0. It runs until Ctrl-C or SIGTERM.
+`127.0.0.1:8787`, which only the machine itself reaches. The first line it prints is the address it
+listens on, which differs from `--bind` where the port was 0; the second is the viewer's address
+that opens the server, with the token the server made at its start ([The token](#the-token)). It
+runs until Ctrl-C or SIGTERM, and prints its warnings on stderr (`RUST_LOG=info` or `debug` for
+more).
 
 | Option | Meaning |
 |---|---|
-| `--bind <addr>` | the address and port, default `127.0.0.1:8787`; any address but a loopback one needs `--token` |
-| `--token <file>` | a file holding the token every request must carry ([The token](#the-token)) |
+| `--bind <addr>` | the address and port, default `127.0.0.1:8787` |
+| `--token <file>` | a file holding the token every request must carry; without it the server makes one ([The token](#the-token)) |
+| `--no-token` | no token, on a loopback address only |
 | `--max-runs <n>` | the most runs started through the server going at once, default 1; 0 turns run control off |
 | `--cors <origin>...` | the origins of web pages allowed to read the server ([CORS](#cors)) |
 
@@ -35,18 +40,30 @@ never lists as a store, and it makes the output directory of each run it starts.
 
 ## Watch from the viewer
 
-Start the server with `--cors` for the viewer's site (above), then open the site with the server's
-address as the store:
+Start the server with `--cors` for the viewer's site (above), then open the address it printed
+second, the site with the server's address as the store and the token in the fragment:
 
 ```text
-https://matthiaskoenig.github.io/voxstrata-viewer/?store=http://127.0.0.1:8787/
+https://matthiaskoenig.github.io/voxstrata-viewer/?store=http://127.0.0.1:8787/#token=3f9c...
 ```
 
-The address of the server alone opens a list of its stores. The address of one store,
-`http://127.0.0.1:8787/stores/<path>/result.zarr`, opens that store. While a run writes it, the
+The address of the server alone opens a list of its stores. The address of one store opens that
+store: the server's address and the store's `href` as `GET /api/stores` lists it,
+`http://127.0.0.1:8787/g/<generation>/stores/<path>/result.zarr`, under which the files that never
+change again are cached for good ([Contracts](contracts.md#serve-1)). While a run writes it, the
 viewer receives an event for each output time the writer completes and shows it. Where the server
 cannot be reached for events, or the address is that of a plain file server, the viewer polls the
 store's `written` instead.
+
+A store short of its output times is listed `running` unless its run said it ended: the server
+lists the stores of runs it did not start too, as long as they write. One whose run of the server
+was stopped or failed is `failed` ([Runs](#runs)); one whose writer died without a word stays
+`running`.
+
+The server watches the directories outside the stores and each store's `result.zarr`, one by one
+(inotify on Linux), not the directories of the stores' chunks. Linux limits the watches of a user
+(`fs.inotify.max_user_watches`, often 8192 or more): beyond them the server says so once on
+stderr, and finds the changes there by listing the directory every 5 seconds instead.
 
 A page served over `https` (GitHub Pages) can read `http://127.0.0.1:8787` and
 `http://localhost:8787`: Chrome and Firefox treat these as potentially trustworthy, Safari may block
@@ -62,6 +79,7 @@ exist:
 
 ```bash
 curl -X POST http://127.0.0.1:8787/api/runs \
+  -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"type": "run_request", "study": "studies/lobule.study.json", "out": "runs/lobule-1"}'
 ```
@@ -76,18 +94,28 @@ study](usage.md) apply) and no further options. The viewer follows the run throu
 of `/api/events`, which carry the states `starting`, `running`, then `done`, `failed` or `stopped`,
 and the last lines of its log. `DELETE /api/runs/<id>` stops the run: the server ends its process
 group and the run is `stopped`. A request that goes outside `<dir>`, for a study or an output
-directory, or with options that do not go together, is refused with 400; one beyond `--max-runs`
-with 409.
+directory, into a store or below a directory holding one, with a key it does not know (a misspelt
+option) or with options that do not go together, is refused with 400; one beyond `--max-runs` with
+409; one whose body is not sent as `Content-Type: application/json` with 415.
+
+A run that is stopped or fails leaves what it wrote: its store stays, listed as `failed` with the
+output times it wrote, unless the run removed it (the voxel engine removes the store of a run that
+fails by itself).
 
 A run's log and its record are kept in `<dir>/.voxstrata-serve/runs/<id>/` (`log.txt` and
 `run.json`), also after it ended. Stopping the server does not stop its runs: they are processes of
-their own and go on writing their stores. The record of a run left going reads as `failed` when the
-next server starts on the directory, because nobody follows it any more; the run itself may still be
-going or may have finished.
+their own and go on writing their stores. The next server started on the directory takes over each
+run still going: it stays `running`, the server follows it (polling once a second) and can stop
+it, and when it ends it is `done` where its store has every output time, else `failed`, with no
+exit code, which only the server that started it could know. A run whose process is gone by then
+reads as `failed`.
 
 ## The token
 
-Any address but a loopback one needs a token. Put it in a file and give the file:
+Every request must carry `Authorization: Bearer <token>`, and is answered 401 without it. Without
+`--token` the server makes a token at its start (32 random bytes as 64 hex digits, a new one at each
+start) and prints the viewer's address with it. For a token that stays, put it in a file and give
+the file:
 
 ```bash
 openssl rand -hex 24 > token.txt
@@ -95,11 +123,18 @@ chmod 600 token.txt
 voxstrata serve results/ --bind 0.0.0.0:8787 --token token.txt
 ```
 
-Every request must then carry `Authorization: Bearer <token>`, and is answered 401 without it. A
-token never goes into a URL. The viewer takes it in the fragment of its own address (`#token=...`,
-which a browser does not send) or in a field of its open dialog, and keeps it for the browser
-session. A token on a plain `http` connection crosses the network in clear text, so give a server on
-another machine TLS as well.
+A token never goes into a URL the server reads. The viewer takes it in the fragment of its own
+address (`#token=...`, which a browser does not send) or in a field of its open dialog, and keeps it
+for the browser session. A token on a plain `http` connection crosses the network in clear text, so
+give a server on another machine TLS as well.
+
+`--no-token` serves without a token, on a loopback address only: then any program and any user of
+the machine can read the stores and start runs. Pages of other sites are kept out with or without a
+token. On a loopback address the server answers only requests to `127.0.0.1`, `localhost` or
+`[::1]` (with any port), and refuses with 403 a request to another name, which is a page whose name
+was pointed at the machine (DNS rebinding). It refuses with 403 a change (`POST`, `DELETE`) from a
+page whose origin is neither one of `--cors` nor the server's own, and a `POST` whose body is not
+`application/json` with 415, so that no page can start a run behind the viewer's back.
 
 ## CORS
 
@@ -109,26 +144,36 @@ A viewer on another site can read the server only where the server allows its or
 voxstrata serve results/ --cors https://matthiaskoenig.github.io
 ```
 
-`--cors` takes origins: a scheme, a lowercase host and a port where it is not the scheme's, with no
-path and no trailing slash. Several are listed after the one flag. Without `--cors` a browser
+`--cors` takes origins: a scheme (`http` or `https`), a host and a port, with no path and no
+trailing slash. The server writes each as a browser sends it, the scheme and the host in lowercase
+and without the scheme's default port (`https://U.GitHub.IO:443` is `https://u.github.io`), and
+refuses one that is no origin. Several are listed after the one flag. Without `--cors` a browser
 refuses the reads of a page of another origin. The server answers the preflight of a page that asks
 for the private network as well, and a refused token with the CORS headers, so that the viewer can
 tell it from a network failure.
 
 ## TLS
 
-The server speaks plain HTTP. For a server on another machine reached from an `https` page, run a
-reverse proxy that holds the certificate. With [Caddy](https://caddyserver.com), a Caddyfile of five
-lines:
+The server speaks plain HTTP/1.1. For a server on another machine reached from an `https` page, run
+a reverse proxy that holds the certificate. With [Caddy](https://caddyserver.com), a Caddyfile of
+five lines:
 
 ```text
 voxstrata.example.org {
-    reverse_proxy 127.0.0.1:8787
+    reverse_proxy 127.0.0.1:8787 {
+        header_up Host {upstream_hostport}
+    }
 }
 ```
 
-Caddy gets a certificate for the name and proxies to the server, which stays on `127.0.0.1`. Anyone
-who reaches the proxy reaches the server, so start the server with `--token` as well; the proxy
-passes the `Authorization` header on. Caddy sends an event stream (`text/event-stream`) on as it
-comes, so the proxy needs no option for it. Start the server with `--cors <origin of the viewer's
-site>`, and open the viewer with `?store=https://voxstrata.example.org/`.
+Caddy gets a certificate for the name and proxies to the server, which stays on `127.0.0.1`.
+`header_up Host` gives the server the host it listens on, as a server on a loopback address answers
+no other name. Anyone who reaches the proxy reaches the server, so keep its token (made at the start,
+or `--token`); the proxy passes the `Authorization` header on. Caddy sends an event stream
+(`text/event-stream`) on as it comes, so the proxy needs no option for it. Start the server with
+`--cors <origin of the viewer's site>`, and open the viewer with
+`?store=https://voxstrata.example.org/#token=<token>`.
+
+The proxy also speaks HTTP/2 with the browser, which carries every request to one origin over one
+connection. Over HTTP/1.1, as to the server directly, a browser opens at most six connections per
+origin, and the open event stream holds one of them, so the viewer's reads of the store share five.

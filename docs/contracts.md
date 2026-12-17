@@ -1261,9 +1261,14 @@ with the image, `null` without it; at most the grid's coarsest level), `written`
 leading output times whose every image, cell state, signal and lumen concentration is written (0
 as the store is made, raised by one as each output time is done, every output time once the run
 ends; at most the number of `times`; the key absent in a store written before the writer kept it,
-where a reader derives it from the levels' `range`), and `provenance`, the record of the run
-(`Provenance`; the key is absent where the writer keeps none). Every `zarr.json` of the store is
-replaced whole by a rename, so a reader never meets one half written while the run writes. Units: length um, time s,
+where a reader derives it from the levels' `range`, as the coarsest level's), and `provenance`,
+the record of the run (`Provenance`; the key is absent where the writer keeps none). `written` is
+new in voxstrata 0.2.0-rc.3 and optional, within `result/5`: a reader takes a store with it and
+one without. The readers of 0.2.0-rc.2 and before, `@voxstrata/contract@0.2.0-rc.2` and the
+viewer built on it among them, refuse a store that holds it (the attributes admit no key they do
+not name), so a store written by rc.3 needs a reader of rc.3. Every `zarr.json` of the store is
+replaced whole by a rename, so a reader never meets one half written while the run writes. Units:
+length um, time s,
 pressure Pa, flow um^3/s. A store written before the rename to voxstrata (the old contract number,
 or a root with the old key and no `voxstrata`) is refused by the readers with the message of
 `contracts::PRE_VOXSTRATA_REFUSED`.
@@ -1647,7 +1652,7 @@ records. Its JSON bodies are `contracts::serve::ServeMessage` (`schemas/serve-1.
 | `GET /g/<generation>/stores/<path>/result.zarr/<key>` | the file, with `Range` (206 with `Content-Range`, 416 past its end), `ETag`, `Last-Modified` and `Cache-Control`; 410 Gone with `{"type": "error", "message"}` naming the store where `<generation>` is not its current one, 404 where there is no store at `<path>` |
 | `GET /stores/<path>/result.zarr/<key>` | the same file, always `Cache-Control: no-cache` |
 | `GET /api/events` | Server-Sent Events (`text/event-stream`, `data: <JSON>` per event, keep-alive comments between): a `store` event (a `StoreEntry`) per store and a `run` event (a `RunRecord`) per run at the connection, then one per change: a store gains an output time, appears, changes its generation or disappears (a last event with `state` `failed`, `written` as last seen), a run changes its state. A connection which falls behind is ended, and a viewer connects again and reads the current events. Writes coalesce: the watcher waits for 50 ms without a change (250 ms at most), so several output times written close together can arrive as one `store` event, `written` never falls within a generation and never exceeds `times` |
-| `POST /api/runs` | starts `voxstrata run <study> --out <out>`; body `{"type": "run_request", "study", "out"}` (`RunRequest`, both relative to `<dir>`, the output not existing yet) and optionally `"engine"` (`"fem"` or `"voxel"`, `--engine`), `"voxel_um"` (a number above 0, `--voxel-um`, with the engine `voxel` only) and `"threads"` (an integer from 1, `--threads`), passed after `--out` and formatted from the typed values; 201 with `{"type": "run", ...}` (`RunRecord`); 400 for a path outside `<dir>`, a bad body or options that are refused, 409 where `max_runs` runs are going |
+| `POST /api/runs` | starts `voxstrata run <study> --out <out>`; body `{"type": "run_request", "study", "out"}` (`RunRequest`, both relative to `<dir>`, the output not existing yet) and optionally `"engine"` (`"fem"` or `"voxel"`, `--engine`), `"voxel_um"` (a number above 0, `--voxel-um`, with the engine `voxel` only) and `"threads"` (an integer from 1, `--threads`), passed after `--out` and formatted from the typed values; 201 with `{"type": "run", ...}` (`RunRecord`); 400 for a path outside `<dir>`, an output in a `result.zarr` or below a directory holding one, a bad body (a key the request does not name too) or options that are refused, 409 where `max_runs` runs are going, 415 for a body not sent as `Content-Type: application/json` |
 | `GET /api/runs`, `GET /api/runs/<id>` | `{"type": "runs", "runs": [...]}`, one `{"type": "run", ...}`; 404 for an unknown id |
 | `DELETE /api/runs/<id>` | stops the run (SIGTERM to its process group, SIGKILL after a grace time); 202 with its record, 409 where it is not going |
 
@@ -1656,14 +1661,27 @@ they do. A run record has `id`, `study`, `out`, `store` (the path of its store o
 `state` (`starting`, `running`, `done`, `failed`, `stopped`), `states` (in order, each
 `{"state", "at"}`: a state and when it was reached, UTC as RFC 3339),
 `exit` and `log_tail`. The log and the record of a run are in
-`<dir>/.voxstrata-serve/runs/<id>/` (`log.txt`, `run.json`); a record left `starting` or `running`
-by a server that ended reads as `failed` at the next start. The last `store` event of a run comes
-before the `run` event that ends it.
+`<dir>/.voxstrata-serve/runs/<id>/` (`log.txt`, `run.json`, which holds the run's process while it
+goes, `"process": {"pid", "start"}`, its id and its start time from `/proc/<pid>/stat`). A record
+left `starting` or `running` by a server that ended is adopted by the next server on the directory
+where its process still lives with that start time: it stays as it is, the server follows it and
+stops it on `DELETE`, and it ends `done` where its store has every output time, else `failed`
+(`stopped` on `DELETE`), with `exit` `null`. Where its process is gone it reads as `failed`. The
+last `store` event of a run comes before the `run` event that ends it.
 
-**Access.** With `--token <file>` every route needs `Authorization: Bearer <token>` and answers
-401 with `WWW-Authenticate: Bearer realm="voxstrata serve"` without it; the token is never read
-from a URL. Any address but a loopback one needs a token. With `--cors <origin>...` (each a scheme,
-a lowercase host and an optional port, no path) the server answers CORS for those origins: it
+**Access.** Every route needs `Authorization: Bearer <token>` and answers 401 with
+`WWW-Authenticate: Bearer realm="voxstrata serve"` without it; the token is never read from a URL.
+The token is that of the file of `--token`, or one the server makes at its start (32 random bytes,
+64 hex digits) and prints in the viewer's address,
+`https://matthiaskoenig.github.io/voxstrata-viewer/?store=http://<addr>/#token=<token>`, the second
+line on stdout after `listening on <addr>`. `--no-token` goes without, on a loopback address only.
+With or without a token, on a loopback address a request whose `Host` is not `127.0.0.1`,
+`localhost` or `[::1]` (with any port) is answered 403; a request other than `GET`, `HEAD` and
+`OPTIONS` with an `Origin` that is neither one of `--cors` nor `http://<Host>` is answered 403; a
+`POST` without `Content-Type: application/json` is answered 415; each with `{"type": "error",
+"message"}`. With `--cors <origin>...` (each a scheme, a host and an optional port, no path; the
+server compares them as a browser sends them, lowercase and without the scheme's default port)
+the server answers CORS for those origins: it
 allows the headers `Authorization`, `Range`, `Content-Type`, `If-None-Match`, `If-Range` and
 `If-Modified-Since`, exposes `Content-Range`, `Content-Length`, `ETag`, `Last-Modified`,
 `Accept-Ranges` and `WWW-Authenticate`, caches a preflight for two hours, and answers
