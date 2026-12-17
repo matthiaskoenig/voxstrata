@@ -277,13 +277,16 @@ async fn stores(State(app): State<Arc<App>>) -> Json<ServeMessage> {
     Json(ServeMessage::Stores { stores })
 }
 
-/// Serves `config` until the process is told to stop (Ctrl-C or SIGTERM).
+/// Serves `config` until the process is told to stop (Ctrl-C or SIGTERM). Once it listens it
+/// prints `listening on <addr>`, the address it is bound to (the port it was given where that was
+/// 0), as the first line on stdout.
 ///
 /// Errors: the address cannot be bound, and those of [`serve_on`].
 pub async fn serve(config: ServeConfig) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(config.bind)
         .await
         .with_context(|| format!("cannot listen on {}", config.bind))?;
+    println!("listening on {}", listener.local_addr()?);
     serve_on(listener, config, stopped()).await
 }
 

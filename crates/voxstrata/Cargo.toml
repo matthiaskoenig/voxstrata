@@ -28,6 +28,10 @@ default = ["serve"]
 serve = ["dep:serve"]
 
 [dev-dependencies]
+# `tests/serve.rs`: the server's API over HTTP, and the files it calls final, hashed.
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json"] }
+serve = { path = "../serve" }
+sha2 = "0.11.3"
 # The example cells_probe (the cells alone along prescribed paths, `cells::probe`).
 ceed = { path = "../ceed" }
 cells = { path = "../cells" }
