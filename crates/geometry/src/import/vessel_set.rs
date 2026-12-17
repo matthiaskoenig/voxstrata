@@ -66,7 +66,7 @@ impl VesselSet {
         let flat = dir.join("A.arrow").is_file();
         let arrow_dir = match (nested, flat) {
             (true, true) => {
-                return Err(GeometryError::Invalid(format!(
+                return Err(GeometryError::Input(format!(
                     "the vessel set '{}' holds A.arrow twice, '{}' and '{}'; keep one layout",
                     dir.display(),
                     in_graphs.join("A.arrow").display(),
@@ -76,7 +76,7 @@ impl VesselSet {
             (true, false) => in_graphs,
             (false, true) => dir.to_path_buf(),
             (false, false) => {
-                return Err(GeometryError::Invalid(format!(
+                return Err(GeometryError::Input(format!(
                     "no A.arrow in '{}' or in '{}': not a vessel set",
                     dir.display(),
                     in_graphs.display()
@@ -86,9 +86,9 @@ impl VesselSet {
         let info_path = arrow_dir.join("build_info.toml");
         let build_info = if info_path.is_file() {
             let text = std::fs::read_to_string(&info_path)
-                .map_err(|e| GeometryError::Invalid(format!("'{}': {e}", info_path.display())))?;
+                .map_err(|e| GeometryError::Input(format!("'{}': {e}", info_path.display())))?;
             let info = BuildInfo::parse(&text)
-                .map_err(|e| GeometryError::Invalid(format!("'{}': {e}", info_path.display())))?;
+                .map_err(|e| GeometryError::Input(format!("'{}': {e}", info_path.display())))?;
             Some((info_path, info))
         } else {
             None
@@ -122,7 +122,7 @@ impl VesselSet {
         let mut names: Vec<&str> = Vec::new();
         for name in REQUIRED_ARROW {
             if !self.arrow_dir.join(name).is_file() {
-                return Err(GeometryError::Invalid(format!(
+                return Err(GeometryError::Input(format!(
                     "'{}' is missing in the vessel set '{}'",
                     name,
                     self.arrow_dir.display()
@@ -213,7 +213,7 @@ fn split_key(key: &str) -> (String, Option<&'static str>) {
 }
 
 fn invalid(message: impl Into<String>) -> GeometryError {
-    GeometryError::Invalid(message.into())
+    GeometryError::Input(message.into())
 }
 
 /// The number at `key`, refused if it is no number or not finite: the store holds finite

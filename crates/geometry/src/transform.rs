@@ -3,6 +3,8 @@
 
 use contracts::model::{Rotation, TransformSpec};
 
+use crate::GeometryError;
+
 const IDENTITY: [[f64; 4]; 4] = [
     [1.0, 0.0, 0.0, 0.0],
     [0.0, 1.0, 0.0, 0.0],
@@ -84,48 +86,78 @@ impl Transform {
         Self { m: out }
     }
 
-    /// The transform a source states (`model/1`), as `Model` validation accepts it: `scale`,
+    /// The transform a source states (`model/1`) in a model of `dimension`: `scale`,
     /// `rotate_deg` and `translate_um` (one angle and two values in 2D, three each in 3D), or a
-    /// matrix, 3 x 3 in 2D and 4 x 4 in 3D. Units are not part of it: the importer converts a
-    /// source to um first and applies this after.
-    ///
-    /// # Panics
-    ///
-    /// On a spec of another shape (a matrix neither 3 x 3 nor 4 x 4, a rotation or translation of
-    /// another length), which validation refuses.
-    pub fn from_spec(spec: &TransformSpec) -> Self {
+    /// matrix, 3 x 3 in 2D and 4 x 4 in 3D. A spec of another shape, which `Model` validation
+    /// refuses, is refused here too, saying what it has and what the dimension takes; the caller
+    /// names the source. Units are not part of it: the importer converts a source to um first
+    /// and applies this after.
+    pub fn from_spec(spec: &TransformSpec, dimension: u8) -> Result<Self, GeometryError> {
+        let d = usize::from(dimension);
+        if !(2..=3).contains(&d) {
+            return Err(GeometryError::Input(format!(
+                "a model of dimension {dimension} takes no transform"
+            )));
+        }
+        let wrong = |found: String, takes: &str| {
+            GeometryError::Input(format!(
+                "the transform has {found}, a {dimension}D model takes {takes}"
+            ))
+        };
         match spec {
             TransformSpec::Trs {
                 scale,
                 rotate_deg,
                 translate_um,
             } => {
-                let translate = translate_um.as_deref().unwrap_or(&[]);
-                match (rotate_deg, translate.len()) {
-                    (Some(Rotation::Angle(angle)), 0 | 2) => {
-                        Self::trs_2d(*scale, *angle, [at(translate, 0), at(translate, 1)])
+                let angles: &[f64] = match (rotate_deg, d) {
+                    (None, _) => &[],
+                    (Some(Rotation::Angle(angle)), 2) => std::slice::from_ref(angle),
+                    (Some(Rotation::Axes(axes)), 3) if axes.len() == 3 => axes,
+                    (Some(r), _) => {
+                        let n = match r {
+                            Rotation::Angle(_) => 1,
+                            Rotation::Axes(axes) => axes.len(),
+                        };
+                        let takes = if d == 3 {
+                            "3 ([rx, ry, rz])"
+                        } else {
+                            "one angle"
+                        };
+                        return Err(wrong(format!("{n} rotation angles"), takes));
                     }
-                    (None, 2) => Self::trs_2d(*scale, 0.0, [translate[0], translate[1]]),
-                    (Some(Rotation::Axes(axes)), 0 | 3) if axes.len() == 3 => Self::trs(
-                        *scale,
-                        [axes[0], axes[1], axes[2]],
-                        [at(translate, 0), at(translate, 1), at(translate, 2)],
-                    ),
-                    (None, 0 | 3) => Self::trs(
-                        *scale,
-                        [0.0; 3],
-                        [at(translate, 0), at(translate, 1), at(translate, 2)],
-                    ),
-                    _ => panic!("a transform of an unvalidated shape: {spec:?}"),
+                };
+                let translate = translate_um.as_deref().unwrap_or(&[]);
+                if translate_um.is_some() && translate.len() != d {
+                    return Err(wrong(
+                        format!("{} translation values", translate.len()),
+                        &d.to_string(),
+                    ));
                 }
+                Ok(if d == 3 {
+                    Self::trs(
+                        *scale,
+                        [at(angles, 0), at(angles, 1), at(angles, 2)],
+                        [at(translate, 0), at(translate, 1), at(translate, 2)],
+                    )
+                } else {
+                    Self::trs_2d(*scale, at(angles, 0), [at(translate, 0), at(translate, 1)])
+                })
             }
             TransformSpec::Matrix { matrix } => {
-                let n = matrix.len();
-                assert!(
-                    (n == 3 || n == 4) && matrix.iter().all(|row| row.len() == n),
-                    "a transform matrix that is neither 3 x 3 nor 4 x 4: {matrix:?}"
-                );
-                if n == 3 {
+                let n = d + 1;
+                if matrix.len() != n || matrix.iter().any(|row| row.len() != n) {
+                    let rows: Vec<String> = matrix.iter().map(|r| r.len().to_string()).collect();
+                    return Err(wrong(
+                        format!(
+                            "a matrix of {} rows of {} values",
+                            matrix.len(),
+                            rows.join(", ")
+                        ),
+                        &format!("a {n} x {n} matrix"),
+                    ));
+                }
+                Ok(if n == 3 {
                     Self::matrix_2d(std::array::from_fn(|i| {
                         std::array::from_fn(|j| matrix[i][j])
                     }))
@@ -133,7 +165,7 @@ impl Transform {
                     Self::matrix(std::array::from_fn(|i| {
                         std::array::from_fn(|j| matrix[i][j])
                     }))
-                }
+                })
             }
         }
     }
@@ -197,7 +229,7 @@ fn mul3(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
     out
 }
 
-/// The `i`-th value of a translation, 0 where the spec states none.
+/// The `i`-th value of a rotation or a translation, 0 where the spec states none.
 fn at(translate: &[f64], i: usize) -> f64 {
     translate.get(i).copied().unwrap_or(0.0)
 }

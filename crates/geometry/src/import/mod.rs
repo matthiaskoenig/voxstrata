@@ -7,7 +7,7 @@ pub mod vessels;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use contracts::model::{Rotation, Source, SourceKind, TransformSpec};
+use contracts::model::{Source, SourceKind};
 use contracts::{GeometryProvenance, Model};
 
 use crate::import::vessel_set::VesselSet;
@@ -49,88 +49,30 @@ pub fn import_model_with(
         let started = Instant::now();
         match &source.kind {
             SourceKind::Vessels { path, .. } => {
-                if model.dimension != 3 {
-                    return Err(GeometryError::Invalid(format!(
-                        "source {}: a vessel set is 3D, the model is {}D",
-                        source.id, model.dimension
-                    )));
-                }
-                check_transform_shape(source, model.dimension)?;
                 let dir = canonical(path, &source.id)?;
                 let set = VesselSet::locate(&dir)?;
                 vessels::import(source, &set, &mut geometry)?;
             }
             other => {
-                return Err(GeometryError::Invalid(format!(
-                    "source {}: kind {} is not imported yet",
-                    source.id,
-                    other.name()
-                )));
+                return Err(GeometryError::Source {
+                    id: source.id.clone(),
+                    message: format!("kind {} is not imported yet", other.name()),
+                });
             }
         }
         done(source, started.elapsed());
     }
     geometry.bounds_um = bounds(&geometry)
-        .ok_or_else(|| GeometryError::Invalid("nothing to import: no node and no point".into()))?;
+        .ok_or_else(|| GeometryError::Input("nothing to import: no node and no point".into()))?;
     Ok(geometry)
 }
 
 /// The absolute path of `path` with the links resolved, or an error naming the source.
 fn canonical(path: &Path, source: &str) -> Result<std::path::PathBuf, GeometryError> {
-    path.canonicalize().map_err(|e| {
-        GeometryError::Invalid(format!(
-            "source {source}: cannot read the path '{}': {e}",
-            path.display()
-        ))
+    path.canonicalize().map_err(|e| GeometryError::Source {
+        id: source.to_string(),
+        message: format!("cannot read the path '{}': {e}", path.display()),
     })
-}
-
-/// Refuses a transform whose shape is not the one of the model's dimension (3D: three angles,
-/// three translations, a 4 x 4 matrix; 2D: one angle, two translations, a 3 x 3 matrix).
-/// `Transform::from_spec` embeds or panics on any other.
-fn check_transform_shape(source: &Source, dimension: u8) -> Result<(), GeometryError> {
-    let d = usize::from(dimension);
-    let wrong = |what: &str, found: usize, expected: usize| {
-        Err(GeometryError::Invalid(format!(
-            "source {}: the transform has {found} {what}, a {dimension}D model takes {expected}",
-            source.id
-        )))
-    };
-    match &source.transform {
-        None => Ok(()),
-        Some(TransformSpec::Trs {
-            rotate_deg,
-            translate_um,
-            ..
-        }) => {
-            let angles = match rotate_deg {
-                None => None,
-                Some(Rotation::Angle(_)) => Some(1),
-                Some(Rotation::Axes(axes)) => Some(axes.len()),
-            };
-            let expected = if d == 3 { 3 } else { 1 };
-            if let Some(n) = angles
-                && n != expected
-            {
-                return wrong("rotation angles", n, expected);
-            }
-            match translate_um {
-                Some(t) if t.len() != d => wrong("translation values", t.len(), d),
-                _ => Ok(()),
-            }
-        }
-        Some(TransformSpec::Matrix { matrix }) => {
-            let n = d + 1;
-            if matrix.len() != n || matrix.iter().any(|row| row.len() != n) {
-                return Err(GeometryError::Invalid(format!(
-                    "source {}: the transform matrix is not {n} x {n}, as a {dimension}D model \
-                     takes",
-                    source.id
-                )));
-            }
-            Ok(())
-        }
-    }
 }
 
 /// The box of the nodes of every graph and every point, or `None` without any.

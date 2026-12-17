@@ -10,7 +10,7 @@ use crate::GeometryError;
 /// The record of the file at `path`: its canonical absolute path, its size in bytes and the
 /// SHA-256 of its bytes as lowercase hex.
 pub fn file_record(path: &Path) -> Result<GeometryFile, GeometryError> {
-    let io = |e: std::io::Error| GeometryError::Invalid(format!("'{}': {e}", path.display()));
+    let io = |e: std::io::Error| GeometryError::Input(format!("'{}': {e}", path.display()));
     let canonical = std::fs::canonicalize(path).map_err(io)?;
     // Streamed: the tree files of the largest sets are tens of megabytes each, and the import
     // holds the files it reads, not copies of them.

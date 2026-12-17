@@ -77,7 +77,9 @@ impl From<ArrowReadError> for VesselError {
             ArrowReadError::Io { path, source } => VesselError::Io { path, source },
             ArrowReadError::Arrow { path, message } => VesselError::Arrow { path, message },
             ArrowReadError::MissingColumn { path, column }
-            | ArrowReadError::WrongType { path, column } => VesselError::Column { path, column },
+            | ArrowReadError::WrongType { path, column, .. } => {
+                VesselError::Column { path, column }
+            }
             ArrowReadError::Empty { path } => VesselError::Empty { path },
         }
     }

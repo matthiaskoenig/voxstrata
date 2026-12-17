@@ -126,9 +126,19 @@ fn from_spec_of_nothing_is_the_identity_bit_for_bit() {
         translate_um: None,
     };
     let p = [0.1, -2.5e-7, 3.3];
-    assert_eq!(Transform::from_spec(&spec), Transform::identity());
     assert_eq!(
-        Transform::from_spec(&spec).apply(p).map(f64::to_bits),
+        Transform::from_spec(&spec, 3).unwrap(),
+        Transform::identity()
+    );
+    assert_eq!(
+        Transform::from_spec(&spec, 2).unwrap(),
+        Transform::identity()
+    );
+    assert_eq!(
+        Transform::from_spec(&spec, 3)
+            .unwrap()
+            .apply(p)
+            .map(f64::to_bits),
         p.map(f64::to_bits)
     );
 }
@@ -142,25 +152,33 @@ fn from_spec_takes_the_forms_of_both_dimensions() {
         translate_um,
     };
     assert_eq!(
-        Transform::from_spec(&trs(
-            Some(Rotation::Axes(vec![10.0, 20.0, 30.0])),
-            Some(vec![1.0, 2.0, 3.0])
-        )),
+        Transform::from_spec(
+            &trs(
+                Some(Rotation::Axes(vec![10.0, 20.0, 30.0])),
+                Some(vec![1.0, 2.0, 3.0])
+            ),
+            3
+        )
+        .unwrap(),
         Transform::trs(2.0, [10.0, 20.0, 30.0], [1.0, 2.0, 3.0])
     );
     assert_eq!(
-        Transform::from_spec(&trs(Some(Rotation::Angle(30.0)), Some(vec![1.0, 2.0]))),
+        Transform::from_spec(&trs(Some(Rotation::Angle(30.0)), Some(vec![1.0, 2.0])), 2).unwrap(),
         Transform::trs_2d(2.0, 30.0, [1.0, 2.0])
     );
     assert_eq!(
-        Transform::from_spec(&trs(None, Some(vec![1.0, 2.0]))),
+        Transform::from_spec(&trs(None, Some(vec![1.0, 2.0])), 2).unwrap(),
         Transform::trs_2d(2.0, 0.0, [1.0, 2.0])
     );
     let m3 = [[0.0, -1.0, 5.0], [1.0, 0.0, 6.0], [0.0, 0.0, 1.0]];
     assert_eq!(
-        Transform::from_spec(&TransformSpec::Matrix {
-            matrix: m3.iter().map(|r| r.to_vec()).collect()
-        }),
+        Transform::from_spec(
+            &TransformSpec::Matrix {
+                matrix: m3.iter().map(|r| r.to_vec()).collect()
+            },
+            2
+        )
+        .unwrap(),
         Transform::matrix_2d(m3)
     );
     let m4 = [
@@ -169,9 +187,61 @@ fn from_spec_takes_the_forms_of_both_dimensions() {
         [0.0, 0.0, 1.0, 7.0],
         [0.0, 0.0, 0.0, 1.0],
     ];
-    let t = Transform::from_spec(&TransformSpec::Matrix {
-        matrix: m4.iter().map(|r| r.to_vec()).collect(),
-    });
+    let t = Transform::from_spec(
+        &TransformSpec::Matrix {
+            matrix: m4.iter().map(|r| r.to_vec()).collect(),
+        },
+        3,
+    )
+    .unwrap();
     assert_eq!(t, Transform::matrix(m4));
     assert_eq!(t.to_matrix(), m4);
+}
+
+#[test]
+fn from_spec_refuses_a_shape_of_another_dimension() {
+    use contracts::model::{Rotation, TransformSpec};
+    let trs = |rotate_deg, translate_um| TransformSpec::Trs {
+        scale: 1.0,
+        rotate_deg,
+        translate_um,
+    };
+    for (spec, dimension, words) in [
+        (
+            trs(Some(Rotation::Angle(30.0)), None),
+            3,
+            "1 rotation angles",
+        ),
+        (
+            trs(Some(Rotation::Axes(vec![1.0, 2.0])), None),
+            3,
+            "2 rotation angles",
+        ),
+        (trs(None, Some(vec![1.0, 2.0])), 3, "2 translation values"),
+        (
+            trs(Some(Rotation::Axes(vec![1.0; 3])), None),
+            2,
+            "3 rotation angles",
+        ),
+        (
+            TransformSpec::Matrix {
+                matrix: vec![vec![1.0, 0.0, 0.0]; 3],
+            },
+            3,
+            "4 x 4",
+        ),
+        (
+            TransformSpec::Matrix {
+                matrix: vec![vec![1.0; 4], vec![1.0; 3], vec![1.0; 4], vec![1.0; 4]],
+            },
+            3,
+            "4 x 4",
+        ),
+    ] {
+        let e = Transform::from_spec(&spec, dimension)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(words), "{e}");
+        assert!(e.contains(&format!("{dimension}D")), "{e}");
+    }
 }

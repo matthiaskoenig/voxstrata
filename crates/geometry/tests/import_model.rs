@@ -84,10 +84,7 @@ fn later_kinds_refused() {
         json!({"id": "hull", "kind": "ply", "path": "hull.ply", "units": {"length": "mm"}}),
     );
     let e = import_model(&m, provenance()).unwrap_err().to_string();
-    assert_eq!(
-        e,
-        "invalid geometry: source hull: kind ply is not imported yet"
-    );
+    assert_eq!(e, "source 'hull': kind ply is not imported yet");
 }
 
 #[test]
@@ -124,7 +121,7 @@ fn a_transform_of_the_wrong_shape_is_refused_naming_the_source() {
     });
     let e = import_model(&m, provenance()).unwrap_err().to_string();
     assert!(
-        e.contains("source trees") && e.contains("rotation angles"),
+        e.contains("source 'trees'") && e.contains("rotation angles"),
         "{e}"
     );
     m.sources[0].transform = Some(contracts::model::TransformSpec::Matrix {
@@ -135,7 +132,7 @@ fn a_transform_of_the_wrong_shape_is_refused_naming_the_source() {
         ],
     });
     let e = import_model(&m, provenance()).unwrap_err().to_string();
-    assert!(e.contains("source trees") && e.contains("4 x 4"), "{e}");
+    assert!(e.contains("source 'trees'") && e.contains("4 x 4"), "{e}");
 }
 
 #[test]
@@ -144,5 +141,5 @@ fn a_vessel_set_in_a_2d_model_is_refused() {
     let mut m = model(dir.path(), vessels(FIXTURE));
     m.dimension = 2;
     let e = import_model(&m, provenance()).unwrap_err().to_string();
-    assert!(e.contains("source trees") && e.contains("3D"), "{e}");
+    assert!(e.contains("source 'trees'") && e.contains("3D"), "{e}");
 }

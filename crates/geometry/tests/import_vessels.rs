@@ -353,6 +353,35 @@ fn some_scaled_columns_without_the_others_refused() {
 }
 
 #[test]
+fn column_of_the_wrong_type_named_with_its_type() {
+    let (_tmp, dir) = rectangle_copy();
+    rewrite(&tree_file(&dir, "A"), |columns, rows| {
+        (columns.into_iter())
+            .map(|(f, a)| {
+                if f.name() == "nodes_coordinates" {
+                    (
+                        Field::new("nodes_coordinates", DataType::Float64, true),
+                        Arc::new(Float64Array::from(vec![1.0; rows])) as ArrayRef,
+                    )
+                } else {
+                    (f, a)
+                }
+            })
+            .collect()
+    });
+    let msg = try_import(&source(&dir, Columns::Scaled, None))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        msg.contains("A.arrow")
+            && msg.contains("nodes_coordinates")
+            && msg.contains("Float64")
+            && !msg.contains("no column"),
+        "{msg}"
+    );
+}
+
+#[test]
 fn column_without_unit_refused() {
     let (_tmp, dir) = rectangle_copy();
     rewrite(&tree_file(&dir, "A"), |mut columns, rows| {

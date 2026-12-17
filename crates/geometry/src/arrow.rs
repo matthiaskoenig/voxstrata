@@ -46,12 +46,14 @@ pub enum ArrowReadError {
         column: String,
     },
     /// A column has another type or width than the reader expects.
-    #[error("{path}: no column {column}")]
+    #[error("{path}: column {column} has the type {found}, which the reader does not take there")]
     WrongType {
         /// The file.
         path: PathBuf,
         /// The column that has the wrong type.
         column: String,
+        /// The type the column has.
+        found: String,
     },
     /// A file holds no rows at all.
     #[error("{path}: no rows")]
@@ -153,10 +155,11 @@ pub fn numbers(arrays: &[&ArrayRef], name: &str, path: &Path) -> Result<Vec<f64>
             DataType::UInt16 => valid(array.as_primitive::<UInt16Type>(), &mut out, f64::from),
             DataType::UInt32 => valid(array.as_primitive::<UInt32Type>(), &mut out, f64::from),
             DataType::UInt64 => valid(array.as_primitive::<UInt64Type>(), &mut out, |x| x as f64),
-            _ => {
+            other => {
                 return Err(ArrowReadError::WrongType {
                     path: path.to_path_buf(),
                     column: name.to_string(),
+                    found: other.to_string(),
                 });
             }
         }
@@ -264,6 +267,7 @@ fn fixed_size_list<'a>(
         return Err(ArrowReadError::WrongType {
             path: path.to_path_buf(),
             column: name.to_string(),
+            found: list.data_type().to_string(),
         });
     }
     Ok(list)
@@ -281,6 +285,7 @@ fn downcast<'a, T: 'static>(
         .ok_or_else(|| ArrowReadError::WrongType {
             path: path.to_path_buf(),
             column: name.to_string(),
+            found: array.data_type().to_string(),
         })
 }
 

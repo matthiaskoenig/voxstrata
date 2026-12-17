@@ -69,6 +69,8 @@ fn no_arrow_refused() {
     let tmp = test_dir();
     let msg = VesselSet::locate(tmp.path()).unwrap_err().to_string();
     assert!(msg.contains(&tmp.path().display().to_string()), "{msg}");
+    // A vessel set that is none is a fault of the input, not of a geometry.
+    assert!(!msg.contains("invalid geometry"), "{msg}");
 }
 
 #[test]
@@ -211,6 +213,7 @@ fn scaling_key_without_unit_refused_naming_key_and_file() {
     let (err, file) = refusal_of_build_info("[outputs.A.scaling]\nsteepness = 2.0\n");
     assert!(err.contains("outputs.A.scaling.steepness"), "{err}");
     assert!(err.contains(&file), "{err}");
+    assert!(!err.contains("invalid geometry"), "{err}");
 }
 
 #[test]

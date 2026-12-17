@@ -71,7 +71,10 @@ const NODE_PREFIX: &str = "nodes_";
 /// read. Every column of numbers is data, both sets included.
 pub fn import(source: &Source, set: &VesselSet, into: &mut Geometry) -> Result<(), GeometryError> {
     let id = &source.id;
-    let invalid = |message: String| GeometryError::Invalid(format!("source '{id}': {message}"));
+    let invalid = |message: String| GeometryError::Source {
+        id: id.clone(),
+        message,
+    };
     let SourceKind::Vessels { columns, .. } = &source.kind else {
         return Err(invalid(format!(
             "kind {} is not a vessel set",
@@ -94,7 +97,10 @@ pub fn import(source: &Source, set: &VesselSet, into: &mut Geometry) -> Result<(
     if unit.reference_name() != "um" {
         return Err(invalid(format!("units.length '{length}' is not a length")));
     }
-    let transform = source.transform.as_ref().map(Transform::from_spec);
+    let transform = (source.transform.as_ref())
+        .map(|t| Transform::from_spec(t, into.dimension))
+        .transpose()
+        .map_err(|e| invalid(e.to_string()))?;
     let scale = match &transform {
         None => None,
         Some(t) => Some(t.uniform_scale().ok_or_else(|| {
@@ -264,7 +270,7 @@ fn graph(
 ) -> Result<Graph, GeometryError> {
     let index = |i: usize| {
         u32::try_from(i).map_err(|_| {
-            GeometryError::Invalid(format!(
+            GeometryError::Input(format!(
                 "'{}': {} nodes, more than a graph indexes",
                 path.display(),
                 read.nodes.len()
@@ -313,7 +319,7 @@ fn data(
         let (base, unit) = match WITHOUT_SUFFIX.iter().find(|(n, _)| *n == name) {
             Some(&(base, unit)) => (base, Unit::parse(unit)?),
             None => unit_from_column(name).ok_or_else(|| {
-                GeometryError::Invalid(format!(
+                GeometryError::Input(format!(
                     "'{}': column '{name}' states no unit (no unit suffix such as _mm or _L) and \
                      is not one of the columns without a unit ({})",
                     path.display(),
@@ -347,7 +353,7 @@ fn data(
                 .collect()
         };
         if let Some(other) = from.insert((on_nodes, base.to_string()), name.to_string()) {
-            return Err(GeometryError::Invalid(format!(
+            return Err(GeometryError::Input(format!(
                 "'{}': columns '{other}' and '{name}' are both the {} data '{base}'",
                 path.display(),
                 if on_nodes { "node" } else { "edge" }

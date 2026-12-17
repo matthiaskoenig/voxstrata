@@ -14,6 +14,19 @@ pub enum GeometryError {
     /// names the graph, point set, array or attribute at fault.
     #[error("invalid geometry: {0}")]
     Invalid(String),
+    /// An input the importer cannot read: a vessel set, its build record or a file of it, or a
+    /// transform of another shape than the model's dimension takes. The message names the file,
+    /// the key or the shape at fault.
+    #[error("{0}")]
+    Input(String),
+    /// A source of the model that cannot be imported as it is, by its id.
+    #[error("source '{id}': {message}")]
+    Source {
+        /// The id of the source in the model.
+        id: String,
+        /// What is wrong with it.
+        message: String,
+    },
     /// A failure of the store (files, Zarr metadata, codecs) at a path of it.
     #[error("geometry store '{path}': {message}")]
     Store {
