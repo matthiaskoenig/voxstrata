@@ -100,7 +100,7 @@ option) or with options that do not go together, is refused with 400; one beyond
 
 A run that is stopped or fails leaves what it wrote: its store stays, listed as `failed` with the
 output times it wrote, unless the run removed it (the voxel engine removes the store of a run that
-fails by itself).
+fails by itself). A store made at the same path later, by another run, is listed as its own.
 
 A run's log and its record are kept in `<dir>/.voxstrata-serve/runs/<id>/` (`log.txt` and
 `run.json`), also after it ended. Stopping the server does not stop its runs: they are processes of

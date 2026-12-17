@@ -101,12 +101,21 @@ pub struct ServeState {
     /// Cancelled when the server shuts down: it ends every event stream, which would otherwise
     /// keep a graceful shutdown waiting.
     shutdown: tokio_util::sync::CancellationToken,
-    /// What a run of this server says of the store at each path: `running` while it writes it,
-    /// `failed` where it ended (stopped, or failed) without writing every output time
-    /// ([`ServeState::stated`]).
-    runs_say: RwLock<BTreeMap<String, StoreState>>,
+    /// What a run of this server says of the store at each path ([`ServeState::stated`]).
+    runs_say: RwLock<BTreeMap<String, RunSays>>,
     /// The runs started through the server ([`runs`]).
     runs: Mutex<runs::Runs>,
+}
+
+/// What a run of this server says of the store at its path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RunSays {
+    /// The run writes it: `running`.
+    Writing,
+    /// The run ended (stopped, or failed) short of the output times, leaving the store of this
+    /// generation: that store is `failed`. A store of another generation at the path, made later
+    /// by another process, is not the run's.
+    EndedShort(String),
 }
 
 impl Default for ServeState {
@@ -138,31 +147,37 @@ impl ServeState {
     pub fn set_writing(&self, path: &str, writing: bool) {
         let mut says = self.runs_say.write().expect("the lock of what runs say");
         if writing {
-            says.insert(path.to_owned(), StoreState::Running);
+            says.insert(path.to_owned(), RunSays::Writing);
         } else {
             says.remove(path);
         }
     }
 
     /// Records how the run of this server that wrote the store of `path` ended: `complete` (done)
-    /// or not (stopped or failed), when its store is `failed` while it is short of its output
-    /// times, whatever its own record says.
-    pub fn set_run_ended(&self, path: &str, complete: bool) {
+    /// or not (stopped or failed), leaving the store of `generation` (`None` where it left none).
+    /// A run that ended short leaves that store `failed` while it is short of its output times,
+    /// whatever the store's own record says; a store of another generation is not the run's.
+    pub fn set_run_ended(&self, path: &str, complete: bool, generation: Option<&str>) {
         let mut says = self.runs_say.write().expect("the lock of what runs say");
-        if complete {
-            says.remove(path);
-        } else {
-            says.insert(path.to_owned(), StoreState::Failed);
+        match generation {
+            Some(generation) if !complete => {
+                says.insert(path.to_owned(), RunSays::EndedShort(generation.to_owned()));
+            }
+            _ => {
+                says.remove(path);
+            }
         }
     }
 
     /// `entry` with the state a run of this server gives it: `running` while one writes it,
-    /// `failed` where one ended without writing every output time.
+    /// `failed` where one ended without writing every output time of this generation.
     fn stated(&self, mut entry: StoreEntry) -> StoreEntry {
         let says = self.runs_say.read().expect("the lock of what runs say");
         match says.get(&entry.path) {
-            Some(StoreState::Running) => entry.state = StoreState::Running,
-            Some(StoreState::Failed) if entry.written < entry.times => {
+            Some(RunSays::Writing) => entry.state = StoreState::Running,
+            Some(RunSays::EndedShort(generation))
+                if *generation == entry.generation && entry.written < entry.times =>
+            {
                 entry.state = StoreState::Failed;
             }
             _ => {}

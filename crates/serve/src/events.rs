@@ -655,6 +655,7 @@ mod tests {
     #[test]
     fn a_run_of_the_server_states_its_store_where_it_is_put() {
         let app = app(16);
+        let generation = "0".repeat(12);
         app.state.set_writing("a", true);
         let mut waiting = entry("a", 2);
         waiting.state = StoreState::Running;
@@ -662,16 +663,25 @@ mod tests {
         assert_eq!(known(&app, "a").unwrap().state, StoreState::Running);
         // The run ended short of the output times: its store failed, whatever the store says.
         app.state.set_writing("a", false);
-        app.state.set_run_ended("a", false);
-        app.state.put(waiting);
+        app.state.set_run_ended("a", false, Some(&generation));
+        app.state.put(waiting.clone());
         assert_eq!(known(&app, "a").unwrap().state, StoreState::Failed);
+        // A store of another generation at the path is not the run's.
+        let mut other = waiting.clone();
+        other.generation = "1".repeat(12);
+        app.state.put(other);
+        assert_eq!(known(&app, "a").unwrap().state, StoreState::Running);
+        // Nor where the run left no store.
+        app.state.set_run_ended("a", false, None);
+        app.state.put(waiting.clone());
+        assert_eq!(known(&app, "a").unwrap().state, StoreState::Running);
         // A run that ended complete leaves the store's own state.
-        app.state.set_run_ended("a", true);
-        app.state.put(entry("a", 2));
-        assert_eq!(known(&app, "a").unwrap().state, StoreState::Failed);
+        app.state.set_run_ended("a", true, Some(&generation));
+        app.state.put(waiting);
+        assert_eq!(known(&app, "a").unwrap().state, StoreState::Running);
         let mut done = entry("a", 9);
         done.state = StoreState::Done;
-        app.state.set_run_ended("a", false);
+        app.state.set_run_ended("a", false, Some(&generation));
         app.state.put(done);
         assert_eq!(
             known(&app, "a").unwrap().state,

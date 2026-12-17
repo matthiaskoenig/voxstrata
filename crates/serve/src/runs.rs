@@ -96,6 +96,8 @@ struct Active {
     stopping: bool,
     /// Its output directory as resolved: no other run may use it or a path in or above it.
     out: std::path::PathBuf,
+    /// The generation of the store it left, once it ended, for its record.
+    generation: Option<String>,
 }
 
 /// The routes of run control.
@@ -119,6 +121,10 @@ struct Saved {
     record: RunRecord,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     process: Option<Process>,
+    /// The generation of the store the run left as it ended, where it left one: a store of
+    /// another generation at its path is not the run's ([`ServeState::set_run_ended`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generation: Option<String>,
 }
 
 /// The start time of the process `pid` (field 22 of `/proc/<pid>/stat`, clock ticks since the
@@ -170,6 +176,7 @@ pub(crate) fn load_runs(config: &Arc<ServeConfig>, state: &Arc<ServeState>) {
         let Ok(Saved {
             mut record,
             process,
+            mut generation,
         }) = serde_json::from_slice::<Saved>(&bytes)
         else {
             log::warn!("{}: not a run record, skipped", file.display());
@@ -193,6 +200,7 @@ pub(crate) fn load_runs(config: &Arc<ServeConfig>, state: &Arc<ServeState>) {
                             adopted: true,
                             stopping: false,
                             out,
+                            generation: None,
                         },
                     );
                     state.set_writing(&record.out, true);
@@ -206,14 +214,15 @@ pub(crate) fn load_runs(config: &Arc<ServeConfig>, state: &Arc<ServeState>) {
                     record.state = RunState::Failed;
                     record.exit = None;
                     record.states.push(reached(RunState::Failed));
-                    write_record(dir, &record, None);
+                    generation = store_entry(dir, &record.out).map(|e| e.generation);
+                    write_record(dir, &record, None, generation.as_deref());
                 }
             }
         }
         if let Some(store) = &record.store
             && !matches!(record.state, RunState::Starting | RunState::Running)
         {
-            state.set_run_ended(store, record.state == RunState::Done);
+            state.set_run_ended(store, record.state == RunState::Done, generation.as_deref());
         }
         runs.records.insert(record.id.clone(), record);
     }
@@ -310,6 +319,7 @@ async fn start(State(app): State<Arc<App>>, body: Bytes) -> Response {
                     adopted: false,
                     stopping: false,
                     out: out.clone(),
+                    generation: None,
                 },
             );
             app.state.set_writing(&record.out, true);
@@ -322,7 +332,7 @@ async fn start(State(app): State<Arc<App>>, body: Bytes) -> Response {
             let _ = std::fs::remove_dir(&out);
         }
     }
-    write_record(dir, &record, process);
+    write_record(dir, &record, process, None);
     runs.records.insert(id, record.clone());
     let _ = app.state.events.send(ServeMessage::Run(record.clone()));
     (StatusCode::CREATED, Json(ServeMessage::Run(record))).into_response()
@@ -593,6 +603,7 @@ async fn supervise(app: Arc<App>, id: String, mut process: Followed) {
     };
     // The store is read as it ends before the run is said to end.
     app.state.set_writing(&out, false);
+    let left = store_entry(&app.config.dir, &out);
     let state = if stopping {
         RunState::Stopped
     } else {
@@ -600,13 +611,21 @@ async fn supervise(app: Arc<App>, id: String, mut process: Followed) {
             Some(Some(0)) => RunState::Done,
             Some(_) => RunState::Failed,
             // An adopted process: as its store says.
-            None => match store_entry(&app.config.dir, &out) {
+            None => match &left {
                 Some(entry) if entry.written == entry.times => RunState::Done,
                 _ => RunState::Failed,
             },
         }
     };
-    app.state.set_run_ended(&out, state == RunState::Done);
+    let generation = left.map(|e| e.generation);
+    if let Some(active) = (app.state.runs.lock().expect("the lock of the runs"))
+        .active
+        .get_mut(&id)
+    {
+        active.generation.clone_from(&generation);
+    }
+    app.state
+        .set_run_ended(&out, state == RunState::Done, generation.as_deref());
     refresh(&app.config.dir, &app.state, &out);
     change(&app, &id, state, Some(exit.flatten()), None);
     app.state
@@ -632,7 +651,7 @@ fn change(app: &App, id: &str, state: RunState, exit: Option<Option<i32>>, store
             .join(id)
             .join("log.txt"),
     );
-    let (record, process) = {
+    let (record, process, generation) = {
         let mut runs = app.state.runs.lock().expect("the lock of the runs");
         let Some(record) = runs.records.get_mut(id) else {
             return;
@@ -657,14 +676,21 @@ fn change(app: &App, id: &str, state: RunState, exit: Option<Option<i32>>, store
                     start: a.start?,
                 })
             });
-        (record, process)
+        let generation = (runs.active.get(id)).and_then(|a| a.generation.clone());
+        (record, process, generation)
     };
-    write_record(&app.config.dir, &record, process);
+    write_record(&app.config.dir, &record, process, generation.as_deref());
 }
 
-/// Writes `run.json` of `record` and its process `process` (while it goes), by a new file renamed
-/// over the old one. A failure is logged.
-fn write_record(dir: &Path, record: &RunRecord, process: Option<Process>) {
+/// Writes `run.json` of `record`, its process `process` (while it goes) and the generation
+/// `generation` of the store it left (once it ended), by a new file renamed over the old one. A
+/// failure is logged.
+fn write_record(
+    dir: &Path,
+    record: &RunRecord,
+    process: Option<Process>,
+    generation: Option<&str>,
+) {
     let folder = dir.join(STATE_DIR).join("runs").join(&record.id);
     let result = std::fs::create_dir_all(&folder).and_then(|()| {
         let tmp = folder.join("run.json.tmp");
@@ -673,6 +699,7 @@ fn write_record(dir: &Path, record: &RunRecord, process: Option<Process>) {
             serde_json::to_vec_pretty(&Saved {
                 record: record.clone(),
                 process,
+                generation: generation.map(str::to_owned),
             })
             .expect("a record as JSON"),
         )?;

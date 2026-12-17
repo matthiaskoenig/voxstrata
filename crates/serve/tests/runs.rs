@@ -369,6 +369,25 @@ async fn a_stopped_run_leaves_its_store_failed() {
     let later = Live::start(faking(dir.path(), 1)).await;
     let stores = later.stores().await;
     assert_eq!(stores[0].state, StoreState::Failed, "after a restart");
+    // A store made at the path later, by a run of another process (another generation), is its
+    // own: `running` while short of its output times.
+    std::fs::remove_dir_all(dir.path().join("out")).unwrap();
+    let store = common::voxel_store(dir.path(), "out", 1, 2);
+    common::voxel_started(&store, "2026-12-17T11:00:00Z");
+    for live in [&live, &later] {
+        let stores = live.stores().await;
+        assert_eq!(
+            (stores[0].written, stores[0].state),
+            (1, StoreState::Running)
+        );
+    }
+    let again = Live::start(faking(dir.path(), 1)).await;
+    let stores = again.stores().await;
+    assert_eq!(
+        stores[0].state,
+        StoreState::Running,
+        "after another restart"
+    );
 }
 
 #[tokio::test]

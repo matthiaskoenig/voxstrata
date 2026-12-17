@@ -1699,7 +1699,8 @@ A store's `state` is `done` where `written` equals the number of output times. S
 is `failed` where the store's own record says its run ended (`finished` in the group `run` of
 `result/4`, `provenance.run.ended_utc` of `result/5`), or where a run of this server that wrote it
 ended without completing it (stopped or failed, also as the record of a run of an earlier server
-on the directory says), and else `running`: the server reports the stores of runs it did not
+on the directory says; this holds for the store it left, not for one made at the path later), and
+else `running`: the server reports the stores of runs it did not
 start too, and a run which has not said it ended may still be writing. A store whose writer died
 without a word stays `running`. A store removed is announced once more, as `failed`.
 
