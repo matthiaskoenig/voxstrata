@@ -773,6 +773,15 @@
         "type": "number"
       },
       "type": "array"
+    },
+    "written": {
+      "description": "The number of leading output times whose every image, cell state, signal and lumen\nconcentration the writer has written, at most the number of [`Self::times`]: 0 as the\nstore is made, raised by one as each output time is done, and every output time once the\nrun ends. Written as a whole with the root, so a reader may take the images of the times\nbelow it as final. Absent (`None`) in a store written before the writer kept it, where a\nreader derives it from the levels' `range`.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
     }
   },
   "required": [

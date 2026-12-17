@@ -1,4 +1,5 @@
-//! The files of the stores (`GET /stores/<path>/result.zarr/<key>`): with `Range`, `ETag`,
+//! The files of the stores (`GET /stores/<path>/result.zarr/<key>`, and under the store's
+//! generation `GET /g/<generation>/stores/<path>/result.zarr/<key>`): with `Range`, `ETag`,
 //! `Last-Modified` and `Cache-Control`, and nothing outside the served directory
 //! ([`resolve_inside`]).
 
@@ -7,15 +8,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use axum::Json;
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
+use contracts::serve::ServeMessage;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 
-use crate::stores::store_entry;
+use crate::stores::Root;
 use crate::{App, RESULT_STORE, STATE_DIR, is_final};
 
 /// The `Cache-Control` of a final file.
@@ -107,33 +110,111 @@ fn percent_decode(part: &str) -> Option<String> {
 }
 
 /// `GET /stores/<path>/result.zarr/<key>`: the file, or 404 for anything that is not a regular
-/// file of a store under the served directory.
+/// file of a store under the served directory. Every file is served `no-cache`: these URLs stay
+/// when a run makes the store again.
 pub(crate) async fn store_file(
     State(app): State<Arc<App>>,
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
+    match uri.path().strip_prefix("/stores/") {
+        Some(raw) => file(&app, raw, None, &headers).await,
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// `GET /g/<generation>/stores/<path>/result.zarr/<key>`: the file as `/stores/...` serves it,
+/// but a final one ([`is_final`]) `immutable`, since the URL names the store's generation
+/// ([`crate::stores::Root::generation`]); 410 Gone with an [`ServeMessage::Error`] naming the
+/// store and its generation where `<generation>` is not the store's current one, and 404 where
+/// there is no store at the path.
+pub(crate) async fn generation_file(
+    State(app): State<Arc<App>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    let split = (uri.path().strip_prefix("/g/"))
+        .and_then(|rest| rest.split_once('/'))
+        .and_then(|(generation, rest)| Some((generation, rest.strip_prefix("stores/")?)));
+    match split {
+        Some((generation, raw)) if is_generation(generation) => {
+            file(&app, raw, Some(generation.to_owned()), &headers).await
+        }
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// Whether `text` could be a generation: 12 lowercase hex digits.
+fn is_generation(text: &str) -> bool {
+    text.len() == 12 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// What the store's metadata, read for the request, says of a file.
+enum Found {
+    /// The file opened, its path, and whether it is final.
+    File(std::fs::File, PathBuf, bool),
+    /// The store at the path is of another generation, the current one given.
+    Gone(String),
+}
+
+/// The file of the store path `raw` (as the URL gives it after `stores/`), under the store's
+/// generation `generation` where it is given (`/g/...`), else under `/stores/`. Under a
+/// generation the store's metadata is read once before the file is opened (its generation and,
+/// where the key could be final, its output times written), and for a final file its generation
+/// once more after: a store made again between the two reads is answered as gone, so a file of
+/// the new store is never served `immutable` under the old generation.
+async fn file(app: &App, raw: &str, generation: Option<String>, headers: &HeaderMap) -> Response {
     let not_found = || StatusCode::NOT_FOUND.into_response();
-    let Some(raw) = uri.path().strip_prefix("/stores/") else {
-        return not_found();
-    };
     let Some((store, key)) = store_and_key(raw) else {
         return not_found();
     };
     let dir = app.config.dir.clone();
-    let found = tokio::task::spawn_blocking(move || {
-        let path = resolve_inside(&dir, &format!("{store}/{RESULT_STORE}/{key}"))?;
-        // the store's output times written, read where the key could be final
+    let shown = store.clone();
+    let json = key_is_json(&key);
+    let found = tokio::task::spawn_blocking(move || -> std::io::Result<Option<Found>> {
+        let Some(path) = resolve_inside(&dir, &format!("{store}/{RESULT_STORE}/{key}")) else {
+            return Ok(None);
+        };
+        let Some(generation) = generation else {
+            return Ok(Some(Found::File(std::fs::File::open(&path)?, path, false)));
+        };
+        let Some(root) = Root::read(&dir, &store) else {
+            return Ok(None);
+        };
+        if root.generation != generation {
+            return Ok(Some(Found::Gone(root.generation)));
+        }
         let fin = is_final_candidate(&key)
-            && store_entry(&dir, &store)
-                .is_some_and(|entry| is_final(&entry.format, &key, entry.written));
-        Some((path, fin))
+            && (root.written(&dir, &store)).is_some_and(|(written, recorded)| {
+                let written = u32::try_from(written).unwrap_or(u32::MAX);
+                is_final(root.format, &key, written, recorded)
+            });
+        let file = std::fs::File::open(&path)?;
+        if fin {
+            let now = Root::read(&dir, &store).map(|root| root.generation);
+            if now.as_deref() != Some(generation.as_str()) {
+                return Ok(now.map(Found::Gone));
+            }
+        }
+        Ok(Some(Found::File(file, path, fin)))
     })
     .await;
-    let Ok(Some((path, fin))) = found else {
-        return not_found();
+    let found = match found {
+        Ok(Ok(found)) => found,
+        Ok(Err(e)) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                log::warn!("{shown}: {e}");
+            }
+            None
+        }
+        Err(_) => None,
     };
-    match file_response(&path, fin, &headers, key_is_json(uri.path())).await {
+    let (file, path, fin) = match found {
+        Some(Found::File(file, path, fin)) => (file, path, fin),
+        Some(Found::Gone(current)) => return gone(&shown, &current),
+        None => return not_found(),
+    };
+    match file_response(tokio::fs::File::from_std(file), fin, headers, json).await {
         Ok(Some(response)) => response,
         Ok(None) => not_found(),
         Err(e) => {
@@ -145,32 +226,46 @@ pub(crate) async fn store_file(
     }
 }
 
-/// Whether `key` could be final in some format ([`is_final`] with every output time written),
-/// so that the store's entry is read only for those.
+/// 410 Gone for a file of the store `store` under a generation other than its current one,
+/// `current`.
+fn gone(store: &str, current: &str) -> Response {
+    let message = ServeMessage::Error {
+        message: format!(
+            "the store '{store}' was made again: its generation is {current}, list the stores \
+             for its files"
+        ),
+    };
+    let headers = [(header::CACHE_CONTROL, HeaderValue::from_static(REVALIDATE))];
+    (StatusCode::GONE, headers, Json(message)).into_response()
+}
+
+/// Whether `key` could be final in some format ([`is_final`] with every output time written in
+/// the root), so that the store's output times written are read only for those.
 fn is_final_candidate(key: &str) -> bool {
-    crate::FORMATS.iter().any(|f| is_final(f, key, u32::MAX))
+    crate::FORMATS
+        .iter()
+        .any(|f| is_final(f, key, u32::MAX, true))
 }
 
-/// Whether the file of the URL path `path` is a Zarr metadata document.
-fn key_is_json(path: &str) -> bool {
-    path.ends_with("/zarr.json")
+/// Whether the file `key` of a store is a Zarr metadata document.
+fn key_is_json(key: &str) -> bool {
+    key == "zarr.json" || key.ends_with("/zarr.json")
 }
 
-/// The answer for the file `path`, `None` where it is no regular file: `Cache-Control` immutable
+/// The answer for the file `file`, `None` where it is no regular file: `Cache-Control` immutable
 /// where it is final (`fin`), else `no-cache`; 304 for a matching `If-None-Match` (or, without
 /// one, an `If-Modified-Since` not before its modification); the range of a `Range` of one range
 /// (`If-Range` permitting), 416 for one past its end; the whole file else. The tag and the bytes
-/// are of the one file opened: a Zarr metadata document (`json`) is read whole and tagged by its
+/// are of the one file: a Zarr metadata document (`json`) is read whole and tagged by its
 /// bytes, as its writers replace it with one of the same length within the same tick of the
 /// clock; any other file is tagged by its identity, size and modification time
 /// ([`file_etag`]) and streamed.
 async fn file_response(
-    path: &Path,
+    mut file: tokio::fs::File,
     fin: bool,
     headers: &HeaderMap,
     json: bool,
 ) -> std::io::Result<Option<Response>> {
-    let mut file = tokio::fs::File::open(path).await?;
     let meta = file.metadata().await?;
     if !meta.is_file() {
         return Ok(None);

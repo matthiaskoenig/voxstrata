@@ -4,7 +4,10 @@ mod common;
 
 use axum::http::StatusCode;
 use clap::Parser;
-use common::{fem_store, get, header, router, temp_dir, voxel_store, write};
+use common::{
+    entry, fem_started, fem_store, get, header, router, set_voxel_attribute, temp_dir,
+    voxel_started, voxel_store, write,
+};
 use contracts::serve::{ServeMessage, StoreState};
 use serve::ServeArgs;
 
@@ -127,9 +130,11 @@ async fn ranges_are_served() {
     assert_eq!(header(&headers, "content-range"), "bytes */10");
 }
 
+/// The `Cache-Control` of a file that never changes again.
+const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+
 #[tokio::test]
 async fn final_files_are_immutable_and_others_revalidate() {
-    const IMMUTABLE: &str = "public, max-age=31536000, immutable";
     let dir = temp_dir();
     let fem = fem_store(dir.path(), "fem", 2, 4);
     // the next output time being written: its chunk exists, `written` does not count it yet
@@ -138,29 +143,206 @@ async fn final_files_are_immutable_and_others_revalidate() {
     write(&voxel.join("fields/c/0/c/2/0/0/0"), b"half");
     let router = router(dir.path());
 
+    // under the store's generation; under `/stores/` every file revalidates
     let cases = [
-        ("fem/result.zarr/fields/c/c/1/0", IMMUTABLE),
-        ("fem/result.zarr/zarr.json", "no-cache"),
-        ("fem/result.zarr/extents/fields/c/c/0/0", "no-cache"),
-        ("fem/result.zarr/fields/c/c/2/0", "no-cache"),
-        ("voxel/result.zarr/fields/c/0/c/1/0/0/0", IMMUTABLE),
-        ("voxel/result.zarr/zarr.json", "no-cache"),
-        ("voxel/result.zarr/fields/c/0/zarr.json", "no-cache"),
-        ("voxel/result.zarr/fields/c/0/c/2/0/0/0", "no-cache"),
+        ("fem", "fields/c/c/1/0", IMMUTABLE),
+        ("fem", "zarr.json", "no-cache"),
+        ("fem", "extents/fields/c/c/0/0", "no-cache"),
+        ("fem", "fields/c/c/2/0", "no-cache"),
+        ("voxel", "fields/c/0/c/1/0/0/0", IMMUTABLE),
+        ("voxel", "zarr.json", "no-cache"),
+        ("voxel", "fields/c/0/zarr.json", "no-cache"),
+        ("voxel", "fields/c/0/c/2/0/0/0", "no-cache"),
     ];
-    for (path, cache) in cases {
-        let uri = format!("/stores/{path}");
-        let (status, headers, _) = get(&router, &uri, &[]).await;
-        assert_eq!(status, StatusCode::OK, "{path}");
-        assert_eq!(header(&headers, "cache-control"), cache, "{path}");
-        header(&headers, "last-modified");
-        let etag = header(&headers, "etag").to_string();
-        assert!(etag.starts_with('"') && etag.ends_with('"'), "{etag}");
+    for (store, key, cache) in cases {
+        let href = entry(dir.path(), store).href;
+        for (uri, cache) in [
+            (format!("/{href}/{key}"), cache),
+            (format!("/stores/{store}/result.zarr/{key}"), "no-cache"),
+        ] {
+            let (status, headers, _) = get(&router, &uri, &[]).await;
+            assert_eq!(status, StatusCode::OK, "{uri}");
+            assert_eq!(header(&headers, "cache-control"), cache, "{uri}");
+            header(&headers, "last-modified");
+            let etag = header(&headers, "etag").to_string();
+            assert!(etag.starts_with('"') && etag.ends_with('"'), "{etag}");
 
-        let (status, headers, body) = get(&router, &uri, &[("if-none-match", &etag)]).await;
-        assert_eq!(status, StatusCode::NOT_MODIFIED, "{path}");
-        assert_eq!(header(&headers, "etag"), etag, "{path}");
-        assert!(body.is_empty(), "{path}");
+            let (status, headers, body) = get(&router, &uri, &[("if-none-match", &etag)]).await;
+            assert_eq!(status, StatusCode::NOT_MODIFIED, "{uri}");
+            assert_eq!(header(&headers, "etag"), etag, "{uri}");
+            assert!(body.is_empty(), "{uri}");
+        }
+    }
+}
+
+/// A result/5 store written since the writer keeps `written` in its root: the root's count is
+/// taken, not the one the ranges give (here an image all NaN at the second time, its range null).
+#[test]
+fn the_root_written_is_preferred() {
+    let dir = temp_dir();
+    let store = voxel_store(dir.path(), "v", 1, 3);
+    set_voxel_attribute(&store, "written", serde_json::json!(2));
+    let listed = entry(dir.path(), "v");
+    assert_eq!((listed.written, listed.times), (2, 3));
+    assert_eq!(listed.state, StoreState::Failed);
+    set_voxel_attribute(&store, "written", serde_json::json!(3));
+    assert_eq!(entry(dir.path(), "v").state, StoreState::Done);
+}
+
+/// A result/5 store written before the writer kept `written`: it is derived from the ranges.
+#[test]
+fn an_older_voxel_store_still_derives_written() {
+    let dir = temp_dir();
+    voxel_store(dir.path(), "v", 1, 3);
+    let listed = entry(dir.path(), "v");
+    assert_eq!((listed.written, listed.times), (1, 3));
+}
+
+/// The first 12 hex digits of the SHA-256 of `text`.
+fn generation_of(text: &str) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(text.as_bytes());
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    hex[..12].to_string()
+}
+
+/// The inode of the directory `path`.
+fn inode(path: &std::path::Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).expect("the directory").ino()
+}
+
+#[tokio::test]
+async fn final_keys_are_immutable_only_under_their_generation() {
+    let dir = temp_dir();
+    let voxel = voxel_store(dir.path(), "runs/v", 2, 3);
+    set_voxel_attribute(&voxel, "written", serde_json::json!(2));
+    voxel_started(&voxel, "2026-12-17T10:00:00Z");
+    let fem = fem_store(dir.path(), "f", 2, 3);
+    fem_started(&fem, "2026-12-17T09:00:00Z");
+    let unstarted = voxel_store(dir.path(), "u", 1, 1);
+    let router = router(dir.path());
+
+    // the generation: of the format, the run's start and the inode of `result.zarr`
+    for (path, store, text) in [
+        ("runs/v", &voxel, "result/5\n2026-12-17T10:00:00Z\n"),
+        ("f", &fem, "result/4\n2026-12-17T09:00:00Z\n"),
+        ("u", &unstarted, "result/5\n\n"),
+    ] {
+        let listed = entry(dir.path(), path);
+        let generation = generation_of(&format!("{text}{}", inode(store)));
+        assert_eq!(listed.generation, generation, "{path}");
+        assert_eq!(
+            listed.href,
+            format!("g/{generation}/stores/{path}/result.zarr")
+        );
+    }
+
+    let cases = [
+        ("runs/v", "fields/c/0/c/1/0/0/0"),
+        ("f", "fields/c/c/1/0"),
+        ("u", "fields/c/0/c/0/0/0/0"),
+    ];
+    for (path, key) in cases {
+        let href = entry(dir.path(), path).href;
+        let (status, headers, body) = get(&router, &format!("/{href}/{key}"), &[]).await;
+        assert_eq!(status, StatusCode::OK, "{href}/{key}");
+        assert_eq!(header(&headers, "cache-control"), IMMUTABLE, "{href}/{key}");
+        let uri = format!("/stores/{path}/result.zarr/{key}");
+        let (status, headers, plain) = get(&router, &uri, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert_eq!(header(&headers, "cache-control"), "no-cache", "{uri}");
+        assert_eq!(body, plain, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn a_replaced_store_answers_gone() {
+    let dir = temp_dir();
+    let make = |started: &str| {
+        let voxel = voxel_store(dir.path(), "v", 2, 2);
+        set_voxel_attribute(&voxel, "written", serde_json::json!(2));
+        voxel_started(&voxel, started);
+        let fem = fem_store(dir.path(), "f", 1, 1);
+        fem_started(&fem, started);
+    };
+    make("2026-12-17T10:00:00Z");
+    let router = router(dir.path());
+    let keys = [("v", "fields/c/0/c/1/0/0/0"), ("f", "fields/c/c/0/0")];
+    let old: Vec<_> = keys
+        .iter()
+        .map(|(path, _)| entry(dir.path(), path))
+        .collect();
+    for ((_, key), old) in keys.iter().zip(&old) {
+        let (status, _, _) = get(&router, &format!("/{}/{key}", old.href), &[]).await;
+        assert_eq!(status, StatusCode::OK, "{}", old.href);
+    }
+
+    // a run into the same directory: the store removed whole and made again
+    for (path, _) in keys {
+        std::fs::remove_dir_all(dir.path().join(path).join("result.zarr")).expect("the store");
+    }
+    make("2026-12-17T11:00:00Z");
+    for ((path, key), old) in keys.iter().zip(&old) {
+        let new = entry(dir.path(), path);
+        assert_ne!(new.generation, old.generation, "{path}");
+        assert_ne!(new.href, old.href, "{path}");
+        for name in [key, &"zarr.json"] {
+            let uri = format!("/{}/{name}", old.href);
+            let (status, headers, body) = get(&router, &uri, &[]).await;
+            assert_eq!(status, StatusCode::GONE, "{uri}");
+            assert!(header(&headers, "content-type").starts_with("application/json"));
+            let ServeMessage::Error { message } =
+                serde_json::from_slice(&body).expect("a serve-1 message")
+            else {
+                panic!("{uri}: not an error");
+            };
+            assert!(message.contains(&format!("'{path}'")), "{message}");
+            assert!(message.contains(&new.generation), "{message}");
+        }
+        let (status, _, _) = get(&router, &format!("/{}/{key}", new.href), &[]).await;
+        assert_eq!(status, StatusCode::OK, "{}", new.href);
+    }
+
+    // no store at the path: not found
+    let gone = format!("/g/{}/stores/none/result.zarr/zarr.json", old[0].generation);
+    let (status, _, _) = get(&router, &gone, &[]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// With `written` in the root, the lumen concentrations of the output times below it are final:
+/// the writer raises it after the last lumen of a time. Not so in a store without it, nor for the
+/// vessel pieces, which have no time.
+#[tokio::test]
+async fn vessel_chunks_below_written_are_final() {
+    let dir = temp_dir();
+    let recorded = voxel_store(dir.path(), "v", 2, 3);
+    set_voxel_attribute(&recorded, "written", serde_json::json!(2));
+    let older = voxel_store(dir.path(), "w", 2, 3);
+    for store in [&recorded, &older] {
+        for key in [
+            "vessels/c/c/0/0",
+            "vessels/c/c/1/0",
+            "vessels/c/c/2/0",
+            "vessels/start/c/0/0",
+        ] {
+            write(&store.join(key), b"vessels");
+        }
+    }
+    let router = router(dir.path());
+    let cases = [
+        ("v", "vessels/c/c/0/0", IMMUTABLE),
+        ("v", "vessels/c/c/1/0", IMMUTABLE),
+        ("v", "vessels/c/c/2/0", "no-cache"),
+        ("v", "vessels/start/c/0/0", "no-cache"),
+        ("w", "vessels/c/c/0/0", "no-cache"),
+        ("w", "vessels/start/c/0/0", "no-cache"),
+    ];
+    for (path, key, cache) in cases {
+        let uri = format!("/{}/{key}", entry(dir.path(), path).href);
+        let (status, headers, _) = get(&router, &uri, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert_eq!(header(&headers, "cache-control"), cache, "{uri}");
     }
 }
 
@@ -186,6 +368,13 @@ async fn paths_outside_the_directory_are_refused() {
         "/stores/a/result.zarr/link",
         "/stores/a/result.zarr",
         "/stores/a/result.zarr/fields",
+        "/g/000000000000/stores/../secret.txt",
+        "/g/000000000000/stores/%2e%2e/secret.txt",
+        "/g/000000000000/stores/a/result.zarr/%2e%2e%2f%2e%2e%2f%2e%2e%2fsecret.txt",
+        "/g/../stores/a/result.zarr/zarr.json",
+        "/g/%2e%2e/stores/a/result.zarr/zarr.json",
+        format!("/{}/link", entry(&dir, "a").href).as_str(),
+        format!("/{}/../../../secret.txt", entry(&dir, "a").href).as_str(),
     ] {
         let (status, _, body) = get(&router, uri, &[]).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");

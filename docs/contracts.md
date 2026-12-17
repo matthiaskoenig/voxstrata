@@ -1248,8 +1248,13 @@ bead); as long as `tags` (`TagKind`), absent with it, a boundary tag only in a s
 domain; `domain`, true where the store has the image `domain/`
 of the voxels its field covers (every run of the engine writes it; the key absent where false); and
 `mri_level`, the level of the image `mri` that is the MRI volume (`voxel.mri.level`; given exactly
-with the image, `null` without it; at most the grid's coarsest level), and `provenance`, the record
-of the run (`Provenance`; the key is absent where the writer keeps none). Units: length um, time s,
+with the image, `null` without it; at most the grid's coarsest level), `written`, the number of
+leading output times whose every image, cell state, signal and lumen concentration is written (0
+as the store is made, raised by one as each output time is done, every output time once the run
+ends; at most the number of `times`; the key absent in a store written before the writer kept it,
+where a reader derives it from the levels' `range`), and `provenance`, the record of the run
+(`Provenance`; the key is absent where the writer keeps none). Every `zarr.json` of the store is
+replaced whole by a rename, so a reader never meets one half written while the run writes. Units: length um, time s,
 pressure Pa, flow um^3/s. A store written before the rename to voxstrata (the old contract number,
 or a root with the old key and no `voxstrata`) is refused by the readers with the message of
 `contracts::PRE_VOXSTRATA_REFUSED`.
@@ -1629,29 +1634,41 @@ records. Its JSON bodies are `contracts::serve::ServeMessage` (`schemas/serve-1.
 | Route | Answer |
 | --- | --- |
 | `GET /api` | `{"type": "info", "format": "serve-1", "voxstrata", "formats", "runs", "max_runs"}`: the version, the store formats it lists (`result/4`, `result/5`) and whether runs can be started through it |
-| `GET /api/stores` | `{"type": "stores", "stores": [...]}`: per store its `path` (the directory holding `result.zarr`, relative to `<dir>`), `format`, `written`, `times` (the number of output times) and `state` |
-| `GET /stores/<path>/result.zarr/<key>` | the file, with `Range` (206 with `Content-Range`, 416 past its end), `ETag`, `Last-Modified` and `Cache-Control` |
+| `GET /api/stores` | `{"type": "stores", "stores": [...]}`: per store its `path` (the directory holding `result.zarr`, relative to `<dir>`), `format`, `written`, `times` (the number of output times), `state`, `generation` and `href` |
+| `GET /g/<generation>/stores/<path>/result.zarr/<key>` | the file, with `Range` (206 with `Content-Range`, 416 past its end), `ETag`, `Last-Modified` and `Cache-Control`; 410 Gone with `{"type": "error", "message"}` naming the store where `<generation>` is not its current one, 404 where there is no store at `<path>` |
+| `GET /stores/<path>/result.zarr/<key>` | the same file, always `Cache-Control: no-cache` |
 
-A store's `written` is that of its root attributes in `result/4`. A `result/5` store has none: it
-counts every output time once the run's record says the run ended (`provenance.run.ended_utc`),
-and else the leading output times at which every image the study writes there (`voxel.images` of
-the record's `settings`; every image where the record holds no study) has a level with a `range`.
-Its `state` is `running` while a run of this server writes it, else `done` where `written` equals
-the number of output times, else `failed`.
+A store's `written` is that of its root attributes: `result/4` always has it, `result/5` since its
+writer keeps it. A `result/5` store written before has none: it counts every output time once the
+run's record says the run ended (`provenance.run.ended_utc`), and else the leading output times at
+which every image the study writes there (`voxel.images` of the record's `settings`; every image
+where the record holds no study) has a level with a `range`. Its `state` is `running` while a run
+of this server writes it, else `done` where `written` equals the number of output times, else
+`failed`.
 
-A file is served `Cache-Control: public, max-age=31536000, immutable` where it is final: a chunk
-or shard of an output time below `written` that the writer never rewrites. Every other file is
-served `no-cache`, revalidated on each use with its `ETag` (a 304 when it is unchanged). The final
-keys, `t` the index of the output time:
+A store's `generation` is the first 12 hex digits of the SHA-256 of
+`<format>\n<start time of the run>\n<inode of result.zarr>`, the start time the attribute
+`started` of the group `run` (`result/4`) or `provenance.run.started_utc` (`result/5`), empty where
+the store holds none. A run into the same output directory replaces the earlier store whole, at the
+same keys, with another start time and most often another inode: its generation changes. `href` is
+`g/<generation>/stores/<path>/result.zarr`, relative to the server's root, each component of
+`<path>` percent-encoded where it needs to be. A viewer takes the files of a store under its
+`href`; once a file there answers 410, it lists the stores again for the new `href` and drops what
+it holds of the old one.
+
+Under `href` a file is served `Cache-Control: public, max-age=31536000, immutable` where it is
+final: a chunk or shard of an output time below `written` that the writer never rewrites. Every
+other file, and every file under `/stores/`, is served `no-cache`, revalidated on each use with its
+`ETag` (a 304 when it is unchanged). The final keys, `t` the index of the output time:
 
 | Format | Final where `t < written` | Never final |
 | --- | --- | --- |
 | `result/4` | `fields/<id>/c/<t>/0`, `cells/<value>/c/<t>/0`, `raster/<field>/<level>/c/<t>/<row>/<col>` | every `zarr.json`; `extents/*` and `totals/*` (one chunk of all times, replaced at each output time); `run/`; the arrays without a time index |
-| `result/5` | `fields/<name>/<level>/c/<t>/<z>/<y>/<x>` | every `zarr.json` (each level's holds its `range`, rewritten at each output time); `vessels/<field>` (written after the images of its output time); `totals/*`; the images and arrays without a time index; `inputs/*` |
+| `result/5` | `fields/<name>/<level>/c/<t>/<z>/<y>/<x>`; with `written` in the root also `vessels/<field>/c/<t>/<piece>` | every `zarr.json` (the root and each level's, replaced at each output time); `vessels/<field>` where `written` is derived (the lumen is written after the levels' ranges); the vessel pieces; `totals/*`; the images and arrays without a time index; `inputs/*` |
 
-`voxstrata run` writes the chunks of an output time before it raises `written` (result/4) and a
-level's shards before its `range` (result/5), each once. A run into the same output directory
-replaces the earlier store whole, at the same keys.
+`voxstrata run` writes the chunks of an output time before it raises `written` (result/4); the
+level's shards before its `range` and every job of an output time before it raises `written`
+(result/5), each once.
 
 ## The packages
 

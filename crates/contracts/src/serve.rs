@@ -62,6 +62,15 @@ pub struct StoreEntry {
     pub times: u32,
     /// How far the writing is.
     pub state: StoreState,
+    /// The generation of the store: 12 hex digits that change when the store is made again at
+    /// its path (the first 12 of the SHA-256 of its format, the start time of its run and the
+    /// inode of its `result.zarr`, each on a line).
+    pub generation: String,
+    /// Where its files are, relative to the server's root:
+    /// `g/<generation>/stores/<path>/result.zarr`. Under it the server answers a file of an
+    /// earlier generation with 410 Gone, so it may mark the files that never change again
+    /// `immutable`.
+    pub href: String,
 }
 
 /// The request to start a run.

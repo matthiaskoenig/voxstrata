@@ -5,8 +5,12 @@
 //!   ([`FORMATS`]) and whether runs can be started through it.
 //! - `GET /api/stores` is [`ServeMessage::Stores`]: the stores under the directory
 //!   ([`list_stores`]).
-//! - `GET /stores/<path>/result.zarr/<key>` is a file of a store, with `Range`, `ETag`,
-//!   `Last-Modified` and `Cache-Control`: `immutable` where [`is_final`] holds, else `no-cache`.
+//! - `GET /g/<generation>/stores/<path>/result.zarr/<key>` is a file of a store, with `Range`,
+//!   `ETag`, `Last-Modified` and `Cache-Control`: `immutable` where [`is_final`] holds, else
+//!   `no-cache`. The generation is the store's as listed (`href` of its entry), and changes when
+//!   a run makes the store again; a file under another generation is 410 Gone.
+//! - `GET /stores/<path>/result.zarr/<key>` is the same file, always `no-cache`.
+//!
 //!   Nothing outside the directory is served ([`resolve_inside`]), nor anything but the files of
 //!   the stores' `result.zarr`.
 //!
@@ -184,6 +188,10 @@ pub fn router(config: Arc<ServeConfig>, state: Arc<ServeState>) -> Router {
     Router::new()
         .merge(api)
         .route("/stores/{*path}", get(files::store_file))
+        .route(
+            "/g/{generation}/stores/{*path}",
+            get(files::generation_file),
+        )
         .with_state(app)
 }
 

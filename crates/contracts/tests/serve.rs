@@ -11,6 +11,8 @@ fn entry() -> StoreEntry {
         written: 3,
         times: 10,
         state: StoreState::Running,
+        generation: "0123456789ab".into(),
+        href: "g/0123456789ab/stores/runs/a/b/result.zarr".into(),
     }
 }
 
@@ -67,6 +69,15 @@ fn every_message_round_trips() {
 }
 
 #[test]
+fn a_store_names_its_generation_and_href() {
+    let value = serde_json::to_value(entry()).unwrap();
+    assert_eq!(value["generation"], "0123456789ab");
+    assert_eq!(value["href"], "g/0123456789ab/stores/runs/a/b/result.zarr");
+    let back: StoreEntry = serde_json::from_value(value).unwrap();
+    assert_eq!(back, entry());
+}
+
+#[test]
 fn messages_carry_their_type() {
     let types: Vec<String> = messages()
         .iter()
@@ -99,16 +110,21 @@ fn messages_carry_their_type() {
     );
 }
 
+/// The committed schema is the generated one, compared as JSON: the order of its keys is that of
+/// the build which wrote it (serde_json sorts them unless a crate of the build turns on
+/// `preserve_order`, as zarrs does in a build with the voxel engine).
 #[test]
 fn the_schema_is_written() {
     let written = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/serve-1.schema.json"),
     )
     .unwrap();
-    let generated = serde_json::to_string_pretty(&serde_json::to_value(schema_serve()).unwrap())
-        .unwrap()
-        + "\n";
-    assert_eq!(written, generated);
+    let written: Value = serde_json::from_str(&written).unwrap();
+    assert_eq!(
+        written,
+        serde_json::to_value(schema_serve()).unwrap(),
+        "schemas/serve-1.schema.json is stale, run `cargo run -p contracts --example write-schemas`"
+    );
 }
 
 #[test]

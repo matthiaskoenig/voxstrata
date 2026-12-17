@@ -921,6 +921,7 @@ fn result_voxel_meta_takes_the_mri_level() {
         tag_kinds: Vec::new(),
         domain: false,
         mri_level,
+        written: None,
         provenance: None,
     };
     let schema = contracts::schema_result_voxel();
@@ -5487,6 +5488,7 @@ fn a_result_voxel_meta_with_provenance_round_trips() {
         tag_kinds: Vec::new(),
         domain: false,
         mri_level: None,
+        written: None,
         provenance: None,
     };
     let json = serde_json::to_value(&meta).unwrap();
@@ -5523,6 +5525,7 @@ fn a_provenance_without_vessels_round_trips() {
         tag_kinds: Vec::new(),
         domain: false,
         mri_level: None,
+        written: None,
         provenance: Some(provenance),
     };
     meta.check().unwrap();
@@ -5558,6 +5561,7 @@ fn tagged_voxel_meta(tags: &[&str]) -> contracts::VoxelResultMeta {
             .collect(),
         domain: !tags.is_empty(),
         mri_level: None,
+        written: None,
         provenance: None,
     }
 }
@@ -5786,6 +5790,7 @@ fn a_pre_voxstrata_voxel_meta_is_refused() {
         tag_kinds: Vec::new(),
         domain: false,
         mri_level: None,
+        written: None,
         provenance: None,
     };
     let e = meta.check().unwrap_err().to_string();

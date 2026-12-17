@@ -396,6 +396,7 @@ fn an_mri_voxel_is_the_mean_of_its_fine_voxels() {
         tag_kinds: Vec::new(),
         domain: false,
         mri_level: Some(2),
+        written: None,
         provenance: None,
     };
     // A plan of `ct` alone from level 1: the snapshot makes that image alone, its levels those

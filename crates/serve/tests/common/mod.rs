@@ -150,3 +150,36 @@ pub fn header<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
         .to_str()
         .expect("a header of text")
 }
+
+/// Sets the attribute `key` of the root attributes `voxstrata` of the result/5 store `store` (its
+/// `result.zarr`) to `value`.
+pub fn set_voxel_attribute(store: &Path, key: &str, value: Value) {
+    let path = store.join("zarr.json");
+    let mut root: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("the root")).expect("JSON");
+    root["attributes"]["voxstrata"][key] = value;
+    write(&path, root.to_string().as_bytes());
+}
+
+/// Gives the result/5 store `store` (its `result.zarr`) a record of a run started at `started`.
+pub fn voxel_started(store: &Path, started: &str) {
+    set_voxel_attribute(
+        store,
+        "provenance",
+        json!({"run": {"started_utc": started}}),
+    );
+}
+
+/// Gives the result/4 store `store` (its `result.zarr`) the group `run` of a run started at
+/// `started`.
+pub fn fem_started(store: &Path, started: &str) {
+    let run = json!({"zarr_format": 3, "node_type": "group", "attributes": {"started": started}});
+    write(&store.join("run/zarr.json"), run.to_string().as_bytes());
+}
+
+/// The entry of the store `path` among the stores of `dir`.
+pub fn entry(dir: &Path, path: &str) -> contracts::serve::StoreEntry {
+    (serve::list_stores(dir).into_iter())
+        .find(|s| s.path == path)
+        .unwrap_or_else(|| panic!("no store {path}"))
+}

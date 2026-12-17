@@ -1,12 +1,14 @@
 //! The stores under the served directory ([`list_stores`]): each directory that holds
 //! `result.zarr/zarr.json`, with its format, its output times written so far and its state.
 
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use contracts::serve::{StoreEntry, StoreState};
 use contracts::{RESULT_VERSION, RESULT_VOXEL_CONTRACT};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::{RESULT_STORE, STATE_DIR, resolve_inside};
 
@@ -19,12 +21,15 @@ use crate::{RESULT_STORE, STATE_DIR, resolve_inside};
 ///
 /// `format` is the root attributes' `version` (result/4) or `voxstrata.contract` (result/5),
 /// `times` the number of their output times and `written` the output times written so far: the
-/// root attributes' `written` in result/4. A result/5 store holds none: every output time once
-/// the record of its run says the run ended, before that the leading output times at which every
+/// root attributes' `written` where they hold it (result/4, and result/5 since its writer keeps
+/// it). A result/5 store written before holds none: there it is every output time once the
+/// record of its run says the run ended, before that the leading output times at which every
 /// image the study writes there (`voxel.images` of the record's study; every image without one)
 /// has a level with a `range`. `state` is `done` where `written == times`, else `failed`; that a
-/// run of the server still writes it (`running`) only the server knows. A store whose root
-/// attributes cannot be read or are of another format is left out.
+/// run of the server still writes it (`running`) only the server knows. `generation` is the
+/// first 12 hex digits of the SHA-256 of its format, the start time of its run and the inode of
+/// its `result.zarr` as they are now, and `href` the URL of its files under it. A store whose
+/// root attributes cannot be read or are of another format is left out.
 pub fn list_stores(dir: &Path) -> Vec<StoreEntry> {
     let mut stores = Vec::new();
     walk(dir, "", &mut stores);
@@ -65,32 +70,91 @@ fn walk(dir: &Path, rel: &str, stores: &mut Vec<StoreEntry>) {
     }
 }
 
+/// What the root of a store says, read once: its format, its output times, its root attributes
+/// and its generation.
+pub(crate) struct Root {
+    /// The format, [`RESULT_VERSION`] or [`RESULT_VOXEL_CONTRACT`].
+    pub(crate) format: &'static str,
+    /// The output times, as the root attributes hold them.
+    times: Vec<Value>,
+    /// The root attributes (result/4), or those under `voxstrata` (result/5).
+    attributes: Value,
+    /// The generation of the store: the first 12 hex digits of the SHA-256 of its format, the
+    /// start time of its run and the inode of its `result.zarr`, each followed by a newline but
+    /// the last. The start time is the attribute `started` of the group `run` (result/4) or
+    /// `provenance.run.started_utc` (result/5), empty where the store holds none. A run into the
+    /// same directory makes the store again, with another start time and most often another
+    /// inode, so its generation changes and the URLs of the earlier store's files with it.
+    pub(crate) generation: String,
+}
+
+impl Root {
+    /// The root of the store in the directory `<dir>/<path>`; `None` where its root attributes
+    /// cannot be read or are of no format of [`crate::FORMATS`].
+    pub(crate) fn read(dir: &Path, path: &str) -> Option<Root> {
+        let store = format!("{path}/{RESULT_STORE}");
+        let root = read_json(&inside_file(dir, &format!("{store}/zarr.json"))?)?;
+        let attributes = root.get("attributes")?;
+        let (format, attributes, started) =
+            if attributes.get("version").and_then(Value::as_str) == Some(RESULT_VERSION) {
+                let run = inside_file(dir, &format!("{store}/run/zarr.json"))
+                    .and_then(|run| read_json(&run));
+                let started = run
+                    .as_ref()
+                    .and_then(|run| run.pointer("/attributes/started"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                (RESULT_VERSION, attributes.clone(), started)
+            } else {
+                let meta = attributes.get("voxstrata")?;
+                if meta.get("contract")?.as_str()? != RESULT_VOXEL_CONTRACT {
+                    return None;
+                }
+                let started = (meta.pointer("/provenance/run/started_utc"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                (RESULT_VOXEL_CONTRACT, meta.clone(), started)
+            };
+        let times = attributes.get("times")?.as_array()?.clone();
+        let inode = std::fs::metadata(resolve_inside(dir, &store)?).ok()?.ino();
+        let started = started.unwrap_or_default();
+        let digest = Sha256::digest(format!("{format}\n{started}\n{inode}").as_bytes());
+        let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        Some(Root {
+            format,
+            times,
+            attributes,
+            generation: hex[..12].to_owned(),
+        })
+    }
+
+    /// The output times written so far of the store in `<dir>/<path>` of this root, and whether
+    /// the number is the root's attribute `written` (rather than derived, for a result/5 store
+    /// written before its writer kept it, [`voxel_written`]); `None` where a result/4 root holds
+    /// no `written`.
+    pub(crate) fn written(&self, dir: &Path, path: &str) -> Option<(u64, bool)> {
+        if let Some(written) = self.attributes.get("written").and_then(Value::as_u64) {
+            return Some((written, true));
+        }
+        if self.format == RESULT_VERSION {
+            return None;
+        }
+        let store = format!("{path}/{RESULT_STORE}");
+        Some((
+            voxel_written(dir, &store, &self.attributes, &self.times),
+            false,
+        ))
+    }
+}
+
 /// The entry of the store in the directory `<dir>/<path>`, `state` from its output times alone
 /// (`done` or `failed`); `None` where its root attributes cannot be read or are of no format of
 /// [`crate::FORMATS`].
-pub(crate) fn store_entry(dir: &Path, path: &str) -> Option<StoreEntry> {
-    let store = format!("{path}/{RESULT_STORE}");
-    let root = read_json(&inside_file(dir, &format!("{store}/zarr.json"))?)?;
-    let attributes = root.get("attributes")?;
-    let (format, written, times) =
-        if attributes.get("version").and_then(Value::as_str) == Some(RESULT_VERSION) {
-            let times = attributes.get("times")?.as_array()?.len();
-            let written = attributes.get("written")?.as_u64()?;
-            (RESULT_VERSION, written, times)
-        } else {
-            let meta = attributes.get("voxstrata")?;
-            if meta.get("contract")?.as_str()? != RESULT_VOXEL_CONTRACT {
-                return None;
-            }
-            let times = meta.get("times")?.as_array()?;
-            (
-                RESULT_VOXEL_CONTRACT,
-                voxel_written(dir, &store, meta, times),
-                times.len(),
-            )
-        };
+fn store_entry(dir: &Path, path: &str) -> Option<StoreEntry> {
+    let root = Root::read(dir, path)?;
+    let (written, _) = root.written(dir, path)?;
     let written = u32::try_from(written).ok()?;
-    let times = u32::try_from(times).ok()?;
+    let times = u32::try_from(root.times.len()).ok()?;
     let state = if written == times {
         StoreState::Done
     } else {
@@ -98,22 +162,44 @@ pub(crate) fn store_entry(dir: &Path, path: &str) -> Option<StoreEntry> {
     };
     Some(StoreEntry {
         path: path.to_owned(),
-        format: format.to_owned(),
+        format: root.format.to_owned(),
         written,
         times,
         state,
+        href: href(&root.generation, path),
+        generation: root.generation,
     })
 }
 
+/// The URL of the files of the store `path` of the generation `generation`, relative to the
+/// server's root: `g/<generation>/stores/<path>/result.zarr`, each component of `path`
+/// percent-encoded where it holds more than letters, digits and `-._~`.
+fn href(generation: &str, path: &str) -> String {
+    let encoded: Vec<String> = path.split('/').map(percent_encode).collect();
+    format!("g/{generation}/stores/{}/{RESULT_STORE}", encoded.join("/"))
+}
+
+/// `part` with each byte but the unreserved ones of a URL (letters, digits, `-._~`) as `%XX`.
+fn percent_encode(part: &str) -> String {
+    let mut out = String::with_capacity(part.len());
+    for &b in part.as_bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 /// The output times written so far of the result/5 store `<dir>/<store>` (its `result.zarr`) of
-/// the root attributes `meta`
-/// (under `voxstrata`) and the output times `times`, which the store does not hold as a number:
-/// every output time once the record of the run says it ended (`provenance.run.ended_utc`);
-/// before, the leading output times at which every image the study writes there
-/// ([`Schedule`]) has a level with a `range` (the attribute of the level's `zarr.json`, which
-/// the writer sets after the level's shards). Where the record holds no study, every image of
-/// `fields` counts at every time: stricter than a viewer, which takes any image, as the server
-/// marks the shards below `written` immutable.
+/// the root attributes `meta` (under `voxstrata`) and the output times `times`, for a store
+/// written before its writer kept `written` in the root: every output time once the record of
+/// the run says it ended (`provenance.run.ended_utc`); before, the leading output times at which
+/// every image the study writes there ([`Schedule`]) has a level with a `range` (the attribute
+/// of the level's `zarr.json`, which the writer sets after the level's shards). Where the record
+/// holds no study, every image of `fields` counts at every time: stricter than a viewer, which
+/// takes any image, as the server marks the shards below `written` immutable.
 fn voxel_written(dir: &Path, store: &str, meta: &Value, times: &[Value]) -> u64 {
     let ended = meta
         .pointer("/provenance/run/ended_utc")
@@ -244,8 +330,8 @@ fn inside_file(dir: &Path, rel: &str) -> Option<PathBuf> {
 }
 
 /// The JSON of the file `path`; `None` where it is missing or is no JSON. A file that does not
-/// parse is read again a few times: the writer of result/5 rewrites the metadata in place, and a
-/// read can meet it half written.
+/// parse is read again a few times: the writer of result/5 rewrote the metadata in place before
+/// it replaced it by a rename, and a read of a store written then can meet it half written.
 fn read_json(path: &Path) -> Option<Value> {
     for attempt in 0..3 {
         let bytes = std::fs::read(path).ok()?;

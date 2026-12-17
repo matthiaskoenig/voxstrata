@@ -78,6 +78,14 @@ pub struct VoxelResultMeta {
     /// grid on a side), one of the grid's levels ([`crate::level_dims`]); `None` (`null`) without
     /// the image.
     pub mri_level: Option<u32>,
+    /// The number of leading output times whose every image, cell state, signal and lumen
+    /// concentration the writer has written, at most the number of [`Self::times`]: 0 as the
+    /// store is made, raised by one as each output time is done, and every output time once the
+    /// run ends. Written as a whole with the root, so a reader may take the images of the times
+    /// below it as final. Absent (`None`) in a store written before the writer kept it, where a
+    /// reader derives it from the levels' `range`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written: Option<u32>,
     /// What the run was made of and on: the record of the run. Absent (`None`) where the writer
     /// keeps no record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -86,7 +94,8 @@ pub struct VoxelResultMeta {
 
 impl VoxelResultMeta {
     /// Whether the attributes are those of a `result/5` store: the contract, a grid of positive
-    /// voxel size and dims and a finite corner, finite output times strictly increasing, and the
+    /// voxel size and dims and a finite corner, finite output times strictly increasing (`written`
+    /// at most their number), and the
     /// names of the fields and of the properties each unique among them, none empty and none
     /// holding `/` (a name is a node of the store), no field named as an array of the vessel
     /// pieces (`start`, `end`, `radius`, `tree`, `flow`), beside which `vessels/<field>` holds
@@ -138,6 +147,14 @@ impl VoxelResultMeta {
             return Err(invalid(format!(
                 "times must be strictly increasing, got {} after {}",
                 w[1], w[0]
+            )));
+        }
+        if let Some(written) = self.written
+            && written as usize > self.times.len()
+        {
+            return Err(invalid(format!(
+                "written {written}: more output times than the {} of times",
+                self.times.len()
             )));
         }
         for (what, names) in [
@@ -661,6 +678,7 @@ mod tests {
             tag_kinds: Vec::new(),
             domain: false,
             mri_level: None,
+            written: None,
         }
     }
 

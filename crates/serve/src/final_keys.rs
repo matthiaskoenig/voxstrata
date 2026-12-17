@@ -21,32 +21,45 @@
 //! - result/5 (`crates/voxel/src/store/mod.rs`, `Store::write_field_levels`): an image of
 //!   `fields/<name>` is written at an output time once (a second write of a time is refused), its
 //!   levels from the first one written to the coarsest. The shards of a level at `t` are
-//!   written first and the level's attribute `range` after them, in the level's `zarr.json`, from
-//!   which `written` is derived ([`crate::list_stores`]): the leading output times at which every
-//!   image the study writes there has a level with a range. So the keys
-//!   `fields/<name>/<level>/c/<t>/<z>/<y>/<x>` are final for `t < written`. Not final: every
-//!   `zarr.json` (the root is rewritten at the end of the run, each level's at each output time,
-//!   both in place), `vessels/<field>` (the lumen concentrations of an output time are written
-//!   after the images of that time, so `written` can count a time whose lumen is still being
-//!   written), `totals/*`, and the images without a time index (`properties/*`, `tags/*`,
-//!   `domain/*`), the vessel pieces and `inputs/*`.
+//!   written first and the level's attribute `range` after them. The root attribute `written`
+//!   is raised to `t + 1` by the job `Written { index: t }` (`Store::write_written`,
+//!   `crates/voxel/src/run/output.rs:164`), which the run submits after the last job of the
+//!   output time (`crates/voxel/src/run/steps.rs:538`): after the observation's images, the
+//!   cells', the MRI's and the CT's (`steps.rs:496-503`), and each field's levels and lumen
+//!   concentrations (`steps.rs:520-531`). The writer is one thread that writes the jobs in the
+//!   order they were sent on one channel (`output.rs:251`, `output.rs:374`), so every job of
+//!   the time is written before `written` counts it. So the keys
+//!   `fields/<name>/<level>/c/<t>/<z>/<y>/<x>` and, with the root's `written`, the lumen
+//!   concentrations `vessels/<field>/c/<t>/<piece>` (each output time stored once,
+//!   `Store::write_vessel_field`) are final for `t < written`. A store written before the root
+//!   held `written` has it derived from the levels' ranges ([`crate::list_stores`]), which the
+//!   writer sets after the shards of the level but not after the lumen: there the lumen
+//!   concentrations are not final. Not final in either: every `zarr.json` (the root is replaced
+//!   at each output time, each level's too), the vessel pieces (`vessels/start`, `end`,
+//!   `radius`, `tree`, `flow`), `totals/*`, the images without a time index (`properties/*`,
+//!   `tags/*`, `domain/*`) and `inputs/*`.
 //!
 //! A run into the same output directory removes the earlier store whole and writes a new one at
-//! the same keys: "final" holds for one store, not for one directory over several runs.
+//! the same keys: "final" holds for one store, not for one directory over several runs. So the
+//! server serves a final key `immutable` only under the store's generation
+//! (`/g/<generation>/stores/...`), which changes with the store.
 
-use contracts::{RESULT_VERSION, RESULT_VOXEL_CONTRACT};
+use contracts::{RESULT_VERSION, RESULT_VOXEL_CONTRACT, VESSEL_ARRAYS};
 
 /// Whether the file `key` of a store of the format `format` (`result/4` or `result/5`), a path
 /// relative to its `result.zarr`, is final once the store has `written` output times: a chunk or
 /// shard of an output time below `written` that the writer never rewrites (the module's doc
-/// names them). False for every other key and for any other format.
-pub fn is_final(format: &str, key: &str, written: u32) -> bool {
-    time_index(format, key).is_some_and(|t| t < u64::from(written))
+/// names them). `recorded` says whether `written` is the root's attribute (result/4, and result/5
+/// since its writer keeps it), rather than derived from the levels' ranges: only then are the
+/// lumen concentrations of result/5 final. False for every other key and for any other format.
+pub fn is_final(format: &str, key: &str, written: u32, recorded: bool) -> bool {
+    time_index(format, key, recorded).is_some_and(|t| t < u64::from(written))
 }
 
 /// The output time of the chunk or shard `key` of an array that the writer of `format` writes
-/// once per output time; `None` for any other key.
-fn time_index(format: &str, key: &str) -> Option<u64> {
+/// once per output time, the lumen concentrations of result/5 where `recorded`; `None` for any
+/// other key.
+fn time_index(format: &str, key: &str, recorded: bool) -> Option<u64> {
     let parts: Vec<&str> = key.split('/').collect();
     if parts.iter().any(|p| p.is_empty()) {
         return None;
@@ -60,6 +73,11 @@ fn time_index(format: &str, key: &str) -> Option<u64> {
         }
         (RESULT_VOXEL_CONTRACT, ["fields", _, level, "c", t, z, y, x])
             if [level, z, y, x].iter().all(|p| index(p).is_some()) =>
+        {
+            t
+        }
+        (RESULT_VOXEL_CONTRACT, ["vessels", field, "c", t, piece])
+            if recorded && !VESSEL_ARRAYS.contains(field) && index(piece).is_some() =>
         {
             t
         }
@@ -84,12 +102,17 @@ mod tests {
     fn the_chunks_of_output_times_below_written_are_final() {
         let r4 = RESULT_VERSION;
         let r5 = RESULT_VOXEL_CONTRACT;
-        assert!(is_final(r4, "fields/c/c/1/0", 2));
-        assert!(!is_final(r4, "fields/c/c/2/0", 2));
-        assert!(is_final(r4, "cells/P/c/0/0", 1));
-        assert!(is_final(r4, "raster/c/1/c/0/3/4", 1));
-        assert!(is_final(r5, "fields/c/0/c/1/0/0/0", 2));
-        assert!(!is_final(r5, "fields/c/0/c/2/0/0/0", 2));
+        assert!(is_final(r4, "fields/c/c/1/0", 2, true));
+        assert!(!is_final(r4, "fields/c/c/2/0", 2, true));
+        assert!(is_final(r4, "cells/P/c/0/0", 1, true));
+        assert!(is_final(r4, "raster/c/1/c/0/3/4", 1, true));
+        assert!(is_final(r5, "fields/c/0/c/1/0/0/0", 2, true));
+        assert!(!is_final(r5, "fields/c/0/c/2/0/0/0", 2, true));
+        assert!(is_final(r5, "fields/c/0/c/1/0/0/0", 2, false));
+        // the lumen concentrations, with the root's `written` only
+        assert!(is_final(r5, "vessels/c/c/1/0", 2, true));
+        assert!(!is_final(r5, "vessels/c/c/2/0", 2, true));
+        assert!(!is_final(r5, "vessels/c/c/1/0", 2, false));
     }
 
     #[test]
@@ -109,21 +132,23 @@ mod tests {
             "fields/c/c/0/1",
             "fields//c/0/0",
         ] {
-            assert!(!is_final(r4, key, 5), "{key}");
+            assert!(!is_final(r4, key, 5, true), "{key}");
         }
         for key in [
             "zarr.json",
             "fields/c/0/zarr.json",
-            "vessels/c/c/0/0",
+            "vessels/start/c/0/0",
+            "vessels/flow/c/0",
+            "vessels/c/c/0/x",
             "properties/pressure/0/c/0/0/0",
             "tags/0/c/0/0/0",
             "totals/time/c/0",
             "inputs/study.json",
             "fields/c/0/c/0/0/0",
         ] {
-            assert!(!is_final(r5, key, 5), "{key}");
+            assert!(!is_final(r5, key, 5, true), "{key}");
         }
-        assert!(!is_final("result/3", "fields/c/c/0/0", 5));
-        assert!(!is_final(r5, "fields/c/c/0/0", 5));
+        assert!(!is_final("result/3", "fields/c/c/0/0", 5, true));
+        assert!(!is_final(r5, "fields/c/c/0/0", 5, true));
     }
 }
