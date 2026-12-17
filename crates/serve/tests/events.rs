@@ -233,3 +233,25 @@ async fn an_unreadable_root_is_not_a_removed_store() {
         .await
         .expect("the repaired store");
 }
+
+#[tokio::test]
+async fn a_shutdown_ends_open_event_streams() {
+    let dir = temp_dir();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(serve::serve_on(listener, config(dir.path()), async move {
+        let _ = stopped.await;
+    }));
+    let mut response = reqwest::get(format!("http://{address}/api/events"))
+        .await
+        .unwrap();
+    assert_eq!(response.headers()["x-accel-buffering"], "no");
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(3), server)
+        .await
+        .expect("the server returns while a stream is open")
+        .unwrap()
+        .unwrap();
+    assert!(response.chunk().await.ok().flatten().is_none());
+}

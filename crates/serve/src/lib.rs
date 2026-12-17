@@ -83,21 +83,37 @@ pub struct ServeState {
     stores: RwLock<BTreeMap<String, StoreEntry>>,
     /// The events of the changes, to every connection of `/api/events`.
     events: tokio::sync::broadcast::Sender<ServeMessage>,
+    /// Cancelled when the server shuts down: it ends every event stream, which would otherwise
+    /// keep a graceful shutdown waiting.
+    shutdown: tokio_util::sync::CancellationToken,
     /// The paths of the stores a run of this server writes, `running` while they are here.
     writing: RwLock<BTreeSet<String>>,
 }
 
 impl Default for ServeState {
     fn default() -> Self {
-        ServeState {
-            stores: RwLock::default(),
-            events: tokio::sync::broadcast::channel(1024).0,
-            writing: RwLock::default(),
-        }
+        ServeState::with_capacity(1024)
     }
 }
 
 impl ServeState {
+    /// A state whose events are buffered for `capacity` messages per connection: a connection
+    /// that falls further behind is ended, and catches up by connecting again. A test hook;
+    /// [`ServeState::default`] holds 1024.
+    pub fn with_capacity(capacity: usize) -> ServeState {
+        ServeState {
+            stores: RwLock::default(),
+            events: tokio::sync::broadcast::channel(capacity).0,
+            shutdown: tokio_util::sync::CancellationToken::new(),
+            writing: RwLock::default(),
+        }
+    }
+
+    /// Ends every event stream, now and from here on.
+    pub fn shutdown(&self) {
+        self.shutdown.cancel();
+    }
+
     /// Marks the store of `path` as written by a run of this server (`writing`), or no longer.
     pub fn set_writing(&self, path: &str, writing: bool) {
         let mut paths = self
@@ -244,17 +260,32 @@ async fn stores(State(app): State<Arc<App>>) -> Json<ServeMessage> {
 
 /// Serves `config` until the process is told to stop (Ctrl-C or SIGTERM).
 ///
-/// Errors: the address cannot be bound, and the server fails.
+/// Errors: the address cannot be bound, and those of [`serve_on`].
 pub async fn serve(config: ServeConfig) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(config.bind)
         .await
         .with_context(|| format!("cannot listen on {}", config.bind))?;
+    serve_on(listener, config, stopped()).await
+}
+
+/// Serves `config` on `listener` until `stop` resolves, then ends the event streams and the
+/// server once its other requests are answered.
+///
+/// Errors: the watcher cannot start, and the server fails.
+pub async fn serve_on(
+    listener: tokio::net::TcpListener,
+    config: ServeConfig,
+    stop: impl std::future::Future<Output = ()> + Send + 'static,
+) -> anyhow::Result<()> {
     let state = Arc::new(ServeState::default());
     let config = Arc::new(config);
     let _watcher = watch(config.clone(), state.clone())?;
-    let app = router(config, state);
+    let app = router(config, state.clone());
     axum::serve(listener, app)
-        .with_graceful_shutdown(stopped())
+        .with_graceful_shutdown(async move {
+            stop.await;
+            state.shutdown();
+        })
         .await
         .context("the server failed")
 }

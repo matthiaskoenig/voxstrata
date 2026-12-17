@@ -22,9 +22,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::State;
+use axum::response::IntoResponse;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use contracts::serve::{ServeMessage, StoreEntry, StoreState};
-use futures_util::Stream;
+use notify::event::{CreateKind, ModifyKind, RemoveKind};
 use notify::{EventKind, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 
@@ -127,7 +128,7 @@ fn start_notify(
                     return;
                 }
                 for path in &event.paths {
-                    if let Some(work) = classify(&root, path) {
+                    if let Some(work) = classify(&root, path, &event.kind) {
                         let _ = sender.send(work);
                     }
                 }
@@ -143,8 +144,9 @@ fn start_notify(
 }
 
 /// The work a change of `path` asks for, `None` where it changes nothing a store entry holds:
-/// the files of a store other than its `zarr.json`, and the server's own directory.
-fn classify(dir: &Path, path: &Path) -> Option<Work> {
+/// the files of a store other than its `zarr.json`, files written elsewhere, and the server's
+/// own directory.
+fn classify(dir: &Path, path: &Path, kind: &EventKind) -> Option<Work> {
     let Ok(rel) = path.strip_prefix(dir) else {
         return Some(Work::Rescan);
     };
@@ -153,8 +155,14 @@ fn classify(dir: &Path, path: &Path) -> Option<Work> {
         return None;
     }
     match parts.iter().position(|p| *p == RESULT_STORE) {
-        // A directory or a file elsewhere: perhaps a store made or removed with it.
-        None => Some(Work::Rescan),
+        // A directory made, removed or moved elsewhere: perhaps a store with it. The writes of a
+        // file there (a run's log) change no store.
+        None => match kind {
+            EventKind::Create(CreateKind::File)
+            | EventKind::Remove(RemoveKind::File)
+            | EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Metadata(_)) => None,
+            _ => Some(Work::Rescan),
+        },
         Some(0) => None,
         Some(at) => {
             let rest = &parts[at + 1..];
@@ -284,36 +292,123 @@ impl ServeState {
 /// `GET /api/events`: the stores now, then an event per change, and a comment every 15 seconds.
 ///
 /// The connection subscribes before it reads the stores, so a change is never missed; one that
-/// comes in between may be sent twice. A connection that falls behind the broadcast is sent the
-/// stores again.
-pub(crate) async fn events(
-    State(app): State<Arc<App>>,
-) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+/// comes in between may be sent twice. The stream ends where the server shuts down, and where
+/// the connection falls behind the broadcast: the stores known cannot say which were removed
+/// meanwhile, so the client connects again and reads them anew.
+pub(crate) async fn events(State(app): State<Arc<App>>) -> impl IntoResponse {
     let receiver = app.state.events.subscribe();
     let queue = app.state.snapshot();
     let stream = futures_util::stream::unfold(
-        (queue, receiver, app.state.clone()),
-        |(mut queue, mut receiver, state)| async move {
-            loop {
-                if let Some(message) = queue.pop_front() {
-                    return Some((Ok(event_of(&message)), (queue, receiver, state)));
-                }
-                match receiver.recv().await {
-                    Ok(message) => {
-                        return Some((Ok(event_of(&message)), (queue, receiver, state)));
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                        queue = state.snapshot();
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
-                }
+        (queue, receiver, app.state.shutdown.clone()),
+        |(mut queue, mut receiver, shutdown)| async move {
+            if let Some(message) = queue.pop_front() {
+                return Some((
+                    Ok::<_, Infallible>(event_of(&message)),
+                    (queue, receiver, shutdown),
+                ));
+            }
+            tokio::select! {
+                () = shutdown.cancelled() => None,
+                got = receiver.recv() => match got {
+                    Ok(message) => Some((Ok(event_of(&message)), (queue, receiver, shutdown))),
+                    Err(_) => None,
+                },
             }
         },
     );
-    Sse::new(stream).keep_alive(KeepAlive::new().interval(KEEPALIVE).text("keepalive"))
+    (
+        [("x-accel-buffering", "no")],
+        Sse::new(stream).keep_alive(KeepAlive::new().interval(KEEPALIVE).text("keepalive")),
+    )
 }
 
 /// `message` as `data: <JSON>`.
 fn event_of(message: &ServeMessage) -> Event {
     Event::default().data(serde_json::to_string(message).expect("a message as JSON"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+
+    fn app(capacity: usize) -> Arc<App> {
+        let dir = std::env::temp_dir();
+        let config = ServeConfig {
+            dir,
+            bind: "127.0.0.1:0".parse().unwrap(),
+            token: None,
+            max_runs: 0,
+            cors: Vec::new(),
+            runner: std::path::PathBuf::new(),
+            watch: Watch::Poll,
+        };
+        Arc::new(App {
+            config: Arc::new(config),
+            state: Arc::new(ServeState::with_capacity(capacity)),
+        })
+    }
+
+    fn entry(path: &str, written: u32) -> StoreEntry {
+        StoreEntry {
+            path: path.to_owned(),
+            format: "result/5".to_owned(),
+            written,
+            times: 9,
+            state: StoreState::Failed,
+            generation: "0".repeat(12),
+            href: String::new(),
+        }
+    }
+
+    async fn drained(body: Body) -> Option<String> {
+        let bytes =
+            tokio::time::timeout(Duration::from_secs(2), axum::body::to_bytes(body, 1 << 20))
+                .await
+                .ok()?
+                .expect("a body");
+        Some(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_falls_behind_is_ended() {
+        let app = app(2);
+        let response = events(State(app.clone())).await.into_response();
+        for written in 0..6 {
+            app.state.put(entry("a", written));
+        }
+        let text = drained(response.into_body())
+            .await
+            .expect("the stream ends");
+        assert!(!text.contains("data:"), "no event after a lag: {text}");
+    }
+
+    #[tokio::test]
+    async fn a_shutdown_ends_the_streams() {
+        let app = app(8);
+        let response = events(State(app.clone())).await.into_response();
+        assert_eq!(response.headers()["x-accel-buffering"], "no");
+        app.state.shutdown();
+        assert!(drained(response.into_body()).await.is_some());
+    }
+
+    #[test]
+    fn writes_of_files_outside_a_store_ask_for_nothing() {
+        let dir = Path::new("/d");
+        let log = Path::new("/d/out/run.log");
+        let file = CreateKind::File;
+        assert_eq!(classify(dir, log, &EventKind::Create(file)), None);
+        let data = ModifyKind::Data(notify::event::DataChange::Any);
+        assert_eq!(classify(dir, log, &EventKind::Modify(data)), None);
+        let folder = EventKind::Create(CreateKind::Folder);
+        assert_eq!(
+            classify(dir, Path::new("/d/out"), &folder),
+            Some(Work::Rescan)
+        );
+        let renamed = EventKind::Modify(ModifyKind::Name(notify::event::RenameMode::Any));
+        assert_eq!(
+            classify(dir, Path::new("/d/out"), &renamed),
+            Some(Work::Rescan)
+        );
+    }
 }
