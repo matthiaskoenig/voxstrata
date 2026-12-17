@@ -21,22 +21,24 @@ env:
 
 jobs:
   wasm:
-    # Two runners, each with the whole build (restored from main's cache of the target
-    # directories, so a few minutes), and the tests split between them, about 7 min each: the
-    # host's tests of 3D lobules in the browser build (the slabs run one at a time, the
-    # edge specs' meshes alone some 5.5 min), and the host's other tests, the JavaScript glue and
-    # the live pages.
+    # Three runners, each with the whole build (restored from main's cache of the target
+    # directories, so a few minutes), and the tests split between them, about 4 min each: the
+    # host's tests of 3D lobules in the browser build (the slabs run one at a time, the edge
+    # specs' meshes alone some 5.5 min); the host's other tests with the JavaScript glue; and the
+    # live pages in Chromium. The three were two until the part glue ran 4 min longer than the
+    # longest chain of ci.yml and held up every run (the live pages are now a part of their own).
     name: wasm (${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        part: [lobule3d, glue]
+        part: [lobule3d, glue, live]
     env:
       MPI_PACKAGES: openmpi-bin libopenmpi-dev
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/apt-sources
       - name: Install system packages
         run: |
           # the Microsoft repository of the image answers 403 now and then, and apt-get update
@@ -49,77 +51,38 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - name: Install wasi-sdk
-        run: |
-          . deps/versions.env
-          WASI_SDK_PATH="$RUNNER_TEMP/wasi-sdk"
-          archive="$RUNNER_TEMP/wasi-sdk.tar.gz"
-          curl -fsSL -o "$archive" "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-${WASI_SDK_VERSION%%.*}/wasi-sdk-${WASI_SDK_VERSION}-x86_64-linux.tar.gz"
-          echo "$WASI_SDK_SHA256  $archive" | sha256sum --check --strict
-          mkdir -p "$WASI_SDK_PATH"
-          tar xzf "$archive" --strip-components=1 -C "$WASI_SDK_PATH"
-          rm "$archive"
-          echo "WASI_SDK_PATH=$WASI_SDK_PATH" >> "$GITHUB_ENV"
-      - name: Dependencies cache keys
-        # The native key as the job check of rust.yml computes it on this image; the wasi key of
-        # the pinned versions, the build scripts and the patches; sbmlsim-core's of its revision.
-        # packages.yml derives the same four keys again (a copy of this step; release.yml only
-        # calls packages.yml): the job contract restores this job's target directory under the
-        # target key when main has not saved its own yet (the key contract of packages.yml). A
-        # change here goes there too.
-        id: deps-key
-        run: |
-          . /etc/os-release
-          # shellcheck disable=SC2086 # MPI_PACKAGES is a list of packages, one word each
-          mpi="$(dpkg-query --showformat='${Package}-${Version}+' --show $MPI_PACKAGES)"
-          versions="$(grep -v '^SBMLSIM_CORE_' deps/versions.env | sha256sum | cut -c1-16)"
-          scripts="${{ hashFiles('scripts/deps/*.sh', 'scripts/deps/patches/*.patch') }}"
-          native="deps-${{ env.DEPS_MODE }}-$ID-$VERSION_ID-$(uname -m)-${mpi%+}-$versions-$scripts"
-          {
-            echo "native=$native"
-            echo "wasi=deps-wasi-$(uname -m)-$versions-$scripts"
-            echo "sbmlsim-js=sbmlsim-js-$(. deps/versions.env && echo "$SBMLSIM_CORE_KERNEL_REV")"
-            # The target directories: the native and wasi dependencies (their versions and
-            # scripts are in the native key), the locks, the toolchain, the Cargo configuration,
-            # the flags of build.sh, and this workflow (its environment, e.g.
-            # CARGO_PROFILE_DEV_DEBUG, and the commands of the build).
-            echo "target=target-wasm-$native-${{ hashFiles('Cargo.lock', 'crates/voxstrata-wasm/Cargo.lock', 'wasm/host/Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'scripts/wasm/build.sh', '.github/workflows/wasm.yml') }}"
-          } >> "$GITHUB_OUTPUT"
-      - name: Restore native dependencies
-        id: native-cache
-        uses: actions/cache/restore@v5
+      - name: Dependencies
+        # wasi-sdk, the native dependencies (the key of the job check of rust.yml on this image),
+        # the wasi ones and sbmlsim-core's modules: .github/actions/deps holds the one definition
+        # of their keys, which packages.yml and docs.yml call too.
+        id: deps
+        uses: ./.github/actions/deps
         with:
-          path: deps/install
-          key: ${{ steps.deps-key.outputs.native }}
-      - name: Build native dependencies
-        if: steps.native-cache.outputs.cache-hit != 'true'
-        run: scripts/deps/build-native.sh ${{ env.DEPS_MODE }}
-      - name: Save native dependencies
-        # As the job check does, which may have saved them under the same key meanwhile.
-        if: steps.native-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: deps/install
-          key: ${{ steps.deps-key.outputs.native }}
-      - name: Cache wasi dependencies
-        id: wasi-cache
-        uses: actions/cache@v5
-        with:
-          path: deps/install/wasi
-          key: ${{ steps.deps-key.outputs.wasi }}
-      - name: Build wasi dependencies
-        if: steps.wasi-cache.outputs.cache-hit != 'true'
-        run: scripts/deps/build-wasi.sh
-      - name: Cache sbmlsim-core's compiler and mathlib
-        uses: actions/cache@v5
-        with:
-          path: deps/install/sbmlsim-js
-          key: ${{ steps.deps-key.outputs.sbmlsim-js }}
+          mode: ${{ env.DEPS_MODE }}
+          mpi-packages: ${{ env.MPI_PACKAGES }}
+          native: build
+          wasi: 'true'
+          sbmlsim-js: 'true'
+          wasi-sdk: 'true'
+      - name: Key of the target directories
+        # The native and wasi dependencies (their versions and scripts are in the native key), the
+        # locks, the toolchain, the Cargo configuration, the flags of build.sh, and this workflow
+        # (its environment, e.g. CARGO_PROFILE_DEV_DEBUG, and the commands of the build).
+        # packages.yml derives the same key again (a copy of this step; release.yml only calls
+        # packages.yml): the job contract restores this job's target directory under it when main
+        # has not saved its own yet (the key contract of packages.yml). A change here goes there
+        # too.
+        id: target-key
+        run: >-
+          echo "key=target-wasm-${{ steps.deps.outputs.native-key }}-${{ hashFiles('Cargo.lock',
+          'crates/voxstrata-wasm/Cargo.lock', 'wasm/host/Cargo.lock', 'rust-toolchain.toml',
+          '.cargo/config.toml', 'scripts/wasm/build.sh', '.github/workflows/wasm.yml') }}"
+          >> "$GITHUB_OUTPUT"
       - name: Cache the Cargo registry
         # Saved by main only, as in the job check of rust.yml.
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ steps.deps-key.outputs.native }}
+          key: ${{ steps.deps.outputs.native-key }}
           cache-targets: false
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.part == 'lobule3d' }}
       - name: Restore the target directories
@@ -134,7 +97,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: target
-          key: ${{ steps.deps-key.outputs.target }}
+          key: ${{ steps.target-key.outputs.key }}
       - name: Build
         run: NATIVE_DEPS=native-${{ env.DEPS_MODE }} scripts/wasm/build.sh
       - name: Format and clippy
@@ -152,7 +115,9 @@ jobs:
           )
           CARGO_TARGET_DIR=target/wasm/host cargo clippy --manifest-path wasm/host/Cargo.toml --all-targets --locked -- -D warnings
       - name: Build the host's tests
-        # All of them in both parts, so that the saved target directories hold them.
+        # All of them in the parts which run one, so that the saved target directories hold them;
+        # the part live runs none.
+        if: matrix.part != 'live'
         run: CARGO_TARGET_DIR=target/wasm/host cargo test --manifest-path wasm/host/Cargo.toml --locked --no-run
       - name: Save the target directories
         # After the last step which compiles (the build, Clippy and the host's tests all write
@@ -161,10 +126,11 @@ jobs:
         uses: actions/cache/save@v5
         with:
           path: target
-          key: ${{ steps.deps-key.outputs.target }}
+          key: ${{ steps.target-key.outputs.key }}
       - name: Host tests
-        # voxstrata.wasm in wasmtime against the native build: the 3D lobules in one part, the
-        # rest in the other.
+        # voxstrata.wasm in wasmtime against the native build: the 3D lobules in the part
+        # lobule3d, the rest in the part glue.
+        if: matrix.part != 'live'
         env:
           HWLOC_COMPONENTS: -gl
           PART: ${{ matrix.part }}
@@ -193,6 +159,14 @@ jobs:
           npm ci --prefix wasm/js
           npm run typecheck --prefix wasm/js
           npm test --prefix wasm/js
+      - uses: ./.github/actions/apt-sources
+      - name: Install the viewer
+        # Its Playwright runs the live pages below; the browsers come from the cache
+        # (.github/actions/playwright).
+        if: matrix.part == 'live'
+        run: npm ci --prefix viewer
+      - uses: ./.github/actions/playwright
+        if: matrix.part == 'live'
       - name: Live pages
         # The lobule and HCC demos, bundled with this browser build
         # (scripts/wasm/bundle.sh) and run in headless Chromium (Playwright): on the kernel pool
@@ -200,10 +174,7 @@ jobs:
         # browser build. VOXSTRATA_VIEWER_NO_RUNS: none of the stores of the native voxstrata,
         # which the global setup of the viewer's tests writes when target/release/voxstrata is
         # there (it is, from the build above) and which these tests do not read.
-        if: matrix.part == 'glue'
+        if: matrix.part == 'live'
         env:
           VOXSTRATA_VIEWER_NO_RUNS: 1
-        run: |
-          npm ci --prefix viewer
-          (cd viewer && npx playwright install --with-deps chromium)
-          (cd viewer && npx playwright test e2e/live.spec.ts e2e/hcc-live.spec.ts)
+        run: cd viewer && npx playwright test e2e/live.spec.ts e2e/hcc-live.spec.ts

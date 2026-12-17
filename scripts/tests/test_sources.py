@@ -271,7 +271,7 @@ def test_the_readme_names_every_upstream_source_with_its_pins(tmp_path):
     assert (
         "https://github.com/WebAssembly/wasi-sdk/releases/download/"
         "wasi-sdk-${WASI_SDK_VERSION%%.*}/wasi-sdk-${WASI_SDK_VERSION}-x86_64-linux.tar.gz"
-    ) in (ROOT / ".github" / "workflows" / "wasm.yml").read_text()
+    ) in (ROOT / ".github" / "actions" / "deps" / "wasi-sdk.sh").read_text()
 
 
 def test_the_readme_lists_the_wasi_patches_of_mmg_and_never_a_glob(tmp_path):

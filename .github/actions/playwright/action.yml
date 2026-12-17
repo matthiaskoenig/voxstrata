@@ -1,0 +1,42 @@
+name: Playwright browsers
+description: >
+  Chromium for the viewer's end-to-end tests, from the repository's cache where the pinned
+  Playwright has an entry. `playwright install` fetches some 330 MB in each job which runs those
+  tests (Chrome for Testing 198 MB, the headless shell 126 MB and ffmpeg), and eight jobs of a
+  push run them: the six shards of ci.yml, the live pages of wasm.yml and the site's pages of
+  docs.yml. The entry holds them under the version of @playwright/test, the only thing which
+  decides the builds, so it never serves a browser the checkout did not ask for; main saves it,
+  as it saves the other large entries, and pull requests read it. `--with-deps` stays: the
+  libraries it adds with apt belong to the image and not to the cache, and
+  .github/actions/apt-sources, which every caller runs first, has taken the sources which fail
+  out of apt. Run it after `npm ci --prefix viewer`, which puts npx's Playwright in place.
+
+runs:
+  using: composite
+  steps:
+    - name: Key of the browsers
+      id: key
+      shell: bash
+      run: bash .github/actions/playwright/key.sh
+
+    - name: Restore the browsers
+      id: cache
+      uses: actions/cache/restore@v5
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ steps.key.outputs.key }}
+
+    - name: Install the browsers
+      # On a hit it finds them in place and only installs the image's libraries.
+      shell: bash
+      run: cd viewer && npx playwright install --with-deps chromium
+
+    - name: Save the browsers
+      # By main only, as the other large entries: a pull request reads main's and writes none of
+      # its own into the 10 GB of the repository's caches. The first job of a run to get here
+      # saves them; the others then warn, which is what the native dependencies do too.
+      if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ steps.key.outputs.key }}
