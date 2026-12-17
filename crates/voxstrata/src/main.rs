@@ -28,6 +28,7 @@
 //! error of the mesher on process 0, which reaches the others) ends each process alone: each
 //! prints it prefixed with its rank and exits with 1, without `MPI_Abort`.
 
+mod import_command;
 mod mesh_command;
 mod progress;
 pub mod run;
@@ -84,7 +85,28 @@ enum Command {
         after_help = MESH_HELP
     )]
     Mesh(MeshArgs),
+    /// Import the geometry sources of a model/1 into a geometry/1 store.
+    #[command(
+        override_usage = "voxstrata import <MODEL> [--out <DIR>] [--check]",
+        after_help = IMPORT_HELP
+    )]
+    Import(ImportArgs),
 }
+
+const IMPORT_HELP: &str = "\
+Imports every source of the model in its order and writes the geometry store (Zarr v3, the
+format geometry/1) in which the vessel graphs, the point sets and the parameters of the sources
+are held in um, in the frame of the model. The same inputs and the same build give the same
+store, byte for byte. The store records the voxstrata version and git commit, and for every
+source the files it read with their SHA-256.
+
+Only vessels sources are imported yet; a source of another kind is refused by name. The files of
+a vessel set are checked against its build_info.toml before they are read.
+
+Prints one block per source (its kind, the number of files, its graphs and point sets with their
+counts, the length unit, the column set and the seconds it took), then the bounds of the
+geometry in um and the total time. Exits with 1 and the cause where the model or a source cannot
+be read or imported, or where the store exists and is not empty.";
 
 const MESH_HELP: &str = "\
 Output files in DIR, of a 2D scene (triangles) or a 3D scene (tetrahedra):
@@ -120,6 +142,19 @@ makes of the scene, before the refinements of the study). Runs on one process.
 The volume mesher of a 3D scene is mesh.mesher of the scene (mmg, the default, or own, our
 isosurface stuffing); $VOXSTRATA_MESHER (own or mmg) overrides it. Any other value of
 $VOXSTRATA_MESHER is an error, whatever the scene; a 2D or a gmsh scene ignores a valid one.";
+
+#[derive(Debug, Args)]
+struct ImportArgs {
+    /// The model/1 file; the paths of its sources are relative to it.
+    model: PathBuf,
+    /// The store to write, which must not exist or be empty. Default: `<stem>.geometry.zarr` in
+    /// the directory of the model, the stem being the file name without `.model.json`.
+    #[arg(long, value_name = "DIR")]
+    out: Option<PathBuf>,
+    /// Import in memory and write nothing.
+    #[arg(long)]
+    check: bool,
+}
 
 #[derive(Debug, Args)]
 struct MeshArgs {
@@ -357,6 +392,7 @@ fn main() -> ExitCode {
             }
         }
         Command::Mesh(args) => mesh(&args),
+        Command::Import(args) => import(&args),
     }
 }
 
@@ -408,6 +444,16 @@ fn engine_of(
         (Some(EngineArg::Voxel), Some(um), false) => Ok(Engine::Voxel { map_at: Some(um) }),
         (Some(EngineArg::Voxel) | None, None, true) => Ok(Engine::Voxel { map_at: None }),
         (Some(EngineArg::Fem) | None, None, false) => Ok(Engine::Fem),
+    }
+}
+
+fn import(args: &ImportArgs) -> ExitCode {
+    match import_command::import_model(&args.model, args.out.as_deref(), args.check) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {}", simulation::causes(&e));
+            ExitCode::FAILURE
+        }
     }
 }
 

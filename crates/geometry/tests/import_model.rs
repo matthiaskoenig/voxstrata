@@ -1,0 +1,147 @@
+//! `import_model`: a model's sources into one geometry.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+
+use common::{test_dir, tree_bytes};
+use contracts::{GeometryProvenance, Model};
+use geometry::import::import_model;
+use geometry::store;
+use serde_json::json;
+
+const FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../testdata/vessels/Cube_quad_10"
+);
+
+fn provenance() -> GeometryProvenance {
+    GeometryProvenance {
+        voxstrata: "test".into(),
+        commit: String::new(),
+    }
+}
+
+/// A model of the source kind in `source` (its path as given), loaded as if it were the file
+/// `dir/m.model.json`.
+fn model(dir: &Path, source: serde_json::Value) -> Model {
+    let value = json!({
+        "version": "model/1",
+        "id": "m",
+        "dimension": 3,
+        "sources": [source],
+        "domain": {"bounds_um": [[0, 0, 0], [1, 1, 1]]},
+        "tissues": [{"id": "tissue", "rule": "rest"}],
+    });
+    Model::from_value(value, &dir.join("m.model.json")).expect("model")
+}
+
+fn vessels(path: &str) -> serde_json::Value {
+    json!({"id": "trees", "kind": "vessels", "path": path, "units": {"length": "mm"}})
+}
+
+fn store_of(model: &Model) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let g = import_model(model, provenance()).expect("import");
+    let out = test_dir();
+    let dir = out.path().join("g.zarr");
+    store::write(&g, &dir).expect("write");
+    tree_bytes(&dir)
+}
+
+#[test]
+fn store_independent_of_path_spelling() {
+    let work = test_dir();
+    let dir = work.path().canonicalize().unwrap();
+    // The path from the model's directory up to the root and down to the fixture.
+    let depth = dir.components().count() - 1;
+    let relative = format!(
+        "{}{}",
+        "../".repeat(depth),
+        Path::new(FIXTURE)
+            .canonicalize()
+            .unwrap()
+            .strip_prefix("/")
+            .unwrap()
+            .display()
+    );
+    let link: PathBuf = dir.join("link");
+    std::os::unix::fs::symlink(FIXTURE, &link).unwrap();
+
+    let by_relative = store_of(&model(&dir, vessels(&relative)));
+    let by_absolute = store_of(&model(&dir, vessels(FIXTURE)));
+    let by_link = store_of(&model(&dir, vessels("link")));
+    assert!(!by_relative.is_empty());
+    assert_eq!(by_relative, by_absolute);
+    assert_eq!(by_relative, by_link);
+}
+
+#[test]
+fn later_kinds_refused() {
+    let dir = test_dir();
+    let m = model(
+        dir.path(),
+        json!({"id": "hull", "kind": "ply", "path": "hull.ply", "units": {"length": "mm"}}),
+    );
+    let e = import_model(&m, provenance()).unwrap_err().to_string();
+    assert_eq!(
+        e,
+        "invalid geometry: source hull: kind ply is not imported yet"
+    );
+}
+
+#[test]
+fn bounds_are_the_union_of_the_primitives() {
+    let dir = test_dir();
+    let m = model(dir.path(), vessels(FIXTURE));
+    let g = import_model(&m, provenance()).expect("import");
+    for k in 0..3 {
+        let nodes = (g.graphs.values().flat_map(|g| g.nodes.iter())).map(|p| p[k]);
+        let points = (g.points.values().flat_map(|p| p.points.iter())).map(|p| p[k]);
+        let all: Vec<f64> = nodes.chain(points).collect();
+        assert_eq!(
+            g.bounds_um[0][k],
+            all.iter().cloned().fold(f64::INFINITY, f64::min)
+        );
+        assert_eq!(
+            g.bounds_um[1][k],
+            all.iter().cloned().fold(f64::NEG_INFINITY, f64::max)
+        );
+        assert!(g.bounds_um[0][k] < g.bounds_um[1][k]);
+    }
+}
+
+#[test]
+fn a_transform_of_the_wrong_shape_is_refused_naming_the_source() {
+    let dir = test_dir();
+    let mut source = vessels(FIXTURE);
+    source["transform"] = json!({"translate_um": [1.0, 2.0, 3.0]});
+    let mut m = model(dir.path(), source);
+    m.sources[0].transform = Some(contracts::model::TransformSpec::Trs {
+        scale: 1.0,
+        rotate_deg: Some(contracts::model::Rotation::Angle(30.0)),
+        translate_um: Some(vec![1.0, 2.0]),
+    });
+    let e = import_model(&m, provenance()).unwrap_err().to_string();
+    assert!(
+        e.contains("source trees") && e.contains("rotation angles"),
+        "{e}"
+    );
+    m.sources[0].transform = Some(contracts::model::TransformSpec::Matrix {
+        matrix: vec![
+            vec![1.0, 0.0, 0.0],
+            vec![0.0, 1.0, 0.0],
+            vec![0.0, 0.0, 1.0],
+        ],
+    });
+    let e = import_model(&m, provenance()).unwrap_err().to_string();
+    assert!(e.contains("source trees") && e.contains("4 x 4"), "{e}");
+}
+
+#[test]
+fn a_vessel_set_in_a_2d_model_is_refused() {
+    let dir = test_dir();
+    let mut m = model(dir.path(), vessels(FIXTURE));
+    m.dimension = 2;
+    let e = import_model(&m, provenance()).unwrap_err().to_string();
+    assert!(e.contains("source trees") && e.contains("3D"), "{e}");
+}

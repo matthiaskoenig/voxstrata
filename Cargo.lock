@@ -2923,6 +2923,7 @@ dependencies = [
  "cells",
  "clap",
  "contracts",
+ "geometry",
  "jsonschema",
  "log",
  "mesh",
@@ -2933,6 +2934,7 @@ dependencies = [
  "test-support",
  "vessels",
  "voxel",
+ "voxel-core",
  "zarrs",
 ]
 
