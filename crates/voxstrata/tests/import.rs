@@ -128,4 +128,14 @@ fn existing_store_refused() {
     let run = import(&model(), &["--out", arg]);
     assert_eq!(run.status.unwrap().code(), Some(1), "{}", run.stderr);
     assert!(run.stderr.contains(arg), "{}", run.stderr);
+    // Said once, and before the sources are imported.
+    assert_eq!(
+        run.stderr
+            .matches("cannot write the geometry store")
+            .count(),
+        1,
+        "{}",
+        run.stderr
+    );
+    assert!(!run.stdout.contains("trees: vessels"), "{}", run.stdout);
 }

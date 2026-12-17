@@ -8,6 +8,8 @@ pub enum ContractError {
         path: PathBuf,
         source: std::io::Error,
     },
+    /// A file that does not parse as its contract, or (`model/1`) does not validate against it;
+    /// the message names the key at fault.
     #[error("{path}: {message}", path = path.display())]
     Parse { path: PathBuf, message: String },
     #[error("unsupported contract version '{found}', expected '{expected}'")]

@@ -1,10 +1,13 @@
 //! `voxstrata import`: the geometry of a `model/1`, from its sources, into a `geometry/1` store.
 //!
 //! Loads and validates the model ([`contracts::Model::load`]; its source paths are resolved
-//! against the model file), imports every source ([`geometry::import::import_model_with`]) and
-//! writes the Zarr store ([`geometry::store::write`]), which is byte for byte the same for the
-//! same inputs and the same build. The store records the version and the git commit of the
-//! build, as the voxel engine's record of a run does ([`voxel_core::engine_record`]).
+//! against the model file), refuses a store target that is not empty before any work
+//! ([`geometry::store::check_target`]), imports every source
+//! ([`geometry::import::import_model_with`]) and writes the Zarr store
+//! ([`geometry::store::write`]), which appears complete or not at all and is byte for byte the
+//! same for the same inputs and the same build. The store records the version, the git commit
+//! and the dirty flag of the build, as the voxel engine's record of a run does
+//! ([`voxel_core::engine_record`]).
 //!
 //! Prints one block per source: its kind, the number of files it read, its graphs and point sets
 //! with their counts, its parameters, the length unit and the column set it was read with, and
@@ -49,6 +52,12 @@ fn provenance() -> GeometryProvenance {
 pub(crate) fn import_model(model_path: &Path, out: Option<&Path>, check: bool) -> Result<()> {
     let started = Instant::now();
     let model = Model::load(model_path).context("cannot load the model")?;
+    let default = default_out(model_path);
+    let out = (!check).then(|| out.unwrap_or(&default));
+    // The target is checked before the import, which takes minutes for the largest sets.
+    if let Some(out) = out {
+        store::check_target(out).context("cannot write the geometry store")?;
+    }
     let mut blocks = Vec::new();
     let geometry = import::import_model_with(&model, provenance(), &mut |source, took| {
         blocks.push((source.clone(), took));
@@ -62,13 +71,12 @@ pub(crate) fn import_model(model_path: &Path, out: Option<&Path>, check: bool) -
         "bounds um: [{}, {}, {}] to [{}, {}, {}]",
         lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]
     );
-    if check {
-        println!("checked, nothing written");
-    } else {
-        let default = default_out(model_path);
-        let out = out.unwrap_or(&default);
-        store::write(&geometry, out).context("cannot write the geometry store")?;
-        println!("wrote {}", out.display());
+    match out {
+        None => println!("checked, nothing written"),
+        Some(out) => {
+            store::write(&geometry, out).context("cannot write the geometry store")?;
+            println!("wrote {}", out.display());
+        }
     }
     println!("time {:.2} s", started.elapsed().as_secs_f64());
     Ok(())

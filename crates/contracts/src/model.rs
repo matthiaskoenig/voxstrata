@@ -602,9 +602,19 @@ impl Model {
         Self::from_value(read_json(path)?, path)
     }
 
-    /// Validate a parsed model; `origin` is the file it came from. Every refusal names the id or
-    /// the entry it is about and where it was found.
+    /// Validate a parsed model; `origin` is the file it came from. Every refusal names the file,
+    /// and the id or the entry it is about and where it was found.
     pub fn from_value(value: serde_json::Value, origin: &Path) -> Result<Model, ContractError> {
+        Self::validate(value, origin).map_err(|e| match e {
+            ContractError::Io { .. } | ContractError::Parse { .. } => e,
+            other => ContractError::Parse {
+                path: origin.to_path_buf(),
+                message: other.to_string(),
+            },
+        })
+    }
+
+    fn validate(value: serde_json::Value, origin: &Path) -> Result<Model, ContractError> {
         check_version(&value, MODEL_VERSION)?;
         let parse_error = |message: String| ContractError::Parse {
             path: origin.to_path_buf(),

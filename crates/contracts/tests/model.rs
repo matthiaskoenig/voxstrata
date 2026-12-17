@@ -114,6 +114,21 @@ fn version_checked() {
 }
 
 #[test]
+fn every_refusal_names_the_model_file() {
+    let mut version = spec_model();
+    version["version"] = json!("model/2");
+    let mut duplicate = spec_model();
+    duplicate["sources"][1]["id"] = json!("trees");
+    let mut unknown = small_model();
+    unknown["sorces"] = json!([]);
+    for m in [version, duplicate, unknown] {
+        let e = refused(m);
+        assert!(e.starts_with("/models/tumor.model.json: "), "{e}");
+        assert_eq!(e.matches("tumor.model.json").count(), 1, "{e}");
+    }
+}
+
+#[test]
 fn unknown_key_refused() {
     let mut m = small_model();
     m["sorces"] = json!([]);
