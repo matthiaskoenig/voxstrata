@@ -397,3 +397,47 @@ fn serve_streams_a_real_run_of_the_voxel_engine() {
         Some(10.0),
     );
 }
+
+/// The server's warnings reach stderr: a record of a run that is none is skipped, and said so.
+#[test]
+fn serve_logs_its_warnings_on_stderr() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("serve")
+        .join("logs");
+    let _ = std::fs::remove_dir_all(&dir);
+    let record = dir.join(".voxstrata-serve/runs/bad/run.json");
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    std::fs::write(&record, b"{ not a record").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_voxstrata"))
+        .arg("serve")
+        .arg(&dir)
+        .args(["--bind", "127.0.0.1:0", "--no-token"])
+        .env_remove("RUST_LOG")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("voxstrata serve starts");
+    let mut stdout = BufReader::new(child.stdout.take().expect("its stdout"));
+    let mut first = String::new();
+    stdout.read_line(&mut first).expect("the first line");
+    let addr = first
+        .strip_prefix("listening on ")
+        .expect("the address")
+        .trim();
+    // An answer of /api/runs: the records are loaded.
+    let runs = reqwest::blocking::get(format!("http://{addr}/api/runs")).expect("the runs");
+    assert_eq!(runs.status(), 200);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let mut stderr = String::new();
+    child
+        .stderr
+        .take()
+        .expect("its stderr")
+        .read_to_string(&mut stderr)
+        .unwrap();
+    assert!(
+        stderr.contains("not a run record, skipped") && stderr.contains("bad/run.json"),
+        "{stderr:?}"
+    );
+}

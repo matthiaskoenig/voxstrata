@@ -30,6 +30,7 @@ mod access;
 mod events;
 mod files;
 mod final_keys;
+mod logger;
 mod runs;
 mod stores;
 
@@ -49,6 +50,7 @@ use tower_http::compression::CompressionLayer;
 pub use events::{Watch, WatchHandle, watch};
 pub use files::resolve_inside;
 pub use final_keys::is_final;
+pub use logger::install_logger;
 pub use stores::list_stores;
 
 /// The store formats the server lists and serves.
@@ -383,10 +385,12 @@ pub async fn serve_on(
         .context("the server failed")
 }
 
-/// Serves `config` as [`serve`] does, on a runtime of its own: for a caller that has none.
+/// Serves `config` as [`serve`] does, on a runtime of its own: for a caller that has none (the
+/// command `voxstrata serve`), with its warnings on stderr ([`install_logger`]).
 ///
 /// Errors: those of [`serve`], and the runtime cannot be made.
 pub fn run(config: ServeConfig) -> anyhow::Result<()> {
+    install_logger();
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
