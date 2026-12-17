@@ -26,7 +26,7 @@
           "type": "integer"
         },
         "path": {
-          "description": "Path of the file, relative to the source's path (the file name for a source that is a\nfile).",
+          "description": "Canonical absolute path of the file, as `std::fs::canonicalize` gives it when the source\nis imported.",
           "type": "string"
         },
         "sha256": {

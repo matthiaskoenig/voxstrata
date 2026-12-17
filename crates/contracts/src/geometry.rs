@@ -60,8 +60,8 @@ pub struct GeometrySource {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GeometryFile {
-    /// Path of the file, relative to the source's path (the file name for a source that is a
-    /// file).
+    /// Canonical absolute path of the file, as `std::fs::canonicalize` gives it when the source
+    /// is imported.
     pub path: String,
     /// Size of the file in bytes.
     pub bytes: u64,
