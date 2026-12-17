@@ -9,11 +9,10 @@
 //! Whatever the token, a server on a loopback address answers only requests whose `Host` is the
 //! machine's own (`127.0.0.1`, `localhost`, `[::1]` or the address it is bound to, with any
 //! port): a page of another site whose name was rebound to 127.0.0.1 (DNS rebinding) is refused
-//! with 403. A request that
-//! changes something (any method but `GET`, `HEAD` and `OPTIONS`) from a page of an origin that
-//! neither `--cors` allows nor is the server's own is refused with 403, and a `POST` needs
-//! `Content-Type: application/json` (415 otherwise), which a page of another site cannot send
-//! without a preflight the server does not grant it.
+//! with 403. A request that changes something (any method but `GET`, `HEAD` and `OPTIONS`) from a
+//! page of an origin that neither `--cors` allows nor is the server's own is refused with 403, and
+//! a `POST` needs `Content-Type: application/json` (415 otherwise), which a page of another site
+//! cannot send without a preflight the server does not grant it.
 
 use std::sync::Arc;
 use std::time::Duration;

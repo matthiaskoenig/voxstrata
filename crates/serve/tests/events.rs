@@ -184,13 +184,14 @@ async fn a_store_made_again_at_its_path_is_followed() {
     let store = voxel_store(dir.path(), "a", 1, 3);
     rewrite_written(&store, 1);
     let again = std::fs::metadata(&store).unwrap().ino();
-    eprintln!("the inode of result.zarr: {inode}, made again: {again}");
     // Let the watcher read the store made again.
     tokio::time::sleep(Duration::from_millis(400)).await;
     rewrite_written(&store, 2);
     live.store("a", SECOND, |e| e.written == 2)
         .await
-        .expect("an event with written 2 within a second");
+        .unwrap_or_else(|| {
+            panic!("no event with written 2 within a second (inode {inode}, made again {again})")
+        });
 }
 
 /// A directory outside the stores made again at its path, at once: a store made in it later is

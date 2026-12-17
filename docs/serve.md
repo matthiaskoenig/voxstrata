@@ -132,9 +132,10 @@ give a server on another machine TLS as well.
 the machine can read the stores and start runs. Pages of other sites are kept out with or without a
 token. On a loopback address the server answers only requests to `127.0.0.1`, `localhost`, `[::1]`
 or the address it is bound to (with any port), and refuses with 403 a request to another name,
-which is a page whose name was pointed at the machine (DNS rebinding). It refuses with 403 a change (`POST`, `DELETE`) from a
-page whose origin is neither one of `--cors` nor the server's own, and a `POST` whose body is not
-`application/json` with 415, so that no page can start a run behind the viewer's back.
+which is a page whose name was pointed at the machine (DNS rebinding). It refuses with 403 a
+change (`POST`, `DELETE`) from a page whose origin is neither one of `--cors` nor the server's
+own, and a `POST` whose body is not `application/json` with 415, so that no page can start a run
+behind the viewer's back.
 
 ## CORS
 
@@ -168,8 +169,8 @@ voxstrata.example.org {
 
 Caddy gets a certificate for the name and proxies to the server, which stays on `127.0.0.1`.
 `header_up Host` gives the server the host it listens on, as a server on a loopback address answers
-no other name. Anyone who reaches the proxy reaches the server, so keep its token (made at the start,
-or `--token`); the proxy passes the `Authorization` header on. Caddy sends an event stream
+no other name. Anyone who reaches the proxy reaches the server, so keep its token (made at the
+start, or `--token`); the proxy passes the `Authorization` header on. Caddy sends an event stream
 (`text/event-stream`) on as it comes, so the proxy needs no option for it. Start the server with
 `--cors <origin of the viewer's site>`, and open the viewer with
 `?store=https://voxstrata.example.org/#token=<token>`.
