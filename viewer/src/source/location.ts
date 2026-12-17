@@ -5,6 +5,7 @@
 import * as zarr from 'zarrita'
 import { FolderStore } from '../../voxel/store/folder-store'
 import { indexFetch, type RequestFetch } from './index-fetch'
+import { readerFor } from './readers'
 import { TokenRefused, withToken } from './token'
 import type { StoreLocation } from './types'
 
@@ -54,14 +55,18 @@ export function readerOf(
   if (typeof at === 'string') {
     // the page's location, or a worker's
     const href = new URL(at, typeof location === 'undefined' ? undefined : location.href).href
+    const request = withToken(
+      fetch ? (r: Request) => fetch(r) : (r: Request) => globalThis.fetch(r),
+    )
+    // a scheme registered in readers.ts reads its own store, through the page's fetch
+    const factory = readerFor(href)
+    if (factory) return { store: factory(href, request), href, url: false }
     // a shard's index by a suffix range (`bytes=-n`), not by a HEAD's length: a host that gzips
     // (GitHub Pages) answers a HEAD with the gzipped length, while the browser asks a range for
     // the file's own bytes (docs/viewer.md)
     const store = new zarr.FetchStore(href, {
       useSuffixRequest: true,
-      fetch: indexFetch(
-        withToken(fetch ? (request) => fetch(request) : (request) => globalThis.fetch(request)),
-      ),
+      fetch: indexFetch(request),
     })
     return { store, href, url: true }
   }

@@ -208,6 +208,12 @@ the form that opens a store by its URL.
 The token in the address is kept for the browser tab and leaves the address bar. Without it, or
 with a token the server refuses, the page asks for the token once, naming the server.
 
+A store's URL can have a scheme other than `http:` and `https:` where a reader is registered for it
+(`registerReader` in `viewer/src/source/readers.ts`), for a brick service or object storage. The
+reader gets the viewer's own fetch, token included. The decode workers are sent the URL as a
+string and resolve it themselves, so the registration goes in `viewer/src/source/schemes.ts`,
+which the page and every worker import.
+
 Where the server starts runs (`--max-runs` above 0), **New run** opens a dialog of the request:
 
 - **Study**: the study file, relative to the directory the server serves.

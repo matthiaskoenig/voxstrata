@@ -17,6 +17,7 @@
 // time nearest `?time=960` (s; the live page has no use for it). A store opened from the viewer's
 // form, the variables chosen, the points pinned, the slice, the time, the 3D view, the perfusion
 // drawn and the live page's scene go into the URL, so that a reload or a link shows them again.
+import './source/schemes'
 import { register, VIEWER_TAG } from './element'
 import { takeFragmentToken } from './source/token'
 
