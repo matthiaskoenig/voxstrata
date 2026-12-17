@@ -40,6 +40,7 @@
     "numcodecs": "0.3.2",
     "pngjs": "7.0.0",
     "prettier": "3.10.1",
+    "s3rver": "3.7.1",
     "typescript": "5.9.3",
     "typescript-eslint": "8.72.2",
     "vite": "8.3.8",

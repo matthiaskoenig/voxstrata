@@ -192,6 +192,45 @@ the scalar, time in seconds and overlay. For example, append
 to the viewer page for a study with those images. Use `vectors=velocity` for the
 fluid instead. Local folder access stays in that browser session.
 
+## A store on object storage
+
+A result store in a bucket of S3-compatible object storage (AWS S3, Cloudflare R2) opens by
+its URL like any other store: paste `https://<bucket>.s3.<region>.amazonaws.com/<prefix>/result.zarr`
+(or the bucket's public R2 address) in **Result URL**, or open the viewer with `?result=<URL>`.
+The viewer reads it with explicit byte ranges (`Range: bytes=<first>-<last>`), so no suffix range
+and no signed request is involved, and it sends no `Authorization` header to the bucket.
+
+Two things need setting on the bucket. First, anonymous read: a bucket policy that allows
+`s3:GetObject` on the store's prefix to everyone. A presigned URL signs one object, so it does
+not fit a store of many keys. Second, the CORS rule below, as S3's JSON (S3 console: Permissions,
+Cross-origin resource sharing; R2: the bucket's settings, CORS policy). It allows `GET` and `HEAD`
+and the `Range` header from any origin, and exposes the response headers the viewer reads. Replace
+`*` by the origin of the viewer's page to restrict it.
+
+```json
+{
+  "CORSRules": [
+    {
+      "AllowedOrigins": ["*"],
+      "AllowedMethods": ["GET", "HEAD"],
+      "AllowedHeaders": ["Range"],
+      "ExposeHeaders": [
+        "Content-Range",
+        "Content-Length",
+        "Content-Encoding",
+        "ETag"
+      ],
+      "MaxAgeSeconds": 3600
+    }
+  ]
+}
+```
+
+MinIO has no per-bucket rule: it sets CORS for the whole server (`api cors_allow_origin`, which
+allows every origin by default). The viewer's end-to-end test (`e2e/object-storage.spec.ts`) opens
+the golden stores from a local S3-compatible server (`scripts/s3-local.ts`, s3rver) with this rule
+applied; `node scripts/s3-local.ts` starts that server and prints the stores' URLs.
+
 ## A server's stores and runs
 
 `voxstrata serve <dir>` ([Serving results](serve.md)) prints the viewer's address that opens it,
@@ -560,18 +599,18 @@ shell's test hook `window.voxelEngine`. The table gives the median of three runs
 the [reference runs](#the-reference-runs) of set 10: `bile-200um` at 200 um and `bile-100um` at
 100 um:
 
-| Gate                                | Budget | 200 um, 2D | 200 um, 3D | 100 um, 2D | 100 um, 3D |
-| ----------------------------------- | ------ | ---------- | ---------- | ---------- | ---------- |
-| First picture                       | 1 s    | 0.37 s     | 0.43 s     | 0.36 s     | 0.39 s     |
-| Frame while turning, four volumes   | 16 ms  |            | 10.0 ms    |            | 9.7 ms     |
-| The same, the clip off              | 16 ms  |            | 10.4 ms    |            | 10.2 ms    |
-| Turning's warm-up, 90th percentile  | 60 ms  |            | 15 ms      |            | 10 ms      |
-| New time, coarse                    | 100 ms | 32 ms      | 33 ms      | 30 ms      | 34 ms      |
-| New time, every brick wanted        | 1 s    | 0.17 s     | 0.18 s     | 0.34 s     | 0.30 s     |
-| Slice move, first frame             | 50 ms  | 13 ms      |            | 13 ms      |            |
-| Slice move, every brick wanted      | 0.5 s  | 29 ms      |            | 28 ms      |            |
-| Playback at 2/s, worst step         | 50 ms  | 0.2 ms     | 0.3 ms     | 0.3 ms     | 0.3 ms     |
-| Playback at 10/s, longest frame     | 50 ms  | 26 ms      |            | 26 ms      |            |
+| Gate                               | Budget | 200 um, 2D | 200 um, 3D | 100 um, 2D | 100 um, 3D |
+| ---------------------------------- | ------ | ---------- | ---------- | ---------- | ---------- |
+| First picture                      | 1 s    | 0.37 s     | 0.43 s     | 0.36 s     | 0.39 s     |
+| Frame while turning, four volumes  | 16 ms  |            | 10.0 ms    |            | 9.7 ms     |
+| The same, the clip off             | 16 ms  |            | 10.4 ms    |            | 10.2 ms    |
+| Turning's warm-up, 90th percentile | 60 ms  |            | 15 ms      |            | 10 ms      |
+| New time, coarse                   | 100 ms | 32 ms      | 33 ms      | 30 ms      | 34 ms      |
+| New time, every brick wanted       | 1 s    | 0.17 s     | 0.18 s     | 0.34 s     | 0.30 s     |
+| Slice move, first frame            | 50 ms  | 13 ms      |            | 13 ms      |            |
+| Slice move, every brick wanted     | 0.5 s  | 29 ms      |            | 28 ms      |            |
+| Playback at 2/s, worst step        | 50 ms  | 0.2 ms     | 0.3 ms     | 0.3 ms     | 0.3 ms     |
+| Playback at 10/s, longest frame    | 50 ms  | 26 ms      |            | 26 ms      |            |
 
 The iso values changed (best of 3, 200 ms) take 80 ms at 200 um and 79 ms at 100 um, two iso
 panels clipped at mid-height: the clip leaves few enough bricks for the finest level at 200 um.
@@ -637,11 +676,11 @@ of the store's record ([About this run](#voxel-results)); the size is that of th
 Three were made on 2026-12-09 from main at `b3d0c88c` on hu-gpu (`--device cuda --threads 32`),
 `bile-200um` again on 2026-12-12 at `308f3c98`, after the rename to voxstrata:
 
-| Name          | What                                                                                                                                                                                                                       | Voxels                        | Store   | Wall time   | GPU      | Precision |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ------- | ----------- | -------- | --------- |
-| `bile-200um`  | Set 10 with trees and the bile phase (the bile study at 200 um): `ged`, `ged_bile`, the cells and the MRI over 1800 s, 181 output times, every image from level 1 at each time and from level 0 at 0, 600, 1200 and 1800 s | 25 000 000 (500 x 500 x 100)  | 9.6 GB  | 6 min 12 s  | RTX 4090 | single    |
-| `trees-200um` | The same without the bile phase: no `bile`, no `ged_bile`, the cell model `gdeobdtpa_liver.xml` (that of `vessels_10_ged_trees_cells.study.json`)                                                                       | 25 000 000 (500 x 500 x 100)  | 7.3 GB  | 2 min 56 s  | RTX 4090 | single    |
-| `docs-1000um` | The site's own run of the voxel example as `.github/workflows/docs.yml` makes it: the bile study at 1000 um over its first 600 s, 61 output times, the MRI and the images at level 1 (CI runs it on the CPU)                 | 200 000 (100 x 100 x 20)      | 35 MB   | 12.3 s      | RTX 4090 | single    |
+| Name          | What                                                                                                                                                                                                                       | Voxels                       | Store  | Wall time  | GPU      | Precision |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ------ | ---------- | -------- | --------- |
+| `bile-200um`  | Set 10 with trees and the bile phase (the bile study at 200 um): `ged`, `ged_bile`, the cells and the MRI over 1800 s, 181 output times, every image from level 1 at each time and from level 0 at 0, 600, 1200 and 1800 s | 25 000 000 (500 x 500 x 100) | 9.6 GB | 6 min 12 s | RTX 4090 | single    |
+| `trees-200um` | The same without the bile phase: no `bile`, no `ged_bile`, the cell model `gdeobdtpa_liver.xml` (that of `vessels_10_ged_trees_cells.study.json`)                                                                          | 25 000 000 (500 x 500 x 100) | 7.3 GB | 2 min 56 s | RTX 4090 | single    |
+| `docs-1000um` | The site's own run of the voxel example as `.github/workflows/docs.yml` makes it: the bile study at 1000 um over its first 600 s, 61 output times, the MRI and the images at level 1 (CI runs it on the CPU)               | 200 000 (100 x 100 x 20)     | 35 MB  | 12.3 s     | RTX 4090 | single    |
 
 Four were made on 2026-12-09 and 10 from main at `b3f2aef8` on hu-hpc, the cluster of
 [On a Slurm cluster](slurm.md) (`scripts/slurm/submit.sh run` with 16 CPUs, `--threads 16`): the
@@ -649,12 +688,12 @@ bile study as `bile-200um` has it, its images and times alike, on the vessel set
 1000 and 10 000 terminals per tree (`VESSELS`); `bile-100um` again on 2026-12-12 at `308f3c98`,
 after the rename to voxstrata, on an L40S of 48 GB:
 
-| Name                  | What                     | Voxels                          | Store   | Wall time     | GPU                   | Precision |
-| --------------------- | ------------------------ | ------------------------------- | ------- | ------------- | --------------------- | --------- |
-| `bile-100um`          | Set 10 at 100 um         | 200 000 000 (1000 x 1000 x 200) | 74.1 GB | 32 min 42 s   | L40S 48 GB            | single    |
-| `bile-set100-100um`   | Set 100 at 100 um        | 200 000 000 (1000 x 1000 x 200) | 75.1 GB | 34 min 18 s   | A100 80 GB PCIe       | single    |
-| `bile-set1000-100um`  | Set 1000 at 100 um       | 200 000 000 (1000 x 1000 x 200) | 75.3 GB | 44 min 9 s    | A100 80 GB PCIe       | single    |
-| `bile-set10000-200um` | Set 10 000 at 200 um     | 25 000 000 (500 x 500 x 100)    | 9.8 GB  | 35 min 35 s   | A100 80 GB PCIe       | single    |
+| Name                  | What                 | Voxels                          | Store   | Wall time   | GPU             | Precision |
+| --------------------- | -------------------- | ------------------------------- | ------- | ----------- | --------------- | --------- |
+| `bile-100um`          | Set 10 at 100 um     | 200 000 000 (1000 x 1000 x 200) | 74.1 GB | 32 min 42 s | L40S 48 GB      | single    |
+| `bile-set100-100um`   | Set 100 at 100 um    | 200 000 000 (1000 x 1000 x 200) | 75.1 GB | 34 min 18 s | A100 80 GB PCIe | single    |
+| `bile-set1000-100um`  | Set 1000 at 100 um   | 200 000 000 (1000 x 1000 x 200) | 75.3 GB | 44 min 9 s  | A100 80 GB PCIe | single    |
+| `bile-set10000-200um` | Set 10 000 at 200 um | 25 000 000 (500 x 500 x 100)    | 9.8 GB  | 35 min 35 s | A100 80 GB PCIe | single    |
 
 At 100 um the runs need 24.3 to 34.3 GiB of device memory at their peak (set 10 to set 1000), more
 than the 24.8 GB an RTX 4090 has free (its early check refuses set 10 at 26.6 GB). Set 10 000 at
