@@ -1054,7 +1054,8 @@ For avascular voxel studies, `createVoxelSimulation(options)` uses the same WASM
 compiler, mathlib, SBML, scene and study options. It supports a uniform channel with
 opposite pressure faces, one passive extracellular solute and independent SBML cells,
 with at most 128 voxels per axis (an exclusive grid at most 729,000 voxels, 90 per axis, since
-it holds a cell per voxel: 2 GiB of memory and about 4 s an output step). Equal pressures give the matched diffusion control.
+it holds a cell per voxel: 2 GiB of memory and about 4 s an output step). Equal pressures give
+the matched diffusion control.
 It rejects unsupported settings rather than approximating vessel networks or coupled
 uptake. See the [HCC browser simulation](hcc-demo.md).
 
@@ -1062,7 +1063,8 @@ For a grid above 64 voxels along an axis, `levels(id)` of a field or a cell outp
 the coarse levels 1 to the coarsest of its image at the current output time, as the store of
 `voxstrata run` writes them (`{dims, values}` with float32 values, the voxels weighted by
 their blood volume for a field and plainly for a cell output, NaN where the weight is 0),
-and `[]` for a grid that fits one chunk. It is not available in exclusive mode.
+and `[]` for a grid that fits one chunk, in exclusive mode too. An exclusive grid above one chunk
+is refused: the native writer has no exclusive adapter to take the weights from.
 
 Its `times` and `time` are seconds. Call `step()` to obtain output index 0 before
 reading the initial state; later calls advance to the next output, and return `null`

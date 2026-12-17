@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
@@ -33,10 +34,10 @@ async function inputs(voxelUm) {
 }
 
 /**
- * Level `level` of the array `path` of the Zarr v3 store `store` at time index 0, as the native
+ * Level `level` of the array `path` of the Zarr v3 store `store` at time index `time`, as the native
  * writer shards it: one shard holds the level, its chunks of 64^3 voxels in C order, each zstd.
  */
-function readLevel(store, path, level, dims) {
+function readLevel(store, path, level, dims, time = 0) {
   const [nx, ny, nz] = dims;
   const meta = JSON.parse(readFileSync(join(store, path, String(level), "zarr.json"), "utf8"));
   assert.deepEqual(meta.shape.slice(1), [nz, ny, nx]);
@@ -44,7 +45,7 @@ function readLevel(store, path, level, dims) {
   assert.equal(shardT, 1);
   const inner = meta.codecs[0].configuration.chunk_shape;
   assert.deepEqual(inner.slice(1), [64, 64, 64]);
-  const shard = readFileSync(join(store, path, String(level), "c", "0", "0", "0", "0"));
+  const shard = readFileSync(join(store, path, String(level), "c", String(time), "0", "0", "0"));
   const perAxis = [sz / 64, sy / 64, sx / 64];
   const count = perAxis[0] * perAxis[1] * perAxis[2];
   // The index closes the shard: (offset, length) of each chunk as u64, then a crc32c.
@@ -53,7 +54,9 @@ function readLevel(store, path, level, dims) {
   for (let c = 0; c < count; c++) {
     const offset = Number(index.readBigUInt64LE(16 * c));
     const length = Number(index.readBigUInt64LE(16 * c + 8));
-    // A chunk of the fill value alone is not stored.
+    // A chunk of the fill value alone is not stored, and these images fill with NaN, but a
+    // missing chunk reads here as 0, as `out` is made: the images compared have no such chunk,
+    // and a difference would show as a mismatch.
     if (offset === 2 ** 64 - 1 || length === 0) {
       continue;
     }
@@ -87,7 +90,7 @@ test("levels_match_the_native_store", { timeout: 600_000 }, async () => {
   assert.ok(native, "run scripts/wasm/build.sh");
   // 75 voxels of 40 um along each axis: two levels, 38 voxels at the coarsest.
   const options = await inputs(40);
-  const dir = mkdtempSync(join(process.env.TMPDIR ?? "/datam2/tmp", "levels-"));
+  const dir = mkdtempSync(join(tmpdir(), "voxstrata-levels-"));
   try {
     const study = join(dir, "4nM.study.json");
     writeFileSync(study, JSON.stringify(options.study));
@@ -105,26 +108,38 @@ test("levels_match_the_native_store", { timeout: 600_000 }, async () => {
 
     const sim = await createVoxelSimulation(options);
     try {
-      assert.equal(sim.step(), 0);
-      // The field, weighted by its blood volume, and cell outputs, which are not uniform.
-      const images = [
-        ["lenvatinib", "lenvatinib", sim.field("lenvatinib")],
-        ["f_voxel_sensitive", "cells.f_voxel_sensitive", sim.cellValues("f_voxel_sensitive")],
-        ["f_voxel_ext", "cells.f_voxel_ext", sim.cellValues("f_voxel_ext")],
-      ];
-      for (const [id, name, values] of images) {
-        const levels = sim.levels(id);
-        assert.deepEqual(levels.map((l) => l.dims), [[38, 38, 38]], id);
-        const level0 = readLevel(store, `fields/${name}`, 0, [75, 75, 75]);
-        assert.ok(level0.every((v, n) => v === Math.fround(values[n])), `${id}: level 0 agrees`);
-        const level1 = readLevel(store, `fields/${name}`, 1, [38, 38, 38]);
-        assert.equal(levels[0].values.length, level1.length);
-        assert.deepEqual(
-          [...new Uint32Array(levels[0].values.buffer)],
-          [...new Uint32Array(level1.buffer)],
-          `${id}: level 1, bit for bit`,
-        );
-        assert.ok(new Set(level1).size > 1 || id !== "f_voxel_sensitive", `${id}: not uniform`);
+      // The field, weighted by its blood volume, and cell outputs, which are not uniform. At
+      // output 0 the images are the initial state, the same bits natively and here; after
+      // transport the native implicit solve and the channel's agree only to rounding.
+      for (const time of [0, 1]) {
+        assert.equal(sim.step(), time);
+        const images = [
+          ["lenvatinib", "lenvatinib", sim.field("lenvatinib")],
+          ["f_voxel_sensitive", "cells.f_voxel_sensitive", sim.cellValues("f_voxel_sensitive")],
+          ["f_voxel_ext", "cells.f_voxel_ext", sim.cellValues("f_voxel_ext")],
+        ];
+        for (const [id, name, values] of images) {
+          const what = `${id} at output ${time}`;
+          const levels = sim.levels(id);
+          assert.deepEqual(levels.map((l) => l.dims), [[38, 38, 38]], what);
+          const path = `fields/${name}`;
+          const level0 = readLevel(store, path, 0, [75, 75, 75], time);
+          const level1 = readLevel(store, path, 1, [38, 38, 38], time);
+          assert.equal(levels[0].values.length, level1.length);
+          if (time === 0) {
+            assert.ok(level0.every((v, n) => v === Math.fround(values[n])), `${what}: level 0`);
+            assert.deepEqual(
+              [...new Uint32Array(levels[0].values.buffer)],
+              [...new Uint32Array(level1.buffer)],
+              `${what}: level 1, bit for bit`,
+            );
+            assert.ok(new Set(level1).size > 1 || id !== "f_voxel_sensitive", `${what}: uniform`);
+          } else {
+            levels[0].values.forEach((v, n) => {
+              assert.ok(Math.abs(v - level1[n]) <= 1e-5 * Math.abs(level1[n]) + 1e-12, `${what}: ${n}`);
+            });
+          }
+        }
       }
     } finally {
       sim.free();
@@ -134,9 +149,40 @@ test("levels_match_the_native_store", { timeout: 600_000 }, async () => {
   }
 });
 
-test("a_grid_of_129_voxels_is_refused_and_66_accepted", async () => {
+test("a_grid_of_129_voxels_is_refused_and_75_accepted", async () => {
   const options = await inputs(3000 / 129);
   await assert.rejects(createVoxelSimulation(options), /128 voxels/);
   const sim = await createVoxelSimulation(await inputs(3000 / 75));
   sim.free();
+});
+
+async function exclusiveInputs(voxelUm) {
+  const dir = "testdata/studies/hcc_browser_exclusive";
+  const { voxstrata, compiler, mathlib } = await inputs(40);
+  const scene = await readJson(`${dir}/scene.json`);
+  scene.mesh.voxel_um = voxelUm;
+  const study = await readJson(`${dir}/4nM.study.json`);
+  const sbml = await readFile(join(ROOT, dir, "hcc_exclusive.xml"), "utf8");
+  return { scene, study, sbml, voxstrata, compiler, mathlib };
+}
+
+test("the_levels_of_an_exclusive_grid_are_none_in_one_chunk_and_refused_above", async () => {
+  // 20 voxels per axis, the viewer's default: one chunk.
+  const small = await createVoxelSimulation(await exclusiveInputs(150));
+  try {
+    assert.throws(() => small.levels("lenvatinib"), /first output/);
+    small.step();
+    assert.deepEqual(small.levels("lenvatinib"), []);
+    assert.throws(() => small.levels("no_such_output"), /unknown/);
+  } finally {
+    small.free();
+  }
+  // 75 voxels per axis: coarse levels, which the exclusive model has no weights for.
+  const large = await createVoxelSimulation(await exclusiveInputs(40));
+  try {
+    large.step();
+    assert.throws(() => large.levels("lenvatinib"), /coarse levels of the exclusive model/);
+  } finally {
+    large.free();
+  }
 });

@@ -59,34 +59,8 @@ pub use lumen::LumenMap;
 pub use regions::Regions;
 use signal::MriConstants;
 
-/// How the coarse levels of an image average the voxels of a block
-/// ([`crate::store::multiscale::coarse_levels`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ImageWeight {
-    /// By each voxel's blood volume `phi t` (`phi` the porosity of the cells' fields): a
-    /// concentration in the blood.
-    Blood,
-    /// By each voxel's cell volume `(1 - phi - beta) t` (`beta` the bile's share, 0 without the
-    /// study's `bile`): a concentration in the hepatocytes.
-    Cells,
-    /// By each voxel's bile volume `beta t`: a concentration in the bile.
-    Bile,
-    /// Plainly: a signal, or a concentration in a compartment of a fixed size.
-    Plain,
-}
-
-impl ImageWeight {
-    /// The share of the tissue of a voxel a coarse level weighs it by with the phases `shares`:
-    /// `None` for [`ImageWeight::Plain`].
-    pub fn share(self, shares: PhaseShares) -> Option<f64> {
-        match self {
-            ImageWeight::Blood => Some(shares.blood),
-            ImageWeight::Cells => Some(shares.cells()),
-            ImageWeight::Bile => Some(shares.bile),
-            ImageWeight::Plain => None,
-        }
-    }
-}
+pub use voxel_core::multiscale::ImageWeight;
+use voxel_core::multiscale::{Compartment, ImageSource};
 
 /// The place of the phase `phase` among the observation's lumen maps: the blood's first.
 pub(crate) fn phase_index(phase: Phase) -> usize {
@@ -132,14 +106,15 @@ fn cell_images(model: &CellModel) -> Vec<(String, usize, ImageWeight)> {
     (model.stored.iter().enumerate())
         .filter(|&(_, &k)| model.species[k] || model.dimensionless(k))
         .map(|(j, &k)| {
-            let weight = match model.compartment[k] {
-                CellCompartment::Blood => ImageWeight::Blood,
-                CellCompartment::Cells => ImageWeight::Cells,
-                CellCompartment::Bile => ImageWeight::Bile,
+            let compartment = match model.compartment[k] {
+                CellCompartment::Blood => Compartment::Blood,
+                CellCompartment::Cells => Compartment::Cells,
+                CellCompartment::Bile => Compartment::Bile,
                 CellCompartment::Fixed(_)
                 | CellCompartment::Relative(_)
-                | CellCompartment::None => ImageWeight::Plain,
+                | CellCompartment::None => Compartment::Other,
             };
+            let weight = ImageSource::Cell(compartment).weight();
             (format!("cells.{}", model.source.state_ids[k]), j, weight)
         })
         .collect()
@@ -885,7 +860,8 @@ impl Observation {
         first: usize,
     ) -> Vec<Vec<f32>> {
         let dims = contracts::level_dims(self.grid.dims);
-        let share = weight.share(self.shares());
+        let shares = self.shares();
+        let share = weight.share(shares.blood, shares.bile);
         let weights: Option<Vec<f32>> = share.map(|share| {
             use rayon::prelude::*;
             (self.fractions.lumen_samples().par_iter())

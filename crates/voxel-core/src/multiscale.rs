@@ -84,10 +84,10 @@ pub fn coarsen(
 }
 
 /// The levels after `level` whose dims are `dims` (finest first, each the one before halved
-/// rounding up, the first `level`'s halved), each made from the one before by [`coarsen`] with
-/// its means and weights: from the means and weights in double of a level a CUDA device made
-/// (the level the device stops at, the coarser ones made on the host), the bits of [`coarse_levels`] of the same level 0. On the threads of the rayon pool it
-/// is called in.
+/// rounding up, the first `level`'s halved), each made from the one before by [`coarsen`] with its
+/// means and weights: from the means and weights in double of a level a CUDA device made (the level
+/// the device stops at, the coarser ones made on the host), the bits of [`coarse_levels`] of the
+/// same level 0. On the threads of the rayon pool it is called in.
 pub fn levels_past(level: &Level, dims: &[[usize; 3]]) -> Vec<Level> {
     let mut past: Vec<Level> = Vec::with_capacity(dims.len());
     for want in dims {
@@ -101,8 +101,9 @@ pub fn levels_past(level: &Level, dims: &[[usize; 3]]) -> Vec<Level> {
 }
 
 /// The levels from `first` on of an image of the levels `levels` (their dims, finest first:
-/// [`contracts::level_dims`] for a store's) whose level 0 is `values`, as a store writes them: `values` itself where `first` is 0, then the coarse
-/// levels ([`coarse_levels`], weighted by `weight` or plain where it is `None`).
+/// [`contracts::level_dims`] for a store's) whose level 0 is `values`, as a store writes them:
+/// `values` itself where `first` is 0, then the coarse levels ([`coarse_levels`], weighted by
+/// `weight` or plain where it is `None`).
 pub fn levels_from(
     levels: &[[usize; 3]],
     values: Vec<f32>,
@@ -176,11 +177,11 @@ impl TagBits for u8 {}
 impl TagBits for u16 {}
 
 /// The coarse levels, from level 1 to the coarsest ([`contracts::level_dims`]), of the image of
-/// tags whose level 0 of `dims` voxels holds the bits `bits` (a value per voxel in the order of
-/// `x + nx * (y + ny * z)`, bit `k` the `k`-th tag): each coarse voxel the OR of its block, so a
-/// tag set in any voxel of level 0 is set in each voxel of every level that covers it. Empty
-/// for an image of one level. On the threads of the rayon pool it is called in (with the feature `parallel`, else on one); the OR does not
-/// depend on their order.
+/// tags whose level 0 of `dims` voxels holds the bits `bits` (a value per voxel in the order of `x
+/// + nx * (y + ny * z)`, bit `k` the `k`-th tag): each coarse voxel the OR of its block, so a tag
+/// set in any voxel of level 0 is set in each voxel of every level that covers it. Empty for an
+/// image of one level. On the threads of the rayon pool it is called in (with the feature
+/// `parallel`, else on one); the OR does not depend on their order.
 pub fn or_levels<T: TagBits>(dims: [usize; 3], bits: &[T]) -> Vec<Vec<T>> {
     let levels = contracts::level_dims(dims);
     let mut coarse: Vec<Vec<T>> = Vec::with_capacity(levels.len() - 1);
@@ -228,6 +229,71 @@ pub fn range(values: &[f32]) -> Option<[f32; 2]> {
     return values.par_chunks(BLOCK).map(of_block).reduce(|| None, join);
     #[cfg(not(feature = "parallel"))]
     return values.chunks(BLOCK).map(of_block).fold(None, join);
+}
+
+/// How the coarse levels of an image average the voxels of a block ([`coarse_levels`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageWeight {
+    /// By each voxel's blood volume `phi t` (`phi` the porosity of the cells' fields): a
+    /// concentration in the blood.
+    Blood,
+    /// By each voxel's cell volume `(1 - phi - beta) t` (`beta` the bile's share, 0 without the
+    /// study's `bile`): a concentration in the hepatocytes.
+    Cells,
+    /// By each voxel's bile volume `beta t`: a concentration in the bile.
+    Bile,
+    /// Plainly: a signal, or a concentration in a compartment of a fixed size.
+    Plain,
+}
+
+impl ImageWeight {
+    /// The share of the tissue of a voxel a coarse level weighs it by where the blood's share
+    /// is `blood` and the bile's `bile` (the hepatocytes' the rest, `1 - blood - bile`): `None`
+    /// for [`ImageWeight::Plain`].
+    pub fn share(self, blood: f64, bile: f64) -> Option<f64> {
+        match self {
+            ImageWeight::Blood => Some(blood),
+            ImageWeight::Cells => Some(1.0 - blood - bile),
+            ImageWeight::Bile => Some(bile),
+            ImageWeight::Plain => None,
+        }
+    }
+}
+
+/// The compartment of the cell model a state of a cell image lives in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compartment {
+    /// The voxel's blood.
+    Blood,
+    /// The voxel's hepatocytes.
+    Cells,
+    /// The voxel's bile.
+    Bile,
+    /// A compartment of a fixed size or relative to the voxel's, or none (a parameter).
+    Other,
+}
+
+/// What an image of the voxel grid shows, which decides how its coarse levels average a block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageSource {
+    /// The concentration of a field in the blood of each voxel.
+    Field,
+    /// A state of the cell model of each voxel, in its compartment.
+    Cell(Compartment),
+}
+
+impl ImageSource {
+    /// The weight of the coarse levels of an image of this source: the one choice the native
+    /// writer and the browser build make alike. A field is weighed by its blood, a cell image
+    /// by the volume of its compartment, and plainly where that has a fixed size or none.
+    pub fn weight(self) -> ImageWeight {
+        match self {
+            ImageSource::Field | ImageSource::Cell(Compartment::Blood) => ImageWeight::Blood,
+            ImageSource::Cell(Compartment::Cells) => ImageWeight::Cells,
+            ImageSource::Cell(Compartment::Bile) => ImageWeight::Bile,
+            ImageSource::Cell(Compartment::Other) => ImageWeight::Plain,
+        }
+    }
 }
 
 /// The weight of a voxel of an image whose coarse levels weigh by the share `share` of the

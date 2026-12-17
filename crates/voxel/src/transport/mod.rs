@@ -80,7 +80,7 @@ use rayon::prelude::*;
 use crate::cuda::download::Download;
 use crate::fractions::tissue_of;
 use crate::partition::Partition;
-use crate::store::multiscale;
+use crate::store::multiscale::{self, ImageSource};
 use crate::{PerfusionProblem, VoxelError};
 
 pub use batch_diffusion::DiffusionMethod;
@@ -1409,8 +1409,10 @@ impl Transport {
                 first,
                 pool.install(|| {
                     let values = voxel_values(state.lane_reader(k), plan);
+                    let share = ImageSource::Field.weight().share(porosity, 0.0);
+                    let share = share.expect("a field is weighed by its blood");
                     let weights: Vec<f32> = (plan.fractions.lumen_samples().par_iter())
-                        .map(|&m| multiscale::image_weight(porosity, tissue_of(m)))
+                        .map(|&m| multiscale::image_weight(share, tissue_of(m)))
                         .collect();
                     multiscale::levels_from(&dims, values, Some(&weights), first)
                 }),

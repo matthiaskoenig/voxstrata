@@ -1,7 +1,9 @@
 //! The levels of a multiscale image of the voxel grid: the means of the blocks, their weights
 //! and their NaNs, the same with and without the feature `parallel`.
 
-use voxel_core::multiscale::{coarse_levels, image_weight, or_levels, range};
+use voxel_core::multiscale::{
+    Compartment, ImageSource, ImageWeight, coarse_levels, image_weight, or_levels, range,
+};
 
 /// A grid of 70 x 3 x 1 voxels, whose levels are 70 x 3 x 1 and 35 x 2 x 1.
 fn levels() -> Vec<[usize; 3]> {
@@ -66,4 +68,16 @@ fn the_tags_of_a_block_are_ored_and_the_range_is_the_finite_extent() {
         Some([-1.0, 2.0])
     );
     assert_eq!(range(&[f32::NAN]), None);
+}
+
+#[test]
+fn an_image_is_weighed_by_the_volume_of_its_compartment() {
+    use Compartment::*;
+    let weight = |source: ImageSource| source.weight().share(0.2, 0.05);
+    assert_eq!(weight(ImageSource::Field), Some(0.2));
+    assert_eq!(weight(ImageSource::Cell(Blood)), Some(0.2));
+    assert_eq!(weight(ImageSource::Cell(Cells)), Some(1.0 - 0.2 - 0.05));
+    assert_eq!(weight(ImageSource::Cell(Bile)), Some(0.05));
+    assert_eq!(weight(ImageSource::Cell(Other)), None);
+    assert_eq!(ImageSource::Cell(Other).weight(), ImageWeight::Plain);
 }

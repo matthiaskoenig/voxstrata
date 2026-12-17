@@ -15,7 +15,7 @@ use anyhow::{Context, Result, bail, ensure};
 use cells::{CellModel, CellSetup, CellSolver, KernelCells, KernelLayout};
 use contracts::{Coefficient, Condition, DarcyChannel, MeshSource, Scene, Study, TimeSpec};
 use petsc::Petsc;
-use voxel_core::multiscale::{self, image_weight};
+use voxel_core::multiscale::{self, Compartment, ImageSource, image_weight};
 use voxel_core::{ChannelStep, split_end};
 
 /// The most voxels along an axis of a browser grid.
@@ -415,26 +415,33 @@ impl VoxelRun {
     /// `porosity * tissue` of each voxel ([`image_weight`], the tissue 1 of an avascular box), a
     /// cell output's plainly. The bytes: the number of levels as a `u32`, then of each level its
     /// voxels along x, y and z as `u32` and its values as `f32`, all little endian; the count 0
-    /// for an image that fits a chunk.
+    /// for an image that fits a chunk, whatever the model. Errors for an exclusive grid above a
+    /// chunk: the native writer has no exclusive adapter to take the weights from.
     pub fn levels(&self, id: &str) -> Result<Vec<u8>> {
+        // A cell output is a dimensionless parameter, which lives in no compartment.
+        let (name, source) = if id == self.field {
+            (format!("fields/{id}"), ImageSource::Field)
+        } else {
+            (format!("cells/{id}"), ImageSource::Cell(Compartment::Other))
+        };
+        let weight = source
+            .weight()
+            .share(self.porosity, 0.0)
+            .map(|share| image_weight(share, 1.0));
+        let bytes = self.array(&name)?;
+        let dims = contracts::level_dims(self.dims);
+        if dims.len() < 2 {
+            return Ok(0u32.to_le_bytes().to_vec());
+        }
         ensure!(
             self.exclusive.is_none(),
-            "the levels of an exclusive run are not available"
+            "coarse levels of the exclusive model are not defined: the native writer has no \
+             exclusive adapter"
         );
-        let (name, weight) = if id == self.field {
-            (
-                format!("fields/{id}"),
-                Some(image_weight(self.porosity, 1.0)),
-            )
-        } else {
-            (format!("cells/{id}"), None)
-        };
-        let bytes = self.array(&name)?;
         let values: Vec<f32> = (bytes.as_chunks::<8>().0.iter())
             .map(|b| f64::from_le_bytes(*b) as f32)
             .collect();
         let weights = weight.map(|w| vec![w; values.len()]);
-        let dims = contracts::level_dims(self.dims);
         let coarse = multiscale::coarse_levels(&dims, &values, weights.as_deref(), 1);
         let mut out = Vec::new();
         out.extend((coarse.len() as u32).to_le_bytes());
