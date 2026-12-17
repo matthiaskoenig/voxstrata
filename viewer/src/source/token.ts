@@ -35,6 +35,8 @@ function session(): Storage | undefined {
 
 /** The token of `origin` (`http://127.0.0.1:8787`), if there is one. */
 export function tokenFor(origin: string): string | undefined {
+  // a URL of a registered scheme has no origin: it has no token (readers.ts)
+  if (origin === 'null') return undefined
   try {
     const stored = session()?.getItem(KEY + origin)
     if (stored) return stored
@@ -46,6 +48,7 @@ export function tokenFor(origin: string): string | undefined {
 
 /** Keeps `token` for `origin`, for the session. */
 export function setToken(origin: string, token: string): void {
+  if (origin === 'null') return
   try {
     const storage = session()
     if (storage) {

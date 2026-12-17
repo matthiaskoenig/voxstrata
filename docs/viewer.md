@@ -210,7 +210,7 @@ with a token the server refuses, the page asks for the token once, naming the se
 
 A store's URL can have a scheme other than `http:` and `https:` where a reader is registered for it
 (`registerReader` in `viewer/src/source/readers.ts`), for a brick service or object storage. The
-reader gets the viewer's own fetch, token included. The decode workers are sent the URL as a
+reader gets the viewer's own fetch. The token of `voxstrata serve` is for its http(s) origins only: a registered scheme authenticates itself. The decode workers are sent the URL as a
 string and resolve it themselves, so the registration goes in `viewer/src/source/schemes.ts`,
 which the page and every worker import.
 

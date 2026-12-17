@@ -2,7 +2,9 @@
 // `readerOf` (location.ts) reads it through the registered factory (a brick service, object
 // storage); `http:` and `https:` keep zarrita's FetchStore. The factory gets the page's
 // `RequestFetch`, the token of the server's origin already on its requests, and attaches none
-// itself.
+// itself. The token of `voxstrata serve` belongs to its http(s) origins only: a registered scheme
+// authenticates itself, and a URL of one has no origin, so a `#token=` is never kept for it and none
+// is sent to a worker for it.
 //
 // Registration happens in two contexts, the page and every decode worker (voxel/bricks/pool.ts
 // sends a worker the location as its string, never a reader: a factory is a function and cannot be
@@ -34,4 +36,9 @@ export function registerReader(protocol: string, factory: ReaderFactory): void {
 export function readerFor(href: string): ReaderFactory | undefined {
   const scheme = /^[a-z][a-z0-9+.-]*:/i.exec(href)?.[0]
   return scheme ? factories.get(scheme.toLowerCase()) : undefined
+}
+
+/** Removes the reader of `protocol`: for a test to leave the registry as it found it. */
+export function unregisterReaderForTests(protocol: string): void {
+  factories.delete(protocol)
 }

@@ -7,9 +7,24 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { serve, type Served } from '../scripts/serve'
 import { openResult } from '../src/source/open'
 import { readerOf } from '../src/source/location'
-import { readerFor, registerReader } from '../src/source/readers'
+import {
+  readerFor,
+  type ReaderFactory,
+  registerReader,
+  unregisterReaderForTests,
+} from '../src/source/readers'
 import { openVoxelSource } from '../src/source/voxel'
 import type { VoxelSource } from '../src/source/types'
+import {
+  originOf,
+  setToken,
+  takeFragmentToken,
+  tokenFor,
+  type PageAddress,
+} from '../src/source/token'
+import { DecodePool, type PoolWorker } from '../voxel/bricks/pool'
+import type { WorkerRequest } from '../voxel/bricks/decoder'
+import { openVoxelStore } from '../voxel/store/open'
 import { goldenDir } from './golden'
 import { workers, type Read } from './decode-workers'
 
@@ -46,13 +61,16 @@ function memory(files: Map<string, Uint8Array>): zarr.AsyncReadable {
 const STORE = join(goldenDir('voxel-lobule'), 'result.zarr')
 let server: Served
 let files: Map<string, Uint8Array>
+const factory: ReaderFactory = () => memory(files)
 
 beforeAll(async () => {
   files = await filesOf(STORE)
   server = await serve(goldenDir('voxel-lobule'))
-  registerReader('test-mem:', () => memory(files))
+  registerReader('test-mem:', factory)
 })
 afterAll(async () => {
+  // the test files share their workers: the registry is left as it was found
+  unregisterReaderForTests('test-mem:')
   await server.close()
 })
 
@@ -106,6 +124,10 @@ describe('the readers by URL scheme', () => {
     expect(readerOf('http://127.0.0.1:1/b.zarr').store).toBeInstanceOf(zarr.FetchStore)
     const readable = memory(files)
     expect(readerOf(readable)).toMatchObject({ store: readable, url: false })
+    // the registered scheme takes the registered reader, in any case of its letters
+    expect(readerFor('test-mem://x')).toBe(factory)
+    expect(readerFor('TEST-MEM://x')).toBe(factory)
+    expect(readerFor('bricks+https://h/x')).toBeUndefined()
     expect(readerOf('test-mem://x').store).not.toBeInstanceOf(zarr.FetchStore)
   })
 
@@ -116,5 +138,49 @@ describe('the readers by URL scheme', () => {
     expect(() => {
       registerReader('no-colon', () => memory(files))
     }).toThrow(/colon/)
+  })
+
+  test('a_scheme_with_a_plus_resolves_once_registered', () => {
+    const plus: ReaderFactory = () => memory(files)
+    registerReader('bricks+https:', plus)
+    try {
+      expect(readerFor('bricks+https://h/x')).toBe(plus)
+      expect(readerFor('https://h/x')).toBeUndefined()
+    } finally {
+      unregisterReaderForTests('bricks+https:')
+    }
+  })
+
+  test('a_fragment_token_on_a_registered_scheme_is_not_kept_or_sent', async () => {
+    const replaced: string[] = []
+    const page: PageAddress = {
+      location: {
+        href: '',
+        hash: '#token=' + 'c'.repeat(64),
+        pathname: '/app/',
+        search: '?store=test-mem://voxel-lobule',
+      },
+      history: { replaceState: (_s, _t, url) => void replaced.push(String(url)) },
+    }
+    takeFragmentToken(page, 'test-mem://voxel-lobule')
+    // removed from the address, kept for no origin
+    expect(replaced).toEqual(['/app/?store=test-mem://voxel-lobule'])
+    expect(originOf('test-mem://voxel-lobule')).toBeUndefined()
+    expect(tokenFor('null')).toBeUndefined()
+    setToken('null', 'c'.repeat(64))
+    expect(tokenFor('null')).toBeUndefined()
+    // the pool's message to a worker carries none
+    const sent: WorkerRequest[] = []
+    const spawn = (): PoolWorker => ({
+      onmessage: null,
+      onerror: null,
+      terminate: () => undefined,
+      postMessage: (request) => void sent.push(request),
+    })
+    const pool = new DecodePool(1, spawn)
+    const { meta } = await openVoxelStore('test-mem://voxel-lobule')
+    pool.register(0, 'test-mem://voxel-lobule', meta)
+    expect(sent.find((r) => r.type === 'open')).toMatchObject({ source: 'test-mem://voxel-lobule' })
+    expect(sent.find((r) => r.type === 'open')).not.toHaveProperty('token')
   })
 })
