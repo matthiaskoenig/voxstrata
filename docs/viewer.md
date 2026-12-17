@@ -197,15 +197,37 @@ fluid instead. Local folder access stays in that browser session.
 A result store in a bucket of S3-compatible object storage (AWS S3, Cloudflare R2) opens by
 its URL like any other store: paste `https://<bucket>.s3.<region>.amazonaws.com/<prefix>/result.zarr`
 (or the bucket's public R2 address) in **Result URL**, or open the viewer with `?result=<URL>`.
-The viewer reads it with explicit byte ranges (`Range: bytes=<first>-<last>`), so no suffix range
-and no signed request is involved, and it sends no `Authorization` header to the bucket.
+(`?store=` is for the root of a `voxstrata serve`, not for a bucket.) The viewer reads the store
+with explicit byte ranges (`Range: bytes=<first>-<last>`) and sends no `Authorization` header to
+the bucket.
 
-Two things need setting on the bucket. First, anonymous read: a bucket policy that allows
-`s3:GetObject` on the store's prefix to everyone. A presigned URL signs one object, so it does
-not fit a store of many keys. Second, the CORS rule below, as S3's JSON (S3 console: Permissions,
-Cross-origin resource sharing; R2: the bucket's settings, CORS policy). It allows `GET` and `HEAD`
-and the `Range` header from any origin, and exposes the response headers the viewer reads. Replace
-`*` by the origin of the viewer's page to restrict it.
+Two things need setting on the bucket. First, anonymous read. On S3 a bucket policy allows
+`s3:GetObject` on the store's prefix to everyone, and S3 Block Public Access must allow such a
+policy (the bucket's "Block public access" setting for bucket policies off). On R2 public access
+goes through an `r2.dev` address or a custom domain, not a bucket policy. A presigned URL signs one
+object, so it does not fit a store of many keys.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": "*",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::<bucket>/<prefix>/*"
+    }
+  ]
+}
+```
+
+Second, a CORS rule, which lets the viewer's page, of another origin, read the bucket. It allows
+`GET` and `HEAD` from any origin (replace `*` by the origin of the viewer's page to restrict it)
+and exposes the response headers the viewer reads (`Content-Range`, `ETag`, `Content-Length`,
+`Content-Encoding`). `Range` is allowed for clients which send a suffix or a multiple range, which
+a browser asks a preflight for: the viewer's own reads are explicit single ranges, which need none,
+and its fallback to a suffix range reads the answer's `Content-Range`. On S3 (console: Permissions,
+Cross-origin resource sharing) the rule is:
 
 ```json
 {
@@ -214,16 +236,25 @@ and the `Range` header from any origin, and exposes the response headers the vie
       "AllowedOrigins": ["*"],
       "AllowedMethods": ["GET", "HEAD"],
       "AllowedHeaders": ["Range"],
-      "ExposeHeaders": [
-        "Content-Range",
-        "Content-Length",
-        "Content-Encoding",
-        "ETag"
-      ],
+      "ExposeHeaders": ["Content-Range", "Content-Length", "Content-Encoding", "ETag"],
       "MaxAgeSeconds": 3600
     }
   ]
 }
+```
+
+The R2 dashboard (the bucket's settings, CORS policy) takes the rules as a bare array:
+
+```json
+[
+  {
+    "AllowedOrigins": ["*"],
+    "AllowedMethods": ["GET", "HEAD"],
+    "AllowedHeaders": ["Range"],
+    "ExposeHeaders": ["Content-Range", "Content-Length", "Content-Encoding", "ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]
 ```
 
 MinIO has no per-bucket rule: it sets CORS for the whole server (`api cors_allow_origin`, which

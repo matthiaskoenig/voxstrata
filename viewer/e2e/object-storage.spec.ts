@@ -42,3 +42,31 @@ for (const name of STORES) {
     expect(errors).toEqual([])
   })
 }
+
+// What the rule lets a page read, from the page's origin (what the viewer's reads depend on): the
+// Content-Range of a range answer and the ETag are readable only where exposed, and a suffix
+// range (the viewer's fallback, index-fetch.ts) is no CORS-safelisted header, so it needs `Range`
+// allowed in the preflight.
+test('a_page_reads_the_exposed_headers_and_asks_a_suffix_range', async ({ page }) => {
+  await page.goto('/e2e/harness/render.html')
+  const url = `${s3.store('voxel-lobule')}/zarr.json`
+  const read = (range: string) =>
+    page.evaluate(
+      async ({ url, range }) => {
+        const response = await fetch(url, { headers: { range } })
+        return {
+          status: response.status,
+          contentRange: response.headers.get('content-range'),
+          etag: response.headers.get('etag'),
+        }
+      },
+      { url, range },
+    )
+  const explicit = await read('bytes=0-9')
+  expect(explicit.status).toBe(206)
+  expect(explicit.contentRange).toMatch(/^bytes 0-9\/\d+$/)
+  expect(explicit.etag).toMatch(/^"/)
+  const suffix = await read('bytes=-10')
+  expect(suffix.status).toBe(206)
+  expect(suffix.contentRange).toMatch(/^bytes \d+-\d+\/\d+$/)
+})

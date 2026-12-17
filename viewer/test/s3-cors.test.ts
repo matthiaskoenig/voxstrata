@@ -8,12 +8,17 @@ import { CORS_RULE, corsXml } from '../scripts/s3-local'
 const docs = readFileSync(fileURLToPath(new URL('../../docs/viewer.md', import.meta.url)), 'utf8')
 
 describe('the CORS rule of a bucket', () => {
+  const jsonBlocks = (): unknown[] =>
+    [...docs.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1] ?? '') as unknown)
+  const count = (json: unknown): number =>
+    jsonBlocks().filter((b) => JSON.stringify(b) === JSON.stringify(json)).length
+
   it('is_the_json_of_the_docs', () => {
-    const blocks = [...docs.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1] ?? '')
-    const found = blocks
-      .map((b) => JSON.parse(b) as unknown)
-      .filter((j) => JSON.stringify(j) === JSON.stringify(CORS_RULE))
-    expect(found).toHaveLength(1)
+    expect(count(CORS_RULE)).toBe(1)
+  })
+
+  it('is_the_array_of_the_r2_dashboard_in_the_docs', () => {
+    expect(count(CORS_RULE.CORSRules)).toBe(1)
   })
 
   it('allows_what_the_viewer_reads', () => {
