@@ -848,14 +848,14 @@ transforms of a model (see [geometry/1](#geometry1)).
 | --- | --- |
 | `version` | exactly `model/1` |
 | `id` | an ASCII letter, then ASCII letters, digits and `_` |
-| `dimension` | 2 or 3 |
+| `dimension` | 2 or 3; a vessels source needs 3 |
 | `sources` | the sources of geometry, at least one, with unique ids |
-| `domain` | what the tissue fills: `{"bounds_um": [lower, upper]}` or a rule, which cannot refer to a tissue or a selection |
+| `domain` | what the tissue fills: `{"bounds_um": [lower, upper]}` (one value per axis, upper above lower) or a rule, which cannot be `rest` or refer to a tissue or a selection with `region` |
 | `tissues` | the regions that partition the domain, at least one |
 | `selections` | regions that may overlap: boundaries, roots, terminals, what a study observes (optional) |
 | `modules` | module files applied to tissues, `{"use": path, "tissues": [...], "parameters": {...}}` (optional) |
-| `boundaries` | conditions on a tissue or a selection: `on` and one of `dirichlet` or `flux` (with a `field`), `pressure`, `inflow` (optional) |
-| `parameters` | named values with units, `{"value": 1.0, "unit": "mM"}`, which modules and boundaries name; a study overrides them (optional) |
+| `boundaries` | conditions on a tissue or a selection: `on` and exactly one of `dirichlet` or `flux` (each with a `field`), `pressure` or `inflow` (these two take no `field`); the value is a quantity `{"value", "unit"}`, `{"parameter": name}` (a key of `parameters`), `{"data": "<source>.<name>"}` or `{"table": {"data": ..., "points": [[x, y], ...]}}` (at least two points, x strictly increasing) (optional) |
+| `parameters` | named values with units, `{"value": 1.0, "unit": "mM"}` (finite value, unit not empty), which modules and boundaries name; a study overrides them (optional) |
 
 Paths are relative to the model file. The ids of the tissues and the selections are one
 namespace, and the keys of the model are checked: an unknown key is refused.
@@ -864,7 +864,7 @@ namespace, and the keys of the model are checked: an unknown key is refused.
 
 The frame of a model is micrometres. Every source states the length unit of its files in
 `units.length`: `m`, `mm`, `um` or `nm`, or `px` with `um_per_px` for a raster. A source read
-from files must state it, and a unit the importer's table does not hold is refused by name. The
+from files must state it (a shape or lobules source gives its lengths in um and states `um` or leaves `units` out), and a unit the importer's table does not hold is refused by name. The
 importer converts to um first, then applies the `transform` of the source: `scale` (> 0), then
 `rotate_deg`, then `translate_um` (rotation in 3D `[rx, ry, rz]` about the fixed x, y, z axes, in
 2D one angle), or a `matrix`, a row-major affine matrix of 4 x 4 (3D) or 3 x 3 (2D). The other
@@ -881,20 +881,20 @@ name as its one key and its keys as the value:
 
 | Rule | Keys | What it selects |
 | --- | --- | --- |
-| `label` | a string `<source>.<tag>` | the tagged part of a mesh, polygon or similar source |
-| `inside` | a source id | the inside of a surface, mesh, polygons, shape or lobules source |
+| `label` | a string `<source>.<tag>` | a label of a source: a physical group, a polygon tag, a tree id, a side of a box |
+| `inside` | a source id | the inside of a closed surface, a mesh, polygons, a shape or lobules (not of a vessels or raster source) |
 | `box` | `min_um`, `max_um` | an axis-aligned box |
-| `lumen` | `source`, `trees`, `radius_cutoff_um` | the lumen of a vessels source, of the trees given (all by default), of vessels from the cutoff radius on |
-| `near` | `source`, `trees`, `within_um` | the points within `within_um` of the vessels |
+| `lumen` | `source`, `trees`, `radius_cutoff_um` | the lumen of a vessels source, of the trees given (all by default), of vessels from the cutoff radius (> 0) on |
+| `near` | `source`, `trees`, `within_um` | the points within `within_um` (> 0) of the source, of the given trees if the source is a vessels source (without `trees`, any kind of source) |
 | `roots` | `source`, `trees` | the roots of the trees |
-| `terminals` | `source`, `trees`, `bead_um` | the terminals of the trees, as beads of the radius `bead_um` if given |
-| `data` | `path`, `above`, `below` | where the data `<source>.<name>` is above or below a value, or between them |
-| `all`, `any` | a list of rules | the intersection, the union |
+| `terminals` | `source`, `trees`, `bead_um` | the terminals of the trees, as beads of the radius `bead_um` (> 0) if given |
+| `data` | `path`, `above`, `below` | where the data `<source>.<name>[.<name>...]` is above a value, below one, or between them (give one or both, `above` < `below`) |
+| `all`, `any` | a list of at least one rule | the intersection, the union |
 | `minus` | a list of two rules | the first without the second |
 | `not` | a rule | the complement |
 | `region` | the id of a tissue or selection | that region |
 
-A model is refused, naming the id or the place, for a duplicate id, a rule that names a source
+The rules are evaluated when the model is discretized, not at import. A model is refused, naming the id or the place, for a duplicate id, a rule that names a source
 which does not exist or of the wrong kind (`lumen` needs a vessels source), a `label` that is not
 `<source>.<tag>`, a `data` rule without `above` or `below`, regions that refer to each other in a
 cycle, a module on a selection, a boundary on something that is neither a tissue nor a selection

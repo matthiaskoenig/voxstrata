@@ -651,8 +651,10 @@ source trees: vessels
   time: 0.00 s
 bounds um: [-9787.169102922158, -9787.169102922158, 9242.165354692304] to [124258.59335825533, 124258.59335825533, 114330.87716030548]
 wrote cube_quad_10.zarr
-time 0.96 s
+time 0.05 s
 ```
+
+The time of a source is its reading and conversion, the last line adds the writing of the store.
 
 The import of the five `Cube_quad` sets, up to 800,008 nodes, is measured in
 [the results](results/2026-12-importer/import-cube-quad.md).

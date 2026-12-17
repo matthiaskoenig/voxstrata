@@ -28,6 +28,8 @@ use zarrs::array::{
 };
 use zarrs::filesystem::FilesystemStore;
 use zarrs::group::{Group, GroupBuilder};
+use zarrs::storage::store::MemoryStore;
+use zarrs::storage::{ListableStorageTraits, ReadableStorageTraits};
 
 use crate::{Data, Geometry, GeometryError, Graph, Params, PointSet};
 
@@ -39,6 +41,8 @@ const SUBCHUNK_ROWS: u64 = 4_096;
 const ROOT_KEY: &str = "voxstrata";
 
 type Storage = Arc<FilesystemStore>;
+/// The store a geometry is written into before its keys are written to files.
+type Mem = Arc<MemoryStore>;
 
 /// The attributes of the group of a graph: what is not array data.
 #[derive(Serialize, Deserialize)]
@@ -77,8 +81,7 @@ fn invalid(message: String) -> GeometryError {
 pub fn write(g: &Geometry, dir: &Path) -> Result<(), GeometryError> {
     check(g)?;
     prepare_dir(dir)?;
-    let shown = dir.display().to_string();
-    let storage: Storage = Arc::new(FilesystemStore::new(dir).map_err(|e| store_error(&shown, e))?);
+    let storage: Mem = Arc::new(MemoryStore::new());
 
     let attrs = GeometryAttrs {
         format: GEOMETRY_VERSION.to_string(),
@@ -117,6 +120,28 @@ pub fn write(g: &Geometry, dir: &Path) -> Result<(), GeometryError> {
     }
     for (id, set) in &g.points {
         write_points(&storage, id, set)?;
+    }
+    flush(&storage, dir)
+}
+
+/// Writes every key of `mem` as a file under `dir`, in the order of the keys, one plain write
+/// each. The filesystem store of zarrs syncs every file it writes, which for the many small
+/// files of a store costs about 5 ms each; a store which a crash leaves partial is refused on
+/// the next import as a directory which is not empty.
+fn flush(mem: &Mem, dir: &Path) -> Result<(), GeometryError> {
+    let shown = dir.display().to_string();
+    let keys = mem.list().map_err(|e| store_error(&shown, e))?;
+    for key in keys {
+        let bytes = mem
+            .get(&key)
+            .map_err(|e| store_error(key.as_str(), e))?
+            .ok_or_else(|| store_error(key.as_str(), "key vanished from the memory store"))?;
+        let file = dir.join(key.as_str());
+        let io = |e: std::io::Error| store_error(&file.display().to_string(), e);
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent).map_err(io)?;
+        }
+        std::fs::write(&file, &bytes).map_err(io)?;
     }
     Ok(())
 }
@@ -269,11 +294,7 @@ fn name(s: &str, what: &str) -> Result<(), GeometryError> {
     Ok(())
 }
 
-fn group(
-    storage: &Storage,
-    path: &str,
-    attributes: Map<String, Value>,
-) -> Result<(), GeometryError> {
+fn group(storage: &Mem, path: &str, attributes: Map<String, Value>) -> Result<(), GeometryError> {
     GroupBuilder::new()
         .attributes(attributes)
         .build(storage.clone(), path)
@@ -288,7 +309,7 @@ fn to_map<T: Serialize>(attrs: &T, path: &str) -> Result<Map<String, Value>, Geo
     }
 }
 
-fn write_graph(storage: &Storage, id: &str, graph: &Graph) -> Result<(), GeometryError> {
+fn write_graph(storage: &Mem, id: &str, graph: &Graph) -> Result<(), GeometryError> {
     let base = format!("/graphs/{id}");
     let attrs = GraphAttrs {
         source: graph.source.clone(),
@@ -330,7 +351,7 @@ fn write_graph(storage: &Storage, id: &str, graph: &Graph) -> Result<(), Geometr
     Ok(())
 }
 
-fn write_points(storage: &Storage, id: &str, set: &PointSet) -> Result<(), GeometryError> {
+fn write_points(storage: &Mem, id: &str, set: &PointSet) -> Result<(), GeometryError> {
     let base = format!("/points/{id}");
     let attrs = PointAttrs {
         source: set.source.clone(),
@@ -345,7 +366,7 @@ fn write_points(storage: &Storage, id: &str, set: &PointSet) -> Result<(), Geome
 }
 
 fn write_rows(
-    storage: &Storage,
+    storage: &Mem,
     path: &str,
     rows: &[[f64; 3]],
     units: &str,
@@ -363,7 +384,7 @@ fn write_rows(
 }
 
 fn write_column(
-    storage: &Storage,
+    storage: &Mem,
     path: &str,
     values: &[f64],
     units: &str,
@@ -382,7 +403,7 @@ fn write_column(
 /// Writes one array of shape `shape`, chunked in `SHARD_ROWS` rows with the codec chain of the
 /// module, its values in C order.
 fn write_array<T: Element>(
-    storage: &Storage,
+    storage: &Mem,
     path: &str,
     shape: &[u64],
     dtype: DataType,

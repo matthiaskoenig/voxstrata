@@ -9,8 +9,9 @@
   "runs": [
     {
       "set": "Cube_quad_10",
-      "wall_s": 0.9,
-      "peak_rss_kb": 19460,
+      "wall_s": 0.1,
+      "source_s": 0.04,
+      "peak_rss_kb": 22692,
       "store_bytes": 130137,
       "files": 7,
       "graphs": 4,
@@ -20,8 +21,9 @@
     },
     {
       "set": "Cube_quad_100",
-      "wall_s": 1.03,
-      "peak_rss_kb": 18904,
+      "wall_s": 0.1,
+      "source_s": 0.04,
+      "peak_rss_kb": 24184,
       "store_bytes": 224711,
       "files": 7,
       "graphs": 4,
@@ -31,8 +33,9 @@
     },
     {
       "set": "Cube_quad_1000",
-      "wall_s": 1.02,
-      "peak_rss_kb": 21944,
+      "wall_s": 0.12,
+      "source_s": 0.09,
+      "peak_rss_kb": 23892,
       "store_bytes": 1137434,
       "files": 7,
       "graphs": 4,
@@ -42,8 +45,9 @@
     },
     {
       "set": "Cube_quad_10000",
-      "wall_s": 1.38,
-      "peak_rss_kb": 60460,
+      "wall_s": 0.48,
+      "source_s": 0.44,
+      "peak_rss_kb": 68984,
       "store_bytes": 10280938,
       "files": 7,
       "graphs": 4,
@@ -53,8 +57,9 @@
     },
     {
       "set": "Cube_quad_100000",
-      "wall_s": 8.65,
-      "peak_rss_kb": 370540,
+      "wall_s": 7.43,
+      "source_s": 7.17,
+      "peak_rss_kb": 442768,
       "store_bytes": 102244457,
       "files": 6,
       "graphs": 4,
@@ -62,5 +67,6 @@
       "edges": 800004,
       "points": 400004
     }
-  ]
+  ],
+  "build": "release of the commit with the store written from memory (fix of the sync per file)"
 }
