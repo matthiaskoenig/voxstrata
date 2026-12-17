@@ -1,0 +1,24 @@
+name: Trim the apt sources
+description: >
+  Removes the apt repositories of the runner image which this project never installs from, so
+  that an outage of one of them cannot fail a job. Everything the workflows install (an MPI,
+  pkg-config, python3, cmake, m4, and the libraries `playwright install --with-deps` adds) comes
+  from Ubuntu's own repositories. packages.microsoft.com answered 403 to `apt-get update` for
+  hours on 2026-12-16 and failed jobs on main and on pull requests, each of which passed when it
+  was run again. Run this before anything which calls apt, `playwright install --with-deps`
+  included: it updates on its own, so a source left in place would still be read.
+runs:
+  using: composite
+  steps:
+    - name: Remove the apt sources which are never installed from
+      shell: bash
+      run: |
+        set -euo pipefail
+        shopt -s nullglob
+        files=(/etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources)
+        if [[ ${#files[@]} -eq 0 ]]; then
+          echo "no Microsoft apt source on this image"
+        else
+          printf 'removing %s\n' "${files[@]}"
+          sudo rm -f "${files[@]}"
+        fi

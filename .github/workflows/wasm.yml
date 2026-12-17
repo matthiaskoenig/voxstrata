@@ -37,6 +37,7 @@ jobs:
       MPI_PACKAGES: openmpi-bin libopenmpi-dev
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/apt-sources
       - name: Install system packages
         run: |
           # shellcheck disable=SC2086 # MPI_PACKAGES is a list of packages, one word each
@@ -190,6 +191,7 @@ jobs:
           npm ci --prefix wasm/js
           npm run typecheck --prefix wasm/js
           npm test --prefix wasm/js
+      - uses: ./.github/actions/apt-sources
       - name: Live pages
         # The lobule and HCC demos, bundled with this browser build
         # (scripts/wasm/bundle.sh) and run in headless Chromium (Playwright): on the kernel pool
