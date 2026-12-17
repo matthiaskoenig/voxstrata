@@ -8,7 +8,7 @@ pub enum GeometryError {
     UnknownUnit(String),
 
     /// A geometry store is never written over files: the directory exists and holds something.
-    #[error("cannot write the geometry store: '{}' exists and is not empty", .0.display())]
+    #[error("'{}' exists and is not empty", .0.display())]
     NotEmpty(std::path::PathBuf),
     /// A geometry that cannot be stored or a store that is not a geometry/1 store: the message
     /// names the graph, point set, array or attribute at fault.

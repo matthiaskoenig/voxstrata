@@ -140,6 +140,59 @@ fn non_empty_target_refused() {
     assert!(d.path().join("keep.txt").exists());
 }
 
+/// The names of the entries of `dir`.
+fn entries(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_write_that_fails_midway_leaves_nothing() {
+    // A data name the store takes and no filesystem does (longer than a file name may be): the
+    // write fails after the first arrays are written.
+    let mut g = small_geometry();
+    let graph = g.graphs.get_mut("trees.A").unwrap();
+    let flow = graph.edge_data["flow"].clone();
+    graph.edge_data.insert("x".repeat(300), flow);
+    let d = test_dir();
+    let dir = d.path().join("g.zarr");
+    let e = store::write(&g, &dir).unwrap_err().to_string();
+    assert!(e.contains("xxxx"), "{e}");
+    assert!(!dir.exists(), "a partial store at the target");
+    assert_eq!(
+        entries(d.path()),
+        Vec::<String>::new(),
+        "a temporary directory left"
+    );
+}
+
+#[test]
+fn an_existing_empty_target_is_replaced_by_the_store() {
+    let d = test_dir();
+    let dir = d.path().join("g.zarr");
+    std::fs::create_dir(&dir).unwrap();
+    store::write(&small_geometry(), &dir).unwrap();
+    assert_eq!(bits(&store::read(&dir).unwrap()), bits(&small_geometry()));
+    assert_eq!(entries(d.path()), vec!["g.zarr".to_string()]);
+}
+
+#[test]
+fn the_target_is_checked_before_any_work() {
+    let d = test_dir();
+    store::check_target(&d.path().join("absent")).unwrap();
+    store::check_target(d.path()).unwrap();
+    std::fs::write(d.path().join("keep.txt"), "x").unwrap();
+    let e = store::check_target(d.path()).unwrap_err().to_string();
+    assert_eq!(
+        e,
+        format!("'{}' exists and is not empty", d.path().display())
+    );
+}
+
 #[test]
 fn a_missing_directory_is_created() {
     let d = test_dir();

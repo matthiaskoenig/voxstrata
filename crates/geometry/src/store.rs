@@ -14,9 +14,14 @@
 //! of 4096 rows, zstd level 3 with a crc32c checksum of the shard index, the subchunks of a shard
 //! written in C order and no `_zarrs` attribute in the metadata: the same values give the same
 //! files, whatever the threads' order.
+//!
+//! A store is written beside its target and renamed to it ([`write()`]): it appears complete or
+//! not at all, and a failed write leaves neither the target nor a part of it. Durability across
+//! a power loss is not promised, as no file is synced.
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use contracts::{GEOMETRY_VERSION, GeometryAttrs, GeometryFrame, GeometryParams};
 use serde::{Deserialize, Serialize};
@@ -77,10 +82,11 @@ fn invalid(message: String) -> GeometryError {
 }
 
 /// Writes `g` as a geometry store in `dir`: created if absent, refused if it exists and holds
-/// anything.
+/// anything ([`check_target`]). The store is written into a hidden directory beside `dir` and
+/// renamed to `dir`, so it appears complete or not at all.
 pub fn write(g: &Geometry, dir: &Path) -> Result<(), GeometryError> {
     check(g)?;
-    prepare_dir(dir)?;
+    check_target(dir)?;
     let storage: Mem = Arc::new(MemoryStore::new());
 
     let attrs = GeometryAttrs {
@@ -121,13 +127,66 @@ pub fn write(g: &Geometry, dir: &Path) -> Result<(), GeometryError> {
     for (id, set) in &g.points {
         write_points(&storage, id, set)?;
     }
-    flush(&storage, dir)
+    publish(&storage, dir)
+}
+
+/// The number of the next temporary directory of this process, so two stores written at once
+/// by one process never share one.
+static PARTIAL: AtomicU64 = AtomicU64::new(0);
+
+/// Writes the store `mem` into a temporary directory beside `dir` and renames it to `dir`, so
+/// the store appears complete or not at all. The temporary directory is
+/// `.<name>.partial-<pid>-<n>` in the parent of `dir`: hidden, and no name a store is given. On
+/// any error it is removed, and `dir` is left as it was. An empty directory at `dir` is replaced
+/// by the rename itself where the platform's rename does that (Unix), and removed just before
+/// it elsewhere; a directory filled since [`check_target`] makes the rename fail.
+///
+/// Nothing is synced to the disk: a power loss after the rename may lose files of the store
+/// (durability is not promised), and a process killed while writing leaves its temporary
+/// directory, which can be removed.
+fn publish(mem: &Mem, dir: &Path) -> Result<(), GeometryError> {
+    let shown = dir.display().to_string();
+    let name = dir
+        .file_name()
+        .ok_or_else(|| store_error(&shown, "names no directory"))?
+        .to_string_lossy()
+        .into_owned();
+    let parent = match dir.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    std::fs::create_dir_all(parent).map_err(|e| store_error(&parent.display().to_string(), e))?;
+    let temp = loop {
+        let n = PARTIAL.fetch_add(1, Ordering::Relaxed);
+        let temp = parent.join(format!(".{name}.partial-{}-{n}", std::process::id()));
+        match std::fs::create_dir(&temp) {
+            Ok(()) => break temp,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(store_error(&temp.display().to_string(), e)),
+        }
+    };
+    let published = flush(mem, &temp).and_then(|()| rename(&temp, dir));
+    if published.is_err() {
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+    published
+}
+
+/// Renames the written store `temp` to `dir`, over an empty directory at `dir`.
+fn rename(temp: &Path, dir: &Path) -> Result<(), GeometryError> {
+    let io = |e: std::io::Error| store_error(&dir.display().to_string(), e);
+    // Unix's rename replaces an empty directory; elsewhere it is removed first (`remove_dir`
+    // removes no directory that holds anything).
+    #[cfg(not(unix))]
+    if dir.is_dir() {
+        std::fs::remove_dir(dir).map_err(io)?;
+    }
+    std::fs::rename(temp, dir).map_err(io)
 }
 
 /// Writes every key of `mem` as a file under `dir`, in the order of the keys, one plain write
 /// each. The filesystem store of zarrs syncs every file it writes, which for the many small
-/// files of a store costs about 5 ms each; a store which a crash leaves partial is refused on
-/// the next import as a directory which is not empty.
+/// files of a store costs about 5 ms each.
 fn flush(mem: &Mem, dir: &Path) -> Result<(), GeometryError> {
     let shown = dir.display().to_string();
     let keys = mem.list().map_err(|e| store_error(&shown, e))?;
@@ -192,21 +251,23 @@ pub fn read(dir: &Path) -> Result<Geometry, GeometryError> {
     })
 }
 
-/// Creates `dir` if absent; refuses one that holds anything.
-fn prepare_dir(dir: &Path) -> Result<(), GeometryError> {
+/// Refuses a target a store cannot be written to: a path that exists and is not a directory, or
+/// a directory that holds anything. An absent target or an empty directory is taken.
+/// [`write()`] checks it before it writes; a caller checks it before the work that makes the
+/// geometry.
+pub fn check_target(dir: &Path) -> Result<(), GeometryError> {
     let shown = dir.display().to_string();
-    if dir.exists() {
-        if !dir.is_dir() {
-            return Err(store_error(&shown, "exists and is not a directory"));
-        }
-        let mut entries = std::fs::read_dir(dir).map_err(|e| store_error(&shown, e))?;
-        if entries.next().is_some() {
-            return Err(GeometryError::NotEmpty(dir.to_path_buf()));
-        }
-        Ok(())
-    } else {
-        std::fs::create_dir_all(dir).map_err(|e| store_error(&shown, e))
+    if !dir.exists() {
+        return Ok(());
     }
+    if !dir.is_dir() {
+        return Err(store_error(&shown, "exists and is not a directory"));
+    }
+    let mut entries = std::fs::read_dir(dir).map_err(|e| store_error(&shown, e))?;
+    if entries.next().is_some() {
+        return Err(GeometryError::NotEmpty(dir.to_path_buf()));
+    }
+    Ok(())
 }
 
 /// Refuses a geometry the store cannot hold or read back: names that are no Zarr node names,
