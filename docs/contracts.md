@@ -909,7 +909,8 @@ and a value or unit that is empty or not finite.
 
 `path` is the directory of a vessel set of the Julia tree generator: either `graphs/{A,P,V,B,T}.arrow`
 with `build_info.toml` beside them (the other files of the set are hashed into the record), or
-the same files flat in the directory. A tree file may be absent. The importer checks the files
+the same files flat in the directory. `B.arrow` (the bile tree) may be absent; `A`, `P`, `V` and
+`T` are required. The importer checks the files
 against the size and the SHA-256 of `build_info.toml` before it reads one, and refuses a file
 that differs, naming both hashes.
 
@@ -957,13 +958,16 @@ The root group has the attribute `voxstrata`:
     {
       "id": "trees",
       "kind": "vessels",
-      "files": [{"path": "/data/vessels/Cube_quad_10/graphs/A.arrow", "bytes": 24002, "sha256": "36e5..."}],
+      "files": [
+        {"path": "/data/vessels/Cube_quad_10/graphs/build_info.toml", "bytes": 7440, "sha256": "a28d..."},
+        {"path": "/data/vessels/Cube_quad_10/graphs/A.arrow", "bytes": 24002, "sha256": "36e5..."}
+      ],
       "length_unit": "mm",
       "columns": "scaled"
     }
   ],
   "params": {"trees": {"source": "trees", "values": {"liver_volume": {"value": 1.5e15, "unit": "um^3"}}}},
-  "provenance": {"voxstrata": "0.2.0-rc.2", "commit": "e960c751"}
+  "provenance": {"voxstrata": "0.2.0-rc.2", "commit": "e960c75104a9b1f0c1d2e3f4a5b6c7d8e9f0a1b2", "dirty": false}
 }
 ```
 
@@ -995,7 +999,11 @@ The store is deterministic: arrays are chunked in 65536 rows, sharded in 4096-ro
 compressed with zstd level 3 and a crc32c checksum, and the same inputs and the same build give
 the same bytes. The paths of the files in `sources` are canonical absolute paths, so a store
 records where it came from and the hashes say whether the files are still the ones it was made
-from. A store is refused if the directory exists and is not empty.
+from. A store is refused if the directory exists and is not empty, before the sources are read.
+The store is written into a hidden directory beside the target (`.<name>.partial-<pid>-<n>`) and
+renamed to the target when it is complete, so a store appears complete or not at all, and a
+failed import leaves neither the target nor the hidden directory. An empty directory at the target
+is replaced. No file is synced to the disk: durability across a power loss is not promised.
 
 ## roi/1
 

@@ -629,9 +629,11 @@ voxstrata import <MODEL> [--out <DIR>] [--check]
 ```
 
 `--out` is the store to write, which must not exist or be empty (default `<stem>.geometry.zarr`
-beside the model, the stem being the file name without `.model.json`). `--check` imports in memory
-and writes nothing. The same inputs and the same build give the same store, byte for byte. The
-files of a vessel set are checked against its `build_info.toml` before they are read.
+beside the model, the stem being the file name without `.model.json`); it is checked before any
+source is read. `--check` imports in memory and writes nothing. The store is written beside the
+target and renamed to it, so it appears complete or not at all. The same inputs and the same build
+give the same store, byte for byte. The files of a vessel set are checked against its
+`build_info.toml` before they are read.
 
 ```bash
 target/debug/voxstrata import testdata/models/cube_quad_10.model.json --out cube_quad_10.zarr
@@ -639,7 +641,7 @@ target/debug/voxstrata import testdata/models/cube_quad_10.model.json --out cube
 
 ```text
 source trees: vessels
-  files: 8
+  files: 9
   length unit: mm
   columns: scaled
   graph trees.A: 22 nodes, 21 edges
@@ -647,7 +649,7 @@ source trees: vessels
   graph trees.P: 22 nodes, 21 edges
   graph trees.V: 22 nodes, 21 edges
   points trees.terminals: 44 points
-  parameters: 64 values
+  parameters: 70 values
   time: 0.00 s
 bounds um: [-9787.169102922158, -9787.169102922158, 9242.165354692304] to [124258.59335825533, 124258.59335825533, 114330.87716030548]
 wrote cube_quad_10.zarr
