@@ -17,9 +17,16 @@
 // form, the variables chosen, the points pinned, the slice, the time, the 3D view, the perfusion
 // drawn and the live page's scene go into the URL, so that a reload or a link shows them again.
 import { register, VIEWER_TAG } from './element'
+import { takeFragmentToken } from './source/token'
 
 const params = new URLSearchParams(location.search)
 const viewer = document.querySelector(VIEWER_TAG) ?? document.createElement(VIEWER_TAG)
+// a token of `voxstrata serve` (`#token=`, as the server prints its link) is kept for the origin
+// of the store this page opens and leaves the address bar, before the viewer asks for anything
+takeFragmentToken(
+  { location, history },
+  params.get('result') ?? params.get('store') ?? viewer.getAttribute('result'),
+)
 /** The attributes of the view of a page's example, which is not that of another store. */
 const EXAMPLE_VIEW = [
   'slide',

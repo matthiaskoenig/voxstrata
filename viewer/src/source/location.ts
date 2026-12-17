@@ -5,6 +5,7 @@
 import * as zarr from 'zarrita'
 import { FolderStore } from '../../voxel/store/folder-store'
 import { indexFetch, type RequestFetch } from './index-fetch'
+import { TokenRefused, withToken } from './token'
 import type { StoreLocation } from './types'
 
 /** What a refusal of a store of before the rename says it was written by (and what to do). */
@@ -56,7 +57,12 @@ export function readerOf(
     // a shard's index by a suffix range (`bytes=-n`), not by a HEAD's length: a host that gzips
     // (GitHub Pages) answers a HEAD with the gzipped length, while the browser asks a range for
     // the file's own bytes (docs/viewer.md)
-    const store = new zarr.FetchStore(href, { useSuffixRequest: true, fetch: indexFetch(fetch) })
+    const store = new zarr.FetchStore(href, {
+      useSuffixRequest: true,
+      fetch: indexFetch(
+        withToken(fetch ? (request) => fetch(request) : (request) => globalThis.fetch(request)),
+      ),
+    })
     return { store, href, url: true }
   }
   if (isFolder(at)) return { store: new FolderStore(at), href: at.name, url: false }
@@ -80,6 +86,8 @@ export async function readRoot(reader: StoreReader, what: string): Promise<RootN
   try {
     bytes = await store.get('/zarr.json', NO_STORE)
   } catch (error) {
+    // a server which wants a token is asked for one, not reported as unreachable
+    if (error instanceof TokenRefused) throw error
     // fetch rejects with a TypeError, and says no more, where the network or the server's CORS
     // headers keep the response from the page
     const reason =

@@ -15,9 +15,20 @@
   as stores open and runs start.
 -->
 <script setup lang="ts">
-import { computed, onBeforeUnmount, provide, reactive, ref, shallowRef, useHost, watch } from 'vue'
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  provide,
+  reactive,
+  ref,
+  shallowRef,
+  useHost,
+  watch,
+} from 'vue'
 import type { LiveRun } from './live/run'
 import { openResult } from './source/open'
+import { setToken, TokenRefused } from './source/token'
 import { openCurrent } from './source/updates'
 import type { ResultSource, StoreLocation } from './source/types'
 import LiveViewer from './ui/LiveViewer.vue'
@@ -359,10 +370,17 @@ function reopen(next: ResultSource): void {
   }
 }
 
-type Phase = 'empty' | 'opening' | 'ready' | 'error'
+type Phase = 'empty' | 'opening' | 'ready' | 'error' | 'token'
 const phase = ref<Phase>('empty')
 const source = shallowRef<ResultSource>()
 const error = ref('')
+/** The origin of the server which asked for a token, the token typed, and whether it was refused. */
+const tokenOrigin = ref('')
+const tokenTyped = ref('')
+const tokenRefused = ref(false)
+const tokenField = ref<HTMLInputElement>()
+/** Whether the open now is the retry with the token typed. */
+let retrying = false
 const status = ref<ViewerStatus>({
   drawn: '',
   drawnRange: '',
@@ -377,6 +395,8 @@ watch(
     const next: StoreLocation | undefined = folder.value ?? (url.value || undefined)
     source.value = undefined
     error.value = ''
+    const retry = retrying
+    retrying = false
     status.value = { drawn: '', drawnRange: '', drawnSlice: '', drawnScale: '', busy: false }
     if (!next) {
       phase.value = 'empty'
@@ -404,6 +424,17 @@ watch(
       phase.value = 'ready'
     } catch (e) {
       if (mine !== generation.value) return
+      if (e instanceof TokenRefused) {
+        // asked once for the token of the server; a second refusal says so
+        tokenOrigin.value = e.origin
+        tokenRefused.value = retry
+        tokenTyped.value = ''
+        source.value = undefined
+        phase.value = 'token'
+        // the field is the same element after a refusal: focus it again
+        void nextTick(() => tokenField.value?.focus())
+        return
+      }
       fail(e instanceof Error ? e.message : String(e))
     }
   },
@@ -428,6 +459,22 @@ function fail(message: string): void {
   error.value = sentence(message)
   phase.value = 'error'
   source.value = undefined
+}
+
+/** Opens the store again with the token typed (once). */
+function submitToken(): void {
+  const token = tokenTyped.value.trim()
+  if (!token) return
+  setToken(tokenOrigin.value, token)
+  retrying = true
+  generation.value++
+}
+
+/** Leaves the token's field: the open stays undone, and says why. */
+function cancelToken(): void {
+  tokenTyped.value = ''
+  tokenRefused.value = false
+  fail(`the server at ${tokenOrigin.value} wants a token`)
 }
 
 /** Opens the URL of the form: again, if it is the one open or failed. */
@@ -551,13 +598,40 @@ const state = computed(() => (isLive ? 'live' : phase.value))
         <h1>voxstrata viewer</h1>
       </div>
       <p v-if="phase === 'opening'" class="soft">Opening {{ folder?.name ?? url }}…</p>
+      <p v-else-if="phase === 'token'" class="soft">
+        The server at {{ tokenOrigin }} wants a token to open {{ url }}. Its start prints one
+        (voxstrata serve).
+      </p>
       <p v-else-if="phase === 'error'" class="message" role="alert">{{ error }}</p>
       <p v-else class="soft">
         Open a result of voxstrata run: the URL of its result.zarr{{
           pickFolder ? ', or its folder' : ''
         }}.
       </p>
-      <form v-if="phase !== 'opening'" class="open" @submit.prevent="submit">
+      <form
+        v-if="phase === 'token'"
+        class="open token"
+        @submit.prevent="submitToken"
+        @keydown.esc="cancelToken"
+      >
+        <label class="label" for="token">Token for {{ tokenOrigin }}</label>
+        <input
+          id="token"
+          ref="tokenField"
+          v-model="tokenTyped"
+          class="input"
+          type="password"
+          name="token"
+          autocomplete="off"
+          autofocus
+          spellcheck="false"
+        />
+        <button type="submit" class="button">Open</button>
+        <p v-if="tokenRefused" class="message" role="alert">
+          The server at {{ tokenOrigin }} refused that token.
+        </p>
+      </form>
+      <form v-if="phase !== 'opening' && phase !== 'token'" class="open" @submit.prevent="submit">
         <input
           v-model="typed"
           class="input"
@@ -630,6 +704,16 @@ const state = computed(() => (isLive ? 'live' : phase.value))
 .open {
   display: flex;
   gap: 8px;
+}
+
+.open.token {
+  flex-wrap: wrap;
+}
+
+/* the label and the refusal take a line each, the field and its button the one between */
+.open.token .label,
+.open.token .message {
+  flex: 0 0 100%;
 }
 
 .open .input {

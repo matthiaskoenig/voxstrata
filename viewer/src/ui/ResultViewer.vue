@@ -1284,7 +1284,7 @@ function refreshClicked(): void {
 
 // the updates of a store which is still written: a server pushes them, any other host is polled
 // (a run in the browser has none); the run ending short is told in the status
-/** The fetch of the updates and of a store opened again (the token wraps it, Task 10). */
+/** The fetch of the updates and of a store opened again (the updates add the token). */
 const plainFetch: RequestFetch = (request) => fetch(request)
 const runEnd = ref<'' | 'failed' | 'stopped'>('')
 let updates: Updates | undefined
@@ -1303,16 +1303,22 @@ if (!complete.value && source.kind !== 'live') {
     onReopen: (next) => {
       emit('reopen', next)
     },
-  }).then((made) => {
-    if (!alive) {
-      made.close()
-      return
-    }
-    updates = made
-    offUpdates = made.subscribe((u) => {
-      if (u.state === 'failed' || u.state === 'stopped') runEnd.value = u.state
-    })
-  })
+  }).then(
+    (made) => {
+      if (!alive) {
+        made.close()
+        return
+      }
+      updates = made
+      offUpdates = made.subscribe((u) => {
+        if (u.state === 'failed' || u.state === 'stopped') runEnd.value = u.state
+      })
+    },
+    (e: unknown) => {
+      // a server which wants a token now (it was revoked): the refresh button shows why
+      refreshError.value = errorSentence(e)
+    },
+  )
 }
 
 onBeforeUnmount(() => {

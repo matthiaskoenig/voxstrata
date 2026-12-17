@@ -5,6 +5,7 @@
 import type { serve1, ServeMessage } from '@voxstrata/contract'
 import type { RequestFetch } from './index-fetch'
 import { openResult } from './open'
+import { TokenRefused, withToken } from './token'
 import type { ResultSource } from './types'
 
 type RunRecord = serve1.RunRecord
@@ -175,9 +176,10 @@ function parseHref(href: string): ServerRef | undefined {
  */
 export async function serverOf(
   href: string,
-  fetch: RequestFetch,
+  plain: RequestFetch,
   timeoutMs = PROBE_MS,
 ): Promise<ServerRef | undefined> {
+  const fetch = withToken(plain)
   const ref = parseHref(href)
   if (!ref) return undefined
   const stop = new AbortController()
@@ -199,7 +201,9 @@ export async function serverOf(
       if (!response.ok) return undefined
       const info = (await response.json()) as Partial<ServeMessage> & { format?: unknown }
       return info.type === 'info' && info.format === 'serve-1' ? ref : undefined
-    } catch {
+    } catch (error) {
+      // a server which wants a token is a server: the viewer asks for it
+      if (error instanceof TokenRefused) throw error
       return undefined
     }
   }
@@ -266,9 +270,10 @@ function newestRun(runs: Iterable<RunRecord>): RunRecord | undefined {
 export function serverUpdates(
   server: ServerRef,
   source: ResultSource,
-  fetch: RequestFetch,
+  plain: RequestFetch,
   options: ServerUpdatesOptions = {},
 ): Updates {
+  const fetch = withToken(plain)
   const delays = options.delays?.length ? options.delays : RECONNECT_DELAYS
   const reopen =
     options.reopen ?? ((href: string): Promise<ResultSource> => openResult(href, { fetch }))
@@ -520,8 +525,14 @@ export function serverUpdates(
     while (!channel.isClosed()) {
       try {
         if (await connect()) attempt = 0
-      } catch {
+      } catch (error) {
         if (channel.isClosed()) return
+        // a refused token is not asked again with a back-off: the updates end, the error is told
+        if (error instanceof TokenRefused) {
+          options.onError?.(error)
+          channel.close()
+          return
+        }
       }
       if (channel.isClosed()) return
       const wait = delays[Math.min(attempt, delays.length - 1)] ?? 1000
@@ -565,11 +576,14 @@ export async function updatesFor(
  */
 export async function openCurrent(
   href: string,
-  fetch: RequestFetch,
+  plain: RequestFetch,
 ): Promise<{ source: ResultSource; href: string }> {
+  const fetch = withToken(plain)
   try {
     return { source: await openResult(href, { fetch }), href }
   } catch (first) {
+    // a refused token asks the user, it is not probed again
+    if (first instanceof TokenRefused) throw first
     const server = await serverOf(href, fetch)
     if (!server?.generation) throw first
     let entry: StoreEntry | undefined
