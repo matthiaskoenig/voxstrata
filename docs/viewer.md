@@ -384,8 +384,10 @@ What each control does on a voxel store:
   menu groups them (the fields, the cells', the imaging, the perfusion's and the other
   properties); the `i` beside a name opens the image's description.
 - **2D slice** and **3D view** (the slice bar): the slice of every panel along **Slice axis**,
-  at **Slice position** (um), panned by a drag and zoomed by the wheel, a z slice drawn as the
-  finite elements' picture (y downwards); or the 3D view, turned by a drag, in the **3D mode**
+  at **Slice position** (um), panned by a drag and zoomed by the wheel (on the focused canvas the
+  arrows pan, + and - zoom, Home or 0 fits), a z slice drawn as the finite elements' picture (y
+  downwards); or the 3D view, turned by a drag (the keys as in the 3D view of the finite
+  elements, [The 3D view](#the-3d-view)), in the **3D mode**
   of every panel: the **cutaway** (above), the **iso** surfaces or the **volume**, cut by the
   slice's plane where the clip is on (**Flip the clip** keeps the other side). A store opens on
   its z slice at mid-height. The panels share the time, the slice, the camera and the orbit. A
@@ -676,7 +678,9 @@ and open `http://localhost:5173/index.html?result=http://127.0.0.1:8010/bile-200
   once; the button over a panel's top right corner opens that panel's own
   ([The settings of a panel](#the-settings-of-a-panel)).
 - **Pan and zoom**: drag, wheel or pinch, from the whole scene down to single triangles; a double
-  click fits the scene again. In any panel: the others follow.
+  click fits the scene again. On the focused canvas (Tab to it; a ring shows the focus) the
+  arrows pan by a tenth of its smaller side, as a drag in their direction would, + and - zoom
+  about its centre, and Home or 0 fits the scene. In any panel: the others follow.
 - **Time**: the slider (its keys too: arrows, Home, End), play and pause, the loop (on at first:
   after the last written time, the first again; off, playback stops at the last, and **Play**
   there shows the first at once), the speed of 0.5, 1, 2, 5 or 10 output times per second (2 at

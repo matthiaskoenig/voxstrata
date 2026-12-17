@@ -1,6 +1,7 @@
 <!--
   The canvas of a panel: the renderer, pan and zoom by the pointer (drag, wheel, pinch, a double
-  click fits), the hover of the probe and the click which pins a point (on a point's marker: which
+  click fits) and by the keys of the focused canvas (view-keys.ts: the arrows pan, + and - zoom,
+  Home and 0 fit), the hover of the probe and the click which pins a point (on a point's marker: which
   removes it), the numbered markers of the pinned points and that of the probe of another panel;
   the slide under the mesh. Its camera is that of `camera`, which the panels share: a move here
   moves them all. It applies what it is given and tells when that is on the screen (`drawn`), and
@@ -13,7 +14,7 @@
   says of them once drawn (`flowKey`).
 -->
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import type { ColormapName } from '../gpu/colormap'
 import {
   createRenderer,
@@ -30,6 +31,7 @@ import type { CameraLink } from './camera'
 import type { Pin } from './pins'
 import { scaleOf } from './range'
 import type { MeshValues } from './types'
+import { KEYS_2D, panStep, viewKey } from './view-keys'
 import ViewMarkers from './ViewMarkers.vue'
 
 const props = defineProps<{
@@ -89,6 +91,8 @@ const emit = defineEmits<{
 }>()
 
 const canvas = ref<HTMLCanvasElement>()
+/** The id of the hint of the canvas's controls, which a screen reader reads with it. */
+const hintId = useId()
 /** The device is lost and not back yet. */
 const lost = ref(false)
 /**
@@ -429,6 +433,26 @@ function onWheel(event: WheelEvent): void {
   hoverAgain()
 }
 
+/** The keys of the focused canvas (view-keys.ts): the arrows pan, + and - zoom, Home and 0 fit. */
+function onKey(event: KeyboardEvent): void {
+  const key = viewKey(event)
+  const c = canvas.value
+  if (!renderer || !c || !key) return
+  event.preventDefault()
+  if (key.kind === 'fit') {
+    fit()
+    return
+  }
+  const [w, h] = [c.clientWidth, c.clientHeight]
+  if (key.kind === 'zoom') renderer.view.zoomAt([w / 2, h / 2], key.factor)
+  else {
+    const step = panStep(w, h)
+    renderer.view.panBy(key.by[0] * step, key.by[1] * step)
+  }
+  moved()
+  hoverAgain()
+}
+
 function onLeave(event: PointerEvent): void {
   if (event.pointerType !== 'mouse') return
   mouse = undefined
@@ -442,7 +466,10 @@ function onLeave(event: PointerEvent): void {
     <canvas
       ref="canvas"
       role="img"
+      tabindex="0"
       :aria-label="description"
+      :aria-describedby="hintId"
+      :aria-keyshortcuts="KEYS_2D"
       :class="{ 'over-marker': overMarker !== undefined }"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
@@ -451,8 +478,13 @@ function onLeave(event: PointerEvent): void {
       @pointerleave="onLeave"
       @wheel="onWheel"
       @dblclick="fit"
+      @keydown="onKey"
     ></canvas>
     <ViewMarkers :markers="markers" :highlight="highlight" :cursor="cursorMarker" />
+    <p :id="hintId" class="hint">
+      Drag to pan, the wheel or a pinch to zoom, a double click to fit; click to pin a point. Keys:
+      the arrows pan, + and - zoom, Home or 0 fits.
+    </p>
     <p v-if="lost" class="notice">The graphics device was lost. Restoring it…</p>
   </div>
 </template>
@@ -475,6 +507,21 @@ canvas {
 
 canvas.over-marker {
   cursor: pointer;
+}
+
+/* the keys move the view of the focused canvas: its ring inside it, the panel clips outside */
+canvas:focus-visible {
+  outline: 2px solid var(--_accent);
+  outline-offset: -2px;
+}
+
+.hint {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .notice {

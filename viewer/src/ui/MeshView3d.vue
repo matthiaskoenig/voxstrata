@@ -47,6 +47,7 @@ import { scaleOf } from './range'
 import { throttle } from './throttle'
 import type { MeshValues } from './types'
 import { DOUBLE_MS, DOUBLE_SLOP, scene3d, type Picked, type Side } from './view3d'
+import { KEY_PX, KEYS_3D, viewKey } from './view-keys'
 import type { Marker } from './types'
 import ViewMarkers from './ViewMarkers.vue'
 
@@ -146,9 +147,6 @@ const CLICK_SLOP = 4
  * draw the picks of a frame at each one.
  */
 const REST_MS = 80
-/** The px of a drag an arrow key turns or pans by, and the zoom of + and -. */
-const KEY_PX = 20
-const KEY_ZOOM = 1.1
 /** A marker is behind the surface when what its pixel shows is nearer by more than these px. */
 const BEHIND_PX = 8
 /** The markers' look behind the surface follows a moving view this often, ms. */
@@ -800,32 +798,24 @@ function onWheel(event: WheelEvent): void {
 }
 
 /**
- * The keys of the focused canvas: the arrows turn (with Shift pan), + and - zoom, Home and 0 reset
- * the view.
+ * The keys of the focused canvas (view-keys.ts): the arrows turn (with Shift pan), + and - zoom,
+ * Home and 0 reset the view.
  */
 function onKey(event: KeyboardEvent): void {
   const r = renderer
-  if (!r || event.altKey || event.ctrlKey || event.metaKey) return
-  const arrows: Record<string, [number, number]> = {
-    ArrowLeft: [-KEY_PX, 0],
-    ArrowRight: [KEY_PX, 0],
-    ArrowUp: [0, -KEY_PX],
-    ArrowDown: [0, KEY_PX],
-  }
-  const o = r.orbit()
-  const by = arrows[event.key]
-  let next: Orbit | undefined
-  if (by) next = event.shiftKey ? panBy(o, by[0], by[1], size()[1]) : orbitBy(o, by[0], by[1])
-  else if (event.key === '+' || event.key === '=') next = zoomBy(o, KEY_ZOOM, box.value)
-  else if (event.key === '-' || event.key === '_') next = zoomBy(o, 1 / KEY_ZOOM, box.value)
-  else if (event.key === 'Home' || event.key === '0') {
-    event.preventDefault()
+  const key = viewKey(event)
+  if (!r || !key) return
+  event.preventDefault()
+  if (key.kind === 'fit') {
     props.orbit.reset()
     return
   }
-  if (!next) return
-  event.preventDefault()
-  move(next)
+  const o = r.orbit()
+  if (key.kind === 'zoom') move(zoomBy(o, key.factor, box.value))
+  else {
+    const [dx, dy] = [key.by[0] * KEY_PX, key.by[1] * KEY_PX]
+    move(key.shift ? panBy(o, dx, dy, size()[1]) : orbitBy(o, dx, dy))
+  }
   hoverAgain()
 }
 
@@ -852,7 +842,7 @@ function message(error: unknown): string {
       tabindex="0"
       :aria-label="description"
       :aria-describedby="hintId"
-      aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown + - Home 0"
+      :aria-keyshortcuts="KEYS_3D"
       :class="{ 'over-marker': overMarker !== undefined }"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"

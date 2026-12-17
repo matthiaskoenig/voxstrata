@@ -664,6 +664,56 @@ test.describe('the shell on a synthetic store', () => {
     await expect(page.locator('.course .point')).toHaveCount(TIMES.length)
   })
 
+  test('keys_pan_zoom_and_fit_the_focused_canvas', async ({ page }) => {
+    await open(page)
+    const canvas = page.locator(CANVAS)
+    await expect(canvas).toHaveAttribute('tabindex', '0')
+    await expect(canvas).toHaveAttribute('aria-keyshortcuts', /ArrowLeft .*\+ - Home 0/)
+    const hint = page.locator(`[id="${(await canvas.getAttribute('aria-describedby')) ?? ''}"]`)
+    await expect(hint).toContainText('the arrows pan, + and - zoom, Home or 0 fits')
+    const box = await canvas.boundingBox()
+    if (!box) throw new Error('no canvas')
+    // a pinned point's marker shows where the view puts it
+    const v = 2 * GRID.cols + 3
+    await page.mouse.click(...(await pagePoint(page, vertex(v))))
+    const marker = page.locator('.pin-marker')
+    await expect(marker).toHaveCount(1)
+    await page.mouse.move(box.x + box.width + 50, box.y + box.height + 50)
+    const fitted = await centreOf(marker)
+    const size = await canvas.evaluate((c) => Math.min(c.clientWidth, c.clientHeight))
+    const step = Math.round(0.1 * size)
+    // the arrows move the view as a drag in their direction, a tenth of the smaller side
+    await canvas.focus()
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowDown')
+    await expect.poll(async () => (await centreOf(marker))[0] - fitted[0]).toBeCloseTo(step, 0)
+    expect((await centreOf(marker))[1] - fitted[1]).toBeCloseTo(step, 0)
+    expect(await canvas.evaluate((c) => c.matches(':focus-visible'))).toBe(true)
+    expect(await canvas.evaluate((c) => getComputedStyle(c).outlineStyle)).toBe('solid')
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('ArrowUp')
+    await expect.poll(async () => (await centreOf(marker))[0] - fitted[0]).toBeCloseTo(0, 0)
+    expect((await centreOf(marker))[1] - fitted[1]).toBeCloseTo(0, 0)
+    // + zooms about the canvas's centre: the marker 1.1 times as far from it, - back
+    const centre: [number, number] = [box.x + box.width / 2, box.y + box.height / 2]
+    await page.keyboard.press('+')
+    await expect
+      .poll(async () => (await centreOf(marker))[0] - centre[0])
+      .toBeCloseTo((fitted[0] - centre[0]) * 1.1, 0)
+    expect((await centreOf(marker))[1] - centre[1]).toBeCloseTo((fitted[1] - centre[1]) * 1.1, 0)
+    await page.keyboard.press('-')
+    await expect.poll(async () => (await centreOf(marker))[0] - fitted[0]).toBeCloseTo(0, 0)
+    // 0 fits the moved view again
+    await page.keyboard.press('ArrowRight')
+    await expect.poll(async () => (await centreOf(marker))[0] - fitted[0]).toBeCloseTo(step, 0)
+    await page.keyboard.press('0')
+    await expect.poll(async () => (await centreOf(marker))[0] - fitted[0]).toBeCloseTo(0, 0)
+    expect((await centreOf(marker))[1] - fitted[1]).toBeCloseTo(0, 0)
+    // with Ctrl the key is the browser's: the view stays
+    await page.keyboard.press('Control+ArrowRight')
+    expect((await centreOf(marker))[0] - fitted[0]).toBeCloseTo(0, 0)
+  })
+
   test('probe_follows_the_view', async ({ page }) => {
     await open(page)
     const probe = page.locator('.probe-cursor')

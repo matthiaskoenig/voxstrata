@@ -1866,6 +1866,67 @@ test('fit_view_fits_the_grid', async ({ page }) => {
   await expect(panels).toHaveAttribute('data-cam', opened ?? '')
 })
 
+test('keys_move_the_view_of_the_focused_canvas', async ({ page }) => {
+  // the 2D slice: the arrows pan, + and - zoom about the centre, 0 fits
+  await open(page, '&slice=z:45&time=60&pins=125,35,45', 'field:ged@1')
+  const canvas = page.locator(CANVAS)
+  await expect(canvas).toHaveAttribute('tabindex', '0')
+  await expect(canvas).toHaveAttribute(
+    'aria-keyshortcuts',
+    'ArrowLeft ArrowRight ArrowUp ArrowDown + - Home 0',
+  )
+  const hint = page.locator(`[id="${(await canvas.getAttribute('aria-describedby')) ?? ''}"]`)
+  await expect(hint).toContainText('the arrows pan, + and - zoom, Home or 0 fits')
+  const marker = pinMarker(page, 1)
+  const fitted = await centreOf(marker)
+  const { rect } = await fittedZ(page)
+  const { width, height } = await canvas.evaluate((c) => ({
+    width: c.clientWidth,
+    height: c.clientHeight,
+  }))
+  const step = Math.round(0.1 * Math.min(width, height))
+  const centre: [number, number] = [rect.x + width / 2, rect.y + height / 2]
+  await canvas.focus()
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowDown')
+  await expect.poll(async () => (await centreOf(marker))[0] - fitted[0]).toBeCloseTo(step, 0)
+  expect((await centreOf(marker))[1] - fitted[1]).toBeCloseTo(step, 0)
+  expect(await canvas.evaluate((c) => getComputedStyle(c).outlineStyle)).toBe('solid')
+  await page.keyboard.press('0')
+  await expect.poll(async () => (await centreOf(marker))[0] - fitted[0]).toBeCloseTo(0, 0)
+  await page.keyboard.press('+')
+  await expect
+    .poll(async () => (await centreOf(marker))[0] - centre[0])
+    .toBeCloseTo((fitted[0] - centre[0]) * 1.1, 0)
+  expect((await centreOf(marker))[1] - centre[1]).toBeCloseTo((fitted[1] - centre[1]) * 1.1, 0)
+  await page.keyboard.press('Home')
+  await expect.poll(async () => (await centreOf(marker))[0] - fitted[0]).toBeCloseTo(0, 0)
+
+  // the 3D view: the arrows turn, Shift and the arrows pan, + zooms, Home resets
+  await page.getByRole('radio', { name: '3D view' }).click()
+  await settled(page, 'field:ged@1')
+  await expect(canvas).toHaveAttribute('aria-keyshortcuts', /Shift\+ArrowLeft/)
+  await expect(hint).toContainText('the arrows turn, Shift and the arrows pan')
+  const panels = page.locator('.view-panels')
+  await expect(panels).toHaveAttribute('data-cam', /./)
+  const cam = async () => ((await panels.getAttribute('data-cam')) ?? '').split(',').map(Number)
+  const opened = await cam()
+  await canvas.focus()
+  await page.keyboard.press('ArrowLeft')
+  await expect.poll(async () => (await cam())[3]).not.toBe(opened[3])
+  const turned = await cam()
+  expect(turned.slice(0, 3)).toEqual(opened.slice(0, 3))
+  await page.keyboard.press('Shift+ArrowRight')
+  await expect.poll(async () => (await cam()).slice(0, 3)).not.toEqual(turned.slice(0, 3))
+  expect((await cam())[3]).toBe(turned[3])
+  const panned = await cam()
+  await page.keyboard.press('+')
+  await expect.poll(async () => (await cam())[5]).not.toBe(panned[5])
+  expect((await cam())[5]).toBeCloseTo((panned[5] ?? 0) / 1.1, 0)
+  await page.keyboard.press('Home')
+  await expect.poll(cam).toEqual(opened)
+})
+
 test('the_view_restores_from_the_url_alone', async ({ page }) => {
   const query =
     '&vars=ged,cells.ged&view=3d&mode=iso&cam=640.0,320.0,40.0,-60.0,35.0,2500.0&time=60'
@@ -3037,25 +3098,29 @@ test('the_tubes_are_coloured_by_tree_or_drawn_as_lines_or_not_at_all', async ({ 
   // lines in the Lines bar, then no tree at all; kept in the URL
   const style = page.getByLabel('Vessel style', { exact: true })
   await expect(style).toHaveValue('tubes')
+  // (a change of the style shows in the next frame the volume view draws, which on CI's software
+  // GPU took more than the default 5 s of expect.poll once: 30 s, as for the first vessels drawn
+  // in the tests above)
+  const slow = { timeout: 30_000 }
   await style.selectOption('lines')
   await expect
     .poll(async () => {
       const s = await engineStats(page)
       return [s?.tubes, s?.vessels]
-    })
+    }, slow)
     .toEqual([0, 6])
   await expect(page).toHaveURL(/[?&]vstyle=lines(&|$)/)
   // a panel which draws no vessels at all: its colour is then nothing to choose
   await style.selectOption('off')
-  await expect.poll(async () => (await engineStats(page))?.vessels).toBe(0)
+  await expect.poll(async () => (await engineStats(page))?.vessels, slow).toBe(0)
   await expect(page).toHaveURL(/[?&]vstyle=off(&|$)/)
   await expect(page.getByLabel('Vessel colour', { exact: true })).toBeDisabled()
   await style.selectOption('lines')
-  await expect.poll(async () => (await engineStats(page))?.vessels).toBe(6)
+  await expect.poll(async () => (await engineStats(page))?.vessels, slow).toBe(6)
   for (const tree of ['A', 'P', 'V', 'B']) {
     await page.locator(`.control-vessels [data-tree="${tree}"] input`).uncheck()
   }
-  await expect.poll(async () => (await engineStats(page))?.vessels).toBe(0)
+  await expect.poll(async () => (await engineStats(page))?.vessels, slow).toBe(0)
   await expect(page).toHaveURL(/[?&]trees=none(&|$)/)
   // the URL alone shows the same again
   await page.reload()
