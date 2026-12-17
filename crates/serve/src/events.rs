@@ -225,7 +225,7 @@ fn read(dir: &Path, state: &ServeState, work: &BTreeSet<Work>) {
 
 /// Reads the store at `path` again: its new entry, or its removal where its `result.zarr` is
 /// gone. An entry that cannot be read leaves the last one.
-fn refresh(dir: &Path, state: &ServeState, path: &str) {
+pub(crate) fn refresh(dir: &Path, state: &ServeState, path: &str) {
     match store_entry(dir, path) {
         Some(entry) => state.put(state.with_state(entry)),
         None => {
@@ -282,10 +282,14 @@ impl ServeState {
         stores.keys().cloned().collect()
     }
 
-    /// The messages a connection starts with: one `store` event per store known.
+    /// The messages a connection starts with: one `store` event per store known, then one `run`
+    /// event per run.
     fn snapshot(&self) -> VecDeque<ServeMessage> {
         let stores = self.stores.read().expect("the lock of the stores");
-        stores.values().cloned().map(ServeMessage::Store).collect()
+        let mut messages: VecDeque<ServeMessage> =
+            stores.values().cloned().map(ServeMessage::Store).collect();
+        messages.extend(self.run_messages());
+        messages
     }
 }
 

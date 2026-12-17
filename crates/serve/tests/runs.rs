@@ -1,0 +1,473 @@
+//! Run control on a real socket: a run started through the API with a stand-in for the runner
+//! (`tests/fake-run.sh`), followed through its events, stopped, and loaded again by a new server.
+//! The study file is a script of assignments the stand-in reads (`FAKE_EXIT=1`, `FAKE_REMOVE=1`,
+//! `FAKE_HANG=1`).
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::Request;
+use common::{config, temp_dir, write};
+use contracts::serve::{RunRecord, RunState, ServeMessage, StoreState};
+use serve::{ServeConfig, ServeState, WatchHandle};
+use tower::ServiceExt;
+
+const WAIT: Duration = Duration::from_secs(10);
+
+/// The configuration of a server of `dir` whose runner is the stand-in.
+fn faking(dir: &Path, max_runs: u32) -> ServeConfig {
+    ServeConfig {
+        runner: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fake-run.sh"),
+        max_runs,
+        ..config(dir)
+    }
+}
+
+/// A server on a socket of its own.
+struct Live {
+    _watcher: WatchHandle,
+    base: String,
+    client: reqwest::Client,
+    events: Option<reqwest::Response>,
+    buffer: String,
+}
+
+impl Live {
+    async fn start(config: ServeConfig) -> Live {
+        let config = Arc::new(config);
+        let state = Arc::new(ServeState::default());
+        let watcher = serve::watch(config.clone(), state.clone()).expect("the watcher");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a socket");
+        let base = format!("http://{}", listener.local_addr().expect("its address"));
+        let app = serve::router(config, state);
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("the server");
+        });
+        Live {
+            _watcher: watcher,
+            base,
+            client: reqwest::Client::new(),
+            events: None,
+            buffer: String::new(),
+        }
+    }
+
+    /// Connects to the events.
+    async fn follow(&mut self) {
+        let response = self
+            .client
+            .get(format!("{}/api/events", self.base))
+            .send()
+            .await
+            .expect("the connection");
+        assert_eq!(response.status(), 200);
+        self.events = Some(response);
+    }
+
+    /// The next message of the events within `within`.
+    async fn next(&mut self, within: Duration) -> Option<ServeMessage> {
+        let deadline = tokio::time::Instant::now() + within;
+        loop {
+            while let Some(end) = self.buffer.find("\n\n") {
+                let block: String = self.buffer.drain(..end + 2).collect();
+                if let Some(data) = block.trim().strip_prefix("data: ") {
+                    return Some(serde_json::from_str(data).expect("a message"));
+                }
+            }
+            let events = self.events.as_mut().expect("followed");
+            let chunk = tokio::time::timeout_at(deadline, events.chunk())
+                .await
+                .ok()?
+                .expect("the stream")?;
+            self.buffer.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    }
+
+    /// The messages up to and including the first `run` event of `id` that is in `state`.
+    async fn until(&mut self, id: &str, state: RunState) -> Vec<ServeMessage> {
+        let mut seen = Vec::new();
+        loop {
+            let message = self
+                .next(WAIT)
+                .await
+                .unwrap_or_else(|| panic!("run {id} did not reach {state:?}; saw {seen:#?}"));
+            let end = matches!(&message, ServeMessage::Run(r) if r.id == id && r.state == state);
+            seen.push(message);
+            if end {
+                return seen;
+            }
+        }
+    }
+
+    /// A request, answered with its status and its message.
+    async fn call(&self, method: reqwest::Method, path: &str, body: &str) -> (u16, ServeMessage) {
+        let response = self
+            .client
+            .request(method, format!("{}{path}", self.base))
+            .header("content-type", "application/json")
+            .body(body.to_owned())
+            .send()
+            .await
+            .expect("an answer");
+        let status = response.status().as_u16();
+        let text = response.text().await.expect("a body");
+        let message = serde_json::from_str(&text).unwrap_or(ServeMessage::Error { message: text });
+        (status, message)
+    }
+
+    /// Starts a run of `study` into `out`.
+    async fn post(&self, study: &str, out: &str) -> (u16, ServeMessage) {
+        let body = serde_json::json!({"study": study, "out": out}).to_string();
+        self.call(reqwest::Method::POST, "/api/runs", &body).await
+    }
+
+    async fn run(&self, id: &str) -> RunRecord {
+        match self
+            .call(reqwest::Method::GET, &format!("/api/runs/{id}"), "")
+            .await
+        {
+            (200, ServeMessage::Run(record)) => record,
+            other => panic!("a run: {other:?}"),
+        }
+    }
+
+    async fn stores(&self) -> Vec<contracts::serve::StoreEntry> {
+        match self.call(reqwest::Method::GET, "/api/stores", "").await {
+            (200, ServeMessage::Stores { stores }) => stores,
+            other => panic!("stores: {other:?}"),
+        }
+    }
+}
+
+fn started(answer: (u16, ServeMessage)) -> RunRecord {
+    match answer {
+        (201, ServeMessage::Run(record)) => record,
+        other => panic!("a run started: {other:?}"),
+    }
+}
+
+fn states_of(messages: &[ServeMessage], id: &str) -> Vec<RunState> {
+    messages
+        .iter()
+        .filter_map(|m| match m {
+            ServeMessage::Run(r) if r.id == id => Some(r.state),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_run_starts_streams_and_ends_done() {
+    let dir = temp_dir();
+    write(&dir.path().join("study.json"), b"");
+    let mut live = Live::start(faking(dir.path(), 1)).await;
+    live.follow().await;
+    let record = started(live.post("study.json", "out/a").await);
+    assert_eq!(record.state, RunState::Starting);
+    assert_eq!(
+        (record.study.as_str(), record.out.as_str()),
+        ("study.json", "out/a")
+    );
+    assert!(
+        record.id.len() > 15 && record.id.as_bytes()[8] == b'T',
+        "{}",
+        record.id
+    );
+    let seen = live.until(&record.id, RunState::Done).await;
+    assert_eq!(
+        states_of(&seen, &record.id),
+        [RunState::Starting, RunState::Running, RunState::Done]
+    );
+    let stores: Vec<_> = seen
+        .iter()
+        .filter_map(|m| match m {
+            ServeMessage::Store(e) if e.path == "out/a" => Some((e.written, e.state)),
+            _ => None,
+        })
+        .collect();
+    for written in [1, 2] {
+        assert!(
+            stores.iter().any(|(w, _)| *w == written),
+            "written {written} in {stores:?}"
+        );
+    }
+    assert!(
+        stores.iter().any(|(_, s)| *s == StoreState::Running),
+        "{stores:?}"
+    );
+    assert_eq!(stores.last(), Some(&(2, StoreState::Done)));
+    let done = live.run(&record.id).await;
+    assert_eq!((done.state, done.exit), (RunState::Done, Some(0)));
+    assert_eq!(done.store.as_deref(), Some("out/a"));
+    assert!(
+        done.log_tail.iter().any(|l| l == "finished"),
+        "{:?}",
+        done.log_tail
+    );
+    assert_eq!(done.states.len(), 3);
+    let on_disk = dir
+        .path()
+        .join(format!(".voxstrata-serve/runs/{}/run.json", record.id));
+    let saved: RunRecord = serde_json::from_slice(&std::fs::read(on_disk).unwrap()).unwrap();
+    assert_eq!(saved, done);
+    assert!(
+        matches!(live.call(reqwest::Method::GET, "/api/runs", "").await,
+            (200, ServeMessage::Runs { runs }) if runs == [done.clone()])
+    );
+    assert_eq!(live.stores().await[0].state, StoreState::Done);
+    // A connection later starts with the run.
+    let mut later = Live::start(faking(dir.path(), 1)).await;
+    later.follow().await;
+    let first = later.next(WAIT).await.expect("an event");
+    let second = later.next(WAIT).await.expect("an event");
+    assert!(matches!(first, ServeMessage::Store(_)), "{first:?}");
+    assert_eq!(second, ServeMessage::Run(done));
+}
+
+#[tokio::test]
+async fn a_failed_run_keeps_its_record_and_log() {
+    let dir = temp_dir();
+    write(
+        &dir.path().join("study.json"),
+        b"FAKE_EXIT=1\nFAKE_REMOVE=1\n",
+    );
+    let mut live = Live::start(faking(dir.path(), 1)).await;
+    live.follow().await;
+    let record = started(live.post("study.json", "out").await);
+    let seen = live.until(&record.id, RunState::Failed).await;
+    assert_eq!(
+        states_of(&seen, &record.id),
+        [RunState::Starting, RunState::Running, RunState::Failed]
+    );
+    let failed = live.run(&record.id).await;
+    assert_eq!((failed.state, failed.exit), (RunState::Failed, Some(1)));
+    assert!(
+        failed.log_tail.iter().any(|l| l == "finished"),
+        "{:?}",
+        failed.log_tail
+    );
+    assert!(
+        failed.log_tail.iter().any(|l| l == "written 2"),
+        "{:?}",
+        failed.log_tail
+    );
+    assert!(live.stores().await.is_empty(), "the store is gone");
+    let removed = seen.iter().any(
+        |m| matches!(m, ServeMessage::Store(e) if e.path == "out" && e.state == StoreState::Failed),
+    );
+    assert!(removed, "a failed event of the store: {seen:#?}");
+}
+
+/// Whether the process group led by `pid` has a process.
+fn group_lives(pid: i32) -> bool {
+    // SAFETY: kill with signal 0 only checks.
+    unsafe { libc::kill(-pid, 0) == 0 }
+}
+
+/// The id of the process the stand-in of the run into `out` leads.
+fn group_of(dir: &Path, out: &str) -> i32 {
+    let text = std::fs::read_to_string(dir.join(format!("{out}.pid"))).expect("the pid file");
+    text.trim().parse().expect("a pid")
+}
+
+#[tokio::test]
+async fn a_run_is_stopped() {
+    let dir = temp_dir();
+    write(&dir.path().join("study.json"), b"FAKE_HANG=1\n");
+    let mut live = Live::start(faking(dir.path(), 1)).await;
+    live.follow().await;
+    let record = started(live.post("study.json", "out").await);
+    live.until(&record.id, RunState::Running).await;
+    let pid = group_of(dir.path(), "out");
+    assert!(group_lives(pid));
+    let (status, _) = live
+        .call(
+            reqwest::Method::DELETE,
+            &format!("/api/runs/{}", record.id),
+            "",
+        )
+        .await;
+    assert_eq!(status, 202);
+    let seen = live.until(&record.id, RunState::Stopped).await;
+    assert_eq!(
+        states_of(&seen, &record.id).last(),
+        Some(&RunState::Stopped)
+    );
+    assert_eq!(live.run(&record.id).await.state, RunState::Stopped);
+    assert!(!group_lives(pid), "the process group is gone");
+    let (status, _) = live
+        .call(
+            reqwest::Method::DELETE,
+            &format!("/api/runs/{}", record.id),
+            "",
+        )
+        .await;
+    assert_eq!(status, 409, "a run that ended cannot be stopped");
+    let (status, _) = live
+        .call(reqwest::Method::DELETE, "/api/runs/none", "")
+        .await;
+    assert_eq!(status, 404);
+}
+
+#[tokio::test]
+async fn a_run_request_outside_the_directory_is_refused() {
+    let outer = temp_dir();
+    let dir = outer.path().join("served");
+    write(&dir.join("study.json"), b"");
+    write(&outer.path().join("x.json"), b"");
+    std::os::unix::fs::symlink(outer.path(), dir.join("link")).unwrap();
+    let live = Live::start(faking(&dir, 1)).await;
+    let requests = [
+        ("../x.json", "o"),
+        ("/etc/passwd", "o"),
+        ("study.json", "../o"),
+        ("study.json", "a/../../o"),
+        ("study.json", "/tmp/o"),
+        ("link/x.json", "o"),
+        ("study.json", "link/o"),
+        ("study.json", ".voxstrata-serve/o"),
+        ("missing.json", "o"),
+        ("", "o"),
+        ("study.json", ""),
+    ];
+    for (study, out) in requests {
+        let (status, message) = live.post(study, out).await;
+        assert_eq!(status, 400, "{study:?} {out:?}");
+        assert!(matches!(message, ServeMessage::Error { .. }));
+    }
+    let (status, _) = live.post("study.json", "ok").await;
+    assert_eq!(status, 201);
+    let mut seen: Vec<String> = std::fs::read_dir(outer.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    seen.sort();
+    assert_eq!(
+        seen,
+        ["served", "x.json"],
+        "nothing made outside the directory"
+    );
+    // an out that exists
+    write(&dir.join("taken/file"), b"");
+    assert_eq!(live.post("study.json", "taken").await.0, 400);
+    // a body that is not a request
+    let (status, _) = live.call(reqwest::Method::POST, "/api/runs", "{}").await;
+    assert_eq!(status, 400);
+}
+
+#[tokio::test]
+async fn max_runs_is_held() {
+    let dir = temp_dir();
+    write(&dir.path().join("study.json"), b"FAKE_HANG=1\n");
+    let mut live = Live::start(faking(dir.path(), 1)).await;
+    live.follow().await;
+    let first = started(live.post("study.json", "one").await);
+    let (status, message) = live.post("study.json", "two").await;
+    assert_eq!(status, 409);
+    assert!(matches!(message, ServeMessage::Error { .. }));
+    assert!(!dir.path().join("two").exists());
+    live.call(
+        reqwest::Method::DELETE,
+        &format!("/api/runs/{}", first.id),
+        "",
+    )
+    .await;
+    live.until(&first.id, RunState::Stopped).await;
+    started(live.post("study.json", "three").await);
+    let (status, _) = live.post("study.json", "four").await;
+    assert_eq!(status, 409);
+    // end the run left going
+    let runs = match live.call(reqwest::Method::GET, "/api/runs", "").await {
+        (200, ServeMessage::Runs { runs }) => runs,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(runs.len(), 2);
+    let last = runs.last().unwrap();
+    live.call(
+        reqwest::Method::DELETE,
+        &format!("/api/runs/{}", last.id),
+        "",
+    )
+    .await;
+    live.until(&last.id, RunState::Stopped).await;
+}
+
+#[tokio::test]
+async fn records_survive_a_restart() {
+    let dir = temp_dir();
+    write(&dir.path().join("study.json"), b"");
+    write(&dir.path().join("hang.json"), b"FAKE_HANG=1\n");
+    let mut live = Live::start(faking(dir.path(), 2)).await;
+    live.follow().await;
+    let done = started(live.post("study.json", "a").await);
+    live.until(&done.id, RunState::Done).await;
+    let going = started(live.post("hang.json", "b").await);
+    live.until(&going.id, RunState::Running).await;
+    // a new server on the same directory, as after a crash
+    let app = serve::router(
+        Arc::new(faking(dir.path(), 2)),
+        Arc::new(ServeState::default()),
+    );
+    let response = app
+        .oneshot(Request::get("/api/runs").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let ServeMessage::Runs { runs } = serde_json::from_slice(&bytes).unwrap() else {
+        panic!("runs");
+    };
+    assert_eq!(runs.len(), 2);
+    assert_eq!(
+        (runs[0].id.as_str(), runs[0].state),
+        (done.id.as_str(), RunState::Done)
+    );
+    assert_eq!(runs[0].exit, Some(0));
+    assert_eq!(
+        (runs[1].id.as_str(), runs[1].state),
+        (going.id.as_str(), RunState::Failed)
+    );
+    assert_eq!(runs[1].exit, None);
+    let saved = dir
+        .path()
+        .join(format!(".voxstrata-serve/runs/{}/run.json", going.id));
+    let saved: RunRecord = serde_json::from_slice(&std::fs::read(saved).unwrap()).unwrap();
+    assert_eq!(saved.state, RunState::Failed);
+    // end the process the first server still follows
+    live.call(
+        reqwest::Method::DELETE,
+        &format!("/api/runs/{}", going.id),
+        "",
+    )
+    .await;
+    live.until(&going.id, RunState::Stopped).await;
+}
+
+#[tokio::test]
+async fn runs_are_off_with_max_runs_zero() {
+    let dir = temp_dir();
+    write(&dir.path().join("study.json"), b"");
+    let live = Live::start(faking(dir.path(), 0)).await;
+    assert_eq!(live.post("study.json", "out").await.0, 404);
+    let response = live
+        .client
+        .get(format!("{}/api/runs", live.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 404);
+    let response = live
+        .client
+        .get(format!("{}/api/runs/x", live.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 404);
+    assert!(!dir.path().join("out").exists());
+}

@@ -3,8 +3,11 @@
 //!
 //! - `GET /api` is [`ServeMessage::Info`]: the server's version, the store formats it lists
 //!   ([`FORMATS`]) and whether runs can be started through it.
-//! - `GET /api/events` is a stream of `store` events, one per store at the connection and one per
-//!   change after ([`watch`]).
+//! - `GET /api/events` is a stream of `store` and `run` events, one per store and run at the
+//!   connection and one per change after ([`watch`]).
+//! - `POST /api/runs`, `GET /api/runs`, `GET /api/runs/<id>` and `DELETE /api/runs/<id>` start,
+//!   list, show and stop runs of a study file under the directory, as `run` events too (the
+//!   routes exist where `--max-runs` is above 0, see [`runs`]).
 //! - `GET /api/stores` is [`ServeMessage::Stores`]: the stores under the directory
 //!   ([`list_stores`]).
 //! - `GET /g/<generation>/stores/<path>/result.zarr/<key>` is a file of a store, with `Range`,
@@ -24,12 +27,13 @@
 mod events;
 mod files;
 mod final_keys;
+mod runs;
 mod stores;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use anyhow::{Context, bail};
 use axum::extract::State;
@@ -88,6 +92,8 @@ pub struct ServeState {
     shutdown: tokio_util::sync::CancellationToken,
     /// The paths of the stores a run of this server writes, `running` while they are here.
     writing: RwLock<BTreeSet<String>>,
+    /// The runs started through the server ([`runs`]).
+    runs: Mutex<runs::Runs>,
 }
 
 impl Default for ServeState {
@@ -106,6 +112,7 @@ impl ServeState {
             events: tokio::sync::broadcast::channel(capacity).0,
             shutdown: tokio_util::sync::CancellationToken::new(),
             writing: RwLock::default(),
+            runs: Mutex::default(),
         }
     }
 
@@ -219,10 +226,14 @@ struct App {
 /// compressed; the files are not, so that their ranges are of their bytes.
 pub fn router(config: Arc<ServeConfig>, state: Arc<ServeState>) -> Router {
     let app = Arc::new(App { config, state });
-    let api = Router::new()
+    let mut api = Router::new()
         .route("/api", get(info))
-        .route("/api/stores", get(stores))
-        .layer(CompressionLayer::new());
+        .route("/api/stores", get(stores));
+    if app.config.max_runs > 0 {
+        app.state.load_runs(&app.config.dir);
+        api = api.merge(runs::routes());
+    }
+    let api = api.layer(CompressionLayer::new());
     Router::new()
         .merge(api)
         .route("/api/events", get(events::events))

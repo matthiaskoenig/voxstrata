@@ -16,6 +16,8 @@ contracts = { path = "../contracts" }
 futures-util = { version = "0.3.34", default-features = false }
 # `Last-Modified` and `If-Modified-Since`.
 httpdate = "1.0.4"
+# The signals that stop the process group of a run.
+libc = "0.2.191"
 log = "0.4"
 # The changes of the served directory, for the events of `/api/events`.
 notify = { workspace = true }
