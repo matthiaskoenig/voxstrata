@@ -24,6 +24,7 @@
 //! never listed as a store. The simulator's run path never sees the async runtime: only this
 //! crate uses it.
 
+mod access;
 mod events;
 mod files;
 mod final_keys;
@@ -190,6 +191,9 @@ impl ServeArgs {
         if !self.dir.is_dir() {
             bail!("{}: not a directory", self.dir.display());
         }
+        if let Some(origin) = self.cors.iter().find(|o| !access::valid_origin(o)) {
+            bail!("--cors {origin}: not an origin");
+        }
         let token = match &self.token {
             Some(file) => {
                 let text = std::fs::read_to_string(file)
@@ -234,7 +238,7 @@ pub fn router(config: Arc<ServeConfig>, state: Arc<ServeState>) -> Router {
         api = api.merge(runs::routes());
     }
     let api = api.layer(CompressionLayer::new());
-    Router::new()
+    let routes = Router::new()
         .merge(api)
         .route("/api/events", get(events::events))
         .route("/stores/{*path}", get(files::store_file))
@@ -242,7 +246,8 @@ pub fn router(config: Arc<ServeConfig>, state: Arc<ServeState>) -> Router {
             "/g/{generation}/stores/{*path}",
             get(files::generation_file),
         )
-        .with_state(app)
+        .with_state(app.clone());
+    access::protect(routes, app.config.token.as_deref(), &app.config.cors)
 }
 
 /// `GET /api`.
