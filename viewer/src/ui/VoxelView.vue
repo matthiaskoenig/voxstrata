@@ -7,7 +7,8 @@
   moves the view the panels share: in the 2D slice it pans (drag) and zooms (wheel) the camera
   `camera`, as the FEM viewer's slices (the picture's axes of slice/plane.ts, y downwards across
   z); in the 3D view it turns (drag), pans (Shift or the right button) and zooms (wheel) the orbit
-  `orbit`. A double click fits the view. In the 2D slice the probe is where the mouse is (`hover`:
+  `orbit`. A double click fits the view. The keys of the focused canvas do the same (view-keys.ts):
+  the arrows pan the slice, or turn the 3D view (pan it with Shift), + and - zoom, Home and 0 fit. In the 2D slice the probe is where the mouse is (`hover`:
   the picture's point, um, as MeshView tells it, through the camera), and where a touch taps. In
   the 3D view it is what the engine picks there (`pick`: the surface under the pointer, or where
   the ray enters the grid, and the time of the view it was picked in): picked on pointer moves,
@@ -25,7 +26,7 @@
   panel (`cursor`) is marked too.
 -->
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
 import { orbitBy, panBy, zoomBy } from '../gpu3d/orbit'
 import { View } from '../gpu/view'
 import { planeBounds, type Box3 } from '../slice/plane'
@@ -37,6 +38,7 @@ import { lookBehind } from './marker-looks'
 import { pinKey, type Pin } from './pins'
 import { throttle } from './throttle'
 import { DOUBLE_MS, DOUBLE_SLOP } from './view3d'
+import { KEY_PX, KEYS_2D, KEYS_3D, panStep, viewKey } from './view-keys'
 import type { Marker, PanelModel } from './types'
 import type { VoxelShell } from './voxel-shell'
 import ViewMarkers from './ViewMarkers.vue'
@@ -89,6 +91,8 @@ const emit = defineEmits<{
 /** The panel's view of the engine. */
 const view = computed(() => props.voxel.viewOf(props.panel))
 const canvas = ref<HTMLCanvasElement>()
+/** The id of the hint of the canvas's controls, which a screen reader reads with it. */
+const hintId = useId()
 /** This canvas, as the camera links know it. */
 const self = {}
 /** The 2D view under the shared camera: the engine places the picture the same way. */
@@ -636,6 +640,40 @@ function onWheel(event: WheelEvent): void {
   props.voxel.untap()
   hover(mouse)
 }
+
+/**
+ * The keys of the focused canvas (view-keys.ts): the arrows pan the slice, or turn the 3D view
+ * (with Shift pan it), + and - zoom about the centre, Home and 0 fit the view.
+ */
+function onKey(event: KeyboardEvent): void {
+  const key = viewKey(event)
+  if (!key) return
+  event.preventDefault()
+  if (key.kind === 'fit') {
+    fit()
+    return
+  }
+  const [w, h] = size()
+  if (!is3d()) {
+    if (key.kind === 'zoom') view2d.zoomAt([w / 2, h / 2], key.factor)
+    else {
+      const step = panStep(w, h)
+      view2d.panBy(key.by[0] * step, key.by[1] * step)
+    }
+    moved2d()
+    if (mouse) hover(mouse)
+    return
+  }
+  const orbit = props.orbit
+  const o = orbit?.current
+  if (!orbit || !o) return
+  if (key.kind === 'zoom') orbit.set(zoomBy(o, key.factor, props.box), self)
+  else {
+    const [dx, dy] = [key.by[0] * KEY_PX, key.by[1] * KEY_PX]
+    orbit.set(key.shift ? panBy(o, dx, dy, h) : orbitBy(o, dx, dy), self)
+  }
+  if (mouse) hover(mouse)
+}
 </script>
 
 <template>
@@ -643,7 +681,10 @@ function onWheel(event: WheelEvent): void {
     <canvas
       ref="canvas"
       role="img"
+      tabindex="0"
       :aria-label="description"
+      :aria-describedby="hintId"
+      :aria-keyshortcuts="view.view === 'slice' ? KEYS_2D : KEYS_3D"
       :class="{ 'over-marker': overMarker !== undefined }"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
@@ -652,9 +693,19 @@ function onWheel(event: WheelEvent): void {
       @pointerleave="onLeave"
       @wheel="onWheel"
       @dblclick="fit"
+      @keydown="onKey"
       @contextmenu.prevent
     ></canvas>
     <ViewMarkers :markers="markers" :highlight="highlight" :cursor="cursorMarker" />
+    <p v-if="view.view === 'slice'" :id="hintId" class="hint">
+      Drag to pan, the wheel to zoom, a double click to fit; click to pin a point. Keys: the arrows
+      pan, + and - zoom, Home or 0 fits.
+    </p>
+    <p v-else :id="hintId" class="hint">
+      Drag to turn, right drag or Shift and drag to pan, the wheel to zoom, a double click to reset;
+      click to pin a point. Keys: the arrows turn, Shift and the arrows pan, + and - zoom, Home or 0
+      resets.
+    </p>
   </div>
 </template>
 
@@ -680,5 +731,20 @@ canvas:active {
 
 canvas.over-marker {
   cursor: pointer;
+}
+
+/* the keys move the view of the focused canvas: its ring inside it, the panel clips outside */
+canvas:focus-visible {
+  outline: 2px solid var(--_accent);
+  outline-offset: -2px;
+}
+
+.hint {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 </style>
