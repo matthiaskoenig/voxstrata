@@ -541,11 +541,6 @@ fn invalid(message: String) -> ContractError {
     ContractError::Invalid(message)
 }
 
-fn valid_map_id(id: &str) -> bool {
-    id.starts_with(|c: char| c.is_ascii_alphabetic())
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
 impl SizeField {
     fn validate(&self, prefix: &str) -> Result<(), ContractError> {
         let pos = |key: &str, v: f64| {
@@ -581,7 +576,7 @@ impl SizeField {
 }
 
 impl LobuleSpec {
-    fn validate(&self, map_ids: &[&str]) -> Result<(), ContractError> {
+    pub(crate) fn validate(&self, map_ids: &[&str]) -> Result<(), ContractError> {
         let r = self.lobule_radius_um;
         if !(r.is_finite() && r > 0.0) {
             return Err(invalid(format!("lobule_radius_um must be > 0, got {r}")));
@@ -645,7 +640,7 @@ impl LobuleSpec {
             )));
         }
         let z = &self.zonation;
-        if !valid_map_id(&z.map) {
+        if !crate::valid_id(&z.map) {
             return Err(invalid(format!(
                 "zonation.map '{}' must match ^[A-Za-z][A-Za-z0-9_]*$",
                 z.map
@@ -717,9 +712,7 @@ impl Scene {
         let mut ids = std::collections::HashSet::new();
         for m in &mut scene.maps {
             let id = &m.id;
-            let valid_id = id.starts_with(|c: char| c.is_ascii_alphabetic())
-                && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-            if !valid_id {
+            if !crate::valid_id(id) {
                 return Err(ContractError::Invalid(format!(
                     "map id '{id}' must match ^[A-Za-z][A-Za-z0-9_]*$"
                 )));

@@ -9,6 +9,8 @@ fn main() {
         ("scene-1.schema.json", contracts::schema_scene()),
         ("polygons-1.schema.json", contracts::schema_polygons()),
         ("study-1.schema.json", contracts::schema_study()),
+        ("model-1.schema.json", contracts::schema_model()),
+        ("geometry-1.schema.json", contracts::schema_geometry()),
         ("roi-1.schema.json", contracts::schema_roi()),
         ("result-4.schema.json", contracts::schema_result()),
         ("result-4-run.schema.json", contracts::schema_run()),

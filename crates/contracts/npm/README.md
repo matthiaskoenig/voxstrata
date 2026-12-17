@@ -29,6 +29,8 @@ The constants are the format strings, each typed as its literal:
 | `RESULT_VOXEL` | `result/5` | `VoxelResultMeta` | `result-5.schema.json` |
 | `SCENE` | `scene/1` | `Scene` | `scene-1.schema.json` |
 | `STUDY` | `study/1` | `Study` | `study-1.schema.json` |
+| `MODEL` | `model/1` | `Model` | `model-1.schema.json` |
+| `GEOMETRY` | `geometry/1` | `GeometryAttrs` (the root attribute `voxstrata` of a geometry store) | `geometry-1.schema.json` |
 | `ROI` | `roi/1` | `RoiSpec` | `roi-1.schema.json` |
 | `POLYGONS` | `polygons/1` | `FeatureCollection` | `polygons-1.schema.json` |
 | `VOXEL_SUMMARY` | `voxel-summary/3` | `VoxelSummary` | `voxel-summary-3.schema.json` |

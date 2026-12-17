@@ -985,9 +985,7 @@ impl CellsSpec {
 impl FieldSpec {
     fn validate(&self) -> Result<(), ContractError> {
         let id = &self.id;
-        let valid_id = id.starts_with(|c: char| c.is_ascii_alphabetic())
-            && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-        if !valid_id {
+        if !crate::valid_id(id) {
             return Err(invalid(format!(
                 "field id '{id}' must match ^[A-Za-z][A-Za-z0-9_]*$"
             )));

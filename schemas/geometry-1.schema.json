@@ -1,0 +1,176 @@
+{
+  "$defs": {
+    "Frame": {
+      "additionalProperties": false,
+      "description": "The frame of the store's coordinates.",
+      "properties": {
+        "length": {
+          "const": "um",
+          "description": "Length unit of every coordinate and length of the store, exactly `um`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "length"
+      ],
+      "type": "object"
+    },
+    "GeometryFile": {
+      "additionalProperties": false,
+      "description": "A file a source was imported from.",
+      "properties": {
+        "bytes": {
+          "description": "Size of the file in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "Path of the file, relative to the source's path (the file name for a source that is a\nfile).",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "SHA-256 of the file's bytes, lowercase hex.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "bytes",
+        "sha256"
+      ],
+      "type": "object"
+    },
+    "GeometryProvenance": {
+      "additionalProperties": false,
+      "description": "The build of voxstrata that wrote the store.",
+      "properties": {
+        "commit": {
+          "description": "Git commit of the build, empty if unknown.",
+          "type": "string"
+        },
+        "voxstrata": {
+          "description": "Version of voxstrata.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "voxstrata",
+        "commit"
+      ],
+      "type": "object"
+    },
+    "GeometrySource": {
+      "additionalProperties": false,
+      "description": "A source as it was imported: what was read and how it was placed in the frame.",
+      "properties": {
+        "columns": {
+          "description": "The column set of a vessels source the lumen radius, the volumes and the conductances\nwere taken from (`scaled` or `generator`); absent for other kinds.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "files": {
+          "description": "The files read, in the order they were read; none for a shape or lobules.",
+          "items": {
+            "$ref": "#/$defs/GeometryFile"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "Id of the source in the model.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Kind of the source (`vessels`, `ply`, `shape`, ...).",
+          "type": "string"
+        },
+        "length_unit": {
+          "description": "Length unit the source was given in, converted to um on import.",
+          "type": "string"
+        },
+        "transform": {
+          "description": "The transform into the model frame, a 4x4 affine matrix acting on column vectors, row\nmajor, applied after the unit conversion; absent for none.",
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "type": "array"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "files",
+        "length_unit"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`geometry/1`: the root attribute `voxstrata` of a geometry store, the Zarr v3 group the\nimporter writes from the sources of a `model/1`. Every length of the store is in um, in the\nframe of the model.",
+  "properties": {
+    "bounds_um": {
+      "description": "Lower and upper corners in um of the box holding every source (z 0 in 2D).",
+      "items": {
+        "items": {
+          "format": "double",
+          "type": "number"
+        },
+        "maxItems": 3,
+        "minItems": 3,
+        "type": "array"
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "dimension": {
+      "description": "Spatial dimension of the model the store was imported for (2 or 3).",
+      "format": "uint8",
+      "maximum": 3,
+      "minimum": 2,
+      "type": "integer"
+    },
+    "format": {
+      "const": "geometry/1",
+      "description": "Format of the store, exactly `geometry/1`.",
+      "type": "string"
+    },
+    "frame": {
+      "$ref": "#/$defs/Frame"
+    },
+    "provenance": {
+      "$ref": "#/$defs/GeometryProvenance"
+    },
+    "sources": {
+      "description": "The sources, in the order of the model.",
+      "items": {
+        "$ref": "#/$defs/GeometrySource"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "format",
+    "dimension",
+    "frame",
+    "bounds_um",
+    "sources",
+    "provenance"
+  ],
+  "title": "GeometryAttrs",
+  "type": "object"
+}
