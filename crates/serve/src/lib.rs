@@ -22,9 +22,9 @@
 //! It binds to `127.0.0.1:8787` by default. Every request needs a token: the one of the file of
 //! `--token`, or one the server makes at its start and prints in the viewer's URL; only a server
 //! on a loopback address may go without (`--no-token`, [`ServeArgs::config`]). Whatever the
-//! token, pages of other sites are kept out (`access`). The server's own records live in `<dir>/.voxstrata-serve`, which is
-//! never listed as a store. The simulator's run path never sees the async runtime: only this
-//! crate uses it.
+//! token, pages of other sites are kept out (`access`). The server's own records live in
+//! `<dir>/.voxstrata-serve`, which is never listed as a store. The simulator's run path never
+//! sees the async runtime: only this crate uses it.
 
 mod access;
 mod events;

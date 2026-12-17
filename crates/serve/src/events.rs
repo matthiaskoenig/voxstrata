@@ -12,9 +12,10 @@
 //! added and removed as the directories and stores come and go ([`Watches`]); a watch that
 //! cannot be added (the limit reached) is warned of once, and that directory is left to the
 //! listing every few seconds. A change of any `zarr.json` under a store's `result.zarr` reads
-//! that store again, and an event goes out only where its entry differs from the last one. A change anywhere else outside the stores' files (a new
-//! directory, a directory removed or moved) lists the whole directory again, since the new
-//! directory may hold stores that were made before its watch began. A file that cannot be read
+//! that store again, and an event goes out only where its entry differs from the last one. A
+//! change anywhere else outside the stores' files (a new directory, a directory removed or moved)
+//! lists the whole directory again, since the new directory may hold stores that were made
+//! before its watch began. A file that cannot be read
 //! or parsed leaves the entry as it was: the writer replaces metadata by rename, so this is a
 //! file seen half-written by another writer, not a store gone. A store is gone only where its
 //! `result.zarr` directory is. Where `notify` cannot be started, or on request ([`Watch::Poll`]),
