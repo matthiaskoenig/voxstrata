@@ -10,8 +10,12 @@ const VIEWER = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCANNED = ['src', 'voxel', 'test', 'e2e', 'scripts', 'bench']
 const EXTENSIONS = ['.ts', '.vue', '.mjs']
 
-/** Until the end-to-end tests of the live pages are made over the packages alone (Task 17). */
-const ALLOWED = new Set(['e2e/global-setup.ts', 'e2e/live-site.ts'])
+/**
+ * Until the end-to-end tests of the live pages are made over the packages alone (Task 17), and the
+ * one test of `voxstrata serve` itself (e2e/serve.spec.ts `the_real_server_streams_a_run`, which
+ * takes the binary and a study of the checkout) is left to the canary (Task 21).
+ */
+const ALLOWED = new Set(['e2e/global-setup.ts', 'e2e/live-site.ts', 'e2e/serve.spec.ts'])
 
 function* sources(dir: string): Generator<string> {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

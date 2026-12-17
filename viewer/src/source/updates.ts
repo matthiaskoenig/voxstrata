@@ -235,6 +235,54 @@ export interface ServerUpdatesOptions {
   runWaitMs?: number
 }
 
+/**
+ * Reads an event stream of the server to its end: each frame's `data:` lines, joined, as a
+ * message to `onMessage` (a frame that is no JSON is skipped), until it returns true, when the
+ * stream is cancelled. `beforeRead` is called before each read (an idle timer). CRLF and CR end a
+ * line too. True if a frame with data came.
+ */
+export async function readEvents(
+  body: ReadableStream<Uint8Array>,
+  handlers: {
+    onMessage: (message: ServeMessage) => Promise<boolean> | boolean
+    beforeRead?: () => void
+  },
+): Promise<boolean> {
+  const reader = body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let got = false
+  for (;;) {
+    handlers.beforeRead?.()
+    const { done, value } = await reader.read()
+    if (done) return got
+    buffer += decoder.decode(value, { stream: true })
+    // a CR at the end may be the first half of a CRLF
+    buffer = buffer.replace(/\r\n/g, '\n').replace(/\r(?!$)/g, '\n')
+    for (let end = buffer.indexOf('\n\n'); end >= 0; end = buffer.indexOf('\n\n')) {
+      const frame = buffer.slice(0, end)
+      buffer = buffer.slice(end + 2)
+      const data = frame
+        .split('\n')
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).replace(/^ /, ''))
+        .join('\n')
+      if (!data) continue
+      got = true
+      let message: ServeMessage
+      try {
+        message = JSON.parse(data) as ServeMessage
+      } catch {
+        continue
+      }
+      if (await handlers.onMessage(message)) {
+        void reader.cancel().catch(() => undefined)
+        return got
+      }
+    }
+  }
+}
+
 /** An answer of the server which says the store's files are those of another generation. */
 const GONE = 410
 
@@ -476,43 +524,18 @@ export function serverUpdates(
         throw new Error(`events: ${String(response.status)}`)
       }
       catchUp = true
-      const reader = response.body.getReader()
-      const decoder = new TextDecoder()
-      let buffer = ''
-      let got = false
       if (again) await verify()
-      for (;;) {
-        clearTimeout(idle)
-        idle = setTimeout(abort, idleMs)
-        const { done, value } = await reader.read()
-        if (done) return got
-        buffer += decoder.decode(value, { stream: true })
-        // CRLF and CR end a line too; a CR at the end may be the first half of a CRLF
-        buffer = buffer.replace(/\r\n/g, '\n').replace(/\r(?!$)/g, '\n')
-        for (let end = buffer.indexOf('\n\n'); end >= 0; end = buffer.indexOf('\n\n')) {
-          const frame = buffer.slice(0, end)
-          buffer = buffer.slice(end + 2)
-          const data = frame
-            .split('\n')
-            .filter((line) => line.startsWith('data:'))
-            .map((line) => line.slice(5).replace(/^ /, ''))
-            .join('\n')
-          if (!data) continue
-          got = true
-          let message: ServeMessage
-          try {
-            message = JSON.parse(data) as ServeMessage
-          } catch {
-            continue
-          }
+      return await readEvents(response.body, {
+        beforeRead: () => {
+          clearTimeout(idle)
+          idle = setTimeout(abort, idleMs)
+        },
+        onMessage: async (message) => {
           clearTimeout(idle)
           await onMessage(message)
-          if (channel.isClosed()) {
-            void reader.cancel().catch(() => undefined)
-            return got
-          }
-        }
-      }
+          return channel.isClosed()
+        },
+      })
     } finally {
       clearTimeout(idle)
       stop.signal.removeEventListener('abort', abort)

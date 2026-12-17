@@ -1412,6 +1412,7 @@ const status = computed<ViewerStatus>(() => {
       list.some((p) => p.scanning) ||
       behind ||
       (meshShell?.slideBusy.value ?? false),
+    written: written.value,
   }
 })
 watch(

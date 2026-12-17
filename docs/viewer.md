@@ -192,6 +192,50 @@ the scalar, time in seconds and overlay. For example, append
 to the viewer page for a study with those images. Use `vectors=velocity` for the
 fluid instead. Local folder access stays in that browser session.
 
+## A server's stores and runs
+
+`voxstrata serve <dir>` ([Serving results](serve.md)) prints the viewer's address that opens it,
+`?store=http://127.0.0.1:8787/#token=...`. The page lists the server's stores and its runs. Each
+store shows its kind (finite elements or voxels), the output times written so far of all its
+times, and its state: `running`, `done`, `failed`, or `stopped` where the run that wrote it was
+stopped. The name of a store opens it in the viewer, which draws each output time soon after the
+server announces it. The browser's Back button returns to the list. The list follows the server's
+events, so a new store, a store that grows and a run that changes its state show without a
+reload. Where the connection drops, the page connects again and reads the lists anew.
+
+The token in the address is kept for the browser tab and leaves the address bar. Without it, or
+with a token the server refuses, the page asks for the token once, naming the server.
+
+Where the server starts runs (`--max-runs` above 0), **New run** opens a dialog of the request:
+
+- **Study**: the study file, relative to the directory the server serves.
+- **Output**: the run's output directory, relative to the same directory. It must not exist yet.
+- **Engine**: the study's own, the finite elements (`fem`) or the voxel engine (`voxel`).
+- **Voxel edge, µm**: with the voxel engine only, the edge of a voxel (`--voxel-um`), which maps a
+  study of the finite elements onto voxels. Empty, the study's.
+- **Threads**: the threads of the run (`--threads`). Empty, the server's environment decides.
+
+Enter starts the run and Escape closes the dialog. What the server refuses shows under the form:
+a path outside the directory or an output that exists (400), a run beyond `--max-runs` (409), or
+a token or an origin it does not accept. A run going has a **Stop** button. A stopped run leaves
+its store with the output times it wrote, and the viewer opened on that store says the run was
+stopped. A run that outlived a restart of the server is listed `running`, and **Stop** stops it.
+
+For the tests, `viewer/scripts/replay-serve.ts` serves golden stores as runs that are going,
+without the Rust binary, with the same routes, events and access rules:
+
+```bash
+cd viewer
+node --experimental-strip-types scripts/replay-serve.ts \
+  --store node_modules/@voxstrata/contract/golden/fem-2d-lobule \
+  --step-ms 1000 --runs --cors http://127.0.0.1:5173
+```
+
+It prints `listening on <addr>` and the viewer's address, as `voxstrata serve` does. Each store
+starts with no output time written and gains one every `--step-ms`. With `--runs`, a run of the
+study of a golden store (`fem-2d-lobule.study.json`, or the store's name) replays that store into
+its output directory. `--token <t>` sets the token and `--no-token` serves without one.
+
 ## Voxel results
 
 The viewer's pages open a `result/5` store by `?result=` (or **Open folder**) in the same shell as a
@@ -1074,6 +1118,9 @@ The viewer's pages (`viewer/app/`, `viewer/app3d/`, `viewer/vessels/` and `viewe
   store written before the rename is refused with `written by slidesim: rerun it with voxstrata`. <!-- voxstrata-rename: keep -->
   Without a store, the viewer's form opens one by its URL or, in Chrome and Edge, from a local
   folder (**Open folder**).
+- `?store=<url>`: the root of a server, `voxstrata serve`, whose stores and runs are listed (see [A
+  server's stores and runs](#a-servers-stores-and-runs)), or the address of one of its stores, as
+  `?result=` takes it. `?result=` takes precedence.
 - `?budget=512`: the GPU's atlas of a voxel store's bricks, in MiB (256 without it); a value
   which is no number above 0 is said in a note and the default used. Another budget makes the
   atlas again at the view shown. A result on a mesh ignores it.

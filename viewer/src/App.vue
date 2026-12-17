@@ -7,7 +7,9 @@
   and `?vcolour=`). It opens the store at `result` by what it is
   (openResult) and shows a result/4 store or a result/5 store of the voxel engine (its atlas on the
   GPU of `budget` MiB), a 3D one on its slice or in 3D; without one, or when it cannot be opened,
-  it asks for a store's URL or its local folder. With `live="<url>"` it runs the
+  it asks for a store's URL or its local folder. With `store="<server root>"` (`?store=`) it lists
+  the stores and runs of `voxstrata serve` there (ServerStores.vue), whose links open a store; the
+  address of one store there opens that store. With `live="<url>"` it runs the
   demo of the bundle at that URL (the HCC voxel study with `scene="hcc"`, or a lobule in 2D or a 3D slab with
   `scene="slab3d"` or `"slab3d150"`) and shows its frames as they are computed (LiveViewer.vue,
   the live pages docs/demo/hcc and docs/demo/lobule). The variables shown, the pinned points, the slice, the time, the
@@ -33,6 +35,7 @@ import { openCurrent } from './source/updates'
 import type { ResultSource, StoreLocation } from './source/types'
 import LiveViewer from './ui/LiveViewer.vue'
 import ResultViewer from './ui/ResultViewer.vue'
+import ServerStores from './ui/ServerStores.vue'
 import ViewerMark from './ui/ViewerMark.vue'
 import { createSession, SESSION } from './ui/session'
 import type { ViewerStatus } from './ui/types'
@@ -40,6 +43,11 @@ import type { ViewerStatus } from './ui/types'
 const props = defineProps<{
   /** The URL of a store (`result.zarr`), relative to the page. */
   result?: string
+  /**
+   * The root of a server, `voxstrata serve` (`http://127.0.0.1:8787/`): its stores and runs are
+   * listed; the URL of one of its stores opens that store, as `result` does.
+   */
+  store?: string
   /** The URL of the slide pyramid (OME-Zarr) under a result of a slide scene. */
   slide?: string
   /** The GPU atlas's budget of a voxel store's panels, MiB (`512`); else 256. */
@@ -286,11 +294,27 @@ const keep = Object.fromEntries(
   ]),
 )
 
-const url = ref(props.result ?? '')
+/** Whether `href` is the address of a store (its `result.zarr`), not of a server's root. */
+function isStore(href: string): boolean {
+  try {
+    return /\/result\.zarr\/?$/.test(new URL(href, location.href).pathname)
+  } catch {
+    return false
+  }
+}
+/** The server whose stores and runs are listed, where no store is asked for. */
+const server = computed(() =>
+  props.store && !props.result && !isStore(props.store) ? props.store : undefined,
+)
+/** One more on every listing of the server, also after a token is typed: what it is keyed by. */
+const serverKey = ref(0)
+/** The store asked for: `result`, else a store's address given as `store`. */
+const asked = props.result ?? (props.store && isStore(props.store) ? props.store : undefined)
+const url = ref(asked ?? '')
 /** The local folder opened from the form, which has no URL: open instead of `url` while set. */
 const folder = shallowRef<FileSystemDirectoryHandle>()
 /** The text of the form's URL field. */
-const typed = ref(props.result ?? '')
+const typed = ref(asked ?? '')
 /** One more on every opening, also of the same URL again (a retry): what the viewer is keyed by. */
 const generation = ref(0)
 /** What is of a store's mesh, values or tags: the camera, the iso levels and the outlines. */
@@ -370,7 +394,7 @@ function reopen(next: ResultSource): void {
   }
 }
 
-type Phase = 'empty' | 'opening' | 'ready' | 'error' | 'token'
+type Phase = 'empty' | 'opening' | 'ready' | 'error' | 'token' | 'server'
 const phase = ref<Phase>('empty')
 const source = shallowRef<ResultSource>()
 const error = ref('')
@@ -391,6 +415,7 @@ const status = ref<ViewerStatus>({
   drawnSlice: '',
   drawnScale: '',
   busy: false,
+  written: 0,
 })
 
 watch(
@@ -402,9 +427,16 @@ watch(
     notice.value = ''
     const retry = retrying
     retrying = false
-    status.value = { drawn: '', drawnRange: '', drawnSlice: '', drawnScale: '', busy: false }
+    status.value = {
+      drawn: '',
+      drawnRange: '',
+      drawnSlice: '',
+      drawnScale: '',
+      busy: false,
+      written: 0,
+    }
     if (!next) {
-      phase.value = 'empty'
+      phase.value = server.value ? 'server' : 'empty'
       return
     }
     // the retry with a token keeps its form (the field, its focus, its place) until it is done
@@ -474,14 +506,47 @@ function fail(message: string): void {
   source.value = undefined
 }
 
-/** Opens the store again with the token typed (once). */
+/** Opens the store again with the token typed (once); a server's list, lists it again. */
 function submitToken(): void {
   const token = tokenTyped.value.trim()
   if (!token) return
   setToken(tokenOrigin.value, token)
-  retrying = true
   tokenBusy.value = true
+  if (listing.value) {
+    // the list is read again behind the field, which stays until it answers
+    serverRetry = true
+    serverKey.value++
+    return
+  }
+  retrying = true
   generation.value++
+}
+
+/** The server's list is shown (no store open), or asks for its token. */
+const listing = computed(
+  () => server.value !== undefined && !url.value && !folder.value && phase.value !== 'opening',
+)
+/** Whether the listing now is the retry with the token typed. */
+let serverRetry = false
+/** The server wants a token for its list: asked once, its refusal said after a retry. */
+function onServerToken(origin: string): void {
+  tokenOrigin.value = origin
+  tokenRefused.value = serverRetry || tokenFor(origin) !== undefined
+  if (!serverRetry) tokenTyped.value = ''
+  serverRetry = false
+  tokenBusy.value = false
+  phase.value = 'token'
+  void nextTick(() => {
+    tokenField.value?.focus()
+    tokenField.value?.select()
+  })
+}
+/** The server's list answered: it shows. */
+function onServerReady(): void {
+  serverRetry = false
+  tokenBusy.value = false
+  tokenRefused.value = false
+  phase.value = 'server'
 }
 
 /** Leaves the token's field: the open stays undone, and says why. */
@@ -491,7 +556,9 @@ function cancelToken(): void {
   tokenBusy.value = false
   source.value = undefined
   error.value = ''
-  notice.value = `Not opened: the server at ${tokenOrigin.value} wants a token.`
+  notice.value = listing.value
+    ? `Not listed: the server at ${tokenOrigin.value} wants a token.`
+    : `Not opened: the server at ${tokenOrigin.value} wants a token.`
   phase.value = 'empty'
 }
 
@@ -543,6 +610,7 @@ const state = computed(() => (isLive ? 'live' : phase.value))
     :data-drawn-scale="status.drawnScale"
     :data-drawn-slice="status.drawnSlice"
     :data-busy="busy"
+    :data-written="status.written"
   >
     <LiveViewer
       v-if="isLive"
@@ -611,19 +679,23 @@ const state = computed(() => (isLive ? 'live' : phase.value))
       @error="fail"
       @reopen="reopen"
     />
-    <div v-else class="empty">
+    <div v-else class="empty" :class="{ server: listing && phase !== 'empty' }">
       <div class="brand">
         <ViewerMark />
         <h1>voxstrata viewer</h1>
       </div>
       <p v-if="phase === 'opening'" class="soft">Opening {{ folder?.name ?? url }}…</p>
+      <p v-else-if="phase === 'token' && listing" class="soft">
+        voxstrata serve at {{ tokenOrigin }} wants a token to list its stores. It printed the token
+        when it started, after #token= in the viewer link.
+      </p>
       <p v-else-if="phase === 'token'" class="soft">
         voxstrata serve at {{ tokenOrigin }} wants a token to open {{ url }}. It printed the token
         when it started, after #token= in the viewer link.
       </p>
       <p v-else-if="phase === 'error'" class="message" role="alert">{{ error }}</p>
       <p v-else-if="notice" class="soft">{{ notice }}</p>
-      <p v-else class="soft">
+      <p v-else-if="phase !== 'server'" class="soft">
         Open a result of voxstrata run: the URL of its result.zarr{{
           pickFolder ? ', or its folder' : ''
         }}.
@@ -656,7 +728,19 @@ const state = computed(() => (isLive ? 'live' : phase.value))
           The server at {{ tokenOrigin }} refused that token.
         </p>
       </form>
-      <form v-if="phase !== 'opening' && phase !== 'token'" class="open" @submit.prevent="submit">
+      <ServerStores
+        v-if="listing && server && phase !== 'empty'"
+        v-show="phase === 'server'"
+        :key="serverKey"
+        :base="server"
+        @token="onServerToken"
+        @ready="onServerReady"
+      />
+      <form
+        v-if="phase !== 'opening' && phase !== 'token' && phase !== 'server'"
+        class="open"
+        @submit.prevent="submit"
+      >
         <input
           v-model="typed"
           class="input"
@@ -720,6 +804,11 @@ const state = computed(() => (isLive ? 'live' : phase.value))
 
 .soft {
   color: var(--_fg-soft);
+}
+
+/* a server's list: wider than the form of one store */
+.empty.server {
+  max-width: 880px;
 }
 
 .message {
