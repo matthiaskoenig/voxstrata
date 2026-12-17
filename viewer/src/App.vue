@@ -341,9 +341,16 @@ function forgetOwn(): void {
  */
 const viewerKey = computed(() =>
   source.value?.kind === 'voxel'
-    ? `${String(generation.value)}/${props.budget ?? ''}`
-    : String(generation.value),
+    ? `${String(generation.value)}.${String(reopened.value)}/${props.budget ?? ''}`
+    : `${String(generation.value)}.${String(reopened.value)}`,
 )
+/** How often the server made the store again and it was opened anew (a new viewer each time). */
+const reopened = ref(0)
+/** The server made the store again under a new generation: show the one opened on its href. */
+function reopen(next: ResultSource): void {
+  source.value = next
+  reopened.value++
+}
 
 type Phase = 'empty' | 'opening' | 'ready' | 'error'
 const phase = ref<Phase>('empty')
@@ -517,6 +524,7 @@ const state = computed(() => (isLive ? 'live' : phase.value))
       v-on="keep"
       @status="(s) => (status = s)"
       @error="fail"
+      @reopen="reopen"
     />
     <div v-else class="empty">
       <div class="brand">

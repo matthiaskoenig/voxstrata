@@ -37,7 +37,10 @@
 -->
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, toRef, watch } from 'vue'
+import type { RequestFetch } from '../source/index-fetch'
+import { openResult } from '../source/open'
 import type { ResultSource, RunRecord, Totals } from '../source/types'
+import { updatesFor, type Updates } from '../source/updates'
 import { formatSlice, onPlane, sliceFromUrl, AXIS_NAMES, type SlicePlane } from '../slice/plane'
 import { corners, fitOrbit, formatOrbit, parseOrbit, type Orbit } from '../gpu3d/orbit'
 import type { Mode3d } from '../gpu3d/renderer3d'
@@ -208,6 +211,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   status: [status: ViewerStatus]
   error: [message: string]
+  /** The store was made again under a new generation: the source to show from now on. */
+  reopen: [source: ResultSource]
   /** The user changed the variables shown: as the URL holds them. */
   vars: [vars: string]
   /** The user changed the pinned points: as the URL holds them. */
@@ -1237,10 +1242,9 @@ if (props.autoplay === '1' && !matchMedia('(prefers-reduced-motion: reduce)').ma
 const voxelComplete = ref(voxelSource?.complete() ?? false)
 /** The run ended: every output time is written, and no refresh finds more. */
 const complete = computed(() => (meshMeta.value ? meshMeta.value.complete : voxelComplete.value))
-// a store which is still written: refresh on request, and every few seconds until complete
+// a store which is still written: refresh on request, and as its updates tell
 const REFRESH_MS = 5000
 let refreshing: Promise<void> | undefined
-let polling: ReturnType<typeof setTimeout> | undefined
 let alive = true
 const offChange = source.on('change', () => {
   const was = written.value
@@ -1255,7 +1259,7 @@ const offChange = source.on('change', () => {
   }
 })
 
-/** One refresh at a time: the button and the polling share it. */
+/** One refresh at a time: the button and the updates share it. Rejects with what went wrong. */
 function refresh(): Promise<void> {
   refreshing ??= source
     .refresh()
@@ -1265,6 +1269,7 @@ function refresh(): Promise<void> {
       },
       (e: unknown) => {
         refreshError.value = errorSentence(e)
+        throw e
       },
     )
     .finally(() => {
@@ -1273,18 +1278,43 @@ function refresh(): Promise<void> {
   return refreshing
 }
 
-function poll(): void {
-  // a live source grows by itself
-  if (!alive || complete.value || source.kind === 'live') return
-  polling = setTimeout(() => {
-    void refresh().then(poll)
-  }, REFRESH_MS)
+/** The button's refresh: an error shows in `refreshError`. */
+function refreshClicked(): void {
+  refresh().catch(() => undefined)
 }
-poll()
+
+// the updates of a store which is still written: a server pushes them, any other host is polled
+// (a run in the browser has none); the run ending short is told in the status
+/** The fetch of the updates and of a store opened again (the token wraps it, Task 10). */
+const plainFetch: RequestFetch = (request) => fetch(request)
+const runEnd = ref<'' | 'failed' | 'stopped'>('')
+let updates: Updates | undefined
+let offUpdates: (() => void) | undefined
+if (!complete.value && source.kind !== 'live') {
+  void updatesFor(source, plainFetch, {
+    refresh,
+    pollMs: REFRESH_MS,
+    reopen: async (href) => {
+      const next = await openResult(href, { fetch: plainFetch })
+      emit('reopen', next)
+      return next
+    },
+  }).then((made) => {
+    if (!alive) {
+      made.close()
+      return
+    }
+    updates = made
+    offUpdates = made.subscribe((u) => {
+      if (u.state === 'failed' || u.state === 'stopped') runEnd.value = u.state
+    })
+  })
+}
 
 onBeforeUnmount(() => {
   alive = false
-  clearTimeout(polling)
+  offUpdates?.()
+  updates?.close()
   stageObserver?.disconnect()
   for (const p of panels.value) p.dispose()
   offChange()
@@ -1620,11 +1650,13 @@ const T = source.times.length
 /** After the count of the times: of how many, written to a store or computed in the browser. */
 const made = source.kind === 'live' ? 'computed' : 'written'
 const progressText = computed(() =>
-  complete.value
-    ? written.value === 1
-      ? ' time'
-      : ' times'
-    : ` of ${String(T)} ${T === 1 ? 'time' : 'times'} ${made}`,
+  runEnd.value
+    ? ` of ${String(T)} ${T === 1 ? 'time' : 'times'} ${made}, the run ${runEnd.value === 'failed' ? 'failed' : 'was stopped'}`
+    : complete.value
+      ? written.value === 1
+        ? ' time'
+        : ' times'
+      : ` of ${String(T)} ${T === 1 ? 'time' : 'times'} ${made}`,
 )
 /** The time of the frames shown (the first panel's: they show the same). */
 const timeShown = computed(() =>
@@ -1987,7 +2019,7 @@ const tagLegend = computed(() => {
           class="button small"
           aria-label="Refresh"
           title="Look for new output times"
-          @click="refresh"
+          @click="refreshClicked"
         >
           Refresh
         </button>
