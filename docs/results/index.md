@@ -46,6 +46,11 @@ are not part of CI.
   build on 1, 7 and 19 lobules in Node and the demo in Chromium: the cells about 3 times faster
   with 4 kernel workers, bitwise as one thread; the run 1.25 to 1.4 times, near the bound of the
   serial transport.
+- **[The optimizations of the browser build](2026-12-17-wasm-optimizations.md)**: the five
+  optimizations of issue #6 checked against the build (compiler options, SIMD of the C libraries,
+  the kernel pool, one crossing per output) and the two open ones measured on 7 lobules: SIMD for
+  the Rust code and a `wasm-opt` pass change the run time by nothing beyond the noise, so neither
+  is adopted; a parallel transport is the gain left.
 - **[The meshes of 3D lobules](2026-11-lobule-3d-meshing.md)**: `slidesim mesh` of one lobule
   and of seven at the heights of the 3D examples, without the 12-segment floor of the wall size
   in 3D (the user's decision) and with a final optimisation pass of Mmg: at `wall_um` 20 and
