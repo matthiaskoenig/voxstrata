@@ -71,6 +71,7 @@ fn imported(dir: &Path) -> Geometry {
         provenance: GeometryProvenance {
             voxstrata: "test".into(),
             commit: String::new(),
+            dirty: None,
         },
     };
     import(&source, &VesselSet::locate(dir).unwrap(), &mut g).unwrap();

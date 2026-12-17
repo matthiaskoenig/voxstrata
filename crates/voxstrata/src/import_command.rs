@@ -32,13 +32,15 @@ pub(crate) fn default_out(model: &Path) -> PathBuf {
     model.with_file_name(format!("{stem}.geometry.zarr"))
 }
 
-/// The build of voxstrata that imports: its version and the git commit it was built from (empty
-/// outside a git checkout). The same for every run of one binary.
+/// The build of voxstrata that imports: its version, the git commit it was built from (empty
+/// outside a git checkout) and whether the tree had changes beyond it (unknown outside one). The
+/// same for every run of one binary.
 fn provenance() -> GeometryProvenance {
     let engine = voxel_core::engine_record(false);
     GeometryProvenance {
         voxstrata: engine.version,
         commit: engine.commit.unwrap_or_default(),
+        dirty: engine.dirty,
     }
 }
 
@@ -82,7 +84,7 @@ fn block(geometry: &Geometry, source: &Source, took: Duration) -> String {
         let _ = writeln!(text, "  files: {}", record.files.len());
         let _ = writeln!(text, "  length unit: {}", record.length_unit);
         if let Some(columns) = &record.columns {
-            let _ = writeln!(text, "  columns: {columns}");
+            let _ = writeln!(text, "  columns: {}", columns.name());
         }
     }
     for (name, g) in geometry.graphs.iter().filter(|(_, g)| &g.source == id) {

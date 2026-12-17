@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::ContractError;
-use crate::model::Quantity;
+use crate::model::{Columns, Quantity};
 
 pub const GEOMETRY_VERSION: &str = "geometry/1";
 
@@ -20,7 +20,7 @@ pub struct GeometryAttrs {
     /// Spatial dimension of the model the store was imported for (2 or 3).
     #[schemars(range(min = 2, max = 3))]
     pub dimension: u8,
-    pub frame: Frame,
+    pub frame: GeometryFrame,
     /// Lower and upper corners in um of the box holding every source (z 0 in 2D).
     pub bounds_um: [[f64; 3]; 2],
     /// The sources, in the order of the model.
@@ -32,7 +32,7 @@ pub struct GeometryAttrs {
     pub provenance: GeometryProvenance,
 }
 
-/// The parameters of one source of the store, with their units as the source gave them.
+/// The parameters of one source of the store, each in its reference unit.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GeometryParams {
@@ -45,7 +45,7 @@ pub struct GeometryParams {
 /// The frame of the store's coordinates.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Frame {
+pub struct GeometryFrame {
     /// Length unit of every coordinate and length of the store, exactly `um`.
     #[schemars(extend("const" = "um"))]
     pub length: String,
@@ -68,9 +68,9 @@ pub struct GeometrySource {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transform: Option<[[f64; 4]; 4]>,
     /// The column set of a vessels source the lumen radius, the volumes and the conductances
-    /// were taken from (`scaled` or `generator`); absent for other kinds.
+    /// were taken from; absent for other kinds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub columns: Option<String>,
+    pub columns: Option<Columns>,
 }
 
 /// A file a source was imported from.
@@ -94,6 +94,10 @@ pub struct GeometryProvenance {
     pub voxstrata: String,
     /// Git commit of the build, empty if unknown.
     pub commit: String,
+    /// Whether the working tree of the build had changes beyond the commit; absent where
+    /// unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dirty: Option<bool>,
 }
 
 impl GeometryAttrs {

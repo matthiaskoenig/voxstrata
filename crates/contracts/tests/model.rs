@@ -374,10 +374,19 @@ fn geometry_attrs_check_their_format() {
       "sources": [{"id": "trees", "kind": "vessels", "length_unit": "mm",
                    "files": [{"path": "graphs/A.arrow", "bytes": 10, "sha256": "ab"}],
                    "columns": "scaled"}],
-      "provenance": {"voxstrata": "0.1.0", "commit": "abc"}
+      "provenance": {"voxstrata": "0.1.0", "commit": "abc", "dirty": false}
     });
     let read = GeometryAttrs::from_value(attrs.clone()).unwrap();
     assert_eq!(serde_json::to_value(&read).unwrap(), attrs);
+    assert_eq!(read.provenance.dirty, Some(false));
+    assert_eq!(
+        read.sources[0].columns,
+        Some(contracts::model::Columns::Scaled)
+    );
+    let mut other = attrs.clone();
+    other["sources"][0]["columns"] = json!("mixed");
+    let e = GeometryAttrs::from_value(other).unwrap_err().to_string();
+    assert!(e.contains("mixed"), "{e}");
     let mut other = attrs.clone();
     other["format"] = json!("geometry/2");
     let e = GeometryAttrs::from_value(other).unwrap_err().to_string();

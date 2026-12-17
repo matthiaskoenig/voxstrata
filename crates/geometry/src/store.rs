@@ -18,7 +18,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use contracts::{Frame, GEOMETRY_VERSION, GeometryAttrs, GeometryParams};
+use contracts::{GEOMETRY_VERSION, GeometryAttrs, GeometryFrame, GeometryParams};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use zarrs::array::codec::{ShardingCodecOptions, SubchunkWriteOrder, ZstdCodec};
@@ -86,7 +86,7 @@ pub fn write(g: &Geometry, dir: &Path) -> Result<(), GeometryError> {
     let attrs = GeometryAttrs {
         format: GEOMETRY_VERSION.to_string(),
         dimension: g.dimension,
-        frame: Frame {
+        frame: GeometryFrame {
             length: "um".to_string(),
         },
         bounds_um: g.bounds_um,

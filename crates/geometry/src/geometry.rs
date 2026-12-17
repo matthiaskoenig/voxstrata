@@ -65,7 +65,8 @@ pub struct PointSet {
 /// value.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Data {
-    /// Unit of the values as the source gave them.
+    /// Unit of the values: the reference unit of their dimension, which the importer converted
+    /// them to.
     pub unit: String,
     /// The values, one per element.
     pub values: Vec<f64>,

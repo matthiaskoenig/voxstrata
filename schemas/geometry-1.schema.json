@@ -1,19 +1,19 @@
 {
   "$defs": {
-    "Frame": {
-      "additionalProperties": false,
-      "description": "The frame of the store's coordinates.",
-      "properties": {
-        "length": {
-          "const": "um",
-          "description": "Length unit of every coordinate and length of the store, exactly `um`.",
+    "Columns": {
+      "description": "The column set of a vessel set the lumen radius, the volumes and the conductances are taken\nfrom, all three together.",
+      "oneOf": [
+        {
+          "const": "scaled",
+          "description": "The columns scaled to the hull and the liver parameters (`radius_scaled_mm`, ...) where a\nfile carries them, the generator's otherwise.",
+          "type": "string"
+        },
+        {
+          "const": "generator",
+          "description": "The generator's columns (`radius_mm`, ...).",
           "type": "string"
         }
-      },
-      "required": [
-        "length"
-      ],
-      "type": "object"
+      ]
     },
     "GeometryFile": {
       "additionalProperties": false,
@@ -41,9 +41,24 @@
       ],
       "type": "object"
     },
+    "GeometryFrame": {
+      "additionalProperties": false,
+      "description": "The frame of the store's coordinates.",
+      "properties": {
+        "length": {
+          "const": "um",
+          "description": "Length unit of every coordinate and length of the store, exactly `um`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "length"
+      ],
+      "type": "object"
+    },
     "GeometryParams": {
       "additionalProperties": false,
-      "description": "The parameters of one source of the store, with their units as the source gave them.",
+      "description": "The parameters of one source of the store, each in its reference unit.",
       "properties": {
         "source": {
           "description": "Id of the source in the model.",
@@ -71,6 +86,13 @@
           "description": "Git commit of the build, empty if unknown.",
           "type": "string"
         },
+        "dirty": {
+          "description": "Whether the working tree of the build had changes beyond the commit; absent where\nunknown.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "voxstrata": {
           "description": "Version of voxstrata.",
           "type": "string"
@@ -87,11 +109,15 @@
       "description": "A source as it was imported: what was read and how it was placed in the frame.",
       "properties": {
         "columns": {
-          "description": "The column set of a vessels source the lumen radius, the volumes and the conductances\nwere taken from (`scaled` or `generator`); absent for other kinds.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Columns"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The column set of a vessels source the lumen radius, the volumes and the conductances\nwere taken from; absent for other kinds."
         },
         "files": {
           "description": "The files read, in the order they were read; none for a shape or lobules.",
@@ -193,7 +219,7 @@
       "type": "string"
     },
     "frame": {
-      "$ref": "#/$defs/Frame"
+      "$ref": "#/$defs/GeometryFrame"
     },
     "params": {
       "additionalProperties": {

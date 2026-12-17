@@ -41,6 +41,7 @@ fn empty() -> Geometry {
         provenance: GeometryProvenance {
             voxstrata: "test".into(),
             commit: String::new(),
+            dirty: None,
         },
     }
 }
@@ -248,7 +249,7 @@ fn cube_quad_10_imports() {
     assert_eq!(record.kind, "vessels");
     assert_eq!(record.length_unit, "mm");
     assert_eq!(record.transform, None);
-    assert_eq!(record.columns.as_deref(), Some("scaled"));
+    assert_eq!(record.columns, Some(Columns::Scaled));
     for file in [
         "A.arrow",
         "B.arrow",
@@ -282,8 +283,8 @@ fn scaled_is_default_and_generator_switches_all_three() {
     assert_ne!(a, b);
     // The record names the column set the radius, the volumes and the conductances were read
     // from, and both sets are there as data under their own names for the transport to take.
-    assert_eq!(s.sources[0].columns.as_deref(), Some("scaled"));
-    assert_eq!(r.sources[0].columns.as_deref(), Some("generator"));
+    assert_eq!(s.sources[0].columns, Some(Columns::Scaled));
+    assert_eq!(r.sources[0].columns, Some(Columns::Generator));
     for g in [&s, &r] {
         let edges = &g.graphs["trees.A"].edge_data;
         for (name, column, factor) in [
@@ -325,7 +326,7 @@ fn rectangle_without_scaled_columns_reads_generator() {
     // Compared as their Debug text, where a NaN (a value the file does not state) equals itself.
     assert_eq!(format!("{:?}", s.graphs), format!("{:?}", r.graphs));
     assert_eq!(format!("{:?}", s.points), format!("{:?}", r.points));
-    assert_eq!(s.sources[0].columns.as_deref(), Some("generator"));
+    assert_eq!(s.sources[0].columns, Some(Columns::Generator));
     assert_eq!(
         s.graphs["trees.A"].radius_um,
         (arrow_column(&dir, "A", "radius_mm").iter())

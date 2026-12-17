@@ -46,6 +46,13 @@ fn import_writes_the_store() {
     assert!(run.stdout.contains("trees: vessels"), "{}", run.stdout);
     assert!(run.stdout.contains("bounds"), "{}", run.stdout);
     assert!(!g.provenance.voxstrata.is_empty());
+    // The commit and whether the tree was dirty, both known in a checkout or neither.
+    assert_eq!(
+        g.provenance.commit.is_empty(),
+        g.provenance.dirty.is_none(),
+        "{:?}",
+        g.provenance
+    );
 }
 
 #[test]

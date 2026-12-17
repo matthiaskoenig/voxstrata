@@ -132,9 +132,9 @@ pub fn import(source: &Source, set: &VesselSet, into: &mut Geometry) -> Result<(
                     "'{}' is read with the {} columns and '{}' with the {}: the trees of a set \
                      are read with one column set",
                     first_path.display(),
-                    columns_name(*first),
+                    first.name(),
                     path.display(),
-                    columns_name(read.columns)
+                    read.columns.name()
                 )));
             }
             Some(_) => {}
@@ -197,7 +197,7 @@ pub fn import(source: &Source, set: &VesselSet, into: &mut Geometry) -> Result<(
         files,
         length_unit: length.clone(),
         transform: frame.transform.map(|t| t.to_matrix()),
-        columns: Some(columns_name(read_with).to_string()),
+        columns: Some(read_with),
     });
     Ok(())
 }
@@ -364,12 +364,4 @@ fn data(
         }
     }
     Ok((node_data, edge_data))
-}
-
-/// The name of a column set, as the record of a source states it.
-fn columns_name(columns: Columns) -> &'static str {
-    match columns {
-        Columns::Scaled => "scaled",
-        Columns::Generator => "generator",
-    }
 }

@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use contracts::model::Quantity;
+use contracts::model::{Columns, Quantity};
 use contracts::{GeometryFile, GeometryProvenance, GeometrySource};
 use geometry::store;
 use geometry::{Data, Geometry, Graph, Params, PointSet};
@@ -68,7 +68,7 @@ fn small_geometry() -> Geometry {
             }],
             length_unit: "mm".into(),
             transform: None,
-            columns: Some("scaled".into()),
+            columns: Some(Columns::Scaled),
         }],
         graphs: BTreeMap::from([("trees.A".into(), graph)]),
         points: BTreeMap::from([("trees.terminals".into(), terminals)]),
@@ -76,6 +76,7 @@ fn small_geometry() -> Geometry {
         provenance: GeometryProvenance {
             voxstrata: "0.2.0".into(),
             commit: "abc".into(),
+            dirty: Some(true),
         },
     }
 }

@@ -973,9 +973,9 @@ The root group has the attribute `voxstrata`:
 | `dimension` | 2 or 3 |
 | `frame.length` | `um`, the only unit of the positions |
 | `bounds_um` | lower and upper corner of everything in the store |
-| `sources` | per source of the model: `id`, `kind`, the `files` read (`path`, `bytes`, `sha256`), `length_unit` (the unit the files were given in), `transform` (the 4 x 4 matrix, absent for none) and `columns` (vessels only) |
+| `sources` | per source of the model: `id`, `kind`, the `files` read (`path`, `bytes`, `sha256`), `length_unit` (the unit the files were given in), `transform` (the 4 x 4 matrix, absent for none) and `columns` (`scaled` or `generator`, the column set the radius was read from; vessels only) |
 | `params` | per source the parameters it carries, each `{value, unit}` in the reference unit, named without unit suffixes |
-| `provenance` | the voxstrata version and git commit of the build that wrote the store |
+| `provenance` | the voxstrata version, the git commit of the build that wrote the store (empty if unknown) and `dirty`, whether its working tree had changes beyond the commit (absent if unknown) |
 
 The arrays:
 

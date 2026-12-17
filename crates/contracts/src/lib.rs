@@ -1,5 +1,5 @@
-//! Versioned JSON input contracts of voxstrata: `scene/1`, `polygons/1`, `study/1` and `model/1`
-//! (with the phase catalog of voxstrata-models), the attributes of the geometry store
+//! Versioned JSON input contracts of voxstrata: `scene/1`, `polygons/1`, `study/1`, `roi/1` and
+//! `model/1` (with the phase catalog of voxstrata-models), the attributes of the geometry store
 //! `geometry/1`, and the output contracts `result/4` and `summary.json` of the finite elements
 //! and `result/5` and `voxel-summary/3` of the voxel engine. A scene of `format: "voxels"` and a
 //! study with `voxel` options are run by the voxel engine ([`runs_on_voxels`]), every other study
@@ -32,8 +32,8 @@ mod voxel_summary;
 
 pub use error::ContractError;
 pub use geometry::{
-    Frame, GEOMETRY_VERSION, GeometryAttrs, GeometryFile, GeometryParams, GeometryProvenance,
-    GeometrySource, schema_geometry,
+    GEOMETRY_VERSION, GeometryAttrs, GeometryFile, GeometryFrame, GeometryParams,
+    GeometryProvenance, GeometrySource, schema_geometry,
 };
 pub use lobule_voxels::{
     LobuleMapping, SetupDifference, check_lobule_perfusion, check_voxel_lobules, isotropic_study,

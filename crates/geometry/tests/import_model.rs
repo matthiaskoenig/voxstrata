@@ -19,6 +19,7 @@ fn provenance() -> GeometryProvenance {
     GeometryProvenance {
         voxstrata: "test".into(),
         commit: String::new(),
+        dirty: None,
     }
 }
 

@@ -201,6 +201,16 @@ pub enum Columns {
     Generator,
 }
 
+impl Columns {
+    /// The set's name, as `columns` writes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Columns::Scaled => "scaled",
+            Columns::Generator => "generator",
+        }
+    }
+}
+
 /// The transform of a source into the model frame, applied after the conversion to um.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged, deny_unknown_fields)]
