@@ -4,6 +4,8 @@
 pub mod arrow;
 mod error;
 mod geometry;
+pub mod import;
+pub mod provenance;
 #[cfg(feature = "store")]
 pub mod store;
 mod transform;

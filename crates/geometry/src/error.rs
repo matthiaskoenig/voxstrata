@@ -22,6 +22,24 @@ pub enum GeometryError {
         /// What failed.
         message: String,
     },
+    /// A file whose bytes are not the ones its build record states: the file was changed or
+    /// replaced after the build.
+    #[error(
+        "'{file}' does not match its build record: recorded {recorded_bytes} bytes, sha256 \
+         {recorded_sha256}; found {found_bytes} bytes, sha256 {found_sha256}"
+    )]
+    Mismatch {
+        /// The file, as its path in the set.
+        file: String,
+        /// The size the record states.
+        recorded_bytes: u64,
+        /// The hash the record states.
+        recorded_sha256: String,
+        /// The size of the file.
+        found_bytes: u64,
+        /// The hash of the file.
+        found_sha256: String,
+    },
     /// An Arrow file the importer reads could not be read; the message names the file and the
     /// column.
     #[error(transparent)]

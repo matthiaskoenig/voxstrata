@@ -17,6 +17,11 @@ thiserror = "2"
 # which pull in the compute kernels, CSV, JSON, Parquet and the Flight transport. Not gated by
 # `store`: the importers need it without the store.
 arrow = { version = "60.2.0", default-features = false, features = ["ipc"] }
+# The build record of a vessel set (`build_info.toml`) is TOML, read as a table (no derive: the
+# record is the generator's and its unknown tables are ignored).
+toml = { version = "1.2", default-features = false, features = ["parse", "serde"] }
+# The hashes of the files a vessel set records, checked before the files are read.
+sha2 = "0.10"
 # The geometry store: Zarr v3 on the file system, zstd inside shards of chunks, the shard index
 # with its crc32c checksum (the codec chain of the result store of `voxel`). With the feature
 # `store` only, so the in-memory types build without it.

@@ -1,0 +1,245 @@
+# Written by VascularTrees: settings, inputs and code version of this build
+
+[environment.manifest]
+bytes = 134795
+path = "Manifest.toml"
+sha256 = "775dff2e41d3152d65950a9c81ae29e17a3ff3882daa3ab0b4e2f8fa24d48956"
+
+[environment.project]
+bytes = 1891
+path = "Project.toml"
+sha256 = "572334bbeb79498c5d03168438c1ba2afc9789ed59106eb86afb204767117a7d"
+[git]
+available = true
+branch = "mysh"
+changed_files = ["M src/trees_processing/trees_processing.jl"]
+commit = "fcfff25320ef8efbb830340aeb0052ee62464944"
+dirty = true
+
+[[inputs.mesh]]
+bytes = 1151
+path = "src/common/structures/volumes/cube_1.5L.ply"
+sha256 = "21b79b1ee431eb788968aba4580f3d3f988d1463aa60a6365c7909fba211be85"
+
+[inputs.trees.A.edges]
+bytes = 1808
+path = "results/equal_trees/Cube_quad/Cube_quad_10/julia/A_edges.csv"
+sha256 = "8dfe94160383a365d7aea0580308956be36a08c5b051fbd58f2bed395f82faf0"
+
+[inputs.trees.A.graph]
+bytes = 143
+path = "results/equal_trees/Cube_quad/Cube_quad_10/julia/A.lg"
+sha256 = "782c1e3827aa36423e3c8302a99647f8356e310a237987e952b66eba17f2926e"
+
+[inputs.trees.A.nodes]
+bytes = 1322
+path = "results/equal_trees/Cube_quad/Cube_quad_10/julia/A_nodes.csv"
+sha256 = "ca87db928f464a9edf7c813f390263d6d8d7b536acd7c8b5aa79a7e06e05482d"
+
+[inputs.trees.B.edges]
+bytes = 1846
+path = "results/equal_trees/Cube_quad/Cube_quad_10/julia/B_edges.csv"
+sha256 = "52ae8ed889034e612cee36ddf7ffa53e0becfabfee6141e7e6c458146cab6d24"
+
+[inputs.trees.B.graph]
+bytes = 143
+path = "results/equal_trees/Cube_quad/Cube_quad_10/julia/B.lg"
+sha256 = "8757a3f59d20382f46a52445c88e26191b45bf96bf0f808871e895a0b251c6db"
+
+[inputs.trees.B.nodes]
+bytes = 1306
+path = "results/equal_trees/Cube_quad/Cube_quad_10/julia/B_nodes.csv"
+sha256 = "19eb03dc30b21783559ea893274630a458eaee661ab8134c2106911ac6ba3b15"
+
+[inputs.trees.P.edges]
+bytes = 1831
+path = "results/equal_trees/Cube_quad/Cube_quad_10/julia/P_edges.csv"
+sha256 = "66111b017bca4d0984a927d5eba7c82326f5b79c14df1c2a897db624528d56b8"
+
+[inputs.trees.P.graph]
+bytes = 143
+path = "results/equal_trees/Cube_quad/Cube_quad_10/julia/P.lg"
+sha256 = "31b2be0665bf74732af07869414e8f9b7f6b7ea8992ba7e57d40d3bf0656cea0"
+
+[inputs.trees.P.nodes]
+bytes = 1311
+path = "results/equal_trees/Cube_quad/Cube_quad_10/julia/P_nodes.csv"
+sha256 = "1b78b263ddd4b511bafda94db3c61ab9b2980e87fb0bb806a7397b8f99f7270d"
+
+[inputs.trees.V.edges]
+bytes = 1827
+path = "results/equal_trees/Cube_quad/Cube_quad_10/julia/V_edges.csv"
+sha256 = "a5c2bd97e970fa7e891f26cc902e266f6b9a7e7215b21fafb5f514e7185d5188"
+
+[inputs.trees.V.graph]
+bytes = 143
+path = "results/equal_trees/Cube_quad/Cube_quad_10/julia/V.lg"
+sha256 = "37addddae0874d54b5d8d197fe24b425949a3c21fc34a586e9ab56b802a61acd"
+
+[inputs.trees.V.nodes]
+bytes = 1312
+path = "results/equal_trees/Cube_quad/Cube_quad_10/julia/V_nodes.csv"
+sha256 = "dfea279ba3fa4a95d324b22e13f26df097ccd659291f3038cb881fd6d74fb62a"
+
+[liver_parameters]
+blood_viscosity_Pa_s = 0.00371
+liver_volume_L = 1.5
+
+    [liver_parameters.flows_L_per_min]
+    buffer_fraction = 0.4
+    total_L_per_min = 1.35
+
+        [liver_parameters.flows_L_per_min.root_L_per_min]
+        A = 0.35
+        B = 0.00013
+        P = 1.0
+        V = 1.35
+
+    [liver_parameters.pressures_mmHg.root_mmHg]
+    A = 80.0
+    B = 4.0
+    P = 10.0
+    V = 3.0
+
+    [liver_parameters.pressures_mmHg.terminal_mmHg]
+    A = 25.0
+    B = 7.0
+    P = 8.0
+    V = 4.0
+
+    [liver_parameters.radii_mm.root_mm]
+    A = 1.7
+    B = 2.0
+    P = 5.0
+    V = 3.0
+
+[mesh]
+hi = [114.47142791748047, 114.47142791748047, 114.47142791748047]
+length_unit = "mm"
+lo = [0.0, 0.0, 0.0]
+reach = 99.13516998291016
+volume_L = 1.5000001439631192
+
+[outputs.A]
+radius_fit = 0.5270602120399975
+
+    [outputs.A.file]
+    bytes = 24002
+    path = "results/equal_trees/Cube_quad/Cube_quad_10/graphs/A.arrow"
+    sha256 = "36e5c52525515db1ab13b56145c5f511ef82609859e8019aa64a93009142291d"
+
+    [outputs.A.scaling]
+    Q_root_L_per_min = 0.3500000335913944
+    conductance_factor = 0.18412117473345613
+    flow_factor = 1.0000000959754127
+    generator_volume_factor = 1.0000000639836075
+    mesh_volume_L = 1.5000001439631192
+    p_root_mmHg = 80.0
+    p_terminal_mmHg = 25.0
+    radius_factor = 0.655052237283911
+    radius_ratio = 0.6550522163276095
+    vessel_volume_factor = 0.4290934335706574
+    volume_ratio = 1.0000000959754127
+
+[outputs.B]
+radius_fit = 0.1225161301697937
+
+    [outputs.B.file]
+    bytes = 24002
+    path = "results/equal_trees/Cube_quad/Cube_quad_10/graphs/B.arrow"
+    sha256 = "4b79388e16200992c8517a05c71a01efe8cd68d2424f49b4dfa85f666cf15bf0"
+
+    [outputs.B.scaling]
+    Q_root_L_per_min = 0.00013000001247680365
+    conductance_factor = 13183.603676025668
+    flow_factor = 1.0000000959754127
+    generator_volume_factor = 1.0000000639836075
+    mesh_volume_L = 1.5000001439631192
+    p_root_mmHg = 4.0
+    p_terminal_mmHg = 7.0
+    radius_factor = 10.715403628296297
+    radius_ratio = 10.715403285491224
+    vessel_volume_factor = 114.81987491730546
+    volume_ratio = 1.0000000959754127
+
+[outputs.P]
+radius_fit = 0.49420090724539173
+
+    [outputs.P.file]
+    bytes = 24002
+    path = "results/equal_trees/Cube_quad/Cube_quad_10/graphs/P.arrow"
+    sha256 = "68201c59e1fecc8bbe8523891db16b8d2aec7e38566644dc080c24df8e14fbd7"
+
+    [outputs.P.scaling]
+    Q_root_L_per_min = 1.0000000959754127
+    conductance_factor = 3.3983986904963714
+    flow_factor = 1.0000000959754127
+    generator_volume_factor = 1.0000000639836075
+    mesh_volume_L = 1.5000001439631192
+    p_root_mmHg = 10.0
+    p_terminal_mmHg = 8.0
+    radius_factor = 1.357746156067409
+    radius_ratio = 1.3577461126306625
+    vessel_volume_factor = 1.8434746243158249
+    volume_ratio = 1.0000000959754127
+
+[outputs.T.file]
+bytes = 15282
+path = "results/equal_trees/Cube_quad/Cube_quad_10/graphs/T.arrow"
+sha256 = "1df359d104db55de279f8bffd255c61df2976b887c23461b5b383411dafe49cf"
+
+[outputs.V]
+radius_fit = 1.112036060629626
+
+    [outputs.V.file]
+    bytes = 23994
+    path = "results/equal_trees/Cube_quad/Cube_quad_10/graphs/V.arrow"
+    sha256 = "785b5b226ec3d835142c18d09b02f3d62471202b78a9a39976831e14c48b1bb8"
+
+    [outputs.V.scaling]
+    Q_root_L_per_min = 1.3500001295668074
+    conductance_factor = 0.29519033193066724
+    flow_factor = 1.0000000959754127
+    generator_volume_factor = 1.0000000639836075
+    mesh_volume_L = 1.5000001439631192
+    p_root_mmHg = 3.0
+    p_terminal_mmHg = 4.0
+    radius_factor = 0.737098508377029
+    radius_ratio = 0.7370984847959193
+    vessel_volume_factor = 0.5433142110516411
+    volume_ratio = 1.0000000959754127
+
+[outputs.pressure_field]
+bytes = 291207
+path = "results/equal_trees/Cube_quad/Cube_quad_10/pressure_volume.vti"
+sha256 = "dd982040f16f13a2bd659239e747c29cd49c62a94d0f6ef0291d4120b420b640"
+
+[outputs.pressure_surface]
+bytes = 1276
+path = "results/equal_trees/Cube_quad/Cube_quad_10/pressure.vtu"
+sha256 = "176d923045ea06f89824e897f5fee23e0d502a43b1ae41e07ed093dad5e758c3"
+
+[pressure_distribution]
+cv = 0.5
+id = "log_normal"
+length_scale = "nothing"
+min_pressure_drop_mmHg = 0.0001
+peak_position = "center"
+root_condition = "pressure"
+terminal_method = "lp_l1"
+terminal_tolerance = 0.2
+
+[run]
+hostname = "mklab-5"
+julia_version = "1.13.1"
+package_version = "0.1.0"
+program_file = "/tmp/claude-1002/s/332816429253/scratchpad/build_redo_equal_trees_Cube_quad_10.jl"
+threads = 4
+timestamp = 2026-12-15T14:40:52.000Z
+
+[tree]
+graph_id = "Cube_quad_10"
+inflow_trees = ["A", "P"]
+n_node = 10
+outflow_trees = ["V", "B"]
+tree_configuration = "Cube_quad"
