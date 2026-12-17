@@ -2057,13 +2057,19 @@ test.describe('the iso mode', () => {
     await drawn(page, layers, t, scene)
   }
 
-  /** Waits until panel `panel` shows the iso-surfaces of `levels`. */
+  /**
+   * Waits until panel `panel` shows the iso-surfaces of `levels`: within 20 s, as the first frames
+   * of a store (the extraction of the surfaces on a page just loaded took more than the default 5 s
+   * of `expect` on a loaded machine).
+   */
   async function isoDrawn(page: Page, levels: number[], panel = 0): Promise<void> {
+    const timeout = { timeout: 20_000 }
     await expect(page.locator('.mesh-view3d').nth(panel)).toHaveAttribute(
       'data-iso',
       levels.map(String).join(','),
+      timeout,
     )
-    await expect(page.locator('.viewer')).toHaveAttribute('data-busy', 'false')
+    await expect(page.locator('.viewer')).toHaveAttribute('data-busy', 'false', timeout)
   }
 
   test('iso levels default to 25/50/75 % of the colour range, and follow it', async ({ page }) => {
