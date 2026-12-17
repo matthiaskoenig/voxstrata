@@ -47,6 +47,9 @@ second, the site with the server's address as the store and the token in the fra
 https://matthiaskoenig.github.io/voxstrata-viewer/?store=http://127.0.0.1:8787/#token=3f9c...
 ```
 
+The viewer's own site is not published yet: until it is, the viewer page of this documentation's
+site takes the same `?store=` and token ([Viewer](viewer.md#a-servers-stores-and-runs)).
+
 The address of the server alone opens a list of its stores. The address of one store opens that
 store: the server's address and the store's `href` as `GET /api/stores` lists it,
 `http://127.0.0.1:8787/g/<generation>/stores/<path>/result.zarr`, under which the files that never

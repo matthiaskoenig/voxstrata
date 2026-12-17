@@ -197,9 +197,9 @@ fluid instead. Local folder access stays in that browser session.
 A result store in a bucket of S3-compatible object storage (AWS S3, Cloudflare R2) opens by
 its URL like any other store: paste `https://<bucket>.s3.<region>.amazonaws.com/<prefix>/result.zarr`
 (or the bucket's public R2 address) in **Result URL**, or open the viewer with `?result=<URL>`.
-(`?store=` is for the root of a `voxstrata serve`, not for a bucket.) The viewer reads the store
-with explicit byte ranges (`Range: bytes=<first>-<last>`) and sends no `Authorization` header to
-the bucket.
+`?store=<URL>` opens a store by its URL too, but it is meant for the root of a `voxstrata serve`,
+whose stores it lists; a bucket has no such list. The viewer reads the store with explicit byte
+ranges (`Range: bytes=<first>-<last>`) and sends no `Authorization` header to the bucket.
 
 Two things need setting on the bucket. First, anonymous read. On S3 a bucket policy allows
 `s3:GetObject` on the store's prefix to everyone, and S3 Block Public Access must allow such a
@@ -275,14 +275,24 @@ reload. Where the connection drops, the page connects again and reads the lists 
 that is no `voxstrata serve` (a static host, a server that refuses the page) is said once, with
 the form that opens a store by its URL.
 
+The address the server prints opens the viewer's own site,
+`matthiaskoenig.github.io/voxstrata-viewer/`, which is not published yet. Until it is, the viewer
+page of this documentation's site opens the server the same way, with the server's address and the
+token of the printed address:
+`https://matthiaskoenig.github.io/voxstrata/viewer/app/?store=http://127.0.0.1:8787/#token=...`.
+Both pages are of the origin `https://matthiaskoenig.github.io`, which `--cors` allows.
+
 The token in the address is kept for the browser tab and leaves the address bar. Without it, or
-with a token the server refuses, the page asks for the token once, naming the server.
+with a token the server refuses, the page asks for the token once, naming the server. A store
+opened in a new tab (a middle-click on its name) asks for the token again: the token is kept for
+one tab only.
 
 A store's URL can have a scheme other than `http:` and `https:` where a reader is registered for it
 (`registerReader` in `viewer/src/source/readers.ts`), for a brick service or object storage. The
-reader gets the viewer's own fetch. The token of `voxstrata serve` is for its http(s) origins only: a registered scheme authenticates itself. The decode workers are sent the URL as a
-string and resolve it themselves, so the registration goes in `viewer/src/source/schemes.ts`,
-which the page and every worker import.
+reader gets the viewer's own fetch. The token of `voxstrata serve` is for its http(s) origins
+only: a registered scheme authenticates itself. The decode workers are sent the URL as a string
+and resolve it themselves, so the registration goes in `viewer/src/source/schemes.ts`, which the
+page and every worker import.
 
 Where the server starts runs (`--max-runs` above 0), **New run** opens a dialog of the request:
 
