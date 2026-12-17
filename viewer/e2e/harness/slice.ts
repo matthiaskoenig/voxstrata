@@ -26,6 +26,8 @@ export interface SliceRead {
   edges: number[]
   /** `[k, 2]` the smaller and the larger size of each edge's cuts (4 area / perimeter, um). */
   edgeSizes: number[]
+  /** `[k, 4]` the rim of the cut: its edges on the mesh's boundary. */
+  rim: number[]
   outlines: Record<string, number[]>
 }
 
@@ -119,6 +121,7 @@ window.slicer = {
       tets: Array.from(read.tets),
       edges: absolute(await s.readSegments(s.edges), centre, axis),
       edgeSizes: Array.from(await s.readEdgeSizes()),
+      rim: absolute(await s.readSegments(s.rim), centre, axis),
       outlines,
     }
   },

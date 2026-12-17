@@ -2945,6 +2945,51 @@ test.describe('the volume mode', () => {
     expect(await page0(above, [450, 500])).toEqual(Array<boolean>(6).fill(false))
   })
 
+  test('the rim of the cut outlines the clip where no feature or wall crosses it', async ({
+    page,
+  }) => {
+    // the box cut at z = 300, its lower half kept: the plane crosses the box's side faces along
+    // a square which no feature edge follows (the box's vertical edges cross it at its corners
+    // alone), the walls hidden. The rim draws that square, faint, at the features' ink: a quarter
+    // of the way along each side the pixels change with the edges, where nothing else of them
+    // passes.
+    await open3d(page, boxUrl, '&mode=volume', scene3d('z:300'))
+    await volumeDrawn(page)
+    for (const name of ['portal wall', 'central wall']) {
+      await page.getByRole('checkbox', { name }).uncheck()
+    }
+    await expect(page.locator('.mesh-view3d')).toHaveAttribute('data-look', /tags:$/)
+    await volumeDrawn(page)
+    const o = orbitOf(await settled(page))
+    const rect = await page.locator(CANVAS3D).boundingBox()
+    const on = await shot3d(page)
+    const scale = on.width / (rect?.width ?? 1)
+    await page.getByRole('checkbox', { name: 'Edges' }).uncheck()
+    await expect(page.locator('.mesh-view3d')).toHaveAttribute('data-look', /^edges:off /)
+    await expect.poll(async () => differ(await shot3d(page), on)).toBe(true)
+    const off = await shot3d(page)
+    /** The most a pixel within 2 px of the point `p` changed with the edges. */
+    const changed = async (p: Vec3): Promise<number> => {
+      const [px, py] = await toPage(page, o, p)
+      const [cx, cy] = [(px - (rect?.x ?? 0)) * scale, (py - (rect?.y ?? 0)) * scale]
+      let most = 0
+      for (let y = Math.floor(cy) - 2; y <= Math.floor(cy) + 2; y++) {
+        for (let x = Math.floor(cx) - 2; x <= Math.floor(cx) + 2; x++) {
+          most = Math.max(most, diffAt(on, off, 4 * (y * on.width + x)))
+        }
+      }
+      return most
+    }
+    for (const p of [
+      [150, 0, 300],
+      [600, 150, 300],
+      [450, 600, 300],
+      [0, 450, 300],
+    ] as Vec3[]) {
+      expect(await changed(p), `the rim at ${p.join(', ')}`).toBeGreaterThan(4)
+    }
+  })
+
   test('the lines behind the cut face stay hidden', async ({ page }, testInfo) => {
     // the block with a cavity under its top layer of cubes, cut above the cavity and seen from
     // the removed side: the cavity's floor and walls face the eye behind the cut face, and its
