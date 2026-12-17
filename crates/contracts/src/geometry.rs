@@ -1,7 +1,10 @@
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::ContractError;
+use crate::model::Quantity;
 
 pub const GEOMETRY_VERSION: &str = "geometry/1";
 
@@ -22,7 +25,21 @@ pub struct GeometryAttrs {
     pub bounds_um: [[f64; 3]; 2],
     /// The sources, in the order of the model.
     pub sources: Vec<GeometrySource>,
+    /// The parameters of the sources that are parameters (a shape's size, the lobule's radius),
+    /// by the id of their source.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, GeometryParams>,
     pub provenance: GeometryProvenance,
+}
+
+/// The parameters of one source of the store, with their units as the source gave them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GeometryParams {
+    /// Id of the source in the model.
+    pub source: String,
+    /// The values by their names.
+    pub values: BTreeMap<String, Quantity>,
 }
 
 /// The frame of the store's coordinates.

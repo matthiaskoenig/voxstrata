@@ -32,8 +32,8 @@ mod voxel_summary;
 
 pub use error::ContractError;
 pub use geometry::{
-    Frame, GEOMETRY_VERSION, GeometryAttrs, GeometryFile, GeometryProvenance, GeometrySource,
-    schema_geometry,
+    Frame, GEOMETRY_VERSION, GeometryAttrs, GeometryFile, GeometryParams, GeometryProvenance,
+    GeometrySource, schema_geometry,
 };
 pub use lobule_voxels::{
     LobuleMapping, SetupDifference, check_lobule_perfusion, check_voxel_lobules, isotropic_study,

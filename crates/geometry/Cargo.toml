@@ -7,17 +7,23 @@ license.workspace = true
 publish = false
 
 [dependencies]
+# The attributes of the store (`GeometryAttrs`) and the types of its sources, parameters and
+# provenance, which the importers fill as they are.
+contracts = { path = "../contracts" }
 # The errors of the importers and of the store, each naming the file, column, unit or source id.
 thiserror = "2"
 # The geometry store: Zarr v3 on the file system, zstd inside shards of chunks, the shard index
 # with its crc32c checksum (the codec chain of the result store of `voxel`). With the feature
 # `store` only, so the in-memory types build without it.
 zarrs = { version = "0.23.14", default-features = false, features = ["filesystem", "zstd", "sharding", "crc32c"], optional = true }
+# The attributes of the groups and arrays of the store, as JSON.
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", features = ["float_roundtrip"], optional = true }
 
 [features]
 default = ["store"]
 # The Zarr v3 geometry store (reader and writer), on zarrs.
-store = ["dep:zarrs"]
+store = ["dep:zarrs", "dep:serde", "dep:serde_json"]
 
 [dev-dependencies]
 # The tests write stores into temporary directories.

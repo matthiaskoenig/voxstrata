@@ -3,23 +3,15 @@
 
 #![cfg(feature = "store")]
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use tempfile::TempDir;
 use zarrs::array::codec::{ShardingCodecOptions, SubchunkWriteOrder, ZstdCodec};
 use zarrs::array::{ArrayBuilder, ArrayMetadataOptions, CodecSpecificOptions, data_type};
 use zarrs::filesystem::FilesystemStore;
 
-/// A fresh temporary directory under the target's temporary directory (on the build disk), unique
-/// per call.
-fn test_dir() -> TempDir {
-    tempfile::Builder::new()
-        .prefix("geometry-")
-        .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
-        .expect("temporary directory")
-}
+mod common;
+use common::{test_dir, tree_bytes};
 
 /// Writes `values` as the f64 array `name` in shards of `shard` values, with chunks of a 16th of
 /// that: the codec chain of the result store of `voxel` (sharding, zstd level 3, crc32c).
@@ -47,28 +39,6 @@ fn write_sharded_f64(dir: &Path, name: &str, values: &[f64], shard: u64) {
     array
         .store_array_subset(&array.subset_all(), values)
         .expect("values");
-}
-
-/// Every file under `dir` by its relative path, with its bytes.
-fn tree_bytes(dir: &Path) -> BTreeMap<String, Vec<u8>> {
-    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
-        for entry in std::fs::read_dir(dir).expect("read dir") {
-            let path = entry.expect("entry").path();
-            if path.is_dir() {
-                walk(root, &path, out);
-            } else {
-                let name = path
-                    .strip_prefix(root)
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned();
-                out.insert(name, std::fs::read(&path).expect("read file"));
-            }
-        }
-    }
-    let mut out = BTreeMap::new();
-    walk(dir, dir, &mut out);
-    out
 }
 
 #[test]

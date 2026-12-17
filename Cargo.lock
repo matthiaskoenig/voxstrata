@@ -1154,6 +1154,9 @@ dependencies = [
 name = "geometry"
 version = "0.2.0-rc.2"
 dependencies = [
+ "contracts",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
  "zarrs",

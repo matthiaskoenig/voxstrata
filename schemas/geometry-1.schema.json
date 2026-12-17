@@ -41,6 +41,28 @@
       ],
       "type": "object"
     },
+    "GeometryParams": {
+      "additionalProperties": false,
+      "description": "The parameters of one source of the store, with their units as the source gave them.",
+      "properties": {
+        "source": {
+          "description": "Id of the source in the model.",
+          "type": "string"
+        },
+        "values": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Quantity"
+          },
+          "description": "The values by their names.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "source",
+        "values"
+      ],
+      "type": "object"
+    },
     "GeometryProvenance": {
       "additionalProperties": false,
       "description": "The build of voxstrata that wrote the store.",
@@ -116,6 +138,27 @@
         "length_unit"
       ],
       "type": "object"
+    },
+    "Quantity": {
+      "additionalProperties": false,
+      "description": "A number with its unit; the importer and the engines convert it with the unit table.",
+      "properties": {
+        "unit": {
+          "description": "Its unit, not empty (`mM`, `mmHg`, `1/d`, ...).",
+          "minLength": 1,
+          "type": "string"
+        },
+        "value": {
+          "description": "The number, finite.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "value",
+        "unit"
+      ],
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -151,6 +194,13 @@
     },
     "frame": {
       "$ref": "#/$defs/Frame"
+    },
+    "params": {
+      "additionalProperties": {
+        "$ref": "#/$defs/GeometryParams"
+      },
+      "description": "The parameters of the sources that are parameters (a shape's size, the lobule's radius),\nby the id of their source.",
+      "type": "object"
     },
     "provenance": {
       "$ref": "#/$defs/GeometryProvenance"

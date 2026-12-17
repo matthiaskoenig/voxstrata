@@ -6,4 +6,20 @@ pub enum GeometryError {
     /// refused, never guessed.
     #[error("unknown unit '{0}'")]
     UnknownUnit(String),
+
+    /// A geometry store is never written over files: the directory exists and holds something.
+    #[error("cannot write the geometry store: '{}' exists and is not empty", .0.display())]
+    NotEmpty(std::path::PathBuf),
+    /// A geometry that cannot be stored or a store that is not a geometry/1 store: the message
+    /// names the graph, point set, array or attribute at fault.
+    #[error("invalid geometry: {0}")]
+    Invalid(String),
+    /// A failure of the store (files, Zarr metadata, codecs) at a path of it.
+    #[error("geometry store '{path}': {message}")]
+    Store {
+        /// The directory of the store, or the array or group in it.
+        path: String,
+        /// What failed.
+        message: String,
+    },
 }

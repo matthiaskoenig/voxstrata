@@ -417,3 +417,19 @@ fn the_spec_example_is_valid_under_the_schema() {
     m["sources"][0]["colour"] = json!("red");
     assert!(!schema.is_valid(&m));
 }
+
+#[test]
+fn geometry_attrs_carry_params() {
+    let attrs = json!({
+      "format": "geometry/1",
+      "dimension": 2,
+      "frame": {"length": "um"},
+      "bounds_um": [[0.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
+      "sources": [],
+      "params": {"lobule": {"source": "lobule", "values": {"radius": {"value": 500.0, "unit": "um"}}}},
+      "provenance": {"voxstrata": "0.1.0", "commit": ""}
+    });
+    let read = GeometryAttrs::from_value(attrs.clone()).unwrap();
+    assert_eq!(read.params["lobule"].values["radius"].value, 500.0);
+    assert_eq!(serde_json::to_value(&read).unwrap(), attrs);
+}
