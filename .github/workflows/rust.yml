@@ -44,11 +44,7 @@ jobs:
       - uses: ./.github/actions/apt-sources
       - name: Install system packages
         # cmake builds Mmg, whose CMake project also needs the C++ compiler of the image.
-        run: |
-          # the Microsoft repository of the image answers 403 now and then, and apt-get update
-          # fails whole over it; nothing here installs from it
-          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
-          sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y ${{ inputs.mpi-packages }} pkg-config python3 cmake
+        run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y ${{ inputs.mpi-packages }} pkg-config python3 cmake
       - name: Install Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
@@ -161,11 +157,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/apt-sources
       - name: Install system packages
-        run: |
-          # the Microsoft repository of the image answers 403 now and then, and apt-get update
-          # fails whole over it; nothing here installs from it
-          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
-          sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y ${{ inputs.mpi-packages }}
+        run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y ${{ inputs.mpi-packages }}
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-nextest
