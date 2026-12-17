@@ -299,6 +299,12 @@ async fn a_run_is_stopped() {
         Some(&RunState::Stopped)
     );
     assert_eq!(live.run(&record.id).await.state, RunState::Stopped);
+    for _ in 0..50 {
+        if !group_lives(pid) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     assert!(!group_lives(pid), "the process group is gone");
     let (status, _) = live
         .call(
@@ -321,7 +327,7 @@ async fn a_run_request_outside_the_directory_is_refused() {
     write(&dir.join("study.json"), b"");
     write(&outer.path().join("x.json"), b"");
     std::os::unix::fs::symlink(outer.path(), dir.join("link")).unwrap();
-    let live = Live::start(faking(&dir, 1)).await;
+    let mut live = Live::start(faking(&dir, 1)).await;
     let requests = [
         ("../x.json", "o"),
         ("/etc/passwd", "o"),
@@ -340,8 +346,9 @@ async fn a_run_request_outside_the_directory_is_refused() {
         assert_eq!(status, 400, "{study:?} {out:?}");
         assert!(matches!(message, ServeMessage::Error { .. }));
     }
-    let (status, _) = live.post("study.json", "ok").await;
-    assert_eq!(status, 201);
+    let ok = started(live.post("study.json", "ok").await);
+    live.follow().await;
+    live.until(&ok.id, RunState::Done).await;
     let mut seen: Vec<String> = std::fs::read_dir(outer.path())
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -470,4 +477,34 @@ async fn runs_are_off_with_max_runs_zero() {
         .unwrap();
     assert_eq!(response.status(), 404);
     assert!(!dir.path().join("out").exists());
+}
+
+#[tokio::test]
+async fn an_out_is_claimed_by_one_run() {
+    let dir = temp_dir();
+    write(&dir.path().join("study.json"), b"FAKE_HANG=1\n");
+    let mut live = Live::start(faking(dir.path(), 3)).await;
+    live.follow().await;
+    let first = started(live.post("study.json", "o/a").await);
+    // the same out at once, an out in it and an out above it
+    for out in ["o/a", "o/a/b", "o"] {
+        assert_eq!(live.post("study.json", out).await.0, 400, "{out}");
+    }
+    let other = started(live.post("study.json", "o/b").await);
+    for id in [&first.id, &other.id] {
+        live.call(reqwest::Method::DELETE, &format!("/api/runs/{id}"), "")
+            .await;
+        live.until(id, RunState::Stopped).await;
+    }
+}
+
+#[tokio::test]
+async fn an_out_behind_a_link_is_refused() {
+    let dir = temp_dir();
+    write(&dir.path().join("study.json"), b"");
+    write(&dir.path().join("real/file"), b"");
+    std::os::unix::fs::symlink(dir.path().join("real"), dir.path().join("alias")).unwrap();
+    let live = Live::start(faking(dir.path(), 1)).await;
+    assert_eq!(live.post("study.json", "alias/out").await.0, 400);
+    assert!(!dir.path().join("real/out").exists());
 }

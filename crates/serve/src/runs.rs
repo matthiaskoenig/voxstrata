@@ -73,6 +73,8 @@ struct Active {
     pid: i32,
     /// Whether it was asked to stop.
     stopping: bool,
+    /// Its output directory as resolved: no other run may use it or a path in or above it.
+    out: std::path::PathBuf,
 }
 
 /// The routes of run control.
@@ -153,12 +155,15 @@ async fn start(State(app): State<Arc<App>>, body: Bytes) -> Response {
         Err(message) => return error(StatusCode::BAD_REQUEST, message),
     };
     let dir = &app.config.dir;
-    let (study, out) = match check(dir, &request) {
+    // The checks and the claim of `out` are made under the lock, so that two requests cannot
+    // both take the same directory.
+    let mut runs = app.state.runs.lock().expect("the lock of the runs");
+    let (study, out) = match check(dir, &request, runs.active.values().map(|a| a.out.as_path())) {
         Ok(paths) => paths,
         Err(message) => return error(StatusCode::BAD_REQUEST, message),
     };
-    let mut runs = app.state.runs.lock().expect("the lock of the runs");
     if runs.active.len() >= app.config.max_runs as usize {
+        let _ = std::fs::remove_dir(&out);
         return error(
             StatusCode::CONFLICT,
             format!("{} runs are going, the most allowed", app.config.max_runs),
@@ -189,6 +194,7 @@ async fn start(State(app): State<Arc<App>>, body: Bytes) -> Response {
                 Active {
                     pid,
                     stopping: false,
+                    out: out.clone(),
                 },
             );
             app.state.set_writing(&record.out, true);
@@ -198,6 +204,7 @@ async fn start(State(app): State<Arc<App>>, body: Bytes) -> Response {
             record.state = RunState::Failed;
             record.states.push((RunState::Failed, now_rfc3339()));
             record.log_tail = vec![message];
+            let _ = std::fs::remove_dir(&out);
         }
     }
     write_record(dir, &record);
@@ -222,21 +229,51 @@ fn parse_request(body: &[u8]) -> Result<RunRequest, String> {
 }
 
 /// The paths of the study and of the output as they are to be used, or why the request is bad.
-fn check(
+fn check<'a>(
     dir: &Path,
     request: &RunRequest,
+    active: impl Iterator<Item = &'a Path>,
 ) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
-    let own = |rel: &str| rel.split('/').next() == Some(STATE_DIR);
+    let root = dir
+        .canonicalize()
+        .map_err(|e| format!("the directory: {e}"))?;
+    let own = root.join(STATE_DIR);
     let study = resolve_inside(dir, &request.study)
-        .filter(|p| p.is_file() && !own(&request.study))
+        .filter(|p| p.is_file() && !p.starts_with(&own))
         .ok_or_else(|| format!("study {:?}: not a file under the directory", request.study))?;
+    let bad = || format!("out {:?}: not a path under the directory", request.out);
     let out = resolve_inside(dir, &request.out)
-        .filter(|_| !own(&request.out))
-        .ok_or_else(|| format!("out {:?}: not a path under the directory", request.out))?;
-    if out.symlink_metadata().is_ok() {
-        return Err(format!("out {:?}: exists already", request.out));
+        .filter(|p| !p.starts_with(&own))
+        .ok_or_else(bad)?;
+    // No link in the part that exists: the store is keyed by the path as given, the watcher's by
+    // the real one.
+    let mut walked = root.clone();
+    for part in request.out.split('/') {
+        walked.push(part);
+        match walked.symlink_metadata() {
+            Ok(meta) if meta.file_type().is_symlink() => return Err(bad()),
+            Ok(_) => {}
+            Err(_) => break,
+        }
     }
-    Ok((study, out))
+    if active
+        .into_iter()
+        .any(|a| a.starts_with(&out) || out.starts_with(a))
+    {
+        return Err(format!("out {:?}: in use by a run going", request.out));
+    }
+    // Claim the directory: a second request for it finds it made.
+    if let Some(parent) = out.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot make {}: {e}", parent.display()))?;
+    }
+    match std::fs::create_dir(&out) {
+        Ok(()) => Ok((study, out)),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            Err(format!("out {:?}: exists already", request.out))
+        }
+        Err(e) => Err(format!("out {:?}: {e}", request.out)),
+    }
 }
 
 /// Starts the process of a run, its output appended to its log.
@@ -244,10 +281,6 @@ fn spawn(app: &App, id: &str, study: &Path, out: &Path) -> Result<tokio::process
     let folder = app.config.dir.join(STATE_DIR).join("runs").join(id);
     std::fs::create_dir_all(&folder)
         .map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
-    if let Some(parent) = out.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("cannot make {}: {e}", parent.display()))?;
-    }
     let log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -340,14 +373,18 @@ async fn supervise(app: Arc<App>, id: String, mut child: tokio::process::Child) 
     if !running && zarr.exists() {
         change(&app, &id, RunState::Running, None, Some(&out));
     }
-    let stopping = app
-        .state
-        .runs
-        .lock()
-        .expect("the lock of the runs")
-        .active
-        .get(&id)
-        .is_some_and(|a| a.stopping);
+    // The process is reaped: its id must not be signalled again after this. Where it was asked to
+    // stop, members of its group that ignored SIGTERM are killed now.
+    let stopping = {
+        let mut runs = app.state.runs.lock().expect("the lock of the runs");
+        runs.active.get_mut(&id).is_some_and(|a| {
+            if a.stopping {
+                signal(a.pid, libc::SIGKILL);
+            }
+            a.pid = 0;
+            a.stopping
+        })
+    };
     let code = status.as_ref().ok().and_then(|s| s.code());
     let state = if stopping {
         RunState::Stopped
