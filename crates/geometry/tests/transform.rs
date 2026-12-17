@@ -1,0 +1,100 @@
+use geometry::Transform;
+
+fn close(a: [f64; 3], b: [f64; 3]) {
+    for (x, y) in a.iter().zip(b) {
+        assert!((x - y).abs() < 1e-12, "{a:?} != {b:?}");
+    }
+}
+
+#[test]
+fn identity_is_bit_exact() {
+    let p = [0.1, 0.2, 0.3];
+    assert_eq!(Transform::identity().apply(p), p);
+}
+
+#[test]
+fn rotation_order_x_then_y_then_z() {
+    let t = Transform::trs(1.0, [90.0, 90.0, 0.0], [0.0; 3]);
+    // x: (0,1,0) -> (0,0,1); y: (0,0,1) -> (1,0,0)
+    close(t.apply([0.0, 1.0, 0.0]), [1.0, 0.0, 0.0]);
+}
+
+#[test]
+fn rotation_is_counter_clockwise_about_z() {
+    close(
+        Transform::trs(1.0, [0.0, 0.0, 90.0], [0.0; 3]).apply([1.0, 0.0, 0.0]),
+        [0.0, 1.0, 0.0],
+    );
+}
+
+#[test]
+fn translate_after_scale() {
+    assert_eq!(
+        Transform::trs(2.0, [0.0; 3], [1.0, 0.0, 0.0]).apply([1.0, 1.0, 1.0]),
+        [3.0, 2.0, 2.0]
+    );
+}
+
+#[test]
+fn similarity_has_uniform_scale() {
+    let t = Transform::trs(3.0, [10.0, 20.0, 30.0], [5.0; 3]);
+    assert!((t.uniform_scale().unwrap() - 3.0).abs() < 1e-12);
+}
+
+#[test]
+fn shear_has_none() {
+    let mut m = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    m[0][1] = 0.5;
+    assert!(Transform::matrix(m).uniform_scale().is_none());
+}
+
+#[test]
+fn non_uniform_scale_has_none() {
+    let m = [
+        [2.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    assert!(Transform::matrix(m).uniform_scale().is_none());
+}
+
+#[test]
+fn reflection_keeps_the_positive_scale() {
+    let m = [
+        [-2.0, 0.0, 0.0, 0.0],
+        [0.0, 2.0, 0.0, 0.0],
+        [0.0, 0.0, 2.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    assert!((Transform::matrix(m).uniform_scale().unwrap() - 2.0).abs() < 1e-12);
+}
+
+#[test]
+fn projective_matrix_has_none() {
+    let mut m = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    m[3][0] = 0.1;
+    assert!(Transform::matrix(m).uniform_scale().is_none());
+}
+
+#[test]
+fn trs_2d_leaves_z_alone() {
+    let t = Transform::trs_2d(2.0, 90.0, [1.0, 0.0]);
+    close(t.apply([1.0, 0.0, 7.0]), [1.0, 2.0, 7.0]);
+}
+
+#[test]
+fn matrix_2d_embeds_into_4x4() {
+    let t = Transform::matrix_2d([[1.0, 0.0, 5.0], [0.0, 1.0, 6.0], [0.0, 0.0, 1.0]]);
+    assert_eq!(t.apply([1.0, 1.0, 9.0]), [6.0, 7.0, 9.0]);
+}
