@@ -247,6 +247,20 @@ async fn a_foreign_host_is_refused_on_a_loopback_address() {
         let (status, _, _) = send(&router, Method::GET, "/api", &[("host", host)]).await;
         assert_eq!(status, StatusCode::OK, "{host}");
     }
+    // A server on another loopback address answers its own address too, as the viewer's URL it
+    // prints names it.
+    let other = open_on(dir.path(), "127.0.0.2:8787");
+    for host in ["127.0.0.2", "127.0.0.2:8787", "localhost:8787"] {
+        let (status, _, _) = send(&other, Method::GET, "/api", &[("host", host)]).await;
+        assert_eq!(status, StatusCode::OK, "{host} on 127.0.0.2");
+    }
+    for host in ["127.0.0.3:8787", "evil.example"] {
+        let (status, _, _) = send(&other, Method::GET, "/api", &[("host", host)]).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{host} on 127.0.0.2");
+    }
+    let six = open_on(dir.path(), "[::1]:8787");
+    let (status, _, _) = send(&six, Method::GET, "/api", &[("host", "[::1]:8787")]).await;
+    assert_eq!(status, StatusCode::OK);
     // Beyond the machine the token protects the server, whatever name it is reached by.
     let public = open_on(dir.path(), "0.0.0.0:8787");
     let (status, _, _) = send(&public, Method::GET, "/api", &[("host", "evil.example")]).await;

@@ -130,9 +130,9 @@ give a server on another machine TLS as well.
 
 `--no-token` serves without a token, on a loopback address only: then any program and any user of
 the machine can read the stores and start runs. Pages of other sites are kept out with or without a
-token. On a loopback address the server answers only requests to `127.0.0.1`, `localhost` or
-`[::1]` (with any port), and refuses with 403 a request to another name, which is a page whose name
-was pointed at the machine (DNS rebinding). It refuses with 403 a change (`POST`, `DELETE`) from a
+token. On a loopback address the server answers only requests to `127.0.0.1`, `localhost`, `[::1]`
+or the address it is bound to (with any port), and refuses with 403 a request to another name,
+which is a page whose name was pointed at the machine (DNS rebinding). It refuses with 403 a change (`POST`, `DELETE`) from a
 page whose origin is neither one of `--cors` nor the server's own, and a `POST` whose body is not
 `application/json` with 415, so that no page can start a run behind the viewer's back.
 

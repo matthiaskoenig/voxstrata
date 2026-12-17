@@ -321,7 +321,7 @@ pub fn router(config: Arc<ServeConfig>, state: Arc<ServeState>) -> Router {
         routes,
         app.config.token.as_deref(),
         &app.config.cors,
-        app.config.bind.ip().is_loopback(),
+        app.config.bind.ip(),
     )
 }
 

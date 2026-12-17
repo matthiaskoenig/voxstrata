@@ -7,8 +7,9 @@
 //! it and ask for the token.
 //!
 //! Whatever the token, a server on a loopback address answers only requests whose `Host` is the
-//! machine's own (`127.0.0.1`, `localhost` or `[::1]`, with any port): a page of another site
-//! whose name was rebound to 127.0.0.1 (DNS rebinding) is refused with 403. A request that
+//! machine's own (`127.0.0.1`, `localhost`, `[::1]` or the address it is bound to, with any
+//! port): a page of another site whose name was rebound to 127.0.0.1 (DNS rebinding) is refused
+//! with 403. A request that
 //! changes something (any method but `GET`, `HEAD` and `OPTIONS`) from a page of an origin that
 //! neither `--cors` allows nor is the server's own is refused with 403, and a `POST` needs
 //! `Content-Type: application/json` (415 otherwise), which a page of another site cannot send
@@ -106,13 +107,13 @@ pub(crate) fn normalize_origin(origin: &str) -> Option<String> {
 }
 
 /// `router` behind the token `token` (when there is one), CORS for `origins` and the checks of
-/// every request (the host on a loopback address, `loopback`, the origin of a change and the type
-/// of a `POST`).
+/// every request (the host where the server's address `bind` is a loopback one, the origin of a
+/// change and the type of a `POST`).
 pub(crate) fn protect(
     router: Router,
     token: Option<&str>,
     origins: &[String],
-    loopback: bool,
+    bind: std::net::IpAddr,
 ) -> Router {
     let origins: Vec<String> = origins
         .iter()
@@ -137,7 +138,10 @@ pub(crate) fn protect(
     let gate = Arc::new(Gate {
         token: token.map(|token| Sha256::digest(token.as_bytes()).to_vec()),
     });
-    let guard = Arc::new(Guard { loopback, origins });
+    let guard = Arc::new(Guard {
+        loopback: bind.is_loopback().then_some(bind),
+        origins,
+    });
     // The token check is inside CORS, so that a refusal carries the CORS headers. The CORS layer
     // answers every `OPTIONS` itself, so the layer around it decides which of them pass. The
     // guard is outermost: a request of a foreign host or a change of a foreign origin gets no
@@ -149,11 +153,11 @@ pub(crate) fn protect(
         .layer(middleware::from_fn_with_state(guard, guard_request))
 }
 
-/// What the guard knows: whether the server is on a loopback address, and the origins of
-/// `--cors`, as a browser spells them.
+/// What the guard knows: the loopback address the server is bound to (`None` for any other), and
+/// the origins of `--cors`, as a browser spells them.
 #[derive(Debug)]
 struct Guard {
-    loopback: bool,
+    loopback: Option<std::net::IpAddr>,
     origins: Vec<String>,
 }
 
@@ -167,8 +171,8 @@ fn host_of(request: &Request) -> Option<String> {
 }
 
 /// Whether `host` (a `Host` header) names the machine itself: `127.0.0.1`, `localhost` (in any
-/// case) or `[::1]`, each with or without a port.
-fn is_local_host(host: &str) -> bool {
+/// case), `[::1]` or the address `bound` (`[...]` for IPv6), each with or without a port.
+fn is_local_host(host: &str, bound: std::net::IpAddr) -> bool {
     let (name, port) = match host.rfind(':') {
         // A port after the name, or after the brackets of an IPv6 address.
         Some(at) if !host[..at].contains(':') || host[..at].ends_with(']') => {
@@ -177,7 +181,15 @@ fn is_local_host(host: &str) -> bool {
         _ => (host, None),
     };
     let port_ok = port.is_none_or(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
-    port_ok && (name == "127.0.0.1" || name == "[::1]" || name.eq_ignore_ascii_case("localhost"))
+    let literal = match bound {
+        std::net::IpAddr::V4(ip) => ip.to_string(),
+        std::net::IpAddr::V6(ip) => format!("[{ip}]"),
+    };
+    port_ok
+        && (name == "127.0.0.1"
+            || name == "[::1]"
+            || name == literal
+            || name.eq_ignore_ascii_case("localhost"))
 }
 
 /// A refusal with the status `status` and the message `message`.
@@ -189,15 +201,15 @@ fn refuse(status: StatusCode, message: String) -> Response {
 /// change.
 async fn guard_request(State(guard): State<Arc<Guard>>, request: Request, next: Next) -> Response {
     let host = host_of(&request);
-    if guard.loopback
+    if let Some(bound) = guard.loopback
         && let Some(host) = &host
-        && !is_local_host(host)
+        && !is_local_host(host, bound)
     {
         return refuse(
             StatusCode::FORBIDDEN,
             format!(
                 "the host {host:?} is not this machine: a server on a loopback address answers \
-                 127.0.0.1, localhost and [::1] only"
+                 127.0.0.1, localhost, [::1] and the address it is bound to only"
             ),
         );
     }

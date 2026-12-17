@@ -1676,7 +1676,7 @@ The token is that of the file of `--token`, or one the server makes at its start
 `https://matthiaskoenig.github.io/voxstrata-viewer/?store=http://<addr>/#token=<token>`, the second
 line on stdout after `listening on <addr>`. `--no-token` goes without, on a loopback address only.
 With or without a token, on a loopback address a request whose `Host` is not `127.0.0.1`,
-`localhost` or `[::1]` (with any port) is answered 403; a request other than `GET`, `HEAD` and
+`localhost`, `[::1]` or the address the server is bound to (with any port) is answered 403; a request other than `GET`, `HEAD` and
 `OPTIONS` with an `Origin` that is neither one of `--cors` nor `http://<Host>` is answered 403; a
 `POST` without `Content-Type: application/json` is answered 415; each with `{"type": "error",
 "message"}`. With `--cors <origin>...` (each a scheme, a host and an optional port, no path; the
