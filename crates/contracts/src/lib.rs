@@ -21,6 +21,7 @@ mod result;
 mod result_voxel;
 mod run;
 mod scene;
+pub mod serve;
 mod study;
 mod summary;
 mod voxel;
@@ -122,4 +123,12 @@ fn check_version(value: &serde_json::Value, expected: &'static str) -> Result<()
             "missing string field 'version', expected '{expected}'"
         ))),
     }
+}
+
+/// The JSON schema of [`serve::ServeMessage`]. Its `x-format` is the format [`serve::SERVE_FORMAT`],
+/// as the schema of a message has no property `version` to declare it.
+pub fn schema_serve() -> schemars::Schema {
+    let mut schema = schemars::schema_for!(serve::ServeMessage);
+    schema.insert("x-format".into(), serve::SERVE_FORMAT.into());
+    schema
 }

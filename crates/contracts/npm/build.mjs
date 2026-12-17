@@ -30,6 +30,7 @@ const CONSTANTS = [
   ['RoiSpec', 'ROI'],
   ['FeatureCollection', 'POLYGONS'],
   ['VoxelSummary', 'VOXEL_SUMMARY'],
+  ['ServeMessage', 'SERVE'],
 ];
 const SUFFIX = '.schema.json';
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
@@ -43,8 +44,12 @@ function camel(stem) {
   return stem.replace(/[-_.]+([a-z0-9])/g, (_, c) => c.toUpperCase());
 }
 
-/** The format a schema declares: the `const` of its property `version` or `contract`. */
+/**
+ * The format a schema declares: the `const` of its property `version` or `contract`, or its
+ * `x-format` (of a schema of messages, which has no such property).
+ */
 function formatOf(schema) {
+  if (typeof schema['x-format'] === 'string') return schema['x-format'];
   const properties = schema.properties ?? {};
   for (const key of ['version', 'contract']) {
     const value = properties[key]?.const;

@@ -1,0 +1,124 @@
+//! The messages of `voxstrata serve`, the contract `serve-1`: every JSON body of its HTTP API and
+//! every event of its streams is one [`ServeMessage`].
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// The format of the messages of `voxstrata serve`.
+pub const SERVE_FORMAT: &str = "serve-1";
+
+/// How far the writing of a store is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StoreState {
+    /// The run writing the store is still going.
+    Running,
+    /// The store is complete.
+    Done,
+    /// The run writing the store failed.
+    Failed,
+}
+
+/// Where a run is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    /// The process is being started.
+    Starting,
+    /// The process is running.
+    Running,
+    /// The process exited with success.
+    Done,
+    /// The process exited with an error.
+    Failed,
+    /// The run was stopped on request.
+    Stopped,
+}
+
+/// What a server is and what it offers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ServeInfo {
+    /// Always [`SERVE_FORMAT`].
+    pub format: String,
+    /// The version of voxstrata serving.
+    pub voxstrata: String,
+    /// The formats of the stores it lists, as `result/5`.
+    pub formats: Vec<String>,
+    /// Whether runs can be started through it.
+    pub runs: bool,
+    /// The most runs going at once.
+    pub max_runs: u32,
+}
+
+/// A store found below the served directory.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct StoreEntry {
+    /// The directory holding `result.zarr`, relative to the served directory and `/`-separated.
+    pub path: String,
+    /// The format of the store, as `result/5`.
+    pub format: String,
+    /// The number of output times written so far.
+    pub written: u32,
+    /// The number of output times of the run.
+    pub times: u32,
+    /// How far the writing is.
+    pub state: StoreState,
+}
+
+/// The request to start a run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct RunRequest {
+    /// The study file, relative to the served directory.
+    pub study: String,
+    /// The output directory, relative to the served directory.
+    pub out: String,
+}
+
+/// A run started through the server.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct RunRecord {
+    /// The id of the run.
+    pub id: String,
+    /// The study file, relative to the served directory.
+    pub study: String,
+    /// The output directory, relative to the served directory.
+    pub out: String,
+    /// The path of the store it writes, once known.
+    pub store: Option<String>,
+    /// Where the run is.
+    pub state: RunState,
+    /// The states it went through, each with its time as RFC 3339.
+    pub states: Vec<(RunState, String)>,
+    /// The exit code of the process, once it ended.
+    pub exit: Option<i32>,
+    /// The last lines the process logged.
+    pub log_tail: Vec<String>,
+}
+
+/// One JSON body of the API or one event of a stream.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ServeMessage {
+    /// What the server is.
+    Info(ServeInfo),
+    /// The stores found.
+    Stores {
+        /// The stores.
+        stores: Vec<StoreEntry>,
+    },
+    /// The event of one store.
+    Store(StoreEntry),
+    /// The event or answer of one run.
+    Run(RunRecord),
+    /// The runs of the server.
+    Runs {
+        /// The runs.
+        runs: Vec<RunRecord>,
+    },
+    /// The request to start a run.
+    RunRequest(RunRequest),
+    /// A request which failed.
+    Error {
+        /// What went wrong.
+        message: String,
+    },
+}

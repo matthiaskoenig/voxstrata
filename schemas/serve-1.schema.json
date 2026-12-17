@@ -1,0 +1,338 @@
+{
+  "$defs": {
+    "RunRecord": {
+      "description": "A run started through the server.",
+      "properties": {
+        "exit": {
+          "description": "The exit code of the process, once it ended.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "The id of the run.",
+          "type": "string"
+        },
+        "log_tail": {
+          "description": "The last lines the process logged.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "out": {
+          "description": "The output directory, relative to the served directory.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/RunState",
+          "description": "Where the run is."
+        },
+        "states": {
+          "description": "The states it went through, each with its time as RFC 3339.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "$ref": "#/$defs/RunState"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "store": {
+          "description": "The path of the store it writes, once known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "study": {
+          "description": "The study file, relative to the served directory.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "study",
+        "out",
+        "state",
+        "states",
+        "log_tail"
+      ],
+      "type": "object"
+    },
+    "RunRequest": {
+      "description": "The request to start a run.",
+      "properties": {
+        "out": {
+          "description": "The output directory, relative to the served directory.",
+          "type": "string"
+        },
+        "study": {
+          "description": "The study file, relative to the served directory.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "study",
+        "out"
+      ],
+      "type": "object"
+    },
+    "RunState": {
+      "description": "Where a run is.",
+      "oneOf": [
+        {
+          "const": "starting",
+          "description": "The process is being started.",
+          "type": "string"
+        },
+        {
+          "const": "running",
+          "description": "The process is running.",
+          "type": "string"
+        },
+        {
+          "const": "done",
+          "description": "The process exited with success.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "The process exited with an error.",
+          "type": "string"
+        },
+        {
+          "const": "stopped",
+          "description": "The run was stopped on request.",
+          "type": "string"
+        }
+      ]
+    },
+    "ServeInfo": {
+      "description": "What a server is and what it offers.",
+      "properties": {
+        "format": {
+          "description": "Always [`SERVE_FORMAT`].",
+          "type": "string"
+        },
+        "formats": {
+          "description": "The formats of the stores it lists, as `result/5`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "max_runs": {
+          "description": "The most runs going at once.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "runs": {
+          "description": "Whether runs can be started through it.",
+          "type": "boolean"
+        },
+        "voxstrata": {
+          "description": "The version of voxstrata serving.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "format",
+        "voxstrata",
+        "formats",
+        "runs",
+        "max_runs"
+      ],
+      "type": "object"
+    },
+    "StoreEntry": {
+      "description": "A store found below the served directory.",
+      "properties": {
+        "format": {
+          "description": "The format of the store, as `result/5`.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The directory holding `result.zarr`, relative to the served directory and `/`-separated.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/StoreState",
+          "description": "How far the writing is."
+        },
+        "times": {
+          "description": "The number of output times of the run.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "written": {
+          "description": "The number of output times written so far.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "format",
+        "written",
+        "times",
+        "state"
+      ],
+      "type": "object"
+    },
+    "StoreState": {
+      "description": "How far the writing of a store is.",
+      "oneOf": [
+        {
+          "const": "running",
+          "description": "The run writing the store is still going.",
+          "type": "string"
+        },
+        {
+          "const": "done",
+          "description": "The store is complete.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "The run writing the store failed.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One JSON body of the API or one event of a stream.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/ServeInfo",
+      "description": "What the server is.",
+      "properties": {
+        "type": {
+          "const": "info",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "The stores found.",
+      "properties": {
+        "stores": {
+          "description": "The stores.",
+          "items": {
+            "$ref": "#/$defs/StoreEntry"
+          },
+          "type": "array"
+        },
+        "type": {
+          "const": "stores",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "stores"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/StoreEntry",
+      "description": "The event of one store.",
+      "properties": {
+        "type": {
+          "const": "store",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/RunRecord",
+      "description": "The event or answer of one run.",
+      "properties": {
+        "type": {
+          "const": "run",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "The runs of the server.",
+      "properties": {
+        "runs": {
+          "description": "The runs.",
+          "items": {
+            "$ref": "#/$defs/RunRecord"
+          },
+          "type": "array"
+        },
+        "type": {
+          "const": "runs",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "runs"
+      ],
+      "type": "object"
+    },
+    {
+      "$ref": "#/$defs/RunRequest",
+      "description": "The request to start a run.",
+      "properties": {
+        "type": {
+          "const": "run_request",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "A request which failed.",
+      "properties": {
+        "message": {
+          "description": "What went wrong.",
+          "type": "string"
+        },
+        "type": {
+          "const": "error",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "message"
+      ],
+      "type": "object"
+    }
+  ],
+  "title": "ServeMessage",
+  "x-format": "serve-1"
+}
