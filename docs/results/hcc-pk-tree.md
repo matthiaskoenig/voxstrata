@@ -53,15 +53,15 @@ transport steps use the exact mean of the piecewise-linear root profile over
 each 60 s step. This preserves the prescribed root concentration integral
 across dose transients.
 
-![Arterial and portal plasma input profiles](results/hcc-pk-tree/pk.svg)
+![Arterial and portal plasma input profiles](hcc-pk-tree/pk.svg)
 
-![Lenvatinib transport through the complete vessel trees](results/hcc-pk-tree/delivery.svg)
+![Lenvatinib transport through the complete vessel trees](hcc-pk-tree/delivery.svg)
 
 The whole-box blood-volume mean reaches 13.11 nM two hours after the first
 dose and 14.39 nM two hours after the day 28 dose. Before the next scheduled
 dose, the day 28 mean is 1.42 nM. These values use the full half-hourly
 transport outputs, including peak times between the six-hour viewer samples.
-Download the [1,345-frame delivery time course](results/hcc-pk-tree/delivery.csv).
+Download the [1,345-frame delivery time course](hcc-pk-tree/delivery.csv).
 
 The tumor kinetics retain the existing illustrative transfer of a thyroid
 tumor fit to HCC. Parameters remain configurable. One voxel represents a
@@ -84,19 +84,19 @@ decrease from baseline. These are nonvascular patch volumes. Blood and
 resolved vessel lumen are counted separately. The values describe one
 stochastic realization with seed 42.
 
-![Tumor response and local blood exposure](results/hcc-pk-tree/tumor-summary.png)
+![Tumor response and local blood exposure](hcc-pk-tree/tumor-summary.png)
 
 The exposure panel distinguishes half-hourly whole-box measurements from
 saved tumor-region samples. Later daily peaks fall between the six-hour
 regional snapshots; hourly model updates still receive their midpoint exposure.
 
-![Relative fractions of individual voxel volumes](results/hcc-pk-tree/fractions.svg)
+![Relative fractions of individual voxel volumes](hcc-pk-tree/fractions.svg)
 
 The fraction maps use the same physical slice and 0 to 1 volume-fraction
 scale at baseline, day 7 and day 28. Each native voxel has one tissue identity;
 its blood and resolved-lumen shares remain separate. Download the
-[tumor time course](results/hcc-pk-tree/tumor-timecourse.csv) and
-[verification record](results/hcc-pk-tree/verification.json).
+[tumor time course](hcc-pk-tree/tumor-timecourse.csv) and
+[verification record](hcc-pk-tree/verification.json).
 
 ## Runtime and verification
 
@@ -130,7 +130,7 @@ reduces transfer and scheduling overhead. The six-hour benchmark preserves
 all 109 checked output files exactly. A longer independent reference agrees
 through day 12 on 52 saved state images, its initial lineage arrays and
 1,745,856,364 bytes of the event stream. See the
-[measured performance record](results/hcc-pk-tree/performance.json).
+[measured performance record](hcc-pk-tree/performance.json).
 
 The archived transport and response runs record engine commits `e978c843`
 and `0073b4a5`, respectively, with sbmlsim-core 0.91.1. The current build
