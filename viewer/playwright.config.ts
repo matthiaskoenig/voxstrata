@@ -37,6 +37,12 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   reporter: process.env.CI ? 'github' : 'line',
   timeout: 60_000,
+  // What an assertion waits for (a frame drawn, a value read, a store loaded) is drawn by
+  // SwiftShader on the CPU, which a loaded machine or a CI runner slows several times over:
+  // assertions that pass within a second locally waited out Playwright's default 5 s there (the
+  // iso-surfaces of a page just loaded, the lines of a vessel style, the range of a flat store).
+  // A passing assertion returns as soon as it holds, so the longer bound costs only failures.
+  expect: { timeout: 15_000 },
   use: {
     baseURL: `http://127.0.0.1:${String(PORT)}`,
     browserName: 'chromium',
