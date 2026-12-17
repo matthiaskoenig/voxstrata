@@ -104,6 +104,7 @@ export function pollUpdates(
   source: ResultSource,
   ms = 5000,
   refresh: () => Promise<void> = () => source.refresh(),
+  onError?: (e: unknown) => void,
 ): Updates {
   let timer: ReturnType<typeof setTimeout> | undefined
   const channel = new Channel(() => {
@@ -120,8 +121,9 @@ export function pollUpdates(
         () => {
           if (!channel.isClosed() && !report()) next()
         },
-        () => {
+        (e: unknown) => {
           // a refresh which failed is tried again; its error is the caller's to show
+          onError?.(e)
           if (!channel.isClosed()) next()
         },
       )
@@ -135,6 +137,11 @@ export function pollUpdates(
 /** The forms of a store's href: `<base>/g/<generation>/stores/<path>/result.zarr`, or without. */
 const HREF_GENERATION = /^(.*?)\/g\/([0-9a-f]{12})\/stores\/(.+)\/result\.zarr\/?$/
 const HREF_PLAIN = /^(.*?)\/stores\/(.+)\/result\.zarr\/?$/
+
+/** `href` as an absolute URL (relative to the page in a browser). */
+function absolute(href: string): URL {
+  return new URL(href, (globalThis as { location?: Location }).location?.href)
+}
 
 function parseHref(href: string): ServerRef | undefined {
   let url: URL
@@ -166,25 +173,39 @@ function parseHref(href: string): ServerRef | undefined {
  * host or address (an HTML 404, a CORS error, JSON of another kind, no answer in 3 s), without an
  * error.
  */
-export async function serverOf(href: string, fetch: RequestFetch): Promise<ServerRef | undefined> {
+export async function serverOf(
+  href: string,
+  fetch: RequestFetch,
+  timeoutMs = PROBE_MS,
+): Promise<ServerRef | undefined> {
   const ref = parseHref(href)
   if (!ref) return undefined
   const stop = new AbortController()
-  const timer = setTimeout(() => {
-    stop.abort()
-  }, PROBE_MS)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => {
+      stop.abort()
+      resolve(undefined)
+    }, timeoutMs)
+  })
+  const read = async (): Promise<ServerRef | undefined> => {
+    try {
+      const response = await fetch(
+        new Request(`${ref.base}/api`, {
+          headers: { accept: 'application/json' },
+          signal: stop.signal,
+        }),
+      )
+      if (!response.ok) return undefined
+      const info = (await response.json()) as Partial<ServeMessage> & { format?: unknown }
+      return info.type === 'info' && info.format === 'serve-1' ? ref : undefined
+    } catch {
+      return undefined
+    }
+  }
   try {
-    const response = await fetch(
-      new Request(`${ref.base}/api`, {
-        headers: { accept: 'application/json' },
-        signal: stop.signal,
-      }),
-    )
-    if (!response.ok) return undefined
-    const info = (await response.json()) as Partial<ServeMessage> & { format?: unknown }
-    return info.type === 'info' && info.format === 'serve-1' ? ref : undefined
-  } catch {
-    return undefined
+    // a fetch which does not end with its signal does not hold the viewer either
+    return await Promise.race([read(), late])
   } finally {
     clearTimeout(timer)
   }
@@ -195,23 +216,52 @@ export interface ServerUpdatesOptions {
   delays?: readonly number[]
   /** What looks for new times (default `source.refresh()`); a rejection is not fatal. */
   refresh?: () => Promise<void>
+  /** Told of a refresh which failed and is not one of a generation made again. */
+  onError?: (e: unknown) => void
   /**
    * Opens the store at `href` (absolute) again, once its generation changed; the source it
    * returns is the one the updates follow from then on (default `openResult` with `fetch`).
    */
   reopen?: (href: string) => Promise<ResultSource>
+  /** Told of the source opened again, once the updates follow it. */
+  onReopen?: (source: ResultSource) => void
+  /** A stream with no byte for this long (ms) is dropped and read again (default 45 s). */
+  idleMs?: number
+  /** How long a store which failed waits for its run's last state (ms, default 1000). */
+  runWaitMs?: number
 }
 
 /** An answer of the server which says the store's files are those of another generation. */
 const GONE = 410
 
+/** The server sends a keep-alive comment every 15 s: three missed are a dead connection. */
+const IDLE_MS = 45000
+
+/** The run of a store as its records say: the newest by the time of its last state. */
+function newestRun(runs: Iterable<RunRecord>): RunRecord | undefined {
+  let best: RunRecord | undefined
+  let bestAt = -Infinity
+  for (const run of runs) {
+    const at = Date.parse(run.states.at(-1)?.at ?? '')
+    const time = Number.isNaN(at) ? -Infinity : at
+    if (!best || time >= bestAt) {
+      best = run
+      bestAt = time
+    }
+  }
+  return best
+}
+
 /**
  * The updates of the store `server.store` as `/api/events` pushes them. A `store` event which
  * raises `written` makes the source refresh, then an update follows. A new generation (an event's,
  * or a 410 on a read under the old one) relists `/api/stores`, reopens the source on the entry's
- * href and restarts `written` at the entry's. A store `failed`, or a run of it `failed` or
- * `stopped`, ends the updates with that state. A stream the server ends is read again after the
- * back-off, and its snapshot with one refresh catches up with what came in between.
+ * href and restarts `written` at the entry's. A store `failed` (it vanished or its run ended
+ * short) or missing from the listing ends the updates as `failed`, or `stopped` where the newest
+ * run of the store was stopped: the run records only give that reason, they do not end anything
+ * (the snapshot of a connect holds every record the server ever kept). A stream the server ends,
+ * or which is silent for too long, is read again after the back-off, and its snapshot with one
+ * refresh and one listing catches up with what came in between.
  */
 export function serverUpdates(
   server: ServerRef,
@@ -222,16 +272,28 @@ export function serverUpdates(
   const delays = options.delays?.length ? options.delays : RECONNECT_DELAYS
   const reopen =
     options.reopen ?? ((href: string): Promise<ResultSource> => openResult(href, { fetch }))
+  const idleMs = options.idleMs ?? IDLE_MS
+  const runWaitMs = options.runWaitMs ?? 1000
   const stop = new AbortController()
+  let waiting: ReturnType<typeof setTimeout> | undefined
   const channel = new Channel(() => {
+    clearTimeout(waiting)
     stop.abort()
   })
   let current = source
   let generation = server.generation
+  // where the files of the generation held are
+  let held = source.href
   // the most written seen in this generation
   let seen = source.written()
   let emitted = source.written()
   let catchUp = false
+  // the connections started: after the first, the store may have changed while none was open
+  let started = 0
+  // the records of the runs of the store, by id
+  const runs = new Map<string, RunRecord>()
+  // the store failed and its run's last state is awaited
+  let failedAt: number | undefined
 
   const refresh = (): Promise<void> => (options.refresh ?? (() => current.refresh()))()
   const finish = (update: Update): void => {
@@ -245,16 +307,20 @@ export function serverUpdates(
     }
   }
   const getJson = async (path: string): Promise<ServeMessage> => {
-    const response = await fetch(new Request(server.base + path, { signal: stop.signal }))
+    const response = await fetch(
+      new Request(server.base + path, {
+        headers: { accept: 'application/json' },
+        signal: stop.signal,
+      }),
+    )
     if (!response.ok) throw new Error(`${path}: ${String(response.status)}`)
     return (await response.json()) as ServeMessage
   }
   /** Whether the files under the generation we hold are gone (410). */
   const gone = async (): Promise<boolean> => {
-    if (!generation) return false
     try {
       const probe = await fetch(
-        new Request(`${server.base}/g/${generation}/stores/${server.store}/result.zarr/zarr.json`, {
+        new Request(new URL('zarr.json', absolute(held.endsWith('/') ? held : `${held}/`)), {
           signal: stop.signal,
         }),
       )
@@ -264,27 +330,79 @@ export function serverUpdates(
       return false
     }
   }
+  const remember = (run: RunRecord): void => {
+    if (run.store === server.store) runs.set(run.id, run)
+  }
+  const reasonEnds = (run: RunRecord | undefined): Update['state'] | undefined => {
+    if (!run) return 'failed'
+    if (run.state === 'stopped') return 'stopped'
+    if (run.state === 'starting' || run.state === 'running') return undefined
+    return 'failed'
+  }
+  /**
+   * The store failed: it ends as `failed`, or `stopped` as its run's record says. The run's last
+   * event follows the store's, so a run still going is awaited for `runWaitMs`.
+   */
+  const storeFailed = async (): Promise<void> => {
+    if (failedAt !== undefined || channel.isClosed()) return
+    if (runs.size === 0) {
+      try {
+        const all = await getJson('/api/runs')
+        if (all.type === 'runs') for (const run of all.runs) remember(run)
+      } catch {
+        // the reason is the run's, a store which failed is failed without it
+      }
+    }
+    const written = seen
+    const state = reasonEnds(newestRun(runs.values()))
+    if (state) {
+      finish({ written, state })
+      return
+    }
+    failedAt = written
+    waiting = setTimeout(() => {
+      finish({ written, state: 'failed' })
+    }, runWaitMs)
+  }
+  const onRun = (run: RunRecord): void => {
+    remember(run)
+    if (failedAt === undefined || run.store !== server.store) return
+    const state = reasonEnds(newestRun(runs.values()))
+    if (state) finish({ written: failedAt, state })
+  }
   /** Relists the stores and reopens on the entry's href: `written` restarts at the entry's. */
   const newGeneration = async (): Promise<void> => {
     const listing = await getJson('/api/stores')
-    if (listing.type !== 'stores') return
+    if (listing.type !== 'stores') throw new Error('/api/stores: not a listing')
     const entry = listing.stores.find((s) => s.path === server.store)
-    if (!entry) return
-    generation = entry.generation
-    seen = entry.written
-    emitted = -1
-    if (entry.state === 'failed') {
-      finish({ written: entry.written, state: 'failed' })
+    if (!entry) {
+      await storeFailed()
       return
     }
-    current = await reopen(`${server.base}/${entry.href}`)
+    if (entry.state === 'failed') {
+      seen = entry.written
+      await storeFailed()
+      return
+    }
+    const href = `${server.base}/${entry.href}`
+    const next = await reopen(href)
+    if (channel.isClosed()) {
+      // the viewer is gone: a store opened for it is closed
+      if (next.kind === 'voxel') next.close()
+      return
+    }
+    generation = entry.generation
+    held = href
+    current = next
+    seen = entry.written
+    emitted = -1
+    runs.clear()
+    options.onReopen?.(next)
     settle(entry)
   }
-  /** Reports an entry of the generation held: an update, and the end if it is final. */
+  /** Reports an entry of the generation held: an update, and the end if it is done. */
   const settle = (entry: StoreEntry): void => {
-    if (entry.state === 'failed') finish({ written: seen, state: 'failed' })
-    else if (entry.state === 'done')
-      finish({ written: Math.max(seen, entry.written), state: 'done' })
+    if (entry.state === 'done') finish({ written: Math.max(seen, entry.written), state: 'done' })
     else emit(seen, 'running')
   }
   const onStore = async (entry: StoreEntry): Promise<void> => {
@@ -294,7 +412,8 @@ export function serverUpdates(
       return
     }
     if (entry.state === 'failed') {
-      finish({ written: seen, state: 'failed' })
+      seen = Math.max(seen, entry.written)
+      await storeFailed()
       return
     }
     const before = seen
@@ -304,7 +423,7 @@ export function serverUpdates(
       catchUp = false
       try {
         await refresh()
-      } catch {
+      } catch (e) {
         // a read of a generation made again fails with 410: its successor is the entry's
         if (await gone()) {
           await newGeneration()
@@ -312,65 +431,87 @@ export function serverUpdates(
         }
         // else the next event reads again
         seen = before
+        options.onError?.(e)
         return
       }
     }
     settle(entry)
   }
-  const onRun = (run: RunRecord): void => {
-    if (run.store !== server.store) return
-    if (run.state === 'stopped' || run.state === 'failed') {
-      finish({ written: Math.max(seen, 0), state: run.state })
-    }
-  }
   const onMessage = async (message: ServeMessage): Promise<void> => {
     if (message.type === 'store') await onStore(message)
     else if (message.type === 'run') onRun(message)
   }
+  /** After a reconnect: the store may have been removed or made again while it was down. */
+  const verify = async (): Promise<void> => {
+    const listing = await getJson('/api/stores')
+    if (listing.type !== 'stores') return
+    const entry = listing.stores.find((s) => s.path === server.store)
+    if (!entry) await storeFailed()
+    else if (entry.generation !== generation) await newGeneration()
+  }
 
   /** Reads one connection to its end; true if it delivered a message. */
   const connect = async (): Promise<boolean> => {
-    const response = await fetch(
-      new Request(`${server.base}/api/events`, {
-        headers: { accept: 'text/event-stream' },
-        signal: stop.signal,
-      }),
-    )
-    if (!response.ok || !response.body) {
-      void response.body?.cancel().catch(() => undefined)
-      throw new Error(`events: ${String(response.status)}`)
+    const again = started++ > 0
+    const conn = new AbortController()
+    const abort = (): void => {
+      conn.abort()
     }
-    catchUp = true
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ''
-    let got = false
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) return got
-      buffer += decoder.decode(value, { stream: true }).replace(/\r\n?/g, '\n')
-      for (let end = buffer.indexOf('\n\n'); end >= 0; end = buffer.indexOf('\n\n')) {
-        const frame = buffer.slice(0, end)
-        buffer = buffer.slice(end + 2)
-        const data = frame
-          .split('\n')
-          .filter((line) => line.startsWith('data:'))
-          .map((line) => line.slice(5).replace(/^ /, ''))
-          .join('\n')
-        if (!data) continue
-        got = true
-        let message: ServeMessage
-        try {
-          message = JSON.parse(data) as ServeMessage
-        } catch {
-          continue
-        }
-        await onMessage(message)
-        if (channel.isClosed()) {
-          void reader.cancel().catch(() => undefined)
-          return got
+    stop.signal.addEventListener('abort', abort, { once: true })
+    let idle: ReturnType<typeof setTimeout> | undefined
+    try {
+      const response = await fetch(
+        new Request(`${server.base}/api/events`, {
+          headers: { accept: 'text/event-stream' },
+          signal: conn.signal,
+        }),
+      )
+      if (!response.ok || !response.body) {
+        void response.body?.cancel().catch(() => undefined)
+        throw new Error(`events: ${String(response.status)}`)
+      }
+      catchUp = true
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      let got = false
+      if (again) await verify()
+      for (;;) {
+        clearTimeout(idle)
+        idle = setTimeout(abort, idleMs)
+        const { done, value } = await reader.read()
+        if (done) return got
+        buffer += decoder.decode(value, { stream: true })
+        // CRLF and CR end a line too; a CR at the end may be the first half of a CRLF
+        buffer = buffer.replace(/\r\n/g, '\n').replace(/\r(?!$)/g, '\n')
+        for (let end = buffer.indexOf('\n\n'); end >= 0; end = buffer.indexOf('\n\n')) {
+          const frame = buffer.slice(0, end)
+          buffer = buffer.slice(end + 2)
+          const data = frame
+            .split('\n')
+            .filter((line) => line.startsWith('data:'))
+            .map((line) => line.slice(5).replace(/^ /, ''))
+            .join('\n')
+          if (!data) continue
+          got = true
+          let message: ServeMessage
+          try {
+            message = JSON.parse(data) as ServeMessage
+          } catch {
+            continue
+          }
+          clearTimeout(idle)
+          await onMessage(message)
+          if (channel.isClosed()) {
+            void reader.cancel().catch(() => undefined)
+            return got
+          }
         }
       }
+    } finally {
+      clearTimeout(idle)
+      stop.signal.removeEventListener('abort', abort)
+      conn.abort()
     }
   }
 
@@ -386,11 +527,13 @@ export function serverUpdates(
       const wait = delays[Math.min(attempt, delays.length - 1)] ?? 1000
       attempt++
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, wait)
-        stop.signal.addEventListener('abort', () => {
+        const done = (): void => {
           clearTimeout(timer)
+          stop.signal.removeEventListener('abort', done)
           resolve()
-        })
+        }
+        const timer = setTimeout(done, wait)
+        stop.signal.addEventListener('abort', done, { once: true })
       })
     }
   }
@@ -411,5 +554,34 @@ export async function updatesFor(
   const server = await serverOf(source.href, fetch)
   if (server) return serverUpdates(server, source, fetch, options)
   if (source.kind === 'live') return silentUpdates()
-  return pollUpdates(source, options.pollMs, options.refresh)
+  return pollUpdates(source, options.pollMs, options.refresh, options.onError)
+}
+
+/**
+ * Opens the store at `href` as it is now: a store made again since the href was given (a bookmark
+ * of `g/<generation>/...`, which answers 410 Gone) is opened on the href of the current
+ * generation. Returns the source and the href it was opened on. Rejects with the first error
+ * where the host is no server or has no newer generation.
+ */
+export async function openCurrent(
+  href: string,
+  fetch: RequestFetch,
+): Promise<{ source: ResultSource; href: string }> {
+  try {
+    return { source: await openResult(href, { fetch }), href }
+  } catch (first) {
+    const server = await serverOf(href, fetch)
+    if (!server?.generation) throw first
+    let entry: StoreEntry | undefined
+    try {
+      const response = await fetch(new Request(`${server.base}/api/stores`))
+      const listing = (await response.json()) as ServeMessage
+      if (listing.type === 'stores') entry = listing.stores.find((s) => s.path === server.store)
+    } catch {
+      throw first
+    }
+    if (!entry || entry.generation === server.generation) throw first
+    const now = `${server.base}/${entry.href}`
+    return { source: await openResult(now, { fetch }), href: now }
+  }
 }

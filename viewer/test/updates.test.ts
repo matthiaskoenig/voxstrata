@@ -10,8 +10,10 @@ import {
   type Update,
   type Updates,
 } from '../src/source/updates'
+import type { serve1 } from '@voxstrata/contract'
 import { entryAt, runOf, startServer, type ApiKind, type SseServer } from './sse-server'
 
+type RunRecord = serve1.RunRecord
 const plain: RequestFetch = (request) => fetch(request)
 const FAST = [1, 2]
 
@@ -52,8 +54,12 @@ async function until(done: () => boolean, ms = 2000): Promise<void> {
 
 const servers: SseServer[] = []
 const open: Updates[] = []
-async function server(api: ApiKind = 'serve', first = entryAt('aaaaaaaaaaaa', 1)) {
-  const s = await startServer(api, first)
+async function server(
+  api: ApiKind = 'serve',
+  first = entryAt('aaaaaaaaaaaa', 1),
+  runs: RunRecord[] = [],
+) {
+  const s = await startServer(api, first, runs)
   servers.push(s)
   return s
 }
@@ -129,7 +135,7 @@ describe('server updates', () => {
 
   test('a_410_on_the_old_generation_reopens_the_store', async () => {
     const s = await server()
-    const { source, state } = fake(1)
+    const { source, state } = fake(1, 5, s.url())
     // reads under the old generation fail once the store is made again
     source.refresh = () => {
       state.refreshes++
@@ -179,24 +185,159 @@ describe('server updates', () => {
     await until(() => got.length === 1)
     expect(got).toEqual([{ written: 2, state: 'failed' }])
     await until(() => s.streams() === 0)
+    // the reason is asked for once, of the run records; then nothing more is asked
+    const asked = s.requests.length
     await new Promise((r) => setTimeout(r, 50))
     expect(state.refreshes).toBe(reads)
-    expect(s.requests.length).toBe(requests)
+    expect(s.requests.length).toBe(asked)
+    expect(asked - requests).toBeLessThanOrEqual(1)
     expect(got.length).toBe(1)
   })
 
-  test('a_failed_or_stopped_run_ends_its_updates', async () => {
+  test('a_stopped_run_ends_its_updates_as_stopped', async () => {
+    // the server sends the store's last event, `failed`, before the run's `stopped`
     for (const run of ['failed', 'stopped'] as const) {
-      const s = await server()
+      const s = await server('serve', entryAt('aaaaaaaaaaaa', 2), [runOf('running')])
       const { source } = fake(2)
       const got = collect(track(serverUpdates(refOf(s), source, plain, { delays: FAST })))
       await until(() => s.streams() === 1)
-      s.announceRun(runOf('running', 'other'))
-      s.announceRun(runOf(run))
+      s.endRun(run)
       await until(() => got.length === 1)
       expect(got).toEqual([{ written: 2, state: run }])
       await until(() => s.streams() === 0)
     }
+  })
+
+  test('old_run_records_in_the_snapshot_do_not_end_a_live_store', async () => {
+    const old = { ...runOf('stopped'), id: 'old' }
+    const s = await server('serve', entryAt('aaaaaaaaaaaa', 1), [old])
+    const { source } = fake(1)
+    const got = collect(track(serverUpdates(refOf(s), source, plain, { delays: FAST })))
+    await until(() => s.streams() === 1)
+    s.announce({ written: 2 })
+    await until(() => got.length === 1)
+    expect(got).toEqual([{ written: 2, state: 'running' }])
+    expect(s.streams()).toBe(1)
+  })
+
+  test('the_newest_run_gives_the_reason', async () => {
+    const old = { ...runOf('stopped'), id: 'old' }
+    const now = {
+      ...runOf('failed'),
+      id: 'new',
+      states: [{ state: 'failed' as const, at: '2026-12-17T11:00:00Z' }],
+    }
+    const s = await server('serve', entryAt('aaaaaaaaaaaa', 1), [now, old])
+    const { source } = fake(1)
+    const got = collect(track(serverUpdates(refOf(s), source, plain, { delays: FAST })))
+    await until(() => s.streams() === 1)
+    s.announce({ state: 'failed' })
+    await until(() => got.length === 1)
+    expect(got[0]?.state).toBe('failed')
+  })
+
+  test('a_store_without_a_run_event_fails_after_the_wait', async () => {
+    const s = await server('serve', entryAt('aaaaaaaaaaaa', 1), [runOf('running')])
+    const { source } = fake(1)
+    const got = collect(
+      track(serverUpdates(refOf(s), source, plain, { delays: FAST, runWaitMs: 20 })),
+    )
+    await until(() => s.streams() === 1)
+    s.announce({ state: 'failed' })
+    await until(() => got.length === 1)
+    expect(got).toEqual([{ written: 1, state: 'failed' }])
+  })
+
+  test('a_failed_reopen_is_tried_again', async () => {
+    const s = await server()
+    const { source } = fake(1)
+    const next = fake(1)
+    let tries = 0
+    const reopen = () => {
+      tries++
+      return tries === 1 ? Promise.reject(new Error('refused')) : Promise.resolve(next.source)
+    }
+    const got = collect(track(serverUpdates(refOf(s), source, plain, { delays: FAST, reopen })))
+    await until(() => s.streams() === 1)
+    s.remake('bbbbbbbbbbbb', 2)
+    await until(() => got.length === 1)
+    expect(tries).toBe(2)
+    expect(got).toEqual([{ written: 2, state: 'running' }])
+  })
+
+  test('a_relist_without_the_store_ends_as_failed', async () => {
+    const s = await server()
+    const { source } = fake(1)
+    const got = collect(
+      track(serverUpdates(refOf(s), source, plain, { delays: FAST, runWaitMs: 5 })),
+    )
+    await until(() => s.streams() === 1)
+    s.remove()
+    s.say({ ...entryAt('bbbbbbbbbbbb', 1), type: 'store' })
+    await until(() => got.length === 1)
+    expect(got[0]?.state).toBe('failed')
+  })
+
+  test('a_store_removed_while_disconnected_ends_as_failed', async () => {
+    const s = await server()
+    const { source } = fake(1)
+    const got = collect(
+      track(serverUpdates(refOf(s), source, plain, { delays: FAST, runWaitMs: 5 })),
+    )
+    await until(() => s.streams() === 1)
+    s.refuse(true)
+    s.drop()
+    await until(() => s.streams() === 0)
+    s.entry.state = 'failed'
+    s.remove()
+    s.refuse(false)
+    await until(() => got.length === 1)
+    expect(got[0]?.state).toBe('failed')
+  })
+
+  test('a_silent_stream_is_read_again', async () => {
+    const s = await server()
+    const { source } = fake(1)
+    track(serverUpdates(refOf(s), source, plain, { delays: FAST, idleMs: 30 }))
+    await until(() => s.requests.filter((p) => p === '/api/events').length >= 3)
+  })
+
+  test('a_frame_split_inside_a_crlf_is_read', async () => {
+    const s = await server()
+    const { source } = fake(1)
+    const got = collect(track(serverUpdates(refOf(s), source, plain, { delays: FAST })))
+    await until(() => s.streams() === 1)
+    const frame = JSON.stringify({ ...entryAt('aaaaaaaaaaaa', 3), type: 'store' })
+    s.write(`data: ${frame}\r\n\r`)
+    await new Promise((r) => setTimeout(r, 10))
+    s.write('\n')
+    await until(() => got.length === 1)
+    expect(got).toEqual([{ written: 3, state: 'running' }])
+  })
+
+  test('a_reopen_after_close_closes_the_source', async () => {
+    const s = await server()
+    const { source } = fake(1)
+    const closed = vi.fn()
+    const next = { kind: 'voxel', close: closed, written: () => 1 } as unknown as ResultSource
+    let release: (() => void) | undefined
+    const reopen = () =>
+      new Promise<ResultSource>((resolve) => {
+        release = () => {
+          resolve(next)
+        }
+      })
+    const told = vi.fn()
+    const u = track(
+      serverUpdates(refOf(s), source, plain, { delays: FAST, reopen, onReopen: told }),
+    )
+    await until(() => s.streams() === 1)
+    s.remake('bbbbbbbbbbbb', 1)
+    await until(() => release !== undefined)
+    u.close()
+    release?.()
+    await until(() => closed.mock.calls.length === 1)
+    expect(told).not.toHaveBeenCalled()
   })
 
   test('a_pasted_href_relists_and_reopens_on_the_entrys_href', async () => {
@@ -250,6 +391,19 @@ describe('which updates', () => {
     await until(() => got.length > 0)
     expect(state.refreshes).toBeGreaterThan(0)
     expect(got[0]?.state).toBe('running')
+  })
+
+  test('a_server_which_does_not_answer_is_none', async () => {
+    const hangs: RequestFetch = (request) =>
+      new Promise((_, reject) => {
+        request.signal.addEventListener('abort', () => {
+          reject(new Error('aborted'))
+        })
+      })
+    const href = 'http://127.0.0.1:1/g/aaaaaaaaaaaa/stores/lobule/result.zarr'
+    expect(await serverOf(href, hangs, 20)).toBeUndefined()
+    // also a fetch which ignores its signal
+    expect(await serverOf(href, () => new Promise(() => undefined), 20)).toBeUndefined()
   })
 
   test('a_server_is_found_by_its_info', async () => {

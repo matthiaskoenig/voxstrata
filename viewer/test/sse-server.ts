@@ -34,6 +34,15 @@ export interface SseServer {
   say(message: ServeMessage): void
   /** Tells the streams open of a run. */
   announceRun(run: RunRecord): void
+  /** Writes `text` to the streams open as it is (no framing). */
+  write(text: string): void
+  /** The store is gone: not listed any more (its last event is `failed`). */
+  remove(): void
+  /**
+   * The run of the store ends as `runs.rs` of the server sends it: the store's last event, `state`
+   * `failed`, then the run's event.
+   */
+  endRun(state: 'failed' | 'stopped'): void
   /** Whether `/api/events` answers 503 (a server which is down) instead of a stream. */
   refuse(on: boolean): void
   /** Ends every stream, as a server which shuts down. */
@@ -68,10 +77,11 @@ export function runOf(state: RunRecord['state'], store = 'lobule'): RunRecord {
 export async function startServer(
   api: ApiKind = 'serve',
   first: StoreEntry = entryAt('aaaaaaaaaaaa', 1),
+  runs: RunRecord[] = [],
 ): Promise<SseServer> {
   const streams = new Set<ServerResponse>()
   const requests: string[] = []
-  const state = { entry: first, runs: [] as RunRecord[], refusing: false }
+  const state = { entry: first, runs, refusing: false, removed: false }
   const send = (response: ServerResponse, message: ServeMessage): void => {
     response.write(`data: ${JSON.stringify(message)}\n\n`)
   }
@@ -101,14 +111,18 @@ export async function startServer(
         })
       }
     } else if (path === '/api/stores') {
-      json(response, { type: 'stores', stores: [state.entry] })
+      json(response, { type: 'stores', stores: state.removed ? [] : [state.entry] })
+    } else if (path === '/api/runs') {
+      json(response, { type: 'runs', runs: state.runs })
     } else if (path === '/api/events' && state.refusing) {
       response.writeHead(503).end()
     } else if (path === '/api/events') {
       response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
+      // a comment first, as the server's keep-alive: it flushes the headers
+      response.write(': keepalive\n\n')
       streams.add(response)
       response.on('close', () => streams.delete(response))
-      send(response, { ...state.entry, type: 'store' })
+      if (!state.removed) send(response, { ...state.entry, type: 'store' })
       for (const run of state.runs) send(response, { ...run, type: 'run' })
     } else if (path.startsWith('/g/')) {
       const current = path.startsWith(`/${state.entry.href}`)
@@ -144,6 +158,20 @@ export async function startServer(
       for (const stream of streams) send(stream, message)
     },
     announceRun(run) {
+      state.runs = [run]
+      for (const stream of streams) send(stream, { ...run, type: 'run' })
+    },
+    write(text) {
+      for (const stream of streams) stream.write(text)
+    },
+    remove() {
+      state.removed = true
+      for (const stream of streams) send(stream, { ...state.entry, state: 'failed', type: 'store' })
+    },
+    endRun(ended) {
+      state.entry = { ...state.entry, state: 'failed' }
+      for (const stream of streams) send(stream, { ...state.entry, type: 'store' })
+      const run = runOf(ended)
       state.runs = [run]
       for (const stream of streams) send(stream, { ...run, type: 'run' })
     },

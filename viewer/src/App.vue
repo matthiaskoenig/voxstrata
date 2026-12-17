@@ -18,6 +18,7 @@
 import { computed, onBeforeUnmount, provide, reactive, ref, shallowRef, useHost, watch } from 'vue'
 import type { LiveRun } from './live/run'
 import { openResult } from './source/open'
+import { openCurrent } from './source/updates'
 import type { ResultSource, StoreLocation } from './source/types'
 import LiveViewer from './ui/LiveViewer.vue'
 import ResultViewer from './ui/ResultViewer.vue'
@@ -350,6 +351,12 @@ const reopened = ref(0)
 function reopen(next: ResultSource): void {
   source.value = next
   reopened.value++
+  // the address names the generation which is current: a reload opens that
+  if (typeof next.href === 'string' && !folder.value) {
+    url.value = next.href
+    typed.value = next.href
+    emit('open', next.href)
+  }
 }
 
 type Phase = 'empty' | 'opening' | 'ready' | 'error'
@@ -379,7 +386,19 @@ watch(
     // the start of the store's opening, which the first picture's gate counts from
     performance.mark('voxstrata:open')
     try {
-      const opened = await openResult(next)
+      let opened: ResultSource
+      if (typeof next === 'string') {
+        // a store made again since its address was kept opens on the current generation's
+        const found = await openCurrent(next, (request) => fetch(request))
+        opened = found.source
+        if (mine === generation.value && found.href !== next) {
+          url.value = found.href
+          typed.value = found.href
+          emit('open', found.href)
+        }
+      } else {
+        opened = await openResult(next)
+      }
       if (mine !== generation.value) return
       source.value = opened
       phase.value = 'ready'

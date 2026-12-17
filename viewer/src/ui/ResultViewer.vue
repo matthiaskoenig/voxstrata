@@ -38,7 +38,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, toRef, watch } from 'vue'
 import type { RequestFetch } from '../source/index-fetch'
-import { openResult } from '../source/open'
 import type { ResultSource, RunRecord, Totals } from '../source/types'
 import { updatesFor, type Updates } from '../source/updates'
 import { formatSlice, onPlane, sliceFromUrl, AXIS_NAMES, type SlicePlane } from '../slice/plane'
@@ -1292,12 +1291,17 @@ let updates: Updates | undefined
 let offUpdates: (() => void) | undefined
 if (!complete.value && source.kind !== 'live') {
   void updatesFor(source, plainFetch, {
-    refresh,
+    // an error shows once the updates know it is none of a store made again (which is opened anew)
+    refresh: () =>
+      source.refresh().then(() => {
+        refreshError.value = ''
+      }),
+    onError: (e) => {
+      refreshError.value = errorSentence(e)
+    },
     pollMs: REFRESH_MS,
-    reopen: async (href) => {
-      const next = await openResult(href, { fetch: plainFetch })
+    onReopen: (next) => {
       emit('reopen', next)
-      return next
     },
   }).then((made) => {
     if (!alive) {
@@ -2014,7 +2018,7 @@ const tagLegend = computed(() => {
           >{{ progressText }}</span
         >
         <button
-          v-if="!complete && source.kind !== 'live'"
+          v-if="!complete && !runEnd && source.kind !== 'live'"
           type="button"
           class="button small"
           aria-label="Refresh"
