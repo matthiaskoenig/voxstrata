@@ -160,7 +160,7 @@ The kinds:
 - **`BrowserRunSource`**: an in-memory store that the simulation worker fills chunk by chunk
   (transferred `ArrayBuffer`s), and the worker's messages as `updates`. It replaces both
   `source/live.ts` frames and `hcc-store.ts`.
-- **`BrickServiceSource`** (later, path B): see below.
+- **A brick service** (later, path B): a reader registered for its URL scheme, see below.
 
 **What the two formats read through it.** Both formats share `Source` (the store, the updates).
 They differ below it, as today:
@@ -175,13 +175,16 @@ They differ below it, as today:
   result/4, the time axis of result/5, the study's `outputs`), so a viewer opened mid-run lays out
   its time slider at once and marks the times beyond `written` as not yet there.
 
-**Brick reads.** Under the brick scheduler, one function fetches bricks:
-`readBricks(requests) -> AsyncIterable<{key, bytes}>`, where a request names image, level, time
-and chunk index, and the bytes are one encoded chunk as stored. The default implementation reads
-each chunk through `Source.store` (a range read into its shard). A source may override it to answer
-many requests at once. It serves result/5 and the result/4 raster tiles; result/4's mesh and field rows are single
-reads through `store`. This is the seam for B, and it also lets PR #86's "one request per brick"
-improvement (coalescing adjacent ranges of one shard) land in one place.
+**Brick reads.** Every read of a store, on the page and in the decoding workers, goes through
+the store reader that `readerOf` (`viewer/src/source/location.ts`) makes for a location: a zarrita
+`AsyncReadable` (`get`, `getRange`). The seam for B is a registry of readers by URL scheme,
+`registerReader(protocol, factory)`, which `readerOf` consults before its built-in HTTP and folder
+readers, in the page and in each decoding worker alike. A brick service registers its scheme (for
+example `bricks+https:`) with a reader that gathers the range reads of one moment into one request;
+the scheduler, decoder pool, cache and GPU code above it do not change. The same place takes PR
+#86's coalescing of adjacent ranges of one shard. **(call, refined while planning: the existing
+`VoxelStore.chunk` already funnels every brick read through the reader, so the seam is the reader,
+not a new `readBricks` function.)**
 
 **Store URLs** **(call)**: the viewer's `?store=` takes an `https://` URL (static, S3, or a
 `voxstrata serve` store such as `https://host:8787/stores/run-7/result.zarr`), a `file://` path where
@@ -275,10 +278,13 @@ wasm module does not link the CLI, so it does not see the server.
 The worker runs `@voxstrata/wasm` (`createSimulation` for finite elements, `createVoxelSimulation`
 for voxels) from the npm package, never from `../wasm/js`. At each output time it:
 
-- for voxels, cuts every image into 64³ chunks and builds the coarser levels by the store's rule
-  (2x average, OR for tags), in the worker. **(call: in TypeScript in the viewer's worker, checked
-  against the golden voxel store, rather than a new export of the wasm module: the rule is a few
-  lines, and it keeps the wasm interface as it is.)**
+- for voxels, cuts every image into 64³ chunks and takes its coarser levels from the wasm module,
+  which computes them with the native writer's code (`multiscale`, moved from `crates/voxel` to
+  `crates/voxel-core` so both builds share it) and the native weights per image. **(call, refined
+  while planning: the levels are weighted means whose weights differ per image (blood volume, bile
+  volume, plain mean); one implementation in Rust keeps the browser's levels the native ones bit
+  for bit, where a TypeScript copy would drift.)** The HCC grids of today (at most 60³) fit one
+  chunk and so have level 0 alone, by the store's rule; the levels matter for larger grids.
 - for finite elements, writes the fields as the result/4 arrays (the frames of today in store
   form);
 - writes the chunks into the in-memory store with the metadata a native run would write (the
@@ -298,9 +304,9 @@ For large stored results in object storage, a request per chunk becomes the limi
   decided then) that answers `POST /bricks {store, requests[]}` with one response carrying many
   bricks. It reads shards with range reads close to the data, and may re-encode chunks as float16
   for display, which is PR #86's "display copy" made on demand.
-- In the viewer, `BrickServiceSource` overrides `readBricks` and keeps `store` for the metadata.
-  Nothing above `readBricks` changes.
-- Prerequisites now: the `readBricks` seam, a golden store served from an S3-compatible endpoint in
+- In the viewer, the service's reader is registered for its URL scheme and serves the metadata and
+  the bricks. Nothing above the reader changes.
+- Prerequisites now: the reader registry, a golden store served from an S3-compatible endpoint in
   a test (below), and PR #86's float16 display copy decided as an optional attribute set of
   result/5, so that the service and a static store can both provide it.
 
@@ -350,11 +356,12 @@ test suite before the code moves **(call)**.
 
 1. **The contract gains `serve-1`, and `voxstrata serve` lands** (simulator, this repository):
    first the check of which store files are final (above), then `crates/serve`, the subcommand,
-   the schemas, the integration test, the docs, and the HCC inputs in `@voxstrata/wasm`'s `live/`.
+   the schemas, the integration test, the docs, and in `@voxstrata/wasm` the HCC inputs in `live/`
+   and the levels of a voxel image (`VoxelSimulation.levels`).
    After it merges, Claude cuts the prerelease `v0.2.0-rc.3` from main (the 2026-12-12 decision:
    Claude cuts `-rc` prereleases once CI is green), which publishes both packages under `next`.
 2. **The viewer gets its source model, in this repository**, on the rc.3 packages from npm: `Source`, `HttpSource`,
-   `FolderSource`, `BrowserRunSource` (with pyramids for voxel runs), the `readBricks` seam, server
+   `FolderSource`, `BrowserRunSource` (with pyramids for voxel runs), the reader registry, server
    events, and the replay server. The viewer drops every path import into `wasm/`, `testdata/` and
    `docs/`. Its e2e still runs here, against stores the binary writes, so each seam is cut under
    the full suite.
@@ -386,7 +393,7 @@ Fast path B, PR #86's items and the move of the models are separate work after t
 
 ## Left to the builder
 
-- Names and exact signatures of `Source`, `readBricks` and the replay server.
+- Names and exact signatures of `Source` and the replay server.
 - How `BrowserRunSource` hands chunks to the store (transfer versus `SharedArrayBuffer`).
 - Which store files are final while a run writes, from the two writers, for the caching headers.
 - The polling back-off and the SSE heartbeat interval.
