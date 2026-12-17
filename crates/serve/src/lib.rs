@@ -7,7 +7,7 @@
 //!   connection and one per change after ([`watch`]).
 //! - `POST /api/runs`, `GET /api/runs`, `GET /api/runs/<id>` and `DELETE /api/runs/<id>` start,
 //!   list, show and stop runs of a study file under the directory, as `run` events too (the
-//!   routes exist where `--max-runs` is above 0, see [`runs`]).
+//!   routes exist where `--max-runs` is above 0, see the module `runs`).
 //! - `GET /api/stores` is [`ServeMessage::Stores`]: the stores under the directory
 //!   ([`list_stores`]).
 //! - `GET /g/<generation>/stores/<path>/result.zarr/<key>` is a file of a store, with `Range`,

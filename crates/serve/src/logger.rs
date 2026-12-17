@@ -33,8 +33,8 @@ pub(crate) fn level_of(value: Option<&str>) -> LevelFilter {
         .unwrap_or(LevelFilter::Warn)
 }
 
-/// Prints what `log` records on stderr from now on, at the level of `RUST_LOG` ([`level_of`]);
-/// a second call (or another logger set first) changes nothing.
+/// Prints what `log` records on stderr from now on, at the level `RUST_LOG` names (`warn` where
+/// it names none); a second call (or another logger set first) changes nothing.
 pub fn install_logger() {
     if log::set_logger(&LOGGER).is_ok() {
         log::set_max_level(level_of(std::env::var("RUST_LOG").ok().as_deref()));
