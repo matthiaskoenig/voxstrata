@@ -19,8 +19,10 @@
 //!   Nothing outside the directory is served ([`resolve_inside`]), nor anything but the files of
 //!   the stores' `result.zarr`.
 //!
-//! It binds to `127.0.0.1:8787` by default; any address but a loopback one needs `--token`
-//! ([`ServeArgs::config`]). The server's own records live in `<dir>/.voxstrata-serve`, which is
+//! It binds to `127.0.0.1:8787` by default. Every request needs a token: the one of the file of
+//! `--token`, or one the server makes at its start and prints in the viewer's URL; only a server
+//! on a loopback address may go without (`--no-token`, [`ServeArgs::config`]). Whatever the
+//! token, pages of other sites are kept out (`access`). The server's own records live in `<dir>/.voxstrata-serve`, which is
 //! never listed as a store. The simulator's run path never sees the async runtime: only this
 //! crate uses it.
 
@@ -61,6 +63,9 @@ pub const STATE_DIR: &str = ".voxstrata-serve";
 /// The address the server binds to by default.
 pub const DEFAULT_BIND: &str = "127.0.0.1:8787";
 
+/// The viewer's site, whose URL with the server's address the server prints at its start.
+pub const VIEWER: &str = "https://matthiaskoenig.github.io/voxstrata-viewer/";
+
 /// What a server serves and how.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ServeConfig {
@@ -68,8 +73,11 @@ pub struct ServeConfig {
     pub dir: PathBuf,
     /// The address to listen on.
     pub bind: SocketAddr,
-    /// The token every request must carry, read from the file of `--token`.
+    /// The token every request must carry: read from the file of `--token`, or made at the
+    /// start; `None` with `--no-token`.
     pub token: Option<String>,
+    /// Whether the token is printed at the start, in the viewer's URL: a token the server made.
+    pub announce_token: bool,
     /// The most runs going at once; 0 turns run control off.
     pub max_runs: u32,
     /// The origins answered with CORS.
@@ -152,18 +160,23 @@ impl ServeState {
 /// The arguments of `voxstrata serve`.
 #[derive(Debug, Clone, clap::Parser)]
 #[command(
-    override_usage = "voxstrata serve <DIR> [--bind <ADDR>] [--token <FILE>] [--max-runs <N>] [--cors <ORIGIN>...]"
+    override_usage = "voxstrata serve <DIR> [--bind <ADDR>] [--token <FILE> | --no-token] [--max-runs <N>] [--cors <ORIGIN>...]"
 )]
 pub struct ServeArgs {
     /// The directory whose result stores are served: every directory below it that holds
     /// result.zarr.
     pub dir: PathBuf,
-    /// The address to listen on. Any but a loopback address needs --token.
+    /// The address to listen on.
     #[arg(long, value_name = "ADDR", default_value = DEFAULT_BIND)]
     pub bind: SocketAddr,
     /// A file holding the token every request must carry, in the header Authorization: Bearer.
+    /// Without it the server makes a token at its start and prints the viewer's URL with it.
     #[arg(long, value_name = "FILE")]
     pub token: Option<PathBuf>,
+    /// Serve without a token, on a loopback address only: every program and user of the machine
+    /// may then read the stores and start runs.
+    #[arg(long, conflicts_with = "token")]
+    pub no_token: bool,
     /// The most runs started through the server going at once; 0 turns run control off.
     #[arg(long, value_name = "N", default_value_t = 1)]
     pub max_runs: u32,
@@ -175,29 +188,37 @@ pub struct ServeArgs {
 
 impl ServeArgs {
     /// The configuration of the arguments: the directory, which must be one, the token read from
-    /// its file (one line, whitespace around it trimmed) and the runner, the binary running.
+    /// its file (one line, whitespace around it trimmed) or else made now (32 bytes of the
+    /// operating system's random source, as 64 hex digits; none with `--no-token`), the origins
+    /// of `--cors` as a browser spells them, and the runner, the binary running.
     ///
-    /// Errors: an address that is not a loopback one without `--token` (naming the flag),
-    /// a directory that is none, a token file that cannot be read or is empty, and a runner that
-    /// cannot be found.
+    /// Errors: `--no-token` with an address that is not a loopback one (naming the flag), a
+    /// directory that is none, an origin that is none, a token file that cannot be read or is
+    /// empty, no random source, and a runner that cannot be found.
     pub fn config(self) -> anyhow::Result<ServeConfig> {
-        if !self.bind.ip().is_loopback() && self.token.is_none() {
+        if self.no_token && !self.bind.ip().is_loopback() {
             bail!(
-                "--bind {}: an address other than a loopback one is reachable from other \
-                 machines, give a token with --token <FILE>",
+                "--no-token with --bind {}: an address other than a loopback one is reachable \
+                 from other machines and needs a token, leave out --no-token for one the server \
+                 makes, or give one with --token <FILE>",
                 self.bind
             );
         }
         if !self.dir.is_dir() {
             bail!("{}: not a directory", self.dir.display());
         }
-        if let Some(origin) = self.cors.iter().find(|o| !access::valid_origin(o)) {
-            bail!(
-                "--cors takes an origin such as https://example.github.io, not {origin}: a \
-                 scheme, a host and an optional port, with no path, query or wildcard"
-            );
+        let mut cors = Vec::new();
+        for origin in &self.cors {
+            let Some(normal) = access::normalize_origin(origin) else {
+                bail!(
+                    "--cors takes an origin such as https://example.github.io, not {origin}: a \
+                     scheme (http or https), a host and an optional port up to 65535, with no \
+                     path, query or wildcard"
+                );
+            };
+            cors.push(normal);
         }
-        let token = match &self.token {
+        let (token, announce_token) = match &self.token {
             Some(file) => {
                 let text = std::fs::read_to_string(file)
                     .with_context(|| format!("--token {}", file.display()))?;
@@ -205,21 +226,53 @@ impl ServeArgs {
                 if token.is_empty() {
                     bail!("--token {}: the file is empty", file.display());
                 }
-                Some(token.to_owned())
+                (Some(token.to_owned()), false)
             }
-            None => None,
+            None if self.no_token => (None, false),
+            None => (Some(new_token()?), true),
         };
         let runner = std::env::current_exe().context("the binary that runs")?;
         Ok(ServeConfig {
             dir: self.dir,
             bind: self.bind,
             token,
+            announce_token,
             max_runs: self.max_runs,
-            cors: self.cors,
+            cors,
             runner,
             watch: Watch::default(),
         })
     }
+}
+
+/// A new token: 32 bytes of the operating system's random source as 64 hex digits.
+///
+/// Errors: the random source cannot be read.
+fn new_token() -> anyhow::Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes)
+        .map_err(|e| anyhow::anyhow!("cannot make a token, no random source: {e}"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// The viewer's URL that opens the server listening on `addr` (an unspecified address taken as
+/// the loopback one of its family), with `token` in its fragment where given (`#token=`, which a
+/// browser does not send).
+pub fn viewer_url(addr: SocketAddr, token: Option<&str>) -> String {
+    let ip = match addr.ip() {
+        std::net::IpAddr::V4(ip) if ip.is_unspecified() => std::net::Ipv4Addr::LOCALHOST.into(),
+        std::net::IpAddr::V6(ip) if ip.is_unspecified() => std::net::Ipv6Addr::LOCALHOST.into(),
+        ip => ip,
+    };
+    let mut url = format!(
+        "{VIEWER}?store=http://{}/",
+        SocketAddr::new(ip, addr.port())
+    );
+    if let Some(token) = token {
+        url.push_str("#token=");
+        url.push_str(token);
+    }
+    url
 }
 
 /// What every handler shares.
@@ -250,7 +303,12 @@ pub fn router(config: Arc<ServeConfig>, state: Arc<ServeState>) -> Router {
             get(files::generation_file),
         )
         .with_state(app.clone());
-    access::protect(routes, app.config.token.as_deref(), &app.config.cors)
+    access::protect(
+        routes,
+        app.config.token.as_deref(),
+        &app.config.cors,
+        app.config.bind.ip().is_loopback(),
+    )
 }
 
 /// `GET /api`.
@@ -279,14 +337,18 @@ async fn stores(State(app): State<Arc<App>>) -> Json<ServeMessage> {
 
 /// Serves `config` until the process is told to stop (Ctrl-C or SIGTERM). Once it listens it
 /// prints `listening on <addr>`, the address it is bound to (the port it was given where that was
-/// 0), as the first line on stdout.
+/// 0), as the first line on stdout, then `viewer: <url>`, the viewer's URL that opens it
+/// ([`viewer_url`]), with the token where the server made it.
 ///
 /// Errors: the address cannot be bound, and those of [`serve_on`].
 pub async fn serve(config: ServeConfig) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(config.bind)
         .await
         .with_context(|| format!("cannot listen on {}", config.bind))?;
-    println!("listening on {}", listener.local_addr()?);
+    let addr = listener.local_addr()?;
+    println!("listening on {addr}");
+    let token = config.token.as_deref().filter(|_| config.announce_token);
+    println!("viewer: {}", viewer_url(addr, token));
     serve_on(listener, config, stopped()).await
 }
 

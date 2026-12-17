@@ -342,6 +342,7 @@ mod tests {
             dir,
             bind: "127.0.0.1:0".parse().unwrap(),
             token: None,
+            announce_token: false,
             max_runs: 0,
             cors: Vec::new(),
             runner: std::path::PathBuf::new(),

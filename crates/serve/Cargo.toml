@@ -14,6 +14,8 @@ clap = { version = "4", features = ["derive"] }
 contracts = { path = "../contracts" }
 # The stream of the events.
 futures-util = { version = "0.3.34", default-features = false }
+# The token a server makes at its start: bytes of the operating system's random source.
+getrandom = "0.4"
 # `Last-Modified` and `If-Modified-Since`.
 httpdate = "1.0.4"
 # The signals that stop the process group of a run.

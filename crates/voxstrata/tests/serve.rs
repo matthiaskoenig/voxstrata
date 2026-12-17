@@ -1,7 +1,8 @@
 //! `voxstrata serve` end to end: the binary serving a directory, a golden study started through
 //! its API and followed through its events, and every file the server calls final checked
 //! against the bytes it had when it was first seen. The server and its runs are processes of the
-//! binary, as a user starts them; the test reads them over HTTP only.
+//! binary, as a user starts them; the test reads them over HTTP only, with the token the server
+//! made and printed in the viewer's URL.
 #![cfg(feature = "serve")]
 
 mod common;
@@ -25,20 +26,23 @@ const LIMIT: Duration = Duration::from_secs(120);
 struct Server {
     child: Child,
     base: String,
+    /// The token the server made, from the viewer's URL it printed.
+    token: String,
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
         // A run is a process group of its own and outlives the server: stop the ones going, so
         // that a failed test leaves none behind.
-        stop_runs(&self.base);
+        stop_runs(&self.base, &self.token);
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
 }
 
 impl Server {
-    /// `voxstrata serve <dir> --bind 127.0.0.1:0`, once it has printed its address.
+    /// `voxstrata serve <dir> --bind 127.0.0.1:0`, once it has printed its address and the
+    /// viewer's URL with its token.
     fn start(dir: &Path) -> Server {
         let mut child = Command::new(env!("CARGO_BIN_EXE_voxstrata"))
             .arg("serve")
@@ -51,38 +55,69 @@ impl Server {
             .stdout(Stdio::piped())
             .spawn()
             .expect("voxstrata serve starts");
-        // The first line, read on a thread so that a server which prints none fails the test.
+        // The first two lines, read on a thread so that a server which prints none fails the
+        // test.
         let stdout = child.stdout.take().expect("its stdout");
         let (send, receive) = mpsc::channel();
         std::thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
-            let mut first = String::new();
-            let _ = reader.read_line(&mut first);
-            let _ = send.send(first);
+            for _ in 0..2 {
+                let mut line = String::new();
+                let _ = reader.read_line(&mut line);
+                let _ = send.send(line);
+            }
             // Keep the pipe open for what the server prints after.
             let _ = std::io::copy(&mut reader, &mut std::io::sink());
         });
-        let first = receive
-            .recv_timeout(Duration::from_secs(30))
-            .unwrap_or_default();
+        let line = || {
+            receive
+                .recv_timeout(Duration::from_secs(30))
+                .unwrap_or_default()
+        };
+        let (first, second) = (line(), line());
         let mut server = Server {
             child,
             base: String::new(),
+            token: String::new(),
         };
         let addr = first
             .strip_prefix("listening on ")
             .unwrap_or_else(|| panic!("the first line is not `listening on <addr>`: {first:?}"));
         server.base = format!("http://{}", addr.trim());
+        let viewer = format!(
+            "viewer: https://matthiaskoenig.github.io/voxstrata-viewer/?store={}/#token=",
+            server.base
+        );
+        let token = second
+            .strip_prefix(&viewer)
+            .unwrap_or_else(|| panic!("the second line is not `{viewer}<token>`: {second:?}"));
+        server.token = token.trim().to_owned();
+        assert_eq!(server.token.len(), 64, "{second:?}");
         server
+    }
+
+    /// A client which sends the token of the server.
+    fn client(&self) -> reqwest::blocking::Client {
+        client(&self.token, Some(Duration::from_secs(30)))
     }
 }
 
-/// Stops every run of the server at `base` which has not ended, and waits until each has.
-fn stop_runs(base: &str) {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(10))
+/// A client which sends `token`, with the timeout `timeout`.
+fn client(token: &str, timeout: Option<Duration>) -> reqwest::blocking::Client {
+    let mut headers = reqwest::header::HeaderMap::new();
+    let bearer = format!("Bearer {token}").parse().expect("a header");
+    headers.insert(reqwest::header::AUTHORIZATION, bearer);
+    reqwest::blocking::Client::builder()
+        .default_headers(headers)
+        .timeout(timeout)
         .build()
-        .expect("a client");
+        .expect("a client")
+}
+
+/// Stops every run of the server at `base` of the token `token` which has not ended, and waits
+/// until each has.
+fn stop_runs(base: &str, token: &str) {
+    let client = client(token, Some(Duration::from_secs(10)));
     let Ok(response) = client.get(format!("{base}/api/runs")).send() else {
         return;
     };
@@ -109,15 +144,12 @@ fn stop_runs(base: &str) {
     }
 }
 
-/// The messages of `/api/events`, read on a thread of their own.
-fn follow(base: &str) -> mpsc::Receiver<ServeMessage> {
+/// The messages of `/api/events` of `server`, read on a thread of their own.
+fn follow(server: &Server) -> mpsc::Receiver<ServeMessage> {
     let (send, receive) = mpsc::channel();
-    let url = format!("{base}/api/events");
+    let url = format!("{}/api/events", server.base);
+    let client = client(&server.token, None);
     std::thread::spawn(move || {
-        let client = reqwest::blocking::Client::builder()
-            .timeout(None)
-            .build()
-            .expect("a client");
         let response = client.get(url).send().expect("the events connect");
         for line in BufReader::new(response).lines() {
             let Ok(line) = line else { return };
@@ -186,8 +218,11 @@ fn serves_a_real_run(name: &str, study: &str, inputs: &[&str], voxel: Option<f64
     let out_rel = format!("runs/{name}");
 
     let server = Server::start(&dir);
-    let events = follow(&server.base);
-    let client = reqwest::blocking::Client::new();
+    // Without the token, nothing.
+    let refused = reqwest::blocking::get(format!("{}/api/stores", server.base)).expect("an answer");
+    assert_eq!(refused.status(), 401);
+    let events = follow(&server);
+    let client = server.client();
     let response = client
         .post(format!("{}/api/runs", server.base))
         .json(&ServeMessage::RunRequest(RunRequest {

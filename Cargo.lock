@@ -2991,6 +2991,7 @@ dependencies = [
  "clap",
  "contracts",
  "futures-util",
+ "getrandom 0.4.3",
  "httpdate",
  "jsonschema",
  "libc",

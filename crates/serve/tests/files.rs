@@ -438,38 +438,77 @@ async fn info_names_the_formats() {
     assert_eq!(info.max_runs, 1);
 }
 
+/// Every server has a token: one of its own, made at the start, where no file gives one. Only a
+/// loopback address may go without (`--no-token`).
 #[test]
-fn a_public_bind_needs_a_token() {
+fn a_server_has_a_token_unless_it_is_local_and_told_not_to() {
     let dir = temp_dir();
     let served = dir.path().to_str().expect("a path of text");
-    let args = ServeArgs::try_parse_from(["serve", served, "--bind", "0.0.0.0:8787"])
-        .expect("the arguments parse");
-    let error = args.config().expect_err("a public bind without a token");
-    assert!(error.to_string().contains("--token"), "{error}");
+    let config = |args: &[&str]| {
+        let mut all = vec!["serve", served];
+        all.extend_from_slice(args);
+        ServeArgs::try_parse_from(all)
+            .expect("the arguments parse")
+            .config()
+    };
+    let made = config(&[]).expect("the loopback default");
+    assert_eq!(made.bind.to_string(), "127.0.0.1:8787");
+    assert_eq!(made.max_runs, 1);
+    let token = made.token.clone().expect("a token made");
+    assert_eq!(token.len(), 64, "{token}");
+    assert!(token.bytes().all(|b| b.is_ascii_hexdigit()), "{token}");
+    assert!(made.announce_token);
+    let again = config(&[]).expect("the loopback default");
+    assert_ne!(again.token, made.token, "a token per start");
 
-    let args = ServeArgs::try_parse_from(["serve", served]).expect("the arguments parse");
-    let config = args.config().expect("the loopback default");
-    assert_eq!(config.bind.to_string(), "127.0.0.1:8787");
-    assert_eq!(config.max_runs, 1);
-    assert_eq!(config.token, None);
+    let public = config(&["--bind", "0.0.0.0:8787"]).expect("a public bind, its token made");
+    assert_eq!(public.token.map(|t| t.len()), Some(64));
 
-    let token = dir.path().join("token");
-    write(&token, b"  s3cret\n");
-    let args = ServeArgs::try_parse_from([
-        "serve",
-        served,
+    let open = config(&["--no-token"]).expect("a loopback bind without a token");
+    assert_eq!((open.token, open.announce_token), (None, false));
+    let open = config(&["--no-token", "--bind", "[::1]:0"]).expect("the IPv6 loopback");
+    assert_eq!(open.token, None);
+    let error = config(&["--no-token", "--bind", "0.0.0.0:8787"]).expect_err("a public bind");
+    assert!(error.to_string().contains("--no-token"), "{error}");
+
+    let file = dir.path().join("token");
+    write(&file, b"  s3cret\n");
+    let given = config(&[
         "--bind",
         "0.0.0.0:8787",
         "--token",
-        token.to_str().expect("a path of text"),
+        file.to_str().expect("a path of text"),
         "--cors",
         "https://a.example",
         "https://b.example",
     ])
-    .expect("the arguments parse");
-    let config = args.config().expect("a public bind with a token");
-    assert_eq!(config.token.as_deref(), Some("s3cret"));
-    assert_eq!(config.cors, ["https://a.example", "https://b.example"]);
+    .expect("a public bind with a token");
+    assert_eq!(given.token.as_deref(), Some("s3cret"));
+    assert!(!given.announce_token, "a token of a file is not printed");
+    assert_eq!(given.cors, ["https://a.example", "https://b.example"]);
+    let file = file.to_str().expect("a path of text");
+    assert!(
+        ServeArgs::try_parse_from(["serve", served, "--no-token", "--token", file]).is_err(),
+        "--no-token with --token"
+    );
+
+    // The viewer's URL printed at the start: the address the browser reaches, the token in its
+    // fragment.
+    let viewer = "https://matthiaskoenig.github.io/voxstrata-viewer/";
+    for (addr, token, url) in [
+        ("127.0.0.1:8787", None, "?store=http://127.0.0.1:8787/"),
+        (
+            "0.0.0.0:41000",
+            Some("ab12"),
+            "?store=http://127.0.0.1:41000/#token=ab12",
+        ),
+        ("[::]:8787", None, "?store=http://[::1]:8787/"),
+        ("[::1]:8787", Some("x"), "?store=http://[::1]:8787/#token=x"),
+        ("192.168.1.2:8787", None, "?store=http://192.168.1.2:8787/"),
+    ] {
+        let addr = addr.parse().expect("an address");
+        assert_eq!(serve::viewer_url(addr, token), format!("{viewer}{url}"));
+    }
 }
 
 /// A metadata document replaced in place by one of the same length within the same tick of the

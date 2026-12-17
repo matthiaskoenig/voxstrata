@@ -101,9 +101,21 @@ fn cors_takes_origins_only() {
         "u.github.io",
         "ftp://u.example",
         "https://u.example?x=1",
+        "https://u.example#x",
         "https://user@u.example",
         "https://u.example:port",
+        "https://u.example:",
+        "https://u.example:65536",
+        "https://u.example:99999999999",
         "https://",
+        "http://[::1",
+        "http://::1]:80",
+        "http://[::1]]:80",
+        "http://[[::1]",
+        "http://[]",
+        "http://[u.example]",
+        "http://a..b",
+        "http://-a.example",
     ] {
         let args = ServeArgs::try_parse_from(["serve", served, "--cors", bad]).unwrap();
         let error = args.config().expect_err(bad);
@@ -112,14 +124,190 @@ fn cors_takes_origins_only() {
             "{bad}: {error}"
         );
     }
-    for good in [
-        "https://u.github.io",
-        "http://localhost:5173",
-        "http://127.0.0.1:8080",
-        "http://[::1]:5173",
+    for (given, origin) in [
+        ("https://u.github.io", "https://u.github.io"),
+        ("http://localhost:5173", "http://localhost:5173"),
+        ("http://127.0.0.1:8080", "http://127.0.0.1:8080"),
+        ("http://[::1]:5173", "http://[::1]:5173"),
+        ("http://[::1]", "http://[::1]"),
+        // As a browser sends it: the scheme and the host in lowercase, no default port.
+        ("HTTPS://U.GitHub.IO", "https://u.github.io"),
+        ("https://u.github.io:443", "https://u.github.io"),
+        ("http://localhost:80", "http://localhost"),
+        ("https://u.example:80", "https://u.example:80"),
+        ("http://u.example:443", "http://u.example:443"),
+        ("http://[::1]:80", "http://[::1]"),
+        ("https://u.example:08443", "https://u.example:8443"),
     ] {
-        let args = ServeArgs::try_parse_from(["serve", served, "--cors", good]).unwrap();
-        args.config().expect(good);
+        let args = ServeArgs::try_parse_from(["serve", served, "--cors", given]).unwrap();
+        let config = args.config().expect(given);
+        assert_eq!(config.cors, [origin], "{given}");
+    }
+}
+
+/// An origin given in another spelling than a browser's still matches the browser's.
+#[tokio::test]
+async fn an_origin_matches_as_a_browser_spells_it() {
+    let dir = temp_dir();
+    let mut config = config(dir.path());
+    config.cors = vec!["HTTPS://Viewer.Example:443".to_owned()];
+    let router = serve::router(Arc::new(config), Arc::new(ServeState::default()));
+    let (_, answer, _) = send(&router, Method::GET, "/api", &[("origin", ORIGIN)]).await;
+    assert_eq!(answer["access-control-allow-origin"], ORIGIN);
+}
+
+/// A router of `dir` without a token, allowing `ORIGIN`, on `bind`.
+fn open_on(dir: &std::path::Path, bind: &str) -> Router {
+    let mut config = config(dir);
+    config.cors = vec![ORIGIN.to_owned()];
+    config.bind = bind.parse().unwrap();
+    serve::router(Arc::new(config), Arc::new(ServeState::default()))
+}
+
+/// The answer to `method uri` with `headers` and the body `body`.
+async fn send_body(
+    router: &Router,
+    method: Method,
+    uri: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> (StatusCode, String) {
+    let mut request = Request::builder().method(method).uri(uri);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let response = router
+        .clone()
+        .oneshot(request.body(Body::from(body.to_owned())).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// A request a page of another site may send without a preflight, against a server on the
+/// machine (a DNS name that a rebinding attack points at 127.0.0.1): refused, and no run starts.
+#[tokio::test]
+async fn the_probe_of_another_site_is_refused() {
+    let dir = temp_dir();
+    write(&dir.path().join("study.json"), b"");
+    let router = open_on(dir.path(), "127.0.0.1:8787");
+    let body = r#"{"type": "run_request", "study": "study.json", "out": "o"}"#;
+    let (status, text) = send_body(
+        &router,
+        Method::POST,
+        "/api/runs",
+        &[
+            ("content-type", "text/plain"),
+            ("origin", "https://evil.example"),
+            ("host", "evil.example:8787"),
+        ],
+        body,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{text}");
+    assert!(text.contains("\"error\""), "{text}");
+    assert!(!dir.path().join("o").exists(), "no run started");
+}
+
+/// On a loopback address only the names of the machine itself are taken as the host: a page
+/// whose DNS name was rebound to 127.0.0.1 reads nothing.
+#[tokio::test]
+async fn a_foreign_host_is_refused_on_a_loopback_address() {
+    let dir = temp_dir();
+    fem_store(dir.path(), "a", 1, 3);
+    let router = open_on(dir.path(), "127.0.0.1:8787");
+    for host in [
+        "evil.example",
+        "evil.example:8787",
+        "127.0.0.1.evil.example",
+        "localhost.evil.example:8787",
+        "127.0.0.2:8787",
+        "[::2]:8787",
+        "localhost:http",
+    ] {
+        for uri in ["/api", "/api/stores", "/stores/a/result.zarr/zarr.json"] {
+            let (status, _, body) = send(&router, Method::GET, uri, &[("host", host)]).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{host} {uri}");
+            assert!(body.contains("\"error\""), "{body}");
+        }
+    }
+    for host in [
+        "127.0.0.1",
+        "127.0.0.1:8787",
+        "localhost",
+        "localhost:8787",
+        "LocalHost:8787",
+        "[::1]",
+        "[::1]:8787",
+    ] {
+        let (status, _, _) = send(&router, Method::GET, "/api", &[("host", host)]).await;
+        assert_eq!(status, StatusCode::OK, "{host}");
+    }
+    // Beyond the machine the token protects the server, whatever name it is reached by.
+    let public = open_on(dir.path(), "0.0.0.0:8787");
+    let (status, _, _) = send(&public, Method::GET, "/api", &[("host", "evil.example")]).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_post_must_be_json() {
+    let dir = temp_dir();
+    let router = open_on(dir.path(), "127.0.0.1:8787");
+    for kind in [
+        None,
+        Some("text/plain"),
+        Some("application/x-www-form-urlencoded"),
+    ] {
+        let headers: Vec<(&str, &str)> = kind.map(|k| ("content-type", k)).into_iter().collect();
+        let (status, text) = send_body(&router, Method::POST, "/api/runs", &headers, "{}").await;
+        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{kind:?}");
+        assert!(text.contains("\"error\""), "{text}");
+    }
+    for kind in ["application/json", "Application/JSON; charset=utf-8"] {
+        let headers = [("content-type", kind)];
+        let (status, _) = send_body(&router, Method::POST, "/api/runs", &headers, "{}").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{kind}: on to the handler");
+    }
+}
+
+/// A change (a run started or stopped) from a page of an origin neither `--cors` allows nor the
+/// server's own is refused; a read is left to CORS, which gives such a page no answer.
+#[tokio::test]
+async fn a_change_from_a_foreign_origin_is_refused() {
+    let dir = temp_dir();
+    let router = open_on(dir.path(), "127.0.0.1:8787");
+    let json = ("content-type", "application/json");
+    for origin in [
+        "https://evil.example",
+        "null",
+        "https://viewer.example.evil",
+    ] {
+        let headers = [json, ("origin", origin)];
+        let (status, _) = send_body(&router, Method::POST, "/api/runs", &headers, "{}").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "POST from {origin}");
+        let (status, _) = send_body(&router, Method::DELETE, "/api/runs/x", &headers, "").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "DELETE from {origin}");
+        let (status, _, _) = send(&router, Method::GET, "/api", &[("origin", origin)]).await;
+        assert_eq!(status, StatusCode::OK, "GET from {origin}");
+    }
+    for (origin, host) in [
+        (ORIGIN, "127.0.0.1:8787"),
+        ("http://127.0.0.1:8787", "127.0.0.1:8787"),
+        ("http://localhost:8787", "localhost:8787"),
+    ] {
+        let headers = [json, ("origin", origin), ("host", host)];
+        let (status, _) = send_body(&router, Method::POST, "/api/runs", &headers, "{}").await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "{origin}: on to the handler"
+        );
+        let (status, _) = send_body(&router, Method::DELETE, "/api/runs/x", &headers, "").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{origin}: on to the handler");
     }
 }
 

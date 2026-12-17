@@ -112,6 +112,7 @@ pub fn config(dir: &Path) -> ServeConfig {
         dir: dir.to_path_buf(),
         bind: "127.0.0.1:8787".parse().expect("an address"),
         token: None,
+        announce_token: false,
         max_runs: 1,
         cors: Vec::new(),
         runner: PathBuf::from("voxstrata"),
