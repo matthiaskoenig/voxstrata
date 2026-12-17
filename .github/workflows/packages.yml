@@ -63,76 +63,39 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-about@${{ steps.cargo-about.outputs.version }}
-      - name: Install wasi-sdk
-        # bindgen uses wasi-sdk's libclang for every target (petsc-sys/build.rs).
+      - name: Dependencies
+        # wasi-sdk, the native dependencies (the key of the Open MPI leg of the job check of
+        # rust.yml on this image), the wasi ones and sbmlsim-core's modules:
+        # .github/actions/deps holds the one definition of their keys, which rust.yml, wasm.yml
+        # and docs.yml call too.
+        id: deps
+        uses: ./.github/actions/deps
+        with:
+          mode: ${{ env.DEPS_MODE }}
+          mpi-packages: ${{ env.MPI_PACKAGES }}
+          native: build
+          wasi: 'true'
+          sbmlsim-js: 'true'
+          wasi-sdk: 'true'
+      - name: Keys of the target directories
+        # The key of the whole target directory the job wasm saves on main, as the step "Key of
+        # the target directories" of wasm.yml computes it, a copy of it (a change there goes here
+        # too), and the key of this job's own, which main saves (below): the wasm key's with
+        # packages.yml and the packing scripts in its hash in place of wasm.yml, for the release
+        # voxstrata and the debug builds of write-schemas and the golden test besides the browser
+        # build.
+        id: target-key
         run: |
-          . deps/versions.env
-          WASI_SDK_PATH="$RUNNER_TEMP/wasi-sdk"
-          archive="$RUNNER_TEMP/wasi-sdk.tar.gz"
-          curl -fsSL -o "$archive" "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-${WASI_SDK_VERSION%%.*}/wasi-sdk-${WASI_SDK_VERSION}-x86_64-linux.tar.gz"
-          echo "$WASI_SDK_SHA256  $archive" | sha256sum --check --strict
-          mkdir -p "$WASI_SDK_PATH"
-          tar xzf "$archive" --strip-components=1 -C "$WASI_SDK_PATH"
-          rm "$archive"
-          echo "WASI_SDK_PATH=$WASI_SDK_PATH" >> "$GITHUB_ENV"
-      - name: Dependencies cache keys
-        # As the step "Dependencies cache keys" of wasm.yml computes them on this image, a copy
-        # of it: the native key of the Open MPI leg of the job check of rust.yml, the wasi key,
-        # sbmlsim-core's, and the key of the whole target directory the job wasm saves on main.
-        # A change there goes here too. The key of this job's own target directory, which main
-        # saves (below), is the wasm key's with packages.yml and the packing scripts in its hash
-        # in place of wasm.yml: the release voxstrata and the debug builds of write-schemas and the
-        # golden test besides the browser build.
-        id: deps-key
-        run: |
-          . /etc/os-release
-          # shellcheck disable=SC2086 # MPI_PACKAGES is a list of packages, one word each
-          mpi="$(dpkg-query --showformat='${Package}-${Version}+' --show $MPI_PACKAGES)"
-          versions="$(grep -v '^SBMLSIM_CORE_' deps/versions.env | sha256sum | cut -c1-16)"
-          scripts="${{ hashFiles('scripts/deps/*.sh', 'scripts/deps/patches/*.patch') }}"
-          native="deps-${{ env.DEPS_MODE }}-$ID-$VERSION_ID-$(uname -m)-${mpi%+}-$versions-$scripts"
+          native="${{ steps.deps.outputs.native-key }}"
           {
-            echo "native=$native"
-            echo "wasi=deps-wasi-$(uname -m)-$versions-$scripts"
-            echo "sbmlsim-js=sbmlsim-js-$(. deps/versions.env && echo "$SBMLSIM_CORE_KERNEL_REV")"
             echo "target=target-wasm-$native-${{ hashFiles('Cargo.lock', 'crates/voxstrata-wasm/Cargo.lock', 'wasm/host/Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'scripts/wasm/build.sh', '.github/workflows/wasm.yml') }}"
             echo "contract=target-contract-$native-${{ hashFiles('Cargo.lock', 'crates/voxstrata-wasm/Cargo.lock', 'wasm/host/Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'scripts/wasm/build.sh', 'scripts/contract/*.sh', '.github/workflows/packages.yml') }}"
           } >> "$GITHUB_OUTPUT"
-      - name: Restore native dependencies
-        id: native-cache
-        uses: actions/cache/restore@v5
-        with:
-          path: deps/install
-          key: ${{ steps.deps-key.outputs.native }}
-      - name: Build native dependencies
-        if: steps.native-cache.outputs.cache-hit != 'true'
-        run: scripts/deps/build-native.sh ${{ env.DEPS_MODE }}
-      - name: Save native dependencies
-        # As the job check of rust.yml does, which may have saved them under the same key meanwhile.
-        if: steps.native-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: deps/install
-          key: ${{ steps.deps-key.outputs.native }}
-      - name: Cache wasi dependencies
-        id: wasi-cache
-        uses: actions/cache@v5
-        with:
-          path: deps/install/wasi
-          key: ${{ steps.deps-key.outputs.wasi }}
-      - name: Build wasi dependencies
-        if: steps.wasi-cache.outputs.cache-hit != 'true'
-        run: scripts/deps/build-wasi.sh
-      - name: Cache sbmlsim-core's compiler and mathlib
-        uses: actions/cache@v5
-        with:
-          path: deps/install/sbmlsim-js
-          key: ${{ steps.deps-key.outputs.sbmlsim-js }}
       - name: Cache the Cargo registry
         # Saved by main only, as in ci.yml.
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ steps.deps-key.outputs.native }}
+          key: ${{ steps.deps.outputs.native-key }}
           cache-targets: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Restore the target directories
@@ -143,8 +106,8 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: target
-          key: ${{ steps.deps-key.outputs.contract }}
-          restore-keys: ${{ steps.deps-key.outputs.target }}
+          key: ${{ steps.target-key.outputs.contract }}
+          restore-keys: ${{ steps.target-key.outputs.target }}
       - name: Build voxstrata
         run: |
           . deps/install/native-check/env.sh
@@ -168,7 +131,7 @@ jobs:
         uses: actions/cache/save@v5
         with:
           path: target
-          key: ${{ steps.deps-key.outputs.contract }}
+          key: ${{ steps.target-key.outputs.contract }}
       - uses: actions/upload-artifact@v6
         with:
           name: packages
