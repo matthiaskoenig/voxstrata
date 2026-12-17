@@ -243,6 +243,8 @@ export interface ServerUpdatesOptions {
   idleMs?: number
   /** How long a store which failed waits for its run's last state (ms, default 1000). */
   runWaitMs?: number
+  /** How long a request of the server's JSON or a probe of the store may take (ms, default 10 s). */
+  requestMs?: number
 }
 
 /**
@@ -299,6 +301,9 @@ const GONE = 410
 /** The server sends a keep-alive comment every 15 s: three missed are a dead connection. */
 const IDLE_MS = 45000
 
+/** How long a request of the server's JSON or a probe of the store may take, ms. */
+const REQUEST_MS = 10000
+
 /** The run of a store as its records say: the newest by the time of its last state. */
 function newestRun(runs: Iterable<RunRecord>): RunRecord | undefined {
   let best: RunRecord | undefined
@@ -322,8 +327,10 @@ function newestRun(runs: Iterable<RunRecord>): RunRecord | undefined {
  * short) or missing from the listing ends the updates as `failed`, or `stopped` where the newest
  * run of the store was stopped: the run records only give that reason, they do not end anything
  * (the snapshot of a connect holds every record the server ever kept). A stream the server ends,
- * or which is silent for too long, is read again after the back-off, and its snapshot with one
- * refresh and one listing catches up with what came in between.
+ * which is silent for too long or which cannot be opened is read again after the back-off, and its
+ * snapshot with one refresh and one listing catches up with what came in between. Between two
+ * connections the store is refreshed once, before the back-off's wait: where the events never come
+ * (a proxy which refuses or buffers them), the store is polled at the back-off's rate.
  */
 export function serverUpdates(
   server: ServerRef,
@@ -337,6 +344,7 @@ export function serverUpdates(
     options.reopen ?? ((href: string): Promise<ResultSource> => openResult(href, { fetch }))
   const idleMs = options.idleMs ?? IDLE_MS
   const runWaitMs = options.runWaitMs ?? 1000
+  const requestMs = options.requestMs ?? REQUEST_MS
   const stop = new AbortController()
   let waiting: ReturnType<typeof setTimeout> | undefined
   const channel = new Channel(() => {
@@ -369,26 +377,50 @@ export function serverUpdates(
       channel.emit({ written: emitted, state })
     }
   }
-  const getJson = async (path: string): Promise<ServeMessage> => {
-    const response = await fetch(
-      new Request(server.base + path, {
-        headers: { accept: 'application/json' },
-        signal: stop.signal,
-      }),
-    )
-    if (!response.ok) throw new Error(`${path}: ${String(response.status)}`)
-    return (await response.json()) as ServeMessage
+  /**
+   * `read` with a signal which aborts with the updates or after `requestMs`: a request which hangs
+   * does not hold the updates (a fetch which ignores its signal neither).
+   */
+  const timed = async <T>(read: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+    const request = new AbortController()
+    const abort = (): void => {
+      request.abort()
+    }
+    stop.signal.addEventListener('abort', abort, { once: true })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        abort()
+        reject(new Error(`no answer in ${String(requestMs)} ms`))
+      }, requestMs)
+    })
+    try {
+      return await Promise.race([read(request.signal), late])
+    } finally {
+      clearTimeout(timer)
+      stop.signal.removeEventListener('abort', abort)
+    }
   }
+  const getJson = (path: string): Promise<ServeMessage> =>
+    timed(async (signal) => {
+      const response = await fetch(
+        new Request(server.base + path, { headers: { accept: 'application/json' }, signal }),
+      )
+      if (!response.ok) throw new Error(`${path}: ${String(response.status)}`)
+      return (await response.json()) as ServeMessage
+    })
   /** Whether the files under the generation we hold are gone (410). */
   const gone = async (): Promise<boolean> => {
     try {
-      const probe = await fetch(
-        new Request(new URL('zarr.json', absolute(held.endsWith('/') ? held : `${held}/`)), {
-          signal: stop.signal,
-        }),
-      )
-      void probe.body?.cancel().catch(() => undefined)
-      return probe.status === GONE
+      return await timed(async (signal) => {
+        const probe = await fetch(
+          new Request(new URL('zarr.json', absolute(held.endsWith('/') ? held : `${held}/`)), {
+            signal,
+          }),
+        )
+        void probe.body?.cancel().catch(() => undefined)
+        return probe.status === GONE
+      })
     } catch {
       return false
     }
@@ -504,6 +536,33 @@ export function serverUpdates(
     if (message.type === 'store') await onStore(message)
     else if (message.type === 'run') onRun(message)
   }
+  /**
+   * Between two connections: the store is read once, as a host which is no server would be, and
+   * what it has is told. A read under a generation made again (410) reopens on its successor.
+   */
+  const poll = async (): Promise<void> => {
+    if (failedAt !== undefined) return
+    try {
+      await refresh()
+    } catch (e) {
+      if (channel.isClosed()) return
+      try {
+        if (await gone()) {
+          await newGeneration()
+          return
+        }
+      } catch (error) {
+        options.onError?.(error)
+        return
+      }
+      options.onError?.(e)
+      return
+    }
+    if (channel.isClosed()) return
+    seen = Math.max(seen, current.written())
+    if (finished(current)) finish({ written: seen, state: 'done' })
+    else emit(seen, 'running')
+  }
   /** After a reconnect: the store may have been removed or made again while it was down. */
   const verify = async (): Promise<void> => {
     const listing = await getJson('/api/stores')
@@ -521,7 +580,8 @@ export function serverUpdates(
       conn.abort()
     }
     stop.signal.addEventListener('abort', abort, { once: true })
-    let idle: ReturnType<typeof setTimeout> | undefined
+    // the headers count as the first bytes: a stream which does not even answer is dropped too
+    let idle: ReturnType<typeof setTimeout> | undefined = setTimeout(abort, idleMs)
     try {
       const response = await fetch(
         new Request(`${server.base}/api/events`, {
@@ -567,6 +627,9 @@ export function serverUpdates(
           return
         }
       }
+      if (channel.isClosed()) return
+      // the events may never come (a proxy which refuses or buffers them): the store is polled
+      await poll()
       if (channel.isClosed()) return
       const wait = delays[Math.min(attempt, delays.length - 1)] ?? 1000
       attempt++

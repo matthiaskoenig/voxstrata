@@ -51,9 +51,10 @@ The address of the server alone opens a list of its stores. The address of one s
 store: the server's address and the store's `href` as `GET /api/stores` lists it,
 `http://127.0.0.1:8787/g/<generation>/stores/<path>/result.zarr`, under which the files that never
 change again are cached for good ([Contracts](contracts.md#serve-1)). While a run writes it, the
-viewer receives an event for each output time the writer completes and shows it. Where the server
-cannot be reached for events, or the address is that of a plain file server, the viewer polls the
-store's `written` instead.
+viewer receives an event for each output time the writer completes and shows it. Where the address
+is that of a plain file server, the viewer polls the store's `written` instead, every 5 s. Where the
+events of a server do not come through (a proxy which refuses or buffers them), the viewer reads the
+store once before each attempt to connect again, after 1 s, 2 s, 4 s and so on up to every 30 s.
 
 A store short of its output times is listed `running` unless its run said it ended: the server
 lists the stores of runs it did not start too, as long as they write. One whose run of the server

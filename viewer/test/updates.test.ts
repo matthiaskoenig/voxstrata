@@ -110,6 +110,70 @@ describe('server updates', () => {
     expect(s.requests.filter((p) => p === '/api/events').length).toBeGreaterThan(1)
   })
 
+  test('a_server_without_events_is_polled_at_the_back_off', async () => {
+    // a proxy in front of the server answers 502 for the stream, every time
+    const s = await server()
+    s.refuse(502)
+    const { source, state } = fake(1)
+    // the store grows as its writer goes on
+    source.refresh = () => {
+      state.refreshes++
+      state.written = Math.min(state.written + 1, 3)
+      return Promise.resolve()
+    }
+    const got = collect(track(serverUpdates(refOf(s), source, plain, { delays: FAST })))
+    await until(() => got.some((u) => u.written === 3))
+    expect(got.map((u) => u.written)).toEqual([2, 3])
+    expect(got.every((u) => u.state === 'running')).toBe(true)
+    expect(s.streams()).toBe(0)
+  })
+
+  test('a_stream_which_sends_nothing_is_polled', async () => {
+    // a proxy which buffers the stream: it opens, and no byte of it comes through
+    const s = await server()
+    s.refuse('silent')
+    const { source, state } = fake(1, 2)
+    source.refresh = () => {
+      state.refreshes++
+      state.written = 2
+      return Promise.resolve()
+    }
+    const got = collect(track(serverUpdates(refOf(s), source, plain, { delays: FAST, idleMs: 30 })))
+    await until(() => got.length === 1)
+    expect(got).toEqual([{ written: 2, state: 'done' }])
+  })
+
+  test('a_listing_which_hangs_does_not_hold_the_updates', async () => {
+    const s = await server()
+    let hang = false
+    // the listing of a reconnect never answers, its fetch ignoring the signal
+    const hanging: RequestFetch = (request) =>
+      hang && new URL(request.url).pathname === '/api/stores'
+        ? new Promise(() => undefined)
+        : fetch(request)
+    const { source, state } = fake(1)
+    const got = collect(
+      track(serverUpdates(refOf(s), source, hanging, { delays: FAST, requestMs: 20 })),
+    )
+    // the snapshot of the connect is read
+    await until(() => state.refreshes === 1)
+    // the store grows by one with each read from now on
+    source.refresh = () => {
+      state.refreshes++
+      state.written = Math.min(state.written + 1, 3)
+      return Promise.resolve()
+    }
+    hang = true
+    s.drop()
+    // the read between the connections finds 2; the reconnect's listing hangs, and only once it
+    // is given up is the store read again
+    await until(() => got.length === 2)
+    expect(got).toEqual([
+      { written: 2, state: 'running' },
+      { written: 3, state: 'running' },
+    ])
+  })
+
   test('a_new_generation_reopens_the_store', async () => {
     const s = await server()
     const { source } = fake(3)

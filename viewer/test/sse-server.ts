@@ -44,8 +44,12 @@ export interface SseServer {
    * `failed`, then the run's event.
    */
   endRun(state: 'failed' | 'stopped'): void
-  /** Whether `/api/events` answers 503 (a server which is down) instead of a stream. */
-  refuse(on: boolean): void
+  /**
+   * How `/api/events` answers instead of a stream: `true` 503 (a server which is down), a status of
+   * its own (a proxy's 502), `'silent'` a stream which never sends a byte (a proxy which buffers
+   * it); `false` a stream again.
+   */
+  refuse(how: boolean | number | 'silent'): void
   /** Ends every stream, as a server which shuts down. */
   drop: () => void
   close: () => Promise<void>
@@ -81,7 +85,10 @@ export async function startServer(
   runs: RunRecord[] = [],
 ): Promise<SseServer> {
   const requests: string[] = []
-  const state = { entry: first, refusing: false }
+  const state: { entry: StoreEntry; refusing: boolean | number | 'silent' } = {
+    entry: first,
+    refusing: false,
+  }
   const core = await startServe({
     token: null,
     maxRuns: 1,
@@ -102,8 +109,14 @@ export async function startServer(
         response.end(JSON.stringify({ type: 'other' }))
         return true
       }
-      if (path === '/api/events' && state.refusing) {
-        response.writeHead(503).end()
+      const refusing = state.refusing
+      if (path === '/api/events' && refusing !== false) {
+        if (refusing === 'silent') {
+          response.writeHead(200, { 'content-type': 'text/event-stream' })
+          response.flushHeaders()
+        } else {
+          response.writeHead(refusing === true ? 503 : refusing).end()
+        }
         return true
       }
       return false
@@ -146,8 +159,8 @@ export async function startServer(
       setEntry({ ...state.entry, state: 'failed' }, true)
       core.setRun(runOf(ended))
     },
-    refuse(on) {
-      state.refusing = on
+    refuse(how) {
+      state.refusing = how
     },
     drop: core.drop,
     close: core.close,
