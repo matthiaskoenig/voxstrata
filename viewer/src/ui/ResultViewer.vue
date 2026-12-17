@@ -1258,19 +1258,16 @@ const offChange = source.on('change', () => {
   }
 })
 
-/** One refresh at a time: the button and the updates share it. Rejects with what went wrong. */
+/**
+ * One refresh at a time: the button and the updates share it. One which succeeds clears
+ * `refreshError`; one which fails rejects with what went wrong, which its caller shows.
+ */
 function refresh(): Promise<void> {
   refreshing ??= source
     .refresh()
-    .then(
-      () => {
-        refreshError.value = ''
-      },
-      (e: unknown) => {
-        refreshError.value = errorSentence(e)
-        throw e
-      },
-    )
+    .then(() => {
+      refreshError.value = ''
+    })
     .finally(() => {
       refreshing = undefined
     })
@@ -1279,11 +1276,14 @@ function refresh(): Promise<void> {
 
 /** The button's refresh: an error shows in `refreshError`. */
 function refreshClicked(): void {
-  refresh().catch(() => undefined)
+  refresh().catch((e: unknown) => {
+    refreshError.value = errorSentence(e)
+  })
 }
 
 // the updates of a store which is still written: a server pushes them, any other host is polled
-// (a run in the browser has none); the run ending short is told in the status
+// (a run in the browser tells its own, which its source reads itself); the run ending short is
+// told in the status
 /** The fetch of the updates and of a store opened again (the updates add the token). */
 const plainFetch: RequestFetch = (request) => fetch(request)
 const runEnd = ref<'' | 'failed' | 'stopped'>('')
@@ -1292,10 +1292,7 @@ let offUpdates: (() => void) | undefined
 if (!complete.value && source.kind !== 'live') {
   void updatesFor(source, plainFetch, {
     // an error shows once the updates know it is none of a store made again (which is opened anew)
-    refresh: () =>
-      source.refresh().then(() => {
-        refreshError.value = ''
-      }),
+    refresh,
     onError: (e) => {
       refreshError.value = errorSentence(e)
     },

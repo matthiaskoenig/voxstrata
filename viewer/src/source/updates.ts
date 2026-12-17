@@ -94,8 +94,6 @@ function finished(source: ResultSource): boolean {
 /** Updates which their source tells itself: `emit` gives each subscriber the update. */
 export interface UpdateChannel extends Updates {
   emit(update: Update): void
-  /** Whether `close` was called. */
-  isClosed(): boolean
 }
 
 /**
@@ -649,16 +647,15 @@ export function serverUpdates(
 }
 
 /**
- * The updates of `source`: those of a run in the browser, which its worker tells (live.ts); the
- * server's if its store is on one; else polling. `fetch` carries every request of the server, the
- * token with it.
+ * The updates of a store which is read (not one of a run in the browser, whose worker tells its
+ * own, live.ts): the server's if the store is on one; else polling. `fetch` carries every request
+ * of the server, the token with it.
  */
 export async function updatesFor(
   source: ResultSource,
   fetch: RequestFetch,
   options: ServerUpdatesOptions & { pollMs?: number } = {},
 ): Promise<Updates> {
-  if (source.kind === 'live' && 'updates' in source) return (source as { updates: Updates }).updates
   const server = await serverOf(source.href, fetch)
   if (server) return serverUpdates(server, source, fetch, options)
   return pollUpdates(source, options.pollMs, options.refresh, options.onError)
