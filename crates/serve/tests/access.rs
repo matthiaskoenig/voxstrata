@@ -54,6 +54,93 @@ async fn send(
 
 const ROUTES: [&str; 3] = ["/api", "/api/events", "/stores/a/result.zarr/zarr.json"];
 
+/// The names listed in the header `name`, split on commas and trimmed.
+fn names(headers: &HeaderMap, name: &str) -> Vec<String> {
+    headers[name]
+        .to_str()
+        .unwrap()
+        .split(',')
+        .map(|n| n.trim().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn every_route_needs_the_token() {
+    let dir = temp_dir();
+    let router = protected(dir.path());
+    for uri in [
+        "/g/1/stores/a/result.zarr/zarr.json",
+        "/api/stores",
+        "/api/runs",
+        "/nothing/here",
+    ] {
+        let (status, _, _) = send(&router, Method::GET, uri, &[]).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{uri}");
+    }
+    let (status, _, _) = send(&router, Method::HEAD, "/api", &[]).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, _) = send(
+        &router,
+        Method::GET,
+        "/nothing/here",
+        &[("authorization", "Bearer s3cret")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[test]
+fn cors_takes_origins_only() {
+    let dir = temp_dir();
+    let served = dir.path().to_str().unwrap();
+    for bad in [
+        "*",
+        "https://u.github.io/voxstrata-viewer/",
+        "https://u.github.io/",
+        "https://u.github.io/path",
+        "u.github.io",
+        "ftp://u.example",
+        "https://u.example?x=1",
+        "https://user@u.example",
+        "https://u.example:port",
+        "https://",
+    ] {
+        let args = ServeArgs::try_parse_from(["serve", served, "--cors", bad]).unwrap();
+        let error = args.config().expect_err(bad);
+        assert!(
+            error.to_string().contains("--cors takes an origin"),
+            "{bad}: {error}"
+        );
+    }
+    for good in [
+        "https://u.github.io",
+        "http://localhost:5173",
+        "http://127.0.0.1:8080",
+        "http://[::1]:5173",
+    ] {
+        let args = ServeArgs::try_parse_from(["serve", served, "--cors", good]).unwrap();
+        args.config().expect(good);
+    }
+}
+
+#[tokio::test]
+async fn a_config_with_a_wildcard_does_not_panic() {
+    let dir = temp_dir();
+    let mut config = config(dir.path());
+    config.cors = vec!["*".to_owned(), ORIGIN.to_owned()];
+    let router = serve::router(Arc::new(config), Arc::new(ServeState::default()));
+    let (_, answer, _) = send(&router, Method::GET, "/api", &[("origin", ORIGIN)]).await;
+    assert_eq!(answer["access-control-allow-origin"], ORIGIN);
+    let (_, answer, _) = send(
+        &router,
+        Method::GET,
+        "/api",
+        &[("origin", "https://x.example")],
+    )
+    .await;
+    assert!(answer.get("access-control-allow-origin").is_none());
+}
+
 #[tokio::test]
 async fn requests_without_the_token_are_refused() {
     let dir = temp_dir();
@@ -117,6 +204,7 @@ async fn a_preflight_passes_without_the_token() {
         ("origin", ORIGIN),
         ("access-control-request-method", "GET"),
         ("access-control-request-headers", "authorization,range"),
+        ("access-control-request-private-network", "true"),
     ];
     let (status, answer, _) = send(
         &router,
@@ -126,21 +214,23 @@ async fn a_preflight_passes_without_the_token() {
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let allowed = answer["access-control-allow-headers"].to_str().unwrap();
-    for name in [
-        "authorization",
-        "range",
-        "content-type",
-        "if-none-match",
-        "if-range",
-        "if-modified-since",
-    ] {
-        assert!(allowed.contains(name), "{name} in {allowed}");
-    }
-    let methods = answer["access-control-allow-methods"].to_str().unwrap();
-    for name in ["GET", "POST", "DELETE", "OPTIONS"] {
-        assert!(methods.contains(name), "{name} in {methods}");
-    }
+    assert_eq!(
+        names(&answer, "access-control-allow-headers"),
+        [
+            "authorization",
+            "range",
+            "content-type",
+            "if-none-match",
+            "if-range",
+            "if-modified-since"
+        ]
+    );
+    assert_eq!(
+        names(&answer, "access-control-allow-methods"),
+        ["GET", "POST", "DELETE", "OPTIONS"]
+    );
+    assert_eq!(answer["access-control-max-age"], "7200");
+    assert_eq!(answer["access-control-allow-private-network"], "true");
     assert_eq!(answer["access-control-allow-origin"], ORIGIN);
 
     // Any other OPTIONS request needs the token like any request.
@@ -190,10 +280,7 @@ async fn a_refusal_and_the_files_are_readable_across_origins() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(answer["access-control-allow-origin"], ORIGIN);
     assert!(
-        answer["access-control-expose-headers"]
-            .to_str()
-            .unwrap()
-            .contains("www-authenticate")
+        names(&answer, "access-control-expose-headers").contains(&"www-authenticate".to_owned())
     );
 
     let (status, answer, _) = send(
@@ -208,16 +295,17 @@ async fn a_refusal_and_the_files_are_readable_across_origins() {
     )
     .await;
     assert_eq!(status, StatusCode::PARTIAL_CONTENT);
-    let exposed = answer["access-control-expose-headers"].to_str().unwrap();
-    for name in [
-        "content-range",
-        "etag",
-        "content-length",
-        "last-modified",
-        "accept-ranges",
-    ] {
-        assert!(exposed.contains(name), "{name} in {exposed}");
-    }
+    assert_eq!(
+        names(&answer, "access-control-expose-headers"),
+        [
+            "content-range",
+            "etag",
+            "content-length",
+            "last-modified",
+            "accept-ranges",
+            "www-authenticate"
+        ]
+    );
 }
 
 #[tokio::test]

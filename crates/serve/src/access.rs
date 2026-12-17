@@ -6,6 +6,7 @@
 //! it and ask for the token.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Json;
 use axum::Router;
@@ -42,22 +43,48 @@ const EXPOSED_HEADERS: [HeaderName; 6] = [
     header::WWW_AUTHENTICATE,
 ];
 
-/// Whether `origin` can be an allowed origin of `--cors`.
+/// Whether `origin` is an origin: `http` or `https`, a host and an optional port, nothing after.
 pub(crate) fn valid_origin(origin: &str) -> bool {
-    HeaderValue::from_str(origin).is_ok()
+    let Some(rest) = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    let (host, port) = match rest.rsplit_once(':') {
+        Some((host, port)) if !host.ends_with(':') && !port.contains(']') => (host, Some(port)),
+        _ => (rest, None),
+    };
+    let host_ok = !host.is_empty()
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '[' | ']' | ':'));
+    let port_ok = port.is_none_or(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    host_ok && port_ok && HeaderValue::from_str(origin).is_ok()
 }
 
 /// `router` behind the token `token` (when there is one) and CORS for `origins`.
 pub(crate) fn protect(router: Router, token: Option<&str>, origins: &[String]) -> Router {
     let origins: Vec<HeaderValue> = origins
         .iter()
-        .filter_map(|origin| HeaderValue::from_str(origin).ok())
+        .filter_map(|origin| {
+            if valid_origin(origin) {
+                HeaderValue::from_str(origin).ok()
+            } else {
+                log::warn!("--cors {origin}: not an origin, ignored");
+                None
+            }
+        })
         .collect();
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::list(origins))
         .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::OPTIONS])
         .allow_headers(ALLOWED_HEADERS)
-        .expose_headers(EXPOSED_HEADERS);
+        .expose_headers(EXPOSED_HEADERS)
+        // The viewer always sends the token, so every request is preflighted; let it be cached.
+        .max_age(Duration::from_secs(7200))
+        // Chromium builds that still send the Private Network Access preflight.
+        .allow_private_network(true);
     let gate = Arc::new(Gate {
         token: token.map(|token| Sha256::digest(token.as_bytes()).to_vec()),
     });

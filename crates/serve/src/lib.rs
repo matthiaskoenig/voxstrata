@@ -192,7 +192,10 @@ impl ServeArgs {
             bail!("{}: not a directory", self.dir.display());
         }
         if let Some(origin) = self.cors.iter().find(|o| !access::valid_origin(o)) {
-            bail!("--cors {origin}: not an origin");
+            bail!(
+                "--cors takes an origin such as https://example.github.io, not {origin}: a \
+                 scheme, a host and an optional port, with no path, query or wildcard"
+            );
         }
         let token = match &self.token {
             Some(file) => {
