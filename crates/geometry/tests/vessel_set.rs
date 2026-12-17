@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use geometry::import::vessel_set::{BuildInfo, VesselSet};
+use geometry::units::{PA_PER_MMHG, UM3_PER_S_PER_L_PER_MIN};
 
 mod common;
 use common::test_dir;
@@ -91,6 +92,7 @@ fn verified_set_returns_the_files_read() {
         "V.arrow",
         "T.arrow",
         "cube_1.5L.ply",
+        "build_info.toml",
     ] {
         assert!(names.iter().any(|n| n == name), "{name} in {names:?}");
     }
@@ -149,28 +151,40 @@ fn build_info_of_cube_quad_10_parses() {
         "../../../testdata/vessels/Cube_quad_10/graphs/build_info.toml"
     ))
     .unwrap();
-    let p = &b.liver_parameters["pressures_mmHg.root_mmHg.A"];
-    assert_eq!(p.value, 80.0);
-    assert_eq!(p.unit, "mmHg");
-    assert_eq!(
-        b.liver_parameters["flows_L_per_min.root_L_per_min.P"].value,
-        1.0
-    );
-    assert_eq!(
-        b.liver_parameters["flows_L_per_min.root_L_per_min.P"].unit,
-        "L/min"
-    );
-    assert_eq!(b.liver_parameters["blood_viscosity_Pa_s"].unit, "Pa*s");
-    assert_eq!(b.liver_parameters["liver_volume_L"].unit, "L");
-    assert_eq!(
-        b.liver_parameters["flows_L_per_min.buffer_fraction"].unit,
-        "1"
-    );
-    assert_eq!(b.liver_parameters["radii_mm.root_mm.V"].unit, "mm");
+    let p = |key: &str| {
+        let q = b
+            .params
+            .get(key)
+            .unwrap_or_else(|| panic!("{key} in {:?}", b.params.keys()));
+        (q.value, q.unit.as_str())
+    };
+    // Every value in its reference unit, under its key without the unit suffixes.
+    assert_eq!(p("pressures.root.A"), (80.0 * PA_PER_MMHG, "Pa"));
+    assert_eq!(p("flows.root.P"), (UM3_PER_S_PER_L_PER_MIN, "um^3/s"));
+    assert_eq!(p("blood_viscosity").1, "Pa*s");
+    assert_eq!(p("liver_volume").1, "um^3");
+    assert_eq!(p("flows.buffer_fraction").1, "1");
+    assert_eq!(p("radii.root.V").1, "um");
+    // The scaling of each tree: its pressures, flows and volumes converted, its factors and
+    // ratios dimensionless.
+    assert_eq!(p("scaling.A.radius_factor"), (0.655052237283911, "1"));
+    assert_eq!(p("scaling.A.volume_ratio").1, "1");
+    assert_eq!(p("scaling.A.p_root"), (80.0 * PA_PER_MMHG, "Pa"));
+    assert_eq!(p("scaling.A.Q_root").1, "um^3/s");
+    assert_eq!(p("scaling.A.mesh_volume").1, "um^3");
+    // The hull's corners in um.
+    assert_eq!(p("hull.lo.x"), (0.0, "um"));
+    assert_eq!(p("hull.hi.z"), (114.47142791748047 * 1000.0, "um"));
+    for key in b.params.keys() {
+        for suffix in ["_mmHg", "_mm", "_L", "_L_per_min", "_Pa_s"] {
+            assert!(
+                !key.split('.').any(|s| s.ends_with(suffix)),
+                "{key} keeps the suffix {suffix}"
+            );
+        }
+    }
     assert!(b.outputs.contains_key("T"));
     assert_eq!(b.outputs["A"].file_name, "A.arrow");
-    assert_eq!(b.scaling["A"]["radius_factor"], 0.655052237283911);
-    assert_eq!(b.mesh_lo_hi_mm.unwrap()[1][0], 114.47142791748047);
     assert_eq!(b.mesh_input[0].file_name, "cube_1.5L.ply");
 }
 
@@ -180,4 +194,72 @@ fn unknown_unit_in_liver_parameters_refused() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("pressures_furlong.root_furlong.A"), "{err}");
+}
+
+/// The refusal of a set whose build record is `text`, as `VesselSet::locate` gives it.
+fn refusal_of_build_info(text: &str) -> (String, String) {
+    let tmp = test_dir();
+    fs::write(tmp.path().join("A.arrow"), b"").unwrap();
+    let info = tmp.path().join("build_info.toml");
+    fs::write(&info, text).unwrap();
+    let err = VesselSet::locate(tmp.path()).unwrap_err().to_string();
+    (err, info.display().to_string())
+}
+
+#[test]
+fn scaling_key_without_unit_refused_naming_key_and_file() {
+    let (err, file) = refusal_of_build_info("[outputs.A.scaling]\nsteepness = 2.0\n");
+    assert!(err.contains("outputs.A.scaling.steepness"), "{err}");
+    assert!(err.contains(&file), "{err}");
+}
+
+#[test]
+fn keys_equal_without_their_suffixes_refused() {
+    let (err, file) = refusal_of_build_info(
+        "[liver_parameters.flows_L_per_min]\ntotal_L_per_min = 1.0\ntotal_L = 2.0\n",
+    );
+    assert!(err.contains("flows_L_per_min.total_L_per_min"), "{err}");
+    assert!(err.contains("flows_L_per_min.total_L"), "{err}");
+    assert!(err.contains("flows.total"), "{err}");
+    assert!(err.contains(&file), "{err}");
+}
+
+#[test]
+fn non_finite_parameter_refused_naming_key_and_file() {
+    for (text, key) in [
+        (
+            "[liver_parameters]\nliver_volume_L = nan\n",
+            "liver_volume_L",
+        ),
+        (
+            "[outputs.A.scaling]\nradius_factor = inf\n",
+            "radius_factor",
+        ),
+        (
+            "[mesh]\nlength_unit = \"mm\"\nlo = [0.0, -inf, 0.0]\nhi = [1.0, 1.0, 1.0]\n",
+            "mesh.lo",
+        ),
+    ] {
+        let (err, file) = refusal_of_build_info(text);
+        assert!(err.contains(key) && err.contains("finite"), "{err}");
+        assert!(err.contains(&file), "{err}");
+    }
+}
+
+#[test]
+fn hull_in_its_recorded_unit() {
+    let b = BuildInfo::parse(
+        "[mesh]\nlength_unit = \"um\"\nlo = [1.0, 2.0, 3.0]\nhi = [4.0, 5.0, 6.0]\n",
+    )
+    .unwrap();
+    assert_eq!(b.params["hull.lo.y"].value, 2.0);
+    assert_eq!(b.params["hull.hi.z"].value, 6.0);
+    assert_eq!(b.params["hull.hi.z"].unit, "um");
+    let (err, _) = refusal_of_build_info(
+        "[mesh]\nlength_unit = \"furlong\"\nlo = [0.0, 0.0, 0.0]\nhi = [1.0, 1.0, 1.0]\n",
+    );
+    assert!(
+        err.contains("mesh.length_unit") && err.contains("furlong"),
+        "{err}"
+    );
 }

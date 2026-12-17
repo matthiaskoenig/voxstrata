@@ -309,7 +309,7 @@ generated sources in memory without files.
      "parameters": {"k_kill": {"value": 0.2, "unit": "1/d"}}}
   ],
   "boundaries": [
-    {"on": "A_root", "pressure": {"data": "trees.params.root_mmHg.A"}},
+    {"on": "A_root", "pressure": {"data": "trees.params.pressures.root.A"}},
     {"on": "A_root", "field": "ged", "dirichlet": {"parameter": "ged_inflow"}}
   ],
   "parameters": {"ged_inflow": {"value": 0.5, "unit": "mM"}}

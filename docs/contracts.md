@@ -929,8 +929,14 @@ is refused, except `ODE_groups` (dimensionless) and the older names `volumes` (l
 `flows` (litres per minute), which sets generated before 2026 use and which are accepted as
 `volumes_L` and `flows_L_per_min`. The columns the graph itself is made of (ids, node lists,
 coordinates, predecessors and successors) are not data. The terminals of `T.arrow` become a point
-set with their pressure and flow data, and the `liver_parameters` and the per-tree scaling of
-`build_info.toml` become the parameters of the source.
+set with their pressure and flow data. The `liver_parameters`, the per-tree scaling and the hull
+corners (`mesh.lo`, `mesh.hi`) of `build_info.toml` become the parameters of the source, each in
+its reference unit and named like the columns, by its key without the unit suffixes:
+`pressures_mmHg.root_mmHg.A` is `pressures.root.A` in Pa, `outputs.A.scaling.p_root_mmHg` is
+`scaling.A.p_root` in Pa, `mesh.hi` is `hull.hi.x`, `hull.hi.y` and `hull.hi.z` in um. A name
+ending in `_fraction`, `_factor` or `_ratio` is dimensionless and keeps its name
+(`scaling.A.radius_factor`). A key that states no unit, a value that is not a finite number and
+two keys that are one name without their suffixes are refused, naming the keys and the file.
 
 ## geometry/1
 
@@ -956,7 +962,7 @@ The root group has the attribute `voxstrata`:
       "columns": "scaled"
     }
   ],
-  "params": {"trees": {"source": "trees", "values": {"liver_volume_L": {"value": 1.5e15, "unit": "um^3"}}}},
+  "params": {"trees": {"source": "trees", "values": {"liver_volume": {"value": 1.5e15, "unit": "um^3"}}}},
   "provenance": {"voxstrata": "0.2.0-rc.2", "commit": "e960c751"}
 }
 ```
@@ -968,7 +974,7 @@ The root group has the attribute `voxstrata`:
 | `frame.length` | `um`, the only unit of the positions |
 | `bounds_um` | lower and upper corner of everything in the store |
 | `sources` | per source of the model: `id`, `kind`, the `files` read (`path`, `bytes`, `sha256`), `length_unit` (the unit the files were given in), `transform` (the 4 x 4 matrix, absent for none) and `columns` (vessels only) |
-| `params` | per source the parameters it carries, each `{value, unit}` in the reference unit |
+| `params` | per source the parameters it carries, each `{value, unit}` in the reference unit, named without unit suffixes |
 | `provenance` | the voxstrata version and git commit of the build that wrote the store |
 
 The arrays:

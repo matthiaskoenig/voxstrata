@@ -54,7 +54,7 @@ fn spec_model() -> Json {
          "parameters": {"k_kill": {"value": 0.2, "unit": "1/d"}}}
       ],
       "boundaries": [
-        {"on": "A_root", "pressure": {"data": "trees.params.root_mmHg.A"}},
+        {"on": "A_root", "pressure": {"data": "trees.params.pressures.root.A"}},
         {"on": "A_root", "field": "ged", "dirichlet": {"parameter": "ged_inflow"}}
       ],
       "parameters": {"ged_inflow": {"value": 0.5, "unit": "mM"}}
@@ -230,7 +230,7 @@ fn source_reference_checked() {
     m["selections"] = json!([{"id": "s", "rule": {"label": "mesh.portal"}}]);
     assert!(refused(m).contains("'mesh'"));
     let mut m = spec_model();
-    m["boundaries"][0]["pressure"]["data"] = json!("graphs.params.root_mmHg.A");
+    m["boundaries"][0]["pressure"]["data"] = json!("graphs.params.pressures.root.A");
     let e = refused(m);
     assert!(e.contains("'graphs'") && e.contains("boundaries[0]"), "{e}");
     // A boundary on a selection or tissue, a module on tissues, a parameter that exists.

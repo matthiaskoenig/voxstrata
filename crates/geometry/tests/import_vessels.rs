@@ -167,13 +167,10 @@ fn cube_quad_10_imports() {
     );
     assert_eq!(g.graphs["trees.A"].node_data["pressures"].unit, "Pa");
     assert_eq!(
-        g.params["trees"].values["pressures_mmHg.root_mmHg.A"].value,
+        g.params["trees"].values["pressures.root.A"].value,
         80.0 * 133.322_387_415
     );
-    assert_eq!(
-        g.params["trees"].values["pressures_mmHg.root_mmHg.A"].unit,
-        "Pa"
-    );
+    assert_eq!(g.params["trees"].values["pressures.root.A"].unit, "Pa");
     assert_eq!(
         g.params["trees"].values["scaling.A.radius_factor"].unit,
         "1"
@@ -182,6 +179,11 @@ fn cube_quad_10_imports() {
         g.params["trees"].values["scaling.A.radius_factor"].value,
         0.655052237283911
     );
+    assert_eq!(
+        g.params["trees"].values["scaling.A.p_root"].value,
+        80.0 * PA_PER_MMHG
+    );
+    assert_eq!(g.params["trees"].values["scaling.A.p_root"].unit, "Pa");
 
     let a = &g.graphs["trees.A"];
     assert_eq!(a.tree.as_deref(), Some("A"));
@@ -247,7 +249,14 @@ fn cube_quad_10_imports() {
     assert_eq!(record.length_unit, "mm");
     assert_eq!(record.transform, None);
     assert_eq!(record.columns.as_deref(), Some("scaled"));
-    for file in ["A.arrow", "B.arrow", "P.arrow", "V.arrow", "T.arrow"] {
+    for file in [
+        "A.arrow",
+        "B.arrow",
+        "P.arrow",
+        "V.arrow",
+        "T.arrow",
+        "build_info.toml",
+    ] {
         assert!(
             record.files.iter().any(|f| f.path.ends_with(file)),
             "{file}"

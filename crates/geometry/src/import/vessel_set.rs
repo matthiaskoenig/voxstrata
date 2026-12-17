@@ -2,7 +2,7 @@
 //! flat in the set's directory, and the build record (`build_info.toml`) whose hashes are checked
 //! before any file is read.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use contracts::GeometryFile;
@@ -23,8 +23,8 @@ pub struct VesselSet {
     pub dir: PathBuf,
     /// The directory of the Arrow files: `dir/graphs` or `dir` itself.
     pub arrow_dir: PathBuf,
-    /// The build record found next to the Arrow files, if there is one.
-    pub build_info: Option<BuildInfo>,
+    /// The build record found next to the Arrow files, if there is one, with its path.
+    pub build_info: Option<(PathBuf, BuildInfo)>,
 }
 
 /// A file as the build record states it: its name, size and SHA-256.
@@ -45,15 +45,15 @@ pub struct BuildInfo {
     /// The recorded output files by their key (`A`, `B`, `P`, `V`, `T`, `pressure_field`,
     /// `pressure_surface`).
     pub outputs: BTreeMap<String, Recorded>,
-    /// The `liver_parameters` as flattened keys (`pressures_mmHg.root_mmHg.A`), each in the unit
-    /// of its source, which the key states.
-    pub liver_parameters: BTreeMap<String, Quantity>,
-    /// The scaling factors of each tree (`outputs.<tree>.scaling`), as the generator wrote them.
-    pub scaling: BTreeMap<String, BTreeMap<String, f64>>,
-    /// The lower and upper corner of the hull in mm (`mesh.lo`, `mesh.hi`).
-    pub mesh_lo_hi_mm: Option<[[f64; 3]; 2]>,
     /// The hull files the build read (`inputs.mesh`).
     pub mesh_input: Vec<Recorded>,
+    /// The values the record states, each in its reference unit and named by its key without
+    /// the unit suffixes, as the columns are: the `liver_parameters`
+    /// (`pressures_mmHg.root_mmHg.A` is `pressures.root.A` in Pa), the scaling of each tree
+    /// (`outputs.A.scaling.p_root_mmHg` is `scaling.A.p_root` in Pa, `radius_factor` stays
+    /// `scaling.A.radius_factor`) and the corners of the hull (`mesh.lo` and `mesh.hi` are
+    /// `hull.lo.x` to `hull.hi.z` in um).
+    pub params: BTreeMap<String, Quantity>,
 }
 
 impl VesselSet {
@@ -87,11 +87,9 @@ impl VesselSet {
         let build_info = if info_path.is_file() {
             let text = std::fs::read_to_string(&info_path)
                 .map_err(|e| GeometryError::Invalid(format!("'{}': {e}", info_path.display())))?;
-            Some(
-                BuildInfo::parse(&text).map_err(|e| {
-                    GeometryError::Invalid(format!("'{}': {e}", info_path.display()))
-                })?,
-            )
+            let info = BuildInfo::parse(&text)
+                .map_err(|e| GeometryError::Invalid(format!("'{}': {e}", info_path.display())))?;
+            Some((info_path, info))
         } else {
             None
         };
@@ -103,15 +101,16 @@ impl VesselSet {
     }
 
     /// Checks the files of the set against the build record and returns the records of the files
-    /// read: the Arrow files (`B.arrow` only if present) and every other recorded file (outputs
-    /// and hulls) that exists in the Arrow directory or in the set's directory. A file whose
-    /// size or hash differs from the record is refused, naming the file and both hashes; a
-    /// required Arrow file that is missing is refused too.
+    /// read: the build record itself where the set has one, the Arrow files (`B.arrow` only if
+    /// present) and every other recorded file (outputs and hulls) that exists in the Arrow
+    /// directory or in the set's directory. A file whose size or hash differs from the record is
+    /// refused, naming the file and both hashes; a required Arrow file that is missing is refused
+    /// too.
     pub fn verify(&self) -> Result<Vec<GeometryFile>, GeometryError> {
         let recorded: Vec<&Recorded> = self
             .build_info
             .iter()
-            .flat_map(|b| b.outputs.values().chain(b.mesh_input.iter()))
+            .flat_map(|(_, b)| b.outputs.values().chain(b.mesh_input.iter()))
             .collect();
         let find = |name: &str| -> Option<PathBuf> {
             [&self.arrow_dir, &self.dir]
@@ -142,7 +141,11 @@ impl VesselSet {
             }
         }
 
-        let mut records = Vec::new();
+        // The build record first: it is read before any other file.
+        let mut records = match &self.build_info {
+            Some((path, _)) => vec![file_record(path)?],
+            None => Vec::new(),
+        };
         for name in names {
             let Some(path) = find(name) else { continue };
             let record = file_record(&path)?;
@@ -165,11 +168,11 @@ impl VesselSet {
     }
 }
 
-/// The unit suffixes of the keys of `liver_parameters` and the unit each states. The names are
-/// the units of the unit table; `_Pa_s` is not a column suffix (the generator writes it only in
-/// this record), so it is kept here and not in `units::unit_from_column`, which yields a parsed
-/// unit and no string.
+/// The unit suffixes of the keys of the build record and the unit each states, matched longest
+/// first. `_Pa_s` is not a column suffix (the generator writes it only in this record), so it is
+/// kept here and not in `units::unit_from_column`, which yields a parsed unit and no string.
 const KEY_SUFFIXES: &[(&str, &str)] = &[
+    ("_L_per_mmHg_min", "L/(mmHg*min)"),
     ("_L_per_min", "L/min"),
     ("_mmHg", "mmHg"),
     ("_Pa_s", "Pa*s"),
@@ -177,41 +180,113 @@ const KEY_SUFFIXES: &[(&str, &str)] = &[
     ("_L", "L"),
 ];
 
-/// The unit a flattened key of `liver_parameters` states: the suffix of its deepest segment that
-/// has one. A `_fraction` leaf is dimensionless.
-fn unit_of_key(key: &str) -> Option<&'static str> {
-    if key
-        .rsplit('.')
-        .next()
-        .is_some_and(|leaf| leaf.ends_with("_fraction"))
-    {
-        return Some("1");
+/// The endings of the names of dimensionless values: a fraction, a factor, a ratio. Unlike a unit
+/// suffix they are part of the name and stay in the key.
+const DIMENSIONLESS: &[&str] = &["_fraction", "_factor", "_ratio"];
+
+/// A flattened key of the record without the unit suffixes of its segments, and the unit it
+/// states: the suffix of its deepest segment that has one, or `1` where its last segment ends in
+/// a dimensionless name. `None` for a key that states no unit.
+fn split_key(key: &str) -> (String, Option<&'static str>) {
+    let mut unit = None;
+    let segments: Vec<&str> = key
+        .split('.')
+        .map(|segment| {
+            let suffix = KEY_SUFFIXES
+                .iter()
+                .filter(|(suffix, _)| segment.len() > suffix.len() && segment.ends_with(suffix))
+                .max_by_key(|(suffix, _)| suffix.len());
+            match suffix {
+                Some(&(suffix, u)) => {
+                    unit = Some(u);
+                    &segment[..segment.len() - suffix.len()]
+                }
+                None => segment,
+            }
+        })
+        .collect();
+    let leaf = segments.last().copied().unwrap_or_default();
+    if DIMENSIONLESS.iter().any(|d| leaf.ends_with(d)) {
+        unit = Some("1");
     }
-    key.rsplit('.').find_map(|segment| {
-        KEY_SUFFIXES
-            .iter()
-            .find(|(suffix, _)| segment.ends_with(suffix))
-            .map(|&(_, unit)| unit)
-    })
+    (segments.join("."), unit)
 }
 
 fn invalid(message: impl Into<String>) -> GeometryError {
     GeometryError::Invalid(message.into())
 }
 
+/// The number at `key`, refused if it is no number or not finite: the store holds finite
+/// values only.
 fn number(key: &str, v: &toml::Value) -> Result<f64, GeometryError> {
-    match v {
-        toml::Value::Float(f) => Ok(*f),
-        toml::Value::Integer(i) => Ok(*i as f64),
-        _ => Err(invalid(format!("'{key}' is not a number"))),
+    let x = match v {
+        toml::Value::Float(f) => *f,
+        toml::Value::Integer(i) => *i as f64,
+        _ => return Err(invalid(format!("'{key}' is not a number"))),
+    };
+    if !x.is_finite() {
+        return Err(invalid(format!("'{key}' is {x}, not a finite number")));
+    }
+    Ok(x)
+}
+
+/// The values of the record as they are collected, with the key of the record each came from,
+/// so two keys that are one name without their suffixes are refused by both keys.
+#[derive(Default)]
+struct Values {
+    values: BTreeMap<String, Quantity>,
+    from: HashMap<String, String>,
+}
+
+impl Values {
+    /// Adds the value `value` in `unit` of the record's key `key` as `name`, converted to its
+    /// reference unit.
+    fn add(
+        &mut self,
+        name: String,
+        key: &str,
+        value: f64,
+        unit: &str,
+    ) -> Result<(), GeometryError> {
+        let unit = Unit::parse(unit).map_err(|e| invalid(format!("{key}: {e}")))?;
+        if let Some(other) = self.from.insert(name.clone(), key.to_string()) {
+            return Err(invalid(format!(
+                "'{other}' and '{key}' are both the value '{name}' without their unit suffixes"
+            )));
+        }
+        self.values.insert(
+            name,
+            Quantity {
+                value: unit.to_reference(value),
+                unit: unit.reference_name().to_string(),
+            },
+        );
+        Ok(())
+    }
+
+    /// Adds the value of the record's key `key`, whose last part `leaf` (a flattened key) states
+    /// its unit, as `prefix` and `leaf` without its unit suffixes.
+    fn add_key(
+        &mut self,
+        prefix: &str,
+        key: &str,
+        leaf: &str,
+        v: &toml::Value,
+    ) -> Result<(), GeometryError> {
+        let value = number(key, v)?;
+        let (name, unit) = split_key(leaf);
+        let unit = unit.ok_or_else(|| {
+            invalid(format!(
+                "{key}: the key states no unit (a suffix such as _mm, _mmHg, _L or _L_per_min, \
+                 or a dimensionless name ending in _fraction, _factor or _ratio)"
+            ))
+        })?;
+        self.add(format!("{prefix}{name}"), key, value, unit)
     }
 }
 
-fn flatten(
-    prefix: &str,
-    table: &toml::Table,
-    out: &mut BTreeMap<String, Quantity>,
-) -> Result<(), GeometryError> {
+/// Adds every value of the table `table` of `liver_parameters`, at the flattened key `prefix`.
+fn flatten(prefix: &str, table: &toml::Table, out: &mut Values) -> Result<(), GeometryError> {
     for (k, v) in table {
         let key = if prefix.is_empty() {
             k.clone()
@@ -220,19 +295,9 @@ fn flatten(
         };
         if let toml::Value::Table(t) = v {
             flatten(&key, t, out)?;
-            continue;
+        } else {
+            out.add_key("", &format!("liver_parameters.{key}"), &key, v)?;
         }
-        let value = number(&format!("liver_parameters.{key}"), v)?;
-        let unit = unit_of_key(&key)
-            .ok_or_else(|| invalid(format!("liver_parameters.{key}: the key states no unit")))?;
-        Unit::parse(unit).map_err(|e| invalid(format!("liver_parameters.{key}: {e}")))?;
-        out.insert(
-            key,
-            Quantity {
-                value,
-                unit: unit.to_string(),
-            },
-        );
     }
     Ok(())
 }
@@ -278,13 +343,16 @@ fn corner(key: &str, v: &toml::Value) -> Result<[f64; 3], GeometryError> {
 }
 
 impl BuildInfo {
-    /// Reads the text of a `build_info.toml`. A `liver_parameters` key whose unit the unit table
-    /// does not hold, or that states none, is an error naming the key.
+    /// Reads the text of a `build_info.toml`. A `liver_parameters` or scaling key whose unit the
+    /// unit table does not hold, or that states none, a value that is not a finite number, two
+    /// keys that are one name without their unit suffixes and a hull in a unit that is no length
+    /// are errors naming the keys.
     pub fn parse(text: &str) -> Result<BuildInfo, GeometryError> {
         let root: toml::Table = text
             .parse()
             .map_err(|e: toml::de::Error| invalid(format!("not a TOML build record: {e}")))?;
         let mut info = BuildInfo::default();
+        let mut values = Values::default();
 
         if let Some(toml::Value::Table(outputs)) = root.get("outputs") {
             for (name, v) in outputs {
@@ -303,27 +371,43 @@ impl BuildInfo {
                     _ => {}
                 }
                 if let Some(toml::Value::Table(s)) = t.get("scaling") {
-                    let factors = s
-                        .iter()
-                        .map(|(k, v)| Ok((k.clone(), number(&format!("{key}.scaling.{k}"), v)?)))
-                        .collect::<Result<_, GeometryError>>()?;
-                    info.scaling.insert(name.clone(), factors);
+                    for (k, v) in s {
+                        values.add_key(
+                            &format!("scaling.{name}."),
+                            &format!("{key}.scaling.{k}"),
+                            k,
+                            v,
+                        )?;
+                    }
                 }
             }
         }
 
         if let Some(toml::Value::Table(p)) = root.get("liver_parameters") {
-            flatten("", p, &mut info.liver_parameters)?;
+            flatten("", p, &mut values)?;
         }
 
-        if let Some(toml::Value::Table(m)) = root.get("mesh") {
-            if let Some(unit) = m.get("length_unit").and_then(|u| u.as_str())
-                && unit != "mm"
-            {
-                return Err(invalid(format!("mesh.length_unit is '{unit}', not mm")));
+        if let Some(toml::Value::Table(m)) = root.get("mesh")
+            && let (Some(lo), Some(hi)) = (m.get("lo"), m.get("hi"))
+        {
+            let unit = m
+                .get("length_unit")
+                .and_then(|u| u.as_str())
+                .ok_or_else(|| {
+                    invalid("mesh.lo and mesh.hi are recorded without mesh.length_unit")
+                })?;
+            let length =
+                Unit::parse(unit).map_err(|e| invalid(format!("mesh.length_unit: {e}")))?;
+            if length.reference_name() != "um" {
+                return Err(invalid(format!(
+                    "mesh.length_unit '{unit}' is not a length"
+                )));
             }
-            if let (Some(lo), Some(hi)) = (m.get("lo"), m.get("hi")) {
-                info.mesh_lo_hi_mm = Some([corner("mesh.lo", lo)?, corner("mesh.hi", hi)?]);
+            for (corner_key, name, v) in [("mesh.lo", "lo", lo), ("mesh.hi", "hi", hi)] {
+                let at = corner(corner_key, v)?;
+                for (axis, x) in ["x", "y", "z"].into_iter().zip(at) {
+                    values.add(format!("hull.{name}.{axis}"), corner_key, x, unit)?;
+                }
             }
         }
 
@@ -338,6 +422,7 @@ impl BuildInfo {
                     .push(recorded(&format!("inputs.mesh[{n}]"), t)?);
             }
         }
+        info.params = values.values;
         Ok(info)
     }
 }

@@ -7,18 +7,21 @@
 //! its reference unit and named by its base name (`nodes_pressures_mmHg` is the node data
 //! `pressures` in Pa, `flows_scaled_L_per_min` the edge data `flows_scaled` in um^3/s). The
 //! terminals of `T.arrow` become the point set `<source>.terminals`, and the build record's
-//! `liver_parameters` and per-tree `scaling` the parameters `<source>`.
+//! `liver_parameters`, per-tree `scaling` and hull corners the parameters `<source>`, in their
+//! reference units under their keys without the unit suffixes ([`BuildInfo::params`]).
 //!
 //! The positions and radii are converted with the expressions of `vessels::Vessels::new`
 //! (`x * 1000.0` for a position in mm, [`RawSegment::radius_um`] for a radius), so the capsules
 //! the engines build from the store are the ones they build from the files, bit for bit.
+//!
+//! [`BuildInfo::params`]: crate::import::vessel_set::BuildInfo::params
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use ::arrow::array::RecordBatch;
 use contracts::GeometrySource;
-use contracts::model::{Quantity, Source, SourceKind};
+use contracts::model::{Source, SourceKind};
 
 use crate::arrow::{is_numeric, numbers, read_batches, require};
 use crate::import::vessel_files::{
@@ -166,38 +169,10 @@ pub fn import(source: &Source, set: &VesselSet, into: &mut Geometry) -> Result<(
         ]),
     };
 
-    let params = match &set.build_info {
-        None => None,
-        Some(info) => {
-            let mut values = BTreeMap::new();
-            for (key, q) in &info.liver_parameters {
-                let unit = Unit::parse(&q.unit)
-                    .map_err(|e| invalid(format!("liver_parameters.{key}: {e}")))?;
-                values.insert(
-                    key.clone(),
-                    Quantity {
-                        value: unit.to_reference(q.value),
-                        unit: unit.reference_name().to_string(),
-                    },
-                );
-            }
-            for (tree, factors) in &info.scaling {
-                for (name, &value) in factors {
-                    values.insert(
-                        format!("scaling.{tree}.{name}"),
-                        Quantity {
-                            value,
-                            unit: "1".to_string(),
-                        },
-                    );
-                }
-            }
-            Some(Params {
-                source: id.clone(),
-                values,
-            })
-        }
-    };
+    let params = set.build_info.as_ref().map(|(_, info)| Params {
+        source: id.clone(),
+        values: info.params.clone(),
+    });
 
     // Nothing is written into the geometry before every part of the source is read.
     let points_id = format!("{id}.terminals");
