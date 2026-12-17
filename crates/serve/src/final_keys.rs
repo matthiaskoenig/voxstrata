@@ -148,7 +148,7 @@ mod tests {
         ] {
             assert!(!is_final(r5, key, 5, true), "{key}");
         }
-        assert!(!is_final("result/3", "fields/c/c/0/0", 5, true));
+        assert!(!is_final("other/1", "fields/c/c/0/0", 5, true));
         assert!(!is_final(r5, "fields/c/c/0/0", 5, true));
     }
 }
