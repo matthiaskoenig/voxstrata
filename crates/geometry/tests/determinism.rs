@@ -12,11 +12,12 @@ use zarrs::array::codec::{ShardingCodecOptions, SubchunkWriteOrder, ZstdCodec};
 use zarrs::array::{ArrayBuilder, ArrayMetadataOptions, CodecSpecificOptions, data_type};
 use zarrs::filesystem::FilesystemStore;
 
-/// A temporary directory under `/datam2/tmp`, not the system disk.
-fn tempdir_in_datam2() -> TempDir {
+/// A fresh temporary directory under the target's temporary directory (on the build disk), unique
+/// per call.
+fn test_dir() -> TempDir {
     tempfile::Builder::new()
         .prefix("geometry-")
-        .tempdir_in("/datam2/tmp")
+        .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
         .expect("temporary directory")
 }
 
@@ -72,8 +73,8 @@ fn tree_bytes(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 
 #[test]
 fn sharded_zstd_array_is_byte_identical_across_writes() {
-    let a = tempdir_in_datam2();
-    let b = tempdir_in_datam2();
+    let a = test_dir();
+    let b = test_dir();
     let values: Vec<f64> = (0..200_000).map(|i| (i as f64).sin()).collect();
     write_sharded_f64(a.path(), "x", &values, 65_536);
     write_sharded_f64(b.path(), "x", &values, 65_536);
