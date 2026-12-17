@@ -13,7 +13,7 @@ use serve::{ServeConfig, ServeState, Watch, WatchHandle};
 
 /// A server on a socket of its own, its watcher, and the stream of its events.
 struct Live {
-    _watcher: WatchHandle,
+    watcher: WatchHandle,
     response: reqwest::Response,
     buffer: String,
 }
@@ -42,7 +42,7 @@ impl Live {
             "the type of the stream"
         );
         Live {
-            _watcher: watcher,
+            watcher,
             response,
             buffer: String::new(),
         }
@@ -254,4 +254,84 @@ async fn a_shutdown_ends_open_event_streams() {
         .unwrap()
         .unwrap();
     assert!(response.chunk().await.ok().flatten().is_none());
+}
+
+/// The inotify watches of this process, as the kernel counts them (`inotify wd:` lines of the
+/// descriptors of `/proc/self/fdinfo`): nextest runs each test in a process of its own.
+fn kernel_watches() -> usize {
+    let mut watches = 0;
+    for entry in std::fs::read_dir("/proc/self/fdinfo").unwrap().flatten() {
+        if let Ok(info) = std::fs::read_to_string(entry.path()) {
+            watches += info
+                .lines()
+                .filter(|l| l.starts_with("inotify wd:"))
+                .count();
+        }
+    }
+    watches
+}
+
+/// Waits up to a second for the kernel's count of watches to be `expected`, and returns it.
+async fn watches_settle(expected: usize) -> usize {
+    for _ in 0..50 {
+        if kernel_watches() == expected {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    kernel_watches()
+}
+
+/// The watch is not recursive: the directories outside the stores and each `result.zarr` are
+/// watched, not the directories of the chunks, which a run makes by the thousand.
+#[tokio::test]
+async fn the_chunk_directories_of_a_store_are_not_watched() {
+    let dir = temp_dir();
+    let store = voxel_store(dir.path(), "a", 2, 3);
+    rewrite_written(&store, 2);
+    write(&dir.path().join("notes/old/x.txt"), b"");
+    let mut live = Live::connect(config(dir.path())).await;
+    live.store("a", CONNECT, |_| true).await.expect("a store");
+    // The directory, `a`, `a/result.zarr`, `notes`, `notes/old`.
+    assert_eq!(watches_settle(5).await, 5);
+    let names = ["", "a", "a/result.zarr", "notes", "notes/old"];
+    let expected: Vec<_> = names.iter().map(|n| dir.path().join(n)).collect();
+    let mut watched = live.watcher.watched();
+    watched.sort();
+    let mut expected = expected;
+    expected.sort();
+    assert_eq!(watched, expected);
+    for t in 2..3 {
+        write(&store.join(format!("fields/c/0/c/{t}/0/0/0")), b"shard");
+        write(&store.join(format!("fields/c/1/c/{t}/0/0/0")), b"shard");
+    }
+    rewrite_written(&store, 3);
+    live.store("a", SECOND, |e| e.written == 3)
+        .await
+        .expect("the new output time");
+    assert_eq!(watches_settle(5).await, 5, "no watch of a chunk directory");
+    // A store in new directories: those and its result.zarr are watched; gone, they are not.
+    let deep = voxel_store(&dir.path().join("x/y"), "z", 1, 3);
+    rewrite_written(&deep, 1);
+    live.store("x/y/z", SECOND, |_| true)
+        .await
+        .expect("the new store");
+    assert_eq!(watches_settle(9).await, 9);
+    std::fs::remove_dir_all(dir.path().join("x")).unwrap();
+    live.store("x/y/z", SECOND, |e| e.state == StoreState::Failed)
+        .await
+        .expect("the store removed");
+    assert_eq!(watches_settle(5).await, 5);
+}
+
+/// A result/5 store without `written` in its root has it derived from its levels' ranges: the
+/// directories of its levels are watched too, not those of their chunks.
+#[tokio::test]
+async fn the_levels_of_a_store_without_written_are_watched() {
+    let dir = temp_dir();
+    voxel_store(dir.path(), "a", 1, 3);
+    let mut live = Live::connect(config(dir.path())).await;
+    live.store("a", CONNECT, |_| true).await.expect("a store");
+    // The directory, `a`, `a/result.zarr`, `fields`, `fields/c`, `fields/c/0`.
+    assert_eq!(watches_settle(6).await, 6);
 }

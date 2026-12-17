@@ -3,10 +3,16 @@
 //! disappears.
 //!
 //! The watcher keeps the stores of the served directory in [`ServeState`], as they were last
-//! read. `notify` watches the directory recursively. A change of any `zarr.json` under a store's
-//! `result.zarr` (the root, or a level: a result/5 store written before the root held `written`
-//! has it derived from the levels) reads that store again, and an event goes out only where its
-//! entry differs from the last one. A change anywhere else outside the stores' files (a new
+//! read. `notify` watches directories one by one, not recursively, so that the chunk directories
+//! a run makes by the thousand take no watch (Linux allows a user `fs.inotify.max_user_watches`
+//! of them): every directory outside the stores' `result.zarr` (where new stores appear), each
+//! `result.zarr` (whose root `zarr.json` the writer replaces by a rename), and for a result/5
+//! store without `written` in its root, which has it derived from its levels' ranges, the
+//! directories `fields`, `fields/<image>` and `fields/<image>/<level>` as well. The watches are
+//! added and removed as the directories and stores come and go ([`Watches`]); a watch that
+//! cannot be added (the limit reached) is warned of once, and that directory is left to the
+//! listing every few seconds. A change of any `zarr.json` under a store's `result.zarr` reads
+//! that store again, and an event goes out only where its entry differs from the last one. A change anywhere else outside the stores' files (a new
 //! directory, a directory removed or moved) lists the whole directory again, since the new
 //! directory may hold stores that were made before its watch began. A file that cannot be read
 //! or parsed leaves the entry as it was: the writer replaces metadata by rename, so this is a
@@ -15,10 +21,11 @@
 //! the directory is listed again every second instead; with `notify` it is listed again every
 //! few seconds as well, for a change the operating system did not report.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::convert::Infallible;
-use std::path::Path;
-use std::sync::Arc;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::extract::State;
@@ -29,7 +36,7 @@ use notify::event::{CreateKind, ModifyKind, RemoveKind};
 use notify::{EventKind, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 
-use crate::stores::store_entry;
+use crate::stores::{Root, store_entry};
 use crate::{App, RESULT_STORE, STATE_DIR, ServeConfig, ServeState, list_stores, resolve_inside};
 
 /// How the changes of the directory are found.
@@ -61,10 +68,151 @@ const KEEPALIVE: Duration = Duration::from_secs(15);
 /// A running watcher: it stops when this is dropped.
 #[derive(Debug)]
 pub struct WatchHandle {
-    /// The `notify` watcher, held for as long as it is to run.
-    _watcher: Option<notify::RecommendedWatcher>,
+    /// The watches, held for as long as they are to run.
+    watches: Arc<Mutex<Watches>>,
     /// The task that reads the changes.
     task: tokio::task::JoinHandle<()>,
+}
+
+impl WatchHandle {
+    /// The directories watched now, sorted; none where the directory is polled. A test hook.
+    pub fn watched(&self) -> Vec<PathBuf> {
+        let watches = self.watches.lock().expect("the lock of the watches");
+        watches.paths.keys().cloned().collect()
+    }
+}
+
+/// The directories `notify` watches, each by itself, and the watcher.
+struct Watches {
+    /// The watcher; `None` where the directory is polled.
+    watcher: Option<notify::RecommendedWatcher>,
+    /// The directories watched, with their inode as the watch was added: a directory removed and
+    /// made again at its path is watched anew.
+    paths: BTreeMap<PathBuf, u64>,
+    /// Whether a watch could not be added, which is warned of once.
+    warned: bool,
+}
+
+impl std::fmt::Debug for Watches {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Watches")
+            .field("watching", &self.watcher.is_some())
+            .field("paths", &self.paths.len())
+            .finish()
+    }
+}
+
+impl Watches {
+    /// Watches each directory of `wanted` not watched yet (or made again since), and stops
+    /// watching those of `scope` that are not in `wanted`: the paths under `scope`, every path
+    /// where `scope` is `None`.
+    fn update(&mut self, wanted: &BTreeSet<PathBuf>, scope: Option<&Path>) {
+        let Some(watcher) = self.watcher.as_mut() else {
+            return;
+        };
+        let stale: Vec<PathBuf> = (self.paths.keys())
+            .filter(|p| scope.is_none_or(|s| p.starts_with(s)) && !wanted.contains(*p))
+            .cloned()
+            .collect();
+        for path in stale {
+            // A directory removed has lost its watch already.
+            let _ = watcher.unwatch(&path);
+            self.paths.remove(&path);
+        }
+        for path in wanted {
+            let Ok(inode) = std::fs::symlink_metadata(path).map(|m| m.ino()) else {
+                continue;
+            };
+            if self.paths.get(path) == Some(&inode) {
+                continue;
+            }
+            match watcher.watch(path, RecursiveMode::NonRecursive) {
+                Ok(()) => {
+                    self.paths.insert(path.clone(), inode);
+                }
+                Err(error) => {
+                    self.paths.remove(path);
+                    if !self.warned {
+                        self.warned = true;
+                        log::warn!(
+                            "cannot watch {} ({error}): changes there are found by the listing \
+                             every {} s (raise fs.inotify.max_user_watches for more watches)",
+                            path.display(),
+                            SAFETY_NET.as_secs()
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The directories to watch of `dir`: `dir` and every directory below it outside the stores'
+/// `result.zarr` (no symbolic link, not the server's own directory), and those of each store
+/// ([`store_watches`]).
+fn wanted_watches(dir: &Path) -> BTreeSet<PathBuf> {
+    let mut wanted = BTreeSet::from([dir.to_path_buf()]);
+    let mut stack = vec![String::new()];
+    while let Some(rel) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(dir.join(&rel)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if rel.is_empty() && name == STATE_DIR {
+                continue;
+            }
+            if name == RESULT_STORE {
+                wanted.extend(store_watches(dir, &rel));
+                continue;
+            }
+            let path = if rel.is_empty() {
+                name
+            } else {
+                format!("{rel}/{name}")
+            };
+            wanted.insert(dir.join(&path));
+            stack.push(path);
+        }
+    }
+    wanted
+}
+
+/// The directories to watch of the store at `path` of `dir`: its `result.zarr`, and where it is a
+/// result/5 store without `written` in its root, `fields`, `fields/<image>` and their levels.
+fn store_watches(dir: &Path, path: &str) -> BTreeSet<PathBuf> {
+    let store = dir.join(path).join(RESULT_STORE);
+    let mut wanted = BTreeSet::new();
+    if !store.is_dir() {
+        return wanted;
+    }
+    wanted.insert(store.clone());
+    if !Root::read(dir, path).is_some_and(|root| root.derives_written()) {
+        return wanted;
+    }
+    let subdirectories = |dir: &Path| -> Vec<PathBuf> {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        (entries.flatten())
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| e.path())
+            .collect()
+    };
+    let fields = store.join("fields");
+    if fields.is_dir() {
+        wanted.insert(fields.clone());
+        for image in subdirectories(&fields) {
+            wanted.extend(subdirectories(&image));
+            wanted.insert(image);
+        }
+    }
+    wanted
 }
 
 impl Drop for WatchHandle {
@@ -94,9 +242,6 @@ pub fn watch(config: Arc<ServeConfig>, state: Arc<ServeState>) -> anyhow::Result
     if config.max_runs > 0 {
         crate::runs::load_runs(&config, &state);
     }
-    for entry in list_stores(&config.dir) {
-        state.put(entry);
-    }
     let (sender, receiver) = mpsc::unbounded_channel();
     let watcher = match config.watch {
         Watch::Poll => None,
@@ -112,20 +257,29 @@ pub fn watch(config: Arc<ServeConfig>, state: Arc<ServeState>) -> anyhow::Result
         },
     };
     let polling = watcher.is_none();
-    let task = tokio::spawn(run(config, state, receiver, polling));
-    Ok(WatchHandle {
-        _watcher: watcher,
-        task,
-    })
+    let watches = Arc::new(Mutex::new(Watches {
+        watcher,
+        paths: BTreeMap::new(),
+        warned: false,
+    }));
+    // The watches first, then the listing: a store made in between is listed.
+    let wanted = wanted_watches(&config.dir);
+    (watches.lock().expect("the lock of the watches")).update(&wanted, None);
+    for entry in list_stores(&config.dir) {
+        state.put(entry);
+    }
+    let task = tokio::spawn(run(config, state, watches.clone(), receiver, polling));
+    Ok(WatchHandle { watches, task })
 }
 
-/// A `notify` watcher of `dir`, recursive, that sends the work its changes ask for to `sender`.
+/// A `notify` watcher that sends the work the changes of `dir` ask for to `sender`; it watches
+/// nothing yet ([`Watches::update`]).
 fn start_notify(
     dir: &Path,
     sender: mpsc::UnboundedSender<Work>,
 ) -> notify::Result<notify::RecommendedWatcher> {
     let root = dir.to_path_buf();
-    let mut watcher = notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
+    let watcher = notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
         match result {
             Ok(event) => {
                 if matches!(event.kind, EventKind::Access(_)) {
@@ -143,7 +297,6 @@ fn start_notify(
             }
         }
     })?;
-    watcher.watch(dir, RecursiveMode::Recursive)?;
     Ok(watcher)
 }
 
@@ -170,7 +323,12 @@ fn classify(dir: &Path, path: &Path, kind: &EventKind) -> Option<Work> {
         Some(0) => None,
         Some(at) => {
             let rest = &parts[at + 1..];
-            if rest.is_empty() || rest.last() == Some(&"zarr.json") {
+            // The root or a level's metadata; or a directory of an image or a level made, which
+            // a store with `written` derived watches (`store_watches`).
+            let level = rest.first() == Some(&"fields")
+                && rest.len() <= 3
+                && matches!(kind, EventKind::Create(_));
+            if rest.is_empty() || rest.last() == Some(&"zarr.json") || level {
                 Some(Work::Store(parts[..at].join("/")))
             } else {
                 None
@@ -183,6 +341,7 @@ fn classify(dir: &Path, path: &Path, kind: &EventKind) -> Option<Work> {
 async fn run(
     config: Arc<ServeConfig>,
     state: Arc<ServeState>,
+    watches: Arc<Mutex<Watches>>,
     mut receiver: mpsc::UnboundedReceiver<Work>,
     polling: bool,
 ) {
@@ -209,19 +368,27 @@ async fn run(
                 work.insert(Work::Rescan);
             }
         }
-        let (config, state) = (config.clone(), state.clone());
-        let _ = tokio::task::spawn_blocking(move || read(&config.dir, &state, &work)).await;
+        let (config, state, watches) = (config.clone(), state.clone(), watches.clone());
+        let _ =
+            tokio::task::spawn_blocking(move || read(&config.dir, &state, &watches, &work)).await;
     }
 }
 
-/// Reads what `work` asks for: the whole directory once if any of it asks, else each store.
-fn read(dir: &Path, state: &ServeState, work: &BTreeSet<Work>) {
+/// Reads what `work` asks for: the whole directory once if any of it asks, else each store. The
+/// watches are brought up to date first, so that what changes while the directory or a store is
+/// read is seen.
+fn read(dir: &Path, state: &ServeState, watches: &Mutex<Watches>, work: &BTreeSet<Work>) {
     if work.contains(&Work::Rescan) {
+        let wanted = wanted_watches(dir);
+        (watches.lock().expect("the lock of the watches")).update(&wanted, None);
         rescan(dir, state);
         return;
     }
     for item in work {
         if let Work::Store(path) = item {
+            let store = dir.join(path).join(RESULT_STORE);
+            let wanted = store_watches(dir, path);
+            (watches.lock().expect("the lock of the watches")).update(&wanted, Some(&store));
             refresh(dir, state, path);
         }
     }

@@ -137,6 +137,12 @@ impl Root {
         })
     }
 
+    /// Whether the store's `written` is derived from its levels' ranges: a result/5 store whose
+    /// root holds none.
+    pub(crate) fn derives_written(&self) -> bool {
+        self.format == RESULT_VOXEL_CONTRACT && self.attributes.get("written").is_none()
+    }
+
     /// The output times written so far of the store in `<dir>/<path>` of this root, and whether
     /// the number is the root's attribute `written` (rather than derived, for a result/5 store
     /// written before its writer kept it, [`voxel_written`]); `None` where a result/4 root holds
