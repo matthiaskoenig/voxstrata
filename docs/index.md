@@ -1,146 +1,179 @@
+---
+title: Overview
+hide:
+  - navigation
+  - toc
+---
+
+<div class="vx-hero" markdown>
+
+<div class="vx-hero__text" markdown>
+
 # voxstrata { .vx-display }
 
+<p class="vx-hero__lead">Spatial simulations of tissue: blood flow, the transport of substances
+and a cell model in every element or voxel, on real tissue geometry and on whole vascular trees.
+On CPUs, on GPUs and in the browser.</p>
+
 [![ci](https://github.com/matthiaskoenig/voxstrata/actions/workflows/ci.yml/badge.svg)](https://github.com/matthiaskoenig/voxstrata/actions/workflows/ci.yml)
-[![docs](https://github.com/matthiaskoenig/voxstrata/actions/workflows/docs.yml/badge.svg)](https://matthiaskoenig.github.io/voxstrata/)
-[![license](https://img.shields.io/badge/license-MIT-blue.svg)](licenses.md)
+[![docs](https://github.com/matthiaskoenig/voxstrata/actions/workflows/docs.yml/badge.svg)](https://github.com/matthiaskoenig/voxstrata/actions/workflows/docs.yml)
+[![release](https://img.shields.io/github/v/release/matthiaskoenig/voxstrata?include_prereleases&sort=semver&filter=v*&label=release)](https://github.com/matthiaskoenig/voxstrata/releases)
+[![npm](https://img.shields.io/npm/v/@voxstrata/wasm?label=npm%20%40voxstrata%2Fwasm)](https://www.npmjs.com/package/@voxstrata/wasm)
+[![license](https://img.shields.io/github/license/matthiaskoenig/voxstrata)](about.md#license)
+{ .vx-badges }
 
-voxstrata simulates spatial PDE-ODE systems on real tissue geometry. The geometry and the local
-parameters come from whole-slide scans and spatial transcriptomics, preprocessed by
-[slideviz](https://github.com/matthiaskoenig/slideviz). On this geometry, PDEs describe transport
-(diffusion, perfusion along the sinusoids, advection), and every mesh element carries an SBML ODE
-network which supplies local sources and sinks. voxstrata is written in Rust on
-[PETSc](https://petsc.org) and [libCEED](https://libceed.org), solves on triangles in 2D and on
-tetrahedra in 3D, runs on one process or many with MPI, and writes its results for ParaView and
-for its [viewer](viewer.md) in the browser.
+[:lucide-play: Run it in your browser](demo.md){ .md-button .md-button--primary }
+[:lucide-box: Open the viewer](viewer.md){ .md-button }
+[:lucide-rocket: Get started](installation.md){ .md-button }
+{ .button-row }
 
-![Darcy flow over the H&E of a 1500 um field of a mouse liver](results/2026-11-m2-real-slide/velocity.png)
+</div>
 
-The Darcy flow through a 1500 um field of a mouse liver slide, from the portal walls to the
-central walls, over the H&E of the field ([milestone 2 results](results/2026-11-m2-real-slide.md)).
+</div>
 
-## The pipeline
+<figure class="vx-live">
+  <voxstrata-viewer result="viewer/voxel/example/result.zarr" budget="128"
+    view="3d" mode="volume" vars="cells.ged" vcolour="tree"
+    pins="30000,40000,10000;70000,62000,10000" autoplay="1">
+    <p class="vx-live__fallback">The live viewer did not load here: it needs a browser with
+    WebGPU and the viewer's build, which the published site carries.
+    <a href="viewer/voxel/index.html">Open the voxel example</a>.</p>
+  </voxstrata-viewer>
+  <figcaption><strong>Live:</strong> gadoxetate, an MRI contrast agent, perfused for ten minutes
+  through a block of liver of 100 x 100 x 20 mm by the arterial (red), portal (violet) and venous
+  (blue) trees of vessel set 10 (11 terminals a tree; the study
+  <code>vessels_10_ged_trees_bile</code> on these trees), on 200,000 voxels of 1000 um: the colour
+  is the agent the hepatocytes have taken up, and the plot on the right its time course at the two
+  pinned points. The site's build runs it on two threads of a CI runner at each deploy; your
+  browser streams its store and draws it with WebGPU. Drag to turn, scroll to zoom, play or scrub
+  the time, click to pin another point.
+  <a href="viewer/#the-run-on-the-site">About this run</a></figcaption>
+</figure>
 
-A slide passes three programs, joined by two contracts which voxstrata defines
-([Contracts](contracts.md)):
+<script type="module" src="viewer/voxel/viewer/voxstrata-viewer-element.js"></script>
 
-<svg class="sim-diagram" viewBox="0 12 684 300" xmlns="http://www.w3.org/2000/svg" role="img"
-     aria-label="slideviz turns whole-slide images into a scene/1: the mesh and the maps. sbmlsim-core translates an SBML model into C code for the cells. voxstrata reads the scene, the study/1 and the model code, solves the Darcy perfusion, the transport of the fields and the cell models on the elements, coupled to each other, and writes VTU files, the result/4 store for the viewer and summary.json.">
-  <defs>
-    <marker id="sd-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"/>
-    </marker>
-    <marker id="sd-arrow-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--sd-accent)"/>
-    </marker>
-  </defs>
-  <!-- the programs before voxstrata -->
-  <g>
-    <rect x="8" y="36" width="150" height="48" rx="6"/>
-    <text x="83" y="57">slideviz</text>
-    <text class="sd-sub" x="83" y="73">slides to mesh and maps</text>
-    <rect x="8" y="236" width="150" height="48" rx="6"/>
-    <text x="83" y="257">sbmlsim-core</text>
-    <text class="sd-sub" x="83" y="273">SBML model to C code</text>
-  </g>
-  <line x1="164" y1="60" x2="188" y2="60" marker-end="url(#sd-arrow)"/>
-  <line x1="164" y1="260" x2="188" y2="260" marker-end="url(#sd-arrow)"/>
-  <!-- the inputs of a run -->
-  <g class="sd-artifact">
-    <rect x="194" y="36" width="130" height="48" rx="4"/>
-    <rect x="194" y="136" width="130" height="48" rx="4"/>
-    <rect x="194" y="236" width="130" height="48" rx="4"/>
-  </g>
-  <text class="sd-contract" x="259" y="57">scene/1</text>
-  <text class="sd-sub" x="259" y="73">mesh, maps</text>
-  <text class="sd-contract" x="259" y="157">study/1</text>
-  <text class="sd-sub" x="259" y="173">fields, flow, cells</text>
-  <text x="259" y="257">model code</text>
-  <text class="sd-sub" x="259" y="273">C, QFunction</text>
-  <line x1="330" y1="60" x2="354" y2="60" marker-end="url(#sd-arrow)"/>
-  <line x1="330" y1="160" x2="354" y2="160" marker-end="url(#sd-arrow)"/>
-  <line x1="330" y1="260" x2="354" y2="260" marker-end="url(#sd-arrow)"/>
-  <!-- voxstrata -->
-  <g class="sd-instance">
-    <rect x="360" y="20" width="176" height="284" rx="10"/>
-  </g>
-  <text class="sd-title" x="448" y="40">voxstrata run</text>
-  <g class="sd-module">
-    <rect x="374" y="52" width="148" height="50" rx="6"/>
-    <rect x="374" y="136" width="148" height="50" rx="6"/>
-    <rect x="374" y="230" width="148" height="50" rx="6"/>
-  </g>
-  <text x="448" y="74">perfusion</text>
-  <text class="sd-sub" x="448" y="90">Darcy, conservative flux</text>
-  <text x="448" y="158">transport</text>
-  <text class="sd-sub" x="448" y="174">flux limiting, BDF2, multigrid</text>
-  <text x="448" y="252">cells</text>
-  <text class="sd-sub" x="448" y="268">one model per element</text>
-  <line class="sd-call" x1="448" y1="106" x2="448" y2="130" marker-end="url(#sd-arrow-accent)"/>
-  <text class="sd-label" x="456" y="122">velocity</text>
-  <line class="sd-call" x1="448" y1="192" x2="448" y2="224" marker-start="url(#sd-arrow-accent)" marker-end="url(#sd-arrow-accent)"/>
-  <text class="sd-label" x="456" y="212">exchange</text>
-  <!-- outputs -->
-  <line x1="542" y1="96" x2="566" y2="96" marker-end="url(#sd-arrow)"/>
-  <line x1="542" y1="166" x2="566" y2="166" marker-end="url(#sd-arrow)"/>
-  <line x1="542" y1="236" x2="566" y2="236" marker-end="url(#sd-arrow)"/>
-  <g class="sd-artifact">
-    <rect x="572" y="72" width="104" height="48" rx="4"/>
-    <rect x="572" y="142" width="104" height="48" rx="4"/>
-    <rect x="572" y="212" width="104" height="48" rx="4"/>
-  </g>
-  <text x="624" y="93">VTU files</text>
-  <text class="sd-sub" x="624" y="109">for ParaView</text>
-  <text class="sd-contract" x="624" y="163">result/4</text>
-  <text class="sd-sub" x="624" y="179">for the viewer</text>
-  <text x="624" y="233">summary.json</text>
-  <text class="sd-sub" x="624" y="249">balances, phases</text>
-</svg>
+## What it is
 
-- **slideviz** reads the slides, does the image analysis (tissue, lumina, zonation, necrosis),
-  builds a 2D gmsh triangle mesh of a field with tagged walls (`portal_wall`, `central_wall`,
-  `vessel_wall`, ...) and writes the `scene/1`: the mesh and raster **maps** over the tissue
-  (`zonation`, `cyp2e1`, `necrosis`) as Zarr v3.
-- **sbmlsim-core** translates the SBML model of one cell into C: point functions for its
-  engine (CVODE, IDA), and a libCEED QFunction with a Rosenbrock integrator for the batched path.
-- **voxstrata** reads the scene and the `study/1`, which names the fields, their coefficients
-  (numbers or tables over maps), the perfusion, the cell model and the times. It reads the gmsh mesh
-  of the scene, or meshes tagged polygons, ideal lobules or vascular trees itself, the lobules in 2D
-  or as tetrahedra in 3D, the block around the vascular trees as tetrahedra
-  ([Meshing](methods/meshing.md)).
-  It solves the steady Darcy flow, then steps the fields and the cells, coupled by the driven
-  coupling, and writes the fields, the pressure, the velocity and the cell states as VTU, the fields
-  and the cell states with the mesh (2D or 3D) as the Zarr store `result/4` for viewers, and a
-  `summary.json` with the flows, the mass balance and the time per phase.
+voxstrata simulates spatial PDE-ODE systems on tissue. The geometry and the local parameters come
+from whole-slide scans and spatial transcriptomics (preprocessed by
+[slideviz](https://github.com/matthiaskoenig/slideviz)) or from synthetic vascular trees. On this
+geometry, PDEs describe the perfusion and the transport of substances (diffusion and advection),
+and every element or voxel carries an SBML model of its cells, which takes up, converts and
+releases what the blood brings. Nothing in it is specific to an organ or a model: maps, tags,
+fields and models are data of its [contracts](contracts.md).
 
-Nothing in voxstrata is specific to an organ or a model: maps, tags, fields and models are data
-of the contracts. "Portal", "central" and "zonation" appear only as names in the scenes and
-studies of the liver.
+<div class="grid cards vx-features" markdown>
 
-## Milestones
+-   :lucide-triangle:{ .lg .vx-icon } **Finite elements**
 
-| Milestone | What it brought | Results |
-| --- | --- | --- |
-| 0 | Spike: PETSc and libCEED driven from Rust in `wasm32-wasip1`, a 2D Poisson problem in wasmtime and Node, within 3.3e-16 of the native run | |
-| 1 | Diffusion-reaction on slideviz meshes, P1 on DMPlex, libCEED operators, BDF2, geometric multigrid, MPI | |
-| 2 | Maps in the scene, coefficients as tables over maps, anisotropic Darcy perfusion, advection with SUPG, mass balance | [Perfusion on a real slide](results/2026-11-m2-real-slide.md) |
-| 3 | Conservative Darcy velocity, SBML cell models on every element (engine and batched libCEED paths), Strang coupling, performance | [Wall classes](results/2026-11-m3-wall-classes.md), [performance](results/2026-11-m3-performance.md) |
-| 4 | Meshing in Rust (tagged polygons and parametric lobules), faster transport solves, the `result/1` output, the browser build in WebAssembly | [Meshing real slides](results/2026-11-m4-meshing.md), [transport solves](results/2026-11-m4-performance.md), [split step](results/2026-11-m4-split-step.md) |
-| Driven coupling | The cells driven by their blood, positivity-preserving transport, the regimes of uptake | [Regimes and split steps](results/2026-11-driven-coupling.md) |
-| Browser on all cores | The cells of the browser build on a pool of kernel workers, bitwise as one thread | [The browser on all cores](results/2026-11-browser-multicore.md) |
-| Viewer v1 | The web viewer (WebGPU): the fields and cell values of a `result/1` store (`result/4` since the 3D lobules) or a live run on the mesh over time, the slide under it; on this site with an example result and as the lobule demo | [Viewer](viewer.md), [lobule demo](demo.md) |
-| Native threads | The transport and the cells on the threads of a process beside MPI, bit for bit on every thread count | [The transport and the cells in parallel](results/2026-11-parallel.md) |
-| Lobules in 3D | Tetrahedral meshes whose vessel walls Mmg's level-set mode cuts, the solvers of 2D on tetrahedra, the `result/4` store of 2D and 3D, the viewer's slice of a 3D result, native 3D examples, the 3D example on this site and 3D slabs in the lobule demo | [Meshes](results/2026-11-lobule-3d-meshing.md), [solvers](results/2026-12-lobule-3d-solvers.md), [examples](results/2026-12-lobule-3d-examples.md), [renderer](results/2026-12-viewer-3d-benchmark.md), [viewer and browser](results/2026-12-lobule-3d-viewer.md) |
-| Vessel trees | The liver block meshed in tetrahedra around four vascular trees pruned at a radius, the terminals as carved beads or as points, the unmeshed lumina as a porosity field, the trees and their terminals written beside the mesh | [Meshing vessel trees](methods/meshing.md#vessel-trees) |
+    ---
 
-Later milestones bring GPUs (libCEED's CUDA and HIP backends) and 3D meshes from stacks of serial
-sections, by the route of the 3D lobules; the cell models on the dosed slides, calibrated to their
-necrosis, wait for larger hardware ([deferred](results/m3-dosed-slides.md)).
+    Triangles in 2D and tetrahedra in 3D on [PETSc](https://petsc.org) and
+    [libCEED](https://libceed.org): conservative Darcy perfusion, flux-limited transport, BDF2 and
+    multigrid, one process or many with MPI.
 
-## Where to go next
+-   :lucide-box:{ .lg .vx-icon } **Voxel engine**
 
-- [Installation](installation.md): the native dependencies and the build.
-- [Running a study](usage.md): the command line, the outputs and `summary.json`.
-- [Viewer](viewer.md): the results in the browser, with an example, and the
-  [lobule demo](demo.md), voxstrata run live in the browser.
-- [Methods](methods/index.md): the numerics of transport, perfusion and the cell models.
-- [Results](results/index.md): the milestone runs on real slides, with their numbers and figures.
+    ---
+
+    Whole vessel trees on a regular grid: Poiseuille flow along the trees, Darcy flow in the tissue,
+    an implicit upwind sweep and a cell model per voxel, on the CPU and on NVIDIA GPUs.
+
+-   :lucide-dna:{ .lg .vx-icon } **Cell models everywhere**
+
+    ---
+
+    An SBML model in every element or voxel, compiled to C or to a GPU kernel by
+    [sbmlsim-core](https://github.com/matthiaskoenig/sbmlsim-core), coupled to the blood by the
+    driven coupling.
+
+-   :lucide-globe:{ .lg .vx-icon } **In the browser**
+
+    ---
+
+    The same solver compiled to WebAssembly runs a lobule live on your computer; the WebGPU viewer
+    streams results of any size from their Zarr stores.
+
+</div>
+
+## Explore
+
+<div class="grid cards vx-explore" markdown>
+
+-   :lucide-play:{ .lg .vx-icon } **[Lobule demo](demo.md)**
+
+    ---
+
+    voxstrata in your browser: a liver lobule meshed, perfused and simulated on your computer, in
+    2D or as a 3D slab, every output time shown as it is computed.
+
+-   :lucide-box:{ .lg .vx-icon } **[Viewer](viewer.md)**
+
+    ---
+
+    Fields, cell values, vessel trees and MRI of stored runs: slices, volumes, iso-surfaces, pinned
+    points with their time courses. Open the [lobule](viewer/app/index.html),
+    [3D lobule](viewer/app3d/index.html), [vessel tree](viewer/vessels/index.html) or
+    [voxel](viewer/voxel/index.html) examples, or your own result.
+
+-   :lucide-activity:{ .lg .vx-icon } **[HCC in the browser](hcc-demo.md)**
+
+    ---
+
+    A tumor, its tissue fractions and lenvatinib delivery on a voxel grid, simulated in your
+    browser.
+
+-   :lucide-layers:{ .lg .vx-icon } **[Architecture](architecture.md)**
+
+    ---
+
+    The crates, the two engines, the stores and the viewer's GPU passes, and the workflows from a
+    scene to the picture in the browser.
+
+-   :lucide-sigma:{ .lg .vx-icon } **[Methods](methods/index.md)**
+
+    ---
+
+    The numerics of meshing, perfusion, transport and the cell models, for the finite elements and
+    the voxel engine.
+
+-   :lucide-chart-line:{ .lg .vx-icon } **[Results](results/index.md)**
+
+    ---
+
+    The milestone runs on real slides and vessel trees, the performance studies and the reports,
+    with every number and figure.
+
+</div>
+
+## From a slide to the browser
+
+```mermaid
+flowchart LR
+  slide[/"Whole-slide images<br/>or vessel trees"/] --> scene[("scene/1<br/>mesh, maps, trees")]
+  sbml[/"SBML cell model"/] --> code["C code or<br/>GPU kernel"]
+  study[("study/1<br/>fields, flow, cells")]
+  scene --> run{{"voxstrata run"}}
+  study --> run
+  code --> run
+  run --> store[("result/4 or result/5<br/>Zarr v3")]
+  run --> summary["summary.json<br/>balances, timings"]
+  run --> vtu["VTU for ParaView"]
+  store --> viewer(["WebGPU viewer"])
+```
+
+The [architecture](architecture.md) page follows each step: what the scene and the study hold,
+how a run proceeds on either engine and how the viewer draws a store.
+
+## Quick start
+
+```bash
+git clone https://github.com/matthiaskoenig/voxstrata && cd voxstrata
+scripts/deps/build-native.sh opt && . deps/install/native-opt/env.sh
+cargo build --release
+target/release/voxstrata run testdata/studies/lobule_toy/study.json --out out
+```
+
+The requirements (Rust, MPI, wasi-sdk) and the other build modes are on
+[Installation](installation.md); the command line, its outputs and the voxel engine on
+[Running a study](usage.md).

@@ -29,7 +29,7 @@ are outside this example.
 The [vascular SBML model](https://github.com/matthiaskoenig/voxstrata-models/tree/feat/tree-hcc/src/voxstrata_models/hcc_vascular)
 and [study generator](https://github.com/matthiaskoenig/voxstrata-models/blob/feat/tree-hcc/src/voxstrata_models/studies/hcc_vascular.py)
 define the phase readouts and the same configurable tumor kinetics as the
-[browser example](hcc-demo.md). One voxel represents a tissue patch, rather
+[browser example](../hcc-demo.md). One voxel represents a tissue patch, rather
 than an individual biological cell. Grid changes alter patch noise and the
 distance advanced by a division; use the same grid for dose comparisons.
 
@@ -54,12 +54,12 @@ viable and dead tissue: it is 919.98 mm³ in that case, a 34.1% decrease from
 the initial volume. The untreated viable volume increases by 0.55%.
 These are individual stochastic realizations.
 
-![Vascular HCC dose comparison](results/hcc-tree/comparison.svg)
+![Vascular HCC dose comparison](hcc-tree/comparison.svg)
 
-Download the [comparison CSV](results/hcc-tree/comparison.csv),
-[untreated time course](results/hcc-tree/0nM-timecourse.csv),
-[treated time course](results/hcc-tree/4nM-timecourse.csv) and
-[verification record](results/hcc-tree/verification.json).
+Download the [comparison CSV](hcc-tree/comparison.csv),
+[untreated time course](hcc-tree/0nM-timecourse.csv),
+[treated time course](hcc-tree/4nM-timecourse.csv) and
+[verification record](hcc-tree/verification.json).
 
 ## Initial loading
 
@@ -71,10 +71,10 @@ Its blood-volume-weighted tissue mean reaches 0.67 nM at 5 s, 1.61 nM at
 dies during this short realization. This run is not a checkpoint continuation
 of either chronic course.
 
-![Initial lenvatinib delivery](results/hcc-tree/loading.svg)
+![Initial lenvatinib delivery](hcc-tree/loading.svg)
 
 The slices show tissue blood concentrations at z = 10.5 mm, with resolved
-lumen masked. The [loading CSV](results/hcc-tree/loading-timecourse.csv)
+lumen masked. The [loading CSV](hcc-tree/loading-timecourse.csv)
 records every saved frame. Concentrations in the native store use mM;
 the plots convert them to nM.
 
@@ -101,7 +101,7 @@ runs remain in `/data/slidesim/hcc-tree.Pgd9oYxN` on hu-gpu.
 
 ## Reproduce and inspect
 
-Build the native executable as described in [Development](development.md), then
+Build the native executable as described in [Development](../development.md), then
 select an available CUDA card and run the checked-in studies:
 
 ```bash

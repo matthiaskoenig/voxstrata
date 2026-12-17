@@ -1,0 +1,22 @@
+{#-
+  The footer's notice: the copyright of zensical.toml, the license and the funding, each linked to
+  its section of the About page (docs/about.md), then the theme's own line.
+-#}
+<div class="md-copyright">
+  {% if config.copyright %}
+    <div class="md-copyright__highlight">
+      {{ config.copyright }}
+    </div>
+  {% endif %}
+  <div class="vx-footer-notice">
+    <a href="{{ 'about/#license' | url }}">MIT License</a> -
+    <a href="{{ 'about/#funding' | url }}">Funding</a>: German Research Foundation (DFG),
+    FOR 5151 QuaLiPerF and SPP 2311 SimLivA
+  </div>
+  {% if not config.extra.generator == false %}
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  {% endif %}
+</div>

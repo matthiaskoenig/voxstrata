@@ -3646,6 +3646,23 @@ test('playback_advances_the_time', async ({ page }) => {
   await expect.poll(() => shownTime(page), { timeout: 20_000 }).toBeGreaterThanOrEqual(1)
 })
 
+test('autoplay_starts_playback_by_itself', async ({ page }) => {
+  // the landing page of the docs opens its example playing (`autoplay="1"`)
+  await page.goto(
+    `/?result=${encodeURIComponent(`${server.url}a.zarr`)}&budget=64&time=0&view=3d&mode=volume&autoplay=1`,
+  )
+  await expect(viewer(page)).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
+  await expect(pause(page)).toBeVisible({ timeout: 20_000 })
+  await expect.poll(() => shownTime(page), { timeout: 20_000 }).toBeGreaterThanOrEqual(1)
+})
+
+test('autoplay_keeps_still_for_a_reader_who_asks_for_reduced_motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await open(page, '&time=0&view=3d&mode=volume&autoplay=1', 'field:ged@0')
+  await expect(play(page)).toBeVisible()
+  expect(await shownTime(page)).toBe(0)
+})
+
 test('a_fresh_view_opens_where_its_first_image_shows_the_most', async ({ page }) => {
   // no time in the URL: the dose's largest values, at 120 s, not its first time's zeros
   await open(page, '', 'field:ged@2', 'dose.zarr')

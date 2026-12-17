@@ -26,20 +26,23 @@ extra_javascript = [
   "https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js",
 ]
 
+# The tabs of the header: the overview, getting started, the interactive pages, the architecture,
+# the methods, the reference, the results and the project. The results, the records of the runs of
+# the milestones, keep to their own tab at the end.
 nav = [
   { "Overview" = "index.md" },
-  { "Installation" = "installation.md" },
-  { "Usage" = [
+  { "Get started" = [
+    { "Installation" = "installation.md" },
     { "Running a study" = "usage.md" },
-    { "On a Slurm cluster" = "slurm.md" },
-    { "Contracts" = "contracts.md" },
     { "Example studies" = "examples.md" },
+    { "On a Slurm cluster" = "slurm.md" },
+  ] },
+  { "Interactive" = [
     { "Viewer" = "viewer.md" },
     { "Lobule demo" = "demo.md" },
-    { "HCC demo" = "hcc-demo.md" },
-    { "Vessel-tree HCC" = "hcc-tree.md" },
-    { "Daily PK and 50 µm HCC" = "hcc-pk-tree.md" },
+    { "HCC in the browser" = "hcc-demo.md" },
   ] },
+  { "Architecture" = "architecture.md" },
   { "Methods" = [
     { "Overview" = "methods/index.md" },
     { "Meshing" = "methods/meshing.md" },
@@ -47,7 +50,7 @@ nav = [
     { "Perfusion" = "methods/perfusion.md" },
     { "Cell models" = "methods/cells.md" },
     { "Regimes" = "methods/regimes.md" },
-    { "Voxel simulator" = [
+    { "Voxel engine" = [
       { "Overview" = "methods/voxel/index.md" },
       { "Grid and geometry" = "methods/voxel/geometry.md" },
       { "Perfusion" = "methods/voxel/perfusion.md" },
@@ -61,34 +64,48 @@ nav = [
     ] },
     { "Perfusion parameters" = "parameters/m2-perfusion-mouse.md" },
   ] },
+  { "Reference" = [
+    { "Contracts" = "contracts.md" },
+    { "Development" = "development.md" },
+    { "Licenses" = "licenses.md" },
+  ] },
   { "Results" = [
     { "Overview" = "results/index.md" },
-    { "M2: perfusion on a real slide" = "results/2026-11-m2-real-slide.md" },
-    { "M3: wall classes on dosed slides" = "results/2026-11-m3-wall-classes.md" },
-    { "M3: performance" = "results/2026-11-m3-performance.md" },
-    { "M4: meshing real slides" = "results/2026-11-m4-meshing.md" },
-    { "M4: transport solves" = "results/2026-11-m4-performance.md" },
-    { "M4: split step of the coupled SPT runs" = "results/2026-11-m4-split-step.md" },
-    { "Driven coupling: regimes and split steps" = "results/2026-11-driven-coupling.md" },
-    { "The browser on all cores" = "results/2026-11-browser-multicore.md" },
-    { "The optimizations of the browser build" = "results/2026-12-17-wasm-optimizations.md" },
-    { "The meshes of 3D lobules" = "results/2026-11-lobule-3d-meshing.md" },
-    { "The transport and the cells in parallel" = "results/2026-11-parallel.md" },
-    { "The solvers in 3D" = "results/2026-12-lobule-3d-solvers.md" },
-    { "The native 3D examples" = "results/2026-12-lobule-3d-examples.md" },
-    { "The 3D renderer benchmark" = "results/2026-12-viewer-3d-benchmark.md" },
-    { "The 3D viewer and the browser slab" = "results/2026-12-lobule-3d-viewer.md" },
-    { "The cost of the gadoxetate run" = "results/2026-12-vessels-ged-runtime.md" },
-    { "Native CPU and GPU performance" = "results/2026-12-performance.md" },
-    { "Device transport, coarse solvers and quadrature" = "results/2026-12-performance-followup.md" },
-    { "Our partitioner against PT-Scotch" = "results/2026-12-13-own-partitioner.md" },
-    { "Our 2D mesher against Mmg" = "results/2026-12-13-own-mesher-2d.md" },
-    { "Our 3D stuffing core against Mmg" = "results/2026-12-14-own-mesher-3d-core.md" },
-    { "A tumor lit up by gadoxetate on set 100" = "results/2026-12-16-showcase-set100.md" },
-    { "Cells on dosed slides (deferred)" = "results/m3-dosed-slides.md" },
+    { "Applications" = [
+      { "A tumor lit up by gadoxetate on set 100" = "results/2026-12-16-showcase-set100.md" },
+      { "Vessel-tree HCC and lenvatinib" = "results/hcc-tree.md" },
+      { "Daily PK and a 50 µm tumor" = "results/hcc-pk-tree.md" },
+    ] },
+    { "Milestones" = [
+      { "M2: perfusion on a real slide" = "results/2026-11-m2-real-slide.md" },
+      { "M3: wall classes on dosed slides" = "results/2026-11-m3-wall-classes.md" },
+      { "M3: performance" = "results/2026-11-m3-performance.md" },
+      { "M4: meshing real slides" = "results/2026-11-m4-meshing.md" },
+      { "M4: transport solves" = "results/2026-11-m4-performance.md" },
+      { "M4: split step of the coupled SPT runs" = "results/2026-11-m4-split-step.md" },
+      { "Driven coupling: regimes and split steps" = "results/2026-11-driven-coupling.md" },
+      { "Cells on dosed slides (deferred)" = "results/m3-dosed-slides.md" },
+    ] },
+    { "3D lobules" = [
+      { "The meshes of 3D lobules" = "results/2026-11-lobule-3d-meshing.md" },
+      { "The solvers in 3D" = "results/2026-12-lobule-3d-solvers.md" },
+      { "The native 3D examples" = "results/2026-12-lobule-3d-examples.md" },
+      { "The 3D renderer benchmark" = "results/2026-12-viewer-3d-benchmark.md" },
+      { "The 3D viewer and the browser slab" = "results/2026-12-lobule-3d-viewer.md" },
+    ] },
+    { "Performance" = [
+      { "The browser on all cores" = "results/2026-11-browser-multicore.md" },
+      { "The optimizations of the browser build" = "results/2026-12-17-wasm-optimizations.md" },
+      { "The transport and the cells in parallel" = "results/2026-11-parallel.md" },
+      { "The cost of the gadoxetate run" = "results/2026-12-vessels-ged-runtime.md" },
+      { "Native CPU and GPU performance" = "results/2026-12-performance.md" },
+      { "Device transport, coarse solvers and quadrature" = "results/2026-12-performance-followup.md" },
+      { "Our partitioner against PT-Scotch" = "results/2026-12-13-own-partitioner.md" },
+      { "Our 2D mesher against Mmg" = "results/2026-12-13-own-mesher-2d.md" },
+      { "Our 3D stuffing core against Mmg" = "results/2026-12-14-own-mesher-3d-core.md" },
+    ] },
   ] },
-  { "Development" = "development.md" },
-  { "Licenses" = "licenses.md" },
+  { "About" = "about.md" },
 ]
 
 [project.theme]
@@ -102,10 +119,14 @@ font = false
 features = [
   "content.action.edit",
   "content.code.copy",
+  "content.tooltips",
   "navigation.footer",
   "navigation.indexes",
   "navigation.instant",
+  "navigation.instant.progress",
+  "navigation.path",
   "navigation.sections",
+  "navigation.tabs",
   "navigation.top",
   "navigation.tracking",
   "search.highlight",
@@ -153,7 +174,13 @@ pymdownx.highlight.anchor_linenums = true
 pymdownx.highlight.line_spans = "__span"
 pymdownx.highlight.pygments_lang_class = true
 pymdownx.inlinehilite = {}
-pymdownx.superfences = {}
+# diagrams in ```mermaid fences, drawn by the theme's Mermaid in the colours of the page
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+# the theme's icons in the text (`:lucide-play:`), as the cards of the overview use them
+pymdownx.emoji.emoji_index = "zensical.extensions.emoji.twemoji"
+pymdownx.emoji.emoji_generator = "zensical.extensions.emoji.to_svg"
 # the figures of the voxel methods (`docs/methods/voxel/*.svg`), inlined into their pages so that
 # they take the colours of the theme (`docs/stylesheets/extra.css`); a missing file fails the build
 pymdownx.snippets = { base_path = ["docs"], check_paths = true }

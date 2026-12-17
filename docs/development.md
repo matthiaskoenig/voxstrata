@@ -1003,5 +1003,18 @@ The workflow `docs` builds them on every pull request and every push to `main`, 
 them from `main` to [GitHub Pages](https://matthiaskoenig.github.io/voxstrata/).
 
 A new results document goes into `docs/results/` with its figures in a folder of the same name,
-gets an entry in the "Results" section of the `nav` in `zensical.toml` and a row in
-`docs/results/index.md`.
+gets an entry in its group of the "Results" tab of the `nav` in `zensical.toml` (Applications,
+Milestones, 3D lobules or Performance) and an entry in the same group of `docs/results/index.md`.
+The other tabs hold what voxstrata does today; a page of results belongs to none of them.
+
+Diagrams are ```` ```mermaid ```` fences (`pymdownx.superfences`, drawn by the theme's Mermaid in
+the colours of `docs/stylesheets/extra.css`) for workflows, inline SVG (`.sim-diagram`, the
+figures of `docs/methods/voxel/*.svg`) for drawn figures, and the HTML of
+`docs/architecture.md` (`.vx-stack`, `.vx-stores`) for layers. Icons in the text are the theme's
+(`:lucide-play:`, `pymdownx.emoji`).
+
+The overview embeds the viewer live: `<voxstrata-viewer>` of the viewer's element-only module
+(`viewer/src/embed.ts`, built as `voxstrata-viewer-element.js`) from the voxel example's folder of
+the site, on the run the docs workflow makes there (`example/result.zarr`), with `autoplay="1"`. A
+local build of the docs without the viewer's pages shows its fallback instead; to see it, put a
+viewer build and that store where `scripts/viewer/bundle.sh` puts them (`site/viewer/voxel/`).

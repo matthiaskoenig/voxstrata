@@ -199,6 +199,11 @@ const props = defineProps<{
   /** How each panel draws its vessels (`tubes;off;lines`) and colours them (`;tree`). */
   vstyle?: string | undefined
   vcolour?: string | undefined
+  /**
+   * `1`: playback starts by itself once two output times are written, unless the reader asks for
+   * reduced motion; else the viewer opens paused.
+   */
+  autoplay?: string | undefined
 }>()
 const emit = defineEmits<{
   status: [status: ViewerStatus]
@@ -1210,6 +1215,23 @@ const playback = usePlayback({
   frames: (fn) => voxelShell?.beforeFrame(fn) ?? animationFrames(fn),
   what: source.kind === 'live' ? 'run' : 'store',
 })
+// `autoplay`: playback started once, on the mounted panels, when there are two times to play (a
+// reader who asks for reduced motion opens paused all the same)
+if (props.autoplay === '1' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  onMounted(() => {
+    const stop = watch(
+      written,
+      (count) => {
+        if (count < 2) return
+        playing.value = true
+        queueMicrotask(() => {
+          stop()
+        })
+      },
+      { immediate: true },
+    )
+  })
+}
 
 /** A voxel store is written whole (its run's record ended), as of the last refresh. */
 const voxelComplete = ref(voxelSource?.complete() ?? false)
