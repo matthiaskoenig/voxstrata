@@ -1,0 +1,24 @@
+[package]
+name = "geometry"
+description = "Geometries of the tissue (vessel trees, tissue labels), their units and transforms, and the Zarr v3 geometry store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# The errors of the importers and of the store, each naming the file, column, unit or source id.
+thiserror = "2"
+# The geometry store: Zarr v3 on the file system, zstd inside shards of chunks, the shard index
+# with its crc32c checksum (the codec chain of the result store of `voxel`). With the feature
+# `store` only, so the in-memory types build without it.
+zarrs = { version = "0.23.14", default-features = false, features = ["filesystem", "zstd", "sharding", "crc32c"], optional = true }
+
+[features]
+default = ["store"]
+# The Zarr v3 geometry store (reader and writer), on zarrs.
+store = ["dep:zarrs"]
+
+[dev-dependencies]
+# The tests write stores into temporary directories.
+tempfile = "3.27.0"
