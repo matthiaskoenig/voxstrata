@@ -2874,6 +2874,7 @@ dependencies = [
  "lobules",
  "mesher",
  "rstar",
+ "tempfile",
  "thiserror",
  "vessels",
 ]

@@ -39,3 +39,8 @@ fixture = []
 # The tests build deliberately broken Arrow files, which needs the IPC writer as well.
 arrow = { version = "60.2.0", default-features = false, features = ["ipc"] }
 vessels = { path = ".", features = ["fixture"] }
+# The test of the importer of `geometry` against `Vessels::new` builds its source (`model/1`)
+# whatever the features of this crate are.
+contracts = { path = "../contracts" }
+# That test writes the fixture sets under the target's temporary directory.
+tempfile = "3.27.0"

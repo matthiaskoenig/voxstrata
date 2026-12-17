@@ -1,6 +1,8 @@
 //! The transform of a source into the model frame. The importer applies it after converting the
 //! units of the source, so every source lands in one reference frame in um.
 
+use contracts::model::{Rotation, TransformSpec};
+
 const IDENTITY: [[f64; 4]; 4] = [
     [1.0, 0.0, 0.0, 0.0],
     [0.0, 1.0, 0.0, 0.0],
@@ -82,6 +84,65 @@ impl Transform {
         Self { m: out }
     }
 
+    /// The transform a source states (`model/1`), as `Model` validation accepts it: `scale`,
+    /// `rotate_deg` and `translate_um` (one angle and two values in 2D, three each in 3D), or a
+    /// matrix, 3 x 3 in 2D and 4 x 4 in 3D. Units are not part of it: the importer converts a
+    /// source to um first and applies this after.
+    ///
+    /// # Panics
+    ///
+    /// On a spec of another shape (a matrix neither 3 x 3 nor 4 x 4, a rotation or translation of
+    /// another length), which validation refuses.
+    pub fn from_spec(spec: &TransformSpec) -> Self {
+        match spec {
+            TransformSpec::Trs {
+                scale,
+                rotate_deg,
+                translate_um,
+            } => {
+                let translate = translate_um.as_deref().unwrap_or(&[]);
+                match (rotate_deg, translate.len()) {
+                    (Some(Rotation::Angle(angle)), 0 | 2) => {
+                        Self::trs_2d(*scale, *angle, [at(translate, 0), at(translate, 1)])
+                    }
+                    (None, 2) => Self::trs_2d(*scale, 0.0, [translate[0], translate[1]]),
+                    (Some(Rotation::Axes(axes)), 0 | 3) if axes.len() == 3 => Self::trs(
+                        *scale,
+                        [axes[0], axes[1], axes[2]],
+                        [at(translate, 0), at(translate, 1), at(translate, 2)],
+                    ),
+                    (None, 0 | 3) => Self::trs(
+                        *scale,
+                        [0.0; 3],
+                        [at(translate, 0), at(translate, 1), at(translate, 2)],
+                    ),
+                    _ => panic!("a transform of an unvalidated shape: {spec:?}"),
+                }
+            }
+            TransformSpec::Matrix { matrix } => {
+                let n = matrix.len();
+                assert!(
+                    (n == 3 || n == 4) && matrix.iter().all(|row| row.len() == n),
+                    "a transform matrix that is neither 3 x 3 nor 4 x 4: {matrix:?}"
+                );
+                if n == 3 {
+                    Self::matrix_2d(std::array::from_fn(|i| {
+                        std::array::from_fn(|j| matrix[i][j])
+                    }))
+                } else {
+                    Self::matrix(std::array::from_fn(|i| {
+                        std::array::from_fn(|j| matrix[i][j])
+                    }))
+                }
+            }
+        }
+    }
+
+    /// The 4x4 affine matrix of the transform, acting on column vectors, row major.
+    pub fn to_matrix(&self) -> [[f64; 4]; 4] {
+        self.m
+    }
+
     /// The image of the point `p`. The identity returns `p` bit for bit, so a source without a
     /// transform keeps the exact values of its unit conversion.
     pub fn apply(&self, p: [f64; 3]) -> [f64; 3] {
@@ -134,4 +195,9 @@ fn mul3(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
         }
     }
     out
+}
+
+/// The `i`-th value of a translation, 0 where the spec states none.
+fn at(translate: &[f64], i: usize) -> f64 {
+    translate.get(i).copied().unwrap_or(0.0)
 }

@@ -116,3 +116,62 @@ fn matrix_2d_embeds_into_4x4() {
     let t = Transform::matrix_2d([[1.0, 0.0, 5.0], [0.0, 1.0, 6.0], [0.0, 0.0, 1.0]]);
     assert_eq!(t.apply([1.0, 1.0, 9.0]), [6.0, 7.0, 9.0]);
 }
+
+#[test]
+fn from_spec_of_nothing_is_the_identity_bit_for_bit() {
+    use contracts::model::TransformSpec;
+    let spec = TransformSpec::Trs {
+        scale: 1.0,
+        rotate_deg: None,
+        translate_um: None,
+    };
+    let p = [0.1, -2.5e-7, 3.3];
+    assert_eq!(Transform::from_spec(&spec), Transform::identity());
+    assert_eq!(
+        Transform::from_spec(&spec).apply(p).map(f64::to_bits),
+        p.map(f64::to_bits)
+    );
+}
+
+#[test]
+fn from_spec_takes_the_forms_of_both_dimensions() {
+    use contracts::model::{Rotation, TransformSpec};
+    let trs = |rotate_deg, translate_um| TransformSpec::Trs {
+        scale: 2.0,
+        rotate_deg,
+        translate_um,
+    };
+    assert_eq!(
+        Transform::from_spec(&trs(
+            Some(Rotation::Axes(vec![10.0, 20.0, 30.0])),
+            Some(vec![1.0, 2.0, 3.0])
+        )),
+        Transform::trs(2.0, [10.0, 20.0, 30.0], [1.0, 2.0, 3.0])
+    );
+    assert_eq!(
+        Transform::from_spec(&trs(Some(Rotation::Angle(30.0)), Some(vec![1.0, 2.0]))),
+        Transform::trs_2d(2.0, 30.0, [1.0, 2.0])
+    );
+    assert_eq!(
+        Transform::from_spec(&trs(None, Some(vec![1.0, 2.0]))),
+        Transform::trs_2d(2.0, 0.0, [1.0, 2.0])
+    );
+    let m3 = [[0.0, -1.0, 5.0], [1.0, 0.0, 6.0], [0.0, 0.0, 1.0]];
+    assert_eq!(
+        Transform::from_spec(&TransformSpec::Matrix {
+            matrix: m3.iter().map(|r| r.to_vec()).collect()
+        }),
+        Transform::matrix_2d(m3)
+    );
+    let m4 = [
+        [0.0, -1.0, 0.0, 5.0],
+        [1.0, 0.0, 0.0, 6.0],
+        [0.0, 0.0, 1.0, 7.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let t = Transform::from_spec(&TransformSpec::Matrix {
+        matrix: m4.iter().map(|r| r.to_vec()).collect(),
+    });
+    assert_eq!(t, Transform::matrix(m4));
+    assert_eq!(t.to_matrix(), m4);
+}

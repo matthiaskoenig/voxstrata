@@ -8,8 +8,12 @@
 use std::path::{Path, PathBuf};
 
 use arrow::array::{
-    Array, ArrayRef, BooleanArray, FixedSizeListArray, Float64Array, Int64Array, RecordBatch,
-    StringArray,
+    Array, ArrayRef, ArrowPrimitiveType, AsArray, BooleanArray, FixedSizeListArray, Float64Array,
+    Int64Array, PrimitiveArray, RecordBatch, StringArray,
+};
+use arrow::datatypes::{
+    DataType, Float16Type, Float32Type, Float64Type, Int8Type, Int16Type, Int32Type, Int64Type,
+    UInt8Type, UInt16Type, UInt32Type, UInt64Type,
 };
 use arrow::ipc::reader::FileReader;
 
@@ -111,6 +115,51 @@ pub fn floats(arrays: &[&ArrayRef], name: &str, path: &Path) -> Result<Vec<f64>,
                 .filter(|&i| array.is_valid(i))
                 .map(|i| array.value(i)),
         );
+    }
+    Ok(out)
+}
+
+/// Whether a column of this type holds numbers: an integer or a floating point type of any
+/// width, the columns the importers read as data.
+pub fn is_numeric(data_type: &DataType) -> bool {
+    data_type.is_integer() || data_type.is_floating()
+}
+
+/// Every valid entry of a column of numbers ([`is_numeric`]) as `f64`. A `double` keeps its
+/// bits; an integer beyond 2^53 is rounded to the nearest `f64`.
+pub fn numbers(arrays: &[&ArrayRef], name: &str, path: &Path) -> Result<Vec<f64>, ArrowReadError> {
+    fn valid<T: ArrowPrimitiveType>(
+        array: &PrimitiveArray<T>,
+        out: &mut Vec<f64>,
+        to_f64: impl Fn(T::Native) -> f64,
+    ) {
+        out.extend(
+            (0..array.len())
+                .filter(|&i| array.is_valid(i))
+                .map(|i| to_f64(array.value(i))),
+        );
+    }
+    let mut out = Vec::new();
+    for array in arrays {
+        match array.data_type() {
+            DataType::Float64 => valid(array.as_primitive::<Float64Type>(), &mut out, |x| x),
+            DataType::Float32 => valid(array.as_primitive::<Float32Type>(), &mut out, f64::from),
+            DataType::Float16 => valid(array.as_primitive::<Float16Type>(), &mut out, f64::from),
+            DataType::Int8 => valid(array.as_primitive::<Int8Type>(), &mut out, f64::from),
+            DataType::Int16 => valid(array.as_primitive::<Int16Type>(), &mut out, f64::from),
+            DataType::Int32 => valid(array.as_primitive::<Int32Type>(), &mut out, f64::from),
+            DataType::Int64 => valid(array.as_primitive::<Int64Type>(), &mut out, |x| x as f64),
+            DataType::UInt8 => valid(array.as_primitive::<UInt8Type>(), &mut out, f64::from),
+            DataType::UInt16 => valid(array.as_primitive::<UInt16Type>(), &mut out, f64::from),
+            DataType::UInt32 => valid(array.as_primitive::<UInt32Type>(), &mut out, f64::from),
+            DataType::UInt64 => valid(array.as_primitive::<UInt64Type>(), &mut out, |x| x as f64),
+            _ => {
+                return Err(ArrowReadError::WrongType {
+                    path: path.to_path_buf(),
+                    column: name.to_string(),
+                });
+            }
+        }
     }
     Ok(out)
 }
