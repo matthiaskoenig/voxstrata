@@ -26,6 +26,9 @@ export function preVoxstrataContract(attributes: Record<string, unknown>): strin
 /** The `href` of a store the page holds, which has no URL and no folder. */
 export const IN_MEMORY = 'a store in memory'
 
+/** The `href` of the store of a run in the browser (live.ts): it is held in memory too. */
+export const LIVE_HREF = 'a run in the browser'
+
 /** A store's reader and where it is. */
 export interface StoreReader {
   store: zarr.AsyncReadable

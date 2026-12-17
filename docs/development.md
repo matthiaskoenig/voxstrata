@@ -609,13 +609,26 @@ the volume mode of the seven lobules, and all of them at 2e6 tetrahedra.
 `<voxstrata-viewer live="<url>">` is the viewer of a run in the browser: the page of the
 [lobule demo](demo.md) (`docs/demo/lobule/index.html`, `live="./"`). `src/live/run.ts` fetches
 and compiles the modules of the bundle at that URL once, keeps the simulation worker
-(`docs/demo/lobule/worker.mjs`, whose protocol is unchanged) across runs with its kernel pool,
-and stops a run by terminating it; `src/live/isolation.ts` makes the page cross-origin isolated
-with the service worker `coi.js` (one reload, guarded in `sessionStorage`). `createLiveSource` in
-`src/source/live.ts` is a `ResultSource` of the worker's frames: `written()` grows with each,
-`refresh()` has nothing to do, and the time bar covers the frames computed so far (on the newest
-until the user scrubs back). Every frame stays in memory, at most 1 GB of them
-(`LIVE_MAX_BYTES`): a run which would keep more is refused at its mesh. The panel
+(`docs/demo/lobule/worker.mjs`) across runs with its kernel pool, and stops a run by terminating
+it; `src/live/isolation.ts` makes the page cross-origin isolated with the service worker `coi.js`
+(one reload, guarded in `sessionStorage`). A run in the browser writes the same store as
+`voxstrata run`, into memory: the worker writes the run's result/4 store with
+`src/live/result4-writer.ts` (built as `dist/voxstrata-live-store.js`, which it imports from the
+viewer beside the page) into an `Outbox`, and after the mesh, each output time and the end posts
+the files it wrote as a `chunks` message, their buffers moved to the page, then a `written`
+message with the output times written and the run's state. The page puts the files into a
+`MemoryStore` (`src/source/memory-store.ts`), which `createLiveSource` in `src/source/live.ts`
+opens with `openZarrResult` as any result/4 store (`kind: 'live'`): its `updates` are the
+worker's `written` messages (`failed` for an error it posts, `stopped` for a stop), each read
+from the store, and the time bar covers the output times computed so far (on the newest until the
+user scrubs back). It shows the run information once the run is complete. Every output time
+stays in memory, at most 1 GB of them (`LIVE_MAX_BYTES`): a run which would keep more is refused
+at its mesh. The HCC page's worker (`src/live/hcc.worker.ts`) writes its result/5 store the same
+way (`src/live/hcc-store.ts` on `src/live/voxel-writer.ts`: chunks of 64^3 voxels, a grid of at
+most 64 a side one chunk of its own size, no chunk of NaN alone), which a voxel source reads; its
+bricks are decoded on the page's thread, from the store's own bytes, not by the decode pool's
+workers, which cannot see the page's memory (a chunk in memory is uncompressed, so decoding it is
+one copy into the brick). The panel
 (`src/ui/LivePanel.vue`) holds the scene (the 2D lobule of its parameters, or a 3D slab of
 `src/live/study.ts`: `?scene=slab3d`, 75 µm high, and `?scene=slab3d150`, 150 µm, which
 `test/live-study.test.ts` holds to `testdata/studies/lobules3d/slab_h75.scene.json` and

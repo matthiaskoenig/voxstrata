@@ -1,9 +1,13 @@
 // The simulation of the lobule demo, off the page's thread: for each run the page posts the
-// compiled modules, the SBML text, the scene and study and the kernel workers it asks for; the
-// worker creates the simulation with voxstrata.mjs and posts the mesh, then every output time with
-// all fields and cell values, then the end; each output time and the end with the bytes of the
-// simulation's wasm memory (its peak so far). The page keeps the worker across runs and stops a
-// run by terminating it, also in the middle of a step, which ends its kernel workers too.
+// compiled modules, the SBML text, the scene and study, the study's name and the kernel workers it
+// asks for; the worker creates the simulation with voxstrata.mjs and writes its result/4 store
+// with the viewer's writer (viewer/voxstrata-live-store.js, src/live/result4-writer.ts): the mesh,
+// then every output time with all fields and cell values, then the end. After each it posts the
+// files it wrote (`chunks`, their buffers moved to the page) and how far the store is written
+// (`written`), which the page's memory store and source take, then what the panel shows
+// (`meshed`, `progress`, `done`); each output time and the end with the bytes of the simulation's
+// wasm memory (its peak so far). The page keeps the worker across runs and stops a run by
+// terminating it, also in the middle of a step, which ends its kernel workers too.
 //
 // On a cross-origin isolated page the cells of each split step run on a kernel pool (pool.mjs):
 // the kernel workers and this worker together. The pool is kept across runs, made anew for
@@ -15,6 +19,13 @@
 // (`reason`, `null` on the pool or for one core chosen) and the error of the pool (`detail`).
 
 import { createKernelPool, createSimulation } from "./voxstrata.mjs";
+import {
+  Outbox,
+  RESULT4_KEPT,
+  writeResult4End,
+  writeResult4Frame,
+  writeResult4Mesh,
+} from "./viewer/voxstrata-live-store.js";
 
 /** The kernel pool and its workers, `null` without one. */
 let pool = null;
@@ -96,88 +107,98 @@ function poolStats(before) {
 
 /**
  * What does not change with time, where the run has it, as a result/4 store holds it: the flow,
- * the vessel trees (the tree of each segment widened to the page's `Uint32Array`) and the
- * properties, with the buffers to transfer. The worker does not read them again, so the
- * simulation's own arrays are transferred, not copied (they are detached here afterwards).
+ * the vessel trees and the properties. The worker does not read them again, so the simulation's
+ * own arrays are moved to the page with the store's chunks, not copied (they are detached here
+ * afterwards).
  */
 function steady(sim) {
-  const message = { properties: sim.properties.map((p) => ({ ...p })) };
-  const arrays = message.properties.map((p) => p.values);
-  if (sim.flow) {
-    message.flow = { ...sim.flow };
-    arrays.push(message.flow.pressure, message.flow.velocity);
-  }
+  const fixed = { properties: sim.properties.map((p) => ({ ...p })) };
+  if (sim.flow) fixed.flow = { ...sim.flow };
   if (sim.vessels) {
     const { start, end, radius, tree, trees } = sim.vessels;
-    message.vessels = { start, end, radius, tree: Uint32Array.from(tree), trees: [...trees] };
-    arrays.push(start, end, radius, message.vessels.tree);
+    fixed.vessels = { start, end, radius, tree, trees: [...trees] };
   }
-  return { message, transfer: arrays.map((a) => a.buffer) };
+  return fixed;
+}
+
+/** Posts the files written into `outbox` since the last call, then how far the store is. */
+function post(outbox, written, state) {
+  const { message, transfer } = outbox.take();
+  self.postMessage(message, transfer);
+  self.postMessage({ type: "written", written, state });
 }
 
 self.onmessage = async ({ data }) => {
   const started = performance.now();
   let sim;
   try {
-    const { voxstrata, compiler, mathlib, sbml, scene, study, workers } = data;
+    const { voxstrata, compiler, mathlib, sbml, scene, study, studyName, workers } = data;
     const prepared = await preparePool(workers);
     const before = pool?.stats();
     const created = await simulate({ voxstrata, compiler, mathlib, sbml, scene, study }, prepared);
     sim = created.sim;
     const mode = created.mode;
-    const meta = sim.meta;
+    const meta = { ...sim.meta, study: studyName ?? sim.meta.study };
     const mesh = sim.mesh;
-    const fixed = steady(sim);
-    self.postMessage(
-      {
-        type: "mesh",
-        mode,
-        meta,
-        times: sim.times,
-        dimension: mesh.dimension,
-        vertices: mesh.vertices,
-        cells: mesh.cells,
-        element: mesh.element,
-        tags: mesh.tags,
-        facets: mesh.facets,
-        cellIds: sim.cellIds,
-        quality: sim.meshQuality(),
-        ...fixed.message,
-        seconds: (performance.now() - started) / 1000,
-      },
-      fixed.transfer,
-    );
+    // counted before the store's chunks move the mesh's arrays to the page
+    const elements = mesh.cells.length / (mesh.dimension + 1);
+    const outbox = new Outbox(RESULT4_KEPT);
+    // the totals' names are fixed at the setup: their arrays are in the store from the start
+    const nan = (t) => ({ ...t, values: new Float64Array(t.values.length).fill(NaN) });
+    writeResult4Mesh(outbox, {
+      type: "mesh",
+      mode,
+      meta,
+      times: sim.times,
+      dimension: mesh.dimension,
+      vertices: mesh.vertices,
+      cells: mesh.cells,
+      element: mesh.element,
+      tags: mesh.tags,
+      facets: mesh.facets,
+      cellIds: sim.cellIds,
+      ...steady(sim),
+      totals: sim.totals().map(nan),
+      quality: {},
+      seconds: 0,
+    });
+    post(outbox, 0, "running");
+    self.postMessage({
+      type: "meshed",
+      mode,
+      meta,
+      elements,
+      quality: sim.meshQuality(),
+      seconds: (performance.now() - started) / 1000,
+    });
+    let written = 0;
     for (let index = 0; index !== null; index = sim.step()) {
       const fields = {};
       for (const { id } of meta.fields) fields[id] = sim.field(id);
       const cells = {};
       for (const name of meta.cell_values) cells[name] = sim.cellValues(name);
-      // The totals of all output times so far: views of one buffer, transferred once.
-      const totals = sim.totals();
-      const transfer = [...Object.values(fields), ...Object.values(cells)].map((a) => a.buffer);
-      if (totals.length > 0) transfer.push(totals[0].values.buffer);
-      self.postMessage(
-        {
-          type: "frame",
-          mode,
-          stats: poolStats(before),
-          index,
-          time: sim.time,
-          fields,
-          cells,
-          summary: sim.summary(),
-          totals,
-          memory: sim.memoryBytes,
-          seconds: (performance.now() - started) / 1000,
-        },
-        transfer,
-      );
+      const progress = {
+        mode,
+        stats: poolStats(before),
+        index,
+        time: sim.time,
+        summary: sim.summary(),
+        memory: sim.memoryBytes,
+        seconds: (performance.now() - started) / 1000,
+      };
+      // the totals of all output times so far
+      const frame = { ...progress, type: "frame", fields, cells, totals: sim.totals() };
+      writeResult4Frame(outbox, frame, meta);
+      written = index + 1;
+      post(outbox, written, "running");
+      self.postMessage({ ...progress, type: "progress" });
     }
+    writeResult4End(outbox, { written, run: sim.runInfo() }, meta);
+    post(outbox, written, "done");
     self.postMessage({
       type: "done",
       mode,
       stats: poolStats(before),
-      run: sim.runInfo(),
       memory: sim.memoryBytes,
       seconds: (performance.now() - started) / 1000,
     });

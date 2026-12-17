@@ -5,7 +5,8 @@
 # - the page of docs/demo/lobule (index.html), its simulation worker worker.mjs and its service
 #   worker coi.js, which makes the page cross-origin isolated;
 # - the viewer, built here (`npm run build --prefix viewer`), in viewer/: the page is the viewer
-#   in live mode, `<voxstrata-viewer live="./">`;
+#   in live mode, `<voxstrata-viewer live="./">`, and worker.mjs writes the run's store with its
+#   viewer/voxstrata-live-store.js;
 # - the JavaScript glue voxstrata.mjs of @voxstrata/wasm (viewer/node_modules/@voxstrata/wasm) with
 #   its kernel pool (pool.mjs, kernel-worker.mjs) and sbmlsim-core's compile.mjs and kernel.mjs in
 #   sbmlsim-core/;

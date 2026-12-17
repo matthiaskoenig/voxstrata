@@ -91,9 +91,19 @@ function finished(source: ResultSource): boolean {
     : source.kind === 'store' && source.meta.complete
 }
 
-/** No updates at all: a source which grows by itself (a run in the browser) has none to tell. */
-function silentUpdates(): Updates {
-  return new Channel()
+/** Updates which their source tells itself: `emit` gives each subscriber the update. */
+export interface UpdateChannel extends Updates {
+  emit(update: Update): void
+  /** Whether `close` was called. */
+  isClosed(): boolean
+}
+
+/**
+ * The updates a source tells itself (a run in the browser, as its worker posts them); `onClose` is
+ * called once with `close`.
+ */
+export function updateChannel(onClose?: () => void): UpdateChannel {
+  return new Channel(onClose)
 }
 
 /**
@@ -576,18 +586,18 @@ export function serverUpdates(
 }
 
 /**
- * The updates of `source`: the server's if its store is on one, else a source which grows by itself
- * has none to tell (a run in the browser), else polling. `fetch` carries every request of the
- * server, the token with it.
+ * The updates of `source`: those of a run in the browser, which its worker tells (live.ts); the
+ * server's if its store is on one; else polling. `fetch` carries every request of the server, the
+ * token with it.
  */
 export async function updatesFor(
   source: ResultSource,
   fetch: RequestFetch,
   options: ServerUpdatesOptions & { pollMs?: number } = {},
 ): Promise<Updates> {
+  if (source.kind === 'live' && 'updates' in source) return (source as { updates: Updates }).updates
   const server = await serverOf(source.href, fetch)
   if (server) return serverUpdates(server, source, fetch, options)
-  if (source.kind === 'live') return silentUpdates()
   return pollUpdates(source, options.pollMs, options.refresh, options.onError)
 }
 

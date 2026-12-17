@@ -6,9 +6,11 @@ import { defineConfig } from 'vitest/config'
 // all of them.
 //
 // The build (`npm run build`) is the module of the viewer's pages, `src/main.ts`, as
-// `dist/voxstrata-viewer.js`, and the element alone, `src/embed.ts`, as
-// `dist/voxstrata-viewer-element.js` (the landing page of the docs embeds it): stable names, which
-// the pages of the docs load (the chunks they import carry a hash), with the styles inside;
+// `dist/voxstrata-viewer.js`, the element alone, `src/embed.ts`, as
+// `dist/voxstrata-viewer-element.js` (the landing page of the docs embeds it), and the writer of a
+// run's result/4 store in memory, `src/live/result4-writer.ts`, as `dist/voxstrata-live-store.js`
+// (the lobule demo's worker imports it, its exports kept): stable names, which the pages of the
+// docs load (the chunks they import carry a hash), with the styles inside;
 // scripts/wasm/bundle.sh places it beside the live page. The viewer opens the stores of the finite
 // elements and of the voxel engine alike. Its URLs are relative to the module (`base: './'`),
 // wherever a page loads it from. The largest chunks are the codecs of numcodecs with their
@@ -49,7 +51,9 @@ export default defineConfig({
       input: {
         'voxstrata-viewer': 'src/main.ts',
         'voxstrata-viewer-element': 'src/embed.ts',
+        'voxstrata-live-store': 'src/live/result4-writer.ts',
       },
+      preserveEntrySignatures: 'exports-only',
       output: {
         // the voxel engine (voxel/) a chunk of its own beside the viewer's module, which imports
         // it: one module of both would be past the chunks' bound

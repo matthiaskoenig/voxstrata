@@ -108,8 +108,8 @@ study](usage.md#in-the-browser)): `lobuleScene` builds the 2D scene of the param
 scenes are those of `slab_h75.scene.json` and `slab.scene.json`), `createSimulation` creates the
 simulation, and each
 `step()` advances to the next output time, whose `field(id)` and `cellValues(name)` the worker
-(`worker.mjs`) posts to the page, where the viewer keeps them as the output times of a `result/4`
-store ([Development](development.md#live-mode)). On an isolated page the worker creates a
+(`worker.mjs`) writes into the run's `result/4` store and posts to the page, which holds the store
+in memory and reads it as the viewer reads any store ([Development](development.md#live-mode)). On an isolated page the worker creates a
 `createKernelPool` with `kernel-worker.mjs`, keeps it across runs and hands it to
 `createSimulation`. It makes the pool anew when Cores changes or after an error. A pool which does
 not start, or cannot take the simulation (then the run is created again without it), leaves the run
