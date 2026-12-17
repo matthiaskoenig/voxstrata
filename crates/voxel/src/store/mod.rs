@@ -49,7 +49,7 @@
 //! are encoded on the threads of the rayon pool the writer is called in, and the store is the
 //! same byte for byte on any number of them.
 
-pub mod multiscale;
+pub use voxel_core::multiscale;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

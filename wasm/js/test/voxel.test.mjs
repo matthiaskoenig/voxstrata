@@ -99,8 +99,8 @@ test("zero pressure drop gives pure diffusion and invalid voxel studies fail ear
   } finally {
     sim.free();
   }
-  scene.mesh.voxel_um = 3000 / 61;
-  await assert.rejects(createVoxelSimulation(options), /60 voxels/);
+  scene.mesh.voxel_um = 3000 / 129;
+  await assert.rejects(createVoxelSimulation(options), /128 voxels/);
   scene.mesh.voxel_um = 300;
   study.fields[0].decay = 1;
   await assert.rejects(createVoxelSimulation(options), /decay/);
@@ -116,6 +116,20 @@ test("zero pressure drop gives pure diffusion and invalid voxel studies fail ear
   await assert.rejects(createVoxelSimulation(options), /dimensionless parameter/);
 });
 
+
+test("an exclusive grid is capped by its voxels in total", async () => {
+  const dir = "testdata/studies/hcc_browser_exclusive";
+  const { voxstrata, compiler, mathlib } = await inputs();
+  const scene = await readJson(`${dir}/scene.json`);
+  const study = await readJson(`${dir}/4nM.study.json`);
+  const sbml = await readFile(join(ROOT, dir, "hcc_exclusive.xml"), "utf8");
+  // 100^3 voxels, each axis within the 128 of the continuous model.
+  scene.mesh.voxel_um = 30;
+  await assert.rejects(
+    createVoxelSimulation({ scene, study, sbml, voxstrata, compiler, mathlib }),
+    /729000 voxels in total/,
+  );
+});
 
 test("pooled voxel cells match one thread bit for bit within the WASM cap", async () => {
   const options = await inputs();

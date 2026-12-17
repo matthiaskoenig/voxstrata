@@ -1410,7 +1410,7 @@ impl Transport {
                 pool.install(|| {
                     let values = voxel_values(state.lane_reader(k), plan);
                     let weights: Vec<f32> = (plan.fractions.lumen_samples().par_iter())
-                        .map(|&m| (porosity * f64::from(tissue_of(m))) as f32)
+                        .map(|&m| multiscale::image_weight(porosity, tissue_of(m)))
                         .collect();
                     multiscale::levels_from(&dims, values, Some(&weights), first)
                 }),

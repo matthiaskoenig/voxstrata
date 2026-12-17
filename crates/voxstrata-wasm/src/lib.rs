@@ -238,6 +238,14 @@ impl State {
         Ok(index)
     }
 
+    /// The levels of the voxel image `id` of the simulation `handle` ([`voxel::VoxelRun::levels`]).
+    fn voxel_levels(&mut self, handle: i32, id: &str) -> Result<Vec<u8>> {
+        match self.run(handle)? {
+            Engine::Voxel(run) => run.levels(id),
+            Engine::Mesh(_) => bail!("a mesh simulation has no voxel image"),
+        }
+    }
+
     /// The bytes of the array `name` of the simulation `handle` (see the crate documentation).
     fn array(&mut self, handle: i32, name: &str) -> Result<Vec<u8>> {
         let run = match self.run(handle)? {
@@ -527,6 +535,39 @@ pub unsafe extern "C" fn voxstrata_array(
             .map_err(|_| anyhow!("the name of an array is not UTF-8"))
             .and_then(|name| state.array(handle, name));
         match array {
+            Ok(bytes) => {
+                state.array = bytes;
+                state.array.as_ptr()
+            }
+            Err(e) => {
+                state.array.clear();
+                state.error = causes(&e);
+                std::ptr::null()
+            }
+        }
+    })
+}
+
+/// The coarse levels of the voxel image named by the `name_len` bytes at `name_ptr` of the
+/// simulation `handle` at its current output time, as the bytes of an array
+/// ([`voxstrata_array_len`], valid until the next call, `VoxelRun::levels` for the layout); null
+/// with the error.
+///
+/// # Safety
+/// `name_ptr` points to `name_len` readable bytes (any pointer for 0 bytes).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn voxstrata_voxel_levels(
+    handle: i32,
+    name_ptr: *const u8,
+    name_len: usize,
+) -> *const u8 {
+    // SAFETY: the caller's contract.
+    let name = unsafe { bytes(name_ptr, name_len) };
+    with_state(|state| {
+        let levels = std::str::from_utf8(name)
+            .map_err(|_| anyhow!("the name of an image is not UTF-8"))
+            .and_then(|name| state.voxel_levels(handle, name));
+        match levels {
             Ok(bytes) => {
                 state.array = bytes;
                 state.array.as_ptr()

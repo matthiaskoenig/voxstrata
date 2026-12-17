@@ -355,12 +355,12 @@ class Instance {
   }
 
   /** A copy of the bytes of the array `name` of the simulation `handle`. */
-  array(handle, name) {
+  array(handle, name, entry = "voxstrata_array") {
     const bytes = new TextEncoder().encode(name);
     const namePtr = this.write(bytes);
     let ptr;
     try {
-      ptr = this.call("voxstrata_array", handle, namePtr, bytes.length) >>> 0;
+      ptr = this.call(entry, handle, namePtr, bytes.length) >>> 0;
     } finally {
       if (!this.trap) this.release(namePtr, bytes.length);
     }
@@ -648,6 +648,22 @@ class VoxelSimulation {
 
   cellValues(id) {
     return this.#array(`cells/${id}`);
+  }
+
+  levels(id) {
+    // The count of levels, then of each its dims (x, y, z) and its float32 values.
+    const bytes = this.#live().array(this.#handle, id, "voxstrata_voxel_levels");
+    const view = new DataView(bytes);
+    const levels = [];
+    let at = 4;
+    for (let k = view.getUint32(0, true); k > 0; k--) {
+      const dims = [0, 1, 2].map((d) => view.getUint32(at + 4 * d, true));
+      const length = dims[0] * dims[1] * dims[2];
+      at += 12;
+      levels.push({ dims, values: new Float32Array(bytes.slice(at, at + 4 * length)) });
+      at += 4 * length;
+    }
+    return levels;
   }
 
   events() {

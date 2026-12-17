@@ -77,6 +77,14 @@ FILES = {
     "live/slab.scene.json",
     "live/demo.study.json",
     "live/spt_liver_cell.xml",
+    "live/hcc/4nM.study.json",
+    "live/hcc/scene.json",
+    "live/hcc/hcc_lenvatinib.xml",
+    "live/hcc/composition.json",
+    "live/hcc/exclusive/4nM.study.json",
+    "live/hcc/exclusive/scene.json",
+    "live/hcc/exclusive/hcc_exclusive.xml",
+    "live/hcc/exclusive/composition.json",
 }
 # The live inputs: <path in the package>: <path in the repository>.
 LIVE = {
@@ -84,6 +92,14 @@ LIVE = {
     "live/slab.scene.json": "testdata/studies/lobules3d/slab.scene.json",
     "live/demo.study.json": "testdata/studies/live/demo.study.json",
     "live/spt_liver_cell.xml": "testdata/models/spt_liver_cell.xml",
+    "live/hcc/4nM.study.json": "testdata/studies/hcc_browser/4nM.study.json",
+    "live/hcc/scene.json": "testdata/studies/hcc_browser/scene.json",
+    "live/hcc/hcc_lenvatinib.xml": "testdata/studies/hcc_browser/hcc_lenvatinib.xml",
+    "live/hcc/composition.json": "testdata/studies/hcc_browser/composition.json",
+    "live/hcc/exclusive/4nM.study.json": "testdata/studies/hcc_browser_exclusive/4nM.study.json",
+    "live/hcc/exclusive/scene.json": "testdata/studies/hcc_browser_exclusive/scene.json",
+    "live/hcc/exclusive/hcc_exclusive.xml": "testdata/studies/hcc_browser_exclusive/hcc_exclusive.xml",
+    "live/hcc/exclusive/composition.json": "testdata/studies/hcc_browser_exclusive/composition.json",
 }
 SOURCES = [
     "voxstrata.mjs",

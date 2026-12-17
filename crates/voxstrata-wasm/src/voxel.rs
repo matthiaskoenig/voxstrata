@@ -15,7 +15,16 @@ use anyhow::{Context, Result, bail, ensure};
 use cells::{CellModel, CellSetup, CellSolver, KernelCells, KernelLayout};
 use contracts::{Coefficient, Condition, DarcyChannel, MeshSource, Scene, Study, TimeSpec};
 use petsc::Petsc;
+use voxel_core::multiscale::{self, image_weight};
 use voxel_core::{ChannelStep, split_end};
+
+/// The most voxels along an axis of a browser grid.
+pub(super) const MAX_VOXELS_PER_AXIS: usize = 128;
+
+/// The most voxels of an exclusive grid: 90^3. Its cells are one per voxel, about 2.8 KiB of
+/// linear memory each, so 90^3 takes 2.0 GiB of the 4 GiB of wasm32 and 4 s an output step,
+/// where 100^3 takes 2.8 GiB and 5 s and 120^3 runs out of memory.
+pub(super) const MAX_EXCLUSIVE_VOXELS: usize = 90 * 90 * 90;
 
 pub(super) struct VoxelRun {
     pub time: f64,
@@ -25,6 +34,9 @@ pub(super) struct VoxelRun {
     next: usize,
     split: f64,
     h: f64,
+    dims: [usize; 3],
+    // The porosity of the field's phase, every voxel's alike.
+    porosity: f64,
     transport: ChannelStep,
     field: String,
     line: Vec<f64>,
@@ -53,8 +65,8 @@ impl VoxelRun {
         };
         let dims = contracts::grid_dims(bounds_um, h)?;
         ensure!(
-            dims.iter().all(|&n| n <= 60),
-            "browser grids support up to 60 voxels per axis"
+            dims.iter().all(|&n| n <= MAX_VOXELS_PER_AXIS),
+            "browser grids support up to {MAX_VOXELS_PER_AXIS} voxels per axis"
         );
         contracts::check_voxels(&study, &scene)?;
         contracts::check_voxel_cells(&study)?;
@@ -206,6 +218,10 @@ impl VoxelRun {
         }
         let exclusive = if let Some(options) = &options.exclusive {
             ensure!(
+                dims.iter().product::<usize>() <= MAX_EXCLUSIVE_VOXELS,
+                "an exclusive browser grid supports up to {MAX_EXCLUSIVE_VOXELS} voxels in total"
+            );
+            ensure!(
                 !spec.parameters.iter().any(|p| p.id == "state_code"),
                 "state_code is managed by the exclusive engine"
             );
@@ -306,6 +322,8 @@ impl VoxelRun {
             next: 0,
             split: spec.split_step,
             h,
+            dims,
+            porosity: phi,
             transport,
             field: field.id.clone(),
             line: vec![field.initial; dims[axis]],
@@ -390,6 +408,41 @@ impl VoxelRun {
         };
         self.transport.conductance * weight * (left - right)
             + c.face_flow * if c.face_flow >= 0.0 { left } else { right }
+    }
+
+    /// The coarse levels, 1 to the coarsest ([`contracts::level_dims`]), of the image `id` at the
+    /// current output time, as the native store writes them: the field's by the blood volume
+    /// `porosity * tissue` of each voxel ([`image_weight`], the tissue 1 of an avascular box), a
+    /// cell output's plainly. The bytes: the number of levels as a `u32`, then of each level its
+    /// voxels along x, y and z as `u32` and its values as `f32`, all little endian; the count 0
+    /// for an image that fits a chunk.
+    pub fn levels(&self, id: &str) -> Result<Vec<u8>> {
+        ensure!(
+            self.exclusive.is_none(),
+            "the levels of an exclusive run are not available"
+        );
+        let (name, weight) = if id == self.field {
+            (
+                format!("fields/{id}"),
+                Some(image_weight(self.porosity, 1.0)),
+            )
+        } else {
+            (format!("cells/{id}"), None)
+        };
+        let bytes = self.array(&name)?;
+        let values: Vec<f32> = (bytes.as_chunks::<8>().0.iter())
+            .map(|b| f64::from_le_bytes(*b) as f32)
+            .collect();
+        let weights = weight.map(|w| vec![w; values.len()]);
+        let dims = contracts::level_dims(self.dims);
+        let coarse = multiscale::coarse_levels(&dims, &values, weights.as_deref(), 1);
+        let mut out = Vec::new();
+        out.extend((coarse.len() as u32).to_le_bytes());
+        for (level, dims) in coarse.iter().zip(&dims[1..]) {
+            out.extend(dims.iter().flat_map(|&n| (n as u32).to_le_bytes()));
+            out.extend(level.iter().flat_map(|v| v.to_le_bytes()));
+        }
+        Ok(out)
     }
 
     pub fn array(&self, name: &str) -> Result<Vec<u8>> {

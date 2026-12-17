@@ -889,7 +889,7 @@ impl Observation {
         let weights: Option<Vec<f32>> = share.map(|share| {
             use rayon::prelude::*;
             (self.fractions.lumen_samples().par_iter())
-                .map(|&m| (share * f64::from(tissue_of(m))) as f32)
+                .map(|&m| crate::store::multiscale::image_weight(share, tissue_of(m)))
                 .collect()
         });
         crate::store::multiscale::levels_from(&dims, values, weights.as_deref(), first)
