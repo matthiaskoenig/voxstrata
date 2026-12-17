@@ -35,9 +35,22 @@ export function storeUrl(base: string, entry: StoreEntry): string {
   return `${root(base)}/${entry.href}`
 }
 
-/** The message of the server's answer, which is `{"type": "error", "message"}` where it has one. */
-async function failure(response: Response): Promise<ServerError> {
-  let message = `${String(response.status)} ${response.statusText}`.trim()
+/**
+ * Whether `error` ends a watch of the server for good: an answer of 4xx but 401 (a static host's
+ * 404, a refused Host or origin) or an `/api` that is no `serve-1` server. A network error and a 5xx
+ * are tried again.
+ */
+export function isFinal(error: unknown): boolean {
+  if (!(error instanceof ServerError)) return false
+  return error.status < 400 || (error.status < 500 && error.status !== 401)
+}
+
+/**
+ * The error of the server's answer to `path`: its message where it is `{"type": "error",
+ * "message"}`, else the status.
+ */
+async function failure(response: Response, path: string): Promise<ServerError> {
+  let message = `${path}: ${String(response.status)} ${response.statusText}`.trim()
   try {
     const body = (await response.json()) as Partial<ServeMessage>
     if (body.type === 'error' && typeof body.message === 'string') message = body.message
@@ -58,14 +71,19 @@ async function call(
   const headers = new Headers(init.headers)
   headers.set('accept', 'application/json')
   const response = await fetch(new Request(`${root(base)}${path}`, { ...init, headers }))
-  if (!response.ok) throw await failure(response)
-  return (await response.json()) as ServeMessage
+  if (!response.ok) throw await failure(response, path)
+  try {
+    return (await response.json()) as ServeMessage
+  } catch {
+    throw new ServerError(response.status, `${path}: no JSON`)
+  }
 }
 
 /** What the server is (`GET /api`). */
 export async function serverInfo(base: string, fetch: RequestFetch): Promise<ServeInfo> {
   const message = await call(base, '/api', fetch)
-  if (message.type !== 'info') throw new ServerError(200, 'the server is not voxstrata serve')
+  if (message.type !== 'info' || (message.format as string) !== 'serve-1')
+    throw new ServerError(200, '/api: no voxstrata serve (serve-1) answers there')
   return message
 }
 
@@ -135,9 +153,10 @@ export interface WatchOptions {
   onChange: (view: ServerView) => void
   /**
    * Told of what keeps the view from the server: a refused token (`TokenRefused`, which ends the
-   * watch: the viewer asks for the token), or an error of a connection (tried again).
+   * watch: the viewer asks for the token), an answer that is no server's (`final`, see `isFinal`:
+   * the watch ends), or an error of a connection (tried again).
    */
-  onError?: (error: unknown) => void
+  onError?: (error: unknown, final: boolean) => void
   /** The back-off of a dropped stream, ms (default `RECONNECT_DELAYS`), the last one repeated. */
   delays?: readonly number[]
   /** A stream with no byte for this long (ms) is dropped and read again (default 45 s). */
@@ -180,8 +199,10 @@ function startOf(run: RunRecord): number {
 /**
  * Follows the server at `base`: its listings, then each change its `/api/events` pushes. A stream
  * which ends, fails or is silent for too long is read again after the back-off, and the listings
- * read again then replace what was held (a store removed meanwhile goes). A refused token ends the
- * watch and is told once. Returns its end.
+ * read again then replace what was held (a store removed meanwhile goes, and an older event of it
+ * does not bring it back). A store's `failed` event lists the stores again, as it may be gone. A
+ * refused token, or an address that is no server (`isFinal`), ends the watch and is told once.
+ * Returns its end.
  */
 export function watchServer(
   base: string,
@@ -196,6 +217,8 @@ export function watchServer(
   let state: ServerView['state'] = 'connecting'
   let stores = new Map<string, StoreEntry>()
   let runs = new Map<string, RunRecord>()
+  /** The generations of stores a listing dropped: an older event of one is not taken. */
+  const gone = new Set<string>()
   /** Whether the watch ended (closed, or a token refused). */
   const ended = (): boolean => stop.signal.aborted
 
@@ -211,8 +234,11 @@ export function watchServer(
   const apply = (message: ServeMessage): void => {
     if (message.type === 'store') {
       const entry = bare(message)
+      if (gone.has(entry.generation)) return
       stores.set(entry.path, newerStore(stores.get(entry.path), entry))
       changed()
+      // a store removed is announced once more, as failed: the listing says whether it is gone
+      if (entry.state === 'failed') void relistSoon()
     } else if (message.type === 'run') {
       const run = bare(message)
       runs.set(run.id, newerRun(runs.get(run.id), run))
@@ -226,9 +252,21 @@ export function watchServer(
       listStores(base, fetch),
       info.runs ? listRuns(base, fetch) : Promise.resolve([]),
     ])
-    stores = new Map(listed.map((e) => [e.path, newerStore(stores.get(e.path), e)]))
+    const next = new Map(listed.map((e) => [e.path, newerStore(stores.get(e.path), e)]))
+    for (const [path, entry] of stores) {
+      if (next.get(path)?.generation !== entry.generation) gone.add(entry.generation)
+    }
+    stores = next
     runs = new Map(records.map((r) => [r.id, newerRun(runs.get(r.id), r)]))
   }
+  /** The listing read again while the stream goes on; a failure leaves the view as it is. */
+  let relisting: Promise<void> | undefined
+  const relistSoon = (): Promise<void> =>
+    (relisting ??= relist()
+      .then(changed, () => undefined)
+      .finally(() => {
+        relisting = undefined
+      }))
   /** One connection, read to its end; true if it delivered a message. */
   const connect = async (): Promise<boolean> => {
     const conn = new AbortController()
@@ -238,6 +276,8 @@ export function watchServer(
     stop.signal.addEventListener('abort', abort, { once: true })
     let idle: ReturnType<typeof setTimeout> | undefined
     try {
+      // what answers at the address: a server, else the watch ends (no events of a static host)
+      info ??= await serverInfo(base, fetch)
       const response = await fetch(
         new Request(`${root(base)}/api/events`, {
           headers: { accept: 'text/event-stream' },
@@ -246,7 +286,7 @@ export function watchServer(
       )
       if (!response.ok || !response.body) {
         void response.body?.cancel().catch(() => undefined)
-        throw await failure(response)
+        throw await failure(response, '/api/events')
       }
       // the stream is open: what changes from now on comes as events
       await relist()
@@ -276,13 +316,13 @@ export function watchServer(
         if (await connect()) attempt = 0
       } catch (error) {
         if (ended()) return
-        // a refused token is asked for once, not with a back-off
-        if (error instanceof TokenRefused) {
-          options.onError?.(error)
+        // a refused token is asked for once, and an address that is no server ends it too
+        if (error instanceof TokenRefused || isFinal(error)) {
+          options.onError?.(error, true)
           stop.abort()
           return
         }
-        options.onError?.(error)
+        options.onError?.(error, false)
       }
       if (ended()) return
       if (state === 'live') {

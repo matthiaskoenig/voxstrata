@@ -201,7 +201,9 @@ times, and its state: `running`, `done`, `failed`, or `stopped` where the run th
 stopped. The name of a store opens it in the viewer, which draws each output time soon after the
 server announces it. The browser's Back button returns to the list. The list follows the server's
 events, so a new store, a store that grows and a run that changes its state show without a
-reload. Where the connection drops, the page connects again and reads the lists anew.
+reload. Where the connection drops, the page connects again and reads the lists anew. An address
+that is no `voxstrata serve` (a static host, a server that refuses the page) is said once, with
+the form that opens a store by its URL.
 
 The token in the address is kept for the browser tab and leaves the address bar. Without it, or
 with a token the server refuses, the page asks for the token once, naming the server.

@@ -1,17 +1,14 @@
 // The stores and runs of a server in the viewer (`?store=<server root>`), on the replay server
 // (scripts/replay-serve.ts, started here with the golden stores `fem-2d-lobule` and
-// `voxel-lobule`) and once on `voxstrata serve` itself where the binary is built: the list follows
-// the server's events, a store of it opens and draws each output time soon after it is written, a
-// run started from the viewer streams, and one stopped says so.
-import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+// `voxel-lobule`, held until a test lets them write): the list follows the server's events, a store
+// of it opens and draws each output time soon after it is written, a run started from the viewer
+// streams, one stopped says so, and an address that is no server says that once. The same on
+// `voxstrata serve` itself is e2e/serve-real.spec.ts.
 import { expect, test, type Page } from '@playwright/test'
 import { startReplay, type Replay } from '../scripts/replay-serve'
+import { serve } from '../scripts/serve'
 import { goldenDir } from '../test/golden'
+import { openServer, runRow, storeRow } from './serve-page'
 
 const TOKEN = 'a'.repeat(64)
 const STEP_MS = 1000
@@ -37,15 +34,8 @@ test.afterEach(async () => {
   replay = undefined
 })
 
-/** The page of the server's list, with its token in the fragment, as the server prints it. */
-async function openList(page: Page, base: string, token = TOKEN): Promise<void> {
-  await page.goto(`/?store=${encodeURIComponent(`${base}/`)}#token=${token}`)
-  await expect(page.locator('[data-server-state="live"]')).toBeVisible()
-}
-
-const storeRow = (page: Page, path: string) => page.locator(`li.store[data-path="${path}"]`)
-const runRow = (page: Page, out: string) =>
-  page.locator('li.run').filter({ has: page.getByText(out, { exact: true }) })
+/** The page of the server's list, with the replay's token in the fragment. */
+const openList = (page: Page, base: string): Promise<void> => openServer(page, base, TOKEN)
 
 test('a_server_root_lists_its_stores', async ({ page, baseURL }) => {
   const r = await start(baseURL ?? '')
@@ -148,6 +138,8 @@ test('a_run_started_from_the_viewer_streams', async ({ page, baseURL }) => {
   await expect(run.locator('.state')).toHaveText(/starting|running/)
   // its store is listed as it is written, and the run ends done
   const store = storeRow(page, 'runs/lobule-1')
+  await expect(store).toContainText('0 of 3')
+  r.play('runs/lobule-1')
   await expect(store).toContainText('1 of 3')
   await expect(run.locator('.state')).toHaveText('running')
   await expect(store).toContainText('3 of 3', { timeout: 10_000 })
@@ -173,7 +165,9 @@ test('a_stopped_run_says_so', async ({ page, baseURL }) => {
   const first = await startOne('runs/one')
   await expect(first).toBeHidden()
   const run = runRow(page, 'runs/one')
-  await expect(storeRow(page, 'runs/one')).toContainText('1 of 3')
+  // held: the run goes, and writes nothing until it is stopped
+  await expect(run.locator('.state')).toHaveText('running')
+  await expect(storeRow(page, 'runs/one')).toContainText('0 of 3')
   // a second run is one too many: the server says so under the form, not in an alert box
   const second = await startOne('runs/two')
   const refusal = second.getByRole('alert')
@@ -192,68 +186,26 @@ test('a_stopped_run_says_so', async ({ page, baseURL }) => {
   await expect(page.getByText(/the run was stopped/)).toBeVisible()
 })
 
-/** The native binary: `VOXSTRATA_BIN`, else the release build of the Cargo target directory. */
-const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const BINARY =
-  process.env.VOXSTRATA_BIN ??
-  join(process.env.CARGO_TARGET_DIR ?? join(REPO, 'target'), 'release/voxstrata')
-
-test('the_real_server_streams_a_run', async ({ page, baseURL }) => {
-  test.skip(!existsSync(BINARY), `no ${BINARY}`)
-  test.setTimeout(180_000)
-  // the golden study with the scene and the cell model it names, in a directory of their own
-  const dir = await mkdtemp(join(tmpdir(), 'voxstrata-serve-e2e-'))
-  let child: ChildProcess | undefined
+test('an_address_that_is_no_server_says_so_once', async ({ page }) => {
+  // a static host of a store's directory: /api is an HTML 404
+  const statics = await serve(goldenDir('fem-2d-lobule'))
   try {
-    await mkdir(join(dir, 'golden'))
-    await cp(
-      join(REPO, 'testdata/golden/fem-2d-lobule.study.json'),
-      join(dir, 'golden/fem-2d-lobule.study.json'),
-    )
-    await cp(join(REPO, 'testdata/studies/lobules'), join(dir, 'studies/lobules'), {
-      recursive: true,
+    let api = 0
+    page.on('request', (request) => {
+      if (request.url().startsWith(`${statics.url}api`)) api++
     })
-    await mkdir(join(dir, 'models'))
-    await cp(
-      join(REPO, 'testdata/models/spt_liver_cell.xml'),
-      join(dir, 'models/spt_liver_cell.xml'),
-    )
-    const server = spawn(BINARY, ['serve', dir, '--bind', '127.0.0.1:0', '--cors', baseURL ?? ''], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, HWLOC_COMPONENTS: '-gl' },
-    })
-    child = server
-    const [listening, viewerLine] = await new Promise<string[]>((done, fail) => {
-      let out = ''
-      server.stdout.on('data', (chunk: Buffer) => {
-        out += chunk.toString()
-        const lines = out.split('\n')
-        if (lines.length > 2) done(lines.slice(0, 2))
-      })
-      server.on('exit', (code) => {
-        fail(new Error(`voxstrata serve exited ${String(code)}`))
-      })
-    })
-    const addr = (listening ?? '').replace(/^listening on /, '')
-    const token = /#token=([0-9a-f]+)$/.exec(viewerLine ?? '')?.[1] ?? ''
-    expect(token).toHaveLength(64)
-    await openList(page, `http://${addr}`, token)
-    await page.getByRole('button', { name: 'New run' }).click()
-    const dialog = page.getByRole('dialog', { name: 'New run' })
-    await dialog.getByLabel('Study').fill('golden/fem-2d-lobule.study.json')
-    await dialog.getByLabel('Output').fill('runs/lobule-1')
-    await dialog.getByLabel('Threads').fill('2')
-    await dialog.getByLabel('Output').press('Enter')
-    await expect(dialog).toBeHidden()
-    const run = runRow(page, 'runs/lobule-1')
-    await expect(run.locator('.state')).toHaveText(/^(done|failed)/, { timeout: 150_000 })
-    await expect(run.locator('.state')).toHaveText('done')
-    await expect(storeRow(page, 'runs/lobule-1')).toContainText('3 of 3')
-    await storeRow(page, 'runs/lobule-1').getByRole('link').click()
-    await expect(page.locator('.viewer')).toHaveAttribute('data-state', 'ready')
-    await expect(page.locator('.viewer')).toHaveAttribute('data-written', '3')
+    await page.goto(`/?store=${encodeURIComponent(statics.url)}`)
+    const alert = page.getByRole('alert')
+    await expect(alert).toContainText(`No stores at ${statics.url.replace(/\/$/, '')}`)
+    await expect(alert).toContainText('404')
+    await expect(page.getByText('Trying again')).toHaveCount(0)
+    await expect(page.getByRole('list', { name: 'Stores' })).toHaveCount(0)
+    // the form opens a store instead
+    await expect(page.getByLabel('Result URL')).toBeVisible()
+    // asked once, not again after a back-off
+    await page.waitForTimeout(1500)
+    expect(api).toBe(1)
   } finally {
-    child?.kill('SIGTERM')
-    await rm(dir, { recursive: true, force: true })
+    await statics.close()
   }
 })

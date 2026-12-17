@@ -36,6 +36,8 @@ const emit = defineEmits<{
   token: [origin: string]
   /** The server answered: its stores are listed. */
   ready: []
+  /** The address is no server's (or refused the viewer): nothing is listed. */
+  failed: []
 }>()
 
 const plain: RequestFetch = (request) => fetch(request)
@@ -45,6 +47,8 @@ const shown = computed(() => props.base.replace(/\/+$/, ''))
 const view = ref<ServerView>({ stores: [], runs: [], state: 'connecting' })
 /** What keeps the list from the server now (it tries again), empty once it answers. */
 const reach = ref('')
+/** Whether the address is no server's: the list is not tried again. */
+const gaveUp = ref(false)
 let told = false
 const watcher = watchServer(props.base, plain, {
   onChange: (next) => {
@@ -57,12 +61,14 @@ const watcher = watchServer(props.base, plain, {
       }
     }
   },
-  onError: (e) => {
+  onError: (e, final) => {
     if (e instanceof TokenRefused) {
       emit('token', e.origin)
       return
     }
     reach.value = e instanceof Error ? e.message : String(e)
+    gaveUp.value = final
+    if (final) emit('failed')
   },
 })
 onBeforeUnmount(() => {
@@ -183,6 +189,11 @@ function closeDialog(): void {
 
 // while a request is under way the fields are read-only, not disabled: the one in focus keeps it
 
+/** Escape while a run is being started: the dialog stays until the server answers. */
+function onCancel(event: Event): void {
+  if (starting.value) event.preventDefault()
+}
+
 /** The dialog closed (its button, Escape or a run started): the focus goes back to its opener. */
 function onClosed(): void {
   startError.value = ''
@@ -247,79 +258,80 @@ async function start(): Promise<void> {
 </script>
 
 <template>
-  <section class="server" :data-server-state="view.state" aria-labelledby="server-title">
-    <p id="server-title" class="soft">
+  <section class="server" :data-server-state="view.state" aria-label="Stores and runs">
+    <p v-if="!gaveUp" id="server-title" class="soft">
       Stores of voxstrata serve at <span class="where">{{ shown }}</span>
       <span v-if="view.state === 'reconnecting'" class="live-note"> · reconnecting…</span>
     </p>
-    <p v-if="reach" class="message" role="alert">
+    <p v-if="reach && gaveUp" class="message" role="alert">
+      No stores at {{ shown }}: it is no voxstrata serve, or it refused the viewer ({{ reach }}).
+    </p>
+    <p v-else-if="reach" class="message" role="alert">
       The server at {{ shown }} does not answer: {{ reach }}. Trying again.
     </p>
 
-    <div class="head">
-      <h2 class="title">Stores</h2>
-    </div>
-    <p v-if="view.state === 'connecting' && !reach" class="soft">Listing…</p>
-    <p v-else-if="view.stores.length === 0 && view.state !== 'connecting'" class="soft">
-      No stores yet. A run writes one below the served directory.
-    </p>
-    <ul v-else-if="view.stores.length" class="list" aria-label="Stores">
-      <li
-        v-for="entry in view.stores"
-        :key="entry.path"
-        class="row store"
-        :data-path="entry.path"
-        :data-state="entry.state"
-      >
-        <a class="name" :href="pageOf(entry)">{{ entry.path }}</a>
-        <span class="kind">{{ kindOf(entry) }}</span>
-        <span class="progress" :title="`${entry.written} of ${entry.times} output times written`">
-          <span class="bar" aria-hidden="true">
-            <span
-              class="fill"
-              :style="{ width: `${entry.times ? (100 * entry.written) / entry.times : 0}%` }"
-            />
+    <template v-if="!gaveUp">
+      <div class="head">
+        <h2 class="title">Stores</h2>
+      </div>
+      <p v-if="view.state === 'connecting' && !reach" class="soft">Listing…</p>
+      <p v-else-if="view.stores.length === 0 && view.state !== 'connecting'" class="soft">
+        No stores yet. A run writes one below the served directory.
+      </p>
+      <ul v-else-if="view.stores.length" class="list" aria-label="Stores">
+        <li
+          v-for="entry in view.stores"
+          :key="entry.path"
+          class="row store"
+          :data-path="entry.path"
+          :data-state="entry.state"
+        >
+          <a class="name" :href="pageOf(entry)">{{ entry.path }}</a>
+          <span class="kind">{{ kindOf(entry) }}</span>
+          <span class="progress" :title="`${entry.written} of ${entry.times} output times written`">
+            <span class="bar" aria-hidden="true">
+              <span
+                class="fill"
+                :style="{ width: `${entry.times ? (100 * entry.written) / entry.times : 0}%` }"
+              />
+            </span>
+            <span class="count">{{ entry.written }} of {{ entry.times }}</span>
           </span>
-          <span class="count">{{ entry.written }} of {{ entry.times }}</span>
-        </span>
-        <span class="end">
           <span class="state" :class="stateOf(entry)">{{ stateOf(entry) }}</span>
-        </span>
-      </li>
-    </ul>
+        </li>
+      </ul>
 
-    <div class="head runs-head">
-      <h2 class="title">Runs</h2>
-      <button
-        v-if="runsOn"
-        ref="opener"
-        type="button"
-        class="button small"
-        aria-haspopup="dialog"
-        @click="openDialog"
-      >
-        New run
-      </button>
-    </div>
-    <p v-if="view.info && !runsOn" class="soft">
-      This server does not start runs (it was started with --max-runs 0).
-    </p>
-    <p v-else-if="view.info && view.runs.length === 0" class="soft">No runs yet.</p>
-    <ul v-if="view.runs.length" class="list" aria-label="Runs">
-      <li
-        v-for="run in view.runs"
-        :key="run.id"
-        class="row run"
-        :data-id="run.id"
-        :data-state="run.state"
-      >
-        <span class="name">
-          <a v-if="runPage(run)" :href="runPage(run)">{{ run.out }}</a>
-          <template v-else>{{ run.out }}</template>
-        </span>
-        <span class="kind" :title="run.study">{{ run.study }}</span>
-        <span class="when">{{ whenOf(run) }}</span>
-        <span class="end">
+      <div class="head runs-head">
+        <h2 class="title">Runs</h2>
+        <button
+          v-if="runsOn"
+          ref="opener"
+          type="button"
+          class="button small"
+          aria-haspopup="dialog"
+          @click="openDialog"
+        >
+          New run
+        </button>
+      </div>
+      <p v-if="view.info && !runsOn" class="soft">
+        This server does not start runs (it was started with --max-runs 0).
+      </p>
+      <p v-else-if="view.info && view.runs.length === 0" class="soft">No runs yet.</p>
+      <ul v-if="view.runs.length" class="list" aria-label="Runs">
+        <li
+          v-for="run in view.runs"
+          :key="run.id"
+          class="row run"
+          :data-id="run.id"
+          :data-state="run.state"
+        >
+          <span class="name">
+            <a v-if="runPage(run)" :href="runPage(run)">{{ run.out }}</a>
+            <template v-else>{{ run.out }}</template>
+          </span>
+          <span class="kind" :title="run.study">{{ run.study }}</span>
+          <span class="when">{{ whenOf(run) }}</span>
           <span class="state" :class="run.state">{{ runText(run) }}</span>
           <button
             v-if="going(run)"
@@ -331,15 +343,21 @@ async function start(): Promise<void> {
           >
             Stop
           </button>
-        </span>
-        <p v-if="run.state === 'failed' && run.log_tail.length" class="tail">
-          {{ run.log_tail.at(-1) }}
-        </p>
-      </li>
-    </ul>
-    <p v-if="stopError" class="message" role="alert">{{ stopError }}</p>
+          <p v-if="run.state === 'failed' && run.log_tail.length" class="tail">
+            {{ run.log_tail.at(-1) }}
+          </p>
+        </li>
+      </ul>
+      <p v-if="stopError" class="message" role="alert">{{ stopError }}</p>
+    </template>
 
-    <dialog ref="dialog" class="run-dialog" :aria-labelledby="`${id}-title`" @close="onClosed">
+    <dialog
+      ref="dialog"
+      class="run-dialog"
+      :aria-labelledby="`${id}-title`"
+      @close="onClosed"
+      @cancel="onCancel"
+    >
       <form
         class="run-form"
         :aria-busy="starting ? 'true' : 'false'"
@@ -395,7 +413,7 @@ async function start(): Promise<void> {
             name="engine"
             :disabled="starting"
           >
-            <option value="">The study's</option>
+            <option value="">As in the study</option>
             <option value="fem">Finite elements (fem)</option>
             <option value="voxel">Voxels (voxel)</option>
           </select>
@@ -409,7 +427,7 @@ async function start(): Promise<void> {
               name="voxel_um"
               min="0"
               step="any"
-              placeholder="the study's"
+              placeholder="As in the study"
               :readonly="starting"
             />
           </template>
@@ -422,7 +440,7 @@ async function start(): Promise<void> {
             name="threads"
             min="1"
             step="1"
-            placeholder="the server's"
+            placeholder="Default"
             :readonly="starting"
           />
         </div>
@@ -485,7 +503,7 @@ async function start(): Promise<void> {
 /* a row: the name, its kind, how far it is and its state, in columns of the same widths */
 .row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 12em) 9em 10em;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 12em) 9em 8.5em 3.8em;
   gap: 4px 14px;
   align-items: center;
   min-height: 36px;
@@ -545,7 +563,7 @@ a:focus-visible {
   height: 4px;
   overflow: hidden;
   border-radius: 2px;
-  background: color-mix(in srgb, var(--_fg) 12%, transparent);
+  background: color-mix(in srgb, var(--_fg) 20%, transparent);
 }
 
 .fill {
@@ -563,6 +581,8 @@ a:focus-visible {
 }
 
 .state {
+  grid-column: 4;
+  justify-self: start;
   padding: 1px 7px;
   border: 1px solid var(--_line);
   border-radius: 999px;
@@ -572,12 +592,10 @@ a:focus-visible {
   white-space: nowrap;
 }
 
-/* the state at the end of its row, a run's button after it */
-.end {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: flex-end;
+/* a run's button in a column of its own, so that the states line up in theirs */
+.stop {
+  grid-column: 5;
+  justify-self: end;
 }
 
 .state.running,
@@ -726,7 +744,15 @@ a:focus-visible {
 
 @container voxstrata-viewer (max-width: 719px) {
   .row {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto 3.8em;
+  }
+
+  .state {
+    grid-column: 2;
+  }
+
+  .stop {
+    grid-column: 3;
   }
 
   .row .kind,

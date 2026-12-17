@@ -305,6 +305,37 @@ describe('the replay server', () => {
     expect(await bad({ study: 'fem-2d-lobule', out: 'x', threads: 0 })).toBe(400)
     expect(await bad({ study: 'fem-2d-lobule', out: 'x', engine: 'voxel', voxel_um: 10 })).toBe(201)
     expect((await get(r, '/stores/..%2f..%2fetc/result.zarr/zarr.json')).status).toBe(404)
+    // a run's id that is no percent-encoding names no run
+    expect((await get(r, '/api/runs/%E0%A4%A')).status).toBe(404)
+  })
+
+  test('a_held_run_is_stopped_where_it_is', async () => {
+    const r = await replay({ hold: true, runs: true, stepMs: 30 })
+    const started = await fetch(`${r.base}/api/runs`, {
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ study: 'fem-2d-lobule', out: 'runs/held' }),
+    })
+    const run = (await started.json()) as ServeMessage
+    if (run.type !== 'run') throw new Error('not a run')
+    await events(r, (s) => s.some((m) => m.type === 'run' && m.state === 'running'))
+    // held: it writes nothing however long it waits
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(r.stores().find((s) => s.path === 'runs/held')?.written).toBe(0)
+    const stop = () => fetch(`${r.base}/api/runs/${run.id}`, { method: 'DELETE', headers: auth })
+    // a second DELETE before the end is the same request; the end is told once
+    expect([(await stop()).status, (await stop()).status]).toEqual([202, 202])
+    const seen = await events(r, (s) => s.some((m) => m.type === 'run' && m.state === 'stopped'))
+    r.play('runs/held')
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    const ends = seen.filter((m) => m.type === 'run' && m.state === 'stopped')
+    expect(ends).toHaveLength(1)
+    const end = ends[0] as { states: { state: string }[] }
+    expect(end.states.map((x) => x.state)).toEqual(['starting', 'running', 'stopped'])
+    expect(r.stores().find((s) => s.path === 'runs/held')).toMatchObject({
+      written: 0,
+      state: 'failed',
+    })
   })
 
   test('the_script_prints_its_address_then_the_viewer', async () => {

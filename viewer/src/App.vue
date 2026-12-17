@@ -526,6 +526,8 @@ function submitToken(): void {
 const listing = computed(
   () => server.value !== undefined && !url.value && !folder.value && phase.value !== 'opening',
 )
+/** The address of `store` is no server's: the form opens a store instead. */
+const serverFailed = ref(false)
 /** Whether the listing now is the retry with the token typed. */
 let serverRetry = false
 /** The server wants a token for its list: asked once, its refusal said after a retry. */
@@ -735,9 +737,10 @@ const state = computed(() => (isLive ? 'live' : phase.value))
         :base="server"
         @token="onServerToken"
         @ready="onServerReady"
+        @failed="serverFailed = true"
       />
       <form
-        v-if="phase !== 'opening' && phase !== 'token' && phase !== 'server'"
+        v-if="phase !== 'opening' && phase !== 'token' && (phase !== 'server' || serverFailed)"
         class="open"
         @submit.prevent="submit"
       >

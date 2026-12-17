@@ -397,8 +397,14 @@ export async function startServe(options: CoreOptions = {}): Promise<ServeCore> 
         json(404, error('runs are not started through this server (--max-runs 0)'))
         return
       }
-      const id =
-        raw === '/api/runs' ? undefined : decodeURIComponent(raw.slice('/api/runs/'.length))
+      let id: string | undefined
+      try {
+        id = raw === '/api/runs' ? undefined : decodeURIComponent(raw.slice('/api/runs/'.length))
+      } catch {
+        // a path that is no percent-encoding names no run
+        json(404, error(`no run ${raw.slice('/api/runs/'.length)}`))
+        return
+      }
       if (id === undefined && read) json(200, { type: 'runs', runs: [...runs.values()] })
       else if (id === undefined && method === 'POST') {
         const parsed = parseRunRequest(await bodyOf(request))
@@ -655,6 +661,8 @@ interface Replayed {
   timer?: ReturnType<typeof setTimeout> | undefined
   /** The run writing it, if one of the server does. */
   run?: string
+  /** Its run was stopped: it writes no more. */
+  stopped?: boolean
 }
 
 export interface ReplayOptions extends ServeOptions {
@@ -665,12 +673,15 @@ export interface ReplayOptions extends ServeOptions {
   /** Whether a POST starts a replay as a run (`--runs`); at most `maxRuns` at once (default 1). */
   runs?: boolean
   maxRuns?: number
-  /** The stores wait at `written` 0 until `play` (a test that times each step). */
+  /**
+   * The stores, and the store of each run once it appears, wait at `written` 0 until `play` (a
+   * test that times each step, or stops a run before it ends).
+   */
   hold?: boolean
 }
 
 export interface Replay extends ServeCore {
-  /** Starts the writing of the stores held (all, or the one at `path`). */
+  /** Starts the writing of the stores held (all, or the one at `path`, a run's `out` too). */
   play(path?: string): void
   /** When each store reached each `written`, ms of `Date.now()`: `[path, written, at]`. */
   steps: [string, number, number][]
@@ -807,7 +818,7 @@ export async function startReplay(options: ReplayOptions): Promise<Replay> {
           state: 'running',
           states: [...current.states, reached('running')],
         })
-        schedule(r)
+        if (!options.hold) schedule(r)
       }, stepMs)
       starting.set(id, timer)
       return { status: 201, body: { ...record, type: 'run' } }
@@ -817,16 +828,20 @@ export async function startReplay(options: ReplayOptions): Promise<Replay> {
       if (!run) return { status: 404, body: error(`no run ${id}`) }
       if (run.state !== 'starting' && run.state !== 'running')
         return { status: 409, body: error(`run ${id} is not going`) }
-      // as the process ends after its signal: its store's last event, then the run's
+      // the process has its signal: it writes no more output time from now on
+      clearTimeout(starting.get(id))
+      const r = [...replayed.values()].find((x) => x.run === id)
+      if (r) {
+        clearTimeout(r.timer)
+        r.timer = undefined
+        r.stopped = true
+      }
+      // as the process ends a moment after its signal: its store's last event, then the run's;
+      // the end is decided then, once (a second DELETE meanwhile finds it ended)
       setTimeout(() => {
-        clearTimeout(starting.get(id))
-        const r = [...replayed.values()].find((x) => x.run === id)
-        if (r) {
-          clearTimeout(r.timer)
-          r.timer = undefined
-          core.setStore({ ...entryOf(r), state: 'failed' })
-        }
-        const latest = core.runs().find((x) => x.id === id) ?? run
+        const latest = core.runs().find((x) => x.id === id)
+        if (latest?.state !== 'starting' && latest?.state !== 'running') return
+        if (r) core.setStore({ ...entryOf(r), state: 'failed' })
         core.setRun({
           ...latest,
           state: 'stopped',
@@ -879,8 +894,8 @@ export async function startReplay(options: ReplayOptions): Promise<Replay> {
     steps,
     play(path) {
       for (const r of replayed.values()) {
-        if ((path === undefined || r.path === path) && r.timer === undefined && r.written === 0)
-          schedule(r)
+        const held = r.timer === undefined && r.written === 0 && !r.stopped
+        if ((path === undefined || r.path === path) && held) schedule(r)
       }
     },
     close: async () => {

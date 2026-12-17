@@ -15,7 +15,9 @@ import {
   type ServerView,
 } from '../src/source/server'
 import { setToken, TokenRefused } from '../src/source/token'
-import { startReplay, type Replay } from '../scripts/replay-serve'
+import { startReplay, startServe, type Replay, type ServeCore } from '../scripts/replay-serve'
+import { serve } from '../scripts/serve'
+import { startServer } from './sse-server'
 import { goldenDir } from './golden'
 
 type RunRequest = serve1.RunRequest
@@ -109,7 +111,9 @@ describe('the stores and runs of a server', () => {
     const run = await startRun(r.base, request('fem-2d-lobule.study.json', 'runs/one'), plain)
     expect(run.state).toBe('starting')
     expect(run.states.map((s) => s.state)).toEqual(['starting'])
-    // the run goes, its store is listed as it is written
+    // the run goes, its store is listed as it is written once the replay lets it
+    await until((v) => v.stores.some((s) => s.path === 'runs/one'))
+    r.play('runs/one')
     const going = await until((v) => v.stores.some((s) => s.path === 'runs/one' && s.written >= 1))
     expect(going.runs.find((x) => x.id === run.id)?.state).toBe('running')
     // a second is one too many
@@ -156,6 +160,85 @@ describe('the stores and runs of a server', () => {
     r.removeStore('voxel-lobule')
     const gone = await until((v) => v.state === 'live' && v.stores.length === 1)
     expect(gone.stores.map((s) => s.path)).toEqual(['fem-2d-lobule'])
+  })
+
+  test('a_store_removed_drops_out_of_the_view', async () => {
+    const r = await replay()
+    const { until } = watch(r)
+    await until((v) => v.state === 'live' && v.stores.length === 2)
+    // its last event says failed; the listing says it is gone
+    r.removeStore('voxel-lobule')
+    const after = await until((v) => v.stores.length === 1)
+    expect(after.stores.map((s) => s.path)).toEqual(['fem-2d-lobule'])
+  })
+
+  test('an_address_that_is_no_server_ends_the_watch', async () => {
+    const statics = await serve(goldenDir('fem-2d-lobule'))
+    const other = await startServer('other')
+    const refused = await startServe({
+      token: null,
+      intercept: (path, _request, response) => {
+        if (path !== '/api') return false
+        response.writeHead(403, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ type: 'error', message: 'the host is not this machine' }))
+        return true
+      },
+    })
+    try {
+      for (const base of [statics.url, other.base, refused.base]) {
+        const told: [unknown, boolean][] = []
+        const watcher = watchServer(base, plain, {
+          delays: FAST,
+          onChange: () => undefined,
+          onError: (e, final) => told.push([e, final]),
+        })
+        closers.push(() => {
+          watcher.close()
+        })
+        await expect.poll(() => told.length).toBe(1)
+        // told once, for good: no back-off
+        await new Promise((resolve) => setTimeout(resolve, 60))
+        expect(told).toHaveLength(1)
+        expect(told[0]?.[1]).toBe(true)
+        expect(told[0]?.[0]).toBeInstanceOf(ServerError)
+      }
+    } finally {
+      await Promise.all([statics.close(), other.close(), refused.close()])
+    }
+  })
+
+  test('a_server_error_or_a_network_error_is_tried_again', async () => {
+    let failures = 2
+    const flaky: ServeCore = await startServe({
+      token: null,
+      intercept: (path, _request, response) => {
+        if (path !== '/api' || failures === 0) return false
+        failures--
+        response.writeHead(503).end()
+        return true
+      },
+    })
+    const told: boolean[] = []
+    const views: ServerView[] = []
+    const watcher = watchServer(flaky.base, plain, {
+      delays: FAST,
+      onChange: (v) => views.push(v),
+      onError: (_e, final) => told.push(final),
+    })
+    closers.push(() => {
+      watcher.close()
+    })
+    try {
+      await expect.poll(() => views.at(-1)?.state).toBe('live')
+      expect(told).toEqual([false, false])
+    } finally {
+      await flaky.close()
+    }
+    // a server gone (no answer at all) is tried again, not given up
+    await expect.poll(() => views.at(-1)?.state).toBe('reconnecting')
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(told.slice(2).every((final) => !final)).toBe(true)
+    expect(told.length).toBeGreaterThan(2)
   })
 
   test('a_server_which_wants_a_token_says_so', async () => {
