@@ -17,7 +17,8 @@ use crate::random::Random;
 // `node_key` is the exact bits of a node position, so a terminal can be matched to the node it
 // is. It is the reader's own, so the key here and the key its pressure table is built with
 // cannot drift apart.
-use crate::read::{RawTree, TreeId, VOLUME_UNIT_MM3, VesselError, VesselTrees, node_key as key};
+use crate::read::{RawTree, TreeId, VesselError, VesselTrees, node_key as key};
+pub use geometry::import::vessel_files::radius_um;
 
 type P3 = [f64; 3];
 type Boxes = RTree<GeomWithData<Rectangle<P3>, usize>>;
@@ -141,14 +142,6 @@ pub struct Terminal {
     pub flow_um3_per_s: Option<f64>,
 }
 
-/// The radius in um of a cylinder of `volume_l` litres over `length_mm` millimetres.
-///
-/// The sets that do not carry a `radius_mm` column state only the volume, and the generator's own
-/// radius is this one: the files that carry both agree with it to rounding.
-pub fn radius_um(volume_l: f64, length_mm: f64) -> f64 {
-    UM_PER_MM * (VOLUME_UNIT_MM3 * volume_l / (PI * length_mm)).sqrt()
-}
-
 /// One terminal of the table matched to the tree it ends: the segment it is the end of, the node
 /// it sits on, its tree, and the pressure and the flow the files state for it.
 type Found = (usize, [u64; 3], TreeId, Option<f64>, Option<f64>);
@@ -247,14 +240,9 @@ impl Vessels {
         let mut ends: HashMap<(TreeId, [u64; 3]), Vec<usize>> = HashMap::new();
         for RawTree { id, segments, .. } in &raw.trees {
             for segment in segments {
-                let length_mm = {
-                    let d = sub(segment.b, segment.a);
-                    dot(d, d).sqrt()
-                };
-                let r = match segment.radius_mm {
-                    Some(r) => r * UM_PER_MM,
-                    None => radius_um(segment.volume_l, length_mm),
-                };
+                // The radius of the reader, which the vessel importer gives its edges too.
+                let length_mm = segment.length_mm();
+                let r = segment.radius_um();
                 if !(r.is_finite() && r > 0.0) {
                     return Err(VesselError::Geometry {
                         message: format!(
