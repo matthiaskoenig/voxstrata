@@ -8,6 +8,7 @@ import type {
   RoiSpec,
   RunInfo,
   Scene,
+  ServeMessage,
   Study,
   Summary,
   VoxelResultMeta,
@@ -20,6 +21,7 @@ import {
   RESULT_VOXEL,
   ROI,
   SCENE,
+  SERVE,
   STUDY,
   VOXEL_SUMMARY,
 } from '@voxstrata/contract';
@@ -62,15 +64,53 @@ const voxelOld: typeof RESULT_VOXEL = 'result/3'; // voxstrata-rename: keep
 const fem: typeof RESULT_FEM = 'result/4';
 // @ts-expect-error: an older FEM format is not RESULT_FEM
 const femOld: typeof RESULT_FEM = 'result/2'; // voxstrata-rename: keep
-const others: ['scene/1', 'study/1', 'roi/1', 'polygons/1', 'voxel-summary/3'] = [
+const others: ['scene/1', 'study/1', 'roi/1', 'polygons/1', 'voxel-summary/3', 'serve-1'] = [
   SCENE,
   STUDY,
   ROI,
   POLYGONS,
   VOXEL_SUMMARY,
+  SERVE,
 ];
 FORMATS satisfies readonly string[];
 const formats: readonly (typeof FORMATS)[number][] = [RESULT_FEM, RESULT_VOXEL, ...others];
+
+/** True where `A` and `B` are the same type, not only assignable to each other. */
+type Equal<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+/** Compiles only where `T` is `true`. */
+type Assert<T extends true> = T;
+
+// The messages of serve-1, each variant whole: its tag and the fields of the struct it carries.
+type Message<T extends ServeMessage['type']> = Extract<ServeMessage, { type: T }>;
+type RunStates = Message<'run'>['states'];
+type Serve = [
+  Assert<Equal<Message<'info'>['format'], 'serve-1'>>,
+  Assert<Equal<Message<'info'>['max_runs'], number>>,
+  Assert<Equal<Message<'store'>['written'], number>>,
+  Assert<Equal<Message<'store'>['state'], 'running' | 'done' | 'failed'>>,
+  Assert<Equal<Message<'stores'>['stores'][number]['href'], string>>,
+  Assert<Equal<RunStates[number]['at'], string>>,
+  Assert<
+    Equal<RunStates[number]['state'], 'starting' | 'running' | 'done' | 'failed' | 'stopped'>
+  >,
+  Assert<Equal<Message<'run_request'>['study'], string>>,
+  Assert<Equal<Message<'run_request'>['out'], string>>,
+  Assert<Equal<Message<'error'>['message'], string>>,
+];
+const request: Message<'run_request'> = { type: 'run_request', study: 's.json', out: 'runs/a' };
+const options: Message<'run_request'> = {
+  type: 'run_request',
+  study: 's.json',
+  out: 'runs/a',
+  engine: 'voxel',
+  voxel_um: 10,
+  threads: 2,
+};
+// @ts-expect-error: a key the request does not name
+const misspelt: Message<'run_request'> = { type: 'run_request', study: 's', out: 'o', voxelUm: 1 };
+// @ts-expect-error: a state is an object of the state and its time, not a pair
+const pair: RunStates = [['running', '2026-12-17T10:00:00Z']];
 
 // Every root type is exported.
 type Roots = [
@@ -80,13 +120,14 @@ type Roots = [
   RoiSpec,
   RunInfo,
   Scene,
+  ServeMessage,
   Study,
   Summary,
   VoxelResultMeta,
   VoxelSummary,
 ];
 
-export type { Roots };
+export type { Roots, Serve };
 export {
   fem,
   femJson,
@@ -97,6 +138,10 @@ export {
   formats,
   json,
   meta,
+  misspelt,
+  options,
+  pair,
+  request,
   voxel,
   voxelOld,
 };

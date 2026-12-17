@@ -35,6 +35,7 @@ nav = [
     { "Installation" = "installation.md" },
     { "Running a study" = "usage.md" },
     { "Example studies" = "examples.md" },
+    { "Serving results" = "serve.md" },
     { "On a Slurm cluster" = "slurm.md" },
   ] },
   { "Interactive" = [

@@ -19,7 +19,7 @@ an HCC setting. They are not an HCC calibration.
 | Setting | Meaning |
 | --- | --- |
 | Model | Exclusive HCC by default, or the original continuous reference. |
-| Grid | 10, 20, 30, 40 or 60 voxels along each side of the 3 mm tissue box (300, 150, 100, 75 or 50 µm); the exclusive default is 20. The continuous reference supports up to 30. This changes resolution and voxel volume, not the physical box. |
+| Grid | 10, 20, 30, 40 or 60 voxels along each side of the 3 mm tissue box (300, 150, 100, 75 or 50 µm); the exclusive default is 20. The continuous reference supports up to 30. The WebAssembly engine accepts up to 128 voxels per axis, and an exclusive grid up to 90 per axis (729,000 voxels). This changes resolution and voxel volume, not the physical box. |
 | Tumor axes | Three independent semi-axis lengths in µm. Equal lengths initialize a sphere. Unequal lengths initialize an ellipsoid. |
 | Rotation | Right-handed rotations about x, then y, then z, in degrees. |
 | Dose | Slider for constant lenvatinib concentration at the supply face, from 0 to 40 nM in 0.1 nM steps. The current value appears above the slider. |

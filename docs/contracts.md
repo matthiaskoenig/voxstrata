@@ -1053,9 +1053,18 @@ scope. The ordinary native CLI rejects this option until its adapter is implemen
 For avascular voxel studies, `createVoxelSimulation(options)` uses the same WASM,
 compiler, mathlib, SBML, scene and study options. It supports a uniform channel with
 opposite pressure faces, one passive extracellular solute and independent SBML cells,
-with at most 60 voxels per axis. Equal pressures give the matched diffusion control.
+with at most 128 voxels per axis (an exclusive grid at most 729,000 voxels, 90 per axis, since
+it holds a cell per voxel: 2 GiB of memory and about 4 s an output step). Equal pressures give
+the matched diffusion control.
 It rejects unsupported settings rather than approximating vessel networks or coupled
 uptake. See the [HCC browser simulation](hcc-demo.md).
+
+For a grid above 64 voxels along an axis, `levels(id)` of a field or a cell output returns
+the coarse levels 1 to the coarsest of its image at the current output time, as the store of
+`voxstrata run` writes them (`{dims, values}` with float32 values, the voxels weighted by
+their blood volume for a field and plainly for a cell output, NaN where the weight is 0),
+and `[]` for a grid that fits one chunk, in exclusive mode too. An exclusive grid above one chunk
+is refused: the native writer has no exclusive adapter to take the weights from.
 
 Its `times` and `time` are seconds. Call `step()` to obtain output index 0 before
 reading the initial state; later calls advance to the next output, and return `null`
@@ -1248,8 +1257,18 @@ bead); as long as `tags` (`TagKind`), absent with it, a boundary tag only in a s
 domain; `domain`, true where the store has the image `domain/`
 of the voxels its field covers (every run of the engine writes it; the key absent where false); and
 `mri_level`, the level of the image `mri` that is the MRI volume (`voxel.mri.level`; given exactly
-with the image, `null` without it; at most the grid's coarsest level), and `provenance`, the record
-of the run (`Provenance`; the key is absent where the writer keeps none). Units: length um, time s,
+with the image, `null` without it; at most the grid's coarsest level), `written`, the number of
+leading output times whose every image, cell state, signal and lumen concentration is written (0
+as the store is made, raised by one as each output time is done, every output time once the run
+ends; at most the number of `times`; the key absent in a store written before the writer kept it,
+where a reader derives it from the levels' `range`, as the coarsest level's), and `provenance`,
+the record of the run (`Provenance`; the key is absent where the writer keeps none). `written` is
+new in voxstrata 0.2.0-rc.3 and optional, within `result/5`: a reader takes a store with it and
+one without. The readers of 0.2.0-rc.2 and before, `@voxstrata/contract@0.2.0-rc.2` and the
+viewer built on it among them, refuse a store that holds it (the attributes admit no key they do
+not name), so a store written by rc.3 needs a reader of rc.3. Every `zarr.json` of the store is
+replaced whole by a rename, so a reader never meets one half written while the run writes. Units:
+length um, time s,
 pressure Pa, flow um^3/s. A store written before the rename to voxstrata (the old contract number,
 or a root with the old key and no `voxstrata`) is refused by the readers with the message of
 `contracts::PRE_VOXSTRATA_REFUSED`.
@@ -1619,6 +1638,95 @@ and whose cells had one field a phase.
   scene and the vessel set are read and checked, so a run that fails after that leaves neither
   behind, and it removes what it wrote of its own store (the properties of a perfusion whose
   transport failed, say); a run that fails before leaves them in place.
+
+## serve-1
+
+`voxstrata serve <dir>` serves the result stores under a directory over HTTP: every directory
+below `<dir>` that holds `result.zarr/zarr.json`, but `<dir>/.voxstrata-serve`, the server's own
+records. Its JSON bodies are `contracts::serve::ServeMessage` (`schemas/serve-1.schema.json`).
+
+| Route | Answer |
+| --- | --- |
+| `GET /api` | `{"type": "info", "format": "serve-1", "voxstrata", "formats", "runs", "max_runs"}`: the version, the store formats it lists (`result/4`, `result/5`) and whether runs can be started through it |
+| `GET /api/stores` | `{"type": "stores", "stores": [...]}`: per store its `path` (the directory holding `result.zarr`, relative to `<dir>`), `format`, `written`, `times` (the number of output times), `state`, `generation` and `href` |
+| `GET /g/<generation>/stores/<path>/result.zarr/<key>` | the file, with `Range` (206 with `Content-Range`, 416 past its end), `ETag`, `Last-Modified` and `Cache-Control`; 410 Gone with `{"type": "error", "message"}` naming the store where `<generation>` is not its current one, 404 where there is no store at `<path>` |
+| `GET /stores/<path>/result.zarr/<key>` | the same file, always `Cache-Control: no-cache` |
+| `GET /api/events` | Server-Sent Events (`text/event-stream`, `data: <JSON>` per event, keep-alive comments between): a `store` event (a `StoreEntry`) per store and a `run` event (a `RunRecord`) per run at the connection, then one per change: a store gains an output time, appears, changes its generation or disappears (a last event with `state` `failed`, `written` as last seen), a run changes its state. A connection which falls behind is ended, and a viewer connects again and reads the current events. Writes coalesce: the watcher waits for 50 ms without a change (250 ms at most), so several output times written close together can arrive as one `store` event, `written` never falls within a generation and never exceeds `times` |
+| `POST /api/runs` | starts `voxstrata run <study> --out <out>`; body `{"type": "run_request", "study", "out"}` (`RunRequest`, both relative to `<dir>`, the output not existing yet) and optionally `"engine"` (`"fem"` or `"voxel"`, `--engine`), `"voxel_um"` (a number above 0, `--voxel-um`, with the engine `voxel` only) and `"threads"` (an integer from 1, `--threads`), passed after `--out` and formatted from the typed values; 201 with `{"type": "run", ...}` (`RunRecord`); 400 for a path outside `<dir>`, an output in a `result.zarr` or below a directory holding one, a bad body (a key the request does not name too) or options that are refused, 409 where `max_runs` runs are going, 415 for a body not sent as `Content-Type: application/json` |
+| `GET /api/runs`, `GET /api/runs/<id>` | `{"type": "runs", "runs": [...]}`, one `{"type": "run", ...}`; 404 for an unknown id |
+| `DELETE /api/runs/<id>` | stops the run (SIGTERM to its process group, SIGKILL after a grace time); 202 with its record, 409 where it is not going |
+
+The routes of the runs exist where `max_runs` (`--max-runs`) is above 0; `GET /api` says whether
+they do. A run record has `id`, `study`, `out`, `store` (the path of its store once it exists),
+`state` (`starting`, `running`, `done`, `failed`, `stopped`), `states` (in order, each
+`{"state", "at"}`: a state and when it was reached, UTC as RFC 3339),
+`exit` and `log_tail`. The log and the record of a run are in
+`<dir>/.voxstrata-serve/runs/<id>/` (`log.txt`, `run.json`, which holds the run's process while it
+goes, `"process": {"pid", "start"}`, its id and its start time from `/proc/<pid>/stat`). A record
+left `starting` or `running` by a server that ended is adopted by the next server on the directory
+where its process still lives with that start time: it stays as it is, the server follows it and
+stops it on `DELETE`, and it ends `done` where its store has every output time, else `failed`
+(`stopped` on `DELETE`), with `exit` `null`. Where its process is gone it reads as `failed`. The
+last `store` event of a run comes before the `run` event that ends it.
+
+**Access.** Every route needs `Authorization: Bearer <token>` and answers 401 with
+`WWW-Authenticate: Bearer realm="voxstrata serve"` without it; the token is never read from a URL.
+The token is that of the file of `--token`, or one the server makes at its start (32 random bytes,
+64 hex digits) and prints in the viewer's address,
+`https://matthiaskoenig.github.io/voxstrata-viewer/?store=http://<addr>/#token=<token>`, the second
+line on stdout after `listening on <addr>`. `--no-token` goes without, on a loopback address only.
+With or without a token, on a loopback address a request whose `Host` is not `127.0.0.1`,
+`localhost`, `[::1]` or the address the server is bound to (with any port) is answered 403; a request other than `GET`, `HEAD` and
+`OPTIONS` with an `Origin` that is neither one of `--cors` nor `http://<Host>` is answered 403; a
+`POST` without `Content-Type: application/json` is answered 415; each with `{"type": "error",
+"message"}`. With `--cors <origin>...` (each a scheme, a host and an optional port, no path; the
+server compares them as a browser sends them, lowercase and without the scheme's default port)
+the server answers CORS for those origins: it
+allows the headers `Authorization`, `Range`, `Content-Type`, `If-None-Match`, `If-Range` and
+`If-Modified-Since`, exposes `Content-Range`, `Content-Length`, `ETag`, `Last-Modified`,
+`Accept-Ranges` and `WWW-Authenticate`, caches a preflight for two hours, and answers
+`Access-Control-Allow-Private-Network` to one which asks for it. A preflight passes without the
+token, and the refusal of a request carries the CORS headers of an allowed origin.
+
+A store's `written` is that of its root attributes: `result/4` always has it, `result/5` since its
+writer keeps it. A `result/5` store written before has none: it counts every output time once the
+run's record says the run ended (`provenance.run.ended_utc`), and else the leading output times at
+which every image the study writes there (`voxel.images` of the record's `settings`; every image
+where the record holds no study) has its coarsest level with a `range` (the writer finishes the
+coarsest level of an output time last).
+
+A store's `state` is `done` where `written` equals the number of output times. Short of that it
+is `failed` where the store's own record says its run ended (`finished` in the group `run` of
+`result/4`, `provenance.run.ended_utc` of `result/5`), or where a run of this server that wrote it
+ended without completing it (stopped or failed, also as the record of a run of an earlier server
+on the directory says; this holds for the store it left, not for one made at the path later), and
+else `running`: the server reports the stores of runs it did not
+start too, and a run which has not said it ended may still be writing. A store whose writer died
+without a word stays `running`. A store removed is announced once more, as `failed`.
+
+A store's `generation` is the first 12 hex digits of the SHA-256 of
+`<format>\n<start time of the run>\n<inode of result.zarr>`, the start time the attribute
+`started` of the group `run` (`result/4`) or `provenance.run.started_utc` (`result/5`), empty where
+the store holds none. A run into the same output directory replaces the earlier store whole, at the
+same keys, with another start time and most often another inode: its generation changes. `href` is
+`g/<generation>/stores/<path>/result.zarr`, relative to the server's root, each component of
+`<path>` percent-encoded where it needs to be. A viewer takes the files of a store under its
+`href`; once a file there answers 410, it lists the stores again for the new `href` and drops what
+it holds of the old one.
+
+Under `href` a file is served `Cache-Control: public, max-age=31536000, immutable` where it is
+final: a chunk or shard of an output time below `written` that the writer never rewrites. Every
+other file, and every file under `/stores/`, is served `no-cache`, revalidated on each use with its
+`ETag` (a 304 when it is unchanged). The final keys, `t` the index of the output time:
+
+| Format | Final where `t < written` | Never final |
+| --- | --- | --- |
+| `result/4` | `fields/<id>/c/<t>/0`, `cells/<value>/c/<t>/0`, `raster/<field>/<level>/c/<t>/<row>/<col>` | every `zarr.json`; `extents/*` and `totals/*` (one chunk of all times, replaced at each output time); `run/`; the arrays without a time index |
+| `result/5` | `fields/<name>/<level>/c/<t>/<z>/<y>/<x>`; with `written` in the root also `vessels/<field>/c/<t>/<piece>` | every `zarr.json` (the root and each level's, replaced at each output time); `vessels/<field>` where `written` is derived (the lumen is written after the levels' ranges); the vessel pieces; `totals/*`; the images and arrays without a time index; `inputs/*` |
+
+`voxstrata run` writes the chunks of an output time before it raises `written` (result/4); the
+level's shards before its `range` and every job of an output time before it raises `written`
+(result/5), each once.
 
 ## The packages
 

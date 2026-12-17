@@ -322,6 +322,7 @@ fn execute(
         tag_kinds: vec![],
         domain: true,
         mri_level: None,
+        written: None,
         provenance: Some(provenance),
     };
     let mut files: Vec<_> = inputs
@@ -412,6 +413,7 @@ fn execute(
                 .map(|(&v, &theta)| if theta > 0. { v as f32 } else { f32::NAN })
                 .collect();
             writer.write_field(&spec.field, index, &image, Some(&tissue), 0)?;
+            writer.write_written(index)?;
             exclusive.snapshot_with_lineage(index, index == 0 || index + 1 == times.len())?;
             output += phase.elapsed().as_secs_f64();
             index += 1;

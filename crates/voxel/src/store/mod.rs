@@ -2,9 +2,11 @@
 //! images of the voxel grid on Zarr v3.
 //!
 //! - The root attributes are `{"voxstrata": <contracts::VoxelResultMeta>}`: the contract, the grid,
-//!   the output times, the names of the fields, of the properties and of the tags and, for a run,
-//!   its record (`provenance`), its runtimes and its end added as it finishes
-//!   ([`Store::finish_with`]).
+//!   the output times, the names of the fields, of the properties and of the tags, the number of
+//!   output times written (`written`, raised as each is done, [`Store::write_written`]) and, for
+//!   a run, its record (`provenance`), its runtimes and its end added as it finishes
+//!   ([`Store::finish_with`]). Every `zarr.json` of the store is replaced whole by a rename, so a
+//!   reader never meets one half written while the run writes.
 //! - `inputs/<name>`: plain files beside the Zarr nodes, which a Zarr reader ignores: the input
 //!   files of a run, by name ([`Store::create`]).
 //! - `fields/<name>` (axes `t, z, y, x`) and `properties/<name>` (`z, y, x`) are multiscale image
@@ -47,7 +49,7 @@
 //! are encoded on the threads of the rayon pool the writer is called in, and the store is the
 //! same byte for byte on any number of them.
 
-pub mod multiscale;
+pub use voxel_core::multiscale;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -62,11 +64,11 @@ use serde_json::{Map, Value, json};
 use vessels::TreeId;
 use zarrs::array::codec::{ShardingCodecOptions, SubchunkWriteOrder, ZstdCodec};
 use zarrs::array::{
-    Array, ArrayBuilder, ArrayMetadataOptions, ArraySubset, CodecOptions, CodecSpecificOptions,
-    data_type,
+    Array, ArrayBuilder, ArrayMetadata, ArrayMetadataOptions, ArraySubset, CodecOptions,
+    CodecSpecificOptions, data_type,
 };
 use zarrs::filesystem::FilesystemStore;
-use zarrs::group::{Group, GroupBuilder};
+use zarrs::group::{Group, GroupBuilder, GroupMetadata};
 
 use crate::{Grid, VesselGraph, VoxelError};
 use contracts::CHUNK;
@@ -309,8 +311,9 @@ fn error(path: &str, e: impl std::fmt::Display) -> VoxelError {
 }
 
 impl Store {
-    /// Makes the store `<out>/result.zarr` of `grid` with the root attributes `meta` (an earlier
-    /// store there removed first, `out` created if missing): the groups `fields` with the levels
+    /// Makes the store `<out>/result.zarr` of `grid` with the root attributes `meta`, no output
+    /// time written yet (`written` 0, whatever `meta` holds), an earlier store there removed
+    /// first and `out` created if missing: the groups `fields` with the levels
     /// of each field (all NaN) and its description of `fields` by its name as its attribute
     /// `voxstrata`, and `properties`, and each of `inputs`, a name and its bytes, as the file
     /// `inputs/<name>` (no directory `inputs` without them).
@@ -382,7 +385,10 @@ impl Store {
             dir,
             storage,
             grid: *grid,
-            meta: meta.clone(),
+            meta: VoxelResultMeta {
+                written: Some(0),
+                ..meta.clone()
+            },
             fields: Vec::new(),
             properties_written: vec![false; meta.properties.len()],
             tags_written: false,
@@ -452,11 +458,11 @@ impl Store {
             .chain(coarse.iter().map(Vec::as_slice))
             .collect();
         let ranges = store_levels(&image, None, 0, &levels, &path)?;
-        for ((array, range), level) in image.levels.iter_mut().zip(ranges).zip(0..) {
+        for (array, range) in image.levels.iter_mut().zip(ranges) {
             array
                 .attributes_mut()
                 .insert("range".into(), range_json(range));
-            store_metadata(array).map_err(|e| error(&format!("{path}/{level}"), e))?;
+            store_metadata(&self.dir, array)?;
         }
         self.properties_written[index] = true;
         Ok(())
@@ -542,11 +548,11 @@ impl Store {
             }
             image
         };
-        for ((array, or), level) in image.levels.iter_mut().zip(ors).zip(0..) {
+        for (array, or) in image.levels.iter_mut().zip(ors) {
             array
                 .attributes_mut()
                 .insert("range".into(), json!([0, or]));
-            store_metadata(array).map_err(|e| error(&format!("{path}/{level}"), e))?;
+            store_metadata(&self.dir, array)?;
         }
         self.tags_written = true;
         Ok(())
@@ -602,12 +608,12 @@ impl Store {
             store_shards(&image.levels[k], image.dims[k], None, level, |b| b)
                 .map_err(|e| error(&format!("{path}/{k}"), e))?;
         }
-        for ((array, level), k) in image.levels.iter_mut().zip(&levels).zip(0..) {
+        for (array, level) in image.levels.iter_mut().zip(&levels) {
             let most = level.par_iter().copied().max().unwrap_or(0);
             array
                 .attributes_mut()
                 .insert("range".into(), json!([0, most]));
-            store_metadata(array).map_err(|e| error(&format!("{path}/{k}"), e))?;
+            store_metadata(&self.dir, array)?;
         }
         self.domain_written = true;
         Ok(())
@@ -766,7 +772,7 @@ impl Store {
             builder.dimension_names(Some(["t", "piece"]));
             let array =
                 (builder.build(self.storage.clone(), &path)).map_err(|e| error(&path, e))?;
-            store_metadata(&array).map_err(|e| error(&path, e))?;
+            store_metadata(&self.dir, &array)?;
         }
         self.vessels = Some(Vessels {
             nodes: n,
@@ -892,6 +898,29 @@ impl Store {
         Ok(())
     }
 
+    /// Raises the root attribute `written` to `index + 1`: the output time `index` is done,
+    /// every image, cell state, signal and lumen concentration of it written. The run's writer
+    /// calls it as the job after the last of the output time
+    /// ([`crate::run::output::OutputJob::Written`]), so the root counts only times whose every
+    /// job is written. The root is replaced whole, by a rename.
+    ///
+    /// Errors: [`VoxelError::Store`] for an output time other than the next one not written
+    /// (the times are done in turn, from 0) or past the attributes' times, and where the root
+    /// cannot be written.
+    pub fn write_written(&mut self, index: usize) -> Result<(), VoxelError> {
+        let written = self.meta.written.unwrap_or(0);
+        let times = self.meta.times.len();
+        if index != written as usize || index >= times {
+            return Err(VoxelError::Store(format!(
+                "{}: the output time {index} marked written, and {written} of {times} output \
+                 times are (the times are written in turn)",
+                self.dir.display()
+            )));
+        }
+        self.meta.written = Some(written + 1);
+        self.write_root()
+    }
+
     /// Ends the writing.
     ///
     /// Errors: [`VoxelError::Store`] naming a property of the attributes not written, the image
@@ -903,12 +932,20 @@ impl Store {
     }
 
     /// Ends the writing as [`Store::finish`] does, the run's record in the root attributes
-    /// completed: its runtimes `runtimes` and its end, now, written there.
+    /// completed: its runtimes `runtimes` and its end, now, written there. Every output time
+    /// is done by then ([`Store::write_written`]): the root's `written` is their number.
     ///
-    /// Errors: those of [`Store::finish`]; [`VoxelError::Store`] for attributes without a record
-    /// and where the root's attributes cannot be written.
+    /// Errors: those of [`Store::finish`]; [`VoxelError::Store`] for attributes without a record,
+    /// an output time not marked written, and where the root's attributes cannot be written.
     pub fn finish_with(mut self, runtimes: RuntimesRecord) -> Result<(), VoxelError> {
         self.check_written()?;
+        let (written, times) = (self.meta.written.unwrap_or(0), self.meta.times.len());
+        if written as usize != times {
+            return Err(VoxelError::Store(format!(
+                "{}: {written} of the {times} output times are marked written as the run ends",
+                self.dir.display()
+            )));
+        }
         let Some(record) = &mut self.meta.provenance else {
             return Err(VoxelError::Store(format!(
                 "{}: the attributes hold no record of a run to finish",
@@ -1006,12 +1043,17 @@ impl Store {
         Ok(())
     }
 
-    /// Writes the group `path` with the attributes `attributes`.
+    /// Writes the group `path` with the attributes `attributes`, its metadata replaced whole
+    /// ([`replace_metadata`]).
     fn group(&self, path: &str, attributes: Map<String, Value>) -> Result<(), VoxelError> {
         let mut group =
             (GroupBuilder::new().build(self.storage.clone(), path)).map_err(|e| error(path, e))?;
         *group.attributes_mut() = attributes;
-        group.store_metadata().map_err(|e| error(path, e))
+        let GroupMetadata::V3(metadata) = group.metadata() else {
+            return Err(error(path, "the group's metadata is not of Zarr v3"));
+        };
+        let json = serde_json::to_vec_pretty(metadata).map_err(|e| error(path, e))?;
+        replace_metadata(&self.dir, path, &json)
     }
 
     /// Makes the multiscale image group `path` named `name` with its description `info` (the
@@ -1101,7 +1143,7 @@ impl Store {
                     .codec_specific_options(subchunks_in_order.clone())
                     .build(self.storage.clone(), &level)
                     .map_err(|e| error(&level, e))?;
-                store_metadata(&array).map_err(|e| error(&level, e))?;
+                store_metadata(&self.dir, &array)?;
                 Ok(array)
             })
             .collect::<Result<_, VoxelError>>()?;
@@ -1114,7 +1156,7 @@ impl Store {
         for (array, ranges) in field.image.levels.iter_mut().zip(&field.ranges) {
             let ranges: Vec<Value> = ranges.iter().map(|&r| range_json(r)).collect();
             array.attributes_mut().insert("range".into(), json!(ranges));
-            store_metadata(array).map_err(|e| error(array.path().as_str(), e))?;
+            store_metadata(&self.dir, array)?;
         }
         Ok(())
     }
@@ -1137,7 +1179,7 @@ impl Store {
             builder.attributes(attributes);
         }
         let array = (builder.build(self.storage.clone(), path)).map_err(|e| error(path, e))?;
-        store_metadata(&array).map_err(|e| error(path, e))?;
+        store_metadata(&self.dir, &array)?;
         if !values.is_empty() {
             // every chunk stored, of the fill value too: the rows are small, and a reader over
             // HTTP (the viewer) so finds every chunk it asks for, never a 404 for a NaN course
@@ -1200,11 +1242,35 @@ fn codec_options() -> CodecOptions {
         .with_concurrent_target(rayon::current_num_threads())
 }
 
-/// Writes the metadata of `array`, without the attribute `_zarrs` that zarrs adds by default:
-/// its version would make the bytes of a store depend on the writer's build.
-fn store_metadata(array: &Array<FilesystemStore>) -> Result<(), zarrs::storage::StorageError> {
+/// Writes the metadata of `array` of the store in `dir`, without the attribute `_zarrs` that
+/// zarrs adds by default (its version would make the bytes of a store depend on the writer's
+/// build), replaced whole ([`replace_metadata`]): the bytes zarrs writes, by a rename.
+///
+/// Errors: [`VoxelError::Store`] naming the array where it cannot be written.
+fn store_metadata(dir: &Path, array: &Array<FilesystemStore>) -> Result<(), VoxelError> {
     let options = ArrayMetadataOptions::default().with_include_zarrs_metadata(false);
-    array.store_metadata_opt(&options)
+    let path = array.path().as_str();
+    let ArrayMetadata::V3(metadata) = array.metadata_opt(&options) else {
+        return Err(error(path, "the array's metadata is not of Zarr v3"));
+    };
+    let json = serde_json::to_vec_pretty(&metadata).map_err(|e| error(path, e))?;
+    replace_metadata(dir, path, &json)
+}
+
+/// Writes `json` as the metadata `zarr.json` of the node `path` (`/` the root, `/a/b`) of the
+/// store in `dir`, its directory made if missing, atomically: into `.zarr.json.partial` beside
+/// it, then renamed to it, as result/4 replaces its metadata. A reader meets the old document or
+/// the new one whole, never one half written, while the run rewrites the root and each level's
+/// ranges.
+///
+/// Errors: [`VoxelError::Store`] naming the node where the file cannot be written.
+fn replace_metadata(dir: &Path, path: &str, json: &[u8]) -> Result<(), VoxelError> {
+    let node = dir.join(path.trim_start_matches('/'));
+    let partial = node.join(".zarr.json.partial");
+    std::fs::create_dir_all(&node)
+        .and_then(|()| std::fs::write(&partial, json))
+        .and_then(|()| std::fs::rename(&partial, node.join("zarr.json")))
+        .map_err(|e| error(path, e))
 }
 
 /// The scale and the translation of the time axis in seconds of a field of the output times

@@ -73,6 +73,14 @@ pub enum OutputJob {
         /// The concentration of each node, mM.
         values: Vec<f32>,
     },
+    /// The output time `index` done ([`Store::write_written`]): submitted after its last job
+    /// (each image's levels, the cells', the MRI's and the CT's, each field's lumen), so that,
+    /// the jobs written one after the other in their order, the root counts the time only once
+    /// every one of them is written.
+    Written {
+        /// The index of the output time.
+        index: usize,
+    },
     /// A job whose writing panics, for the tests of the writer's thread, counted as an output
     /// time's levels.
     #[cfg(test)]
@@ -124,7 +132,7 @@ impl OutputJob {
                     + size_of_val(graph.terminals.as_slice())
                     + size_of_val(flows.as_slice())
             }
-            OutputJob::Image { .. } => 0,
+            OutputJob::Image { .. } | OutputJob::Written { .. } => 0,
             #[cfg(test)]
             OutputJob::Panic | OutputJob::Gate { .. } => 0,
         };
@@ -153,6 +161,7 @@ impl OutputJob {
             OutputJob::Lumen { name, time, values } => {
                 store.write_vessel_field(&name, time, &values)
             }
+            OutputJob::Written { index } => store.write_written(index),
             #[cfg(test)]
             OutputJob::Panic => panic!("a job that panics"),
             #[cfg(test)]
@@ -413,13 +422,14 @@ mod tests {
                 voxel_um: grid.voxel_um,
                 dims: grid.dims,
             },
-            times: vec![0.0],
+            times: vec![0.0, 1.0, 2.0],
             fields: vec!["c".into()],
             properties: vec!["p".into()],
             tags: Vec::new(),
             tag_kinds: Vec::new(),
             domain: false,
             mri_level: None,
+            written: None,
             provenance: None,
         };
         let fields = crate::testing::field_infos(&meta);
@@ -454,6 +464,46 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// The root attribute `written` of the store in `out`.
+    fn root_written(out: &Scratch) -> serde_json::Value {
+        let root = (out.0.join(crate::store::RESULT_STORE)).join("zarr.json");
+        let root: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(root).unwrap()).unwrap();
+        root["attributes"]["voxstrata"]["written"].clone()
+    }
+
+    #[test]
+    fn the_root_counts_the_output_times_written() {
+        // The store's root says 0 output times written as it is made. At each output time the
+        // run submits the field's levels and then `Written`: once the writer has written the
+        // jobs before a gate, the root counts that time, and with the last time every one.
+        let out = Scratch::new("writer-written");
+        let writer = Writer::new(store(&out), 2, 0).unwrap();
+        assert_eq!(root_written(&out), 0);
+        writer.submit(property()).unwrap();
+        for time in 0..3 {
+            let levels = crate::transport::PendingLevels::ready(0, vec![vec![time as f32; 24]]);
+            let name = "c".to_string();
+            writer
+                .submit(OutputJob::Image { name, time, levels })
+                .unwrap();
+            writer.submit(OutputJob::Written { index: time }).unwrap();
+            let (started, has_started) = channel();
+            let (go, gate) = channel();
+            writer
+                .submit(OutputJob::Gate { started, go: gate })
+                .unwrap();
+            (has_started.recv_timeout(Duration::from_secs(60))).expect("the gate starts");
+            assert_eq!(root_written(&out), time + 1, "after the output time {time}");
+            go.send(()).unwrap();
+        }
+        // an output time marked written out of turn is refused
+        writer.submit(OutputJob::Written { index: 1 }).unwrap();
+        let error = writer.finish().unwrap_err();
+        assert!(error.to_string().contains("written"), "{error}");
+        assert_eq!(root_written(&out), 3);
     }
 
     #[test]

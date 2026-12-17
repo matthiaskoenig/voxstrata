@@ -77,6 +77,12 @@ jobs:
         run: |
           . deps/install/native-check/env.sh
           cargo clippy --workspace --all-targets -- -D warnings
+      - name: Without the server
+        # voxstrata builds without its feature serve, which a build that wants no HTTP stack
+        # leaves out.
+        run: |
+          . deps/install/native-check/env.sh
+          cargo check -p voxstrata --no-default-features
       - name: Dependencies of the voxel engine
         # crates/voxel is free of the finite element stack (scripts/tests/voxel_deps.sh); the
         # job test leaves its tests out on MPICH for it.

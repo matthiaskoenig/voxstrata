@@ -373,6 +373,19 @@ threads); the steps take 87 ms each. With the cells and the MRI (four images mor
 time: the cells' three species and the MRI) the run waits 18.0 s, 15.9 of them at the end for the
 writer, which compresses the last output time's five images after the steps.
 
+A reader can follow the store while the run writes it. The root attribute `written` counts the
+leading output times whose every job is written: it is 0 as the store is made, and after the last
+job of an output time (each image's levels and ranges, the cells, the MRI and the CT, each
+field's lumen concentrations) the run hands the writer the job `Written`, which raises it by one.
+The writer writes the jobs one after the other in their order, so the root counts a time only
+once all of it is in the store, also a time at which the plan writes no image. As the run ends
+it equals the number of output times; a run that ends with fewer is an error. Every metadata
+document of the store (the root `zarr.json`, each level's `zarr.json` with its ranges, each
+group's) is written to `.zarr.json.partial` beside it and renamed over the old one, as result/4
+writes its metadata, so a reader meets the old document or the new one, never a half-written
+one. Chunks and shards are written as before; their bytes do not change. A store written before
+the root held `written` has none; a reader then derives it from the levels' ranges.
+
 Set 10 measurements: the beads run at 1000 um (100 x 100 x 20 voxels) writes a store of 1.1 MB,
 at 400 um (250 x 250 x 50 voxels) 12 MB.
 

@@ -79,7 +79,7 @@
     },
     "GridMeta": {
       "additionalProperties": false,
-      "description": "The voxel grid of a store, as `voxel::Grid` holds it: voxel `(i, j, k)` spans `min_um + [i, i\n+ 1) * voxel_um` along x, and alike along y and z.",
+      "description": "The voxel grid of a store, as the voxel engine holds it: voxel `(i, j, k)` spans\n`min_um + [i, i + 1) * voxel_um` along x, and alike along y and z.",
       "properties": {
         "dims": {
           "description": "The number of voxels along x, y and z, each at least 1. The arrays of the store run z, y,\nx: level 0 of an image is `[dims[2], dims[1], dims[0]]`.",

@@ -114,7 +114,8 @@ fields and models are data of its [contracts](contracts.md).
     Fields, cell values, vessel trees and MRI of stored runs: slices, volumes, iso-surfaces, pinned
     points with their time courses. Open the [lobule](viewer/app/index.html),
     [3D lobule](viewer/app3d/index.html), [vessel tree](viewer/vessels/index.html) or
-    [voxel](viewer/voxel/index.html) examples, or your own result.
+    [voxel](viewer/voxel/index.html) examples, or your own result. A running simulation can be
+    watched from the viewer with [`voxstrata serve`](serve.md).
 
 -   :lucide-activity:{ .lg .vx-icon } **[HCC in the browser](hcc-demo.md)**
 

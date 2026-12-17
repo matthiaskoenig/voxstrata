@@ -409,7 +409,8 @@ export interface VoxelBalance {
 
 /** One passive extracellular solute and SBML cells on an avascular
  * Darcy channel. Give two pressure faces (equal for diffusion alone), at most
- * 30 voxels per axis. All volume arrays are copies with x varying fastest. */
+ * 128 voxels per axis, and 729,000 voxels (90 per axis) in exclusive mode. All volume arrays
+ * are copies with x varying fastest. */
 export interface VoxelSimulation {
   /** Bytes of the main simulation's linear memory. Excludes compiler and pool workers. */
   readonly memoryBytes: number;
@@ -423,6 +424,15 @@ export interface VoxelSimulation {
   field(id: string): Float64Array;
   /** A cell output named in voxel.cell_outputs. */
   cellValues(id: string): Float64Array;
+  /**
+   * The coarse levels (1 to the coarsest, each axis halved rounding up until one fits a chunk
+   * of 64 voxels) of the field or the cell output `id` at the current output time, as the native
+   * store writes them: each voxel the mean of its block, weighted by the blood volume for a
+   * field and plain for a cell output, NaN where its weight is 0. `[]` where level 0 fits a
+   * chunk, exclusive mode included. For an exclusive grid above one chunk it throws: the
+   * native writer has no exclusive adapter to take the weights from.
+   */
+  levels(id: string): { dims: [number, number, number]; values: Float32Array }[];
   /** Exclusive mode only. Accepted transitions since the preceding output. */
   events(): VoxelEvent[];
   /** Exclusive mode only. Integrated material and flux accounting. */
