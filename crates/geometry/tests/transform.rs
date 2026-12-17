@@ -88,9 +88,27 @@ fn projective_matrix_has_none() {
 }
 
 #[test]
-fn trs_2d_leaves_z_alone() {
+fn trs_2d_ignores_z_in_xy() {
     let t = Transform::trs_2d(2.0, 90.0, [1.0, 0.0]);
-    close(t.apply([1.0, 0.0, 7.0]), [1.0, 2.0, 7.0]);
+    let a = t.apply([1.0, 0.0, 7.0]);
+    let b = t.apply([1.0, 0.0, -3.0]);
+    close([a[0], a[1], 0.0], [1.0, 2.0, 0.0]);
+    assert_eq!(a[..2], b[..2]);
+}
+
+#[test]
+fn planar_similarity_keeps_its_scale() {
+    let t = Transform::trs_2d(3.0, 30.0, [1.0, 2.0]);
+    assert!((t.uniform_scale().unwrap() - 3.0).abs() < 1e-12);
+    let c = 0.5_f64.sqrt() * 2.0;
+    let m = Transform::matrix_2d([[c, -c, 4.0], [c, c, 5.0], [0.0, 0.0, 1.0]]);
+    assert!((m.uniform_scale().unwrap() - 2.0).abs() < 1e-12);
+}
+
+#[test]
+fn planar_shear_has_none() {
+    let m = Transform::matrix_2d([[1.0, 0.5, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+    assert!(m.uniform_scale().is_none());
 }
 
 #[test]

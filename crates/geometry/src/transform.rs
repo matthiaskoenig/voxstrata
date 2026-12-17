@@ -49,13 +49,15 @@ impl Transform {
     }
 
     /// A transform of the xy plane: scale the x and y coordinates by `scale`, rotate them by
-    /// `rotate_deg` degrees counter-clockwise about z, then translate. The z coordinate is left
-    /// untouched, so such a transform has no uniform scale unless `scale` is 1.
+    /// `rotate_deg` degrees counter-clockwise about z, then translate. The z coordinate is
+    /// scaled by `scale` too, so a planar similarity is a similarity of the 4x4 with uniform
+    /// scale `scale`. The z of a 2D model is never used.
     pub fn trs_2d(scale: f64, rotate_deg: f64, translate_um: [f64; 2]) -> Self {
         let (s, c) = rotate_deg.to_radians().sin_cos();
         let mut m = IDENTITY;
         m[0] = [c * scale, -s * scale, 0.0, translate_um[0]];
         m[1] = [s * scale, c * scale, 0.0, translate_um[1]];
+        m[2][2] = scale;
         Self { m }
     }
 
@@ -64,9 +66,12 @@ impl Transform {
         Self { m }
     }
 
-    /// A transform of the xy plane given as a 3x3 homogeneous matrix; z is left untouched.
+    /// A transform of the xy plane given as a 3x3 homogeneous matrix. The z coordinate is
+    /// scaled by the square root of |det| of the 2x2 linear part, so a planar similarity is a
+    /// similarity of the 4x4 with the same scale, and a 2x2 that is not one still has none.
     pub fn matrix_2d(m: [[f64; 3]; 3]) -> Self {
         let mut out = IDENTITY;
+        out[2][2] = (m[0][0] * m[1][1] - m[0][1] * m[1][0]).abs().sqrt();
         for i in 0..2 {
             out[i][0] = m[i][0];
             out[i][1] = m[i][1];
