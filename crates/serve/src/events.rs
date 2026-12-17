@@ -87,8 +87,10 @@ impl WatchHandle {
 struct Watches {
     /// The watcher; `None` where the directory is polled.
     watcher: Option<notify::RecommendedWatcher>,
-    /// The directories watched, with their inode as the watch was added: a directory removed and
-    /// made again at its path is watched anew.
+    /// The directories watched, with their inode as the watch was added. A directory removed or
+    /// moved is forgotten as its event comes ([`Watches::forget`]), so that one made again at its
+    /// path is watched anew, even with the inode of the old one; another inode at a path watched
+    /// (a directory moved there) is watched anew too.
     paths: BTreeMap<PathBuf, u64>,
     /// Whether a watch could not be added, which is warned of once.
     warned: bool,
@@ -109,6 +111,21 @@ impl Watches {
         (watches.lock().expect("the lock of the watches"))
             .watcher
             .is_some()
+    }
+
+    /// Stops watching the paths of `gone` and below: directories removed (whose watch the
+    /// kernel dropped already) or moved (whose watch would follow them elsewhere).
+    fn forget(&mut self, gone: &[&PathBuf]) {
+        let Some(watcher) = self.watcher.as_mut() else {
+            return;
+        };
+        self.paths.retain(|path, _| {
+            let keep = !gone.iter().any(|g| path.starts_with(g));
+            if !keep {
+                let _ = watcher.unwatch(path);
+            }
+            keep
+        });
     }
 
     /// Watches each directory of `wanted` not watched yet (or made again since), and stops
@@ -232,6 +249,10 @@ impl Drop for WatchHandle {
 /// What a change asks for.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Work {
+    /// Forget the watches of this path and below: the directory was removed or moved, and the
+    /// kernel dropped its watch. Done before the rest of the work, which watches what is there
+    /// now, a directory made again at the path too, whatever its inode.
+    Forget(PathBuf),
     /// Read the store at this path again.
     Store(String),
     /// List the whole directory again.
@@ -295,14 +316,23 @@ fn start_notify(
                 if matches!(event.kind, EventKind::Access(_)) {
                     return;
                 }
+                let gone = matches!(
+                    event.kind,
+                    EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+                );
                 for path in &event.paths {
+                    if gone {
+                        let _ = sender.send(Work::Forget(path.clone()));
+                    }
                     if let Some(work) = classify(&root, path, &event.kind) {
                         let _ = sender.send(work);
                     }
                 }
             }
-            // The events may have been lost: list everything again.
+            // The events may have been lost, removals among them: watch and list everything
+            // again.
             Err(_) => {
+                let _ = sender.send(Work::Forget(root.clone()));
                 let _ = sender.send(Work::Rescan);
             }
         }
@@ -389,6 +419,15 @@ async fn run(
 /// read is seen.
 fn read(dir: &Path, state: &ServeState, watches: &Mutex<Watches>, work: &BTreeSet<Work>) {
     let watching = Watches::watching(watches);
+    let gone: Vec<&PathBuf> = (work.iter())
+        .filter_map(|w| match w {
+            Work::Forget(path) => Some(path),
+            _ => None,
+        })
+        .collect();
+    if !gone.is_empty() {
+        (watches.lock().expect("the lock of the watches")).forget(&gone);
+    }
     if work.contains(&Work::Rescan) {
         if watching {
             let wanted = wanted_watches(dir);

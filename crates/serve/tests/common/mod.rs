@@ -2,6 +2,8 @@
 //! it reads, and chunk files of made-up bytes, no real data.
 #![allow(dead_code)]
 
+pub mod live;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 

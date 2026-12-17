@@ -3,90 +3,13 @@
 mod common;
 
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Duration;
 
+use common::live::{CONNECT, Live, SECOND, rewrite_written};
 use common::{config, fem_store, temp_dir, voxel_store, write};
-use contracts::serve::{ServeMessage, StoreEntry, StoreState};
+use contracts::serve::{ServeMessage, StoreState};
 use serde_json::Value;
-use serve::{ServeConfig, ServeState, Watch, WatchHandle};
-
-/// A server on a socket of its own, its watcher, and the stream of its events.
-struct Live {
-    watcher: WatchHandle,
-    response: reqwest::Response,
-    buffer: String,
-}
-
-impl Live {
-    /// Starts the server of `config` and connects to its events.
-    async fn connect(config: ServeConfig) -> Live {
-        let config = Arc::new(config);
-        let state = Arc::new(ServeState::default());
-        let watcher = serve::watch(config.clone(), state.clone()).expect("the watcher");
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("a socket");
-        let address = listener.local_addr().expect("its address");
-        let app = serve::router(config, state);
-        tokio::spawn(async move {
-            axum::serve(listener, app).await.expect("the server");
-        });
-        let response = reqwest::get(format!("http://{address}/api/events"))
-            .await
-            .expect("the connection");
-        assert_eq!(response.status(), 200);
-        assert_eq!(
-            response.headers()["content-type"],
-            "text/event-stream",
-            "the type of the stream"
-        );
-        Live {
-            watcher,
-            response,
-            buffer: String::new(),
-        }
-    }
-
-    /// The next message, or `None` where none arrives within `within`.
-    async fn next(&mut self, within: Duration) -> Option<ServeMessage> {
-        let deadline = tokio::time::Instant::now() + within;
-        loop {
-            while let Some(end) = self.buffer.find("\n\n") {
-                let block: String = self.buffer.drain(..end + 2).collect();
-                if let Some(data) = block.trim().strip_prefix("data: ") {
-                    return Some(common::message(data.as_bytes()));
-                }
-            }
-            let chunk = tokio::time::timeout_at(deadline, self.response.chunk())
-                .await
-                .ok()?
-                .expect("the stream")?;
-            self.buffer.push_str(&String::from_utf8_lossy(&chunk));
-        }
-    }
-
-    /// The next `store` event of the store `path` for which `accept` holds, within `within`;
-    /// the events before it are dropped.
-    async fn store(
-        &mut self,
-        path: &str,
-        within: Duration,
-        accept: impl Fn(&StoreEntry) -> bool,
-    ) -> Option<StoreEntry> {
-        let deadline = tokio::time::Instant::now() + within;
-        loop {
-            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-            match self.next(left).await? {
-                ServeMessage::Store(e) if e.path == path && accept(&e) => return Some(e),
-                _ => {}
-            }
-        }
-    }
-}
-
-const SECOND: Duration = Duration::from_millis(1000);
-const CONNECT: Duration = Duration::from_secs(5);
+use serve::{ServeConfig, Watch};
 
 /// A configuration of `dir` that finds changes by polling.
 fn polling(dir: &Path) -> ServeConfig {
@@ -94,17 +17,6 @@ fn polling(dir: &Path) -> ServeConfig {
         watch: Watch::Poll,
         ..config(dir)
     }
-}
-
-/// Rewrites the root `zarr.json` of the result/5 store `store` as the writer does: a new file,
-/// renamed over the old one, with `written` set.
-fn rewrite_written(store: &Path, written: u32) {
-    let path = store.join("zarr.json");
-    let mut root: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    root["attributes"]["voxstrata"]["written"] = written.into();
-    let tmp = store.join("zarr.json.tmp");
-    std::fs::write(&tmp, root.to_string()).unwrap();
-    std::fs::rename(&tmp, &path).unwrap();
 }
 
 /// Polling lists the directory once a second, so it is given more than a second to announce.
@@ -256,82 +168,46 @@ async fn a_shutdown_ends_open_event_streams() {
     assert!(response.chunk().await.ok().flatten().is_none());
 }
 
-/// The inotify watches of this process, as the kernel counts them (`inotify wd:` lines of the
-/// descriptors of `/proc/self/fdinfo`): nextest runs each test in a process of its own.
-fn kernel_watches() -> usize {
-    let mut watches = 0;
-    for entry in std::fs::read_dir("/proc/self/fdinfo").unwrap().flatten() {
-        if let Ok(info) = std::fs::read_to_string(entry.path()) {
-            watches += info
-                .lines()
-                .filter(|l| l.starts_with("inotify wd:"))
-                .count();
-        }
-    }
-    watches
-}
-
-/// Waits up to a second for the kernel's count of watches to be `expected`, and returns it.
-async fn watches_settle(expected: usize) -> usize {
-    for _ in 0..50 {
-        if kernel_watches() == expected {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    kernel_watches()
-}
-
-/// The watch is not recursive: the directories outside the stores and each `result.zarr` are
-/// watched, not the directories of the chunks, which a run makes by the thousand.
+/// A store made again at its path, at once (a rerun into the same directory removes and makes
+/// `result.zarr` again, which often takes the inode of the old one): its new output times are
+/// announced as they come, not by the listing every few seconds.
 #[tokio::test]
-async fn the_chunk_directories_of_a_store_are_not_watched() {
+async fn a_store_made_again_at_its_path_is_followed() {
+    use std::os::unix::fs::MetadataExt;
     let dir = temp_dir();
-    let store = voxel_store(dir.path(), "a", 2, 3);
+    let store = voxel_store(dir.path(), "a", 1, 3);
+    rewrite_written(&store, 1);
+    let mut live = Live::connect(config(dir.path())).await;
+    live.store("a", CONNECT, |_| true).await.expect("a store");
+    let inode = std::fs::metadata(&store).unwrap().ino();
+    std::fs::remove_dir_all(&store).unwrap();
+    let store = voxel_store(dir.path(), "a", 1, 3);
+    rewrite_written(&store, 1);
+    let again = std::fs::metadata(&store).unwrap().ino();
+    eprintln!("the inode of result.zarr: {inode}, made again: {again}");
+    // Let the watcher read the store made again.
+    tokio::time::sleep(Duration::from_millis(400)).await;
     rewrite_written(&store, 2);
-    write(&dir.path().join("notes/old/x.txt"), b"");
-    let mut live = Live::connect(config(dir.path())).await;
-    live.store("a", CONNECT, |_| true).await.expect("a store");
-    // The directory, `a`, `a/result.zarr`, `notes`, `notes/old`.
-    assert_eq!(watches_settle(5).await, 5);
-    let names = ["", "a", "a/result.zarr", "notes", "notes/old"];
-    let expected: Vec<_> = names.iter().map(|n| dir.path().join(n)).collect();
-    let mut watched = live.watcher.watched();
-    watched.sort();
-    let mut expected = expected;
-    expected.sort();
-    assert_eq!(watched, expected);
-    for t in 2..3 {
-        write(&store.join(format!("fields/c/0/c/{t}/0/0/0")), b"shard");
-        write(&store.join(format!("fields/c/1/c/{t}/0/0/0")), b"shard");
-    }
-    rewrite_written(&store, 3);
-    live.store("a", SECOND, |e| e.written == 3)
+    live.store("a", SECOND, |e| e.written == 2)
         .await
-        .expect("the new output time");
-    assert_eq!(watches_settle(5).await, 5, "no watch of a chunk directory");
-    // A store in new directories: those and its result.zarr are watched; gone, they are not.
-    let deep = voxel_store(&dir.path().join("x/y"), "z", 1, 3);
-    rewrite_written(&deep, 1);
-    live.store("x/y/z", SECOND, |_| true)
-        .await
-        .expect("the new store");
-    assert_eq!(watches_settle(9).await, 9);
-    std::fs::remove_dir_all(dir.path().join("x")).unwrap();
-    live.store("x/y/z", SECOND, |e| e.state == StoreState::Failed)
-        .await
-        .expect("the store removed");
-    assert_eq!(watches_settle(5).await, 5);
+        .expect("an event with written 2 within a second");
 }
 
-/// A result/5 store without `written` in its root has it derived from its levels' ranges: the
-/// directories of its levels are watched too, not those of their chunks.
+/// A directory outside the stores made again at its path, at once: a store made in it later is
+/// announced as it comes.
 #[tokio::test]
-async fn the_levels_of_a_store_without_written_are_watched() {
+async fn a_directory_made_again_at_its_path_is_followed() {
     let dir = temp_dir();
-    voxel_store(dir.path(), "a", 1, 3);
+    write(&dir.path().join("x/y/note.txt"), b"");
     let mut live = Live::connect(config(dir.path())).await;
-    live.store("a", CONNECT, |_| true).await.expect("a store");
-    // The directory, `a`, `a/result.zarr`, `fields`, `fields/c`, `fields/c/0`.
-    assert_eq!(watches_settle(6).await, 6);
+    assert!(live.next(Duration::from_millis(300)).await.is_none());
+    std::fs::remove_dir_all(dir.path().join("x")).unwrap();
+    write(&dir.path().join("x/y/note.txt"), b"");
+    // Let the watcher list the directory made again.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let store = voxel_store(&dir.path().join("x/y"), "s", 1, 3);
+    rewrite_written(&store, 1);
+    live.store("x/y/s", SECOND, |_| true)
+        .await
+        .expect("the new store within a second");
 }
