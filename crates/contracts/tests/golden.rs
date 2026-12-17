@@ -61,8 +61,8 @@ fn check(schema: &str, what: &str, instance: &Value, errors: &mut Vec<String>) {
 }
 
 /// The format of the geometry store `dir` (`format` under the key `voxstrata` of its root
-/// attributes), else of the store `<dir>/result.zarr`: `version` of its root attributes (`result/4`) or
-/// `contract` under their key `voxstrata` (`result/5`).
+/// attributes), else of the store `<dir>/result.zarr`: `version` of its root attributes
+/// (`result/4`) or `contract` under their key `voxstrata` (`result/5`).
 fn store_format(dir: &Path) -> Result<String, String> {
     if dir.ends_with(GEOMETRY_CASE) {
         let root = attributes(dir)?;

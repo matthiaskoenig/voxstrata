@@ -1,0 +1,66 @@
+{
+  "machine": {
+    "cpu": "12th Gen Intel(R) Core(TM) i7-12700",
+    "threads": 20,
+    "memory_gb": 62
+  },
+  "command": "/usr/bin/time -v target/release/voxstrata import <model> --out <dir>",
+  "deterministic_set_1000": true,
+  "runs": [
+    {
+      "set": "Cube_quad_10",
+      "wall_s": 0.9,
+      "peak_rss_kb": 19460,
+      "store_bytes": 130137,
+      "files": 7,
+      "graphs": 4,
+      "nodes": 88,
+      "edges": 84,
+      "points": 44
+    },
+    {
+      "set": "Cube_quad_100",
+      "wall_s": 1.03,
+      "peak_rss_kb": 18904,
+      "store_bytes": 224711,
+      "files": 7,
+      "graphs": 4,
+      "nodes": 808,
+      "edges": 804,
+      "points": 404
+    },
+    {
+      "set": "Cube_quad_1000",
+      "wall_s": 1.02,
+      "peak_rss_kb": 21944,
+      "store_bytes": 1137434,
+      "files": 7,
+      "graphs": 4,
+      "nodes": 8008,
+      "edges": 8004,
+      "points": 4004
+    },
+    {
+      "set": "Cube_quad_10000",
+      "wall_s": 1.38,
+      "peak_rss_kb": 60460,
+      "store_bytes": 10280938,
+      "files": 7,
+      "graphs": 4,
+      "nodes": 80008,
+      "edges": 80004,
+      "points": 40004
+    },
+    {
+      "set": "Cube_quad_100000",
+      "wall_s": 8.65,
+      "peak_rss_kb": 370540,
+      "store_bytes": 102244457,
+      "files": 6,
+      "graphs": 4,
+      "nodes": 800008,
+      "edges": 800004,
+      "points": 400004
+    }
+  ]
+}

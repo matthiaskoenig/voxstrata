@@ -93,6 +93,9 @@ nav = [
       { "The 3D renderer benchmark" = "results/2026-12-viewer-3d-benchmark.md" },
       { "The 3D viewer and the browser slab" = "results/2026-12-lobule-3d-viewer.md" },
     ] },
+    { "Importer" = [
+      { "The Cube_quad vessel sets imported" = "results/2026-12-importer/import-cube-quad.md" },
+    ] },
     { "Performance" = [
       { "The browser on all cores" = "results/2026-11-browser-multicore.md" },
       { "The optimizations of the browser build" = "results/2026-12-17-wasm-optimizations.md" },

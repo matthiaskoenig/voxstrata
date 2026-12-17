@@ -616,6 +616,47 @@ target/debug/voxstrata run testdata/studies/cells_toy/spt.study.json --out out
 operator) or `engine` (one sbmlsim-core engine instance per cell, for every model sbmlsim-core
 handles).
 
+## Importing geometry
+
+`voxstrata import` reads the sources of a `model/1` and writes them as a geometry store, a Zarr
+v3 directory of the format [`geometry/1`](contracts.md#geometry1): the vessel graphs and point
+sets in um, in the frame of the model, with the files read and their SHA-256. The engines read
+the store from the next release on; `voxstrata run` does not use it yet. Only `vessels` sources
+are imported, a source of another kind is refused by name.
+
+```text
+voxstrata import <MODEL> [--out <DIR>] [--check]
+```
+
+`--out` is the store to write, which must not exist or be empty (default `<stem>.geometry.zarr`
+beside the model, the stem being the file name without `.model.json`). `--check` imports in memory
+and writes nothing. The same inputs and the same build give the same store, byte for byte. The
+files of a vessel set are checked against its `build_info.toml` before they are read.
+
+```bash
+target/debug/voxstrata import testdata/models/cube_quad_10.model.json --out cube_quad_10.zarr
+```
+
+```text
+source trees: vessels
+  files: 8
+  length unit: mm
+  columns: scaled
+  graph trees.A: 22 nodes, 21 edges
+  graph trees.B: 22 nodes, 21 edges
+  graph trees.P: 22 nodes, 21 edges
+  graph trees.V: 22 nodes, 21 edges
+  points trees.terminals: 44 points
+  parameters: 64 values
+  time: 0.00 s
+bounds um: [-9787.169102922158, -9787.169102922158, 9242.165354692304] to [124258.59335825533, 124258.59335825533, 114330.87716030548]
+wrote cube_quad_10.zarr
+time 0.96 s
+```
+
+The import of the five `Cube_quad` sets, up to 800,008 nodes, is measured in
+[the results](results/2026-12-importer/import-cube-quad.md).
+
 ## Meshes
 
 `voxstrata mesh` writes the mesh of a `scene/1` and its quality, without a run: the mesh a run

@@ -272,7 +272,8 @@ generated sources in memory without files.
   the lumen radius, the volumes and the conductances of the trees default to the scaled set where
   a file carries it; a source may choose `"columns": "generator"` to take the unscaled set. The
   choice is per source and applies to the radius, the volumes and the conductances together, never
-  mixed. Sets without scaled columns (`Rectangle_quad_10`) read as today.
+  mixed. The migrated examples keep today's results because PR 2's converter writes
+  `"columns": "generator"` for every migrated vessel set, while new models default to the scaled set.
 
 ### `model/1`
 

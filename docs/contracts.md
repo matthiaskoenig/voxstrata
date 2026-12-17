@@ -811,6 +811,186 @@ field of the blood phase. `voxel.ct` takes agents of the blood phase alone.
 The linked fields and the maps named by `parameters` must exist (checked with the study); the
 `outputs` are checked against the compiled model at the start of the run.
 
+## model/1
+
+What a simulation is made of before any discretization: the sources of geometry, the domain, the
+tissues and the selections over them, the modules, the boundaries and the parameters
+(`schemas/model-1.schema.json`). The engines read it from the next release (PR 2) on, and
+`scene/1` and `study/1` stay until then; `voxstrata import` already reads the sources and the
+transforms of a model (see [geometry/1](#geometry1)).
+
+```json
+{
+  "version": "model/1",
+  "id": "cube_quad_10",
+  "dimension": 3,
+  "sources": [
+    {
+      "id": "trees",
+      "kind": "vessels",
+      "path": "../vessels/Cube_quad_10",
+      "units": {"length": "mm"},
+      "transform": {"scale": 1.0, "translate_um": [0, 0, 0]}
+    }
+  ],
+  "domain": {"bounds_um": [[0, 0, 0], [114471.4243, 114471.4243, 114471.4243]]},
+  "tissues": [
+    {"id": "lumen", "rule": {"lumen": {"source": "trees", "radius_cutoff_um": 50}}},
+    {"id": "tissue", "rule": "rest"}
+  ],
+  "selections": [
+    {"id": "inlet", "rule": {"roots": {"source": "trees", "trees": ["A"]}}}
+  ]
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `version` | exactly `model/1` |
+| `id` | an ASCII letter, then ASCII letters, digits and `_` |
+| `dimension` | 2 or 3 |
+| `sources` | the sources of geometry, at least one, with unique ids |
+| `domain` | what the tissue fills: `{"bounds_um": [lower, upper]}` or a rule, which cannot refer to a tissue or a selection |
+| `tissues` | the regions that partition the domain, at least one |
+| `selections` | regions that may overlap: boundaries, roots, terminals, what a study observes (optional) |
+| `modules` | module files applied to tissues, `{"use": path, "tissues": [...], "parameters": {...}}` (optional) |
+| `boundaries` | conditions on a tissue or a selection: `on` and one of `dirichlet` or `flux` (with a `field`), `pressure`, `inflow` (optional) |
+| `parameters` | named values with units, `{"value": 1.0, "unit": "mM"}`, which modules and boundaries name; a study overrides them (optional) |
+
+Paths are relative to the model file. The ids of the tissues and the selections are one
+namespace, and the keys of the model are checked: an unknown key is refused.
+
+### Units and frame
+
+The frame of a model is micrometres. Every source states the length unit of its files in
+`units.length`: `m`, `mm`, `um` or `nm`, or `px` with `um_per_px` for a raster. A source read
+from files must state it, and a unit the importer's table does not hold is refused by name. The
+importer converts to um first, then applies the `transform` of the source: `scale` (> 0), then
+`rotate_deg`, then `translate_um` (rotation in 3D `[rx, ry, rz]` about the fixed x, y, z axes, in
+2D one angle), or a `matrix`, a row-major affine matrix of 4 x 4 (3D) or 3 x 3 (2D). The other
+quantities of a source are converted to one reference unit per dimension: um, s, Pa, um^3,
+um^3/s, mM, Pa*s, um^2/s, um^2 and um^3/(s*Pa).
+
+### Regions and rules
+
+A region is `{"id": ..., "rule": ...}`. The tissues are ordered and exclusive: a point of the
+domain belongs to the first tissue whose rule holds, and the last tissue may have the rule
+`"rest"`, which takes what is left (`rest` is refused anywhere else). A selection may overlap
+the tissues and the other selections. A rule is a string (`"rest"`) or an object with the rule's
+name as its one key and its keys as the value:
+
+| Rule | Keys | What it selects |
+| --- | --- | --- |
+| `label` | a string `<source>.<tag>` | the tagged part of a mesh, polygon or similar source |
+| `inside` | a source id | the inside of a surface, mesh, polygons, shape or lobules source |
+| `box` | `min_um`, `max_um` | an axis-aligned box |
+| `lumen` | `source`, `trees`, `radius_cutoff_um` | the lumen of a vessels source, of the trees given (all by default), of vessels from the cutoff radius on |
+| `near` | `source`, `trees`, `within_um` | the points within `within_um` of the vessels |
+| `roots` | `source`, `trees` | the roots of the trees |
+| `terminals` | `source`, `trees`, `bead_um` | the terminals of the trees, as beads of the radius `bead_um` if given |
+| `data` | `path`, `above`, `below` | where the data `<source>.<name>` is above or below a value, or between them |
+| `all`, `any` | a list of rules | the intersection, the union |
+| `minus` | a list of two rules | the first without the second |
+| `not` | a rule | the complement |
+| `region` | the id of a tissue or selection | that region |
+
+A model is refused, naming the id or the place, for a duplicate id, a rule that names a source
+which does not exist or of the wrong kind (`lumen` needs a vessels source), a `label` that is not
+`<source>.<tag>`, a `data` rule without `above` or `below`, regions that refer to each other in a
+cycle, a module on a selection, a boundary on something that is neither a tissue nor a selection
+and a value or unit that is empty or not finite.
+
+### The vessels source
+
+```json
+{"id": "trees", "kind": "vessels", "path": "../vessels/Cube_quad_10",
+ "units": {"length": "mm"}, "columns": "scaled"}
+```
+
+`path` is the directory of a vessel set of the Julia tree generator: either `graphs/{A,P,V,B,T}.arrow`
+with `build_info.toml` beside them (the other files of the set are hashed into the record), or
+the same files flat in the directory. A tree file may be absent. The importer checks the files
+against the size and the SHA-256 of `build_info.toml` before it reads one, and refuses a file
+that differs, naming both hashes.
+
+The `columns` key picks the column set of the lumen radius, the volumes and the conductances, all
+three together, never mixed. `"scaled"` (the default) takes the columns scaled to the hull and the
+liver parameters (`radius_scaled_mm`, `volumes_scaled_L`, `conductances_scaled_L_per_mmHg_min`)
+where a file carries them, the generator's otherwise. `"generator"` takes the unscaled columns
+(`radius_mm`, `volumes_L`, `conductances_L_per_mmHg_min`). Both sets are stored as data, and the
+record of the source states which one the radius of the graph is from.
+
+Every column of numbers of a tree file becomes data of the graph, converted to the reference unit
+of its dimension and named by its base name. The unit is the suffix of the column name (`_mm`,
+`_L`, `_mmHg`, `_L_per_min`, `_L_per_mmHg_min`). A column named `nodes_<name>` is data of the
+nodes and any other of the edges, so `nodes_pressures_mmHg` is the node data `pressures` in Pa
+and `flows_scaled_L_per_min` the edge data `flows_scaled` in um^3/s. A column without a suffix
+is refused, except `ODE_groups` (dimensionless) and the older names `volumes` (litres) and
+`flows` (litres per minute), which sets generated before 2026 use and which are accepted as
+`volumes_L` and `flows_L_per_min`. The columns the graph itself is made of (ids, node lists,
+coordinates, predecessors and successors) are not data. The terminals of `T.arrow` become a point
+set with their pressure and flow data, and the `liver_parameters` and the per-tree scaling of
+`build_info.toml` become the parameters of the source.
+
+## geometry/1
+
+The geometry store `voxstrata import` writes from the sources of a `model/1`: a Zarr v3
+directory of the vessel graphs and the point sets in um, in the frame of the model
+(`schemas/geometry-1.schema.json`). The engines read it from PR 2 on, and `scene/1` and
+`study/1` stay until then.
+
+The root group has the attribute `voxstrata`:
+
+```json
+{
+  "format": "geometry/1",
+  "dimension": 3,
+  "frame": {"length": "um"},
+  "bounds_um": [[-9787.17, -9787.17, 9242.17], [124258.59, 124258.59, 114330.88]],
+  "sources": [
+    {
+      "id": "trees",
+      "kind": "vessels",
+      "files": [{"path": "/data/vessels/Cube_quad_10/graphs/A.arrow", "bytes": 24002, "sha256": "36e5..."}],
+      "length_unit": "mm",
+      "columns": "scaled"
+    }
+  ],
+  "params": {"trees": {"source": "trees", "values": {"liver_volume_L": {"value": 1.5e15, "unit": "um^3"}}}},
+  "provenance": {"voxstrata": "0.2.0-rc.2", "commit": "e960c751"}
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `format` | exactly `geometry/1`; a store of another format is refused naming both |
+| `dimension` | 2 or 3 |
+| `frame.length` | `um`, the only unit of the positions |
+| `bounds_um` | lower and upper corner of everything in the store |
+| `sources` | per source of the model: `id`, `kind`, the `files` read (`path`, `bytes`, `sha256`), `length_unit` (the unit the files were given in), `transform` (the 4 x 4 matrix, absent for none) and `columns` (vessels only) |
+| `params` | per source the parameters it carries, each `{value, unit}` in the reference unit |
+| `provenance` | the voxstrata version and git commit of the build that wrote the store |
+
+The arrays:
+
+| Path | Content |
+| --- | --- |
+| `graphs/<source>.<tree>/nodes/position` | f64, `[N, 3]`, um |
+| `graphs/<source>.<tree>/edges/nodes` | u32, `[E, 2]`, the two nodes of each edge |
+| `graphs/<source>.<tree>/edges/radius_um` | f64, `[E]`, the lumen radius |
+| `graphs/<source>.<tree>/nodes/<name>`, `.../edges/<name>` | f64, `[N]` or `[E]`, the data of the nodes and of the edges |
+| `points/<source>.terminals/position` and `.../<name>` | f64, `[P, 3]` and `[P]` |
+
+The attributes of a graph group hold `source`, `tree` (A, P, V or B), `inflow` and the `root`
+node, those of a point group `source` and `labels`. Every array has the attribute `units`: `um`
+for positions and radii, the reference unit of its dimension for data.
+
+The store is deterministic: arrays are chunked in 65536 rows, sharded in 4096-row subchunks,
+compressed with zstd level 3 and a crc32c checksum, and the same inputs and the same build give
+the same bytes. The paths of the files in `sources` are canonical absolute paths, so a store
+records where it came from and the hashes say whether the files are still the ones it was made
+from. A store is refused if the directory exists and is not empty.
+
 ## roi/1
 
 The native command `voxstrata run-roi roi.json --exposure global/result.zarr --out response`
