@@ -36,7 +36,7 @@ use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use contracts::serve::{RunRecord, RunRequest, RunState, ServeMessage};
+use contracts::serve::{RunEngine, RunRecord, RunRequest, RunState, ServeMessage};
 
 use crate::events::refresh;
 use crate::{App, RESULT_STORE, STATE_DIR, ServeState, resolve_inside};
@@ -154,6 +154,9 @@ async fn start(State(app): State<Arc<App>>, body: Bytes) -> Response {
         Ok(request) => request,
         Err(message) => return error(StatusCode::BAD_REQUEST, message),
     };
+    if let Err(message) = check_options(&request) {
+        return error(StatusCode::BAD_REQUEST, message);
+    }
     let dir = &app.config.dir;
     // The checks and the claim of `out` are made under the lock, so that two requests cannot
     // both take the same directory.
@@ -162,6 +165,7 @@ async fn start(State(app): State<Arc<App>>, body: Bytes) -> Response {
         Ok(paths) => paths,
         Err(message) => return error(StatusCode::BAD_REQUEST, message),
     };
+    let args = option_args(&request);
     if runs.active.len() >= app.config.max_runs as usize {
         let _ = std::fs::remove_dir(&out);
         return error(
@@ -186,7 +190,7 @@ async fn start(State(app): State<Arc<App>>, body: Bytes) -> Response {
         exit: None,
         log_tail: Vec::new(),
     };
-    match spawn(&app, &id, &study, &out) {
+    match spawn(&app, &id, &study, &out, &args) {
         Ok(child) => {
             let pid = child.id().map_or(0, |pid| pid as i32);
             runs.active.insert(
@@ -276,8 +280,54 @@ fn check<'a>(
     }
 }
 
+/// The options of a request as the arguments of `voxstrata run`, made from its typed fields only.
+fn option_args(request: &RunRequest) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(engine) = request.engine {
+        args.push("--engine".to_owned());
+        args.push(
+            match engine {
+                RunEngine::Fem => "fem",
+                RunEngine::Voxel => "voxel",
+            }
+            .to_owned(),
+        );
+    }
+    if let Some(um) = request.voxel_um {
+        args.push("--voxel-um".to_owned());
+        args.push(um.to_string());
+    }
+    if let Some(threads) = request.threads {
+        args.push("--threads".to_owned());
+        args.push(threads.to_string());
+    }
+    args
+}
+
+/// Why the options of a request are refused, if they are.
+fn check_options(request: &RunRequest) -> Result<(), String> {
+    if let Some(um) = request.voxel_um {
+        if !(um.is_finite() && um > 0.0) {
+            return Err(format!("voxel_um {um}: must be a number above 0"));
+        }
+        if request.engine != Some(RunEngine::Voxel) {
+            return Err("voxel_um needs \"engine\": \"voxel\"".to_owned());
+        }
+    }
+    if request.threads == Some(0) {
+        return Err("threads 0: must be at least 1".to_owned());
+    }
+    Ok(())
+}
+
 /// Starts the process of a run, its output appended to its log.
-fn spawn(app: &App, id: &str, study: &Path, out: &Path) -> Result<tokio::process::Child, String> {
+fn spawn(
+    app: &App,
+    id: &str,
+    study: &Path,
+    out: &Path,
+    options: &[String],
+) -> Result<tokio::process::Child, String> {
     let folder = app.config.dir.join(STATE_DIR).join("runs").join(id);
     std::fs::create_dir_all(&folder)
         .map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
@@ -294,6 +344,7 @@ fn spawn(app: &App, id: &str, study: &Path, out: &Path) -> Result<tokio::process
         .arg(study)
         .arg("--out")
         .arg(out)
+        .args(options)
         .stdin(Stdio::null())
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(errors))
@@ -518,6 +569,56 @@ fn now_stamp() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn request(
+        engine: Option<RunEngine>,
+        voxel_um: Option<f64>,
+        threads: Option<u32>,
+    ) -> RunRequest {
+        RunRequest {
+            study: "s.json".into(),
+            out: "o".into(),
+            engine,
+            voxel_um,
+            threads,
+        }
+    }
+
+    #[test]
+    fn the_options_of_a_request_are_the_arguments_of_a_run() {
+        assert!(option_args(&request(None, None, None)).is_empty());
+        let all = request(Some(RunEngine::Voxel), Some(10.0), Some(4));
+        assert_eq!(
+            option_args(&all),
+            ["--engine", "voxel", "--voxel-um", "10", "--threads", "4"]
+        );
+        assert_eq!(
+            option_args(&request(Some(RunEngine::Fem), None, None)),
+            ["--engine", "fem"]
+        );
+        assert_eq!(
+            option_args(&request(Some(RunEngine::Voxel), Some(12.5), None))[3],
+            "12.5"
+        );
+    }
+
+    #[test]
+    fn bad_options_are_refused() {
+        let voxel = Some(RunEngine::Voxel);
+        assert!(check_options(&request(voxel, Some(10.0), Some(1))).is_ok());
+        assert!(check_options(&request(None, None, None)).is_ok());
+        for bad in [
+            request(voxel, Some(0.0), None),
+            request(voxel, Some(-5.0), None),
+            request(voxel, Some(f64::NAN), None),
+            request(voxel, Some(f64::INFINITY), None),
+            request(None, Some(10.0), None),
+            request(Some(RunEngine::Fem), Some(10.0), None),
+            request(None, None, Some(0)),
+        ] {
+            assert!(check_options(&bad).is_err(), "{bad:?}");
+        }
+    }
 
     #[test]
     fn the_calendar_date_of_a_time() {

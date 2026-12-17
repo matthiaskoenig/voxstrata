@@ -14,12 +14,12 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use common::c_cache;
-use contracts::serve::{RunRequest, RunState, ServeMessage, StoreEntry};
+use contracts::serve::{RunEngine, RunRequest, RunState, ServeMessage, StoreEntry};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 /// The most a run through the server may take.
-const LIMIT: Duration = Duration::from_secs(540);
+const LIMIT: Duration = Duration::from_secs(120);
 
 /// The server process, ended with the test.
 struct Server {
@@ -29,6 +29,9 @@ struct Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
+        // A run is a process group of its own and outlives the server: stop the ones going, so
+        // that a failed test leaves none behind.
+        stop_runs(&self.base);
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -71,6 +74,38 @@ impl Server {
             .unwrap_or_else(|| panic!("the first line is not `listening on <addr>`: {first:?}"));
         server.base = format!("http://{}", addr.trim());
         server
+    }
+}
+
+/// Stops every run of the server at `base` which has not ended, and waits until each has.
+fn stop_runs(base: &str) {
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .expect("a client");
+    let Ok(response) = client.get(format!("{base}/api/runs")).send() else {
+        return;
+    };
+    let Ok(ServeMessage::Runs { runs }) = response.json() else {
+        return;
+    };
+    let going = |state: RunState| matches!(state, RunState::Starting | RunState::Running);
+    for run in runs.iter().filter(|r| going(r.state)) {
+        let _ = client.delete(format!("{base}/api/runs/{}", run.id)).send();
+    }
+    let end = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < end {
+        let ended = client
+            .get(format!("{base}/api/runs"))
+            .send()
+            .and_then(|r| r.json::<ServeMessage>())
+            .is_ok_and(|m| {
+                matches!(m, ServeMessage::Runs { runs } if runs.iter().all(|r| !going(r.state)))
+            });
+        if ended {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -119,6 +154,7 @@ fn finals(root: &Path, format: &str, written: u32) -> BTreeMap<String, String> {
     walk(root, "", &mut files);
     files
         .into_iter()
+        // `recorded` is true: the stores of this binary's writers keep `written` in their root.
         .filter(|(key, _)| serve::is_final(format, key, written, true))
         .filter_map(|(key, path)| {
             // A file the run has just replaced or removed is not one of the final ones.
@@ -135,8 +171,9 @@ fn finals(root: &Path, format: &str, written: u32) -> BTreeMap<String, String> {
 }
 
 /// Starts the golden study `study` (and what it reads, in `inputs`, relative to `testdata`)
-/// through a server and follows it to its end.
-fn serves_a_real_run(name: &str, study: &str, inputs: &[&str]) {
+/// through a server, with the engine and voxel edge `voxel` where given, and follows it to its
+/// end.
+fn serves_a_real_run(name: &str, study: &str, inputs: &[&str], voxel: Option<f64>) {
     let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("serve")
@@ -156,6 +193,9 @@ fn serves_a_real_run(name: &str, study: &str, inputs: &[&str]) {
         .json(&ServeMessage::RunRequest(RunRequest {
             study: study_rel.clone(),
             out: out_rel.clone(),
+            engine: voxel.map(|_| RunEngine::Voxel),
+            voxel_um: voxel,
+            threads: None,
         }))
         .send()
         .expect("the run is posted");
@@ -256,6 +296,20 @@ fn serves_a_real_run(name: &str, study: &str, inputs: &[&str]) {
     let mut body = Vec::new();
     response.read_to_end(&mut body).unwrap();
     assert_eq!(body, file, "the root zarr.json through the server");
+    let mut response = client
+        .get(&url)
+        .header("Range", "bytes=1-")
+        .send()
+        .expect("the range read from an offset");
+    assert_eq!(response.status(), 206);
+    let range = response.headers()["content-range"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(range, format!("bytes 1-{}/{}", file.len() - 1, file.len()));
+    let mut tail = Vec::new();
+    response.read_to_end(&mut tail).unwrap();
+    assert_eq!(tail, file[1..], "the root zarr.json from byte 1");
     let meta: Value = serde_json::from_slice(&body).expect("JSON");
     assert!(meta.get("zarr_format").is_some());
 
@@ -293,16 +347,18 @@ fn serve_streams_a_real_run_of_the_finite_elements() {
         "fem_2d_lobule",
         "fem-2d-lobule.study.json",
         &["golden", "models", "studies/lobules"],
+        None,
     );
 }
 
-/// A study of the voxel engine (result/5): the golden voxel-vessels study, which runs on voxels
-/// as it is (the run control of the server passes no `--engine`, which voxel-lobule needs).
+/// The voxel engine (result/5): the golden voxel-lobule study, a study of the finite elements
+/// mapped onto voxels of 10 um, as the golden stores and the CLI tests run it.
 #[test]
 fn serve_streams_a_real_run_of_the_voxel_engine() {
     serves_a_real_run(
-        "voxel_vessels",
-        "voxel-vessels.study.json",
-        &["golden", "models", "studies/vessels/Rectangle_quad_10"],
+        "voxel_lobule",
+        "voxel-lobule.study.json",
+        &["golden", "models", "studies/lobules"],
+        Some(10.0),
     );
 }

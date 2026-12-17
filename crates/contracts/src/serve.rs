@@ -80,6 +80,27 @@ pub struct RunRequest {
     pub study: String,
     /// The output directory, relative to the served directory.
     pub out: String,
+    /// The engine (`--engine`); the study's own where absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<RunEngine>,
+    /// The voxel edge in um (`--voxel-um`), more than 0, with the engine `voxel` only: it maps a
+    /// study of the finite elements onto voxels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voxel_um: Option<f64>,
+    /// The threads of the run (`--threads`), at least 1; the server's environment where absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
+    pub threads: Option<u32>,
+}
+
+/// The engine of a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RunEngine {
+    /// The finite elements.
+    Fem,
+    /// The voxel engine.
+    Voxel,
 }
 
 /// A run started through the server.

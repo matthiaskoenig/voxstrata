@@ -1,5 +1,20 @@
 {
   "$defs": {
+    "RunEngine": {
+      "description": "The engine of a run.",
+      "oneOf": [
+        {
+          "const": "fem",
+          "description": "The finite elements.",
+          "type": "string"
+        },
+        {
+          "const": "voxel",
+          "description": "The voxel engine.",
+          "type": "string"
+        }
+      ]
+    },
     "RunRecord": {
       "description": "A run started through the server.",
       "properties": {
@@ -72,6 +87,17 @@
     "RunRequest": {
       "description": "The request to start a run.",
       "properties": {
+        "engine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunEngine"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The engine (`--engine`); the study's own where absent."
+        },
         "out": {
           "description": "The output directory, relative to the served directory.",
           "type": "string"
@@ -79,6 +105,23 @@
         "study": {
           "description": "The study file, relative to the served directory.",
           "type": "string"
+        },
+        "threads": {
+          "description": "The threads of the run (`--threads`), at least 1; the server's environment where absent.",
+          "format": "uint32",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "voxel_um": {
+          "description": "The voxel edge in um (`--voxel-um`), more than 0, with the engine `voxel` only: it maps a\nstudy of the finite elements onto voxels.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
         }
       },
       "required": [

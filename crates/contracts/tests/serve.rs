@@ -52,6 +52,16 @@ fn messages() -> Vec<ServeMessage> {
         ServeMessage::RunRequest(RunRequest {
             study: "study.json".into(),
             out: "runs/a".into(),
+            engine: Some(contracts::serve::RunEngine::Voxel),
+            voxel_um: Some(10.0),
+            threads: Some(2),
+        }),
+        ServeMessage::RunRequest(RunRequest {
+            study: "study.json".into(),
+            out: "runs/b".into(),
+            engine: None,
+            voxel_um: None,
+            threads: None,
         }),
         ServeMessage::Error {
             message: "no such run".into(),
@@ -96,6 +106,7 @@ fn messages_carry_their_type() {
             "store",
             "run",
             "runs",
+            "run_request",
             "run_request",
             "error"
         ]
