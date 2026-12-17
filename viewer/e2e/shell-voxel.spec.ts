@@ -3098,25 +3098,29 @@ test('the_tubes_are_coloured_by_tree_or_drawn_as_lines_or_not_at_all', async ({ 
   // lines in the Lines bar, then no tree at all; kept in the URL
   const style = page.getByLabel('Vessel style', { exact: true })
   await expect(style).toHaveValue('tubes')
+  // (a change of the style shows in the next frame the volume view draws, which on CI's software
+  // GPU took more than the default 5 s of expect.poll once: 30 s, as for the first vessels drawn
+  // in the tests above)
+  const slow = { timeout: 30_000 }
   await style.selectOption('lines')
   await expect
     .poll(async () => {
       const s = await engineStats(page)
       return [s?.tubes, s?.vessels]
-    })
+    }, slow)
     .toEqual([0, 6])
   await expect(page).toHaveURL(/[?&]vstyle=lines(&|$)/)
   // a panel which draws no vessels at all: its colour is then nothing to choose
   await style.selectOption('off')
-  await expect.poll(async () => (await engineStats(page))?.vessels).toBe(0)
+  await expect.poll(async () => (await engineStats(page))?.vessels, slow).toBe(0)
   await expect(page).toHaveURL(/[?&]vstyle=off(&|$)/)
   await expect(page.getByLabel('Vessel colour', { exact: true })).toBeDisabled()
   await style.selectOption('lines')
-  await expect.poll(async () => (await engineStats(page))?.vessels).toBe(6)
+  await expect.poll(async () => (await engineStats(page))?.vessels, slow).toBe(6)
   for (const tree of ['A', 'P', 'V', 'B']) {
     await page.locator(`.control-vessels [data-tree="${tree}"] input`).uncheck()
   }
-  await expect.poll(async () => (await engineStats(page))?.vessels).toBe(0)
+  await expect.poll(async () => (await engineStats(page))?.vessels, slow).toBe(0)
   await expect(page).toHaveURL(/[?&]trees=none(&|$)/)
   // the URL alone shows the same again
   await page.reload()
