@@ -133,6 +133,11 @@ Where the time goes, and the changes that made the runs faster.
   build on 1, 7 and 19 lobules in Node and the demo in Chromium: the cells about 3 times faster
   with 4 kernel workers, bitwise as one thread; the run 1.25 to 1.4 times, near the bound of the
   serial transport.
+- **[The optimizations of the browser build](2026-12-17-wasm-optimizations.md)**: the five
+  optimizations of issue #6 checked against the build (compiler options, SIMD of the C libraries,
+  the kernel pool, one crossing per output) and the two open ones measured on 7 lobules: SIMD for
+  the Rust code and a `wasm-opt` pass change the run time by nothing beyond the noise, so neither
+  is adopted; a parallel transport is the gain left.
 - **[The transport and the cells in parallel](2026-11-parallel.md)**: where the fifth of the
   transport in `KSPSetUp` comes from: one Chebyshev eigenvalue estimate per Newton iteration, as
   `PCMG` gives the finest smoother the Newton Jacobian, not the rebuilds of the multigrid (0.4 to

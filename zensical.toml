@@ -95,6 +95,7 @@ nav = [
     ] },
     { "Performance" = [
       { "The browser on all cores" = "results/2026-11-browser-multicore.md" },
+      { "The optimizations of the browser build" = "results/2026-12-17-wasm-optimizations.md" },
       { "The transport and the cells in parallel" = "results/2026-11-parallel.md" },
       { "The cost of the gadoxetate run" = "results/2026-12-vessels-ged-runtime.md" },
       { "Native CPU and GPU performance" = "results/2026-12-performance.md" },
