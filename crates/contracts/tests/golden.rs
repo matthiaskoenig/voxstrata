@@ -24,6 +24,7 @@ const RESULT_5: &str = include_str!("../../../schemas/result-5.schema.json");
 const IMAGE_INFO: &str = include_str!("../../../schemas/image-info.schema.json");
 const SUMMARY: &str = include_str!("../../../schemas/summary.schema.json");
 const VOXEL_SUMMARY: &str = include_str!("../../../schemas/voxel-summary-3.schema.json");
+const GEOMETRY_1: &str = include_str!("../../../schemas/geometry-1.schema.json");
 
 /// The root key of a store written before the rename to voxstrata.
 const OLD_KEY: &str = "slidesim"; // voxstrata-rename: keep
@@ -59,9 +60,17 @@ fn check(schema: &str, what: &str, instance: &Value, errors: &mut Vec<String>) {
     }
 }
 
-/// The format of the store `<dir>/result.zarr`: `version` of its root attributes (`result/4`) or
+/// The format of the geometry store `dir` (`format` under the key `voxstrata` of its root
+/// attributes), else of the store `<dir>/result.zarr`: `version` of its root attributes (`result/4`) or
 /// `contract` under their key `voxstrata` (`result/5`).
 fn store_format(dir: &Path) -> Result<String, String> {
+    if dir.ends_with(GEOMETRY_CASE) {
+        let root = attributes(dir)?;
+        return root["voxstrata"]["format"]
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| format!("{}: no format in its root attributes", dir.display()));
+    }
     let root = attributes(&dir.join("result.zarr"))?;
     let format = match root.get("voxstrata") {
         Some(meta) => meta.get("contract"),
@@ -143,6 +152,9 @@ fn case_names() -> Vec<String> {
     names.collect()
 }
 
+/// The case of `cases.json` of kind `import`: a `geometry/1` store, not a run directory.
+const GEOMETRY_CASE: &str = "geometry-cube-quad";
+
 /// A copy of the directory `from` at `to`, recursively.
 fn copy_dir(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
@@ -166,7 +178,7 @@ fn golden_stores_match_the_schemas() {
     let names = case_names();
     assert_eq!(
         names.len(),
-        5,
+        6,
         "the golden cases of testdata/golden/cases.json"
     );
     let manifest = read_json(&golden.join("manifest.json")).unwrap_or_else(|e| panic!("{e}"));
@@ -182,7 +194,9 @@ fn golden_stores_match_the_schemas() {
     let mut failures = Vec::new();
     for name in &names {
         let dir = golden.join(name);
-        if let Err(errors) = validate_case(&dir) {
+        if name != GEOMETRY_CASE
+            && let Err(errors) = validate_case(&dir)
+        {
             failures.extend(errors.into_iter().map(|e| format!("{name}: {e}")));
         }
         match store_format(&dir) {
@@ -242,4 +256,26 @@ fn a_store_with_the_old_key_fails_the_check() {
         );
     }
     fs::remove_dir_all(&scratch).unwrap();
+}
+
+/// The golden geometry store (the store itself, no `result.zarr`) has the attribute `voxstrata`
+/// of its root group valid against `geometry/1`, and 4 graphs and 1 point set.
+#[test]
+fn geometry_golden_matches_schema() {
+    let Some(golden) = golden_dir() else { return };
+    let store = golden.join(GEOMETRY_CASE);
+    let root = attributes(&store).unwrap_or_else(|e| panic!("{e}"));
+    let attrs = root.get("voxstrata").expect("the root attribute voxstrata");
+    let mut errors = Vec::new();
+    check(GEOMETRY_1, "geometry store voxstrata", attrs, &mut errors);
+    assert!(errors.is_empty(), "off geometry/1:\n{}", errors.join("\n"));
+    assert_eq!(attrs["format"], "geometry/1");
+    let count = |group: &str| {
+        fs::read_dir(store.join(group))
+            .unwrap()
+            .filter(|e| e.as_ref().unwrap().file_type().unwrap().is_dir())
+            .count()
+    };
+    assert_eq!(count("graphs"), 4, "graphs");
+    assert_eq!(count("points"), 1, "point sets");
 }

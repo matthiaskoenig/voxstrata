@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # The golden stores of @voxstrata/contract: every case of testdata/golden/cases.json run by the
-# given voxstrata into <out dir>/<case>/ (`voxstrata run <study> --out <out dir>/<case> <args>`),
-# and <out dir>/manifest.json naming what they are. The viewer's readers test against them, and
+# given voxstrata into <out dir>/<case>/ (`voxstrata run <study> --out <out dir>/<case> <args>`;
+# a case of kind `import` runs `voxstrata import <model> --out <out dir>/<case> <args>`, which
+# writes a geometry/1 store, the store itself being <out dir>/<case>), and <out dir>/manifest.json
+# naming what they are. The viewer's readers test against them, and
 # crates/contracts/tests/golden.rs checks them against the schemas (VOXSTRATA_GOLDEN_DIR).
 #
 # Usage: scripts/contract/golden.sh <voxstrata binary> <out dir>
@@ -11,12 +13,14 @@
 # fails on a run that fails, a case over 300 s (the run is ended at the limit) or over 4 MB
 # (`du -sb` of its directory, 4,000,000 bytes), and a store whose format (`version` of the root
 # attributes of result.zarr, or `contract` under their key `voxstrata`) is not the formats of its
-# case. Each case's directory is replaced; <out dir> may hold nothing but the cases and the
+# case (of a case of kind `import` the `format` under the key `voxstrata` of the root attributes
+# of its store). Each case's directory is replaced; <out dir> may hold nothing but the cases and the
 # manifest, since the package packs it whole.
 #
 # manifest.json: {"voxstrata": <the workspace's version>, "commit": <12 hex digits>,
 # "sbmlsim_core": <version>, "formats": [<every store's format, sorted, once>], "cases": [{"name",
-# "study", "formats", "files": {<path relative to the case>: <sha256>}}]}. The commit and the
+# "study" (a case of kind `import` has "model" instead), "formats", "files": {<path relative to
+# the case>: <sha256>}}]}. The commit and the
 # sbmlsim-core version are those of the run record of the first case (the group `run` of its
 # store), whose voxstrata version must be the workspace's ([workspace.package] of Cargo.toml).
 # A binary built outside a git checkout records the commit `unknown`, which the manifest then holds;
@@ -66,17 +70,22 @@ for name in "${NAMES[@]}"; do
   mapfile -d '' -t spec < <(python3 -c '
 import json, sys
 case = next(c for c in json.load(open(sys.argv[1])) if c["name"] == sys.argv[2])
-sys.stdout.write("\0".join([case["study"], *case["args"]]) + "\0")
+kind = case.get("kind", "run")
+source = case["model"] if kind == "import" else case["study"]
+sys.stdout.write("\0".join([kind, source, *case["args"]]) + "\0")
 ' "$GOLDEN/cases.json" "$name")
-  study="${spec[0]}"
-  args=("${spec[@]:1}")
+  kind="${spec[0]}"
+  study="${spec[1]}"
+  args=("${spec[@]:2}")
   dir="$OUT/$name"
   rm -rf "$dir"
   mkdir -p "$dir"
   log="$LOGS/$name.log"
   start="$(date +%s%N)"
   status=0
-  HWLOC_COMPONENTS=-gl run_sim "${LIMIT_S}s" "$BIN" run "$GOLDEN/$study" --out "$dir" \
+  [[ "$kind" == run || "$kind" == import ]] ||
+    { echo "$name: the kind $kind is neither run nor import" >&2; exit 2; }
+  HWLOC_COMPONENTS=-gl run_sim "${LIMIT_S}s" "$BIN" "$kind" "$GOLDEN/$study" --out "$dir" \
     "${args[@]}" > "$log" 2>&1 || status=$?
   ms=$((($(date +%s%N) - start) / 1000000))
   if [[ $status -eq 124 ]]; then
@@ -118,6 +127,8 @@ def fail(message: str) -> None:
 
 
 def store_format(case_dir: Path) -> str:
+    if not (case_dir / "result.zarr").exists():
+        return attributes(case_dir)["voxstrata"]["format"]
     root_attributes = attributes(case_dir / "result.zarr")
     if "voxstrata" in root_attributes:
         return root_attributes["voxstrata"]["contract"]
@@ -153,7 +164,7 @@ for case in cases:
     files = sorted(p for p in case_dir.rglob("*") if p.is_file())
     entries.append({
         "name": case["name"],
-        "study": case["study"],
+        **({"model": case["model"]} if "model" in case else {"study": case["study"]}),
         "formats": formats,
         "files": {p.relative_to(case_dir).as_posix(): sha256(p) for p in files},
     })
