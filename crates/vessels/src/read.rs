@@ -7,27 +7,15 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use arrow::array::{
-    Array, ArrayRef, BooleanArray, FixedSizeListArray, Float64Array, Int64Array, RecordBatch,
-    StringArray,
+use arrow::array::RecordBatch;
+use geometry::arrow::{
+    ArrowReadError, column, first_bool, floats, ints, pairs, points, read_batches, require, strings,
 };
-use arrow::ipc::reader::FileReader;
+pub use geometry::units::{PA_PER_MMHG, UM3_PER_S_PER_L_PER_MIN};
 
 /// One litre in cubic millimetres. The vessel files give segment volumes in litres and
 /// coordinates in millimetres, so a volume becomes a length cubed by multiplying with this.
 pub const VOLUME_UNIT_MM3: f64 = 1e6;
-
-/// One millimetre of mercury in pascals. The tree files state node pressures in mmHg.
-pub const PA_PER_MMHG: f64 = 133.322_387_415;
-
-/// One litre per minute in cubic micrometres per second. `T.arrow` states terminal flows in
-/// litres per minute.
-pub const UM3_PER_S_PER_L_PER_MIN: f64 = 1e15 / 60.0;
-
-/// How near zero a coordinate has to be, in mm, to be read as exactly zero. The generator writes
-/// values such as `-1.49e-07` for a coordinate meant to sit on the box face at zero, and a
-/// terminal must not fall outside the domain over a rounding error.
-const SNAP_MM: f64 = 1e-6;
 
 /// Which of the four trees a segment or a terminal belongs to.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -188,6 +176,18 @@ pub enum VesselError {
     },
 }
 
+impl From<ArrowReadError> for VesselError {
+    fn from(error: ArrowReadError) -> VesselError {
+        match error {
+            ArrowReadError::Io { path, source } => VesselError::Io { path, source },
+            ArrowReadError::Arrow { path, message } => VesselError::Arrow { path, message },
+            ArrowReadError::MissingColumn { path, column }
+            | ArrowReadError::WrongType { path, column } => VesselError::Column { path, column },
+            ArrowReadError::Empty { path } => VesselError::Empty { path },
+        }
+    }
+}
+
 impl VesselTrees {
     /// Reads `<dir>/graphs/{A,P,V}.arrow`, `<dir>/graphs/B.arrow` where the set has it, and
     /// `<dir>/graphs/T.arrow`. A set without `B.arrow` is one of the blood alone: it has no tree
@@ -222,25 +222,6 @@ impl VesselTrees {
             node_pressures_pa,
         })
     }
-}
-
-/// Every record batch of one Arrow IPC file.
-fn read_batches(path: &Path) -> Result<Vec<RecordBatch>, VesselError> {
-    let file = std::fs::File::open(path).map_err(|source| VesselError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    let reader = FileReader::try_new(file, None).map_err(|error| arrow_error(path, error))?;
-    let mut batches = Vec::new();
-    for batch in reader {
-        batches.push(batch.map_err(|error| arrow_error(path, error))?);
-    }
-    if batches.iter().all(|batch| batch.num_rows() == 0) {
-        return Err(VesselError::Empty {
-            path: path.to_path_buf(),
-        });
-    }
-    Ok(batches)
 }
 
 /// What [`read_tree`] reads from one tree file: the tree, the pressure in Pa of each node by
@@ -503,160 +484,6 @@ fn read_flows(
         }
     }
     Ok(flows)
-}
-
-/// The arrays of one column across every batch, or `None` when the column is not there.
-fn column<'a>(batches: &'a [RecordBatch], name: &str) -> Option<Vec<&'a ArrayRef>> {
-    batches
-        .iter()
-        .map(|batch| batch.column_by_name(name))
-        .collect()
-}
-
-/// The arrays of one column the reader cannot do without.
-fn require<'a>(
-    batches: &'a [RecordBatch],
-    name: &str,
-    path: &Path,
-) -> Result<Vec<&'a ArrayRef>, VesselError> {
-    column(batches, name).ok_or_else(|| VesselError::Column {
-        path: path.to_path_buf(),
-        column: name.to_string(),
-    })
-}
-
-/// Every valid entry of a `double` column.
-fn floats(arrays: &[&ArrayRef], name: &str, path: &Path) -> Result<Vec<f64>, VesselError> {
-    let mut out = Vec::new();
-    for array in arrays {
-        let array = downcast::<Float64Array>(array, name, path)?;
-        out.extend(
-            (0..array.len())
-                .filter(|&i| array.is_valid(i))
-                .map(|i| array.value(i)),
-        );
-    }
-    Ok(out)
-}
-
-/// Every valid entry of an `int64` column.
-fn ints(arrays: &[&ArrayRef], name: &str, path: &Path) -> Result<Vec<i64>, VesselError> {
-    let mut out = Vec::new();
-    for array in arrays {
-        let array = downcast::<Int64Array>(array, name, path)?;
-        out.extend(
-            (0..array.len())
-                .filter(|&i| array.is_valid(i))
-                .map(|i| array.value(i)),
-        );
-    }
-    Ok(out)
-}
-
-/// Every valid entry of a `string` column.
-fn strings(arrays: &[&ArrayRef], name: &str, path: &Path) -> Result<Vec<String>, VesselError> {
-    let mut out = Vec::new();
-    for array in arrays {
-        let array = downcast::<StringArray>(array, name, path)?;
-        out.extend(
-            (0..array.len())
-                .filter(|&i| array.is_valid(i))
-                .map(|i| array.value(i).to_string()),
-        );
-    }
-    Ok(out)
-}
-
-/// The first valid entry of a `bool` column, such as `is_inflow`, which has exactly one.
-fn first_bool(arrays: &[&ArrayRef], name: &str, path: &Path) -> Result<bool, VesselError> {
-    for array in arrays {
-        let array = downcast::<BooleanArray>(array, name, path)?;
-        if let Some(i) = (0..array.len()).find(|&i| array.is_valid(i)) {
-            return Ok(array.value(i));
-        }
-    }
-    Err(VesselError::Arrow {
-        path: path.to_path_buf(),
-        message: format!("{name} has no value"),
-    })
-}
-
-/// Every valid entry of a `fixed_size_list<double>[3]` column, snapped onto zero near zero.
-fn points(arrays: &[&ArrayRef], name: &str, path: &Path) -> Result<Vec<[f64; 3]>, VesselError> {
-    let mut out = Vec::new();
-    for array in arrays {
-        let list = fixed_size_list(array, 3, name, path)?;
-        for i in 0..list.len() {
-            if !list.is_valid(i) {
-                continue;
-            }
-            let row = list.value(i);
-            let row = downcast::<Float64Array>(&row, name, path)?;
-            out.push([snap(row.value(0)), snap(row.value(1)), snap(row.value(2))]);
-        }
-    }
-    Ok(out)
-}
-
-/// Every valid entry of a `fixed_size_list<int64>[2]` column.
-fn pairs(arrays: &[&ArrayRef], name: &str, path: &Path) -> Result<Vec<[i64; 2]>, VesselError> {
-    let mut out = Vec::new();
-    for array in arrays {
-        let list = fixed_size_list(array, 2, name, path)?;
-        for i in 0..list.len() {
-            if !list.is_valid(i) {
-                continue;
-            }
-            let row = list.value(i);
-            let row = downcast::<Int64Array>(&row, name, path)?;
-            out.push([row.value(0), row.value(1)]);
-        }
-    }
-    Ok(out)
-}
-
-/// A column as a fixed size list of the expected width.
-fn fixed_size_list<'a>(
-    array: &'a ArrayRef,
-    width: i32,
-    name: &str,
-    path: &Path,
-) -> Result<&'a FixedSizeListArray, VesselError> {
-    let list = downcast::<FixedSizeListArray>(array, name, path)?;
-    if list.value_length() != width {
-        return Err(VesselError::Column {
-            path: path.to_path_buf(),
-            column: name.to_string(),
-        });
-    }
-    Ok(list)
-}
-
-/// A column as the array type the reader expects, or a [`VesselError::Column`] naming it.
-fn downcast<'a, T: 'static>(
-    array: &'a ArrayRef,
-    name: &str,
-    path: &Path,
-) -> Result<&'a T, VesselError> {
-    array
-        .as_any()
-        .downcast_ref::<T>()
-        .ok_or_else(|| VesselError::Column {
-            path: path.to_path_buf(),
-            column: name.to_string(),
-        })
-}
-
-/// A coordinate, with anything within [`SNAP_MM`] of zero read as exactly zero.
-fn snap(x: f64) -> f64 {
-    if x.abs() <= SNAP_MM { 0.0 } else { x }
-}
-
-fn arrow_error(path: &Path, error: arrow::error::ArrowError) -> VesselError {
-    VesselError::Arrow {
-        path: path.to_path_buf(),
-        message: error.to_string(),
-    }
 }
 
 fn mismatch(path: &Path, name: &str, got: usize, want: usize) -> VesselError {

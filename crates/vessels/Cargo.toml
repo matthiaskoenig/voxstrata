@@ -17,6 +17,9 @@ arrow = { version = "60.2.0", default-features = false, features = ["ipc"] }
 contracts = { path = "../contracts", optional = true }
 lobules = { path = "../lobules", optional = true }
 mesher = { path = "../mesher", optional = true }
+# The Arrow column helpers and the units, shared with the importers; without its default features,
+# so the Zarr store (zarrs) stays out of the voxel engine, which builds this crate without `mesh`.
+geometry = { path = "../geometry", default-features = false }
 rstar.workspace = true
 thiserror = "2"
 

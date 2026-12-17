@@ -22,4 +22,8 @@ pub enum GeometryError {
         /// What failed.
         message: String,
     },
+    /// An Arrow file the importer reads could not be read; the message names the file and the
+    /// column.
+    #[error(transparent)]
+    Arrow(#[from] crate::arrow::ArrowReadError),
 }

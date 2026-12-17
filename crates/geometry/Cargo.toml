@@ -12,6 +12,11 @@ publish = false
 contracts = { path = "../contracts" }
 # The errors of the importers and of the store, each naming the file, column, unit or source id.
 thiserror = "2"
+# The vessel files are Arrow IPC files, and the IPC reader is the only part of `arrow` this
+# crate uses (`arrow::`, the column helpers the importers share). Without the default features,
+# which pull in the compute kernels, CSV, JSON, Parquet and the Flight transport. Not gated by
+# `store`: the importers need it without the store.
+arrow = { version = "60.2.0", default-features = false, features = ["ipc"] }
 # The geometry store: Zarr v3 on the file system, zstd inside shards of chunks, the shard index
 # with its crc32c checksum (the codec chain of the result store of `voxel`). With the feature
 # `store` only, so the in-memory types build without it.

@@ -1154,6 +1154,7 @@ dependencies = [
 name = "geometry"
 version = "0.2.0-rc.2"
 dependencies = [
+ "arrow",
  "contracts",
  "serde",
  "serde_json",
@@ -2827,6 +2828,7 @@ version = "0.2.0-rc.2"
 dependencies = [
  "arrow",
  "contracts",
+ "geometry",
  "lobules",
  "mesher",
  "rstar",
