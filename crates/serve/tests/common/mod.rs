@@ -114,6 +114,7 @@ pub fn config(dir: &Path) -> ServeConfig {
         max_runs: 1,
         cors: Vec::new(),
         runner: PathBuf::from("voxstrata"),
+        watch: serve::Watch::default(),
     }
 }
 

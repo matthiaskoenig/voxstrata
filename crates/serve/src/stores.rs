@@ -131,8 +131,15 @@ impl Root {
     /// The output times written so far of the store in `<dir>/<path>` of this root, and whether
     /// the number is the root's attribute `written` (rather than derived, for a result/5 store
     /// written before its writer kept it, [`voxel_written`]); `None` where a result/4 root holds
-    /// no `written`.
+    /// no `written`. Never more than the output times of the run.
     pub(crate) fn written(&self, dir: &Path, path: &str) -> Option<(u64, bool)> {
+        let (written, recorded) = self.unclamped_written(dir, path)?;
+        // The directory is not the server's own: never more output times than the run has.
+        Some((written.min(self.times.len() as u64), recorded))
+    }
+
+    /// [`Root::written`] as the files hold it.
+    fn unclamped_written(&self, dir: &Path, path: &str) -> Option<(u64, bool)> {
         if let Some(written) = self.attributes.get("written").and_then(Value::as_u64) {
             return Some((written, true));
         }
@@ -150,7 +157,7 @@ impl Root {
 /// The entry of the store in the directory `<dir>/<path>`, `state` from its output times alone
 /// (`done` or `failed`); `None` where its root attributes cannot be read or are of no format of
 /// [`crate::FORMATS`].
-fn store_entry(dir: &Path, path: &str) -> Option<StoreEntry> {
+pub(crate) fn store_entry(dir: &Path, path: &str) -> Option<StoreEntry> {
     let root = Root::read(dir, path)?;
     let (written, _) = root.written(dir, path)?;
     let written = u32::try_from(written).ok()?;
@@ -343,4 +350,41 @@ fn read_json(path: &Path) -> Option<Value> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A result/4 root holding `written` of three output times, in a new directory's `a`.
+    fn store_claiming(written: u64) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("a directory");
+        let store = dir.path().join("a/result.zarr");
+        std::fs::create_dir_all(&store).expect("the store");
+        let root = serde_json::json!({
+            "zarr_format": 3,
+            "node_type": "group",
+            "attributes": {"version": "result/4", "times": [0.0, 1.0, 2.0], "written": written},
+        });
+        std::fs::write(store.join("zarr.json"), root.to_string()).expect("the root");
+        dir
+    }
+
+    #[test]
+    fn written_is_clamped_to_the_times_where_the_server_reads_it() {
+        // The server reads directories it does not own: a root that claims more output times
+        // than the run has must not make a store of more than all of them, nor files final that
+        // are not.
+        let dir = store_claiming(9);
+        let stores = list_stores(dir.path());
+        assert_eq!(
+            (stores[0].written, stores[0].times, stores[0].state),
+            (3, 3, StoreState::Done)
+        );
+        let root = Root::read(dir.path(), "a").expect("the root");
+        assert_eq!(root.written(dir.path(), "a"), Some((3, true)));
+        let honest = store_claiming(2);
+        let root = Root::read(honest.path(), "a").expect("the root");
+        assert_eq!(root.written(honest.path(), "a"), Some((2, true)));
+    }
 }

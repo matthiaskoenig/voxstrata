@@ -45,6 +45,7 @@ sbmlsim-sbml = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "
 # `voxstrata serve` (crates/serve): the HTTP server of the result stores, on its own async runtime;
 # no other crate of the simulator uses these.
 axum = "0.8.9"
+notify = "9.0.0"
 tokio = "1.54.2"
 tower-http = "0.7.1"
 

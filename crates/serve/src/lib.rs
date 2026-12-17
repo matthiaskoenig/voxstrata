@@ -3,6 +3,8 @@
 //!
 //! - `GET /api` is [`ServeMessage::Info`]: the server's version, the store formats it lists
 //!   ([`FORMATS`]) and whether runs can be started through it.
+//! - `GET /api/events` is a stream of `store` events, one per store at the connection and one per
+//!   change after ([`watch`]).
 //! - `GET /api/stores` is [`ServeMessage::Stores`]: the stores under the directory
 //!   ([`list_stores`]).
 //! - `GET /g/<generation>/stores/<path>/result.zarr/<key>` is a file of a store, with `Range`,
@@ -19,11 +21,12 @@
 //! never listed as a store. The simulator's run path never sees the async runtime: only this
 //! crate uses it.
 
+mod events;
 mod files;
 mod final_keys;
 mod stores;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
@@ -36,6 +39,7 @@ use contracts::serve::{SERVE_FORMAT, ServeInfo, ServeMessage, StoreEntry, StoreS
 use contracts::{RESULT_VERSION, RESULT_VOXEL_CONTRACT};
 use tower_http::compression::CompressionLayer;
 
+pub use events::{Watch, WatchHandle, watch};
 pub use files::resolve_inside;
 pub use final_keys::is_final;
 pub use stores::list_stores;
@@ -67,13 +71,30 @@ pub struct ServeConfig {
     pub cors: Vec<String>,
     /// The binary runs are started with: the server's own by default.
     pub runner: PathBuf,
+    /// How changes of the directory are found: a test hook, not a flag.
+    pub watch: Watch,
 }
 
-/// What the server knows beyond the files: the stores a run of its own writes.
-#[derive(Debug, Default)]
+/// What the server knows beyond the files: the stores as the watcher last read them, the events
+/// of their changes, and the stores a run of its own writes.
+#[derive(Debug)]
 pub struct ServeState {
+    /// The last entry of each store, by its path ([`watch`]).
+    stores: RwLock<BTreeMap<String, StoreEntry>>,
+    /// The events of the changes, to every connection of `/api/events`.
+    events: tokio::sync::broadcast::Sender<ServeMessage>,
     /// The paths of the stores a run of this server writes, `running` while they are here.
     writing: RwLock<BTreeSet<String>>,
+}
+
+impl Default for ServeState {
+    fn default() -> Self {
+        ServeState {
+            stores: RwLock::default(),
+            events: tokio::sync::broadcast::channel(1024).0,
+            writing: RwLock::default(),
+        }
+    }
 }
 
 impl ServeState {
@@ -166,6 +187,7 @@ impl ServeArgs {
             max_runs: self.max_runs,
             cors: self.cors,
             runner,
+            watch: Watch::default(),
         })
     }
 }
@@ -187,6 +209,7 @@ pub fn router(config: Arc<ServeConfig>, state: Arc<ServeState>) -> Router {
         .layer(CompressionLayer::new());
     Router::new()
         .merge(api)
+        .route("/api/events", get(events::events))
         .route("/stores/{*path}", get(files::store_file))
         .route(
             "/g/{generation}/stores/{*path}",
@@ -227,7 +250,9 @@ pub async fn serve(config: ServeConfig) -> anyhow::Result<()> {
         .await
         .with_context(|| format!("cannot listen on {}", config.bind))?;
     let state = Arc::new(ServeState::default());
-    let app = router(Arc::new(config), state);
+    let config = Arc::new(config);
+    let _watcher = watch(config.clone(), state.clone())?;
+    let app = router(config, state);
     axum::serve(listener, app)
         .with_graceful_shutdown(stopped())
         .await
