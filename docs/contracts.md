@@ -1620,6 +1620,39 @@ and whose cells had one field a phase.
   behind, and it removes what it wrote of its own store (the properties of a perfusion whose
   transport failed, say); a run that fails before leaves them in place.
 
+## serve-1
+
+`voxstrata serve <dir>` serves the result stores under a directory over HTTP: every directory
+below `<dir>` that holds `result.zarr/zarr.json`, but `<dir>/.voxstrata-serve`, the server's own
+records. Its JSON bodies are `contracts::serve::ServeMessage` (`schemas/serve-1.schema.json`).
+
+| Route | Answer |
+| --- | --- |
+| `GET /api` | `{"type": "info", "format": "serve-1", "voxstrata", "formats", "runs", "max_runs"}`: the version, the store formats it lists (`result/4`, `result/5`) and whether runs can be started through it |
+| `GET /api/stores` | `{"type": "stores", "stores": [...]}`: per store its `path` (the directory holding `result.zarr`, relative to `<dir>`), `format`, `written`, `times` (the number of output times) and `state` |
+| `GET /stores/<path>/result.zarr/<key>` | the file, with `Range` (206 with `Content-Range`, 416 past its end), `ETag`, `Last-Modified` and `Cache-Control` |
+
+A store's `written` is that of its root attributes in `result/4`. A `result/5` store has none: it
+counts every output time once the run's record says the run ended (`provenance.run.ended_utc`),
+and else the leading output times at which every image the study writes there (`voxel.images` of
+the record's `settings`; every image where the record holds no study) has a level with a `range`.
+Its `state` is `running` while a run of this server writes it, else `done` where `written` equals
+the number of output times, else `failed`.
+
+A file is served `Cache-Control: public, max-age=31536000, immutable` where it is final: a chunk
+or shard of an output time below `written` that the writer never rewrites. Every other file is
+served `no-cache`, revalidated on each use with its `ETag` (a 304 when it is unchanged). The final
+keys, `t` the index of the output time:
+
+| Format | Final where `t < written` | Never final |
+| --- | --- | --- |
+| `result/4` | `fields/<id>/c/<t>/0`, `cells/<value>/c/<t>/0`, `raster/<field>/<level>/c/<t>/<row>/<col>` | every `zarr.json`; `extents/*` and `totals/*` (one chunk of all times, replaced at each output time); `run/`; the arrays without a time index |
+| `result/5` | `fields/<name>/<level>/c/<t>/<z>/<y>/<x>` | every `zarr.json` (each level's holds its `range`, rewritten at each output time); `vessels/<field>` (written after the images of its output time); `totals/*`; the images and arrays without a time index; `inputs/*` |
+
+`voxstrata run` writes the chunks of an output time before it raises `written` (result/4) and a
+level's shards before its `range` (result/5), each once. A run into the same output directory
+replaces the earlier store whole, at the same keys.
+
 ## The packages
 
 Every release of voxstrata publishes the contracts to npm as two packages, for readers outside

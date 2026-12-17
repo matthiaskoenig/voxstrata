@@ -42,6 +42,11 @@ sbmlsim-c = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.
 sbmlsim-engine = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.92.1" }
 sbmlsim-ir = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.92.1" }
 sbmlsim-sbml = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.92.1" }
+# `voxstrata serve` (crates/serve): the HTTP server of the result stores, on its own async runtime;
+# no other crate of the simulator uses these.
+axum = "0.8.9"
+tokio = "1.54.2"
+tower-http = "0.7.1"
 
 # The mesher's geometry in debug builds (`cargo build`; the tests inherit it): unoptimized, spade
 # and rstar make the triangulation of a large domain about 50 times slower.

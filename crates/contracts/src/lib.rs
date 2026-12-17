@@ -125,8 +125,8 @@ fn check_version(value: &serde_json::Value, expected: &'static str) -> Result<()
     }
 }
 
-/// The JSON schema of [`serve::ServeMessage`]. Its `x-format` is the format [`serve::SERVE_FORMAT`],
-/// as the schema of a message has no property `version` to declare it.
+/// The JSON schema of [`serve::ServeMessage`]. Its `x-format` is the format
+/// [`serve::SERVE_FORMAT`], as the schema of a message has no property `version` to declare it.
 pub fn schema_serve() -> schemars::Schema {
     let mut schema = schemars::schema_for!(serve::ServeMessage);
     schema.insert("x-format".into(), serve::SERVE_FORMAT.into());
