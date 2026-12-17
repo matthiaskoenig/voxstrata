@@ -302,7 +302,7 @@ pub fn router(config: Arc<ServeConfig>, state: Arc<ServeState>) -> Router {
         .route("/api", get(info))
         .route("/api/stores", get(stores));
     if app.config.max_runs > 0 {
-        app.state.load_runs(&app.config.dir);
+        runs::load_runs(&app.config, &app.state);
         api = api.merge(runs::routes());
     }
     let api = api.layer(CompressionLayer::new());

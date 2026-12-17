@@ -13,14 +13,24 @@
 //! `DELETE` sends SIGTERM to the process group and SIGKILL after [`KILL_AFTER`] where it still
 //! lives. The paths of a request are checked with [`resolve_inside`]: the study must be a file
 //! under the directory, the output a path that does not exist yet, both without `..`, absolute
-//! parts or a link out of the directory. While a run writes its store, the store is listed as
+//! parts or a link out of the directory, and the output neither in a `result.zarr` nor below a
+//! directory holding one. While a run writes its store, the store is listed as
 //! `running` ([`ServeState::set_writing`]).
 //!
-//! Records of earlier processes are loaded when the router is made: one left `starting` or
-//! `running` by a server that died, whose process nobody follows any more, is `failed` with no
-//! exit code. When this server shuts down, its runs are not stopped: they are processes of their
-//! own and go on, their records stay `running` on disk, and a server started later on the same
-//! directory loads them as `failed`.
+//! `run.json` holds the record and, while the run goes, its process: `"process": {"pid", "start"}`,
+//! the process id and the start time the kernel gives it (field 22 of `/proc/<pid>/stat`, in
+//! clock ticks since the boot), which tell the process apart from a later one that takes the
+//! same id.
+//!
+//! When this server shuts down, its runs are not stopped: they are processes of their own and go
+//! on, their records stay `starting` or `running` on disk. The records of the directory are
+//! loaded when the watcher or the router is made ([`load_runs`]). One left `starting` or
+//! `running` whose process still lives, with the start time of the record, is adopted: it stays
+//! as it is, and the server follows it by polling every [`ADOPTED_POLL`] (its store, whether the
+//! process lives) and stops it on `DELETE` as its own. When the process is gone, the run ends as
+//! its store says: `done` where every output time is written, else `failed` (`stopped` where
+//! `DELETE` asked for the end), with no exit code, which only the process's parent knows. One
+//! whose process is gone, or whose record names none, is `failed` with no exit code.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Seek, SeekFrom};
@@ -38,14 +48,20 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use contracts::serve::{RunEngine, RunRecord, RunRequest, RunState, RunStateAt, ServeMessage};
 
+use serde::{Deserialize, Serialize};
+
 use crate::events::refresh;
-use crate::{App, RESULT_STORE, STATE_DIR, ServeState, resolve_inside};
+use crate::stores::store_entry;
+use crate::{App, RESULT_STORE, STATE_DIR, ServeConfig, ServeState, resolve_inside};
 
 /// How long a stopped run has to end after SIGTERM before it is killed.
 pub const KILL_AFTER: Duration = Duration::from_secs(10);
 
 /// How often a run that is starting is checked for its store.
 const POLL: Duration = Duration::from_millis(50);
+
+/// How often the process of an adopted run is checked for its end.
+pub const ADOPTED_POLL: Duration = Duration::from_secs(1);
 
 /// The number of lines of a log a record holds.
 const TAIL_LINES: usize = 20;
@@ -69,8 +85,13 @@ pub(crate) struct Runs {
 /// A process going.
 #[derive(Debug)]
 struct Active {
-    /// Its process id, which is that of its group.
+    /// Its process id, which is that of its group; 0 once the process is reaped.
     pid: i32,
+    /// Its start time (`/proc/<pid>/stat`), where known.
+    start: Option<u64>,
+    /// Whether it was adopted from the record of an earlier server: not a child of this one, so
+    /// its id is signalled only while it names the process with its start time.
+    adopted: bool,
     /// Whether it was asked to stop.
     stopping: bool,
     /// Its output directory as resolved: no other run may use it or a path in or above it.
@@ -84,39 +105,121 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/api/runs/{id}", get(one).delete(stop))
 }
 
-impl ServeState {
-    /// Reads the records of `dir` once: a run left `starting` or `running` is `failed`.
-    pub(crate) fn load_runs(&self, dir: &Path) {
-        let mut runs = self.runs.lock().expect("the lock of the runs");
-        if runs.loaded {
-            return;
-        }
-        runs.loaded = true;
-        let Ok(entries) = std::fs::read_dir(dir.join(STATE_DIR).join("runs")) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let file = entry.path().join("run.json");
-            let Ok(bytes) = std::fs::read(&file) else {
-                continue;
-            };
-            let Ok(mut record) = serde_json::from_slice::<RunRecord>(&bytes) else {
-                log::warn!("{}: not a run record, skipped", file.display());
-                continue;
-            };
-            if matches!(record.state, RunState::Starting | RunState::Running) {
-                record.state = RunState::Failed;
-                record.exit = None;
-                record.states.push(reached(RunState::Failed));
-                write_record(dir, &record);
-            }
-            if let Some(store) = &record.store {
-                self.set_run_ended(store, record.state == RunState::Done);
-            }
-            runs.records.insert(record.id.clone(), record);
-        }
-    }
+/// The process of a run as its record holds it: its id and its start time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct Process {
+    pid: i32,
+    start: u64,
+}
 
+/// `run.json`: the record of a run, and its process while it goes.
+#[derive(Debug, Serialize, Deserialize)]
+struct Saved {
+    #[serde(flatten)]
+    record: RunRecord,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    process: Option<Process>,
+}
+
+/// The start time of the process `pid` (field 22 of `/proc/<pid>/stat`, clock ticks since the
+/// boot); `None` where there is no such process, or it has ended and waits for its parent (a
+/// zombie).
+fn process_start(pid: i32) -> Option<u64> {
+    if pid <= 0 {
+        return None;
+    }
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The name, field 2, is in parentheses and may hold spaces: the fields after the last `)`.
+    let mut fields = stat.get(stat.rfind(')')? + 2..)?.split(' ');
+    let state = fields.next()?;
+    if matches!(state, "Z" | "X" | "x") {
+        return None;
+    }
+    // Field 3 was the state: field 22 is 19 further.
+    fields.nth(18)?.parse().ok()
+}
+
+/// Whether `process` still lives: its id names a process of its start time.
+fn lives(process: Process) -> bool {
+    process_start(process.pid) == Some(process.start)
+}
+
+/// Reads the records of the directory of `config` into `state` once: a run left `starting` or
+/// `running` whose process lives is adopted, followed by a task of its own (so this is called on
+/// a Tokio runtime); one whose process is gone is `failed`. The store of a run that ended short
+/// is `failed` ([`ServeState::set_run_ended`]).
+pub(crate) fn load_runs(config: &Arc<ServeConfig>, state: &Arc<ServeState>) {
+    let dir = &config.dir;
+    let mut runs = state.runs.lock().expect("the lock of the runs");
+    if runs.loaded {
+        return;
+    }
+    runs.loaded = true;
+    let Ok(entries) = std::fs::read_dir(dir.join(STATE_DIR).join("runs")) else {
+        return;
+    };
+    let app = Arc::new(App {
+        config: config.clone(),
+        state: state.clone(),
+    });
+    for entry in entries.flatten() {
+        let file = entry.path().join("run.json");
+        let Ok(bytes) = std::fs::read(&file) else {
+            continue;
+        };
+        let Ok(Saved {
+            mut record,
+            process,
+        }) = serde_json::from_slice::<Saved>(&bytes)
+        else {
+            log::warn!("{}: not a run record, skipped", file.display());
+            continue;
+        };
+        if matches!(record.state, RunState::Starting | RunState::Running) {
+            let live = process.filter(|&p| lives(p));
+            let out = resolve_inside(dir, &record.out);
+            match (live, out) {
+                (Some(process), Some(out)) => {
+                    log::info!(
+                        "run {}: its process {} is going, followed again",
+                        record.id,
+                        process.pid
+                    );
+                    runs.active.insert(
+                        record.id.clone(),
+                        Active {
+                            pid: process.pid,
+                            start: Some(process.start),
+                            adopted: true,
+                            stopping: false,
+                            out,
+                        },
+                    );
+                    state.set_writing(&record.out, true);
+                    tokio::spawn(supervise(
+                        app.clone(),
+                        record.id.clone(),
+                        Followed::Adopted(process),
+                    ));
+                }
+                _ => {
+                    record.state = RunState::Failed;
+                    record.exit = None;
+                    record.states.push(reached(RunState::Failed));
+                    write_record(dir, &record, None);
+                }
+            }
+        }
+        if let Some(store) = &record.store
+            && !matches!(record.state, RunState::Starting | RunState::Running)
+        {
+            state.set_run_ended(store, record.state == RunState::Done);
+        }
+        runs.records.insert(record.id.clone(), record);
+    }
+}
+
+impl ServeState {
     /// The `run` events a connection starts with.
     pub(crate) fn run_messages(&self) -> Vec<ServeMessage> {
         let runs = self.runs.lock().expect("the lock of the runs");
@@ -193,19 +296,24 @@ async fn start(State(app): State<Arc<App>>, body: Bytes) -> Response {
         exit: None,
         log_tail: Vec::new(),
     };
+    let mut process = None;
     match spawn(&app, &id, &study, &out, &args) {
         Ok(child) => {
             let pid = child.id().map_or(0, |pid| pid as i32);
+            let start = process_start(pid);
+            process = start.map(|start| Process { pid, start });
             runs.active.insert(
                 id.clone(),
                 Active {
                     pid,
+                    start,
+                    adopted: false,
                     stopping: false,
                     out: out.clone(),
                 },
             );
             app.state.set_writing(&record.out, true);
-            tokio::spawn(supervise(app.clone(), id.clone(), child));
+            tokio::spawn(supervise(app.clone(), id.clone(), Followed::Child(child)));
         }
         Err(message) => {
             record.state = RunState::Failed;
@@ -214,7 +322,7 @@ async fn start(State(app): State<Arc<App>>, body: Bytes) -> Response {
             let _ = std::fs::remove_dir(&out);
         }
     }
-    write_record(dir, &record);
+    write_record(dir, &record, process);
     runs.records.insert(id, record.clone());
     let _ = app.state.events.send(ServeMessage::Run(record.clone()));
     (StatusCode::CREATED, Json(ServeMessage::Run(record))).into_response()
@@ -252,6 +360,24 @@ fn check<'a>(
     let out = resolve_inside(dir, &request.out)
         .filter(|p| !p.starts_with(&own))
         .ok_or_else(bad)?;
+    // No run writes into a store or below one: not in a `result.zarr`, nor in a directory that
+    // holds one (whose store would be listed with the new one inside it).
+    if request.out.split('/').any(|part| part == RESULT_STORE) {
+        return Err(format!(
+            "out {:?}: inside a store ({RESULT_STORE})",
+            request.out
+        ));
+    }
+    let mut above = request.out.as_str();
+    while let Some((parent, _)) = above.rsplit_once('/') {
+        if resolve_inside(dir, &format!("{parent}/{RESULT_STORE}")).is_some_and(|p| p.exists()) {
+            return Err(format!(
+                "out {:?}: inside the directory of the store {parent:?}",
+                request.out
+            ));
+        }
+        above = parent;
+    }
     // No link in the part that exists: the store is keyed by the path as given, the watcher's by
     // the real one.
     let mut walked = root.clone();
@@ -368,19 +494,21 @@ async fn stop(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Resp
     };
     if !active.stopping {
         active.stopping = true;
-        signal(active.pid, libc::SIGTERM);
+        signal(active, libc::SIGTERM);
         tokio::spawn(kill_later(app.clone(), id));
     }
     (StatusCode::ACCEPTED, Json(ServeMessage::Run(record))).into_response()
 }
 
-/// Sends `signal` to the process group `pid`.
-fn signal(pid: i32, signal: i32) {
-    if pid > 0 {
-        // SAFETY: kill(2) takes plain integers and touches no memory of ours.
-        unsafe {
-            libc::kill(-pid, signal);
-        }
+/// Sends `signal` to the process group of `active`, while its process is not reaped and, for an
+/// adopted one, while its id still names the process of its start time.
+fn signal(active: &Active, signal: i32) {
+    if active.pid <= 0 || (active.adopted && process_start(active.pid) != active.start) {
+        return;
+    }
+    // SAFETY: kill(2) takes plain integers and touches no memory of ours.
+    unsafe {
+        libc::kill(-active.pid, signal);
     }
 }
 
@@ -389,20 +517,43 @@ async fn kill_later(app: Arc<App>, id: String) {
     tokio::time::sleep(KILL_AFTER).await;
     let runs = app.state.runs.lock().expect("the lock of the runs");
     if let Some(active) = runs.active.get(&id) {
-        signal(active.pid, libc::SIGKILL);
+        signal(active, libc::SIGKILL);
+    }
+}
+
+/// The process of a run followed: a child of this server, or one adopted from the record of an
+/// earlier server.
+enum Followed {
+    Child(tokio::process::Child),
+    Adopted(Process),
+}
+
+impl Followed {
+    /// Resolves when the process has ended: with its exit code for a child (`None` where a
+    /// signal ended it), with `None` for an adopted process, whose end only its parent learns.
+    async fn ended(&mut self) -> Option<Option<i32>> {
+        match self {
+            Followed::Child(child) => Some(child.wait().await.ok().and_then(|s| s.code())),
+            Followed::Adopted(process) => {
+                while lives(*process) {
+                    tokio::time::sleep(ADOPTED_POLL).await;
+                }
+                None
+            }
+        }
     }
 }
 
 /// Follows a process until it ends: `running` when its store appears, then its end.
-async fn supervise(app: Arc<App>, id: String, mut child: tokio::process::Child) {
-    let Some(out) = app
+async fn supervise(app: Arc<App>, id: String, mut process: Followed) {
+    let Some((out, mut running)) = app
         .state
         .runs
         .lock()
         .expect("the lock of the runs")
         .records
         .get(&id)
-        .map(|r| r.out.clone())
+        .map(|r| (r.out.clone(), r.state == RunState::Running))
     else {
         return;
     };
@@ -412,10 +563,11 @@ async fn supervise(app: Arc<App>, id: String, mut child: tokio::process::Child) 
         .join(&out)
         .join(RESULT_STORE)
         .join("zarr.json");
-    let mut running = false;
-    let status = loop {
+    let ended = process.ended();
+    tokio::pin!(ended);
+    let exit = loop {
         tokio::select! {
-            status = child.wait() => break status,
+            exit = &mut ended => break exit,
             () = tokio::time::sleep(POLL), if !running => {
                 if zarr.exists() {
                     running = true;
@@ -433,25 +585,30 @@ async fn supervise(app: Arc<App>, id: String, mut child: tokio::process::Child) 
         let mut runs = app.state.runs.lock().expect("the lock of the runs");
         runs.active.get_mut(&id).is_some_and(|a| {
             if a.stopping {
-                signal(a.pid, libc::SIGKILL);
+                signal(a, libc::SIGKILL);
             }
             a.pid = 0;
             a.stopping
         })
     };
-    let code = status.as_ref().ok().and_then(|s| s.code());
-    let state = if stopping {
-        RunState::Stopped
-    } else if code == Some(0) {
-        RunState::Done
-    } else {
-        RunState::Failed
-    };
     // The store is read as it ends before the run is said to end.
     app.state.set_writing(&out, false);
+    let state = if stopping {
+        RunState::Stopped
+    } else {
+        match exit {
+            Some(Some(0)) => RunState::Done,
+            Some(_) => RunState::Failed,
+            // An adopted process: as its store says.
+            None => match store_entry(&app.config.dir, &out) {
+                Some(entry) if entry.written == entry.times => RunState::Done,
+                _ => RunState::Failed,
+            },
+        }
+    };
     app.state.set_run_ended(&out, state == RunState::Done);
     refresh(&app.config.dir, &app.state, &out);
-    change(&app, &id, state, Some(code), None);
+    change(&app, &id, state, Some(exit.flatten()), None);
     app.state
         .runs
         .lock()
@@ -475,7 +632,7 @@ fn change(app: &App, id: &str, state: RunState, exit: Option<Option<i32>>, store
             .join(id)
             .join("log.txt"),
     );
-    let record = {
+    let (record, process) = {
         let mut runs = app.state.runs.lock().expect("the lock of the runs");
         let Some(record) = runs.records.get_mut(id) else {
             return;
@@ -491,19 +648,33 @@ fn change(app: &App, id: &str, state: RunState, exit: Option<Option<i32>>, store
         record.log_tail = tail;
         let record = record.clone();
         let _ = app.state.events.send(ServeMessage::Run(record.clone()));
-        record
+        // The process, while the run goes, for a server that adopts it.
+        let process = (runs.active.get(id))
+            .filter(|_| matches!(state, RunState::Starting | RunState::Running))
+            .and_then(|a| {
+                Some(Process {
+                    pid: a.pid,
+                    start: a.start?,
+                })
+            });
+        (record, process)
     };
-    write_record(&app.config.dir, &record);
+    write_record(&app.config.dir, &record, process);
 }
 
-/// Writes `run.json` of `record`, by a new file renamed over the old one. A failure is logged.
-fn write_record(dir: &Path, record: &RunRecord) {
+/// Writes `run.json` of `record` and its process `process` (while it goes), by a new file renamed
+/// over the old one. A failure is logged.
+fn write_record(dir: &Path, record: &RunRecord, process: Option<Process>) {
     let folder = dir.join(STATE_DIR).join("runs").join(&record.id);
     let result = std::fs::create_dir_all(&folder).and_then(|()| {
         let tmp = folder.join("run.json.tmp");
         std::fs::write(
             &tmp,
-            serde_json::to_vec_pretty(record).expect("a record as JSON"),
+            serde_json::to_vec_pretty(&Saved {
+                record: record.clone(),
+                process,
+            })
+            .expect("a record as JSON"),
         )?;
         std::fs::rename(&tmp, folder.join("run.json"))
     });

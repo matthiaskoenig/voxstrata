@@ -104,6 +104,19 @@ impl Live {
         }
     }
 
+    /// The first `store` event of the store `path` with `written` output times.
+    async fn written(&mut self, path: &str, written: u32) -> contracts::serve::StoreEntry {
+        loop {
+            match self.next(WAIT).await {
+                Some(ServeMessage::Store(e)) if e.path == path && e.written == written => {
+                    return e;
+                }
+                Some(_) => {}
+                None => panic!("no store {path} with {written} output times written"),
+            }
+        }
+    }
+
     /// A request, answered with its status and its message.
     async fn call(&self, method: reqwest::Method, path: &str, body: &str) -> (u16, ServeMessage) {
         let response = self
@@ -334,19 +347,7 @@ async fn a_stopped_run_leaves_its_store_failed() {
     let mut live = Live::start(faking(dir.path(), 1)).await;
     live.follow().await;
     let record = started(live.post("study.json", "out").await);
-    loop {
-        match live
-            .next(WAIT)
-            .await
-            .expect("the store with an output time")
-        {
-            ServeMessage::Store(e) if e.path == "out" && e.written == 1 => {
-                assert_eq!(e.state, StoreState::Running);
-                break;
-            }
-            _ => {}
-        }
-    }
+    assert_eq!(live.written("out", 1).await.state, StoreState::Running);
     let path = format!("/api/runs/{}", record.id);
     assert_eq!(live.call(reqwest::Method::DELETE, &path, "").await.0, 202);
     let seen = live.until(&record.id, RunState::Stopped).await;
@@ -377,6 +378,8 @@ async fn a_run_request_outside_the_directory_is_refused() {
     write(&dir.join("study.json"), b"");
     write(&outer.path().join("x.json"), b"");
     std::os::unix::fs::symlink(outer.path(), dir.join("link")).unwrap();
+    // A store: no run writes into it or below it.
+    common::voxel_store(&dir, "store", 1, 1);
     let mut live = Live::start(faking(&dir, 1)).await;
     let requests = [
         ("../x.json", "o"),
@@ -387,13 +390,17 @@ async fn a_run_request_outside_the_directory_is_refused() {
         ("link/x.json", "o"),
         ("study.json", "link/o"),
         ("study.json", ".voxstrata-serve/o"),
+        ("study.json", "result.zarr"),
+        ("study.json", "x/result.zarr/o"),
+        ("study.json", "store/o"),
+        ("study.json", "store/result.zarr/o"),
         ("missing.json", "o"),
         ("", "o"),
         ("study.json", ""),
     ];
     for (study, out) in requests {
         let (status, message) = live.post(study, out).await;
-        assert_eq!(status, 400, "{study:?} {out:?}");
+        assert_eq!(status, 400, "{study:?} {out:?}: {message:?}");
         assert!(matches!(message, ServeMessage::Error { .. }));
     }
     let ok = started(live.post("study.json", "ok").await);
@@ -412,9 +419,13 @@ async fn a_run_request_outside_the_directory_is_refused() {
     // an out that exists
     write(&dir.join("taken/file"), b"");
     assert_eq!(live.post("study.json", "taken").await.0, 400);
-    // a body that is not a request
+    // a body that is not a request, and one with a key misspelt
     let (status, _) = live.call(reqwest::Method::POST, "/api/runs", "{}").await;
     assert_eq!(status, 400);
+    let body = r#"{"study": "study.json", "out": "typo", "engine": "voxel", "voxelUm": 10}"#;
+    let (status, message) = live.call(reqwest::Method::POST, "/api/runs", body).await;
+    assert_eq!(status, 400, "{message:?}");
+    assert!(!dir.join("typo").exists());
 }
 
 #[tokio::test]
@@ -454,22 +465,9 @@ async fn max_runs_is_held() {
     live.until(&last.id, RunState::Stopped).await;
 }
 
-#[tokio::test]
-async fn records_survive_a_restart() {
-    let dir = temp_dir();
-    write(&dir.path().join("study.json"), b"");
-    write(&dir.path().join("hang.json"), b"FAKE_HANG=1\n");
-    let mut live = Live::start(faking(dir.path(), 2)).await;
-    live.follow().await;
-    let done = started(live.post("study.json", "a").await);
-    live.until(&done.id, RunState::Done).await;
-    let going = started(live.post("hang.json", "b").await);
-    live.until(&going.id, RunState::Running).await;
-    // a new server on the same directory, as after a crash
-    let app = serve::router(
-        Arc::new(faking(dir.path(), 2)),
-        Arc::new(ServeState::default()),
-    );
+/// The runs of a router made anew on the directory, as after a restart.
+async fn runs_of(dir: &Path) -> Vec<RunRecord> {
+    let app = serve::router(Arc::new(faking(dir, 2)), Arc::new(ServeState::default()));
     let response = app
         .oneshot(Request::get("/api/runs").body(Body::empty()).unwrap())
         .await
@@ -480,30 +478,175 @@ async fn records_survive_a_restart() {
     let ServeMessage::Runs { runs } = common::message(&bytes) else {
         panic!("runs");
     };
-    assert_eq!(runs.len(), 2);
-    assert_eq!(
-        (runs[0].id.as_str(), runs[0].state),
-        (done.id.as_str(), RunState::Done)
+    runs
+}
+
+/// A server that ends leaves its runs going; the next server on the directory adopts the ones
+/// still going (the process of the record lives, with the same start time): they stay
+/// `running`, are followed to their end and can be stopped.
+#[test]
+fn a_live_run_is_adopted_after_a_restart() {
+    let dir = temp_dir();
+    write(&dir.path().join("study.json"), b"");
+    write(&dir.path().join("hang.json"), b"FAKE_STALL=1\n");
+    let (done, going) = {
+        // The first server on a runtime of its own, ended whole as a process that stops.
+        let first = tokio::runtime::Runtime::new().unwrap();
+        let ids = first.block_on(async {
+            let mut live = Live::start(faking(dir.path(), 2)).await;
+            live.follow().await;
+            let done = started(live.post("study.json", "a").await);
+            live.until(&done.id, RunState::Done).await;
+            let going = started(live.post("hang.json", "b").await);
+            live.until(&going.id, RunState::Running).await;
+            live.written("b", 1).await;
+            (done.id, going.id)
+        });
+        first.shutdown_timeout(Duration::from_secs(1));
+        ids
+    };
+    let pid = group_of(dir.path(), "b");
+    assert!(group_lives(pid), "the run outlives its server");
+    let second = tokio::runtime::Runtime::new().unwrap();
+    second.block_on(async {
+        let mut live = Live::start(faking(dir.path(), 2)).await;
+        live.follow().await;
+        let runs = match live.call(reqwest::Method::GET, "/api/runs", "").await {
+            (200, ServeMessage::Runs { runs }) => runs,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(runs.len(), 2);
+        assert_eq!(
+            (runs[0].id.as_str(), runs[0].state),
+            (done.as_str(), RunState::Done)
+        );
+        assert_eq!(runs[0].exit, Some(0));
+        assert_eq!(
+            (runs[1].id.as_str(), runs[1].state),
+            (going.as_str(), RunState::Running)
+        );
+        let stores = live.stores().await;
+        let b = stores.iter().find(|s| s.path == "b").expect("the store b");
+        assert_eq!((b.written, b.state), (1, StoreState::Running));
+        // A third server meanwhile adopts it as well, and does not take it for failed.
+        assert_eq!(runs_of(dir.path()).await[1].state, RunState::Running);
+        let path = format!("/api/runs/{going}");
+        assert_eq!(live.call(reqwest::Method::DELETE, &path, "").await.0, 202);
+        let seen = live.until(&going, RunState::Stopped).await;
+        let ServeMessage::Run(stopped) = seen.last().unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(
+            stopped.exit, None,
+            "the exit of a process of another is not known"
+        );
+        for _ in 0..100 {
+            if !group_lives(pid) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(!group_lives(pid), "the process group is gone");
+        let stores = live.stores().await;
+        let b = stores.iter().find(|s| s.path == "b").expect("the store b");
+        assert_eq!((b.written, b.state), (1, StoreState::Failed));
+    });
+}
+
+/// An adopted run that ends by itself ends as its store says: `done` where every output time is
+/// written.
+#[test]
+fn an_adopted_run_ends_as_its_store_says() {
+    let dir = temp_dir();
+    // The stand-in writes its two output times 200 ms apart: the first server ends at once.
+    write(&dir.path().join("study.json"), b"");
+    let first = tokio::runtime::Runtime::new().unwrap();
+    let id = first.block_on(async {
+        let mut live = Live::start(faking(dir.path(), 1)).await;
+        live.follow().await;
+        let record = started(live.post("study.json", "a").await);
+        live.until(&record.id, RunState::Running).await;
+        record.id
+    });
+    first.shutdown_timeout(Duration::from_secs(1));
+    let second = tokio::runtime::Runtime::new().unwrap();
+    second.block_on(async {
+        let mut live = Live::start(faking(dir.path(), 1)).await;
+        live.follow().await;
+        let seen = live.until(&id, RunState::Done).await;
+        let ServeMessage::Run(done) = seen.last().unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(done.exit, None);
+    });
+}
+
+/// Writes the record of a run left `running` by a server, whose process is `process` as the
+/// record holds it.
+fn left_running(dir: &Path, id: &str, process: serde_json::Value) {
+    let record = serde_json::json!({
+        "id": id,
+        "study": "study.json",
+        "out": "out",
+        "store": null,
+        "state": "running",
+        "states": [{"state": "starting", "at": "2026-12-17T10:00:00Z"},
+                   {"state": "running", "at": "2026-12-17T10:00:01Z"}],
+        "exit": null,
+        "log_tail": [],
+        "process": process,
+    });
+    let file = dir.join(format!(".voxstrata-serve/runs/{id}/run.json"));
+    write(&file, record.to_string().as_bytes());
+}
+
+/// The start time of the process `pid` as /proc says it (field 22 of its `stat`).
+fn start_of(pid: u32) -> u64 {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let rest = &stat[stat.rfind(')').unwrap() + 2..];
+    rest.split(' ').nth(19).unwrap().parse().unwrap()
+}
+
+/// A record whose process is gone, or whose process id another process has taken since (its
+/// start time differs), loads as `failed`; the other process is left alone.
+#[tokio::test]
+async fn a_record_of_a_process_gone_loads_as_failed() {
+    let dir = temp_dir();
+    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    let gone_pid = gone.id();
+    gone.wait().unwrap();
+    left_running(
+        dir.path(),
+        "1-gone",
+        serde_json::json!({"pid": gone_pid, "start": 1}),
     );
-    assert_eq!(runs[0].exit, Some(0));
+    left_running(dir.path(), "2-old", serde_json::Value::Null);
+    let mut other = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    let start = start_of(other.id());
+    let reused = serde_json::json!({"pid": other.id(), "start": start + 1});
+    left_running(dir.path(), "3-reused", reused);
+    let runs = runs_of(dir.path()).await;
+    let states: Vec<_> = runs
+        .iter()
+        .map(|r| (r.id.as_str(), r.state, r.exit))
+        .collect();
     assert_eq!(
-        (runs[1].id.as_str(), runs[1].state),
-        (going.id.as_str(), RunState::Failed)
+        states,
+        [
+            ("1-gone", RunState::Failed, None),
+            ("2-old", RunState::Failed, None),
+            ("3-reused", RunState::Failed, None)
+        ]
     );
-    assert_eq!(runs[1].exit, None);
-    let saved = dir
-        .path()
-        .join(format!(".voxstrata-serve/runs/{}/run.json", going.id));
-    let saved: RunRecord = serde_json::from_slice(&std::fs::read(saved).unwrap()).unwrap();
-    assert_eq!(saved.state, RunState::Failed);
-    // end the process the first server still follows
-    live.call(
-        reqwest::Method::DELETE,
-        &format!("/api/runs/{}", going.id),
-        "",
-    )
-    .await;
-    live.until(&going.id, RunState::Stopped).await;
+    assert!(
+        other.try_wait().unwrap().is_none(),
+        "the other process is left alone"
+    );
+    other.kill().unwrap();
+    other.wait().unwrap();
 }
 
 #[tokio::test]

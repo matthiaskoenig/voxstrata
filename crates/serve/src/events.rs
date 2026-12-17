@@ -92,7 +92,7 @@ enum Work {
 pub fn watch(config: Arc<ServeConfig>, state: Arc<ServeState>) -> anyhow::Result<WatchHandle> {
     // What the runs of earlier servers say of their stores, before the stores are put.
     if config.max_runs > 0 {
-        state.load_runs(&config.dir);
+        crate::runs::load_runs(&config, &state);
     }
     for entry in list_stores(&config.dir) {
         state.put(entry);

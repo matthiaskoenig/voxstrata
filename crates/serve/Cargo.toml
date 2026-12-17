@@ -23,6 +23,8 @@ libc = "0.2.191"
 log = "0.4"
 # The changes of the served directory, for the events of `/api/events`.
 notify = { workspace = true }
+# The record of a run on disk, `run.json`: its record and its process.
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The `ETag` of a file: the sha256 of its size and its modification time.
 sha2 = "0.11.3"
