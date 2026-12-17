@@ -152,6 +152,40 @@ function cpuEdges(s: Slice): number[] {
 }
 
 /**
+ * The rim of the CPU slice: the edges of its polygons which bound the cut of one tetrahedron
+ * alone (on the mesh's boundary), `[k]` lengths.
+ */
+function cpuRim(s: Slice): number[] {
+  const tets = new Map<string, Set<number>>()
+  for (let q = 0; q < s.tet.length; q++) {
+    const tri = [...s.triangles.subarray(3 * q, 3 * q + 3)]
+    for (let k = 0; k < 3; k++) {
+      const pair = [tri[k] ?? 0, tri[(k + 1) % 3] ?? 0].sort((a, b) => a - b).join(',')
+      const of = tets.get(pair) ?? new Set<number>()
+      tets.set(pair, of.add(s.tet[q] ?? 0))
+    }
+  }
+  // the diagonal of a quad is within one tetrahedron's cut, twice: an edge of its cut is once
+  const once = new Map<string, number>()
+  for (let q = 0; q < s.tet.length; q++) {
+    const tri = [...s.triangles.subarray(3 * q, 3 * q + 3)]
+    for (let k = 0; k < 3; k++) {
+      const pair = [tri[k] ?? 0, tri[(k + 1) % 3] ?? 0].sort((a, b) => a - b).join(',')
+      once.set(pair, (once.get(pair) ?? 0) + 1)
+    }
+  }
+  return [...tets]
+    .filter(([pair, of]) => of.size === 1 && once.get(pair) === 1)
+    .map(([pair]) => {
+      const [i = 0, j = 0] = pair.split(',').map(Number)
+      return Math.hypot(
+        (s.points[2 * j] ?? 0) - (s.points[2 * i] ?? 0),
+        (s.points[2 * j + 1] ?? 0) - (s.points[2 * i + 1] ?? 0),
+      )
+    })
+}
+
+/**
  * The edges of the CPU slice's polygons, each once, with the smaller and the larger size of the
  * cuts they bound (4 area / perimeter of a tetrahedron's cut, as slice.wgsl `slot_size`; one cut:
  * its size twice), by their midpoints: `[x, y, smaller, larger]`.
@@ -311,6 +345,10 @@ for (const capacity of [undefined, 1]) {
         expect(Math.abs(sum(gpuEdges) - sum(edges)), where).toBeLessThanOrEqual(1e-5 * sum(edges))
         // each with the smaller and the larger size of its cuts, whichever slot drew it
         expectEdgeSizes(gpu, cpu, L, where)
+        // the rim: the edges of one cut, the box's square section, its perimeter 4 L
+        const rim = lengths(gpu.rim)
+        expect(rim.length, where).toBe(cpuRim(cpu).length)
+        expect(Math.abs(sum(rim) - 4 * L), where).toBeLessThanOrEqual(1e-5 * 4 * L)
         // the walls, as facets.ts cuts them
         for (const name of ['portal_wall', 'central_wall']) {
           const expected = lengths([...cutFacets(MESH, { axis, position }, name)])
@@ -349,6 +387,13 @@ test('a_quad_cut_draws_its_four_sides', async ({ page }) => {
   // the square bounds each alone: its size twice
   expect(gpu.edgeSizes).toHaveLength(8)
   for (const size of gpu.edgeSizes) expect(size).toBeCloseTo(50, 3)
+  // one tetrahedron: every face on the boundary, the square's four sides its rim
+  expect(lengths(gpu.rim).map((e) => e.toFixed(3))).toEqual([
+    '50.000',
+    '50.000',
+    '50.000',
+    '50.000',
+  ])
   // the CPU's cut alike: four sides, the diagonal shared by its triangles not among them
   const cpu = sliceTets(tet.vertices, tet.cells, 2, 50)
   expect(cpu.triangles.length / 3).toBe(2)
@@ -402,6 +447,13 @@ test.describe('on the tiny 3D lobule of voxstrata run', () => {
           const a = gpuTriangles(gpu).points.map(area)
           expect(Math.abs(sum(a) - cpuArea(cpu)), where).toBeLessThanOrEqual(1e-5 * cpuArea(cpu))
           expect(lengths(gpu.edges).length, where).toBe(cpuEdges(cpu).length)
+          // the rim: the edges of one cut, where the plane crosses the lobule's boundary
+          const rim = lengths(gpu.rim)
+          const cpuRimLengths = cpuRim(cpu)
+          expect(rim.length, where).toBe(cpuRimLengths.length)
+          expect(Math.abs(sum(rim) - sum(cpuRimLengths)), where).toBeLessThanOrEqual(
+            1e-4 * sum(cpuRimLengths),
+          )
           // a mesher's coordinates: a point on an edge nearly in the plane moves with the f32
           // of its ends (the area above is a sum, its error averages out)
           const extent = Math.max(...[0, 1, 2].map((k) => (box.max[k] ?? 0) - (box.min[k] ?? 0)))

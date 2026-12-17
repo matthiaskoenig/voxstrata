@@ -6,7 +6,8 @@
 // view (view.ts) wants them.
 //
 // One slicer per mesh and device serves every panel (`shareSlicer`): the mesh, the slots of the
-// cut tetrahedra, the edges of the cut and the cut of the facet tags are on the GPU once. Each
+// cut tetrahedra, the edges of the cut (and of them its rim, the perimeter on the mesh's
+// boundary) and the cut of the facet tags are on the GPU once. Each
 // panel colours the slots by its own values (`GpuSliceColours`: its inputs, range and values).
 //
 // The slots are allocated for `capacity` cut tetrahedra. `sliceTo` slices and reads back how many
@@ -49,10 +50,10 @@ const WORKGROUP = 256
 /** Bytes per slot: 4 points (vec2f), 4 samples (vec4u), 1 tetrahedron, 6 indices. */
 const SLOT_BYTES = 4 * 8 + 4 * 16 + 4 + 6 * 4
 /**
- * The bytes of the edges per slot: 4 segments of 2 vec2f and their 2 sizes, their hash entries
- * and the segment of each.
+ * The bytes of the edges per slot: 4 segments of 2 vec2f, their 2 sizes and the count of their
+ * cuts, their hash entries and the segment of each; and the rim's 4 segments of 2 vec2f.
  */
-const EDGE_BYTES = 4 * 16 + 4 * 8 + 2 * 8 * 4
+const EDGE_BYTES = 4 * 16 + 4 * 8 + 4 * 4 + 2 * 8 * 4 + 4 * 16
 /** A value below which is missing (slice.wgsl `MISSING_BELOW`): what NaN is uploaded as. */
 const MISSING = -3e38
 
@@ -67,7 +68,7 @@ export function sliceInputs(data: Float64Array): Float32Array<ArrayBuffer> {
 }
 
 type Pipeline =
-  'slice' | 'finish' | 'edges' | 'edgeSizes' | 'nodal' | 'cells' | 'facetKeys' | 'facetEmit'
+  'slice' | 'finish' | 'edges' | 'edgeSizes' | 'rim' | 'nodal' | 'cells' | 'facetKeys' | 'facetEmit'
 
 interface Tag {
   name: string
@@ -99,6 +100,11 @@ export class GpuSlicer {
   readonly args: GPUBuffer
   /** The edges of the cut, each once, with their sizes. */
   edges!: GpuEdges
+  /**
+   * The rim of the cut: its edges on the mesh's boundary (an edge of one cut tetrahedron), where
+   * the plane crosses the boundary's faces.
+   */
+  rim!: GpuSegments
   /** `(2k, 2k + 1)` for every segment of a cut: the line pass's segments of the buffers above. */
   identity!: GPUBuffer
   /** Grows by one whenever the buffers above are new ones: the passes bind them again. */
@@ -125,10 +131,13 @@ export class GpuSlicer {
   private readonly params: GPUBuffer
   private readonly readback: GPUBuffer
   private readonly edgeArgs: GPUBuffer
+  private readonly rimArgs: GPUBuffer
   private edgeTable!: GPUBuffer
   /** Per entry of the edge table: the segment drawn for it. */
   private entryLines!: GPUBuffer
-  private groups!: Record<'slice' | 'finish' | 'edges' | 'edgeSizes', GPUBindGroup>
+  /** Per segment of the edges: how many cuts it bounds. */
+  private lineCuts!: GPUBuffer
+  private groups!: Record<'slice' | 'finish' | 'edges' | 'edgeSizes' | 'rim', GPUBindGroup>
   private readonly tags: Tag[]
   /** The plane of the last dispatch. */
   private plane: SlicePlane = { axis: 2, position: 0 }
@@ -186,6 +195,7 @@ export class GpuSlicer {
         GPUBufferUsage.COPY_SRC,
     })
     this.edgeArgs = this.lineArgs('slice edges draw args')
+    this.rimArgs = this.lineArgs('slice rim draw args')
     this.readback = device.createBuffer({
       label: 'slice slots',
       size: 4,
@@ -203,6 +213,7 @@ export class GpuSlicer {
       finish: pipeline('finish_slice'),
       edges: pipeline('slice_edges'),
       edgeSizes: pipeline('slice_edge_sizes'),
+      rim: pipeline('slice_rim'),
       nodal: pipeline('gather_nodal'),
       cells: pipeline('gather_cells'),
       facetKeys: pipeline('facet_keys'),
@@ -347,6 +358,7 @@ export class GpuSlicer {
     )
     queue.writeBuffer(this.args, 0, Uint32Array.of(0, 1, 0, 0, 0))
     queue.writeBuffer(this.edgeArgs, 0, Uint32Array.of(6, 0, 0, 0))
+    queue.writeBuffer(this.rimArgs, 0, Uint32Array.of(6, 0, 0, 0))
     for (const tag of this.tags) {
       queue.writeBuffer(
         tag.params,
@@ -357,6 +369,7 @@ export class GpuSlicer {
     }
     const encoder = this.device.createCommandEncoder({ label: 'slice' })
     encoder.clearBuffer(this.edgeTable)
+    encoder.clearBuffer(this.lineCuts)
     for (const tag of this.tags) encoder.clearBuffer(tag.table)
     const pass = encoder.beginComputePass({ label: 'slice' })
     this.dispatch(pass, 'slice', this.groups.slice, this.count)
@@ -365,6 +378,7 @@ export class GpuSlicer {
     pass.dispatchWorkgroups(1)
     this.dispatch(pass, 'edges', this.groups.edges, this.capacity)
     this.dispatch(pass, 'edgeSizes', this.groups.edgeSizes, this.capacity)
+    this.dispatch(pass, 'rim', this.groups.rim, this.edges.capacity)
     for (const tag of this.tags) {
       this.dispatch(pass, 'facetKeys', tag.keys, tag.count)
       this.dispatch(pass, 'facetEmit', tag.emit, tag.count)
@@ -442,6 +456,7 @@ export class GpuSlicer {
       this.params,
       this.args,
       this.edgeArgs,
+      this.rimArgs,
       this.readback,
     ]) {
       buffer.destroy()
@@ -556,6 +571,16 @@ export class GpuSlicer {
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     })
     this.entryLines = make('slice edge table segments', this.edgeTable.size)
+    this.lineCuts = this.device.createBuffer({
+      label: 'slice edge cuts',
+      size: 4 * 4 * slots,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    })
+    this.rim = {
+      positions: make('slice rim', 4 * 16 * slots),
+      capacity: 4 * slots,
+      args: this.rimArgs,
+    }
     // the most segments of a cut: the edges, or the cut of the largest tag
     const most = Math.max(4 * slots, ...this.tags.map((tag) => tag.outline.capacity))
     const identity = new Uint32Array(2 * most)
@@ -594,6 +619,14 @@ export class GpuSlicer {
         [16, this.edgeTable],
         [17, this.edges.sizes],
         [18, this.entryLines],
+        [19, this.lineCuts],
+      ]),
+      rim: this.bind('rim', [
+        [14, this.edgeArgs],
+        [15, this.edges.positions],
+        [19, this.lineCuts],
+        [20, this.rimArgs],
+        [21, this.rim.positions],
       ]),
     }
     this.version++
@@ -609,6 +642,8 @@ export class GpuSlicer {
       this.edges.sizes,
       this.edgeTable,
       this.entryLines,
+      this.lineCuts,
+      this.rim.positions,
       this.identity,
     ]) {
       buffer.destroy()

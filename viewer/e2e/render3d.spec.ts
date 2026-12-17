@@ -1873,8 +1873,9 @@ test.describe('the 3D renderer: the volume', () => {
       await restored
       await window.harness3d.draw()
     })
-    // the boundary's features alone, one bind group: not the cut's edges, which it does not draw
-    expect((await page.evaluate(() => window.harness3d.lineGroups())) - before).toBe(1)
+    // the boundary's features and the cut's rim, a bind group each: not the cut's edges, which it
+    // does not draw
+    expect((await page.evaluate(() => window.harness3d.lineGroups())) - before).toBe(2)
   })
 
   test('a grid the GPU refuses draws no cloud and says why', async ({ page }) => {

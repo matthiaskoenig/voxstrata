@@ -48,8 +48,9 @@
 // on it until the last band: a move meanwhile is drawn after the band in work, not after the
 // whole march. Cell values are averaged to the vertices first, as for the iso-surfaces. The
 // boundary surface and the cut face are drawn into the depth buffer alone, not seen: the cloud is
-// the picture, and a surface over it would tint every pixel of it; the boundary's feature edges
-// and the walls' cuts outline it, faint, hidden behind them. A frame of the volume mode is drawn
+// the picture, and a surface over it would tint every pixel of it; the boundary's feature edges,
+// the walls' cuts and, with the clip on, the rim of the cut (where the plane crosses the
+// boundary: slice/gpu-slice.ts `rim`) outline it, faint, hidden behind them. A frame of the volume mode is drawn
 // once the resampling of its values has settled (and, with the clip on, the slice of its plane:
 // the cut face is still picked); a grid the GPU refuses is told in `notices()`, the frames drawn
 // without the cloud. Its picks land where the cloud of the pixel reaches half its opacity, else
@@ -421,6 +422,8 @@ interface Gpu {
   outlines: Map<string, Line3dLayer>
   /** Of the volume mode: the boundary's feature edges, and whether the outlines are faint. */
   features?: Line3dLayer | undefined
+  /** Of the volume mode: the rim of the cut, its perimeter on the boundary. */
+  rim?: Line3dLayer | undefined
   faint?: boolean | undefined
   /** The pressure lines while they are on: of the field, slicer and surface they were made of. */
   pressure?:
@@ -1240,6 +1243,8 @@ class WebGPURenderer3d implements Renderer3d {
       // the layers on the old buffers (the cut's edges, the segments of every cut) go
       gpu.cutEdges?.destroy()
       gpu.cutEdges = undefined
+      gpu.rim?.destroy()
+      gpu.rim = undefined
       for (const layer of gpu.outlines.values()) layer.destroy()
       gpu.outlines.clear()
       slice.version = slicer.version
@@ -1329,6 +1334,17 @@ class WebGPURenderer3d implements Renderer3d {
     } else if (!(volume && edges) && gpu.features) {
       gpu.features.destroy()
       gpu.features = undefined
+    }
+    // the volume mode's outline of the cut: its rim on the boundary, at the features' ink, so that
+    // the clip shows where the cloud is faint and no feature or wall crosses the plane
+    if (volume && edges && !gpu.rim) {
+      const { positions, args } = slicer.rim
+      gpu.rim = gpu.lines.layer({ kind: 'lifted', positions, identity: slicer.identity, args }, [
+        VOLUME_EDGE_STYLE,
+      ])
+    } else if (!(volume && edges) && gpu.rim) {
+      gpu.rim.destroy()
+      gpu.rim = undefined
     }
     // the outlines, faint over the volume's cloud: made again in their styles of the mode
     for (const [name, layer] of gpu.outlines) {
@@ -1579,6 +1595,7 @@ class WebGPURenderer3d implements Renderer3d {
     }
     if (at && !iso) {
       gpu.cutEdges?.encode(pass, 0, frame.lines)
+      gpu.rim?.encode(pass, 0, frame.lines)
       const tags = this.tags.flatMap((name) => gpu.outlines.get(name) ?? [])
       const styles = Math.max(0, ...tags.map((layer) => layer.styles))
       for (let index = 0; index < styles; index++) {
@@ -2122,6 +2139,8 @@ function releaseSlice(gpu: Gpu): void {
   const slice = gpu.slice
   gpu.cutEdges?.destroy()
   gpu.cutEdges = undefined
+  gpu.rim?.destroy()
+  gpu.rim = undefined
   for (const layer of gpu.outlines.values()) layer.destroy()
   gpu.outlines.clear()
   if (!slice) return

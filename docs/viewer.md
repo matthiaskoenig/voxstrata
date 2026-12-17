@@ -934,8 +934,9 @@ surface). The clip cuts the iso-surfaces as it cuts the boundary; there is no cu
 
 **Volume**, the third mode, draws each panel's variable as a see-through cloud through the whole
 mesh, outlined by faint lines: the boundary's feature edges (where its faces meet at more than
-30 degrees, as a box's or a prism's edges, and its borders) with **Edges**, and the walls' cuts by
-the plane of the clip with their checkboxes, both hidden behind the boundary and the cut face. The
+30 degrees, as a box's or a prism's edges, and its borders) and, with the clip on, the rim of the
+cut (where the plane crosses the boundary) with **Edges**, and the walls' cuts by the plane of the
+clip with their checkboxes; the feature edges hidden behind the boundary and the cut face. The
 boundary itself and the cut face are not drawn: the cloud is the picture, and a surface over it
 would tint every pixel of it, so that its colours would no longer be the legend's.
 
@@ -954,7 +955,8 @@ would tint every pixel of it, so that its colours would no longer be the legend'
   0.00 mM, the low end of the colour range." The note looks at the values of the whole mesh: a
   clip which keeps only a part of it at or below the low end shows an empty panel without it.
 - **The clip** cuts the cloud: only the part it keeps is drawn, and moving the plane moves the cut;
-  the walls' cuts on the plane and the feature edges which end at it show where it lies.
+  the rim of the cut shows where it lies, also where the cloud is faint and no wall or feature
+  edge crosses the plane, with the walls' cuts on it and the feature edges which end at it.
 - **Cell values** are averaged to the vertices first, as for the iso-surfaces, and the legend says
   so ("Averaged to the vertices for the volume").
 - **Points.** A click pins the point where the cloud under the pixel reaches half its opacity

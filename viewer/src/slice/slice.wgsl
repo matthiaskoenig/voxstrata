@@ -21,7 +21,10 @@
 // slot drew it: the line pass fades each side by its size on the screen and draws the edge at
 // the mean, so that the tiny cuts where the plane passes near a vertex of the mesh draw nothing,
 // and a thin strip between two large cuts (the plane just off a face) draws its two sides as one
-// line, not two.
+// line, not two. It also counts the cuts each edge bounds: an edge of one cut is where the plane
+// crosses a face of the mesh's boundary (a face inside has a tetrahedron on each side, and the
+// plane cuts both). `slice_rim` then copies those edges, the cut's perimeter on the boundary, into
+// segments of their own: the rim of the clip the volume mode outlines.
 // `gather_nodal`, `gather_cells`: the values of the points (P1, interpolated on their edges) or
 // of the triangles (their tetrahedron's cell value), normalised to the range as geometry.ts
 // `normalise` does. Each panel has its own inputs and values.
@@ -95,6 +98,12 @@ const WORKGROUP: u32 = 256u;
 @group(0) @binding(17) var<storage, read_write> line_sizes: array<atomic<u32>>;
 // 1 per entry of the edge table: the segment drawn by the slot which claimed it
 @group(0) @binding(18) var<storage, read_write> entry_lines: array<u32>;
+// 1 per segment of the edges: how many cuts it bounds (cleared before the slice; slice_edges
+// binds the most storage buffers a stage may have, so slice_edge_sizes counts them all)
+@group(0) @binding(19) var<storage, read_write> line_cuts: array<atomic<u32>>;
+// [6, segments, 0, 0] of the rim, and 2 points per segment
+@group(0) @binding(20) var<storage, read_write> rim_args: array<atomic<u32>, 4>;
+@group(0) @binding(21) var<storage, read_write> rim_points: array<vec2f>;
 
 fn index_of(gid: vec3u, groups: vec3u) -> u32 {
   return gid.x + gid.y * groups.x * WORKGROUP;
@@ -415,11 +424,24 @@ fn slice_edge_sizes(
         let i = entry_lines[h];
         atomicMin(&line_sizes[2u * i], size);
         atomicMax(&line_sizes[2u * i + 1u], size);
+        atomicAdd(&line_cuts[i], 1u);
         break;
       }
       h = (h + 1u) & mask;
     }
   }
+}
+
+/** The edges of one cut (on the mesh's boundary) appended to the rim's segments. */
+@compute @workgroup_size(256)
+fn slice_rim(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
+  let i = index_of(gid, groups);
+  if (i >= atomicLoad(&line_args[1]) || atomicLoad(&line_cuts[i]) != 1u) {
+    return;
+  }
+  let r = atomicAdd(&rim_args[1], 1u);
+  rim_points[2u * r] = line_points[2u * i];
+  rim_points[2u * r + 1u] = line_points[2u * i + 1u];
 }
 
 fn normalised(v: f32) -> f32 {
