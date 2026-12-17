@@ -82,7 +82,8 @@ export function withToken(fetch: RequestFetch): RequestFetch {
     if (token && !request.headers.has('authorization')) {
       const headers = new Headers(request.headers)
       headers.set('authorization', `Bearer ${token}`)
-      sent = new Request(request, { headers })
+      // a redirect would carry the header to another origin: it is an error instead
+      sent = new Request(request, { headers, redirect: 'error' })
     }
     const response = await fetch(sent)
     if (response.status === 401 && response.headers.get('www-authenticate') === REALM) {
@@ -117,4 +118,15 @@ export function takeFragmentToken(page: PageAddress, store: string | null | unde
     '',
     page.location.pathname + page.location.search + (rest ? `#${rest}` : ''),
   )
+}
+
+/**
+ * The address of a file of a store for a link of the page: `url` where its origin has no token, else
+ * `#`: a navigation sends no header, so the server would answer its 401 page. The page's own click
+ * fetches the bytes with the header and offers them as a blob.
+ */
+export function linkTo(url: string | undefined): string {
+  if (!url) return '#'
+  const origin = originOf(url)
+  return origin && tokenFor(origin) ? '#' : url
 }

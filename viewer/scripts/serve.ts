@@ -43,6 +43,11 @@ export interface ServeOptions {
    * `status`, which it ignores.
    */
   gzip?: boolean
+  /**
+   * Answer as `voxstrata serve` does: every request but a preflight needs `Authorization: Bearer
+   * <token>`, else 401 with `WWW-Authenticate: Bearer realm="voxstrata serve"` (exposed to the page).
+   */
+  token?: string
 }
 
 /** The content types by extension; anything else is `application/octet-stream`. */
@@ -82,6 +87,16 @@ export async function serve(root: string, options: ServeOptions = {}): Promise<S
           'Access-Control-Max-Age': '600',
         })
         .end()
+      return
+    }
+    response.setHeader('Access-Control-Expose-Headers', 'WWW-Authenticate')
+    if (
+      options.token !== undefined &&
+      request.headers.authorization !== `Bearer ${options.token}`
+    ) {
+      response
+        .writeHead(401, { 'WWW-Authenticate': 'Bearer realm="voxstrata serve"' })
+        .end('{"error":"unauthorized"}')
       return
     }
     void (async () => {

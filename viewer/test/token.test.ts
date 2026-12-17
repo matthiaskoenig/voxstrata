@@ -1,6 +1,7 @@
 // The token of `voxstrata serve` (src/source/token.ts): in a header of its origin only, never in a
 // URL or in `localStorage`; a refusal asks once, and nothing is asked again on its own.
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
@@ -16,6 +17,13 @@ import {
   type PageAddress,
 } from '../src/source/token'
 import { openCurrent, serverOf } from '../src/source/updates'
+import { fixtureVoxel } from '../scripts/fixture-voxel'
+import { serve } from '../scripts/serve'
+import { DecodePool, workerMeta, type PoolWorker } from '../voxel/bricks/pool'
+import { decoder, type WorkerReply, type WorkerRequest } from '../voxel/bricks/decoder'
+import { openVoxelStore } from '../voxel/store/open'
+import type { ResultSource } from '../src/source/types'
+import { serverUpdates, type ServerRef } from '../src/source/updates'
 import { goldenDir } from './golden'
 
 const TOKEN = 'a'.repeat(64)
@@ -159,5 +167,97 @@ describe('the token', () => {
     setToken(base, TOKEN)
     expect(local.length).toBe(0)
     expect(session.getItem(`voxstrata-token:${base}`)).toBe(TOKEN)
+  })
+})
+
+describe('the token of the live parts', () => {
+  test('a_401_on_the_events_ends_the_updates_once', async () => {
+    const calls: string[] = []
+    const refuse: RequestFetch = (request) => {
+      calls.push(new URL(request.url).pathname)
+      return Promise.resolve(
+        new Response('no', {
+          status: 401,
+          headers: { 'www-authenticate': 'Bearer realm="voxstrata serve"' },
+        }),
+      )
+    }
+    const source = {
+      kind: 'store',
+      href: `${base}/stores/x/result.zarr`,
+      times: new Float64Array(3),
+      written: () => 1,
+      meta: { complete: false },
+      refresh: () => Promise.resolve(),
+    } as unknown as ResultSource
+    const ref: ServerRef = { base, store: 'x' }
+    const errors: unknown[] = []
+    const updates = serverUpdates(ref, source, refuse, {
+      delays: [1, 2],
+      onError: (e) => errors.push(e),
+    })
+    await vi.waitFor(() => {
+      expect(errors).toHaveLength(1)
+    })
+    // no back-off loop: nothing more is asked
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(calls).toEqual(['/api/events'])
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toBeInstanceOf(TokenRefused)
+    const told: unknown[] = []
+    updates.subscribe((u) => told.push(u))
+    expect(told).toEqual([])
+    updates.close()
+  })
+
+  test('the_pool_hands_the_token_to_its_workers_which_read_with_the_header', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'voxstrata-token-pool-'))
+    const served = await serve(dir, { token: TOKEN })
+    try {
+      await fixtureVoxel(join(dir, 'v.zarr'), {
+        grid: { minUm: [0, 0, 0], voxelUm: 10, dims: [16, 8, 4] },
+        times: [0],
+        fields: [{ name: 'S', levels: 1, value: () => 1 }],
+      })
+      const url = `${served.url}v.zarr`
+      const origin = new URL(url).origin
+      setToken(origin, TOKEN)
+      const page = await openVoxelStore(url)
+      const sent: WorkerRequest[] = []
+      const replies: WorkerReply[] = []
+      // a worker has no sessionStorage: its reads have the token from the message alone
+      const spawn = (): PoolWorker => {
+        const inWorker = decoder((reply) => {
+          replies.push(reply)
+          setTimeout(() => worker.onmessage?.({ data: reply } as MessageEvent<WorkerReply>))
+        })
+        const worker: PoolWorker = {
+          onmessage: null,
+          onerror: null,
+          terminate: () => undefined,
+          postMessage(request) {
+            sent.push(request)
+            vi.stubGlobal('sessionStorage', undefined)
+            void inWorker.handle(request)
+          },
+        }
+        return worker
+      }
+      const pool = new DecodePool(1, spawn)
+      pool.register(0, page.meta.href, page.meta)
+      const open = sent.find((r) => r.type === 'open')
+      expect(open).toMatchObject({ type: 'open', token: TOKEN })
+      expect((open as { source: string }).source).not.toContain(TOKEN)
+      const brick = await pool.load(
+        { store: 0, image: 'S', level: 0, time: 0, x: 0, y: 0, z: 0 },
+        new AbortController().signal,
+      )
+      expect(brick).toBeInstanceOf(Float32Array)
+      expect(workerMeta(page.meta).href).toBe(page.meta.href)
+    } finally {
+      vi.unstubAllGlobals()
+      await served.close()
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

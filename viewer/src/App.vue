@@ -28,7 +28,7 @@ import {
 } from 'vue'
 import type { LiveRun } from './live/run'
 import { openResult } from './source/open'
-import { setToken, TokenRefused } from './source/token'
+import { setToken, tokenFor, TokenRefused } from './source/token'
 import { openCurrent } from './source/updates'
 import type { ResultSource, StoreLocation } from './source/types'
 import LiveViewer from './ui/LiveViewer.vue'
@@ -379,6 +379,10 @@ const tokenOrigin = ref('')
 const tokenTyped = ref('')
 const tokenRefused = ref(false)
 const tokenField = ref<HTMLInputElement>()
+/** The retry with the token typed is under way: the field and its button wait, in their place. */
+const tokenBusy = ref(false)
+/** What the empty form says after the token's field was left (not an error). */
+const notice = ref('')
 /** Whether the open now is the retry with the token typed. */
 let retrying = false
 const status = ref<ViewerStatus>({
@@ -395,6 +399,7 @@ watch(
     const next: StoreLocation | undefined = folder.value ?? (url.value || undefined)
     source.value = undefined
     error.value = ''
+    notice.value = ''
     const retry = retrying
     retrying = false
     status.value = { drawn: '', drawnRange: '', drawnSlice: '', drawnScale: '', busy: false }
@@ -402,7 +407,8 @@ watch(
       phase.value = 'empty'
       return
     }
-    phase.value = 'opening'
+    // the retry with a token keeps its form (the field, its focus, its place) until it is done
+    phase.value = retry ? 'token' : 'opening'
     // the start of the store's opening, which the first picture's gate counts from
     performance.mark('voxstrata:open')
     try {
@@ -422,19 +428,26 @@ watch(
       if (mine !== generation.value) return
       source.value = opened
       phase.value = 'ready'
+      tokenBusy.value = false
     } catch (e) {
       if (mine !== generation.value) return
       if (e instanceof TokenRefused) {
         // asked once for the token of the server; a second refusal says so
         tokenOrigin.value = e.origin
-        tokenRefused.value = retry
-        tokenTyped.value = ''
+        // a token was sent (the one typed, or one of the link: a server which began again)
+        tokenRefused.value = retry || tokenFor(e.origin) !== undefined
+        if (!retry) tokenTyped.value = ''
+        tokenBusy.value = false
         source.value = undefined
         phase.value = 'token'
-        // the field is the same element after a refusal: focus it again
-        void nextTick(() => tokenField.value?.focus())
+        // the field is the same element after a refusal: back to it, its text selected
+        void nextTick(() => {
+          tokenField.value?.focus()
+          tokenField.value?.select()
+        })
         return
       }
+      tokenBusy.value = false
       fail(e instanceof Error ? e.message : String(e))
     }
   },
@@ -467,6 +480,7 @@ function submitToken(): void {
   if (!token) return
   setToken(tokenOrigin.value, token)
   retrying = true
+  tokenBusy.value = true
   generation.value++
 }
 
@@ -474,13 +488,18 @@ function submitToken(): void {
 function cancelToken(): void {
   tokenTyped.value = ''
   tokenRefused.value = false
-  fail(`the server at ${tokenOrigin.value} wants a token`)
+  tokenBusy.value = false
+  source.value = undefined
+  error.value = ''
+  notice.value = `Not opened: the server at ${tokenOrigin.value} wants a token.`
+  phase.value = 'empty'
 }
 
 /** Opens the URL of the form: again, if it is the one open or failed. */
 function submit(): void {
   const next = typed.value.trim()
   if (!next) return
+  notice.value = ''
   if (next !== url.value || folder.value) forgetOwn()
   url.value = next
   folder.value = undefined
@@ -599,10 +618,11 @@ const state = computed(() => (isLive ? 'live' : phase.value))
       </div>
       <p v-if="phase === 'opening'" class="soft">Opening {{ folder?.name ?? url }}…</p>
       <p v-else-if="phase === 'token'" class="soft">
-        The server at {{ tokenOrigin }} wants a token to open {{ url }}. Its start prints one
-        (voxstrata serve).
+        voxstrata serve at {{ tokenOrigin }} wants a token to open {{ url }}. It printed the token
+        when it started, after #token= in the viewer link.
       </p>
       <p v-else-if="phase === 'error'" class="message" role="alert">{{ error }}</p>
+      <p v-else-if="notice" class="soft">{{ notice }}</p>
       <p v-else class="soft">
         Open a result of voxstrata run: the URL of its result.zarr{{
           pickFolder ? ', or its folder' : ''
@@ -611,6 +631,7 @@ const state = computed(() => (isLive ? 'live' : phase.value))
       <form
         v-if="phase === 'token'"
         class="open token"
+        :aria-busy="tokenBusy ? 'true' : 'false'"
         @submit.prevent="submitToken"
         @keydown.esc="cancelToken"
       >
@@ -625,8 +646,12 @@ const state = computed(() => (isLive ? 'live' : phase.value))
           autocomplete="off"
           autofocus
           spellcheck="false"
+          :disabled="tokenBusy"
         />
-        <button type="submit" class="button">Open</button>
+        <button type="submit" class="button" :disabled="tokenBusy">Open</button>
+        <button type="button" class="button" :disabled="tokenBusy" @click="cancelToken">
+          Cancel
+        </button>
         <p v-if="tokenRefused" class="message" role="alert">
           The server at {{ tokenOrigin }} refused that token.
         </p>
