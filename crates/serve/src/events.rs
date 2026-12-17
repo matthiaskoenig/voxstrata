@@ -104,6 +104,13 @@ impl std::fmt::Debug for Watches {
 }
 
 impl Watches {
+    /// Whether `notify` watches: not where the directory is polled.
+    fn watching(watches: &Mutex<Watches>) -> bool {
+        (watches.lock().expect("the lock of the watches"))
+            .watcher
+            .is_some()
+    }
+
     /// Watches each directory of `wanted` not watched yet (or made again since), and stops
     /// watching those of `scope` that are not in `wanted`: the paths under `scope`, every path
     /// where `scope` is `None`.
@@ -264,8 +271,10 @@ pub fn watch(config: Arc<ServeConfig>, state: Arc<ServeState>) -> anyhow::Result
         warned: false,
     }));
     // The watches first, then the listing: a store made in between is listed.
-    let wanted = wanted_watches(&config.dir);
-    (watches.lock().expect("the lock of the watches")).update(&wanted, None);
+    if !polling {
+        let wanted = wanted_watches(&config.dir);
+        (watches.lock().expect("the lock of the watches")).update(&wanted, None);
+    }
     for entry in list_stores(&config.dir) {
         state.put(entry);
     }
@@ -379,17 +388,22 @@ async fn run(
 /// watches are brought up to date first, so that what changes while the directory or a store is
 /// read is seen.
 fn read(dir: &Path, state: &ServeState, watches: &Mutex<Watches>, work: &BTreeSet<Work>) {
+    let watching = Watches::watching(watches);
     if work.contains(&Work::Rescan) {
-        let wanted = wanted_watches(dir);
-        (watches.lock().expect("the lock of the watches")).update(&wanted, None);
+        if watching {
+            let wanted = wanted_watches(dir);
+            (watches.lock().expect("the lock of the watches")).update(&wanted, None);
+        }
         rescan(dir, state);
         return;
     }
     for item in work {
         if let Work::Store(path) = item {
-            let store = dir.join(path).join(RESULT_STORE);
-            let wanted = store_watches(dir, path);
-            (watches.lock().expect("the lock of the watches")).update(&wanted, Some(&store));
+            if watching {
+                let store = dir.join(path).join(RESULT_STORE);
+                let wanted = store_watches(dir, path);
+                (watches.lock().expect("the lock of the watches")).update(&wanted, Some(&store));
+            }
             refresh(dir, state, path);
         }
     }
