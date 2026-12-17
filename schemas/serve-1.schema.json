@@ -46,19 +46,9 @@
           "description": "Where the run is."
         },
         "states": {
-          "description": "The states it went through, each with its time as RFC 3339.",
+          "description": "The states it went through, in order, each with the time it was reached.",
           "items": {
-            "maxItems": 2,
-            "minItems": 2,
-            "prefixItems": [
-              {
-                "$ref": "#/$defs/RunState"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "type": "array"
+            "$ref": "#/$defs/RunStateAt"
           },
           "type": "array"
         },
@@ -81,52 +71,6 @@
         "state",
         "states",
         "log_tail"
-      ],
-      "type": "object"
-    },
-    "RunRequest": {
-      "description": "The request to start a run.",
-      "properties": {
-        "engine": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/RunEngine"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The engine (`--engine`); the study's own where absent."
-        },
-        "out": {
-          "description": "The output directory, relative to the served directory.",
-          "type": "string"
-        },
-        "study": {
-          "description": "The study file, relative to the served directory.",
-          "type": "string"
-        },
-        "threads": {
-          "description": "The threads of the run (`--threads`), at least 1; the server's environment where absent.",
-          "format": "uint32",
-          "minimum": 1,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "voxel_um": {
-          "description": "The voxel edge in um (`--voxel-um`), more than 0, with the engine `voxel` only: it maps a\nstudy of the finite elements onto voxels.",
-          "format": "double",
-          "type": [
-            "number",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "study",
-        "out"
       ],
       "type": "object"
     },
@@ -160,11 +104,30 @@
         }
       ]
     },
+    "RunStateAt": {
+      "description": "A state a run reached, and when.",
+      "properties": {
+        "at": {
+          "description": "When the run reached it, UTC as RFC 3339 (`2026-12-17T10:15:00Z`).",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/RunState",
+          "description": "The state."
+        }
+      },
+      "required": [
+        "state",
+        "at"
+      ],
+      "type": "object"
+    },
     "ServeInfo": {
       "description": "What a server is and what it offers.",
       "properties": {
         "format": {
-          "description": "Always [`SERVE_FORMAT`].",
+          "const": "serve-1",
+          "description": "The format of the messages, always `serve-1`.",
           "type": "string"
         },
         "formats": {
@@ -270,18 +233,24 @@
   "description": "One JSON body of the API or one event of a stream.",
   "oneOf": [
     {
-      "$ref": "#/$defs/ServeInfo",
-      "description": "What the server is.",
-      "properties": {
-        "type": {
-          "const": "info",
-          "type": "string"
+      "allOf": [
+        {
+          "$ref": "#/$defs/ServeInfo"
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "info",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
         }
-      },
-      "required": [
-        "type"
       ],
-      "type": "object"
+      "description": "What the server is."
     },
     {
       "description": "The stores found.",
@@ -305,32 +274,44 @@
       "type": "object"
     },
     {
-      "$ref": "#/$defs/StoreEntry",
-      "description": "The event of one store.",
-      "properties": {
-        "type": {
-          "const": "store",
-          "type": "string"
+      "allOf": [
+        {
+          "$ref": "#/$defs/StoreEntry"
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "store",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
         }
-      },
-      "required": [
-        "type"
       ],
-      "type": "object"
+      "description": "The event of one store."
     },
     {
-      "$ref": "#/$defs/RunRecord",
-      "description": "The event or answer of one run.",
-      "properties": {
-        "type": {
-          "const": "run",
-          "type": "string"
+      "allOf": [
+        {
+          "$ref": "#/$defs/RunRecord"
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "run",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
         }
-      },
-      "required": [
-        "type"
       ],
-      "type": "object"
+      "description": "The event or answer of one run."
     },
     {
       "description": "The runs of the server.",
@@ -354,17 +335,57 @@
       "type": "object"
     },
     {
-      "$ref": "#/$defs/RunRequest",
+      "additionalProperties": false,
       "description": "The request to start a run.",
       "properties": {
+        "engine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunEngine"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The engine (`--engine`); the study's own where absent."
+        },
+        "out": {
+          "description": "The output directory, relative to the served directory.",
+          "type": "string"
+        },
+        "study": {
+          "description": "The study file, relative to the served directory.",
+          "type": "string"
+        },
+        "threads": {
+          "description": "The threads of the run (`--threads`), at least 1; the server's environment where absent.",
+          "format": "uint32",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "type": {
           "const": "run_request",
           "type": "string"
+        },
+        "voxel_um": {
+          "description": "The voxel edge in um (`--voxel-um`), more than 0, with the engine `voxel` only: it maps a\nstudy of the finite elements onto voxels.",
+          "exclusiveMinimum": 0,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
         }
       },
       "required": [
-        "type"
+        "type",
+        "study",
+        "out"
       ],
+      "title": "RunRequest",
       "type": "object"
     },
     {

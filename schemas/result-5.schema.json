@@ -40,7 +40,7 @@
       "description": "What the grid is made of.",
       "properties": {
         "bile_um3": {
-          "description": "The volume of the bile in um^3, the tissue's times the bile's fraction; `None` without\nbile.",
+          "description": "The volume of the bile in um^3, the tissue's times the bile's fraction; `null` without\nbile.",
           "format": "double",
           "type": [
             "number",
@@ -85,7 +85,7 @@
           "type": "object"
         },
         "secreting_voxels": {
-          "description": "The number of voxels that secrete into the bile; `None` without bile.",
+          "description": "The number of voxels that secrete into the bile; `null` without bile.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -161,7 +161,7 @@
           "type": "array"
         },
         "cuda_runtime": {
-          "description": "The version of the CUDA runtime (`libcudart`) the system offers, which the engine does not\nuse for its kernels: NVRTC compiles them (`nvrtc`); `None` where no `libcudart` loads.",
+          "description": "The version of the CUDA runtime (`libcudart`) the system offers, which the engine does not\nuse for its kernels: NVRTC compiles them (`nvrtc`); `null` where no `libcudart` loads.",
           "type": [
             "string",
             "null"
@@ -188,21 +188,21 @@
           "type": "string"
         },
         "nvrtc": {
-          "description": "The version of NVRTC, which compiles the engine's kernels; `None` where unknown.",
+          "description": "The version of NVRTC, which compiles the engine's kernels; `null` where unknown.",
           "type": [
             "string",
             "null"
           ]
         },
         "pci_bus_id": {
-          "description": "The PCI bus id of the card, `domain:bus:device.function` in hex as the driver gives it\n(`0000:41:00.0`): the physical card, whatever ordinal `CUDA_VISIBLE_DEVICES` gives it;\n`None` where the driver cannot tell it.",
+          "description": "The PCI bus id of the card, `domain:bus:device.function` in hex as the driver gives it\n(`0000:41:00.0`): the physical card, whatever ordinal `CUDA_VISIBLE_DEVICES` gives it;\n`null` where the driver cannot tell it.",
           "type": [
             "string",
             "null"
           ]
         },
         "uuid": {
-          "description": "The UUID of the card as `nvidia-smi` names it, `GPU-` and its 16 bytes in hex grouped\n4-2-2-2-6; `None` where the driver cannot tell it.",
+          "description": "The UUID of the card as `nvidia-smi` names it, `GPU-` and its 16 bytes in hex grouped\n4-2-2-2-6; `null` where the driver cannot tell it.",
           "type": [
             "string",
             "null"
@@ -223,7 +223,7 @@
       "description": "The engine that made a run.",
       "properties": {
         "commit": {
-          "description": "The git commit it was built from; `None` where unknown.",
+          "description": "The git commit it was built from; `null` where unknown.",
           "type": [
             "string",
             "null"
@@ -234,7 +234,7 @@
           "type": "boolean"
         },
         "dirty": {
-          "description": "Whether the working tree had changes beyond the commit; `None` where unknown.",
+          "description": "Whether the working tree had changes beyond the commit; `null` where unknown.",
           "type": [
             "boolean",
             "null"
@@ -263,7 +263,7 @@
     },
     "GridMeta": {
       "additionalProperties": false,
-      "description": "The voxel grid of a store, as `voxel::Grid` holds it: voxel `(i, j, k)` spans `min_um + [i, i\n+ 1) * voxel_um` along x, and alike along y and z.",
+      "description": "The voxel grid of a store, as the voxel engine holds it: voxel `(i, j, k)` spans\n`min_um + [i, i + 1) * voxel_um` along x, and alike along y and z.",
       "properties": {
         "dims": {
           "description": "The number of voxels along x, y and z, each at least 1. The arrays of the store run z, y,\nx: level 0 of an image is `[dims[2], dims[1], dims[0]]`.",
@@ -370,7 +370,7 @@
           "type": "string"
         },
         "stored": {
-          "description": "The path of the stored copy under `inputs/` of the store; `None` where it is not stored.",
+          "description": "The path of the stored copy under `inputs/` of the store; `null` where it is not stored.",
           "type": [
             "string",
             "null"
@@ -428,7 +428,7 @@
               "type": "null"
             }
           ],
-          "description": "The time and memory the run took; `None` while the run has not ended."
+          "description": "The time and memory the run took; `null` while the run has not ended."
         },
         "settings": {
           "description": "The study as the run loaded it, written back by its contract (which leaves out what it\nwrites no default of), its paths cut to their file names; what the run resolved beyond it\nis in `run` and in the images' descriptions. A JSON object."
@@ -473,7 +473,7 @@
           "description": "The device the run computed on: with `auto`, CUDA where a device opened, else the CPU."
         },
         "ended_utc": {
-          "description": "When the run ended, UTC, RFC 3339; `None` while it has not ended.",
+          "description": "When the run ended, UTC, RFC 3339; `null` while it has not ended.",
           "type": [
             "string",
             "null"
@@ -537,7 +537,7 @@
           "type": "array"
         },
         "host_peak_bytes": {
-          "description": "The peak memory of the host in bytes; `None` where not measured.",
+          "description": "The peak memory of the host in bytes; `null` where not measured.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -574,7 +574,7 @@
               "type": "null"
             }
           ],
-          "description": "The cell model file; `None` without cells."
+          "description": "The cell model file; `null` without cells."
         },
         "scene": {
           "$ref": "#/$defs/InputFile",
@@ -708,7 +708,7 @@
       "type": "string"
     },
     "domain": {
-      "description": "Whether the store has its domain, the image `domain/` of the voxels the field covers\n(where it holds a value), a viewer's boundary of the field ([`TagKind::is_boundary`]). Every\nrun of the engine writes it; false (absent from the JSON) for a store without it.",
+      "description": "Whether the store has its domain, the image `domain/` of the voxels the field covers\n(where it holds a value), a viewer's boundary of the field. Every run of the engine writes\nit; false (absent from the JSON) for a store without it.",
       "type": "boolean"
     },
     "fields": {
@@ -723,7 +723,7 @@
       "description": "The voxel grid of every image."
     },
     "mri_level": {
-      "description": "The level of the image `fields/mri` that is the MRI volume (its voxel `2^m` voxels of the\ngrid on a side), one of the grid's levels ([`crate::level_dims`]); `None` (`null`) without\nthe image.",
+      "description": "The level of the image `fields/mri` that is the MRI volume (its voxel `2^m` voxels of the\ngrid on a side), one of the grid's levels; `null` without the image.",
       "format": "uint32",
       "minimum": 0,
       "type": [
@@ -747,10 +747,10 @@
           "type": "null"
         }
       ],
-      "description": "What the run was made of and on: the record of the run. Absent (`None`) where the writer\nkeeps no record."
+      "description": "What the run was made of and on: the record of the run. Absent where the writer keeps no\nrecord."
     },
     "tag_kinds": {
-      "description": "The kind of each tag of [`Self::tags`], in its order: the voxels on the inside or the\noutside of a boundary of the field, or a region of voxels ([`TagKind`]). Empty (absent\nfrom the JSON) for a store without tags.",
+      "description": "The kind of each tag of `tags`, in its order: the voxels on the inside or the outside of\na boundary of the field, or a region of voxels. Empty (absent from the JSON) for a store\nwithout tags.",
       "items": {
         "$ref": "#/$defs/TagKind"
       },
@@ -758,7 +758,7 @@
       "type": "array"
     },
     "tags": {
-      "description": "The names of the tags of the image `tags/`, at most 16 ([`MAX_TAGS`]): bit `k` of a\nvoxel's value is the tag `tags[k]`. Empty (absent from the JSON) for a store without the\nimage.",
+      "description": "The names of the tags of the image `tags/`, at most 16: bit `k` of a voxel's value is the\ntag `tags[k]`. Empty (absent from the JSON) for a store without the image.",
       "items": {
         "type": "string"
       },
@@ -775,7 +775,7 @@
       "type": "array"
     },
     "written": {
-      "description": "The number of leading output times whose every image, cell state, signal and lumen\nconcentration the writer has written, at most the number of [`Self::times`]: 0 as the\nstore is made, raised by one as each output time is done, and every output time once the\nrun ends. Written as a whole with the root, so a reader may take the images of the times\nbelow it as final. Absent (`None`) in a store written before the writer kept it, where a\nreader derives it from the levels' `range`.",
+      "description": "The number of leading output times whose every image, cell state, signal and lumen\nconcentration the writer has written, at most the number of `times`: 0 as the store is\nmade, raised by one as each output time is done, and every output time once the run ends.\nWritten as a whole with the root, so a reader may take the images of the times below it as\nfinal. Absent in a store written before the writer kept it (before voxstrata 0.2.0-rc.3),\nwhere a reader derives it from the levels' `range`.",
       "format": "uint32",
       "minimum": 0,
       "type": [

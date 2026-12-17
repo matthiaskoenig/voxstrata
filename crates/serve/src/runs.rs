@@ -36,7 +36,7 @@ use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use contracts::serve::{RunEngine, RunRecord, RunRequest, RunState, ServeMessage};
+use contracts::serve::{RunEngine, RunRecord, RunRequest, RunState, RunStateAt, ServeMessage};
 
 use crate::events::refresh;
 use crate::{App, RESULT_STORE, STATE_DIR, ServeState, resolve_inside};
@@ -107,7 +107,7 @@ impl ServeState {
             if matches!(record.state, RunState::Starting | RunState::Running) {
                 record.state = RunState::Failed;
                 record.exit = None;
-                record.states.push((RunState::Failed, now_rfc3339()));
+                record.states.push(reached(RunState::Failed));
                 write_record(dir, &record);
             }
             runs.records.insert(record.id.clone(), record);
@@ -186,7 +186,7 @@ async fn start(State(app): State<Arc<App>>, body: Bytes) -> Response {
         out: request.out,
         store: None,
         state: RunState::Starting,
-        states: vec![(RunState::Starting, now_rfc3339())],
+        states: vec![reached(RunState::Starting)],
         exit: None,
         log_tail: Vec::new(),
     };
@@ -206,7 +206,7 @@ async fn start(State(app): State<Arc<App>>, body: Bytes) -> Response {
         }
         Err(message) => {
             record.state = RunState::Failed;
-            record.states.push((RunState::Failed, now_rfc3339()));
+            record.states.push(reached(RunState::Failed));
             record.log_tail = vec![message];
             let _ = std::fs::remove_dir(&out);
         }
@@ -477,7 +477,7 @@ fn change(app: &App, id: &str, state: RunState, exit: Option<Option<i32>>, store
             return;
         };
         record.state = state;
-        record.states.push((state, now_rfc3339()));
+        record.states.push(reached(state));
         if let Some(exit) = exit {
             record.exit = exit;
         }
@@ -558,6 +558,14 @@ fn now_secs() -> u64 {
 fn now_rfc3339() -> String {
     let (y, mo, d, h, mi, s) = civil(now_secs());
     format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z")
+}
+
+/// `state`, reached now.
+fn reached(state: RunState) -> RunStateAt {
+    RunStateAt {
+        state,
+        at: now_rfc3339(),
+    }
 }
 
 /// Now as the start of an id, `20261217T101500`.

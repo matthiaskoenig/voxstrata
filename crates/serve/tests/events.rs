@@ -55,7 +55,7 @@ impl Live {
             while let Some(end) = self.buffer.find("\n\n") {
                 let block: String = self.buffer.drain(..end + 2).collect();
                 if let Some(data) = block.trim().strip_prefix("data: ") {
-                    return Some(serde_json::from_str(data).expect("a message"));
+                    return Some(common::message(data.as_bytes()));
                 }
             }
             let chunk = tokio::time::timeout_at(deadline, self.response.chunk())

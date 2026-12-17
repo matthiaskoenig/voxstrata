@@ -2992,6 +2992,7 @@ dependencies = [
  "contracts",
  "futures-util",
  "httpdate",
+ "jsonschema",
  "libc",
  "log",
  "notify",

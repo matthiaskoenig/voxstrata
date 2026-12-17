@@ -37,7 +37,8 @@ pub enum RunState {
 /// What a server is and what it offers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ServeInfo {
-    /// Always [`SERVE_FORMAT`].
+    /// The format of the messages, always `serve-1`.
+    #[schemars(extend("const" = "serve-1"))]
     pub format: String,
     /// The version of voxstrata serving.
     pub voxstrata: String,
@@ -73,8 +74,11 @@ pub struct StoreEntry {
     pub href: String,
 }
 
-/// The request to start a run.
+/// The request to start a run. A key it does not name is refused (a misspelt option is not
+/// dropped).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(title = "RunRequest")]
 pub struct RunRequest {
     /// The study file, relative to the served directory.
     pub study: String,
@@ -86,6 +90,7 @@ pub struct RunRequest {
     /// The voxel edge in um (`--voxel-um`), more than 0, with the engine `voxel` only: it maps a
     /// study of the finite elements onto voxels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("exclusiveMinimum" = 0))]
     pub voxel_um: Option<f64>,
     /// The threads of the run (`--threads`), at least 1; the server's environment where absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -116,12 +121,21 @@ pub struct RunRecord {
     pub store: Option<String>,
     /// Where the run is.
     pub state: RunState,
-    /// The states it went through, each with its time as RFC 3339.
-    pub states: Vec<(RunState, String)>,
+    /// The states it went through, in order, each with the time it was reached.
+    pub states: Vec<RunStateAt>,
     /// The exit code of the process, once it ended.
     pub exit: Option<i32>,
     /// The last lines the process logged.
     pub log_tail: Vec<String>,
+}
+
+/// A state a run reached, and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RunStateAt {
+    /// The state.
+    pub state: RunState,
+    /// When the run reached it, UTC as RFC 3339 (`2026-12-17T10:15:00Z`).
+    pub at: String,
 }
 
 /// One JSON body of the API or one event of a stream.

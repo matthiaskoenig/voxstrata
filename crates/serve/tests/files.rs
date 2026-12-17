@@ -40,7 +40,7 @@ async fn stores_are_listed_with_format_written_and_state() {
 
     let (status, _, body) = get(&router(dir.path()), "/api/stores", &[]).await;
     assert_eq!(status, StatusCode::OK);
-    let message: ServeMessage = serde_json::from_slice(&body).expect("a serve-1 message");
+    let message = common::message(&body);
     assert_eq!(message, ServeMessage::Stores { stores: listed });
 }
 
@@ -292,9 +292,7 @@ async fn a_replaced_store_answers_gone() {
             let (status, headers, body) = get(&router, &uri, &[]).await;
             assert_eq!(status, StatusCode::GONE, "{uri}");
             assert!(header(&headers, "content-type").starts_with("application/json"));
-            let ServeMessage::Error { message } =
-                serde_json::from_slice(&body).expect("a serve-1 message")
-            else {
+            let ServeMessage::Error { message } = common::message(&body) else {
                 panic!("{uri}: not an error");
             };
             assert!(message.contains(&format!("'{path}'")), "{message}");
@@ -431,7 +429,7 @@ async fn info_names_the_formats() {
     let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
     assert_eq!(value["type"], "info");
     assert_eq!(value["format"], "serve-1");
-    let ServeMessage::Info(info) = serde_json::from_value(value).expect("a serve-1 message") else {
+    let ServeMessage::Info(info) = common::message(&body) else {
         panic!("not an info");
     };
     assert!(info.formats.iter().any(|f| f == "result/4"));

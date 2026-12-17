@@ -31,6 +31,8 @@ tokio-util = { version = "0.7.20", features = ["io"] }
 tower-http = { workspace = true, features = ["cors", "compression-gzip", "trace"] }
 
 [dev-dependencies]
+# Every message the tests receive checked against schemas/serve-1.schema.json.
+jsonschema = { version = "0.30", default-features = false }
 # A client reading the event stream of a server on a real socket.
 reqwest = { version = "0.13.5", default-features = false, features = ["stream"] }
 tempfile = "3.27.0"

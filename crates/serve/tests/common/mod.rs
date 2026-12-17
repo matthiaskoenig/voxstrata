@@ -3,11 +3,12 @@
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, Request, StatusCode};
+use contracts::serve::ServeMessage;
 use serde_json::{Value, json};
 use serve::{ServeConfig, ServeState};
 use tower::ServiceExt;
@@ -183,4 +184,23 @@ pub fn entry(dir: &Path, path: &str) -> contracts::serve::StoreEntry {
     (serve::list_stores(dir).into_iter())
         .find(|s| s.path == path)
         .unwrap_or_else(|| panic!("no store {path}"))
+}
+
+/// The message of the JSON `bytes`, a body or an event of the server, which must conform to the
+/// committed schema `schemas/serve-1.schema.json`, as a viewer generated from it reads it.
+pub fn message(bytes: &[u8]) -> ServeMessage {
+    static SCHEMA: OnceLock<jsonschema::Validator> = OnceLock::new();
+    let validator = SCHEMA.get_or_init(|| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/serve-1.schema.json");
+        let schema: Value =
+            serde_json::from_slice(&std::fs::read(path).expect("the schema")).expect("JSON");
+        jsonschema::validator_for(&schema).expect("a schema")
+    });
+    let value: Value = serde_json::from_slice(bytes).unwrap_or_else(|e| {
+        panic!("not JSON ({e}): {}", String::from_utf8_lossy(bytes));
+    });
+    if let Err(error) = validator.validate(&value) {
+        panic!("not a serve-1 message ({error}): {value}");
+    }
+    serde_json::from_value(value).expect("a serve-1 message")
 }

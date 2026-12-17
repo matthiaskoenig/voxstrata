@@ -76,7 +76,7 @@ impl Live {
             while let Some(end) = self.buffer.find("\n\n") {
                 let block: String = self.buffer.drain(..end + 2).collect();
                 if let Some(data) = block.trim().strip_prefix("data: ") {
-                    return Some(serde_json::from_str(data).expect("a message"));
+                    return Some(common::message(data.as_bytes()));
                 }
             }
             let events = self.events.as_mut().expect("followed");
@@ -116,7 +116,11 @@ impl Live {
             .expect("an answer");
         let status = response.status().as_u16();
         let text = response.text().await.expect("a body");
-        let message = serde_json::from_str(&text).unwrap_or(ServeMessage::Error { message: text });
+        let message = if text.starts_with('{') {
+            common::message(text.as_bytes())
+        } else {
+            ServeMessage::Error { message: text }
+        };
         (status, message)
     }
 
@@ -427,7 +431,7 @@ async fn records_survive_a_restart() {
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
         .await
         .unwrap();
-    let ServeMessage::Runs { runs } = serde_json::from_slice(&bytes).unwrap() else {
+    let ServeMessage::Runs { runs } = common::message(&bytes) else {
         panic!("runs");
     };
     assert_eq!(runs.len(), 2);

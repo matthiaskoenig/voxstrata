@@ -1653,7 +1653,8 @@ records. Its JSON bodies are `contracts::serve::ServeMessage` (`schemas/serve-1.
 
 The routes of the runs exist where `max_runs` (`--max-runs`) is above 0; `GET /api` says whether
 they do. A run record has `id`, `study`, `out`, `store` (the path of its store once it exists),
-`state` (`starting`, `running`, `done`, `failed`, `stopped`), `states` (each state with its time),
+`state` (`starting`, `running`, `done`, `failed`, `stopped`), `states` (in order, each
+`{"state", "at"}`: a state and when it was reached, UTC as RFC 3339),
 `exit` and `log_tail`. The log and the record of a run are in
 `<dir>/.voxstrata-serve/runs/<id>/` (`log.txt`, `run.json`); a record left `starting` or `running`
 by a server that ended reads as `failed` at the next start. The last `store` event of a run comes
