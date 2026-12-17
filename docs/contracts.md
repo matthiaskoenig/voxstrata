@@ -1674,9 +1674,16 @@ A store's `written` is that of its root attributes: `result/4` always has it, `r
 writer keeps it. A `result/5` store written before has none: it counts every output time once the
 run's record says the run ended (`provenance.run.ended_utc`), and else the leading output times at
 which every image the study writes there (`voxel.images` of the record's `settings`; every image
-where the record holds no study) has a level with a `range`. Its `state` is `running` while a run
-of this server writes it, else `done` where `written` equals the number of output times, else
-`failed`.
+where the record holds no study) has its coarsest level with a `range` (the writer finishes the
+coarsest level of an output time last).
+
+A store's `state` is `done` where `written` equals the number of output times. Short of that it
+is `failed` where the store's own record says its run ended (`finished` in the group `run` of
+`result/4`, `provenance.run.ended_utc` of `result/5`), or where a run of this server that wrote it
+ended without completing it (stopped or failed, also as the record of a run of an earlier server
+on the directory says), and else `running`: the server reports the stores of runs it did not
+start too, and a run which has not said it ended may still be writing. A store whose writer died
+without a word stays `running`. A store removed is announced once more, as `failed`.
 
 A store's `generation` is the first 12 hex digits of the SHA-256 of
 `<format>\n<start time of the run>\n<inode of result.zarr>`, the start time the attribute

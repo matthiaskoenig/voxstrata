@@ -110,6 +110,9 @@ impl ServeState {
                 record.states.push(reached(RunState::Failed));
                 write_record(dir, &record);
             }
+            if let Some(store) = &record.store {
+                self.set_run_ended(store, record.state == RunState::Done);
+            }
             runs.records.insert(record.id.clone(), record);
         }
     }
@@ -446,6 +449,7 @@ async fn supervise(app: Arc<App>, id: String, mut child: tokio::process::Child) 
     };
     // The store is read as it ends before the run is said to end.
     app.state.set_writing(&out, false);
+    app.state.set_run_ended(&out, state == RunState::Done);
     refresh(&app.config.dir, &app.state, &out);
     change(&app, &id, state, Some(code), None);
     app.state

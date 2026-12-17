@@ -90,8 +90,12 @@ enum Work {
 ///
 /// Errors: none today; the result is for a watcher that cannot fall back.
 pub fn watch(config: Arc<ServeConfig>, state: Arc<ServeState>) -> anyhow::Result<WatchHandle> {
+    // What the runs of earlier servers say of their stores, before the stores are put.
+    if config.max_runs > 0 {
+        state.load_runs(&config.dir);
+    }
     for entry in list_stores(&config.dir) {
-        state.put(state.with_state(entry));
+        state.put(entry);
     }
     let (sender, receiver) = mpsc::unbounded_channel();
     let watcher = match config.watch {
@@ -227,7 +231,7 @@ fn read(dir: &Path, state: &ServeState, work: &BTreeSet<Work>) {
 /// gone. An entry that cannot be read leaves the last one.
 pub(crate) fn refresh(dir: &Path, state: &ServeState, path: &str) {
     match store_entry(dir, path) {
-        Some(entry) => state.put(state.with_state(entry)),
+        Some(entry) => state.put(entry),
         None => {
             if !has_store_directory(dir, path) {
                 state.remove(path);
@@ -242,7 +246,7 @@ fn rescan(dir: &Path, state: &ServeState) {
     let listed = list_stores(dir);
     let found: BTreeSet<String> = listed.iter().map(|e| e.path.clone()).collect();
     for entry in listed {
-        state.put(state.with_state(entry));
+        state.put(entry);
     }
     for path in state.paths() {
         if !found.contains(&path) && !has_store_directory(dir, &path) {
@@ -257,14 +261,23 @@ fn has_store_directory(dir: &Path, path: &str) -> bool {
 }
 
 impl ServeState {
-    /// Records `entry` as the last one of its store; an event goes out if it differs from the one
-    /// before.
+    /// Records `entry`, as read from its store, as the last one of its store, with the state a
+    /// run of this server gives it ([`ServeState::stated`]); an event goes out if it differs from
+    /// the one before. An entry of the generation of the last one with fewer output times written
+    /// is a read older than it, which came late: it is dropped, so that `written` never falls
+    /// within a generation. Both happen under the lock of the stores, so that reads of a store
+    /// and the end of its run are put in one order.
     pub(crate) fn put(&self, entry: StoreEntry) {
         let mut stores = self.stores.write().expect("the lock of the stores");
-        if stores.get(&entry.path) != Some(&entry) {
-            stores.insert(entry.path.clone(), entry.clone());
-            let _ = self.events.send(ServeMessage::Store(entry));
+        let entry = self.stated(entry);
+        if let Some(last) = stores.get(&entry.path)
+            && (*last == entry
+                || (last.generation == entry.generation && entry.written < last.written))
+        {
+            return;
         }
+        stores.insert(entry.path.clone(), entry.clone());
+        let _ = self.events.send(ServeMessage::Store(entry));
     }
 
     /// Forgets the store at `path`, with an event that says it `failed`, `written` as last seen.
@@ -395,6 +408,55 @@ mod tests {
         assert_eq!(response.headers()["x-accel-buffering"], "no");
         app.state.shutdown();
         assert!(drained(response.into_body()).await.is_some());
+    }
+
+    /// The entries of the store `path` known, and the events sent, of the state of `app`.
+    fn known(app: &App, path: &str) -> Option<StoreEntry> {
+        app.state.stores.read().unwrap().get(path).cloned()
+    }
+
+    #[test]
+    fn a_late_older_entry_does_not_lower_written() {
+        let app = app(16);
+        let mut events = app.state.events.subscribe();
+        app.state.put(entry("a", 3));
+        app.state.put(entry("a", 2));
+        assert_eq!(known(&app, "a").unwrap().written, 3);
+        assert_eq!(events.try_recv().map(|_| ()), Ok(()));
+        assert!(events.try_recv().is_err(), "no event of the older entry");
+        // A new generation starts again from its own count.
+        let mut again = entry("a", 1);
+        again.generation = "1".repeat(12);
+        app.state.put(again.clone());
+        assert_eq!(known(&app, "a"), Some(again));
+    }
+
+    #[test]
+    fn a_run_of_the_server_states_its_store_where_it_is_put() {
+        let app = app(16);
+        app.state.set_writing("a", true);
+        let mut waiting = entry("a", 2);
+        waiting.state = StoreState::Running;
+        app.state.put(entry("a", 2));
+        assert_eq!(known(&app, "a").unwrap().state, StoreState::Running);
+        // The run ended short of the output times: its store failed, whatever the store says.
+        app.state.set_writing("a", false);
+        app.state.set_run_ended("a", false);
+        app.state.put(waiting);
+        assert_eq!(known(&app, "a").unwrap().state, StoreState::Failed);
+        // A run that ended complete leaves the store's own state.
+        app.state.set_run_ended("a", true);
+        app.state.put(entry("a", 2));
+        assert_eq!(known(&app, "a").unwrap().state, StoreState::Failed);
+        let mut done = entry("a", 9);
+        done.state = StoreState::Done;
+        app.state.set_run_ended("a", false);
+        app.state.put(done);
+        assert_eq!(
+            known(&app, "a").unwrap().state,
+            StoreState::Done,
+            "all written"
+        );
     }
 
     #[test]

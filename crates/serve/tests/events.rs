@@ -120,7 +120,7 @@ async fn announces_a_new_output_time(config: impl FnOnce(&Path) -> ServeConfig, 
         .store("a", within, |e| e.written == 2)
         .await
         .expect("an event with written 2 in time");
-    assert_eq!((e.times, e.state), (3, StoreState::Failed));
+    assert_eq!((e.times, e.state), (3, StoreState::Running));
 }
 
 #[tokio::test]

@@ -33,7 +33,7 @@ mod final_keys;
 mod runs;
 mod stores;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
@@ -89,7 +89,7 @@ pub struct ServeConfig {
 }
 
 /// What the server knows beyond the files: the stores as the watcher last read them, the events
-/// of their changes, and the stores a run of its own writes.
+/// of their changes, and what its own runs say of the stores they write.
 #[derive(Debug)]
 pub struct ServeState {
     /// The last entry of each store, by its path ([`watch`]).
@@ -99,8 +99,10 @@ pub struct ServeState {
     /// Cancelled when the server shuts down: it ends every event stream, which would otherwise
     /// keep a graceful shutdown waiting.
     shutdown: tokio_util::sync::CancellationToken,
-    /// The paths of the stores a run of this server writes, `running` while they are here.
-    writing: RwLock<BTreeSet<String>>,
+    /// What a run of this server says of the store at each path: `running` while it writes it,
+    /// `failed` where it ended (stopped, or failed) without writing every output time
+    /// ([`ServeState::stated`]).
+    runs_say: RwLock<BTreeMap<String, StoreState>>,
     /// The runs started through the server ([`runs`]).
     runs: Mutex<runs::Runs>,
 }
@@ -120,7 +122,7 @@ impl ServeState {
             stores: RwLock::default(),
             events: tokio::sync::broadcast::channel(capacity).0,
             shutdown: tokio_util::sync::CancellationToken::new(),
-            writing: RwLock::default(),
+            runs_say: RwLock::default(),
             runs: Mutex::default(),
         }
     }
@@ -130,28 +132,38 @@ impl ServeState {
         self.shutdown.cancel();
     }
 
-    /// Marks the store of `path` as written by a run of this server (`writing`), or no longer.
+    /// Marks the store of `path` as written by a run of this server (`running`), or no longer.
     pub fn set_writing(&self, path: &str, writing: bool) {
-        let mut paths = self
-            .writing
-            .write()
-            .expect("the lock of the stores written");
+        let mut says = self.runs_say.write().expect("the lock of what runs say");
         if writing {
-            paths.insert(path.to_owned());
+            says.insert(path.to_owned(), StoreState::Running);
         } else {
-            paths.remove(path);
+            says.remove(path);
         }
     }
 
-    /// Whether a run of this server writes the store of `path`.
-    pub fn is_writing(&self, path: &str) -> bool {
-        (self.writing.read().expect("the lock of the stores written")).contains(path)
+    /// Records how the run of this server that wrote the store of `path` ended: `complete` (done)
+    /// or not (stopped or failed), when its store is `failed` while it is short of its output
+    /// times, whatever its own record says.
+    pub fn set_run_ended(&self, path: &str, complete: bool) {
+        let mut says = self.runs_say.write().expect("the lock of what runs say");
+        if complete {
+            says.remove(path);
+        } else {
+            says.insert(path.to_owned(), StoreState::Failed);
+        }
     }
 
-    /// `entry` with the state `running` where a run of this server writes it.
-    fn with_state(&self, mut entry: StoreEntry) -> StoreEntry {
-        if self.is_writing(&entry.path) {
-            entry.state = StoreState::Running;
+    /// `entry` with the state a run of this server gives it: `running` while one writes it,
+    /// `failed` where one ended without writing every output time.
+    fn stated(&self, mut entry: StoreEntry) -> StoreEntry {
+        let says = self.runs_say.read().expect("the lock of what runs say");
+        match says.get(&entry.path) {
+            Some(StoreState::Running) => entry.state = StoreState::Running,
+            Some(StoreState::Failed) if entry.written < entry.times => {
+                entry.state = StoreState::Failed;
+            }
+            _ => {}
         }
         entry
     }
@@ -328,10 +340,7 @@ async fn stores(State(app): State<Arc<App>>) -> Json<ServeMessage> {
     let stores = tokio::task::spawn_blocking(move || list_stores(&dir))
         .await
         .unwrap_or_default();
-    let stores = stores
-        .into_iter()
-        .map(|s| app.state.with_state(s))
-        .collect();
+    let stores = stores.into_iter().map(|s| app.state.stated(s)).collect();
     Json(ServeMessage::Stores { stores })
 }
 

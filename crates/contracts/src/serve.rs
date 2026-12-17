@@ -10,11 +10,13 @@ pub const SERVE_FORMAT: &str = "serve-1";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StoreState {
-    /// The run writing the store is still going.
+    /// Short of its output times, and its run has not said it ended: still being written, as far
+    /// as the server can tell.
     Running,
-    /// The store is complete.
+    /// Every output time is written.
     Done,
-    /// The run writing the store failed.
+    /// Short of its output times, and its run ended (failed or stopped), or the store was
+    /// removed.
     Failed,
 }
 

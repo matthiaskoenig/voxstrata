@@ -324,6 +324,52 @@ async fn a_run_is_stopped() {
     assert_eq!(status, 404);
 }
 
+/// A run stopped before it wrote every output time leaves its store listed as `failed`: what the
+/// server knows of its own run, which the store's record does not say. So does a server started
+/// later, from the record.
+#[tokio::test]
+async fn a_stopped_run_leaves_its_store_failed() {
+    let dir = temp_dir();
+    write(&dir.path().join("study.json"), b"FAKE_STALL=1\n");
+    let mut live = Live::start(faking(dir.path(), 1)).await;
+    live.follow().await;
+    let record = started(live.post("study.json", "out").await);
+    loop {
+        match live
+            .next(WAIT)
+            .await
+            .expect("the store with an output time")
+        {
+            ServeMessage::Store(e) if e.path == "out" && e.written == 1 => {
+                assert_eq!(e.state, StoreState::Running);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let path = format!("/api/runs/{}", record.id);
+    assert_eq!(live.call(reqwest::Method::DELETE, &path, "").await.0, 202);
+    let seen = live.until(&record.id, RunState::Stopped).await;
+    let last = seen.iter().rev().find_map(|m| match m {
+        ServeMessage::Store(e) if e.path == "out" => Some(e.clone()),
+        _ => None,
+    });
+    let last = last.expect("a store event before the end of the run");
+    assert_eq!(
+        (last.written, last.state),
+        (1, StoreState::Failed),
+        "{seen:#?}"
+    );
+    let stores = live.stores().await;
+    assert_eq!(
+        (stores[0].written, stores[0].state),
+        (1, StoreState::Failed)
+    );
+    let later = Live::start(faking(dir.path(), 1)).await;
+    let stores = later.stores().await;
+    assert_eq!(stores[0].state, StoreState::Failed, "after a restart");
+}
+
 #[tokio::test]
 async fn a_run_request_outside_the_directory_is_refused() {
     let outer = temp_dir();

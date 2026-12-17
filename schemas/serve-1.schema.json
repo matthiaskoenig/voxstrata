@@ -213,17 +213,17 @@
       "oneOf": [
         {
           "const": "running",
-          "description": "The run writing the store is still going.",
+          "description": "Short of its output times, and its run has not said it ended: still being written, as far\nas the server can tell.",
           "type": "string"
         },
         {
           "const": "done",
-          "description": "The store is complete.",
+          "description": "Every output time is written.",
           "type": "string"
         },
         {
           "const": "failed",
-          "description": "The run writing the store failed.",
+          "description": "Short of its output times, and its run ended (failed or stopped), or the store was\nremoved.",
           "type": "string"
         }
       ]

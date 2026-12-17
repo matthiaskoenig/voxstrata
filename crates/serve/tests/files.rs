@@ -33,7 +33,7 @@ async fn stores_are_listed_with_format_written_and_state() {
     assert_eq!(
         summary,
         [
-            ("a", "result/4", 2, 3, StoreState::Failed),
+            ("a", "result/4", 2, 3, StoreState::Running),
             ("b/c", "result/5", 2, 2, StoreState::Done),
         ]
     );
@@ -184,7 +184,7 @@ fn the_root_written_is_preferred() {
     set_voxel_attribute(&store, "written", serde_json::json!(2));
     let listed = entry(dir.path(), "v");
     assert_eq!((listed.written, listed.times), (2, 3));
-    assert_eq!(listed.state, StoreState::Failed);
+    assert_eq!(listed.state, StoreState::Running);
     set_voxel_attribute(&store, "written", serde_json::json!(3));
     assert_eq!(entry(dir.path(), "v").state, StoreState::Done);
 }
@@ -559,4 +559,68 @@ async fn a_replaced_file_is_not_taken_for_the_old_one() {
         assert_eq!(&body[..], &new_body[..], "{uri}");
         assert_ne!(header(&headers, "etag"), old_tag, "{uri}");
     }
+}
+
+/// A store short of its output times is `running` (whoever writes it: the server reports runs it
+/// did not start), `failed` only where its own record says its run ended, and `done` once every
+/// output time is written.
+#[test]
+fn the_state_of_a_store_is_that_of_its_own_record() {
+    let dir = temp_dir();
+    // result/5: the root's written, and the end of the run in its record.
+    let store = voxel_store(dir.path(), "v", 1, 3);
+    set_voxel_attribute(&store, "written", serde_json::json!(1));
+    assert_eq!(entry(dir.path(), "v").state, StoreState::Running);
+    voxel_started(&store, "2026-12-17T10:00:00Z");
+    assert_eq!(entry(dir.path(), "v").state, StoreState::Running);
+    let run = serde_json::json!({"run": {
+        "started_utc": "2026-12-17T10:00:00Z",
+        "ended_utc": "2026-12-17T10:05:00Z",
+    }});
+    set_voxel_attribute(&store, "provenance", run);
+    assert_eq!(entry(dir.path(), "v").state, StoreState::Failed);
+    set_voxel_attribute(&store, "written", serde_json::json!(3));
+    assert_eq!(entry(dir.path(), "v").state, StoreState::Done);
+    // result/4: `finished` in the group `run`.
+    let store = fem_store(dir.path(), "f", 1, 3);
+    assert_eq!(entry(dir.path(), "f").state, StoreState::Running);
+    fem_started(&store, "2026-12-17T10:00:00Z");
+    assert_eq!(entry(dir.path(), "f").state, StoreState::Running);
+    let run = serde_json::json!({"zarr_format": 3, "node_type": "group", "attributes": {
+        "started": "2026-12-17T10:00:00Z",
+        "finished": "2026-12-17T10:05:00Z",
+    }});
+    write(&store.join("run/zarr.json"), run.to_string().as_bytes());
+    assert_eq!(entry(dir.path(), "f").state, StoreState::Failed);
+    fem_store(dir.path(), "g", 3, 3);
+    assert_eq!(entry(dir.path(), "g").state, StoreState::Done);
+}
+
+/// The written output times of a result/5 store without `written` in its root are those of its
+/// images' coarsest levels, which the writer finishes last: a time whose finer level has its
+/// range while the coarse one is being written is not written yet.
+#[test]
+fn a_derived_written_is_that_of_the_coarsest_level() {
+    let dir = temp_dir();
+    let store = voxel_store(dir.path(), "v", 2, 3);
+    let level = serde_json::json!({
+        "zarr_format": 3,
+        "node_type": "array",
+        "attributes": {"range": [[0.0, 1.0], null, null]},
+    });
+    write(
+        &store.join("fields/c/1/zarr.json"),
+        level.to_string().as_bytes(),
+    );
+    assert_eq!(entry(dir.path(), "v").written, 1);
+    let level = serde_json::json!({
+        "zarr_format": 3,
+        "node_type": "array",
+        "attributes": {"range": [[0.0, 1.0], [0.0, 1.0], null]},
+    });
+    write(
+        &store.join("fields/c/1/zarr.json"),
+        level.to_string().as_bytes(),
+    );
+    assert_eq!(entry(dir.path(), "v").written, 2);
 }
