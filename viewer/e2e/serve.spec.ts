@@ -105,12 +105,15 @@ test('a_store_of_a_server_streams_its_output_times', async ({ page, baseURL }) =
   const counts = written.map(({ value }) => Number(value))
   expect(counts).toEqual([...counts].sort((a, b) => a - b))
   const shown = reached(written, [1, 2, 3])
-  // the time bar gains each output time
-  const bar = reached(await recorded(page, 'last'), [0, 1, 2])
+  // the time bar gains each output time from the second on, from its first change (its end is 0
+  // with none written as with one)
+  const bar = [undefined, ...reached((await recorded(page, 'last')).slice(1), [1, 2])]
   for (const [i, at] of steps.entries()) {
     const time = `output time ${String(i + 1)}`
     expect(shown[i] ?? Infinity, time).toBeLessThanOrEqual(at + SHOWN_WITHIN_MS)
-    expect(bar[i] ?? Infinity, `the time bar's ${time}`).toBeLessThanOrEqual(at + SHOWN_WITHIN_MS)
+    if (i > 0) {
+      expect(bar[i] ?? Infinity, `the time bar's ${time}`).toBeLessThanOrEqual(at + SHOWN_WITHIN_MS)
+    }
   }
   await expect(page.locator('.time-end')).toHaveText('10 min')
 })
