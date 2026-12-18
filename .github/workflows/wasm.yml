@@ -111,9 +111,7 @@ jobs:
           )
           CARGO_TARGET_DIR=target/wasm/host cargo clippy --manifest-path wasm/host/Cargo.toml --all-targets --locked -- -D warnings
       - name: Build the host's tests
-        # All of them in the parts which run one, so that the saved target directories hold them;
-        # the part live runs none.
-        if: matrix.part != 'live'
+        # All of them in both parts, so that the saved target directories hold them.
         run: CARGO_TARGET_DIR=target/wasm/host cargo test --manifest-path wasm/host/Cargo.toml --locked --no-run
       - name: Save the target directories
         # After the last step which compiles (the build, Clippy and the host's tests all write
@@ -126,7 +124,6 @@ jobs:
       - name: Host tests
         # voxstrata.wasm in wasmtime against the native build: the 3D lobules in the part
         # lobule3d, the rest in the part glue.
-        if: matrix.part != 'live'
         env:
           HWLOC_COMPONENTS: -gl
           PART: ${{ matrix.part }}
