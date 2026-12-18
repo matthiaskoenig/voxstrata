@@ -10,7 +10,8 @@
 # 1. Refuses (exit 2), changing nothing: a version which is not X.Y.Z or X.Y.Z-rc.N, a branch
 #    other than main, a tree which is not clean (untracked files count), a main which differs
 #    from origin/main after `git fetch origin main`, a tag v<version> here or on origin, the
-#    version the files hold already, no cargo, npm, gh or python3.
+#    version the files hold already, no cargo, npm, gh or python3, an origin which is no GitHub
+#    repository (its URL names the repository for gh: github.com/<owner>/<name>, https or ssh).
 # 2. `versions.py set <version>`, then `cargo update --workspace` for the three locks (the
 #    workspace, crates/voxstrata-wasm and wasm/host) and
 #    `npm install --package-lock-only --ignore-scripts` in wasm/js and crates/contracts/npm,
@@ -76,6 +77,11 @@ fi
 for tool in "${tools[@]}"; do
   command -v "$tool" >/dev/null || refuse "no $tool on PATH"
 done
+# The GitHub repository of origin, owner/name, from its URL as configured (https or ssh), for gh.
+origin_url=$(git config --get remote.origin.url || true)
+[[ "$origin_url" =~ github\.com[:/]([^/]+/[^/]+)$ ]] ||
+  refuse "origin ($origin_url) is no GitHub repository"
+repo=${BASH_REMATCH[1]%.git}
 
 # wait_and_tag: steps 5 and 6 on HEAD, which is on origin's main.
 wait_and_tag() {
@@ -83,7 +89,7 @@ wait_and_tag() {
   commit=$(git rev-parse HEAD)
   echo "==> CI on $commit (scripts/release/ci_run.py; Ctrl-C stops the wait," \
     "cut.sh --tag $version resumes it)"
-  python3 "$HERE/ci_run.py" wait "$commit" --artifacts packages,showcase \
+  python3 "$HERE/ci_run.py" wait "$commit" --repo "$repo" --artifacts packages,showcase \
     --timeout "${CUT_CI_TIMEOUT:-7200}" --interval "${CUT_CI_INTERVAL:-30}" \
     --grace "${CUT_CI_GRACE:-300}" >/dev/null || status=$?
   case $status in
@@ -98,6 +104,7 @@ wait_and_tag() {
       case $status in
         3) why="no run of ci.yml on main at $commit with the artifacts packages and showcase" ;;
         4) why="the CI run of $commit has not ended within ${CUT_CI_TIMEOUT:-7200} s" ;;
+        5) why="could not reach the GitHub API (gh, above) to wait for the CI run of $commit" ;;
         130) why="the wait for the CI run of $commit was stopped" ;;
         *) why="the wait for the CI run of $commit failed (status $status)" ;;
       esac

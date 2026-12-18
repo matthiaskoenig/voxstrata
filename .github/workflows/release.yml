@@ -8,10 +8,10 @@ name: release
 # - ci: the successful run of ci.yml on main at the tag's commit (scripts/release/ci_run.py),
 #   whose artifacts packages (@voxstrata/contract and @voxstrata/wasm, its job contract,
 #   packages.yml) and showcase (the cheap example studies, its job showcase, showcase.yml) the
-#   release takes. A run still going is waited for (up to 60 min); a failed run fails the release.
-#   Without a successful run which holds both (they expired after their 30 days, or CI did not
-#   run on the commit), the jobs packages, showcase and notices build and check them in this run
-#   instead, as CI does, and the step summary says so;
+#   release takes. The newest run of the commit decides: still going, it is waited for (up to
+#   60 min); failed, it fails the release. When it succeeded without both (they expired after
+#   their 30 days), or CI did not run on the commit, the jobs packages, showcase and notices
+#   build and check them in this run instead, as CI does, and the step summary says so;
 # - sources: voxstrata-sources-<version>.tar (scripts/release/sources.sh), the source of Mmg
 #   (LGPL-3.0) in voxstrata.wasm with the patches, the build scripts and how to build
 #   voxstrata.wasm again with a changed Mmg, which the package's notice names;
@@ -73,11 +73,11 @@ jobs:
   ci:
     # The CI run (ci.yml) of the tag's commit on main whose artifacts the release publishes: the
     # packages (the job contract, packages.yml) and the showcase (the job showcase, showcase.yml),
-    # built and tested there for exactly this commit (scripts/release/ci_run.py). A run still
-    # going is waited for, up to 60 min; a failed run fails the release. Without a successful
-    # run which holds both artifacts (they expired after their 30 days, or CI did not run on the
-    # commit), its output run-id is empty and the jobs packages and showcase below build them in
-    # this run, as CI does.
+    # built and tested there for exactly this commit (scripts/release/ci_run.py). The newest run
+    # of the commit decides: still going, it is waited for, up to 60 min; failed, it fails the
+    # release. When it succeeded without both artifacts (they expired after their 30 days), or
+    # CI did not run on the commit, the output run-id is empty and the jobs packages and showcase
+    # below build them in this run, as CI does.
     name: ci
     runs-on: ubuntu-24.04
     timeout-minutes: 70
@@ -110,6 +110,10 @@ jobs:
               ;;
             4)
               echo "::error::the CI run of ${GITHUB_SHA:0:12} has not ended within 60 min: rerun this release once it has"
+              exit 1
+              ;;
+            5)
+              echo "::error::could not reach the GitHub API to find the CI run of ${GITHUB_SHA:0:12}; rerun"
               exit 1
               ;;
             *)
@@ -215,6 +219,29 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts/release
+      - name: The artifacts of the CI run are there
+        # Again, as "Re-run failed jobs" reruns this job with the run the job ci found, whose
+        # artifacts may have expired since: then "Re-run all jobs", whose job ci finds them
+        # expired and builds them in the run.
+        if: needs.ci.outputs.run-id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ needs.ci.outputs.run-id }}
+        run: |
+          status=0
+          python3 scripts/release/ci_run.py artifacts "$RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --artifacts packages,showcase || status=$?
+          case $status in
+            0) ;;
+            3)
+              echo "::error::the artifacts of the CI run $RUN_ID expired: use \"Re-run all jobs\", which builds them in the run"
+              exit 1
+              ;;
+            *)
+              echo "::error::could not reach the GitHub API to check the CI run $RUN_ID; rerun"
+              exit 1
+              ;;
+          esac
       - name: The packages of the CI run
         if: needs.ci.outputs.run-id != ''
         uses: actions/download-artifact@v7

@@ -100,9 +100,10 @@ jobs:
       - name: Size of the restored target directories
         # The artifacts of an older entry which no longer serve (the crates of the old version)
         # stay in it: scripts/ci/target_size.sh removes a target directory grown past 1.5 times its
-        # size from scratch, so that it is built from scratch once and they do not pile up.
+        # record of this job (target/.fresh-bytes-wasm, its size after a build from scratch), so
+        # that it is built from scratch once and they do not pile up.
         if: steps.target-cache.outputs.cache-hit != 'true' && steps.target-cache.outputs.cache-matched-key != ''
-        run: scripts/ci/target_size.sh check target
+        run: scripts/ci/target_size.sh check target wasm
       - name: Build
         run: NATIVE_DEPS=native-${{ env.DEPS_MODE }} scripts/wasm/build.sh
       - name: Format and clippy
@@ -123,10 +124,11 @@ jobs:
         # All of them in both parts, so that the saved target directories hold them.
         run: CARGO_TARGET_DIR=target/wasm/host cargo test --manifest-path wasm/host/Cargo.toml --locked --no-run
       - name: Record the size of the target directories
-        # Its size from scratch, which the entries restored from it carry along (the step "Size of
-        # the restored target directories"); kept when it is there.
+        # Its size after this build, which the entries restored from it carry along (the step
+        # "Size of the restored target directories"), when the directory has no record of this
+        # job yet; kept when it is there.
         if: github.ref == 'refs/heads/main' && matrix.part == 'lobule3d' && steps.target-cache.outputs.cache-hit != 'true'
-        run: scripts/ci/target_size.sh record target
+        run: scripts/ci/target_size.sh record target wasm
       - name: Save the target directories
         # After the last step which compiles (the build, Clippy and the host's tests all write
         # into target), whether or not the tests pass; by main only, on a new key.

@@ -343,8 +343,9 @@ exit 0
 # A stand-in for gh (ci_run.py's `gh api --paginate --slurp <path>`): it logs its arguments to
 # $STUB_LOG and answers as GitHub's API would for one run of ci.yml (id 7) on main at the commit
 # asked for. STUB_CI is its state per call for the runs, comma separated, the last one repeated:
-# running, success, failure, none (no run) or noartifacts (a success whose artifacts expired);
-# $STUB_STATE counts the calls.
+# running, success, failure, none (no run), noartifacts (a success whose artifacts expired),
+# refailed (a newer run 8 which failed, after run 7, a success whose artifacts expired) or
+# unreachable (every call fails, as without a network); $STUB_STATE counts the calls.
 GH_STUB = r"""#!/usr/bin/env python3
 import json, os, re, sys
 from pathlib import Path
@@ -359,34 +360,51 @@ path = args[-1]
 states = os.environ.get("STUB_CI", "success").split(",")
 counter = Path(os.environ["STUB_STATE"])
 calls = int(counter.read_text()) if counter.exists() else 0
+if states[-1] == "unreachable":
+    print("gh: error connecting to api.github.com", file=sys.stderr)
+    sys.exit(1)
+
+
+def run(id, sha, status, conclusion, created):
+    return {"id": id, "head_sha": sha, "head_branch": "main", "event": "push",
+            "status": status, "conclusion": conclusion, "created_at": created,
+            "html_url": f"https://example.org/runs/{id}"}
+
+
 sha = re.search(r"head_sha=([0-9a-f]{40})", path)
+artifacts = re.search(r"/runs/([0-9]+)/artifacts", path)
+jobs = re.search(r"/runs/([0-9]+)/jobs", path)
 if sha:
     counter.write_text(str(calls + 1))
     state = states[min(calls, len(states) - 1)]
     runs = []
-    if state != "none":
+    if state == "refailed":
+        runs.append(run(7, sha[1], "completed", "success", "2026-01-01T00:00:00Z"))
+        runs.append(run(8, sha[1], "completed", "failure", "2026-01-02T00:00:00Z"))
+    elif state != "none":
         done = state != "running"
         conclusion = None if not done else ("failure" if state == "failure" else "success")
-        runs.append({"id": 7, "head_sha": sha[1], "head_branch": "main", "event": "push",
-                     "status": "completed" if done else "in_progress", "conclusion": conclusion,
-                     "created_at": "2026-01-01T00:00:00Z",
-                     "html_url": "https://example.org/runs/7"})
+        status = "completed" if done else "in_progress"
+        runs.append(run(7, sha[1], status, conclusion, "2026-01-01T00:00:00Z"))
     print(json.dumps([{"total_count": len(runs), "workflow_runs": runs}]))
-elif "/runs/7/artifacts" in path:
+elif artifacts:
     state = states[min(max(calls - 1, 0), len(states) - 1)]
-    expired = state == "noartifacts"
+    expired = state in ("noartifacts", "refailed")
     names = ["packages", "showcase", "voxstrata"]
     print(json.dumps([{"artifacts": [{"name": n, "expired": expired} for n in names]}]))
-elif "/runs/7/jobs" in path:
+elif jobs:
     print(json.dumps([{"jobs": [
         {"name": "lint", "conclusion": "success", "html_url": "https://example.org/jobs/1"},
         {"name": "contract / packages", "conclusion": "failure",
-         "html_url": "https://example.org/jobs/2"},
+         "html_url": f"https://example.org/runs/{jobs[1]}/jobs/2"},
     ]}]))
 else:
     print(f"gh: no answer for {path}", file=sys.stderr)
     sys.exit(1)
 """
+
+
+GITHUB_URL = "https://github.com/o/r.git"
 
 
 def gh_stub(directory):
@@ -397,11 +415,14 @@ def gh_stub(directory):
 
 
 def released_repository(tmp_path):
-    """A repository on main at 0.1.1 with an origin, and stand-ins for cargo, npm and gh."""
+    """A repository on main at 0.1.1 with an origin, and stand-ins for cargo, npm and gh. Its
+    origin is configured as https://github.com/o/r.git, which git rewrites to a local bare
+    repository (url.<path>.insteadOf): cut.sh reads o/r from the URL for gh."""
     origin = tmp_path / "origin.git"
     repo = repository(tmp_path / "repo")
     git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
-    git(repo, "remote", "add", "origin", str(origin))
+    git(repo, "remote", "add", "origin", GITHUB_URL)
+    git(repo, "config", f"url.{origin}.insteadOf", GITHUB_URL)
     git(repo, "push", "-q", "origin", "main")
     stubs = tmp_path / "bin"
     stubs.mkdir()
@@ -487,6 +508,8 @@ def test_cut_pushes_main_waits_for_ci_and_pushes_the_tag(tmp_path):
     runs = [call for call in tool_calls(stubs, "gh") if "/runs?" in call]
     assert len(runs) == 3, runs
     assert all(f"head_sha={head}" in call for call in runs), runs
+    # Every call of gh names the repository of origin's URL.
+    assert all(" repos/o/r/" in call for call in tool_calls(stubs, "gh"))
     # Both on origin: main at the release commit, the tag on it; and the dist-tag printed.
     assert git(origin, "rev-parse", "main") == head
     assert git(origin, "rev-parse", "v0.2.0-rc.1^{commit}") == head
@@ -537,6 +560,28 @@ def test_cut_stops_without_a_ci_run(tmp_path, state, words):
     assert git(origin, "tag") == ""
 
 
+def test_cut_says_when_the_api_cannot_be_reached(tmp_path):
+    repo, origin, stubs = released_repository(tmp_path)
+    result = cut_with_stubs(
+        repo, stubs, "0.2.0", STUB_CI="unreachable", CI_RUN_RETRY_PAUSE="0"
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "could not reach the GitHub API" in result.stderr
+    assert "cut.sh --tag 0.2.0" in result.stderr
+    assert git(origin, "tag") == ""
+
+
+def test_cut_refuses_an_origin_which_is_no_github_repository(tmp_path):
+    repo, origin, stubs = released_repository(tmp_path)
+    git(repo, "remote", "set-url", "origin", str(origin))
+    head = git(repo, "rev-parse", "HEAD")
+    result = cut_with_stubs(repo, stubs, "0.2.0")
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "is no GitHub repository" in result.stderr
+    assert git(repo, "rev-parse", "HEAD") == head
+    assert not (stubs / "calls.log").exists()
+
+
 def test_cut_rolls_back_when_the_push_fails(tmp_path):
     repo, origin, stubs = released_repository(tmp_path)
     start = git(repo, "rev-parse", "HEAD")
@@ -582,7 +627,7 @@ def test_cut_rolls_back_on_a_failure_or_a_signal(tmp_path, env, status, words):
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
 
-def ci_run(tmp_path, state, *args):
+def ci_run(tmp_path, state, *args, command="wait"):
     stubs = tmp_path / "bin"
     stubs.mkdir(exist_ok=True)
     gh_stub(stubs)
@@ -592,10 +637,11 @@ def ci_run(tmp_path, state, *args):
         "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
         "STUB_STATE": str(stubs / "state"),
         "STUB_CI": state,
+        "CI_RUN_RETRY_PAUSE": "0",
     }
-    command = [sys.executable, str(CI_RUN), "wait", *args]
+    line = [sys.executable, str(CI_RUN), command, *args]
     return subprocess.run(
-        command, check=False, env=env, capture_output=True, text=True, timeout=60
+        line, check=False, env=env, capture_output=True, text=True, timeout=60
     )
 
 
@@ -642,7 +688,10 @@ def test_ci_run_fails_on_a_failed_run_naming_its_jobs(tmp_path):
     assert result.returncode == 1, result.stderr
     assert result.stdout == ""
     assert "ended with failure" in result.stderr
-    assert "contract / packages (failure): https://example.org/jobs/2" in result.stderr
+    assert (
+        "contract / packages (failure): https://example.org/runs/7/jobs/2"
+        in result.stderr
+    )
     assert "lint" not in result.stderr
 
 
@@ -658,6 +707,40 @@ def test_ci_run_has_none_without_a_run_or_its_artifacts(tmp_path, state, words):
     assert result.returncode == 3, result.stderr
     assert result.stdout == ""
     assert words in result.stderr
+
+
+def test_ci_run_fails_when_the_newest_run_failed_after_a_success(tmp_path):
+    # The newest run of the commit decides: its failure fails the release, even though an older
+    # run succeeded (its artifacts expired here).
+    result = ci_run(tmp_path, "refailed", COMMIT, "--artifacts", "packages", *FAST)
+    assert result.returncode == 1, result.stderr
+    assert "run 8 (push) ended with failure" in result.stderr
+    assert "https://example.org/runs/8/jobs/2" in result.stderr
+
+
+def test_ci_run_says_when_the_api_cannot_be_reached(tmp_path):
+    result = ci_run(tmp_path, "unreachable", COMMIT, *FAST)
+    assert result.returncode == 5, result.stderr
+    assert "could not reach the GitHub API; rerun" in result.stderr
+    result = ci_run(tmp_path, "unreachable", "7", "--repo", "o/r", command="artifacts")
+    assert result.returncode == 5, result.stderr
+
+
+@pytest.mark.parametrize("state, status", [("success", 0), ("noartifacts", 3)])
+def test_ci_run_artifacts_of_a_run(tmp_path, state, status):
+    result = ci_run(
+        tmp_path,
+        state,
+        "7",
+        "--repo",
+        "o/r",
+        "--artifacts",
+        "packages,showcase",
+        command="artifacts",
+    )
+    assert result.returncode == status, result.stderr
+    if status:
+        assert "lacks the artifacts packages, showcase" in result.stderr
 
 
 def test_ci_run_times_out_on_a_run_going(tmp_path):

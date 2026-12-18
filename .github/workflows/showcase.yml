@@ -12,8 +12,9 @@ name: showcase
 # (versions.py version), the commit the run's. Uploaded as the artifact showcase.
 #
 # Called by the job showcase of ci.yml on every push to main (and a run by hand), whose artifact
-# a release of that commit publishes, and by release.yml when the tag's commit has no CI run with
-# its artifacts (docs/development.md, Releases). The long runs (the vessel tree example, the voxel
+# a release of that commit publishes, and on the pull requests which change what it runs; and by
+# release.yml when the tag's commit has no CI run with its artifacts (docs/development.md,
+# Releases). The long runs (the vessel tree example, the voxel
 # engine's runs) stay prereleases of their own (example-<name>-<short sha>), which the viewer pins.
 on:
   workflow_call:
@@ -108,5 +109,6 @@ jobs:
           name: showcase
           path: voxstrata-showcase-*.tar
           if-no-files-found: error
-          # Kept 30 days: a release of this commit publishes it (release.yml).
-          retention-days: 30
+          # Kept 30 days but on pull requests: a release of a commit of main publishes it
+          # (release.yml).
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}

@@ -514,11 +514,14 @@ stores), with `VOXSTRATA_REQUIRE_COMMIT=1` (a build without its git commit is re
 release `voxstrata` as the artifact `voxstrata` (a tar, which keeps the executable bit), kept 30
 days on `main`, whose release of a commit publishes them ([Releases](#releases)), and 7 and 1 days
 on pull requests; its npm installs read npm's cache first (`--prefer-offline`, the cache of
-`setup-node`). After it, on pushes to `main` and runs by hand (`workflow_dispatch`, on `main`) but
-not on pull requests, the job `showcase` (the reusable workflow `.github/workflows/showcase.yml`)
-runs the cheap example studies of a release with that `voxstrata` (no build of its own) and packs
-their stores with `scripts/release/showcase.sh` as the artifact `showcase`, kept 30 days, which a
-release of the commit publishes; a run on `main` passes only if it passes. Also after `contract`,
+`setup-node`). After it, on pushes to `main` and runs by hand (`workflow_dispatch`, which build
+the head of `main`), and on the pull requests which change what it runs (the job `changes`:
+`showcase.yml`, `packages.yml`, `ci.yml`, `.github/actions`, the showcase's scripts and its three
+studies, by `git diff` against the base), the job `showcase` (the reusable workflow
+`.github/workflows/showcase.yml`) runs the cheap example studies of a release with that
+`voxstrata` (no build of its own) and packs their stores with `scripts/release/showcase.sh` as the
+artifact `showcase`, kept 30 days on `main`, which a release of the commit publishes; a run passes
+only if it passes. Also after `contract`,
 the job `canary` tests the [viewer](#the-viewer)'s `main` against this change: it checks out
 `matthiaskoenig/voxstrata-viewer`, runs `npm ci` and installs the two tarballs of `packages` over
 the pinned packages (`npm install --no-save`), then runs the viewer's unit tests (`npm test`), its
@@ -541,7 +544,8 @@ and their workflow) are saved by runs on `main` only, when their key is new; pul
 `main`. A new key of a whole `target` restores `main`'s newest entry of the same prefix, so that a
 version bump or a dependency update compiles only what changed (from scratch the browser build
 takes some 20 min); `scripts/ci/target_size.sh` removes such a `target` when the artifacts which
-no longer serve have grown it past 1.5 times its size from scratch, so that they do not pile up
+no longer serve have grown it past 1.5 times the size each job recorded after its first build
+without a record of its own (`target/.fresh-bytes-wasm`, `-contract`), so that they do not pile up
 from one entry to the next. So the first run after a change of the toolchain, the Cargo
 configuration or `build.sh` compiles from scratch until `main` has run with it. The dependency
 builds (native, wasi, sbmlsim-core's artifacts) are saved by every run on a miss. After each run on
@@ -599,12 +603,14 @@ breaking: it bumps the minor while voxstrata is 0.x.
   (clean, equal to `origin/main`, its files at the version, the tag on neither side): after a
   wait cut short (a Ctrl-C, the 2 h), after a flake rerun on GitHub, or after a fix pushed to
   `main` on top of the release commit, which keeps its version.
-- `python3 scripts/release/ci_run.py wait <commit>` finds the successful run of `ci.yml` on `main`
-  at a commit, by a push or by hand, which holds the artifacts of `--artifacts`, and prints its id
-  (exit 0); it waits while one is going (up to `--timeout`), exits 1 when the runs of the commit
-  failed, naming the failed jobs, 3 when there is none (or its artifacts expired) and 4 on the
-  timeout. `python3 scripts/release/assets.py check <version> <commit> <dir>` checks the packages
-  and the showcase against the version and the commit (below).
+- `python3 scripts/release/ci_run.py wait <commit>` looks at the runs of `ci.yml` on `main` at a
+  commit, by a push or by hand, of which the newest decides: it waits while that one is going (up
+  to `--timeout`, then exit 4); when it failed it exits 1, naming the failed jobs, also when an
+  older run of the commit succeeded; when it succeeded with the artifacts of `--artifacts`, none
+  expired, it prints its id (exit 0); without them, or without any run, it exits 3. It exits 5
+  when it cannot reach the GitHub API. `ci_run.py artifacts <run id>` checks a run's artifacts
+  alone (exit 0 or 3). `python3 scripts/release/assets.py check <version> <commit> <dir>` checks
+  the packages and the showcase against the version and the commit (below).
 
 The release publishes what CI built and tested for exactly the tagged commit: the job `contract`
 of `ci.yml` makes both packages on every push to `main` (the artifact `packages`) and its job
@@ -613,9 +619,10 @@ of `ci.yml` makes both packages on every push to `main` (the artifact `packages`
 
 1. `versions`: `versions.py check` of the tag (with the versions of the two npm locks);
 2. `ci`, beside it: the CI run of the tag's commit (`ci_run.py wait`, through the workflow's token
-   with `actions: read`), whose artifacts `packages` and `showcase` it takes. A run still going is
-   waited for, up to 60 min, polling every 30 s; a failed run fails the release, which never
-   publishes a commit CI rejected; a run going on past the 60 min fails it too (rerun it later);
+   with `actions: read`), whose artifacts `packages` and `showcase` it takes. The newest run of the
+   commit decides: still going, it is waited for, up to 60 min, polling every 30 s; failed, it
+   fails the release, which never publishes a commit CI rejected; a run going on past the 60 min
+   fails it too (rerun it later);
 3. `sources`: `scripts/release/sources.sh <version>`, `voxstrata-sources-<version>.tar`: Mmg's
    source at its pinned version with the patches, the wasi build scripts with their pins, a README
    on building `voxstrata.wasm` with a changed Mmg, and the GPL-3.0 and LGPL-3.0 texts; the notice
@@ -644,8 +651,9 @@ bile study at 1000 um over 600 s of `scripts/examples/voxel_example_study.py`), 
 store its file, study, format, size and sha256, and the license files `LICENSE` (MIT, the
 manifest) and `LICENSE-DATA` (the stores' CC BY-SA 4.0 with the models' attribution).
 
-**The fallback.** When the tag's commit has no successful CI run with both artifacts (they expired
-after 30 days, or CI did not run on it, such as a commit pushed with its tag by hand), the job
+**The fallback.** When the newest CI run of the tag's commit succeeded without both artifacts
+(they expired after 30 days), or CI did not run on it (such as a commit pushed with its tag by
+hand), the job
 `ci` says so in the step summary and the release builds them itself as CI does: the jobs
 `packages` (`packages.yml`, as the job `contract`) and `showcase` (`showcase.yml`, with the
 `voxstrata` of `packages`), and `notices` (`scripts/licenses/notices.sh --check`, the
@@ -698,10 +706,12 @@ npm dist-tag ls @voxstrata/wasm
 **When a release run fails.**
 
 - A flake (a runner, the network, npm's registry): rerun it from the run's page with "Re-run
-  failed jobs", which reruns the failed jobs and those after them on the same tag. The CI run's
-  artifacts stay 30 days and the sources 7; after that the job `ci` finds no artifacts and the
-  rerun builds them itself (the fallback). The job `npm` takes the tarballs from the GitHub
-  release, so it can be rerun at any time once the release is up.
+  failed jobs", which reruns the failed jobs and those after them on the same tag, with the CI
+  run the job `ci` found. That works while the artifacts last: the CI run's 30 days and the
+  sources' 7 (the job `release` checks the CI run's first and says when they expired). After that
+  use "Re-run all jobs": the job `ci` then finds the artifacts expired and the run builds them
+  itself (the fallback), and makes the sources again. The job `npm` takes the tarballs from the
+  GitHub release, so it can be rerun at any time once the release is up.
 - A failed CI run of the tag's commit: `cut.sh` does not tag such a commit, so it comes from a tag
   pushed by hand; delete nothing, fix forward as below.
 - A real bug: never move or delete a pushed tag, and never put other bytes under a version which

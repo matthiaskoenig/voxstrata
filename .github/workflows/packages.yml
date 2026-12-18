@@ -118,10 +118,13 @@ jobs:
             ${{ steps.target-key.outputs.contract-prefix }}
             ${{ steps.target-key.outputs.target-prefix }}
       - name: Size of the restored target directories
-        # scripts/ci/target_size.sh: a target directory of an older entry grown past 1.5 times its
-        # size from scratch is removed and built from scratch, as in wasm.yml.
+        # scripts/ci/target_size.sh: a target directory of an older entry grown past 1.5 times the
+        # record of this job (target/.fresh-bytes-contract) is removed and built from scratch, as
+        # in wasm.yml. An entry of wasm.yml carries only its record, of a smaller target: the
+        # size is then unknown, nothing is removed, and the step "Record" records it after the
+        # build.
         if: steps.target-cache.outputs.cache-hit != 'true' && steps.target-cache.outputs.cache-matched-key != ''
-        run: scripts/ci/target_size.sh check target
+        run: scripts/ci/target_size.sh check target contract
       - name: Build voxstrata
         run: |
           . deps/install/native-check/env.sh
@@ -138,9 +141,10 @@ jobs:
           . deps/install/native-check/env.sh
           scripts/contract/build.sh target/release/voxstrata target/contract
       - name: Record the size of the target directories
-        # Its size from scratch, as in wasm.yml; kept when it is there.
+        # Its size after this build when it has no record of this job yet, as in wasm.yml; kept
+        # when it is there.
         if: github.ref == 'refs/heads/main' && steps.target-cache.outputs.cache-hit != 'true'
-        run: scripts/ci/target_size.sh record target
+        run: scripts/ci/target_size.sh record target contract
       - name: Save the target directories
         # By main only (the job contract of ci.yml), on a new key, after the last step which
         # compiles: pull requests then build incrementally. A tag's run (release.yml, when it
