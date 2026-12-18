@@ -58,6 +58,8 @@ viewer receives an event for each output time the writer completes and shows it.
 is that of a plain file server, the viewer polls the store's `written` instead, every 5 s. Where the
 events of a server do not come through (a proxy which refuses or buffers them), the viewer reads the
 store once before each attempt to connect again, after 1 s, 2 s, 4 s and so on up to every 30 s.
+A server which restarts is down for one of those reads; where two in a row fail, the viewer says
+`http://127.0.0.1:8787 cannot be reached; trying again.` until one succeeds.
 
 A store short of its output times is listed `running` unless its run said it ended: the server
 lists the stores of runs it did not start too, as long as they write. One whose run of the server

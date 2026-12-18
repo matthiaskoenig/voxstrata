@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { RequestFetch } from '../src/source/index-fetch'
+import { TokenRefused } from '../src/source/token'
 import type { ResultSource } from '../src/source/types'
 import {
   pollUpdates,
@@ -172,6 +173,48 @@ describe('server updates', () => {
       { written: 2, state: 'running' },
       { written: 3, state: 'running' },
     ])
+  })
+
+  test('a_server_down_for_one_read_is_not_told', async () => {
+    // the stream is refused (a server which restarts), and each read between two connections
+    // fails or succeeds as below, then succeeds
+    const s = await server()
+    s.refuse(502)
+    const { source, state } = fake(1, 5, `${s.base}/files/`)
+    const outcomes = ['fail', 'fail', 'ok', 'fail', 'ok']
+    source.refresh = () => {
+      const outcome = outcomes[state.refreshes++] ?? 'ok'
+      return outcome === 'fail'
+        ? Promise.reject(new TypeError('Failed to fetch'))
+        : Promise.resolve()
+    }
+    const told: { at: number; message: string }[] = []
+    track(
+      serverUpdates(refOf(s), source, plain, {
+        delays: FAST,
+        onError: (e) => told.push({ at: state.refreshes, message: (e as Error).message }),
+      }),
+    )
+    await until(() => state.refreshes >= 7)
+    // the second failure in a row is told, as the server not reached; the one after a success not
+    expect(told).toEqual([
+      { at: 2, message: `${new URL(s.base).origin} cannot be reached; trying again.` },
+    ])
+  })
+
+  test('a_refused_token_between_the_connections_is_told_at_once', async () => {
+    const s = await server()
+    s.refuse(502)
+    const { source, state } = fake(1, 5, `${s.base}/files/`)
+    source.refresh = () => {
+      state.refreshes++
+      return Promise.reject(new TokenRefused(s.base))
+    }
+    const told: unknown[] = []
+    track(serverUpdates(refOf(s), source, plain, { delays: FAST, onError: (e) => told.push(e) }))
+    await until(() => told.length > 0)
+    expect(told[0]).toBeInstanceOf(TokenRefused)
+    expect(state.refreshes).toBe(1)
   })
 
   test('a_new_generation_reopens_the_store', async () => {

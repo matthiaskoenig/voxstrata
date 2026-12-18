@@ -56,6 +56,7 @@ import {
   type IsoSlot,
 } from './iso'
 import { errorSentence, groupNotices, told } from './notices'
+import { sharedRefresh } from './refresh'
 import {
   displayUnits,
   distinctDigits,
@@ -656,8 +657,6 @@ const speed = toRef(session, 'speed')
 const camera = new CameraLink()
 /** A load of the store's values failed (cleared by the next which succeeds). */
 const frameError = ref('')
-/** Looking for new times failed (cleared by the next refresh which succeeds). */
-const refreshError = ref('')
 /** What every panel shares, whatever draws it. */
 const shared: ShellState = {
   t,
@@ -1250,7 +1249,6 @@ const voxelComplete = ref(voxelSource?.complete() ?? false)
 const complete = computed(() => (meshMeta.value ? meshMeta.value.complete : voxelComplete.value))
 // a store which is still written: refresh on request, and as its updates tell
 const REFRESH_MS = 5000
-let refreshing: Promise<void> | undefined
 let alive = true
 /** The panels have shown a picture: the first is drawn (set below, from the status). */
 const pictured = ref(false)
@@ -1268,28 +1266,14 @@ const offChange = source.on('change', () => {
   }
 })
 
-/**
- * One refresh at a time: the button and the updates share it. One which succeeds clears
- * `refreshError`; one which fails rejects with what went wrong, which its caller shows.
- */
-function refresh(): Promise<void> {
-  refreshing ??= source
-    .refresh()
-    .then(() => {
-      refreshError.value = ''
-    })
-    .finally(() => {
-      refreshing = undefined
-    })
-  return refreshing
-}
-
-/** The button's refresh: an error shows in `refreshError`. */
-function refreshClicked(): void {
-  refresh().catch((e: unknown) => {
-    refreshError.value = errorSentence(e)
-  })
-}
+// one refresh at a time, which the button and the updates share; what failed shows until one
+// succeeds
+const {
+  error: refreshError,
+  refresh,
+  clicked: refreshClicked,
+  fail: refreshFailed,
+} = sharedRefresh(() => source.refresh())
 
 // the updates of a store which is still written: a server pushes them, any other host is polled
 // (a run in the browser tells its own, which its source reads itself); the run ending short is
@@ -1303,9 +1287,7 @@ if (!complete.value && source.kind !== 'live') {
   void updatesFor(source, plainFetch, {
     // an error shows once the updates know it is none of a store made again (which is opened anew)
     refresh,
-    onError: (e) => {
-      refreshError.value = errorSentence(e)
-    },
+    onError: refreshFailed,
     pollMs: REFRESH_MS,
     onReopen: (next) => {
       emit('reopen', next)
@@ -1321,10 +1303,8 @@ if (!complete.value && source.kind !== 'live') {
         if (u.state === 'failed' || u.state === 'stopped') runEnd.value = u.state
       })
     },
-    (e: unknown) => {
-      // a server which wants a token now (it was revoked): the refresh button shows why
-      refreshError.value = errorSentence(e)
-    },
+    // a server which wants a token now (it was revoked): the refresh button shows why
+    refreshFailed,
   )
 }
 

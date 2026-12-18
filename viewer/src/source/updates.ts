@@ -228,7 +228,11 @@ export interface ServerUpdatesOptions {
   delays?: readonly number[]
   /** What looks for new times (default `source.refresh()`); a rejection is not fatal. */
   refresh?: () => Promise<void>
-  /** Told of a refresh which failed and is not one of a generation made again. */
+  /**
+   * Told of a refresh which failed and is not one of a generation made again; of the reads between
+   * two connections only the second which fails in a row, as `<origin> cannot be reached; trying
+   * again.` (a server which restarts is down for the first).
+   */
   onError?: (e: unknown) => void
   /**
    * Opens the store at `href` (absolute) again, once its generation changed; the source it
@@ -363,6 +367,8 @@ export function serverUpdates(
   const runs = new Map<string, RunRecord>()
   // the store failed and its run's last state is awaited
   let failedAt: number | undefined
+  // the reads between two connections which failed in a row
+  let pollsFailed = 0
 
   const refresh = (): Promise<void> => (options.refresh ?? (() => current.refresh()))()
   const finish = (update: Update): void => {
@@ -550,16 +556,29 @@ export function serverUpdates(
           return
         }
       } catch (error) {
-        options.onError?.(error)
+        pollFailed(error)
         return
       }
-      options.onError?.(e)
+      pollFailed(e)
       return
     }
+    pollsFailed = 0
     if (channel.isClosed()) return
     seen = Math.max(seen, current.written())
     if (finished(current)) finish({ written: seen, state: 'done' })
     else emit(seen, 'running')
+  }
+  /**
+   * A read between two connections failed: a refused token is told at once, anything else from the
+   * second in a row on, as the server not reached (one which restarts is down between them).
+   */
+  const pollFailed = (error: unknown): void => {
+    if (error instanceof TokenRefused) {
+      options.onError?.(error)
+      return
+    }
+    if (++pollsFailed < 2) return
+    options.onError?.(new Error(`${originOf(server.base)} cannot be reached; trying again.`))
   }
   /** After a reconnect: the store may have been removed or made again while it was down. */
   const verify = async (): Promise<void> => {
@@ -615,7 +634,10 @@ export function serverUpdates(
     let attempt = 0
     while (!channel.isClosed()) {
       try {
-        if (await connect()) attempt = 0
+        if (await connect()) {
+          attempt = 0
+          pollsFailed = 0
+        }
       } catch (error) {
         if (channel.isClosed()) return
         // a refused token is not asked again with a back-off: the updates end, the error is told
@@ -644,6 +666,11 @@ export function serverUpdates(
   }
   void run()
   return channel
+}
+
+/** The origin of `base` (`http://127.0.0.1:8787`); `base` itself where it is no URL. */
+function originOf(base: string): string {
+  return URL.canParse(base) ? new URL(base).origin : base
 }
 
 /**
