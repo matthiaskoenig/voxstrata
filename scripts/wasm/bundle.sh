@@ -19,10 +19,10 @@
 # build puts them there.
 #
 # Usage: scripts/wasm/bundle.sh <site dir>
-# Needs: the viewer's packages (npm ci --prefix viewer), @voxstrata/wasm among them. The docs workflow bundles into a folder of its own and adds its
-# demo/lobule to the site after the site is built; locally a folder under target/ is ignored by
-# git. No process it starts outlives it (scripts/lib/proc.sh): the end-to-end tests run it with a
-# time limit.
+# Needs: the viewer's packages (npm ci --prefix viewer), @voxstrata/wasm among them. The docs
+# workflow bundles into a folder of its own and adds its demo/lobule to the site after the site is
+# built; locally a folder under target/ is ignored by git. No process it starts outlives it
+# (scripts/lib/proc.sh): the end-to-end tests run it with a time limit.
 # shellcheck source=scripts/lib/proc.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/proc.sh"
 set -euo pipefail
@@ -72,7 +72,8 @@ cp "$PKG/sbmlsim-core/compile.mjs" "$PKG/sbmlsim-core/kernel.mjs" "$HCC/sbmlsim-
 cp "$PKG/sbmlsim-core/compiler.wasm" "$PKG/sbmlsim-core/mathlib.wasm" "$HCC/"
 cp "$PKG"/live/hcc/{scene.json,4nM.study.json,hcc_lenvatinib.xml,composition.json} "$HCC/"
 mkdir -p "$HCC/exclusive"
-cp "$PKG"/live/hcc/exclusive/{scene.json,4nM.study.json,hcc_exclusive.xml,composition.json} "$HCC/exclusive/"
+cp "$PKG"/live/hcc/exclusive/{scene.json,4nM.study.json,hcc_exclusive.xml,composition.json} \
+  "$HCC/exclusive/"
 cp "$ROOT/docs/viewer/page.js" "$ROOT/docs/viewer/page.css" "$SITE/viewer/"
 mkdir -p "$SITE/assets/brand"
 rm -rf "$SITE/assets/brand/voxstrata-viewer"

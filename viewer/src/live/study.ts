@@ -115,8 +115,9 @@ export interface Slab {
 export const SMALL_MEMORY_GIB = 2
 
 /**
- * The slabs, the scenes @voxstrata/wasm ships (live/slab_h75.scene.json, live/slab.scene.json): 75 µm high, the default, within `SMALL_MEMORY_GIB`, and part A's slab, 150 µm high,
- * which takes most of the 4 GiB of wasm32 and runs where the browser grows a memory that far.
+ * The slabs, the scenes @voxstrata/wasm ships (live/slab_h75.scene.json, live/slab.scene.json):
+ * 75 µm high, the default, within `SMALL_MEMORY_GIB`, and part A's slab, 150 µm high, which takes
+ * most of the 4 GiB of wasm32 and runs where the browser grows a memory that far.
  */
 export const SLABS: Record<SlabId, Slab> = {
   slab3d: { scene: SLAB_75, tetrahedra: 32_035, memoryGiB: 1.8 },

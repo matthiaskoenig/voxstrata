@@ -140,7 +140,9 @@ self.onmessage = async ({ data }) => {
     const mode = created.mode;
     const meta = { ...sim.meta, study: studyName ?? sim.meta.study };
     const mesh = sim.mesh;
-    // counted before the store's chunks move the mesh's arrays to the page
+    // The mesh's arrays (its vertices, cells, tags and facets) become chunks of the store which
+    // `post` moves to the page: after it they are detached here, so whatever the worker needs of
+    // them is taken before (the elements counted now), and the mesh is not read after the post.
     const elements = mesh.cells.length / (mesh.dimension + 1);
     const outbox = new Outbox(RESULT4_KEPT);
     // the totals' names are fixed at the setup: their arrays are in the store from the start

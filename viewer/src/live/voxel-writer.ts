@@ -1,11 +1,12 @@
 // The writer of the images of a result/5 store (docs/contracts.md, docs/methods/voxel/store.md)
 // into memory: each level of an image an array of float32 (fill NaN) in chunks of 64^3 voxels,
 // one output time each for a field, the whole axis where it is shorter (a grid of 60 voxels a side
-// is one chunk of its own size, not padded to 64), the bytes uncompressed; the chunk keys those of
-// the native writer where a level fits one shard, `c/<t>/<z>/<y>/<x>`. As the native writer, it
-// stores no chunk of NaN alone, and keeps each level's `range` (`[min, max]` of its finite values,
-// per output time for a field, `null` without one) in its metadata. The levels come from the run:
-// `VoxelSimulation.levels(id)` of @voxstrata/wasm, `[]` where level 0 fits a chunk.
+// is one chunk of its own size, not padded to 64), the bytes uncompressed, unsharded; the chunk
+// keys `c/<t>/<z>/<y>/<x>`, which are the native writer's (its shards') only where a level fits one
+// chunk. As the native writer, it stores no chunk of NaN alone, and keeps each level's `range`
+// (`[min, max]` of its finite values, per output time for a field, `null` without one) in its
+// metadata. The levels come from the run: `VoxelSimulation.levels(id)` of @voxstrata/wasm, `[]`
+// where level 0 fits a chunk.
 import {
   bytesOf,
   chunkKey,
