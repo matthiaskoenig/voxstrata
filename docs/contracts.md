@@ -1007,7 +1007,7 @@ The root group has the attribute `voxstrata`:
     }
   ],
   "params": {"trees": {"source": "trees", "values": {"liver_volume": {"value": 1.5e15, "unit": "um^3"}}}},
-  "provenance": {"voxstrata": "0.2.0-rc.3", "commit": "e960c75104a9b1f0c1d2e3f4a5b6c7d8e9f0a1b2", "dirty": false}
+  "provenance": {"voxstrata": "0.2.0", "commit": "e960c75104a9b1f0c1d2e3f4a5b6c7d8e9f0a1b2", "dirty": false}
 }
 ```
 
