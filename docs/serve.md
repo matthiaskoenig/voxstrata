@@ -12,7 +12,7 @@ The routes, messages and events are the contract `serve-1` ([Contracts](contract
 ```bash
 voxstrata serve results/ --cors https://matthiaskoenig.github.io
 # listening on 127.0.0.1:8787
-# viewer: https://matthiaskoenig.github.io/voxstrata-viewer/?store=http://127.0.0.1:8787/#token=3f9c...
+# viewer: https://matthiaskoenig.github.io/voxstrata-viewer/showcase/app/?store=http://127.0.0.1:8787/#token=3f9c...
 ```
 
 `--cors` is what lets the viewer's site read the server: without it the browser gives the page no
@@ -41,14 +41,14 @@ never lists as a store, and it makes the output directory of each run it starts.
 ## Watch from the viewer
 
 Start the server with `--cors` for the viewer's site (above), then open the address it printed
-second, the site with the server's address as the store and the token in the fragment:
+second, the viewer's app page with the server's address as the store and the token in the fragment:
 
 ```text
-https://matthiaskoenig.github.io/voxstrata-viewer/?store=http://127.0.0.1:8787/#token=3f9c...
+https://matthiaskoenig.github.io/voxstrata-viewer/showcase/app/?store=http://127.0.0.1:8787/#token=3f9c...
 ```
 
-The viewer's own site is not published yet: until it is, the viewer page of this documentation's
-site takes the same `?store=` and token
+The site's root takes the same `?store=` and token and forwards them to the app page, so the
+address a server of 0.2.0-rc.3 and before prints opens the same view
 ([Viewer](https://matthiaskoenig.github.io/voxstrata-viewer/#a-servers-stores-and-runs)).
 
 The address of the server alone opens a list of its stores. The address of one store opens that

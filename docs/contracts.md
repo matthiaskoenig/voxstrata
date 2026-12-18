@@ -1676,8 +1676,9 @@ last `store` event of a run comes before the `run` event that ends it.
 `WWW-Authenticate: Bearer realm="voxstrata serve"` without it; the token is never read from a URL.
 The token is that of the file of `--token`, or one the server makes at its start (32 random bytes,
 64 hex digits) and prints in the viewer's address,
-`https://matthiaskoenig.github.io/voxstrata-viewer/?store=http://<addr>/#token=<token>`, the second
-line on stdout after `listening on <addr>`. `--no-token` goes without, on a loopback address only.
+`https://matthiaskoenig.github.io/voxstrata-viewer/showcase/app/?store=http://<addr>/#token=<token>`,
+the second line on stdout after `listening on <addr>`. `--no-token` goes without, on a loopback
+address only.
 With or without a token, on a loopback address a request whose `Host` is not `127.0.0.1`,
 `localhost`, `[::1]` or the address the server is bound to (with any port) is answered 403; a request other than `GET`, `HEAD` and
 `OPTIONS` with an `Origin` that is neither one of `--cors` nor `http://<Host>` is answered 403; a

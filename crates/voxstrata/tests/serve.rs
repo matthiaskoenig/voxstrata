@@ -85,7 +85,7 @@ impl Server {
             .unwrap_or_else(|| panic!("the first line is not `listening on <addr>`: {first:?}"));
         server.base = format!("http://{}", addr.trim());
         let viewer = format!(
-            "viewer: https://matthiaskoenig.github.io/voxstrata-viewer/?store={}/#token=",
+            "viewer: https://matthiaskoenig.github.io/voxstrata-viewer/showcase/app/?store={}/#token=",
             server.base
         );
         let token = second
