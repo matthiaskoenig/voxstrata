@@ -12,7 +12,7 @@
           "type": "array"
         },
         "level": {
-          "description": "The level of the pyramid the values are made at; `None` where they are made at level 0.",
+          "description": "The level of the pyramid the values are made at; `null` where they are made at level 0.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -44,7 +44,7 @@
       "description": "One input of a derivation.",
       "properties": {
         "compartment": {
-          "description": "The compartment it is read in, such as `blood`; `None` where it has none.",
+          "description": "The compartment it is read in, such as `blood`; `null` where it has none.",
           "type": [
             "string",
             "null"
@@ -117,7 +117,7 @@
               "type": "null"
             }
           ],
-          "description": "Where the value comes from; `None` where it is a choice of the model."
+          "description": "Where the value comes from; `null` where it is a choice of the model."
         },
         "units": {
           "description": "Its units; empty for a unitless value.",
@@ -145,7 +145,7 @@
           "type": "string"
         },
         "doi": {
-          "description": "The DOI; `None` where it has none.",
+          "description": "The DOI; `null` where it has none.",
           "type": [
             "string",
             "null"

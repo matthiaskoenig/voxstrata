@@ -68,6 +68,7 @@ fn meta(grid: &Grid, times: &[f64], fields: &[&str], properties: &[&str]) -> Vox
         tag_kinds: Vec::new(),
         domain: false,
         mri_level: None,
+        written: None,
         provenance: None,
     }
 }
@@ -308,7 +309,7 @@ fn ome_metadata_has_scale_and_translation_per_level() {
         store.finish().unwrap();
     });
 
-    // The root: the attributes of the contract and no OME image.
+    // The root: the attributes of the contract and no OME image, no output time marked written.
     let root = zarr_json(&out, "");
     assert_eq!(root["node_type"], "group");
     assert_eq!(root["zarr_format"], 3);
@@ -321,6 +322,7 @@ fn ome_metadata_has_scale_and_translation_per_level() {
             "fields": ["c"],
             "properties": ["p"],
             "mri_level": null,
+            "written": 0,
         }})
     );
 
@@ -1511,10 +1513,10 @@ fn a_new_store_holds_voxstrata_and_result_5() {
 /// The FNV-1a hash of the store of the run in `out` (`result.zarr`): every file by its path in
 /// the order of the paths and its bytes, but the inputs (`inputs/`, the scene naming the vessel
 /// set by its absolute path), what was written since the pin was taken (the domain, `domain/`
-/// and the root's `domain`; each total's `long_name`, the line of its attributes taken out) and
-/// in the root's metadata the record's sections that differ from checkout to checkout or from
-/// run to run ([`common::without_run_details`], the engine with its commit and the input files
-/// with their hashes).
+/// and the root's `domain` and `written`; each total's `long_name`, the line of its attributes
+/// taken out) and in the root's metadata the record's sections that differ from checkout to
+/// checkout or from run to run ([`common::without_run_details`], the engine with its commit and
+/// the input files with their hashes).
 fn store_hash(out: &Path) -> u64 {
     let mut files = files(&out.join(RESULT_STORE));
     files.retain(|path, _| !path.starts_with("inputs/") && !path.starts_with("domain/"));
@@ -1545,6 +1547,13 @@ fn store_hash(out: &Path) -> u64 {
         meta.shift_remove("domain"),
         Some(Value::Bool(true)),
         "a run writes its domain"
+    );
+    // every output time done as the run ends, each raised after its images and lumen
+    let times = meta["times"].as_array().expect("the output times").len();
+    assert_eq!(
+        meta.shift_remove("written"),
+        Some(Value::from(times)),
+        "a run counts its output times written"
     );
     *root = serde_json::to_vec(&doc).unwrap();
     let fnv = |hash: u64, bytes: &[u8]| {
@@ -1619,4 +1628,49 @@ fn a_batched_run_writes_today_s_store() {
     assert_eq!(long_name("ged.amount.blood"), "ged in the blood");
     assert_eq!(long_name("ged.amount.lumen"), "ged in the lumen");
     assert_eq!(long_name("ged.outflow.V_root"), "ged out through V root");
+}
+
+#[test]
+fn metadata_is_replaced_atomically() {
+    // While the store's writer writes a field at one output time after the other on its thread,
+    // each write rewriting the level's `zarr.json` with its ranges, every read of that file on
+    // this thread parses as JSON: 1000 reads at least, over 200 rewrites at least. The file is
+    // replaced by a rename, never seen half written.
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let out = scratch("atomic-metadata");
+    let grid = grid([4, 4, 4]);
+    let times: Vec<f64> = (0..2000).map(f64::from).collect();
+    let mut store = create(&out, &grid, &meta(&grid, &times, &["c"], &[]), &[]).unwrap();
+    let values = per_voxel(&grid, |[i, j, k]| (i + j + k) as f32);
+    let level = out.join(RESULT_STORE).join("fields/c/0/zarr.json");
+    let (written, stop) = (
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let writer = {
+        let (written, stop) = (written.clone(), stop.clone());
+        std::thread::spawn(move || {
+            for t in 0..times.len() {
+                if stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                store.write_field("c", t, &values, None, 0).unwrap();
+                written.store(t + 1, Ordering::SeqCst);
+            }
+        })
+    };
+    let mut reads = 0;
+    while reads < 1000 || written.load(Ordering::SeqCst) < 200 {
+        let bytes = std::fs::read(&level).unwrap();
+        if let Err(e) = serde_json::from_slice::<Value>(&bytes) {
+            panic!("read {reads}: {} bytes: {e}", bytes.len());
+        }
+        assert!(
+            !writer.is_finished(),
+            "the writer ended after {reads} reads"
+        );
+        reads += 1;
+    }
+    stop.store(true, Ordering::SeqCst);
+    writer.join().unwrap();
 }

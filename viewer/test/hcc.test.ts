@@ -1,7 +1,7 @@
 import { unzipSync } from 'fflate'
 import { expect, test, vi } from 'vitest'
-import scene from '../../testdata/studies/hcc_browser/scene.json'
-import study from '../../testdata/studies/hcc_browser/4nM.study.json'
+import scene from '@voxstrata/wasm/live/hcc/scene.json'
+import study from '@voxstrata/wasm/live/hcc/4nM.study.json'
 import {
   configure,
   previewRun,
@@ -14,8 +14,9 @@ import {
   type HccMessage,
   type HccRuntime,
 } from '../src/live/hcc'
-import { archive, hccStore } from '../src/live/hcc-store'
+import { archive, HCC_KEPT, hccStore } from '../src/live/hcc-store'
 import { useHccRun } from '../src/live/hcc-run'
+import { Outbox } from '../src/source/memory-store'
 import { openVoxelSource } from '../src/source/voxel'
 import { vectorLayers } from '../src/ui/voxel-flow'
 
@@ -114,7 +115,7 @@ test('live result/5 grows, samples x fastest, and reopens from the exported ZIP'
   const output = hccStore(inputs)
   output.append(0, frame(0))
   output.publish()
-  const source = await openVoxelSource(output.reader)
+  const source = await openVoxelSource(output.store)
   expect(source.written()).toBe(1)
   expect(source.meta.provenance?.voxels?.voxels).toBe(1000)
   expect(source.meta.provenance?.engine).toEqual(inputs.engine)
@@ -155,7 +156,7 @@ test('live result/5 grows, samples x fastest, and reopens from the exported ZIP'
   expect(values).toEqual([321, 1321])
   expect(vectorLayers(source.meta, 2).map((v) => v.key)).toEqual(['velocity', 'flux.lenvatinib'])
   source.close()
-  const files = unzipSync(new Uint8Array(await (await archive(output.files)).arrayBuffer()))
+  const files = unzipSync(new Uint8Array(await (await archive(output.store)).arrayBuffer()))
   const execution = JSON.parse(
     new TextDecoder().decode(files['result.zarr/inputs/runtime.json']),
   ) as { actual: HccRuntime }
@@ -188,13 +189,28 @@ test('stop terminates the worker, a rerun clears the old output, and stale messa
       },
     }
   }
+  /** The run `worker` posts: its inputs, then each output time written into its store. */
+  function posting(worker: ReturnType<typeof fake>) {
+    const outbox = new Outbox(HCC_KEPT)
+    const out = hccStore(inputs, new Date(), outbox)
+    const post = (written: number, state: 'running' | 'done') => {
+      worker.send(outbox.take().message)
+      worker.send({ type: 'written', written, state })
+    }
+    worker.send({ type: 'inputs', inputs })
+    post(0, 'running')
+    return (index: number, volume: number) => {
+      out.append(index, frame(index))
+      post(index + 1, 'running')
+      worker.send({ type: 'frame', index, volume })
+    }
+  }
   const first = fake()
   const second = fake()
   let worker = first
   const run = useHccRun(new URL('https://example.test/'), () => worker)
   run.run(defaults)
-  first.send({ type: 'inputs', inputs })
-  first.send({ type: 'frame', index: 0, volume: 0.3, images: frame(0) })
+  posting(first)(0, 0.3)
   await vi.waitFor(() => {
     expect(run.source.value?.written()).toBe(1)
   })
@@ -214,9 +230,9 @@ test('stop terminates the worker, a rerun clears the old output, and stale messa
     running: true,
     complete: false,
   })
-  second.send({ type: 'inputs', inputs })
-  second.send({ type: 'frame', index: 0, volume: 0.5, images: frame(0) })
-  second.send({ type: 'frame', index: 1, volume: 0.4, images: frame(1) })
+  const output = posting(second)
+  output(0, 0.5)
+  output(1, 0.4)
   second.send({ type: 'done' })
   await vi.waitFor(() => {
     expect(run.source.value?.complete()).toBe(true)
@@ -292,6 +308,36 @@ test('50 micrometer exclusive grids preserve voxel scaling and enforce memory bu
   )
 })
 
+test('the levels of the provenance are those of the images of an exclusive grid past a chunk', async () => {
+  const inputs = previewRun({ ...exclusiveDefaults, grid: 10, days: 1 })
+  const {
+    inputs: { engine },
+  } = await sample()
+  const recorded = await record(inputs, '<sbml/>', '{}', engine, inputs.study)
+  // 75 voxels a side: more than a chunk, so the continuous model's images would have coarse levels
+  const wide = {
+    ...recorded,
+    scene: { ...recorded.scene, mesh: { ...recorded.scene.mesh, voxel_um: 40 } },
+  }
+  const { store } = hccStore(wide)
+  const json = (key: string) =>
+    JSON.parse(new TextDecoder().decode(store.read(key))) as {
+      attributes: Record<string, unknown>
+    }
+  const root = json('/zarr.json').attributes.voxstrata as {
+    provenance: { voxels: { levels: number[][] } }
+    fields: string[]
+  }
+  expect(root.provenance.voxels.levels).toEqual([[75, 75, 75]])
+  expect(root.fields.length).toBeGreaterThan(0)
+  for (const name of root.fields) {
+    const { ome } = json(`/fields/${name}/zarr.json`).attributes as {
+      ome: { multiscales: { datasets: unknown[] }[] }
+    }
+    expect(ome.multiscales[0]?.datasets, name).toHaveLength(1)
+  }
+})
+
 test('exclusive archive retains categories, events and timed perfusion in the flow menu', async () => {
   const inputs = previewRun({ ...exclusiveDefaults, grid: 10, days: 1 })
   const {
@@ -339,7 +385,7 @@ test('exclusive archive retains categories, events and timed perfusion in the fl
     })
   })
   output.publish(1)
-  const files = unzipSync(new Uint8Array(await (await archive(output.files)).arrayBuffer()))
+  const files = unzipSync(new Uint8Array(await (await archive(output.store)).arrayBuffer()))
   const ids = files['result.zarr/diagnostics/cell_id/c/1/0/0/0']
   expect(ids && new Uint32Array(Uint8Array.from(ids).buffer)[0]).toBe(2 ** 24 + 1)
   expect(

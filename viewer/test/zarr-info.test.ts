@@ -1,12 +1,9 @@
 // The fixed properties, the totals over time and the run information of a result/4 store
 // (`properties/`, `totals/`, `run`), read by the store's source where the root attributes name
 // them, and nothing asked for where they do not.
-import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join, relative } from 'node:path'
 import FileSystemStore from '@zarrita/storage/fs'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import * as zarr from 'zarrita'
@@ -20,6 +17,7 @@ import {
   writeFixtureResult,
 } from '../scripts/fixture-result'
 import { serve, type Served } from '../scripts/serve'
+import { copyGolden } from './golden'
 import type { MeshSource, RunInfo } from '../src/source/types'
 import { openZarrResult } from '../src/source/zarr'
 
@@ -30,8 +28,6 @@ async function infoOf(source: MeshSource): Promise<RunInfo | undefined> {
 }
 
 const TIMES = [0, 60, 120, 180]
-const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const VOXSTRATA = join(REPO, 'target/release/voxstrata')
 
 /** A grid of `n` x `n` vertices 10 um apart, two counterclockwise triangles per square. */
 function grid(n: number): { vertices: Float64Array; triangles: Uint32Array } {
@@ -255,63 +251,40 @@ describe('the properties, totals and run information of a result/4 store', () =>
     expect((await infoOf(source))?.scene).toMatchObject({ dimension: 3 })
   })
 
-  test.skipIf(!existsSync(VOXSTRATA))(
-    'zarr_source_reads_the_groups_of_voxstrata_run',
-    async () => {
-      // the default lobule with the SPT model for 2 outputs over 5 min
-      const lobules = join(REPO, 'testdata/studies/lobules')
-      const study = JSON.parse(await readFile(join(lobules, 'spt_quick.study.json'), 'utf8')) as {
-        scene: string
-        cells: { model: string }
-        time: { end: number; outputs: number[] }
-      }
-      study.scene = join(lobules, study.scene)
-      study.cells.model = join(lobules, study.cells.model)
-      study.time.end = 300
-      study.time.outputs = [0, 300]
-      const run = join(dir, 'run')
-      const file = join(dir, 'run.study.json')
-      await writeFile(file, JSON.stringify(study))
-      const ran = spawnSync(VOXSTRATA, ['run', file, '--out', run], {
-        encoding: 'utf8',
-        timeout: 120_000,
-        env: { ...process.env, HWLOC_COMPONENTS: '-gl' },
-      })
-      expect(ran.status, `${ran.stdout}\n${ran.stderr}`).toBe(0)
-      const path = join(run, 'result.zarr')
-      const source = await openZarrResult(`${server.url}${relative(dir, path)}`)
-      const store = zarr.root(new FileSystemStore(path))
-      const attributes = async (name: string) =>
-        (await zarr.open.v3(store.resolve(name), { kind: 'group' })).attrs
-      const array = (name: string) => zarr.open.v3(store.resolve(name), { kind: 'array' })
-      // the properties as stored, in the order of their names
-      const names = (await attributes('properties')).names as string[]
-      expect(source.properties?.map((p) => p.name)).toEqual(names)
-      expect(names).toContain('mesh.volume')
-      for (const p of source.properties ?? []) {
-        const stored = await array(`properties/${p.name}`)
-        expect([p.units, p.description, p.location]).toEqual([
-          stored.attrs.units,
-          stored.attrs.description,
-          stored.attrs.location,
-        ])
-        expect(Array.from(p.values)).toEqual(
-          Array.from((await zarr.get(stored)).data as Float64Array),
-        )
-      }
-      // the totals, of both times
-      const totals = (await source.totals?.())?.series ?? []
-      expect(totals.map((t) => t.name)).toEqual((await attributes('totals')).names)
-      for (const t of totals) {
-        const stored = (await zarr.get(await array(`totals/${t.name}`))).data as Float64Array
-        expect(Array.from(t.values)).toEqual(Array.from(stored))
-      }
-      expect(totals.find((t) => t.name === 'S.amount')?.values.every(Number.isFinite)).toBe(true)
-      // the run information, finished
-      const info = await infoOf(source)
-      expect(info).toEqual(await attributes('run'))
-      expect(info?.finished).toMatch(/Z$/)
-    },
-    180_000,
-  )
+  test('zarr_source_reads_the_groups_of_the_golden_store', async () => {
+    const golden = await copyGolden('fem-2d-lobule', dir)
+    const path = join(golden, 'result.zarr')
+    const source = await openZarrResult(`${server.url}${relative(dir, path)}`)
+    const store = zarr.root(new FileSystemStore(path))
+    const attributes = async (name: string) =>
+      (await zarr.open.v3(store.resolve(name), { kind: 'group' })).attrs
+    const array = (name: string) => zarr.open.v3(store.resolve(name), { kind: 'array' })
+    // the properties as stored, in the order of their names
+    const names = (await attributes('properties')).names as string[]
+    expect(source.properties?.map((p) => p.name)).toEqual(names)
+    expect(names).toContain('mesh.volume')
+    for (const p of source.properties ?? []) {
+      const stored = await array(`properties/${p.name}`)
+      expect([p.units, p.description, p.location]).toEqual([
+        stored.attrs.units,
+        stored.attrs.description,
+        stored.attrs.location,
+      ])
+      expect(Array.from(p.values)).toEqual(
+        Array.from((await zarr.get(stored)).data as Float64Array),
+      )
+    }
+    // the totals, of both times
+    const totals = (await source.totals?.())?.series ?? []
+    expect(totals.map((t) => t.name)).toEqual((await attributes('totals')).names)
+    for (const t of totals) {
+      const stored = (await zarr.get(await array(`totals/${t.name}`))).data as Float64Array
+      expect(Array.from(t.values)).toEqual(Array.from(stored))
+    }
+    expect(totals.find((t) => t.name === 'S.amount')?.values.every(Number.isFinite)).toBe(true)
+    // the run information, finished
+    const info = await infoOf(source)
+    expect(info).toEqual(await attributes('run'))
+    expect(info?.finished).toMatch(/Z$/)
+  }, 180_000)
 })

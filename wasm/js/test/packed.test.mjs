@@ -10,10 +10,12 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+
+import { ROOT } from "./artifacts.mjs";
 
 /** The consumer's script: imports @voxstrata/wasm by name and prints what it saw as JSON. */
 const RUN = (artifactsUrl) => `
@@ -142,5 +144,38 @@ test("the_packed_wasm_runs_a_live_slab", { timeout: 900_000 }, () => {
     }
   } finally {
     rmSync(project, { recursive: true, force: true });
+  }
+});
+
+/** The HCC inputs of the viewer's live mode: the files of its worker, by folder of the package. */
+const HCC = {
+  "live/hcc": [
+    "4nM.study.json",
+    "scene.json",
+    "hcc_lenvatinib.xml",
+    "composition.json",
+  ].map((name) => [name, `testdata/studies/hcc_browser/${name}`]),
+  "live/hcc/exclusive": [
+    "4nM.study.json",
+    "scene.json",
+    "hcc_exclusive.xml",
+    "composition.json",
+  ].map((name) => [name, `testdata/studies/hcc_browser_exclusive/${name}`]),
+};
+
+test("the_hcc_inputs_are_packed", () => {
+  const tgz = process.env.VOXSTRATA_WASM_TGZ;
+  assert.ok(
+    tgz && existsSync(tgz),
+    `VOXSTRATA_WASM_TGZ (${tgz}) is no file: give it the tarball of scripts/contract/pack-wasm.sh`,
+  );
+  const listed = execFileSync("tar", ["-tzf", resolve(tgz)], { encoding: "utf8" }).split("\n");
+  for (const [folder, files] of Object.entries(HCC)) {
+    for (const [name, source] of files) {
+      const entry = `package/${folder}/${name}`;
+      assert.ok(listed.includes(entry), `${entry} is in the tarball`);
+      const packed = execFileSync("tar", ["-xzOf", resolve(tgz), entry]);
+      assert.ok(packed.equals(readFileSync(join(ROOT, source))), `${entry} is ${source}`);
+    }
   }
 });

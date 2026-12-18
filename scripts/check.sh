@@ -17,10 +17,10 @@
 #    ShellCheck on their scripts), the tests of the Python scripts (pytest), the third-party
 #    notice of @voxstrata/wasm (scripts/licenses/notices.sh --check), the generated cell
 #    models against their generators (scripts/tests/bile_variant_current.sh,
-#    scripts/tests/release_only_variant_current.sh), Clippy
-#    and the dependencies of the voxel engine and of the lobule geometry, free of the finite
-#    element stack (PETSc, libCEED, Mmg, the mesher, pde, parallel, cells, simulation;
-#    scripts/tests/voxel_deps.sh);
+#    scripts/tests/release_only_variant_current.sh), Clippy, the build of voxstrata without its
+#    feature serve (`cargo check --no-default-features`) and the dependencies of the voxel engine
+#    and of the lobule geometry, free of the finite element stack (PETSc, libCEED, Mmg, the
+#    mesher, pde, parallel, cells, simulation; scripts/tests/voxel_deps.sh);
 # 2. the full test suite (the default profile of .config/nextest.toml; CI runs the profile ci,
 #    the fast tests, those which take several CPUs alone), the doctests and the API docs without
 #    warnings (`cargo doc`, broken or private links fail);
@@ -156,6 +156,8 @@ step "third-party notices" bash scripts/licenses/notices.sh --check
 step "generated cell model" bash scripts/tests/bile_variant_current.sh
 step "generated release-only model" bash scripts/tests/release_only_variant_current.sh
 step clippy cargo clippy --workspace --all-targets -- -D warnings
+# voxstrata without its feature serve (no HTTP stack).
+step "without serve" cargo check -p voxstrata --no-default-features
 # The voxel engine and the lobule geometry stay free of the finite element stack
 # (scripts/tests/voxel_deps.sh).
 step "voxel dependencies" bash scripts/tests/voxel_deps.sh
@@ -253,8 +255,9 @@ elif [[ "$CI_ONLY" == 0 ]]; then
 
   if [[ -d viewer/node_modules ]]; then
     # zarr_source_matches_voxstrata_run and renders_a_voxstrata_run read stores of
-    # target/release/voxstrata (built above), which the job viewer of CI lacks; e2e/live.spec.ts
-    # bundles the browser build of 5 (the job wasm of CI runs it); the timing gates are local only.
+    # target/release/voxstrata (built above), which the job viewer of CI lacks; the specs of the
+    # live pages bundle the browser build of the pinned @voxstrata/wasm (the job viewer-live of CI
+    # runs them, the job wasm on its own build); the timing gates are local only.
     step "lint of the viewer" npm run lint --prefix viewer
     step "type check of the viewer" npm run typecheck --prefix viewer
     step "viewer tests" env HWLOC_COMPONENTS=-gl npm test --prefix viewer

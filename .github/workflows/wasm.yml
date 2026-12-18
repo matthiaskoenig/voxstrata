@@ -164,14 +164,39 @@ jobs:
         run: npm ci --prefix viewer
       - uses: ./.github/actions/playwright
         if: matrix.part == 'live'
+      - name: Version of cargo-about
+        # The version scripts/licenses/notices.sh pins: the notice of the package packed below.
+        if: matrix.part == 'live'
+        id: cargo-about
+        run: echo "version=$(scripts/licenses/notices.sh --cargo-about-version)" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        if: matrix.part == 'live'
+        with:
+          tool: cargo-about@${{ steps.cargo-about.outputs.version }}
+      - name: This build as @voxstrata/wasm
+        # The viewer pins a released @voxstrata/wasm, which `npm ci` installed: in its place goes
+        # this build, packed as a release packs it (scripts/contract/pack-wasm.sh, with its
+        # third-party notice), so that the live pages below test a change of the browser build
+        # before it is released.
+        if: matrix.part == 'live'
+        run: |
+          scripts/licenses/notices.sh target/wasm/LICENSE-THIRD-PARTY
+          tarball="$(scripts/contract/pack-wasm.sh "$RUNNER_TEMP/packages" | tail -1)"
+          package=viewer/node_modules/@voxstrata/wasm
+          rm -rf "$package"
+          mkdir -p "$package"
+          tar -xzf "$tarball" -C "$package" --strip-components=1
       - name: Live pages
-        # The lobule and HCC demos, bundled with this browser build
-        # (scripts/wasm/bundle.sh) and run in headless Chromium (Playwright): on the kernel pool
-        # and on one thread, bitwise as Node. The job viewer of ci.yml skips them: it has no
-        # browser build. VOXSTRATA_VIEWER_NO_RUNS: none of the stores of the native voxstrata,
-        # which the global setup of the viewer's tests writes when target/release/voxstrata is
-        # there (it is, from the build above) and which these tests do not read.
+        # The lobule and HCC demos, bundled with this browser build (scripts/wasm/bundle.sh) and
+        # run in headless Chromium (Playwright): on the kernel pool and on one thread, bitwise as
+        # Node, and the slab's run information. The job viewer-live of ci.yml runs them against
+        # the pinned package.
+        # VOXSTRATA_VIEWER_NO_RUNS: none of the stores of the native voxstrata, which the global
+        # setup of the viewer's tests writes when target/release/voxstrata is there (it is, from
+        # the build above) and which these tests do not read.
         if: matrix.part == 'live'
         env:
           VOXSTRATA_VIEWER_NO_RUNS: 1
-        run: cd viewer && npx playwright test e2e/live.spec.ts e2e/hcc-live.spec.ts
+        run: |
+          cd viewer
+          npx playwright test e2e/live.spec.ts e2e/hcc-live.spec.ts e2e/info-live.spec.ts

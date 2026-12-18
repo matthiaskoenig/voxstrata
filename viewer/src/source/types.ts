@@ -277,10 +277,14 @@ export interface SourceBase {
 
 /**
  * A result on a mesh: the mesh, and per written time the fields and the cell values. A live
- * source (live.ts) grows by itself and has nothing to refresh.
+ * source (live.ts) reads the store a run in the browser writes into memory, again at each of its
+ * worker's updates.
  */
 export interface MeshSource extends SourceBase {
-  /** `store`: a result/4 store, whose new times a refresh finds; `live`: a run in the browser. */
+  /**
+   * `store`: a result/4 store, whose new times a refresh finds; `live`: the store of a run in the
+   * browser, which its worker's updates tell.
+   */
   readonly kind: 'store' | 'live'
   /** The root attributes, as of the last refresh. */
   readonly meta: ResultMeta

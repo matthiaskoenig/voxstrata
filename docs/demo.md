@@ -106,10 +106,10 @@ The page uses the live API of the browser build (`wasm/js/voxstrata.mjs`, declar
 `wasm/js/voxstrata.d.ts`, see [Contracts](contracts.md#live-api) and [Running a
 study](usage.md#in-the-browser)): `lobuleScene` builds the 2D scene of the parameters (the slabs'
 scenes are those of `slab_h75.scene.json` and `slab.scene.json`), `createSimulation` creates the
-simulation, and each
-`step()` advances to the next output time, whose `field(id)` and `cellValues(name)` the worker
-(`worker.mjs`) posts to the page, where the viewer keeps them as the output times of a `result/4`
-store ([Development](development.md#live-mode)). On an isolated page the worker creates a
+simulation, and each `step()` advances to the next output time, whose `field(id)` and
+`cellValues(name)` the worker (`worker.mjs`) writes into the run's `result/4` store and posts to the
+page, which holds the store in memory and reads it as the viewer reads any store
+([Development](development.md#live-mode)). On an isolated page the worker creates a
 `createKernelPool` with `kernel-worker.mjs`, keeps it across runs and hands it to
 `createSimulation`. It makes the pool anew when Cores changes or after an error. A pool which does
 not start, or cannot take the simulation (then the run is created again without it), leaves the run
@@ -118,11 +118,11 @@ page is reloaded.
 
 ## Building it locally
 
-The site's build in CI puts the browser build and the viewer's build beside the page. Locally:
+The site's build in CI puts the browser build and the viewer's build beside the page. The browser
+build is that of the package `@voxstrata/wasm` the viewer pins, which `npm ci` installs. Locally:
 
 ```bash
-scripts/wasm/build.sh --browser              # voxstrata.wasm and sbmlsim-core's modules
-npm ci --prefix viewer
+npm ci --prefix viewer                       # @voxstrata/wasm among the viewer's packages
 scripts/wasm/bundle.sh target/wasm/site      # builds the viewer too
 python3 -m http.server --directory target/wasm/site 8000
 # open http://localhost:8000/demo/lobule/

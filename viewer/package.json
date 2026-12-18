@@ -18,6 +18,7 @@
     "format": "prettier --write ."
   },
   "dependencies": {
+    "@voxstrata/wasm": "0.2.0-rc.3",
     "fflate": "0.8.3",
     "zarrita": "0.7.7"
   },
@@ -28,8 +29,10 @@
     "@types/node": "26.6.6",
     "@types/pngjs": "6.0.5",
     "@vitejs/plugin-vue": "6.0.11",
+    "@voxstrata/contract": "0.2.0-rc.3",
     "@webgpu/types": "0.1.74",
     "@zarrita/storage": "0.2.1",
+    "ajv": "8.20.0",
     "eslint": "10.15.0",
     "eslint-config-prettier": "10.1.8",
     "eslint-plugin-vue": "10.12.1",
@@ -37,6 +40,7 @@
     "numcodecs": "0.3.2",
     "pngjs": "7.0.0",
     "prettier": "3.10.1",
+    "s3rver": "3.7.1",
     "typescript": "5.9.3",
     "typescript-eslint": "8.72.2",
     "vite": "8.3.8",

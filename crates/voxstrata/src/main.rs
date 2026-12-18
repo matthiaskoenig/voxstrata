@@ -3,7 +3,10 @@
 //! `voxstrata run <study.json> --out <dir> [--threads <n>] [-- <petsc options>]` runs a `study/1`
 //! end to end (see [`run`], over the library `simulation`), on one process or under `mpiexec`, on
 //! `n` threads per process. `voxstrata mesh <scene.json> --out <dir>` writes the mesh of a
-//! `scene/1` and its quality ([`mesh_command`]), on one process.
+//! `scene/1` and its quality ([`mesh_command`]), on one process. `voxstrata serve <dir>` serves
+//! the result stores under a directory over HTTP for viewers (crate `serve`, the feature
+//! `serve`, on by default); an address other than a loopback one without `--token` is refused
+//! with exit code 2.
 //!
 //! A study whose scene is a voxel grid (`mesh.format` `voxels`) or which has a `voxel` section
 //! (read from the raw JSON of the study and its scene, `contracts::runs_on_voxels`) runs on the
@@ -91,6 +94,9 @@ enum Command {
         after_help = IMPORT_HELP
     )]
     Import(ImportArgs),
+    /// Serve the result stores under a directory over HTTP, for viewers.
+    #[cfg(feature = "serve")]
+    Serve(serve::ServeArgs),
 }
 
 const IMPORT_HELP: &str = "\
@@ -395,6 +401,28 @@ fn main() -> ExitCode {
         }
         Command::Mesh(args) => mesh(&args),
         Command::Import(args) => import(&args),
+        #[cfg(feature = "serve")]
+        Command::Serve(args) => serve_command(args),
+    }
+}
+
+/// `voxstrata serve`: exit code 2 for arguments it refuses (a public address without a token, a
+/// directory that is none, an unreadable token file), 1 where the server fails.
+#[cfg(feature = "serve")]
+fn serve_command(args: serve::ServeArgs) -> ExitCode {
+    let config = match args.config() {
+        Ok(config) => config,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            return ExitCode::from(2);
+        }
+    };
+    match serve::run(config) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            ExitCode::FAILURE
+        }
     }
 }
 

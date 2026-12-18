@@ -8,6 +8,7 @@ import type { VoxelStore } from '../store/open'
 import type { BrickKey } from './key'
 import type { VoxelImage, VoxelMeta } from '../store/meta'
 import { RECYCLED_KEPT, type WorkerReply, type WorkerRequest } from './decoder'
+import { originOf, tokenFor } from '../../src/source/token'
 import DecodeWorker from './decode.worker?worker'
 
 /** A decoding worker, as the pool talks to it: a `Worker` of decode.worker.ts, or a test's. */
@@ -16,6 +17,19 @@ export interface PoolWorker {
   onmessage: ((event: MessageEvent<WorkerReply>) => void) | null
   onerror: ((event: ErrorEvent) => void) | null
   terminate(): void
+}
+
+/** The message which opens a store in a worker, with the token of its origin (no storage there). */
+function openRequest(
+  store: number,
+  source: string | FileSystemDirectoryHandle,
+  meta: VoxelMeta,
+): WorkerRequest {
+  const origin = typeof source === 'string' ? originOf(source) : undefined
+  const token = origin ? tokenFor(origin) : undefined
+  return token
+    ? { type: 'open', store, source, meta, token }
+    : { type: 'open', store, source, meta }
 }
 
 /** A worker of decode.worker.ts. */
@@ -70,7 +84,7 @@ export class DecodePool {
       this.#busy[w] = 0
       const next = this.#make(w)
       for (const [index, { source, meta }] of this.#sources) {
-        next.postMessage({ type: 'open', store: index, source, meta } satisfies WorkerRequest)
+        next.postMessage(openRequest(index, source, meta))
       }
       this.#workers[w] = next
     }
@@ -90,7 +104,7 @@ export class DecodePool {
     while (this.#workers.length < this.size) this.#workers.push(this.#make(this.#workers.length))
     const lean = workerMeta(meta)
     this.#sources.set(index, { source, meta: lean })
-    const request: WorkerRequest = { type: 'open', store: index, source, meta: lean }
+    const request = openRequest(index, source, lean)
     for (const worker of this.#workers) worker.postMessage(request)
   }
 

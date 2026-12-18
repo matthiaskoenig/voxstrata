@@ -24,8 +24,8 @@ pub const MAX_TAGS: usize = 16;
 /// The contract before the rename to voxstrata, refused with [`PRE_VOXSTRATA_REFUSED`].
 const RESULT_VOXEL_CONTRACT_3: &str = "result/3"; // voxstrata-rename: keep
 
-/// The voxel grid of a store, as `voxel::Grid` holds it: voxel `(i, j, k)` spans `min_um + [i, i
-/// + 1) * voxel_um` along x, and alike along y and z.
+/// The voxel grid of a store, as the voxel engine holds it: voxel `(i, j, k)` spans
+/// `min_um + [i, i + 1) * voxel_um` along x, and alike along y and z.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GridMeta {
@@ -57,36 +57,43 @@ pub struct VoxelResultMeta {
     pub fields: Vec<String>,
     /// The names of the images `properties/<name>`, fixed over the run, in order.
     pub properties: Vec<String>,
-    /// The names of the tags of the image `tags/`, at most 16 ([`MAX_TAGS`]): bit `k` of a
-    /// voxel's value is the tag `tags[k]`. Empty (absent from the JSON) for a store without the
-    /// image.
+    /// The names of the tags of the image `tags/`, at most 16: bit `k` of a voxel's value is the
+    /// tag `tags[k]`. Empty (absent from the JSON) for a store without the image.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = MAX_TAGS), extend("uniqueItems" = true))]
     pub tags: Vec<String>,
-    /// The kind of each tag of [`Self::tags`], in its order: the voxels on the inside or the
-    /// outside of a boundary of the field, or a region of voxels ([`TagKind`]). Empty (absent
-    /// from the JSON) for a store without tags.
+    /// The kind of each tag of `tags`, in its order: the voxels on the inside or the outside of
+    /// a boundary of the field, or a region of voxels. Empty (absent from the JSON) for a store
+    /// without tags.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = MAX_TAGS))]
     pub tag_kinds: Vec<TagKind>,
     /// Whether the store has its domain, the image `domain/` of the voxels the field covers
-    /// (where it holds a value), a viewer's boundary of the field ([`TagKind::is_boundary`]). Every
-    /// run of the engine writes it; false (absent from the JSON) for a store without it.
+    /// (where it holds a value), a viewer's boundary of the field. Every run of the engine writes
+    /// it; false (absent from the JSON) for a store without it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub domain: bool,
     /// The level of the image `fields/mri` that is the MRI volume (its voxel `2^m` voxels of the
-    /// grid on a side), one of the grid's levels ([`crate::level_dims`]); `None` (`null`) without
-    /// the image.
+    /// grid on a side), one of the grid's levels; `null` without the image.
     pub mri_level: Option<u32>,
-    /// What the run was made of and on: the record of the run. Absent (`None`) where the writer
-    /// keeps no record.
+    /// The number of leading output times whose every image, cell state, signal and lumen
+    /// concentration the writer has written, at most the number of `times`: 0 as the store is
+    /// made, raised by one as each output time is done, and every output time once the run ends.
+    /// Written as a whole with the root, so a reader may take the images of the times below it as
+    /// final. Absent in a store written before the writer kept it (before voxstrata 0.2.0-rc.3),
+    /// where a reader derives it from the levels' `range`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written: Option<u32>,
+    /// What the run was made of and on: the record of the run. Absent where the writer keeps no
+    /// record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provenance: Option<Provenance>,
 }
 
 impl VoxelResultMeta {
     /// Whether the attributes are those of a `result/5` store: the contract, a grid of positive
-    /// voxel size and dims and a finite corner, finite output times strictly increasing, and the
+    /// voxel size and dims and a finite corner, finite output times strictly increasing (`written`
+    /// at most their number), and the
     /// names of the fields and of the properties each unique among them, none empty and none
     /// holding `/` (a name is a node of the store), no field named as an array of the vessel
     /// pieces (`start`, `end`, `radius`, `tree`, `flow`), beside which `vessels/<field>` holds
@@ -138,6 +145,14 @@ impl VoxelResultMeta {
             return Err(invalid(format!(
                 "times must be strictly increasing, got {} after {}",
                 w[1], w[0]
+            )));
+        }
+        if let Some(written) = self.written
+            && written as usize > self.times.len()
+        {
+            return Err(invalid(format!(
+                "written {written}: more output times than the {} of times",
+                self.times.len()
             )));
         }
         for (what, names) in [
@@ -322,7 +337,7 @@ pub struct Provenance {
     pub settings: serde_json::Value,
     /// The run itself: when, how started and with how many threads.
     pub run: RunRecord,
-    /// The time and memory the run took; `None` while the run has not ended.
+    /// The time and memory the run took; `null` while the run has not ended.
     pub runtimes: Option<RuntimesRecord>,
     /// The machine the run was on.
     pub infrastructure: InfrastructureRecord,
@@ -338,7 +353,7 @@ pub struct SimulationRecord {
     pub scene: InputFile,
     /// The vessel network file; `null` for a scene without one (ideal lobules).
     pub vessels: Option<InputFile>,
-    /// The cell model file; `None` without cells.
+    /// The cell model file; `null` without cells.
     pub cell_model: Option<InputFile>,
 }
 
@@ -352,7 +367,7 @@ pub struct InputFile {
     pub sha256: String,
     /// The size in bytes.
     pub bytes: u64,
-    /// The path of the stored copy under `inputs/` of the store; `None` where it is not stored.
+    /// The path of the stored copy under `inputs/` of the store; `null` where it is not stored.
     pub stored: Option<String>,
 }
 
@@ -362,9 +377,9 @@ pub struct InputFile {
 pub struct EngineRecord {
     /// The version of the engine.
     pub version: String,
-    /// The git commit it was built from; `None` where unknown.
+    /// The git commit it was built from; `null` where unknown.
     pub commit: Option<String>,
-    /// Whether the working tree had changes beyond the commit; `None` where unknown.
+    /// Whether the working tree had changes beyond the commit; `null` where unknown.
     pub dirty: Option<bool>,
     /// The build profile, such as `release`.
     pub profile: String,
@@ -402,7 +417,7 @@ pub struct CompositionRecord {
     /// The volume of the blood in um^3: the tissue's times the porosity of the study's first
     /// field of the blood phase; 0 without one.
     pub blood_um3: f64,
-    /// The volume of the bile in um^3, the tissue's times the bile's fraction; `None` without
+    /// The volume of the bile in um^3, the tissue's times the bile's fraction; `null` without
     /// bile.
     pub bile_um3: Option<f64>,
     /// The lumen volume in um^3 of each vessel tree the run simulates, by the letter of the tree:
@@ -421,7 +436,7 @@ pub struct CompositionRecord {
     /// The number of voxels held at a tag's pressure: in the beads of the terminals, or in a
     /// lobule's veins; 0 with trees.
     pub held_voxels: u64,
-    /// The number of voxels that secrete into the bile; `None` without bile.
+    /// The number of voxels that secrete into the bile; `null` without bile.
     pub secreting_voxels: Option<u64>,
 }
 
@@ -431,7 +446,7 @@ pub struct CompositionRecord {
 pub struct RunRecord {
     /// When the run started, UTC, RFC 3339.
     pub started_utc: String,
-    /// When the run ended, UTC, RFC 3339; `None` while it has not ended.
+    /// When the run ended, UTC, RFC 3339; `null` while it has not ended.
     pub ended_utc: Option<String>,
     /// The command line, the program first.
     pub command: Vec<String>,
@@ -458,7 +473,7 @@ pub struct RuntimesRecord {
     /// The wall-clock time of each batch of the run's fields, the fields that step together, in
     /// the order of the summary's `transport_batches`: each batch's time once.
     pub batches: Vec<BatchRuntime>,
-    /// The peak memory of the host in bytes; `None` where not measured.
+    /// The peak memory of the host in bytes; `null` where not measured.
     pub host_peak_bytes: Option<u64>,
     /// The peak memory of each device in bytes, by device index; empty without devices.
     pub device_peak_bytes: Vec<u64>,
@@ -515,16 +530,16 @@ pub struct DeviceRecord {
     /// The driver version.
     pub driver: String,
     /// The version of the CUDA runtime (`libcudart`) the system offers, which the engine does not
-    /// use for its kernels: NVRTC compiles them (`nvrtc`); `None` where no `libcudart` loads.
+    /// use for its kernels: NVRTC compiles them (`nvrtc`); `null` where no `libcudart` loads.
     pub cuda_runtime: Option<String>,
-    /// The version of NVRTC, which compiles the engine's kernels; `None` where unknown.
+    /// The version of NVRTC, which compiles the engine's kernels; `null` where unknown.
     pub nvrtc: Option<String>,
     /// The PCI bus id of the card, `domain:bus:device.function` in hex as the driver gives it
     /// (`0000:41:00.0`): the physical card, whatever ordinal `CUDA_VISIBLE_DEVICES` gives it;
-    /// `None` where the driver cannot tell it.
+    /// `null` where the driver cannot tell it.
     pub pci_bus_id: Option<String>,
     /// The UUID of the card as `nvidia-smi` names it, `GPU-` and its 16 bytes in hex grouped
-    /// 4-2-2-2-6; `None` where the driver cannot tell it.
+    /// 4-2-2-2-6; `null` where the driver cannot tell it.
     pub uuid: Option<String>,
 }
 
@@ -601,7 +616,7 @@ pub struct Derivation {
     pub inputs: Vec<DerivationInput>,
     /// The parameters it uses.
     pub parameters: Vec<Parameter>,
-    /// The level of the pyramid the values are made at; `None` where they are made at level 0.
+    /// The level of the pyramid the values are made at; `null` where they are made at level 0.
     pub level: Option<u32>,
 }
 
@@ -611,7 +626,7 @@ pub struct Derivation {
 pub struct DerivationInput {
     /// The name of the quantity, such as a field or a property.
     pub name: String,
-    /// The compartment it is read in, such as `blood`; `None` where it has none.
+    /// The compartment it is read in, such as `blood`; `null` where it has none.
     pub compartment: Option<String>,
     /// What the quantity does in the derivation, such as `numerator` or `weight`.
     pub role: String,
@@ -627,7 +642,7 @@ pub struct Parameter {
     pub value: f64,
     /// Its units; empty for a unitless value.
     pub units: String,
-    /// Where the value comes from; `None` where it is a choice of the model.
+    /// Where the value comes from; `null` where it is a choice of the model.
     pub source: Option<Source>,
 }
 
@@ -637,7 +652,7 @@ pub struct Parameter {
 pub struct Source {
     /// The citation.
     pub citation: String,
-    /// The DOI; `None` where it has none.
+    /// The DOI; `null` where it has none.
     pub doi: Option<String>,
 }
 
@@ -661,6 +676,7 @@ mod tests {
             tag_kinds: Vec::new(),
             domain: false,
             mri_level: None,
+            written: None,
         }
     }
 

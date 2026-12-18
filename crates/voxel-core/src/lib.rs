@@ -143,3 +143,4 @@ pub fn engine_record(cuda: bool) -> contracts::EngineRecord {
 }
 
 pub mod exclusive;
+pub mod multiscale;

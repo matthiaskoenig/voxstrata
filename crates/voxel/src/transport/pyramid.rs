@@ -394,7 +394,7 @@ impl Pyramid {
         write: impl FnMut(u64, &LevelChunk) -> Result<(), VoxelError>,
     ) -> Result<PendingLevels, VoxelError> {
         let _busy = self.busy.lock().unwrap_or_else(|e| e.into_inner());
-        let (share, plain) = match weight.share(shares) {
+        let (share, plain) = match weight.share(shares.blood, shares.bile) {
             Some(share) => (share, false),
             None => (0.0, true),
         };

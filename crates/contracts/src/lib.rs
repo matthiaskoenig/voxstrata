@@ -25,6 +25,7 @@ mod result;
 mod result_voxel;
 mod run;
 mod scene;
+pub mod serve;
 mod study;
 mod summary;
 mod voxel;
@@ -138,4 +139,39 @@ fn check_version(value: &serde_json::Value, expected: &'static str) -> Result<()
             "missing string field 'version', expected '{expected}'"
         ))),
     }
+}
+
+/// The JSON schema of [`serve::ServeMessage`]. Its `x-format` is the format
+/// [`serve::SERVE_FORMAT`], as the schema of a message has no property `version` to declare it.
+///
+/// schemars writes a variant that wraps a struct as the struct's `$ref` with the tag `type` in
+/// properties beside it, which generators of types drop (json-schema-to-typescript keeps the tag
+/// alone). Each such variant is written as `allOf` of the `$ref` and an object of the tag
+/// instead, which validates alike.
+pub fn schema_serve() -> schemars::Schema {
+    let mut schema = schemars::schema_for!(serve::ServeMessage);
+    if let Some(variants) = schema
+        .get_mut("oneOf")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for variant in variants {
+            let Some(object) = variant.as_object_mut() else {
+                continue;
+            };
+            let Some(reference) = object.remove("$ref") else {
+                continue;
+            };
+            let tag: serde_json::Map<String, serde_json::Value> =
+                ["type", "properties", "required"]
+                    .into_iter()
+                    .filter_map(|key| Some((key.to_owned(), object.remove(key)?)))
+                    .collect();
+            object.insert(
+                "allOf".into(),
+                serde_json::json!([{ "$ref": reference }, tag]),
+            );
+        }
+    }
+    schema.insert("x-format".into(), serve::SERVE_FORMAT.into());
+    schema
 }

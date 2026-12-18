@@ -9,6 +9,8 @@
 // can be read and names another length than the HEAD's (a host that gzips without showing it),
 // the suffix is asked after all.
 
+import { TokenRefused } from './token'
+
 /** A fetch as zarrita's FetchStore calls it. */
 export type RequestFetch = (request: Request) => Promise<Response>
 
@@ -28,7 +30,9 @@ export function indexFetch(given?: RequestFetch | typeof fetch): RequestFetch {
       const n = Number(given)
       const encoded = (head.headers.get('content-encoding') ?? 'identity') !== 'identity'
       length = head.ok && !encoded && given !== null && Number.isInteger(n) && n > 0 ? n : undefined
-    } catch {
+    } catch (error) {
+      // a refused token is the open's to ask for, not asked again by the GET
+      if (error instanceof TokenRefused) throw error
       length = undefined
     }
     lengths.set(request.url, length)

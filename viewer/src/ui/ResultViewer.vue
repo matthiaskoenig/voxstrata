@@ -37,7 +37,9 @@
 -->
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, toRef, watch } from 'vue'
+import type { RequestFetch } from '../source/index-fetch'
 import type { ResultSource, RunRecord, Totals } from '../source/types'
+import { updatesFor, type Updates } from '../source/updates'
 import { formatSlice, onPlane, sliceFromUrl, AXIS_NAMES, type SlicePlane } from '../slice/plane'
 import { corners, fitOrbit, formatOrbit, parseOrbit, type Orbit } from '../gpu3d/orbit'
 import type { Mode3d } from '../gpu3d/renderer3d'
@@ -54,6 +56,7 @@ import {
   type IsoSlot,
 } from './iso'
 import { errorSentence, groupNotices, told } from './notices'
+import { sharedRefresh } from './refresh'
 import {
   displayUnits,
   distinctDigits,
@@ -208,6 +211,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   status: [status: ViewerStatus]
   error: [message: string]
+  /** The store was made again under a new generation: the source to show from now on. */
+  reopen: [source: ResultSource]
   /** The user changed the variables shown: as the URL holds them. */
   vars: [vars: string]
   /** The user changed the pinned points: as the URL holds them. */
@@ -579,6 +584,12 @@ const t = ref(0)
 // time by the user, or playback, ends the wait.
 /** The index of the output time asked for and not written yet. */
 let wanted: number | undefined
+/**
+ * The view is at the newest output time, newer ones came, and the first picture is not drawn
+ * yet: the view follows once it is, so that the first picture shows (a frame given up for a newer
+ * one is never drawn, and a run which writes faster than the first frame draws would show none).
+ */
+let behind = false
 /** Shows the time of `text` (s), as far as it is written. */
 function askTime(text: string | undefined): void {
   const seconds = parseTime(text)
@@ -600,6 +611,7 @@ const timeText = () => formatTimeParam(source.times[t.value] ?? 0)
 /** The user moved the time: shown and reported. */
 function moveTime(next: number): void {
   wanted = undefined
+  behind = false
   t.value = next
   if (!playing.value) emit('time', timeText())
 }
@@ -645,8 +657,6 @@ const speed = toRef(session, 'speed')
 const camera = new CameraLink()
 /** A load of the store's values failed (cleared by the next which succeeds). */
 const frameError = ref('')
-/** Looking for new times failed (cleared by the next refresh which succeeds). */
-const refreshError = ref('')
 /** What every panel shares, whatever draws it. */
 const shared: ShellState = {
   t,
@@ -1237,54 +1247,71 @@ if (props.autoplay === '1' && !matchMedia('(prefers-reduced-motion: reduce)').ma
 const voxelComplete = ref(voxelSource?.complete() ?? false)
 /** The run ended: every output time is written, and no refresh finds more. */
 const complete = computed(() => (meshMeta.value ? meshMeta.value.complete : voxelComplete.value))
-// a store which is still written: refresh on request, and every few seconds until complete
+// a store which is still written: refresh on request, and as its updates tell
 const REFRESH_MS = 5000
-let refreshing: Promise<void> | undefined
-let polling: ReturnType<typeof setTimeout> | undefined
 let alive = true
+/** The panels have shown a picture: the first is drawn (set below, from the status). */
+const pictured = ref(false)
 const offChange = source.on('change', () => {
   const was = written.value
   if (meshSource) meshMeta.value = meshSource.meta
   if (voxelSource) voxelComplete.value = voxelSource.complete()
   written.value = source.written()
   // the time asked for once it is written; else, at the last written time, the view follows
-  // the new ones
+  // the new ones, from the first picture on
   if (wanted !== undefined) reachTime()
   else if (!playing.value && was > 0 && t.value === was - 1 && written.value > was) {
-    t.value = written.value - 1
+    if (pictured.value) t.value = written.value - 1
+    else behind = true
   }
 })
 
-/** One refresh at a time: the button and the polling share it. */
-function refresh(): Promise<void> {
-  refreshing ??= source
-    .refresh()
-    .then(
-      () => {
-        refreshError.value = ''
-      },
-      (e: unknown) => {
-        refreshError.value = errorSentence(e)
-      },
-    )
-    .finally(() => {
-      refreshing = undefined
-    })
-  return refreshing
-}
+// one refresh at a time, which the button and the updates share; what failed shows until one
+// succeeds
+const {
+  error: refreshError,
+  refresh,
+  clicked: refreshClicked,
+  fail: refreshFailed,
+} = sharedRefresh(() => source.refresh())
 
-function poll(): void {
-  // a live source grows by itself
-  if (!alive || complete.value || source.kind === 'live') return
-  polling = setTimeout(() => {
-    void refresh().then(poll)
-  }, REFRESH_MS)
+// the updates of a store which is still written: a server pushes them, any other host is polled
+// (a run in the browser tells its own, which its source reads itself); the run ending short is
+// told in the status
+/** The fetch of the updates and of a store opened again (the updates add the token). */
+const plainFetch: RequestFetch = (request) => fetch(request)
+const runEnd = ref<'' | 'failed' | 'stopped'>('')
+let updates: Updates | undefined
+let offUpdates: (() => void) | undefined
+if (!complete.value && source.kind !== 'live') {
+  void updatesFor(source, plainFetch, {
+    // an error shows once the updates know it is none of a store made again (which is opened anew)
+    refresh,
+    onError: refreshFailed,
+    pollMs: REFRESH_MS,
+    onReopen: (next) => {
+      emit('reopen', next)
+    },
+  }).then(
+    (made) => {
+      if (!alive) {
+        made.close()
+        return
+      }
+      updates = made
+      offUpdates = made.subscribe((u) => {
+        if (u.state === 'failed' || u.state === 'stopped') runEnd.value = u.state
+      })
+    },
+    // a server which wants a token now (it was revoked): the refresh button shows why
+    refreshFailed,
+  )
 }
-poll()
 
 onBeforeUnmount(() => {
   alive = false
-  clearTimeout(polling)
+  offUpdates?.()
+  updates?.close()
   stageObserver?.disconnect()
   for (const p of panels.value) p.dispose()
   offChange()
@@ -1296,6 +1323,8 @@ onBeforeUnmount(() => {
 function failFrame(e: unknown): void {
   if (isAbort(e)) return
   frameError.value = errorSentence(e)
+  // a first picture which failed is no reason to stay at its time
+  catchUp()
 }
 
 function onHover(key: string, um: [number, number] | null): void {
@@ -1360,7 +1389,7 @@ if (voxelSource) {
 
 const status = computed<ViewerStatus>(() => {
   const list = panels.value
-  const behind = written.value > 0 && list.some((p) => !p.current)
+  const stale = written.value > 0 && list.some((p) => !p.current)
   return {
     drawn: list.every((p) => p.drawn) ? list.map((p) => p.drawn).join(' ') : '',
     drawnRange: list.every((p) => p.drawnRange) ? list.map((p) => p.drawnRange).join(' ') : '',
@@ -1370,8 +1399,9 @@ const status = computed<ViewerStatus>(() => {
       (meshShell?.busyLoads.value ?? 0) > 0 ||
       meshPanels.value.some((p) => p.frameLoading) ||
       list.some((p) => p.scanning) ||
-      behind ||
+      stale ||
       (meshShell?.slideBusy.value ?? false),
+    written: written.value,
   }
 })
 watch(
@@ -1426,8 +1456,6 @@ function follow<T>(
   onBeforeUnmount(() => controller?.abort())
 }
 
-/** The panels have shown a picture: the first is drawn. */
-const pictured = ref(false)
 watch(
   () => status.value.drawn,
   (drawn) => {
@@ -1435,6 +1463,16 @@ watch(
   },
   { immediate: true },
 )
+/** A view which waited on its first picture follows the newest output time. */
+function catchUp(): void {
+  if (!behind) return
+  behind = false
+  if (!playing.value && wanted === undefined) t.value = written.value - 1
+}
+// the first picture drawn: the view follows
+watch(pictured, (now) => {
+  if (now) catchUp()
+})
 /**
  * The totals of the run over their own times, as last read: of a store which has them. A voxel
  * store's are read once the first picture is drawn: some fifty of them, a request or two each,
@@ -1620,11 +1658,13 @@ const T = source.times.length
 /** After the count of the times: of how many, written to a store or computed in the browser. */
 const made = source.kind === 'live' ? 'computed' : 'written'
 const progressText = computed(() =>
-  complete.value
-    ? written.value === 1
-      ? ' time'
-      : ' times'
-    : ` of ${String(T)} ${T === 1 ? 'time' : 'times'} ${made}`,
+  runEnd.value
+    ? ` of ${String(T)} ${T === 1 ? 'time' : 'times'} ${made}, the run ${runEnd.value === 'failed' ? 'failed' : 'was stopped'}`
+    : complete.value
+      ? written.value === 1
+        ? ' time'
+        : ' times'
+      : ` of ${String(T)} ${T === 1 ? 'time' : 'times'} ${made}`,
 )
 /** The time of the frames shown (the first panel's: they show the same). */
 const timeShown = computed(() =>
@@ -1982,12 +2022,12 @@ const tagLegend = computed(() => {
           >{{ progressText }}</span
         >
         <button
-          v-if="!complete && source.kind !== 'live'"
+          v-if="!complete && !runEnd && source.kind !== 'live'"
           type="button"
           class="button small"
           aria-label="Refresh"
           title="Look for new output times"
-          @click="refresh"
+          @click="refreshClicked"
         >
           Refresh
         </button>

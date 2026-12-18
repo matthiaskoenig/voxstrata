@@ -2,7 +2,7 @@
 // variables of the panels which say it when not all do; what a panel told of its frame, the same
 // record for a frame which told the same.
 import { describe, expect, it } from 'vitest'
-import { groupNotices, told } from '../src/ui/notices'
+import { errorSentence, groupNotices, told } from '../src/ui/notices'
 
 describe('the notices of the panels', () => {
   const TAGS = 'The 3D view tints the walls of the first 32 facet tags of a mesh only.'
@@ -55,5 +55,18 @@ describe('what the panels told of their frames', () => {
     expect(told(one, 'S', { ...iso })).toBe(one)
     expect(told(one, 'S', { ...iso, triangles: 11 })).not.toBe(one)
     expect(told(one, 'S', { ...iso, levels: '1,3' })).not.toBe(one)
+  })
+})
+
+describe('an error as a sentence', () => {
+  it('is capitalised and ended by a stop', () => {
+    expect(errorSentence(new Error('failed to fetch'))).toBe('Failed to fetch.')
+    expect(errorSentence('')).toBe('')
+  })
+
+  it('which starts with a URL keeps it as it is', () => {
+    expect(errorSentence(new Error('http://127.0.0.1:8787 cannot be reached; trying again.'))).toBe(
+      'http://127.0.0.1:8787 cannot be reached; trying again.',
+    )
   })
 })

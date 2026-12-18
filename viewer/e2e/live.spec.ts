@@ -30,12 +30,12 @@ import {
   bundleSite,
   HAS_BROWSER_BUILD,
   LIVE_PAGE,
-  REPO,
   slabFirstFrame,
+  WASM_PACKAGE,
   stopIfRunning,
 } from './live-site'
 
-test.skip(!HAS_BROWSER_BUILD, 'no browser build of voxstrata: scripts/wasm/build.sh')
+test.skip(!HAS_BROWSER_BUILD, 'no @voxstrata/wasm package: npm ci')
 test.describe.configure({ timeout: 240_000 })
 
 let dir: string | undefined
@@ -223,21 +223,14 @@ interface Voxstrata {
   }>
 }
 
-/** The modules and the SPT model, as `createSimulation` takes them (target/wasm/artifacts.env). */
+/** The modules and the SPT model of @voxstrata/wasm, as `createSimulation` takes them. */
 async function modules(): Promise<object> {
-  const text = await readFile(join(REPO, 'target/wasm/artifacts.env'), 'utf8')
-  const paths = new Map(
-    text
-      .split('\n')
-      .filter((line) => !line.startsWith('#') && line.includes('='))
-      .map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]),
-  )
-  const file = (key: string) => readFile(paths.get(key) ?? key)
+  const file = (path: string) => readFile(join(WASM_PACKAGE, path))
   return {
-    voxstrata: await file('VOXSTRATA_WASM'),
-    compiler: await file('SBMLSIM_COMPILER'),
-    mathlib: await file('SBMLSIM_MATHLIB'),
-    sbml: await readFile(join(REPO, 'testdata/models/spt_liver_cell.xml'), 'utf8'),
+    voxstrata: await file('voxstrata.wasm'),
+    compiler: await file('sbmlsim-core/compiler.wasm'),
+    mathlib: await file('sbmlsim-core/mathlib.wasm'),
+    sbml: await readFile(join(WASM_PACKAGE, 'live/spt_liver_cell.xml'), 'utf8'),
   }
 }
 
@@ -261,7 +254,7 @@ function nodeRun(inputs: object): Promise<NodeRun> {
   let run = nodeRuns.get(key)
   if (!run) {
     run = (async () => {
-      const url = pathToFileURL(join(REPO, 'wasm/js/voxstrata.mjs')).href
+      const url = pathToFileURL(join(WASM_PACKAGE, 'voxstrata.mjs')).href
       const voxstrata = (await import(url)) as Voxstrata
       const sim = await voxstrata.createSimulation({ ...(await modules()), ...inputs })
       while (sim.step() !== null);

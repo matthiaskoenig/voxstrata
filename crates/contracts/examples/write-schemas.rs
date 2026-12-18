@@ -21,6 +21,10 @@ fn main() {
             "voxel-summary-3.schema.json",
             contracts::schema_voxel_summary(),
         ),
+        (
+            "serve-1.schema.json",
+            serde_json::to_value(contracts::schema_serve()).expect("schema is JSON"),
+        ),
     ];
     for entry in std::fs::read_dir(&dir).expect("read schemas dir") {
         let path = entry.expect("read schemas dir").path();

@@ -297,8 +297,9 @@ pub(super) struct Stepped {
 /// ([`crate::observe::Snapshot::images`]) and each field's levels ([`Transport::field_levels`],
 /// each coarse level weighted by the volume of the field's phase in its voxels), each image from
 /// the level the run's plan gives and none the plan does not write then ([`OutputPlan::first`]),
-/// and in trees mode the lumen concentrations of the vessel pieces ([`VesselRows`]), and steps
-/// on while the writer writes them, with a line of each batch's
+/// and in trees mode the lumen concentrations of the vessel pieces ([`VesselRows`]), and after
+/// them that the output time is done ([`OutputJob::Written`]), and steps on while the writer
+/// writes them, with a line of each batch's
 /// progress and of the cells' on stderr. On a CUDA device the linked batches wait for their steps
 /// queued before the cells step and after their last split step to a stop, and with cells every
 /// other batch for its steps to the stop, each wait counted as the batch's own, since the
@@ -532,6 +533,9 @@ pub(super) fn steps(
                 }
                 batch.output += writing.elapsed().as_secs_f64();
             }
+            // The output time done: after its last job (the observation's images above, each
+            // field's levels and lumen here), so the root counts it once all are written.
+            writer.submit(OutputJob::Written { index: i })?;
             if let Some(cells) = &cells {
                 let id = ids[cells.fields[cells.home()]];
                 let split_steps = cells.cells.stats().split_steps;

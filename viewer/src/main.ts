@@ -1,5 +1,6 @@
 // The pages of the viewer: the viewer on the whole page. The app's page (index.html) has none in
-// its HTML and gets one, on the store of `?result=<url>` and the slide of `?slide=<url>`; the
+// its HTML and gets one, on the store of `?result=<url>` and the slide of `?slide=<url>`, or on the
+// stores and runs of the server of `?store=<server root>` (`voxstrata serve`); the
 // viewer's pages of the docs (docs/viewer/app, app3d) have theirs, on their example with the view
 // it opens on (`vars`, `time`), which another store, of `?result=` or of the viewer's form, opens
 // without; the live page (docs/demo/lobule) has its own, `<voxstrata-viewer live="./">`, whose
@@ -17,9 +18,16 @@
 // form, the variables chosen, the points pinned, the slice, the time, the 3D view, the perfusion
 // drawn and the live page's scene go into the URL, so that a reload or a link shows them again.
 import { register, VIEWER_TAG } from './element'
+import { takeFragmentToken } from './source/token'
 
 const params = new URLSearchParams(location.search)
 const viewer = document.querySelector(VIEWER_TAG) ?? document.createElement(VIEWER_TAG)
+// a token of `voxstrata serve` (`#token=`, as the server prints its link) is kept for the origin
+// of the store this page opens and leaves the address bar, before the viewer asks for anything
+takeFragmentToken(
+  { location, history },
+  params.get('result') ?? params.get('store') ?? viewer.getAttribute('result'),
+)
 /** The attributes of the view of a page's example, which is not that of another store. */
 const EXAMPLE_VIEW = [
   'slide',
@@ -48,12 +56,15 @@ const EXAMPLE_VIEW = [
 ] as const
 // The hosted example can also serve as a local folder picker.
 const picker = params.get('open') === '1' && !params.get('result') && !viewer.hasAttribute('live')
-if (picker) viewer.removeAttribute('result')
-if (picker || params.get('result')) {
+// `?store=`: a server's stores (or one store of it) in place of the page's example
+const server = !!params.get('store') && !params.get('result') && !viewer.hasAttribute('live')
+if (picker || server) viewer.removeAttribute('result')
+if (picker || server || params.get('result')) {
   for (const name of EXAMPLE_VIEW) viewer.removeAttribute(name)
 }
 for (const name of [
   'result',
+  'store',
   'budget',
   'slide',
   'vars',

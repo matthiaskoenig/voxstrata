@@ -816,6 +816,7 @@ fn run_solving_to(
             tag_kinds,
             domain: true,
             mri_level: options.mri.as_ref().map(|m| m.level),
+            written: None,
             provenance: Some(record),
         };
         // The store is written on threads of its own from here, while the run goes on: the

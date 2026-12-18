@@ -19,9 +19,10 @@
 #    scripts/licenses/texts; Mmg's license), voxstrata.wasm, sbmlsim-core/ (compile.mjs, kernel.mjs,
 #    compiler.wasm, mathlib.wasm), live/ (the slabs testdata/studies/lobules3d/slab_h75.scene.json
 #    and slab.scene.json, the demo's study testdata/studies/live/demo.study.json and its cell model
-#    testdata/models/spt_liver_cell.xml) and artifacts.env, the build record: the version, the
-#    commit (12 hex digits, `unknown` outside a git checkout), sbmlsim-core's revision and the
-#    paths of the three modules relative to the package; a notice which does not name the URL of
+#    testdata/models/spt_liver_cell.xml, and live/hcc/ with live/hcc/exclusive/: the study, scene,
+#    SBML and composition of testdata/studies/hcc_browser and hcc_browser_exclusive) and
+#    artifacts.env, the build record: the version, the commit (12 hex digits, `unknown` outside a
+#    git checkout), sbmlsim-core's revision and the paths of the three modules relative to the package; a notice which does not name the URL of
 #    the sources asset of the package's version is stale (exit 1);
 # 3. installs the locked dev dependencies (`npm ci --prefer-offline`: npm's cache first, the
 #    registry for what it lacks) and type checks voxstrata.d.ts (`tsc`), and
@@ -71,6 +72,18 @@ INPUTS=(
   "live/slab.scene.json:$ROOT/testdata/studies/lobules3d/slab.scene.json"
   "live/demo.study.json:$ROOT/testdata/studies/live/demo.study.json"
   "live/spt_liver_cell.xml:$ROOT/testdata/models/spt_liver_cell.xml"
+  # The HCC study of the viewer's live mode, the files of its worker
+  # (viewer/src/live/hcc.worker.ts):
+  # the continuous model in live/hcc/ and the exclusive one in live/hcc/exclusive/, each with
+  # its study, its scene, its SBML and its composition.
+  "live/hcc/4nM.study.json:$ROOT/testdata/studies/hcc_browser/4nM.study.json"
+  "live/hcc/scene.json:$ROOT/testdata/studies/hcc_browser/scene.json"
+  "live/hcc/hcc_lenvatinib.xml:$ROOT/testdata/studies/hcc_browser/hcc_lenvatinib.xml"
+  "live/hcc/composition.json:$ROOT/testdata/studies/hcc_browser/composition.json"
+  "live/hcc/exclusive/4nM.study.json:$ROOT/testdata/studies/hcc_browser_exclusive/4nM.study.json"
+  "live/hcc/exclusive/scene.json:$ROOT/testdata/studies/hcc_browser_exclusive/scene.json"
+  "live/hcc/exclusive/hcc_exclusive.xml:$ROOT/testdata/studies/hcc_browser_exclusive/hcc_exclusive.xml"
+  "live/hcc/exclusive/composition.json:$ROOT/testdata/studies/hcc_browser_exclusive/composition.json"
 )
 for entry in "${INPUTS[@]}"; do
   [[ -f "${entry#*:}" ]] || { echo "${entry#*:}: missing; run scripts/wasm/build.sh" >&2; exit 2; }
@@ -100,7 +113,7 @@ fi
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/pack-wasm.XXXXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 PKG="$STAGE/package"
-mkdir -p "$PKG/sbmlsim-core" "$PKG/live"
+mkdir -p "$PKG/sbmlsim-core" "$PKG/live/hcc/exclusive"
 
 echo "==> staging $PKG"
 for file in voxstrata.mjs voxstrata.d.ts pool.mjs kernel-worker.mjs package.json \

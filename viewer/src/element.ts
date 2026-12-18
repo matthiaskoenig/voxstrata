@@ -15,6 +15,8 @@ export const VIEWER_TAG = 'voxstrata-viewer'
 export interface VoxstrataViewerHTMLElement extends HTMLElement {
   /** The URL of a store (`result.zarr`, result/4 or the voxel engine's result/5), from the page. */
   result?: string
+  /** The root of a server (`voxstrata serve`), whose stores and runs are listed. */
+  store?: string
   /** The GPU atlas's budget of a voxel store's panels, MiB (`512`); else 256. */
   budget?: string
   /** The URL of the slide pyramid (OME-Zarr) under a result of a slide scene. */
@@ -94,7 +96,8 @@ export interface VoxstrataViewerHTMLElement extends HTMLElement {
 }
 
 /**
- * The class of `<voxstrata-viewer>`. Attributes: `result`, `budget`, `slide`, `vars`, `pins`,
+ * The class of `<voxstrata-viewer>`. Attributes: `result`, `store` (a server's root: its stores
+ * and runs; or one of its stores), `budget`, `slide`, `vars`, `pins`,
  * `slice`, `time`, `view`, `mode`, `cam`, `clip`, `side`, `iso`, `trees`, `vop`, `wtrees`,
  * `plines`, `arrows`, `aop`, `vectors`, `edges`, `tags`, `flines`, `vstyle`, `vcolour`, `theme`
  * and `autoplay`; `live`, `workers` and `scene` for live mode. It dispatches `open`, with the URL

@@ -1,4 +1,9 @@
+// The HCC runs of the page: the worker (hcc.worker.ts) writes each run's result/5 store, whose
+// files it posts; the page holds them in a `MemoryStore`, which a voxel source reads from the first
+// output time on, again at most four times a second. A run's end is written into its store here:
+// the worker of a stopped run is gone.
 import { reactive, shallowRef } from 'vue'
+import { MemoryStore, putChunks } from '../source/memory-store'
 import { openVoxelSource } from '../source/voxel'
 import type { VoxelSource } from '../source/types'
 import {
@@ -10,7 +15,7 @@ import {
   type HccRuntime,
   type HccSettings,
 } from './hcc'
-import { hccStore } from './hcc-store'
+import { publishHcc } from './hcc-store'
 import { settleIsolation } from './isolation'
 import HccWorker from './hcc.worker?worker'
 
@@ -52,7 +57,8 @@ export function useHccRun(base: URL, spawn?: () => Runner) {
     maxCores: Math.max(1, navigator.hardwareConcurrency || 1),
   })
   const source = shallowRef<VoxelSource>()
-  let output: ReturnType<typeof hccStore> | undefined
+  /** The store of the run, once its inputs came. */
+  let output: MemoryStore | undefined
   let worker: Runner | undefined
   let ticker: ReturnType<typeof setInterval> | undefined
   let startTime = 0
@@ -75,7 +81,10 @@ export function useHccRun(base: URL, spawn?: () => Runner) {
     state.running = false
     state.endedAt = new Date().toISOString()
     state.phase = state.error ? 'failed' : state.complete ? 'complete' : 'stopped'
-    output?.publish(state.complete ? state.seconds : undefined, state.runtime, state.phase)
+    if (output && state.inputs) {
+      const elapsed = state.complete ? state.seconds : undefined
+      publishHcc(output, state.inputs.resources, elapsed, state.runtime, state.phase)
+    }
     const last = source.value
     void last?.refresh().catch((error: unknown) => {
       if (source.value === last) state.error = String(error)
@@ -146,33 +155,38 @@ export function useHccRun(base: URL, spawn?: () => Runner) {
             break
           case 'inputs':
             state.inputs = data.inputs
-            output = hccStore(data.inputs, started)
+            output = new MemoryStore()
             times = data.inputs.study.time.outputs
             state.total = times.length
             break
-          case 'frame': {
+          case 'chunks':
+            if (!output) throw new Error('Voxel output before the inputs.')
+            putChunks(output, data)
+            // the bytes of the images' and the lineage's chunks
+            for (const [key, bytes] of data.files)
+              if (key.includes('/c/')) state.bytes += bytes.byteLength
+            break
+          case 'frame':
             if (!output || data.index !== state.written)
               throw new Error('Out-of-order voxel output.')
-            output.append(data.index, data.images, data.diagnostics)
             if (data.diagnostics) {
-              for (const ids of Object.values(data.diagnostics.lineage))
-                state.bytes += ids.byteLength
               state.counts = data.diagnostics.counts
               state.eventCount += data.diagnostics.events.length
               state.balance = data.diagnostics.balance
             }
-            for (const image of Object.values(data.images)) state.bytes += image.byteLength
             state.time = times[data.index] ?? 0
             if (data.index === 0) state.initial = data.volume
             state.current = data.volume
             state.written++
+            break
+          case 'written': {
+            if (!output || data.written === 0 || data.state !== 'running') break
             // Re-read ranges at most four times a second, plus the final frame on stop.
             if (performance.now() - updated < 250) break
             updated = performance.now()
-            output.publish(undefined, state.runtime, state.phase)
-            if (data.index === 0) {
+            if (data.written === 1) {
               const store = output
-              void openVoxelSource(store.reader)
+              void openVoxelSource(store)
                 .then((next) => {
                   if (output === store) {
                     source.value = next
@@ -204,5 +218,5 @@ export function useHccRun(base: URL, spawn?: () => Runner) {
     }
     current.postMessage({ base: base.href, settings })
   }
-  return { state, source, run, stop, dispose, files: () => output?.files }
+  return { state, source, run, stop, dispose, files: () => output }
 }

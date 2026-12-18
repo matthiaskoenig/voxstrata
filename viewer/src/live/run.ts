@@ -1,7 +1,8 @@
 // The runs of the live page: the modules and the model fetched and compiled once, the simulation
 // worker (docs/demo/lobule/worker.mjs) kept across runs with its kernel pool, and what the panel
-// shows of a run: its phase, its status, its mode and timing. The frames go to a live source
-// (source/live.ts), which the viewer shows from the run's mesh on.
+// shows of a run: its phase, its status, its mode and timing. The worker writes the run's result/4
+// store into memory, which a live source (source/live.ts) reads and the viewer shows from the
+// run's mesh on.
 //
 // A stop terminates the simulation worker, also in the middle of a step, which ends its kernel
 // workers too; the next run starts a new one. An error the worker reports leaves it for the next
@@ -23,9 +24,10 @@ import {
   type LiveMode,
   type LiveSource,
   type LiveSummary,
-  type MeshMessage,
+  type MeshedMessage,
   type PoolStats,
 } from '../source/live'
+import { chunkKey, MemoryStore } from '../source/memory-store'
 import { settleIsolation } from './isolation'
 import {
   demoStudy,
@@ -130,6 +132,8 @@ interface Run {
   dimension: 2 | 3
   /** The time of the newest frame, s; `null` before the first. */
   time: number | null
+  /** The store the worker writes the run into. */
+  store: MemoryStore
 }
 
 /** "4 cores", "1 core: page not cross-origin isolated". */
@@ -302,6 +306,7 @@ export function useLiveRuns(
       fieldIds: [],
       dimension: 2,
       time: null,
+      store: new MemoryStore(),
     }
     run = current
     liveRun.inputs = null
@@ -338,11 +343,7 @@ export function useLiveRuns(
           endWorker()
           fail(current, message)
         }
-        const options = {
-          study: STUDY_NAMES[request.scene],
-          signal: current.abort.signal,
-          onError,
-        }
+        const options = { store: current.store, signal: current.abort.signal, onError }
         createLiveSource(w, options).then(
           (opened) => {
             if (run !== current || !current.active) {
@@ -367,7 +368,13 @@ export function useLiveRuns(
           endWorker()
           fail(current, event.message || 'the worker failed')
         }
-        w.postMessage({ ...modules, scene, study, workers: kernelWorkers })
+        w.postMessage({
+          ...modules,
+          scene,
+          study,
+          studyName: STUDY_NAMES[request.scene],
+          workers: kernelWorkers,
+        })
       })
       .catch((error: unknown) => {
         fail(current, error instanceof Error ? error.message : String(error))
@@ -376,29 +383,32 @@ export function useLiveRuns(
 
   function receive(current: Run, data: LiveMessage): void {
     if (run !== current || !current.active) return
+    // the store's files and how far it is written: the live source's
+    if (data.type === 'chunks' || data.type === 'written') return
     if (data.type !== 'error') {
       state.mode = data.mode
       liveRun.mode = data.mode
-      if (data.type === 'mesh' && data.mode.detail) {
+      if (data.type === 'meshed' && data.mode.detail) {
         console.warn(`lobule demo: ${String(data.mode.reason)}: ${data.mode.detail}`)
       }
     }
-    if (data.type === 'frame' || data.type === 'done') {
+    if (data.type === 'progress' || data.type === 'done') {
       liveRun.stats = data.stats
       liveRun.memory = data.memory
     }
-    if (data.type === 'mesh') {
-      current.unit = timeUnit(data.times)
-      current.total = data.times.length
+    if (data.type === 'meshed') {
+      current.unit = timeUnit(data.meta.times)
+      current.total = data.meta.times.length
       current.fieldIds = data.meta.fields.map((f) => f.id)
-      current.dimension = data.dimension
+      current.dimension = data.meta.dimension
       state.phase = 'running'
       state.progress = { done: 0, total: current.total }
       state.status = `Meshed in ${data.seconds.toFixed(1)} s: ${meshed(data)}. Running…`
-    } else if (data.type === 'frame') {
+    } else if (data.type === 'progress') {
       current.time = data.time
+      // S as the store holds it, which the worker posted before
       let squares = 0
-      for (const v of data.fields.S ?? []) squares += v * v
+      for (const v of fieldRow(current.store, 'S', data.index)) squares += v * v
       liveRun.frame = {
         index: data.index,
         time: data.time,
@@ -431,7 +441,7 @@ export function useLiveRuns(
     current.active = false
     current.worker = null
     current.abort.abort()
-    current.source?.close()
+    current.source?.close('failed')
     state.phase = 'failed'
     state.status = 'The run failed.'
     state.error = sentence(message)
@@ -482,10 +492,18 @@ export function useLiveRuns(
   return { state, source, liveRun, start, stop, plan, dispose }
 }
 
+/** The values of field `id` at output time `t` of the run's store, none where it has none. */
+function fieldRow(store: MemoryStore, id: string, t: number): Float64Array {
+  const bytes = store.read(chunkKey(`fields/${id}`, [t, 0]))
+  return bytes
+    ? new Float64Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 8)
+    : new Float64Array(0)
+}
+
 /** The mesh of a run: its elements and its quality, "3 512 triangles, min angle 24.1°". */
-function meshed({ dimension, cells, quality }: MeshMessage): string {
-  const elements = grouped(cells.length / (dimension + 1))
-  if (dimension === 2) {
+function meshed({ meta, elements: count, quality }: MeshedMessage): string {
+  const elements = grouped(count)
+  if (meta.dimension === 2) {
     return `${elements} triangles, min angle ${number(quality.min_angle_deg).toFixed(1)}°`
   }
   const dihedral = number(quality.min_dihedral_deg).toFixed(1)
@@ -499,8 +517,8 @@ function number(value: unknown): number {
 
 /** What a copy of the site without the bundle lacks. */
 const NO_BUILD =
-  'This copy of the site has no browser build: scripts/wasm/build.sh --browser, then ' +
-  'scripts/wasm/bundle.sh into the site.'
+  'This copy of the site has no browser build: scripts/wasm/bundle.sh into the site, from the ' +
+  'package @voxstrata/wasm.'
 
 /** A message as a sentence. */
 function sentence(message: string): string {
