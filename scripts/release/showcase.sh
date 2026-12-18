@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The showcase of a release, <out dir>/voxstrata-showcase-<version>.tar (.github/workflows/
-# release.yml, job showcase): the stores of the cheap example studies, each result.zarr of
+# showcase.yml, the job showcase of ci.yml): the stores of the cheap example studies, each result.zarr of
 # <runs dir>/<name> as <name>.result.zarr.tar (as the example prereleases hold theirs), for the
 # names lobule-2d, lobule-3d and voxel-bile-1000um, and beside them:
 #
@@ -57,7 +57,7 @@ studies = {
     "lobule-3d": ("testdata/studies/lobules3d/viewer_example.study.json", None),
     "voxel-bile-1000um": (
         "testdata/studies/voxels/vessels_10_ged_trees_bile.study.json",
-        "voxel_um 1000, its first 600 s (release.yml, Run the voxel example)",
+        "voxel_um 1000, its first 600 s (showcase.yml, Run the voxel example)",
     ),
 }
 stores = []

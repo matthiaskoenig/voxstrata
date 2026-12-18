@@ -6,9 +6,10 @@ name: packages
 # against the schemas, the third-party notice of @voxstrata/wasm (scripts/licenses/notices.sh,
 # with cargo-about), both packages packed and tested (the type test, the packed wasm in Node,
 # the tests of the packing scripts on these stores), uploaded as the artifact `packages`, and the
-# release voxstrata as the artifact `voxstrata` (a tar), which the job canary of ci.yml runs.
-# Called by the job contract of ci.yml (every pull request and every push to main) and by
-# release.yml, which puts the same tarballs on the release and on npm.
+# release voxstrata as the artifact `voxstrata` (a tar), which the job canary of ci.yml and
+# showcase.yml run. Called by the job contract of ci.yml (every pull request and every push to
+# main), whose tarballs a release of a commit of main puts on the release and on npm
+# (release.yml), and by release.yml itself when that commit has no CI run with them.
 on:
   workflow_call:
 
@@ -154,14 +155,18 @@ jobs:
           name: packages
           path: target/contract/packages/*.tgz
           if-no-files-found: error
-          retention-days: 7
+          # 30 days but on pull requests: a release of a commit of main publishes them
+          # (release.yml).
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}
       - name: Pack voxstrata
         # The release voxstrata of this job for the job canary of ci.yml, which runs its
-        # voxstrata serve: in a tar, which keeps the executable bit an artifact drops.
+        # voxstrata serve, and for showcase.yml, which runs the example studies of the showcase
+        # with it: in a tar, which keeps the executable bit an artifact drops.
         run: tar -cf "$RUNNER_TEMP/voxstrata.tar" -C target/release voxstrata
       - uses: actions/upload-artifact@v6
         with:
           name: voxstrata
           path: ${{ runner.temp }}/voxstrata.tar
           if-no-files-found: error
-          retention-days: 1
+          # 30 days but on pull requests, with the packages, whose golden stores it made.
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 30 }}
