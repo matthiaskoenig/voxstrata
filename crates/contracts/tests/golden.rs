@@ -3,8 +3,9 @@
 //! `manifest.json`), the reference stores of `@voxstrata/contract` that the viewer's readers test
 //! against. Every JSON document of a store a reader takes is checked against the committed schema
 //! of its format, so a store whose writer drifted from the contract fails here, before it is
-//! packed. Without `VOXSTRATA_GOLDEN_DIR` the tests return at once (CI's `contract` job and
-//! `scripts/check.sh` set it).
+//! packed. The tests are ignored, as they need the stores: `scripts/contract/build.sh` (CI's
+//! `contract` job and the full `scripts/check.sh`) runs them with `VOXSTRATA_GOLDEN_DIR` set and
+//! `-- --ignored`; run so without the variable, they fail.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -29,11 +30,12 @@ const GEOMETRY_1: &str = include_str!("../../../schemas/geometry-1.schema.json")
 /// The root key of a store written before the rename to voxstrata.
 const OLD_KEY: &str = "slidesim"; // voxstrata-rename: keep
 
-/// The directory of the golden stores, `None` when `VOXSTRATA_GOLDEN_DIR` is unset or empty.
-fn golden_dir() -> Option<PathBuf> {
+/// The directory of the golden stores, `VOXSTRATA_GOLDEN_DIR`; it must be set and not empty.
+fn golden_dir() -> PathBuf {
     std::env::var_os(GOLDEN_DIR_ENV)
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
+        .expect(GOLDEN_DIR_ENV)
 }
 
 /// The JSON document of `path`, or why it is not one.
@@ -188,8 +190,9 @@ fn copy_dir(from: &Path, to: &Path) {
 /// of its format, and `manifest.json` names the cases in order and, as `formats`, exactly the
 /// formats of the stores, sorted.
 #[test]
+#[ignore = "needs VOXSTRATA_GOLDEN_DIR: the out dir of scripts/contract/golden.sh"]
 fn golden_stores_match_the_schemas() {
-    let Some(golden) = golden_dir() else { return };
+    let golden = golden_dir();
     let names = case_names();
     assert_eq!(
         names.len(),
@@ -244,8 +247,9 @@ fn golden_stores_match_the_schemas() {
 /// key, the build of a store of the finite elements in its group `run`) fails the check, which
 /// names the key.
 #[test]
+#[ignore = "needs VOXSTRATA_GOLDEN_DIR: the out dir of scripts/contract/golden.sh"]
 fn a_store_with_the_old_key_fails_the_check() {
-    let Some(golden) = golden_dir() else { return };
+    let golden = golden_dir();
     let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join("golden-renamed-key");
     let _ = fs::remove_dir_all(&scratch);
     for (case, group) in [("voxel-vessels", ""), ("fem-2d-lobule", "run")] {
@@ -273,7 +277,7 @@ fn a_store_with_the_old_key_fails_the_check() {
     fs::remove_dir_all(&scratch).unwrap();
 }
 
-/// The groups of the geometry store `store` hold `count` stores each, by group name.
+/// The number of child groups of `group` in `store`.
 fn count_in(store: &Path, group: &str) -> usize {
     fs::read_dir(store.join(group))
         .unwrap_or_else(|e| panic!("{}: {e}", store.join(group).display()))
@@ -285,8 +289,9 @@ fn count_in(store: &Path, group: &str) -> usize {
 /// of its root group valid against `geometry/1`. `geometry-cube-quad` has 4 graphs and 1 point
 /// set, `geometry-slide-field` 1 polygon set and 3 rasters of 288 x 288 and the slide frame.
 #[test]
+#[ignore = "needs VOXSTRATA_GOLDEN_DIR: the out dir of scripts/contract/golden.sh"]
 fn geometry_golden_matches_schema() {
-    let Some(golden) = golden_dir() else { return };
+    let golden = golden_dir();
     let cases = import_cases();
     assert!(!cases.is_empty(), "cases.json has cases of kind import");
     for case in cases {

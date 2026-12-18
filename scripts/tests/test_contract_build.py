@@ -158,7 +158,7 @@ def test_the_steps_without_the_browser_build(repo):
     assert [c.split(" | ")[0] for c in log] == [
         "cargo run --quiet --locked -p contracts --example write-schemas",
         f"golden.sh {binary(repo)} {golden}",
-        "cargo test --quiet --locked -p contracts --test golden",
+        "cargo test --quiet --locked -p contracts --test golden -- --ignored",
         f"pack-contract.sh {golden} {out / 'packages'}",
         " ".join(["uvx pytest -q -p no:cacheprovider", *PACKING_TESTS]),
     ]

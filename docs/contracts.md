@@ -2028,8 +2028,8 @@ npm install --save-exact @voxstrata/wasm                 # the live runs' runtim
 
 **Their CI.** The job `contract` of `ci.yml` (`.github/workflows/packages.yml`) builds them on
 every pull request and push to `main` as `scripts/contract/build.sh` does: `schemas/` current, the
-golden stores of the release `voxstrata`, their JSON against the schemas
-(`crates/contracts/tests/golden.rs` with `VOXSTRATA_GOLDEN_DIR`), both packages packed with the
-type test and the packed `@voxstrata/wasm` run in Node, and uploads the tarballs as the artifact
-`packages`. `release.yml` builds the same on a tag and publishes them. The full
-`scripts/check.sh` runs the same steps locally (target/contract/packages).
+golden stores of the release `voxstrata`, their JSON against the schemas (the ignored tests of
+`crates/contracts/tests/golden.rs`, run with `VOXSTRATA_GOLDEN_DIR` and `-- --ignored`), both
+packages packed with the type test and the packed `@voxstrata/wasm` run in Node, and uploads the
+tarballs as the artifact `packages`. `release.yml` builds the same on a tag and publishes them.
+The full `scripts/check.sh` runs the same steps locally (target/contract/packages).
