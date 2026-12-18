@@ -29,6 +29,14 @@ import { defineConfig } from 'vitest/config'
 // The benchmark of the 3D renderers (bench/, with vtk.js, a devDependency) is served by the dev
 // server only: the build has the inputs below and never reaches it (bench/README.md).
 //
+// The dev server's dependency optimizer scans every page it serves at its start (`entries`): the
+// pages of e2e/harness/ and bench/ and the workers are no inputs of the build, and a package it
+// found only once a page imported it would make it optimize again and reload every page open.
+// Started by the end-to-end tests (`VOXSTRATA_VIEWER_E2E`, playwright.config.ts), it sends no
+// update of a changed file: a page under test is never reloaded by an edit of the tree while the
+// tests run (Vite's full reload of a module without a boundary, which destroys the page's
+// JavaScript context in the middle of a test).
+//
 // The tests run in Node against stores served over HTTP by the test itself (scripts/serve.ts),
 // so that the source reads them as the viewer does. At most two workers: the local runs share the
 // machine with the simulations (docs/development.md). The test files share their workers
@@ -39,7 +47,10 @@ export default defineConfig({
   publicDir: 'public',
   // the pages' console stays in the browser: the end-to-end tests read it themselves, and the
   // messages the lost-device tests provoke on purpose are no news in the runner's output
-  server: { forwardConsole: false },
+  server: { forwardConsole: false, hmr: process.env.VOXSTRATA_VIEWER_E2E !== '1' },
+  optimizeDeps: {
+    entries: ['index.html', 'e2e/harness/*.html', 'bench/*.html', '{src,voxel}/**/*.worker.ts'],
+  },
   build: {
     target: 'es2022',
     sourcemap: true,

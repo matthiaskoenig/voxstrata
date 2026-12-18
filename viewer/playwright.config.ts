@@ -64,6 +64,8 @@ export default defineConfig({
     command: `node node_modules/vite/bin/vite.js --host 127.0.0.1 --port ${String(PORT)} --strictPort`,
     url: `http://127.0.0.1:${String(PORT)}/e2e/harness/render.html`,
     reuseExistingServer: false,
+    // without updates of changed files (vite.config.ts)
+    env: { VOXSTRATA_VIEWER_E2E: '1' },
     stdout: 'ignore',
     stderr: 'pipe',
   },
