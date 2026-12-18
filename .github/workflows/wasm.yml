@@ -73,7 +73,7 @@ jobs:
           prefix="target-wasm-${{ steps.deps.outputs.native-key }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'scripts/wasm/build.sh') }}-"
           {
             echo "prefix=$prefix"
-            echo "key=$prefix${{ hashFiles('Cargo.lock', 'crates/voxstrata-wasm/Cargo.lock', 'wasm/host/Cargo.lock', '.github/workflows/wasm.yml') }}"
+            echo "key=${prefix}${{ hashFiles('Cargo.lock', 'crates/voxstrata-wasm/Cargo.lock', 'wasm/host/Cargo.lock', '.github/workflows/wasm.yml') }}"
           } >> "$GITHUB_OUTPUT"
       - name: Cache the Cargo registry
         # Saved by main only, as in the job check of rust.yml.

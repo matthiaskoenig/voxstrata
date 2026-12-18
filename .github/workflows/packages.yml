@@ -90,9 +90,9 @@ jobs:
         run: |
           native="${{ steps.deps.outputs.native-key }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'scripts/wasm/build.sh') }}-"
           {
-            echo "target=target-wasm-$native${{ hashFiles('Cargo.lock', 'crates/voxstrata-wasm/Cargo.lock', 'wasm/host/Cargo.lock', '.github/workflows/wasm.yml') }}"
+            echo "target=target-wasm-${native}${{ hashFiles('Cargo.lock', 'crates/voxstrata-wasm/Cargo.lock', 'wasm/host/Cargo.lock', '.github/workflows/wasm.yml') }}"
             echo "target-prefix=target-wasm-$native"
-            echo "contract=target-contract-$native${{ hashFiles('Cargo.lock', 'crates/voxstrata-wasm/Cargo.lock', 'wasm/host/Cargo.lock', 'scripts/contract/*.sh', '.github/workflows/packages.yml') }}"
+            echo "contract=target-contract-${native}${{ hashFiles('Cargo.lock', 'crates/voxstrata-wasm/Cargo.lock', 'wasm/host/Cargo.lock', 'scripts/contract/*.sh', '.github/workflows/packages.yml') }}"
             echo "contract-prefix=target-contract-$native"
           } >> "$GITHUB_OUTPUT"
       - name: Cache the Cargo registry
