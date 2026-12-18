@@ -1,8 +1,8 @@
 # Serving results
 
-`voxstrata serve <dir>` serves the result stores under a directory over HTTP. A viewer on the same
-machine or on another one lists the stores, opens one, and draws each output time of a running
-simulation soon after the writer has finished it. The server can also start a run of a study in the
+`voxstrata serve <dir>` serves the result stores and the geometry stores under a directory over
+HTTP. A viewer on the same machine or on another one lists the stores, opens one, and draws each
+output time of a running simulation soon after the writer has finished it. The server can also start a run of a study in the
 directory and stop it. The viewer is a separate project, on its own site,
 [matthiaskoenig.github.io/voxstrata-viewer](https://matthiaskoenig.github.io/voxstrata-viewer/).
 The routes, messages and events are the contract `serve-1` ([Contracts](contracts.md#serve-1)).
@@ -20,7 +20,9 @@ answer, because the page and the server are of different origins ([CORS](#cors))
 default origin.
 
 The server lists every directory below `results/` that holds `result.zarr/zarr.json`, a `result/4`
-(finite elements) or `result/5` (voxel engine) store, and the stores that appear later. It binds to
+(finite elements) or `result/5` (voxel engine) store, every `geometry/1` store below it, a
+directory `geometry.zarr` or `<name>.geometry.zarr` as `voxstrata import` writes it, and the
+stores that appear later. It binds to
 `127.0.0.1:8787`, which only the machine itself reaches. The first line it prints is the address it
 listens on, which differs from `--bind` where the port was 0; the second is the viewer's address
 that opens the server, with the token the server made at its start ([The token](#the-token)). It
@@ -53,12 +55,13 @@ address a server of 0.2.0-rc.3 and before prints opens the same view
 
 The address of the server alone opens a list of its stores. The address of one store opens that
 store: the server's address and the store's `href` as `GET /api/stores` lists it,
-`http://127.0.0.1:8787/g/<generation>/stores/<path>/result.zarr`, under which the files that never
-change again are cached for good ([Contracts](contracts.md#serve-1)). While a run writes it, the
-viewer receives an event for each output time the writer completes and shows it. Where the address
-is that of a plain file server, the viewer polls the store's `written` instead, every 5 s. Where the
-events of a server do not come through (a proxy which refuses or buffers them), the viewer reads the
-store once before each attempt to connect again, after 1 s, 2 s, 4 s and so on up to every 30 s.
+`http://127.0.0.1:8787/g/<generation>/stores/<path>/result.zarr` (a geometry store's ends in its
+own directory, `<path>`), under which the files that never change again are cached for good
+([Contracts](contracts.md#serve-1)). While a run writes it, the viewer receives an event for each
+output time the writer completes and shows it. Where the address is that of a plain file server,
+the viewer polls the store's `written` instead, every 5 s. Where the events of a server do not
+come through (a proxy which refuses or buffers them), the viewer reads the store once before each
+attempt to connect again, after 1 s, 2 s, 4 s and so on up to every 30 s.
 A server which restarts is down for one of those reads; where two in a row fail, the viewer says
 `http://127.0.0.1:8787 cannot be reached; trying again.` until one succeeds.
 

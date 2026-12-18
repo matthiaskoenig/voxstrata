@@ -1,5 +1,8 @@
-//! `voxstrata serve <dir>`: the result stores under a directory over HTTP, for viewers apart from
-//! the simulator (the contract `serve-1`, `contracts::serve`, and `docs/contracts.md`).
+//! `voxstrata serve <dir>`: the result stores and the geometry stores under a directory over
+//! HTTP, for viewers apart from the simulator (the contract `serve-1`, `contracts::serve`, and
+//! `docs/contracts.md`). A store is known by its store directory: `<path>/result.zarr` of a
+//! result store, or a directory `geometry.zarr` or `<name>.geometry.zarr` of a `geometry/1`
+//! store, which `voxstrata import` writes ([`is_store_name`]).
 //!
 //! - `GET /api` is [`ServeMessage::Info`]: the server's version, the store formats it lists
 //!   ([`FORMATS`]) and whether runs can be started through it.
@@ -10,14 +13,15 @@
 //!   routes exist where `--max-runs` is above 0, see the module `runs`).
 //! - `GET /api/stores` is [`ServeMessage::Stores`]: the stores under the directory
 //!   ([`list_stores`]).
-//! - `GET /g/<generation>/stores/<path>/result.zarr/<key>` is a file of a store, with `Range`,
-//!   `ETag`, `Last-Modified` and `Cache-Control`: `immutable` where [`is_final`] holds, else
-//!   `no-cache`. The generation is the store's as listed (`href` of its entry), and changes when
-//!   a run makes the store again; a file under another generation is 410 Gone.
-//! - `GET /stores/<path>/result.zarr/<key>` is the same file, always `no-cache`.
+//! - `GET /g/<generation>/stores/<store>/<key>` is a file of the store of the store directory
+//!   `<store>`, with `Range`, `ETag`, `Last-Modified` and `Cache-Control`: `immutable` where
+//!   [`is_final`] holds (every file of a geometry store), else `no-cache`. The generation is the
+//!   store's as listed (`href` of its entry), and changes when a run or an import makes the store
+//!   again; a file under another generation is 410 Gone.
+//! - `GET /stores/<store>/<key>` is the same file, always `no-cache`.
 //!
 //!   Nothing outside the directory is served ([`resolve_inside`]), nor anything but the files of
-//!   the stores' `result.zarr`.
+//!   the store directories.
 //!
 //! It binds to `127.0.0.1:8787` by default. Every request needs a token: the one of the file of
 //! `--token`, or one the server makes at its start and prints in the viewer's URL; only a server
@@ -44,7 +48,7 @@ use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
 use contracts::serve::{SERVE_FORMAT, ServeInfo, ServeMessage, StoreEntry, StoreState};
-use contracts::{RESULT_VERSION, RESULT_VOXEL_CONTRACT};
+use contracts::{GEOMETRY_VERSION, RESULT_VERSION, RESULT_VOXEL_CONTRACT};
 use tower_http::compression::CompressionLayer;
 
 pub use events::{Watch, WatchHandle, watch};
@@ -54,10 +58,26 @@ pub use logger::install_logger;
 pub use stores::list_stores;
 
 /// The store formats the server lists and serves.
-pub const FORMATS: [&str; 2] = [RESULT_VERSION, RESULT_VOXEL_CONTRACT];
+pub const FORMATS: [&str; 3] = [RESULT_VERSION, RESULT_VOXEL_CONTRACT, GEOMETRY_VERSION];
 
-/// The name of a store in its directory.
+/// The name of a result store in its directory.
 pub const RESULT_STORE: &str = "result.zarr";
+
+/// The name of a geometry store a model's directory holds, beside the names
+/// `<name>.geometry.zarr` ([`is_store_name`]).
+pub const GEOMETRY_STORE: &str = "geometry.zarr";
+
+/// Whether `name` is the name of a store directory: `result.zarr`, `geometry.zarr`, or a name
+/// ending in `.geometry.zarr` with a non-empty stem (the name `voxstrata import` writes by
+/// default). The server never looks for stores inside a directory of such a name.
+pub fn is_store_name(name: &str) -> bool {
+    name == RESULT_STORE
+        || name == GEOMETRY_STORE
+        || name
+            .strip_suffix(GEOMETRY_STORE)
+            .and_then(|stem| stem.strip_suffix('.'))
+            .is_some_and(|stem| !stem.is_empty())
+}
 
 /// The server's own directory under the served one: its records, never a store.
 pub const STATE_DIR: &str = ".voxstrata-serve";
@@ -194,8 +214,9 @@ impl ServeState {
     override_usage = "voxstrata serve <DIR> [--bind <ADDR>] [--token <FILE> | --no-token] [--max-runs <N>] [--cors <ORIGIN>...]"
 )]
 pub struct ServeArgs {
-    /// The directory whose result stores are served: every directory below it that holds
-    /// result.zarr.
+    /// The directory whose stores are served: every directory below it that holds result.zarr,
+    /// and every geometry store below it, a directory geometry.zarr or one whose name ends in
+    /// .geometry.zarr.
     pub dir: PathBuf,
     /// The address to listen on.
     #[arg(long, value_name = "ADDR", default_value = DEFAULT_BIND)]
@@ -435,5 +456,33 @@ async fn stopped() {
     tokio::select! {
         () = interrupt => {}
         () = terminate => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn store_names_are_those_of_result_and_geometry_stores() {
+        for name in [
+            "result.zarr",
+            "geometry.zarr",
+            "m.geometry.zarr",
+            "a b.geometry.zarr",
+        ] {
+            assert!(is_store_name(name), "{name}");
+        }
+        for name in [
+            ".geometry.zarr",
+            "geometry.zarr.partial-1-0",
+            ".m.geometry.zarr.partial-1-0",
+            "mgeometry.zarr",
+            "result.zarr2",
+            "zarr",
+            "",
+        ] {
+            assert!(!is_store_name(name), "{name}");
+        }
     }
 }

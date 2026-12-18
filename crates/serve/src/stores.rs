@@ -1,23 +1,31 @@
 //! The stores under the served directory ([`list_stores`]): each directory that holds
-//! `result.zarr/zarr.json`, with its format, its output times written so far and its state.
+//! `result.zarr/zarr.json`, with its format, its output times written so far and its state, and
+//! each geometry store directory.
+//!
+//! A store is known here by its store directory relative to the served directory
+//! (`a/result.zarr`, `a/geometry.zarr`, `a/m.geometry.zarr`); its entry's `path` is the
+//! directory holding `result.zarr` for a result store ([`entry_path`]), the store directory
+//! itself for a geometry store.
 
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use contracts::serve::{StoreEntry, StoreState};
-use contracts::{RESULT_VERSION, RESULT_VOXEL_CONTRACT};
+use contracts::{GEOMETRY_VERSION, RESULT_VERSION, RESULT_VOXEL_CONTRACT};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::{RESULT_STORE, STATE_DIR, resolve_inside};
+use crate::{RESULT_STORE, STATE_DIR, is_store_name, resolve_inside};
 
 /// The stores under `dir`, at any depth, sorted by their path: each directory that holds
-/// `result.zarr/zarr.json` of `result/4` or `result/5`. The server's own directory
-/// `.voxstrata-serve` is skipped, so is every symbolic link to a directory (the walk never loops),
-/// and a store's `result.zarr` is not searched further. Every file read is resolved inside `dir`
-/// first ([`resolve_inside`]): a store whose `result.zarr` or metadata is a link out of `dir` is
-/// not listed, and nothing outside `dir` is read.
+/// `result.zarr/zarr.json` of `result/4` or `result/5`, and each directory named `geometry.zarr`
+/// or `<name>.geometry.zarr` whose `zarr.json` has `attributes.voxstrata.format` `geometry/1`.
+/// The server's own directory `.voxstrata-serve` is skipped, so is every symbolic link to a
+/// directory (the walk never loops), and no directory of a store's name ([`is_store_name`]) is
+/// searched further: a store inside a store is not listed. Every file read is resolved inside
+/// `dir` first ([`resolve_inside`]): a store whose directory or metadata is a link out of `dir`
+/// is not listed, and nothing outside `dir` is read.
 ///
 /// `format` is the root attributes' `version` (result/4) or `voxstrata.contract` (result/5),
 /// `times` the number of their output times and `written` the output times written so far: the
@@ -32,6 +40,12 @@ use crate::{RESULT_STORE, STATE_DIR, resolve_inside};
 /// first 12 hex digits of the SHA-256 of its format, the start time of its run and the inode of
 /// its `result.zarr` as they are now, and `href` the URL of its files under it. A store whose
 /// root attributes cannot be read or are of another format is left out.
+///
+/// A geometry store is written once and never changed in place (a new import is a new
+/// directory): its `format` is `geometry/1`, `written` and `times` 0, `state` `done`, and its
+/// `generation` the first 12 hex digits of the SHA-256 of its format, its root `zarr.json` (the
+/// SHA-256 of its bytes and its modification time in ns since the epoch, a space between) and
+/// the inode of the store directory, each followed by a newline but the last.
 pub fn list_stores(dir: &Path) -> Vec<StoreEntry> {
     let mut stores = Vec::new();
     walk(dir, "", &mut stores);
@@ -46,40 +60,38 @@ fn walk(dir: &Path, rel: &str, stores: &mut Vec<StoreEntry>) {
         return;
     };
     for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if !kind.is_dir() {
-            continue;
-        }
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        if name == RESULT_STORE || (rel.is_empty() && name == STATE_DIR) {
+        if rel.is_empty() && (name == STATE_DIR || name == RESULT_STORE) {
             continue;
         }
         let path = if rel.is_empty() {
-            name
+            name.clone()
         } else {
             format!("{rel}/{name}")
         };
-        if inside_file(dir, &format!("{path}/{RESULT_STORE}/zarr.json")).is_some()
-            && let Some(store) = store_entry(dir, &path)
-        {
-            stores.push(store);
+        // A store's directory, a link too where it stays inside `dir`: read, never searched.
+        if is_store_name(&name) {
+            if let Some(store) = store_entry(dir, &path) {
+                stores.push(store);
+            }
+            continue;
         }
-        walk(dir, &path, stores);
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            walk(dir, &path, stores);
+        }
     }
 }
 
 /// What the root of a store says, read once: its format, its output times, its root attributes
 /// and its generation.
 pub(crate) struct Root {
-    /// The format, [`RESULT_VERSION`] or [`RESULT_VOXEL_CONTRACT`].
+    /// The format, [`RESULT_VERSION`], [`RESULT_VOXEL_CONTRACT`] or [`GEOMETRY_VERSION`].
     pub(crate) format: &'static str,
-    /// The output times, as the root attributes hold them.
+    /// The output times, as the root attributes hold them; none of a geometry store.
     times: Vec<Value>,
-    /// The root attributes (result/4), or those under `voxstrata` (result/5).
+    /// The root attributes (result/4), or those under `voxstrata` (result/5, geometry/1).
     attributes: Value,
     /// Whether the store's record says its run ended: `finished` in the group `run` (result/4),
     /// `provenance.run.ended_utc` (result/5).
@@ -89,15 +101,22 @@ pub(crate) struct Root {
     /// the last. The start time is the attribute `started` of the group `run` (result/4) or
     /// `provenance.run.started_utc` (result/5), empty where the store holds none. A run into the
     /// same directory makes the store again, with another start time and most often another
-    /// inode, so its generation changes and the URLs of the earlier store's files with it.
+    /// inode, so its generation changes and the URLs of the earlier store's files with it. A
+    /// geometry store has no run: in place of the start time it has its root `zarr.json` (see
+    /// [`list_stores`]), since a directory removed and made again at once most often takes the
+    /// inode of the old one.
     pub(crate) generation: String,
 }
 
 impl Root {
-    /// The root of the store in the directory `<dir>/<path>`; `None` where its root attributes
-    /// cannot be read or are of no format of [`crate::FORMATS`].
-    pub(crate) fn read(dir: &Path, path: &str) -> Option<Root> {
-        let store = format!("{path}/{RESULT_STORE}");
+    /// The root of the store in the store directory `<dir>/<store>`: a result store where its
+    /// name is `result.zarr`, else a geometry store; `None` where its root attributes cannot be
+    /// read or are of no format of [`crate::FORMATS`] (a result store's) or not `geometry/1` (a
+    /// geometry store's).
+    pub(crate) fn read(dir: &Path, store: &str) -> Option<Root> {
+        if store.rsplit('/').next() != Some(RESULT_STORE) {
+            return Root::read_geometry(dir, store);
+        }
         let root = read_json(&inside_file(dir, &format!("{store}/zarr.json"))?)?;
         let attributes = root.get("attributes")?;
         let text = |value: Option<&Value>| value.and_then(Value::as_str).map(str::to_owned);
@@ -124,16 +143,38 @@ impl Root {
                 )
             };
         let times = attributes.get("times")?.as_array()?.clone();
-        let inode = std::fs::metadata(resolve_inside(dir, &store)?).ok()?.ino();
+        let inode = std::fs::metadata(resolve_inside(dir, store)?).ok()?.ino();
         let started = started.unwrap_or_default();
-        let digest = Sha256::digest(format!("{format}\n{started}\n{inode}").as_bytes());
-        let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
         Some(Root {
             format,
             times,
             attributes,
             ended,
-            generation: hex[..12].to_owned(),
+            generation: generation(format, &started, inode),
+        })
+    }
+
+    /// The root of the geometry store in the store directory `<dir>/<store>`; `None` where its
+    /// `zarr.json` cannot be read or its `attributes.voxstrata.format` is not `geometry/1`.
+    fn read_geometry(dir: &Path, store: &str) -> Option<Root> {
+        let file = inside_file(dir, &format!("{store}/zarr.json"))?;
+        let (root, bytes) = read_json_bytes(&file)?;
+        let meta = root.pointer("/attributes/voxstrata")?;
+        if meta.get("format")?.as_str()? != GEOMETRY_VERSION {
+            return None;
+        }
+        let modified = std::fs::metadata(&file).ok()?.modified().ok()?;
+        let nanos = modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let inode = std::fs::metadata(resolve_inside(dir, store)?).ok()?.ino();
+        let made = format!("{} {nanos}", hex(&Sha256::digest(&bytes)));
+        Some(Root {
+            format: GEOMETRY_VERSION,
+            times: Vec::new(),
+            attributes: meta.clone(),
+            ended: false,
+            generation: generation(GEOMETRY_VERSION, &made, inode),
         })
     }
 
@@ -143,38 +184,72 @@ impl Root {
         self.format == RESULT_VOXEL_CONTRACT && self.attributes.get("written").is_none()
     }
 
-    /// The output times written so far of the store in `<dir>/<path>` of this root, and whether
-    /// the number is the root's attribute `written` (rather than derived, for a result/5 store
-    /// written before its writer kept it, [`voxel_written`]); `None` where a result/4 root holds
-    /// no `written`. Never more than the output times of the run.
-    pub(crate) fn written(&self, dir: &Path, path: &str) -> Option<(u64, bool)> {
-        let (written, recorded) = self.unclamped_written(dir, path)?;
+    /// The output times written so far of the store in the store directory `<dir>/<store>` of
+    /// this root, and whether the number is the root's attribute `written` (rather than derived,
+    /// for a result/5 store written before its writer kept it, [`voxel_written`]); `None` where a
+    /// result/4 root holds no `written`. Never more than the output times of the run: 0 for a
+    /// geometry store, which has none.
+    pub(crate) fn written(&self, dir: &Path, store: &str) -> Option<(u64, bool)> {
+        let (written, recorded) = self.unclamped_written(dir, store)?;
         // The directory is not the server's own: never more output times than the run has.
         Some((written.min(self.times.len() as u64), recorded))
     }
 
     /// [`Root::written`] as the files hold it.
-    fn unclamped_written(&self, dir: &Path, path: &str) -> Option<(u64, bool)> {
+    fn unclamped_written(&self, dir: &Path, store: &str) -> Option<(u64, bool)> {
+        if self.format == GEOMETRY_VERSION {
+            return Some((0, true));
+        }
         if let Some(written) = self.attributes.get("written").and_then(Value::as_u64) {
             return Some((written, true));
         }
         if self.format == RESULT_VERSION {
             return None;
         }
-        let store = format!("{path}/{RESULT_STORE}");
         Some((
-            voxel_written(dir, &store, &self.attributes, &self.times),
+            voxel_written(dir, store, &self.attributes, &self.times),
             false,
         ))
     }
 }
 
-/// The entry of the store in the directory `<dir>/<path>`, `state` from the store alone (see
-/// [`list_stores`]); `None` where its root attributes cannot be read or are of no format of
+/// The generation of a store of `format` made at `made` (the start time of its run, or what
+/// stands for it) with the inode `inode`: the first 12 hex digits of the SHA-256 of the three,
+/// each followed by a newline but the last.
+fn generation(format: &str, made: &str, inode: u64) -> String {
+    let digest = Sha256::digest(format!("{format}\n{made}\n{inode}").as_bytes());
+    hex(&digest)[..12].to_owned()
+}
+
+/// `bytes` as lowercase hex digits.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The path of the entry of the store directory `store`: the directory holding it for a
+/// `result.zarr`, `store` itself for a geometry store.
+pub(crate) fn entry_path(store: &str) -> &str {
+    store
+        .strip_suffix(RESULT_STORE)
+        .and_then(|path| path.strip_suffix('/'))
+        .unwrap_or(store)
+}
+
+/// The store directory of `entry`, as [`entry_path`] gives the entry's path of it.
+pub(crate) fn store_directory(entry: &StoreEntry) -> String {
+    if entry.format == GEOMETRY_VERSION {
+        entry.path.clone()
+    } else {
+        format!("{}/{RESULT_STORE}", entry.path)
+    }
+}
+
+/// The entry of the store in the store directory `<dir>/<store>`, `state` from the store alone
+/// (see [`list_stores`]); `None` where its root attributes cannot be read or are of no format of
 /// [`crate::FORMATS`].
-pub(crate) fn store_entry(dir: &Path, path: &str) -> Option<StoreEntry> {
-    let root = Root::read(dir, path)?;
-    let (written, _) = root.written(dir, path)?;
+pub(crate) fn store_entry(dir: &Path, store: &str) -> Option<StoreEntry> {
+    let root = Root::read(dir, store)?;
+    let (written, _) = root.written(dir, store)?;
     let written = u32::try_from(written).ok()?;
     let times = u32::try_from(root.times.len()).ok()?;
     let state = if written == times {
@@ -185,22 +260,22 @@ pub(crate) fn store_entry(dir: &Path, path: &str) -> Option<StoreEntry> {
         StoreState::Running
     };
     Some(StoreEntry {
-        path: path.to_owned(),
+        path: entry_path(store).to_owned(),
         format: root.format.to_owned(),
         written,
         times,
         state,
-        href: href(&root.generation, path),
+        href: href(&root.generation, store),
         generation: root.generation,
     })
 }
 
-/// The URL of the files of the store `path` of the generation `generation`, relative to the
-/// server's root: `g/<generation>/stores/<path>/result.zarr`, each component of `path`
+/// The URL of the files of the store directory `store` of the generation `generation`, relative
+/// to the server's root: `g/<generation>/stores/<store>`, each component of `store`
 /// percent-encoded where it holds more than letters, digits and `-._~`.
-fn href(generation: &str, path: &str) -> String {
-    let encoded: Vec<String> = path.split('/').map(percent_encode).collect();
-    format!("g/{generation}/stores/{}/{RESULT_STORE}", encoded.join("/"))
+fn href(generation: &str, store: &str) -> String {
+    let encoded: Vec<String> = store.split('/').map(percent_encode).collect();
+    format!("g/{generation}/stores/{}", encoded.join("/"))
 }
 
 /// `part` with each byte but the unreserved ones of a URL (letters, digits, `-._~`) as `%XX`.
@@ -357,10 +432,15 @@ fn inside_file(dir: &Path, rel: &str) -> Option<PathBuf> {
 /// parse is read again a few times: the writer of result/5 rewrote the metadata in place before
 /// it replaced it by a rename, and a read of a store written then can meet it half written.
 fn read_json(path: &Path) -> Option<Value> {
+    read_json_bytes(path).map(|(value, _)| value)
+}
+
+/// [`read_json`], with the bytes the JSON was read from.
+fn read_json_bytes(path: &Path) -> Option<(Value, Vec<u8>)> {
     for attempt in 0..3 {
         let bytes = std::fs::read(path).ok()?;
         if let Ok(value) = serde_json::from_slice(&bytes) {
-            return Some(value);
+            return Some((value, bytes));
         }
         if attempt < 2 {
             std::thread::sleep(Duration::from_millis(5));
@@ -398,10 +478,119 @@ mod tests {
             (stores[0].written, stores[0].times, stores[0].state),
             (3, 3, StoreState::Done)
         );
-        let root = Root::read(dir.path(), "a").expect("the root");
-        assert_eq!(root.written(dir.path(), "a"), Some((3, true)));
+        let root = Root::read(dir.path(), "a/result.zarr").expect("the root");
+        assert_eq!(root.written(dir.path(), "a/result.zarr"), Some((3, true)));
         let honest = store_claiming(2);
-        let root = Root::read(honest.path(), "a").expect("the root");
-        assert_eq!(root.written(honest.path(), "a"), Some((2, true)));
+        let root = Root::read(honest.path(), "a/result.zarr").expect("the root");
+        assert_eq!(
+            root.written(honest.path(), "a/result.zarr"),
+            Some((2, true))
+        );
+    }
+
+    /// Writes `json` to `<dir>/<rel>`, its directories made.
+    fn write(dir: &Path, rel: &str, json: &Value) {
+        let path = dir.join(rel);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("the directories");
+        std::fs::write(path, json.to_string()).expect("the file");
+    }
+
+    /// A store of the format `format` in the store directory `<dir>/<rel>`: its root and a chunk.
+    fn geometry_of(dir: &Path, rel: &str, format: &str) {
+        let root = serde_json::json!({
+            "zarr_format": 3,
+            "node_type": "group",
+            "attributes": {"voxstrata": {"format": format}},
+        });
+        write(dir, &format!("{rel}/zarr.json"), &root);
+        let chunk = dir.join(rel).join("graphs/trees.A/edges/radius_um/c/0");
+        std::fs::create_dir_all(chunk.parent().expect("a parent")).expect("the directories");
+        std::fs::write(chunk, b"radii").expect("the chunk");
+    }
+
+    /// A result/4 store of one output time, all written, in `<dir>/<rel>/result.zarr`.
+    fn result_in(dir: &Path, rel: &str) {
+        let root = serde_json::json!({
+            "zarr_format": 3,
+            "node_type": "group",
+            "attributes": {"version": "result/4", "times": [0.0], "written": 1},
+        });
+        write(dir, &format!("{rel}/result.zarr/zarr.json"), &root);
+    }
+
+    #[test]
+    fn a_geometry_store_is_listed_by_its_store_directory() {
+        let dir = tempfile::tempdir().expect("a directory");
+        geometry_of(dir.path(), "cube/geometry.zarr", "geometry/1");
+        geometry_of(dir.path(), "m.geometry.zarr", "geometry/1");
+        result_in(dir.path(), "run");
+        let stores = list_stores(dir.path());
+        let paths: Vec<&str> = stores.iter().map(|s| s.path.as_str()).collect();
+        assert_eq!(paths, ["cube/geometry.zarr", "m.geometry.zarr", "run"]);
+        for store in &stores[..2] {
+            assert_eq!(
+                (
+                    store.format.as_str(),
+                    store.written,
+                    store.times,
+                    store.state
+                ),
+                ("geometry/1", 0, 0, StoreState::Done),
+                "{}",
+                store.path
+            );
+            assert_eq!(store.generation.len(), 12);
+            assert!(store.generation.bytes().all(|b| b.is_ascii_hexdigit()));
+            assert_eq!(
+                store.href,
+                format!("g/{}/stores/{}", store.generation, store.path)
+            );
+        }
+        assert_eq!(
+            stores[2].href,
+            format!("g/{}/stores/run/result.zarr", stores[2].generation)
+        );
+    }
+
+    #[test]
+    fn a_directory_named_like_a_geometry_store_of_another_format_is_not_listed() {
+        let dir = tempfile::tempdir().expect("a directory");
+        geometry_of(dir.path(), "x/geometry.zarr", "geometry/9");
+        std::fs::create_dir_all(dir.path().join("y/geometry.zarr")).expect("y");
+        std::fs::write(dir.path().join("z.geometry.zarr"), b"a file").expect("z");
+        geometry_of(dir.path(), ".geometry.zarr", "geometry/1");
+        assert_eq!(list_stores(dir.path()), []);
+    }
+
+    #[test]
+    fn a_store_inside_a_store_is_not_listed() {
+        let dir = tempfile::tempdir().expect("a directory");
+        geometry_of(dir.path(), "g/geometry.zarr", "geometry/1");
+        result_in(dir.path(), "g/geometry.zarr/inner");
+        result_in(dir.path(), "r");
+        geometry_of(
+            dir.path(),
+            "r/result.zarr/inner.geometry.zarr",
+            "geometry/1",
+        );
+        let paths: Vec<String> = (list_stores(dir.path()).into_iter())
+            .map(|s| s.path)
+            .collect();
+        assert_eq!(paths, ["g/geometry.zarr", "r"]);
+    }
+
+    #[test]
+    fn the_generation_of_a_geometry_store_changes_when_it_is_made_again() {
+        let dir = tempfile::tempdir().expect("a directory");
+        geometry_of(dir.path(), "cube/geometry.zarr", "geometry/1");
+        let before = list_stores(dir.path())[0].generation.clone();
+        // Made again later, as a second import is: the same bytes, and most often the inode of
+        // the directory removed (the clock of the file times ticks every few ms).
+        std::fs::remove_dir_all(dir.path().join("cube/geometry.zarr")).expect("removed");
+        std::thread::sleep(Duration::from_millis(20));
+        geometry_of(dir.path(), "cube/geometry.zarr", "geometry/1");
+        let after = list_stores(dir.path())[0].generation.clone();
+        assert_eq!((before.len(), after.len()), (12, 12));
+        assert_ne!(before, after);
     }
 }

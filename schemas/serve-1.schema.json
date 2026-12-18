@@ -131,7 +131,7 @@
           "type": "string"
         },
         "formats": {
-          "description": "The formats of the stores it lists, as `result/5`.",
+          "description": "The formats of the stores it lists and serves: `result/4`, `result/5` and `geometry/1`.",
           "items": {
             "type": "string"
           },
@@ -165,19 +165,19 @@
       "description": "A store found below the served directory.",
       "properties": {
         "format": {
-          "description": "The format of the store, as `result/5`.",
+          "description": "The format of the store, as `result/5` or `geometry/1`.",
           "type": "string"
         },
         "generation": {
-          "description": "The generation of the store: 12 hex digits that change when the store is made again at\nits path (the first 12 of the SHA-256 of its format, the start time of its run and the\ninode of its `result.zarr`, each on a line).",
+          "description": "The generation of the store: 12 hex digits that change when the store is made again at\nits path (the first 12 of the SHA-256 of its format, the start time of its run and the\ninode of its `result.zarr`, each on a line; of a `geometry/1` store, its format, its root\n`zarr.json` and the inode of the store directory).",
           "type": "string"
         },
         "href": {
-          "description": "Where its files are, relative to the server's root:\n`g/<generation>/stores/<path>/result.zarr`. Under it the server answers a file of an\nearlier generation with 410 Gone, so it may mark the files that never change again\n`immutable`.",
+          "description": "Where its files are, relative to the server's root: `g/<generation>/stores/<store>`, the\nstore directory `<path>/result.zarr` of a result store, `<path>` of a `geometry/1` store,\neach component percent-encoded where it needs to be. Under it the server answers a file\nof an earlier generation with 410 Gone, so it may mark the files that never change again\n`immutable`.",
           "type": "string"
         },
         "path": {
-          "description": "The directory holding `result.zarr`, relative to the served directory and `/`-separated.",
+          "description": "Where the store is, relative to the served directory and `/`-separated: the directory\nholding `result.zarr` of a result store; the store directory itself, `geometry.zarr` or\n`<name>.geometry.zarr`, of a `geometry/1` store.",
           "type": "string"
         },
         "state": {
@@ -185,13 +185,13 @@
           "description": "How far the writing is."
         },
         "times": {
-          "description": "The number of output times of the run.",
+          "description": "The number of output times of the run; 0 of a `geometry/1` store.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "written": {
-          "description": "The number of output times written so far.",
+          "description": "The number of output times written so far; 0 of a `geometry/1` store.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"

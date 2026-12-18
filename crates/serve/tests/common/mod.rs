@@ -108,6 +108,34 @@ pub fn voxel_store(dir: &Path, rel: &str, written: u32, times: u32) -> PathBuf {
     store
 }
 
+/// The bytes of the chunk a store of [`geometry_store`] holds.
+pub const GEOMETRY_CHUNK: &[u8] = b"radii";
+
+/// The key of the chunk a store of [`geometry_store`] holds.
+pub const GEOMETRY_KEY: &str = "graphs/trees.A/edges/radius_um/c/0";
+
+/// A geometry/1 store in the store directory `<dir>/<rel>` (as `cube/geometry.zarr`): the root
+/// `zarr.json` of a group with `attributes.voxstrata` of the format, and one chunk
+/// ([`GEOMETRY_KEY`]).
+pub fn geometry_store(dir: &Path, rel: &str) -> PathBuf {
+    let store = dir.join(rel);
+    let root = json!({
+        "zarr_format": 3,
+        "node_type": "group",
+        "attributes": {"voxstrata": {
+            "format": "geometry/1",
+            "dimension": 3,
+            "frame": {"length": "um"},
+            "bounds_um": [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]],
+            "sources": [],
+            "provenance": {"voxstrata": "0.0.0", "commit": ""},
+        }},
+    });
+    write(&store.join("zarr.json"), root.to_string().as_bytes());
+    write(&store.join(GEOMETRY_KEY), GEOMETRY_CHUNK);
+    store
+}
+
 /// The configuration of a server of `dir` on its default address.
 pub fn config(dir: &Path) -> ServeConfig {
     ServeConfig {

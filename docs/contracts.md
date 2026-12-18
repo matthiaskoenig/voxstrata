@@ -1895,18 +1895,22 @@ and whose cells had one field a phase.
 
 ## serve-1
 
-`voxstrata serve <dir>` serves the result stores under a directory over HTTP: every directory
-below `<dir>` that holds `result.zarr/zarr.json`, but `<dir>/.voxstrata-serve`, the server's own
-records. Its JSON bodies are `contracts::serve::ServeMessage` (`schemas/serve-1.schema.json`).
+`voxstrata serve <dir>` serves the stores under a directory over HTTP: every directory below
+`<dir>` that holds `result.zarr/zarr.json` (a result store), and every directory below `<dir>`
+named `geometry.zarr` or `<name>.geometry.zarr` (the name `voxstrata import` writes by default)
+whose `zarr.json` has `attributes.voxstrata.format` `geometry/1` (a geometry store), but
+`<dir>/.voxstrata-serve`, the server's own records. A store's directory (`<path>/result.zarr`, or
+the geometry store's) is not searched for stores: a store inside a store is not listed. Its JSON
+bodies are `contracts::serve::ServeMessage` (`schemas/serve-1.schema.json`).
 
 | Route | Answer |
 | --- | --- |
-| `GET /api` | `{"type": "info", "format": "serve-1", "voxstrata", "formats", "runs", "max_runs"}`: the version, the store formats it lists (`result/4`, `result/5`) and whether runs can be started through it |
-| `GET /api/stores` | `{"type": "stores", "stores": [...]}`: per store its `path` (the directory holding `result.zarr`, relative to `<dir>`), `format`, `written`, `times` (the number of output times), `state`, `generation` and `href` |
-| `GET /g/<generation>/stores/<path>/result.zarr/<key>` | the file, with `Range` (206 with `Content-Range`, 416 past its end), `ETag`, `Last-Modified` and `Cache-Control`; 410 Gone with `{"type": "error", "message"}` naming the store where `<generation>` is not its current one, 404 where there is no store at `<path>` |
-| `GET /stores/<path>/result.zarr/<key>` | the same file, always `Cache-Control: no-cache` |
+| `GET /api` | `{"type": "info", "format": "serve-1", "voxstrata", "formats", "runs", "max_runs"}`: the version, the store formats it lists (`result/4`, `result/5`, `geometry/1`) and whether runs can be started through it |
+| `GET /api/stores` | `{"type": "stores", "stores": [...]}`: per store its `path` (the directory holding `result.zarr` of a result store, the store directory itself of a geometry store, relative to `<dir>`), `format`, `written`, `times` (the number of output times), `state`, `generation` and `href`; a geometry store's entry has `format` `geometry/1`, `written` and `times` 0 and `state` `done` |
+| `GET /g/<generation>/stores/<store>/<key>` | the file of the store directory `<store>` (`<path>/result.zarr`, or a geometry store's `<path>`), with `Range` (206 with `Content-Range`, 416 past its end), `ETag`, `Last-Modified` and `Cache-Control`; 410 Gone with `{"type": "error", "message"}` naming the store where `<generation>` is not its current one, 404 where there is no store at `<store>` |
+| `GET /stores/<store>/<key>` | the same file, always `Cache-Control: no-cache` |
 | `GET /api/events` | Server-Sent Events (`text/event-stream`, `data: <JSON>` per event, keep-alive comments between): a `store` event (a `StoreEntry`) per store and a `run` event (a `RunRecord`) per run at the connection, then one per change: a store gains an output time, appears, changes its generation or disappears (a last event with `state` `failed`, `written` as last seen), a run changes its state. A connection which falls behind is ended, and a viewer connects again and reads the current events. Writes coalesce: the watcher waits for 50 ms without a change (250 ms at most), so several output times written close together can arrive as one `store` event, `written` never falls within a generation and never exceeds `times` |
-| `POST /api/runs` | starts `voxstrata run <study> --out <out>`; body `{"type": "run_request", "study", "out"}` (`RunRequest`, both relative to `<dir>`, the output not existing yet) and optionally `"engine"` (`"fem"` or `"voxel"`, `--engine`), `"voxel_um"` (a number above 0, `--voxel-um`, with the engine `voxel` only) and `"threads"` (an integer from 1, `--threads`), passed after `--out` and formatted from the typed values; 201 with `{"type": "run", ...}` (`RunRecord`); 400 for a path outside `<dir>`, an output in a `result.zarr` or below a directory holding one, a bad body (a key the request does not name too) or options that are refused, 409 where `max_runs` runs are going, 415 for a body not sent as `Content-Type: application/json` |
+| `POST /api/runs` | starts `voxstrata run <study> --out <out>`; body `{"type": "run_request", "study", "out"}` (`RunRequest`, both relative to `<dir>`, the output not existing yet) and optionally `"engine"` (`"fem"` or `"voxel"`, `--engine`), `"voxel_um"` (a number above 0, `--voxel-um`, with the engine `voxel` only) and `"threads"` (an integer from 1, `--threads`), passed after `--out` and formatted from the typed values; 201 with `{"type": "run", ...}` (`RunRecord`); 400 for a path outside `<dir>`, an output in a store directory (`result.zarr`, a geometry store's) or below a directory holding a `result.zarr`, a bad body (a key the request does not name too) or options that are refused, 409 where `max_runs` runs are going, 415 for a body not sent as `Content-Type: application/json` |
 | `GET /api/runs`, `GET /api/runs/<id>` | `{"type": "runs", "runs": [...]}`, one `{"type": "run", ...}`; 404 for an unknown id |
 | `DELETE /api/runs/<id>` | stops the run (SIGTERM to its process group, SIGKILL after a grace time); 202 with its record, 409 where it is not going |
 
@@ -1963,21 +1967,30 @@ A store's `generation` is the first 12 hex digits of the SHA-256 of
 `<format>\n<start time of the run>\n<inode of result.zarr>`, the start time the attribute
 `started` of the group `run` (`result/4`) or `provenance.run.started_utc` (`result/5`), empty where
 the store holds none. A run into the same output directory replaces the earlier store whole, at the
-same keys, with another start time and most often another inode: its generation changes. `href` is
-`g/<generation>/stores/<path>/result.zarr`, relative to the server's root, each component of
-`<path>` percent-encoded where it needs to be. A viewer takes the files of a store under its
+same keys, with another start time and most often another inode: its generation changes. A
+geometry store has no run: in place of the start time its generation takes its root `zarr.json`,
+the SHA-256 of its bytes (lowercase hex) and its modification time (ns since the Unix epoch) with
+a space between, and in place of the inode of `result.zarr` that of the store directory. An
+import into a store directory removed before, whose inode the new one most often takes, writes
+the root again later, and the root of other sources differs too: its generation changes. `href` is
+`g/<generation>/stores/<store>`, relative to the server's root, `<store>` the store directory
+(`<path>/result.zarr` of a result store, `<path>` of a geometry store), each component
+percent-encoded where it needs to be. A viewer takes the files of a store under its
 `href`; once a file there answers 410, it lists the stores again for the new `href` and drops what
 it holds of the old one.
 
 Under `href` a file is served `Cache-Control: public, max-age=31536000, immutable` where it is
-final: a chunk or shard of an output time below `written` that the writer never rewrites. Every
-other file, and every file under `/stores/`, is served `no-cache`, revalidated on each use with its
-`ETag` (a 304 when it is unchanged). The final keys, `t` the index of the output time:
+final: a chunk or shard of an output time below `written` that the writer never rewrites, and
+every file of a geometry store, which the importer writes whole before it renames it into
+place. Every other file, and every file under `/stores/`, is served `no-cache`, revalidated on
+each use with its `ETag` (a 304 when it is unchanged). The final keys, `t` the index of the
+output time:
 
 | Format | Final where `t < written` | Never final |
 | --- | --- | --- |
 | `result/4` | `fields/<id>/c/<t>/0`, `cells/<value>/c/<t>/0`, `raster/<field>/<level>/c/<t>/<row>/<col>` | every `zarr.json`; `extents/*` and `totals/*` (one chunk of all times, replaced at each output time); `run/`; the arrays without a time index |
 | `result/5` | `fields/<name>/<level>/c/<t>/<z>/<y>/<x>`; with `written` in the root also `vessels/<field>/c/<t>/<piece>` | every `zarr.json` (the root and each level's, replaced at each output time); `vessels/<field>` where `written` is derived (the lumen is written after the levels' ranges); the vessel pieces; `totals/*`; the images and arrays without a time index; `inputs/*` |
+| `geometry/1` | every key | none |
 
 `voxstrata run` writes the chunks of an output time before it raises `written` (result/4); the
 level's shards before its `range` and every job of an output time before it raises `written`

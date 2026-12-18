@@ -39,20 +39,29 @@
 //!   `radius`, `tree`, `flow`), `totals/*`, the images without a time index (`properties/*`,
 //!   `tags/*`, `domain/*`) and `inputs/*`.
 //!
+//! - geometry/1 (`crates/geometry/src/store.rs`): the importer writes the whole store into a
+//!   temporary directory and renames it into place, and nothing writes into it after. So every
+//!   key of a geometry store is final, its `zarr.json` too.
+//!
 //! A run into the same output directory removes the earlier store whole and writes a new one at
-//! the same keys: "final" holds for one store, not for one directory over several runs. So the
-//! server serves a final key `immutable` only under the store's generation
-//! (`/g/<generation>/stores/...`), which changes with the store.
+//! the same keys, and so does an import into a store directory removed before: "final" holds for
+//! one store, not for one directory over several runs or imports. So the server serves a final
+//! key `immutable` only under the store's generation (`/g/<generation>/stores/...`), which
+//! changes with the store.
 
-use contracts::{RESULT_VERSION, RESULT_VOXEL_CONTRACT, VESSEL_ARRAYS};
+use contracts::{GEOMETRY_VERSION, RESULT_VERSION, RESULT_VOXEL_CONTRACT, VESSEL_ARRAYS};
 
-/// Whether the file `key` of a store of the format `format` (`result/4` or `result/5`), a path
-/// relative to its `result.zarr`, is final once the store has `written` output times: a chunk or
-/// shard of an output time below `written` that the writer never rewrites (the module's doc
-/// names them). `recorded` says whether `written` is the root's attribute (result/4, and result/5
+/// Whether the file `key` of a store of the format `format` (`result/4`, `result/5` or
+/// `geometry/1`), a path relative to its store directory, is final once the store has `written`
+/// output times: a chunk or shard of an output time below `written` that the writer never
+/// rewrites (the module's doc names them), and every key but `""` of a geometry store, whatever
+/// `written`. `recorded` says whether `written` is the root's attribute (result/4, and result/5
 /// since its writer keeps it), rather than derived from the levels' ranges: only then are the
 /// lumen concentrations of result/5 final. False for every other key and for any other format.
 pub fn is_final(format: &str, key: &str, written: u32, recorded: bool) -> bool {
+    if format == GEOMETRY_VERSION {
+        return !key.is_empty();
+    }
     time_index(format, key, recorded).is_some_and(|t| t < u64::from(written))
 }
 
@@ -150,5 +159,15 @@ mod tests {
         }
         assert!(!is_final("other/1", "fields/c/c/0/0", 5, true));
         assert!(!is_final(r5, "fields/c/c/0/0", 5, true));
+    }
+
+    #[test]
+    fn every_key_of_a_geometry_store_is_final() {
+        let g = GEOMETRY_VERSION;
+        for key in ["zarr.json", "graphs/trees.A/edges/radius_um/c/0", "x"] {
+            assert!(is_final(g, key, 0, true), "{key}");
+            assert!(is_final(g, key, 0, false), "{key}");
+        }
+        assert!(!is_final(g, "", 0, true));
     }
 }

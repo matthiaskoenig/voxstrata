@@ -44,7 +44,7 @@ pub struct ServeInfo {
     pub format: String,
     /// The version of voxstrata serving.
     pub voxstrata: String,
-    /// The formats of the stores it lists, as `result/5`.
+    /// The formats of the stores it lists and serves: `result/4`, `result/5` and `geometry/1`.
     pub formats: Vec<String>,
     /// Whether runs can be started through it.
     pub runs: bool,
@@ -55,23 +55,27 @@ pub struct ServeInfo {
 /// A store found below the served directory.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StoreEntry {
-    /// The directory holding `result.zarr`, relative to the served directory and `/`-separated.
+    /// Where the store is, relative to the served directory and `/`-separated: the directory
+    /// holding `result.zarr` of a result store; the store directory itself, `geometry.zarr` or
+    /// `<name>.geometry.zarr`, of a `geometry/1` store.
     pub path: String,
-    /// The format of the store, as `result/5`.
+    /// The format of the store, as `result/5` or `geometry/1`.
     pub format: String,
-    /// The number of output times written so far.
+    /// The number of output times written so far; 0 of a `geometry/1` store.
     pub written: u32,
-    /// The number of output times of the run.
+    /// The number of output times of the run; 0 of a `geometry/1` store.
     pub times: u32,
     /// How far the writing is.
     pub state: StoreState,
     /// The generation of the store: 12 hex digits that change when the store is made again at
     /// its path (the first 12 of the SHA-256 of its format, the start time of its run and the
-    /// inode of its `result.zarr`, each on a line).
+    /// inode of its `result.zarr`, each on a line; of a `geometry/1` store, its format, its root
+    /// `zarr.json` and the inode of the store directory).
     pub generation: String,
-    /// Where its files are, relative to the server's root:
-    /// `g/<generation>/stores/<path>/result.zarr`. Under it the server answers a file of an
-    /// earlier generation with 410 Gone, so it may mark the files that never change again
+    /// Where its files are, relative to the server's root: `g/<generation>/stores/<store>`, the
+    /// store directory `<path>/result.zarr` of a result store, `<path>` of a `geometry/1` store,
+    /// each component percent-encoded where it needs to be. Under it the server answers a file
+    /// of an earlier generation with 410 Gone, so it may mark the files that never change again
     /// `immutable`.
     pub href: String,
 }

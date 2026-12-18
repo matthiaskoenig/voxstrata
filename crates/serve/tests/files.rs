@@ -5,8 +5,8 @@ mod common;
 use axum::http::StatusCode;
 use clap::Parser;
 use common::{
-    entry, fem_started, fem_store, get, header, router, set_voxel_attribute, temp_dir,
-    voxel_started, voxel_store, write,
+    GEOMETRY_CHUNK, GEOMETRY_KEY, entry, fem_started, fem_store, geometry_store, get, header,
+    router, set_voxel_attribute, temp_dir, voxel_started, voxel_store, write,
 };
 use contracts::serve::{ServeMessage, StoreState};
 use serve::ServeArgs;
@@ -432,8 +432,7 @@ async fn info_names_the_formats() {
     let ServeMessage::Info(info) = common::message(&body) else {
         panic!("not an info");
     };
-    assert!(info.formats.iter().any(|f| f == "result/4"));
-    assert!(info.formats.iter().any(|f| f == "result/5"));
+    assert_eq!(info.formats, ["result/4", "result/5", "geometry/1"]);
     assert!(info.runs);
     assert_eq!(info.max_runs, 1);
 }
@@ -623,4 +622,79 @@ fn a_derived_written_is_that_of_the_coarsest_level() {
         level.to_string().as_bytes(),
     );
     assert_eq!(entry(dir.path(), "v").written, 2);
+}
+
+#[tokio::test]
+async fn a_file_of_a_geometry_store_is_immutable_under_its_generation() {
+    let dir = temp_dir();
+    let store = geometry_store(dir.path(), "cube/geometry.zarr");
+    let router = router(dir.path());
+    let href = entry(dir.path(), "cube/geometry.zarr").href;
+    let root = std::fs::read(store.join("zarr.json")).expect("the root");
+    for (key, bytes) in [
+        ("zarr.json", root.as_slice()),
+        (GEOMETRY_KEY, GEOMETRY_CHUNK),
+    ] {
+        let uri = format!("/{href}/{key}");
+        let (status, headers, body) = get(&router, &uri, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert_eq!(header(&headers, "cache-control"), IMMUTABLE, "{uri}");
+        assert_eq!(body, bytes, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn a_file_of_a_geometry_store_under_stores_is_no_cache() {
+    let dir = temp_dir();
+    geometry_store(dir.path(), "cube/geometry.zarr");
+    let router = router(dir.path());
+    for uri in [
+        "/stores/cube/geometry.zarr/zarr.json".to_owned(),
+        format!("/stores/cube/geometry.zarr/{GEOMETRY_KEY}"),
+    ] {
+        let (status, headers, _) = get(&router, &uri, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert_eq!(header(&headers, "cache-control"), "no-cache", "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn a_geometry_store_made_again_answers_gone_under_its_old_generation() {
+    let dir = temp_dir();
+    let path = "cube/geometry.zarr";
+    geometry_store(dir.path(), path);
+    let router = router(dir.path());
+    let old = entry(dir.path(), path);
+    // Imported again later: the same bytes, and most often the inode of the directory removed
+    // (the clock of the file times ticks every few ms).
+    std::fs::remove_dir_all(dir.path().join(path)).expect("the store");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    geometry_store(dir.path(), path);
+    let new = entry(dir.path(), path);
+    assert_ne!(new.generation, old.generation);
+    let uri = format!("/{}/zarr.json", old.href);
+    let (status, _, body) = get(&router, &uri, &[]).await;
+    assert_eq!(status, StatusCode::GONE, "{uri}");
+    let ServeMessage::Error { message } = common::message(&body) else {
+        panic!("{uri}: not an error");
+    };
+    assert!(message.contains(&format!("'{path}'")), "{message}");
+    assert!(message.contains(&new.generation), "{message}");
+    let (status, _, _) = get(&router, &format!("/{}/zarr.json", new.href), &[]).await;
+    assert_eq!(status, StatusCode::OK, "{}", new.href);
+}
+
+#[tokio::test]
+async fn a_geometry_store_with_a_name_to_encode_is_served() {
+    let dir = temp_dir();
+    geometry_store(dir.path(), "a b.geometry.zarr");
+    let router = router(dir.path());
+    let listed = entry(dir.path(), "a b.geometry.zarr");
+    assert_eq!(
+        listed.href,
+        format!("g/{}/stores/a%20b.geometry.zarr", listed.generation)
+    );
+    let (status, headers, _) = get(&router, &format!("/{}/zarr.json", listed.href), &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(header(&headers, "cache-control"), IMMUTABLE);
 }

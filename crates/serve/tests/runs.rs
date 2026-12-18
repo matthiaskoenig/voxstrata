@@ -711,6 +711,27 @@ async fn an_out_is_claimed_by_one_run() {
 }
 
 #[tokio::test]
+async fn a_run_into_a_geometry_store_is_refused() {
+    let dir = temp_dir();
+    write(&dir.path().join("study.json"), b"");
+    common::geometry_store(dir.path(), "cube/geometry.zarr");
+    let live = Live::start(faking(dir.path(), 1)).await;
+    for (out, store) in [
+        ("cube/geometry.zarr/x", "geometry.zarr"),
+        ("m.geometry.zarr", "m.geometry.zarr"),
+    ] {
+        let (status, message) = live.post("study.json", out).await;
+        assert_eq!(status, 400, "{out}: {message:?}");
+        let ServeMessage::Error { message } = message else {
+            panic!("{out}: not an error");
+        };
+        assert!(message.contains(store), "{out}: {message}");
+    }
+    assert!(!dir.path().join("cube/geometry.zarr/x").exists());
+    assert!(!dir.path().join("m.geometry.zarr").exists());
+}
+
+#[tokio::test]
 async fn an_out_behind_a_link_is_refused() {
     let dir = temp_dir();
     write(&dir.path().join("study.json"), b"");
