@@ -142,9 +142,11 @@ jobs:
     # The viewer (matthiaskoenig/voxstrata-viewer) at its main, against this change: the packages of
     # the job contract in place of the released ones it pins (npm install --no-save), its unit
     # tests, its live pages on the browser build of this change, and its end-to-end tests of a
-    # server (e2e/serve.spec.ts) against the voxstrata serve of this change on the golden stores. A warning, not a gate: continue-on-error, and no required
-    # check names it. A failure says that the viewer's main breaks on the next release of the
-    # packages or of serve, which the viewer's repository then follows (docs/development.md, CI).
+    # server (e2e/serve.spec.ts) against the voxstrata serve of this change on the golden stores,
+    # the release voxstrata the job contract built (its artifact voxstrata). A warning, not a
+    # gate: continue-on-error, and no required check names it. A failure says that the viewer's
+    # main breaks on the next release of the packages or of serve, which the viewer's repository
+    # then follows (docs/development.md, CI).
     name: canary (viewer)
     needs: contract
     runs-on: ubuntu-24.04
@@ -162,34 +164,33 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/apt-sources
       - name: Install system packages
+        # Open MPI, which the release voxstrata of the job contract links.
         run: |
           # shellcheck disable=SC2086 # MPI_PACKAGES is a list of packages, one word each
-          sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y $MPI_PACKAGES pkg-config python3 cmake
-      - name: Install Rust toolchain
-        run: rustup show active-toolchain || rustup toolchain install
+          sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y $MPI_PACKAGES
       - uses: actions/setup-node@v5
         with:
           node-version: 24
       - name: Dependencies
-        # wasi-sdk (bindgen's libclang) and the native dependencies of the Open MPI leg, under the
-        # key of .github/actions/deps, which every workflow shares.
-        id: deps
+        # The native dependencies the release voxstrata of the job contract was built against,
+        # under the key of .github/actions/deps, which every workflow shares: that job has saved
+        # them, so a miss fails.
         uses: ./.github/actions/deps
         with:
           mode: ${{ env.DEPS_MODE }}
           mpi-packages: ${{ env.MPI_PACKAGES }}
-          native: build
-          wasi-sdk: 'true'
-      - name: Cache the Cargo registry and target directory
-        # The release build's dependencies, saved by main only, as in the other jobs.
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+          native: require
+      - name: The voxstrata of this change
+        uses: actions/download-artifact@v7
         with:
-          key: ${{ steps.deps.outputs.native-key }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build voxstrata
+          name: voxstrata
+          path: ${{ runner.temp }}
+      - name: Unpack voxstrata
         run: |
+          mkdir -p target/release
+          tar -xf "$RUNNER_TEMP/voxstrata.tar" -C target/release
           . deps/install/native-check/env.sh
-          cargo build --release --locked -p voxstrata
+          target/release/voxstrata --version
       - name: Check out the viewer
         uses: actions/checkout@v7
         with:
@@ -204,12 +205,19 @@ jobs:
           path: ${{ runner.temp }}/packages
       - name: Install the viewer with these packages
         # Its lock as it is, then the two tarballs over the pinned @voxstrata/contract and
-        # @voxstrata/wasm, without a change of package.json or the lock.
+        # @voxstrata/wasm, without a change of package.json or the lock. The versions follow, the
+        # installed and the pinned: they differ whenever this change has another version than
+        # the viewer's pin (npm ls would call that invalid).
         working-directory: voxstrata-viewer
         run: |
           npm ci
           npm install --no-save "$RUNNER_TEMP"/packages/*.tgz
-          npm ls @voxstrata/contract @voxstrata/wasm
+          for pkg in @voxstrata/contract @voxstrata/wasm; do
+            installed="$(node -p "require('./node_modules/$pkg/package.json').version")"
+            pinned="$(node -p "const p = require('./package.json');
+              ({ ...p.dependencies, ...p.devDependencies })['$pkg']")"
+            echo "$pkg $installed, the viewer pins $pinned"
+          done
       - name: Unit tests of the viewer
         working-directory: voxstrata-viewer
         run: npm test
@@ -228,7 +236,8 @@ jobs:
         # voxstrata serve on a copy of the golden stores of the packages, with a token of its own
         # and --cors for the viewer's dev server; the viewer's e2e/serve.spec.ts opens it
         # (VOXSTRATA_VIEWER_SERVE_URL, VOXSTRATA_VIEWER_SERVE_TOKEN) where its tests need no control
-        # of its replay server, and skips the others, saying so. The server's log follows.
+        # of its replay server, and skips the others, saying so. A server which does not answer
+        # within 60 s fails the step before the tests. The server's log follows.
         working-directory: voxstrata-viewer
         env:
           HWLOC_COMPONENTS: -gl
@@ -244,12 +253,23 @@ jobs:
             --token "$RUNNER_TEMP/token" --cors "http://127.0.0.1:$VOXSTRATA_VIEWER_PORT" \
             > "$RUNNER_TEMP/serve.log" 2>&1 &
           server=$!
-          trap 'kill "$server"; echo "--- voxstrata serve"; cat "$RUNNER_TEMP/serve.log"' EXIT
+          # The log also when the server has already stopped (kill then fails).
+          log() {
+            kill "$server" 2>/dev/null || true
+            echo "--- voxstrata serve"
+            cat "$RUNNER_TEMP/serve.log"
+          }
+          trap log EXIT
+          up=
           for _ in $(seq 60); do
-            curl -fsS -o /dev/null -H "Authorization: Bearer $token" "http://$SERVE_ADDR/api/stores" &&
+            if curl -fsS -o /dev/null -H "Authorization: Bearer $token" \
+              "http://$SERVE_ADDR/api/stores"; then
+              up=1
               break
+            fi
             sleep 1
           done
+          [[ -n "$up" ]] || { echo "::error::voxstrata serve did not answer"; exit 1; }
           VOXSTRATA_VIEWER_SERVE_URL="http://$SERVE_ADDR" VOXSTRATA_VIEWER_SERVE_TOKEN="$token" \
             npx playwright test e2e/serve.spec.ts --project e2e
 

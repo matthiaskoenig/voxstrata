@@ -509,14 +509,16 @@ version), both [packages](contracts.md#the-packages) packed and tested (the type
 `@voxstrata/wasm` in Node, `scripts/tests/test_pack_contract.py` and `test_pack_wasm.py` on these
 stores), with `VOXSTRATA_REQUIRE_COMMIT=1` (a build without its git commit is refused) and
 `VOXSTRATA_REQUIRE_WASM_BUILD=1` (a missing browser build fails instead of skipping
-`@voxstrata/wasm` and its tests), and uploads the two tarballs as the artifact `packages`; its npm
+`@voxstrata/wasm` and its tests), and uploads the two tarballs as the artifact `packages` and its
+release `voxstrata` as the artifact `voxstrata` (a tar, which keeps the executable bit); its npm
 installs read npm's cache first (`--prefer-offline`, the cache of `setup-node`). After it, the job
 `canary` tests the [viewer](#the-viewer)'s `main` against this change: it checks out
 `matthiaskoenig/voxstrata-viewer`, runs `npm ci` and installs the two tarballs of `packages` over
 the pinned packages (`npm install --no-save`), then runs the viewer's unit tests (`npm test`), its
 end-to-end tests of the live pages on this browser build, and its end-to-end tests of a server
-(`e2e/serve.spec.ts`) against the release `voxstrata serve` of this change, built in the job, on a
-copy of the golden stores, with a token and `--cors` for the viewer's dev server
+(`e2e/serve.spec.ts`) against the release `voxstrata serve` of this change, the artifact
+`voxstrata` of `contract` (no build of its own; a server which does not answer within 60 s fails
+the step), on a copy of the golden stores, with a token and `--cors` for the viewer's dev server
 (`VOXSTRATA_VIEWER_SERVE_URL` and `VOXSTRATA_VIEWER_SERVE_TOKEN`; the tests which need the controls
 of the viewer's replay server skip). The job is `continue-on-error` and no required check names
 it: a failure is a warning that the next release breaks the viewer's `main`, which the viewer then
