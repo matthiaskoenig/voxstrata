@@ -24,8 +24,7 @@
 //! of 4096 rows, and the values of a raster in tiles of 1024 x 1024 pixels sharded in tiles of
 //! 256 x 256; zstd level 3 with a crc32c checksum of the shard index, the subchunks of a shard
 //! written in C order and no `_zarrs` attribute in the metadata: the same values give the same
-//! files, whatever the threads' order. A store without the group `polygons` or `rasters` (written
-//! before they were added) has none of them.
+//! files, whatever the threads' order.
 //!
 //! A store is written beside its target and renamed to it ([`write()`]): it appears complete or
 //! not at all, and a failed write leaves neither the target nor a part of it. Durability across
@@ -45,7 +44,6 @@ use zarrs::array::{
 };
 use zarrs::filesystem::FilesystemStore;
 use zarrs::group::{Group, GroupBuilder};
-use zarrs::node::{NodePath, node_exists};
 use zarrs::storage::store::MemoryStore;
 use zarrs::storage::{ListableStorageTraits, ReadableStorageTraits};
 
@@ -281,11 +279,11 @@ pub fn read(dir: &Path) -> Result<Geometry, GeometryError> {
         points.insert(id.clone(), read_points(&storage, &id)?);
     }
     let mut polygons = std::collections::BTreeMap::new();
-    for id in optional_children(&storage, "/polygons")? {
+    for id in children(&storage, "/polygons", true)? {
         polygons.insert(id.clone(), read_polygons(&storage, &id)?);
     }
     let mut rasters = std::collections::BTreeMap::new();
-    for id in optional_children(&storage, "/rasters")? {
+    for id in children(&storage, "/rasters", true)? {
         rasters.insert(id.clone(), read_raster(&storage, &id)?);
     }
     Ok(Geometry {
@@ -719,17 +717,6 @@ fn write_chunked<T: Element>(
     array
         .store_array_subset_opt(&array.subset_all(), values, &codec)
         .map_err(|e| store_error(path, e))
-}
-
-/// The names of the child groups of the group `path`, sorted; none if the store has no group
-/// `path` (a store written before the group was added).
-fn optional_children(storage: &Storage, path: &str) -> Result<Vec<String>, GeometryError> {
-    let node = NodePath::new(path).map_err(|e| store_error(path, e))?;
-    if node_exists(storage, &node).map_err(|e| store_error(path, e))? {
-        children(storage, path, true)
-    } else {
-        Ok(Vec::new())
-    }
 }
 
 /// The names of the child groups (`groups`) or arrays of the group `path`, sorted.

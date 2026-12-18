@@ -434,16 +434,3 @@ fn ends_off_their_points_are_refused_on_read() {
         "{e}"
     );
 }
-
-#[test]
-fn a_store_without_polygons_and_rasters_reads_none() {
-    // the stores written before the groups `polygons` and `rasters` were added
-    let mut g = small_geometry();
-    // without the graphs, whose NaN compares unequal
-    g.graphs.clear();
-    let d = test_dir();
-    store::write(&g, d.path()).unwrap();
-    std::fs::remove_dir_all(d.path().join("polygons")).unwrap();
-    std::fs::remove_dir_all(d.path().join("rasters")).unwrap();
-    assert_eq!(store::read(d.path()).unwrap(), g);
-}
