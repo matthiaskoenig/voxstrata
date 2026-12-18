@@ -1055,6 +1055,28 @@
         }
       ]
     },
+    "Slide": {
+      "additionalProperties": false,
+      "description": "The slide whose um frame a scene (and the result of a run on it) uses: um is the pixel index\nof level 0 of the slide times `um_per_px`, x along the columns and y along the rows, so the\ncentre of level-0 pixel (row i, col j) is at `(j, i) * um_per_px`.",
+      "properties": {
+        "name": {
+          "description": "Name of the slide, as the slide store names it (e.g. `mouse_apap_281mg_m1_he`).",
+          "minLength": 1,
+          "type": "string"
+        },
+        "um_per_px": {
+          "description": "Pixel size of level 0 of the slide in um, must be > 0 and finite.",
+          "exclusiveMinimum": 0,
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "um_per_px"
+      ],
+      "type": "object"
+    },
     "Source": {
       "description": "A source of geometry: where it is read from (or its parameters), its length unit and its\ntransform into the model frame.",
       "oneOf": [
@@ -1143,12 +1165,17 @@
             "path": {
               "description": "Path of the array or the `.vti` file.",
               "type": "string"
+            },
+            "value_unit": {
+              "description": "Unit of the pixel values (`1` for a dimensionless map, a tag or a probability), a unit\nof the unit table; required.",
+              "type": "string"
             }
           },
           "required": [
             "kind",
             "path",
-            "origin_um"
+            "origin_um",
+            "value_unit"
           ],
           "type": "object"
         },
@@ -1444,6 +1471,17 @@
         "$ref": "#/$defs/Region"
       },
       "type": "array"
+    },
+    "slide": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Slide"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The slide whose pixel frame the model's lengths are in um of, for a model imported from a\nslide: its name and the pixel size of its level 0. 2D only."
     },
     "sources": {
       "description": "The sources of geometry, each with a unique id.",

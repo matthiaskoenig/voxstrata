@@ -94,6 +94,7 @@ pub fn write(g: &Geometry, dir: &Path) -> Result<(), GeometryError> {
         dimension: g.dimension,
         frame: GeometryFrame {
             length: "um".to_string(),
+            slide: None,
         },
         bounds_um: g.bounds_um,
         sources: g.sources.clone(),

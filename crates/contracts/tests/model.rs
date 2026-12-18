@@ -299,7 +299,7 @@ fn px_needs_um_per_px() {
     let raster = |units: Json| {
         let mut m = small_model();
         m["sources"] = json!([{"id": "map", "kind": "raster", "path": "map.zarr",
-                               "units": units, "origin_um": [0, 0, 0]}]);
+                               "units": units, "origin_um": [0, 0, 0], "value_unit": "1"}]);
         m
     };
     let e = refused(raster(json!({"length": "px"})));
@@ -456,4 +456,71 @@ fn geometry_attrs_carry_params() {
     let read = GeometryAttrs::from_value(attrs.clone()).unwrap();
     assert_eq!(read.params["lobule"].values["radius"].value, 500.0);
     assert_eq!(serde_json::to_value(&read).unwrap(), attrs);
+}
+
+/// A 2D model of one slide-frame raster source.
+fn slide_model() -> Json {
+    json!({
+      "version": "model/1",
+      "id": "slide_small",
+      "dimension": 2,
+      "slide": {"name": "mouse_apap_281mg_m1_he", "um_per_px": 0.2210677572676025},
+      "sources": [
+        {"id": "map", "kind": "raster", "path": "map.zarr",
+         "units": {"length": "px", "um_per_px": 0.2210677572676025},
+         "origin_um": [0, 0], "value_unit": "1"}
+      ],
+      "domain": {"bounds_um": [[0, 0], [100, 100]]},
+      "tissues": [{"id": "all", "rule": "rest"}]
+    })
+}
+
+#[test]
+fn slide_frame_in_a_2d_model() {
+    let model = load(slide_model()).unwrap();
+    assert_eq!(model.slide.unwrap().um_per_px, 0.2210677572676025);
+}
+
+#[test]
+fn slide_refused_in_3d() {
+    let mut m = small_model();
+    m["slide"] = json!({"name": "mouse_apap_281mg_m1_he", "um_per_px": 0.22});
+    let e = refused(m);
+    assert!(e.contains("slide") && e.contains("dimension 3"), "{e}");
+}
+
+#[test]
+fn slide_checked() {
+    let mut m = slide_model();
+    m["slide"]["um_per_px"] = json!(0);
+    let e = refused(m);
+    assert!(e.contains("slide") && e.contains("um_per_px"), "{e}");
+    let mut m = slide_model();
+    m["slide"]["name"] = json!("");
+    let e = refused(m);
+    assert!(e.contains("slide") && e.contains("name"), "{e}");
+}
+
+#[test]
+fn raster_needs_value_unit() {
+    let mut m = slide_model();
+    m["sources"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("value_unit");
+    let e = refused(m);
+    assert!(e.contains("value_unit"), "{e}");
+    let mut m = slide_model();
+    m["sources"][0]["value_unit"] = json!("");
+    let e = refused(m);
+    assert!(e.contains("'map'") && e.contains("value_unit"), "{e}");
+}
+
+#[test]
+fn polygons_need_2d() {
+    let mut m = small_model();
+    m["sources"] = json!([{"id": "tags", "kind": "polygons", "path": "tags.polygons",
+                           "units": {"length": "um"}}]);
+    let e = refused(m);
+    assert!(e.contains("'tags'") && e.contains("dimension 3"), "{e}");
 }

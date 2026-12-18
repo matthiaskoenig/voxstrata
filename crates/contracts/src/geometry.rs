@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::ContractError;
 use crate::model::{Columns, Quantity};
+use crate::{ContractError, Slide};
 
 pub const GEOMETRY_VERSION: &str = "geometry/1";
 
@@ -49,6 +49,10 @@ pub struct GeometryFrame {
     /// Length unit of every coordinate and length of the store, exactly `um`.
     #[schemars(extend("const" = "um"))]
     pub length: String,
+    /// The slide the store's um are the pixel frame of, for a store imported from a slide (the
+    /// `slide` of the model); absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slide: Option<Slide>,
 }
 
 /// A source as it was imported: what was read and how it was placed in the frame.
