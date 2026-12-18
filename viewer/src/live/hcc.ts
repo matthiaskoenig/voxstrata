@@ -1,11 +1,12 @@
 // The controls change a copy of the archived native study. All reaction parameters,
 // species, tissue fractions and time integration settings come from that study and its SBML.
 import type { EngineRecord, InputFile, SimulationRecord } from '../../voxel/store/meta'
-import type { KernelPoolStats, VoxelSimulation } from '../../../wasm/js/voxstrata'
-import exclusiveStudy from '../../../testdata/studies/hcc_browser_exclusive/4nM.study.json'
-import exclusiveScene from '../../../testdata/studies/hcc_browser_exclusive/scene.json'
-import nativeStudy from '../../../testdata/studies/hcc_browser/4nM.study.json'
-import nativeScene from '../../../testdata/studies/hcc_browser/scene.json'
+import type { KernelPoolStats, VoxelSimulation } from '@voxstrata/wasm'
+import type { ChunksMessage, WrittenMessage } from '../source/memory-store'
+import exclusiveStudy from '@voxstrata/wasm/live/hcc/exclusive/4nM.study.json'
+import exclusiveScene from '@voxstrata/wasm/live/hcc/exclusive/scene.json'
+import nativeStudy from '@voxstrata/wasm/live/hcc/4nM.study.json'
+import nativeScene from '@voxstrata/wasm/live/hcc/scene.json'
 
 export type Vec3 = [number, number, number]
 export interface HccResources {
@@ -235,15 +236,21 @@ export interface HccRequest {
   base: string
   settings: HccSettings
 }
+/**
+ * What the worker posts: its phase, the run's inputs, the files of the store it writes (`chunks`)
+ * and how far it is written (`written`), and per output time what the panel shows (`frame`).
+ */
 export type HccMessage =
   | { type: 'phase'; phase: 'loading' | 'setup' | 'running' }
   | { type: 'inputs'; inputs: HccInputs; runtime?: HccRuntime }
+  | ChunksMessage
+  | WrittenMessage
   | {
       type: 'frame'
       index: number
       volume: number
-      diagnostics?: HccDiagnostics
-      images: Record<string, Float32Array>
+      /** The report of the exclusive model; its lineage arrays are in the store. */
+      diagnostics?: Omit<HccDiagnostics, 'lineage'>
       runtime?: HccRuntime
     }
   | { type: 'done'; runtime?: HccRuntime }

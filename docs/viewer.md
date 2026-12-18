@@ -192,6 +192,139 @@ the scalar, time in seconds and overlay. For example, append
 to the viewer page for a study with those images. Use `vectors=velocity` for the
 fluid instead. Local folder access stays in that browser session.
 
+## A store on object storage
+
+A result store in a bucket of S3-compatible object storage (AWS S3, Cloudflare R2) opens by
+its URL like any other store: paste `https://<bucket>.s3.<region>.amazonaws.com/<prefix>/result.zarr`
+(or the bucket's public R2 address) in **Result URL**, or open the viewer with `?result=<URL>`.
+`?store=<URL>` opens a store by its URL too, but it is meant for the root of a `voxstrata serve`,
+whose stores it lists; a bucket has no such list. The viewer reads the store with explicit byte
+ranges (`Range: bytes=<first>-<last>`) and sends no `Authorization` header to the bucket.
+
+Two things need setting on the bucket. First, anonymous read. On S3 a bucket policy allows
+`s3:GetObject` on the store's prefix to everyone, and S3 Block Public Access must allow such a
+policy (the bucket's "Block public access" setting for bucket policies off). On R2 public access
+goes through an `r2.dev` address or a custom domain, not a bucket policy. A presigned URL signs one
+object, so it does not fit a store of many keys.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": "*",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::<bucket>/<prefix>/*"
+    }
+  ]
+}
+```
+
+Second, a CORS rule, which lets the viewer's page, of another origin, read the bucket. It allows
+`GET` and `HEAD` from any origin (replace `*` by the origin of the viewer's page to restrict it)
+and exposes the response headers the viewer reads (`Content-Range`, `ETag`, `Content-Length`,
+`Content-Encoding`). `Range` is allowed for clients which send a suffix or a multiple range, which
+a browser asks a preflight for: the viewer's own reads are explicit single ranges, which need none,
+and its fallback to a suffix range reads the answer's `Content-Range`. On S3 (console: Permissions,
+Cross-origin resource sharing) the rule is:
+
+```json
+{
+  "CORSRules": [
+    {
+      "AllowedOrigins": ["*"],
+      "AllowedMethods": ["GET", "HEAD"],
+      "AllowedHeaders": ["Range"],
+      "ExposeHeaders": ["Content-Range", "Content-Length", "Content-Encoding", "ETag"],
+      "MaxAgeSeconds": 3600
+    }
+  ]
+}
+```
+
+The R2 dashboard (the bucket's settings, CORS policy) takes the rules as a bare array:
+
+```json
+[
+  {
+    "AllowedOrigins": ["*"],
+    "AllowedMethods": ["GET", "HEAD"],
+    "AllowedHeaders": ["Range"],
+    "ExposeHeaders": ["Content-Range", "Content-Length", "Content-Encoding", "ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+MinIO has no per-bucket rule: it sets CORS for the whole server (`api cors_allow_origin`, which
+allows every origin by default). The viewer's end-to-end test (`e2e/object-storage.spec.ts`) opens
+the golden stores from a local S3-compatible server (`scripts/s3-local.ts`, s3rver) with this rule
+applied; `node scripts/s3-local.ts` starts that server and prints the stores' URLs.
+
+## A server's stores and runs
+
+`voxstrata serve <dir>` ([Serving results](serve.md)) prints the viewer's address that opens it,
+`?store=http://127.0.0.1:8787/#token=...`. The page lists the server's stores and its runs. Each
+store shows its kind (finite elements or voxels), the output times written so far of all its
+times, and its state: `running`, `done`, `failed`, or `stopped` where the run that wrote it was
+stopped. The name of a store opens it in the viewer, which draws each output time soon after the
+server announces it. The browser's Back button returns to the list. The list follows the server's
+events, so a new store, a store that grows and a run that changes its state show without a
+reload. Where the connection drops, the page connects again and reads the lists anew. An address
+that is no `voxstrata serve` (a static host, a server that refuses the page) is said once, with
+the form that opens a store by its URL.
+
+The address the server prints opens the viewer's own site,
+`matthiaskoenig.github.io/voxstrata-viewer/`, which is not published yet. Until it is, the viewer
+page of this documentation's site opens the server the same way, with the server's address and the
+token of the printed address:
+`https://matthiaskoenig.github.io/voxstrata/viewer/app/?store=http://127.0.0.1:8787/#token=...`.
+Both pages are of the origin `https://matthiaskoenig.github.io`, which `--cors` allows.
+
+The token in the address is kept for the browser tab and leaves the address bar. Without it, or
+with a token the server refuses, the page asks for the token once, naming the server. A store
+opened in a new tab (a middle-click on its name) asks for the token again: the token is kept for
+one tab only.
+
+A store's URL can have a scheme other than `http:` and `https:` where a reader is registered for it
+(`registerReader` in `viewer/src/source/readers.ts`), for a brick service or object storage. The
+reader gets the viewer's own fetch. The token of `voxstrata serve` is for its http(s) origins
+only: a registered scheme authenticates itself. The decode workers are sent the URL as a string
+and resolve it themselves, so the registration goes in `viewer/src/source/schemes.ts`, which the
+module every store is read through (`location.ts`) imports, on the page, in the embedded element
+and in every worker.
+
+Where the server starts runs (`--max-runs` above 0), **New run** opens a dialog of the request:
+
+- **Study**: the study file, relative to the directory the server serves.
+- **Output**: the run's output directory, relative to the same directory. It must not exist yet.
+- **Engine**: the study's own, the finite elements (`fem`) or the voxel engine (`voxel`).
+- **Voxel edge, µm**: with the voxel engine only, the edge of a voxel (`--voxel-um`), which maps a
+  study of the finite elements onto voxels. Empty, the study's.
+- **Threads**: the threads of the run (`--threads`). Empty, the server's environment decides.
+
+Enter starts the run and Escape closes the dialog. What the server refuses shows under the form:
+a path outside the directory or an output that exists (400), a run beyond `--max-runs` (409), or
+a token or an origin it does not accept. A run going has a **Stop** button. A stopped run leaves
+its store with the output times it wrote, and the viewer opened on that store says the run was
+stopped. A run that outlived a restart of the server is listed `running`, and **Stop** stops it.
+
+For the tests, `viewer/scripts/replay-serve.ts` serves golden stores as runs that are going,
+without the Rust binary, with the same routes, events and access rules:
+
+```bash
+cd viewer
+node --experimental-strip-types scripts/replay-serve.ts \
+  --store node_modules/@voxstrata/contract/golden/fem-2d-lobule \
+  --step-ms 1000 --runs --cors http://127.0.0.1:5173
+```
+
+It prints `listening on <addr>` and the viewer's address, as `voxstrata serve` does. Each store
+starts with no output time written and gains one every `--step-ms`. With `--runs`, a run of the
+study of a golden store (`fem-2d-lobule.study.json`, or the store's name) replays that store into
+its output directory. `--token <t>` sets the token and `--no-token` serves without one.
+
 ## Voxel results
 
 The viewer's pages open a `result/5` store by `?result=` (or **Open folder**) in the same shell as a
@@ -508,18 +641,18 @@ shell's test hook `window.voxelEngine`. The table gives the median of three runs
 the [reference runs](#the-reference-runs) of set 10: `bile-200um` at 200 um and `bile-100um` at
 100 um:
 
-| Gate                                | Budget | 200 um, 2D | 200 um, 3D | 100 um, 2D | 100 um, 3D |
-| ----------------------------------- | ------ | ---------- | ---------- | ---------- | ---------- |
-| First picture                       | 1 s    | 0.37 s     | 0.43 s     | 0.36 s     | 0.39 s     |
-| Frame while turning, four volumes   | 16 ms  |            | 10.0 ms    |            | 9.7 ms     |
-| The same, the clip off              | 16 ms  |            | 10.4 ms    |            | 10.2 ms    |
-| Turning's warm-up, 90th percentile  | 60 ms  |            | 15 ms      |            | 10 ms      |
-| New time, coarse                    | 100 ms | 32 ms      | 33 ms      | 30 ms      | 34 ms      |
-| New time, every brick wanted        | 1 s    | 0.17 s     | 0.18 s     | 0.34 s     | 0.30 s     |
-| Slice move, first frame             | 50 ms  | 13 ms      |            | 13 ms      |            |
-| Slice move, every brick wanted      | 0.5 s  | 29 ms      |            | 28 ms      |            |
-| Playback at 2/s, worst step         | 50 ms  | 0.2 ms     | 0.3 ms     | 0.3 ms     | 0.3 ms     |
-| Playback at 10/s, longest frame     | 50 ms  | 26 ms      |            | 26 ms      |            |
+| Gate                               | Budget | 200 um, 2D | 200 um, 3D | 100 um, 2D | 100 um, 3D |
+| ---------------------------------- | ------ | ---------- | ---------- | ---------- | ---------- |
+| First picture                      | 1 s    | 0.37 s     | 0.43 s     | 0.36 s     | 0.39 s     |
+| Frame while turning, four volumes  | 16 ms  |            | 10.0 ms    |            | 9.7 ms     |
+| The same, the clip off             | 16 ms  |            | 10.4 ms    |            | 10.2 ms    |
+| Turning's warm-up, 90th percentile | 60 ms  |            | 15 ms      |            | 10 ms      |
+| New time, coarse                   | 100 ms | 32 ms      | 33 ms      | 30 ms      | 34 ms      |
+| New time, every brick wanted       | 1 s    | 0.17 s     | 0.18 s     | 0.34 s     | 0.30 s     |
+| Slice move, first frame            | 50 ms  | 13 ms      |            | 13 ms      |            |
+| Slice move, every brick wanted     | 0.5 s  | 29 ms      |            | 28 ms      |            |
+| Playback at 2/s, worst step        | 50 ms  | 0.2 ms     | 0.3 ms     | 0.3 ms     | 0.3 ms     |
+| Playback at 10/s, longest frame    | 50 ms  | 26 ms      |            | 26 ms      |            |
 
 The iso values changed (best of 3, 200 ms) take 80 ms at 200 um and 79 ms at 100 um, two iso
 panels clipped at mid-height: the clip leaves few enough bricks for the finest level at 200 um.
@@ -585,11 +718,11 @@ of the store's record ([About this run](#voxel-results)); the size is that of th
 Three were made on 2026-12-09 from main at `b3d0c88c` on hu-gpu (`--device cuda --threads 32`),
 `bile-200um` again on 2026-12-12 at `308f3c98`, after the rename to voxstrata:
 
-| Name          | What                                                                                                                                                                                                                       | Voxels                        | Store   | Wall time   | GPU      | Precision |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ------- | ----------- | -------- | --------- |
-| `bile-200um`  | Set 10 with trees and the bile phase (the bile study at 200 um): `ged`, `ged_bile`, the cells and the MRI over 1800 s, 181 output times, every image from level 1 at each time and from level 0 at 0, 600, 1200 and 1800 s | 25 000 000 (500 x 500 x 100)  | 9.6 GB  | 6 min 12 s  | RTX 4090 | single    |
-| `trees-200um` | The same without the bile phase: no `bile`, no `ged_bile`, the cell model `gdeobdtpa_liver.xml` (that of `vessels_10_ged_trees_cells.study.json`)                                                                       | 25 000 000 (500 x 500 x 100)  | 7.3 GB  | 2 min 56 s  | RTX 4090 | single    |
-| `docs-1000um` | The site's own run of the voxel example as `.github/workflows/docs.yml` makes it: the bile study at 1000 um over its first 600 s, 61 output times, the MRI and the images at level 1 (CI runs it on the CPU)                 | 200 000 (100 x 100 x 20)      | 35 MB   | 12.3 s      | RTX 4090 | single    |
+| Name          | What                                                                                                                                                                                                                       | Voxels                       | Store  | Wall time  | GPU      | Precision |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ------ | ---------- | -------- | --------- |
+| `bile-200um`  | Set 10 with trees and the bile phase (the bile study at 200 um): `ged`, `ged_bile`, the cells and the MRI over 1800 s, 181 output times, every image from level 1 at each time and from level 0 at 0, 600, 1200 and 1800 s | 25 000 000 (500 x 500 x 100) | 9.6 GB | 6 min 12 s | RTX 4090 | single    |
+| `trees-200um` | The same without the bile phase: no `bile`, no `ged_bile`, the cell model `gdeobdtpa_liver.xml` (that of `vessels_10_ged_trees_cells.study.json`)                                                                          | 25 000 000 (500 x 500 x 100) | 7.3 GB | 2 min 56 s | RTX 4090 | single    |
+| `docs-1000um` | The site's own run of the voxel example as `.github/workflows/docs.yml` makes it: the bile study at 1000 um over its first 600 s, 61 output times, the MRI and the images at level 1 (CI runs it on the CPU)               | 200 000 (100 x 100 x 20)     | 35 MB  | 12.3 s     | RTX 4090 | single    |
 
 Four were made on 2026-12-09 and 10 from main at `b3f2aef8` on hu-hpc, the cluster of
 [On a Slurm cluster](slurm.md) (`scripts/slurm/submit.sh run` with 16 CPUs, `--threads 16`): the
@@ -597,12 +730,12 @@ bile study as `bile-200um` has it, its images and times alike, on the vessel set
 1000 and 10 000 terminals per tree (`VESSELS`); `bile-100um` again on 2026-12-12 at `308f3c98`,
 after the rename to voxstrata, on an L40S of 48 GB:
 
-| Name                  | What                     | Voxels                          | Store   | Wall time     | GPU                   | Precision |
-| --------------------- | ------------------------ | ------------------------------- | ------- | ------------- | --------------------- | --------- |
-| `bile-100um`          | Set 10 at 100 um         | 200 000 000 (1000 x 1000 x 200) | 74.1 GB | 32 min 42 s   | L40S 48 GB            | single    |
-| `bile-set100-100um`   | Set 100 at 100 um        | 200 000 000 (1000 x 1000 x 200) | 75.1 GB | 34 min 18 s   | A100 80 GB PCIe       | single    |
-| `bile-set1000-100um`  | Set 1000 at 100 um       | 200 000 000 (1000 x 1000 x 200) | 75.3 GB | 44 min 9 s    | A100 80 GB PCIe       | single    |
-| `bile-set10000-200um` | Set 10 000 at 200 um     | 25 000 000 (500 x 500 x 100)    | 9.8 GB  | 35 min 35 s   | A100 80 GB PCIe       | single    |
+| Name                  | What                 | Voxels                          | Store   | Wall time   | GPU             | Precision |
+| --------------------- | -------------------- | ------------------------------- | ------- | ----------- | --------------- | --------- |
+| `bile-100um`          | Set 10 at 100 um     | 200 000 000 (1000 x 1000 x 200) | 74.1 GB | 32 min 42 s | L40S 48 GB      | single    |
+| `bile-set100-100um`   | Set 100 at 100 um    | 200 000 000 (1000 x 1000 x 200) | 75.1 GB | 34 min 18 s | A100 80 GB PCIe | single    |
+| `bile-set1000-100um`  | Set 1000 at 100 um   | 200 000 000 (1000 x 1000 x 200) | 75.3 GB | 44 min 9 s  | A100 80 GB PCIe | single    |
+| `bile-set10000-200um` | Set 10 000 at 200 um | 25 000 000 (500 x 500 x 100)    | 9.8 GB  | 35 min 35 s | A100 80 GB PCIe | single    |
 
 At 100 um the runs need 24.3 to 34.3 GiB of device memory at their peak (set 10 to set 1000), more
 than the 24.8 GB an RTX 4090 has free (its early check refuses set 10 at 26.6 GB). Set 10 000 at
@@ -741,7 +874,9 @@ and open `http://localhost:5173/index.html?result=http://127.0.0.1:8010/bile-200
 
 A store which is still being written (`written` below the number of times, see
 [Contracts](contracts.md#result4)) opens too: its time bar ends at the last time written, and the
-viewer looks for more every few seconds, or at once with **Refresh**, until the run ends.
+viewer looks for more every few seconds, or at once with **Refresh**, until the run ends. A view
+at the last time written, not playing, moves on to each new one, once its first picture is drawn:
+a run which writes faster than that picture draws still shows it first.
 
 ## Pressure lines and flow arrows
 
@@ -1074,6 +1209,9 @@ The viewer's pages (`viewer/app/`, `viewer/app3d/`, `viewer/vessels/` and `viewe
   store written before the rename is refused with `written by slidesim: rerun it with voxstrata`. <!-- voxstrata-rename: keep -->
   Without a store, the viewer's form opens one by its URL or, in Chrome and Edge, from a local
   folder (**Open folder**).
+- `?store=<url>`: the root of a server, `voxstrata serve`, whose stores and runs are listed (see [A
+  server's stores and runs](#a-servers-stores-and-runs)), or the address of one of its stores, as
+  `?result=` takes it. `?result=` takes precedence.
 - `?budget=512`: the GPU's atlas of a voxel store's bricks, in MiB (256 without it); a value
   which is no number above 0 is said in a note and the default used. Another budget makes the
   atlas again at the view shown. A result on a mesh ignores it.

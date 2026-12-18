@@ -19,36 +19,19 @@ concurrency:
 
 jobs:
   bundle:
-    # The browser build of the lobule and HCC demos (build.sh --browser, then bundle.sh):
-    # voxstrata.wasm against the wasi dependencies, which wasm.yml caches under the
-    # same key (built here on a miss), sbmlsim-core's modules and the viewer's build. Nothing of
+    # The lobule and HCC demos (scripts/wasm/bundle.sh): the browser build of the package
+    # @voxstrata/wasm the viewer pins, as `npm ci` installs it, with the viewer's build. Nothing of
     # it is committed.
     name: bundle
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/apt-sources
-      - name: Install system packages
-        run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y pkg-config python3 cmake
-      - name: Install Rust toolchain
-        run: rustup show active-toolchain || rustup toolchain install
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - name: Dependencies
-        # wasi-sdk, the wasi dependencies and sbmlsim-core's modules, under the keys of
-        # .github/actions/deps, which wasm.yml and packages.yml share: the browser build needs no
-        # native dependencies.
-        uses: ./.github/actions/deps
-        with:
-          wasi: 'true'
-          sbmlsim-js: 'true'
-          wasi-sdk: 'true'
-      - name: Build
-        run: scripts/wasm/build.sh --browser
       - name: Bundle the browser demos
         # the page is the viewer in live mode: bundle.sh builds the viewer beside the modules
         run: |

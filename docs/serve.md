@@ -47,13 +47,19 @@ second, the site with the server's address as the store and the token in the fra
 https://matthiaskoenig.github.io/voxstrata-viewer/?store=http://127.0.0.1:8787/#token=3f9c...
 ```
 
+The viewer's own site is not published yet: until it is, the viewer page of this documentation's
+site takes the same `?store=` and token ([Viewer](viewer.md#a-servers-stores-and-runs)).
+
 The address of the server alone opens a list of its stores. The address of one store opens that
 store: the server's address and the store's `href` as `GET /api/stores` lists it,
 `http://127.0.0.1:8787/g/<generation>/stores/<path>/result.zarr`, under which the files that never
 change again are cached for good ([Contracts](contracts.md#serve-1)). While a run writes it, the
-viewer receives an event for each output time the writer completes and shows it. Where the server
-cannot be reached for events, or the address is that of a plain file server, the viewer polls the
-store's `written` instead.
+viewer receives an event for each output time the writer completes and shows it. Where the address
+is that of a plain file server, the viewer polls the store's `written` instead, every 5 s. Where the
+events of a server do not come through (a proxy which refuses or buffers them), the viewer reads the
+store once before each attempt to connect again, after 1 s, 2 s, 4 s and so on up to every 30 s.
+A server which restarts is down for one of those reads; where two in a row fail, the viewer says
+`http://127.0.0.1:8787 cannot be reached; trying again.` until one succeeds.
 
 A store short of its output times is listed `running` unless its run said it ended: the server
 lists the stores of runs it did not start too, as long as they write. One whose run of the server

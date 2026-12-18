@@ -19,6 +19,7 @@ import {
   treeRows,
   voxelFacts,
 } from '../../voxel/ui/run-record'
+import { linkTo } from '../source/token'
 import type { RunRecord } from '../source/types'
 import { formatDuration } from './run-info'
 
@@ -174,7 +175,7 @@ function onClick(event: MouseEvent): void {
                 <td class="action">
                   <template v-if="row.file.stored">
                     <a
-                      :href="chosenRecord?.inputUrl(row.file.stored) ?? '#'"
+                      :href="linkTo(chosenRecord?.inputUrl(row.file.stored))"
                       :download="fileOf(row.file.stored)"
                       @click.prevent="download(row.file.stored)"
                       >Download</a
@@ -338,7 +339,7 @@ function onClick(event: MouseEvent): void {
           <p class="soft">
             The study as the run loaded it, its defaults filled in.
             <a
-              :href="chosenRecord?.inputUrl(RESOLVED) ?? '#'"
+              :href="linkTo(chosenRecord?.inputUrl(RESOLVED))"
               :download="fileOf(RESOLVED)"
               @click.prevent="download(RESOLVED)"
               >Download {{ fileOf(RESOLVED) }}</a

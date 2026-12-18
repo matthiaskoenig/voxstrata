@@ -1,4 +1,10 @@
-import type { KernelPool, VoxelSimulation } from '../../../wasm/js/voxstrata'
+// The simulation of an HCC run in the browser, off the page's thread: it writes the run's result/5
+// store (hcc-store.ts) into an `Outbox` and, after the setup and each output time, posts the files
+// it wrote (`chunks`, their buffers moved to the page) and how far the store is written
+// (`written`), then what the panel shows of the output time (`frame`).
+import type { KernelPool, VoxelSimulation } from '@voxstrata/wasm'
+import { Outbox } from '../source/memory-store'
+import { HCC_KEPT, hccStore } from './hcc-store'
 import {
   configure,
   categories,
@@ -32,7 +38,7 @@ async function run({ base, settings }: HccRequest) {
   const url = new URL('voxstrata.mjs', base).href
   const [library, voxstrata, compiler, mathlib, sbml, composition, study, scene] =
     await Promise.all([
-      import(/* @vite-ignore */ url) as Promise<typeof import('../../../wasm/js/voxstrata')>,
+      import(/* @vite-ignore */ url) as Promise<typeof import('@voxstrata/wasm')>,
       compile('voxstrata.wasm'),
       compile('compiler.wasm'),
       compile('mathlib.wasm'),
@@ -82,6 +88,8 @@ async function run({ base, settings }: HccRequest) {
     })
     simulation = sim
     const saved = await record(inputs, sbml, composition, sim.buildInfo(), sim.resolvedStudy())
+    const outbox = new Outbox(HCC_KEPT)
+    const out = hccStore(saved, new Date(), outbox)
     const ready = performance.now()
     let simulationMs = 0
     let captureMs = 0
@@ -97,7 +105,14 @@ async function run({ base, settings }: HccRequest) {
       groupedCells: sim.groupedCells,
       poolStats: pool?.stats() ?? null,
     })
-    send({ type: 'inputs', inputs: saved, runtime: runtime() })
+    // the inputs' files go with the store's
+    send({ type: 'inputs', inputs: { ...saved, files: new Map() }, runtime: runtime() })
+    const post = (written: number, state: 'running' | 'done') => {
+      const { message, transfer } = outbox.take()
+      send(message, transfer)
+      send({ type: 'written', written, state })
+    }
+    post(0, 'running')
     send({ type: 'phase', phase: 'running' })
     let index = 0
     for (;;) {
@@ -139,21 +154,31 @@ async function run({ base, settings }: HccRequest) {
       const diagnostics = exclusive
         ? { time: sim.time, lineage, counts, events: sim.events(), balance: sim.balance() }
         : undefined
+      // the coarse levels of a grid above one chunk, as the native writer makes them
+      const levels: Record<string, ReturnType<VoxelSimulation['levels']>> = {}
+      for (const name of Object.keys(images)) {
+        if (!out.hasLevels(name)) continue
+        levels[name] = sim.levels(name === DRUG ? DRUG : name.slice('cells.'.length))
+      }
+      out.append(index, images, diagnostics, levels)
+      out.publish(undefined, runtime(), 'running')
       captureMs += performance.now() - after
-      send(
-        {
-          type: 'frame',
-          index,
-          volume,
-          images,
-          runtime: runtime(),
-          ...(diagnostics ? { diagnostics } : {}),
-        },
-        [...Object.values(images), ...Object.values(lineage)].map((data) => data.buffer),
-      )
+      post(index + 1, 'running')
+      const report = diagnostics
+        ? {
+            diagnostics: {
+              time: diagnostics.time,
+              counts,
+              events: diagnostics.events,
+              balance: diagnostics.balance,
+            },
+          }
+        : {}
+      send({ type: 'frame', index, volume, runtime: runtime(), ...report })
       index++
     }
     if (index !== inputs.study.time.outputs.length) throw new Error('Missing voxel output times.')
+    post(index, 'done')
     send({ type: 'done', runtime: runtime() })
   } finally {
     try {

@@ -590,7 +590,7 @@ test.describe('the perfusion in the 2D view', () => {
 })
 
 test.describe('the live 2D demo', () => {
-  test.skip(!HAS_BROWSER_BUILD, 'no browser build of voxstrata: scripts/wasm/build.sh')
+  test.skip(!HAS_BROWSER_BUILD, 'no @voxstrata/wasm package: npm ci')
   test.describe.configure({ timeout: 240_000 })
   let site: string | undefined
   let served: Served | undefined

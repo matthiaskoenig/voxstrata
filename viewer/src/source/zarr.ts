@@ -1,5 +1,6 @@
 // The source of a result/4 store (docs/contracts.md): Zarr v3, zstd, read with zarrita over HTTP,
-// from a local folder or through a readable the page holds (location.ts). Opening reads the root
+// from a local folder or through a readable the page holds (location.ts: a run in the browser
+// writes its store into memory, memory-store.ts). Opening reads the root
 // attributes, the times, the mesh (of 2 or 3 dimensions), the cell ids and the metadata of every
 // field and cell value and their extents; after that, one output time of one field is one request
 // (its chunk `[1, V]`), the extents of all times of a layer another (its one chunk `[T, 2]`), and
@@ -12,6 +13,7 @@ import * as zarr from 'zarrita'
 import { fileTitle } from '../ui/format'
 import type { RequestFetch } from './index-fetch'
 import {
+  LIVE_HREF,
   NO_STORE,
   preVoxstrataContract,
   PRE_VOXSTRATA_REFUSED,
@@ -45,6 +47,11 @@ export interface ZarrSourceOptions {
   fetch?: RequestFetch | typeof fetch
   /** The root node as read before (openResult reads it to tell the kinds apart): not read again. */
   root?: RootNode
+  /**
+   * `store` (default): a store a run wrote or writes; `live`: the store of a run in the browser
+   * (live.ts), which writes its run information with its end and has none to show before.
+   */
+  kind?: 'store' | 'live'
 }
 
 type Store = zarr.AsyncReadable
@@ -53,17 +60,21 @@ type Dtype = 'float64' | 'uint8' | 'uint16' | 'uint32' | 'uint64'
 
 /**
  * Opens the result/4 store at `location` (the directory `result.zarr`: its URL, relative to the
- * page in a browser, or its folder). Rejects with a message naming the store when it is missing or
- * is not result/4.
+ * page in a browser, or its folder; or a store the page holds, as a run in the browser writes it,
+ * `options.kind` `live`). Rejects with a message naming the store when it is missing or is not
+ * result/4.
  */
 export async function openZarrResult(
   location: StoreLocation,
   options: ZarrSourceOptions = {},
 ): Promise<MeshSource> {
   const reader = readerOf(location, options.fetch)
-  const { store, href } = reader
+  const kind = options.kind ?? 'store'
+  const { store } = reader
+  // a run in the browser is named as such, not as the memory it is held in
+  const href = kind === 'live' ? LIVE_HREF : reader.href
   const readMeta = async (): Promise<ResultMeta> =>
-    meshMeta(await readRoot(reader, 'result/4 store'), href)
+    meshMeta(await readRoot({ ...reader, href }, 'result/4 store'), href)
   const root = zarr.root(store)
   let meta = options.root ? meshMeta(options.root, href) : await readMeta()
   const T = meta.times.length
@@ -160,7 +171,7 @@ export async function openZarrResult(
   const layers = meshLayers(meta, flow, properties)
   const runInfo = meta.run ? runReader(access, () => meta) : undefined
   return {
-    kind: 'store',
+    kind,
     href,
     title: fileTitle(meta.study),
     dimension: dim,
@@ -178,7 +189,9 @@ export async function openZarrResult(
     ...(properties ? { properties } : {}),
     ...(meta.totals ? { totals: totalsReader(access, () => meta, times) } : {}),
     record: async (signal) =>
-      runInfo ? { kind: 'fem', info: await runInfo(signal), scene: meta.scene } : null,
+      runInfo && (kind === 'store' || meta.complete)
+        ? { kind: 'fem', info: await runInfo(signal), scene: meta.scene }
+        : null,
     written: () => meta.written,
     field: (id, t, signal) => read(fields, `fields/${id}`, `field ${id}`, t, signal),
     cells: (name, t, signal) => read(cells, `cells/${name}`, `cell value ${name}`, t, signal),

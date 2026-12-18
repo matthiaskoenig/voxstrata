@@ -11,7 +11,7 @@ import { expect, test, type Browser, type Page } from '@playwright/test'
 import { serve, type Served } from '../scripts/serve'
 import { BUNDLE_MS, bundleSite, HAS_BROWSER_BUILD, LIVE_PAGE, slabFirstFrame } from './live-site'
 
-test.skip(!HAS_BROWSER_BUILD, 'no browser build of voxstrata: scripts/wasm/build.sh')
+test.skip(!HAS_BROWSER_BUILD, 'no @voxstrata/wasm package: npm ci')
 test.describe.configure({ timeout: 300_000 })
 
 let dir: string | undefined

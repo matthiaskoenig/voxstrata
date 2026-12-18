@@ -524,7 +524,10 @@ presented to a canvas ends the GPU instance. A machine with a GPU needs only
 `--use-angle=swiftshader` and `--enable-features=Vulkan`; one without a GPU, such as a CI runner,
 needs `--use-vulkan=swiftshader` too. The dev server listens on port 5181, or on the one
 `VOXSTRATA_VIEWER_PORT` names: worktrees that run their tests at the same time each set a port of
-their own (a taken port fails the run, it never tests another worktree's pages). The tests compare
+their own (a taken port fails the run, it never tests another worktree's pages). Started by the
+tests (`VOXSTRATA_VIEWER_E2E=1`), the dev server sends no update of a changed file, so an edit of
+the tree while they run does not reload a page under test, and its dependency optimizer scans every
+page it serves at its start (`optimizeDeps.entries` of `vite.config.ts`). The tests compare
 the pixels of screenshots with the colormap: a linear field at device-pixel ratios 1 and 2 and
 with a range narrower than its values, flat cell values, edges and tags (also across a change of
 store), a lost device (restored, or not), `destroy()`, a change of the device-pixel ratio, and a
@@ -609,18 +612,31 @@ the volume mode of the seven lobules, and all of them at 2e6 tetrahedra.
 `<voxstrata-viewer live="<url>">` is the viewer of a run in the browser: the page of the
 [lobule demo](demo.md) (`docs/demo/lobule/index.html`, `live="./"`). `src/live/run.ts` fetches
 and compiles the modules of the bundle at that URL once, keeps the simulation worker
-(`docs/demo/lobule/worker.mjs`, whose protocol is unchanged) across runs with its kernel pool,
-and stops a run by terminating it; `src/live/isolation.ts` makes the page cross-origin isolated
-with the service worker `coi.js` (one reload, guarded in `sessionStorage`). `createLiveSource` in
-`src/source/live.ts` is a `ResultSource` of the worker's frames: `written()` grows with each,
-`refresh()` has nothing to do, and the time bar covers the frames computed so far (on the newest
-until the user scrubs back). Every frame stays in memory, at most 1 GB of them
-(`LIVE_MAX_BYTES`): a run which would keep more is refused at its mesh. The panel
+(`docs/demo/lobule/worker.mjs`) across runs with its kernel pool, and stops a run by terminating
+it; `src/live/isolation.ts` makes the page cross-origin isolated with the service worker `coi.js`
+(one reload, guarded in `sessionStorage`). A run in the browser writes the same store as
+`voxstrata run`, into memory: the worker writes the run's result/4 store with
+`src/live/result4-writer.ts` (built as `dist/voxstrata-live-store.js`, which it imports from the
+viewer beside the page) into an `Outbox`, and after the mesh, each output time and the end posts
+the files it wrote as a `chunks` message, their buffers moved to the page, then a `written`
+message with the output times written and the run's state. The page puts the files into a
+`MemoryStore` (`src/source/memory-store.ts`), which `createLiveSource` in `src/source/live.ts`
+opens with `openZarrResult` as any result/4 store (`kind: 'live'`): its `updates` are the
+worker's `written` messages (`failed` for an error it posts, `stopped` for a stop), each read
+from the store, and the time bar covers the output times computed so far (on the newest until the
+user scrubs back). It shows the run information once the run is complete. Every output time
+stays in memory, at most 1 GB of them (`LIVE_MAX_BYTES`): a run which would keep more is refused
+at its mesh. The HCC page's worker (`src/live/hcc.worker.ts`) writes its result/5 store the same
+way (`src/live/hcc-store.ts` on `src/live/voxel-writer.ts`: chunks of 64^3 voxels, a grid of at
+most 64 a side one chunk of its own size, no chunk of NaN alone), which a voxel source reads; its
+bricks are decoded on the page's thread, from the store's own bytes, not by the decode pool's
+workers, which cannot see the page's memory (a chunk in memory is uncompressed, so decoding it is
+one copy into the brick). The panel
 (`src/ui/LivePanel.vue`) holds the scene (the 2D lobule of its parameters, or a 3D slab of
-`src/live/study.ts`: `?scene=slab3d`, 75 µm high, and `?scene=slab3d150`, 150 µm, which
-`test/live-study.test.ts` holds to `testdata/studies/lobules3d/slab_h75.scene.json` and
-`slab.scene.json`; the study of `testdata/studies/live/demo.study.json`, which
-the memory tests of the browser build run too), the parameters, Run and Stop, the mode, the
+`src/live/study.ts`: `?scene=slab3d`, 75 µm high, and `?scene=slab3d150`, 150 µm, the scenes
+`live/slab_h75.scene.json` and `live/slab.scene.json` of `@voxstrata/wasm`; the study
+`live/demo.study.json` of the same package, which the memory tests of the browser build run
+too), the parameters, Run and Stop, the mode, the
 timing and the totals (the amounts in mol with an SI prefix, `formatAmount` of `src/ui/format.ts`,
 per µm in 2D; the inflow in µm²/s in 2D, µm³/s in 3D), whose terms it shows
 before the first frame (`PENDING_TOTALS`), so that it keeps its size. A 3D run opens on its slice
@@ -630,43 +646,43 @@ before the first frame (`PENDING_TOTALS`), so that it keeps its size. A 3D run o
 which `scripts/wasm/bundle.sh <site dir>` places in `viewer/` beside the page and the browser
 build in `<site dir>/demo/lobule/`, and the colour scheme and styles the page shares with the
 viewer's pages (`docs/viewer/page.js`, `docs/viewer/page.css`) in `<site dir>/viewer/`, as on the
-documentation's site:
+documentation's site. The browser build is that of the `@voxstrata/wasm` the viewer pins, from
+`viewer/node_modules`; the job `wasm (live)` of CI puts the package of its own build there first:
 
 ```bash
-scripts/wasm/build.sh --browser
 npm ci --prefix viewer
 scripts/wasm/bundle.sh target/wasm/site
 node viewer/scripts/serve.ts target/wasm/site 8000   # http://127.0.0.1:8000/demo/lobule/
 ```
 
 `e2e/live.spec.ts` bundles the site once for its tests (`e2e/live-site.ts`; skipped without the
-browser build; `bundle.sh` runs under `scripts/lib/proc.sh`, so a time limit ends the build with
-it), serves it without isolation headers, as GitHub Pages, and runs it in headless Chromium with
-`?workers=2` for the CPU rules: 5 min on the kernel pool after at most one reload, the time bar over
-all 6 frames, the page's L2 norm of S and sum of squares of S bitwise those of the same run in Node,
-the totals in the shell's number format, more than 50 colours on the canvas for S and 20 for
-`protein`, and the probe at a vertex and in a cell equal to the values of the Node run; a Stop which
-ends the simulation worker with its kernel workers, the frames computed kept, the slider following
-the newest frame until scrubbed back, and a new run after it; an error of voxstrata with its message,
-then a run on the same worker; `?coi=0` and blocked service workers on one core without a reload,
-bitwise as Node; a service worker whose install fails, which settles at once and is not tried again
-on the next load; kernel workers which do not start and kernel workers which refuse the attach, both
-on one core with the reason shown, bitwise as Node and not tried again; a Stop while voxstrata loads;
-and the page at 390 px without horizontal scroll and at 1280 px, with nothing of the panel (its
-totals too, from before the run through its loading, held there) nor the header's count, the time
-bar or the legend moving while the frames come in. `live_slab_first_frame` opens `?scene=slab3d`:
-the slab's fixed parameters shown and disabled, its first frame drawn in the 3D view, cut at
-mid-height (the time from Run to it recorded, not gated on SwiftShader), the status naming its
-tetrahedra, the 150 um slab chosen with its height, mesh and memory in the hint and its scene in
-the address, and back to the 2D lobule with its inputs as they were. `3D follows a growing run`
-turns the slab's view while it runs: the next frame is drawn in that view, its camera and its
-address unchanged, and the 2D slice is one click away. The local gates `e2e/live-slab.perf.ts` (the
-project `perf`, not in CI) take that first frame within 60 s on the machine's GPU, and run the
-150 um slab to its end in Chromium and in Playwright's Firefox (`npx playwright install firefox`;
-without it that run is skipped): its wasm memory past 2 GiB and within 4 GiB, its last frame in
-the 3D view (in Firefox without WebGPU, as on Linux, the viewer's note instead), its wall time and
-peak printed and a screenshot kept; `VOXSTRATA_PERF_TALL_MINUTES` (default 2) sets its minutes.
-There are no console errors.
+package `@voxstrata/wasm` in `viewer/node_modules`; `bundle.sh` runs under `scripts/lib/proc.sh`, so
+a time limit ends the build with it), serves it without isolation headers, as GitHub Pages, and runs
+it in headless Chromium with `?workers=2` for the CPU rules: 5 min on the kernel pool after at most
+one reload, the time bar over all 6 frames, the page's L2 norm of S and sum of squares of S bitwise
+those of the same run in Node, the totals in the shell's number format, more than 50 colours on the
+canvas for S and 20 for `protein`, and the probe at a vertex and in a cell equal to the values of
+the Node run; a Stop which ends the simulation worker with its kernel workers, the frames computed
+kept, the slider following the newest frame until scrubbed back, and a new run after it; an error of
+voxstrata with its message, then a run on the same worker; `?coi=0` and blocked service workers on
+one core without a reload, bitwise as Node; a service worker whose install fails, which settles at
+once and is not tried again on the next load; kernel workers which do not start and kernel workers
+which refuse the attach, both on one core with the reason shown, bitwise as Node and not tried
+again; a Stop while voxstrata loads; and the page at 390 px without horizontal scroll and at
+1280 px, with nothing of the panel (its totals too, from before the run through its loading, held
+there) nor the header's count, the time bar or the legend moving while the frames come in.
+`live_slab_first_frame` opens `?scene=slab3d`: the slab's fixed parameters shown and disabled, its
+first frame drawn in the 3D view, cut at mid-height (the time from Run to it recorded, not gated on
+SwiftShader), the status naming its tetrahedra, the 150 um slab chosen with its height, mesh and
+memory in the hint and its scene in the address, and back to the 2D lobule with its inputs as they
+were. `3D follows a growing run` turns the slab's view while it runs: the next frame is drawn in
+that view, its camera and its address unchanged, and the 2D slice is one click away. The local gates
+`e2e/live-slab.perf.ts` (the project `perf`, not in CI) take that first frame within 60 s on the
+machine's GPU, and run the 150 um slab to its end in Chromium and in Playwright's Firefox
+(`npx playwright install firefox`; without it that run is skipped): its wasm memory past 2 GiB and
+within 4 GiB, its last frame in the 3D view (in Firefox without WebGPU, as on Linux, the viewer's
+note instead), its wall time and peak printed and a screenshot kept; `VOXSTRATA_PERF_TALL_MINUTES`
+(default 2) sets its minutes. There are no console errors.
 
 ## CI
 
@@ -695,17 +711,20 @@ sweeps of the mesher (`quality_sweep_heavy_*`: rings 1 to 4, 22 meshes; and the 
 than 10^5 tetrahedra in `tests/volume.rs`; ignored in the debug test run, in a release build) and
 ShellCheck run locally, in `scripts/check.sh`. Beside the job `check`, the job `wasm` (the reusable
 workflow `.github/workflows/wasm.yml`, so that its cache key hashes that file and not `ci.yml`)
-runs the browser build on two Ubuntu 24.04 runners, each building it whole and running half of its
-tests: the native dependencies from the cache of the Open MPI leg (built there on a miss), the wasi
-dependencies, sbmlsim-core's artifacts and the target directories cached,
-`scripts/wasm/build.sh`; on one the format and Clippy of the browser build's crates and the tests
-of 3D lobules of `wasm/host`, on the other the rest of `wasm/host`'s tests, the type check of
-`voxstrata.d.ts`, the Node tests of `wasm/js` and the end-to-end tests of the viewer's
-[live mode](#live-mode) on that browser build. The job `viewer` runs the lint, the type check and
-the unit tests of the [viewer](#the-viewer) in Node 24, the job `viewer-e2e` its end-to-end tests
-on six runners (Playwright's `--shard` with `--fully-parallel`); the tests against a store of
-`voxstrata run` need the native build and run in `scripts/check.sh`, those of the live page run in
-the job `wasm`. The job `contract` (the
+runs the browser build on three Ubuntu 24.04 runners, each building it whole and running a third
+of its tests: the native dependencies from the cache of the Open MPI leg (built there on a miss),
+the wasi dependencies, sbmlsim-core's artifacts and the target directories cached,
+`scripts/wasm/build.sh`; on the first the format and Clippy of the browser build's crates and the
+tests of 3D lobules of `wasm/host`, on the second the rest of `wasm/host`'s tests, the type check
+of `voxstrata.d.ts` and the Node tests of `wasm/js`, on the third the end-to-end tests of the
+viewer's [live mode](#live-mode) on that browser build, packed as `@voxstrata/wasm`
+(`scripts/contract/pack-wasm.sh`) and put in place of the pinned package in
+`viewer/node_modules`. The job `viewer` runs the lint, the type check and the unit tests of the
+[viewer](#the-viewer) in Node 24, the job `viewer-e2e` its end-to-end tests on six runners
+(Playwright's `--shard` with `--fully-parallel`) but those of the live pages, which the job
+`viewer-live` runs on the pinned `@voxstrata/wasm` (they would all fall into two of the shards,
+which Playwright cuts by the count of their tests); the tests against a store of `voxstrata run`
+need the native build and run in `scripts/check.sh`. The job `contract` (the
 reusable workflow `.github/workflows/packages.yml`, which `release.yml` calls too) builds the
 release `voxstrata` and the browser build (the caches of the job `wasm`, its whole `target`
 restored, never saved), then `scripts/contract/build.sh`: `schemas/` current, the golden stores
@@ -726,8 +745,9 @@ on a miss. After each run on `main` its job `caches` deletes the superseded entr
 the native dependencies, the target directories and the Cargo caches only the newest of each kind
 stays (a kind is a key without its hashes), so that old entries do not push the current ones out of
 the 10 GB. `.github/workflows/docs.yml` builds these pages (below) on `main` and pull requests, and
-in a job of its own the browser build (`build.sh --browser`, the wasi dependencies from the cache of
-the job `wasm`), whose bundle with the viewer's build goes to `demo/lobule/` of the site. Its job
+in a job of its own the bundle of the browser build of the pinned `@voxstrata/wasm` with the
+viewer's build (`scripts/wasm/bundle.sh`), which goes to `demo/lobule/` and `demo/hcc/` of the
+site. Its job
 `example` builds the native voxstrata in release (the native dependencies from the cache of the Open
 MPI leg of the job `check`, under the same key, built there on a miss; rust-cache saved by `main`),
 runs the viewer's example (`testdata/studies/lobules/viewer_example.study.json`, about 10 s) and

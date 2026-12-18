@@ -11,10 +11,18 @@
 // frames while playing. A buffer it does not hand on (an absent chunk, an aborted or failed read)
 // it keeps.
 import { imageOf, type VoxelMeta } from '../store/meta'
+import { originOf, setToken } from '../../src/source/token'
 import { openVoxelStore, type OpenOptions, type VoxelStore } from '../store/open'
 
 export type WorkerRequest =
-  | { type: 'open'; store: number; source: string | FileSystemDirectoryHandle; meta: VoxelMeta }
+  | {
+      type: 'open'
+      store: number
+      source: string | FileSystemDirectoryHandle
+      meta: VoxelMeta
+      /** The token of the store's origin (the worker has no `sessionStorage`): sent as a header. */
+      token?: string
+    }
   | {
       type: 'load'
       id: number
@@ -66,6 +74,10 @@ export function decoder(
 
   const handle = async (request: WorkerRequest): Promise<void> => {
     if (request.type === 'open') {
+      if (request.token && typeof request.source === 'string') {
+        const origin = originOf(request.source)
+        if (origin) setToken(origin, request.token)
+      }
       stores.set(request.store, open(request.source, { meta: request.meta }))
       return
     }

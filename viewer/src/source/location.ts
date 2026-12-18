@@ -5,6 +5,10 @@
 import * as zarr from 'zarrita'
 import { FolderStore } from '../../voxel/store/folder-store'
 import { indexFetch, type RequestFetch } from './index-fetch'
+import { readerFor } from './readers'
+// the schemes this build registers: every store, on the page and in a worker, is read here
+import './schemes'
+import { TokenRefused, withToken } from './token'
 import type { StoreLocation } from './types'
 
 /** What a refusal of a store of before the rename says it was written by (and what to do). */
@@ -23,6 +27,9 @@ export function preVoxstrataContract(attributes: Record<string, unknown>): strin
 
 /** The `href` of a store the page holds, which has no URL and no folder. */
 export const IN_MEMORY = 'a store in memory'
+
+/** The `href` of the store of a run in the browser (live.ts): it is held in memory too. */
+export const LIVE_HREF = 'a run in the browser'
 
 /** A store's reader and where it is. */
 export interface StoreReader {
@@ -53,10 +60,19 @@ export function readerOf(
   if (typeof at === 'string') {
     // the page's location, or a worker's
     const href = new URL(at, typeof location === 'undefined' ? undefined : location.href).href
+    const request = withToken(
+      fetch ? (r: Request) => fetch(r) : (r: Request) => globalThis.fetch(r),
+    )
+    // a scheme registered in readers.ts reads its own store, through the page's fetch
+    const factory = readerFor(href)
+    if (factory) return { store: factory(href, request), href, url: false }
     // a shard's index by a suffix range (`bytes=-n`), not by a HEAD's length: a host that gzips
     // (GitHub Pages) answers a HEAD with the gzipped length, while the browser asks a range for
     // the file's own bytes (docs/viewer.md)
-    const store = new zarr.FetchStore(href, { useSuffixRequest: true, fetch: indexFetch(fetch) })
+    const store = new zarr.FetchStore(href, {
+      useSuffixRequest: true,
+      fetch: indexFetch(request),
+    })
     return { store, href, url: true }
   }
   if (isFolder(at)) return { store: new FolderStore(at), href: at.name, url: false }
@@ -80,6 +96,8 @@ export async function readRoot(reader: StoreReader, what: string): Promise<RootN
   try {
     bytes = await store.get('/zarr.json', NO_STORE)
   } catch (error) {
+    // a server which wants a token is asked for one, not reported as unreachable
+    if (error instanceof TokenRefused) throw error
     // fetch rejects with a TypeError, and says no more, where the network or the server's CORS
     // headers keep the response from the page
     const reason =

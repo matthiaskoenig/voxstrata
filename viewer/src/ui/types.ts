@@ -93,6 +93,8 @@ export interface ViewerStatus {
   drawnScale: string
   /** Something is loading, or the screen is behind what is asked for. */
   busy: boolean
+  /** The output times written (or computed) so far. */
+  written: number
 }
 
 /** The marker of a pinned point over a panel's canvas, CSS px of the canvas. */

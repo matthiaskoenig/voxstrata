@@ -33,7 +33,7 @@ const GATE_MS = 60_000
 /** The simulated minutes of the 150 µm slab's runs. */
 const TALL_MINUTES = Number(process.env.VOXSTRATA_PERF_TALL_MINUTES ?? '2')
 
-test.skip(!HAS_BROWSER_BUILD, 'no browser build of voxstrata: scripts/wasm/build.sh')
+test.skip(!HAS_BROWSER_BUILD, 'no @voxstrata/wasm package: npm ci')
 
 let dir: string
 let served: Served

@@ -1,5 +1,6 @@
-// Small synthetic result/4 stores for the tests, written with zarrita as docs/contracts.md lays
-// them out (Zarr v3, zstd): the mesh, two fields, cell values, their extents and the tags.
+// Small synthetic result/4 stores for the tests, as docs/contracts.md lays them out (Zarr v3), by
+// the writer of a run in the browser (src/live/result4-writer.ts, its chunks uncompressed): the
+// mesh, two fields, cell values, their extents and the tags.
 // `writeFixtureResult` writes a 2D store (triangles, one cell value per triangle, a tag of the
 // triangles and one of edges), `fixtureBox3d` a 3D one (the tetrahedra of a cube, the tags of
 // two of its faces). The values are `fixtureField` (or the test's own) and `fixtureCells` in 2D,
@@ -9,10 +10,10 @@
 // `fixtureFlow` and `fixtureVessels` make them; likewise the fixed properties (`properties/`),
 // the totals over time (`totals/`) and the run information (`run`): `fixtureProperties`,
 // `fixtureTotals` and `fixtureRun`.
-import { mkdir, rm } from 'node:fs/promises'
-import { join } from 'node:path'
-import FileSystemStore from '@zarrita/storage/fs'
-import * as zarr from 'zarrita'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { writeResult4End, writeResult4Frame, writeResult4Mesh } from '../src/live/result4-writer'
+import { bytesOf, chunkKey, MemoryStore, putArray } from '../src/source/memory-store'
 import type {
   Flow,
   Property,
@@ -387,11 +388,6 @@ export function fixtureGrid(): { vertices: Float64Array; triangles: Uint32Array 
   return { vertices: Float64Array.from(vertices), triangles: Uint32Array.from(triangles) }
 }
 
-const ZSTD: zarr.CodecMetadata[] = [
-  { name: 'bytes', configuration: { endian: 'little' } },
-  { name: 'zstd', configuration: { level: 3, checksum: false } },
-]
-
 /** What a store holds; `writeStore` lays it out. */
 interface StoreContent {
   dimension: 2 | 3
@@ -729,29 +725,17 @@ function sortTriples(triples: Uint32Array): Uint32Array {
   return Uint32Array.from(rows.flat())
 }
 
-/** The smallest and the largest finite value of `values`, NaN without one. */
-function extentOf(values: Float64Array): Float64Array {
-  let lo = Infinity
-  let hi = -Infinity
-  for (const v of values) {
-    if (!Number.isFinite(v)) continue
-    if (v < lo) lo = v
-    if (v > hi) hi = v
-  }
-  return lo <= hi ? Float64Array.of(lo, hi) : Float64Array.of(NaN, NaN)
-}
-
-/** Writes `content` as the store `<dir>/result.zarr` (replacing one there); returns its path. */
+/**
+ * Writes `content` as the store `<dir>/result.zarr` (replacing one there); returns its path. The
+ * store is laid out by the writer of a run in the browser (src/live/result4-writer.ts), as its
+ * worker would write the run: the mesh, the times written, the end.
+ */
 async function writeStore(dir: string, content: StoreContent): Promise<string> {
-  const { dimension: dim, vertices, cells, element, times, written, cellElement } = content
-  const V = vertices.length / dim
-  const N = cells.length / (dim + 1)
-  const C = cellElement.length
+  const { dimension: dim, times, written } = content
   const T = times.length
   const path = join(dir, 'result.zarr')
   await rm(path, { recursive: true, force: true })
   await mkdir(path, { recursive: true })
-  const root = zarr.root(new FileSystemStore(path))
 
   const meta: ResultMeta = {
     version: 'result/4',
@@ -776,138 +760,61 @@ async function writeStore(dir: string, content: StoreContent): Promise<string> {
   if (content.properties) meta.properties = true
   if (content.totals) meta.totals = true
   if (content.run) meta.run = true
-  const groups = ['mesh', 'mesh/tags', 'mesh/facets', 'fields', 'cells', 'extents']
-  for (const group of [...groups, 'extents/fields', 'extents/cells']) {
-    await zarr.create(root.resolve(group))
-  }
 
-  await whole(root, 'time', 'float64', [T], Float64Array.from(times))
-  await whole(root, 'mesh/vertices', 'float64', [V, dim], vertices)
-  await whole(root, 'mesh/cells', 'uint32', [N, dim + 1], cells)
-  await whole(root, 'mesh/element', 'uint64', [N], element)
-  for (const tag of content.tags) {
-    if ('cells' in tag) {
-      await whole(root, `mesh/tags/${tag.name}`, 'uint32', [tag.cells.length], tag.cells)
-    } else {
-      const shape = [tag.facets.length / dim, dim]
-      await whole(root, `mesh/facets/${tag.name}`, 'uint32', shape, tag.facets)
-    }
-  }
-  await whole(root, 'cells/element', 'uint64', [C], cellElement)
-
-  for (const id of FIXTURE_FIELDS) {
-    await rows(root, `fields/${id}`, T, V, written, (t) => content.field(id, t))
-  }
-  for (const name of content.cellValues) {
-    await rows(root, `cells/${name}`, T, C, written, (t) => content.cellRow(name, t))
-  }
-  if (content.flow) {
-    // as `voxstrata run` writes it, once at the setup (docs/contracts.md)
-    const { pressure, velocity } = content.flow
-    await zarr.create(root.resolve('flow'))
-    await whole(root, 'flow/pressure', 'float64', [pressure.length], pressure, { units: 'Pa' })
-    const shape = [velocity.length / dim, dim]
-    await whole(root, 'flow/velocity', 'float64', shape, velocity, { units: 'um/s' })
-  }
-  if (content.vessels) {
-    const { start, end, radius, tree, trees, treeType = 'uint8' } = content.vessels
-    // each array of its own length, so that a test can write them of different lengths
-    await zarr.create(root.resolve('vessels'), { attributes: { trees } })
-    await whole(root, 'vessels/start', 'float64', [start.length / 3, 3], start, { units: 'um' })
-    await whole(root, 'vessels/end', 'float64', [end.length / 3, 3], end, { units: 'um' })
-    await whole(root, 'vessels/radius', 'float64', [radius.length], radius, { units: 'um' })
-    const typed = { uint8: Uint8Array, uint16: Uint16Array, uint32: Uint32Array }[treeType]
-    await whole(root, 'vessels/tree', treeType, [tree.length], typed.from(tree))
-  }
-  // the groups name their arrays (a reader over HTTP cannot list a group), in their order
-  if (content.properties) {
-    const names = content.properties.map((p) => p.name)
-    await zarr.create(root.resolve('properties'), { attributes: { names } })
-    for (const { name, units, description, location, values } of content.properties) {
-      const attributes = { units, description, location }
-      await whole(root, `properties/${name}`, 'float64', [values.length], values, attributes)
-    }
-  }
-  if (content.totals) {
-    const names = content.totals.map((p) => p.name)
-    await zarr.create(root.resolve('totals'), { attributes: { names } })
-    for (const { name, units, description, values } of content.totals) {
-      const attributes = { units, description }
-      await whole(root, `totals/${name}`, 'float64', [values.length], values, attributes)
-    }
-  }
-  if (content.run) {
-    const attributes = content.run as unknown as Record<string, unknown>
-    await zarr.create(root.resolve('run'), { attributes })
-  }
-
-  // The root attributes last, as `voxstrata run` writes `written` after the chunks it counts.
-  await zarr.create(root, { attributes: meta as unknown as Record<string, unknown> })
-  return path
-}
-
-type Root = zarr.Location<FileSystemStore>
-
-/** The array `path` in one chunk, holding `data`, with the attributes `attributes`. */
-async function whole<D extends 'float64' | 'uint8' | 'uint16' | 'uint32' | 'uint64'>(
-  root: Root,
-  path: string,
-  dtype: D,
-  shape: number[],
-  data: zarr.TypedArray<D>,
-  attributes: Record<string, unknown> = {},
-): Promise<void> {
-  const array = await zarr.create(root.resolve(path), {
-    shape,
-    chunkShape: shape.map((n) => Math.max(n, 1)),
-    dtype,
-    codecs: ZSTD,
-    fillValue: (dtype === 'float64' ? NaN : dtype === 'uint64' ? 0n : 0) as zarr.Scalar<D>,
-    attributes,
+  const store = new MemoryStore()
+  const mode = { cores: 1, workers: 0, reason: null }
+  writeResult4Mesh(store, {
+    type: 'mesh',
+    mode,
+    meta,
+    times: Float64Array.from(times),
+    dimension: dim,
+    vertices: content.vertices,
+    cells: content.cells,
+    element: content.element,
+    tags: Object.fromEntries(
+      content.tags.flatMap((t) => ('cells' in t ? [[t.name, t.cells]] : [])),
+    ),
+    facets: Object.fromEntries(
+      content.tags.flatMap((t) => ('facets' in t ? [[t.name, t.facets]] : [])),
+    ),
+    cellIds: content.cellElement,
+    ...(content.flow ? { flow: content.flow } : {}),
+    ...(content.vessels ? { vessels: content.vessels } : {}),
+    ...(content.properties ? { properties: content.properties } : {}),
+    // the totals as given, NaN for the times not reached
+    ...(content.totals ? { totals: content.totals } : {}),
+    ...(content.run ? { run: content.run } : {}),
+    quality: {},
+    seconds: 0,
   })
-  // an array of no elements has no chunks (and zarrita cannot set one)
-  if (shape.includes(0)) return
-  await zarr.set(array, null, { data, shape, stride: strides(shape) })
-}
-
-/**
- * The array `path` of `[T, n]` in chunks `[1, n]`, the rows below `written` from `row`, and its
- * extents `extents/<path>` (`[T, 2]` in one chunk, NaN rows below `written`).
- */
-async function rows(
-  root: Root,
-  path: string,
-  T: number,
-  n: number,
-  written: number,
-  row: (t: number) => Float64Array,
-): Promise<void> {
-  const create = (at: string, width: number, chunkRows = 1) =>
-    zarr.create(root.resolve(at), {
-      shape: [T, width],
-      chunkShape: [chunkRows, Math.max(width, 1)],
-      dtype: 'float64',
-      codecs: ZSTD,
-      fillValue: NaN,
-    })
-  const array = await create(path, n)
-  const extents = await create(`extents/${path}`, 2, T)
-  const table = new Float64Array(2 * T).fill(NaN)
   for (let t = 0; t < written; t++) {
-    const values = row(t)
-    await zarr.set(array, [t, null], { data: values, shape: [n], stride: [1] })
-    table.set(extentOf(values), 2 * t)
+    const fields = Object.fromEntries(FIXTURE_FIELDS.map((id) => [id, content.field(id, t)]))
+    const cells = Object.fromEntries(content.cellValues.map((n) => [n, content.cellRow(n, t)]))
+    const summary = { phases: {}, fields: {} }
+    const frame = { mode, stats: null, index: t, time: times[t] ?? 0, summary, memory: 0 }
+    writeResult4Frame(store, { type: 'frame', ...frame, fields, cells, seconds: 0 }, meta)
   }
-  await zarr.set(extents, null, { data: table, shape: [T, 2], stride: [2, 1] })
-}
+  writeResult4End(store, { written, run: content.run ?? null }, meta)
+  const treeType = content.vessels?.treeType ?? 'uint8'
+  if (content.vessels && treeType !== 'uint8') {
+    // the tree of each segment of another unsigned type, as a reader takes it too
+    const { tree } = content.vessels
+    const typed = { uint16: Uint16Array, uint32: Uint32Array }[treeType]
+    putArray(store, 'vessels/tree', {
+      shape: [tree.length],
+      dtype: treeType,
+      chunks: [tree.length],
+    })
+    store.put(chunkKey('vessels/tree', [0]), bytesOf(typed.from(tree)))
+  }
 
-/** The row-major strides of `shape`. */
-function strides(shape: number[]): number[] {
-  const out = new Array<number>(shape.length).fill(1)
-  for (let i = shape.length - 2; i >= 0; i--) {
-    out[i] = (out[i + 1] ?? 1) * (shape[i + 1] ?? 1)
+  for (const [key, bytes] of store) {
+    const file = join(path, key)
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, bytes)
   }
-  return out
+  return path
 }
 
 /** The edges of triangle `i` as vertex pairs `[min, max]`, the pairs ascending. */
