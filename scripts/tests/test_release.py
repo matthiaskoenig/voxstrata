@@ -1,14 +1,18 @@
-"""Tests of scripts/release: versions.py (the one version) and cut.sh (a release, locally).
+"""Tests of scripts/release: versions.py (the one version), cut.sh (a release: the commit, the
+push, the wait for CI and the tag), ci_run.py (the CI run of a commit) and assets.py (the checks of
+the assets a release publishes). gh is a stand-in here, which answers as GitHub's API would.
 
 Run: uvx --with numpy --with matplotlib pytest -q scripts/tests/test_release.py
 """
 
+import io
 import json
 import os
 import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tomllib
 from pathlib import Path
 
@@ -18,6 +22,8 @@ ROOT = Path(__file__).resolve().parents[2]
 RELEASE = ROOT / "scripts" / "release"
 VERSIONS = RELEASE / "versions.py"
 CUT = RELEASE / "cut.sh"
+CI_RUN = RELEASE / "ci_run.py"
+ASSETS = RELEASE / "assets.py"
 
 # The files which carry the version.
 VERSION_FILES = [
@@ -334,8 +340,64 @@ exit 0
 """
 
 
+# A stand-in for gh (ci_run.py's `gh api --paginate --slurp <path>`): it logs its arguments to
+# $STUB_LOG and answers as GitHub's API would for one run of ci.yml (id 7) on main at the commit
+# asked for. STUB_CI is its state per call for the runs, comma separated, the last one repeated:
+# running, success, failure, none (no run) or noartifacts (a success whose artifacts expired);
+# $STUB_STATE counts the calls.
+GH_STUB = r"""#!/usr/bin/env python3
+import json, os, re, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+if os.environ.get("STUB_LOG"):
+    with open(os.environ["STUB_LOG"], "a") as log:
+        log.write("gh " + " ".join(args) + "\n")
+if args[:1] != ["api"]:
+    sys.exit(0)
+path = args[-1]
+states = os.environ.get("STUB_CI", "success").split(",")
+counter = Path(os.environ["STUB_STATE"])
+calls = int(counter.read_text()) if counter.exists() else 0
+sha = re.search(r"head_sha=([0-9a-f]{40})", path)
+if sha:
+    counter.write_text(str(calls + 1))
+    state = states[min(calls, len(states) - 1)]
+    runs = []
+    if state != "none":
+        done = state != "running"
+        conclusion = None if not done else ("failure" if state == "failure" else "success")
+        runs.append({"id": 7, "head_sha": sha[1], "head_branch": "main", "event": "push",
+                     "status": "completed" if done else "in_progress", "conclusion": conclusion,
+                     "created_at": "2026-01-01T00:00:00Z",
+                     "html_url": "https://example.org/runs/7"})
+    print(json.dumps([{"total_count": len(runs), "workflow_runs": runs}]))
+elif "/runs/7/artifacts" in path:
+    state = states[min(max(calls - 1, 0), len(states) - 1)]
+    expired = state == "noartifacts"
+    names = ["packages", "showcase", "voxstrata"]
+    print(json.dumps([{"artifacts": [{"name": n, "expired": expired} for n in names]}]))
+elif "/runs/7/jobs" in path:
+    print(json.dumps([{"jobs": [
+        {"name": "lint", "conclusion": "success", "html_url": "https://example.org/jobs/1"},
+        {"name": "contract / packages", "conclusion": "failure",
+         "html_url": "https://example.org/jobs/2"},
+    ]}]))
+else:
+    print(f"gh: no answer for {path}", file=sys.stderr)
+    sys.exit(1)
+"""
+
+
+def gh_stub(directory):
+    path = directory / "gh"
+    path.write_text(GH_STUB)
+    path.chmod(0o755)
+    return path
+
+
 def released_repository(tmp_path):
-    """A repository on main at 0.1.1 with an origin, and stand-ins for cargo and npm."""
+    """A repository on main at 0.1.1 with an origin, and stand-ins for cargo, npm and gh."""
     origin = tmp_path / "origin.git"
     repo = repository(tmp_path / "repo")
     git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
@@ -347,19 +409,24 @@ def released_repository(tmp_path):
         path = stubs / tool
         path.write_text(STUB.format(tool=tool, change=change))
         path.chmod(0o755)
+    gh_stub(stubs)
     return repo, origin, stubs
 
 
-def cut_with_stubs(repo, stubs, version, **env):
+def cut_with_stubs(repo, stubs, *args, **env):
     env = {
         **os.environ,
         **GIT_ENV,
         "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
         "STUB_LOG": str(stubs / "calls.log"),
+        "STUB_STATE": str(stubs / "state"),
+        "CUT_CI_INTERVAL": "0.01",
+        "CUT_CI_GRACE": "0",
         **env,
     }
+    (stubs / "state").unlink(missing_ok=True)
     return subprocess.run(
-        ["bash", str(repo / "scripts/release/cut.sh"), version],
+        ["bash", str(repo / "scripts/release/cut.sh"), *args],
         cwd=repo,
         check=False,
         env=env,
@@ -379,14 +446,23 @@ def default_signals():
         signal.signal(signum, signal.SIG_DFL)
 
 
-def test_cut_commits_and_tags_a_release_and_pushes_nothing(tmp_path):
+def tool_calls(stubs, tool):
+    return [
+        line
+        for line in (stubs / "calls.log").read_text().splitlines()
+        if line.startswith(f"{tool} ")
+    ]
+
+
+def test_cut_pushes_main_waits_for_ci_and_pushes_the_tag(tmp_path):
     repo, origin, stubs = released_repository(tmp_path)
     start = git(repo, "rev-parse", "HEAD")
-    result = cut_with_stubs(repo, stubs, "0.2.0-rc.1")
+    result = cut_with_stubs(
+        repo, stubs, "0.2.0-rc.1", STUB_CI="running,running,success"
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     # The versions, the three Cargo locks and the two npm locks, in that order.
-    calls = (stubs / "calls.log").read_text().splitlines()
-    assert calls == [
+    assert tool_calls(stubs, "cargo") + tool_calls(stubs, "npm") == [
         "cargo update --quiet --workspace",
         "cargo update --quiet --workspace --manifest-path crates/voxstrata-wasm/Cargo.toml",
         "cargo update --quiet --workspace --manifest-path wasm/host/Cargo.toml",
@@ -397,22 +473,83 @@ def test_cut_commits_and_tags_a_release_and_pushes_nothing(tmp_path):
         ),
     ]
     # One commit on main with every change, and the annotated tag on it.
+    head = git(repo, "rev-parse", "HEAD")
     assert git(repo, "rev-parse", "HEAD~1") == start
     assert git(repo, "log", "-1", "--format=%s") == "release: v0.2.0-rc.1"
     assert git(repo, "cat-file", "-t", "v0.2.0-rc.1") == "tag"
-    assert git(repo, "rev-parse", "v0.2.0-rc.1^{commit}") == git(
-        repo, "rev-parse", "HEAD"
-    )
+    assert git(repo, "rev-parse", "v0.2.0-rc.1^{commit}") == head
     assert git(repo, "status", "--porcelain", "--untracked-files=all") == ""
     changed = set(git(repo, "diff", "--name-only", "HEAD~1").splitlines())
     assert changed == set(VERSION_FILES) | set(LOCKS) | {"Cargo.lock"}
     for rel in VERSION_FILES:
         assert read_version(repo, rel) == "0.2.0-rc.1", rel
-    # It prints the push and the dist-tag, and pushes nothing.
-    assert "git push origin main v0.2.0-rc.1" in result.stdout
+    # It waited for the CI run of the release commit (three looks at its runs) before the tag.
+    runs = [call for call in tool_calls(stubs, "gh") if "/runs?" in call]
+    assert len(runs) == 3, runs
+    assert all(f"head_sha={head}" in call for call in runs), runs
+    # Both on origin: main at the release commit, the tag on it; and the dist-tag printed.
+    assert git(origin, "rev-parse", "main") == head
+    assert git(origin, "rev-parse", "v0.2.0-rc.1^{commit}") == head
     assert "npm dist-tag next" in result.stdout
-    assert git(origin, "rev-parse", "main") == start
+
+
+def test_cut_leaves_main_untagged_when_ci_fails_and_tag_resumes(tmp_path):
+    repo, origin, stubs = released_repository(tmp_path)
+    result = cut_with_stubs(repo, stubs, "0.2.0", STUB_CI="failure")
+    assert result.returncode == 1, result.stdout + result.stderr
+    head = git(repo, "rev-parse", "HEAD")
+    # main pushed with the release commit, no tag; the failed job and the way on named.
+    assert git(repo, "log", "-1", "--format=%s") == "release: v0.2.0"
+    assert git(origin, "rev-parse", "main") == head
+    assert git(repo, "tag") == "" and git(origin, "tag") == ""
+    assert "contract / packages (failure)" in result.stderr
+    assert "cut.sh --tag 0.2.0" in result.stderr
+    # cut.sh again refuses the version the files hold, and --tag refuses another one.
+    for args, words in [
+        (["0.2.0"], "hold 0.2.0 already"),
+        (["--tag", "0.3.0"], "do not hold"),
+    ]:
+        result = cut_with_stubs(repo, stubs, *args)
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert words in result.stderr
+    # A fix forward on main, then --tag: the tag on main's head once CI passed on it.
+    (repo / "README").write_text("fixed\n")
+    git(repo, "add", "README")
+    git(repo, "commit", "-q", "-m", "fix: the release")
+    git(repo, "push", "-q", "origin", "main")
+    fixed = git(repo, "rev-parse", "HEAD")
+    result = cut_with_stubs(repo, stubs, "--tag", "0.2.0", STUB_CI="running,success")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert git(origin, "rev-parse", "v0.2.0^{commit}") == fixed
+    assert "npm dist-tag latest" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "state, words",
+    [("none", "no run of ci.yml"), ("noartifacts", "no run of ci.yml")],
+)
+def test_cut_stops_without_a_ci_run(tmp_path, state, words):
+    repo, origin, stubs = released_repository(tmp_path)
+    result = cut_with_stubs(repo, stubs, "0.2.0", STUB_CI=state)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert words in result.stderr
+    assert git(origin, "rev-parse", "main") == git(repo, "rev-parse", "HEAD")
     assert git(origin, "tag") == ""
+
+
+def test_cut_rolls_back_when_the_push_fails(tmp_path):
+    repo, origin, stubs = released_repository(tmp_path)
+    start = git(repo, "rev-parse", "HEAD")
+    hook = origin / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\necho refused >&2\nexit 1\n")
+    hook.chmod(0o755)
+    result = cut_with_stubs(repo, stubs, "0.2.0")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert f"main goes back to {start}" in result.stderr
+    assert git(repo, "rev-parse", "HEAD") == start
+    assert git(repo, "status", "--porcelain", "--untracked-files=all") == ""
+    assert git(origin, "rev-parse", "main") == start
+    assert not tool_calls(stubs, "gh")
 
 
 @pytest.mark.parametrize(
@@ -439,3 +576,191 @@ def test_cut_rolls_back_on_a_failure_or_a_signal(tmp_path, env, status, words):
     for rel in VERSION_FILES:
         assert read_version(repo, rel) == "0.1.1", rel
     assert git(origin, "rev-parse", "main") == start
+
+
+# ci_run.py: the CI run of a commit, against the stand-in gh.
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+
+def ci_run(tmp_path, state, *args):
+    stubs = tmp_path / "bin"
+    stubs.mkdir(exist_ok=True)
+    gh_stub(stubs)
+    (stubs / "state").unlink(missing_ok=True)
+    env = {
+        **os.environ,
+        "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+        "STUB_STATE": str(stubs / "state"),
+        "STUB_CI": state,
+    }
+    command = [sys.executable, str(CI_RUN), "wait", *args]
+    return subprocess.run(
+        command, check=False, env=env, capture_output=True, text=True, timeout=60
+    )
+
+
+def runs_calls(tmp_path):
+    return int((tmp_path / "bin" / "state").read_text())
+
+
+FAST = ["--interval", "0.01", "--grace", "0", "--repo", "o/r"]
+
+
+def test_ci_run_finds_a_successful_run_with_its_artifacts(tmp_path):
+    result = ci_run(
+        tmp_path, "success", COMMIT, "--artifacts", "packages,showcase", *FAST
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "7\n"
+    assert "run 7 (push) succeeded" in result.stderr
+
+
+def test_ci_run_waits_for_a_run_going(tmp_path):
+    state = "none,running,running,success"
+    result = ci_run(
+        tmp_path,
+        state,
+        COMMIT,
+        "--artifacts",
+        "packages",
+        "--interval",
+        "0.01",
+        "--grace",
+        "30",
+        "--repo",
+        "o/r",
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "7\n"
+    assert runs_calls(tmp_path) == 4
+    assert "no run of ci.yml on main" in result.stderr
+    assert "is in_progress" in result.stderr
+
+
+def test_ci_run_fails_on_a_failed_run_naming_its_jobs(tmp_path):
+    result = ci_run(tmp_path, "running,failure", COMMIT, *FAST)
+    assert result.returncode == 1, result.stderr
+    assert result.stdout == ""
+    assert "ended with failure" in result.stderr
+    assert "contract / packages (failure): https://example.org/jobs/2" in result.stderr
+    assert "lint" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    "state, words",
+    [
+        ("none", "no run of ci.yml on main"),
+        ("noartifacts", "without the artifacts packages"),
+    ],
+)
+def test_ci_run_has_none_without_a_run_or_its_artifacts(tmp_path, state, words):
+    result = ci_run(tmp_path, state, COMMIT, "--artifacts", "packages,showcase", *FAST)
+    assert result.returncode == 3, result.stderr
+    assert result.stdout == ""
+    assert words in result.stderr
+
+
+def test_ci_run_times_out_on_a_run_going(tmp_path):
+    result = ci_run(tmp_path, "running", COMMIT, "--timeout", "0", *FAST)
+    assert result.returncode == 4, result.stderr
+    assert "has not ended" in result.stderr
+
+
+def test_ci_run_refuses_a_bad_commit(tmp_path):
+    result = ci_run(tmp_path, "success", "58466c32", *FAST)
+    assert result.returncode == 2
+    assert "not a commit" in result.stderr
+
+
+# assets.py: the packages and the showcase against the version and the commit.
+def add(tar, name, data):
+    info = tarfile.TarInfo(name)
+    info.size = len(data)
+    tar.addfile(info, io.BytesIO(data))
+
+
+def write_assets(
+    root, version="0.2.0", commit=COMMIT, golden=None, record=None, showcase=None
+):
+    """The three built assets as the release takes them, naming version and commit unless a
+    field is given."""
+    root.mkdir(exist_ok=True)
+    for name in ["contract", "wasm"]:
+        with tarfile.open(root / f"voxstrata-{name}-{version}.tgz", "w:gz") as tar:
+            meta = {"name": f"@voxstrata/{name}", "version": version}
+            add(tar, "package/package.json", json.dumps(meta).encode())
+            if name == "contract":
+                manifest = {
+                    "voxstrata": version,
+                    "commit": commit[:12],
+                    **(golden or {}),
+                }
+                add(tar, "package/golden/manifest.json", json.dumps(manifest).encode())
+            else:
+                fields = {
+                    "VOXSTRATA_VERSION": version,
+                    "VOXSTRATA_COMMIT": commit[:12],
+                    **(record or {}),
+                }
+                text = "# the build record\n" + "".join(
+                    f"{k}={v}\n" for k, v in fields.items()
+                )
+                add(tar, "package/artifacts.env", text.encode())
+    with tarfile.open(root / f"voxstrata-showcase-{version}.tar", "w") as tar:
+        add(tar, "LICENSE", b"MIT\n")
+        manifest = {"voxstrata": version, "commit": commit, **(showcase or {})}
+        add(tar, "manifest.json", json.dumps(manifest).encode())
+
+
+def assets(*args):
+    return subprocess.run(
+        [sys.executable, str(ASSETS), *map(str, args)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_assets_of_the_version_and_commit_pass(tmp_path):
+    write_assets(tmp_path / "a")
+    result = assets("check", "0.2.0", COMMIT, tmp_path / "a")
+    assert result.returncode == 0, result.stderr
+    assert "name 0.2.0 and the commit 0123456789ab" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "fields, words",
+    [
+        ({"golden": {"commit": "fedcba987654"}}, "the commit of the golden stores"),
+        ({"golden": {"voxstrata": "0.1.1"}}, "the version of the golden stores"),
+        ({"record": {"VOXSTRATA_COMMIT": "unknown"}}, "VOXSTRATA_COMMIT is 'unknown'"),
+        ({"record": {"VOXSTRATA_VERSION": "0.1.1"}}, "VOXSTRATA_VERSION"),
+        ({"showcase": {"commit": "f" * 40}}, "the commit of manifest.json"),
+        ({"showcase": {"voxstrata": "0.1.1"}}, "the version of manifest.json"),
+    ],
+)
+def test_assets_of_another_build_are_refused(tmp_path, fields, words):
+    write_assets(tmp_path / "a", **fields)
+    result = assets("check", "0.2.0", COMMIT, tmp_path / "a")
+    assert result.returncode == 1, result.stdout
+    assert words in result.stderr
+
+
+def test_assets_of_another_version_or_missing_are_refused(tmp_path):
+    write_assets(tmp_path / "a", version="0.2.0-rc.3")
+    result = assets("check", "0.2.0", COMMIT, tmp_path / "a")
+    assert result.returncode == 1
+    for name in ["contract-0.2.0.tgz", "wasm-0.2.0.tgz", "showcase-0.2.0.tar"]:
+        assert f"voxstrata-{name}: missing" in result.stderr
+    # A tarball whose package.json has another version than its name.
+    (tmp_path / "a" / "voxstrata-contract-0.2.0-rc.3.tgz").rename(
+        tmp_path / "a" / "voxstrata-contract-0.2.0.tgz"
+    )
+    result = assets("check", "0.2.0", COMMIT, tmp_path / "a")
+    assert "the version of package.json is '0.2.0-rc.3'" in result.stderr
+
+
+def test_assets_usage(tmp_path):
+    assert assets("check", "0.2", COMMIT, tmp_path).returncode == 2
+    assert assets("check", "0.2.0", "58466c32", tmp_path).returncode == 2
+    assert assets("check", "0.2.0", COMMIT).returncode == 2

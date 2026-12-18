@@ -1,25 +1,25 @@
 name: release
 
-# A release of voxstrata on its tag vX.Y.Z (a prerelease vX.Y.Z-rc.N), which
-# scripts/release/cut.sh makes and the maintainer pushes (docs/development.md, Releases):
+# A release of voxstrata on its tag vX.Y.Z (a prerelease vX.Y.Z-rc.N), which scripts/release/cut.sh
+# pushes once CI has passed on the release commit (docs/development.md, Releases). It publishes
+# what CI built and tested for exactly the tagged commit, so that it takes some 2 min:
 #
 # - versions: the tag is v plus the workspace's version, in every file which holds it;
-# - packages: @voxstrata/contract and @voxstrata/wasm, built and tested as the job contract of
-#   ci.yml builds them (packages.yml);
-# - showcase: the cheap example studies (the 2D lobule, the 3D lobule on 2 processes, the voxel
-#   engine's bile study at 1000 um), each store a tar in voxstrata-showcase-<version>.tar
-#   (scripts/release/showcase.sh) with a manifest.json naming its study, its format and its
-#   sha256, LICENSE and LICENSE-DATA (the stores' CC BY-SA 4.0);
-# - notices: the third-party notice of @voxstrata/wasm checked (scripts/licenses/notices.sh
-#   --check: the hand entries against their pins, the crates of voxstrata.wasm within the allowed
-#   licenses), which packages.yml also writes into the package;
+# - ci: the successful run of ci.yml on main at the tag's commit (scripts/release/ci_run.py),
+#   whose artifacts packages (@voxstrata/contract and @voxstrata/wasm, its job contract,
+#   packages.yml) and showcase (the cheap example studies, its job showcase, showcase.yml) the
+#   release takes. A run still going is waited for (up to 60 min); a failed run fails the release.
+#   Without a successful run which holds both (they expired after their 30 days, or CI did not
+#   run on the commit), the jobs packages, showcase and notices build and check them in this run
+#   instead, as CI does, and the step summary says so;
 # - sources: voxstrata-sources-<version>.tar (scripts/release/sources.sh), the source of Mmg
 #   (LGPL-3.0) in voxstrata.wasm with the patches, the build scripts and how to build
 #   voxstrata.wasm again with a changed Mmg, which the package's notice names;
-# - checksums: the two package tarballs, the showcase archive and the sources archive, exactly
-#   these four, each with its .sha256;
-# - release: the four assets with their .sha256 on the GitHub release of the tag (a prerelease
-#   for an -rc.N), with release notes GitHub generates from the changes since the last release;
+# - release: the packages and the showcase checked against the version and the tag's commit
+#   (scripts/release/assets.py), then the two package tarballs, the showcase archive and the
+#   sources archive, exactly these four, each with its .sha256, on the GitHub release of the tag
+#   (a prerelease for an -rc.N), with release notes GitHub generates from the changes since the
+#   last release;
 # - npm: both packages on npm with provenance, under the dist-tag of versions.py npm-tag (next for
 #   a prerelease, latest otherwise), through npm's trusted publishing: no token, the OIDC identity
 #   of this workflow, which each package's trusted publisher on npmjs.com names (the repository
@@ -27,10 +27,10 @@ name: release
 #   checked against its .sha256 files. A version npm has already (a package's first publish, which
 #   is by hand) is skipped with a notice.
 #
-# A run by hand (workflow_dispatch) is a dry run of the workspace's version: every job up to
-# checksums runs as on a tag, with v plus the workspace's version as the tag, and the jobs release
-# and npm, which only the run of a pushed tag reaches, are skipped. It is the step before cutting a
-# release whose jobs have not run yet (docs/development.md, Releases).
+# A run by hand (workflow_dispatch) is a dry run of the workspace's version at the head of the
+# branch it runs on: every job up to the checks of release runs as on a tag, with v plus the
+# workspace's version as the tag, the assets go to the artifact assets, and the GitHub release
+# and npm, which only the run of a pushed tag reaches, are skipped.
 on:
   push:
     tags: ["v*"]
@@ -70,108 +70,79 @@ jobs:
           python3 scripts/release/versions.py check "$TAG"
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
-  packages:
-    name: packages
-    needs: versions
-    uses: ./.github/workflows/packages.yml
-
-  showcase:
-    # The runs of the example job of docs.yml which fit a runner: the native voxstrata in release,
-    # against the native dependencies of the Open MPI leg of the job check of rust.yml from the same
-    # cache (built here on a miss), runs testdata/studies/lobules/viewer_example.study.json (the
-    # default lobule, 30 min, an output every minute), testdata/studies/lobules3d/
-    # viewer_example.study.json (a 3D lobule of 130,505 tetrahedra, 30 min, an output every 2 min)
-    # and testdata/studies/voxels/vessels_10_ged_trees_bile.study.json at 1000 um over its first
-    # 600 s. The long runs (the vessel tree example, the voxel engine's runs) stay prereleases of
-    # their own (example-<name>-<short sha>), which the viewer pins.
-    name: showcase
-    needs: versions
+  ci:
+    # The CI run (ci.yml) of the tag's commit on main whose artifacts the release publishes: the
+    # packages (the job contract, packages.yml) and the showcase (the job showcase, showcase.yml),
+    # built and tested there for exactly this commit (scripts/release/ci_run.py). A run still
+    # going is waited for, up to 60 min; a failed run fails the release. Without a successful
+    # run which holds both artifacts (they expired after their 30 days, or CI did not run on the
+    # commit), its output run-id is empty and the jobs packages and showcase below build them in
+    # this run, as CI does.
+    name: ci
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    env:
-      # as the env of ci.yml: the key of its native dependencies
-      DEPS_MODE: check
-      MPI_PACKAGES: openmpi-bin libopenmpi-dev
+    timeout-minutes: 70
+    permissions:
+      actions: read # the runs of ci.yml and their artifacts
+      contents: read
+    outputs:
+      run-id: ${{ steps.find.outputs.run-id }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/apt-sources
-      - name: Install system packages
-        run: |
-          # shellcheck disable=SC2086 # MPI_PACKAGES is a list of packages, one word each
-          sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y $MPI_PACKAGES pkg-config python3 cmake
-      - name: Install Rust toolchain
-        run: rustup show active-toolchain || rustup toolchain install
-      - name: Dependencies
-        # wasi-sdk and the native dependencies of the Open MPI leg of the job check of rust.yml
-        # (.github/actions/deps, the one definition of their key), restored from main's entry and
-        # built on a miss; a tag's run saves none of its own, as it would serve no other run.
-        uses: ./.github/actions/deps
-        with:
-          mode: ${{ env.DEPS_MODE }}
-          mpi-packages: ${{ env.MPI_PACKAGES }}
-          native: build
-          save: 'false'
-          wasi-sdk: 'true'
-      - name: Build voxstrata
-        # From scratch: rust-cache's entries are per job, and a tag's would serve no other run.
-        run: |
-          . deps/install/native-check/env.sh
-          cargo build --release --locked -p voxstrata
-      - name: Run the 2D example
-        # Open MPI's hwloc without its GL probe (the X server), as in ci.yml.
+      - name: The CI run of the commit
+        id: find
         env:
-          HWLOC_COMPONENTS: -gl
+          GH_TOKEN: ${{ github.token }}
         run: |
-          . deps/install/native-check/env.sh
-          target/release/voxstrata run testdata/studies/lobules/viewer_example.study.json \
-            --out "$RUNNER_TEMP/runs/lobule-2d"
-      - name: Run the 3D example
-        # On 2 processes of 2 threads, the 4 CPUs of the runner, as the job example of docs.yml.
-        timeout-minutes: 20
-        env:
-          HWLOC_COMPONENTS: -gl
-        run: |
-          . deps/install/native-check/env.sh
-          mpiexec -n 2 --bind-to none target/release/voxstrata run \
-            testdata/studies/lobules3d/viewer_example.study.json \
-            --out "$RUNNER_TEMP/runs/lobule-3d" --threads 2
-      - name: Run the voxel example
-        # The voxel engine on testdata/studies/voxels/vessels_10_ged_trees_bile.study.json at
-        # 1000 um over its first 600 s (scripts/examples/voxel_example_study.py; 200,000 voxels,
-        # about 30 MB of store, 50 s), on the CPU, as the job example of docs.yml.
-        run: |
-          dir="$RUNNER_TEMP/voxelstudy"
-          python3 scripts/examples/voxel_example_study.py "$dir"
-          target/release/voxstrata run "$dir/voxel.study.json" \
-            --out "$RUNNER_TEMP/runs/voxel-bile-1000um" --device cpu --threads 2
-      - name: Pack the showcase
-        # scripts/release/showcase.sh: each store (result.zarr of its run) as
-        # <name>.result.zarr.tar, as the example prereleases hold theirs, with fixed order, times
-        # and owners; manifest.json names, per store, its file, its sha256, its study and its
-        # format, and the license files: LICENSE (MIT, manifest.json) and LICENSE-DATA (the
-        # stores' CC BY-SA 4.0 with the models' attribution).
-        env:
-          VERSION: ${{ needs.versions.outputs.version }}
-        run: |
-          scripts/release/showcase.sh "$VERSION" "$GITHUB_SHA" "$RUNNER_TEMP/runs" .
-          archive="voxstrata-showcase-$VERSION.tar"
-          ls -l "$archive"
-          echo "the showcase: $(du -b "$archive" | cut -f1) bytes" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v6
-        with:
-          name: showcase
-          path: voxstrata-showcase-*.tar
-          if-no-files-found: error
-          retention-days: 7
+          status=0
+          run_id="$(python3 scripts/release/ci_run.py wait "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" \
+            --artifacts packages,showcase --timeout 3600 --interval 30 --grace 120)" || status=$?
+          case $status in
+            0)
+              url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id"
+              echo "The packages and the showcase of the CI run [$run_id]($url) of ${GITHUB_SHA:0:12}." >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            3)
+              run_id=
+              echo "::warning::no CI run of ${GITHUB_SHA:0:12} with its artifacts: this run builds them itself"
+              echo "No CI run of ${GITHUB_SHA:0:12} with the artifacts packages and showcase (expired, or CI did not run on it): this run builds them itself, as CI does." >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            4)
+              echo "::error::the CI run of ${GITHUB_SHA:0:12} has not ended within 60 min: rerun this release once it has"
+              exit 1
+              ;;
+            *)
+              echo "::error::the CI run of ${GITHUB_SHA:0:12} failed (its failed jobs above): no release of a commit CI rejects; fix it on main and cut the next version"
+              exit 1
+              ;;
+          esac
+          echo "run-id=$run_id" >> "$GITHUB_OUTPUT"
+
+  packages:
+    # Only without a CI run to take them from: both packages built and tested as the job contract
+    # of ci.yml builds them (packages.yml).
+    name: packages
+    needs: [versions, ci]
+    if: needs.ci.outputs.run-id == ''
+    uses: ./.github/workflows/packages.yml
+
+  showcase:
+    # Only without a CI run to take it from: the showcase as the job showcase of ci.yml makes it
+    # (showcase.yml), with the release voxstrata of the job packages.
+    name: showcase
+    needs: [ci, packages]
+    if: needs.ci.outputs.run-id == ''
+    uses: ./.github/workflows/showcase.yml
 
   notices:
-    # The third-party notice of @voxstrata/wasm (scripts/licenses/notices.sh --check), as the job
-    # lint of ci.yml checks it: no release whose package names a license outside the allowed
-    # set of about.toml, or a hand entry whose version is not that of its pin.
+    # Only without a CI run to take the packages from: the third-party notice of @voxstrata/wasm
+    # (scripts/licenses/notices.sh --check), as the job lint of ci.yml checks it, which a
+    # successful CI run of the commit has passed: no release whose package names a license
+    # outside the allowed set of about.toml, or a hand entry whose version is not that of its pin.
     name: notices
-    needs: versions
+    needs: ci
+    if: needs.ci.outputs.run-id == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -216,19 +187,59 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  checksums:
-    # The assets of the release, exactly the four of this version, each with its sha256
-    # (`sha256sum --check` beside it), as the artifact assets. In a dry run too.
-    name: checksums
-    needs: [versions, packages, showcase, notices, sources]
+  release:
+    # The assets of the release: the packages and the showcase of the CI run of the commit (the
+    # job ci), or of this run's jobs packages and showcase when it built them, and the sources.
+    # scripts/release/assets.py checks that the packages and the showcase name the version and
+    # the tag's commit (package.json, the golden stores and the build record of @voxstrata/wasm,
+    # as VOXSTRATA_REQUIRE_COMMIT=1 writes them, the showcase's manifest.json); then exactly the
+    # four assets of this version, each with its sha256, go on the GitHub release of the tag (a
+    # prerelease for an -rc.N), with release notes GitHub generates from the changes since the
+    # last release. Nothing goes up unless every job above passed, and only in the run of a
+    # pushed tag: a dry run checks the assets and uploads them as the artifact assets instead.
+    name: release
+    needs: [versions, ci, packages, showcase, notices, sources]
+    # The jobs packages, showcase and notices are skipped when the CI run has the artifacts.
+    if: >-
+      !cancelled() && needs.versions.result == 'success' && needs.ci.result == 'success'
+      && needs.sources.result == 'success'
+      && (needs.ci.outputs.run-id != '' || (needs.packages.result == 'success'
+      && needs.showcase.result == 'success' && needs.notices.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      actions: read # the artifacts of the CI run
+      contents: write # the release of the tag and its assets
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/release
+      - name: The packages of the CI run
+        if: needs.ci.outputs.run-id != ''
+        uses: actions/download-artifact@v7
         with:
           name: packages
           path: assets
-      - uses: actions/download-artifact@v7
+          run-id: ${{ needs.ci.outputs.run-id }}
+          github-token: ${{ github.token }}
+      - name: The showcase of the CI run
+        if: needs.ci.outputs.run-id != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: showcase
+          path: assets
+          run-id: ${{ needs.ci.outputs.run-id }}
+          github-token: ${{ github.token }}
+      - name: The packages of this run
+        if: needs.ci.outputs.run-id == ''
+        uses: actions/download-artifact@v7
+        with:
+          name: packages
+          path: assets
+      - name: The showcase of this run
+        if: needs.ci.outputs.run-id == ''
+        uses: actions/download-artifact@v7
         with:
           name: showcase
           path: assets
@@ -236,11 +247,13 @@ jobs:
         with:
           name: sources
           path: assets
-      - name: Checksums
-        # The four assets of this version and nothing else; a .sha256 beside each.
+      - name: Check the assets
+        # The version and the commit they name, then the four assets of this version and nothing
+        # else; a .sha256 beside each.
         env:
           VERSION: ${{ needs.versions.outputs.version }}
         run: |
+          python3 scripts/release/assets.py check "$VERSION" "$GITHUB_SHA" assets
           cd assets
           expected="voxstrata-contract-$VERSION.tgz voxstrata-showcase-$VERSION.tar voxstrata-sources-$VERSION.tar voxstrata-wasm-$VERSION.tgz"
           found="$(find . -mindepth 1 -maxdepth 1 -printf '%P\n' | sort | paste -sd' ')"
@@ -251,31 +264,16 @@ jobs:
           done
           ls -l
           cat ./*.sha256
-      - uses: actions/upload-artifact@v6
+      - name: The assets of a dry run
+        if: ${{ !(github.event_name == 'push' && github.ref_type == 'tag') }}
+        uses: actions/upload-artifact@v6
         with:
           name: assets
           path: assets/*
           if-no-files-found: error
           retention-days: 7
-
-  release:
-    # The assets on the GitHub release of the tag. Nothing goes up unless every job above passed,
-    # and only in the run of a pushed tag: a dry run stops before.
-    name: release
-    needs: checksums
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: write # the release of the tag and its assets
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          name: assets
-          path: assets
-      - name: Check the assets
-        run: cd assets && sha256sum --check --strict ./*.sha256
       - name: Put them on the release
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           prerelease: ${{ contains(github.ref_name, '-rc.') }}
@@ -300,7 +298,9 @@ jobs:
     # package which exists), and a rerun of this job publishes what is left.
     name: npm
     needs: [versions, release]
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: >-
+      !cancelled() && needs.release.result == 'success'
+      && github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
