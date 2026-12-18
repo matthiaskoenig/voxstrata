@@ -1,0 +1,74 @@
+//! The arrays of the geometry store are written byte-identically: the same values give the same
+//! files, whatever the threads' order, so a store round-trips and is comparable by hash.
+
+#![cfg(feature = "store")]
+
+use std::path::Path;
+use std::sync::Arc;
+
+use zarrs::array::codec::{ShardingCodecOptions, SubchunkWriteOrder, ZstdCodec};
+use zarrs::array::{ArrayBuilder, ArrayMetadataOptions, CodecSpecificOptions, data_type};
+use zarrs::filesystem::FilesystemStore;
+
+mod common;
+use common::{slide_geometry, test_dir, tree_bytes};
+
+/// Writes `values` as the f64 array `name` in shards of `shard` values, with chunks of a 16th of
+/// that: the codec chain of the result store of `voxel` (sharding, zstd level 3, crc32c).
+fn write_sharded_f64(dir: &Path, name: &str, values: &[f64], shard: u64) {
+    let storage = Arc::new(FilesystemStore::new(dir).expect("store"));
+    // the chunks of a shard in C order: by default zarrs places them in the order their
+    // encoding ends, which depends on the threads
+    let order = CodecSpecificOptions::default().with_option(
+        ShardingCodecOptions::default().with_subchunk_write_order(SubchunkWriteOrder::C),
+    );
+    let array = ArrayBuilder::new(
+        vec![values.len() as u64],
+        vec![shard],
+        data_type::float64(),
+        f64::NAN,
+    )
+    .subchunk_shape(vec![shard / 16])
+    .bytes_to_bytes_codecs(vec![Arc::new(ZstdCodec::new(3, false))])
+    .codec_specific_options(order)
+    .build(storage, &format!("/{name}"))
+    .expect("array");
+    // without the attribute `_zarrs`, whose version would tie the bytes to the writer's build
+    let options = ArrayMetadataOptions::default().with_include_zarrs_metadata(false);
+    array.store_metadata_opt(&options).expect("metadata");
+    array
+        .store_array_subset(&array.subset_all(), values)
+        .expect("values");
+}
+
+#[test]
+fn sharded_zstd_array_is_byte_identical_across_writes() {
+    let a = test_dir();
+    let b = test_dir();
+    let values: Vec<f64> = (0..200_000).map(|i| (i as f64).sin()).collect();
+    write_sharded_f64(a.path(), "x", &values, 65_536);
+    write_sharded_f64(b.path(), "x", &values, 65_536);
+    let (ta, tb) = (tree_bytes(a.path()), tree_bytes(b.path()));
+    assert!(ta.len() > 1, "metadata and shards written: {:?}", ta.keys());
+    assert_eq!(ta, tb);
+}
+
+#[test]
+fn polygons_and_rasters_byte_identical() {
+    // a raster of 2 x 2 shards, 16 subchunks each, so that the threads encode many at once
+    let g = slide_geometry(1100, 1030);
+    let (a, b) = (test_dir(), test_dir());
+    geometry::store::write(&g, a.path()).unwrap();
+    geometry::store::write(&g, b.path()).unwrap();
+    let (ta, tb) = (tree_bytes(a.path()), tree_bytes(b.path()));
+    assert!(
+        ta.keys()
+            .any(|k| k.starts_with("polygons/field/areas/ring_ends/"))
+            && ta
+                .keys()
+                .any(|k| k.starts_with("rasters/zonation/values/c/")),
+        "{:?}",
+        ta.keys()
+    );
+    assert_eq!(ta, tb);
+}

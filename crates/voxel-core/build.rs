@@ -27,6 +27,8 @@ const SOURCES: &[&str] = &[
     "build.rs",
     "Cargo.toml",
     "../contracts/src",
+    "../geometry/src",
+    "../geometry/Cargo.toml",
     "../vessels/src",
     "../voxel/src",
     "../voxel/kernels",

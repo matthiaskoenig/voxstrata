@@ -93,6 +93,10 @@ nav = [
       { "The solvers in 3D" = "results/2026-12-lobule-3d-solvers.md" },
       { "The native 3D examples" = "results/2026-12-lobule-3d-examples.md" },
     ] },
+    { "Importer" = [
+      { "The Cube_quad vessel sets imported" = "results/2026-12-importer/import-cube-quad.md" },
+      { "The latest APAP slides imported" = "results/2026-12-slide-import/slide-import.md" },
+    ] },
     { "Performance" = [
       { "The browser on all cores" = "results/2026-11-browser-multicore.md" },
       { "The optimizations of the browser build" = "results/2026-12-17-wasm-optimizations.md" },

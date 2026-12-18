@@ -3,7 +3,9 @@
 // package by its own name, so the exports of package.json are what it resolves.
 import type {
   FeatureCollection,
+  GeometryAttrs,
   ImageInfo,
+  Model,
   ResultMeta,
   RoiSpec,
   RunInfo,
@@ -16,6 +18,8 @@ import type {
 } from '@voxstrata/contract';
 import {
   FORMATS,
+  GEOMETRY,
+  MODEL,
   POLYGONS,
   RESULT_FEM,
   RESULT_VOXEL,
@@ -64,14 +68,16 @@ const voxelOld: typeof RESULT_VOXEL = 'result/3'; // voxstrata-rename: keep
 const fem: typeof RESULT_FEM = 'result/4';
 // @ts-expect-error: an older FEM format is not RESULT_FEM
 const femOld: typeof RESULT_FEM = 'result/2'; // voxstrata-rename: keep
-const others: ['scene/1', 'study/1', 'roi/1', 'polygons/1', 'voxel-summary/3', 'serve-1'] = [
-  SCENE,
-  STUDY,
-  ROI,
-  POLYGONS,
-  VOXEL_SUMMARY,
-  SERVE,
-];
+const others: [
+  'scene/1',
+  'study/1',
+  'model/1',
+  'geometry/1',
+  'roi/1',
+  'polygons/1',
+  'voxel-summary/3',
+  'serve-1',
+] = [SCENE, STUDY, MODEL, GEOMETRY, ROI, POLYGONS, VOXEL_SUMMARY, SERVE];
 FORMATS satisfies readonly string[];
 const formats: readonly (typeof FORMATS)[number][] = [RESULT_FEM, RESULT_VOXEL, ...others];
 
@@ -115,7 +121,9 @@ const pair: RunStates = [['running', '2026-12-17T10:00:00Z']];
 // Every root type is exported.
 type Roots = [
   FeatureCollection,
+  GeometryAttrs,
   ImageInfo,
+  Model,
   ResultMeta,
   RoiSpec,
   RunInfo,

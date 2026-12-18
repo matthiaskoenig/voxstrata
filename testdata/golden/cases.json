@@ -28,5 +28,19 @@
     "study": "voxel-vessels.study.json",
     "args": ["--device", "cpu", "--threads", "4"],
     "formats": ["result/5"]
+  },
+  {
+    "name": "geometry-cube-quad",
+    "kind": "import",
+    "model": "../models/cube_quad_10.model.json",
+    "args": [],
+    "formats": ["geometry/1"]
+  },
+  {
+    "name": "geometry-slide-field",
+    "kind": "import",
+    "model": "../studies/slide_fields/281mg_m1/field.model.json",
+    "args": [],
+    "formats": ["geometry/1"]
   }
 ]

@@ -1,0 +1,15 @@
+{
+  "version": "model/1",
+  "id": "cube_quad_10",
+  "dimension": 3,
+  "sources": [
+    {
+      "id": "trees",
+      "kind": "vessels",
+      "path": "../vessels/Cube_quad_10",
+      "units": {"length": "mm"}
+    }
+  ],
+  "domain": {"bounds_um": [[0, 0, 0], [114471.4243, 114471.4243, 114471.4243]]},
+  "tissues": [{"id": "tissue", "rule": "rest"}]
+}

@@ -1,0 +1,45 @@
+[package]
+name = "geometry"
+description = "Geometries of the tissue (vessel trees, tissue labels), their units and transforms, and the Zarr v3 geometry store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# The attributes of the store (`GeometryAttrs`) and the types of its sources, parameters and
+# provenance, which the importers fill as they are.
+contracts = { path = "../contracts" }
+# The errors of the importers and of the store, each naming the file, column, unit or source id.
+thiserror = "2"
+# The vessel files are Arrow IPC files, and the IPC reader is the only part of `arrow` this
+# crate uses (`arrow::`, the column helpers the importers share). Without the default features,
+# which pull in the compute kernels, CSV, JSON, Parquet and the Flight transport. Not gated by
+# `store`: the importers need it without the store.
+arrow = { version = "60.2.0", default-features = false, features = ["ipc"] }
+# The build record of a vessel set (`build_info.toml`) is TOML, read as a table (no derive: the
+# record is the generator's and its unknown tables are ignored).
+toml = { version = "1.2", default-features = false, features = ["parse", "serde"] }
+# The hashes of the files a vessel set records, checked before the files are read.
+sha2 = "0.10"
+# The geometry store: Zarr v3 on the file system, zstd inside shards of chunks, the shard index
+# with its crc32c checksum (the codec chain of the result store of `voxel`). With the feature
+# `store` only, so the in-memory types build without it.
+zarrs = { version = "0.23.14", default-features = false, features = ["filesystem", "zstd", "sharding", "crc32c"], optional = true }
+# The attributes of the groups and arrays of the store, as JSON.
+serde = { version = "1", features = ["derive"], optional = true }
+# The `meta` of a polygon set and the attributes of a raster, kept verbatim; and the attributes of
+# the store as JSON. Not gated by `store`: the in-memory types hold it.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[features]
+default = ["store"]
+# The Zarr v3 geometry store (reader and writer), on zarrs.
+store = ["dep:zarrs", "dep:serde"]
+
+[dev-dependencies]
+# The tests write stores into temporary directories.
+tempfile = "3.27.0"
+# The raster importer's tests compare its values with today's reader of slideviz's maps,
+# `maps::Map::read`, pixel for pixel. A dev-dependency only: `maps` does not depend on geometry.
+maps = { path = "../maps" }

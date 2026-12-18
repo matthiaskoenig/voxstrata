@@ -3,8 +3,9 @@
 //! `manifest.json`), the reference stores of `@voxstrata/contract` that the viewer's readers test
 //! against. Every JSON document of a store a reader takes is checked against the committed schema
 //! of its format, so a store whose writer drifted from the contract fails here, before it is
-//! packed. Without `VOXSTRATA_GOLDEN_DIR` the tests return at once (CI's `contract` job and
-//! `scripts/check.sh` set it).
+//! packed. The tests are ignored, as they need the stores: `scripts/contract/build.sh` (CI's
+//! `contract` job and the full `scripts/check.sh`) runs them with `VOXSTRATA_GOLDEN_DIR` set and
+//! `-- --ignored`; run so without the variable, they fail.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -24,15 +25,17 @@ const RESULT_5: &str = include_str!("../../../schemas/result-5.schema.json");
 const IMAGE_INFO: &str = include_str!("../../../schemas/image-info.schema.json");
 const SUMMARY: &str = include_str!("../../../schemas/summary.schema.json");
 const VOXEL_SUMMARY: &str = include_str!("../../../schemas/voxel-summary-3.schema.json");
+const GEOMETRY_1: &str = include_str!("../../../schemas/geometry-1.schema.json");
 
 /// The root key of a store written before the rename to voxstrata.
 const OLD_KEY: &str = "slidesim"; // voxstrata-rename: keep
 
-/// The directory of the golden stores, `None` when `VOXSTRATA_GOLDEN_DIR` is unset or empty.
-fn golden_dir() -> Option<PathBuf> {
+/// The directory of the golden stores, `VOXSTRATA_GOLDEN_DIR`; it must be set and not empty.
+fn golden_dir() -> PathBuf {
     std::env::var_os(GOLDEN_DIR_ENV)
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
+        .expect(GOLDEN_DIR_ENV)
 }
 
 /// The JSON document of `path`, or why it is not one.
@@ -59,9 +62,17 @@ fn check(schema: &str, what: &str, instance: &Value, errors: &mut Vec<String>) {
     }
 }
 
-/// The format of the store `<dir>/result.zarr`: `version` of its root attributes (`result/4`) or
-/// `contract` under their key `voxstrata` (`result/5`).
+/// The format of the geometry store `dir` (`format` under the key `voxstrata` of its root
+/// attributes), else of the store `<dir>/result.zarr`: `version` of its root attributes
+/// (`result/4`) or `contract` under their key `voxstrata` (`result/5`).
 fn store_format(dir: &Path) -> Result<String, String> {
+    if is_import_case(dir) {
+        let root = attributes(dir)?;
+        return root["voxstrata"]["format"]
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| format!("{}: no format in its root attributes", dir.display()));
+    }
     let root = attributes(&dir.join("result.zarr"))?;
     let format = match root.get("voxstrata") {
         Some(meta) => meta.get("contract"),
@@ -143,6 +154,24 @@ fn case_names() -> Vec<String> {
     names.collect()
 }
 
+/// Whether `dir` is the directory of a case of `cases.json` of kind `import`: a `geometry/1`
+/// store, not a run directory.
+fn is_import_case(dir: &Path) -> bool {
+    let name = dir.file_name().and_then(|n| n.to_str());
+    import_cases()
+        .iter()
+        .any(|case| Some(case.as_str()) == name)
+}
+
+/// The names of the cases of `cases.json` of kind `import`, in order.
+fn import_cases() -> Vec<String> {
+    let cases: Value = serde_json::from_str(CASES).expect("cases.json is JSON");
+    let cases = cases.as_array().expect("cases.json is an array");
+    let imports = cases.iter().filter(|case| case["kind"] == "import");
+    let names = imports.map(|case| case["name"].as_str().expect("a name").to_string());
+    names.collect()
+}
+
 /// A copy of the directory `from` at `to`, recursively.
 fn copy_dir(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
@@ -161,12 +190,13 @@ fn copy_dir(from: &Path, to: &Path) {
 /// of its format, and `manifest.json` names the cases in order and, as `formats`, exactly the
 /// formats of the stores, sorted.
 #[test]
+#[ignore = "needs VOXSTRATA_GOLDEN_DIR: the out dir of scripts/contract/golden.sh"]
 fn golden_stores_match_the_schemas() {
-    let Some(golden) = golden_dir() else { return };
+    let golden = golden_dir();
     let names = case_names();
     assert_eq!(
         names.len(),
-        5,
+        7,
         "the golden cases of testdata/golden/cases.json"
     );
     let manifest = read_json(&golden.join("manifest.json")).unwrap_or_else(|e| panic!("{e}"));
@@ -182,7 +212,9 @@ fn golden_stores_match_the_schemas() {
     let mut failures = Vec::new();
     for name in &names {
         let dir = golden.join(name);
-        if let Err(errors) = validate_case(&dir) {
+        if !is_import_case(&dir)
+            && let Err(errors) = validate_case(&dir)
+        {
             failures.extend(errors.into_iter().map(|e| format!("{name}: {e}")));
         }
         match store_format(&dir) {
@@ -215,8 +247,9 @@ fn golden_stores_match_the_schemas() {
 /// key, the build of a store of the finite elements in its group `run`) fails the check, which
 /// names the key.
 #[test]
+#[ignore = "needs VOXSTRATA_GOLDEN_DIR: the out dir of scripts/contract/golden.sh"]
 fn a_store_with_the_old_key_fails_the_check() {
-    let Some(golden) = golden_dir() else { return };
+    let golden = golden_dir();
     let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join("golden-renamed-key");
     let _ = fs::remove_dir_all(&scratch);
     for (case, group) in [("voxel-vessels", ""), ("fem-2d-lobule", "run")] {
@@ -242,4 +275,59 @@ fn a_store_with_the_old_key_fails_the_check() {
         );
     }
     fs::remove_dir_all(&scratch).unwrap();
+}
+
+/// The number of child groups of `group` in `store`.
+fn count_in(store: &Path, group: &str) -> usize {
+    fs::read_dir(store.join(group))
+        .unwrap_or_else(|e| panic!("{}: {e}", store.join(group).display()))
+        .filter(|e| e.as_ref().unwrap().file_type().unwrap().is_dir())
+        .count()
+}
+
+/// Every golden geometry store (the store itself, no `result.zarr`) has the attribute `voxstrata`
+/// of its root group valid against `geometry/1`. `geometry-cube-quad` has 4 graphs and 1 point
+/// set, `geometry-slide-field` 1 polygon set and 3 rasters of 288 x 288 and the slide frame.
+#[test]
+#[ignore = "needs VOXSTRATA_GOLDEN_DIR: the out dir of scripts/contract/golden.sh"]
+fn geometry_golden_matches_schema() {
+    let golden = golden_dir();
+    let cases = import_cases();
+    assert!(!cases.is_empty(), "cases.json has cases of kind import");
+    for case in cases {
+        let store = golden.join(&case);
+        let root = attributes(&store).unwrap_or_else(|e| panic!("{e}"));
+        let attrs = root.get("voxstrata").expect("the root attribute voxstrata");
+        let mut errors = Vec::new();
+        check(GEOMETRY_1, "geometry store voxstrata", attrs, &mut errors);
+        assert!(
+            errors.is_empty(),
+            "{case}: off geometry/1:\n{}",
+            errors.join("\n")
+        );
+        assert_eq!(attrs["format"], "geometry/1", "{case}");
+        match case.as_str() {
+            "geometry-cube-quad" => {
+                assert_eq!(count_in(&store, "graphs"), 4, "graphs");
+                assert_eq!(count_in(&store, "points"), 1, "point sets");
+                assert_eq!(count_in(&store, "polygons"), 0, "polygon sets");
+                assert_eq!(count_in(&store, "rasters"), 0, "rasters");
+                assert!(attrs["frame"].get("slide").is_none(), "no slide frame");
+            }
+            "geometry-slide-field" => {
+                assert_eq!(count_in(&store, "polygons"), 1, "polygon sets");
+                assert_eq!(count_in(&store, "rasters"), 3, "rasters");
+                assert!(attrs["frame"].get("slide").is_some(), "the slide frame");
+                for entry in fs::read_dir(store.join("rasters")).unwrap() {
+                    let values = entry.unwrap().path().join("values");
+                    if !values.is_dir() {
+                        continue; // the zarr.json of the group
+                    }
+                    let doc = read_json(&values.join("zarr.json")).unwrap();
+                    assert_eq!(doc["shape"], serde_json::json!([288, 288]), "{values:?}");
+                }
+            }
+            other => panic!("no assertions for the import case {other}"),
+        }
+    }
 }

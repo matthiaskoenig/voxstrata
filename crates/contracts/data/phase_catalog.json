@@ -1,0 +1,288 @@
+{
+  "catalog_version": 1,
+  "phases": {
+    "blood": {
+      "description": "Whole blood in a vascular space.",
+      "color": "#C7474B",
+      "accounting": "Count whole blood or split it into plasma and formed elements. Declare the concentration basis independently."
+    },
+    "plasma": {
+      "description": "Liquid component of blood.",
+      "color": "#E88375",
+      "accounting": "If only plasma is represented, specify its mapping to vascular volume. Never add plasma to inclusive blood volume."
+    },
+    "interstitial_fluid": {
+      "description": "Extravascular fluid in the tissue interstitium.",
+      "color": "#75B9E6",
+      "accounting": "Exclude separately resolved lymph, lumen fluid and water assigned to other materials."
+    },
+    "lymph": {
+      "description": "Fluid in a resolved lymphatic drainage space.",
+      "color": "#008B82",
+      "accounting": "Use a separate volume only for distinct storage. A drainage outlet alone adds no volume."
+    },
+    "bile": {
+      "description": "Fluid in a biliary space.",
+      "color": "#879A34",
+      "accounting": "Distinguish local storage from volume already assigned to explicit ducts."
+    },
+    "cell": {
+      "description": "Cellular material of a specified population.",
+      "color": "#3766AC",
+      "accounting": "Count inclusive cells or disjoint constituents such as lipid and residual cell material. Record phenotype and injury separately."
+    },
+    "lipid": {
+      "description": "A resolved lipid pool, intracellular or extracellular.",
+      "color": "#E9B634",
+      "accounting": "Identify the host or deposition site. Exclude intracellular lipid from the remaining cellular leaf."
+    },
+    "necrotic_material": {
+      "description": "Retained material from dead cells.",
+      "color": "#494949",
+      "accounting": "Count only retained debris removed from its source pool. An injury fraction alone creates no volume."
+    },
+    "extracellular_matrix": {
+      "description": "Extracellular structural material.",
+      "color": "#C69D79",
+      "accounting": "Specify hydration and exclude any separately counted scar or pore fluid."
+    },
+    "scar_matrix": {
+      "description": "Scar tissue matrix distinguished from the remaining extracellular matrix.",
+      "color": "#864820",
+      "accounting": "Use an exclusive matrix subset or describe maturation on the inclusive matrix."
+    },
+    "tubular_fluid": {
+      "description": "Luminal fluid in a renal tubule.",
+      "color": "#DAC458",
+      "accounting": "Identify the segment and exclude lumen volume already resolved elsewhere."
+    }
+  },
+  "properties": {
+    "mass_density": {
+      "unit": "kg/m^3",
+      "scopes": [
+        "phase"
+      ],
+      "shape": "scalar",
+      "description": "Mass per phase volume at a stated hydration, temperature and pressure."
+    },
+    "dynamic_viscosity": {
+      "unit": "Pa*s",
+      "scopes": [
+        "phase"
+      ],
+      "shape": "scalar",
+      "description": "Viscous shear stress per shear rate. Specify composition, temperature and shear regime."
+    },
+    "compressibility": {
+      "unit": "1/Pa",
+      "scopes": [
+        "phase"
+      ],
+      "shape": "scalar",
+      "description": "Negative relative volume change per pressure increment under stated thermodynamic constraints."
+    },
+    "young_modulus": {
+      "unit": "Pa",
+      "scopes": [
+        "phase"
+      ],
+      "shape": "scalar",
+      "description": "Axial stress to strain modulus in uniaxial loading. Specify direction and strain regime."
+    },
+    "shear_modulus": {
+      "unit": "Pa",
+      "scopes": [
+        "phase"
+      ],
+      "shape": "scalar",
+      "description": "Shear stress to engineering shear strain modulus under stated loading conditions."
+    },
+    "bulk_modulus": {
+      "unit": "Pa",
+      "scopes": [
+        "phase"
+      ],
+      "shape": "scalar",
+      "description": "Resistance to volumetric compression. Specify drainage and thermodynamic constraints."
+    },
+    "storage_modulus": {
+      "unit": "Pa",
+      "scopes": [
+        "phase"
+      ],
+      "shape": "scalar",
+      "description": "In-phase component of a complex modulus. Specify mode, frequency and amplitude."
+    },
+    "loss_modulus": {
+      "unit": "Pa",
+      "scopes": [
+        "phase"
+      ],
+      "shape": "scalar",
+      "description": "Dissipative component of a complex modulus. Specify mode, frequency, amplitude and sign convention."
+    },
+    "poisson_ratio": {
+      "unit": "1",
+      "scopes": [
+        "phase"
+      ],
+      "shape": "scalar",
+      "description": "Negative lateral to axial strain ratio. Specify directions and constitutive law for admissible bounds."
+    },
+    "relaxation_time": {
+      "unit": "s",
+      "scopes": [
+        "phase"
+      ],
+      "shape": "scalar",
+      "description": "Characteristic decay time of a specified relaxation mode."
+    },
+    "interfacial_tension": {
+      "unit": "N/m",
+      "scopes": [
+        "interface"
+      ],
+      "shape": "scalar",
+      "description": "Tension per unit length at a named material interface under stated surface conditions."
+    },
+    "water_volume_fraction": {
+      "unit": "1",
+      "scopes": [
+        "phase"
+      ],
+      "shape": "scalar",
+      "description": "Water volume divided by the specified phase volume. State whether bound water is included."
+    },
+    "connected_porosity": {
+      "unit": "1",
+      "scopes": [
+        "network"
+      ],
+      "shape": "scalar",
+      "description": "Connected pore volume per reference volume for a stated connectivity criterion and resolution."
+    },
+    "accessible_porosity": {
+      "unit": "1",
+      "scopes": [
+        "phase_species",
+        "network_species"
+      ],
+      "shape": "scalar",
+      "description": "Pore volume accessible to a specified probe per reference volume at a given time scale."
+    },
+    "intrinsic_permeability": {
+      "unit": "m^2",
+      "scopes": [
+        "network"
+      ],
+      "shape": "scalar_or_tensor",
+      "description": "Permeability of the pore geometry before fluid viscosity is applied. Specify deformation and scale."
+    },
+    "hydraulic_mobility": {
+      "unit": "m^2/(Pa*s)",
+      "scopes": [
+        "network"
+      ],
+      "shape": "scalar_or_tensor",
+      "description": "Darcy flux response to a pressure gradient for a specified fluid and pore network."
+    },
+    "hydraulic_conductivity": {
+      "unit": "m/s",
+      "scopes": [
+        "network"
+      ],
+      "shape": "scalar_or_tensor",
+      "description": "Darcy flux response to a hydraulic head gradient. Specify fluid density and gravity."
+    },
+    "diffusivity": {
+      "unit": "m^2/s",
+      "scopes": [
+        "phase_species",
+        "network_species"
+      ],
+      "shape": "scalar_or_tensor",
+      "description": "Diffusion coefficient of a species. Distinguish free and effective values and define the concentration and flux bases."
+    },
+    "interface_hydraulic_permeability": {
+      "unit": "m/(Pa*s)",
+      "scopes": [
+        "interface"
+      ],
+      "shape": "scalar",
+      "description": "Volume flux per unit area per effective pressure difference across an interface."
+    },
+    "osmotic_water_permeability": {
+      "unit": "m/s",
+      "scopes": [
+        "interface"
+      ],
+      "shape": "scalar",
+      "description": "Water flux coefficient for an osmotic gradient. State the osmolyte, water molar volume and driving force convention."
+    },
+    "solute_permeability": {
+      "unit": "m/s",
+      "scopes": [
+        "interface_species"
+      ],
+      "shape": "scalar",
+      "description": "Solute flux per concentration difference across an interface. State partition and area conventions."
+    },
+    "partition_coefficient": {
+      "unit": "1",
+      "scopes": [
+        "interface_species"
+      ],
+      "shape": "scalar",
+      "description": "Equilibrium concentration ratio for an ordered pair of phases. Name numerator, denominator and free or total basis."
+    },
+    "unbound_fraction": {
+      "unit": "1",
+      "scopes": [
+        "phase_species"
+      ],
+      "shape": "scalar",
+      "description": "Unbound amount divided by total amount of the same species in the same pool."
+    },
+    "reflection_coefficient": {
+      "unit": "1",
+      "scopes": [
+        "interface_species"
+      ],
+      "shape": "scalar",
+      "description": "Weight of a solute's osmotic pressure contribution in a specified interface transport law."
+    },
+    "binding_capacity": {
+      "unit": "mol/m^3",
+      "scopes": [
+        "phase_species"
+      ],
+      "shape": "scalar",
+      "description": "Maximum bound amount per reference volume for specified binding sites and stoichiometry."
+    },
+    "dissociation_constant": {
+      "unit": "mol/m^3",
+      "scopes": [
+        "phase_species"
+      ],
+      "shape": "scalar",
+      "description": "Concentration-based equilibrium dissociation constant for a specified one-to-one binding reaction."
+    },
+    "fiber_direction": {
+      "unit": "1",
+      "scopes": [
+        "phase"
+      ],
+      "shape": "unit_vector",
+      "description": "Unit direction of a fiber family in a named frame and configuration."
+    },
+    "fiber_orientation_tensor": {
+      "unit": "1",
+      "scopes": [
+        "phase"
+      ],
+      "shape": "tensor",
+      "description": "Second-order orientation statistic of a fiber family. Specify weighting, normalization, frame and configuration."
+    }
+  }
+}

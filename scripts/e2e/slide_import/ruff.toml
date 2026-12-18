@@ -1,0 +1,5 @@
+# The helpers of slide_import.sh run in slideviz's uv environment (numpy, slideviz).
+line-length = 120
+
+[lint]
+extend-select = ["I", "RUF", "FURB", "UP", "B"]

@@ -10,8 +10,8 @@
 // - index.d.ts: every root type by name, every module as a namespace named by its stem in camel
 //   case (`result5.BatchRuntime`; the schemas share the names of some definitions, so the modules
 //   are not re-exported flat), and the format constants;
-// - index.js: the format constants, each the `const` of its schema's property `version` or
-//   `contract`, and FORMATS, all of them.
+// - index.js: the format constants, each the `const` of its schema's property `version`,
+//   `contract` or `format`, and FORMATS, all of them.
 //
 // A schema without a title, two schemas with one title, a schema with a format whose title has no
 // constant below, or a constant whose schema is missing fails the build (exit 1). The types, the
@@ -27,6 +27,8 @@ const CONSTANTS = [
   ['VoxelResultMeta', 'RESULT_VOXEL'],
   ['Scene', 'SCENE'],
   ['Study', 'STUDY'],
+  ['Model', 'MODEL'],
+  ['GeometryAttrs', 'GEOMETRY'],
   ['RoiSpec', 'ROI'],
   ['FeatureCollection', 'POLYGONS'],
   ['VoxelSummary', 'VOXEL_SUMMARY'],
@@ -45,13 +47,13 @@ function camel(stem) {
 }
 
 /**
- * The format a schema declares: the `const` of its property `version` or `contract`, or its
- * `x-format` (of a schema of messages, which has no such property).
+ * The format a schema declares: the `const` of its property `version`, `contract` or `format`,
+ * or its `x-format` (of a schema of messages, which has no such property).
  */
 function formatOf(schema) {
   if (typeof schema['x-format'] === 'string') return schema['x-format'];
   const properties = schema.properties ?? {};
-  for (const key of ['version', 'contract']) {
+  for (const key of ['version', 'contract', 'format']) {
     const value = properties[key]?.const;
     if (typeof value === 'string') return value;
   }

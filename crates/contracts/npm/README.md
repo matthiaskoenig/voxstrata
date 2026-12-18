@@ -18,8 +18,8 @@ npm install --save-dev --save-exact @voxstrata/contract
 |---|---|
 | `@voxstrata/contract` | the types (below) and the format constants |
 | `@voxstrata/contract/schemas/<name>.schema.json` | the JSON schemas the types are generated from |
-| `@voxstrata/contract/golden/<case>/...` | the golden stores, each a run directory (`result.zarr` with its run record, and `summary.json`) |
-| `@voxstrata/contract/manifest.json` | the voxstrata version and commit that wrote the golden stores, the sbmlsim-core version, the formats they hold, and per case its study, its formats and the sha256 of every file |
+| `@voxstrata/contract/golden/<case>/...` | the golden stores, each a run directory (`result.zarr` with its run record, and `summary.json`), but `geometry-cube-quad` and `geometry-slide-field`, each a `geometry/1` store itself (its root attribute `voxstrata`, `graphs/<id>`, `points/<id>`, `polygons/<id>`, `rasters/<id>`) |
+| `@voxstrata/contract/manifest.json` | the voxstrata version and commit that wrote the golden stores, the sbmlsim-core version, the formats they hold, and per case its study (its model for the `geometry/1` cases), its formats and the sha256 of every file |
 
 The constants are the format strings, each typed as its literal:
 
@@ -29,6 +29,8 @@ The constants are the format strings, each typed as its literal:
 | `RESULT_VOXEL` | `result/5` | `VoxelResultMeta` | `result-5.schema.json` |
 | `SCENE` | `scene/1` | `Scene` | `scene-1.schema.json` |
 | `STUDY` | `study/1` | `Study` | `study-1.schema.json` |
+| `MODEL` | `model/1` | `Model` | `model-1.schema.json` |
+| `GEOMETRY` | `geometry/1` | `GeometryAttrs` (the root attribute `voxstrata` of a geometry store) | `geometry-1.schema.json` |
 | `ROI` | `roi/1` | `RoiSpec` | `roi-1.schema.json` |
 | `POLYGONS` | `polygons/1` | `FeatureCollection` | `polygons-1.schema.json` |
 | `VOXEL_SUMMARY` | `voxel-summary/3` | `VoxelSummary` | `voxel-summary-3.schema.json` |
@@ -49,7 +51,8 @@ function voxelMeta(rootAttributes: { voxstrata?: VoxelResultMeta }): VoxelResult
 
 The types allow no key a schema does not name. The golden stores cover the formats voxstrata
 writes, `result/4` (`fem-2d-lobule`, `fem-3d-lobule`, `fem-vessels`) and `result/5`
-(`voxel-lobule`, `voxel-vessels`); a reader's tests can run against them.
+(`voxel-lobule`, `voxel-vessels`) and `geometry/1` (`geometry-cube-quad` and `geometry-slide-field`, written by
+`voxstrata import`, its sources recorded as the absolute paths on the machine that wrote it); a reader's tests can run against them.
 
 ## Building it
 

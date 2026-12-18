@@ -17,6 +17,9 @@ arrow = { version = "60.2.0", default-features = false, features = ["ipc"] }
 contracts = { path = "../contracts", optional = true }
 lobules = { path = "../lobules", optional = true }
 mesher = { path = "../mesher", optional = true }
+# The Arrow column helpers and the units, shared with the importers; without its default features,
+# so the Zarr store (zarrs) stays out of the voxel engine, which builds this crate without `mesh`.
+geometry = { path = "../geometry", default-features = false }
 rstar.workspace = true
 thiserror = "2"
 
@@ -36,3 +39,8 @@ fixture = []
 # The tests build deliberately broken Arrow files, which needs the IPC writer as well.
 arrow = { version = "60.2.0", default-features = false, features = ["ipc"] }
 vessels = { path = ".", features = ["fixture"] }
+# The test of the importer of `geometry` against `Vessels::new` builds its source (`model/1`)
+# whatever the features of this crate are.
+contracts = { path = "../contracts" }
+# That test writes the fixture sets under the target's temporary directory.
+tempfile = "3.27.0"

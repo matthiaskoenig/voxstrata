@@ -1,6 +1,6 @@
 [package]
 name = "contracts"
-description = "Versioned JSON contracts scene/1 and study/1"
+description = "Versioned JSON contracts of voxstrata: scene/1, polygons/1, study/1, model/1, roi/1, the geometry/1 store attributes, result/4, summary.json, result/5 and voxel-summary/3"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

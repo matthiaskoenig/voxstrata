@@ -10,6 +10,8 @@ publish = false
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 contracts = { path = "../contracts" }
+# `voxstrata import`: the importers and the geometry store.
+geometry = { path = "../geometry" }
 # The voxel engine's progress on stderr (`progress`).
 log = "0.4"
 mesh = { path = "../mesh" }
@@ -20,6 +22,8 @@ serde_json = "1"
 # default; a build without it has no HTTP stack).
 serve = { path = "../serve", optional = true }
 simulation = { path = "../simulation" }
+# The version and git commit of the build, as the voxel engine records them (`engine_record`).
+voxel-core = { path = "../voxel-core" }
 # The voxel engine: a study of a scene of `format: "voxels"` runs on it, without PETSc.
 voxel = { path = "../voxel" }
 

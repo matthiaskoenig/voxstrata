@@ -1,8 +1,9 @@
-//! Versioned JSON input contracts of voxstrata: `scene/1`, `polygons/1` and `study/1`, and the
-//! output contracts `result/4` and `summary.json` of the finite elements and `result/5` and
-//! `voxel-summary/3` of the voxel engine. A scene of `format: "voxels"` and a study with `voxel`
-//! options are run by the voxel engine ([`runs_on_voxels`]), every other study by the finite
-//! elements; a lobule study of the finite elements maps to the voxel engine by
+//! Versioned JSON input contracts of voxstrata: `scene/1`, `polygons/1`, `study/1`, `roi/1` and
+//! `model/1` (with the phase catalog of voxstrata-models), the attributes of the geometry store
+//! `geometry/1`, and the output contracts `result/4` and `summary.json` of the finite elements
+//! and `result/5` and `voxel-summary/3` of the voxel engine. A scene of `format: "voxels"` and a
+//! study with `voxel` options are run by the voxel engine ([`runs_on_voxels`]), every other study
+//! by the finite elements; a lobule study of the finite elements maps to the voxel engine by
 //! [`lobule_voxel_study`].
 //!
 //! Units are fixed: length um, time s, concentration mM; diffusion um^2/s,
@@ -14,7 +15,10 @@
 pub const PRE_VOXSTRATA_REFUSED: &str = "written by slidesim: rerun it with voxstrata"; // voxstrata-rename: keep
 
 mod error;
+mod geometry;
 mod lobule_voxels;
+pub mod model;
+mod phases;
 mod polygons;
 mod reserved;
 mod result;
@@ -28,10 +32,16 @@ mod voxel;
 mod voxel_summary;
 
 pub use error::ContractError;
+pub use geometry::{
+    GEOMETRY_VERSION, GeometryAttrs, GeometryFile, GeometryFrame, GeometryParams,
+    GeometryProvenance, GeometrySource, schema_geometry,
+};
 pub use lobule_voxels::{
     LobuleMapping, SetupDifference, check_lobule_perfusion, check_voxel_lobules, isotropic_study,
     lobule_voxel_study,
 };
+pub use model::{MODEL_VERSION, Model, schema_model};
+pub use phases::{PHASE_CATALOG, PHASE_CATALOG_VERSION, PhaseKey};
 pub use polygons::{AreaPolygon, EdgeChain, POLYGONS_VERSION, Polygons, schema_polygons};
 pub use reserved::{RESERVED_TAGS, check_tag_name};
 pub use result::{RESULT_VERSION, RasterMeta, ResultField, ResultMeta, ResultTag, schema_result};
@@ -88,6 +98,12 @@ use std::path::{Path, PathBuf};
 fn base_dir(origin: &Path) -> PathBuf {
     let parent = origin.parent().unwrap_or(Path::new(""));
     std::path::absolute(parent).unwrap_or_else(|_| parent.to_path_buf())
+}
+
+/// Whether `id` is an id of a contract: an ASCII letter, then ASCII letters, digits and `_`.
+fn valid_id(id: &str) -> bool {
+    id.starts_with(|c: char| c.is_ascii_alphabetic())
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// Resolve `p` against `base` (absolute paths are kept).

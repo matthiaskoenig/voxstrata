@@ -1,0 +1,96 @@
+{
+  "version": "model/1",
+  "id": "slide_field_000mg_m1",
+  "dimension": 2,
+  "slide": {
+    "name": "mouse_apap_000mg_m1_he",
+    "um_per_px": 0.2210677572676025
+  },
+  "sources": [
+    {
+      "id": "field",
+      "kind": "polygons",
+      "path": "polygons.geojson",
+      "units": {
+        "length": "um"
+      }
+    },
+    {
+      "id": "zonation",
+      "kind": "raster",
+      "path": "zonation.zarr",
+      "units": {
+        "length": "px",
+        "um_per_px": 1.7688477622697956
+      },
+      "origin_um": [
+        3065.4131720135556,
+        2867.3022226393387
+      ],
+      "value_unit": "1"
+    },
+    {
+      "id": "cyp2e1",
+      "kind": "raster",
+      "path": "cyp2e1.zarr",
+      "units": {
+        "length": "px",
+        "um_per_px": 1.7688477622697956
+      },
+      "origin_um": [
+        3065.4131720135556,
+        2867.3022226393387
+      ],
+      "value_unit": "1"
+    },
+    {
+      "id": "necrosis",
+      "kind": "raster",
+      "path": "necrosis.zarr",
+      "units": {
+        "length": "px",
+        "um_per_px": 1.7688477622697956
+      },
+      "origin_um": [
+        3065.4131720135556,
+        2867.3022226393387
+      ],
+      "value_unit": "1"
+    }
+  ],
+  "domain": {
+    "inside": "field"
+  },
+  "tissues": [
+    {
+      "id": "necrotic",
+      "rule": {
+        "label": "field.necrotic"
+      }
+    },
+    {
+      "id": "surviving",
+      "rule": "rest"
+    }
+  ],
+  "selections": [
+    {
+      "id": "portal_wall",
+      "rule": {
+        "label": "field.portal_wall"
+      }
+    },
+    {
+      "id": "central_wall",
+      "rule": {
+        "label": "field.central_wall"
+      }
+    },
+    {
+      "id": "field_cut",
+      "rule": {
+        "label": "field.field_cut"
+      }
+    }
+  ]
+}

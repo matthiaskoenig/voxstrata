@@ -1,0 +1,1517 @@
+{
+  "$defs": {
+    "AxialSpec": {
+      "additionalProperties": false,
+      "description": "The axial extent of 3D lobules: a filled volume of height `height_um`, whose vessels are\ncurves through control points displaced by their own jitter at heights `spacing_um` apart\n(the mesh has no planes or layers).",
+      "properties": {
+        "height_um": {
+          "default": 600.0,
+          "description": "Height of the lobules along z in um (default 600), must be > 0.",
+          "exclusiveMinimum": 0,
+          "format": "double",
+          "type": "number"
+        },
+        "spacing_um": {
+          "default": 300.0,
+          "description": "Spacing of the control heights along z in um (default 300), must be > 0; a spacing above\n`height_um` gives one interval.",
+          "exclusiveMinimum": 0,
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "Boundary": {
+      "additionalProperties": false,
+      "description": "A boundary as JSON writes it.",
+      "oneOf": [
+        {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "flux"
+                ]
+              },
+              {
+                "required": [
+                  "pressure"
+                ]
+              },
+              {
+                "required": [
+                  "inflow"
+                ]
+              }
+            ]
+          },
+          "required": [
+            "dirichlet",
+            "field"
+          ]
+        },
+        {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "dirichlet"
+                ]
+              },
+              {
+                "required": [
+                  "pressure"
+                ]
+              },
+              {
+                "required": [
+                  "inflow"
+                ]
+              }
+            ]
+          },
+          "required": [
+            "flux",
+            "field"
+          ]
+        },
+        {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "field"
+                ]
+              },
+              {
+                "required": [
+                  "dirichlet"
+                ]
+              },
+              {
+                "required": [
+                  "flux"
+                ]
+              },
+              {
+                "required": [
+                  "inflow"
+                ]
+              }
+            ]
+          },
+          "required": [
+            "pressure"
+          ]
+        },
+        {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "field"
+                ]
+              },
+              {
+                "required": [
+                  "dirichlet"
+                ]
+              },
+              {
+                "required": [
+                  "flux"
+                ]
+              },
+              {
+                "required": [
+                  "pressure"
+                ]
+              }
+            ]
+          },
+          "required": [
+            "inflow"
+          ]
+        }
+      ],
+      "properties": {
+        "dirichlet": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Value"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The value of the field."
+        },
+        "field": {
+          "description": "The field of a `dirichlet` or a `flux` condition.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "flux": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Value"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The flux of the field."
+        },
+        "inflow": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Value"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The inflow of the flow."
+        },
+        "on": {
+          "description": "Id of a tissue or a selection.",
+          "type": "string"
+        },
+        "pressure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Value"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The pressure of the flow."
+        }
+      },
+      "required": [
+        "on"
+      ],
+      "type": "object"
+    },
+    "Columns": {
+      "description": "The column set of a vessel set the lumen radius, the volumes and the conductances are taken\nfrom, all three together.",
+      "oneOf": [
+        {
+          "const": "scaled",
+          "description": "The columns scaled to the hull and the liver parameters (`radius_scaled_mm`, ...) where a\nfile carries them, the generator's otherwise.",
+          "type": "string"
+        },
+        {
+          "const": "generator",
+          "description": "The generator's columns (`radius_mm`, ...).",
+          "type": "string"
+        }
+      ]
+    },
+    "DataTable": {
+      "additionalProperties": false,
+      "description": "A piecewise linear function of data of a source: linear between the points, the end outputs\nbeyond them.",
+      "properties": {
+        "data": {
+          "description": "The data path the table reads.",
+          "type": "string"
+        },
+        "points": {
+          "description": "`[value, output]` points, at least 2, the values strictly increasing.",
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "data",
+        "points"
+      ],
+      "type": "object"
+    },
+    "Domain": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "description": "An axis-aligned box.",
+          "properties": {
+            "bounds_um": {
+              "description": "Lower and upper corners in um, one value per axis of the model.",
+              "items": {
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            }
+          },
+          "required": [
+            "bounds_um"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Rule"
+        }
+      ],
+      "description": "What the tissue fills: a box or a rule. A rule of the domain cannot refer to a tissue or a\nselection (`region`), which are parts of it."
+    },
+    "LobuleSize": {
+      "additionalProperties": false,
+      "description": "Element sizes of the lobule mesh.",
+      "properties": {
+        "interior_um": {
+          "default": 20.0,
+          "description": "Element size in the interior in um (default 20).",
+          "exclusiveMinimum": 0,
+          "format": "double",
+          "type": "number"
+        },
+        "wall_um": {
+          "default": 5.0,
+          "description": "Element size at the vein walls in um (default 5), must be > 0 and <= `interior_um`.",
+          "exclusiveMinimum": 0,
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "LobuleSpec": {
+      "additionalProperties": false,
+      "description": "Parametric liver lobules: a hexagonal lobule with a central vein and a portal vein at every\ncorner, optionally surrounded by rings of neighbours, with the veins displaced by `jitter`.",
+      "properties": {
+        "area_tag": {
+          "description": "Tag of the tissue area; no default.",
+          "type": "string"
+        },
+        "axial": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AxialSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The height and the vessel control heights of 3D lobules, for scenes of dimension 3\n(default: 600 um high, control heights 300 um apart); not allowed in 2D."
+        },
+        "centre": {
+          "additionalProperties": false,
+          "description": "The central vein; no default for the tag.",
+          "properties": {
+            "radius_um": {
+              "default": 30.0,
+              "description": "Radius in um, must be > 0.",
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            "tag": {
+              "description": "Edge tag of the vein wall.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "tag"
+          ],
+          "type": "object"
+        },
+        "corner": {
+          "additionalProperties": false,
+          "description": "The portal veins at the corners; no default for the tag.",
+          "properties": {
+            "radius_um": {
+              "default": 25.0,
+              "description": "Radius in um, must be > 0.",
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            "tag": {
+              "description": "Edge tag of the vein wall.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "tag"
+          ],
+          "type": "object"
+        },
+        "jitter": {
+          "default": 0.0,
+          "description": "Largest displacement of a vein as a fraction of `lobule_radius_um`, `0 <= jitter <= 0.25`.",
+          "format": "double",
+          "maximum": 0.25,
+          "minimum": 0,
+          "type": "number"
+        },
+        "lobule_radius_um": {
+          "default": 300.0,
+          "description": "Circumradius of the hexagonal lobule in um, must be > 0.",
+          "exclusiveMinimum": 0,
+          "format": "double",
+          "type": "number"
+        },
+        "mesher": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MesherKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mesher: in 3D `mmg` (Mmg) or `own` (voxstrata's own isosurface stuffing), the\nenvironment variable `VOXSTRATA_MESHER` over it, absent Mmg; a 2D scene is always meshed\nby voxstrata's own Delaunay mesher (`own` allowed, `mmg` refused)."
+        },
+        "outer_tag": {
+          "description": "Tag of the outer boundary of the domain; no default.",
+          "type": "string"
+        },
+        "rings": {
+          "default": 0,
+          "description": "Rings of neighbouring lobules around the central one (0: a single lobule), at most 4.",
+          "format": "uint32",
+          "maximum": 4,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seed": {
+          "default": 0,
+          "description": "Seed of the displacements.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size": {
+          "$ref": "#/$defs/LobuleSize",
+          "default": {
+            "interior_um": 20.0,
+            "wall_um": 5.0
+          }
+        },
+        "zonation": {
+          "$ref": "#/$defs/ZonationSpec",
+          "description": "The zonation generated on the mesh; no default for the map id."
+        }
+      },
+      "required": [
+        "centre",
+        "corner",
+        "outer_tag",
+        "area_tag",
+        "zonation"
+      ],
+      "type": "object"
+    },
+    "MesherKind": {
+      "description": "The volume mesher of a 3D scene, `mesh.mesher` of a `lobules` or a `vessels` source. Absent,\nMmg meshes the volume. The environment variable `VOXSTRATA_MESHER` (`own` or `mmg`) overrides\nthe scene. A 2D scene is always meshed by voxstrata's own Delaunay mesher: `own` is accepted\nthere and `mmg` refused.",
+      "oneOf": [
+        {
+          "const": "mmg",
+          "description": "Mmg's level-set mode.",
+          "type": "string"
+        },
+        {
+          "const": "own",
+          "description": "voxstrata's own mesher: isosurface stuffing in 3D, Delaunay refinement in 2D.",
+          "type": "string"
+        }
+      ]
+    },
+    "ModuleUse": {
+      "additionalProperties": false,
+      "description": "A module applied to tissues. The module file (`module/1`) is read by the engines, not here.",
+      "properties": {
+        "parameters": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Quantity"
+          },
+          "description": "Values overriding the module's parameters, by their names in the module.",
+          "type": "object"
+        },
+        "tissues": {
+          "description": "The tissues the module applies to, at least one.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "use": {
+          "description": "Path of the `module/1` file; relative paths resolve against the directory of the model\nfile (`Model::load` stores the absolute path).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "use",
+        "tissues"
+      ],
+      "type": "object"
+    },
+    "Quantity": {
+      "additionalProperties": false,
+      "description": "A number with its unit; the importer and the engines convert it with the unit table.",
+      "properties": {
+        "unit": {
+          "description": "Its unit, not empty (`mM`, `mmHg`, `1/d`, ...).",
+          "minLength": 1,
+          "type": "string"
+        },
+        "value": {
+          "description": "The number, finite.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "value",
+        "unit"
+      ],
+      "type": "object"
+    },
+    "Region": {
+      "additionalProperties": false,
+      "description": "A tissue or a selection: an id and the rule of its points.",
+      "properties": {
+        "id": {
+          "description": "Unique id among the tissues and selections: an ASCII letter, then ASCII letters, digits and\n`_`.",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+          "type": "string"
+        },
+        "rule": {
+          "$ref": "#/$defs/Rule"
+        }
+      },
+      "required": [
+        "id",
+        "rule"
+      ],
+      "type": "object"
+    },
+    "Rotation": {
+      "anyOf": [
+        {
+          "description": "Counter-clockwise about z, in 2D.",
+          "format": "double",
+          "type": "number"
+        },
+        {
+          "description": "`[rx, ry, rz]` about the fixed x, then y, then z axes, in 3D.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "A rotation in degrees: one angle in 2D, three in 3D."
+    },
+    "Rule": {
+      "description": "A rule: which points (or faces, or elements) of the domain a tissue or a selection holds.\nRules are evaluated at discretization, never at import. A rule with options is an object of\none key, its name, holding the options: `{\"lumen\": {\"source\": \"trees\", \"trees\": [\"A\"]}}`.\n`source` names a source; `trees` (empty or absent for all) the trees of a vessels source.",
+      "oneOf": [
+        {
+          "const": "rest",
+          "description": "What no earlier tissue took: only the whole rule of the last tissue.",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A label of a source, `<source>.<tag>`: a physical group, a polygon tag, a tree id, a side\nof a box (`x_min`, ...).",
+          "properties": {
+            "label": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "label"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Inside the source: a closed surface, a mesh, polygons, a shape or lobules.",
+          "properties": {
+            "inside": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "inside"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An axis-aligned box.",
+          "properties": {
+            "box": {
+              "additionalProperties": false,
+              "properties": {
+                "max_um": {
+                  "description": "Upper corner in um, above `min_um` on every axis.",
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "min_um": {
+                  "description": "Lower corner in um.",
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "min_um",
+                "max_um"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "box"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The lumen of a vessels source: the union of the capsules of its edges.",
+          "properties": {
+            "lumen": {
+              "additionalProperties": false,
+              "properties": {
+                "radius_cutoff_um": {
+                  "description": "Edges of a radius below this (in um) are left out; > 0. Absent: none left out.",
+                  "exclusiveMinimum": 0,
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "source": {
+                  "type": "string"
+                },
+                "trees": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "source"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "lumen"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Within a distance of a source (a graph, a surface, a point set); `trees` only for a\nvessels source.",
+          "properties": {
+            "near": {
+              "additionalProperties": false,
+              "properties": {
+                "source": {
+                  "type": "string"
+                },
+                "trees": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "within_um": {
+                  "description": "The distance in um, must be > 0.",
+                  "exclusiveMinimum": 0,
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "source",
+                "within_um"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "near"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The roots of the trees of a vessels source.",
+          "properties": {
+            "roots": {
+              "additionalProperties": false,
+              "properties": {
+                "source": {
+                  "type": "string"
+                },
+                "trees": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "source"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "roots"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The terminals of the trees of a vessels source, as points or, with `bead_um`, as balls.",
+          "properties": {
+            "terminals": {
+              "additionalProperties": false,
+              "properties": {
+                "bead_um": {
+                  "description": "Radius of the bead about each terminal in um, must be > 0. Absent: the points.",
+                  "exclusiveMinimum": 0,
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "source": {
+                  "type": "string"
+                },
+                "trees": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "source"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "terminals"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Where data of a source (a raster, mesh data) sampled at the point is above `above`, below\n`below`, or between both (at least one of them).",
+          "properties": {
+            "data": {
+              "additionalProperties": false,
+              "properties": {
+                "above": {
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "below": {
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "description": "The data path, `<source>.<primitive>.<name>` (dot-separated, starting with a source).",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Where every rule holds (at least one).",
+          "properties": {
+            "all": {
+              "items": {
+                "$ref": "#/$defs/Rule"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "all"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Where any rule holds (at least one).",
+          "properties": {
+            "any": {
+              "items": {
+                "$ref": "#/$defs/Rule"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "any"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Where the first rule holds and the second does not.",
+          "properties": {
+            "minus": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/Rule"
+                },
+                {
+                  "$ref": "#/$defs/Rule"
+                }
+              ],
+              "type": "array"
+            }
+          },
+          "required": [
+            "minus"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Where the rule does not hold.",
+          "properties": {
+            "not": {
+              "$ref": "#/$defs/Rule"
+            }
+          },
+          "required": [
+            "not"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The points of a tissue or a selection, by its id; a rule may not refer to itself through\n`region`.",
+          "properties": {
+            "region": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "region"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Shape": {
+      "description": "An analytic shape. Points have one value per axis of the model; in 2D a sphere is a disc, a\ncylinder a rectangle and a capsule a stadium.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "An axis-aligned box.",
+          "properties": {
+            "box": {
+              "additionalProperties": false,
+              "properties": {
+                "max_um": {
+                  "description": "Upper corner in um, above `min_um` on every axis.",
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "min_um": {
+                  "description": "Lower corner in um.",
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "min_um",
+                "max_um"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "box"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A ball.",
+          "properties": {
+            "sphere": {
+              "additionalProperties": false,
+              "properties": {
+                "centre_um": {
+                  "description": "Centre in um.",
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "radius_um": {
+                  "description": "Radius in um, must be > 0.",
+                  "exclusiveMinimum": 0,
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "centre_um",
+                "radius_um"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "sphere"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An ellipsoid: semi-axes along x, y (and z), rotated about its centre.",
+          "properties": {
+            "ellipsoid": {
+              "additionalProperties": false,
+              "properties": {
+                "centre_um": {
+                  "description": "Centre in um.",
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "rotate_deg": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Rotation"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Rotation about the centre in degrees, as a transform's `rotate_deg`; absent for none."
+                },
+                "semiaxes_um": {
+                  "description": "Semi-axes in um, each > 0.",
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "centre_um",
+                "semiaxes_um"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "ellipsoid"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A cylinder of the axis from `a_um` to `b_um`, flat at its ends.",
+          "properties": {
+            "cylinder": {
+              "additionalProperties": false,
+              "properties": {
+                "a_um": {
+                  "description": "One end of the axis in um.",
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "b_um": {
+                  "description": "The other end of the axis in um, not `a_um`.",
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "radius_um": {
+                  "description": "Radius in um, must be > 0.",
+                  "exclusiveMinimum": 0,
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "a_um",
+                "b_um",
+                "radius_um"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "cylinder"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The points within `radius_um` of the segment from `a_um` to `b_um`.",
+          "properties": {
+            "capsule": {
+              "additionalProperties": false,
+              "properties": {
+                "a_um": {
+                  "description": "One end of the segment in um.",
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "b_um": {
+                  "description": "The other end of the segment in um.",
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "radius_um": {
+                  "description": "Radius in um, must be > 0.",
+                  "exclusiveMinimum": 0,
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "a_um",
+                "b_um",
+                "radius_um"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "capsule"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Slide": {
+      "additionalProperties": false,
+      "description": "The slide whose um frame a scene (and the result of a run on it) uses: um is the pixel index\nof level 0 of the slide times `um_per_px`, x along the columns and y along the rows, so the\ncentre of level-0 pixel (row i, col j) is at `(j, i) * um_per_px`.",
+      "properties": {
+        "name": {
+          "description": "Name of the slide, as the slide store names it (e.g. `mouse_apap_281mg_m1_he`).",
+          "minLength": 1,
+          "type": "string"
+        },
+        "um_per_px": {
+          "description": "Pixel size of level 0 of the slide in um, must be > 0 and finite.",
+          "exclusiveMinimum": 0,
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "um_per_px"
+      ],
+      "type": "object"
+    },
+    "Source": {
+      "description": "A source of geometry: where it is read from (or its parameters), its length unit and its\ntransform into the model frame.",
+      "oneOf": [
+        {
+          "description": "A vessel set: a directory of `graphs/{A,P,V,B,T}.arrow` (or the same files flat) and\n`build_info.toml` beside them if present. 3D only.",
+          "properties": {
+            "columns": {
+              "$ref": "#/$defs/Columns",
+              "default": "scaled",
+              "description": "The column set the lumen radius, the volumes and the conductances are taken from."
+            },
+            "kind": {
+              "const": "vessels",
+              "type": "string"
+            },
+            "path": {
+              "description": "Path of the directory of the vessel set.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A gmsh `.msh` v4 mesh; its physical groups are its labels.",
+          "properties": {
+            "kind": {
+              "const": "gmsh",
+              "type": "string"
+            },
+            "path": {
+              "description": "Path of the mesh file.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Tagged polygons, a `polygons/1` file.",
+          "properties": {
+            "kind": {
+              "const": "polygons",
+              "type": "string"
+            },
+            "path": {
+              "description": "Path of the `polygons/1` file.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A raster: a 2D Zarr v3 array or a VTK ImageData (`.vti`). A Zarr array takes its pixel\nsize from `units` (`{\"length\": \"px\", \"um_per_px\": ..}`).",
+          "properties": {
+            "kind": {
+              "const": "raster",
+              "type": "string"
+            },
+            "no_value": {
+              "description": "Pixel value that marks \"no data\", if any.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "origin_um": {
+              "description": "Position in um of the centre of the first pixel, one value per axis of the model.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "path": {
+              "description": "Path of the array or the `.vti` file.",
+              "type": "string"
+            },
+            "value_unit": {
+              "description": "Unit of the pixel values (`1` for a dimensionless map, a tag or a probability), a unit\nof the unit table; required.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path",
+            "origin_um",
+            "value_unit"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A VTK XML UnstructuredGrid (`.vtu`) or PolyData (`.vtp`).",
+          "properties": {
+            "kind": {
+              "const": "vtk",
+              "type": "string"
+            },
+            "path": {
+              "description": "Path of the VTK file.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A PLY surface, ASCII or binary little-endian.",
+          "properties": {
+            "kind": {
+              "const": "ply",
+              "type": "string"
+            },
+            "path": {
+              "description": "Path of the PLY file.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An analytic shape, its parameters in the model.",
+          "properties": {
+            "kind": {
+              "const": "shape",
+              "type": "string"
+            },
+            "shape": {
+              "$ref": "#/$defs/Shape"
+            }
+          },
+          "required": [
+            "kind",
+            "shape"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Parametric hexagonal lobules, as `scene/1` describes them.",
+          "properties": {
+            "kind": {
+              "const": "lobules",
+              "type": "string"
+            },
+            "spec": {
+              "$ref": "#/$defs/LobuleSpec"
+            }
+          },
+          "required": [
+            "kind",
+            "spec"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "id": {
+          "description": "Unique source id: an ASCII letter, then ASCII letters, digits and `_`. Rules and data paths\nname the source by it.",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+          "type": "string"
+        },
+        "transform": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TransformSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The transform into the model frame, applied after the conversion to um; absent for none."
+        },
+        "units": {
+          "$ref": "#/$defs/SourceUnits",
+          "default": {},
+          "description": "The length unit of the source; required for a source read from files. A shape or lobules\ngives its lengths in um (its keys end in `_um`), so it takes `um` or leaves `units` out."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object",
+      "unevaluatedProperties": false
+    },
+    "SourceUnits": {
+      "additionalProperties": false,
+      "description": "The length unit of a source.",
+      "properties": {
+        "length": {
+          "description": "Length unit of the source's coordinates and lengths: `m`, `mm`, `um`, `nm`, or `px` with\n`um_per_px`. The importer refuses a unit its table does not know.",
+          "type": "string"
+        },
+        "um_per_px": {
+          "description": "Size of a pixel in um, for `length` `px` only; must be > 0 and finite.",
+          "exclusiveMinimum": 0,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "TransformSpec": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "description": "Scale, then rotate, then translate.",
+          "properties": {
+            "rotate_deg": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Rotation"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Rotation in degrees: in 3D `[rx, ry, rz]` about the fixed x, then y, then z axes; in\n2D one angle counter-clockwise about z. Absent for none."
+            },
+            "scale": {
+              "default": 1.0,
+              "description": "Uniform scale, must be > 0 and finite (default 1).",
+              "exclusiveMinimum": 0,
+              "format": "double",
+              "type": "number"
+            },
+            "translate_um": {
+              "description": "Translation in um, one value per axis of the model. Absent for none.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An affine matrix acting on column vectors, row major: 4 x 4 in 3D, 3 x 3 in 2D, its last\nrow `[0, .., 0, 1]`.",
+          "properties": {
+            "matrix": {
+              "items": {
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "matrix"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "The transform of a source into the model frame, applied after the conversion to um."
+    },
+    "Value": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Quantity",
+          "description": "A number with its unit."
+        },
+        {
+          "additionalProperties": false,
+          "description": "A parameter of the model, by its name.",
+          "properties": {
+            "parameter": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "parameter"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Data of a source by its path: a scalar, or data on the selection's own elements (a\nterminal's own pressure).",
+          "properties": {
+            "data": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A table over data of a source.",
+          "properties": {
+            "table": {
+              "$ref": "#/$defs/DataTable"
+            }
+          },
+          "required": [
+            "table"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "The value of a boundary condition."
+    },
+    "ZonationSpec": {
+      "additionalProperties": false,
+      "description": "The zonation map generated for the lobules: `d_p / (d_p + d_c)` (`d_p`, `d_c` the distances\nto the nearest portal and central wall) at the vertices of each mesh level, linear in its\nelements.",
+      "properties": {
+        "map": {
+          "description": "Map id a study refers to: an ASCII letter, then ASCII letters, digits and `_`; must not\nbe the id of an entry of `maps`.",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "map"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`model/1`: the sources, the domain, the tissues and selections, the modules, the boundaries\nand the parameters of a simulation. Lengths are in um in the model frame unless a source\nstates otherwise in its `units`.",
+  "properties": {
+    "boundaries": {
+      "description": "The boundary conditions.",
+      "items": {
+        "$ref": "#/$defs/Boundary"
+      },
+      "type": "array"
+    },
+    "dimension": {
+      "description": "Spatial dimension of the model (2 or 3).",
+      "format": "uint8",
+      "maximum": 3,
+      "minimum": 2,
+      "type": "integer"
+    },
+    "domain": {
+      "$ref": "#/$defs/Domain",
+      "description": "What the tissue fills."
+    },
+    "id": {
+      "description": "Id of the model: an ASCII letter, then ASCII letters, digits and `_`.",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+      "type": "string"
+    },
+    "modules": {
+      "description": "The modules applied to tissues.",
+      "items": {
+        "$ref": "#/$defs/ModuleUse"
+      },
+      "type": "array"
+    },
+    "parameters": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Quantity"
+      },
+      "description": "Named values with units, the ones the modules and boundaries refer to; a study overrides\nthem.",
+      "type": "object"
+    },
+    "selections": {
+      "description": "Named rules that may overlap: the boundaries, the roots and terminals, the regions a study\nobserves. Their ids and those of the tissues are one namespace.",
+      "items": {
+        "$ref": "#/$defs/Region"
+      },
+      "type": "array"
+    },
+    "slide": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Slide"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The slide whose pixel frame the model's lengths are in um of, for a model imported from a\nslide: its name and the pixel size of its level 0. 2D only."
+    },
+    "sources": {
+      "description": "The sources of geometry, each with a unique id.",
+      "items": {
+        "$ref": "#/$defs/Source"
+      },
+      "type": "array"
+    },
+    "tissues": {
+      "description": "The tissues, in order: each point of the domain belongs to the first tissue whose rule\nholds, and a last tissue of rule `\"rest\"` takes what is left.",
+      "items": {
+        "$ref": "#/$defs/Region"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "version": {
+      "const": "model/1",
+      "description": "Contract version, exactly `model/1`.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "version",
+    "id",
+    "dimension",
+    "sources",
+    "domain",
+    "tissues"
+  ],
+  "title": "Model",
+  "type": "object"
+}

@@ -1,0 +1,285 @@
+{
+  "$defs": {
+    "Columns": {
+      "description": "The column set of a vessel set the lumen radius, the volumes and the conductances are taken\nfrom, all three together.",
+      "oneOf": [
+        {
+          "const": "scaled",
+          "description": "The columns scaled to the hull and the liver parameters (`radius_scaled_mm`, ...) where a\nfile carries them, the generator's otherwise.",
+          "type": "string"
+        },
+        {
+          "const": "generator",
+          "description": "The generator's columns (`radius_mm`, ...).",
+          "type": "string"
+        }
+      ]
+    },
+    "GeometryFile": {
+      "additionalProperties": false,
+      "description": "A file a source was imported from.",
+      "properties": {
+        "bytes": {
+          "description": "Size of the file in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "Canonical absolute path of the file, as `std::fs::canonicalize` gives it when the source\nis imported.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "SHA-256 of the file's bytes, lowercase hex.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "bytes",
+        "sha256"
+      ],
+      "type": "object"
+    },
+    "GeometryFrame": {
+      "additionalProperties": false,
+      "description": "The frame of the store's coordinates.",
+      "properties": {
+        "length": {
+          "const": "um",
+          "description": "Length unit of every coordinate and length of the store, exactly `um`.",
+          "type": "string"
+        },
+        "slide": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Slide"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The slide the store's um are the pixel frame of, for a store imported from a slide (the\n`slide` of the model); absent otherwise."
+        }
+      },
+      "required": [
+        "length"
+      ],
+      "type": "object"
+    },
+    "GeometryParams": {
+      "additionalProperties": false,
+      "description": "The parameters of one source of the store, each in its reference unit.",
+      "properties": {
+        "source": {
+          "description": "Id of the source in the model.",
+          "type": "string"
+        },
+        "values": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Quantity"
+          },
+          "description": "The values by their names.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "source",
+        "values"
+      ],
+      "type": "object"
+    },
+    "GeometryProvenance": {
+      "additionalProperties": false,
+      "description": "The build of voxstrata that wrote the store.",
+      "properties": {
+        "commit": {
+          "description": "Git commit of the build, empty if unknown.",
+          "type": "string"
+        },
+        "dirty": {
+          "description": "Whether the working tree of the build had changes beyond the commit; absent where\nunknown.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "voxstrata": {
+          "description": "Version of voxstrata.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "voxstrata",
+        "commit"
+      ],
+      "type": "object"
+    },
+    "GeometrySource": {
+      "additionalProperties": false,
+      "description": "A source as it was imported: what was read and how it was placed in the frame.",
+      "properties": {
+        "columns": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Columns"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The column set of a vessels source the lumen radius, the volumes and the conductances\nwere taken from; absent for other kinds."
+        },
+        "files": {
+          "description": "The files read, in the order they were read; none for a shape or lobules.",
+          "items": {
+            "$ref": "#/$defs/GeometryFile"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "Id of the source in the model.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Kind of the source (`vessels`, `ply`, `shape`, ...).",
+          "type": "string"
+        },
+        "length_unit": {
+          "description": "Length unit the source was given in, converted to um on import.",
+          "type": "string"
+        },
+        "transform": {
+          "description": "The transform into the model frame, a 4x4 affine matrix acting on column vectors, row\nmajor, applied after the unit conversion; absent for none.",
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "type": "array"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "files",
+        "length_unit"
+      ],
+      "type": "object"
+    },
+    "Quantity": {
+      "additionalProperties": false,
+      "description": "A number with its unit; the importer and the engines convert it with the unit table.",
+      "properties": {
+        "unit": {
+          "description": "Its unit, not empty (`mM`, `mmHg`, `1/d`, ...).",
+          "minLength": 1,
+          "type": "string"
+        },
+        "value": {
+          "description": "The number, finite.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "value",
+        "unit"
+      ],
+      "type": "object"
+    },
+    "Slide": {
+      "additionalProperties": false,
+      "description": "The slide whose um frame a scene (and the result of a run on it) uses: um is the pixel index\nof level 0 of the slide times `um_per_px`, x along the columns and y along the rows, so the\ncentre of level-0 pixel (row i, col j) is at `(j, i) * um_per_px`.",
+      "properties": {
+        "name": {
+          "description": "Name of the slide, as the slide store names it (e.g. `mouse_apap_281mg_m1_he`).",
+          "minLength": 1,
+          "type": "string"
+        },
+        "um_per_px": {
+          "description": "Pixel size of level 0 of the slide in um, must be > 0 and finite.",
+          "exclusiveMinimum": 0,
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "um_per_px"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`geometry/1`: the root attribute `voxstrata` of a geometry store, the Zarr v3 group the\nimporter writes from the sources of a `model/1`. Every length of the store is in um, in the\nframe of the model.",
+  "properties": {
+    "bounds_um": {
+      "description": "Lower and upper corners in um of the box holding every source (z 0 in 2D).",
+      "items": {
+        "items": {
+          "format": "double",
+          "type": "number"
+        },
+        "maxItems": 3,
+        "minItems": 3,
+        "type": "array"
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "dimension": {
+      "description": "Spatial dimension of the model the store was imported for (2 or 3).",
+      "format": "uint8",
+      "maximum": 3,
+      "minimum": 2,
+      "type": "integer"
+    },
+    "format": {
+      "const": "geometry/1",
+      "description": "Format of the store, exactly `geometry/1`.",
+      "type": "string"
+    },
+    "frame": {
+      "$ref": "#/$defs/GeometryFrame"
+    },
+    "params": {
+      "additionalProperties": {
+        "$ref": "#/$defs/GeometryParams"
+      },
+      "description": "The parameters of the sources that are parameters (a shape's size, the lobule's radius),\nby the id of their source.",
+      "type": "object"
+    },
+    "provenance": {
+      "$ref": "#/$defs/GeometryProvenance"
+    },
+    "sources": {
+      "description": "The sources, in the order of the model.",
+      "items": {
+        "$ref": "#/$defs/GeometrySource"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "format",
+    "dimension",
+    "frame",
+    "bounds_um",
+    "sources",
+    "provenance"
+  ],
+  "title": "GeometryAttrs",
+  "type": "object"
+}
