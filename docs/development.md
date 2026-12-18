@@ -745,8 +745,9 @@ on a miss. After each run on `main` its job `caches` deletes the superseded entr
 the native dependencies, the target directories and the Cargo caches only the newest of each kind
 stays (a kind is a key without its hashes), so that old entries do not push the current ones out of
 the 10 GB. `.github/workflows/docs.yml` builds these pages (below) on `main` and pull requests, and
-in a job of its own the browser build (`build.sh --browser`, the wasi dependencies from the cache of
-the job `wasm`), whose bundle with the viewer's build goes to `demo/lobule/` of the site. Its job
+in a job of its own the bundle of the browser build of the pinned `@voxstrata/wasm` with the
+viewer's build (`scripts/wasm/bundle.sh`), which goes to `demo/lobule/` and `demo/hcc/` of the
+site. Its job
 `example` builds the native voxstrata in release (the native dependencies from the cache of the Open
 MPI leg of the job `check`, under the same key, built there on a miss; rust-cache saved by `main`),
 runs the viewer's example (`testdata/studies/lobules/viewer_example.study.json`, about 10 s) and

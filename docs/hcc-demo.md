@@ -257,8 +257,7 @@ production simulations and larger grids remain available through the command lin
 To serve a local build:
 
 ```bash
-scripts/wasm/build.sh --browser
-npm ci --prefix viewer
+npm ci --prefix viewer                       # @voxstrata/wasm among the viewer's packages
 scripts/wasm/bundle.sh /datam2/builds/voxstrata-browser-site
 python3 -m http.server --directory /datam2/builds/voxstrata-browser-site 8000
 # Open http://localhost:8000/demo/hcc/
