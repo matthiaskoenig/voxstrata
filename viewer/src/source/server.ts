@@ -35,14 +35,20 @@ export function storeUrl(base: string, entry: StoreEntry): string {
   return `${root(base)}/${entry.href}`
 }
 
+/** The answers of 4xx which say "later", not "never": a request timeout, too many requests. */
+const LATER = new Set([408, 429])
+
 /**
- * Whether `error` ends a watch of the server for good: an answer of 4xx but 401 (a static host's
- * 404, a refused Host or origin) or an `/api` that is no `serve-1` server. A network error and a 5xx
- * are tried again.
+ * Whether `error` ends a watch of the server for good: an answer of 4xx but 401, 408 and 429 (a
+ * static host's 404, a refused Host or origin), or a 2xx whose body is no `serve-1` answer (an
+ * `/api` of another kind, a listing that is none): the same address answers the same again, and
+ * a host which is no server is said once, not asked in a loop. A network error, a 5xx, a timeout
+ * (408) and a rate limit (429) are tried again.
  */
 export function isFinal(error: unknown): boolean {
   if (!(error instanceof ServerError)) return false
-  return error.status < 400 || (error.status < 500 && error.status !== 401)
+  if (error.status >= 500 || error.status === 401 || LATER.has(error.status)) return false
+  return true
 }
 
 /**

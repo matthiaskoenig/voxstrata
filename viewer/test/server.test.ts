@@ -208,13 +208,15 @@ describe('the stores and runs of a server', () => {
   })
 
   test('a_server_error_or_a_network_error_is_tried_again', async () => {
-    let failures = 2
+    // a server error, too many requests (a proxy's rate limit) and a request timeout
+    const failures = [503, 429, 408]
     const flaky: ServeCore = await startServe({
       token: null,
       intercept: (path, _request, response) => {
-        if (path !== '/api' || failures === 0) return false
-        failures--
-        response.writeHead(503).end()
+        if (path !== '/api') return false
+        const status = failures.shift()
+        if (status === undefined) return false
+        response.writeHead(status).end()
         return true
       },
     })
@@ -230,15 +232,15 @@ describe('the stores and runs of a server', () => {
     })
     try {
       await expect.poll(() => views.at(-1)?.state).toBe('live')
-      expect(told).toEqual([false, false])
+      expect(told).toEqual([false, false, false])
     } finally {
       await flaky.close()
     }
     // a server gone (no answer at all) is tried again, not given up
     await expect.poll(() => views.at(-1)?.state).toBe('reconnecting')
     await new Promise((resolve) => setTimeout(resolve, 60))
-    expect(told.slice(2).every((final) => !final)).toBe(true)
-    expect(told.length).toBeGreaterThan(2)
+    expect(told.slice(3).every((final) => !final)).toBe(true)
+    expect(told.length).toBeGreaterThan(3)
   })
 
   test('a_server_which_wants_a_token_says_so', async () => {
