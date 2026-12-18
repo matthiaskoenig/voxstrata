@@ -501,18 +501,28 @@ the wasi dependencies, sbmlsim-core's artifacts and the target directories cache
 `scripts/wasm/build.sh`; on the first the format and Clippy of the browser build's crates and the
 tests of 3D lobules of `wasm/host`, on the second the rest of `wasm/host`'s tests, the type check
 of `voxstrata.d.ts` and the Node tests of `wasm/js`. The job `contract` (the
-reusable workflow `.github/workflows/packages.yml`, which `release.yml` calls too) builds the
-release `voxstrata` and the browser build (the caches of the job `wasm`, its whole `target`
-restored, never saved), then `scripts/contract/build.sh`: `schemas/` current, the golden stores
-against the schemas, the third-party notice of `@voxstrata/wasm` (cargo-about at its pinned
-version), both [packages](contracts.md#the-packages) packed and tested (the type test, the packed
-`@voxstrata/wasm` in Node, `scripts/tests/test_pack_contract.py` and `test_pack_wasm.py` on these
+reusable workflow `.github/workflows/packages.yml`, which `release.yml` calls too when it builds
+the packages itself) builds the release `voxstrata` and the browser build (its own whole `target`
+cached, saved by `main`, else the one of the job `wasm`), then `scripts/contract/build.sh`:
+`schemas/` current, the golden stores against the schemas, the third-party notice of
+`@voxstrata/wasm` (cargo-about at its pinned version), both [packages](contracts.md#the-packages)
+packed and tested (the type test, the packed `@voxstrata/wasm` in Node,
+`scripts/tests/test_pack_contract.py` and `test_pack_wasm.py` on these
 stores), with `VOXSTRATA_REQUIRE_COMMIT=1` (a build without its git commit is refused) and
 `VOXSTRATA_REQUIRE_WASM_BUILD=1` (a missing browser build fails instead of skipping
 `@voxstrata/wasm` and its tests), and uploads the two tarballs as the artifact `packages` and its
-release `voxstrata` as the artifact `voxstrata` (a tar, which keeps the executable bit); its npm
-installs read npm's cache first (`--prefer-offline`, the cache of `setup-node`). After it, the job
-`canary` tests the [viewer](#the-viewer)'s `main` against this change: it checks out
+release `voxstrata` as the artifact `voxstrata` (a tar, which keeps the executable bit), kept 30
+days on `main`, whose release of a commit publishes them ([Releases](#releases)), and 7 and 1 days
+on pull requests; its npm installs read npm's cache first (`--prefer-offline`, the cache of
+`setup-node`). After it, on pushes to `main` and runs by hand (`workflow_dispatch`, which build
+the head of `main`), and on the pull requests which change what it runs (the job `changes`:
+`showcase.yml`, `packages.yml`, `ci.yml`, `.github/actions`, the showcase's scripts and its three
+studies, by `git diff` against the base), the job `showcase` (the reusable workflow
+`.github/workflows/showcase.yml`) runs the cheap example studies of a release with that
+`voxstrata` (no build of its own) and packs their stores with `scripts/release/showcase.sh` as the
+artifact `showcase`, kept 30 days on `main`, which a release of the commit publishes; a run passes
+only if it passes. Also after `contract`,
+the job `canary` tests the [viewer](#the-viewer)'s `main` against this change: it checks out
 `matthiaskoenig/voxstrata-viewer`, runs `npm ci` and installs the two tarballs of `packages` over
 the pinned packages (`npm install --no-save`), then runs the viewer's unit tests (`npm test`), its
 end-to-end tests of the live pages on this browser build, and its end-to-end tests of a server
@@ -527,15 +537,21 @@ sbmlsim-core than the one of `Cargo.lock`: a bump of sbmlsim-core then asks for 
 `scripts/examples/vessels_ged.sh` and a new pin. The job is `continue-on-error` and no required
 check names it: a failure is a warning that the next release breaks the viewer's `main`, or that
 its vessel tree example needs a new store, which the viewer then follows. The Cargo caches
-(rust-cache of the jobs, and the whole `target` of the job `wasm` under the exact key of its
-dependencies, locks, toolchain, Cargo configuration, `build.sh` and `wasm.yml`) are saved by runs
-on `main` only, when their key is new; pull requests restore `main`'s entries and save none of their
-own, which keeps the repository's 10 GB of caches for `main`. So the first run after a change of a
-lock, of the toolchain or of the workflow compiles the dependencies from scratch until `main` has
-run with it. The dependency builds (native, wasi, sbmlsim-core's artifacts) are saved by every run
-on a miss. After each run on `main` its job `caches` deletes the superseded entries of `main`: of
-the native dependencies, the target directories and the Cargo caches only the newest of each kind
-stays (a kind is a key without its hashes), so that old entries do not push the current ones out of
+(rust-cache of the jobs, and the whole `target` of the jobs `wasm` and `contract` under a key of
+their dependencies, toolchain, Cargo configuration and `build.sh`, the prefix, then of their locks
+and their workflow) are saved by runs on `main` only, when their key is new; pull requests restore
+`main`'s entries and save none of their own, which keeps the repository's 10 GB of caches for
+`main`. A new key of a whole `target` restores `main`'s newest entry of the same prefix, so that a
+version bump or a dependency update compiles only what changed (from scratch the browser build
+takes some 20 min); `scripts/ci/target_size.sh` removes such a `target` when the artifacts which
+no longer serve have grown it past 1.5 times the size each job recorded after its first build
+without a record of its own (`target/.fresh-bytes-wasm`, `-contract`), so that they do not pile up
+from one entry to the next. So the first run after a change of the toolchain, the Cargo
+configuration or `build.sh` compiles from scratch until `main` has run with it. The dependency
+builds (native, wasi, sbmlsim-core's artifacts) are saved by every run on a miss. After each run on
+`main` its job `caches` deletes the superseded entries of `main`: of the native dependencies, the
+target directories and the Cargo caches only the newest of each kind stays (a kind is a key without
+its hashes), so that old entries do not push the current ones out of
 the 10 GB. `.github/workflows/docs.yml` builds these pages (below) on `main` and pull requests.
 
 Before a pull request is merged, check on its CI run that `fixture_mesh_is_stable`
@@ -572,50 +588,93 @@ breaking: it bumps the minor while voxstrata is 0.x.
 - `python3 scripts/release/versions.py set <version>` writes a version into all of them but the
   npm locks, which npm writes (only `X.Y.Z` or `X.Y.Z-rc.N`); `versions.py version` prints the
   workspace's version, `versions.py npm-tag <version>` its npm dist-tag.
-- `scripts/release/cut.sh <version>` cuts a release locally, on a clean `main` equal to
-  `origin/main` (it refuses anything else with exit 2): the versions, the three Cargo locks
-  (`cargo update --workspace`) and the npm locks (`npm install --package-lock-only
-  --ignore-scripts`), the commit `release: v<version>` and the annotated tag `v<version>`. It
-  never pushes; it prints `git push origin main v<version>`, and pushing the tag starts the
-  release workflow. A failure after its checks, a Ctrl-C or a SIGTERM resets `main` to where it
-  was and deletes the tag (exit 1, 130 or 143).
+- `scripts/release/cut.sh <version>` cuts a release, on a clean `main` equal to `origin/main`
+  (it refuses anything else with exit 2, as it refuses a version the files hold already or whose
+  tag exists): the versions, the three Cargo locks (`cargo update --workspace`) and the npm locks
+  (`npm install --package-lock-only --ignore-scripts`), the commit `release: v<version>`, which it
+  pushes to `main`. Then it waits for the CI run of that commit (`scripts/release/ci_run.py`
+  through `gh`, polling every 30 s, up to 2 h) and, once it has passed with the artifacts the
+  release publishes, makes the annotated tag `v<version>` and pushes it, which starts the release
+  workflow. So it pushes, and needs `gh` logged in besides cargo and npm. A failure before the
+  push, a Ctrl-C or a SIGTERM there, resets `main` to where it was (exit 1, 130 or 143). After the
+  push nothing is undone: a failed CI run stops it with the failed jobs and exit 1, `main` with
+  the release commit and no tag.
+- `scripts/release/cut.sh --tag <version>` does only the wait and the tag, on `main` as it is
+  (clean, equal to `origin/main`, its files at the version, the tag on neither side): after a
+  wait cut short (a Ctrl-C, the 2 h), after a flake rerun on GitHub, or after a fix pushed to
+  `main` on top of the release commit, which keeps its version.
+- `python3 scripts/release/ci_run.py wait <commit>` looks at the runs of `ci.yml` on `main` at a
+  commit, by a push or by hand, of which the newest decides: it waits while that one is going (up
+  to `--timeout`, then exit 4); when it failed it exits 1, naming the failed jobs, also when an
+  older run of the commit succeeded; when it succeeded with the artifacts of `--artifacts`, none
+  expired, it prints its id (exit 0); without them, or without any run, it exits 3. It exits 5
+  when it cannot reach the GitHub API. `ci_run.py artifacts <run id>` checks a run's artifacts
+  alone (exit 0 or 3). `python3 scripts/release/assets.py check <version> <commit> <dir>` checks
+  the packages and the showcase against the version and the commit (below).
 
-The release workflow, `.github/workflows/release.yml`, runs on the tag:
+The release publishes what CI built and tested for exactly the tagged commit: the job `contract`
+of `ci.yml` makes both packages on every push to `main` (the artifact `packages`) and its job
+`showcase` the showcase (the artifact `showcase`), both kept 30 days. So the release workflow,
+`.github/workflows/release.yml`, builds nothing on the tag and takes some 2 min. It runs:
 
 1. `versions`: `versions.py check` of the tag (with the versions of the two npm locks);
-2. `packages`: both [packages](contracts.md#the-packages), built and tested as the job `contract`
-   of CI builds them (`packages.yml`, with `VOXSTRATA_REQUIRE_COMMIT=1`: the golden stores and
-   `@voxstrata/wasm` name the commit of the tag);
-3. `showcase`: the cheap example studies, whose stores the viewer's site shows (the 2D lobule,
-   the 3D lobule on 2 processes, the voxel engine's bile study at 1000 um over 600 s of
-   `scripts/examples/voxel_example_study.py`), each store (`result.zarr`) as
-   `<name>.result.zarr.tar` in `voxstrata-showcase-<version>.tar` (`scripts/release/showcase.sh`),
-   beside a `manifest.json` naming per store its file, study, format, size and sha256, and the
-   license files `LICENSE` (MIT, the manifest) and `LICENSE-DATA` (the stores' CC BY-SA 4.0 with the
-   models' attribution);
-4. `notices`: `scripts/licenses/notices.sh --check`, the third-party notice of
-   `@voxstrata/wasm` ([Licenses](licenses.md#what-a-release-ships));
-5. `sources`: `scripts/release/sources.sh <version>`, `voxstrata-sources-<version>.tar`: Mmg's
+2. `ci`, beside it: the CI run of the tag's commit (`ci_run.py wait`, through the workflow's token
+   with `actions: read`), whose artifacts `packages` and `showcase` it takes. The newest run of the
+   commit decides: still going, it is waited for, up to 60 min, polling every 30 s; failed, it
+   fails the release, which never publishes a commit CI rejected; a run going on past the 60 min
+   fails it too (rerun it later);
+3. `sources`: `scripts/release/sources.sh <version>`, `voxstrata-sources-<version>.tar`: Mmg's
    source at its pinned version with the patches, the wasi build scripts with their pins, a README
    on building `voxstrata.wasm` with a changed Mmg, and the GPL-3.0 and LGPL-3.0 texts; the notice
    in `@voxstrata/wasm` names its URL;
-6. `checksums`: `voxstrata-contract-<version>.tgz`, `voxstrata-wasm-<version>.tgz`,
+4. `release`: the packages and the showcase of the CI run, downloaded from it, and the sources,
+   checked by `assets.py check`: each package's `package.json` at the version, the golden stores
+   of `@voxstrata/contract` (`golden/manifest.json`) and the build record of `@voxstrata/wasm`
+   (`artifacts.env`) naming the version and the tag's commit (as `VOXSTRATA_REQUIRE_COMMIT=1`
+   wrote them in CI), and the showcase's `manifest.json` naming both too; then
+   `voxstrata-contract-<version>.tgz`, `voxstrata-wasm-<version>.tgz`,
    `voxstrata-showcase-<version>.tar` and `voxstrata-sources-<version>.tar`, exactly these four,
-   each with its `.sha256`;
-7. `release`: the four assets with their `.sha256` on the GitHub release of the tag, a prerelease
-   for `-rc.N`, with release notes GitHub generates from the changes since the last release, once
-   every job above passed;
-8. `npm`: both packages published with provenance under the dist-tag of `versions.py npm-tag`, by
+   each with its `.sha256`, on the GitHub release of the tag, a prerelease for `-rc.N`, with
+   release notes GitHub generates from the changes since the last release, once every job above
+   passed;
+5. `npm`: both packages published with provenance under the dist-tag of `versions.py npm-tag`, by
    npm's trusted publishing (OIDC, `id-token: write`, npm 11.5.1 or newer; no token in the
    secrets). The tarballs are those of the GitHub release, checked against its `.sha256` files. A
    version npm has already is skipped with a notice, so a rerun publishes what is left.
 
+The packages and the showcase are those of `ci.yml`'s jobs `contract` and `showcase`:
+[CI](#ci) has what they build and test; the showcase holds the cheap example studies, whose
+stores the viewer's site shows (the 2D lobule, the 3D lobule on 2 processes, the voxel engine's
+bile study at 1000 um over 600 s of `scripts/examples/voxel_example_study.py`), each store
+(`result.zarr`) as `<name>.result.zarr.tar` in `voxstrata-showcase-<version>.tar`
+(`scripts/release/showcase.sh`), beside a `manifest.json` naming the version, the commit and per
+store its file, study, format, size and sha256, and the license files `LICENSE` (MIT, the
+manifest) and `LICENSE-DATA` (the stores' CC BY-SA 4.0 with the models' attribution).
+
+**The fallback.** When the newest CI run of the tag's commit succeeded without both artifacts
+(they expired after 30 days), or CI did not run on it (such as a commit pushed with its tag by
+hand), the job
+`ci` says so in the step summary and the release builds them itself as CI does: the jobs
+`packages` (`packages.yml`, as the job `contract`) and `showcase` (`showcase.yml`, with the
+`voxstrata` of `packages`), and `notices` (`scripts/licenses/notices.sh --check`, the
+third-party notice of `@voxstrata/wasm`, which the job `lint` of a CI run has checked). That
+takes some 25 min. A run of `ci.yml` by hand on `main` (Actions, ci, "Run workflow", or
+`gh workflow run ci.yml --ref main`) makes the artifacts of `main`'s head again instead.
+
+**Timing.** `cut.sh` waits for the CI run of the release commit, as long as any run on `main`:
+a version bump changes the locks, and the whole `target` directories of the jobs `wasm` and
+`contract` start from `main`'s newest entry and compile the crates of the workspace again, not
+everything (the run of `v0.2.0`'s commit compiled them from scratch and took 38 min). The release
+run after the tag takes some 2 min, the job `npm` included; before, it built everything again
+and took 20 min for `v0.2.0`.
+
 **A dry run.** Run the workflow by hand (Actions, release, "Run workflow" on `main`, or
-`gh workflow run release.yml --ref main`) before cutting a release whose jobs have not run yet,
-such as the first prerelease `v0.2.0-rc.1`: it runs the jobs 1 to 6 on the workspace's version
-(`versions.py version`, with `v` before it as the tag) and skips `release` and `npm`, which run
-only for a pushed tag. A green dry run means the showcase, the notice, the sources asset and the
-checksums work on a runner before a tag is spent on them.
+`gh workflow run release.yml --ref main`) before cutting a release whose jobs have not run yet: it
+runs every job up to the checks of `release` on the workspace's version at the head of `main`
+(`versions.py version`, with `v` before it as the tag), with the artifacts of that commit's CI run
+(or the fallback), uploads the assets as the artifact `assets`, and skips the GitHub release and
+`npm`, which run only for a pushed tag. A green dry run means the lookup of the CI run, the checks
+of the assets, the sources asset and the checksums work on a runner before a tag is spent on them.
 
 **The first publish of a package.** Trusted publishing is set on a package which exists, so each
 package's first publish is by hand, by the owner of the npm organization `voxstrata`, from the
@@ -647,20 +706,27 @@ npm dist-tag ls @voxstrata/wasm
 **When a release run fails.**
 
 - A flake (a runner, the network, npm's registry): rerun it from the run's page with "Re-run
-  failed jobs", which reruns the failed jobs and those after them on the same tag. The jobs hand
-  their tarballs on as artifacts, which GitHub keeps 7 days; after that, "Re-run all jobs"
-  builds them again. The job `npm` takes the tarballs from the GitHub release, so it can be rerun
-  at any time once the release is up.
+  failed jobs", which reruns the failed jobs and those after them on the same tag, with the CI
+  run the job `ci` found. That works while the artifacts last: the CI run's 30 days and the
+  sources' 7 (the job `release` checks the CI run's first and says when they expired). After that
+  use "Re-run all jobs": the job `ci` then finds the artifacts expired and the run builds them
+  itself (the fallback), and makes the sources again. The job `npm` takes the tarballs from the
+  GitHub release, so it can be rerun at any time once the release is up.
+- A failed CI run of the tag's commit: `cut.sh` does not tag such a commit, so it comes from a tag
+  pushed by hand; delete nothing, fix forward as below.
 - A real bug: never move or delete a pushed tag, and never put other bytes under a version which
   is out (npm refuses a version twice anyway). Fix it on `main` and fix forward: cut the next
   prerelease (`-rc.N+1`) or, after a failed final release `vX.Y.Z`, the patch release
   `vX.Y.(Z+1)`. `cut.sh` refuses to cut a version again: the files hold it and its tag is on
   origin. A GitHub release left half done by a failed run can stay as it is, or the owner deletes
-  the release (never the tag) by hand.
+  the release (never the tag) by hand. A version whose CI run failed before its tag is not out:
+  fix it on `main` and tag it with `cut.sh --tag <version>`.
 
 **Who cuts what.** The maintainer cuts the `-rc.N` prereleases and the releases once CI is green
-and the change is reviewed, and pushes them. The owner confirms two kinds of release before they
-are cut: the first final release, `v0.2.0`, which puts the packages on `latest` for good; and any
+and the change is reviewed, with `cut.sh`, which pushes the release commit to `main` and, once CI
+has passed on it, the tag; nobody pushes a release tag by hand. The owner confirms two kinds of
+release before they are cut: the first final release, `v0.2.0`, which puts the packages on `latest`
+for good; and any
 release which removes or renames a published package or release asset, such as the viewer's
 `v0.1.0`, its first release from its own repository, whose lobule bundle takes the place of the
 one on voxstrata's `v0.1.1`. The releases before the rename (`v0.1.0`, `v0.1.1` and the `example-*` prereleases)
