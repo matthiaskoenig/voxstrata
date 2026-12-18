@@ -9,8 +9,9 @@
     species state the cells store, with MRI and CT their images, the vessel pieces with their flows
     and the fields' lumen concentrations (none for a lobule), and the totals at every curve time,
     the regions' among them (`crates/voxel/src/store/`). The viewer reads the pyramids, a flat store
-    of a 2D lobule as a 2D result ([Viewer](../../viewer.md#voxel-results)). The
-    contract itself, key by key, is on the page [Contracts](../../contracts.md#result5).
+    of a 2D lobule as a 2D result
+    ([Viewer](https://matthiaskoenig.github.io/voxstrata-viewer/#voxel-results)). The contract
+    itself, key by key, is on the page [Contracts](../../contracts.md#result5).
 
 A voxel run writes `<out>/result.zarr` and `<out>/summary.json`. One field at one time is large
 (about 6 GB in single precision for a liver at 20 um), so a reader never holds a field in memory:
@@ -47,7 +48,8 @@ follow OME-Zarr 0.5, the next-generation file format of the Open Microscopy Envi
   dimensionless states as `cells.<state>`, requested dimensionless assignment rules
   as `cells.<id>`, and any MRI or CT images ([Observation](observation.md)).
   Each field in `voxel.fluxes` adds three signed images `flux.<id>.x`, `flux.<id>.y`
-  and `flux.<id>.z` in mM um/s. The [viewer](../../viewer.md#open-a-voxel-result-and-show-vectors)
+  and `flux.<id>.z` in mM um/s. The
+  [viewer](https://matthiaskoenig.github.io/voxstrata-viewer/#open-a-voxel-result-and-show-vectors)
   reads them as a vector at each output time.
 - avascular tissue has no vessels. Its properties `lumen_fraction` and
   `tissue_fraction` are zero and one respectively. Its static `velocity_x`,
@@ -434,16 +436,16 @@ selection, level 1 at every output time and level 0 at 0, 600, 1200 and 1800 s: 
 
 ## Reading the pyramids
 
-The viewer ([Viewer](../../viewer.md#voxel-results), its voxel engine `viewer/voxel/`) reads a
-store this way. It opens a store as it opens an OME-Zarr slide and reads chunks as bricks. Per frame it
-picks for each visible region the level whose voxel projects to about one screen pixel, requests
-the missing bricks nearest first and draws with the best bricks already loaded (the coarsest
-level the time holds is loaded first, so a frame never waits): zooming into a region of the
-liver loads finer bricks of that region, as zooming into a slide loads finer tiles. A level the
-time does not hold (`voxel.images` writes the image there from a coarser level) is never
-requested, and at a time that holds no level of an image the image is not drawn: the viewer
-says it is not written at that time. The same viewer opens a `result/4` store and a `result/5`
-store alike, telling them by the store's root `zarr.json`.
+The viewer ([Viewer](https://matthiaskoenig.github.io/voxstrata-viewer/#voxel-results), its voxel
+engine `voxel/` of the viewer's repository) reads a store this way. It opens a store as it opens an
+OME-Zarr slide and reads chunks as bricks. Per frame it picks for each visible region the level
+whose voxel projects to about one screen pixel, requests the missing bricks nearest first and draws
+with the best bricks already loaded (the coarsest level the time holds is loaded first, so a frame
+never waits): zooming into a region of the liver loads finer bricks of that region, as zooming into
+a slide loads finer tiles. A level the time does not hold (`voxel.images` writes the image there
+from a coarser level) is never requested, and at a time that holds no level of an image the image is
+not drawn: the viewer says it is not written at that time. The same viewer opens a `result/4` store
+and a `result/5` store alike, telling them by the store's root `zarr.json`.
 
 ## References
 

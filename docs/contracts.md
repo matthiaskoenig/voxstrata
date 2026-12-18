@@ -1045,8 +1045,9 @@ map and cannot be combined with `initial_states` or `neighborhoods`.
 The engine updates an exclusive healthy/sensitive/resistant/dead/cleared state,
 lineage and material transfers, coupled to three-dimensional fluid and solute
 transport. This is a separate model from the continuous fraction ODEs. The
-[browser example](hcc-demo.md) describes the initialization choices and numerical
-scope. The ordinary native CLI rejects this option until its adapter is implemented.
+[browser example](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/hcc-demo/) describes
+the initialization choices and numerical scope. The ordinary native CLI rejects this option until
+its adapter is implemented.
 
 ### Live API
 
@@ -1057,7 +1058,8 @@ with at most 128 voxels per axis (an exclusive grid at most 729,000 voxels, 90 p
 it holds a cell per voxel: 2 GiB of memory and about 4 s an output step). Equal pressures give
 the matched diffusion control.
 It rejects unsupported settings rather than approximating vessel networks or coupled
-uptake. See the [HCC browser simulation](hcc-demo.md).
+uptake. See the [HCC browser
+simulation](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/hcc-demo/).
 
 For a grid above 64 voxels along an axis, `levels(id)` of a field or a cell output returns
 the coarse levels 1 to the coarsest of its image at the current output time, as the store of
@@ -1364,8 +1366,9 @@ writes the superficial Darcy velocity and `pressure` in Pa at voxel centres. The
 time-dependent `flux.<id>.<axis>` images contain the signed components of total substance flux
 density through tissue. For example, `"voxel": {"fluxes":["lenvatinib"]}` requests all three
 components. With `voxel.images`, schedule the three components at the same times and levels. [Open
-the result in the viewer](viewer.md#open-a-voxel-result-and-show-vectors) to overlay the vectors on
-a field or cell fraction.
+the result in the
+viewer](https://matthiaskoenig.github.io/voxstrata-viewer/#open-a-voxel-result-and-show-vectors) to
+overlay the vectors on a field or cell fraction.
 
 For perfused tissue, `velocity_x`, `velocity_y` and `velocity_z`, the tissue's Darcy velocity along
 each axis at the voxel's centre (um/s, positive along the axis: the mean of the flows through the
@@ -1673,8 +1676,9 @@ last `store` event of a run comes before the `run` event that ends it.
 `WWW-Authenticate: Bearer realm="voxstrata serve"` without it; the token is never read from a URL.
 The token is that of the file of `--token`, or one the server makes at its start (32 random bytes,
 64 hex digits) and prints in the viewer's address,
-`https://matthiaskoenig.github.io/voxstrata-viewer/?store=http://<addr>/#token=<token>`, the second
-line on stdout after `listening on <addr>`. `--no-token` goes without, on a loopback address only.
+`https://matthiaskoenig.github.io/voxstrata-viewer/showcase/app/?store=http://<addr>/#token=<token>`,
+the second line on stdout after `listening on <addr>`. `--no-token` goes without, on a loopback
+address only.
 With or without a token, on a loopback address a request whose `Host` is not `127.0.0.1`,
 `localhost`, `[::1]` or the address the server is bound to (with any port) is answered 403; a request other than `GET`, `HEAD` and
 `OPTIONS` with an `Origin` that is neither one of `--cors` nor `http://<Host>` is answered 403; a
@@ -1774,6 +1778,29 @@ npm install --save-exact @voxstrata/wasm                 # the live runs' runtim
   `@voxstrata/wasm` for the API.
 - A change of a reader that needs an unreleased change of voxstrata goes through a prerelease
   (`v0.3.0-rc.1`), never a path or git dependency.
+
+A reader in Node, its test of a golden store of the voxel engine (an ES module):
+
+```js
+import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { RESULT_VOXEL } from '@voxstrata/contract'
+
+// the golden case voxel-lobule, a store of the release's voxstrata
+const store = fileURLToPath(
+  import.meta.resolve('@voxstrata/contract/golden/voxel-lobule/result.zarr'),
+)
+const root = JSON.parse(await readFile(`${store}/zarr.json`, 'utf8'))
+// result/5 names its format under the key voxstrata of the root's attributes
+if (root.attributes.voxstrata.contract !== RESULT_VOXEL) {
+  throw new Error(`${store}: not ${RESULT_VOXEL}`)
+}
+```
+
+The viewer ([voxstrata-viewer](https://github.com/matthiaskoenig/voxstrata-viewer)) consumes them
+so: it pins both, reads every golden case with its readers in its tests, and runs the live demos on
+the pinned `@voxstrata/wasm`. The job `canary` of this repository's CI runs its tests against the
+packages of each change before a release ([CI](development.md#ci)).
 
 **Their CI.** The job `contract` of `ci.yml` (`.github/workflows/packages.yml`) builds them on
 every pull request and push to `main` as `scripts/contract/build.sh` does: `schemas/` current, the

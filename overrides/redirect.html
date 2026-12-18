@@ -1,0 +1,22 @@
+{#-
+  A page which moved to the viewer's site (docs/redirects.md): its front matter names the new
+  address, `redirect`. The script goes there at once and keeps the query and the fragment of the
+  old address (a `?store=`, `?time=` or `#token=` the old page took; the fragment stays in the
+  browser), the meta refresh goes there without JavaScript, and the canonical link names the new
+  address for search engines.
+-#}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Moved to {{ page.meta.redirect }}</title>
+  <link rel="canonical" href="{{ page.meta.redirect }}">
+  <script>var target = {{ page.meta.redirect | tojson }};
+location.replace(target + location.search + location.hash)</script>
+  <meta http-equiv="refresh" content="0; url={{ page.meta.redirect }}">
+  <meta name="robots" content="noindex">
+</head>
+<body>
+  <p>This page moved to <a href="{{ page.meta.redirect }}">{{ page.meta.redirect }}</a>.</p>
+</body>
+</html>

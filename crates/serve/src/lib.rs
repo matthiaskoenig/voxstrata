@@ -65,8 +65,10 @@ pub const STATE_DIR: &str = ".voxstrata-serve";
 /// The address the server binds to by default.
 pub const DEFAULT_BIND: &str = "127.0.0.1:8787";
 
-/// The viewer's site, whose URL with the server's address the server prints at its start.
-pub const VIEWER: &str = "https://matthiaskoenig.github.io/voxstrata-viewer/";
+/// The viewer's app page on its site, whose URL with the server's address the server prints at
+/// its start. The site's root forwards `?store=` and the fragment there too (the address a server
+/// of 0.2.0-rc.3 and before prints).
+pub const VIEWER: &str = "https://matthiaskoenig.github.io/voxstrata-viewer/showcase/app/";
 
 /// What a server serves and how.
 #[derive(Debug, Clone, PartialEq)]

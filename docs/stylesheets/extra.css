@@ -102,37 +102,20 @@
   vertical-align: -.15em;
 }
 
-/* The live viewer of the overview: `<voxstrata-viewer>`, whose shadow root holds its interface,
-   on the surface of the page in the page's scheme and type (theme.css of the viewer reads the
-   `--sbmlsim-*` tokens of the page). Its height leaves the hero's buttons above the fold on a
-   laptop's screen; on a narrow screen the viewer sets its own height and the page scrolls. */
-.md-typeset figure.vx-live {
+/* The picture of the overview: the viewer on the voxel example, a link to that page of the viewer's
+   site, with a hairline on the surface of the page. */
+.md-typeset figure.vx-shot {
   display: block;
   max-width: none;
   margin: 0 0 1.6rem;
 }
-.vx-live voxstrata-viewer {
+.md-typeset figure.vx-shot img {
   display: block;
-  height: clamp(520px, 78vh, 780px);
+  width: 100%;
+  height: auto;
   border: 1px solid var(--vx-rule);
-  background: var(--vx-surface);
-  --sbmlsim-bg: var(--vx-surface);
-  --sbmlsim-bg-soft: var(--vx-canvas);
-  --sbmlsim-bg-card: var(--vx-surface);
-  --sbmlsim-fg: var(--vx-ink);
-  --sbmlsim-fg-soft: var(--vx-ink-muted);
-  --sbmlsim-line: var(--vx-rule);
-  --sbmlsim-radius: 2px;
-  --sbmlsim-font: "Public Sans", system-ui, sans-serif;
-  --sbmlsim-font-mono: "JetBrains Mono", ui-monospace, monospace;
-  text-align: left;
 }
-[data-md-color-scheme="default"] .vx-live voxstrata-viewer { color-scheme: light; }
-[data-md-color-scheme="slate"] .vx-live voxstrata-viewer { color-scheme: dark; }
-@media (max-width: 719px) {
-  .vx-live voxstrata-viewer { height: auto; min-height: 520px; }
-}
-.md-typeset figure.vx-live figcaption {
+.md-typeset figure.vx-shot figcaption {
   max-width: none;
   margin: .6rem 0 0;
   font-size: .72rem;
@@ -141,17 +124,6 @@
   font-style: normal;
   text-align: left;
 }
-/* until the viewer's module defines the element: a word if it never does (a local build of the
-   docs without the viewer's build, or a browser that cannot load it) */
-.vx-live__fallback {
-  margin: 0;
-  padding: 6rem 1.5rem;
-  color: var(--vx-ink-muted);
-  text-align: center;
-}
-voxstrata-viewer:not(:defined) .vx-live__fallback { animation: vx-appear 0s 3s both; }
-voxstrata-viewer:defined .vx-live__fallback { display: none; }
-@keyframes vx-appear { from { visibility: hidden; } to { visibility: visible; } }
 
 /* Cards (`grid cards`): square, on the surface, the icon in the accent, a hairline that darkens on
    hover; the heading link without its underline. */

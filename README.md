@@ -16,12 +16,10 @@ of substances and an SBML cell model in every element or voxel, on real tissue g
 whole-slide images and on whole vascular trees. It is written in Rust, with finite elements on
 [PETSc](https://petsc.org) and [libCEED](https://libceed.org) (triangles in 2D, tetrahedra in 3D,
 MPI and threads) and a voxel engine for whole vessel trees on the CPU and on NVIDIA GPUs. The
-finite elements also run in the browser in WebAssembly, and a WebGPU viewer streams the results of
-any size from their Zarr stores.
+finite elements also run in the browser in WebAssembly. Each run writes its results as a Zarr
+store.
 
-**Documentation: <https://matthiaskoenig.github.io/voxstrata/>**, with a live example on its
-first page, the [interactive demo](https://matthiaskoenig.github.io/voxstrata/demo/) and the
-[viewer](https://matthiaskoenig.github.io/voxstrata/viewer/).
+**Documentation: <https://matthiaskoenig.github.io/voxstrata/>**
 
 ## Quick start
 
@@ -29,13 +27,39 @@ first page, the [interactive demo](https://matthiaskoenig.github.io/voxstrata/de
 git clone https://github.com/matthiaskoenig/voxstrata && cd voxstrata
 scripts/deps/build-native.sh opt && . deps/install/native-opt/env.sh
 cargo build --release
-target/release/voxstrata run testdata/studies/lobule_toy/study.json --out out
+target/release/voxstrata run testdata/studies/lobule_toy/study.json --out runs/toy
 ```
 
 The requirements (Rust, MPI, wasi-sdk), the build modes and the tests are described in
 [Installation](https://matthiaskoenig.github.io/voxstrata/installation/) and
 [Development](https://matthiaskoenig.github.io/voxstrata/development/), the command line and its
 outputs in [Running a study](https://matthiaskoenig.github.io/voxstrata/usage/).
+
+## Watching runs
+
+The viewer draws the stores in the browser with WebGPU, also while a run writes them. It is a
+project of its own, [voxstrata-viewer](https://github.com/matthiaskoenig/voxstrata-viewer), with
+its demos and examples on its site,
+<https://matthiaskoenig.github.io/voxstrata-viewer/>. `voxstrata serve` serves the stores under a
+directory to it, and can start and stop runs from it:
+
+```bash
+target/release/voxstrata serve runs/ --cors https://matthiaskoenig.github.io
+# listening on 127.0.0.1:8787
+# viewer: https://matthiaskoenig.github.io/voxstrata-viewer/showcase/app/?store=http://127.0.0.1:8787/#token=3f9c...
+```
+
+Open the second address in a browser with WebGPU: it lists the stores, and each opens in the
+viewer and shows every output time soon after it is written
+([Serving results](https://matthiaskoenig.github.io/voxstrata/serve/)).
+
+## The packages
+
+Every release publishes the contracts and the browser build to npm, for readers outside this
+repository such as the viewer: `@voxstrata/contract` (the JSON schemas, their TypeScript types, the
+format constants and golden stores written by the release) and `@voxstrata/wasm` (the browser
+build and its API for live runs)
+([The packages](https://matthiaskoenig.github.io/voxstrata/contracts/#the-packages)).
 
 ## License
 

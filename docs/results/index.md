@@ -5,7 +5,8 @@ and figure in one document per run. The pages of this section are those document
 `docs/results/` of the repository, their figures in a folder of the same name beside them, and the
 scripts that made them are named in their "Reproduce" sections. The slides are not in the
 repository, so these runs are not part of CI. For what voxstrata does today, start with the
-[overview](../index.md), the [methods](../methods/index.md) and the [viewer](../viewer.md).
+[overview](../index.md), the [methods](../methods/index.md) and the
+[viewer](https://matthiaskoenig.github.io/voxstrata-viewer/).
 
 <figure markdown="span">
   ![Sucrose at 1, 3 and 10 s](2026-11-m2-real-slide/sucrose.png)
@@ -23,9 +24,9 @@ repository, so these runs are not part of CI. For what voxstrata does today, sta
 | 4 | Meshing in Rust (tagged polygons and parametric lobules), faster transport solves, the `result/1` output, the browser build in WebAssembly | [Meshing real slides](2026-11-m4-meshing.md), [transport solves](2026-11-m4-performance.md), [split step](2026-11-m4-split-step.md) |
 | Driven coupling | The cells driven by their blood, positivity-preserving transport, the regimes of uptake | [Regimes and split steps](2026-11-driven-coupling.md) |
 | Browser on all cores | The cells of the browser build on a pool of kernel workers, bitwise as one thread | [The browser on all cores](2026-11-browser-multicore.md) |
-| Viewer v1 | The web viewer (WebGPU): the fields and cell values of a `result/1` store (`result/4` since the 3D lobules) or a live run on the mesh over time, the slide under it; on this site with an example result and as the lobule demo | [Viewer](../viewer.md), [lobule demo](../demo.md) |
+| Viewer v1 | The web viewer (WebGPU): the fields and cell values of a `result/1` store (`result/4` since the 3D lobules) or a live run on the mesh over time, the slide under it; then on this site with an example result and as the lobule demo | [Viewer](https://matthiaskoenig.github.io/voxstrata-viewer/), [lobule demo](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/lobule-demo/) |
 | Native threads | The transport and the cells on the threads of a process beside MPI, bit for bit on every thread count | [The transport and the cells in parallel](2026-11-parallel.md) |
-| Lobules in 3D | Tetrahedral meshes whose vessel walls Mmg's level-set mode cuts, the solvers of 2D on tetrahedra, the `result/4` store of 2D and 3D, the viewer's slice of a 3D result, native 3D examples, the 3D example on this site and 3D slabs in the lobule demo | [Meshes](2026-11-lobule-3d-meshing.md), [solvers](2026-12-lobule-3d-solvers.md), [examples](2026-12-lobule-3d-examples.md), [renderer](2026-12-viewer-3d-benchmark.md), [viewer and browser](2026-12-lobule-3d-viewer.md) |
+| Lobules in 3D | Tetrahedral meshes whose vessel walls Mmg's level-set mode cuts, the solvers of 2D on tetrahedra, the `result/4` store of 2D and 3D, the viewer's slice of a 3D result, native 3D examples, the 3D example then on this site and 3D slabs in the lobule demo | [Meshes](2026-11-lobule-3d-meshing.md), [solvers](2026-12-lobule-3d-solvers.md), [examples](2026-12-lobule-3d-examples.md), [renderer](https://matthiaskoenig.github.io/voxstrata-viewer/results/2026-12-viewer-3d-benchmark/), [viewer and browser](https://matthiaskoenig.github.io/voxstrata-viewer/results/2026-12-lobule-3d-viewer/) |
 | Vessel trees | The liver block meshed in tetrahedra around four vascular trees pruned at a radius, the terminals as carved beads or as points, the unmeshed lumina as a porosity field, the trees and their terminals written beside the mesh | [Meshing vessel trees](../methods/meshing.md#vessel-trees) |
 
 Later milestones bring GPUs (libCEED's CUDA and HIP backends) and 3D meshes from stacks of serial
@@ -113,17 +114,19 @@ Meshing, solving and viewing lobules in tetrahedra.
   in libCEED's vectors) and part A's 1.8 x 10^6 would take 49 GB, the Krylov iterations per Newton
   step 1.04 times those of one lobule; on one process the LU of the whole mesh makes the transport
   up to 6 times slower than algebraic multigrid on two.
-- **[The 3D renderer benchmark](2026-12-viewer-3d-benchmark.md)**: the slice of 2 x 10^6
-  tetrahedra computed and drawn by the viewer's own WebGPU passes (on the CPU in a worker, or in a
-  compute shader) against vtk.js: a slider move in 4.9 ms with the compute shader on an integrated
-  GPU, 18.3 ms with the CPU slicer, 31.8 ms with vtk.js, which cannot slice tetrahedra itself;
-  the compute shader is taken, every candidate under 100 ms at 10^6 tetrahedra.
-- **[The 3D viewer and the browser slab](2026-12-lobule-3d-viewer.md)**: the viewer's slice of
-  10^6 tetrahedra in its page within 16.6 to 24.4 ms on an integrated GPU (the spec's 100 ms);
-  the browser build meshing a 3D lobule bit for bit as natively; the demo's slabs at about 24 kB
-  per tetrahedron and field, 1804 MiB on the 75 um slab (the default, within 2 GiB) and 3658 MiB
-  on the 150 um slab (within the 4 GiB of wasm32) in wasmtime, Node, Chromium and Firefox; the
-  first frame of the default slab in 10 to 12 s (the spec's 60 s).
+- **[The 3D renderer
+  benchmark](https://matthiaskoenig.github.io/voxstrata-viewer/results/2026-12-viewer-3d-benchmark/)**:
+  the slice of 2 x 10^6 tetrahedra computed and drawn by the viewer's own WebGPU passes (on the CPU
+  in a worker, or in a compute shader) against vtk.js: a slider move in 4.9 ms with the compute
+  shader on an integrated GPU, 18.3 ms with the CPU slicer, 31.8 ms with vtk.js, which cannot slice
+  tetrahedra itself; the compute shader is taken, every candidate under 100 ms at 10^6 tetrahedra.
+- **[The 3D viewer and the browser
+  slab](https://matthiaskoenig.github.io/voxstrata-viewer/results/2026-12-lobule-3d-viewer/)**: the
+  viewer's slice of 10^6 tetrahedra in its page within 16.6 to 24.4 ms on an integrated GPU (the
+  spec's 100 ms); the browser build meshing a 3D lobule bit for bit as natively; the demo's slabs at
+  about 24 kB per tetrahedron and field, 1804 MiB on the 75 um slab (the default, within 2 GiB) and
+  3658 MiB on the 150 um slab (within the 4 GiB of wasm32) in wasmtime, Node, Chromium and Firefox;
+  the first frame of the default slab in 10 to 12 s (the spec's 60 s).
 
 ## Performance
 

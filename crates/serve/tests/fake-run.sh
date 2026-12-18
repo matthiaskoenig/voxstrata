@@ -11,6 +11,7 @@ study=$2
 [ "$3" = --out ] || { echo "usage: run <study> --out <out>" >&2; exit 2; }
 out=$4
 # The study file is a script of assignments: FAKE_EXIT, FAKE_REMOVE, FAKE_HANG and FAKE_STALL.
+# shellcheck source=/dev/null # a test's own file, written at its run
 [ -f "$study" ] && . "$study"
 # This process leads its group: its id, for a test that checks that the group is gone.
 echo $$ > "$out.pid"

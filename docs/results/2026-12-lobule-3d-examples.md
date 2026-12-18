@@ -273,7 +273,8 @@ written time), the necrosis by zone from `cells/necrosis` and `cells/position`. 
 
 ```bash
 uv run scripts/render_vtu.py spt_capacity png --field S --slice z=300
-cd viewer && npx vite   # then ?result=<the store served with CORS, scripts/serve.ts>&vars=necrosis
+# in a checkout of voxstrata-viewer (viewer/ of this repository then):
+npx vite   # then ?result=<the store served with CORS, scripts/serve.ts>&vars=necrosis
 ```
 
 The stores are not in the repository, the seven lobules' (13.9 MB) neither; `spt_flow`'s is

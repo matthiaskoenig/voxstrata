@@ -494,7 +494,7 @@ fn a_server_has_a_token_unless_it_is_local_and_told_not_to() {
 
     // The viewer's URL printed at the start: the address the browser reaches, the token in its
     // fragment.
-    let viewer = "https://matthiaskoenig.github.io/voxstrata-viewer/";
+    let viewer = "https://matthiaskoenig.github.io/voxstrata-viewer/showcase/app/";
     for (addr, token, url) in [
         ("127.0.0.1:8787", None, "?store=http://127.0.0.1:8787/"),
         (

@@ -770,4 +770,5 @@ dropped, and 34,163 of the 649,771 tetrahedra hold some unmeshed lumen.
   (`run_of_a_3d_lobule_writes_vtu_and_summary`), and an error of the generator on process 0
   stops both processes. The browser build meshes a 3D lobule as the native one does, bit for bit
   (`lobule_3d_runs_in_the_browser_build`, `wasm/host`), the slab of the
-  [lobule demo](../demo.md) too (`slab_fits_the_browser`).
+  [lobule demo](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/lobule-demo/) too
+  (`slab_fits_the_browser`).

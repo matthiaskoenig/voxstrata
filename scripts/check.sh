@@ -3,9 +3,8 @@
 #
 # - `--fast`, the checks of each development task, a few minutes with a warm build: 1 and 2
 #   below with the fast tests (the profile fast of .config/nextest.toml, what CI runs), ShellCheck
-#   and Ruff, the strict build of the documentation (a second or two; it fails on a broken link
-#   or anchor), and the lint, the type check and the unit tests of the viewer when its packages
-#   are installed;
+#   and Ruff, and the strict build of the documentation (a second or two; it fails on a broken
+#   link or anchor);
 # - without an option, the checks before a pull request: what CI runs (.github/workflows/ci.yml)
 #   and what it leaves to a local run, against the native-check dependencies:
 #
@@ -28,7 +27,7 @@
 #    the 2D one (quality_sweep_heavy_*: rings 1 to 4, 22 meshes) and the 3D meshes of more than
 #    10^5 tetrahedra (tests/volume.rs: the default one-lobule slab, a tall cylinder, rings 1, the
 #    specs at the edge of the contract), its tests beside each other, and the sweeps beside the
-#    steps 4 to 7;
+#    steps 4 to 6;
 # 4. the test of the scaling study's script (scripts/bench/test_scaling.sh, on stand-ins),
 #    ShellCheck and Ruff on the scripts and the strict build of the documentation (zensical, as
 #    the job docs of CI);
@@ -40,12 +39,9 @@
 #    build of voxstrata and scripts/contract/build.sh into target/contract (schemas/ current, the
 #    golden stores against the schemas, @voxstrata/contract with its type test, with the browser
 #    build of 5 @voxstrata/wasm and its packed test in Node, the tests of the packing scripts on
-#    the golden stores); it needs Node and npm;
-# 7. the viewer when its packages are installed (npm ci --prefix viewer): its lint, its type check
-#    and its unit and end-to-end tests (Playwright's Chromium: cd viewer && npx playwright install
-#    chromium), among them those against stores of the release build of voxstrata of 6 and those
-#    of the live page on the browser build of 5, and its timing gates (the Playwright project
-#    perf, on the machine's GPU where it has one; not in CI).
+#    the golden stores); it needs Node and npm.
+#
+# The viewer's checks are in its own repository (matthiaskoenig/voxstrata-viewer).
 #
 # Usage: scripts/check.sh [--fast | --ci]
 #   --ci: only what the jobs lint, check and test of CI run, as they run it (1, the profile ci
@@ -185,20 +181,13 @@ if [[ "$FAST" == 1 ]]; then
   step "ruff format" "${ruff[@]}" format --check "${python_scripts[@]}"
   # As the full check below: zensical checks every link and its anchor, --strict fails on one.
   step "docs build" uvx --from zensical==0.1.3 zensical build --clean --strict
-  if [[ -d viewer/node_modules ]]; then
-    step "lint of the viewer" npm run lint --prefix viewer
-    step "type check of the viewer" npm run typecheck --prefix viewer
-    step "viewer tests" env HWLOC_COMPONENTS=-gl npm test --prefix viewer
-  else
-    echo "==> viewer checks skipped: no viewer/node_modules (npm ci --prefix viewer)"
-  fi
 elif [[ "$CI_ONLY" == 0 ]]; then
   step "scaling script" bash scripts/bench/test_scaling.sh
   # The ignored tests of the 2D and the 3D sweep, in release, with what they print of each mesh:
   # on 4 test threads, the longest first (their priority in .config/nextest.toml), they take as
   # long as the slab of one lobule alone, about 4 min. They run in the background on 4 of the
-  # CPUs of PROC_CPUS, beside the steps below, which mostly wait for one process (Node, the
-  # browser); their output goes to a file, shown at the end.
+  # CPUs of PROC_CPUS, beside the steps below (the browser build, its tests and the contract
+  # packages); their output goes to a file, shown at the end.
   SWEEPS_LOG=target/check/heavy-mesher-sweeps.log
   step "heavy mesher sweeps" cargo nextest run --cargo-profile release --locked -p mesher \
     --config-file "$NEXTEST_CONFIG" --test-threads "$((TEST_THREADS < 4 ? TEST_THREADS : 4))" \
@@ -252,20 +241,6 @@ elif [[ "$CI_ONLY" == 0 ]]; then
   step "release build of voxstrata" cargo build --release --locked -p voxstrata
   step contract bash scripts/contract/build.sh "${CARGO_TARGET_DIR:-target}/release/voxstrata" \
     target/contract
-
-  if [[ -d viewer/node_modules ]]; then
-    # zarr_source_matches_voxstrata_run and renders_a_voxstrata_run read stores of
-    # target/release/voxstrata (built above), which the job viewer of CI lacks; the specs of the
-    # live pages bundle the browser build of the pinned @voxstrata/wasm (the job viewer-live of CI
-    # runs them, the job wasm on its own build); the timing gates are local only.
-    step "lint of the viewer" npm run lint --prefix viewer
-    step "type check of the viewer" npm run typecheck --prefix viewer
-    step "viewer tests" env HWLOC_COMPONENTS=-gl npm test --prefix viewer
-    step "viewer end-to-end tests" env HWLOC_COMPONENTS=-gl npm run e2e --prefix viewer
-    step "viewer timing gates" env HWLOC_COMPONENTS=-gl npm run e2e:perf --prefix viewer
-  else
-    echo "==> viewer checks skipped: no viewer/node_modules (npm ci --prefix viewer)"
-  fi
 
   status=0
   wait "$sweeps" || status=$?

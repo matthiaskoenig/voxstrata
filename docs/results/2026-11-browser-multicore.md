@@ -110,5 +110,6 @@ for r in 0 1 2; do
 done
 ```
 
-The Chromium numbers come from the demo's bundle (`scripts/wasm/bundle.sh`) served as the browser
-tests serve it, with `?workers=N` and `?coi=0`, and the times of the page's timing line.
+The Chromium numbers come from the demo's bundle (`scripts/wasm/bundle.sh` then, now
+`scripts/bundle.sh` of the viewer's repository) served as the browser tests serve it, with
+`?workers=N` and `?coi=0`, and the times of the page's timing line.

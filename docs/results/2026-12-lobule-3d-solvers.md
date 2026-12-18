@@ -255,10 +255,12 @@ CVODE. Goal 4 is met within rounding in this sense, not to 1e-12.
 ## Left for part C
 
 Part C did the first three items and measured the fourth; the fifth stays open. `result/2` is
-in [Contracts](../contracts.md#result4), the slicer in [Viewer](../viewer.md#3d-results), the
-examples and their times in [the native 3D examples](2026-12-lobule-3d-examples.md), and the
-browser slab in [the 3D viewer and the browser slab](2026-12-lobule-3d-viewer.md). The list as
-it stood at the end of part B:
+in [Contracts](../contracts.md#result4), the slicer in
+[Viewer](https://matthiaskoenig.github.io/voxstrata-viewer/#3d-results), the examples and their
+times in [the native 3D examples](2026-12-lobule-3d-examples.md), and the browser slab in [the 3D
+viewer and the browser
+slab](https://matthiaskoenig.github.io/voxstrata-viewer/results/2026-12-lobule-3d-viewer/). The list
+as it stood at the end of part B:
 
 - `result/2`: a 3D run writes no `result.zarr` yet (result/1 holds triangles); it writes the VTU
   files (fields over the tetrahedra, cell values per tetrahedron) and `summary.json`. The
