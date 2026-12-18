@@ -697,6 +697,12 @@ time 0.03 s
 The polygons are in `polygons/field/` of the store and each map in `rasters/<id>/values`, a
 raster keeping its own pixel grid: the pixels are not resampled.
 
+To view geometry stores, `voxstrata serve <DIR>` lists those below `<DIR>` with the result stores:
+a directory named `geometry.zarr` or `<name>.geometry.zarr` (the default name of `voxstrata
+import`) whose root has the format `geometry/1`. The viewer opens them from the address `serve`
+prints. `scripts/examples/cube_trees.sh <out dir>` makes the five `Cube_quad` stores that way
+(`voxstrata serve <out dir>`).
+
 The import of the five `Cube_quad` sets, up to 800,008 nodes, is measured in
 [the results](results/2026-12-importer/import-cube-quad.md), the import of the whole sections
 of the APAP dose series and of one field of it in
