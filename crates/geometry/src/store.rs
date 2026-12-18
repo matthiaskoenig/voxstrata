@@ -255,7 +255,9 @@ fn flush(mem: &Mem, dir: &Path) -> Result<(), GeometryError> {
     Ok(())
 }
 
-/// Reads the geometry store in `dir`.
+/// Reads the geometry store in `dir`. What [`write()`] refuses to store is refused on read too
+/// (the same checks), so a store edited by hand, such as a raster with a spacing of 0, is not
+/// taken.
 pub fn read(dir: &Path) -> Result<Geometry, GeometryError> {
     let shown = dir.display().to_string();
     if !dir.is_dir() {
@@ -286,7 +288,7 @@ pub fn read(dir: &Path) -> Result<Geometry, GeometryError> {
     for id in children(&storage, "/rasters", true)? {
         rasters.insert(id.clone(), read_raster(&storage, &id)?);
     }
-    Ok(Geometry {
+    let g = Geometry {
         dimension: attrs.dimension,
         bounds_um: attrs.bounds_um,
         sources: attrs.sources,
@@ -309,7 +311,9 @@ pub fn read(dir: &Path) -> Result<Geometry, GeometryError> {
             })
             .collect(),
         provenance: attrs.provenance,
-    })
+    };
+    check(&g)?;
+    Ok(g)
 }
 
 /// Refuses a target a store cannot be written to: a path that exists and is not a directory, or

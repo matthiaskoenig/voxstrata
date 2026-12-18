@@ -434,3 +434,64 @@ fn ends_off_their_points_are_refused_on_read() {
         "{e}"
     );
 }
+
+/// A polygon set without areas and one without edge chains (arrays of length 0) read back as they
+/// were written, and so does a set with neither.
+#[test]
+fn empty_polygon_sets_round_trip() {
+    let mut g = slide_geometry(3, 5);
+    g.rasters.clear();
+    let set = g.polygons["field"].clone();
+    let mut no_areas = set.clone();
+    no_areas.areas.clear();
+    let mut no_edges = set.clone();
+    no_edges.edges.clear();
+    let mut nothing = set;
+    nothing.areas.clear();
+    nothing.edges.clear();
+    nothing.meta = None;
+    g.polygons.insert("no_areas".into(), no_areas);
+    g.polygons.insert("no_edges".into(), no_edges);
+    g.polygons.insert("nothing".into(), nothing);
+    let d = test_dir();
+    store::write(&g, d.path()).unwrap();
+    assert_eq!(store::read(d.path()).unwrap(), g);
+    let shape = |node: &str| metadata(d.path(), node)["shape"].clone();
+    assert_eq!(
+        shape("polygons/no_areas/areas/points"),
+        serde_json::json!([0, 2])
+    );
+    assert_eq!(
+        shape("polygons/no_areas/areas/ring_ends"),
+        serde_json::json!([0])
+    );
+    assert_eq!(
+        shape("polygons/no_edges/edges/points"),
+        serde_json::json!([0, 2])
+    );
+    assert_eq!(
+        shape("polygons/no_edges/edges/ends"),
+        serde_json::json!([0])
+    );
+}
+
+/// A store whose raster was edited off its grid (a spacing of 0 or < 0; JSON holds no value that
+/// is not finite) is refused on read, as on write.
+#[test]
+fn a_raster_off_its_grid_is_refused_on_read() {
+    for spacing in [[1.5, 0.0], [-1.5, 1.5]] {
+        let g = slide_geometry(3, 5);
+        let d = test_dir();
+        store::write(&g, d.path()).unwrap();
+        let path = d.path().join("rasters/zonation/zarr.json");
+        let mut meta: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        meta["attributes"]["spacing_um"] = serde_json::json!(spacing);
+        std::fs::write(&path, meta.to_string()).unwrap();
+        let e = store::read(d.path()).unwrap_err().to_string();
+        assert!(
+            e.contains("raster 'zonation' has the spacing") && e.contains("> 0"),
+            "{spacing:?}: {e}"
+        );
+    }
+}

@@ -3,9 +3,10 @@
 //! the model.
 //!
 //! The file is read once. Its `meta` object (the exporter's provenance and checks) is kept
-//! verbatim, and the rest is validated and split into areas and chains by
-//! [`contracts::Polygons::from_value`], the reader the engines use. A source in um without a
-//! transform keeps the bits of the file, so the set equals `Polygons::load` of it exactly.
+//! verbatim (a `meta` of `null` is none), and the rest is validated and split into areas and
+//! chains by [`contracts::Polygons::from_value`], the reader the engines use. A source in um
+//! without a transform keeps the bits of the file, so the set equals `Polygons::load` of it
+//! exactly.
 
 use std::path::Path;
 
@@ -23,7 +24,7 @@ use crate::{Geometry, GeometryError, PolygonSet, Transform};
 /// and then transformed. A conversion from um and a missing transform are skipped, so those
 /// vertices keep the exact values of the file. A transform that is not invertible on the plane
 /// is refused: it would fold the areas onto a line. Nothing is written into the geometry before
-/// the whole file is read.
+/// the whole file is read. Every error, the file's included, is one of the source, by its id.
 pub fn import(source: &Source, path: &Path, into: &mut Geometry) -> Result<(), GeometryError> {
     let id = &source.id;
     let invalid = |message: String| GeometryError::Source {
@@ -93,13 +94,12 @@ pub fn import(source: &Source, path: &Path, into: &mut Geometry) -> Result<(), G
         }
     };
 
-    let bytes = std::fs::read(path)
-        .map_err(|e| GeometryError::Input(format!("'{}': {e}", path.display())))?;
+    let bytes = std::fs::read(path).map_err(|e| invalid(format!("'{}': {e}", path.display())))?;
     let mut value: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|e| invalid(format!("'{}' is not JSON: {e}", path.display())))?;
-    let meta = value.get_mut("meta").map(serde_json::Value::take);
+    let meta = (value.get_mut("meta").map(serde_json::Value::take)).filter(|m| !m.is_null());
     let polygons = Polygons::from_value(value, path).map_err(|e| invalid(e.to_string()))?;
-    let file = file_record(path)?;
+    let file = file_record(path).map_err(|e| invalid(e.to_string()))?;
 
     if into.sources.iter().any(|s| &s.id == id) || into.polygons.contains_key(id) {
         return Err(invalid(

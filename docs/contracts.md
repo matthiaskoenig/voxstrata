@@ -949,10 +949,10 @@ two keys that are one name without their suffixes are refused, naming the keys a
 `path` is a [`polygons/1`](#polygons1) file, as slideviz writes the areas and edges of a slide
 field. The vertices are in `units.length` (`um`, or `px` with `um_per_px`, or `m`, `mm`, `nm`),
 converted to um and then moved by the `transform` of the source, any 2D transform that can be
-inverted: a transform that folds the plane onto a line is refused, as it would fold the areas
-with it. A source in um without a transform keeps the bits of the file. The file is checked as
-the mesher checks it (the kinds, the geometry types, the values, no tag that is both an area tag
-and an edge tag), and its `meta` is kept verbatim.
+inverted: a transform that folds the plane onto a line is refused, as it would fold the areas with
+it. A source in um without a transform keeps the bits of the file. The file is checked as the
+mesher checks it (the kinds, the geometry types, the values, no tag that is both an area tag and
+an edge tag), and its `meta` is kept verbatim (a `meta` of `null` is none).
 
 ### The raster source
 

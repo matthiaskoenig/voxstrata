@@ -225,3 +225,83 @@ fn file_recorded() {
     assert_eq!(files[0].bytes, std::fs::metadata(FIELD).unwrap().len());
     assert_eq!(files[0].sha256.len(), 64);
 }
+
+/// A `meta` of `null` is no `meta`: the set holds none, as a store of it reads back.
+#[test]
+fn null_meta_dropped() {
+    let mut value = file_value();
+    value["meta"] = Value::Null;
+    let dir = common::test_dir();
+    let copy = dir.path().join("polygons.geojson");
+    std::fs::write(&copy, serde_json::to_vec(&value).unwrap()).unwrap();
+    let g = run(&source_at(&copy, "um", None, None), &copy).expect("import");
+    assert_eq!(field(&g).meta, None);
+}
+
+/// The geometry of a polygons file whose `meta` is `null` reads back from its store as it was.
+#[cfg(feature = "store")]
+#[test]
+fn null_meta_round_trips() {
+    let mut value = file_value();
+    value["meta"] = Value::Null;
+    let dir = common::test_dir();
+    let copy = dir.path().join("polygons.geojson");
+    std::fs::write(&copy, serde_json::to_vec(&value).unwrap()).unwrap();
+    let g = run(&source_at(&copy, "um", None, None), &copy).expect("import");
+    let store = dir.path().join("g.zarr");
+    geometry::store::write(&g, &store).expect("write");
+    assert_eq!(geometry::store::read(&store).expect("read"), g);
+}
+
+#[test]
+fn duplicate_id_refused() {
+    let mut g = run(&source("um", None, None), Path::new(FIELD)).expect("import");
+    let err = import(&source("um", None, None), Path::new(FIELD), &mut g).unwrap_err();
+    let text = err.to_string();
+    assert!(text.contains("field") && text.contains("already"), "{text}");
+    assert_eq!(g.sources.len(), 1);
+    assert_eq!(g.polygons.len(), 1);
+}
+
+#[test]
+fn px_without_um_per_px_refused() {
+    let err = run(&source("px", None, None), Path::new(FIELD)).unwrap_err();
+    let text = err.to_string();
+    assert!(
+        text.contains("field") && text.contains("units.um_per_px"),
+        "{text}"
+    );
+}
+
+#[test]
+fn length_unit_not_a_length_refused() {
+    let err = run(&source("s", None, None), Path::new(FIELD)).unwrap_err();
+    let text = err.to_string();
+    assert!(
+        text.contains("field") && text.contains("'s' is not a length"),
+        "{text}"
+    );
+}
+
+#[test]
+fn three_dimensional_model_refused() {
+    let mut g = empty();
+    g.dimension = 3;
+    let err = import(&source("um", None, None), Path::new(FIELD), &mut g).unwrap_err();
+    let text = err.to_string();
+    assert!(text.contains("field") && text.contains("3D"), "{text}");
+    assert!(g.sources.is_empty() && g.polygons.is_empty());
+}
+
+/// A file that cannot be read is an error of the source, by its id.
+#[test]
+fn unreadable_file_names_the_source() {
+    let dir = common::test_dir();
+    let missing = dir.path().join("missing.geojson");
+    let err = run(&source_at(&missing, "um", None, None), &missing).unwrap_err();
+    assert!(
+        matches!(&err, GeometryError::Source { id, .. } if id == "field"),
+        "{err:?}"
+    );
+    assert!(err.to_string().contains("missing.geojson"), "{err}");
+}

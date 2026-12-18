@@ -51,29 +51,60 @@ fn store_of(model: &Model) -> std::collections::BTreeMap<String, Vec<u8>> {
     tree_bytes(&dir)
 }
 
-#[test]
-fn store_independent_of_path_spelling() {
-    let work = test_dir();
-    let dir = work.path().canonicalize().unwrap();
-    // The path from the model's directory up to the root and down to the fixture.
+/// The path from `dir` (canonical) up to the root and down to `target`.
+fn relative_from(dir: &Path, target: &str) -> String {
     let depth = dir.components().count() - 1;
-    let relative = format!(
+    format!(
         "{}{}",
         "../".repeat(depth),
-        Path::new(FIXTURE)
+        Path::new(target)
             .canonicalize()
             .unwrap()
             .strip_prefix("/")
             .unwrap()
             .display()
-    );
+    )
+}
+
+/// The slide field's model with the path of every source under `prefix`, loaded as if it were
+/// the file `dir/m.model.json`.
+fn field_model_at(dir: &Path, prefix: &str) -> Model {
+    let text = std::fs::read_to_string(Path::new(FIELD).join("field.model.json")).unwrap();
+    let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for source in value["sources"].as_array_mut().unwrap() {
+        let path = source["path"].as_str().unwrap();
+        source["path"] = json!(format!("{prefix}/{path}"));
+    }
+    Model::from_value(value, &dir.join("m.model.json")).expect("model")
+}
+
+#[test]
+fn store_independent_of_path_spelling() {
+    let work = test_dir();
+    let dir = work.path().canonicalize().unwrap();
     let link: PathBuf = dir.join("link");
     std::os::unix::fs::symlink(FIXTURE, &link).unwrap();
+    let relative = relative_from(&dir, FIXTURE);
 
     let by_relative = store_of(&model(&dir, vessels(&relative)));
     let by_absolute = store_of(&model(&dir, vessels(FIXTURE)));
     let by_link = store_of(&model(&dir, vessels("link")));
     assert!(!by_relative.is_empty());
+    assert_eq!(by_relative, by_absolute);
+    assert_eq!(by_relative, by_link);
+
+    // the polygons and rasters of the slide field, by the same three spellings
+    let field_link: PathBuf = dir.join("field_link");
+    std::os::unix::fs::symlink(FIELD, &field_link).unwrap();
+    let by_relative = store_of(&field_model_at(&dir, &relative_from(&dir, FIELD)));
+    let by_absolute = store_of(&field_model_at(&dir, FIELD));
+    let by_link = store_of(&field_model_at(&dir, "field_link"));
+    assert!(by_relative.keys().any(|k| k.starts_with("polygons/field/")));
+    assert!(
+        by_relative
+            .keys()
+            .any(|k| k.starts_with("rasters/zonation/"))
+    );
     assert_eq!(by_relative, by_absolute);
     assert_eq!(by_relative, by_link);
 }

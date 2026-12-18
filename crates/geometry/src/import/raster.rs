@@ -134,7 +134,7 @@ pub fn import(source: &Source, path: &Path, into: &mut Geometry) -> Result<(), G
         attributes,
     } = read(&dir, *no_value)
         .map_err(|message| invalid(format!("the Zarr array '{}': {message}", path.display())))?;
-    let files = array_files(&dir)?;
+    let files = array_files(&dir).map_err(&invalid)?;
 
     if into.sources.iter().any(|s| &s.id == id) || into.rasters.contains_key(id) {
         return Err(invalid(
@@ -251,76 +251,139 @@ fn widen<T: ElementOwned + Copy>(
         .collect())
 }
 
-/// The records of the files of the array in `dir`: its `zarr.json` first, then the chunk files
-/// its metadata names (the ones that exist: a missing chunk is the fill value) in path order.
-/// Other files beside them, such as a `.DS_Store`, are not part of the array and not recorded.
-fn array_files(dir: &Path) -> Result<Vec<contracts::GeometryFile>, GeometryError> {
+/// The records of the files of the array in `dir`: its `zarr.json` first, then its chunk files
+/// (the ones that exist: a missing chunk is the fill value) in path order. The chunk files are
+/// found by listing the directory that holds them (`c/` for the default chunk key encoding with
+/// `/`, the array's own for the others), so the cost grows with the files, not with the chunk
+/// grid; an entry is a chunk file if its name is the key of a chunk of the grid. Other files
+/// beside them, such as a `.DS_Store`, are not part of the array and not recorded. An error is
+/// the message of what failed with which file.
+fn array_files(dir: &Path) -> Result<Vec<contracts::GeometryFile>, String> {
     let metadata = dir.join("zarr.json");
-    let bytes = std::fs::read(&metadata)
-        .map_err(|e| GeometryError::Input(format!("'{}': {e}", metadata.display())))?;
-    let json: serde_json::Value = serde_json::from_slice(&bytes)
-        .map_err(|e| GeometryError::Input(format!("'{}': {e}", metadata.display())))?;
-    let mut chunks: Vec<PathBuf> = chunk_keys(&json)
-        .map_err(|e| GeometryError::Input(format!("'{}': {e}", metadata.display())))?
-        .into_iter()
-        .map(|key| dir.join(key))
-        .filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| !m.is_dir()))
-        .collect();
+    let shown = |e: &dyn std::fmt::Display| format!("'{}': {e}", metadata.display());
+    let bytes = std::fs::read(&metadata).map_err(|e| shown(&e))?;
+    let json: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| shown(&e))?;
+    let grid = ChunkGrid::of(&json).map_err(|e| shown(&e))?;
+    let mut chunks = Vec::new();
+    let (start, depth) = match (grid.prefix, grid.separator) {
+        ("c", '/') => (dir.join("c"), grid.counts.len()),
+        (_, '/') => (dir.to_path_buf(), grid.counts.len()),
+        _ => (dir.to_path_buf(), 1),
+    };
+    grid.list(dir, &start, depth, &mut chunks)?;
     chunks.sort();
     std::iter::once(metadata.as_path())
         .chain(chunks.iter().map(PathBuf::as_path))
-        .map(file_record)
+        .map(|p| file_record(p).map_err(|e| e.to_string()))
         .collect()
 }
 
-/// The keys of every chunk of the array of `metadata` (its `zarr.json`) under the array's
-/// directory: `c/0/1` for the default chunk key encoding with `/`, `c.0.1` with `.`, and `0/1`
-/// or `0.1` for the `v2` encoding. A chunk grid or an encoding other than these is refused.
-fn chunk_keys(metadata: &serde_json::Value) -> Result<Vec<String>, String> {
-    let grid = &metadata["chunk_grid"];
-    if grid["name"] != "regular" {
-        return Err(format!(
-            "chunk grid {} is not handled, only regular",
-            grid["name"]
-        ));
-    }
-    let shape = dims(&metadata["shape"]).ok_or("the shape is not a list of sizes")?;
-    let chunk = dims(&grid["configuration"]["chunk_shape"]).ok_or("no regular chunk_shape")?;
-    if chunk.len() != shape.len() || chunk.contains(&0) {
-        return Err(format!(
-            "chunk_shape {chunk:?} does not fit the shape {shape:?}"
-        ));
-    }
-    let encoding = &metadata["chunk_key_encoding"];
-    let name = encoding["name"].as_str().unwrap_or_default();
-    let (prefix, default_separator) = match name {
-        "default" => ("c", "/"),
-        "v2" => ("", "."),
-        other => return Err(format!("chunk key encoding '{other}' is not handled")),
-    };
-    let separator = match encoding["configuration"]["separator"].as_str() {
-        None => default_separator,
-        Some(s @ ("/" | ".")) => s,
-        Some(other) => return Err(format!("chunk key separator '{other}' is not handled")),
-    };
-    let mut keys: Vec<Vec<String>> = vec![if prefix.is_empty() {
-        Vec::new()
-    } else {
-        vec![prefix.to_string()]
-    }];
-    for (n, c) in shape.iter().zip(&chunk) {
-        let count = n.div_ceil(*c);
-        keys = (keys.into_iter())
-            .flat_map(|key| {
-                (0..count).map(move |i| {
-                    let mut next = key.clone();
-                    next.push(i.to_string());
-                    next
-                })
-            })
+/// The regular chunk grid of an array and the keys of its chunks.
+struct ChunkGrid {
+    /// `c` for the default chunk key encoding, empty for `v2`.
+    prefix: &'static str,
+    /// `/` or `.`, the separator of the parts of a key.
+    separator: char,
+    /// The number of chunks along each axis.
+    counts: Vec<u64>,
+}
+
+impl ChunkGrid {
+    /// The chunk grid of the array of `metadata` (its `zarr.json`): the default chunk key
+    /// encoding (`c/0/1` with `/`, `c.0.1` with `.`) or the `v2` encoding (`0.1` or `0/1`). A
+    /// chunk grid or an encoding other than these is refused.
+    fn of(metadata: &serde_json::Value) -> Result<Self, String> {
+        let grid = &metadata["chunk_grid"];
+        if grid["name"] != "regular" {
+            return Err(format!(
+                "chunk grid {} is not handled, only regular",
+                grid["name"]
+            ));
+        }
+        let shape = dims(&metadata["shape"]).ok_or("the shape is not a list of sizes")?;
+        let chunk = dims(&grid["configuration"]["chunk_shape"]).ok_or("no regular chunk_shape")?;
+        if chunk.len() != shape.len() || chunk.contains(&0) {
+            return Err(format!(
+                "chunk_shape {chunk:?} does not fit the shape {shape:?}"
+            ));
+        }
+        let encoding = &metadata["chunk_key_encoding"];
+        let name = encoding["name"].as_str().unwrap_or_default();
+        let (prefix, default_separator) = match name {
+            "default" => ("c", '/'),
+            "v2" => ("", '.'),
+            other => return Err(format!("chunk key encoding '{other}' is not handled")),
+        };
+        let separator = match encoding["configuration"]["separator"].as_str() {
+            None => default_separator,
+            Some("/") => '/',
+            Some(".") => '.',
+            Some(other) => return Err(format!("chunk key separator '{other}' is not handled")),
+        };
+        let counts = shape
+            .iter()
+            .zip(&chunk)
+            .map(|(n, c)| n.div_ceil(*c))
             .collect();
+        Ok(Self {
+            prefix,
+            separator,
+            counts,
+        })
     }
-    Ok(keys.into_iter().map(|k| k.join(separator)).collect())
+
+    /// Whether `key`, a path under the array's directory with `/` between its parts, is the key
+    /// of a chunk of the grid: the prefix, then one index per axis inside the grid, each written
+    /// as Zarr writes it (decimal, no leading zero).
+    fn holds(&self, key: &str) -> bool {
+        let indices = if self.prefix.is_empty() {
+            Some(key)
+        } else {
+            (key.strip_prefix(self.prefix)).and_then(|rest| rest.strip_prefix(self.separator))
+        };
+        let Some(indices) = indices else {
+            return false;
+        };
+        let parts: Vec<&str> = indices.split(self.separator).collect();
+        parts.len() == self.counts.len()
+            && (parts.iter().zip(&self.counts)).all(|(p, n)| {
+                p.parse::<u64>()
+                    .is_ok_and(|i| i < *n && i.to_string() == *p)
+            })
+    }
+
+    /// Adds the chunk files in `dir` and in its directories down to `depth` levels (`root` the
+    /// array's directory, which the keys are relative to) to `into`. A directory that does not
+    /// exist holds none; a directory is followed through a link, as Zarr reads it.
+    fn list(
+        &self,
+        root: &Path,
+        dir: &Path,
+        depth: usize,
+        into: &mut Vec<PathBuf>,
+    ) -> Result<(), String> {
+        let shown = |e: std::io::Error| format!("'{}': {e}", dir.display());
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(shown(e)),
+        };
+        for entry in entries {
+            let path = entry.map_err(shown)?.path();
+            if depth > 1 && path.is_dir() {
+                self.list(root, &path, depth - 1, into)?;
+                continue;
+            }
+            let is_file = std::fs::symlink_metadata(&path).is_ok_and(|m| !m.is_dir());
+            let key = (path.strip_prefix(root).ok())
+                .and_then(Path::to_str)
+                .is_some_and(|key| self.holds(key));
+            if is_file && key {
+                into.push(path);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The sizes of a JSON list of non-negative integers.
@@ -334,7 +397,6 @@ fn dims(value: &serde_json::Value) -> Option<Vec<u64>> {
 
 #[cfg(test)]
 mod tests {
-    use super::chunk_keys;
     use serde_json::json;
 
     fn meta(encoding: serde_json::Value) -> serde_json::Value {
@@ -345,19 +407,80 @@ mod tests {
         })
     }
 
+    /// The relative paths of the files [`array_files`](super::array_files) records for the array
+    /// of the metadata `meta` in a fresh directory holding the files `files` (`d/` a directory).
+    fn recorded(meta: serde_json::Value, files: &[&str]) -> Vec<String> {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::write(root.join("zarr.json"), meta.to_string()).unwrap();
+        for file in files {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            if let Some(d) = file.strip_suffix('/') {
+                std::fs::create_dir_all(root.join(d)).unwrap();
+            } else {
+                std::fs::write(path, b"chunk").unwrap();
+            }
+        }
+        (super::array_files(&root).unwrap().into_iter())
+            .map(|f| {
+                let path = std::path::PathBuf::from(f.path);
+                path.strip_prefix(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect()
+    }
+
+    /// The chunk files of an array are found by listing its directory, not by trying every key
+    /// of its grid: a grid of 2^80 chunks with two files takes no longer than one of four.
     #[test]
-    fn keys_follow_the_encoding() {
-        let keys = |e| chunk_keys(&meta(e)).unwrap();
-        assert_eq!(keys(json!({"name": "default"})), ["c/0/0", "c/1/0"]);
+    fn chunk_files_listed_not_enumerated() {
+        let huge = json!({
+            "shape": [1u64 << 40, 1u64 << 40],
+            "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [1, 1]}},
+            "chunk_key_encoding": {"name": "default"},
+        });
+        let files = [
+            "c/0/0",
+            "c/5/7",
+            "c/0/07",
+            "c/0/x",
+            "c/1099511627776/0",
+            "c/notes.txt",
+            "c/2/2/",
+            "c/3/",
+            ".DS_Store",
+        ];
+        assert_eq!(recorded(huge, &files), ["zarr.json", "c/0/0", "c/5/7"]);
+    }
+
+    #[test]
+    fn chunk_files_follow_the_encoding() {
+        // a grid of 2 x 1 chunks; every encoding with a stray file, a key outside the grid and
+        // the key of another encoding beside its two chunks
+        let files = |e| {
+            let mut paths = vec![
+                "c/0/0", "c/1/0", "c.0.0", "c.1.0", "0.0", "1.0", "0/0", "1/0", "c/2/0", "c.0.1",
+                "2.0", "0/1", "c/x", "x.y",
+            ];
+            paths.sort();
+            recorded(meta(e), &paths)
+        };
         assert_eq!(
-            keys(json!({"name": "default", "configuration": {"separator": "."}})),
-            ["c.0.0", "c.1.0"]
+            files(json!({"name": "default"})),
+            ["zarr.json", "c/0/0", "c/1/0"]
         );
-        assert_eq!(keys(json!({"name": "v2"})), ["0.0", "1.0"]);
         assert_eq!(
-            keys(json!({"name": "v2", "configuration": {"separator": "/"}})),
-            ["0/0", "1/0"]
+            files(json!({"name": "default", "configuration": {"separator": "."}})),
+            ["zarr.json", "c.0.0", "c.1.0"]
         );
-        assert!(chunk_keys(&meta(json!({"name": "other"}))).is_err());
+        assert_eq!(files(json!({"name": "v2"})), ["zarr.json", "0.0", "1.0"]);
+        assert_eq!(
+            files(json!({"name": "v2", "configuration": {"separator": "/"}})),
+            ["zarr.json", "0/0", "1/0"]
+        );
+        assert!(super::ChunkGrid::of(&meta(json!({"name": "other"}))).is_err());
     }
 }

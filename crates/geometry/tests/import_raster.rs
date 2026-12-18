@@ -455,3 +455,23 @@ fn duplicate_id_refused() {
     assert!(err.to_string().contains(&spec.id), "{err}");
     assert_eq!(g.sources.len(), 1);
 }
+
+/// A file of the array that cannot be recorded (a chunk that is a dangling link, which Zarr reads
+/// as a missing chunk) is an error of the source, by its id.
+#[test]
+fn unreadable_file_names_the_source() {
+    let spec = scene_maps().into_iter().find(|m| m.id == "cyp2e1").unwrap();
+    let work = test_dir();
+    let copy = work.path().join("cyp2e1.zarr");
+    copy_dir(&spec.path, &copy);
+    let chunk = copy.join("c").join("1").join("1");
+    std::fs::remove_file(&chunk).unwrap();
+    std::os::unix::fs::symlink(work.path().join("gone"), &chunk).unwrap();
+    let mut copied = spec.clone();
+    copied.path = copy;
+    let err = run(&map_source(&copied)).unwrap_err();
+    assert!(
+        matches!(&err, GeometryError::Source { id, .. } if id == "cyp2e1"),
+        "{err:?}"
+    );
+}
