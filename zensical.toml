@@ -1,7 +1,7 @@
 [project]
 site_name = "voxstrata"
 site_url = "https://matthiaskoenig.github.io/voxstrata/"
-site_description = "Spatial simulations on meshes from whole-slide images: Darcy perfusion, transport of species and SBML cell models per element, in Rust on PETSc and libCEED"
+site_description = "Spatial simulations of tissue on meshes from whole-slide images and on vascular trees: Darcy perfusion, transport of species and SBML cell models per element or voxel, in Rust on PETSc and libCEED, on CPUs, GPUs and in WebAssembly"
 site_author = "Matthias König"
 
 copyright = 'Copyright &copy; 2026 <a href="https://livermetabolism.com">Matthias König</a>'

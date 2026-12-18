@@ -228,8 +228,9 @@ whose run with the demo's two fields fits in 2 GiB of memory (the demo's other s
 | `slab_h75.scene.json` (the lobule demo's default slab) | 0, 75 um | 32,035 (6,813) | the [lobule demo](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/lobule-demo/)'s SPT study in the browser |
 
 The studies are those of 2D on the 3D scenes, their end times cut to the caps of the examples (1
-h on 10 CPUs; `viewer_example` 20 min on the 4 CPUs of the docs runner and a store of at most 200
-MB), measured in [the native 3D examples](results/2026-12-lobule-3d-examples.md):
+h on 10 CPUs; `viewer_example` 20 min on the 4 CPUs of the release's runner, which runs it for
+the viewer's showcase, and a store of at most 200 MB), measured in
+[the native 3D examples](results/2026-12-lobule-3d-examples.md):
 
 - `viewer_example.study.json`: `lobules/viewer_example` (S and P with the SPT cells, 30 min) on
   `viewer.scene.json`, an output every 2 min (16 outputs, a store of 157 MB; every minute, as in
@@ -402,7 +403,7 @@ The run also writes `result.zarr`, the `result/4` store, which the
 view](https://matthiaskoenig.github.io/voxstrata-viewer/#the-3d-view) the block turns, cut by a
 plane which moves through it with the terminals' walls tinted, or on the slice of that plane; the
 time bar plays the seven output times, and a click on the mesh pins a point and plots its value over
-time. The site carries the store of this run: [the viewer's page of the vessel tree
+time. The viewer's site carries the store of this run: [the viewer's page of the vessel tree
 example](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/vessels/) opens it on SI at 300
 s, the block cut across z through 12 of the terminal beads ([The vessel tree
 example](https://matthiaskoenig.github.io/voxstrata-viewer/#the-vessel-tree-example)). The published

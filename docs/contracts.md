@@ -1779,6 +1779,29 @@ npm install --save-exact @voxstrata/wasm                 # the live runs' runtim
 - A change of a reader that needs an unreleased change of voxstrata goes through a prerelease
   (`v0.3.0-rc.1`), never a path or git dependency.
 
+A reader in Node, its test of a golden store of the voxel engine (an ES module):
+
+```js
+import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { RESULT_VOXEL } from '@voxstrata/contract'
+
+// the golden case voxel-lobule, a store of the release's voxstrata
+const store = fileURLToPath(
+  import.meta.resolve('@voxstrata/contract/golden/voxel-lobule/result.zarr'),
+)
+const root = JSON.parse(await readFile(`${store}/zarr.json`, 'utf8'))
+// result/5 names its format under the key voxstrata of the root's attributes
+if (root.attributes.voxstrata.contract !== RESULT_VOXEL) {
+  throw new Error(`${store}: not ${RESULT_VOXEL}`)
+}
+```
+
+The viewer ([voxstrata-viewer](https://github.com/matthiaskoenig/voxstrata-viewer)) consumes them
+so: it pins both, reads every golden case with its readers in its tests, and runs the live demos on
+the pinned `@voxstrata/wasm`. The job `canary` of this repository's CI runs its tests against the
+packages of each change before a release ([CI](development.md#ci)).
+
 **Their CI.** The job `contract` of `ci.yml` (`.github/workflows/packages.yml`) builds them on
 every pull request and push to `main` as `scripts/contract/build.sh` does: `schemas/` current, the
 golden stores of the release `voxstrata`, their JSON against the schemas

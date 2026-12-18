@@ -86,8 +86,10 @@ fields and models are data of its [contracts](contracts.md).
 
     ---
 
-    The same solver compiled to WebAssembly runs a lobule live on your computer; the WebGPU viewer
-    streams results of any size from their Zarr stores.
+    The same solver compiled to WebAssembly runs a lobule live on your computer, as the package
+    `@voxstrata/wasm`; the WebGPU
+    [viewer](https://matthiaskoenig.github.io/voxstrata-viewer/), a project of its own, streams
+    results of any size from their Zarr stores.
 
 </div>
 
@@ -107,12 +109,8 @@ fields and models are data of its [contracts](contracts.md).
     ---
 
     Fields, cell values, vessel trees and MRI of stored runs: slices, volumes, iso-surfaces, pinned
-    points with their time courses. Open the
-    [lobule](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/app/), [3D
-    lobule](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/app3d/), [vessel
-    tree](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/vessels/) or
-    [voxel](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/voxel/) examples, or your own
-    result. A running simulation can be watched from the viewer with [`voxstrata serve`](serve.md).
+    points with their time courses, on the viewer's own site with its examples. Your own runs, also
+    while they run, through [`voxstrata serve`](#watching-runs).
 
 -   :lucide-activity:{ .lg .vx-icon } **[HCC in the browser](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/hcc-demo/)**
 
@@ -125,8 +123,8 @@ fields and models are data of its [contracts](contracts.md).
 
     ---
 
-    The crates, the two engines, the stores and the viewer's GPU passes, and the workflows from a
-    scene to the picture in the browser.
+    The crates, the two engines, the stores and the browser build, and the workflows from a scene
+    to a store.
 
 -   :lucide-sigma:{ .lg .vx-icon } **[Methods](methods/index.md)**
 
@@ -161,7 +159,7 @@ flowchart LR
 ```
 
 The [architecture](architecture.md) page follows each step: what the scene and the study hold,
-how a run proceeds on either engine and how the viewer draws a store.
+how a run proceeds on either engine and what the stores hold.
 
 ## Quick start
 
@@ -169,9 +167,26 @@ how a run proceeds on either engine and how the viewer draws a store.
 git clone https://github.com/matthiaskoenig/voxstrata && cd voxstrata
 scripts/deps/build-native.sh opt && . deps/install/native-opt/env.sh
 cargo build --release
-target/release/voxstrata run testdata/studies/lobule_toy/study.json --out out
+target/release/voxstrata run testdata/studies/lobule_toy/study.json --out runs/toy
 ```
 
 The requirements (Rust, MPI, wasi-sdk) and the other build modes are on
 [Installation](installation.md); the command line, its outputs and the voxel engine on
 [Running a study](usage.md).
+
+## Watching runs
+
+The [viewer](https://matthiaskoenig.github.io/voxstrata-viewer/) draws a store in the browser
+with WebGPU, also while a run writes it. `voxstrata serve` serves the stores under a directory to
+it, and starts and stops runs from it:
+
+```bash
+target/release/voxstrata serve runs/ --cors https://matthiaskoenig.github.io
+# listening on 127.0.0.1:8787
+# viewer: https://matthiaskoenig.github.io/voxstrata-viewer/showcase/app/?store=http://127.0.0.1:8787/#token=3f9c...
+```
+
+The second line is the viewer's page on the server, with the server's token in the fragment, which
+the browser keeps to itself. It lists the stores and the runs; a store opens in the viewer and
+shows each output time soon after it is written. The options, the token, a server on another
+machine and the runs are on [Serving results](serve.md).
