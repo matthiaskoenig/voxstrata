@@ -101,20 +101,21 @@ enum Command {
 
 const IMPORT_HELP: &str = "\
 Imports every source of the model in its order and writes the geometry store (Zarr v3, the
-format geometry/1) in which the vessel graphs, the point sets and the parameters of the sources
-are held in um, in the frame of the model. The same inputs and the same build give the same
-store, byte for byte. The store records the voxstrata version, the git commit and whether the
-build's tree was dirty, and for every source the files it read with their SHA-256. The store
-appears complete or not at all: it is written beside the target and renamed to it.
+format geometry/1) in which the vessel graphs, the point sets, the polygon sets, the rasters and
+the parameters of the sources are held in um, in the frame of the model. The same inputs and the
+same build give the same store, byte for byte. The store records the voxstrata version, the git
+commit and whether the build's tree was dirty, and for every source the files it read with their
+SHA-256. The store appears complete or not at all: it is written beside the target and renamed
+to it.
 
-Only vessels sources are imported yet; a source of another kind is refused by name. The files of
-a vessel set are checked against its build_info.toml before they are read.
+vessels, polygons and raster sources are imported; a source of another kind is refused by name.
+The files of a vessel set are checked against its build_info.toml before they are read.
 
-Prints one block per source (its kind, the number of files, its graphs and point sets with their
-counts, the length unit, the column set and the seconds it took), then the bounds of the
-geometry in um and the total time. Exits with 1 and the cause where the model or a source cannot
-be read or imported, or where the store's directory exists and is not empty (checked before any
-source is read).";
+Prints one block per source (its kind, the number of files, its graphs, point sets, polygon sets
+and rasters with their counts, the length unit, the column set and the seconds it took), then the
+bounds of the geometry in um and the total time. Exits with 1 and the cause where the model or a
+source cannot be read or imported, or where the store's directory exists and is not empty
+(checked before any source is read).";
 
 const MESH_HELP: &str = "\
 Output files in DIR, of a 2D scene (triangles) or a 3D scene (tetrahedra):
