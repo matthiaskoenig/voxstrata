@@ -26,6 +26,13 @@
 //! written in C order and no `_zarrs` attribute in the metadata: the same values give the same
 //! files, whatever the threads' order.
 //!
+//! The root lists every group and array below it in Zarr v3 inline consolidated metadata, as
+//! zarr-python writes it: `consolidated_metadata` beside the attributes, `{"kind": "inline",
+//! "must_understand": false, "metadata": {...}}`, `metadata` holding each node's `zarr.json` by
+//! its path relative to the root (no leading `/`), in the order of the paths. A reader that
+//! cannot list a directory (a browser over HTTP) finds the whole store in one read; [`read()`]
+//! refuses a store whose listing disagrees with its nodes.
+//!
 //! A store is written beside its target and renamed to it ([`write()`]): it appears complete or
 //! not at all, and a failed write leaves neither the target nor a part of it. Durability across
 //! a power loss is not promised, as no file is synced.
@@ -43,7 +50,8 @@ use zarrs::array::{
     Element, ElementOwned, FillValue, data_type,
 };
 use zarrs::filesystem::FilesystemStore;
-use zarrs::group::{Group, GroupBuilder};
+use zarrs::group::{Group, GroupBuilder, GroupMetadata};
+use zarrs::metadata::v3::{AdditionalFieldV3, AdditionalFieldsV3};
 use zarrs::storage::store::MemoryStore;
 use zarrs::storage::{ListableStorageTraits, ReadableStorageTraits};
 
@@ -62,6 +70,11 @@ const SHARD_TILE: u64 = 1_024;
 const SUBCHUNK_TILE: u64 = 256;
 /// The key of the root attributes.
 const ROOT_KEY: &str = "voxstrata";
+/// The field of the root metadata that lists every node below the root: Zarr v3 inline
+/// consolidated metadata.
+const LISTING_KEY: &str = "consolidated_metadata";
+/// The end of the key of the metadata of a node below the root.
+const META_SUFFIX: &str = "/zarr.json";
 
 type Storage = Arc<FilesystemStore>;
 /// The store a geometry is written into before its keys are written to files.
@@ -155,11 +168,6 @@ pub fn write(g: &Geometry, dir: &Path) -> Result<(), GeometryError> {
         provenance: g.provenance.clone(),
     };
     let value = serde_json::to_value(&attrs).map_err(|e| invalid(format!("attributes: {e}")))?;
-    group(
-        &storage,
-        "/",
-        Map::from_iter([(ROOT_KEY.to_string(), value)]),
-    )?;
     group(&storage, "/graphs", Map::new())?;
     group(&storage, "/points", Map::new())?;
     group(&storage, "/polygons", Map::new())?;
@@ -177,7 +185,50 @@ pub fn write(g: &Geometry, dir: &Path) -> Result<(), GeometryError> {
     for (id, raster) in &g.rasters {
         write_raster(&storage, id, raster)?;
     }
+    // the root last, as it lists every node written before it; the listing is built here
+    // rather than by zarrs (`Node::consolidate_metadata`), whose map is a `HashMap`: its order,
+    // and so the bytes of the root, would change from one write to the next
+    let listing = AdditionalFieldV3::new(
+        Map::from_iter([
+            ("kind".to_string(), Value::String("inline".to_string())),
+            (
+                "metadata".to_string(),
+                Value::Object(nodes(&*storage, "/")?.into_iter().collect()),
+            ),
+        ]),
+        false,
+    );
+    GroupBuilder::new()
+        .attributes(Map::from_iter([(ROOT_KEY.to_string(), value)]))
+        .additional_fields(AdditionalFieldsV3::from([(
+            LISTING_KEY.to_string(),
+            listing,
+        )]))
+        .build(storage.clone(), "/")
+        .and_then(|g| g.store_metadata().map_err(Into::into))
+        .map_err(|e| store_error("/", e))?;
     publish(&storage, dir)
+}
+
+/// The metadata (`zarr.json`) of every node below the root of `storage`, by its path relative to
+/// the root, in the order of the paths: what the root lists.
+fn nodes<S: ?Sized + ReadableStorageTraits + ListableStorageTraits>(
+    storage: &S,
+    shown: &str,
+) -> Result<std::collections::BTreeMap<String, Value>, GeometryError> {
+    let mut nodes = std::collections::BTreeMap::new();
+    for key in storage.list().map_err(|e| store_error(shown, e))? {
+        let Some(node) = key.as_str().strip_suffix(META_SUFFIX) else {
+            continue;
+        };
+        let bytes = storage
+            .get(&key)
+            .map_err(|e| store_error(key.as_str(), e))?
+            .ok_or_else(|| store_error(key.as_str(), "key vanished from the store"))?;
+        let meta = serde_json::from_slice(&bytes).map_err(|e| store_error(key.as_str(), e))?;
+        nodes.insert(node.to_string(), meta);
+    }
+    Ok(nodes)
 }
 
 /// The number of the next temporary directory of this process, so two stores written at once
@@ -313,7 +364,53 @@ pub fn read(dir: &Path) -> Result<Geometry, GeometryError> {
         provenance: attrs.provenance,
     };
     check(&g)?;
+    check_listing(&storage, &root, &shown)?;
     Ok(g)
+}
+
+/// Refuses a store whose root does not list its nodes as they are: a node whose metadata differs
+/// from its listing, a node not listed, a listed node the store lacks, or no listing at all.
+/// Checked after the nodes are read, so a node refused by itself is refused with its own reason.
+fn check_listing(
+    storage: &Storage,
+    root: &Group<FilesystemStore>,
+    shown: &str,
+) -> Result<(), GeometryError> {
+    let listed = match root.metadata() {
+        GroupMetadata::V3(meta) => meta
+            .additional_fields
+            .get(LISTING_KEY)
+            .and_then(|f| f.as_value().get("metadata"))
+            .and_then(Value::as_object),
+        GroupMetadata::V2(_) => None,
+    }
+    .ok_or_else(|| {
+        invalid(format!(
+            "'{shown}' lists no nodes in its root ('{LISTING_KEY}' with 'metadata')"
+        ))
+    })?;
+    let nodes = nodes(&**storage, shown)?;
+    for (node, meta) in &nodes {
+        match listed.get(node) {
+            None => {
+                return Err(invalid(format!(
+                    "'{shown}': the node '{node}' is not listed in the root"
+                )));
+            }
+            Some(entry) if entry != meta => {
+                return Err(invalid(format!(
+                    "'{shown}': the node '{node}' differs from its listing in the root"
+                )));
+            }
+            Some(_) => {}
+        }
+    }
+    if let Some(node) = listed.keys().find(|k| !nodes.contains_key(k.as_str())) {
+        return Err(invalid(format!(
+            "'{shown}': the node '{node}' is listed in the root and not in the store"
+        )));
+    }
+    Ok(())
 }
 
 /// Refuses a target a store cannot be written to: a path that exists and is not a directory, or

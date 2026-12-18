@@ -285,9 +285,38 @@ fn count_in(store: &Path, group: &str) -> usize {
         .count()
 }
 
+/// The paths (relative to `store`, `/`-separated) of every node below the root of the Zarr v3
+/// store `store`, each with its `zarr.json`.
+fn nodes_below(store: &Path) -> Vec<(String, Value)> {
+    fn walk(store: &Path, dir: &Path, out: &mut Vec<(String, Value)>) {
+        for entry in fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+            let path = entry.unwrap().path();
+            if !path.is_dir() {
+                continue;
+            }
+            let meta = path.join("zarr.json");
+            if meta.is_file() {
+                let rel = path.strip_prefix(store).unwrap();
+                let node: Vec<String> = rel
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect();
+                out.push((node.join("/"), read_json(&meta).unwrap()));
+            }
+            walk(store, &path, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(store, store, &mut out);
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
 /// Every golden geometry store (the store itself, no `result.zarr`) has the attribute `voxstrata`
-/// of its root group valid against `geometry/1`. `geometry-cube-quad` has 4 graphs and 1 point
-/// set, `geometry-slide-field` 1 polygon set and 3 rasters of 288 x 288 and the slide frame.
+/// of its root group valid against `geometry/1`, and its root lists every node below it (inline
+/// consolidated metadata, the `zarr.json` of each node by its relative path). `geometry-cube-quad`
+/// has 4 graphs and 1 point set, `geometry-slide-field` 1 polygon set and 3 rasters of 288 x 288
+/// and the slide frame.
 #[test]
 #[ignore = "needs VOXSTRATA_GOLDEN_DIR: the out dir of scripts/contract/golden.sh"]
 fn geometry_golden_matches_schema() {
@@ -306,6 +335,20 @@ fn geometry_golden_matches_schema() {
             errors.join("\n")
         );
         assert_eq!(attrs["format"], "geometry/1", "{case}");
+        let listing = &read_json(&store.join("zarr.json")).unwrap()["consolidated_metadata"];
+        assert_eq!(listing["kind"], "inline", "{case}");
+        assert_eq!(listing["must_understand"], false, "{case}");
+        let listed: Vec<(String, Value)> = listing["metadata"]
+            .as_object()
+            .unwrap_or_else(|| panic!("{case}: the root lists no nodes"))
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        assert_eq!(
+            listed,
+            nodes_below(&store),
+            "{case}: the listing of the root"
+        );
         match case.as_str() {
             "geometry-cube-quad" => {
                 assert_eq!(count_in(&store, "graphs"), 4, "graphs");

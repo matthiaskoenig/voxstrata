@@ -495,3 +495,121 @@ fn a_raster_off_its_grid_is_refused_on_read() {
         );
     }
 }
+
+/// The metadata (`zarr.json`) of every node below the root of the store in `dir`, by its path
+/// relative to the root (`/`-separated).
+fn nodes(dir: &std::path::Path) -> BTreeMap<String, serde_json::Value> {
+    tree_bytes(dir)
+        .into_iter()
+        .filter_map(|(key, bytes)| {
+            let key = key.replace(std::path::MAIN_SEPARATOR, "/");
+            let node = key.strip_suffix("/zarr.json")?.to_string();
+            Some((node, serde_json::from_slice(&bytes).unwrap()))
+        })
+        .collect()
+}
+
+/// A geometry of every kind of node: two graphs, a point set, a polygon set and a raster.
+fn every_kind() -> Geometry {
+    let mut g = small_geometry();
+    let tree = g.graphs["trees.A"].clone();
+    g.graphs.insert("trees.V".into(), tree);
+    let slide = slide_geometry(3, 5);
+    g.polygons = slide.polygons;
+    g.rasters = slide.rasters;
+    g
+}
+
+/// The root lists every group and array below it, as zarr-python writes the inline consolidated
+/// metadata and zarrita reads it: the paths relative to the root, sorted, each with the node's
+/// own `zarr.json`.
+#[test]
+fn the_root_lists_every_node_of_the_store() {
+    let g = every_kind();
+    let d = test_dir();
+    store::write(&g, d.path()).unwrap();
+    let root = metadata(d.path(), "");
+    let listing = &root["consolidated_metadata"];
+    assert_eq!(listing["kind"], "inline");
+    assert_eq!(listing["must_understand"], false);
+    let listed = listing["metadata"].as_object().expect("the listing");
+    let keys: Vec<&String> = listed.keys().collect();
+    let mut sorted = keys.clone();
+    sorted.sort();
+    assert_eq!(keys, sorted, "the keys in order");
+    let nodes = nodes(d.path());
+    for node in [
+        "graphs",
+        "graphs/trees.A",
+        "graphs/trees.A/edges/flow",
+        "graphs/trees.V/nodes/pressure",
+        "points/trees.terminals/weight",
+        "polygons/field/areas/ring_ends",
+        "rasters/zonation/values",
+    ] {
+        assert!(nodes.contains_key(node), "{node} in {:?}", nodes.keys());
+    }
+    let listed: BTreeMap<String, serde_json::Value> =
+        listed.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    assert_eq!(listed, nodes);
+    assert_eq!(store::read(d.path()).unwrap().rasters, g.rasters);
+}
+
+/// A store whose root lists its nodes otherwise than they are is refused, naming the node: a
+/// node changed after the write, a node the listing misses, a listed node the store lacks, and a
+/// root that lists nothing.
+#[test]
+fn a_store_whose_listing_disagrees_is_refused() {
+    type Change = fn(&std::path::Path, &mut serde_json::Value);
+    let cases: [(Change, &str); 4] = [
+        (
+            |dir, _| {
+                let path = dir.join("graphs/trees.A/edges/flow/zarr.json");
+                let mut meta: serde_json::Value =
+                    serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+                meta["attributes"]["units"] = serde_json::json!("um^3/s");
+                std::fs::write(&path, meta.to_string()).unwrap();
+            },
+            "'graphs/trees.A/edges/flow' differs from its listing in the root",
+        ),
+        (
+            |_, root| {
+                let listed = root["consolidated_metadata"]["metadata"]
+                    .as_object_mut()
+                    .unwrap();
+                listed.remove("points/trees.terminals/weight").unwrap();
+            },
+            "'points/trees.terminals/weight' is not listed in the root",
+        ),
+        (
+            |_, root| {
+                let listed = root["consolidated_metadata"]["metadata"]
+                    .as_object_mut()
+                    .unwrap();
+                let group = listed["graphs"].clone();
+                listed.insert("graphs/trees.X".into(), group);
+            },
+            "'graphs/trees.X' is listed in the root and not in the store",
+        ),
+        (
+            |_, root| {
+                root.as_object_mut()
+                    .unwrap()
+                    .remove("consolidated_metadata")
+                    .unwrap();
+            },
+            "lists no nodes in its root",
+        ),
+    ];
+    for (change, message) in cases {
+        let d = test_dir();
+        store::write(&small_geometry(), d.path()).unwrap();
+        let path = d.path().join("zarr.json");
+        let mut root: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        change(d.path(), &mut root);
+        std::fs::write(&path, root.to_string()).unwrap();
+        let e = store::read(d.path()).unwrap_err().to_string();
+        assert!(e.contains(message), "{message}: {e}");
+    }
+}

@@ -1051,6 +1051,37 @@ for positions and radii, the reference unit of its dimension for data. The group
 `points`, `polygons` and `rasters` are always there, empty where a model has no source of the kind
 (a reader requires every group of the store).
 
+The root `zarr.json` lists every group and array below the root in Zarr v3 inline consolidated
+metadata, the form zarr-python writes: `consolidated_metadata`, beside `attributes`, holds `kind`
+`inline`, `must_understand` `false` and `metadata`, the `zarr.json` document of each node by its
+path relative to the root (no leading `/`), in the order of the paths:
+
+```json
+{
+  "zarr_format": 3,
+  "node_type": "group",
+  "attributes": {"voxstrata": {"format": "geometry/1", "...": "..."}},
+  "consolidated_metadata": {
+    "must_understand": false,
+    "kind": "inline",
+    "metadata": {
+      "graphs": {"zarr_format": 3, "node_type": "group"},
+      "graphs/trees.A": {"zarr_format": 3, "node_type": "group", "attributes": {"source": "trees", "tree": "A", "inflow": true, "root": 0}},
+      "graphs/trees.A/edges": {"zarr_format": 3, "node_type": "group"},
+      "graphs/trees.A/edges/flows": {"zarr_format": 3, "node_type": "array", "shape": [21], "...": "...", "attributes": {"units": "um^3/s"}},
+      "...": "..."
+    }
+  }
+}
+```
+
+A reader that cannot list a directory, such as a browser reading the store over HTTP, takes the
+graphs, the point sets, the polygon sets, the rasters and the names of their data from the listing
+in one read (zarrita: `withConsolidatedMetadata(store, {format: 'v3'})`). The listing is written
+last, from the nodes as written, so it agrees with them; a store whose listing disagrees with its
+nodes (a node changed, added or removed after the write) or that has none is refused on read,
+naming the node.
+
 The store is deterministic: arrays are chunked in 65536 rows, sharded in 4096-row subchunks,
 compressed with zstd level 3 and a crc32c checksum; the values of a raster are stored in shards of
 1024 x 1024 pixels, each holding subchunks of 256 x 256. The same inputs and the same build give
