@@ -1,6 +1,6 @@
 {
   "slideviz": "099634d",
-  "voxstrata": "18aa69a0",
+  "voxstrata": "c4ddbff5",
   "regenerate": "auto",
   "regenerated": [
     {
@@ -212,31 +212,31 @@
         11656,
         28904
       ],
-      "regenerate_s": 21,
+      "regenerate_s": 25,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 4.66,
-          "peak_rss_kb": 510700
+          "wall_s": 4.88,
+          "peak_rss_kb": 510532
         },
         {
           "step": "polygons",
           "status": 0,
           "wall_s": 0.63,
-          "peak_rss_kb": 71072
+          "peak_rss_kb": 70940
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 2.03,
-          "peak_rss_kb": 424296
+          "wall_s": 2.07,
+          "peak_rss_kb": 423964
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.03,
-          "peak_rss_kb": 36044
+          "wall_s": 0.05,
+          "peak_rss_kb": 36360
         }
       ],
       "polygons": {
@@ -266,38 +266,38 @@
           "um_per_px": 1.7682469638805465
         }
       ],
-      "cli_seconds": 0.03,
-      "store_bytes": 423973
+      "cli_seconds": 0.04,
+      "store_bytes": 423974
     },
     {
       "case": "000mg_m1",
       "slide": "mouse_apap_000mg_m1_he",
       "centre_rc": null,
-      "regenerate_s": 23,
+      "regenerate_s": 27,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 6.08,
-          "peak_rss_kb": 552056
+          "wall_s": 6.21,
+          "peak_rss_kb": 552020
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 2.53,
-          "peak_rss_kb": 511820
+          "wall_s": 3.76,
+          "peak_rss_kb": 511852
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 8.31,
-          "peak_rss_kb": 820440
+          "wall_s": 8.4,
+          "peak_rss_kb": 820632
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.81,
-          "peak_rss_kb": 523688
+          "wall_s": 0.87,
+          "peak_rss_kb": 527764
         }
       ],
       "polygons": {
@@ -327,38 +327,38 @@
           "um_per_px": 1.7681491652072876
         }
       ],
-      "cli_seconds": 0.75,
-      "store_bytes": 48572406
+      "cli_seconds": 0.81,
+      "store_bytes": 48572407
     },
     {
       "case": "000mg_m2",
       "slide": "mouse_apap_000mg_m2_he",
       "centre_rc": null,
-      "regenerate_s": 20,
+      "regenerate_s": 19,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 5.38,
-          "peak_rss_kb": 484512
+          "wall_s": 4.07,
+          "peak_rss_kb": 484232
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 4.52,
-          "peak_rss_kb": 419832
+          "wall_s": 4.04,
+          "peak_rss_kb": 419704
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 5.73,
-          "peak_rss_kb": 697224
+          "wall_s": 6.34,
+          "peak_rss_kb": 697308
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.64,
-          "peak_rss_kb": 470268
+          "wall_s": 0.61,
+          "peak_rss_kb": 476424
         }
       ],
       "polygons": {
@@ -388,8 +388,8 @@
           "um_per_px": 1.7682365350804303
         }
       ],
-      "cli_seconds": 0.60,
-      "store_bytes": 41925592
+      "cli_seconds": 0.56,
+      "store_bytes": 41925593
     },
     {
       "case": "000mg_m3",
@@ -400,26 +400,26 @@
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 5,
-          "peak_rss_kb": 451404
+          "wall_s": 4.55,
+          "peak_rss_kb": 451856
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 2.83,
-          "peak_rss_kb": 391636
+          "wall_s": 2.64,
+          "peak_rss_kb": 391924
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 5.3,
-          "peak_rss_kb": 629836
+          "wall_s": 5.98,
+          "peak_rss_kb": 629236
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.64,
-          "peak_rss_kb": 438564
+          "wall_s": 0.58,
+          "peak_rss_kb": 427396
         }
       ],
       "polygons": {
@@ -449,38 +449,38 @@
           "um_per_px": 1.768361040529956
         }
       ],
-      "cli_seconds": 0.60,
-      "store_bytes": 38024122
+      "cli_seconds": 0.55,
+      "store_bytes": 38024123
     },
     {
       "case": "089mg_m1",
       "slide": "mouse_apap_089mg_m1_he",
       "centre_rc": null,
-      "regenerate_s": 35,
+      "regenerate_s": 34,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 8.23,
-          "peak_rss_kb": 745352
+          "wall_s": 8.5,
+          "peak_rss_kb": 744756
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 4.78,
-          "peak_rss_kb": 700200
+          "wall_s": 4.29,
+          "peak_rss_kb": 700276
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 10.91,
-          "peak_rss_kb": 1193612
+          "wall_s": 10.5,
+          "peak_rss_kb": 1188684
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.8,
-          "peak_rss_kb": 752924
+          "wall_s": 0.78,
+          "peak_rss_kb": 749132
         }
       ],
       "polygons": {
@@ -510,8 +510,8 @@
           "um_per_px": 1.7683621820161106
         }
       ],
-      "cli_seconds": 0.77,
-      "store_bytes": 73155512
+      "cli_seconds": 0.75,
+      "store_bytes": 73155513
     },
     {
       "case": "089mg_m2",
@@ -522,26 +522,26 @@
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 5.38,
-          "peak_rss_kb": 538028
+          "wall_s": 5.61,
+          "peak_rss_kb": 538900
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 1.72,
-          "peak_rss_kb": 487324
+          "wall_s": 2.5,
+          "peak_rss_kb": 487636
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 7.54,
-          "peak_rss_kb": 812220
+          "wall_s": 5.8,
+          "peak_rss_kb": 810964
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.86,
-          "peak_rss_kb": 545632
+          "wall_s": 0.54,
+          "peak_rss_kb": 517812
         }
       ],
       "polygons": {
@@ -571,8 +571,8 @@
           "um_per_px": 1.7682746066543227
         }
       ],
-      "cli_seconds": 0.81,
-      "store_bytes": 48296328
+      "cli_seconds": 0.52,
+      "store_bytes": 48296329
     },
     {
       "case": "089mg_m3",
@@ -583,26 +583,26 @@
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 5.62,
-          "peak_rss_kb": 575104
+          "wall_s": 6.07,
+          "peak_rss_kb": 575068
         },
         {
           "step": "polygons",
           "status": 0,
           "wall_s": 2.57,
-          "peak_rss_kb": 543704
+          "peak_rss_kb": 543660
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 6.99,
-          "peak_rss_kb": 878304
+          "wall_s": 7.74,
+          "peak_rss_kb": 877988
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.8,
-          "peak_rss_kb": 586632
+          "wall_s": 0.77,
+          "peak_rss_kb": 577784
         }
       ],
       "polygons": {
@@ -632,38 +632,38 @@
           "um_per_px": 1.7684156132844229
         }
       ],
-      "cli_seconds": 0.75,
-      "store_bytes": 63312630
+      "cli_seconds": 0.73,
+      "store_bytes": 63312631
     },
     {
       "case": "158mg_m1",
       "slide": "mouse_apap_158mg_m1_he",
       "centre_rc": null,
-      "regenerate_s": 20,
+      "regenerate_s": 22,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 5.49,
-          "peak_rss_kb": 538336
+          "wall_s": 5.85,
+          "peak_rss_kb": 537536
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 3.24,
-          "peak_rss_kb": 481140
+          "wall_s": 3.53,
+          "peak_rss_kb": 480772
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 7.18,
-          "peak_rss_kb": 834980
+          "wall_s": 6.57,
+          "peak_rss_kb": 833532
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.78,
-          "peak_rss_kb": 541320
+          "wall_s": 0.53,
+          "peak_rss_kb": 535544
         }
       ],
       "polygons": {
@@ -693,38 +693,38 @@
           "um_per_px": 1.7682801812319147
         }
       ],
-      "cli_seconds": 0.74,
-      "store_bytes": 56718844
+      "cli_seconds": 0.51,
+      "store_bytes": 56718845
     },
     {
       "case": "158mg_m2",
       "slide": "mouse_apap_158mg_m2_he",
       "centre_rc": null,
-      "regenerate_s": 20,
+      "regenerate_s": 24,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 5.7,
-          "peak_rss_kb": 537344
+          "wall_s": 6.81,
+          "peak_rss_kb": 537904
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 6.09,
-          "peak_rss_kb": 495632
+          "wall_s": 7.12,
+          "peak_rss_kb": 496012
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 6.42,
-          "peak_rss_kb": 807888
+          "wall_s": 7.17,
+          "peak_rss_kb": 808284
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.76,
-          "peak_rss_kb": 566984
+          "wall_s": 0.93,
+          "peak_rss_kb": 571560
         }
       ],
       "polygons": {
@@ -754,38 +754,38 @@
           "um_per_px": 1.768457777638621
         }
       ],
-      "cli_seconds": 0.72,
-      "store_bytes": 55452112
+      "cli_seconds": 0.90,
+      "store_bytes": 55452113
     },
     {
       "case": "158mg_m4",
       "slide": "mouse_apap_158mg_m4_he",
       "centre_rc": null,
-      "regenerate_s": 27,
+      "regenerate_s": 34,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 7.19,
-          "peak_rss_kb": 633816
+          "wall_s": 6.59,
+          "peak_rss_kb": 633972
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 3.35,
-          "peak_rss_kb": 599636
+          "wall_s": 4.41,
+          "peak_rss_kb": 599504
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 8.67,
-          "peak_rss_kb": 1014100
+          "wall_s": 10.38,
+          "peak_rss_kb": 1014320
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.96,
-          "peak_rss_kb": 677460
+          "wall_s": 1.08,
+          "peak_rss_kb": 693848
         }
       ],
       "polygons": {
@@ -815,8 +815,8 @@
           "um_per_px": 1.768225277321808
         }
       ],
-      "cli_seconds": 0.91,
-      "store_bytes": 73020940
+      "cli_seconds": 1.02,
+      "store_bytes": 73020941
     },
     {
       "case": "281mg_m1",
@@ -827,26 +827,26 @@
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 4.65,
-          "peak_rss_kb": 510652
+          "wall_s": 5.09,
+          "peak_rss_kb": 510444
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 9.3,
-          "peak_rss_kb": 454696
+          "wall_s": 11.34,
+          "peak_rss_kb": 454940
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 7.16,
-          "peak_rss_kb": 751708
+          "wall_s": 7.72,
+          "peak_rss_kb": 751876
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.56,
-          "peak_rss_kb": 562544
+          "wall_s": 0.57,
+          "peak_rss_kb": 574484
         }
       ],
       "polygons": {
@@ -876,38 +876,38 @@
           "um_per_px": 1.7682469638805465
         }
       ],
-      "cli_seconds": 0.53,
-      "store_bytes": 54481544
+      "cli_seconds": 0.55,
+      "store_bytes": 54481545
     },
     {
       "case": "281mg_m2",
       "slide": "mouse_apap_281mg_m2_he",
       "centre_rc": null,
-      "regenerate_s": 18,
+      "regenerate_s": 20,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 4.94,
-          "peak_rss_kb": 478564
+          "wall_s": 4.65,
+          "peak_rss_kb": 478140
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 9.17,
-          "peak_rss_kb": 429972
+          "wall_s": 10.82,
+          "peak_rss_kb": 429868
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 4.46,
-          "peak_rss_kb": 704300
+          "wall_s": 7.08,
+          "peak_rss_kb": 704292
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.52,
-          "peak_rss_kb": 488932
+          "wall_s": 0.89,
+          "peak_rss_kb": 498496
         }
       ],
       "polygons": {
@@ -937,38 +937,38 @@
           "um_per_px": 1.7683466391288707
         }
       ],
-      "cli_seconds": 0.50,
-      "store_bytes": 47218913
+      "cli_seconds": 0.84,
+      "store_bytes": 47218914
     },
     {
       "case": "281mg_m3",
       "slide": "mouse_apap_281mg_m3_he",
       "centre_rc": null,
-      "regenerate_s": 14,
+      "regenerate_s": 18,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 3.99,
-          "peak_rss_kb": 421952
+          "wall_s": 4.84,
+          "peak_rss_kb": 421748
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 5.63,
-          "peak_rss_kb": 400224
+          "wall_s": 7.01,
+          "peak_rss_kb": 400172
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 4.73,
-          "peak_rss_kb": 648432
+          "wall_s": 6.51,
+          "peak_rss_kb": 649040
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.48,
-          "peak_rss_kb": 442704
+          "wall_s": 0.72,
+          "peak_rss_kb": 441644
         }
       ],
       "polygons": {
@@ -998,8 +998,8 @@
           "um_per_px": 1.768398693836496
         }
       ],
-      "cli_seconds": 0.47,
-      "store_bytes": 37524607
+      "cli_seconds": 0.68,
+      "store_bytes": 37524608
     },
     {
       "case": "281mg_m4",
@@ -1010,26 +1010,26 @@
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 5.73,
-          "peak_rss_kb": 509464
+          "wall_s": 5.21,
+          "peak_rss_kb": 509780
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 11.04,
-          "peak_rss_kb": 440264
+          "wall_s": 11.94,
+          "peak_rss_kb": 447240
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 6.82,
-          "peak_rss_kb": 737140
+          "wall_s": 6.8,
+          "peak_rss_kb": 737612
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.99,
-          "peak_rss_kb": 546996
+          "wall_s": 0.87,
+          "peak_rss_kb": 549272
         }
       ],
       "polygons": {
@@ -1059,38 +1059,38 @@
           "um_per_px": 1.768344817101145
         }
       ],
-      "cli_seconds": 0.96,
-      "store_bytes": 52375275
+      "cli_seconds": 0.80,
+      "store_bytes": 52375276
     },
     {
       "case": "375mg_m1",
       "slide": "mouse_apap_375mg_m1_he",
       "centre_rc": null,
-      "regenerate_s": 24,
+      "regenerate_s": 21,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 5.15,
-          "peak_rss_kb": 524624
+          "wall_s": 5.69,
+          "peak_rss_kb": 524620
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 9.16,
-          "peak_rss_kb": 452516
+          "wall_s": 9.91,
+          "peak_rss_kb": 452288
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 6.51,
-          "peak_rss_kb": 750560
+          "wall_s": 7.47,
+          "peak_rss_kb": 750816
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.95,
-          "peak_rss_kb": 545548
+          "wall_s": 0.84,
+          "peak_rss_kb": 562404
         }
       ],
       "polygons": {
@@ -1120,38 +1120,38 @@
           "um_per_px": 1.7684656302212807
         }
       ],
-      "cli_seconds": 0.91,
-      "store_bytes": 42607167
+      "cli_seconds": 0.80,
+      "store_bytes": 42607168
     },
     {
       "case": "375mg_m2",
       "slide": "mouse_apap_375mg_m2_he",
       "centre_rc": null,
-      "regenerate_s": 24,
+      "regenerate_s": 25,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 5.73,
-          "peak_rss_kb": 516280
+          "wall_s": 6.09,
+          "peak_rss_kb": 516104
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 8.78,
-          "peak_rss_kb": 512804
+          "wall_s": 8.54,
+          "peak_rss_kb": 512972
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 7.28,
-          "peak_rss_kb": 812628
+          "wall_s": 8.02,
+          "peak_rss_kb": 812376
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.93,
-          "peak_rss_kb": 582024
+          "wall_s": 1.06,
+          "peak_rss_kb": 575336
         }
       ],
       "polygons": {
@@ -1181,38 +1181,38 @@
           "um_per_px": 1.7682369687711434
         }
       ],
-      "cli_seconds": 0.90,
-      "store_bytes": 60574259
+      "cli_seconds": 0.99,
+      "store_bytes": 60574260
     },
     {
       "case": "375mg_m3",
       "slide": "mouse_apap_375mg_m3_he",
       "centre_rc": null,
-      "regenerate_s": 20,
+      "regenerate_s": 21,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 5.71,
-          "peak_rss_kb": 526452
+          "wall_s": 5.61,
+          "peak_rss_kb": 525904
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 10.5,
-          "peak_rss_kb": 473340
+          "wall_s": 10.27,
+          "peak_rss_kb": 473496
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 7.04,
-          "peak_rss_kb": 804984
+          "wall_s": 6.9,
+          "peak_rss_kb": 805040
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.86,
-          "peak_rss_kb": 561696
+          "wall_s": 0.82,
+          "peak_rss_kb": 567820
         }
       ],
       "polygons": {
@@ -1242,38 +1242,38 @@
           "um_per_px": 1.7682254069640504
         }
       ],
-      "cli_seconds": 0.83,
-      "store_bytes": 51187843
+      "cli_seconds": 0.78,
+      "store_bytes": 51187844
     },
     {
       "case": "500mg_m1",
       "slide": "mouse_apap_500mg_m1_he",
       "centre_rc": null,
-      "regenerate_s": 24,
+      "regenerate_s": 20,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 5.91,
-          "peak_rss_kb": 523324
+          "wall_s": 4.95,
+          "peak_rss_kb": 523124
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 12.79,
-          "peak_rss_kb": 461088
+          "wall_s": 10.21,
+          "peak_rss_kb": 461256
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 6.87,
-          "peak_rss_kb": 771488
+          "wall_s": 7.5,
+          "peak_rss_kb": 771748
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.66,
-          "peak_rss_kb": 586116
+          "wall_s": 0.59,
+          "peak_rss_kb": 578780
         }
       ],
       "polygons": {
@@ -1303,38 +1303,38 @@
           "um_per_px": 1.7684605585068045
         }
       ],
-      "cli_seconds": 0.62,
-      "store_bytes": 58980730
+      "cli_seconds": 0.57,
+      "store_bytes": 58980731
     },
     {
       "case": "500mg_m2",
       "slide": "mouse_apap_500mg_m2_he",
       "centre_rc": null,
-      "regenerate_s": 22,
+      "regenerate_s": 19,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 5.48,
-          "peak_rss_kb": 492804
+          "wall_s": 4.78,
+          "peak_rss_kb": 492608
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 10.24,
-          "peak_rss_kb": 461360
+          "wall_s": 9.45,
+          "peak_rss_kb": 461412
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 7.08,
-          "peak_rss_kb": 768072
+          "wall_s": 6.93,
+          "peak_rss_kb": 768216
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.67,
-          "peak_rss_kb": 542480
+          "wall_s": 0.9,
+          "peak_rss_kb": 550484
         }
       ],
       "polygons": {
@@ -1364,38 +1364,38 @@
           "um_per_px": 1.7681760519201783
         }
       ],
-      "cli_seconds": 0.62,
-      "store_bytes": 39288043
+      "cli_seconds": 0.84,
+      "store_bytes": 39288044
     },
     {
       "case": "500mg_m3",
       "slide": "mouse_apap_500mg_m3_he",
       "centre_rc": null,
-      "regenerate_s": 25,
+      "regenerate_s": 22,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 6.81,
-          "peak_rss_kb": 611372
+          "wall_s": 6.19,
+          "peak_rss_kb": 611036
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 12.96,
-          "peak_rss_kb": 559532
+          "wall_s": 11.38,
+          "peak_rss_kb": 559500
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 8.59,
-          "peak_rss_kb": 937728
+          "wall_s": 8.74,
+          "peak_rss_kb": 937616
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.89,
-          "peak_rss_kb": 669404
+          "wall_s": 0.87,
+          "peak_rss_kb": 654264
         }
       ],
       "polygons": {
@@ -1426,37 +1426,37 @@
         }
       ],
       "cli_seconds": 0.84,
-      "store_bytes": 64680653
+      "store_bytes": 64680654
     },
     {
       "case": "500mg_m4",
       "slide": "mouse_apap_500mg_m4_he",
       "centre_rc": null,
-      "regenerate_s": 24,
+      "regenerate_s": 22,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 6.7,
-          "peak_rss_kb": 566940
+          "wall_s": 5.86,
+          "peak_rss_kb": 567160
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 12.25,
-          "peak_rss_kb": 523360
+          "wall_s": 10.64,
+          "peak_rss_kb": 522572
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 8.17,
-          "peak_rss_kb": 855272
+          "wall_s": 5.44,
+          "peak_rss_kb": 855380
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 1.05,
-          "peak_rss_kb": 632384
+          "wall_s": 0.73,
+          "peak_rss_kb": 617924
         }
       ],
       "polygons": {
@@ -1486,8 +1486,8 @@
           "um_per_px": 1.7684577133269064
         }
       ],
-      "cli_seconds": 1.00,
-      "store_bytes": 52858303
+      "cli_seconds": 0.69,
+      "store_bytes": 52858304
     }
   ]
 }

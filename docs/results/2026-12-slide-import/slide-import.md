@@ -4,17 +4,18 @@
 each of the 20 H&E slides and one 500 um field, each a slideviz export of the tagged polygons
 (`polygons/1`) and the zonation, CYP2E1 and necrosis maps, read into a `geometry/1` store. All
 21 imports succeed; a whole section, up to 100,086 points and three rasters of up to 26 million
-pixels, takes at most 1.05 s and 735 MB. The command and the formats are in [usage](../../usage.md#importing-geometry) and [contracts](../../contracts.md#geometry1).
+pixels, takes at most 1.08 s and 732 MB. The command and the formats are in [usage](../../usage.md#importing-geometry) and [contracts](../../contracts.md#geometry1).
 
 ## Setup
 
 - Machine: the workstation, a 12th Gen Intel Core i7-12700 (20 threads), 62 GB of memory, the
   slides on a network share and the outputs on a local SSD.
-- voxstrata: commit `18aa69a0` (branch `feat/importer-slides`), `cargo build --release -p
-  voxstrata`, built with the script and the tests of this page's commit not yet committed, so the
-  stores record `dirty: true`; the importer is that of the commit.
+- voxstrata: commit `c4ddbff5` (branch `feat/importer-slides`), a clean tree, `cargo build
+  --release -p voxstrata`; the stores record that commit and `dirty: false`.
 - slideviz: commit `099634d`, its uv environment (`scripts/`) and its pixi environment
-  (`mesh/`) as they are (`uv run --frozen --no-sync`, `pixi run --frozen`).
+  (`mesh/`) as they are (`uv run --frozen --no-sync`, `pixi run --as-is`: nothing installed or
+  synced), without bytecode (`PYTHONDONTWRITEBYTECODE=1`), so that nothing is written into the
+  checkout.
 - Slides: `SLIDEVIZ_DATA=/data/koeniglab/image.analysis/mouse_apap_dose_series/slideviz` (read
   only): per animal `<slide>_he.crop` and `<slide>_cyp2e1.crop` (the liver-only crops of the
   `.czi` originals) with their sidecars, and `predictions/` (the lumen masks, the necrosis call
@@ -76,7 +77,7 @@ file of every one of the 20 slides; the readouts and the necrosis call maps are 
 
 On `281mg_m1` the new lumen mask agrees with the old one on 99.6 % of the old grid's pixels; it
 holds 135,663 lumen pixels against 187,461 (the crop is liver only now). Making the two maps anew
-took 14 to 35 s per slide (about 4 s the lumen mask, the rest `zonation_layers.py`); for
+took 17 to 34 s per slide (about 4 s the lumen mask, the rest `zonation_layers.py`); for
 `281mg_m1` they were made once, for the field, so its section shows 0 s.
 
 ## The field
@@ -107,36 +108,36 @@ The import of the field:
 
 | Case | Areas | Rings | Points | Edge chains | Raster (px) | Wall | Peak memory | Store |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `field_281mg_m1` | 9 | 11 | 850 | 15 | 288 x 288 | 0.03 s | 35 MB | 424 kB |
+| `field_281mg_m1` | 9 | 11 | 850 | 15 | 288 x 288 | 0.05 s | 36 MB | 424 kB |
 
 ## The whole sections
 
 | Case | Areas | Rings | Points | Edge chains | Raster (px) | Wall | Peak memory | Store |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `000mg_m1` | 12 | 168 | 7,425 | 362 | 3,591 x 4,663 | 0.81 s | 511 MB | 48.6 MB |
-| `000mg_m2` | 32 | 236 | 10,751 | 364 | 2,843 x 4,859 | 0.64 s | 459 MB | 41.9 MB |
-| `000mg_m3` | 12 | 200 | 5,594 | 542 | 2,698 x 4,518 | 0.64 s | 428 MB | 38.0 MB |
-| `089mg_m1` | 9 | 235 | 7,676 | 1,009 | 4,382 x 5,871 | 0.80 s | 735 MB | 73.2 MB |
-| `089mg_m2` | 1 | 176 | 4,991 | 397 | 2,934 x 5,479 | 0.86 s | 533 MB | 48.3 MB |
-| `089mg_m3` | 2 | 112 | 4,572 | 268 | 3,674 x 4,850 | 0.80 s | 573 MB | 63.3 MB |
-| `158mg_m1` | 64 | 253 | 11,516 | 467 | 3,451 x 4,775 | 0.78 s | 529 MB | 56.7 MB |
-| `158mg_m2` | 230 | 614 | 51,911 | 658 | 3,330 x 4,922 | 0.76 s | 554 MB | 55.5 MB |
-| `158mg_m4` | 4 | 254 | 8,628 | 639 | 4,727 x 4,555 | 0.96 s | 662 MB | 73.0 MB |
-| `281mg_m1` | 286 | 594 | 91,356 | 602 | 3,063 x 4,903 | 0.56 s | 549 MB | 54.5 MB |
-| `281mg_m2` | 230 | 527 | 80,173 | 844 | 3,245 x 4,262 | 0.52 s | 477 MB | 47.2 MB |
-| `281mg_m3` | 229 | 557 | 66,465 | 949 | 4,454 x 2,754 | 0.48 s | 432 MB | 37.5 MB |
-| `281mg_m4` | 257 | 650 | 85,291 | 1,146 | 2,794 x 5,251 | 0.99 s | 534 MB | 52.4 MB |
-| `375mg_m1` | 288 | 783 | 85,058 | 1,466 | 2,758 x 5,402 | 0.95 s | 533 MB | 42.6 MB |
-| `375mg_m2` | 498 | 1,014 | 73,600 | 710 | 5,167 x 3,171 | 0.93 s | 568 MB | 60.6 MB |
-| `375mg_m3` | 326 | 644 | 89,709 | 623 | 3,407 x 4,663 | 0.86 s | 549 MB | 51.2 MB |
-| `500mg_m1` | 410 | 767 | 92,398 | 929 | 3,006 x 5,134 | 0.66 s | 572 MB | 59.0 MB |
-| `500mg_m2` | 435 | 1,054 | 78,238 | 1,518 | 4,595 x 3,347 | 0.67 s | 530 MB | 39.3 MB |
-| `500mg_m3` | 306 | 718 | 100,086 | 1,066 | 3,622 x 5,359 | 0.89 s | 654 MB | 64.7 MB |
-| `500mg_m4` | 400 | 959 | 98,061 | 1,392 | 3,530 x 4,946 | 1.05 s | 618 MB | 52.9 MB |
+| `000mg_m1` | 12 | 168 | 7,425 | 362 | 3,591 x 4,663 | 0.87 s | 515 MB | 48.6 MB |
+| `000mg_m2` | 32 | 236 | 10,751 | 364 | 2,843 x 4,859 | 0.61 s | 465 MB | 41.9 MB |
+| `000mg_m3` | 12 | 200 | 5,594 | 542 | 2,698 x 4,518 | 0.58 s | 417 MB | 38.0 MB |
+| `089mg_m1` | 9 | 235 | 7,676 | 1,009 | 4,382 x 5,871 | 0.78 s | 732 MB | 73.2 MB |
+| `089mg_m2` | 1 | 176 | 4,991 | 397 | 2,934 x 5,479 | 0.54 s | 506 MB | 48.3 MB |
+| `089mg_m3` | 2 | 112 | 4,572 | 268 | 3,674 x 4,850 | 0.77 s | 564 MB | 63.3 MB |
+| `158mg_m1` | 64 | 253 | 11,516 | 467 | 3,451 x 4,775 | 0.53 s | 523 MB | 56.7 MB |
+| `158mg_m2` | 230 | 614 | 51,911 | 658 | 3,330 x 4,922 | 0.93 s | 558 MB | 55.5 MB |
+| `158mg_m4` | 4 | 254 | 8,628 | 639 | 4,727 x 4,555 | 1.08 s | 678 MB | 73.0 MB |
+| `281mg_m1` | 286 | 594 | 91,356 | 602 | 3,063 x 4,903 | 0.57 s | 561 MB | 54.5 MB |
+| `281mg_m2` | 230 | 527 | 80,173 | 844 | 3,245 x 4,262 | 0.89 s | 487 MB | 47.2 MB |
+| `281mg_m3` | 229 | 557 | 66,465 | 949 | 4,454 x 2,754 | 0.72 s | 431 MB | 37.5 MB |
+| `281mg_m4` | 257 | 650 | 85,291 | 1,146 | 2,794 x 5,251 | 0.87 s | 536 MB | 52.4 MB |
+| `375mg_m1` | 288 | 783 | 85,058 | 1,466 | 2,758 x 5,402 | 0.84 s | 549 MB | 42.6 MB |
+| `375mg_m2` | 498 | 1,014 | 73,600 | 710 | 5,167 x 3,171 | 1.06 s | 562 MB | 60.6 MB |
+| `375mg_m3` | 326 | 644 | 89,709 | 623 | 3,407 x 4,663 | 0.82 s | 555 MB | 51.2 MB |
+| `500mg_m1` | 410 | 767 | 92,398 | 929 | 3,006 x 5,134 | 0.59 s | 565 MB | 59.0 MB |
+| `500mg_m2` | 435 | 1,054 | 78,238 | 1,518 | 4,595 x 3,347 | 0.90 s | 538 MB | 39.3 MB |
+| `500mg_m3` | 306 | 718 | 100,086 | 1,066 | 3,622 x 5,359 | 0.87 s | 639 MB | 64.7 MB |
+| `500mg_m4` | 400 | 959 | 98,061 | 1,392 | 3,530 x 4,946 | 0.73 s | 603 MB | 52.9 MB |
 
 Areas, rings, points and edge chains are those of the polygon set (`polygons <id>:` of the
 command's output); the raster size is that of each of the three maps (the scene crops them to the
-polygons' extent). The import of a section takes 0.48 to 1.05 s and 432 to 735 MB; its store
+polygons' extent). The import of a section takes 0.53 to 1.08 s and 417 to 732 MB; its store
 holds 37 to 73 MB, nearly all of it the three rasters (float64, compressed: 62.3 of the 64.7 MB
 of `500mg_m3`, the polygons 2.1 MB). The sections with much necrosis, `158mg_m2` and every
 section from 281 mg/kg on, have 229 to 498 areas and 51,911 to 100,086 points: the necrotic
@@ -147,27 +148,27 @@ The slideviz steps before each import, wall time and the peak memory of the thre
 
 | Case | Regenerate | mesh_inputs.py | polygons.py | write_scene.py | Peak memory (slideviz) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `field_281mg_m1` | 21 s | 4.7 s | 0.6 s | 2.0 s | 499 MB |
-| `000mg_m1` | 23 s | 6.1 s | 2.5 s | 8.3 s | 801 MB |
-| `000mg_m2` | 20 s | 5.4 s | 4.5 s | 5.7 s | 681 MB |
-| `000mg_m3` | 17 s | 5.0 s | 2.8 s | 5.3 s | 615 MB |
-| `089mg_m1` | 35 s | 8.2 s | 4.8 s | 10.9 s | 1166 MB |
-| `089mg_m2` | 22 s | 5.4 s | 1.7 s | 7.5 s | 793 MB |
-| `089mg_m3` | 24 s | 5.6 s | 2.6 s | 7.0 s | 858 MB |
-| `158mg_m1` | 20 s | 5.5 s | 3.2 s | 7.2 s | 815 MB |
-| `158mg_m2` | 20 s | 5.7 s | 6.1 s | 6.4 s | 789 MB |
-| `158mg_m4` | 27 s | 7.2 s | 3.4 s | 8.7 s | 990 MB |
-| `281mg_m1` | 0 s | 4.7 s | 9.3 s | 7.2 s | 734 MB |
-| `281mg_m2` | 18 s | 4.9 s | 9.2 s | 4.5 s | 688 MB |
-| `281mg_m3` | 14 s | 4.0 s | 5.6 s | 4.7 s | 633 MB |
-| `281mg_m4` | 20 s | 5.7 s | 11.0 s | 6.8 s | 720 MB |
-| `375mg_m1` | 24 s | 5.2 s | 9.2 s | 6.5 s | 733 MB |
-| `375mg_m2` | 24 s | 5.7 s | 8.8 s | 7.3 s | 794 MB |
-| `375mg_m3` | 20 s | 5.7 s | 10.5 s | 7.0 s | 786 MB |
-| `500mg_m1` | 24 s | 5.9 s | 12.8 s | 6.9 s | 753 MB |
-| `500mg_m2` | 22 s | 5.5 s | 10.2 s | 7.1 s | 750 MB |
-| `500mg_m3` | 25 s | 6.8 s | 13.0 s | 8.6 s | 916 MB |
-| `500mg_m4` | 24 s | 6.7 s | 12.2 s | 8.2 s | 835 MB |
+| `field_281mg_m1` | 25 s | 4.9 s | 0.6 s | 2.1 s | 499 MB |
+| `000mg_m1` | 27 s | 6.2 s | 3.8 s | 8.4 s | 801 MB |
+| `000mg_m2` | 19 s | 4.1 s | 4.0 s | 6.3 s | 681 MB |
+| `000mg_m3` | 17 s | 4.5 s | 2.6 s | 6.0 s | 614 MB |
+| `089mg_m1` | 34 s | 8.5 s | 4.3 s | 10.5 s | 1161 MB |
+| `089mg_m2` | 22 s | 5.6 s | 2.5 s | 5.8 s | 792 MB |
+| `089mg_m3` | 24 s | 6.1 s | 2.6 s | 7.7 s | 857 MB |
+| `158mg_m1` | 22 s | 5.8 s | 3.5 s | 6.6 s | 814 MB |
+| `158mg_m2` | 24 s | 6.8 s | 7.1 s | 7.2 s | 789 MB |
+| `158mg_m4` | 34 s | 6.6 s | 4.4 s | 10.4 s | 991 MB |
+| `281mg_m1` | 0 s | 5.1 s | 11.3 s | 7.7 s | 734 MB |
+| `281mg_m2` | 20 s | 4.7 s | 10.8 s | 7.1 s | 688 MB |
+| `281mg_m3` | 18 s | 4.8 s | 7.0 s | 6.5 s | 634 MB |
+| `281mg_m4` | 20 s | 5.2 s | 11.9 s | 6.8 s | 720 MB |
+| `375mg_m1` | 21 s | 5.7 s | 9.9 s | 7.5 s | 733 MB |
+| `375mg_m2` | 25 s | 6.1 s | 8.5 s | 8.0 s | 793 MB |
+| `375mg_m3` | 21 s | 5.6 s | 10.3 s | 6.9 s | 786 MB |
+| `500mg_m1` | 20 s | 5.0 s | 10.2 s | 7.5 s | 754 MB |
+| `500mg_m2` | 19 s | 4.8 s | 9.4 s | 6.9 s | 750 MB |
+| `500mg_m3` | 22 s | 6.2 s | 11.4 s | 8.7 s | 916 MB |
+| `500mg_m4` | 22 s | 5.9 s | 10.6 s | 5.4 s | 835 MB |
 
 Nothing failed: every slideviz step and every import of the 21 cases ran through, and no step
 came near the 64 GB of the machine (peak 1.2 GB in slideviz, 0.7 GB in the import).
@@ -175,15 +176,15 @@ came near the 64 GB of the machine (peak 1.2 GB in slideviz, 0.7 GB in the impor
 ## The equivalence on the fresh export
 
 The tests of the polygons and the raster importer compare the import bit for bit with
-`contracts::Polygons::load` and `maps::Map::read` on the example field. With
-`VOXSTRATA_SLIDE_EXPORT` naming the scene folder of an export, two more tests do the same on it
-(`fresh_export_equals_polygons_load`, `fresh_export_equals_map_read`; without the variable they
-return at once, so CI does not need the slides). On the fresh field and on the sections of
-`281mg_m1` and `500mg_m2`, both pass:
+`contracts::Polygons::load` and `maps::Map::read` on the example field. Two ignored tests do the
+same on the export in the scene folder which `VOXSTRATA_SLIDE_EXPORT` names
+(`fresh_export_equals_polygons_load`, `fresh_export_equals_map_read`; CI does not run them, as it
+has no slides). On the fresh field and on the sections of `281mg_m1` and `500mg_m2`, both pass:
 
 ```bash
 VOXSTRATA_SLIDE_EXPORT=$OUT/cases/field_281mg_m1/scene \
-  cargo test -p geometry --all-features --test import_polygons --test import_raster fresh_export
+  cargo test -p geometry --all-features --test import_polygons --test import_raster fresh_export \
+  -- --ignored
 ```
 
 ## Reproduce
