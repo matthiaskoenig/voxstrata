@@ -520,9 +520,13 @@ end-to-end tests of the live pages on this browser build, and its end-to-end tes
 `voxstrata` of `contract` (no build of its own; a server which does not answer within 60 s fails
 the step), on a copy of the golden stores, with a token and `--cors` for the viewer's dev server
 (`VOXSTRATA_VIEWER_SERVE_URL` and `VOXSTRATA_VIEWER_SERVE_TOKEN`; the tests which need the controls
-of the viewer's replay server skip). The job is `continue-on-error` and no required check names
-it: a failure is a warning that the next release breaks the viewer's `main`, which the viewer then
-follows. The Cargo caches
+of the viewer's replay server skip). Last, whatever the outcome of those, it downloads the vessel
+tree example the viewer pins (the entry `vessels-ged` of its `showcase.lock.json`), checks its
+sha256 and runs `scripts/examples/check_vessels_store.py` on it, which refuses a store of another
+sbmlsim-core than the one of `Cargo.lock`: a bump of sbmlsim-core then asks for a new store of
+`scripts/examples/vessels_ged.sh` and a new pin. The job is `continue-on-error` and no required
+check names it: a failure is a warning that the next release breaks the viewer's `main`, or that
+its vessel tree example needs a new store, which the viewer then follows. The Cargo caches
 (rust-cache of the jobs, and the whole `target` of the job `wasm` under the exact key of its
 dependencies, locks, toolchain, Cargo configuration, `build.sh` and `wasm.yml`) are saved by runs
 on `main` only, when their key is new; pull requests restore `main`'s entries and save none of their

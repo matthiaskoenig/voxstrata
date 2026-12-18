@@ -143,10 +143,11 @@ jobs:
     # the job contract in place of the released ones it pins (npm install --no-save), its unit
     # tests, its live pages on the browser build of this change, and its end-to-end tests of a
     # server (e2e/serve.spec.ts) against the voxstrata serve of this change on the golden stores,
-    # the release voxstrata the job contract built (its artifact voxstrata). A warning, not a
-    # gate: continue-on-error, and no required check names it. A failure says that the viewer's
-    # main breaks on the next release of the packages or of serve, which the viewer's repository
-    # then follows (docs/development.md, CI).
+    # the release voxstrata the job contract built (its artifact voxstrata). Last, the vessel tree
+    # example the viewer pins, against the sbmlsim-core of this change. A warning, not a gate:
+    # continue-on-error, and no required check names it. A failure says that the viewer's main
+    # breaks on the next release of the packages or of serve, or that its vessel tree example needs
+    # a new store, which the viewer's repository then follows (docs/development.md, CI).
     name: canary (viewer)
     needs: contract
     runs-on: ubuntu-24.04
@@ -272,6 +273,25 @@ jobs:
           [[ -n "$up" ]] || { echo "::error::voxstrata serve did not answer"; exit 1; }
           VOXSTRATA_VIEWER_SERVE_URL="http://$SERVE_ADDR" VOXSTRATA_VIEWER_SERVE_TOKEN="$token" \
             npx playwright test e2e/serve.spec.ts --project e2e
+      - name: The vessel tree example the viewer pins
+        # The store of the viewer's page showcase/vessels, which scripts/examples/vessels_ged.sh
+        # makes once and the viewer pins in its showcase.lock.json (the entry vessels-ged): its
+        # tar downloaded and checked against the sha256 pinned there, then its root and run record
+        # checked by scripts/examples/check_vessels_store.py, which refuses a store of another
+        # sbmlsim-core than the one of this change's Cargo.lock. A failure here asks for a new
+        # store and a new pin in the viewer. After the steps above whatever their outcome.
+        if: ${{ !cancelled() }}
+        run: |
+          lock=voxstrata-viewer/showcase.lock.json
+          entry='.stores[] | select(.name == "vessels-ged")'
+          url="$(jq -er "$entry | .url" "$lock")"
+          sum="$(jq -er "$entry | .sha256" "$lock")"
+          dir="$RUNNER_TEMP/vessels"
+          mkdir -p "$dir"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$dir/store.tar" "$url"
+          echo "$sum  $dir/store.tar" | sha256sum --check --strict
+          tar -xf "$dir/store.tar" -C "$dir" result.zarr/zarr.json result.zarr/run/zarr.json
+          python3 scripts/examples/check_vessels_store.py "$dir/result.zarr"
 
   caches:
     # On main, after the jobs which save caches: of the repository's caches on main, only the
