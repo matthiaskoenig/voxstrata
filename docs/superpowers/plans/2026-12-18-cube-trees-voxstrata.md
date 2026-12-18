@@ -237,3 +237,49 @@ The viewer's part is `docs/superpowers/plans/2026-12-18-cube-trees-viewer.md`.
   log under `/datam2/tmp`, its last line and the test summary in the report.
 - [ ] **Step 2**: the stores of Task 2 stay in `/datam2/builds/voxstrata-cube-trees/cube-trees`
   for the viewer's plan; the tars are not published by the plan (the user cuts the release).
+
+### Task 4: A geometry store lists what it holds (added during execution)
+
+Found by the viewer's Task 1: a `geometry/1` store read over HTTP cannot be listed (the groups
+`graphs`, `points`, `edges` and `nodes` carry no attributes, and the root names no graph, point
+set or data array), so a browser cannot find the trees, the terminals or the data names. The
+store gains Zarr v3 inline consolidated metadata in its root `zarr.json`, as zarr-python writes
+it and as zarrita reads it (`withMaybeConsolidatedMetadata`): every node below the root with its
+metadata, in one read.
+
+**Files:**
+- Modify: `crates/geometry/src/store.rs` (write the consolidated metadata last, after every node;
+  `read` accepts it and checks that it agrees with the nodes it reads)
+- Modify: `docs/contracts.md` (`geometry/1`: the root holds `consolidated_metadata`, what it
+  lists, that a reader may take the listing from it), `crates/contracts` schema only if the root
+  attributes' schema covers it (it is a sibling of `attributes`, not inside it)
+- Test: `crates/geometry/tests/` (store round trip and determinism tests), the golden
+  `geometry-cube-quad` through `scripts/contract/golden.sh` and the ignored golden tests
+
+**Interfaces:**
+- Produces: the root `zarr.json` of a `geometry/1` store holds `consolidated_metadata` =
+  `{"kind": "inline", "must_understand": false, "metadata": {<path relative to the root>: <the
+  zarr.json of that node>, ...}}` for every group and array below the root, keys sorted, written
+  by zarrs' `Group::set_consolidated_metadata` (or `Node::consolidate_metadata`) where it gives
+  that form; the bytes stay deterministic (the same inputs and build give the same bytes).
+- Consumes: nothing new.
+
+- [ ] **Step 1: Failing tests**: `the_root_lists_every_node_of_the_store` (a store written from a
+  geometry with two graphs, a point set, a polygon set and a raster: the root's
+  `consolidated_metadata.metadata` keys are exactly the paths of every group and array below the
+  root, each value equal to that node's own `zarr.json`); the existing determinism test (two writes,
+  the same bytes) still passes; `a_store_whose_listing_disagrees_is_refused` (a node's
+  `zarr.json` changed after the write: `read` refuses naming the node).
+- [ ] **Step 2: Run to see them fail**: `cargo nextest run -p geometry`.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `cargo nextest run -p geometry -p contracts -p voxstrata -p serve`, the
+  golden stores (`scripts/contract/golden.sh` into a temporary directory, then the ignored golden
+  tests with `VOXSTRATA_GOLDEN_DIR`), `scripts/check.sh --fast`.
+- [ ] **Step 5: Commit**: `feat(geometry): a geometry store lists its nodes in its root`
+- [ ] **Step 6: The cube stores again**: `scripts/examples/cube_trees.sh` at the new clean commit
+  into `/datam2/builds/voxstrata-cube-trees/cube-trees-<short sha>`; then remove the previous
+  `/datam2/builds/voxstrata-cube-trees/cube-trees` and rename the new directory to it. The report
+  carries the new printed release command and lock entries.
+- [ ] **Step 7: The contract package for the viewer**: `scripts/contract/build.sh
+  target/release/voxstrata /datam2/builds/voxstrata-cube-trees/contract` (without the browser
+  build it skips `@voxstrata/wasm`), and the path of `voxstrata-contract-*.tgz` in the report.
