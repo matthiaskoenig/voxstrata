@@ -141,7 +141,9 @@ function nodeKey(path: string): string {
  * the last call as a `chunks` message, every buffer moved. The files `keep` names (the metadata
  * and the arrays a writer reads again to write the next output time) stay here and go as copies;
  * the others (the chunks of the output times) leave the outbox, their own buffers moved where a
- * file is the whole of its buffer, so that a chunk crosses to the page without a copy.
+ * file is the whole of its buffer and no file which stays here holds it, so that a chunk crosses
+ * to the page without a copy. Only puts go to the page: a file deleted here (`delete`) is not
+ * deleted in the page's store, which the writers never need (a store of a run only grows).
  */
 export class Outbox extends MemoryStore {
   readonly #keep: (key: string) => boolean
@@ -165,6 +167,11 @@ export class Outbox extends MemoryStore {
   take(): { message: ChunksMessage; transfer: ArrayBuffer[] } {
     const files: [string, ArrayBuffer][] = []
     const moved = new Set<ArrayBuffer>()
+    // the buffers of the files which stay here: moved, they would be detached under them
+    const held = new Set<ArrayBufferLike>()
+    for (const [key, bytes] of this) {
+      if (!this.#pending.has(key) || this.#keep(key)) held.add(bytes.buffer)
+    }
     for (const key of this.#pending) {
       const bytes = this.read(key)
       if (!bytes) continue
@@ -175,7 +182,8 @@ export class Outbox extends MemoryStore {
         whole !== undefined &&
         bytes.byteOffset === 0 &&
         bytes.byteLength === whole.byteLength &&
-        !moved.has(whole)
+        !moved.has(whole) &&
+        !held.has(whole)
       const buffer = own ? whole : bytes.slice().buffer
       moved.add(buffer)
       files.push([key, buffer])

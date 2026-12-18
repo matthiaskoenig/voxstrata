@@ -62,4 +62,22 @@ describe('the memory store', () => {
     expect(outbox.read('/zarr.json')).toEqual(Uint8Array.of(7))
     expect(outbox.take().message.files).toEqual([])
   })
+
+  test('a_buffer_a_kept_file_holds_is_never_moved', () => {
+    const outbox = new Outbox((key) => key.endsWith('/zarr.json'))
+    const bytes = Uint8Array.of(1, 2, 3)
+    // a chunk whose bytes are those of a file the outbox keeps (put before, or in this batch)
+    outbox.put('/a/zarr.json', bytes)
+    outbox.take()
+    outbox.put('/a/c/0', bytes)
+    outbox.put('/b/c/0', Uint8Array.of(4))
+    outbox.put('/b/zarr.json', outbox.read('/b/c/0') ?? new Uint8Array())
+    const { transfer } = outbox.take()
+    expect(transfer).not.toContain(bytes.buffer)
+    expect(transfer).not.toContain(outbox.read('/b/zarr.json')?.buffer)
+    // moved, the buffers would be detached: the kept files read as they were
+    structuredClone(transfer, { transfer })
+    expect(outbox.read('/a/zarr.json')).toEqual(Uint8Array.of(1, 2, 3))
+    expect(outbox.read('/b/zarr.json')).toEqual(Uint8Array.of(4))
+  })
 })
