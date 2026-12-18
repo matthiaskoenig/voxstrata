@@ -10,9 +10,9 @@
 //! ([`voxel_core::engine_record`]).
 //!
 //! Prints one block per source: its kind, the number of files it read, its graphs and point sets
-//! with their counts, its polygon sets and rasters, its parameters, the length unit and the
-//! column set it was read with, and the seconds it took; then the bounds of the geometry in um
-//! and the total time.
+//! with their counts, its polygon sets (areas, rings and their points, edge chains and their
+//! points) and rasters, its parameters, the length unit and the column set it was read with, and
+//! the seconds it took; then the bounds of the geometry in um and the total time.
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -112,9 +112,11 @@ fn block(geometry: &Geometry, source: &Source, took: Duration) -> String {
         let points: usize = (set.areas.iter().flat_map(|a| a.rings.iter()))
             .map(Vec::len)
             .sum();
+        let edge_points: usize = set.edges.iter().map(|c| c.points.len()).sum();
         let _ = writeln!(
             text,
-            "  polygons {name}: {} areas ({rings} rings, {points} points), {} edge chains",
+            "  polygons {name}: {} areas ({rings} rings, {points} points), {} edge chains \
+             ({edge_points} points)",
             set.areas.len(),
             set.edges.len()
         );

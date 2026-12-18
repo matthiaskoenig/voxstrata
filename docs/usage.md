@@ -672,7 +672,7 @@ target/debug/voxstrata import testdata/studies/slide_fields/281mg_m1/field.model
 source field: polygons
   files: 1
   length unit: um
-  polygons field: 9 areas (11 rings, 853 points), 17 edge chains
+  polygons field: 9 areas (11 rings, 853 points), 17 edge chains (542 points)
   time: 0.00 s
 source zonation: raster
   files: 5

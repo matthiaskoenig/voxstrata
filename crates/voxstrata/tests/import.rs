@@ -151,7 +151,9 @@ fn slide_field_cli() {
     let run = import(&field_model("281mg_m1"), &["--out", out.to_str().unwrap()]);
     assert_success(&run);
     assert!(
-        run.stdout.contains("polygons field: 9 areas (") && run.stdout.contains("edge chains"),
+        run.stdout.contains(
+            "  polygons field: 9 areas (11 rings, 853 points), 17 edge chains (542 points)\n"
+        ),
         "{}",
         run.stdout
     );

@@ -108,7 +108,7 @@ commit and whether the build's tree was dirty, and for every source the files it
 SHA-256. The store appears complete or not at all: it is written beside the target and renamed
 to it.
 
-vessels, polygons and raster sources are imported; a source of another kind is refused by name.
+Vessels, polygons and raster sources are imported; a source of another kind is refused by name.
 The files of a vessel set are checked against its build_info.toml before they are read.
 
 Prints one block per source (its kind, the number of files, its graphs, point sets, polygon sets
