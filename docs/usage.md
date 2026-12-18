@@ -53,11 +53,11 @@ voxel engine, mapped to voxels of `UM` um ([Lobules on the voxel engine](#lobule
    files and into `result.zarr`; at the end, process 0 writes `summary.json`. A run on a 3D mesh
    writes the fields (and the cells) at each output time as VTU files of tetrahedra and into
    `result.zarr` of dimension 3 (the tetrahedra and the tagged faces of the walls, which the
-   viewer shows on a slice: [3D results](viewer.md#3d-results)) and, with perfusion,
+   viewer shows on a slice: [3D
+   results](https://matthiaskoenig.github.io/voxstrata-viewer/#3d-results)) and, with perfusion,
    `pressure.vtu` and `velocity.vtu` (vectors of three components); without perfusion the same
-   without those two. Its `summary.json` has the units of a volume (mM*um^3 for amounts, um^3/s
-   for flows, see [summary.json](contracts.md#summaryjson)). `result.raster` is refused with a 3D
-   scene.
+   without those two. Its `summary.json` has the units of a volume (mM*um^3 for amounts, um^3/s for
+   flows, see [summary.json](contracts.md#summaryjson)). `result.raster` is refused with a 3D scene.
 
 ## Outputs
 
@@ -878,21 +878,21 @@ in the repository; the script regenerates them from a mesh or run directory.
 
 ## In the browser
 
-The [HCC demo](hcc-demo.md) runs exclusive cellular states with SBML hazards,
-neighbor-dependent division, death, clearance and conservative fluid/drug
-transport. The continuous model remains available as a reference. Both run
-small avascular voxel grids through
-`createVoxelSimulation`, including ellipsoidal tumor initialization and pressure-driven
-delivery. Its scope is one passive extracellular field, uniform coefficients and
-independent SBML cells on a homogeneous Darcy channel. It shares the native CPU
-transport kernel. The finite-element API described below remains `createSimulation`.
+The [HCC demo](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/hcc-demo/) runs exclusive
+cellular states with SBML hazards, neighbor-dependent division, death, clearance and conservative
+fluid/drug transport. The continuous model remains available as a reference. Both run small
+avascular voxel grids through `createVoxelSimulation`, including ellipsoidal tumor initialization
+and pressure-driven delivery. Its scope is one passive extracellular field, uniform coefficients and
+independent SBML cells on a homogeneous Darcy channel. It shares the native CPU transport kernel.
+The finite-element API described below remains `createSimulation`.
 
 The browser build runs a study in a page, a worker or Node: `wasm/js/voxstrata.mjs`, the live API
 declared in `wasm/js/voxstrata.d.ts` ([Contracts](contracts.md#live-api)), over `voxstrata.wasm` and
 sbmlsim-core's `compiler.wasm` and `mathlib.wasm` (`scripts/wasm/build.sh`; its `compile.mjs` and
 `kernel.mjs` beside the glue in `sbmlsim-core/`). The scene's mesh is generated (`lobules`, in 2D or
 3D, the tetrahedra of a 3D lobule bit for bit those of the native build) or given as the `mesh.json`
-of `voxstrata mesh`; the cells run on the batched path. The [lobule demo](demo.md) is a page built on
+of `voxstrata mesh`; the cells run on the batched path. The [lobule
+demo](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/lobule-demo/) is a page built on
 it. A 3D run needs memory: the demo's slab of 32,035 tetrahedra takes 1.8 GiB with two fields and
 the cells, its slab of 63,974 about 3.6 GiB, of the 4 GiB a wasm32 memory can have.
 
@@ -948,7 +948,8 @@ const sim = await createSimulation({ ...inputs, pool }); // null: on this thread
 
 The results are bitwise those without a pool. A page served without the headers of isolation
 (COOP `same-origin`, COEP `require-corp`) can add them with a service worker of its own, as the
-demo does ([On all cores](demo.md#on-all-cores)).
+demo does ([On all
+cores](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/lobule-demo/#on-all-cores)).
 
 ## Threads
 

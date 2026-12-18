@@ -13,7 +13,6 @@ wasm/js/voxstrata.wasm
 wasm/js/artifacts.env
 wasm/js/live/
 wasm/js/*.tgz
-test-results/
 scripts/slurm/site.env
 crates/contracts/npm/dist/
 crates/contracts/npm/node_modules/

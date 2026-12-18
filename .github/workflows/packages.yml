@@ -5,9 +5,10 @@ name: packages
 # (scripts/wasm/build.sh), then the schemas against the contracts, the golden stores, their check
 # against the schemas, the third-party notice of @voxstrata/wasm (scripts/licenses/notices.sh,
 # with cargo-about), both packages packed and tested (the type test, the packed wasm in Node,
-# the tests of the packing scripts on these stores), uploaded as the artifact `packages`. Called
-# by the job contract of ci.yml (every pull request and every push to main) and by release.yml,
-# which puts the same tarballs on the release and on npm.
+# the tests of the packing scripts on these stores), uploaded as the artifact `packages`, and the
+# release voxstrata as the artifact `voxstrata` (a tar), which the job canary of ci.yml runs.
+# Called by the job contract of ci.yml (every pull request and every push to main) and by
+# release.yml, which puts the same tarballs on the release and on npm.
 on:
   workflow_call:
 
@@ -138,3 +139,13 @@ jobs:
           path: target/contract/packages/*.tgz
           if-no-files-found: error
           retention-days: 7
+      - name: Pack voxstrata
+        # The release voxstrata of this job for the job canary of ci.yml, which runs its
+        # voxstrata serve: in a tar, which keeps the executable bit an artifact drops.
+        run: tar -cf "$RUNNER_TEMP/voxstrata.tar" -C target/release voxstrata
+      - uses: actions/upload-artifact@v6
+        with:
+          name: voxstrata
+          path: ${{ runner.temp }}/voxstrata.tar
+          if-no-files-found: error
+          retention-days: 1

@@ -1,7 +1,7 @@
 [project]
 site_name = "voxstrata"
 site_url = "https://matthiaskoenig.github.io/voxstrata/"
-site_description = "Spatial simulations on meshes from whole-slide images: Darcy perfusion, transport of species and SBML cell models per element, in Rust on PETSc and libCEED"
+site_description = "Spatial simulations of tissue on meshes from whole-slide images and on vascular trees: Darcy perfusion, transport of species and SBML cell models per element or voxel, in Rust on PETSc and libCEED, on CPUs, GPUs and in WebAssembly"
 site_author = "Matthias König"
 
 copyright = 'Copyright &copy; 2026 <a href="https://livermetabolism.com">Matthias König</a>'
@@ -26,7 +26,8 @@ extra_javascript = [
   "https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js",
 ]
 
-# The tabs of the header: the overview, getting started, the interactive pages, the architecture,
+# The tabs of the header: the overview, getting started, the interactive pages (links to the
+# viewer's site; the old pages of this site redirect there, docs/redirects.md), the architecture,
 # the methods, the reference, the results and the project. The results, the records of the runs of
 # the milestones, keep to their own tab at the end.
 nav = [
@@ -39,9 +40,9 @@ nav = [
     { "On a Slurm cluster" = "slurm.md" },
   ] },
   { "Interactive" = [
-    { "Viewer" = "viewer.md" },
-    { "Lobule demo" = "demo.md" },
-    { "HCC in the browser" = "hcc-demo.md" },
+    { "Viewer" = "https://matthiaskoenig.github.io/voxstrata-viewer/" },
+    { "Lobule demo" = "https://matthiaskoenig.github.io/voxstrata-viewer/showcase/lobule-demo/" },
+    { "HCC in the browser" = "https://matthiaskoenig.github.io/voxstrata-viewer/showcase/hcc-demo/" },
   ] },
   { "Architecture" = "architecture.md" },
   { "Methods" = [
@@ -91,8 +92,6 @@ nav = [
       { "The meshes of 3D lobules" = "results/2026-11-lobule-3d-meshing.md" },
       { "The solvers in 3D" = "results/2026-12-lobule-3d-solvers.md" },
       { "The native 3D examples" = "results/2026-12-lobule-3d-examples.md" },
-      { "The 3D renderer benchmark" = "results/2026-12-viewer-3d-benchmark.md" },
-      { "The 3D viewer and the browser slab" = "results/2026-12-lobule-3d-viewer.md" },
     ] },
     { "Importer" = [
       { "The Cube_quad vessel sets imported" = "results/2026-12-importer/import-cube-quad.md" },

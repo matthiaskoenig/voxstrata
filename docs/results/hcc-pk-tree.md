@@ -186,18 +186,22 @@ without allocating the fine grid. The fine cellular CUDA pool requires
 memory. A full-domain 50 µm grid would contain 1.6 billion voxels and exceed
 the current single-device solver's capacity.
 
-Create the viewer stores and scientific reports from the completed native runs:
+Create the viewer stores and scientific reports from the completed native runs, and the page
+which shows them in a directory outside this repository, `../hcc-pk-tree-review`, with the viewer
+built in a checkout of its repository beside this one, `../voxstrata-viewer` (`npm ci && npm run
+build` there):
 
 ```bash
-uv run scripts/examples/hcc_roi_pk.py inputs reports
-uv run scripts/examples/hcc_roi_global.py native/global/result.zarr inputs/response.study.json reports/global
-uv run scripts/examples/hcc_roi_delivery.py native/global/result.zarr reports
-uv run scripts/examples/hcc_roi_report.py native/roi reports/roi --global-store native/global/result.zarr --delivery-csv reports/delivery.csv
-cp scripts/examples/hcc_roi_viewer.html index.html
-cp -R viewer/dist viewer
-mkdir -p assets/brand
-cp -R docs/assets/brand/voxstrata-viewer assets/brand/
-python scripts/serve_zarr.py . 18892
+page=../hcc-pk-tree-review
+uv run scripts/examples/hcc_roi_pk.py inputs "$page/reports"
+uv run scripts/examples/hcc_roi_global.py native/global/result.zarr inputs/response.study.json "$page/reports/global"
+uv run scripts/examples/hcc_roi_delivery.py native/global/result.zarr "$page/reports"
+uv run scripts/examples/hcc_roi_report.py native/roi "$page/reports/roi" --global-store native/global/result.zarr --delivery-csv "$page/reports/delivery.csv"
+cp scripts/examples/hcc_roi_viewer.html "$page/index.html"
+cp -R ../voxstrata-viewer/dist "$page/viewer"
+mkdir -p "$page/assets/brand"
+cp -R docs/assets/brand/voxstrata-viewer "$page/assets/brand/"
+python scripts/serve_zarr.py "$page" 18892
 ```
 
 Open the tumor region or the full liver box using the page navigation. The

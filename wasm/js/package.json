@@ -1,6 +1,6 @@
 {
   "name": "@voxstrata/wasm",
-  "version": "0.2.0-rc.3",
+  "version": "0.2.0",
   "description": "The live browser API of voxstrata: voxstrata.wasm with the batched kernel of sbmlsim-core, in browsers, workers and Node, and the inputs of the live runs",
   "license": "MIT AND Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND CC-BY-SA-4.0 AND CC0-1.0 AND LGPL-3.0-or-later AND Unicode-3.0 AND Zlib",
   "type": "module",

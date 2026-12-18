@@ -73,7 +73,7 @@ INPUTS=(
   "live/demo.study.json:$ROOT/testdata/studies/live/demo.study.json"
   "live/spt_liver_cell.xml:$ROOT/testdata/models/spt_liver_cell.xml"
   # The HCC study of the viewer's live mode, the files of its worker
-  # (viewer/src/live/hcc.worker.ts):
+  # (src/live/hcc.worker.ts of voxstrata-viewer):
   # the continuous model in live/hcc/ and the exclusive one in live/hcc/exclusive/, each with
   # its study, its scene, its SBML and its composition.
   "live/hcc/4nM.study.json:$ROOT/testdata/studies/hcc_browser/4nM.study.json"

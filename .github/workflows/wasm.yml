@@ -3,11 +3,12 @@ name: wasm
 # The browser build (scripts/wasm/build.sh): voxstrata.wasm against the wasi builds of PETSc,
 # libCEED and Mmg, the batched kernel of sbmlsim-core, and the wasmtime host whose tests compare
 # it with the native build (on the native dependencies of the Open MPI leg of the job check of
-# rust.yml, from the same cache, built here on a miss), the JavaScript glue of wasm/js in Node,
-# and the live pages in Chromium. Called by the job wasm of ci.yml, beside the builds of the
-# workspace (rust.yml). A workflow
-# of its own so that the key of its target directories hashes this file, not ci.yml: a change of
-# the other jobs of ci.yml keeps the cached build.
+# rust.yml, from the same cache, built here on a miss) and the JavaScript glue of wasm/js in Node.
+# The viewer's live pages, which run this build in Chromium, are tested in the viewer's repository
+# and by the job canary of ci.yml on the packages of the job contract. Called by the job wasm of
+# ci.yml, beside the builds of the workspace (rust.yml). A workflow of its own so that the key of
+# its target directories hashes this file, not ci.yml: a change of the other jobs of ci.yml keeps
+# the cached build.
 on:
   workflow_call:
 
@@ -21,19 +22,17 @@ env:
 
 jobs:
   wasm:
-    # Three runners, each with the whole build (restored from main's cache of the target
+    # Two runners, each with the whole build (restored from main's cache of the target
     # directories, so a few minutes), and the tests split between them, about 4 min each: the
     # host's tests of 3D lobules in the browser build (the slabs run one at a time, the edge
-    # specs' meshes alone some 5.5 min); the host's other tests with the JavaScript glue; and the
-    # live pages in Chromium. The three were two until the part glue ran 4 min longer than the
-    # longest chain of ci.yml and held up every run (the live pages are now a part of their own).
+    # specs' meshes alone some 5.5 min); and the host's other tests with the JavaScript glue.
     name: wasm (${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        part: [lobule3d, glue, live]
+        part: [lobule3d, glue]
     env:
       MPI_PACKAGES: openmpi-bin libopenmpi-dev
     steps:
@@ -112,9 +111,7 @@ jobs:
           )
           CARGO_TARGET_DIR=target/wasm/host cargo clippy --manifest-path wasm/host/Cargo.toml --all-targets --locked -- -D warnings
       - name: Build the host's tests
-        # All of them in the parts which run one, so that the saved target directories hold them;
-        # the part live runs none.
-        if: matrix.part != 'live'
+        # All of them in both parts, so that the saved target directories hold them.
         run: CARGO_TARGET_DIR=target/wasm/host cargo test --manifest-path wasm/host/Cargo.toml --locked --no-run
       - name: Save the target directories
         # After the last step which compiles (the build, Clippy and the host's tests all write
@@ -127,7 +124,6 @@ jobs:
       - name: Host tests
         # voxstrata.wasm in wasmtime against the native build: the 3D lobules in the part
         # lobule3d, the rest in the part glue.
-        if: matrix.part != 'live'
         env:
           HWLOC_COMPONENTS: -gl
           PART: ${{ matrix.part }}
@@ -156,47 +152,3 @@ jobs:
           npm ci --prefix wasm/js
           npm run typecheck --prefix wasm/js
           npm test --prefix wasm/js
-      - uses: ./.github/actions/apt-sources
-      - name: Install the viewer
-        # Its Playwright runs the live pages below; the browsers come from the cache
-        # (.github/actions/playwright).
-        if: matrix.part == 'live'
-        run: npm ci --prefix viewer
-      - uses: ./.github/actions/playwright
-        if: matrix.part == 'live'
-      - name: Version of cargo-about
-        # The version scripts/licenses/notices.sh pins: the notice of the package packed below.
-        if: matrix.part == 'live'
-        id: cargo-about
-        run: echo "version=$(scripts/licenses/notices.sh --cargo-about-version)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
-        if: matrix.part == 'live'
-        with:
-          tool: cargo-about@${{ steps.cargo-about.outputs.version }}
-      - name: This build as @voxstrata/wasm
-        # The viewer pins a released @voxstrata/wasm, which `npm ci` installed: in its place goes
-        # this build, packed as a release packs it (scripts/contract/pack-wasm.sh, with its
-        # third-party notice), so that the live pages below test a change of the browser build
-        # before it is released.
-        if: matrix.part == 'live'
-        run: |
-          scripts/licenses/notices.sh target/wasm/LICENSE-THIRD-PARTY
-          tarball="$(scripts/contract/pack-wasm.sh "$RUNNER_TEMP/packages" | tail -1)"
-          package=viewer/node_modules/@voxstrata/wasm
-          rm -rf "$package"
-          mkdir -p "$package"
-          tar -xzf "$tarball" -C "$package" --strip-components=1
-      - name: Live pages
-        # The lobule and HCC demos, bundled with this browser build (scripts/wasm/bundle.sh) and
-        # run in headless Chromium (Playwright): on the kernel pool and on one thread, bitwise as
-        # Node, and the slab's run information. The job viewer-live of ci.yml runs them against
-        # the pinned package.
-        # VOXSTRATA_VIEWER_NO_RUNS: none of the stores of the native voxstrata, which the global
-        # setup of the viewer's tests writes when target/release/voxstrata is there (it is, from
-        # the build above) and which these tests do not read.
-        if: matrix.part == 'live'
-        env:
-          VOXSTRATA_VIEWER_NO_RUNS: 1
-        run: |
-          cd viewer
-          npx playwright test e2e/live.spec.ts e2e/hcc-live.spec.ts e2e/info-live.spec.ts
