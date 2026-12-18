@@ -1323,6 +1323,8 @@ onBeforeUnmount(() => {
 function failFrame(e: unknown): void {
   if (isAbort(e)) return
   frameError.value = errorSentence(e)
+  // a first picture which failed is no reason to stay at its time
+  catchUp()
 }
 
 function onHover(key: string, um: [number, number] | null): void {
@@ -1387,7 +1389,7 @@ if (voxelSource) {
 
 const status = computed<ViewerStatus>(() => {
   const list = panels.value
-  const behind = written.value > 0 && list.some((p) => !p.current)
+  const stale = written.value > 0 && list.some((p) => !p.current)
   return {
     drawn: list.every((p) => p.drawn) ? list.map((p) => p.drawn).join(' ') : '',
     drawnRange: list.every((p) => p.drawnRange) ? list.map((p) => p.drawnRange).join(' ') : '',
@@ -1397,7 +1399,7 @@ const status = computed<ViewerStatus>(() => {
       (meshShell?.busyLoads.value ?? 0) > 0 ||
       meshPanels.value.some((p) => p.frameLoading) ||
       list.some((p) => p.scanning) ||
-      behind ||
+      stale ||
       (meshShell?.slideBusy.value ?? false),
     written: written.value,
   }
@@ -1461,11 +1463,15 @@ watch(
   },
   { immediate: true },
 )
-// the first picture drawn: a view which waited on it follows the newest output time
-watch(pictured, (now) => {
-  if (!now || !behind) return
+/** A view which waited on its first picture follows the newest output time. */
+function catchUp(): void {
+  if (!behind) return
   behind = false
   if (!playing.value && wanted === undefined) t.value = written.value - 1
+}
+// the first picture drawn: the view follows
+watch(pictured, (now) => {
+  if (now) catchUp()
 })
 /**
  * The totals of the run over their own times, as last read: of a store which has them. A voxel
