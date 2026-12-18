@@ -1,6 +1,6 @@
 {
   "slideviz": "099634d",
-  "voxstrata": "c4ddbff5",
+  "voxstrata": "7bfce5c3",
   "regenerate": "auto",
   "regenerated": [
     {
@@ -212,31 +212,31 @@
         11656,
         28904
       ],
-      "regenerate_s": 25,
+      "regenerate_s": 17,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 4.88,
-          "peak_rss_kb": 510532
+          "wall_s": 4.18,
+          "peak_rss_kb": 510776
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 0.63,
-          "peak_rss_kb": 70940
+          "wall_s": 0.31,
+          "peak_rss_kb": 70644
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 2.07,
-          "peak_rss_kb": 423964
+          "wall_s": 1.51,
+          "peak_rss_kb": 423816
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.05,
-          "peak_rss_kb": 36360
+          "wall_s": 0.02,
+          "peak_rss_kb": 35052
         }
       ],
       "polygons": {
@@ -244,7 +244,8 @@
         "areas": 9,
         "rings": 11,
         "points": 850,
-        "edge_chains": 15
+        "edge_chains": 15,
+        "edge_points": 541
       },
       "rasters": [
         {
@@ -266,38 +267,38 @@
           "um_per_px": 1.7682469638805465
         }
       ],
-      "cli_seconds": 0.04,
+      "cli_seconds": 0.02,
       "store_bytes": 423974
     },
     {
       "case": "000mg_m1",
       "slide": "mouse_apap_000mg_m1_he",
       "centre_rc": null,
-      "regenerate_s": 27,
+      "regenerate_s": 17,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 6.21,
-          "peak_rss_kb": 552020
+          "wall_s": 4.15,
+          "peak_rss_kb": 552200
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 3.76,
-          "peak_rss_kb": 511852
+          "wall_s": 2.08,
+          "peak_rss_kb": 511576
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 8.4,
-          "peak_rss_kb": 820632
+          "wall_s": 4.89,
+          "peak_rss_kb": 820664
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.87,
-          "peak_rss_kb": 527764
+          "wall_s": 0.5,
+          "peak_rss_kb": 532952
         }
       ],
       "polygons": {
@@ -305,7 +306,8 @@
         "areas": 12,
         "rings": 168,
         "points": 7425,
-        "edge_chains": 362
+        "edge_chains": 362,
+        "edge_points": 7577
       },
       "rasters": [
         {
@@ -327,38 +329,38 @@
           "um_per_px": 1.7681491652072876
         }
       ],
-      "cli_seconds": 0.81,
+      "cli_seconds": 0.48,
       "store_bytes": 48572407
     },
     {
       "case": "000mg_m2",
       "slide": "mouse_apap_000mg_m2_he",
       "centre_rc": null,
-      "regenerate_s": 19,
+      "regenerate_s": 14,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 4.07,
-          "peak_rss_kb": 484232
+          "wall_s": 3.66,
+          "peak_rss_kb": 484212
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 4.04,
-          "peak_rss_kb": 419704
+          "wall_s": 2.61,
+          "peak_rss_kb": 419624
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 6.34,
-          "peak_rss_kb": 697308
+          "wall_s": 4.21,
+          "peak_rss_kb": 697448
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.61,
-          "peak_rss_kb": 476424
+          "wall_s": 0.41,
+          "peak_rss_kb": 462748
         }
       ],
       "polygons": {
@@ -366,7 +368,8 @@
         "areas": 32,
         "rings": 236,
         "points": 10751,
-        "edge_chains": 364
+        "edge_chains": 364,
+        "edge_points": 10618
       },
       "rasters": [
         {
@@ -388,38 +391,38 @@
           "um_per_px": 1.7682365350804303
         }
       ],
-      "cli_seconds": 0.56,
+      "cli_seconds": 0.39,
       "store_bytes": 41925593
     },
     {
       "case": "000mg_m3",
       "slide": "mouse_apap_000mg_m3_he",
       "centre_rc": null,
-      "regenerate_s": 17,
+      "regenerate_s": 13,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 4.55,
-          "peak_rss_kb": 451856
+          "wall_s": 3.33,
+          "peak_rss_kb": 450012
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 2.64,
-          "peak_rss_kb": 391924
+          "wall_s": 1.56,
+          "peak_rss_kb": 391960
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 5.98,
-          "peak_rss_kb": 629236
+          "wall_s": 3.73,
+          "peak_rss_kb": 629268
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.58,
-          "peak_rss_kb": 427396
+          "wall_s": 0.38,
+          "peak_rss_kb": 421080
         }
       ],
       "polygons": {
@@ -427,7 +430,8 @@
         "areas": 12,
         "rings": 200,
         "points": 5594,
-        "edge_chains": 542
+        "edge_chains": 542,
+        "edge_points": 5840
       },
       "rasters": [
         {
@@ -449,38 +453,38 @@
           "um_per_px": 1.768361040529956
         }
       ],
-      "cli_seconds": 0.55,
+      "cli_seconds": 0.37,
       "store_bytes": 38024123
     },
     {
       "case": "089mg_m1",
       "slide": "mouse_apap_089mg_m1_he",
       "centre_rc": null,
-      "regenerate_s": 34,
+      "regenerate_s": 25,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 8.5,
-          "peak_rss_kb": 744756
+          "wall_s": 6.18,
+          "peak_rss_kb": 745164
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 4.29,
-          "peak_rss_kb": 700276
+          "wall_s": 2.56,
+          "peak_rss_kb": 700408
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 10.5,
-          "peak_rss_kb": 1188684
+          "wall_s": 7.01,
+          "peak_rss_kb": 1193996
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.78,
-          "peak_rss_kb": 749132
+          "wall_s": 0.73,
+          "peak_rss_kb": 750312
         }
       ],
       "polygons": {
@@ -488,7 +492,8 @@
         "areas": 9,
         "rings": 235,
         "points": 7676,
-        "edge_chains": 1009
+        "edge_chains": 1009,
+        "edge_points": 8450
       },
       "rasters": [
         {
@@ -510,38 +515,38 @@
           "um_per_px": 1.7683621820161106
         }
       ],
-      "cli_seconds": 0.75,
+      "cli_seconds": 0.70,
       "store_bytes": 73155513
     },
     {
       "case": "089mg_m2",
       "slide": "mouse_apap_089mg_m2_he",
       "centre_rc": null,
-      "regenerate_s": 22,
+      "regenerate_s": 15,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 5.61,
-          "peak_rss_kb": 538900
+          "wall_s": 4.55,
+          "peak_rss_kb": 537976
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 2.5,
-          "peak_rss_kb": 487636
+          "wall_s": 1.53,
+          "peak_rss_kb": 487476
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 5.8,
-          "peak_rss_kb": 810964
+          "wall_s": 4.72,
+          "peak_rss_kb": 811884
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.54,
-          "peak_rss_kb": 517812
+          "wall_s": 0.47,
+          "peak_rss_kb": 508404
         }
       ],
       "polygons": {
@@ -549,7 +554,8 @@
         "areas": 1,
         "rings": 176,
         "points": 4991,
-        "edge_chains": 397
+        "edge_chains": 397,
+        "edge_points": 5212
       },
       "rasters": [
         {
@@ -571,38 +577,38 @@
           "um_per_px": 1.7682746066543227
         }
       ],
-      "cli_seconds": 0.52,
+      "cli_seconds": 0.46,
       "store_bytes": 48296329
     },
     {
       "case": "089mg_m3",
       "slide": "mouse_apap_089mg_m3_he",
       "centre_rc": null,
-      "regenerate_s": 24,
+      "regenerate_s": 17,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 6.07,
-          "peak_rss_kb": 575068
+          "wall_s": 4.69,
+          "peak_rss_kb": 574764
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 2.57,
-          "peak_rss_kb": 543660
+          "wall_s": 1.64,
+          "peak_rss_kb": 543748
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 7.74,
-          "peak_rss_kb": 877988
+          "wall_s": 5.64,
+          "peak_rss_kb": 879456
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.77,
-          "peak_rss_kb": 577784
+          "wall_s": 0.58,
+          "peak_rss_kb": 570564
         }
       ],
       "polygons": {
@@ -610,7 +616,8 @@
         "areas": 2,
         "rings": 112,
         "points": 4572,
-        "edge_chains": 268
+        "edge_chains": 268,
+        "edge_points": 4728
       },
       "rasters": [
         {
@@ -632,38 +639,38 @@
           "um_per_px": 1.7684156132844229
         }
       ],
-      "cli_seconds": 0.73,
+      "cli_seconds": 0.55,
       "store_bytes": 63312631
     },
     {
       "case": "158mg_m1",
       "slide": "mouse_apap_158mg_m1_he",
       "centre_rc": null,
-      "regenerate_s": 22,
+      "regenerate_s": 17,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 5.85,
-          "peak_rss_kb": 537536
+          "wall_s": 4.14,
+          "peak_rss_kb": 538148
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 3.53,
-          "peak_rss_kb": 480772
+          "wall_s": 2.08,
+          "peak_rss_kb": 480972
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 6.57,
-          "peak_rss_kb": 833532
+          "wall_s": 4.92,
+          "peak_rss_kb": 834840
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.53,
-          "peak_rss_kb": 535544
+          "wall_s": 0.52,
+          "peak_rss_kb": 529580
         }
       ],
       "polygons": {
@@ -671,7 +678,8 @@
         "areas": 64,
         "rings": 253,
         "points": 11516,
-        "edge_chains": 467
+        "edge_chains": 467,
+        "edge_points": 9180
       },
       "rasters": [
         {
@@ -693,38 +701,38 @@
           "um_per_px": 1.7682801812319147
         }
       ],
-      "cli_seconds": 0.51,
+      "cli_seconds": 0.50,
       "store_bytes": 56718845
     },
     {
       "case": "158mg_m2",
       "slide": "mouse_apap_158mg_m2_he",
       "centre_rc": null,
-      "regenerate_s": 24,
+      "regenerate_s": 16,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 6.81,
-          "peak_rss_kb": 537904
+          "wall_s": 4.83,
+          "peak_rss_kb": 537080
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 7.12,
-          "peak_rss_kb": 496012
+          "wall_s": 4,
+          "peak_rss_kb": 496176
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 7.17,
-          "peak_rss_kb": 808284
+          "wall_s": 5.04,
+          "peak_rss_kb": 808036
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.93,
-          "peak_rss_kb": 571560
+          "wall_s": 0.55,
+          "peak_rss_kb": 565656
         }
       ],
       "polygons": {
@@ -732,7 +740,8 @@
         "areas": 230,
         "rings": 614,
         "points": 51911,
-        "edge_chains": 658
+        "edge_chains": 658,
+        "edge_points": 29375
       },
       "rasters": [
         {
@@ -754,38 +763,38 @@
           "um_per_px": 1.768457777638621
         }
       ],
-      "cli_seconds": 0.90,
+      "cli_seconds": 0.52,
       "store_bytes": 55452113
     },
     {
       "case": "158mg_m4",
       "slide": "mouse_apap_158mg_m4_he",
       "centre_rc": null,
-      "regenerate_s": 34,
+      "regenerate_s": 22,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 6.59,
-          "peak_rss_kb": 633972
+          "wall_s": 5.11,
+          "peak_rss_kb": 634336
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 4.41,
-          "peak_rss_kb": 599504
+          "wall_s": 2.54,
+          "peak_rss_kb": 599260
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 10.38,
-          "peak_rss_kb": 1014320
+          "wall_s": 6.87,
+          "peak_rss_kb": 1014352
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 1.08,
-          "peak_rss_kb": 693848
+          "wall_s": 0.69,
+          "peak_rss_kb": 685652
         }
       ],
       "polygons": {
@@ -793,7 +802,8 @@
         "areas": 4,
         "rings": 254,
         "points": 8628,
-        "edge_chains": 639
+        "edge_chains": 639,
+        "edge_points": 9001
       },
       "rasters": [
         {
@@ -815,7 +825,7 @@
           "um_per_px": 1.768225277321808
         }
       ],
-      "cli_seconds": 1.02,
+      "cli_seconds": 0.67,
       "store_bytes": 73020941
     },
     {
@@ -827,26 +837,26 @@
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 5.09,
-          "peak_rss_kb": 510444
+          "wall_s": 4.03,
+          "peak_rss_kb": 510680
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 11.34,
-          "peak_rss_kb": 454940
+          "wall_s": 6.32,
+          "peak_rss_kb": 455052
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 7.72,
-          "peak_rss_kb": 751876
+          "wall_s": 4.74,
+          "peak_rss_kb": 752580
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.57,
-          "peak_rss_kb": 574484
+          "wall_s": 0.59,
+          "peak_rss_kb": 553416
         }
       ],
       "polygons": {
@@ -854,7 +864,8 @@
         "areas": 286,
         "rings": 594,
         "points": 91356,
-        "edge_chains": 602
+        "edge_chains": 602,
+        "edge_points": 50269
       },
       "rasters": [
         {
@@ -876,38 +887,38 @@
           "um_per_px": 1.7682469638805465
         }
       ],
-      "cli_seconds": 0.55,
+      "cli_seconds": 0.57,
       "store_bytes": 54481545
     },
     {
       "case": "281mg_m2",
       "slide": "mouse_apap_281mg_m2_he",
       "centre_rc": null,
-      "regenerate_s": 20,
+      "regenerate_s": 15,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 4.65,
-          "peak_rss_kb": 478140
+          "wall_s": 3.66,
+          "peak_rss_kb": 478428
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 10.82,
-          "peak_rss_kb": 429868
+          "wall_s": 6.09,
+          "peak_rss_kb": 430060
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 7.08,
-          "peak_rss_kb": 704292
+          "wall_s": 4.19,
+          "peak_rss_kb": 704176
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.89,
-          "peak_rss_kb": 498496
+          "wall_s": 0.55,
+          "peak_rss_kb": 500200
         }
       ],
       "polygons": {
@@ -915,7 +926,8 @@
         "areas": 230,
         "rings": 527,
         "points": 80173,
-        "edge_chains": 844
+        "edge_chains": 844,
+        "edge_points": 45519
       },
       "rasters": [
         {
@@ -937,38 +949,38 @@
           "um_per_px": 1.7683466391288707
         }
       ],
-      "cli_seconds": 0.84,
+      "cli_seconds": 0.53,
       "store_bytes": 47218914
     },
     {
       "case": "281mg_m3",
       "slide": "mouse_apap_281mg_m3_he",
       "centre_rc": null,
-      "regenerate_s": 18,
+      "regenerate_s": 14,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 4.84,
-          "peak_rss_kb": 421748
+          "wall_s": 3.34,
+          "peak_rss_kb": 421540
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 7.01,
-          "peak_rss_kb": 400172
+          "wall_s": 4.74,
+          "peak_rss_kb": 400064
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 6.51,
-          "peak_rss_kb": 649040
+          "wall_s": 3.8,
+          "peak_rss_kb": 648492
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.72,
-          "peak_rss_kb": 441644
+          "wall_s": 0.44,
+          "peak_rss_kb": 450808
         }
       ],
       "polygons": {
@@ -976,7 +988,8 @@
         "areas": 229,
         "rings": 557,
         "points": 66465,
-        "edge_chains": 949
+        "edge_chains": 949,
+        "edge_points": 37762
       },
       "rasters": [
         {
@@ -998,38 +1011,38 @@
           "um_per_px": 1.768398693836496
         }
       ],
-      "cli_seconds": 0.68,
+      "cli_seconds": 0.42,
       "store_bytes": 37524608
     },
     {
       "case": "281mg_m4",
       "slide": "mouse_apap_281mg_m4_he",
       "centre_rc": null,
-      "regenerate_s": 20,
+      "regenerate_s": 15,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 5.21,
-          "peak_rss_kb": 509780
+          "wall_s": 3.86,
+          "peak_rss_kb": 509680
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 11.94,
-          "peak_rss_kb": 447240
+          "wall_s": 6.56,
+          "peak_rss_kb": 439904
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 6.8,
-          "peak_rss_kb": 737612
+          "wall_s": 4.61,
+          "peak_rss_kb": 736816
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.87,
-          "peak_rss_kb": 549272
+          "wall_s": 0.56,
+          "peak_rss_kb": 542412
         }
       ],
       "polygons": {
@@ -1037,7 +1050,8 @@
         "areas": 257,
         "rings": 650,
         "points": 85291,
-        "edge_chains": 1146
+        "edge_chains": 1146,
+        "edge_points": 49850
       },
       "rasters": [
         {
@@ -1059,38 +1073,38 @@
           "um_per_px": 1.768344817101145
         }
       ],
-      "cli_seconds": 0.80,
+      "cli_seconds": 0.53,
       "store_bytes": 52375276
     },
     {
       "case": "375mg_m1",
       "slide": "mouse_apap_375mg_m1_he",
       "centre_rc": null,
-      "regenerate_s": 21,
+      "regenerate_s": 14,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 5.69,
-          "peak_rss_kb": 524620
+          "wall_s": 4.02,
+          "peak_rss_kb": 524928
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 9.91,
-          "peak_rss_kb": 452288
+          "wall_s": 6.85,
+          "peak_rss_kb": 452348
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 7.47,
-          "peak_rss_kb": 750816
+          "wall_s": 4.7,
+          "peak_rss_kb": 750120
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.84,
-          "peak_rss_kb": 562404
+          "wall_s": 0.56,
+          "peak_rss_kb": 532768
         }
       ],
       "polygons": {
@@ -1098,7 +1112,8 @@
         "areas": 288,
         "rings": 783,
         "points": 85058,
-        "edge_chains": 1466
+        "edge_chains": 1466,
+        "edge_points": 50021
       },
       "rasters": [
         {
@@ -1120,38 +1135,38 @@
           "um_per_px": 1.7684656302212807
         }
       ],
-      "cli_seconds": 0.80,
+      "cli_seconds": 0.54,
       "store_bytes": 42607168
     },
     {
       "case": "375mg_m2",
       "slide": "mouse_apap_375mg_m2_he",
       "centre_rc": null,
-      "regenerate_s": 25,
+      "regenerate_s": 19,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 6.09,
-          "peak_rss_kb": 516104
+          "wall_s": 6.58,
+          "peak_rss_kb": 516532
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 8.54,
-          "peak_rss_kb": 512972
+          "wall_s": 8.53,
+          "peak_rss_kb": 512828
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 8.02,
-          "peak_rss_kb": 812376
+          "wall_s": 6.93,
+          "peak_rss_kb": 812952
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 1.06,
-          "peak_rss_kb": 575336
+          "wall_s": 1.09,
+          "peak_rss_kb": 576944
         }
       ],
       "polygons": {
@@ -1159,7 +1174,8 @@
         "areas": 498,
         "rings": 1014,
         "points": 73600,
-        "edge_chains": 710
+        "edge_chains": 710,
+        "edge_points": 39846
       },
       "rasters": [
         {
@@ -1181,38 +1197,38 @@
           "um_per_px": 1.7682369687711434
         }
       ],
-      "cli_seconds": 0.99,
+      "cli_seconds": 1.04,
       "store_bytes": 60574260
     },
     {
       "case": "375mg_m3",
       "slide": "mouse_apap_375mg_m3_he",
       "centre_rc": null,
-      "regenerate_s": 21,
+      "regenerate_s": 18,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 5.61,
-          "peak_rss_kb": 525904
+          "wall_s": 4.2,
+          "peak_rss_kb": 526544
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 10.27,
-          "peak_rss_kb": 473496
+          "wall_s": 6.76,
+          "peak_rss_kb": 473328
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 6.9,
-          "peak_rss_kb": 805040
+          "wall_s": 4.8,
+          "peak_rss_kb": 803980
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.82,
-          "peak_rss_kb": 567820
+          "wall_s": 0.56,
+          "peak_rss_kb": 561120
         }
       ],
       "polygons": {
@@ -1220,7 +1236,8 @@
         "areas": 326,
         "rings": 644,
         "points": 89709,
-        "edge_chains": 623
+        "edge_chains": 623,
+        "edge_points": 50315
       },
       "rasters": [
         {
@@ -1242,38 +1259,38 @@
           "um_per_px": 1.7682254069640504
         }
       ],
-      "cli_seconds": 0.78,
+      "cli_seconds": 0.54,
       "store_bytes": 51187844
     },
     {
       "case": "500mg_m1",
       "slide": "mouse_apap_500mg_m1_he",
       "centre_rc": null,
-      "regenerate_s": 20,
+      "regenerate_s": 17,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 4.95,
-          "peak_rss_kb": 523124
+          "wall_s": 4.32,
+          "peak_rss_kb": 523624
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 10.21,
-          "peak_rss_kb": 461256
+          "wall_s": 12.15,
+          "peak_rss_kb": 461360
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 7.5,
-          "peak_rss_kb": 771748
+          "wall_s": 4.85,
+          "peak_rss_kb": 771144
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.59,
-          "peak_rss_kb": 578780
+          "wall_s": 0.65,
+          "peak_rss_kb": 583696
         }
       ],
       "polygons": {
@@ -1281,7 +1298,8 @@
         "areas": 410,
         "rings": 767,
         "points": 92398,
-        "edge_chains": 929
+        "edge_chains": 929,
+        "edge_points": 52369
       },
       "rasters": [
         {
@@ -1303,38 +1321,38 @@
           "um_per_px": 1.7684605585068045
         }
       ],
-      "cli_seconds": 0.57,
+      "cli_seconds": 0.62,
       "store_bytes": 58980731
     },
     {
       "case": "500mg_m2",
       "slide": "mouse_apap_500mg_m2_he",
       "centre_rc": null,
-      "regenerate_s": 19,
+      "regenerate_s": 15,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 4.78,
-          "peak_rss_kb": 492608
+          "wall_s": 3.88,
+          "peak_rss_kb": 492640
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 9.45,
-          "peak_rss_kb": 461412
+          "wall_s": 6.4,
+          "peak_rss_kb": 461352
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 6.93,
-          "peak_rss_kb": 768216
+          "wall_s": 4.7,
+          "peak_rss_kb": 768424
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.9,
-          "peak_rss_kb": 550484
+          "wall_s": 0.48,
+          "peak_rss_kb": 543936
         }
       ],
       "polygons": {
@@ -1342,7 +1360,8 @@
         "areas": 435,
         "rings": 1054,
         "points": 78238,
-        "edge_chains": 1518
+        "edge_chains": 1518,
+        "edge_points": 45153
       },
       "rasters": [
         {
@@ -1364,38 +1383,38 @@
           "um_per_px": 1.7681760519201783
         }
       ],
-      "cli_seconds": 0.84,
+      "cli_seconds": 0.46,
       "store_bytes": 39288044
     },
     {
       "case": "500mg_m3",
       "slide": "mouse_apap_500mg_m3_he",
       "centre_rc": null,
-      "regenerate_s": 22,
+      "regenerate_s": 18,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 6.19,
-          "peak_rss_kb": 611036
+          "wall_s": 4.65,
+          "peak_rss_kb": 610836
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 11.38,
-          "peak_rss_kb": 559500
+          "wall_s": 7.67,
+          "peak_rss_kb": 559384
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 8.74,
-          "peak_rss_kb": 937616
+          "wall_s": 5.61,
+          "peak_rss_kb": 937400
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.87,
-          "peak_rss_kb": 654264
+          "wall_s": 0.66,
+          "peak_rss_kb": 674156
         }
       ],
       "polygons": {
@@ -1403,7 +1422,8 @@
         "areas": 306,
         "rings": 718,
         "points": 100086,
-        "edge_chains": 1066
+        "edge_chains": 1066,
+        "edge_points": 57552
       },
       "rasters": [
         {
@@ -1425,38 +1445,38 @@
           "um_per_px": 1.7683448874689796
         }
       ],
-      "cli_seconds": 0.84,
+      "cli_seconds": 0.63,
       "store_bytes": 64680654
     },
     {
       "case": "500mg_m4",
       "slide": "mouse_apap_500mg_m4_he",
       "centre_rc": null,
-      "regenerate_s": 22,
+      "regenerate_s": 15,
       "steps": [
         {
           "step": "inputs",
           "status": 0,
-          "wall_s": 5.86,
-          "peak_rss_kb": 567160
+          "wall_s": 4.28,
+          "peak_rss_kb": 566948
         },
         {
           "step": "polygons",
           "status": 0,
-          "wall_s": 10.64,
-          "peak_rss_kb": 522572
+          "wall_s": 7.93,
+          "peak_rss_kb": 523192
         },
         {
           "step": "scene",
           "status": 0,
-          "wall_s": 5.44,
-          "peak_rss_kb": 855380
+          "wall_s": 5.05,
+          "peak_rss_kb": 855392
         },
         {
           "step": "import",
           "status": 0,
-          "wall_s": 0.73,
-          "peak_rss_kb": 617924
+          "wall_s": 0.62,
+          "peak_rss_kb": 639964
         }
       ],
       "polygons": {
@@ -1464,7 +1484,8 @@
         "areas": 400,
         "rings": 959,
         "points": 98061,
-        "edge_chains": 1392
+        "edge_chains": 1392,
+        "edge_points": 56413
       },
       "rasters": [
         {
@@ -1486,7 +1507,7 @@
           "um_per_px": 1.7684577133269064
         }
       ],
-      "cli_seconds": 0.69,
+      "cli_seconds": 0.59,
       "store_bytes": 52858304
     }
   ]
