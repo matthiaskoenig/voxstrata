@@ -355,6 +355,49 @@ fn files_recorded() {
     }
 }
 
+/// Copies the directory `from` into `to`.
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+#[test]
+fn stray_files_are_not_recorded() {
+    let spec = scene_maps().into_iter().find(|m| m.id == "cyp2e1").unwrap();
+    let work = test_dir();
+    let copy = work.path().join("cyp2e1.zarr");
+    copy_dir(&spec.path, &copy);
+    std::fs::write(copy.join(".DS_Store"), b"stray").unwrap();
+    std::fs::write(copy.join("c").join("notes.txt"), b"stray").unwrap();
+    let mut copied = spec.clone();
+    copied.path = copy.clone();
+    let files = |g: &Geometry, dir: &Path| -> Vec<(String, u64, String)> {
+        let root = std::fs::canonicalize(dir).unwrap();
+        (g.sources[0].files.iter())
+            .map(|f| {
+                let relative = Path::new(&f.path).strip_prefix(&root).unwrap();
+                (
+                    relative.to_string_lossy().into_owned(),
+                    f.bytes,
+                    f.sha256.clone(),
+                )
+            })
+            .collect()
+    };
+    let original = run(&map_source(&spec)).expect("import");
+    let stray = run(&map_source(&copied)).expect("import");
+    assert_eq!(files(&stray, &copy), files(&original, &spec.path));
+    assert_eq!(stray.sources[0].files.len(), 5);
+}
+
 #[test]
 fn vti_refused() {
     let spec = &scene_maps()[0];

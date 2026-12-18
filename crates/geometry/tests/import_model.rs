@@ -1,5 +1,7 @@
 //! `import_model`: a model's sources into one geometry.
 
+#![cfg(feature = "store")]
+
 mod common;
 
 use std::path::{Path, PathBuf};

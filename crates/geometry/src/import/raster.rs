@@ -251,28 +251,113 @@ fn widen<T: ElementOwned + Copy>(
         .collect())
 }
 
-/// The records of the files of the array in `dir`: its `zarr.json` first, then every other file
-/// under `dir` (its chunks) in path order.
+/// The records of the files of the array in `dir`: its `zarr.json` first, then the chunk files
+/// its metadata names (the ones that exist: a missing chunk is the fill value) in path order.
+/// Other files beside them, such as a `.DS_Store`, are not part of the array and not recorded.
 fn array_files(dir: &Path) -> Result<Vec<contracts::GeometryFile>, GeometryError> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), GeometryError> {
-        let io = |e: std::io::Error| GeometryError::Input(format!("'{}': {e}", dir.display()));
-        for entry in std::fs::read_dir(dir).map_err(io)? {
-            let path = entry.map_err(io)?.path();
-            if path.is_dir() {
-                walk(&path, out)?;
-            } else {
-                out.push(path);
-            }
-        }
-        Ok(())
-    }
     let metadata = dir.join("zarr.json");
-    let mut chunks = Vec::new();
-    walk(dir, &mut chunks)?;
-    chunks.retain(|p| *p != metadata);
+    let bytes = std::fs::read(&metadata)
+        .map_err(|e| GeometryError::Input(format!("'{}': {e}", metadata.display())))?;
+    let json: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|e| GeometryError::Input(format!("'{}': {e}", metadata.display())))?;
+    let mut chunks: Vec<PathBuf> = chunk_keys(&json)
+        .map_err(|e| GeometryError::Input(format!("'{}': {e}", metadata.display())))?
+        .into_iter()
+        .map(|key| dir.join(key))
+        .filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| !m.is_dir()))
+        .collect();
     chunks.sort();
     std::iter::once(metadata.as_path())
         .chain(chunks.iter().map(PathBuf::as_path))
         .map(file_record)
         .collect()
+}
+
+/// The keys of every chunk of the array of `metadata` (its `zarr.json`) under the array's
+/// directory: `c/0/1` for the default chunk key encoding with `/`, `c.0.1` with `.`, and `0/1`
+/// or `0.1` for the `v2` encoding. A chunk grid or an encoding other than these is refused.
+fn chunk_keys(metadata: &serde_json::Value) -> Result<Vec<String>, String> {
+    let grid = &metadata["chunk_grid"];
+    if grid["name"] != "regular" {
+        return Err(format!(
+            "chunk grid {} is not handled, only regular",
+            grid["name"]
+        ));
+    }
+    let shape = dims(&metadata["shape"]).ok_or("the shape is not a list of sizes")?;
+    let chunk = dims(&grid["configuration"]["chunk_shape"]).ok_or("no regular chunk_shape")?;
+    if chunk.len() != shape.len() || chunk.contains(&0) {
+        return Err(format!(
+            "chunk_shape {chunk:?} does not fit the shape {shape:?}"
+        ));
+    }
+    let encoding = &metadata["chunk_key_encoding"];
+    let name = encoding["name"].as_str().unwrap_or_default();
+    let (prefix, default_separator) = match name {
+        "default" => ("c", "/"),
+        "v2" => ("", "."),
+        other => return Err(format!("chunk key encoding '{other}' is not handled")),
+    };
+    let separator = match encoding["configuration"]["separator"].as_str() {
+        None => default_separator,
+        Some(s @ ("/" | ".")) => s,
+        Some(other) => return Err(format!("chunk key separator '{other}' is not handled")),
+    };
+    let mut keys: Vec<Vec<String>> = vec![if prefix.is_empty() {
+        Vec::new()
+    } else {
+        vec![prefix.to_string()]
+    }];
+    for (n, c) in shape.iter().zip(&chunk) {
+        let count = n.div_ceil(*c);
+        keys = (keys.into_iter())
+            .flat_map(|key| {
+                (0..count).map(move |i| {
+                    let mut next = key.clone();
+                    next.push(i.to_string());
+                    next
+                })
+            })
+            .collect();
+    }
+    Ok(keys.into_iter().map(|k| k.join(separator)).collect())
+}
+
+/// The sizes of a JSON list of non-negative integers.
+fn dims(value: &serde_json::Value) -> Option<Vec<u64>> {
+    value
+        .as_array()?
+        .iter()
+        .map(serde_json::Value::as_u64)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chunk_keys;
+    use serde_json::json;
+
+    fn meta(encoding: serde_json::Value) -> serde_json::Value {
+        json!({
+            "shape": [3, 2],
+            "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [2, 2]}},
+            "chunk_key_encoding": encoding,
+        })
+    }
+
+    #[test]
+    fn keys_follow_the_encoding() {
+        let keys = |e| chunk_keys(&meta(e)).unwrap();
+        assert_eq!(keys(json!({"name": "default"})), ["c/0/0", "c/1/0"]);
+        assert_eq!(
+            keys(json!({"name": "default", "configuration": {"separator": "."}})),
+            ["c.0.0", "c.1.0"]
+        );
+        assert_eq!(keys(json!({"name": "v2"})), ["0.0", "1.0"]);
+        assert_eq!(
+            keys(json!({"name": "v2", "configuration": {"separator": "/"}})),
+            ["0/0", "1/0"]
+        );
+        assert!(chunk_keys(&meta(json!({"name": "other"}))).is_err());
+    }
 }
