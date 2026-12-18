@@ -41,8 +41,8 @@ nav = [
   ] },
   { "Interactive" = [
     { "Viewer" = "https://matthiaskoenig.github.io/voxstrata-viewer/" },
-    { "Lobule demo" = "https://matthiaskoenig.github.io/voxstrata-viewer/showcase/lobule/" },
-    { "HCC in the browser" = "https://matthiaskoenig.github.io/voxstrata-viewer/showcase/hcc/" },
+    { "Lobule demo" = "https://matthiaskoenig.github.io/voxstrata-viewer/showcase/lobule-demo/" },
+    { "HCC in the browser" = "https://matthiaskoenig.github.io/voxstrata-viewer/showcase/hcc-demo/" },
   ] },
   { "Architecture" = "architecture.md" },
   { "Methods" = [
