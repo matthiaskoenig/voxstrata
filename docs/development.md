@@ -633,10 +633,10 @@ bricks are decoded on the page's thread, from the store's own bytes, not by the 
 workers, which cannot see the page's memory (a chunk in memory is uncompressed, so decoding it is
 one copy into the brick). The panel
 (`src/ui/LivePanel.vue`) holds the scene (the 2D lobule of its parameters, or a 3D slab of
-`src/live/study.ts`: `?scene=slab3d`, 75 µm high, and `?scene=slab3d150`, 150 µm, which
-`test/live-study.test.ts` holds to `testdata/studies/lobules3d/slab_h75.scene.json` and
-`slab.scene.json`; the study of `testdata/studies/live/demo.study.json`, which
-the memory tests of the browser build run too), the parameters, Run and Stop, the mode, the
+`src/live/study.ts`: `?scene=slab3d`, 75 µm high, and `?scene=slab3d150`, 150 µm, the scenes
+`live/slab_h75.scene.json` and `live/slab.scene.json` of `@voxstrata/wasm`; the study
+`live/demo.study.json` of the same package, which the memory tests of the browser build run
+too), the parameters, Run and Stop, the mode, the
 timing and the totals (the amounts in mol with an SI prefix, `formatAmount` of `src/ui/format.ts`,
 per µm in 2D; the inflow in µm²/s in 2D, µm³/s in 3D), whose terms it shows
 before the first frame (`PENDING_TOTALS`), so that it keeps its size. A 3D run opens on its slice
@@ -646,17 +646,17 @@ before the first frame (`PENDING_TOTALS`), so that it keeps its size. A 3D run o
 which `scripts/wasm/bundle.sh <site dir>` places in `viewer/` beside the page and the browser
 build in `<site dir>/demo/lobule/`, and the colour scheme and styles the page shares with the
 viewer's pages (`docs/viewer/page.js`, `docs/viewer/page.css`) in `<site dir>/viewer/`, as on the
-documentation's site:
+documentation's site. The browser build is that of the `@voxstrata/wasm` the viewer pins, from
+`viewer/node_modules`; the job `wasm (live)` of CI puts the package of its own build there first:
 
 ```bash
-scripts/wasm/build.sh --browser
 npm ci --prefix viewer
 scripts/wasm/bundle.sh target/wasm/site
 node viewer/scripts/serve.ts target/wasm/site 8000   # http://127.0.0.1:8000/demo/lobule/
 ```
 
 `e2e/live.spec.ts` bundles the site once for its tests (`e2e/live-site.ts`; skipped without the
-browser build; `bundle.sh` runs under `scripts/lib/proc.sh`, so a time limit ends the build with
+package `@voxstrata/wasm` in `viewer/node_modules`; `bundle.sh` runs under `scripts/lib/proc.sh`, so a time limit ends the build with
 it), serves it without isolation headers, as GitHub Pages, and runs it in headless Chromium with
 `?workers=2` for the CPU rules: 5 min on the kernel pool after at most one reload, the time bar over
 all 6 frames, the page's L2 norm of S and sum of squares of S bitwise those of the same run in Node,
@@ -711,17 +711,20 @@ sweeps of the mesher (`quality_sweep_heavy_*`: rings 1 to 4, 22 meshes; and the 
 than 10^5 tetrahedra in `tests/volume.rs`; ignored in the debug test run, in a release build) and
 ShellCheck run locally, in `scripts/check.sh`. Beside the job `check`, the job `wasm` (the reusable
 workflow `.github/workflows/wasm.yml`, so that its cache key hashes that file and not `ci.yml`)
-runs the browser build on two Ubuntu 24.04 runners, each building it whole and running half of its
-tests: the native dependencies from the cache of the Open MPI leg (built there on a miss), the wasi
-dependencies, sbmlsim-core's artifacts and the target directories cached,
-`scripts/wasm/build.sh`; on one the format and Clippy of the browser build's crates and the tests
-of 3D lobules of `wasm/host`, on the other the rest of `wasm/host`'s tests, the type check of
-`voxstrata.d.ts`, the Node tests of `wasm/js` and the end-to-end tests of the viewer's
-[live mode](#live-mode) on that browser build. The job `viewer` runs the lint, the type check and
-the unit tests of the [viewer](#the-viewer) in Node 24, the job `viewer-e2e` its end-to-end tests
-on six runners (Playwright's `--shard` with `--fully-parallel`); the tests against a store of
-`voxstrata run` need the native build and run in `scripts/check.sh`, those of the live page run in
-the job `wasm`. The job `contract` (the
+runs the browser build on three Ubuntu 24.04 runners, each building it whole and running a third
+of its tests: the native dependencies from the cache of the Open MPI leg (built there on a miss),
+the wasi dependencies, sbmlsim-core's artifacts and the target directories cached,
+`scripts/wasm/build.sh`; on the first the format and Clippy of the browser build's crates and the
+tests of 3D lobules of `wasm/host`, on the second the rest of `wasm/host`'s tests, the type check
+of `voxstrata.d.ts` and the Node tests of `wasm/js`, on the third the end-to-end tests of the
+viewer's [live mode](#live-mode) on that browser build, packed as `@voxstrata/wasm`
+(`scripts/contract/pack-wasm.sh`) and put in place of the pinned package in
+`viewer/node_modules`. The job `viewer` runs the lint, the type check and the unit tests of the
+[viewer](#the-viewer) in Node 24, the job `viewer-e2e` its end-to-end tests on six runners
+(Playwright's `--shard` with `--fully-parallel`) but those of the live pages, which the job
+`viewer-live` runs on the pinned `@voxstrata/wasm` (they would all fall into two of the shards,
+which Playwright cuts by the count of their tests); the tests against a store of `voxstrata run`
+need the native build and run in `scripts/check.sh`. The job `contract` (the
 reusable workflow `.github/workflows/packages.yml`, which `release.yml` calls too) builds the
 release `voxstrata` and the browser build (the caches of the job `wasm`, its whole `target`
 restored, never saved), then `scripts/contract/build.sh`: `schemas/` current, the golden stores

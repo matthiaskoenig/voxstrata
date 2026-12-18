@@ -15,10 +15,9 @@ concurrency:
 #
 # The jobs run side by side, so that a run takes about as long as its longest chain (some 14 min
 # with main's caches): the tests are built once per MPI implementation (the jobs openmpi and
-# mpich, rust.yml) and run on several runners at once, the viewer's end-to-end tests too (the job
-# viewer-e2e),
-# and the browser build's tests on three runners (wasm.yml). The checks which need no build of the
-# workspace run in the job lint.
+# mpich, rust.yml) and run on several runners at once, the viewer's end-to-end tests too (the jobs
+# viewer-e2e and viewer-live), and the browser build's tests on three runners (wasm.yml). The
+# checks which need no build of the workspace run in the job lint.
 #
 # The parts of the jobs which run on several runners are cut so that no chain stands out: a part
 # which runs much longer than the others is the run's wall time, and the runners of the shorter
@@ -30,6 +29,9 @@ env:
   # Line tables only in the debug builds: smaller caches of the target directories and faster
   # links; panics and backtraces keep their file and line.
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # The viewer's specs of the live pages, as Playwright's --grep reads a test's file among its
+  # title: the job viewer-live runs them, the shards of viewer-e2e the others.
+  VIEWER_LIVE_SPECS: '(^| )(hcc-live|info-live|live)\.spec\.ts '
 
 jobs:
   lint:
@@ -145,11 +147,11 @@ jobs:
 
   viewer-e2e:
     # The end-to-end tests of the viewer's renderer in headless Chromium with WebGPU on
-    # SwiftShader (Playwright), on six runners: each runs every sixth test (--shard with
-    # --fully-parallel, so that the long files spread over the runners too), one at a time as
-    # locally. The tests against a store of `voxstrata run` need the native build and run in
-    # scripts/check.sh, those of the live pages need the browser build and run in the job wasm;
-    # here they are skipped.
+    # SwiftShader (Playwright), on six runners: each runs a sixth of the tests (--shard with
+    # --fully-parallel, so that the long files spread over the runners too; Playwright cuts by
+    # their count, 4 to 10 min each), one at a time as locally. The tests against a store of
+    # `voxstrata run` need the native build and run in scripts/check.sh. Those of the live pages
+    # run in the job viewer-live: some 4 min of them, which would all fall into two of the shards.
     name: viewer e2e (${{ matrix.shard }}/6)
     runs-on: ubuntu-24.04
     strategy:
@@ -166,13 +168,40 @@ jobs:
         run: npm ci --prefix viewer
       - uses: ./.github/actions/playwright
       - name: End-to-end tests
-        run: npm run e2e --prefix viewer -- --shard=${{ matrix.shard }}/6 --fully-parallel
+        run: >-
+          npm run e2e --prefix viewer -- --shard=${{ matrix.shard }}/6 --fully-parallel
+          --grep-invert "$VIEWER_LIVE_SPECS"
       - name: Upload the end-to-end tests' results
         # the pictures and contexts a failed test leaves (viewer/test-results), to be looked at
         if: failure()
         uses: actions/upload-artifact@v6
         with:
           name: viewer-test-results-${{ matrix.shard }}
+          path: viewer/test-results
+          retention-days: 7
+
+  viewer-live:
+    # The end-to-end tests of the live pages (the lobule and HCC demos, the slab's run
+    # information): the site bundled with the browser build of the @voxstrata/wasm the viewer pins,
+    # as `npm ci` installs it. The job wasm (live) runs them on the browser build of its run.
+    name: viewer e2e (live pages)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: ./.github/actions/apt-sources
+      - name: Install
+        run: npm ci --prefix viewer
+      - uses: ./.github/actions/playwright
+      - name: End-to-end tests of the live pages
+        run: npm run e2e --prefix viewer -- --grep "$VIEWER_LIVE_SPECS"
+      - name: Upload the end-to-end tests' results
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: viewer-test-results-live
           path: viewer/test-results
           retention-days: 7
 

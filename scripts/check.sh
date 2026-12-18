@@ -255,8 +255,9 @@ elif [[ "$CI_ONLY" == 0 ]]; then
 
   if [[ -d viewer/node_modules ]]; then
     # zarr_source_matches_voxstrata_run and renders_a_voxstrata_run read stores of
-    # target/release/voxstrata (built above), which the job viewer of CI lacks; e2e/live.spec.ts
-    # bundles the browser build of 5 (the job wasm of CI runs it); the timing gates are local only.
+    # target/release/voxstrata (built above), which the job viewer of CI lacks; the specs of the
+    # live pages bundle the browser build of the pinned @voxstrata/wasm (the job viewer-live of CI
+    # runs them, the job wasm on its own build); the timing gates are local only.
     step "lint of the viewer" npm run lint --prefix viewer
     step "type check of the viewer" npm run typecheck --prefix viewer
     step "viewer tests" env HWLOC_COMPONENTS=-gl npm test --prefix viewer
