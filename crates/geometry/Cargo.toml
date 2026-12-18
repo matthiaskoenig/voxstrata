@@ -40,3 +40,6 @@ store = ["dep:zarrs", "dep:serde"]
 [dev-dependencies]
 # The tests write stores into temporary directories.
 tempfile = "3.27.0"
+# The raster importer's tests compare its values with today's reader of slideviz's maps,
+# `maps::Map::read`, pixel for pixel. A dev-dependency only: `maps` does not depend on geometry.
+maps = { path = "../maps" }

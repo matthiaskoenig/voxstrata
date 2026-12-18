@@ -225,8 +225,9 @@ impl Map {
         }
     }
 
-    /// Pixel (row, col) of the array if it is held in the window.
-    fn pixel(&self, r: usize, c: usize) -> Option<f64> {
+    /// Pixel (row, col) of the array if it is held in the window: its value, NaN for a
+    /// no-value or NaN pixel; `None` for a pixel outside the window.
+    pub fn pixel(&self, r: usize, c: usize) -> Option<f64> {
         let (wr, wc) = (
             r.checked_sub(self.offset[0])?,
             c.checked_sub(self.offset[1])?,
