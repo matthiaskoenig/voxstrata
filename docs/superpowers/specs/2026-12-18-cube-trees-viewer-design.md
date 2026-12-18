@@ -34,9 +34,10 @@ Claude's calls, open to correction.
 - The viewer's one vessel example, `vessels-ged`, is a `result/4` store made once by
   `scripts/examples/vessels_ged.sh`, published as the asset of a prerelease
   `example-vessels-ged-<sha>` of voxstrata and pinned in the viewer's `showcase.lock.json`.
-- The canary of voxstrata's CI (the viewer's main against each change) fails since PR #147: the
-  viewer's `test/contract.test.ts` opens every golden case of the contract as a result store, and
-  `geometry-cube-quad` is none.
+- The canary of voxstrata's CI (the viewer's main against each change) failed on PR #147: the
+  viewer's `test/contract.test.ts` opened every golden case of the contract as a result store, and
+  `geometry-cube-quad` is none. The viewer's `bc7d60e` opens only the result cases since, and the
+  canary of voxstrata's main is green again.
 
 ## Intent
 
@@ -62,7 +63,6 @@ This is the "viewer preview" deferred in the importer design, for vessel graphs.
    followed by `voxstrata serve <dir>` gives a list in the viewer in which one click opens a tree.
 6. **The viewer's site has a page of the five cube trees** with a choice of the set, the stores
    pinned like `vessels-ged`.
-7. **The canary passes again.**
 
 ## Non-goals
 
@@ -190,8 +190,6 @@ For the site: the stores made once by a script and published as a prerelease ass
 
 ## The order of the work
 
-0. **Viewer PR, the canary** (the user's decision: first, on its own): `test/contract.test.ts`
-   opens only the golden cases with a `result/` format, so voxstrata's canary is green again.
 1. **voxstrata PR**: `serve-1` lists geometry stores (with the schema, tests of the listing and of
    the routes for a geometry store, docs); `scripts/examples/cube_trees.sh`, run once, its stores
    kept under `/datam2` for the viewer's work; docs. Merged by the user's go.
@@ -223,7 +221,7 @@ For the site: the stores made once by a script and published as a prerelease ass
 
 The five trees open from the viewer's published page and from a local `voxstrata serve` in one
 click each, coloured by tree or by any of their quantities with a colour bar, with the terminals
-and the hull; the 100000 tree orbits smoothly; the canary is green.
+and the hull; the 100000 tree orbits smoothly.
 
 ## Left to the builder
 
