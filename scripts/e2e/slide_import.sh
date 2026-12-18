@@ -13,8 +13,9 @@
 #    `field` (the field) or `section` (a section), the three maps as rasters, the tissues necrotic
 #    and surviving and one selection per edge tag of the polygons file;
 # 5. import: `voxstrata import` (release build) under /usr/bin/time -v.
-# A step that fails is recorded (command, exit status, last lines of its output) in the case's
-# result.json and the run goes on with the next case. OUT/results.json gathers every case.
+# A step that fails, the writing of the model and the reading of the import's counts included, is
+# recorded (command, exit status, last lines of its output) in the case's result.json and the run
+# goes on with the next case. OUT/results.json gathers every case.
 #
 # The predictions: OUT/predictions holds a link to every file of SLIDEVIZ_DATA/predictions but the
 # maps of a slide which are not on a level of its H&E slide (scripts/e2e/slide_import/grids.py, the
@@ -22,6 +23,8 @@
 # lumen mask by slideviz's necrosis_lumen.slide_lumen (scripts/e2e/slide_import/slide_lumen.py; the
 # per-tile necrosis predictions of necrosis_lumen.py are not available) and the lobules file by
 # slideviz scripts/zonation_layers.py. OUT/predictions/regenerated.tsv lists what was made anew.
+# OUT/predictions is made afresh at the start of every run, so a reused OUT takes nothing made
+# anew by an earlier run (and REGENERATE=none takes the data as it is).
 #
 # Every step runs through `run_sim` of scripts/lib/proc.sh: confined to the CPUs PROC_CPUS (0-9) at
 # nice 10, with a wall-clock limit, and taken down with the script however it ends; the slides run
@@ -108,18 +111,19 @@ default_slides() {
     done | sort -u
 }
 
-# OUT/predictions: a link to every file of the data's predictions which is not there yet (a map
-# made anew stays).
+# OUT/predictions afresh: a link to every file of the data's predictions, nothing of an earlier run
+# (no map made anew, no mark of a slide checked, no regenerated.tsv).
 link_predictions() {
     local path
+    rm -rf "$P"
     mkdir -p "$P"
     for path in "$DATA_P"/*; do
-        [[ -e $P/$(basename "$path") ]] || ln -s "$path" "$P/$(basename "$path")"
+        ln -s "$path" "$P/$(basename "$path")"
     done
 }
 
 # Makes the maps of slide $1 (stem without the stain) which are off its grid anew in OUT/predictions,
-# once per output folder; prints what is still off it or missing to stderr (the steps then fail).
+# once per run; prints what is still off it or missing to stderr (the steps then fail).
 regenerate() {
     local slide=$1 marker=$P/.checked_$1 stale name dir
     [[ $REGENERATE == none || -f $marker ]] && return 0
@@ -144,7 +148,7 @@ regenerate() {
                     "$SLIDEVIZ_REPO/scripts/zonation_layers.py" --slides "$SLIDEVIZ_DATA" --out "$dir" \
                     --blocks "${slide}_" --workers 1 >&2 || return 1
                 rm -f "$P/${slide}_cyp2e1_lobules.npz"
-                cp "$dir/${slide}_cyp2e1_lobules.npz" "$P/"
+                cp "$dir/${slide}_cyp2e1_lobules.npz" "$P/" || return 1
                 printf '%s\t%s\t%s\n' "$slide" lobules \
                     "scripts/zonation_layers.py --blocks ${slide}_ --workers 1" >>"$P/regenerated.tsv"
                 ;;
@@ -171,6 +175,14 @@ peak_kb() {
         2>/dev/null || echo null
 }
 
+# Records the failure of step $2 of the case folder $1 in its failure.json: exit status $3, command
+# $4 and the last lines of the file $5.
+record_failure() {
+    jq -n --arg step "$2" --argjson status "$3" --arg command "$4" \
+        --arg tail "$(tail -20 "$5" 2>/dev/null)" \
+        '{failed: {step: $step, status: $status, command: $command, tail: $tail}}' >"$1/failure.json"
+}
+
 # Runs step $2 of the case folder $1 (command after it) under GNU time; output in <step>.log, its
 # times in <step>.time and a line of steps.jsonl. On failure the case's result.json records it and
 # the status is returned.
@@ -186,18 +198,20 @@ step() {
     if [[ $status != 0 ]]; then
         log "  $name failed (status $status)"
         tail -5 "$dir/$name.log" | sed 's/^/    /'
-        jq -n --arg step "$name" --argjson status "$status" --arg command "$*" \
-            --arg tail "$(tail -20 "$dir/$name.log")" \
-            '{failed: {step: $step, status: $status, command: $command, tail: $tail}}' \
-            >"$dir/failure.json"
+        record_failure "$dir" "$name" "$status" "$*" "$dir/$name.log"
     fi
     return "$status"
 }
 
-# The model/1 of the case folder $1 (id $2, polygons source $3) from its scene and polygons.
+# The model/1 of the case folder $1 (id $2, polygons source $3) from its scene and polygons; the
+# status of jq, or 1 without a polygons file. Called as a condition: no command stops it on error.
 write_model() {
     local dir=$1 id=$2 src=$3 found polygons
     found=("$dir"/polygons/*.geojson)
+    if [[ ${#found[@]} == 0 ]]; then
+        echo "no polygons file in $dir/polygons" >&2
+        return 1
+    fi
     polygons=polygons/$(basename "${found[0]}")
     jq --arg id "$id" --arg src "$src" --arg polygons "$polygons" --slurpfile poly "$dir/$polygons" '
         ["portal_wall", "central_wall", "vessel_wall", "necrosis_border", "section_edge",
@@ -221,15 +235,18 @@ write_model() {
           }' "$dir/scene/scene.json" >"$dir/model.json"
 }
 
-# The counts of `voxstrata import`'s output and the store size, as JSON.
+# The counts of `voxstrata import`'s output and the store size, as JSON; jq's status (an output
+# without the lines fails). Called as a condition: no command stops it on error.
 import_counts() {
-    local dir=$1
-    jq -R -s --argjson store "$(du -sb "$dir/store" | cut -f1)" '
+    local dir=$1 bytes
+    bytes=$(du -sb "$dir/store" | cut -f1) || return 1
+    jq -R -s --argjson store "$bytes" '
         def num: tonumber;
         split("\n") as $lines
         | {
-            polygons: ($lines | map(capture("^  polygons (?<id>[^:]+): (?<areas>[0-9]+) areas \\((?<rings>[0-9]+) rings, (?<points>[0-9]+) points\\), (?<edge_chains>[0-9]+) edge chains"))
-                | first | .areas |= num | .rings |= num | .points |= num | .edge_chains |= num),
+            polygons: ($lines | map(capture("^  polygons (?<id>[^:]+): (?<areas>[0-9]+) areas \\((?<rings>[0-9]+) rings, (?<points>[0-9]+) points\\), (?<edge_chains>[0-9]+) edge chains \\((?<edge_points>[0-9]+) points\\)"))
+                | first | .areas |= num | .rings |= num | .points |= num | .edge_chains |= num
+                | .edge_points |= num),
             rasters: ($lines | map(capture("^  raster (?<id>[^:]+): (?<rows>[0-9]+) x (?<cols>[0-9]+) pixels of (?<um_per_px>[0-9.e+-]+) um"))
                 | map(.rows |= num | .cols |= num | .um_per_px |= num)),
             cli_seconds: ($lines | map(capture("^time (?<s>[0-9.]+) s")) | first | .s | num),
@@ -237,10 +254,10 @@ import_counts() {
           }' "$dir/import.log"
 }
 
-# The polygons file of the case folder $1.
+# The polygons file of the case folder $1 (empty without one: the step that reads it fails).
 polygons_file() {
     local found=("$1"/polygons/*.geojson)
-    printf '%s\n' "${found[0]}"
+    printf '%s\n' "${found[0]-}"
 }
 
 # One case: case $1 (folder name), slide $2 (H&E stem), centre "ROW COL" $3 (empty: the section).
@@ -280,10 +297,17 @@ run_case() {
             --cyp2e1 "$P/${slide}_cyp2e1_readout.npz" --necrosis "$P/${slide}_he_necrosis.npz" \
             --out "$dir/scene"; then
         log "  model"
-        write_model "$dir" "$id" "$src"
-        if step "$dir" import "$VOXSTRATA" import "$dir/model.json" --out "$dir/store"; then
-            import_counts "$dir" >"$dir/counts.json"
-            log "  $(jq -c '.polygons' "$dir/counts.json"), store $(jq .store_bytes "$dir/counts.json") B"
+        if ! write_model "$dir" "$id" "$src" 2>"$dir/model.log"; then
+            log "  model failed"
+            record_failure "$dir" model 1 "write_model $dir $id $src" "$dir/model.log"
+        elif step "$dir" import "$VOXSTRATA" import "$dir/model.json" --out "$dir/store"; then
+            if import_counts "$dir" >"$dir/counts.json" 2>"$dir/counts.log"; then
+                log "  $(jq -c '.polygons' "$dir/counts.json"), store $(jq .store_bytes "$dir/counts.json") B"
+            else
+                log "  counts failed"
+                rm -f "$dir/counts.json"
+                record_failure "$dir" counts 1 "import_counts $dir" "$dir/counts.log"
+            fi
         fi
     fi
     jq -n --arg case "$name" --arg slide "$he" --arg centre "$centre" \
