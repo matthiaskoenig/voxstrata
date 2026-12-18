@@ -11,10 +11,10 @@ cropped anew is on the old pyramid and fits neither. Prints `lumen`, `lobules` o
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 import numpy as np
-from slideviz.io.reader import find_slide, open_slide
 
 # The maps: name, file suffix after the slide stem, the array whose shape is the map's grid.
 MAPS = (
@@ -31,6 +31,10 @@ def main() -> None:
     parser.add_argument("--predictions", type=Path, required=True, help="the folder of the maps")
     parser.add_argument("--slide", required=True, help="the slide stem without the stain")
     args = parser.parse_args()
+
+    # no bytecode of slideviz's modules in its checkout; set before the first of them is imported
+    sys.dont_write_bytecode = True
+    from slideviz.io.reader import find_slide, open_slide
 
     _, levels = open_slide(find_slide(args.slides, f"{args.slide}_he"))
     shapes = {tuple(level.shape[:2]) for level in levels}

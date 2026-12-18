@@ -1,8 +1,7 @@
 //! The polygons importer: the areas and edge chains of a slide field in um in the model frame,
 //! equal bit for bit to `contracts::Polygons::load` where the file is in um without a transform.
-//! With `VOXSTRATA_SLIDE_EXPORT` naming the scene folder of a fresh slideviz export (the
-//! `scene/` of a case of `scripts/e2e/slide_import.sh`), its polygons are checked too; without
-//! it that test returns at once.
+//! An ignored test checks the polygons of a fresh slideviz export too, the scene folder which
+//! `VOXSTRATA_SLIDE_EXPORT` names (the `scene/` of a case of `scripts/e2e/slide_import.sh`).
 
 use std::path::{Path, PathBuf};
 
@@ -116,20 +115,19 @@ fn field_equals_polygons_load() {
 }
 
 /// The polygons file of the scene in the folder of `VOXSTRATA_SLIDE_EXPORT` (its `mesh.path`,
-/// relative to the folder), `None` without the variable.
-fn export_polygons() -> Option<PathBuf> {
-    let dir = PathBuf::from(std::env::var_os(EXPORT_ENV).filter(|v| !v.is_empty())?);
+/// relative to the folder).
+fn export_polygons() -> PathBuf {
+    let dir = PathBuf::from(std::env::var_os(EXPORT_ENV).expect(EXPORT_ENV));
     let scene: Value =
         serde_json::from_slice(&std::fs::read(dir.join("scene.json")).expect("scene")).unwrap();
     let path = scene["mesh"]["path"].as_str().expect("mesh.path");
-    Some(dir.join(path))
+    dir.join(path)
 }
 
 #[test]
+#[ignore = "needs VOXSTRATA_SLIDE_EXPORT: the scene folder of a slide_import.sh case"]
 fn fresh_export_equals_polygons_load() {
-    let Some(path) = export_polygons() else {
-        return;
-    };
+    let path = export_polygons();
     let g = assert_equals_polygons_load(&path);
     assert!(!field(&g).areas.is_empty());
     assert!(!field(&g).edges.is_empty());

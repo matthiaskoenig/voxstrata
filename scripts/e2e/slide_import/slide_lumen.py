@@ -21,8 +21,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
-from slideviz.data.provenance import code_version
-from slideviz.io.reader import find_slide
 
 PREFIX = "mouse_apap_"
 
@@ -35,6 +33,11 @@ def main() -> None:
     parser.add_argument("--slide", required=True, help="the slide stem without the stain")
     parser.add_argument("--out", type=Path, required=True, help="the npz file to write")
     args = parser.parse_args()
+
+    # no bytecode of slideviz's modules in its checkout; set before the first of them is imported
+    sys.dont_write_bytecode = True
+    from slideviz.data.provenance import code_version
+    from slideviz.io.reader import find_slide
 
     scripts = args.repo.resolve() / "scripts"
     sys.path.insert(0, str(scripts))

@@ -32,7 +32,8 @@
 #   SLIDEVIZ_DATA   slides (<stem>.crop and sidecars) with predictions/
 #                   [/data/koeniglab/image.analysis/mouse_apap_dose_series/slideviz]
 #   SLIDEVIZ_REPO   the slideviz checkout, with its uv environment .venv and its pixi environment
-#                   mesh/.pixi, used as they are [~/git/slideviz]
+#                   mesh/.pixi, used as they are (uv --frozen --no-sync, pixi --as-is: nothing is
+#                   installed or synced) [~/git/slideviz]
 #   SLIDES          H&E slide stems of the whole sections, may be empty [every mouse_apap_*_he slide
 #                   of SLIDEVIZ_DATA with <slide>_he_lumen.npz, <slide>_he_necrosis.npz,
 #                   <slide>_cyp2e1_readout.npz and <slide>_cyp2e1_lobules.npz in predictions/]
@@ -60,6 +61,8 @@ TARGET=${CARGO_TARGET_DIR:-$ROOT/target}
 OUT=$(realpath -m "${OUT:-$TARGET/e2e/slide_import}")
 LIMIT=${LIMIT:-2h}
 PIXI=${PIXI:-$HOME/.pixi/bin/pixi}
+# No bytecode of slideviz's modules in its checkout (uv's and pixi's Python inherit it).
+export PYTHONDONTWRITEBYTECODE=1
 BUILD=${BUILD:-1}
 PETSC_ENV=${PETSC_ENV:-$ROOT/deps/install/native-opt/env.sh}
 VOXSTRATA=$TARGET/release/voxstrata
@@ -78,8 +81,6 @@ log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 
 # Python in slideviz's uv environment, as it is (no sync).
 uv_py() { uv run --quiet --frozen --no-sync --project "$SLIDEVIZ_REPO" python "$@"; }
-# Python in slideviz's pixi environment of the mesh scripts, as it is.
-pixi_py() { "$PIXI" run --quiet --frozen --manifest-path "$SLIDEVIZ_REPO/mesh/pixi.toml" python "$@"; }
 
 # The H&E slide file of a slide stem without the stain.
 he_file() {
@@ -270,7 +271,7 @@ run_case() {
             "$SLIDEVIZ_REPO/scripts/mesh_inputs.py" --he "$file" --lumen "$P/${slide}_he_lumen.npz" \
             --necrosis "$P/${slide}_he_necrosis.npz" --cyp2e1 "$P/${slide}_cyp2e1_readout.npz" \
             --lobules "$P/${slide}_cyp2e1_lobules.npz" "${args[@]}" --out "$dir/inputs" \
-        && step "$dir" polygons "$PIXI" run --quiet --frozen --manifest-path "$SLIDEVIZ_REPO/mesh/pixi.toml" \
+        && step "$dir" polygons "$PIXI" run --quiet --as-is --manifest-path "$SLIDEVIZ_REPO/mesh/pixi.toml" \
             python "$SLIDEVIZ_REPO/mesh/polygons.py" --inputs "$dir/inputs/${animal}_mesh_inputs.npz" \
             --tolerance-um 2 --variant follow --out "$dir/polygons" \
         && step "$dir" scene uv run --quiet --frozen --no-sync --project "$SLIDEVIZ_REPO" python \

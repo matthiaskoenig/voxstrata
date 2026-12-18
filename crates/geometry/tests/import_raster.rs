@@ -1,8 +1,7 @@
 //! The raster importer: slideviz's maps of a slide field on their pixel grid in the model frame,
-//! equal bit for bit to `maps::Map::read` of the same array without a transform. With
-//! `VOXSTRATA_SLIDE_EXPORT` naming the scene folder of a fresh slideviz export (the `scene/` of a
-//! case of `scripts/e2e/slide_import.sh`), its maps are checked too; without it that test
-//! returns at once.
+//! equal bit for bit to `maps::Map::read` of the same array without a transform. An ignored test
+//! checks the maps of a fresh slideviz export too, the scene folder which `VOXSTRATA_SLIDE_EXPORT`
+//! names (the `scene/` of a case of `scripts/e2e/slide_import.sh`).
 
 #![cfg(feature = "store")]
 
@@ -146,10 +145,9 @@ fn maps_equal_map_read() {
 }
 
 #[test]
+#[ignore = "needs VOXSTRATA_SLIDE_EXPORT: the scene folder of a slide_import.sh case"]
 fn fresh_export_equals_map_read() {
-    let Some(dir) = std::env::var_os(EXPORT_ENV).filter(|v| !v.is_empty()) else {
-        return;
-    };
+    let dir = std::env::var_os(EXPORT_ENV).expect(EXPORT_ENV);
     for spec in maps_of(Path::new(&dir)) {
         let [rows, cols] = assert_equals_map_read(&spec);
         assert!(rows > 0 && cols > 0);
