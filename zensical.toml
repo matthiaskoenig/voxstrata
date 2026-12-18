@@ -96,6 +96,7 @@ nav = [
     ] },
     { "Importer" = [
       { "The Cube_quad vessel sets imported" = "results/2026-12-importer/import-cube-quad.md" },
+      { "The latest APAP slides imported" = "results/2026-12-slide-import/slide-import.md" },
     ] },
     { "Performance" = [
       { "The browser on all cores" = "results/2026-11-browser-multicore.md" },

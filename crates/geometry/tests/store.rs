@@ -11,7 +11,7 @@ use geometry::store;
 use geometry::{Data, Geometry, Graph, Params, PointSet};
 
 mod common;
-use common::{test_dir, tree_bytes};
+use common::{slide_geometry, test_dir, tree_bytes};
 
 fn small_geometry() -> Geometry {
     let pressure = Data {
@@ -72,7 +72,10 @@ fn small_geometry() -> Geometry {
         }],
         graphs: BTreeMap::from([("trees.A".into(), graph)]),
         points: BTreeMap::from([("trees.terminals".into(), terminals)]),
+        polygons: BTreeMap::new(),
+        rasters: BTreeMap::new(),
         params: BTreeMap::from([("lobule".into(), params)]),
+        slide: None,
         provenance: GeometryProvenance {
             voxstrata: "0.2.0".into(),
             commit: "abc".into(),
@@ -239,4 +242,256 @@ fn a_store_of_another_format_is_refused() {
     std::fs::write(&path, text.replace("geometry/1", "geometry/9")).unwrap();
     let e = store::read(d.path()).unwrap_err().to_string();
     assert!(e.contains("geometry/9") && e.contains("geometry/1"), "{e}");
+}
+
+/// The JSON of the metadata (`zarr.json`) of the node `node` of the store in `dir`.
+fn metadata(dir: &std::path::Path, node: &str) -> serde_json::Value {
+    let text = std::fs::read_to_string(dir.join(node).join("zarr.json")).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+/// The values of the u64 array `node` of the store in `dir`, read with zarrs.
+fn read_u64(dir: &std::path::Path, node: &str) -> Vec<u64> {
+    use zarrs::array::Array;
+    let storage = std::sync::Arc::new(zarrs::filesystem::FilesystemStore::new(dir).unwrap());
+    let array = Array::open(storage, &format!("/{node}")).unwrap();
+    array
+        .retrieve_array_subset::<Vec<u64>>(&array.subset_all())
+        .unwrap()
+}
+
+#[test]
+fn polygons_round_trip() {
+    let mut g = slide_geometry(3, 5);
+    g.rasters.clear();
+    let d = test_dir();
+    store::write(&g, d.path()).unwrap();
+    assert_eq!(store::read(d.path()).unwrap(), g);
+
+    let shape = |node: &str| metadata(d.path(), &format!("polygons/field/{node}"))["shape"].clone();
+    assert_eq!(shape("areas/points"), serde_json::json!([19, 2]));
+    assert_eq!(shape("areas/ring_ends"), serde_json::json!([4]));
+    assert_eq!(shape("areas/ends"), serde_json::json!([3]));
+    assert_eq!(shape("areas/value"), serde_json::json!([3]));
+    assert_eq!(shape("edges/points"), serde_json::json!([5, 2]));
+    assert_eq!(shape("edges/ends"), serde_json::json!([2]));
+    assert_eq!(shape("edges/value"), serde_json::json!([2]));
+    // the outer ring of 5 vertices and the hole of 4, then the two polygons of the MultiPolygon
+    assert_eq!(
+        read_u64(d.path(), "polygons/field/areas/ring_ends"),
+        [5, 9, 14, 19]
+    );
+    assert_eq!(read_u64(d.path(), "polygons/field/areas/ends"), [2, 3, 4]);
+    assert_eq!(read_u64(d.path(), "polygons/field/edges/ends"), [3, 5]);
+    let attrs = &metadata(d.path(), "polygons/field")["attributes"];
+    assert_eq!(attrs["source"], "field");
+    assert_eq!(
+        attrs["area_tags"],
+        serde_json::json!(["necrotic", "surviving", "surviving"])
+    );
+    assert_eq!(
+        attrs["edge_tags"],
+        serde_json::json!(["portal_wall", "field_cut"])
+    );
+    assert_eq!(attrs["meta"]["slideviz"]["version"], "0.4.0");
+}
+
+#[test]
+fn raster_round_trip() {
+    let mut g = slide_geometry(3, 5);
+    let raster = g.rasters.get_mut("zonation").unwrap();
+    raster.values[5 + 2] = f64::NAN;
+    raster.values[0] = -0.0;
+    let d = test_dir();
+    store::write(&g, d.path()).unwrap();
+    let read = store::read(d.path()).unwrap();
+    let (a, b) = (&read.rasters["zonation"], &g.rasters["zonation"]);
+    assert_eq!(a.shape, [3, 5]);
+    assert_eq!(
+        a.values.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        b.values.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+    );
+    assert!(a.values[7].is_nan() && a.values[0].is_sign_negative());
+    assert_eq!(a.source, b.source);
+    assert_eq!(a.origin_um, b.origin_um);
+    assert_eq!(a.spacing_um, b.spacing_um);
+    assert_eq!(a.unit, b.unit);
+    assert_eq!(a.attributes, b.attributes);
+    let values = metadata(d.path(), "rasters/zonation/values");
+    assert_eq!(values["shape"], serde_json::json!([3, 5]));
+    assert_eq!(values["attributes"]["units"], "1");
+}
+
+#[test]
+fn raster_tiled_in_two_dimensions() {
+    let mut g = slide_geometry(2100, 1300);
+    g.polygons.clear();
+    let d = test_dir();
+    store::write(&g, d.path()).unwrap();
+    let values = metadata(d.path(), "rasters/zonation/values");
+    assert_eq!(
+        values["chunk_grid"]["configuration"]["chunk_shape"],
+        serde_json::json!([1024, 1024])
+    );
+    let sharding = &values["codecs"][0];
+    assert_eq!(sharding["name"], "sharding_indexed");
+    assert_eq!(
+        sharding["configuration"]["chunk_shape"],
+        serde_json::json!([256, 256])
+    );
+    assert!(values["attributes"].get("_zarrs").is_none());
+    assert_eq!(store::read(d.path()).unwrap(), g);
+}
+
+#[test]
+fn slide_in_the_frame() {
+    let g = slide_geometry(3, 5);
+    let d = test_dir();
+    store::write(&g, d.path()).unwrap();
+    let root = metadata(d.path(), "");
+    assert_eq!(
+        root["attributes"]["voxstrata"]["frame"]["slide"],
+        serde_json::json!({"name": "mouse_apap_281mg_m1_he", "um_per_px": 0.2210677572676025})
+    );
+    assert_eq!(store::read(d.path()).unwrap().slide, g.slide);
+    // a geometry without a slide writes no key `slide`
+    let d = test_dir();
+    store::write(&small_geometry(), d.path()).unwrap();
+    let frame = &metadata(d.path(), "")["attributes"]["voxstrata"]["frame"];
+    assert_eq!(frame, &serde_json::json!({"length": "um"}));
+}
+
+#[test]
+fn a_raster_off_its_grid_is_refused() {
+    let refused = |change: fn(&mut geometry::Raster)| {
+        let mut g = slide_geometry(3, 5);
+        change(g.rasters.get_mut("zonation").unwrap());
+        let d = test_dir();
+        let e = store::write(&g, d.path()).unwrap_err().to_string();
+        assert!(!d.path().join("zarr.json").exists());
+        e
+    };
+    let e = refused(|r| r.values.pop().map(drop).unwrap());
+    assert!(
+        e.contains("raster 'zonation' has 14 values for 3 x 5 pixels"),
+        "{e}"
+    );
+    let e = refused(|r| r.spacing_um[1] = 0.0);
+    assert!(e.contains("spacing") && e.contains("> 0"), "{e}");
+    let e = refused(|r| r.spacing_um[0] = f64::INFINITY);
+    assert!(e.contains("spacing"), "{e}");
+    let e = refused(|r| r.origin_um[0] = f64::NAN);
+    assert!(e.contains("origin"), "{e}");
+}
+
+#[test]
+fn ids_of_polygons_and_rasters_are_store_names() {
+    let mut g = slide_geometry(3, 5);
+    let set = g.polygons.remove("field").unwrap();
+    g.polygons.insert("a/b".into(), set);
+    let e = store::write(&g, test_dir().path()).unwrap_err().to_string();
+    assert!(e.contains("polygon set id 'a/b'"), "{e}");
+    let mut g = slide_geometry(3, 5);
+    let raster = g.rasters.remove("zonation").unwrap();
+    g.rasters.insert("__x".into(), raster);
+    let e = store::write(&g, test_dir().path()).unwrap_err().to_string();
+    assert!(e.contains("raster id '__x'"), "{e}");
+}
+
+#[test]
+fn tags_other_than_the_areas_and_chains_are_refused_on_read() {
+    let g = slide_geometry(3, 5);
+    for (key, message) in [
+        ("area_tags", "has 3 areas and 2 area tags"),
+        ("edge_tags", "has 2 edge chains and 1 edge tags"),
+    ] {
+        let d = test_dir();
+        store::write(&g, d.path()).unwrap();
+        let path = d.path().join("polygons/field/zarr.json");
+        let mut meta: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        meta["attributes"][key].as_array_mut().unwrap().pop();
+        std::fs::write(&path, meta.to_string()).unwrap();
+        let e = store::read(d.path()).unwrap_err().to_string();
+        assert!(e.contains("/polygons/field") && e.contains(message), "{e}");
+    }
+}
+
+#[test]
+fn ends_off_their_points_are_refused_on_read() {
+    use zarrs::array::Array;
+    let g = slide_geometry(3, 5);
+    let d = test_dir();
+    store::write(&g, d.path()).unwrap();
+    let storage = std::sync::Arc::new(zarrs::filesystem::FilesystemStore::new(d.path()).unwrap());
+    let array = Array::open(storage, "/polygons/field/areas/ring_ends").unwrap();
+    array
+        .store_array_subset(&array.subset_all(), &[5u64, 9, 14, 18])
+        .unwrap();
+    let e = store::read(d.path()).unwrap_err().to_string();
+    assert!(
+        e.contains("ring_ends") && e.contains("19 elements") && e.contains("ends at 18"),
+        "{e}"
+    );
+}
+
+/// A polygon set without areas and one without edge chains (arrays of length 0) read back as they
+/// were written, and so does a set with neither.
+#[test]
+fn empty_polygon_sets_round_trip() {
+    let mut g = slide_geometry(3, 5);
+    g.rasters.clear();
+    let set = g.polygons["field"].clone();
+    let mut no_areas = set.clone();
+    no_areas.areas.clear();
+    let mut no_edges = set.clone();
+    no_edges.edges.clear();
+    let mut nothing = set;
+    nothing.areas.clear();
+    nothing.edges.clear();
+    nothing.meta = None;
+    g.polygons.insert("no_areas".into(), no_areas);
+    g.polygons.insert("no_edges".into(), no_edges);
+    g.polygons.insert("nothing".into(), nothing);
+    let d = test_dir();
+    store::write(&g, d.path()).unwrap();
+    assert_eq!(store::read(d.path()).unwrap(), g);
+    let shape = |node: &str| metadata(d.path(), node)["shape"].clone();
+    assert_eq!(
+        shape("polygons/no_areas/areas/points"),
+        serde_json::json!([0, 2])
+    );
+    assert_eq!(
+        shape("polygons/no_areas/areas/ring_ends"),
+        serde_json::json!([0])
+    );
+    assert_eq!(
+        shape("polygons/no_edges/edges/points"),
+        serde_json::json!([0, 2])
+    );
+    assert_eq!(
+        shape("polygons/no_edges/edges/ends"),
+        serde_json::json!([0])
+    );
+}
+
+/// A store whose raster was edited off its grid (a spacing of 0 or < 0; JSON holds no value that
+/// is not finite) is refused on read, as on write.
+#[test]
+fn a_raster_off_its_grid_is_refused_on_read() {
+    for spacing in [[1.5, 0.0], [-1.5, 1.5]] {
+        let g = slide_geometry(3, 5);
+        let d = test_dir();
+        store::write(&g, d.path()).unwrap();
+        let path = d.path().join("rasters/zonation/zarr.json");
+        let mut meta: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        meta["attributes"]["spacing_um"] = serde_json::json!(spacing);
+        std::fs::write(&path, meta.to_string()).unwrap();
+        let e = store::read(d.path()).unwrap_err().to_string();
+        assert!(
+            e.contains("raster 'zonation' has the spacing") && e.contains("> 0"),
+            "{spacing:?}: {e}"
+        );
+    }
 }

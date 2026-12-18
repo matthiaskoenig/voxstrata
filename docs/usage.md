@@ -620,9 +620,10 @@ handles).
 
 `voxstrata import` reads the sources of a `model/1` and writes them as a geometry store, a Zarr
 v3 directory of the format [`geometry/1`](contracts.md#geometry1): the vessel graphs and point
-sets in um, in the frame of the model, with the files read and their SHA-256. The engines read
-the store from the next release on; `voxstrata run` does not use it yet. Only `vessels` sources
-are imported, a source of another kind is refused by name.
+sets, the polygon sets and the rasters in um, in the frame of the model, with the files read and
+their SHA-256. The engines read the store from the next release on; `voxstrata run` does not use
+it yet. `vessels`, `polygons` and `raster` sources are imported, a source of another kind is
+refused by name.
 
 ```text
 voxstrata import <MODEL> [--out <DIR>] [--check]
@@ -658,8 +659,48 @@ time 0.05 s
 
 The time of a source is its reading and conversion, the last line adds the writing of the store.
 
+A slide field is a 2D model with a polygons source and raster sources
+([the sources](contracts.md#the-polygons-source), and the `slide` it names,
+[Slide frame](contracts.md#slide-frame)). `testdata/studies/slide_fields/281mg_m1` holds one: the
+areas and edges of a slice, and its zonation, CYP2E1 and necrosis maps on their own pixel grid.
+
+```bash
+target/debug/voxstrata import testdata/studies/slide_fields/281mg_m1/field.model.json --out slide_field.zarr
+```
+
+```text
+source field: polygons
+  files: 1
+  length unit: um
+  polygons field: 9 areas (11 rings, 853 points), 17 edge chains (542 points)
+  time: 0.00 s
+source zonation: raster
+  files: 5
+  length unit: px
+  raster zonation: 288 x 288 pixels of 1.7685842225042125 um, values in 1
+  time: 0.00 s
+source cyp2e1: raster
+  files: 5
+  length unit: px
+  raster cyp2e1: 288 x 288 pixels of 1.7685842225042125 um, values in 1
+  time: 0.00 s
+source necrosis: raster
+  files: 4
+  length unit: px
+  raster necrosis: 288 x 288 pixels of 1.7685842225042125 um, values in 1
+  time: 0.00 s
+bounds um: [6134.334375755861, 2321.266792036779, 0] to [6643.686631837074, 2830.6190481179924, 0]
+wrote slide_field.zarr
+time 0.03 s
+```
+
+The polygons are in `polygons/field/` of the store and each map in `rasters/<id>/values`, a
+raster keeping its own pixel grid: the pixels are not resampled.
+
 The import of the five `Cube_quad` sets, up to 800,008 nodes, is measured in
-[the results](results/2026-12-importer/import-cube-quad.md).
+[the results](results/2026-12-importer/import-cube-quad.md), the import of the whole sections
+of the APAP dose series and of one field of it in
+[the slide import results](results/2026-12-slide-import/slide-import.md).
 
 ## Meshes
 

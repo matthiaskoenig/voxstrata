@@ -16,7 +16,9 @@ use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::{ContractError, LobuleSpec, MesherKind, base_dir, check_version, read_json, resolve};
+use crate::{
+    ContractError, LobuleSpec, MesherKind, Slide, base_dir, check_version, read_json, resolve,
+};
 
 pub const MODEL_VERSION: &str = "model/1";
 
@@ -38,6 +40,10 @@ pub struct Model {
     /// Spatial dimension of the model (2 or 3).
     #[schemars(range(min = 2, max = 3))]
     pub dimension: u8,
+    /// The slide whose pixel frame the model's lengths are in um of, for a model imported from a
+    /// slide: its name and the pixel size of its level 0. 2D only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slide: Option<Slide>,
     /// The sources of geometry, each with a unique id.
     pub sources: Vec<Source>,
     /// What the tissue fills.
@@ -130,6 +136,9 @@ pub enum SourceKind {
         /// Pixel value that marks "no data", if any.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         no_value: Option<f64>,
+        /// Unit of the pixel values (`1` for a dimensionless map, a tag or a probability), a unit
+        /// of the unit table; required.
+        value_unit: String,
     },
     /// A VTK XML UnstructuredGrid (`.vtu`) or PolyData (`.vtp`).
     Vtk {
@@ -644,6 +653,14 @@ impl Model {
         }
         check_id(&self.id, "model id")?;
         let dim = usize::from(self.dimension);
+        if let Some(slide) = &self.slide {
+            if dim != 2 {
+                return Err(invalid(format!(
+                    "slide: a slide frame is 2D, this model has dimension {dim}"
+                )));
+            }
+            slide.check()?;
+        }
 
         let mut source_ids = HashSet::new();
         for source in &mut self.sources {
@@ -878,11 +895,23 @@ impl Source {
                     "source '{id}': vessels are 3D, this model has dimension {dim}"
                 )));
             }
+            SourceKind::Polygons { .. } if dim != 2 => {
+                return Err(invalid(format!(
+                    "source '{id}': polygons are 2D, this model has dimension {dim}"
+                )));
+            }
             SourceKind::Raster {
                 origin_um,
                 no_value,
+                value_unit,
                 ..
             } => {
+                if value_unit.is_empty() {
+                    return Err(invalid(format!(
+                        "source '{id}': value_unit must not be empty (use 1 for a dimensionless \
+                         map)"
+                    )));
+                }
                 check_point(origin_um, dim, "origin_um")
                     .map_err(|e| invalid(format!("source '{id}': {e}")))?;
                 if no_value.is_some_and(|v| !v.is_finite()) {

@@ -748,6 +748,7 @@ version = "0.2.0-rc.3"
 dependencies = [
  "arrow",
  "contracts",
+ "serde_json",
  "sha2",
  "thiserror",
  "toml",

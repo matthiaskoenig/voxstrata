@@ -187,6 +187,14 @@ impl Transform {
         [row(0), row(1), row(2)]
     }
 
+    /// Whether the transform is invertible on the plane: the determinant of the 2x2 linear part
+    /// (the x and y rows and columns) is finite and not 0. A transform that is not maps the
+    /// plane onto a line or a point, or is not a number.
+    pub fn is_invertible_2d(&self) -> bool {
+        let det = self.m[0][0] * self.m[1][1] - self.m[0][1] * self.m[1][0];
+        det.is_finite() && det != 0.0
+    }
+
     /// The factor `s` by which the transform scales every length, `Some` only for a similarity:
     /// the linear part is a rotation times a uniform scale `s > 0`, plus a translation, to a
     /// relative tolerance of 1e-12. A reflection counts as a similarity, with `s` the positive
@@ -232,4 +240,37 @@ fn mul3(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
 /// The `i`-th value of a rotation or a translation, 0 where the spec states none.
 fn at(translate: &[f64], i: usize) -> f64 {
     translate.get(i).copied().unwrap_or(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invertible_2d_refuses_a_singular_or_non_finite_linear_part() {
+        assert!(Transform::identity().is_invertible_2d());
+        assert!(Transform::trs_2d(2.0, 30.0, [1.0, 2.0]).is_invertible_2d());
+        assert!(
+            Transform::matrix_2d([[2.0, 1.0, 10.0], [0.0, 3.0, 20.0], [0.0, 0.0, 1.0]])
+                .is_invertible_2d()
+        );
+        // A mirror is invertible.
+        assert!(
+            Transform::matrix_2d([[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+                .is_invertible_2d()
+        );
+        assert!(
+            !Transform::matrix_2d([[1.0, 2.0, 0.0], [2.0, 4.0, 0.0], [0.0, 0.0, 1.0]])
+                .is_invertible_2d()
+        );
+        assert!(!Transform::matrix_2d([[0.0; 3]; 3]).is_invertible_2d());
+        assert!(
+            !Transform::matrix_2d([[f64::NAN, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+                .is_invertible_2d()
+        );
+        assert!(
+            !Transform::matrix_2d([[f64::INFINITY, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+                .is_invertible_2d()
+        );
+    }
 }

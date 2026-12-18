@@ -139,3 +139,50 @@ fn existing_store_refused() {
     );
     assert!(!run.stdout.contains("trees: vessels"), "{}", run.stdout);
 }
+
+fn field_model(name: &str) -> PathBuf {
+    testdata(&format!("studies/slide_fields/{name}/field.model.json"))
+}
+
+#[test]
+fn slide_field_cli() {
+    let dir = scratch("slide_field");
+    let out = dir.join("g.zarr");
+    let run = import(&field_model("281mg_m1"), &["--out", out.to_str().unwrap()]);
+    assert_success(&run);
+    assert!(
+        run.stdout.contains(
+            "  polygons field: 9 areas (11 rings, 853 points), 17 edge chains (542 points)\n"
+        ),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout
+            .contains("raster zonation: 288 x 288 pixels of 1.7685842225042125 um, values in 1"),
+        "{}",
+        run.stdout
+    );
+    let root: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(out.join("zarr.json")).unwrap()).unwrap();
+    assert_eq!(
+        root["attributes"]["voxstrata"]["frame"]["slide"]["name"],
+        "mouse_apap_281mg_m1_he"
+    );
+    let g = geometry::store::read(&out).expect("store");
+    assert_eq!(g.rasters.len(), 3);
+    assert_eq!(g.polygons.len(), 1);
+}
+
+#[test]
+fn all_slide_fields_import() {
+    for name in ["000mg_m1", "281mg_m1", "500mg_m1"] {
+        let run = import(&field_model(name), &["--check"]);
+        assert_success(&run);
+        assert!(
+            run.stdout.contains("checked, nothing written"),
+            "{name}: {}",
+            run.stdout
+        );
+    }
+}

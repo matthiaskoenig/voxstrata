@@ -6,8 +6,8 @@
 # 1. schemas/ is current: `cargo run -p contracts --example write-schemas`, then no difference of
 #    schemas/ from git's index (a stale schema fails, and so does a new one git does not track);
 # 2. the golden stores of the given voxstrata (scripts/contract/golden.sh) in <out dir>/golden;
-# 3. the golden stores against the schemas: crates/contracts/tests/golden.rs with
-#    VOXSTRATA_GOLDEN_DIR=<out dir>/golden;
+# 3. the golden stores against the schemas: the ignored tests of crates/contracts/tests/golden.rs
+#    (-- --ignored) with VOXSTRATA_GOLDEN_DIR=<out dir>/golden;
 # 4. @voxstrata/contract (scripts/contract/pack-contract.sh, which builds the types from the
 #    schemas and compiles the type test against them) into <out dir>/packages;
 # 5. when the browser build of scripts/wasm/build.sh is there (target/wasm/artifacts.env; the
@@ -76,7 +76,7 @@ rm -f "$OUT"/packages/*.tgz
 step "schemas current" schemas_current
 step "golden stores" bash scripts/contract/golden.sh "$BIN" "$OUT/golden"
 step "golden stores against the schemas" env VOXSTRATA_GOLDEN_DIR="$OUT/golden" \
-  cargo test --quiet --locked -p contracts --test golden
+  cargo test --quiet --locked -p contracts --test golden -- --ignored
 step "pack @voxstrata/contract (with the type test)" bash scripts/contract/pack-contract.sh \
   "$OUT/golden" "$OUT/packages"
 wasm_build=0

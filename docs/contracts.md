@@ -849,6 +849,7 @@ transforms of a model (see [geometry/1](#geometry1)).
 | `version` | exactly `model/1` |
 | `id` | an ASCII letter, then ASCII letters, digits and `_` |
 | `dimension` | 2 or 3; a vessels source needs 3 |
+| `slide` | the slide whose pixel frame the um of the model are, `{"name", "um_per_px"}` (name non-empty, `um_per_px` > 0 and finite, the pixel size of level 0 of the slide); 2D only, refused with `dimension` 3. See [Slide frame](#slide-frame), whose rules hold; the importer records it as the `frame.slide` of the store (optional) |
 | `sources` | the sources of geometry, at least one, with unique ids |
 | `domain` | what the tissue fills: `{"bounds_um": [lower, upper]}` (one value per axis, upper above lower) or a rule, which cannot be `rest` or refer to a tissue or a selection with `region` |
 | `tissues` | the regions that partition the domain, at least one |
@@ -939,11 +940,50 @@ ending in `_fraction`, `_factor` or `_ratio` is dimensionless and keeps its name
 (`scaling.A.radius_factor`). A key that states no unit, a value that is not a finite number and
 two keys that are one name without their suffixes are refused, naming the keys and the file.
 
+### The polygons source
+
+```json
+{"id": "field", "kind": "polygons", "path": "polygons.geojson", "units": {"length": "um"}}
+```
+
+`path` is a [`polygons/1`](#polygons1) file, as slideviz writes the areas and edges of a slide
+field. The vertices are in `units.length` (`um`, or `px` with `um_per_px`, or `m`, `mm`, `nm`),
+converted to um and then moved by the `transform` of the source, any 2D transform that can be
+inverted: a transform that folds the plane onto a line is refused, as it would fold the areas with
+it. A source in um without a transform keeps the bits of the file. The file is checked as the
+mesher checks it (the kinds, the geometry types, the values, no tag that is both an area tag and
+an edge tag), and its `meta` is kept verbatim (a `meta` of `null` is none).
+
+### The raster source
+
+```json
+{"id": "zonation", "kind": "raster", "path": "zonation.zarr",
+ "units": {"length": "px", "um_per_px": 1.7685842225042125},
+ "origin_um": [6135.218667867113, 2322.1510841480313], "value_unit": "1"}
+```
+
+`path` is a 2D Zarr v3 array (rows along y, columns along x), such as the maps of a slide field
+(the zonation, a stain, the necrosis). The pixels are not resampled: the raster stays on its own
+pixel grid, the size of a pixel being `um_per_px`. Keys:
+
+| Key | Meaning |
+| --- | --- |
+| `units` | `{"length": "px", "um_per_px": ...}`, the size of a pixel in um; required |
+| `origin_um` | the position in um of the centre of pixel (0, 0), one value per axis of the model, finite; required. It is the centre of the pixel, not its corner, and not the `origin_um` of the slide frame |
+| `no_value` | a pixel value that marks no data (finite); pixels equal to it, matched in the array's own precision, and NaN pixels are stored as NaN (optional) |
+| `value_unit` | the unit of the pixel values, a unit of the unit table; `1` for a dimensionless map, a tag or a probability; required, not empty |
+| `transform` | only a uniform scale (> 0) and a translation: a rotation, a shear, a non-uniform or a negative scale is refused, as the raster would leave its grid (optional) |
+
+The array may be float64, float32 or an integer of up to 32 bits; the values are widened to
+f64 exactly, and the attributes of the array (the exporter's provenance) are kept verbatim. The
+files read are `zarr.json` and the chunk files of the array, each recorded with its SHA-256. A
+`.vti` file is refused: that raster is not imported yet.
+
 ## geometry/1
 
-The geometry store `voxstrata import` writes from the sources of a `model/1`: a Zarr v3
-directory of the vessel graphs and the point sets in um, in the frame of the model
-(`schemas/geometry-1.schema.json`). The engines read it from PR 2 on, and `scene/1` and
+The geometry store `voxstrata import` writes from the sources of a `model/1`: a Zarr v3 directory
+of the vessel graphs, the point sets, the polygon sets and the rasters in um, in the frame of the
+model (`schemas/geometry-1.schema.json`). The engines read it from PR 2 on, and `scene/1` and
 `study/1` stay until then.
 
 The root group has the attribute `voxstrata`:
@@ -976,7 +1016,8 @@ The root group has the attribute `voxstrata`:
 | `format` | exactly `geometry/1`; a store of another format is refused naming both |
 | `dimension` | 2 or 3 |
 | `frame.length` | `um`, the only unit of the positions |
-| `bounds_um` | lower and upper corner of everything in the store |
+| `frame.slide` | `{name, um_per_px}`, the `slide` of the model: the um of the store are the pixel frame of level 0 of that slide times `um_per_px` ([Slide frame](#slide-frame)); absent for a model without one |
+| `bounds_um` | lower and upper corner of everything in the store (a raster counts as the pixels' outer edges, the polygons by their vertices; the z of a 2D store is 0) |
 | `sources` | per source of the model: `id`, `kind`, the `files` read (`path`, `bytes`, `sha256`), `length_unit` (the unit the files were given in), `transform` (the 4 x 4 matrix, absent for none) and `columns` (`scaled` or `generator`, the column set the radius was read from; vessels only) |
 | `params` | per source the parameters it carries, each `{value, unit}` in the reference unit, named without unit suffixes |
 | `provenance` | the voxstrata version, the git commit of the build that wrote the store (empty if unknown) and `dirty`, whether its working tree had changes beyond the commit (absent if unknown) |
@@ -990,20 +1031,36 @@ The arrays:
 | `graphs/<source>.<tree>/edges/radius_um` | f64, `[E]`, the lumen radius |
 | `graphs/<source>.<tree>/nodes/<name>`, `.../edges/<name>` | f64, `[N]` or `[E]`, the data of the nodes and of the edges |
 | `points/<source>.terminals/position` and `.../<name>` | f64, `[P, 3]` and `[P]` |
+| `polygons/<id>/areas/points` | f64, `[P, 2]`, um, the vertices of every ring, ring after ring |
+| `polygons/<id>/areas/ring_ends` | u64, `[R]`, the end of every ring in `areas/points` |
+| `polygons/<id>/areas/ends` | u64, `[A]`, the end of every area in the rings (the first ring of an area is its outer boundary, the others its holes) |
+| `polygons/<id>/areas/value` | u32, `[A]`, the value of every area |
+| `polygons/<id>/edges/points` | f64, `[Q, 2]`, um, the vertices of every chain, chain after chain |
+| `polygons/<id>/edges/ends` | u64, `[C]`, the end of every chain in `edges/points` |
+| `polygons/<id>/edges/value` | u32, `[C]`, the value of every chain |
+| `rasters/<id>/values` | f64, `[rows, cols]`, rows along y, NaN for no data, in the reference unit of the dimension of `value_unit` (the array's `units`) |
 
 The attributes of a graph group hold `source`, `tree` (A, P, V or B), `inflow` and the `root`
-node, those of a point group `source` and `labels`. Every array has the attribute `units`: `um`
-for positions and radii, the reference unit of its dimension for data.
+node, those of a point group `source` and `labels`. The attributes of a polygon group hold
+`source`, `area_tags` and `edge_tags` (the tag of every area and of every chain, in the order of
+the arrays) and `meta`, the `meta` of the file verbatim (absent if the file has none). Those of a
+raster group hold `source`, `origin_um` (the centre of pixel (0, 0)), `spacing_um` (`[dx, dy]`,
+the size of a pixel) and `attributes`, the attributes of the source array verbatim; pixel (row i,
+column j) is centred at `origin_um + (j dx, i dy)`. Every array has the attribute `units`: `um`
+for positions and radii, the reference unit of its dimension for data. The groups `graphs`,
+`points`, `polygons` and `rasters` are always there, empty where a model has no source of the kind
+(a reader requires every group of the store).
 
 The store is deterministic: arrays are chunked in 65536 rows, sharded in 4096-row subchunks,
-compressed with zstd level 3 and a crc32c checksum, and the same inputs and the same build give
+compressed with zstd level 3 and a crc32c checksum; the values of a raster are stored in shards of
+1024 x 1024 pixels, each holding subchunks of 256 x 256. The same inputs and the same build give
 the same bytes. The paths of the files in `sources` are canonical absolute paths, so a store
 records where it came from and the hashes say whether the files are still the ones it was made
 from. A store is refused if the directory exists and is not empty, before the sources are read.
 The store is written into a hidden directory beside the target (`.<name>.partial-<pid>-<n>`) and
-renamed to the target when it is complete, so a store appears complete or not at all, and a
-failed import leaves neither the target nor the hidden directory. An empty directory at the target
-is replaced. No file is synced to the disk: durability across a power loss is not promised.
+renamed to the target when it is complete, so a store appears complete or not at all, and a failed
+import leaves neither the target nor the hidden directory. An empty directory at the target is
+replaced. No file is synced to the disk: durability across a power loss is not promised.
 
 ## roi/1
 
@@ -1930,7 +1987,7 @@ its GitHub release:
 
 | Package | What | Built by |
 |---|---|---|
-| `@voxstrata/contract` | the JSON schemas of `schemas/`, TypeScript types generated from them (one module per schema and an index), the format strings as constants (`RESULT_FEM = 'result/4'`, `RESULT_VOXEL = 'result/5'`, `SCENE = 'scene/1'`, ..., all in `FORMATS`), and the golden stores: small run directories written by the release's own `voxstrata`, `result/4` (`fem-2d-lobule`, `fem-3d-lobule`, `fem-vessels`) and `result/5` (`voxel-lobule`, `voxel-vessels`), with `manifest.json` (the voxstrata version and commit, the sbmlsim-core version, the formats, per case its study, formats and the sha256 of every file) | `scripts/contract/golden.sh`, `scripts/contract/pack-contract.sh` (`crates/contracts/npm`) |
+| `@voxstrata/contract` | the JSON schemas of `schemas/`, TypeScript types generated from them (one module per schema and an index), the format strings as constants (`RESULT_FEM = 'result/4'`, `RESULT_VOXEL = 'result/5'`, `SCENE = 'scene/1'`, ..., all in `FORMATS`), and the golden stores: small run directories written by the release's own `voxstrata`, `result/4` (`fem-2d-lobule`, `fem-3d-lobule`, `fem-vessels`) and `result/5` (`voxel-lobule`, `voxel-vessels`) and `geometry/1` (`geometry-cube-quad`, `geometry-slide-field`, written by `voxstrata import`), with `manifest.json` (the voxstrata version and commit, the sbmlsim-core version, the formats, per case its study, formats and the sha256 of every file) | `scripts/contract/golden.sh`, `scripts/contract/pack-contract.sh` (`crates/contracts/npm`) |
 | `@voxstrata/wasm` | the [live API](#live-api) in browsers, workers and Node: `voxstrata.mjs` with its declarations, `pool.mjs` and `kernel-worker.mjs`, the built `voxstrata.wasm`, sbmlsim-core's compiler and its modules, the build record `artifacts.env` (version, commit, sbmlsim-core's revision), and the inputs of the live runs in `live/` (the slab scenes, the demo's study and its cell model), which must match the build that reads them | `scripts/wasm/build.sh`, `scripts/contract/pack-wasm.sh` (`wasm/js`) |
 
 The golden studies are `testdata/golden/*.study.json` (the cases in `cases.json`); they run on
@@ -1971,8 +2028,8 @@ npm install --save-exact @voxstrata/wasm                 # the live runs' runtim
 
 **Their CI.** The job `contract` of `ci.yml` (`.github/workflows/packages.yml`) builds them on
 every pull request and push to `main` as `scripts/contract/build.sh` does: `schemas/` current, the
-golden stores of the release `voxstrata`, their JSON against the schemas
-(`crates/contracts/tests/golden.rs` with `VOXSTRATA_GOLDEN_DIR`), both packages packed with the
-type test and the packed `@voxstrata/wasm` run in Node, and uploads the tarballs as the artifact
-`packages`. `release.yml` builds the same on a tag and publishes them. The full
-`scripts/check.sh` runs the same steps locally (target/contract/packages).
+golden stores of the release `voxstrata`, their JSON against the schemas (the ignored tests of
+`crates/contracts/tests/golden.rs`, run with `VOXSTRATA_GOLDEN_DIR` and `-- --ignored`), both
+packages packed with the type test and the packed `@voxstrata/wasm` run in Node, and uploads the
+tarballs as the artifact `packages`. `release.yml` builds the same on a tag and publishes them.
+The full `scripts/check.sh` runs the same steps locally (target/contract/packages).
