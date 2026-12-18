@@ -1,5 +1,8 @@
 //! The polygons importer: the areas and edge chains of a slide field in um in the model frame,
 //! equal bit for bit to `contracts::Polygons::load` where the file is in um without a transform.
+//! With `VOXSTRATA_SLIDE_EXPORT` naming the scene folder of a fresh slideviz export (the
+//! `scene/` of a case of `scripts/e2e/slide_import.sh`), its polygons are checked too; without
+//! it that test returns at once.
 
 use std::path::{Path, PathBuf};
 
@@ -16,7 +19,19 @@ const FIELD: &str = concat!(
     "/../../testdata/studies/slide_fields/281mg_m1/polygons.geojson"
 );
 
+/// The variable naming the scene folder of a fresh slideviz export.
+const EXPORT_ENV: &str = "VOXSTRATA_SLIDE_EXPORT";
+
 fn source(length: &str, um_per_px: Option<f64>, transform: Option<Value>) -> Source {
+    source_at(Path::new(FIELD), length, um_per_px, transform)
+}
+
+fn source_at(
+    path: &Path,
+    length: &str,
+    um_per_px: Option<f64>,
+    transform: Option<Value>,
+) -> Source {
     Source {
         id: "field".into(),
         units: SourceUnits {
@@ -25,7 +40,7 @@ fn source(length: &str, um_per_px: Option<f64>, transform: Option<Value>) -> Sou
         },
         transform: transform.map(|t| serde_json::from_value::<TransformSpec>(t).expect("spec")),
         kind: SourceKind::Polygons {
-            path: PathBuf::from(FIELD),
+            path: path.to_path_buf(),
         },
     }
 }
@@ -63,13 +78,13 @@ fn bits(p: [f64; 2]) -> [u64; 2] {
     p.map(f64::to_bits)
 }
 
-#[test]
-fn field_equals_polygons_load() {
-    let g = run(&source("um", None, None), Path::new(FIELD)).expect("import");
-    let want = Polygons::load(FIELD).expect("load");
+/// Imports the polygons file `path` in um and checks it against `Polygons::load` bit for bit; the
+/// geometry.
+fn assert_equals_polygons_load(path: &Path) -> Geometry {
+    let g = run(&source_at(path, "um", None, None), path).expect("import");
+    let want = Polygons::load(path).expect("load");
     let set = field(&g);
     assert_eq!(set.source, "field");
-    assert_eq!(set.areas.len(), 9);
     assert_eq!(set.areas.len(), want.areas.len());
     assert_eq!(set.edges.len(), want.edges.len());
     for (a, b) in set.areas.iter().zip(&want.areas) {
@@ -91,6 +106,33 @@ fn field_equals_polygons_load() {
     assert_eq!(g.sources[0].kind, "polygons");
     assert_eq!(g.sources[0].length_unit, "um");
     assert_eq!(g.sources[0].transform, None);
+    g
+}
+
+#[test]
+fn field_equals_polygons_load() {
+    let g = assert_equals_polygons_load(Path::new(FIELD));
+    assert_eq!(field(&g).areas.len(), 9);
+}
+
+/// The polygons file of the scene in the folder of `VOXSTRATA_SLIDE_EXPORT` (its `mesh.path`,
+/// relative to the folder), `None` without the variable.
+fn export_polygons() -> Option<PathBuf> {
+    let dir = PathBuf::from(std::env::var_os(EXPORT_ENV).filter(|v| !v.is_empty())?);
+    let scene: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("scene.json")).expect("scene")).unwrap();
+    let path = scene["mesh"]["path"].as_str().expect("mesh.path");
+    Some(dir.join(path))
+}
+
+#[test]
+fn fresh_export_equals_polygons_load() {
+    let Some(path) = export_polygons() else {
+        return;
+    };
+    let g = assert_equals_polygons_load(&path);
+    assert!(!field(&g).areas.is_empty());
+    assert!(!field(&g).edges.is_empty());
 }
 
 fn file_value() -> Value {

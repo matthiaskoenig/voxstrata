@@ -1,5 +1,8 @@
 //! The raster importer: slideviz's maps of a slide field on their pixel grid in the model frame,
-//! equal bit for bit to `maps::Map::read` of the same array without a transform.
+//! equal bit for bit to `maps::Map::read` of the same array without a transform. With
+//! `VOXSTRATA_SLIDE_EXPORT` naming the scene folder of a fresh slideviz export (the `scene/` of a
+//! case of `scripts/e2e/slide_import.sh`), its maps are checked too; without it that test
+//! returns at once.
 
 #![cfg(feature = "store")]
 
@@ -24,9 +27,11 @@ const FIELD: &str = concat!(
     "/../../testdata/studies/slide_fields/281mg_m1"
 );
 
-/// The maps of the scene of the field, their paths resolved against its directory.
-fn scene_maps() -> Vec<MapSpec> {
-    let dir = Path::new(FIELD);
+/// The variable naming the scene folder of a fresh slideviz export.
+const EXPORT_ENV: &str = "VOXSTRATA_SLIDE_EXPORT";
+
+/// The maps of the scene in `dir`, their paths resolved against it.
+fn maps_of(dir: &Path) -> Vec<MapSpec> {
     let scene: Value =
         serde_json::from_slice(&std::fs::read(dir.join("scene.json")).expect("scene")).unwrap();
     let mut maps: Vec<MapSpec> = serde_json::from_value(scene["maps"].clone()).expect("maps");
@@ -35,6 +40,11 @@ fn scene_maps() -> Vec<MapSpec> {
     }
     assert_eq!(maps.len(), 3);
     maps
+}
+
+/// The maps of the scene of the field.
+fn scene_maps() -> Vec<MapSpec> {
+    maps_of(Path::new(FIELD))
 }
 
 /// The raster source `id` of the array `path` with the pixel size and origin of `spec`.
@@ -130,39 +140,56 @@ fn write_array<T: Element>(
 #[test]
 fn maps_equal_map_read() {
     for spec in scene_maps() {
-        let g = run(&map_source(&spec)).expect("import");
-        let r = raster(&g, &spec.id);
-        assert_eq!(r.source, spec.id);
-        assert_eq!(r.shape, [288, 288]);
-        assert_eq!(r.unit, "1");
-        assert_eq!(
-            r.origin_um.map(f64::to_bits),
-            spec.origin_um.map(f64::to_bits)
-        );
-        assert_eq!(r.spacing_um, [spec.um_per_px, spec.um_per_px]);
-        // bounds one pixel beyond the raster on every side: the window is the whole array
-        let [rows, cols] = r.shape;
-        let h = spec.um_per_px;
-        let [ox, oy] = spec.origin_um;
-        let bounds = [
-            [ox - h, oy - h],
-            [ox + cols as f64 * h, oy + rows as f64 * h],
-        ];
-        let map = Map::read(&spec, bounds).expect("Map::read");
-        assert_eq!(map.window_size(), [rows, cols]);
-        assert_eq!(r.values.len(), rows * cols);
-        for row in 0..rows {
-            for col in 0..cols {
-                let want = map.pixel(row, col).expect("in the window");
-                assert_eq!(
-                    r.values[row * cols + col].to_bits(),
-                    want.to_bits(),
-                    "{} ({row}, {col})",
-                    spec.id
-                );
-            }
+        let shape = assert_equals_map_read(&spec);
+        assert_eq!(shape, [288, 288]);
+    }
+}
+
+#[test]
+fn fresh_export_equals_map_read() {
+    let Some(dir) = std::env::var_os(EXPORT_ENV).filter(|v| !v.is_empty()) else {
+        return;
+    };
+    for spec in maps_of(Path::new(&dir)) {
+        let [rows, cols] = assert_equals_map_read(&spec);
+        assert!(rows > 0 && cols > 0);
+    }
+}
+
+/// Imports the map `spec` and checks it against `Map::read` bit for bit; its shape.
+fn assert_equals_map_read(spec: &MapSpec) -> [usize; 2] {
+    let g = run(&map_source(spec)).expect("import");
+    let r = raster(&g, &spec.id);
+    assert_eq!(r.source, spec.id);
+    assert_eq!(r.unit, "1");
+    assert_eq!(
+        r.origin_um.map(f64::to_bits),
+        spec.origin_um.map(f64::to_bits)
+    );
+    assert_eq!(r.spacing_um, [spec.um_per_px, spec.um_per_px]);
+    // bounds one pixel beyond the raster on every side: the window is the whole array
+    let [rows, cols] = r.shape;
+    let h = spec.um_per_px;
+    let [ox, oy] = spec.origin_um;
+    let bounds = [
+        [ox - h, oy - h],
+        [ox + cols as f64 * h, oy + rows as f64 * h],
+    ];
+    let map = Map::read(spec, bounds).expect("Map::read");
+    assert_eq!(map.window_size(), [rows, cols]);
+    assert_eq!(r.values.len(), rows * cols);
+    for row in 0..rows {
+        for col in 0..cols {
+            let want = map.pixel(row, col).expect("in the window");
+            assert_eq!(
+                r.values[row * cols + col].to_bits(),
+                want.to_bits(),
+                "{} ({row}, {col})",
+                spec.id
+            );
         }
     }
+    r.shape
 }
 
 #[test]

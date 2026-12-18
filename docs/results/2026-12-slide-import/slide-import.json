@@ -1,0 +1,1493 @@
+{
+  "slideviz": "099634d",
+  "voxstrata": "18aa69a0",
+  "regenerate": "auto",
+  "regenerated": [
+    {
+      "slide": "mouse_apap_281mg_m1",
+      "map": "lumen",
+      "command": "scripts/e2e/slide_import/slide_lumen.py --slide mouse_apap_281mg_m1"
+    },
+    {
+      "slide": "mouse_apap_281mg_m1",
+      "map": "lobules",
+      "command": "scripts/zonation_layers.py --blocks mouse_apap_281mg_m1_ --workers 1"
+    },
+    {
+      "slide": "mouse_apap_000mg_m1",
+      "map": "lumen",
+      "command": "scripts/e2e/slide_import/slide_lumen.py --slide mouse_apap_000mg_m1"
+    },
+    {
+      "slide": "mouse_apap_000mg_m1",
+      "map": "lobules",
+      "command": "scripts/zonation_layers.py --blocks mouse_apap_000mg_m1_ --workers 1"
+    },
+    {
+      "slide": "mouse_apap_000mg_m2",
+      "map": "lumen",
+      "command": "scripts/e2e/slide_import/slide_lumen.py --slide mouse_apap_000mg_m2"
+    },
+    {
+      "slide": "mouse_apap_000mg_m2",
+      "map": "lobules",
+      "command": "scripts/zonation_layers.py --blocks mouse_apap_000mg_m2_ --workers 1"
+    },
+    {
+      "slide": "mouse_apap_000mg_m3",
+      "map": "lumen",
+      "command": "scripts/e2e/slide_import/slide_lumen.py --slide mouse_apap_000mg_m3"
+    },
+    {
+      "slide": "mouse_apap_000mg_m3",
+      "map": "lobules",
+      "command": "scripts/zonation_layers.py --blocks mouse_apap_000mg_m3_ --workers 1"
+    },
+    {
+      "slide": "mouse_apap_089mg_m1",
+      "map": "lumen",
+      "command": "scripts/e2e/slide_import/slide_lumen.py --slide mouse_apap_089mg_m1"
+    },
+    {
+      "slide": "mouse_apap_089mg_m1",
+      "map": "lobules",
+      "command": "scripts/zonation_layers.py --blocks mouse_apap_089mg_m1_ --workers 1"
+    },
+    {
+      "slide": "mouse_apap_089mg_m2",
+      "map": "lumen",
+      "command": "scripts/e2e/slide_import/slide_lumen.py --slide mouse_apap_089mg_m2"
+    },
+    {
+      "slide": "mouse_apap_089mg_m2",
+      "map": "lobules",
+      "command": "scripts/zonation_layers.py --blocks mouse_apap_089mg_m2_ --workers 1"
+    },
+    {
+      "slide": "mouse_apap_089mg_m3",
+      "map": "lumen",
+      "command": "scripts/e2e/slide_import/slide_lumen.py --slide mouse_apap_089mg_m3"
+    },
+    {
+      "slide": "mouse_apap_089mg_m3",
+      "map": "lobules",
+      "command": "scripts/zonation_layers.py --blocks mouse_apap_089mg_m3_ --workers 1"
+    },
+    {
+      "slide": "mouse_apap_158mg_m1",
+      "map": "lumen",
+      "command": "scripts/e2e/slide_import/slide_lumen.py --slide mouse_apap_158mg_m1"
+    },
+    {
+      "slide": "mouse_apap_158mg_m1",
+      "map": "lobules",
+      "command": "scripts/zonation_layers.py --blocks mouse_apap_158mg_m1_ --workers 1"
+    },
+    {
+      "slide": "mouse_apap_158mg_m2",
+      "map": "lumen",
+      "command": "scripts/e2e/slide_import/slide_lumen.py --slide mouse_apap_158mg_m2"
+    },
+    {
+      "slide": "mouse_apap_158mg_m2",
+      "map": "lobules",
+      "command": "scripts/zonation_layers.py --blocks mouse_apap_158mg_m2_ --workers 1"
+    },
+    {
+      "slide": "mouse_apap_158mg_m4",
+      "map": "lumen",
+      "command": "scripts/e2e/slide_import/slide_lumen.py --slide mouse_apap_158mg_m4"
+    },
+    {
+      "slide": "mouse_apap_158mg_m4",
+      "map": "lobules",
+      "command": "scripts/zonation_layers.py --blocks mouse_apap_158mg_m4_ --workers 1"
+    },
+    {
+      "slide": "mouse_apap_281mg_m2",
+      "map": "lumen",
+      "command": "scripts/e2e/slide_import/slide_lumen.py --slide mouse_apap_281mg_m2"
+    },
+    {
+      "slide": "mouse_apap_281mg_m2",
+      "map": "lobules",
+      "command": "scripts/zonation_layers.py --blocks mouse_apap_281mg_m2_ --workers 1"
+    },
+    {
+      "slide": "mouse_apap_281mg_m3",
+      "map": "lumen",
+      "command": "scripts/e2e/slide_import/slide_lumen.py --slide mouse_apap_281mg_m3"
+    },
+    {
+      "slide": "mouse_apap_281mg_m3",
+      "map": "lobules",
+      "command": "scripts/zonation_layers.py --blocks mouse_apap_281mg_m3_ --workers 1"
+    },
+    {
+      "slide": "mouse_apap_281mg_m4",
+      "map": "lumen",
+      "command": "scripts/e2e/slide_import/slide_lumen.py --slide mouse_apap_281mg_m4"
+    },
+    {
+      "slide": "mouse_apap_281mg_m4",
+      "map": "lobules",
+      "command": "scripts/zonation_layers.py --blocks mouse_apap_281mg_m4_ --workers 1"
+    },
+    {
+      "slide": "mouse_apap_375mg_m1",
+      "map": "lumen",
+      "command": "scripts/e2e/slide_import/slide_lumen.py --slide mouse_apap_375mg_m1"
+    },
+    {
+      "slide": "mouse_apap_375mg_m1",
+      "map": "lobules",
+      "command": "scripts/zonation_layers.py --blocks mouse_apap_375mg_m1_ --workers 1"
+    },
+    {
+      "slide": "mouse_apap_375mg_m2",
+      "map": "lumen",
+      "command": "scripts/e2e/slide_import/slide_lumen.py --slide mouse_apap_375mg_m2"
+    },
+    {
+      "slide": "mouse_apap_375mg_m2",
+      "map": "lobules",
+      "command": "scripts/zonation_layers.py --blocks mouse_apap_375mg_m2_ --workers 1"
+    },
+    {
+      "slide": "mouse_apap_375mg_m3",
+      "map": "lumen",
+      "command": "scripts/e2e/slide_import/slide_lumen.py --slide mouse_apap_375mg_m3"
+    },
+    {
+      "slide": "mouse_apap_375mg_m3",
+      "map": "lobules",
+      "command": "scripts/zonation_layers.py --blocks mouse_apap_375mg_m3_ --workers 1"
+    },
+    {
+      "slide": "mouse_apap_500mg_m1",
+      "map": "lumen",
+      "command": "scripts/e2e/slide_import/slide_lumen.py --slide mouse_apap_500mg_m1"
+    },
+    {
+      "slide": "mouse_apap_500mg_m1",
+      "map": "lobules",
+      "command": "scripts/zonation_layers.py --blocks mouse_apap_500mg_m1_ --workers 1"
+    },
+    {
+      "slide": "mouse_apap_500mg_m2",
+      "map": "lumen",
+      "command": "scripts/e2e/slide_import/slide_lumen.py --slide mouse_apap_500mg_m2"
+    },
+    {
+      "slide": "mouse_apap_500mg_m2",
+      "map": "lobules",
+      "command": "scripts/zonation_layers.py --blocks mouse_apap_500mg_m2_ --workers 1"
+    },
+    {
+      "slide": "mouse_apap_500mg_m3",
+      "map": "lumen",
+      "command": "scripts/e2e/slide_import/slide_lumen.py --slide mouse_apap_500mg_m3"
+    },
+    {
+      "slide": "mouse_apap_500mg_m3",
+      "map": "lobules",
+      "command": "scripts/zonation_layers.py --blocks mouse_apap_500mg_m3_ --workers 1"
+    },
+    {
+      "slide": "mouse_apap_500mg_m4",
+      "map": "lumen",
+      "command": "scripts/e2e/slide_import/slide_lumen.py --slide mouse_apap_500mg_m4"
+    },
+    {
+      "slide": "mouse_apap_500mg_m4",
+      "map": "lobules",
+      "command": "scripts/zonation_layers.py --blocks mouse_apap_500mg_m4_ --workers 1"
+    }
+  ],
+  "cases": [
+    {
+      "case": "field_281mg_m1",
+      "slide": "mouse_apap_281mg_m1_he",
+      "centre_rc": [
+        11656,
+        28904
+      ],
+      "regenerate_s": 21,
+      "steps": [
+        {
+          "step": "inputs",
+          "status": 0,
+          "wall_s": 4.66,
+          "peak_rss_kb": 510700
+        },
+        {
+          "step": "polygons",
+          "status": 0,
+          "wall_s": 0.63,
+          "peak_rss_kb": 71072
+        },
+        {
+          "step": "scene",
+          "status": 0,
+          "wall_s": 2.03,
+          "peak_rss_kb": 424296
+        },
+        {
+          "step": "import",
+          "status": 0,
+          "wall_s": 0.03,
+          "peak_rss_kb": 36044
+        }
+      ],
+      "polygons": {
+        "id": "field",
+        "areas": 9,
+        "rings": 11,
+        "points": 850,
+        "edge_chains": 15
+      },
+      "rasters": [
+        {
+          "id": "zonation",
+          "rows": 288,
+          "cols": 288,
+          "um_per_px": 1.7682469638805465
+        },
+        {
+          "id": "cyp2e1",
+          "rows": 288,
+          "cols": 288,
+          "um_per_px": 1.7682469638805465
+        },
+        {
+          "id": "necrosis",
+          "rows": 288,
+          "cols": 288,
+          "um_per_px": 1.7682469638805465
+        }
+      ],
+      "cli_seconds": 0.03,
+      "store_bytes": 423973
+    },
+    {
+      "case": "000mg_m1",
+      "slide": "mouse_apap_000mg_m1_he",
+      "centre_rc": null,
+      "regenerate_s": 23,
+      "steps": [
+        {
+          "step": "inputs",
+          "status": 0,
+          "wall_s": 6.08,
+          "peak_rss_kb": 552056
+        },
+        {
+          "step": "polygons",
+          "status": 0,
+          "wall_s": 2.53,
+          "peak_rss_kb": 511820
+        },
+        {
+          "step": "scene",
+          "status": 0,
+          "wall_s": 8.31,
+          "peak_rss_kb": 820440
+        },
+        {
+          "step": "import",
+          "status": 0,
+          "wall_s": 0.81,
+          "peak_rss_kb": 523688
+        }
+      ],
+      "polygons": {
+        "id": "section",
+        "areas": 12,
+        "rings": 168,
+        "points": 7425,
+        "edge_chains": 362
+      },
+      "rasters": [
+        {
+          "id": "zonation",
+          "rows": 3591,
+          "cols": 4663,
+          "um_per_px": 1.7681491652072876
+        },
+        {
+          "id": "cyp2e1",
+          "rows": 3591,
+          "cols": 4663,
+          "um_per_px": 1.7681491652072876
+        },
+        {
+          "id": "necrosis",
+          "rows": 3591,
+          "cols": 4663,
+          "um_per_px": 1.7681491652072876
+        }
+      ],
+      "cli_seconds": 0.75,
+      "store_bytes": 48572406
+    },
+    {
+      "case": "000mg_m2",
+      "slide": "mouse_apap_000mg_m2_he",
+      "centre_rc": null,
+      "regenerate_s": 20,
+      "steps": [
+        {
+          "step": "inputs",
+          "status": 0,
+          "wall_s": 5.38,
+          "peak_rss_kb": 484512
+        },
+        {
+          "step": "polygons",
+          "status": 0,
+          "wall_s": 4.52,
+          "peak_rss_kb": 419832
+        },
+        {
+          "step": "scene",
+          "status": 0,
+          "wall_s": 5.73,
+          "peak_rss_kb": 697224
+        },
+        {
+          "step": "import",
+          "status": 0,
+          "wall_s": 0.64,
+          "peak_rss_kb": 470268
+        }
+      ],
+      "polygons": {
+        "id": "section",
+        "areas": 32,
+        "rings": 236,
+        "points": 10751,
+        "edge_chains": 364
+      },
+      "rasters": [
+        {
+          "id": "zonation",
+          "rows": 2843,
+          "cols": 4859,
+          "um_per_px": 1.7682365350804303
+        },
+        {
+          "id": "cyp2e1",
+          "rows": 2843,
+          "cols": 4859,
+          "um_per_px": 1.7682365350804303
+        },
+        {
+          "id": "necrosis",
+          "rows": 2843,
+          "cols": 4859,
+          "um_per_px": 1.7682365350804303
+        }
+      ],
+      "cli_seconds": 0.60,
+      "store_bytes": 41925592
+    },
+    {
+      "case": "000mg_m3",
+      "slide": "mouse_apap_000mg_m3_he",
+      "centre_rc": null,
+      "regenerate_s": 17,
+      "steps": [
+        {
+          "step": "inputs",
+          "status": 0,
+          "wall_s": 5,
+          "peak_rss_kb": 451404
+        },
+        {
+          "step": "polygons",
+          "status": 0,
+          "wall_s": 2.83,
+          "peak_rss_kb": 391636
+        },
+        {
+          "step": "scene",
+          "status": 0,
+          "wall_s": 5.3,
+          "peak_rss_kb": 629836
+        },
+        {
+          "step": "import",
+          "status": 0,
+          "wall_s": 0.64,
+          "peak_rss_kb": 438564
+        }
+      ],
+      "polygons": {
+        "id": "section",
+        "areas": 12,
+        "rings": 200,
+        "points": 5594,
+        "edge_chains": 542
+      },
+      "rasters": [
+        {
+          "id": "zonation",
+          "rows": 2698,
+          "cols": 4518,
+          "um_per_px": 1.768361040529956
+        },
+        {
+          "id": "cyp2e1",
+          "rows": 2698,
+          "cols": 4518,
+          "um_per_px": 1.768361040529956
+        },
+        {
+          "id": "necrosis",
+          "rows": 2698,
+          "cols": 4518,
+          "um_per_px": 1.768361040529956
+        }
+      ],
+      "cli_seconds": 0.60,
+      "store_bytes": 38024122
+    },
+    {
+      "case": "089mg_m1",
+      "slide": "mouse_apap_089mg_m1_he",
+      "centre_rc": null,
+      "regenerate_s": 35,
+      "steps": [
+        {
+          "step": "inputs",
+          "status": 0,
+          "wall_s": 8.23,
+          "peak_rss_kb": 745352
+        },
+        {
+          "step": "polygons",
+          "status": 0,
+          "wall_s": 4.78,
+          "peak_rss_kb": 700200
+        },
+        {
+          "step": "scene",
+          "status": 0,
+          "wall_s": 10.91,
+          "peak_rss_kb": 1193612
+        },
+        {
+          "step": "import",
+          "status": 0,
+          "wall_s": 0.8,
+          "peak_rss_kb": 752924
+        }
+      ],
+      "polygons": {
+        "id": "section",
+        "areas": 9,
+        "rings": 235,
+        "points": 7676,
+        "edge_chains": 1009
+      },
+      "rasters": [
+        {
+          "id": "zonation",
+          "rows": 4382,
+          "cols": 5871,
+          "um_per_px": 1.7683621820161106
+        },
+        {
+          "id": "cyp2e1",
+          "rows": 4382,
+          "cols": 5871,
+          "um_per_px": 1.7683621820161106
+        },
+        {
+          "id": "necrosis",
+          "rows": 4382,
+          "cols": 5871,
+          "um_per_px": 1.7683621820161106
+        }
+      ],
+      "cli_seconds": 0.77,
+      "store_bytes": 73155512
+    },
+    {
+      "case": "089mg_m2",
+      "slide": "mouse_apap_089mg_m2_he",
+      "centre_rc": null,
+      "regenerate_s": 22,
+      "steps": [
+        {
+          "step": "inputs",
+          "status": 0,
+          "wall_s": 5.38,
+          "peak_rss_kb": 538028
+        },
+        {
+          "step": "polygons",
+          "status": 0,
+          "wall_s": 1.72,
+          "peak_rss_kb": 487324
+        },
+        {
+          "step": "scene",
+          "status": 0,
+          "wall_s": 7.54,
+          "peak_rss_kb": 812220
+        },
+        {
+          "step": "import",
+          "status": 0,
+          "wall_s": 0.86,
+          "peak_rss_kb": 545632
+        }
+      ],
+      "polygons": {
+        "id": "section",
+        "areas": 1,
+        "rings": 176,
+        "points": 4991,
+        "edge_chains": 397
+      },
+      "rasters": [
+        {
+          "id": "zonation",
+          "rows": 2934,
+          "cols": 5479,
+          "um_per_px": 1.7682746066543227
+        },
+        {
+          "id": "cyp2e1",
+          "rows": 2934,
+          "cols": 5479,
+          "um_per_px": 1.7682746066543227
+        },
+        {
+          "id": "necrosis",
+          "rows": 2934,
+          "cols": 5479,
+          "um_per_px": 1.7682746066543227
+        }
+      ],
+      "cli_seconds": 0.81,
+      "store_bytes": 48296328
+    },
+    {
+      "case": "089mg_m3",
+      "slide": "mouse_apap_089mg_m3_he",
+      "centre_rc": null,
+      "regenerate_s": 24,
+      "steps": [
+        {
+          "step": "inputs",
+          "status": 0,
+          "wall_s": 5.62,
+          "peak_rss_kb": 575104
+        },
+        {
+          "step": "polygons",
+          "status": 0,
+          "wall_s": 2.57,
+          "peak_rss_kb": 543704
+        },
+        {
+          "step": "scene",
+          "status": 0,
+          "wall_s": 6.99,
+          "peak_rss_kb": 878304
+        },
+        {
+          "step": "import",
+          "status": 0,
+          "wall_s": 0.8,
+          "peak_rss_kb": 586632
+        }
+      ],
+      "polygons": {
+        "id": "section",
+        "areas": 2,
+        "rings": 112,
+        "points": 4572,
+        "edge_chains": 268
+      },
+      "rasters": [
+        {
+          "id": "zonation",
+          "rows": 3674,
+          "cols": 4850,
+          "um_per_px": 1.7684156132844229
+        },
+        {
+          "id": "cyp2e1",
+          "rows": 3674,
+          "cols": 4850,
+          "um_per_px": 1.7684156132844229
+        },
+        {
+          "id": "necrosis",
+          "rows": 3674,
+          "cols": 4850,
+          "um_per_px": 1.7684156132844229
+        }
+      ],
+      "cli_seconds": 0.75,
+      "store_bytes": 63312630
+    },
+    {
+      "case": "158mg_m1",
+      "slide": "mouse_apap_158mg_m1_he",
+      "centre_rc": null,
+      "regenerate_s": 20,
+      "steps": [
+        {
+          "step": "inputs",
+          "status": 0,
+          "wall_s": 5.49,
+          "peak_rss_kb": 538336
+        },
+        {
+          "step": "polygons",
+          "status": 0,
+          "wall_s": 3.24,
+          "peak_rss_kb": 481140
+        },
+        {
+          "step": "scene",
+          "status": 0,
+          "wall_s": 7.18,
+          "peak_rss_kb": 834980
+        },
+        {
+          "step": "import",
+          "status": 0,
+          "wall_s": 0.78,
+          "peak_rss_kb": 541320
+        }
+      ],
+      "polygons": {
+        "id": "section",
+        "areas": 64,
+        "rings": 253,
+        "points": 11516,
+        "edge_chains": 467
+      },
+      "rasters": [
+        {
+          "id": "zonation",
+          "rows": 3451,
+          "cols": 4775,
+          "um_per_px": 1.7682801812319147
+        },
+        {
+          "id": "cyp2e1",
+          "rows": 3451,
+          "cols": 4775,
+          "um_per_px": 1.7682801812319147
+        },
+        {
+          "id": "necrosis",
+          "rows": 3451,
+          "cols": 4775,
+          "um_per_px": 1.7682801812319147
+        }
+      ],
+      "cli_seconds": 0.74,
+      "store_bytes": 56718844
+    },
+    {
+      "case": "158mg_m2",
+      "slide": "mouse_apap_158mg_m2_he",
+      "centre_rc": null,
+      "regenerate_s": 20,
+      "steps": [
+        {
+          "step": "inputs",
+          "status": 0,
+          "wall_s": 5.7,
+          "peak_rss_kb": 537344
+        },
+        {
+          "step": "polygons",
+          "status": 0,
+          "wall_s": 6.09,
+          "peak_rss_kb": 495632
+        },
+        {
+          "step": "scene",
+          "status": 0,
+          "wall_s": 6.42,
+          "peak_rss_kb": 807888
+        },
+        {
+          "step": "import",
+          "status": 0,
+          "wall_s": 0.76,
+          "peak_rss_kb": 566984
+        }
+      ],
+      "polygons": {
+        "id": "section",
+        "areas": 230,
+        "rings": 614,
+        "points": 51911,
+        "edge_chains": 658
+      },
+      "rasters": [
+        {
+          "id": "zonation",
+          "rows": 3330,
+          "cols": 4922,
+          "um_per_px": 1.768457777638621
+        },
+        {
+          "id": "cyp2e1",
+          "rows": 3330,
+          "cols": 4922,
+          "um_per_px": 1.768457777638621
+        },
+        {
+          "id": "necrosis",
+          "rows": 3330,
+          "cols": 4922,
+          "um_per_px": 1.768457777638621
+        }
+      ],
+      "cli_seconds": 0.72,
+      "store_bytes": 55452112
+    },
+    {
+      "case": "158mg_m4",
+      "slide": "mouse_apap_158mg_m4_he",
+      "centre_rc": null,
+      "regenerate_s": 27,
+      "steps": [
+        {
+          "step": "inputs",
+          "status": 0,
+          "wall_s": 7.19,
+          "peak_rss_kb": 633816
+        },
+        {
+          "step": "polygons",
+          "status": 0,
+          "wall_s": 3.35,
+          "peak_rss_kb": 599636
+        },
+        {
+          "step": "scene",
+          "status": 0,
+          "wall_s": 8.67,
+          "peak_rss_kb": 1014100
+        },
+        {
+          "step": "import",
+          "status": 0,
+          "wall_s": 0.96,
+          "peak_rss_kb": 677460
+        }
+      ],
+      "polygons": {
+        "id": "section",
+        "areas": 4,
+        "rings": 254,
+        "points": 8628,
+        "edge_chains": 639
+      },
+      "rasters": [
+        {
+          "id": "zonation",
+          "rows": 4727,
+          "cols": 4555,
+          "um_per_px": 1.768225277321808
+        },
+        {
+          "id": "cyp2e1",
+          "rows": 4727,
+          "cols": 4555,
+          "um_per_px": 1.768225277321808
+        },
+        {
+          "id": "necrosis",
+          "rows": 4727,
+          "cols": 4555,
+          "um_per_px": 1.768225277321808
+        }
+      ],
+      "cli_seconds": 0.91,
+      "store_bytes": 73020940
+    },
+    {
+      "case": "281mg_m1",
+      "slide": "mouse_apap_281mg_m1_he",
+      "centre_rc": null,
+      "regenerate_s": 0,
+      "steps": [
+        {
+          "step": "inputs",
+          "status": 0,
+          "wall_s": 4.65,
+          "peak_rss_kb": 510652
+        },
+        {
+          "step": "polygons",
+          "status": 0,
+          "wall_s": 9.3,
+          "peak_rss_kb": 454696
+        },
+        {
+          "step": "scene",
+          "status": 0,
+          "wall_s": 7.16,
+          "peak_rss_kb": 751708
+        },
+        {
+          "step": "import",
+          "status": 0,
+          "wall_s": 0.56,
+          "peak_rss_kb": 562544
+        }
+      ],
+      "polygons": {
+        "id": "section",
+        "areas": 286,
+        "rings": 594,
+        "points": 91356,
+        "edge_chains": 602
+      },
+      "rasters": [
+        {
+          "id": "zonation",
+          "rows": 3063,
+          "cols": 4903,
+          "um_per_px": 1.7682469638805465
+        },
+        {
+          "id": "cyp2e1",
+          "rows": 3063,
+          "cols": 4903,
+          "um_per_px": 1.7682469638805465
+        },
+        {
+          "id": "necrosis",
+          "rows": 3063,
+          "cols": 4903,
+          "um_per_px": 1.7682469638805465
+        }
+      ],
+      "cli_seconds": 0.53,
+      "store_bytes": 54481544
+    },
+    {
+      "case": "281mg_m2",
+      "slide": "mouse_apap_281mg_m2_he",
+      "centre_rc": null,
+      "regenerate_s": 18,
+      "steps": [
+        {
+          "step": "inputs",
+          "status": 0,
+          "wall_s": 4.94,
+          "peak_rss_kb": 478564
+        },
+        {
+          "step": "polygons",
+          "status": 0,
+          "wall_s": 9.17,
+          "peak_rss_kb": 429972
+        },
+        {
+          "step": "scene",
+          "status": 0,
+          "wall_s": 4.46,
+          "peak_rss_kb": 704300
+        },
+        {
+          "step": "import",
+          "status": 0,
+          "wall_s": 0.52,
+          "peak_rss_kb": 488932
+        }
+      ],
+      "polygons": {
+        "id": "section",
+        "areas": 230,
+        "rings": 527,
+        "points": 80173,
+        "edge_chains": 844
+      },
+      "rasters": [
+        {
+          "id": "zonation",
+          "rows": 3245,
+          "cols": 4262,
+          "um_per_px": 1.7683466391288707
+        },
+        {
+          "id": "cyp2e1",
+          "rows": 3245,
+          "cols": 4262,
+          "um_per_px": 1.7683466391288707
+        },
+        {
+          "id": "necrosis",
+          "rows": 3245,
+          "cols": 4262,
+          "um_per_px": 1.7683466391288707
+        }
+      ],
+      "cli_seconds": 0.50,
+      "store_bytes": 47218913
+    },
+    {
+      "case": "281mg_m3",
+      "slide": "mouse_apap_281mg_m3_he",
+      "centre_rc": null,
+      "regenerate_s": 14,
+      "steps": [
+        {
+          "step": "inputs",
+          "status": 0,
+          "wall_s": 3.99,
+          "peak_rss_kb": 421952
+        },
+        {
+          "step": "polygons",
+          "status": 0,
+          "wall_s": 5.63,
+          "peak_rss_kb": 400224
+        },
+        {
+          "step": "scene",
+          "status": 0,
+          "wall_s": 4.73,
+          "peak_rss_kb": 648432
+        },
+        {
+          "step": "import",
+          "status": 0,
+          "wall_s": 0.48,
+          "peak_rss_kb": 442704
+        }
+      ],
+      "polygons": {
+        "id": "section",
+        "areas": 229,
+        "rings": 557,
+        "points": 66465,
+        "edge_chains": 949
+      },
+      "rasters": [
+        {
+          "id": "zonation",
+          "rows": 4454,
+          "cols": 2754,
+          "um_per_px": 1.768398693836496
+        },
+        {
+          "id": "cyp2e1",
+          "rows": 4454,
+          "cols": 2754,
+          "um_per_px": 1.768398693836496
+        },
+        {
+          "id": "necrosis",
+          "rows": 4454,
+          "cols": 2754,
+          "um_per_px": 1.768398693836496
+        }
+      ],
+      "cli_seconds": 0.47,
+      "store_bytes": 37524607
+    },
+    {
+      "case": "281mg_m4",
+      "slide": "mouse_apap_281mg_m4_he",
+      "centre_rc": null,
+      "regenerate_s": 20,
+      "steps": [
+        {
+          "step": "inputs",
+          "status": 0,
+          "wall_s": 5.73,
+          "peak_rss_kb": 509464
+        },
+        {
+          "step": "polygons",
+          "status": 0,
+          "wall_s": 11.04,
+          "peak_rss_kb": 440264
+        },
+        {
+          "step": "scene",
+          "status": 0,
+          "wall_s": 6.82,
+          "peak_rss_kb": 737140
+        },
+        {
+          "step": "import",
+          "status": 0,
+          "wall_s": 0.99,
+          "peak_rss_kb": 546996
+        }
+      ],
+      "polygons": {
+        "id": "section",
+        "areas": 257,
+        "rings": 650,
+        "points": 85291,
+        "edge_chains": 1146
+      },
+      "rasters": [
+        {
+          "id": "zonation",
+          "rows": 2794,
+          "cols": 5251,
+          "um_per_px": 1.768344817101145
+        },
+        {
+          "id": "cyp2e1",
+          "rows": 2794,
+          "cols": 5251,
+          "um_per_px": 1.768344817101145
+        },
+        {
+          "id": "necrosis",
+          "rows": 2794,
+          "cols": 5251,
+          "um_per_px": 1.768344817101145
+        }
+      ],
+      "cli_seconds": 0.96,
+      "store_bytes": 52375275
+    },
+    {
+      "case": "375mg_m1",
+      "slide": "mouse_apap_375mg_m1_he",
+      "centre_rc": null,
+      "regenerate_s": 24,
+      "steps": [
+        {
+          "step": "inputs",
+          "status": 0,
+          "wall_s": 5.15,
+          "peak_rss_kb": 524624
+        },
+        {
+          "step": "polygons",
+          "status": 0,
+          "wall_s": 9.16,
+          "peak_rss_kb": 452516
+        },
+        {
+          "step": "scene",
+          "status": 0,
+          "wall_s": 6.51,
+          "peak_rss_kb": 750560
+        },
+        {
+          "step": "import",
+          "status": 0,
+          "wall_s": 0.95,
+          "peak_rss_kb": 545548
+        }
+      ],
+      "polygons": {
+        "id": "section",
+        "areas": 288,
+        "rings": 783,
+        "points": 85058,
+        "edge_chains": 1466
+      },
+      "rasters": [
+        {
+          "id": "zonation",
+          "rows": 2758,
+          "cols": 5402,
+          "um_per_px": 1.7684656302212807
+        },
+        {
+          "id": "cyp2e1",
+          "rows": 2758,
+          "cols": 5402,
+          "um_per_px": 1.7684656302212807
+        },
+        {
+          "id": "necrosis",
+          "rows": 2758,
+          "cols": 5402,
+          "um_per_px": 1.7684656302212807
+        }
+      ],
+      "cli_seconds": 0.91,
+      "store_bytes": 42607167
+    },
+    {
+      "case": "375mg_m2",
+      "slide": "mouse_apap_375mg_m2_he",
+      "centre_rc": null,
+      "regenerate_s": 24,
+      "steps": [
+        {
+          "step": "inputs",
+          "status": 0,
+          "wall_s": 5.73,
+          "peak_rss_kb": 516280
+        },
+        {
+          "step": "polygons",
+          "status": 0,
+          "wall_s": 8.78,
+          "peak_rss_kb": 512804
+        },
+        {
+          "step": "scene",
+          "status": 0,
+          "wall_s": 7.28,
+          "peak_rss_kb": 812628
+        },
+        {
+          "step": "import",
+          "status": 0,
+          "wall_s": 0.93,
+          "peak_rss_kb": 582024
+        }
+      ],
+      "polygons": {
+        "id": "section",
+        "areas": 498,
+        "rings": 1014,
+        "points": 73600,
+        "edge_chains": 710
+      },
+      "rasters": [
+        {
+          "id": "zonation",
+          "rows": 5167,
+          "cols": 3171,
+          "um_per_px": 1.7682369687711434
+        },
+        {
+          "id": "cyp2e1",
+          "rows": 5167,
+          "cols": 3171,
+          "um_per_px": 1.7682369687711434
+        },
+        {
+          "id": "necrosis",
+          "rows": 5167,
+          "cols": 3171,
+          "um_per_px": 1.7682369687711434
+        }
+      ],
+      "cli_seconds": 0.90,
+      "store_bytes": 60574259
+    },
+    {
+      "case": "375mg_m3",
+      "slide": "mouse_apap_375mg_m3_he",
+      "centre_rc": null,
+      "regenerate_s": 20,
+      "steps": [
+        {
+          "step": "inputs",
+          "status": 0,
+          "wall_s": 5.71,
+          "peak_rss_kb": 526452
+        },
+        {
+          "step": "polygons",
+          "status": 0,
+          "wall_s": 10.5,
+          "peak_rss_kb": 473340
+        },
+        {
+          "step": "scene",
+          "status": 0,
+          "wall_s": 7.04,
+          "peak_rss_kb": 804984
+        },
+        {
+          "step": "import",
+          "status": 0,
+          "wall_s": 0.86,
+          "peak_rss_kb": 561696
+        }
+      ],
+      "polygons": {
+        "id": "section",
+        "areas": 326,
+        "rings": 644,
+        "points": 89709,
+        "edge_chains": 623
+      },
+      "rasters": [
+        {
+          "id": "zonation",
+          "rows": 3407,
+          "cols": 4663,
+          "um_per_px": 1.7682254069640504
+        },
+        {
+          "id": "cyp2e1",
+          "rows": 3407,
+          "cols": 4663,
+          "um_per_px": 1.7682254069640504
+        },
+        {
+          "id": "necrosis",
+          "rows": 3407,
+          "cols": 4663,
+          "um_per_px": 1.7682254069640504
+        }
+      ],
+      "cli_seconds": 0.83,
+      "store_bytes": 51187843
+    },
+    {
+      "case": "500mg_m1",
+      "slide": "mouse_apap_500mg_m1_he",
+      "centre_rc": null,
+      "regenerate_s": 24,
+      "steps": [
+        {
+          "step": "inputs",
+          "status": 0,
+          "wall_s": 5.91,
+          "peak_rss_kb": 523324
+        },
+        {
+          "step": "polygons",
+          "status": 0,
+          "wall_s": 12.79,
+          "peak_rss_kb": 461088
+        },
+        {
+          "step": "scene",
+          "status": 0,
+          "wall_s": 6.87,
+          "peak_rss_kb": 771488
+        },
+        {
+          "step": "import",
+          "status": 0,
+          "wall_s": 0.66,
+          "peak_rss_kb": 586116
+        }
+      ],
+      "polygons": {
+        "id": "section",
+        "areas": 410,
+        "rings": 767,
+        "points": 92398,
+        "edge_chains": 929
+      },
+      "rasters": [
+        {
+          "id": "zonation",
+          "rows": 3006,
+          "cols": 5134,
+          "um_per_px": 1.7684605585068045
+        },
+        {
+          "id": "cyp2e1",
+          "rows": 3006,
+          "cols": 5134,
+          "um_per_px": 1.7684605585068045
+        },
+        {
+          "id": "necrosis",
+          "rows": 3006,
+          "cols": 5134,
+          "um_per_px": 1.7684605585068045
+        }
+      ],
+      "cli_seconds": 0.62,
+      "store_bytes": 58980730
+    },
+    {
+      "case": "500mg_m2",
+      "slide": "mouse_apap_500mg_m2_he",
+      "centre_rc": null,
+      "regenerate_s": 22,
+      "steps": [
+        {
+          "step": "inputs",
+          "status": 0,
+          "wall_s": 5.48,
+          "peak_rss_kb": 492804
+        },
+        {
+          "step": "polygons",
+          "status": 0,
+          "wall_s": 10.24,
+          "peak_rss_kb": 461360
+        },
+        {
+          "step": "scene",
+          "status": 0,
+          "wall_s": 7.08,
+          "peak_rss_kb": 768072
+        },
+        {
+          "step": "import",
+          "status": 0,
+          "wall_s": 0.67,
+          "peak_rss_kb": 542480
+        }
+      ],
+      "polygons": {
+        "id": "section",
+        "areas": 435,
+        "rings": 1054,
+        "points": 78238,
+        "edge_chains": 1518
+      },
+      "rasters": [
+        {
+          "id": "zonation",
+          "rows": 4595,
+          "cols": 3347,
+          "um_per_px": 1.7681760519201783
+        },
+        {
+          "id": "cyp2e1",
+          "rows": 4595,
+          "cols": 3347,
+          "um_per_px": 1.7681760519201783
+        },
+        {
+          "id": "necrosis",
+          "rows": 4595,
+          "cols": 3347,
+          "um_per_px": 1.7681760519201783
+        }
+      ],
+      "cli_seconds": 0.62,
+      "store_bytes": 39288043
+    },
+    {
+      "case": "500mg_m3",
+      "slide": "mouse_apap_500mg_m3_he",
+      "centre_rc": null,
+      "regenerate_s": 25,
+      "steps": [
+        {
+          "step": "inputs",
+          "status": 0,
+          "wall_s": 6.81,
+          "peak_rss_kb": 611372
+        },
+        {
+          "step": "polygons",
+          "status": 0,
+          "wall_s": 12.96,
+          "peak_rss_kb": 559532
+        },
+        {
+          "step": "scene",
+          "status": 0,
+          "wall_s": 8.59,
+          "peak_rss_kb": 937728
+        },
+        {
+          "step": "import",
+          "status": 0,
+          "wall_s": 0.89,
+          "peak_rss_kb": 669404
+        }
+      ],
+      "polygons": {
+        "id": "section",
+        "areas": 306,
+        "rings": 718,
+        "points": 100086,
+        "edge_chains": 1066
+      },
+      "rasters": [
+        {
+          "id": "zonation",
+          "rows": 3622,
+          "cols": 5359,
+          "um_per_px": 1.7683448874689796
+        },
+        {
+          "id": "cyp2e1",
+          "rows": 3622,
+          "cols": 5359,
+          "um_per_px": 1.7683448874689796
+        },
+        {
+          "id": "necrosis",
+          "rows": 3622,
+          "cols": 5359,
+          "um_per_px": 1.7683448874689796
+        }
+      ],
+      "cli_seconds": 0.84,
+      "store_bytes": 64680653
+    },
+    {
+      "case": "500mg_m4",
+      "slide": "mouse_apap_500mg_m4_he",
+      "centre_rc": null,
+      "regenerate_s": 24,
+      "steps": [
+        {
+          "step": "inputs",
+          "status": 0,
+          "wall_s": 6.7,
+          "peak_rss_kb": 566940
+        },
+        {
+          "step": "polygons",
+          "status": 0,
+          "wall_s": 12.25,
+          "peak_rss_kb": 523360
+        },
+        {
+          "step": "scene",
+          "status": 0,
+          "wall_s": 8.17,
+          "peak_rss_kb": 855272
+        },
+        {
+          "step": "import",
+          "status": 0,
+          "wall_s": 1.05,
+          "peak_rss_kb": 632384
+        }
+      ],
+      "polygons": {
+        "id": "section",
+        "areas": 400,
+        "rings": 959,
+        "points": 98061,
+        "edge_chains": 1392
+      },
+      "rasters": [
+        {
+          "id": "zonation",
+          "rows": 3530,
+          "cols": 4946,
+          "um_per_px": 1.7684577133269064
+        },
+        {
+          "id": "cyp2e1",
+          "rows": 3530,
+          "cols": 4946,
+          "um_per_px": 1.7684577133269064
+        },
+        {
+          "id": "necrosis",
+          "rows": 3530,
+          "cols": 4946,
+          "um_per_px": 1.7684577133269064
+        }
+      ],
+      "cli_seconds": 1.00,
+      "store_bytes": 52858303
+    }
+  ]
+}

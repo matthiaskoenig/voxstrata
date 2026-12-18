@@ -698,7 +698,9 @@ The polygons are in `polygons/field/` of the store and each map in `rasters/<id>
 raster keeping its own pixel grid: the pixels are not resampled.
 
 The import of the five `Cube_quad` sets, up to 800,008 nodes, is measured in
-[the results](results/2026-12-importer/import-cube-quad.md).
+[the results](results/2026-12-importer/import-cube-quad.md), the import of the whole sections
+of the APAP dose series and of one field of it in
+[the slide import results](results/2026-12-slide-import/slide-import.md).
 
 ## Meshes
 
