@@ -981,9 +981,9 @@ files read are `zarr.json` and the chunk files of the array, each recorded with 
 
 ## geometry/1
 
-The geometry store `voxstrata import` writes from the sources of a `model/1`: a Zarr v3
-directory of the vessel graphs, the point sets, the polygon sets and the rasters in um, in the
-frame of the model (`schemas/geometry-1.schema.json`). The engines read it from PR 2 on, and `scene/1` and
+The geometry store `voxstrata import` writes from the sources of a `model/1`: a Zarr v3 directory
+of the vessel graphs, the point sets, the polygon sets and the rasters in um, in the frame of the
+model (`schemas/geometry-1.schema.json`). The engines read it from PR 2 on, and `scene/1` and
 `study/1` stay until then.
 
 The root group has the attribute `voxstrata`:
@@ -1038,29 +1038,29 @@ The arrays:
 | `polygons/<id>/edges/points` | f64, `[Q, 2]`, um, the vertices of every chain, chain after chain |
 | `polygons/<id>/edges/ends` | u64, `[C]`, the end of every chain in `edges/points` |
 | `polygons/<id>/edges/value` | u32, `[C]`, the value of every chain |
-| `rasters/<id>/values` | f64, `[rows, cols]`, rows along y, NaN for no data, in the `value_unit` of the source |
+| `rasters/<id>/values` | f64, `[rows, cols]`, rows along y, NaN for no data, in the reference unit of the dimension of `value_unit` (the array's `units`) |
 
 The attributes of a graph group hold `source`, `tree` (A, P, V or B), `inflow` and the `root`
 node, those of a point group `source` and `labels`. The attributes of a polygon group hold
 `source`, `area_tags` and `edge_tags` (the tag of every area and of every chain, in the order of
-the arrays) and `meta`, the `meta` of the file verbatim. Those of a raster group hold `source`,
-`origin_um` (the centre of pixel (0, 0)), `spacing_um` (`[dx, dy]`, the size of a pixel) and
-`attributes`, the attributes of the source array verbatim; pixel (row i, column j) is centred at
-`origin_um + (j dx, i dy)`. Every array has the attribute `units`: `um` for positions and radii,
-the reference unit of its dimension for data. The groups `graphs`, `points`, `polygons` and
-`rasters` are always there, empty where a model has no source of the kind (a reader requires every group of the
-store).
+the arrays) and `meta`, the `meta` of the file verbatim (absent if the file has none). Those of a
+raster group hold `source`, `origin_um` (the centre of pixel (0, 0)), `spacing_um` (`[dx, dy]`,
+the size of a pixel) and `attributes`, the attributes of the source array verbatim; pixel (row i,
+column j) is centred at `origin_um + (j dx, i dy)`. Every array has the attribute `units`: `um`
+for positions and radii, the reference unit of its dimension for data. The groups `graphs`,
+`points`, `polygons` and `rasters` are always there, empty where a model has no source of the kind
+(a reader requires every group of the store).
 
 The store is deterministic: arrays are chunked in 65536 rows, sharded in 4096-row subchunks,
 compressed with zstd level 3 and a crc32c checksum; the values of a raster are stored in shards of
-1024 x 1024 pixels (the shards), each holding subchunks of 256 x 256. The same inputs and the same build give
+1024 x 1024 pixels, each holding subchunks of 256 x 256. The same inputs and the same build give
 the same bytes. The paths of the files in `sources` are canonical absolute paths, so a store
 records where it came from and the hashes say whether the files are still the ones it was made
 from. A store is refused if the directory exists and is not empty, before the sources are read.
 The store is written into a hidden directory beside the target (`.<name>.partial-<pid>-<n>`) and
-renamed to the target when it is complete, so a store appears complete or not at all, and a
-failed import leaves neither the target nor the hidden directory. An empty directory at the target
-is replaced. No file is synced to the disk: durability across a power loss is not promised.
+renamed to the target when it is complete, so a store appears complete or not at all, and a failed
+import leaves neither the target nor the hidden directory. An empty directory at the target is
+replaced. No file is synced to the disk: durability across a power loss is not promised.
 
 ## roi/1
 
