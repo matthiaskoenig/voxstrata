@@ -1045,8 +1045,9 @@ map and cannot be combined with `initial_states` or `neighborhoods`.
 The engine updates an exclusive healthy/sensitive/resistant/dead/cleared state,
 lineage and material transfers, coupled to three-dimensional fluid and solute
 transport. This is a separate model from the continuous fraction ODEs. The
-[browser example](hcc-demo.md) describes the initialization choices and numerical
-scope. The ordinary native CLI rejects this option until its adapter is implemented.
+[browser example](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/hcc-demo/) describes
+the initialization choices and numerical scope. The ordinary native CLI rejects this option until
+its adapter is implemented.
 
 ### Live API
 
@@ -1057,7 +1058,8 @@ with at most 128 voxels per axis (an exclusive grid at most 729,000 voxels, 90 p
 it holds a cell per voxel: 2 GiB of memory and about 4 s an output step). Equal pressures give
 the matched diffusion control.
 It rejects unsupported settings rather than approximating vessel networks or coupled
-uptake. See the [HCC browser simulation](hcc-demo.md).
+uptake. See the [HCC browser
+simulation](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/hcc-demo/).
 
 For a grid above 64 voxels along an axis, `levels(id)` of a field or a cell output returns
 the coarse levels 1 to the coarsest of its image at the current output time, as the store of
@@ -1364,8 +1366,9 @@ writes the superficial Darcy velocity and `pressure` in Pa at voxel centres. The
 time-dependent `flux.<id>.<axis>` images contain the signed components of total substance flux
 density through tissue. For example, `"voxel": {"fluxes":["lenvatinib"]}` requests all three
 components. With `voxel.images`, schedule the three components at the same times and levels. [Open
-the result in the viewer](viewer.md#open-a-voxel-result-and-show-vectors) to overlay the vectors on
-a field or cell fraction.
+the result in the
+viewer](https://matthiaskoenig.github.io/voxstrata-viewer/#open-a-voxel-result-and-show-vectors) to
+overlay the vectors on a field or cell fraction.
 
 For perfused tissue, `velocity_x`, `velocity_y` and `velocity_z`, the tissue's Darcy velocity along
 each axis at the voxel's centre (um/s, positive along the axis: the mean of the flows through the

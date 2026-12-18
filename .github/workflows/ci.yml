@@ -15,9 +15,10 @@ concurrency:
 #
 # The jobs run side by side, so that a run takes about as long as its longest chain (some 14 min
 # with main's caches): the tests are built once per MPI implementation (the jobs openmpi and
-# mpich, rust.yml) and run on several runners at once, the viewer's end-to-end tests too (the jobs
-# viewer-e2e and viewer-live), and the browser build's tests on three runners (wasm.yml). The
-# checks which need no build of the workspace run in the job lint.
+# mpich, rust.yml) and run on several runners at once, and the browser build's tests on two
+# runners (wasm.yml). The checks which need no build of the workspace run in the job lint. The
+# viewer is a repository of its own (matthiaskoenig/voxstrata-viewer): the job canary tests its
+# main against this change, as a warning, not a gate.
 #
 # The parts of the jobs which run on several runners are cut so that no chain stands out: a part
 # which runs much longer than the others is the run's wall time, and the runners of the shorter
@@ -29,9 +30,6 @@ env:
   # Line tables only in the debug builds: smaller caches of the target directories and faster
   # links; panics and backtraces keep their file and line.
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
-  # The viewer's specs of the live pages, as Playwright's --grep reads a test's file among its
-  # title: the job viewer-live runs them, the shards of viewer-e2e the others.
-  VIEWER_LIVE_SPECS: '(^| )(hcc-live|info-live|live)\.spec\.ts '
 
 jobs:
   lint:
@@ -126,85 +124,6 @@ jobs:
       mpi-packages: mpich libmpich-dev
       parts: '["1/4", "2/4", "3/4", "4/4"]'
 
-  viewer:
-    # The viewer (viewer/): eslint and prettier, the type check (vue-tsc) and the unit tests in
-    # Node against synthetic result/4 stores served over HTTP.
-    name: viewer
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-      - name: Install
-        run: npm ci --prefix viewer
-      - name: Lint
-        run: npm run lint --prefix viewer
-      - name: Type check
-        run: npm run typecheck --prefix viewer
-      - name: Test
-        run: npm test --prefix viewer
-
-  viewer-e2e:
-    # The end-to-end tests of the viewer's renderer in headless Chromium with WebGPU on
-    # SwiftShader (Playwright), on six runners: each runs a sixth of the tests (--shard with
-    # --fully-parallel, so that the long files spread over the runners too; Playwright cuts by
-    # their count, 4 to 10 min each), one at a time as locally. The tests against a store of
-    # `voxstrata run` need the native build and run in scripts/check.sh. Those of the live pages
-    # run in the job viewer-live: some 4 min of them, which would all fall into two of the shards.
-    name: viewer e2e (${{ matrix.shard }}/6)
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-      - uses: ./.github/actions/apt-sources
-      - name: Install
-        run: npm ci --prefix viewer
-      - uses: ./.github/actions/playwright
-      - name: End-to-end tests
-        run: >-
-          npm run e2e --prefix viewer -- --shard=${{ matrix.shard }}/6 --fully-parallel
-          --grep-invert "$VIEWER_LIVE_SPECS"
-      - name: Upload the end-to-end tests' results
-        # the pictures and contexts a failed test leaves (viewer/test-results), to be looked at
-        if: failure()
-        uses: actions/upload-artifact@v6
-        with:
-          name: viewer-test-results-${{ matrix.shard }}
-          path: viewer/test-results
-          retention-days: 7
-
-  viewer-live:
-    # The end-to-end tests of the live pages (the lobule and HCC demos, the slab's run
-    # information): the site bundled with the browser build of the @voxstrata/wasm the viewer pins,
-    # as `npm ci` installs it. The job wasm (live) runs them on the browser build of its run.
-    name: viewer e2e (live pages)
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-      - uses: ./.github/actions/apt-sources
-      - name: Install
-        run: npm ci --prefix viewer
-      - uses: ./.github/actions/playwright
-      - name: End-to-end tests of the live pages
-        run: npm run e2e --prefix viewer -- --grep "$VIEWER_LIVE_SPECS"
-      - name: Upload the end-to-end tests' results
-        if: failure()
-        uses: actions/upload-artifact@v6
-        with:
-          name: viewer-test-results-live
-          path: viewer/test-results
-          retention-days: 7
-
   wasm:
     # The browser build and its tests on three runners (wasm.yml), beside the job check.
     name: wasm
@@ -218,6 +137,121 @@ jobs:
     # makes them on a tag. Its target directory is cached under a key of its own, saved by main.
     name: contract
     uses: ./.github/workflows/packages.yml
+
+  canary:
+    # The viewer (matthiaskoenig/voxstrata-viewer) at its main, against this change: the packages of
+    # the job contract in place of the released ones it pins (npm install --no-save), its unit
+    # tests, its live pages on the browser build of this change, and its end-to-end tests of a
+    # server (e2e/serve.spec.ts) against the voxstrata serve of this change on the golden stores. A warning, not a gate: continue-on-error, and no required
+    # check names it. A failure says that the viewer's main breaks on the next release of the
+    # packages or of serve, which the viewer's repository then follows (docs/development.md, CI).
+    name: canary (viewer)
+    needs: contract
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 90
+    env:
+      MPI_PACKAGES: openmpi-bin libopenmpi-dev
+      # The port of the viewer's dev server (its playwright.config.ts), the origin the server lets
+      # read it (--cors).
+      VOXSTRATA_VIEWER_PORT: '5181'
+      SERVE_ADDR: 127.0.0.1:8787
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/apt-sources
+      - name: Install system packages
+        run: |
+          # shellcheck disable=SC2086 # MPI_PACKAGES is a list of packages, one word each
+          sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y $MPI_PACKAGES pkg-config python3 cmake
+      - name: Install Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Dependencies
+        # wasi-sdk (bindgen's libclang) and the native dependencies of the Open MPI leg, under the
+        # key of .github/actions/deps, which every workflow shares.
+        id: deps
+        uses: ./.github/actions/deps
+        with:
+          mode: ${{ env.DEPS_MODE }}
+          mpi-packages: ${{ env.MPI_PACKAGES }}
+          native: build
+          wasi-sdk: 'true'
+      - name: Cache the Cargo registry and target directory
+        # The release build's dependencies, saved by main only, as in the other jobs.
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ steps.deps.outputs.native-key }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build voxstrata
+        run: |
+          . deps/install/native-check/env.sh
+          cargo build --release --locked -p voxstrata
+      - name: Check out the viewer
+        uses: actions/checkout@v7
+        with:
+          repository: matthiaskoenig/voxstrata-viewer
+          ref: main
+          path: voxstrata-viewer
+          persist-credentials: false
+      - name: The packages of this change
+        uses: actions/download-artifact@v7
+        with:
+          name: packages
+          path: ${{ runner.temp }}/packages
+      - name: Install the viewer with these packages
+        # Its lock as it is, then the two tarballs over the pinned @voxstrata/contract and
+        # @voxstrata/wasm, without a change of package.json or the lock.
+        working-directory: voxstrata-viewer
+        run: |
+          npm ci
+          npm install --no-save "$RUNNER_TEMP"/packages/*.tgz
+          npm ls @voxstrata/contract @voxstrata/wasm
+      - name: Unit tests of the viewer
+        working-directory: voxstrata-viewer
+        run: npm test
+      - name: Playwright's Chromium
+        working-directory: voxstrata-viewer
+        run: npx playwright install --with-deps chromium
+      - name: The live pages on this browser build
+        # The lobule and HCC demos and the run information of a live run, bundled with the
+        # @voxstrata/wasm of this change, in Chromium: what the browser build changes before a
+        # release, as the viewer's own job live tests the pinned one.
+        working-directory: voxstrata-viewer
+        env:
+          HWLOC_COMPONENTS: -gl
+        run: npx playwright test e2e/live.spec.ts e2e/hcc-live.spec.ts e2e/info-live.spec.ts --project e2e
+      - name: The viewer's tests of a server against voxstrata serve
+        # voxstrata serve on a copy of the golden stores of the packages, with a token of its own
+        # and --cors for the viewer's dev server; the viewer's e2e/serve.spec.ts opens it
+        # (VOXSTRATA_VIEWER_SERVE_URL, VOXSTRATA_VIEWER_SERVE_TOKEN) where its tests need no control
+        # of its replay server, and skips the others, saying so. The server's log follows.
+        working-directory: voxstrata-viewer
+        env:
+          HWLOC_COMPONENTS: -gl
+        run: |
+          . "$GITHUB_WORKSPACE/deps/install/native-check/env.sh"
+          dir="$RUNNER_TEMP/serve"
+          mkdir -p "$dir"
+          cp -R node_modules/@voxstrata/contract/golden/. "$dir/"
+          token="$(openssl rand -hex 32)"
+          echo "::add-mask::$token"
+          printf '%s\n' "$token" > "$RUNNER_TEMP/token"
+          "$GITHUB_WORKSPACE/target/release/voxstrata" serve "$dir" --bind "$SERVE_ADDR" \
+            --token "$RUNNER_TEMP/token" --cors "http://127.0.0.1:$VOXSTRATA_VIEWER_PORT" \
+            > "$RUNNER_TEMP/serve.log" 2>&1 &
+          server=$!
+          trap 'kill "$server"; echo "--- voxstrata serve"; cat "$RUNNER_TEMP/serve.log"' EXIT
+          for _ in $(seq 60); do
+            curl -fsS -o /dev/null -H "Authorization: Bearer $token" "http://$SERVE_ADDR/api/stores" &&
+              break
+            sleep 1
+          done
+          VOXSTRATA_VIEWER_SERVE_URL="http://$SERVE_ADDR" VOXSTRATA_VIEWER_SERVE_TOKEN="$token" \
+            npx playwright test e2e/serve.spec.ts --project e2e
 
   caches:
     # On main, after the jobs which save caches: of the repository's caches on main, only the

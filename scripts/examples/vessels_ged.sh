@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# The store of the vessel tree example of the site (the page docs/viewer/vessels, docs/viewer.md,
-# The vessel tree example): `voxstrata run` of testdata/studies/vessels/vessels_10_ged.study.json
-# (553,482 tetrahedra, 300 s, 7 output times) on 16 processes of 1 thread, packed as the asset
-# of a GitHub release which the docs workflow downloads. The run is about 5 min on 16 cores of a
-# large machine and about an hour on a CI runner, so it is made once here and not on every deploy
-# of the site. A new store means a new release and a new pin in .github/workflows/docs.yml.
+# The store of the viewer's vessel tree example (its page showcase/vessels of
+# matthiaskoenig/voxstrata-viewer): `voxstrata run` of
+# testdata/studies/vessels/vessels_10_ged.study.json (553,482 tetrahedra, 300 s, 7 output times) on
+# 16 processes of 1 thread, packed as the asset of a GitHub release which the viewer's site
+# downloads. The run is about 5 min on 16 cores of a large machine and about an hour on a CI
+# runner, so it is made once here and not on every deploy of the site. A new store means a new
+# release and a new pin in showcase.lock.json of the viewer; scripts/examples/check_vessels_store.py
+# checks the store first.
 #
 # Usage: [WASI_SDK_PATH=<wasi-sdk>] PROC_CPUS=<16 free CPUs, e.g. 64-79> \
 #          scripts/examples/vessels_ged.sh <out dir>
@@ -19,8 +21,8 @@
 # 4. packs result.zarr into <out dir>/vessels-ged-<short sha>.result.zarr.tar, a tar which is
 #    the same bytes for the same store (names sorted, mtime 2026-12-02 00:00Z, owner and group
 #    0, modes rw-rw-r-- and rwxrwxr-x), and prints its sha256, the release command for a
-#    maintainer (its notes in <out dir>/vessels-ged-<short sha>.notes.md) and the lines of the
-#    docs workflow to pin.
+#    maintainer (its notes in <out dir>/vessels-ged-<short sha>.notes.md) and the entry of the
+#    viewer's showcase.lock.json to pin.
 #
 # The commit is the one checked out, which must be clean: the release names it. Needs Open MPI
 # (mpiexec), jq, a Rust toolchain, wasi-sdk (WASI_SDK_PATH, default ~/opt/wasi-sdk: bindgen of
@@ -95,11 +97,11 @@ bytes="$(stat -c %s "$TAR")"
 sum="$(sha256sum "$TAR" | cut -d' ' -f1)"
 store_bytes="$(du -sb "$STORE" | cut -f1)"
 [[ "$store_bytes" -le 200000000 ]] ||
-  echo "warning: the store is $store_bytes bytes, over the 200 MB the docs workflow allows" >&2
+  echo "warning: the store is $store_bytes bytes, over the 200 MB the viewer's site allows" >&2
 echo "$TAR"
 echo "the tar: $bytes bytes, sha256 $sum; the store: $store_bytes bytes of files (du -sb)"
 
-notes="The store of the vessel tree example of the site (docs/viewer.md, The vessel tree example), \
+notes="The store of the viewer's vessel tree example (matthiaskoenig/voxstrata-viewer), \
 data only: \`result.zarr\` of \`voxstrata run\` of \`$STUDY\` at commit $sha, on $NP processes of \
 1 thread, packed by \`scripts/examples/vessels_ged.sh\`:
 
@@ -120,7 +122,7 @@ cat <<EOF
 gh release create example-$name $tar_q --repo $REPO --target $sha --prerelease \\
   --title 'Example store: vessel tree, gadoxetate ($short)' --notes-file $notes_q
 
-== the pin in .github/workflows/docs.yml (job example, step "Fetch the vessel tree example")
-VESSELS_URL: https://github.com/$REPO/releases/download/example-$name/$name.result.zarr.tar
-VESSELS_SHA256: $sum
+== the pin in showcase.lock.json of the viewer (matthiaskoenig/voxstrata-viewer), its entry vessels-ged
+"url": "https://github.com/$REPO/releases/download/example-$name/$name.result.zarr.tar",
+"sha256": "$sum"
 EOF

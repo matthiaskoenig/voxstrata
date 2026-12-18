@@ -19,9 +19,8 @@ MPI and threads) and a voxel engine for whole vessel trees on the CPU and on NVI
 finite elements also run in the browser in WebAssembly, and a WebGPU viewer streams the results of
 any size from their Zarr stores.
 
-**Documentation: <https://matthiaskoenig.github.io/voxstrata/>**, with a live example on its
-first page, the [interactive demo](https://matthiaskoenig.github.io/voxstrata/demo/) and the
-[viewer](https://matthiaskoenig.github.io/voxstrata/viewer/).
+**Documentation: <https://matthiaskoenig.github.io/voxstrata/>**. The viewer and the interactive
+demo are on the viewer's site, <https://matthiaskoenig.github.io/voxstrata-viewer/>.
 
 ## Quick start
 

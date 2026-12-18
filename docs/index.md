@@ -22,8 +22,8 @@ On CPUs, on GPUs and in the browser.</p>
 [![license](https://img.shields.io/github/license/matthiaskoenig/voxstrata)](about.md#license)
 { .vx-badges }
 
-[:lucide-play: Run it in your browser](demo.md){ .md-button .md-button--primary }
-[:lucide-box: Open the viewer](viewer.md){ .md-button }
+[:lucide-play: Run it in your browser](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/lobule-demo/){ .md-button .md-button--primary }
+[:lucide-box: Open the viewer](https://matthiaskoenig.github.io/voxstrata-viewer/){ .md-button }
 [:lucide-rocket: Get started](installation.md){ .md-button }
 { .button-row }
 
@@ -31,26 +31,21 @@ On CPUs, on GPUs and in the browser.</p>
 
 </div>
 
-<figure class="vx-live">
-  <voxstrata-viewer result="viewer/voxel/example/result.zarr" budget="128"
-    view="3d" mode="volume" vars="cells.ged" vcolour="tree"
-    pins="30000,40000,10000;70000,62000,10000" autoplay="1">
-    <p class="vx-live__fallback">The live viewer did not load here: it needs a browser with
-    WebGPU and the viewer's build, which the published site carries.
-    <a href="viewer/voxel/index.html">Open the voxel example</a>.</p>
-  </voxstrata-viewer>
-  <figcaption><strong>Live:</strong> gadoxetate, an MRI contrast agent, perfused for ten minutes
-  through a block of liver of 100 x 100 x 20 mm by the arterial (red), portal (violet) and venous
-  (blue) trees of vessel set 10 (11 terminals a tree; the study
-  <code>vessels_10_ged_trees_bile</code> on these trees), on 200,000 voxels of 1000 um: the colour
-  is the agent the hepatocytes have taken up, and the plot on the right its time course at the two
-  pinned points. The site's build runs it on two threads of a CI runner at each deploy; your
-  browser streams its store and draws it with WebGPU. Drag to turn, scroll to zoom, play or scrub
-  the time, click to pin another point.
-  <a href="viewer/#the-run-on-the-site">About this run</a></figcaption>
+<figure class="vx-shot">
+  <a href="https://matthiaskoenig.github.io/voxstrata-viewer/showcase/voxel/?view=3d&amp;mode=volume&amp;vars=cells.ged&amp;vcolour=tree&amp;pins=30000,40000,10000;70000,62000,10000">
+    <img src="assets/overview/voxel-example.webp" width="1250" height="585"
+      alt="The viewer on a run of the voxel engine: gadoxetate taken up by the hepatocytes of a block of liver, the arterial, portal and venous trees through it, and the time course at a pinned point">
+  </a>
+  <figcaption>Gadoxetate, an MRI contrast agent, perfused for ten minutes through a block of liver
+  of 100 x 100 x 20 mm by the arterial (red), portal (violet) and venous (blue) trees of vessel set
+  10 (11 terminals a tree; the study <code>vessels_10_ged_trees_bile</code> on these trees), on
+  200,000 voxels of 1000 um: the colour is the agent the hepatocytes have taken up, and the plot on
+  the right its time course at a pinned point. The
+  <a href="https://matthiaskoenig.github.io/voxstrata-viewer/">viewer</a> draws the store in the
+  browser with WebGPU: <a href="https://matthiaskoenig.github.io/voxstrata-viewer/showcase/voxel/?view=3d&amp;mode=volume&amp;vars=cells.ged&amp;vcolour=tree&amp;pins=30000,40000,10000;70000,62000,10000">open
+  it there</a> to turn it, play the time and pin other points
+  (<a href="https://matthiaskoenig.github.io/voxstrata-viewer/#the-run-on-the-site">about this run</a>).</figcaption>
 </figure>
-
-<script type="module" src="viewer/voxel/viewer/voxstrata-viewer-element.js"></script>
 
 ## What it is
 
@@ -100,24 +95,26 @@ fields and models are data of its [contracts](contracts.md).
 
 <div class="grid cards vx-explore" markdown>
 
--   :lucide-play:{ .lg .vx-icon } **[Lobule demo](demo.md)**
+-   :lucide-play:{ .lg .vx-icon } **[Lobule demo](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/lobule-demo/)**
 
     ---
 
     voxstrata in your browser: a liver lobule meshed, perfused and simulated on your computer, in
     2D or as a 3D slab, every output time shown as it is computed.
 
--   :lucide-box:{ .lg .vx-icon } **[Viewer](viewer.md)**
+-   :lucide-box:{ .lg .vx-icon } **[Viewer](https://matthiaskoenig.github.io/voxstrata-viewer/)**
 
     ---
 
     Fields, cell values, vessel trees and MRI of stored runs: slices, volumes, iso-surfaces, pinned
-    points with their time courses. Open the [lobule](viewer/app/index.html),
-    [3D lobule](viewer/app3d/index.html), [vessel tree](viewer/vessels/index.html) or
-    [voxel](viewer/voxel/index.html) examples, or your own result. A running simulation can be
-    watched from the viewer with [`voxstrata serve`](serve.md).
+    points with their time courses. Open the
+    [lobule](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/app/), [3D
+    lobule](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/app3d/), [vessel
+    tree](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/vessels/) or
+    [voxel](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/voxel/) examples, or your own
+    result. A running simulation can be watched from the viewer with [`voxstrata serve`](serve.md).
 
--   :lucide-activity:{ .lg .vx-icon } **[HCC in the browser](hcc-demo.md)**
+-   :lucide-activity:{ .lg .vx-icon } **[HCC in the browser](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/hcc-demo/)**
 
     ---
 

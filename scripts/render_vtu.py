@@ -119,8 +119,8 @@ def interpolate(weights: np.ndarray, data: np.ndarray) -> np.ndarray:
 
 
 # A vertex within this share of the mesh's extent on the axis lies on the plane, as in the
-# viewer (viewer/src/slice/slice.ts `PLANE_TOL`): the faces of a mesher's slab, whose coordinates
-# differ in the last digits, are drawn as faces.
+# viewer (src/slice/slice.ts `PLANE_TOL` of voxstrata-viewer): the faces of a mesher's slab, whose
+# coordinates differ in the last digits, are drawn as faces.
 PLANE_TOL = 1e-6
 
 

@@ -186,7 +186,9 @@ without allocating the fine grid. The fine cellular CUDA pool requires
 memory. A full-domain 50 µm grid would contain 1.6 billion voxels and exceed
 the current single-device solver's capacity.
 
-Create the viewer stores and scientific reports from the completed native runs:
+Create the viewer stores and scientific reports from the completed native runs, with the viewer
+built in a checkout of its repository beside this one, `../voxstrata-viewer` (`npm ci && npm run
+build` there):
 
 ```bash
 uv run scripts/examples/hcc_roi_pk.py inputs reports
@@ -194,7 +196,7 @@ uv run scripts/examples/hcc_roi_global.py native/global/result.zarr inputs/respo
 uv run scripts/examples/hcc_roi_delivery.py native/global/result.zarr reports
 uv run scripts/examples/hcc_roi_report.py native/roi reports/roi --global-store native/global/result.zarr --delivery-csv reports/delivery.csv
 cp scripts/examples/hcc_roi_viewer.html index.html
-cp -R viewer/dist viewer
+cp -R ../voxstrata-viewer/dist viewer
 mkdir -p assets/brand
 cp -R docs/assets/brand/voxstrata-viewer assets/brand/
 python scripts/serve_zarr.py . 18892

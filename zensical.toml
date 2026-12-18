@@ -26,7 +26,8 @@ extra_javascript = [
   "https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js",
 ]
 
-# The tabs of the header: the overview, getting started, the interactive pages, the architecture,
+# The tabs of the header: the overview, getting started, the interactive pages (links to the
+# viewer's site; the old pages of this site redirect there, docs/redirects.md), the architecture,
 # the methods, the reference, the results and the project. The results, the records of the runs of
 # the milestones, keep to their own tab at the end.
 nav = [
@@ -39,9 +40,9 @@ nav = [
     { "On a Slurm cluster" = "slurm.md" },
   ] },
   { "Interactive" = [
-    { "Viewer" = "viewer.md" },
-    { "Lobule demo" = "demo.md" },
-    { "HCC in the browser" = "hcc-demo.md" },
+    { "Viewer" = "https://matthiaskoenig.github.io/voxstrata-viewer/" },
+    { "Lobule demo" = "https://matthiaskoenig.github.io/voxstrata-viewer/showcase/lobule/" },
+    { "HCC in the browser" = "https://matthiaskoenig.github.io/voxstrata-viewer/showcase/hcc/" },
   ] },
   { "Architecture" = "architecture.md" },
   { "Methods" = [
@@ -91,8 +92,6 @@ nav = [
       { "The meshes of 3D lobules" = "results/2026-11-lobule-3d-meshing.md" },
       { "The solvers in 3D" = "results/2026-12-lobule-3d-solvers.md" },
       { "The native 3D examples" = "results/2026-12-lobule-3d-examples.md" },
-      { "The 3D renderer benchmark" = "results/2026-12-viewer-3d-benchmark.md" },
-      { "The 3D viewer and the browser slab" = "results/2026-12-lobule-3d-viewer.md" },
     ] },
     { "Performance" = [
       { "The browser on all cores" = "results/2026-11-browser-multicore.md" },

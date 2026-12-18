@@ -1,5 +1,5 @@
-"""Tests of scripts/examples/check_vessels_store.py, the docs workflow's check of the vessel tree
-example's store.
+"""Tests of scripts/examples/check_vessels_store.py, the check of the store of the viewer's vessel
+tree example.
 
 Run: uvx pytest -q scripts/tests/test_check_vessels_store.py
 """
@@ -37,7 +37,7 @@ def _store(
     engine: str = ENGINE,
     commit: str = "308f3c983990",
 ) -> Path:
-    """A store's two records as the docs workflow's check reads them: the root of the version
+    """A store's two records as the check reads them: the root of the version
     `version` and the run record with its build under `build_key`, written by voxstrata 0.0.9 (a
     release older than the workspace's, which the check takes)."""
     times = json.loads(
@@ -91,7 +91,7 @@ def test_a_store_of_another_sbmlsim_core_is_refused(tmp_path):
         f"stale vessel example: sbmlsim-core 0.0.1, expected {ENGINE}" in result.stderr
     )
     assert "scripts/examples/vessels_ged.sh" in result.stderr
-    assert "VESSELS_SHA256" in result.stderr
+    assert "showcase.lock.json" in result.stderr
 
 
 def test_a_store_without_its_commit_is_refused(tmp_path):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reject a stale or incomplete vessel dataset before publishing the documentation."""
+"""Reject a stale or incomplete vessel dataset before it is published as the viewer's example."""
 
 import argparse
 import json
@@ -13,12 +13,13 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "release"))
 import versions
 
-# How a stale store is replaced; docs/viewer.md, The vessel tree example, says it at length.
+# How a stale store is replaced; the viewer's documentation (matthiaskoenig/voxstrata-viewer, The
+# vessel tree example) says it at length.
 REFRESH = (
     "Remake it at a clean commit (the bump of sbmlsim-core) with "
     "scripts/examples/vessels_ged.sh on 16 free cores of a large machine, publish the tar as the "
     "prerelease example-vessels-ged-<short sha> with the command the script prints, and pin its "
-    "VESSELS_URL and VESSELS_SHA256 in .github/workflows/docs.yml"
+    "url and sha256 in showcase.lock.json of the viewer (matthiaskoenig/voxstrata-viewer)"
 )
 
 
