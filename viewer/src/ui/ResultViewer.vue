@@ -583,6 +583,12 @@ const t = ref(0)
 // time by the user, or playback, ends the wait.
 /** The index of the output time asked for and not written yet. */
 let wanted: number | undefined
+/**
+ * The view is at the newest output time, newer ones came, and the first picture is not drawn
+ * yet: the view follows once it is, so that the first picture shows (a frame given up for a newer
+ * one is never drawn, and a run which writes faster than the first frame draws would show none).
+ */
+let behind = false
 /** Shows the time of `text` (s), as far as it is written. */
 function askTime(text: string | undefined): void {
   const seconds = parseTime(text)
@@ -604,6 +610,7 @@ const timeText = () => formatTimeParam(source.times[t.value] ?? 0)
 /** The user moved the time: shown and reported. */
 function moveTime(next: number): void {
   wanted = undefined
+  behind = false
   t.value = next
   if (!playing.value) emit('time', timeText())
 }
@@ -1245,16 +1252,19 @@ const complete = computed(() => (meshMeta.value ? meshMeta.value.complete : voxe
 const REFRESH_MS = 5000
 let refreshing: Promise<void> | undefined
 let alive = true
+/** The panels have shown a picture: the first is drawn (set below, from the status). */
+const pictured = ref(false)
 const offChange = source.on('change', () => {
   const was = written.value
   if (meshSource) meshMeta.value = meshSource.meta
   if (voxelSource) voxelComplete.value = voxelSource.complete()
   written.value = source.written()
   // the time asked for once it is written; else, at the last written time, the view follows
-  // the new ones
+  // the new ones, from the first picture on
   if (wanted !== undefined) reachTime()
   else if (!playing.value && was > 0 && t.value === was - 1 && written.value > was) {
-    t.value = written.value - 1
+    if (pictured.value) t.value = written.value - 1
+    else behind = true
   }
 })
 
@@ -1464,8 +1474,6 @@ function follow<T>(
   onBeforeUnmount(() => controller?.abort())
 }
 
-/** The panels have shown a picture: the first is drawn. */
-const pictured = ref(false)
 watch(
   () => status.value.drawn,
   (drawn) => {
@@ -1473,6 +1481,12 @@ watch(
   },
   { immediate: true },
 )
+// the first picture drawn: a view which waited on it follows the newest output time
+watch(pictured, (now) => {
+  if (!now || !behind) return
+  behind = false
+  if (!playing.value && wanted === undefined) t.value = written.value - 1
+})
 /**
  * The totals of the run over their own times, as last read: of a store which has them. A voxel
  * store's are read once the first picture is drawn: some fifty of them, a request or two each,

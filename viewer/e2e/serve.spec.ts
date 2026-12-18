@@ -115,6 +115,32 @@ test('a_store_of_a_server_streams_its_output_times', async ({ page, baseURL }) =
   await expect(page.locator('.time-end')).toHaveText('10 min')
 })
 
+test('a_growing_store_shows_its_first_picture_before_it_follows', async ({ page, baseURL }) => {
+  const r = await start(baseURL ?? '')
+  // the chunks of the first output time come late: the next output times are written before the
+  // first picture is drawn
+  let release: () => void = () => undefined
+  const released = new Promise<void>((done) => (release = done))
+  await page.route(/\/fields\/[^/]+\/c\/0\//, async (route) => {
+    await released
+    await route.continue()
+  })
+  await openList(page, r.base)
+  await storeRow(page, 'fem-2d-lobule').getByRole('link').click()
+  const viewer = page.locator('.viewer')
+  await expect(viewer).toHaveAttribute('data-state', 'ready')
+  await expect(viewer).toHaveAttribute('data-written', '0')
+  await record(page, 'drawn', '.viewer', 'data-drawn')
+  await expect.poll(() => r.streams()).toBeGreaterThan(0)
+  r.play('fem-2d-lobule')
+  await expect(viewer).toHaveAttribute('data-written', '3', { timeout: 10_000 })
+  release()
+  // the first picture is the first output time; then the view follows the newest
+  await expect(viewer).toHaveAttribute('data-drawn', /@2$/)
+  const drawn = (await recorded(page, 'drawn')).map(({ value }) => value).filter((v) => v)
+  expect(drawn[0]).toMatch(/@0$/)
+})
+
 test('a_run_started_from_the_viewer_streams', async ({ page, baseURL }) => {
   const r = await start(baseURL ?? '')
   await openList(page, r.base)

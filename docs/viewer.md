@@ -874,7 +874,9 @@ and open `http://localhost:5173/index.html?result=http://127.0.0.1:8010/bile-200
 
 A store which is still being written (`written` below the number of times, see
 [Contracts](contracts.md#result4)) opens too: its time bar ends at the last time written, and the
-viewer looks for more every few seconds, or at once with **Refresh**, until the run ends.
+viewer looks for more every few seconds, or at once with **Refresh**, until the run ends. A view
+at the last time written, not playing, moves on to each new one, once its first picture is drawn:
+a run which writes faster than that picture draws still shows it first.
 
 ## Pressure lines and flow arrows
 
