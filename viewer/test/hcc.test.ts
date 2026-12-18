@@ -308,6 +308,36 @@ test('50 micrometer exclusive grids preserve voxel scaling and enforce memory bu
   )
 })
 
+test('the levels of the provenance are those of the images of an exclusive grid past a chunk', async () => {
+  const inputs = previewRun({ ...exclusiveDefaults, grid: 10, days: 1 })
+  const {
+    inputs: { engine },
+  } = await sample()
+  const recorded = await record(inputs, '<sbml/>', '{}', engine, inputs.study)
+  // 75 voxels a side: more than a chunk, so the continuous model's images would have coarse levels
+  const wide = {
+    ...recorded,
+    scene: { ...recorded.scene, mesh: { ...recorded.scene.mesh, voxel_um: 40 } },
+  }
+  const { store } = hccStore(wide)
+  const json = (key: string) =>
+    JSON.parse(new TextDecoder().decode(store.read(key))) as {
+      attributes: Record<string, unknown>
+    }
+  const root = json('/zarr.json').attributes.voxstrata as {
+    provenance: { voxels: { levels: number[][] } }
+    fields: string[]
+  }
+  expect(root.provenance.voxels.levels).toEqual([[75, 75, 75]])
+  expect(root.fields.length).toBeGreaterThan(0)
+  for (const name of root.fields) {
+    const { ome } = json(`/fields/${name}/zarr.json`).attributes as {
+      ome: { multiscales: { datasets: unknown[] }[] }
+    }
+    expect(ome.multiscales[0]?.datasets, name).toHaveLength(1)
+  }
+})
+
 test('exclusive archive retains categories, events and timed perfusion in the flow menu', async () => {
   const inputs = previewRun({ ...exclusiveDefaults, grid: 10, days: 1 })
   const {

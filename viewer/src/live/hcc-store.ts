@@ -254,7 +254,8 @@ export function hccStore(
     engine,
     simulation,
     settings: { ...settings },
-    voxels: { ...grid, voxels: n ** 3, levels: pyramid },
+    // the levels the images have: level 0 alone for the exclusive model
+    voxels: { ...grid, voxels: n ** 3, levels: exclusive ? [dims] : pyramid },
     composition: {
       tissue_voxels: n ** 3,
       tissue_um3: tissue,
