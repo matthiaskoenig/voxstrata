@@ -656,33 +656,33 @@ node viewer/scripts/serve.ts target/wasm/site 8000   # http://127.0.0.1:8000/dem
 ```
 
 `e2e/live.spec.ts` bundles the site once for its tests (`e2e/live-site.ts`; skipped without the
-package `@voxstrata/wasm` in `viewer/node_modules`; `bundle.sh` runs under `scripts/lib/proc.sh`, so a time limit ends the build with
-it), serves it without isolation headers, as GitHub Pages, and runs it in headless Chromium with
-`?workers=2` for the CPU rules: 5 min on the kernel pool after at most one reload, the time bar over
-all 6 frames, the page's L2 norm of S and sum of squares of S bitwise those of the same run in Node,
-the totals in the shell's number format, more than 50 colours on the canvas for S and 20 for
-`protein`, and the probe at a vertex and in a cell equal to the values of the Node run; a Stop which
-ends the simulation worker with its kernel workers, the frames computed kept, the slider following
-the newest frame until scrubbed back, and a new run after it; an error of voxstrata with its message,
-then a run on the same worker; `?coi=0` and blocked service workers on one core without a reload,
-bitwise as Node; a service worker whose install fails, which settles at once and is not tried again
-on the next load; kernel workers which do not start and kernel workers which refuse the attach, both
-on one core with the reason shown, bitwise as Node and not tried again; a Stop while voxstrata loads;
-and the page at 390 px without horizontal scroll and at 1280 px, with nothing of the panel (its
-totals too, from before the run through its loading, held there) nor the header's count, the time
-bar or the legend moving while the frames come in. `live_slab_first_frame` opens `?scene=slab3d`:
-the slab's fixed parameters shown and disabled, its first frame drawn in the 3D view, cut at
-mid-height (the time from Run to it recorded, not gated on SwiftShader), the status naming its
-tetrahedra, the 150 um slab chosen with its height, mesh and memory in the hint and its scene in
-the address, and back to the 2D lobule with its inputs as they were. `3D follows a growing run`
-turns the slab's view while it runs: the next frame is drawn in that view, its camera and its
-address unchanged, and the 2D slice is one click away. The local gates `e2e/live-slab.perf.ts` (the
-project `perf`, not in CI) take that first frame within 60 s on the machine's GPU, and run the
-150 um slab to its end in Chromium and in Playwright's Firefox (`npx playwright install firefox`;
-without it that run is skipped): its wasm memory past 2 GiB and within 4 GiB, its last frame in
-the 3D view (in Firefox without WebGPU, as on Linux, the viewer's note instead), its wall time and
-peak printed and a screenshot kept; `VOXSTRATA_PERF_TALL_MINUTES` (default 2) sets its minutes.
-There are no console errors.
+package `@voxstrata/wasm` in `viewer/node_modules`; `bundle.sh` runs under `scripts/lib/proc.sh`, so
+a time limit ends the build with it), serves it without isolation headers, as GitHub Pages, and runs
+it in headless Chromium with `?workers=2` for the CPU rules: 5 min on the kernel pool after at most
+one reload, the time bar over all 6 frames, the page's L2 norm of S and sum of squares of S bitwise
+those of the same run in Node, the totals in the shell's number format, more than 50 colours on the
+canvas for S and 20 for `protein`, and the probe at a vertex and in a cell equal to the values of
+the Node run; a Stop which ends the simulation worker with its kernel workers, the frames computed
+kept, the slider following the newest frame until scrubbed back, and a new run after it; an error of
+voxstrata with its message, then a run on the same worker; `?coi=0` and blocked service workers on
+one core without a reload, bitwise as Node; a service worker whose install fails, which settles at
+once and is not tried again on the next load; kernel workers which do not start and kernel workers
+which refuse the attach, both on one core with the reason shown, bitwise as Node and not tried
+again; a Stop while voxstrata loads; and the page at 390 px without horizontal scroll and at
+1280 px, with nothing of the panel (its totals too, from before the run through its loading, held
+there) nor the header's count, the time bar or the legend moving while the frames come in.
+`live_slab_first_frame` opens `?scene=slab3d`: the slab's fixed parameters shown and disabled, its
+first frame drawn in the 3D view, cut at mid-height (the time from Run to it recorded, not gated on
+SwiftShader), the status naming its tetrahedra, the 150 um slab chosen with its height, mesh and
+memory in the hint and its scene in the address, and back to the 2D lobule with its inputs as they
+were. `3D follows a growing run` turns the slab's view while it runs: the next frame is drawn in
+that view, its camera and its address unchanged, and the 2D slice is one click away. The local gates
+`e2e/live-slab.perf.ts` (the project `perf`, not in CI) take that first frame within 60 s on the
+machine's GPU, and run the 150 um slab to its end in Chromium and in Playwright's Firefox
+(`npx playwright install firefox`; without it that run is skipped): its wasm memory past 2 GiB and
+within 4 GiB, its last frame in the 3D view (in Firefox without WebGPU, as on Linux, the viewer's
+note instead), its wall time and peak printed and a screenshot kept; `VOXSTRATA_PERF_TALL_MINUTES`
+(default 2) sets its minutes. There are no console errors.
 
 ## CI
 
