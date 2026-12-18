@@ -32,17 +32,17 @@ On CPUs, on GPUs and in the browser.</p>
 </div>
 
 <figure class="vx-shot">
-  <a href="https://matthiaskoenig.github.io/voxstrata-viewer/showcase/voxel/?view=3d&amp;mode=volume&amp;vars=cells.ged&amp;vcolour=tree&amp;pins=30000,40000,10000;70000,62000,10000">
+  <a href="https://matthiaskoenig.github.io/voxstrata-viewer/showcase/voxel/?view=3d&amp;mode=volume&amp;vars=cells.ged&amp;vcolour=tree&amp;pins=33000,40000,10000;74000,62000,10000">
     <img src="assets/overview/voxel-example.webp" width="1250" height="585"
-      alt="The viewer on a run of the voxel engine: gadoxetate taken up by the hepatocytes of a block of liver, the arterial, portal and venous trees through it, and the time course at a pinned point">
+      alt="The viewer on a run of the voxel engine: gadoxetate taken up by the hepatocytes of a block of liver, the arterial, portal and venous trees through it, and the time courses at two pinned points">
   </a>
   <figcaption>Gadoxetate, an MRI contrast agent, perfused for ten minutes through a block of liver
   of 100 x 100 x 20 mm by the arterial (red), portal (violet) and venous (blue) trees of vessel set
   10 (11 terminals a tree; the study <code>vessels_10_ged_trees_bile</code> on these trees), on
   200,000 voxels of 1000 um: the colour is the agent the hepatocytes have taken up, and the plot on
-  the right its time course at a pinned point. The
+  the right its time course at two pinned points. The
   <a href="https://matthiaskoenig.github.io/voxstrata-viewer/">viewer</a> draws the store in the
-  browser with WebGPU: <a href="https://matthiaskoenig.github.io/voxstrata-viewer/showcase/voxel/?view=3d&amp;mode=volume&amp;vars=cells.ged&amp;vcolour=tree&amp;pins=30000,40000,10000;70000,62000,10000">open
+  browser with WebGPU: <a href="https://matthiaskoenig.github.io/voxstrata-viewer/showcase/voxel/?view=3d&amp;mode=volume&amp;vars=cells.ged&amp;vcolour=tree&amp;pins=33000,40000,10000;74000,62000,10000">open
   it there</a> to turn it, play the time and pin other points
   (<a href="https://matthiaskoenig.github.io/voxstrata-viewer/#the-run-on-the-site">about this run</a>).</figcaption>
 </figure>
