@@ -131,6 +131,16 @@ describe('the readers by URL scheme', () => {
     expect(readerOf('test-mem://x').store).not.toBeInstanceOf(zarr.FetchStore)
   })
 
+  test('every_reading_imports_the_schemes', async () => {
+    // location.ts registers them; the entries (the page, the embedded element, a decode worker)
+    // reach it, and none registers schemes of its own
+    const source = (path: string) => readFile(join(import.meta.dirname, '..', path), 'utf8')
+    expect(await source('src/source/location.ts')).toMatch(/^import '\.\/schemes'$/m)
+    for (const entry of ['src/main.ts', 'src/embed.ts', 'voxel/bricks/decode.worker.ts']) {
+      expect(await source(entry), entry).not.toMatch(/schemes'/)
+    }
+  })
+
   test('a_scheme_registers_once', () => {
     expect(() => {
       registerReader('test-mem:', () => memory(files))

@@ -8,9 +8,10 @@
 //
 // Registration happens in two contexts, the page and every decode worker (voxel/bricks/pool.ts
 // sends a worker the location as its string, never a reader: a factory is a function and cannot be
-// posted). So a scheme is registered by a module which both entries import: main.ts and
-// voxel/bricks/decode.worker.ts each import `./schemes` (src/source/schemes.ts), where
-// `registerReader` calls belong. A test registers in its own thread, which is the worker's too.
+// posted). So a scheme is registered by a module which every reading imports: location.ts, through
+// which the page (main.ts, embed.ts) and every decode worker read a store, imports `./schemes`
+// (src/source/schemes.ts), where `registerReader` calls belong. A test registers in its own thread,
+// which is the worker's too.
 import type * as zarr from 'zarrita'
 import type { RequestFetch } from './index-fetch'
 

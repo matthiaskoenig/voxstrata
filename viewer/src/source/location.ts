@@ -6,6 +6,8 @@ import * as zarr from 'zarrita'
 import { FolderStore } from '../../voxel/store/folder-store'
 import { indexFetch, type RequestFetch } from './index-fetch'
 import { readerFor } from './readers'
+// the schemes this build registers: every store, on the page and in a worker, is read here
+import './schemes'
 import { TokenRefused, withToken } from './token'
 import type { StoreLocation } from './types'
 

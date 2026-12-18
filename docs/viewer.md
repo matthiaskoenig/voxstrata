@@ -292,7 +292,8 @@ A store's URL can have a scheme other than `http:` and `https:` where a reader i
 reader gets the viewer's own fetch. The token of `voxstrata serve` is for its http(s) origins
 only: a registered scheme authenticates itself. The decode workers are sent the URL as a string
 and resolve it themselves, so the registration goes in `viewer/src/source/schemes.ts`, which the
-page and every worker import.
+module every store is read through (`location.ts`) imports, on the page, in the embedded element
+and in every worker.
 
 Where the server starts runs (`--max-runs` above 0), **New run** opens a dialog of the request:
 
