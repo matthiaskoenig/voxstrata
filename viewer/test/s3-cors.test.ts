@@ -1,23 +1,28 @@
 // The CORS rule of docs/viewer.md for a bucket on S3 or R2 is the one the e2e test of a store on
 // object storage runs against (scripts/s3-local.ts), and it allows what the viewer's reads need.
-import { readFileSync } from 'node:fs'
+// The viewer's page of the docs is in the simulator's checkout: without it, the tests of the docs
+// are skipped.
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { CORS_RULE, corsXml } from '../scripts/s3-local'
 
-const docs = readFileSync(fileURLToPath(new URL('../../docs/viewer.md', import.meta.url)), 'utf8')
+const DOCS = fileURLToPath(new URL('../../docs/viewer.md', import.meta.url))
 
 describe('the CORS rule of a bucket', () => {
+  const docs = existsSync(DOCS) ? readFileSync(DOCS, 'utf8') : undefined
   const jsonBlocks = (): unknown[] =>
-    [...docs.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1] ?? '') as unknown)
+    [...(docs ?? '').matchAll(/```json\n([\s\S]*?)```/g)].map(
+      (m) => JSON.parse(m[1] ?? '') as unknown,
+    )
   const count = (json: unknown): number =>
     jsonBlocks().filter((b) => JSON.stringify(b) === JSON.stringify(json)).length
 
-  it('is_the_json_of_the_docs', () => {
+  it.skipIf(!docs)('is_the_json_of_the_docs', () => {
     expect(count(CORS_RULE)).toBe(1)
   })
 
-  it('is_the_array_of_the_r2_dashboard_in_the_docs', () => {
+  it.skipIf(!docs)('is_the_array_of_the_r2_dashboard_in_the_docs', () => {
     expect(count(CORS_RULE.CORSRules)).toBe(1)
   })
 
