@@ -31,9 +31,12 @@ pub fn import_model(
 /// The paths of the sources are the ones [`Model::load`] resolved against the model file; a
 /// vessel set's directory is canonicalized before it is read, so the store does not depend on
 /// how the path was spelled (relative, absolute, through a symbolic link). `bounds_um` is the
-/// box of the nodes of the graphs and the points of the point sets; a model whose sources hold
-/// no node and no point is refused, as there is nothing to import. The kinds the later importers
-/// will read are refused by name.
+/// box of the nodes of the graphs, the points of the point sets, the vertices of the areas and
+/// edges of the polygon sets and the extents of the rasters (a pixel reaches half its size
+/// beyond its centre, so a raster spans `origin - spacing / 2` to `origin + (n - 1/2) * spacing`
+/// along each axis); a model whose sources hold none of these is refused, as there is nothing to
+/// import. The kinds the later importers will read are refused by name. The geometry carries the
+/// slide of the model.
 pub fn import_model_with(
     model: &Model,
     provenance: GeometryProvenance,
@@ -48,7 +51,7 @@ pub fn import_model_with(
         polygons: Default::default(),
         rasters: Default::default(),
         params: Default::default(),
-        slide: None,
+        slide: model.slide.clone(),
         provenance,
     };
     for source in &model.sources {
@@ -58,6 +61,24 @@ pub fn import_model_with(
                 let dir = canonical(path, &source.id)?;
                 let set = VesselSet::locate(&dir)?;
                 vessels::import(source, &set, &mut geometry)?;
+            }
+            SourceKind::Polygons { path } => {
+                let file = canonical(path, &source.id)?;
+                polygons::import(source, &file, &mut geometry)?;
+            }
+            #[cfg(feature = "store")]
+            SourceKind::Raster { path, .. } => {
+                let array = canonical(path, &source.id)?;
+                raster::import(source, &array, &mut geometry)?;
+            }
+            #[cfg(not(feature = "store"))]
+            SourceKind::Raster { .. } => {
+                return Err(GeometryError::Source {
+                    id: source.id.clone(),
+                    message: "a raster source needs the feature store of geometry, which reads \
+                              the Zarr array"
+                        .into(),
+                });
             }
             other => {
                 return Err(GeometryError::Source {
@@ -81,18 +102,35 @@ fn canonical(path: &Path, source: &str) -> Result<std::path::PathBuf, GeometryEr
     })
 }
 
-/// The box of the nodes of every graph and every point, or `None` without any.
+/// The box of everything the geometry holds (see [`import_model_with`]), z 0 for the 2D
+/// primitives, or `None` without any.
 fn bounds(geometry: &Geometry) -> Option<[[f64; 3]; 2]> {
     let mut found = false;
     let mut b = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
-    let points = (geometry.graphs.values().flat_map(|g| g.nodes.iter()))
-        .chain(geometry.points.values().flat_map(|p| p.points.iter()));
-    for p in points {
+    let mut add = |p: [f64; 3]| {
         found = true;
         for k in 0..3 {
             b[0][k] = b[0][k].min(p[k]);
             b[1][k] = b[1][k].max(p[k]);
         }
+    };
+    (geometry.graphs.values().flat_map(|g| g.nodes.iter())).for_each(|p| add(*p));
+    (geometry.points.values().flat_map(|p| p.points.iter())).for_each(|p| add(*p));
+    for set in geometry.polygons.values() {
+        let areas = set.areas.iter().flat_map(|a| a.rings.iter().flatten());
+        let edges = set.edges.iter().flat_map(|e| e.points.iter());
+        areas.chain(edges).for_each(|p| add([p[0], p[1], 0.0]));
+    }
+    for r in geometry.rasters.values() {
+        let [rows, cols] = r.shape;
+        let [ox, oy] = r.origin_um;
+        let [dx, dy] = r.spacing_um;
+        add([ox - dx / 2.0, oy - dy / 2.0, 0.0]);
+        add([
+            ox + (cols as f64 - 0.5) * dx,
+            oy + (rows as f64 - 0.5) * dy,
+            0.0,
+        ]);
     }
     found.then_some(b)
 }

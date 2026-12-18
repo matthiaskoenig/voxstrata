@@ -10,7 +10,7 @@
 //! ([`voxel_core::engine_record`]).
 //!
 //! Prints one block per source: its kind, the number of files it read, its graphs and point sets
-//! with their counts, its parameters, the length unit and the column set it was read with, and
+//! with their counts, its polygon sets and rasters, its parameters, the length unit and the column set it was read with, and
 //! the seconds it took; then the bounds of the geometry in um and the total time.
 
 use std::fmt::Write;
@@ -105,6 +105,26 @@ fn block(geometry: &Geometry, source: &Source, took: Duration) -> String {
     }
     for (name, p) in geometry.points.iter().filter(|(_, p)| &p.source == id) {
         let _ = writeln!(text, "  points {name}: {} points", p.points.len());
+    }
+    for (name, set) in geometry.polygons.iter().filter(|(_, s)| &s.source == id) {
+        let rings: usize = set.areas.iter().map(|a| a.rings.len()).sum();
+        let points: usize = (set.areas.iter().flat_map(|a| a.rings.iter()))
+            .map(Vec::len)
+            .sum();
+        let _ = writeln!(
+            text,
+            "  polygons {name}: {} areas ({rings} rings, {points} points), {} edge chains",
+            set.areas.len(),
+            set.edges.len()
+        );
+    }
+    for (name, r) in geometry.rasters.iter().filter(|(_, r)| &r.source == id) {
+        let [rows, cols] = r.shape;
+        let _ = writeln!(
+            text,
+            "  raster {name}: {rows} x {cols} pixels of {} um, values in {}",
+            r.spacing_um[0], r.unit
+        );
     }
     if let Some(params) = geometry.params.get(id) {
         let _ = writeln!(text, "  parameters: {} values", params.values.len());

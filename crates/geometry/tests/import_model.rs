@@ -145,3 +145,84 @@ fn a_vessel_set_in_a_2d_model_is_refused() {
     let e = import_model(&m, provenance()).unwrap_err().to_string();
     assert!(e.contains("source 'trees'") && e.contains("3D"), "{e}");
 }
+
+const FIELD: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../testdata/studies/slide_fields/281mg_m1"
+);
+
+fn field_model() -> Model {
+    Model::load(Path::new(FIELD).join("field.model.json")).expect("field model")
+}
+
+#[test]
+fn slide_field_imports() {
+    let model = field_model();
+    let g = import_model(&model, provenance()).expect("import");
+    assert_eq!(g.dimension, 2);
+    assert_eq!(g.polygons.len(), 1);
+    assert_eq!(g.rasters.len(), 3);
+    assert_eq!(g.sources.len(), 4);
+    assert_eq!(g.slide, model.slide);
+    assert_eq!(g.slide.as_ref().unwrap().name, "mouse_apap_281mg_m1_he");
+    // every vertex of the areas and the edges is inside the box
+    let [lo, hi] = g.bounds_um;
+    assert_eq!((lo[2], hi[2]), (0.0, 0.0));
+    let set = &g.polygons["field"];
+    let vertices = (set.areas.iter().flat_map(|a| a.rings.iter().flatten()))
+        .chain(set.edges.iter().flat_map(|e| e.points.iter()));
+    for p in vertices {
+        assert!(
+            lo[0] <= p[0] && p[0] <= hi[0] && lo[1] <= p[1] && p[1] <= hi[1],
+            "{p:?}"
+        );
+    }
+}
+
+#[test]
+fn bounds_cover_raster_edges() {
+    let g = import_model(&field_model(), provenance()).expect("import");
+    let r = &g.rasters["zonation"];
+    // the raster of the scene: 288 x 288 pixels of 1.7685842225042125 um, the centre of pixel
+    // (0, 0) at (6135.218667867113, 2322.1510841480313)
+    let (h, n) = (1.7685842225042125_f64, 288.0_f64);
+    let (ox, oy) = (6135.218667867113_f64, 2322.1510841480313_f64);
+    assert_eq!(r.shape, [288, 288]);
+    let want = [
+        [ox - h / 2.0, oy - h / 2.0],
+        [ox + (n - 0.5) * h, oy + (n - 0.5) * h],
+    ];
+    let [lo, hi] = g.bounds_um;
+    // the raster reaches beyond the vertices on at least one side, so the box is the union
+    for k in 0..2 {
+        assert!(lo[k] <= want[0][k] + 1e-9, "{k}: {lo:?} {want:?}");
+        assert!(hi[k] >= want[1][k] - 1e-9, "{k}: {hi:?} {want:?}");
+    }
+    let raster_only = {
+        let mut m = field_model();
+        m.sources.retain(|s| s.id == "zonation");
+        import_model(&m, provenance()).expect("import")
+    };
+    for k in 0..2 {
+        assert!((raster_only.bounds_um[0][k] - want[0][k]).abs() < 1e-9);
+        assert!((raster_only.bounds_um[1][k] - want[1][k]).abs() < 1e-9);
+    }
+    assert_eq!(raster_only.bounds_um[0][2], 0.0);
+    assert_eq!(raster_only.bounds_um[1][2], 0.0);
+}
+
+#[test]
+fn raster_in_a_3d_model_refused() {
+    let dir = test_dir();
+    let m = model(
+        dir.path(),
+        json!({
+            "id": "zonation", "kind": "raster",
+            "path": Path::new(FIELD).join("zonation.zarr"),
+            "units": {"length": "px", "um_per_px": 1.0},
+            "origin_um": [0, 0, 0], "value_unit": "1",
+        }),
+    );
+    let e = import_model(&m, provenance()).unwrap_err().to_string();
+    assert!(e.contains("source 'zonation'") && e.contains("2D"), "{e}");
+}
