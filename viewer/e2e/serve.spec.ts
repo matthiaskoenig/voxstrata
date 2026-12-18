@@ -8,7 +8,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { startReplay, type Replay } from '../scripts/replay-serve'
 import { serve } from '../scripts/serve'
 import { goldenDir } from '../test/golden'
-import { openServer, runRow, storeRow } from './serve-page'
+import { openServer, reached, record, recorded, runRow, storeRow } from './serve-page'
 
 const TOKEN = 'a'.repeat(64)
 const STEP_MS = 1000
@@ -89,22 +89,28 @@ test('a_store_of_a_server_streams_its_output_times', async ({ page, baseURL }) =
   await expect(viewer).toHaveAttribute('data-state', 'ready')
   await expect(viewer).toHaveAttribute('data-written', '0')
   const slider = page.getByRole('slider', { name: 'Time' })
+  // each change as the viewer makes it, with its time: a step shown for less than Playwright's
+  // gap between two polls is seen too
+  await record(page, 'written', '.viewer', 'data-written')
+  await record(page, 'last', 'input[aria-label="Time"]', 'max')
   // the updates are connected before the replay starts: each step is the server's to time
   await expect.poll(() => r.streams()).toBeGreaterThan(0)
   r.play('fem-2d-lobule')
-  const seen: number[] = []
-  for (const written of [1, 2, 3]) {
-    await expect(viewer).toHaveAttribute('data-written', String(written), { timeout: 10_000 })
-    seen.push(Date.now())
-    // the time bar gains the output time
-    await expect(slider).toHaveAttribute('max', String(written - 1))
-  }
+  await expect(viewer).toHaveAttribute('data-written', '3', { timeout: 10_000 })
+  await expect(slider).toHaveAttribute('max', '2')
   const steps = r.steps.filter(([path]) => path === 'fem-2d-lobule').map(([, , at]) => at)
   expect(steps).toHaveLength(3)
+  const written = await recorded(page, 'written')
+  // written never falls
+  const counts = written.map(({ value }) => Number(value))
+  expect(counts).toEqual([...counts].sort((a, b) => a - b))
+  const shown = reached(written, [1, 2, 3])
+  // the time bar gains each output time
+  const bar = reached(await recorded(page, 'last'), [0, 1, 2])
   for (const [i, at] of steps.entries()) {
-    expect(seen[i] ?? Infinity, `output time ${String(i + 1)}`).toBeLessThanOrEqual(
-      at + SHOWN_WITHIN_MS,
-    )
+    const time = `output time ${String(i + 1)}`
+    expect(shown[i] ?? Infinity, time).toBeLessThanOrEqual(at + SHOWN_WITHIN_MS)
+    expect(bar[i] ?? Infinity, `the time bar's ${time}`).toBeLessThanOrEqual(at + SHOWN_WITHIN_MS)
   }
   await expect(page.locator('.time-end')).toHaveText('10 min')
 })
@@ -139,11 +145,20 @@ test('a_run_started_from_the_viewer_streams', async ({ page, baseURL }) => {
   // its store is listed as it is written, and the run ends done
   const store = storeRow(page, 'runs/lobule-1')
   await expect(store).toContainText('0 of 3')
+  // each change of the row and of the run's state, as the list makes it (record)
+  await record(page, 'listed', 'li.store[data-path="runs/lobule-1"] .count')
+  await record(page, 'run', 'li.run', 'data-state')
   r.play('runs/lobule-1')
-  await expect(store).toContainText('1 of 3')
-  await expect(run.locator('.state')).toHaveText('running')
   await expect(store).toContainText('3 of 3', { timeout: 10_000 })
   await expect(run.locator('.state')).toHaveText('done')
+  // the row went through each output time, while the run was running
+  const listed = await recorded(page, 'listed')
+  expect(listed.map(({ value }) => value)).toEqual(['0 of 3', '1 of 3', '2 of 3', '3 of 3'])
+  const states = (await recorded(page, 'run')).map(({ value }) => value)
+  expect(states.at(-1)).toBe('done')
+  expect(states).toContain('running')
+  const done = (await recorded(page, 'run')).find(({ value }) => value === 'done')?.at ?? 0
+  expect(reached(listed, [1])[0] ?? Infinity).toBeLessThan(done)
   await expect(run.getByRole('button', { name: /^Stop/ })).toHaveCount(0)
   // the run's name opens its store
   await run.getByRole('link', { name: 'runs/lobule-1' }).click()

@@ -1,9 +1,11 @@
 // The list of a server's stores and runs on `voxstrata serve` itself, where the binary is built
 // (`VOXSTRATA_BIN`, else the release build of the Cargo target directory): a run started from the
-// viewer streams to its end and its store opens. It takes the binary and a study of the checkout;
-// the canary covers it once this test goes (Task 21). Whatever happens, the runs it started are
+// viewer streams into the list, each output time as the run writes it, to its end, and its store
+// opens. It takes the binary and a study of the checkout, which the viewer's own repository will
+// not have: there the simulator's canary tests the same. Whatever happens, the runs it started are
 // stopped, the server has ended and its directory is removed before it returns: a run outlives its
-// server by design.
+// server by design. The pace of a real run is the machine's: that a store opened while its run
+// writes draws each output time is held on the replay server (e2e/serve.spec.ts).
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
@@ -12,7 +14,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import type { ServeMessage } from '@voxstrata/contract'
-import { openServer, runRow, storeRow } from './serve-page'
+import { openServer, reached, record, recorded, runRow, storeRow } from './serve-page'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const BINARY =
@@ -54,8 +56,14 @@ async function killRuns(dir: string): Promise<void> {
   const runs = join(dir, '.voxstrata-serve', 'runs')
   const ids = await readdir(runs).catch(() => [])
   for (const id of ids) {
-    const record = await readFile(join(runs, id, 'run.json'), 'utf8').catch(() => '')
-    const pid = (JSON.parse(record || '{}') as { process?: { pid?: number } }).process?.pid
+    const text = await readFile(join(runs, id, 'run.json'), 'utf8').catch(() => '')
+    let pid: number | undefined
+    try {
+      pid = (JSON.parse(text || '{}') as { process?: { pid?: number } }).process?.pid
+    } catch {
+      // a record cut short (the server ended while writing it) names no process
+      continue
+    }
     if (!pid) continue
     try {
       process.kill(-pid, 'SIGKILL')
@@ -79,7 +87,7 @@ async function endServer(child: ChildProcess): Promise<void> {
   clearTimeout(late)
 }
 
-test('the_real_server_streams_a_run', async ({ page, baseURL }) => {
+test('the_real_server_streams_a_run_into_its_list', async ({ page, baseURL }) => {
   test.skip(!existsSync(BINARY), `no ${BINARY}`)
   test.setTimeout(180_000)
   // the golden study with the scene and the cell model it names, in a directory of their own
@@ -126,12 +134,23 @@ test('the_real_server_streams_a_run', async ({ page, baseURL }) => {
     await dialog.getByLabel('Study').fill('golden/fem-2d-lobule.study.json')
     await dialog.getByLabel('Output').fill('runs/lobule-1')
     await dialog.getByLabel('Threads').fill('2')
+    await record(page, 'listed', 'li.store[data-path="runs/lobule-1"] .count')
+    await record(page, 'run', 'li.run', 'data-state')
     await dialog.getByLabel('Output').press('Enter')
     await expect(dialog).toBeHidden()
     const run = runRow(page, 'runs/lobule-1')
     await expect(run.locator('.state')).toHaveText(/^(done|failed)/, { timeout: 150_000 })
     await expect(run.locator('.state')).toHaveText('done')
     await expect(storeRow(page, 'runs/lobule-1')).toContainText('3 of 3')
+    // the list showed an output time short of the last while the run went: the server's events
+    const done = (await recorded(page, 'run')).find(({ value }) => value === 'done')?.at ?? 0
+    const listed = await recorded(page, 'listed')
+    const counts = listed.flatMap(({ value }) => (value ? [Number(/^(\d+)/.exec(value)?.[1])] : []))
+    expect(counts).toEqual([...counts].sort((a, b) => a - b))
+    expect(counts.at(-1)).toBe(3)
+    const between = reached(listed, [1])[0] ?? Infinity
+    expect(counts.some((n) => n > 0 && n < 3)).toBe(true)
+    expect(between).toBeLessThan(done)
     await storeRow(page, 'runs/lobule-1').getByRole('link').click()
     await expect(page.locator('.viewer')).toHaveAttribute('data-state', 'ready')
     await expect(page.locator('.viewer')).toHaveAttribute('data-written', '3')
