@@ -10,8 +10,9 @@
 //! ([`voxel_core::engine_record`]).
 //!
 //! Prints one block per source: its kind, the number of files it read, its graphs and point sets
-//! with their counts, its polygon sets and rasters, its parameters, the length unit and the column set it was read with, and
-//! the seconds it took; then the bounds of the geometry in um and the total time.
+//! with their counts, its polygon sets and rasters, its parameters, the length unit and the
+//! column set it was read with, and the seconds it took; then the bounds of the geometry in um
+//! and the total time.
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
