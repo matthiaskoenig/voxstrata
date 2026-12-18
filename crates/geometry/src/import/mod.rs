@@ -42,7 +42,10 @@ pub fn import_model_with(
         sources: Vec::new(),
         graphs: Default::default(),
         points: Default::default(),
+        polygons: Default::default(),
+        rasters: Default::default(),
         params: Default::default(),
+        slide: None,
         provenance,
     };
     for source in &model.sources {

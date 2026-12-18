@@ -524,3 +524,26 @@ fn polygons_need_2d() {
     let e = refused(m);
     assert!(e.contains("'tags'") && e.contains("dimension 3"), "{e}");
 }
+
+#[test]
+fn geometry_attrs_carry_slide() {
+    let attrs = json!({
+      "format": "geometry/1",
+      "dimension": 2,
+      "frame": {"length": "um",
+                "slide": {"name": "mouse_apap_281mg_m1_he", "um_per_px": 0.2210677572676025}},
+      "bounds_um": [[0.0, 0.0, 0.0], [500.0, 500.0, 0.0]],
+      "sources": [],
+      "provenance": {"voxstrata": "0.1.0", "commit": "abc"}
+    });
+    let read = GeometryAttrs::from_value(attrs.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), attrs);
+    let slide = read.frame.slide.unwrap();
+    assert_eq!(slide.name, "mouse_apap_281mg_m1_he");
+    assert_eq!(slide.um_per_px, 0.2210677572676025);
+    // the slide of a store is checked on load as a model's is
+    let mut other = attrs;
+    other["frame"]["slide"]["um_per_px"] = json!(0);
+    let e = GeometryAttrs::from_value(other).unwrap_err().to_string();
+    assert!(e.contains("slide") && e.contains("um_per_px"), "{e}");
+}

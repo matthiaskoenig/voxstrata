@@ -11,7 +11,7 @@ use zarrs::array::{ArrayBuilder, ArrayMetadataOptions, CodecSpecificOptions, dat
 use zarrs::filesystem::FilesystemStore;
 
 mod common;
-use common::{test_dir, tree_bytes};
+use common::{slide_geometry, test_dir, tree_bytes};
 
 /// Writes `values` as the f64 array `name` in shards of `shard` values, with chunks of a 16th of
 /// that: the codec chain of the result store of `voxel` (sharding, zstd level 3, crc32c).
@@ -50,5 +50,25 @@ fn sharded_zstd_array_is_byte_identical_across_writes() {
     write_sharded_f64(b.path(), "x", &values, 65_536);
     let (ta, tb) = (tree_bytes(a.path()), tree_bytes(b.path()));
     assert!(ta.len() > 1, "metadata and shards written: {:?}", ta.keys());
+    assert_eq!(ta, tb);
+}
+
+#[test]
+fn polygons_and_rasters_byte_identical() {
+    // a raster of 2 x 2 shards, 16 subchunks each, so that the threads encode many at once
+    let g = slide_geometry(1100, 1030);
+    let (a, b) = (test_dir(), test_dir());
+    geometry::store::write(&g, a.path()).unwrap();
+    geometry::store::write(&g, b.path()).unwrap();
+    let (ta, tb) = (tree_bytes(a.path()), tree_bytes(b.path()));
+    assert!(
+        ta.keys()
+            .any(|k| k.starts_with("polygons/field/areas/ring_ends/"))
+            && ta
+                .keys()
+                .any(|k| k.starts_with("rasters/zonation/values/c/")),
+        "{:?}",
+        ta.keys()
+    );
     assert_eq!(ta, tb);
 }

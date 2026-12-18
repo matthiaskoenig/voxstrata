@@ -37,7 +37,10 @@ fn empty() -> Geometry {
         sources: Vec::new(),
         graphs: BTreeMap::new(),
         points: BTreeMap::new(),
+        polygons: BTreeMap::new(),
+        rasters: BTreeMap::new(),
         params: BTreeMap::new(),
+        slide: None,
         provenance: GeometryProvenance {
             voxstrata: "test".into(),
             commit: String::new(),

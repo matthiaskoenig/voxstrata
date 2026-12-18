@@ -106,7 +106,8 @@ pub struct GeometryProvenance {
 
 impl GeometryAttrs {
     /// Read and check the root attribute of a store: the format first (a message naming the one
-    /// found and `geometry/1`), then the keys, the dimension and the frame.
+    /// found and `geometry/1`), then the keys, the dimension and the frame, whose slide is checked
+    /// as a model's is.
     pub fn from_value(value: serde_json::Value) -> Result<GeometryAttrs, ContractError> {
         match value.get("format").and_then(|v| v.as_str()) {
             Some(GEOMETRY_VERSION) => {}
@@ -135,6 +136,9 @@ impl GeometryAttrs {
                 "frame.length must be 'um', got '{}'",
                 attrs.frame.length
             )));
+        }
+        if let Some(slide) = &attrs.frame.slide {
+            slide.check()?;
         }
         Ok(attrs)
     }

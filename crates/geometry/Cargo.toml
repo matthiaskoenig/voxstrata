@@ -28,14 +28,15 @@ sha2 = "0.10"
 zarrs = { version = "0.23.14", default-features = false, features = ["filesystem", "zstd", "sharding", "crc32c"], optional = true }
 # The attributes of the groups and arrays of the store, as JSON.
 serde = { version = "1", features = ["derive"], optional = true }
-serde_json = { version = "1", features = ["float_roundtrip"], optional = true }
+# The `meta` of a polygon set and the attributes of a raster, kept verbatim; and the attributes of
+# the store as JSON. Not gated by `store`: the in-memory types hold it.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [features]
 default = ["store"]
 # The Zarr v3 geometry store (reader and writer), on zarrs.
-store = ["dep:zarrs", "dep:serde", "dep:serde_json"]
+store = ["dep:zarrs", "dep:serde"]
 
 [dev-dependencies]
 # The tests write stores into temporary directories.
 tempfile = "3.27.0"
-serde_json = "1"

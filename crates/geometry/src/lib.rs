@@ -12,5 +12,5 @@ mod transform;
 pub mod units;
 
 pub use error::GeometryError;
-pub use geometry::{Data, Geometry, Graph, Params, PointSet};
+pub use geometry::{Data, Geometry, Graph, Params, PointSet, PolygonSet, Raster};
 pub use transform::Transform;

@@ -8,12 +8,24 @@
 //!   of the nodes and of the edges, beside them with the same name; the attributes of the group
 //!   `graphs/<id>` hold the source, the tree, the inflow and the root;
 //! - `points/<id>/position` (f64, `[P, 3]`) and one f64 array `[P]` for every datum; the
-//!   attributes of the group `points/<id>` hold the source and the labels.
+//!   attributes of the group `points/<id>` hold the source and the labels;
+//! - `polygons/<id>/areas/points` (f64, `[P, 2]`, the vertices of every ring, ring after ring),
+//!   `polygons/<id>/areas/ring_ends` (u64, `[R]`, the end of every ring in `areas/points`),
+//!   `polygons/<id>/areas/ends` (u64, `[A]`, the end of every area in the rings),
+//!   `polygons/<id>/areas/value` (u32, `[A]`), `polygons/<id>/edges/points` (f64, `[Q, 2]`),
+//!   `polygons/<id>/edges/ends` (u64, `[C]`, the end of every chain in `edges/points`) and
+//!   `polygons/<id>/edges/value` (u32, `[C]`); the attributes of the group `polygons/<id>` hold
+//!   the source, the tag of every area and of every chain, and the `meta` of the file;
+//! - `rasters/<id>/values` (f64, `[rows, cols]`, rows along y), with the unit of the values as
+//!   its `units`; the attributes of the group `rasters/<id>` hold the source, `origin_um` (the
+//!   centre of pixel (0, 0)), `spacing_um` (`[dx, dy]`) and the attributes of the source's array.
 //!
 //! Every array has the attribute `units`. Arrays are chunked in 65536 rows, sharded in chunks
-//! of 4096 rows, zstd level 3 with a crc32c checksum of the shard index, the subchunks of a shard
+//! of 4096 rows, and the values of a raster in tiles of 1024 x 1024 pixels sharded in tiles of
+//! 256 x 256; zstd level 3 with a crc32c checksum of the shard index, the subchunks of a shard
 //! written in C order and no `_zarrs` attribute in the metadata: the same values give the same
-//! files, whatever the threads' order.
+//! files, whatever the threads' order. A store without the group `polygons` or `rasters` (written
+//! before they were added) has none of them.
 //!
 //! A store is written beside its target and renamed to it ([`write()`]): it appears complete or
 //! not at all, and a failed write leaves neither the target nor a part of it. Durability across
@@ -33,15 +45,23 @@ use zarrs::array::{
 };
 use zarrs::filesystem::FilesystemStore;
 use zarrs::group::{Group, GroupBuilder};
+use zarrs::node::{NodePath, node_exists};
 use zarrs::storage::store::MemoryStore;
 use zarrs::storage::{ListableStorageTraits, ReadableStorageTraits};
 
-use crate::{Data, Geometry, GeometryError, Graph, Params, PointSet};
+use contracts::{AreaPolygon, EdgeChain};
+
+use crate::{Data, Geometry, GeometryError, Graph, Params, PointSet, PolygonSet, Raster};
 
 /// Rows of a chunk (a shard of the sharding codec).
 const SHARD_ROWS: u64 = 65_536;
 /// Rows of a subchunk, the unit of compression inside a shard.
 const SUBCHUNK_ROWS: u64 = 4_096;
+/// Pixels of the side of a chunk of a raster (a shard of the sharding codec): a raster of a whole
+/// section (thousands of pixels each way) is tiled in both dimensions, not in rows of its width.
+const SHARD_TILE: u64 = 1_024;
+/// Pixels of the side of a subchunk of a raster, the unit of compression inside a shard.
+const SUBCHUNK_TILE: u64 = 256;
 /// The key of the root attributes.
 const ROOT_KEY: &str = "voxstrata";
 
@@ -70,6 +90,29 @@ struct PointAttrs {
     labels: Vec<String>,
 }
 
+/// The attributes of the group of a polygon set: the tags of its areas and chains, in their
+/// order, and the `meta` of its file.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PolygonAttrs {
+    source: String,
+    area_tags: Vec<String>,
+    edge_tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    meta: Option<Value>,
+}
+
+/// The attributes of the group of a raster: its place in the frame and the attributes of the
+/// source's array.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RasterAttrs {
+    source: String,
+    origin_um: [f64; 2],
+    spacing_um: [f64; 2],
+    attributes: Map<String, Value>,
+}
+
 fn store_error(path: &str, e: impl std::fmt::Display) -> GeometryError {
     GeometryError::Store {
         path: path.to_string(),
@@ -94,7 +137,7 @@ pub fn write(g: &Geometry, dir: &Path) -> Result<(), GeometryError> {
         dimension: g.dimension,
         frame: GeometryFrame {
             length: "um".to_string(),
-            slide: None,
+            slide: g.slide.clone(),
         },
         bounds_um: g.bounds_um,
         sources: g.sources.clone(),
@@ -121,12 +164,20 @@ pub fn write(g: &Geometry, dir: &Path) -> Result<(), GeometryError> {
     )?;
     group(&storage, "/graphs", Map::new())?;
     group(&storage, "/points", Map::new())?;
+    group(&storage, "/polygons", Map::new())?;
+    group(&storage, "/rasters", Map::new())?;
 
     for (id, graph) in &g.graphs {
         write_graph(&storage, id, graph)?;
     }
     for (id, set) in &g.points {
         write_points(&storage, id, set)?;
+    }
+    for (id, set) in &g.polygons {
+        write_polygons(&storage, id, set)?;
+    }
+    for (id, raster) in &g.rasters {
+        write_raster(&storage, id, raster)?;
     }
     publish(&storage, dir)
 }
@@ -229,12 +280,23 @@ pub fn read(dir: &Path) -> Result<Geometry, GeometryError> {
     for id in children(&storage, "/points", true)? {
         points.insert(id.clone(), read_points(&storage, &id)?);
     }
+    let mut polygons = std::collections::BTreeMap::new();
+    for id in optional_children(&storage, "/polygons")? {
+        polygons.insert(id.clone(), read_polygons(&storage, &id)?);
+    }
+    let mut rasters = std::collections::BTreeMap::new();
+    for id in optional_children(&storage, "/rasters")? {
+        rasters.insert(id.clone(), read_raster(&storage, &id)?);
+    }
     Ok(Geometry {
         dimension: attrs.dimension,
         bounds_um: attrs.bounds_um,
         sources: attrs.sources,
         graphs,
         points,
+        polygons,
+        rasters,
+        slide: attrs.frame.slide,
         params: attrs
             .params
             .into_iter()
@@ -272,7 +334,8 @@ pub fn check_target(dir: &Path) -> Result<(), GeometryError> {
 }
 
 /// Refuses a geometry the store cannot hold or read back: names that are no Zarr node names,
-/// data of the wrong length, indices outside the nodes.
+/// data of the wrong length, indices outside the nodes, a raster whose values do not fill its
+/// shape or whose place is no grid (an origin not finite, a spacing not finite and > 0).
 fn check(g: &Geometry) -> Result<(), GeometryError> {
     for (id, graph) in &g.graphs {
         name(id, "graph id")?;
@@ -320,6 +383,31 @@ fn check(g: &Geometry) -> Result<(), GeometryError> {
             )));
         }
         check_data(&format!("point set '{id}'"), &set.data, n, &["position"])?;
+    }
+    for id in g.polygons.keys() {
+        name(id, "polygon set id")?;
+    }
+    for (id, raster) in &g.rasters {
+        name(id, "raster id")?;
+        let [rows, cols] = raster.shape;
+        if rows.checked_mul(cols) != Some(raster.values.len()) {
+            return Err(invalid(format!(
+                "raster '{id}' has {} values for {rows} x {cols} pixels",
+                raster.values.len()
+            )));
+        }
+        if !raster.origin_um.iter().all(|v| v.is_finite()) {
+            return Err(invalid(format!(
+                "raster '{id}' has the origin {:?} um, not finite",
+                raster.origin_um
+            )));
+        }
+        if !raster.spacing_um.iter().all(|v| v.is_finite() && *v > 0.0) {
+            return Err(invalid(format!(
+                "raster '{id}' has the spacing {:?} um, not finite and > 0",
+                raster.spacing_um
+            )));
+        }
     }
     for id in g.params.keys() {
         name(id, "params id")?;
@@ -427,6 +515,106 @@ fn write_points(storage: &Mem, id: &str, set: &PointSet) -> Result<(), GeometryE
     Ok(())
 }
 
+fn write_polygons(storage: &Mem, id: &str, set: &PolygonSet) -> Result<(), GeometryError> {
+    let base = format!("/polygons/{id}");
+    let attrs = PolygonAttrs {
+        source: set.source.clone(),
+        area_tags: set.areas.iter().map(|a| a.tag.clone()).collect(),
+        edge_tags: set.edges.iter().map(|c| c.tag.clone()).collect(),
+        meta: set.meta.clone(),
+    };
+    group(storage, &base, to_map(&attrs, &base)?)?;
+    group(storage, &format!("{base}/areas"), Map::new())?;
+    group(storage, &format!("{base}/edges"), Map::new())?;
+
+    let rings = set.areas.iter().flat_map(|a| &a.rings);
+    let points: Vec<[f64; 2]> = rings.clone().flatten().copied().collect();
+    let ring_ends = ends(rings.map(Vec::len));
+    let area_ends = ends(set.areas.iter().map(|a| a.rings.len()));
+    let area_values: Vec<u32> = set.areas.iter().map(|a| a.value).collect();
+    write_points_2d(storage, &format!("{base}/areas/points"), &points)?;
+    write_u64(storage, &format!("{base}/areas/ring_ends"), &ring_ends)?;
+    write_u64(storage, &format!("{base}/areas/ends"), &area_ends)?;
+    write_u32(storage, &format!("{base}/areas/value"), &area_values)?;
+
+    let points: Vec<[f64; 2]> = set.edges.iter().flat_map(|c| &c.points).copied().collect();
+    let chain_ends = ends(set.edges.iter().map(|c| c.points.len()));
+    let chain_values: Vec<u32> = set.edges.iter().map(|c| c.value).collect();
+    write_points_2d(storage, &format!("{base}/edges/points"), &points)?;
+    write_u64(storage, &format!("{base}/edges/ends"), &chain_ends)?;
+    write_u32(storage, &format!("{base}/edges/value"), &chain_values)
+}
+
+/// The end of every part in the concatenation of parts of the lengths `lengths`.
+fn ends(lengths: impl Iterator<Item = usize>) -> Vec<u64> {
+    lengths
+        .scan(0u64, |end, n| {
+            *end += n as u64;
+            Some(*end)
+        })
+        .collect()
+}
+
+fn write_raster(storage: &Mem, id: &str, raster: &Raster) -> Result<(), GeometryError> {
+    let base = format!("/rasters/{id}");
+    let attrs = RasterAttrs {
+        source: raster.source.clone(),
+        origin_um: raster.origin_um,
+        spacing_um: raster.spacing_um,
+        attributes: raster.attributes.clone(),
+    };
+    group(storage, &base, to_map(&attrs, &base)?)?;
+    let [rows, cols] = raster.shape.map(|n| n as u64);
+    write_chunked(
+        storage,
+        &format!("{base}/values"),
+        &[rows, cols],
+        vec![SHARD_TILE, SHARD_TILE],
+        vec![SUBCHUNK_TILE, SUBCHUNK_TILE],
+        data_type::float64(),
+        FillValue::from(f64::NAN),
+        &raster.unit,
+        &raster.values,
+    )
+}
+
+fn write_points_2d(storage: &Mem, path: &str, points: &[[f64; 2]]) -> Result<(), GeometryError> {
+    let flat: Vec<f64> = points.iter().flatten().copied().collect();
+    write_array(
+        storage,
+        path,
+        &[points.len() as u64, 2],
+        data_type::float64(),
+        FillValue::from(f64::NAN),
+        "um",
+        &flat,
+    )
+}
+
+fn write_u64(storage: &Mem, path: &str, values: &[u64]) -> Result<(), GeometryError> {
+    write_array(
+        storage,
+        path,
+        &[values.len() as u64],
+        data_type::uint64(),
+        FillValue::from(0u64),
+        "1",
+        values,
+    )
+}
+
+fn write_u32(storage: &Mem, path: &str, values: &[u32]) -> Result<(), GeometryError> {
+    write_array(
+        storage,
+        path,
+        &[values.len() as u64],
+        data_type::uint32(),
+        FillValue::from(0u32),
+        "1",
+        values,
+    )
+}
+
 fn write_rows(
     storage: &Mem,
     path: &str,
@@ -475,13 +663,40 @@ fn write_array<T: Element>(
 ) -> Result<(), GeometryError> {
     let width: Vec<u64> = shape[1..].to_vec();
     let with_rows = |rows: u64| [vec![rows], width.clone()].concat();
+    write_chunked(
+        storage,
+        path,
+        shape,
+        with_rows(SHARD_ROWS),
+        with_rows(SUBCHUNK_ROWS),
+        dtype,
+        fill,
+        units,
+        values,
+    )
+}
+
+/// Writes one array of shape `shape` in chunks (shards) of `chunk` and subchunks of `subchunk`
+/// with the codec chain of the module, its values in C order.
+#[allow(clippy::too_many_arguments)]
+fn write_chunked<T: Element>(
+    storage: &Mem,
+    path: &str,
+    shape: &[u64],
+    chunk: Vec<u64>,
+    subchunk: Vec<u64>,
+    dtype: DataType,
+    fill: FillValue,
+    units: &str,
+    values: &[T],
+) -> Result<(), GeometryError> {
     // the subchunks of a shard in C order: by default zarrs places them in the order their
     // encoding ends, which depends on the threads
     let order = CodecSpecificOptions::default().with_option(
         ShardingCodecOptions::default().with_subchunk_write_order(SubchunkWriteOrder::C),
     );
-    let array = ArrayBuilder::new(shape.to_vec(), with_rows(SHARD_ROWS), dtype, fill)
-        .subchunk_shape(with_rows(SUBCHUNK_ROWS))
+    let array = ArrayBuilder::new(shape.to_vec(), chunk, dtype, fill)
+        .subchunk_shape(subchunk)
         .bytes_to_bytes_codecs(vec![Arc::new(ZstdCodec::new(3, false))])
         .codec_specific_options(order)
         .attributes(Map::from_iter([(
@@ -504,6 +719,17 @@ fn write_array<T: Element>(
     array
         .store_array_subset_opt(&array.subset_all(), values, &codec)
         .map_err(|e| store_error(path, e))
+}
+
+/// The names of the child groups of the group `path`, sorted; none if the store has no group
+/// `path` (a store written before the group was added).
+fn optional_children(storage: &Storage, path: &str) -> Result<Vec<String>, GeometryError> {
+    let node = NodePath::new(path).map_err(|e| store_error(path, e))?;
+    if node_exists(storage, &node).map_err(|e| store_error(path, e))? {
+        children(storage, path, true)
+    } else {
+        Ok(Vec::new())
+    }
 }
 
 /// The names of the child groups (`groups`) or arrays of the group `path`, sorted.
@@ -538,7 +764,7 @@ fn read_graph(storage: &Storage, id: &str) -> Result<Graph, GeometryError> {
     let nodes = read_rows(storage, &format!("{base}/nodes/position"), None)?;
     let n = nodes.len();
     let edges_path = format!("{base}/edges/nodes");
-    let flat: Vec<u32> = read_array(storage, &edges_path, 2, None)?.0;
+    let flat: Vec<u32> = read_array(storage, &edges_path, Some(2), None)?.0;
     let edges: Vec<[u32; 2]> = flat.as_chunks::<2>().0.to_vec();
     let radius_um = read_column(
         storage,
@@ -598,24 +824,137 @@ fn read_points(storage: &Storage, id: &str) -> Result<PointSet, GeometryError> {
     })
 }
 
-/// The values of the array `path` of `width` columns (0: one-dimensional) and its units; a
+fn read_polygons(storage: &Storage, id: &str) -> Result<PolygonSet, GeometryError> {
+    let base = format!("/polygons/{id}");
+    let attrs: PolygonAttrs = group_attrs(storage, &base)?;
+
+    let points = read_points_2d(storage, &format!("{base}/areas/points"))?;
+    let ring_ends = read_ends(storage, &format!("{base}/areas/ring_ends"), points.len())?;
+    let area_ends = read_ends(storage, &format!("{base}/areas/ends"), ring_ends.len())?;
+    let areas_n = area_ends.len();
+    let area_values: Vec<u32> =
+        read_array(storage, &format!("{base}/areas/value"), None, Some(areas_n))?.0;
+    if attrs.area_tags.len() != areas_n {
+        return Err(invalid(format!(
+            "the group '{base}' has {areas_n} areas and {} area tags",
+            attrs.area_tags.len()
+        )));
+    }
+    let rings: Vec<Vec<[f64; 2]>> = parts(&ring_ends).map(|r| points[r].to_vec()).collect();
+    let areas = parts(&area_ends)
+        .zip(attrs.area_tags)
+        .zip(area_values)
+        .map(|((r, tag), value)| AreaPolygon {
+            tag,
+            value,
+            rings: rings[r].to_vec(),
+        })
+        .collect();
+
+    let points = read_points_2d(storage, &format!("{base}/edges/points"))?;
+    let chain_ends = read_ends(storage, &format!("{base}/edges/ends"), points.len())?;
+    let chains_n = chain_ends.len();
+    let chain_values: Vec<u32> = read_array(
+        storage,
+        &format!("{base}/edges/value"),
+        None,
+        Some(chains_n),
+    )?
+    .0;
+    if attrs.edge_tags.len() != chains_n {
+        return Err(invalid(format!(
+            "the group '{base}' has {chains_n} edge chains and {} edge tags",
+            attrs.edge_tags.len()
+        )));
+    }
+    let edges = parts(&chain_ends)
+        .zip(attrs.edge_tags)
+        .zip(chain_values)
+        .map(|((r, tag), value)| EdgeChain {
+            tag,
+            value,
+            points: points[r].to_vec(),
+        })
+        .collect();
+    Ok(PolygonSet {
+        source: attrs.source,
+        areas,
+        edges,
+        meta: attrs.meta,
+    })
+}
+
+/// The ranges of the parts in a concatenation whose ends are `ends`.
+fn parts(ends: &[u64]) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    let starts = std::iter::once(0).chain(ends.iter().copied());
+    starts.zip(ends).map(|(a, &b)| a as usize..b as usize)
+}
+
+/// The ends of the u64 array `path`, the ends of parts of a concatenation of `total` elements:
+/// not decreasing, the last `total` (none if `total` is 0).
+fn read_ends(storage: &Storage, path: &str, total: usize) -> Result<Vec<u64>, GeometryError> {
+    let ends: Vec<u64> = read_array(storage, path, None, None)?.0;
+    let increasing = ends.windows(2).all(|w| w[0] <= w[1]);
+    let last = ends.last().copied().unwrap_or(0);
+    if !increasing || last != total as u64 {
+        return Err(invalid(format!(
+            "the array '{path}' holds no ends of {total} elements: it decreases or ends at {last}"
+        )));
+    }
+    Ok(ends)
+}
+
+fn read_points_2d(storage: &Storage, path: &str) -> Result<Vec<[f64; 2]>, GeometryError> {
+    let (flat, units) = read_array::<f64>(storage, path, Some(2), None)?;
+    if units != "um" {
+        return Err(invalid(format!(
+            "the array '{path}' has the units '{units}', not 'um'"
+        )));
+    }
+    Ok(flat.as_chunks::<2>().0.to_vec())
+}
+
+fn read_raster(storage: &Storage, id: &str) -> Result<Raster, GeometryError> {
+    let base = format!("/rasters/{id}");
+    let attrs: RasterAttrs = group_attrs(storage, &base)?;
+    let path = format!("{base}/values");
+    let array = Array::open(storage.clone(), &path).map_err(|e| store_error(&path, e))?;
+    let &[rows, cols] = array.shape() else {
+        return Err(invalid(format!(
+            "the array '{path}' has the shape {:?}, expected rows and columns",
+            array.shape()
+        )));
+    };
+    let (values, unit) = read_array::<f64>(storage, &path, Some(cols), Some(rows as usize))?;
+    Ok(Raster {
+        source: attrs.source,
+        shape: [rows as usize, cols as usize],
+        origin_um: attrs.origin_um,
+        spacing_um: attrs.spacing_um,
+        unit,
+        values,
+        attributes: attrs.attributes,
+    })
+}
+
+/// The values of the array `path` of `width` columns (`None`: one-dimensional) and its units; a
 /// length other than `len` (if given) is an error.
 fn read_array<T: ElementOwned>(
     storage: &Storage,
     path: &str,
-    width: u64,
+    width: Option<u64>,
     len: Option<usize>,
 ) -> Result<(Vec<T>, String), GeometryError> {
     let array = Array::open(storage.clone(), path).map_err(|e| store_error(path, e))?;
     let shape = array.shape().to_vec();
     let ok = match width {
-        0 => shape.len() == 1,
-        w => shape.len() == 2 && shape[1] == w,
+        None => shape.len() == 1,
+        Some(w) => shape.len() == 2 && shape[1] == w,
     };
     if !ok || len.is_some_and(|n| shape[0] != n as u64) {
         return Err(invalid(format!(
             "the array '{path}' has the shape {shape:?}, expected {} columns and {} rows",
-            width,
+            width.map_or("no".to_string(), |w| w.to_string()),
             len.map_or("any".to_string(), |n| n.to_string())
         )));
     }
@@ -639,7 +978,7 @@ fn read_rows(
     path: &str,
     len: Option<usize>,
 ) -> Result<Vec<[f64; 3]>, GeometryError> {
-    let (flat, units) = read_array::<f64>(storage, path, 3, len)?;
+    let (flat, units) = read_array::<f64>(storage, path, Some(3), len)?;
     if units != "um" {
         return Err(invalid(format!(
             "the array '{path}' has the units '{units}', not 'um'"
@@ -665,6 +1004,6 @@ fn read_column(
 }
 
 fn read_column_any(storage: &Storage, path: &str, len: usize) -> Result<Data, GeometryError> {
-    let (values, unit) = read_array::<f64>(storage, path, 0, Some(len))?;
+    let (values, unit) = read_array::<f64>(storage, path, None, Some(len))?;
     Ok(Data { unit, values })
 }
