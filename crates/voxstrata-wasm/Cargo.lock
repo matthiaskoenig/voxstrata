@@ -379,21 +379,21 @@ dependencies = [
 
 [[package]]
 name = "ceed"
-version = "0.2.0"
+version = "0.3.0-rc.1"
 dependencies = [
  "ceed-sys",
 ]
 
 [[package]]
 name = "ceed-sys"
-version = "0.2.0"
+version = "0.3.0-rc.1"
 dependencies = [
  "bindgen",
 ]
 
 [[package]]
 name = "cells"
-version = "0.2.0"
+version = "0.3.0-rc.1"
 dependencies = [
  "ceed",
  "contracts",
@@ -465,7 +465,7 @@ dependencies = [
 
 [[package]]
 name = "contracts"
-version = "0.2.0"
+version = "0.3.0-rc.1"
 dependencies = [
  "schemars",
  "serde",
@@ -582,7 +582,7 @@ dependencies = [
 
 [[package]]
 name = "driven"
-version = "0.2.0"
+version = "0.3.0-rc.1"
 
 [[package]]
 name = "dyn-clone"
@@ -744,7 +744,7 @@ dependencies = [
 
 [[package]]
 name = "geometry"
-version = "0.2.0"
+version = "0.3.0-rc.1"
 dependencies = [
  "arrow",
  "contracts",
@@ -1008,7 +1008,7 @@ dependencies = [
 
 [[package]]
 name = "lobules"
-version = "0.2.0"
+version = "0.3.0-rc.1"
 dependencies = [
  "contracts",
  "libm",
@@ -1043,7 +1043,7 @@ dependencies = [
 
 [[package]]
 name = "maps"
-version = "0.2.0"
+version = "0.3.0-rc.1"
 dependencies = [
  "contracts",
  "thiserror",
@@ -1058,7 +1058,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "mesh"
-version = "0.2.0"
+version = "0.3.0-rc.1"
 dependencies = [
  "contracts",
  "lobules",
@@ -1072,7 +1072,7 @@ dependencies = [
 
 [[package]]
 name = "mesher"
-version = "0.2.0"
+version = "0.3.0-rc.1"
 dependencies = [
  "contracts",
  "libm",
@@ -1094,7 +1094,7 @@ checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
 name = "mmg-sys"
-version = "0.2.0"
+version = "0.3.0-rc.1"
 dependencies = [
  "bindgen",
  "cc",
@@ -1260,7 +1260,7 @@ dependencies = [
 
 [[package]]
 name = "parallel"
-version = "0.2.0"
+version = "0.3.0-rc.1"
 dependencies = [
  "rayon",
  "thiserror",
@@ -1297,7 +1297,7 @@ dependencies = [
 
 [[package]]
 name = "partition"
-version = "0.2.0"
+version = "0.3.0-rc.1"
 
 [[package]]
 name = "paste"
@@ -1313,7 +1313,7 @@ checksum = "df94ce210e5bc13cb6651479fa48d14f601d9858cfe0467f43ae157023b938d3"
 
 [[package]]
 name = "pde"
-version = "0.2.0"
+version = "0.3.0-rc.1"
 dependencies = [
  "cc",
  "ceed",
@@ -1329,7 +1329,7 @@ dependencies = [
 
 [[package]]
 name = "petsc"
-version = "0.2.0"
+version = "0.3.0-rc.1"
 dependencies = [
  "libc",
  "parallel",
@@ -1339,7 +1339,7 @@ dependencies = [
 
 [[package]]
 name = "petsc-sys"
-version = "0.2.0"
+version = "0.3.0-rc.1"
 dependencies = [
  "bindgen",
  "cc",
@@ -1723,7 +1723,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "simulation"
-version = "0.2.0"
+version = "0.3.0-rc.1"
 dependencies = [
  "anyhow",
  "ceed",
@@ -1931,7 +1931,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vessels"
-version = "0.2.0"
+version = "0.3.0-rc.1"
 dependencies = [
  "arrow",
  "contracts",
@@ -1944,7 +1944,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-core"
-version = "0.2.0"
+version = "0.3.0-rc.1"
 dependencies = [
  "contracts",
  "libm",
@@ -1953,7 +1953,7 @@ dependencies = [
 
 [[package]]
 name = "voxstrata-wasm"
-version = "0.2.0"
+version = "0.3.0-rc.1"
 dependencies = [
  "anyhow",
  "ceed",
