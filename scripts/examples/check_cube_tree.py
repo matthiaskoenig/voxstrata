@@ -56,6 +56,11 @@ def main():
     shape = _shape(store, "points/trees.terminals/flow_scaled")
     if shape != [terminals]:
         raise SystemExit(f"{store}: {shape[0]} terminal flows, expected {terminals}")
+    # The tree of every terminal, as codes into the names (geometry/1 since the labels left the
+    # attributes, which the root's listing repeats).
+    shape = _shape(store, "points/trees.terminals/label")
+    if shape != [terminals]:
+        raise SystemExit(f"{store}: {shape[0]} terminal labels, expected {terminals}")
     print(
         f"{store.parent.name}: 4 trees of {edges} edges, {terminals} terminals, commit ok"
     )

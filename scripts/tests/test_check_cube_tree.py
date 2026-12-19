@@ -29,7 +29,12 @@ def _store(
     commit: str = SHA,
     dirty: bool = False,
     terminals: int = 44,
-    terminal_data: tuple[str, ...] = ("pressure", "flow_scaled", "pressure_flow"),
+    terminal_data: tuple[str, ...] = (
+        "label",
+        "pressure",
+        "flow_scaled",
+        "pressure_flow",
+    ),
 ) -> Path:
     """A store of a set of n = 10 (21 edges a tree, 44 terminals) as the check reads it."""
     store = tmp_path / "geometry.zarr"
@@ -115,6 +120,15 @@ def test_another_commit_is_refused(tmp_path):
 
 def test_terminals_without_their_design_flows_are_refused(tmp_path):
     # The stores of a reader which skipped the sets' flows_scaled_L_per_min columns.
-    result = _check(_store(tmp_path, terminal_data=("pressure", "pressure_flow")))
+    result = _check(
+        _store(tmp_path, terminal_data=("label", "pressure", "pressure_flow"))
+    )
     assert result.returncode == 1
     assert "flow_scaled" in result.stderr
+
+
+def test_terminals_without_their_labels_are_refused(tmp_path):
+    # The stores of a writer which kept the labels in the group's attributes.
+    result = _check(_store(tmp_path, terminal_data=("pressure", "flow_scaled")))
+    assert result.returncode == 1
+    assert "label" in result.stderr

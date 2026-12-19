@@ -1042,25 +1042,29 @@ The arrays:
 | `graphs/<source>.<tree>/edges/radius_um` | f64, `[E]`, the lumen radius |
 | `graphs/<source>.<tree>/nodes/<name>`, `.../edges/<name>` | f64, `[N]` or `[E]`, the data of the nodes and of the edges |
 | `points/<source>.terminals/position` and `.../<name>` | f64, `[P, 3]` and `[P]` |
+| `points/<source>.terminals/label` | u8 (u32 where the names number more than 256), `[P]`, the label of every point as a code: the index of its name in the array's attribute `label_names`, the names sorted, each once; `label` is no name of a datum |
 | `polygons/<id>/areas/points` | f64, `[P, 2]`, um, the vertices of every ring, ring after ring |
 | `polygons/<id>/areas/ring_ends` | u64, `[R]`, the end of every ring in `areas/points` |
 | `polygons/<id>/areas/ends` | u64, `[A]`, the end of every area in the rings (the first ring of an area is its outer boundary, the others its holes) |
 | `polygons/<id>/areas/value` | u32, `[A]`, the value of every area |
+| `polygons/<id>/areas/tag` | u8 or u32, `[A]`, the tag of every area as a code, as `label` above, the names in the array's attribute `tag_names` |
 | `polygons/<id>/edges/points` | f64, `[Q, 2]`, um, the vertices of every chain, chain after chain |
 | `polygons/<id>/edges/ends` | u64, `[C]`, the end of every chain in `edges/points` |
 | `polygons/<id>/edges/value` | u32, `[C]`, the value of every chain |
+| `polygons/<id>/edges/tag` | u8 or u32, `[C]`, the tag of every chain as a code, the names in `tag_names` |
 | `rasters/<id>/values` | f64, `[rows, cols]`, rows along y, NaN for no data, in the reference unit of the dimension of `value_unit` (the array's `units`) |
 
-The attributes of a graph group hold `source`, `tree` (A, P, V or B), `inflow` and the `root`
-node, those of a point group `source` and `labels`. The attributes of a polygon group hold
-`source`, `area_tags` and `edge_tags` (the tag of every area and of every chain, in the order of
-the arrays) and `meta`, the `meta` of the file verbatim (absent if the file has none). Those of a
-raster group hold `source`, `origin_um` (the centre of pixel (0, 0)), `spacing_um` (`[dx, dy]`,
-the size of a pixel) and `attributes`, the attributes of the source array verbatim; pixel (row i,
-column j) is centred at `origin_um + (j dx, i dy)`. Every array has the attribute `units`: `um`
-for positions and radii, the reference unit of its dimension for data. The groups `graphs`,
-`points`, `polygons` and `rasters` are always there, empty where a model has no source of the kind
-(a reader requires every group of the store).
+The attributes of a graph group hold `source`, `tree` (A, P, V or B), `inflow` and the `root` node,
+those of a point group `source`. The attributes of a polygon group hold `source` and `meta`, the
+`meta` of the file verbatim (absent if the file has none). A name per element, the label of a point
+and the tag of an area or chain, is an array of codes with the names in its attribute, not a list in
+the group's attributes, which the root lists. Those of a raster group hold `source`, `origin_um`
+(the centre of pixel (0, 0)), `spacing_um` (`[dx, dy]`, the size of a pixel) and `attributes`, the
+attributes of the source array verbatim; pixel (row i, column j) is centred at
+`origin_um + (j dx, i dy)`. Every array has the attribute `units`: `um` for positions and radii, the
+reference unit of its dimension for data, `1` for codes. The groups `graphs`, `points`, `polygons`
+and `rasters` are always there, empty where a model has no source of the kind (a reader requires
+every group of the store).
 
 The root `zarr.json` lists every group and array below the root in Zarr v3 inline consolidated
 metadata, the form zarr-python writes: `consolidated_metadata`, beside `attributes`, holds `kind`

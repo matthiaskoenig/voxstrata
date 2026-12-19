@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// The environment variable naming the directory of the golden stores.
 const GOLDEN_DIR_ENV: &str = "VOXSTRATA_GOLDEN_DIR";
@@ -356,11 +356,41 @@ fn geometry_golden_matches_schema() {
                 assert_eq!(count_in(&store, "polygons"), 0, "polygon sets");
                 assert_eq!(count_in(&store, "rasters"), 0, "rasters");
                 assert!(attrs["frame"].get("slide").is_none(), "no slide frame");
+                // the label of every terminal, its tree, as a code into the names
+                let terminals = store.join("points/trees.terminals");
+                let group = read_json(&terminals.join("zarr.json")).unwrap();
+                assert_eq!(
+                    group["attributes"],
+                    json!({"source": "trees"}),
+                    "{terminals:?}"
+                );
+                let label = read_json(&terminals.join("label/zarr.json")).unwrap();
+                assert_eq!(label["data_type"], "uint8", "the labels");
+                assert_eq!(label["shape"], json!([44]), "the labels");
+                assert_eq!(
+                    label["attributes"],
+                    json!({"units": "1", "label_names": ["A", "B", "P", "V"]}),
+                    "the labels"
+                );
             }
             "geometry-slide-field" => {
                 assert_eq!(count_in(&store, "polygons"), 1, "polygon sets");
                 assert_eq!(count_in(&store, "rasters"), 3, "rasters");
                 assert!(attrs["frame"].get("slide").is_some(), "the slide frame");
+                // the tag of every area and chain as a code into the names
+                for entry in fs::read_dir(store.join("polygons")).unwrap() {
+                    let set = entry.unwrap().path();
+                    if !set.is_dir() {
+                        continue; // the zarr.json of the group
+                    }
+                    let group = read_json(&set.join("zarr.json")).unwrap();
+                    assert!(group["attributes"].get("area_tags").is_none(), "{set:?}");
+                    for part in ["areas", "edges"] {
+                        let tag = read_json(&set.join(part).join("tag/zarr.json")).unwrap();
+                        assert_eq!(tag["data_type"], "uint8", "{set:?} {part}");
+                        assert!(tag["attributes"]["tag_names"].is_array(), "{set:?} {part}");
+                    }
+                }
                 for entry in fs::read_dir(store.join("rasters")).unwrap() {
                     let values = entry.unwrap().path().join("values");
                     if !values.is_dir() {
