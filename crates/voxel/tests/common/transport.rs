@@ -88,6 +88,7 @@ pub fn tube_in(r_um: f64, dp: f64, across: usize) -> PerfusionProblem {
             at: mm(b_um),
             pressure_pa: None,
             flow_um3_per_s: None,
+            flow_scaled_um3_per_s: None,
             pressure_flow_um3_per_s: None,
         }],
         node_pressures_pa: HashMap::new(),

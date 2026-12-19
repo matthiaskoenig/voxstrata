@@ -51,6 +51,11 @@ def main():
     shape = _shape(store, "points/trees.terminals/position")
     if shape != [terminals, 3]:
         raise SystemExit(f"{store}: {shape[0]} terminals, expected {terminals}")
+    # The design flows the cube sets state (flows_scaled_L_per_min), which a reader that knew
+    # only flow_value_* dropped without a word.
+    shape = _shape(store, "points/trees.terminals/flow_scaled")
+    if shape != [terminals]:
+        raise SystemExit(f"{store}: {shape[0]} terminal flows, expected {terminals}")
     print(
         f"{store.parent.name}: 4 trees of {edges} edges, {terminals} terminals, commit ok"
     )

@@ -22,7 +22,7 @@ Claude's calls, open to correction.
 - The edge data of a cube store: `radius`, `radius_scaled`, `length`, `flows`, `flows_scaled`,
   `pressure_drops`, `pressure_flows`, `conductances`, `conductances_scaled`, `volumes`,
   `volumes_scaled`, `volumes_generator_scaled`, `ODE_groups`; the node data `pressures` and
-  `target_pressures`; the terminals' data `pressure`, `flow`, `pressure_flow`.
+  `target_pressures`; the terminals' data `pressure`, `flow_scaled`, `pressure_flow`.
 - The viewer (`matthiaskoenig/voxstrata-viewer`, v0.1.0, pinning `@voxstrata/contract` 0.2.0)
   opens `result/4` and `result/5` stores only (`src/source/open.ts`), by `?result=<url>`, a local
   folder, or the listing of `voxstrata serve` (`?store=`). Every view assumes output times and a
@@ -54,9 +54,9 @@ This is the "viewer preview" deferred in the importer design, for vessel graphs.
    by tree or by one quantity of the edges, with a colour bar (linear or log, the colour map and
    the range as for fields), each tree shown or hidden.
 3. **It draws the terminals as dots**, coloured by tree or by one of the terminals' own quantities
-   (`pressure`, `flow`, `pressure_flow` in a cube store) with a colour bar of their own, and can
+   (`pressure`, `flow_scaled`, `pressure_flow` in a cube store) with a colour bar of their own, and can
    hide them. The names of the edge, node and terminal data differ (`flows`, `pressures`,
-   `flow`), so the terminals have their own choice rather than following the edges' **(call)**.
+   `flow_scaled`), so the terminals have their own choice rather than following the edges' **(call)**.
 4. **It outlines the hull**, the box of `hull.lo.*` and `hull.hi.*` of the source's parameters,
    else `bounds_um`.
 5. **`voxstrata serve` lists geometry stores** beside the result stores, so `voxstrata import`

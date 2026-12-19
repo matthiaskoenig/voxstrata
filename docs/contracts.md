@@ -930,15 +930,26 @@ and `flows_scaled_L_per_min` the edge data `flows_scaled` in um^3/s. A column wi
 is refused, except `ODE_groups` (dimensionless) and the older names `volumes` (litres) and
 `flows` (litres per minute), which sets generated before 2026 use and which are accepted as
 `volumes_L` and `flows_L_per_min`. The columns the graph itself is made of (ids, node lists,
-coordinates, predecessors and successors) are not data. The terminals of `T.arrow` become a point
-set with their pressure and flow data. The `liver_parameters`, the per-tree scaling and the hull
-corners (`mesh.lo`, `mesh.hi`) of `build_info.toml` become the parameters of the source, each in
-its reference unit and named like the columns, by its key without the unit suffixes:
-`pressures_mmHg.root_mmHg.A` is `pressures.root.A` in Pa, `outputs.A.scaling.p_root_mmHg` is
-`scaling.A.p_root` in Pa, `mesh.hi` is `hull.hi.x`, `hull.hi.y` and `hull.hi.z` in um. A name
-ending in `_fraction`, `_factor` or `_ratio` is dimensionless and keeps its name
-(`scaling.A.radius_factor`). A key that states no unit, a value that is not a finite number and
-two keys that are one name without their suffixes are refused, naming the keys and the file.
+coordinates, predecessors and successors) are not data.
+
+The terminals of `T.arrow` become the point set `<source>.terminals`, each labelled with its tree's
+letter, with the data `pressure` (Pa, at the node of its tree the terminal sits on), `flow` (um^3/s,
+the generator's design flow, the columns `flow_value_L_per_min_<k>` or the older `flow_value_<k>`),
+`flow_scaled` (um^3/s, the design flow scaled to the hull, the columns `flows_scaled_L_per_min_<k>`,
+which the newer sets of 2026 state in place of `flow_value`: it is to `flow` what the edges'
+`flows_scaled` is to their `flows`) and `pressure_flow` (um^3/s, the flow of the generator's
+pressure solution through the segment ending at the terminal, from `pressure_flows_L_per_min` of the
+tree file). A datum the set states for no terminal is not written; a terminal without it, such as a
+biliary terminal without a flow, holds NaN.
+
+The `liver_parameters`, the per-tree scaling and the hull corners (`mesh.lo`, `mesh.hi`) of
+`build_info.toml` become the parameters of the source, each in its reference unit and named like the
+columns, by its key without the unit suffixes: `pressures_mmHg.root_mmHg.A` is `pressures.root.A` in
+Pa, `outputs.A.scaling.p_root_mmHg` is `scaling.A.p_root` in Pa, `mesh.hi` is `hull.hi.x`,
+`hull.hi.y` and `hull.hi.z` in um. A name ending in `_fraction`, `_factor` or `_ratio` is
+dimensionless and keeps its name (`scaling.A.radius_factor`). A key that states no unit, a value
+that is not a finite number and two keys that are one name without their suffixes are refused,
+naming the keys and the file.
 
 ### The polygons source
 

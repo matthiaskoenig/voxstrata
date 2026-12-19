@@ -14,8 +14,8 @@
 # 2. per n in 10 100 1000 10000 100000: writes <out dir>/models/cube_quad_<n>.model.json from
 #    testdata/models/cube_quad_10.model.json (the id and the absolute path of the set), imports it
 #    into <out dir>/cube-quad-<n>/geometry.zarr and checks the store with
-#    scripts/examples/check_cube_tree.py (4 trees of 2n + 1 edges, 4n + 4 terminals, the commit of
-#    the build, not dirty);
+#    scripts/examples/check_cube_tree.py (4 trees of 2n + 1 edges, 4n + 4 terminals with their
+#    design flows, the commit of the build, not dirty);
 # 3. packs each store into <out dir>/cube-quad-<n>-<short sha>.geometry.zarr.tar, a tar which is
 #    the same bytes for the same store (names sorted, mtime 2026-12-02 00:00Z, owner and group 0,
 #    modes rw-rw-r-- and rwxrwxr-x), writes <out dir>/cube-trees-<short sha>.notes.md, and prints

@@ -821,6 +821,7 @@ mod tests {
             at: [0.35, y, 0.05],
             pressure_pa: None,
             flow_um3_per_s: None,
+            flow_scaled_um3_per_s: None,
             pressure_flow_um3_per_s: None,
         };
         let raw = VesselTrees {
@@ -873,6 +874,7 @@ mod tests {
                 at: tip,
                 pressure_pa: Some(1000.0),
                 flow_um3_per_s: None,
+                flow_scaled_um3_per_s: None,
                 pressure_flow_um3_per_s: None,
             }],
             node_pressures_pa: HashMap::new(),

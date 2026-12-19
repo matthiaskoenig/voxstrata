@@ -6,7 +6,9 @@
 //! every other column of numbers as data on the nodes (`nodes_*`) or on the edges, converted to
 //! its reference unit and named by its base name (`nodes_pressures_mmHg` is the node data
 //! `pressures` in Pa, `flows_scaled_L_per_min` the edge data `flows_scaled` in um^3/s). The
-//! terminals of `T.arrow` become the point set `<source>.terminals`, and the build record's
+//! terminals of `T.arrow` become the point set `<source>.terminals` with the data `pressure`,
+//! `flow` (from `flow_value_*`), `flow_scaled` (from `flows_scaled_L_per_min_*`) and
+//! `pressure_flow`, each where the set states it ([`RawTerminal`]), and the build record's
 //! `liver_parameters`, per-tree `scaling` and hull corners the parameters `<source>`, in their
 //! reference units under their keys without the unit suffixes ([`BuildInfo::params`]).
 //!
@@ -15,6 +17,7 @@
 //! the engines build from the store are the ones they build from the files, bit for bit.
 //!
 //! [`BuildInfo::params`]: crate::import::vessel_set::BuildInfo::params
+//! [`RawTerminal`]: crate::import::vessel_files::RawTerminal
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -155,24 +158,32 @@ pub fn import(source: &Source, set: &VesselSet, into: &mut Geometry) -> Result<(
     let path = set.arrow_dir.join("T.arrow");
     let batches = read_batches(&path)?;
     let raw = read_terminals(&path, &batches, &pressures, &leaf_flows)?;
+    // A datum the set states for no terminal is not written; a terminal without it (a biliary
+    // terminal's flow) holds NaN.
     let terminal_data = |name: &str, unit: &str, value: fn(&_) -> Option<f64>| {
-        (
-            name.to_string(),
-            Data {
-                unit: unit.to_string(),
-                values: raw.iter().map(|t| value(t).unwrap_or(f64::NAN)).collect(),
-            },
-        )
+        raw.iter().any(|t| value(t).is_some()).then(|| {
+            (
+                name.to_string(),
+                Data {
+                    unit: unit.to_string(),
+                    values: raw.iter().map(|t| value(t).unwrap_or(f64::NAN)).collect(),
+                },
+            )
+        })
     };
     let terminals = PointSet {
         source: id.clone(),
         points: raw.iter().map(|t| frame.place(t.at)).collect(),
         labels: raw.iter().map(|t| t.tree.letter().to_string()).collect(),
-        data: BTreeMap::from([
+        data: [
             terminal_data("pressure", "Pa", |t| t.pressure_pa),
             terminal_data("flow", "um^3/s", |t| t.flow_um3_per_s),
+            terminal_data("flow_scaled", "um^3/s", |t| t.flow_scaled_um3_per_s),
             terminal_data("pressure_flow", "um^3/s", |t| t.pressure_flow_um3_per_s),
-        ]),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
     };
 
     let params = set.build_info.as_ref().map(|(_, info)| Params {

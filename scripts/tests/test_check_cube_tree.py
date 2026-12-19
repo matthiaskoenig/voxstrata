@@ -29,6 +29,7 @@ def _store(
     commit: str = SHA,
     dirty: bool = False,
     terminals: int = 44,
+    terminal_data: tuple[str, ...] = ("pressure", "flow_scaled", "pressure_flow"),
 ) -> Path:
     """A store of a set of n = 10 (21 edges a tree, 44 terminals) as the check reads it."""
     store = tmp_path / "geometry.zarr"
@@ -46,6 +47,8 @@ def _store(
         count = (edges or {}).get(tree, 21)
         _array(store / f"graphs/trees.{tree}/edges/radius_um", [count])
     _array(store / "points/trees.terminals/position", [terminals, 3])
+    for name in terminal_data:
+        _array(store / f"points/trees.terminals/{name}", [terminals])
     return store
 
 
@@ -108,3 +111,10 @@ def test_another_commit_is_refused(tmp_path):
     result = _check(_store(tmp_path, commit="f" * 40))
     assert result.returncode == 1
     assert "commit" in result.stderr and "f" * 40 in result.stderr
+
+
+def test_terminals_without_their_design_flows_are_refused(tmp_path):
+    # The stores of a reader which skipped the sets' flows_scaled_L_per_min columns.
+    result = _check(_store(tmp_path, terminal_data=("pressure", "pressure_flow")))
+    assert result.returncode == 1
+    assert "flow_scaled" in result.stderr

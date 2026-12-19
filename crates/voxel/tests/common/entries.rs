@@ -116,6 +116,7 @@ pub fn three_entries_vessels() -> (Grid, VesselTrees) {
             at: mm(at),
             pressure_pa: None,
             flow_um3_per_s: None,
+            flow_scaled_um3_per_s: None,
             pressure_flow_um3_per_s: None,
         })
         .collect();
@@ -152,6 +153,7 @@ pub fn with_a_terminal_at_the_face(raw: &mut VesselTrees) {
         at: mm(FACE_TERMINAL),
         pressure_pa: None,
         flow_um3_per_s: None,
+        flow_scaled_um3_per_s: None,
         pressure_flow_um3_per_s: None,
     });
 }

@@ -71,6 +71,7 @@ fn arterial(
                 at: mm(at),
                 pressure_pa: Some(1000.0),
                 flow_um3_per_s: Some(1e6),
+                flow_scaled_um3_per_s: None,
                 pressure_flow_um3_per_s: None,
             })
             .collect(),
