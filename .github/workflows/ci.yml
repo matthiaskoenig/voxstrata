@@ -235,7 +235,9 @@ jobs:
         run: npx playwright test e2e/live.spec.ts e2e/hcc-live.spec.ts e2e/info-live.spec.ts --project e2e
       - name: The viewer's tests of a server against voxstrata serve
         # voxstrata serve on a copy of the golden stores of the packages, with a token of its own
-        # and --cors for the viewer's dev server; the viewer's e2e/serve.spec.ts opens it
+        # and --cors for the viewer's dev server, the geometry store geometry-cube-quad moved to
+        # geometry-cube-quad/geometry.zarr, as serve lists a geometry store by that name (or
+        # <name>.geometry.zarr) only; the viewer's e2e/serve.spec.ts opens it
         # (VOXSTRATA_VIEWER_SERVE_URL, VOXSTRATA_VIEWER_SERVE_TOKEN) where its tests need no control
         # of its replay server, and skips the others, saying so. A server which does not answer
         # within 60 s fails the step before the tests. The server's log follows.
@@ -247,6 +249,9 @@ jobs:
           dir="$RUNNER_TEMP/serve"
           mkdir -p "$dir"
           cp -R node_modules/@voxstrata/contract/golden/. "$dir/"
+          mv "$dir/geometry-cube-quad" "$dir/geometry.zarr"
+          mkdir "$dir/geometry-cube-quad"
+          mv "$dir/geometry.zarr" "$dir/geometry-cube-quad/geometry.zarr"
           token="$(openssl rand -hex 32)"
           echo "::add-mask::$token"
           printf '%s\n' "$token" > "$RUNNER_TEMP/token"
