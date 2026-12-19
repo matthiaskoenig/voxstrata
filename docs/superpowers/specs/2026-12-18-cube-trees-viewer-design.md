@@ -3,7 +3,7 @@
 Date: 2026-12-18. The user asked for the five `Cube_quad` vessel trees of the Julia tree generator
 as examples in the viewer, easy to open, both locally and on the viewer's published site, with the
 shapes of the trees and the data the generator computed on them. Items marked **(call)** are
-Claude's calls, open to correction.
+calls made during the design, open to correction.
 
 ## Where this starts
 

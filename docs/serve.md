@@ -29,6 +29,15 @@ that opens the server, with the token the server made at its start ([The token](
 runs until Ctrl-C or SIGTERM, and prints its warnings on stderr (`RUST_LOG=info` or `debug` for
 more).
 
+Every file of a geometry store is served `immutable` under the store's `href`, cached by the
+browser for good, as a geometry store is never changed in place. That holds only for a store put
+in place whole. `voxstrata import` writes the store into a hidden directory beside its target and
+renames it to the target when it is complete, and `scripts/examples/cube_trees.sh` writes its
+stores with `voxstrata import`. A store copied or unpacked into the served directory while the
+server runs (`cp -r`, `rsync`, `tar x`) is listed as soon as its root `zarr.json` is there, and a
+file the viewer reads before the copy ends stays cached as it was then. Copy or unpack a store
+outside the served directory, on the same file system, and `mv` it in.
+
 | Option | Meaning |
 |---|---|
 | `--bind <addr>` | the address and port, default `127.0.0.1:8787` |

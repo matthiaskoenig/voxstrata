@@ -637,7 +637,7 @@ give the same store, byte for byte. The files of a vessel set are checked agains
 `build_info.toml` before they are read.
 
 ```bash
-target/debug/voxstrata import testdata/models/cube_quad_10.model.json --out cube_quad_10.zarr
+target/debug/voxstrata import testdata/models/cube_quad_10.model.json --out cube_quad_10.geometry.zarr
 ```
 
 ```text
@@ -653,7 +653,7 @@ source trees: vessels
   parameters: 70 values
   time: 0.00 s
 bounds um: [-9787.169102922158, -9787.169102922158, 9242.165354692304] to [124258.59335825533, 124258.59335825533, 114330.87716030548]
-wrote cube_quad_10.zarr
+wrote cube_quad_10.geometry.zarr
 time 0.05 s
 ```
 
@@ -665,7 +665,7 @@ A slide field is a 2D model with a polygons source and raster sources
 areas and edges of a slice, and its zonation, CYP2E1 and necrosis maps on their own pixel grid.
 
 ```bash
-target/debug/voxstrata import testdata/studies/slide_fields/281mg_m1/field.model.json --out slide_field.zarr
+target/debug/voxstrata import testdata/studies/slide_fields/281mg_m1/field.model.json --out slide_field.geometry.zarr
 ```
 
 ```text
@@ -690,7 +690,7 @@ source necrosis: raster
   raster necrosis: 288 x 288 pixels of 1.7685842225042125 um, values in 1
   time: 0.00 s
 bounds um: [6134.334375755861, 2321.266792036779, 0] to [6643.686631837074, 2830.6190481179924, 0]
-wrote slide_field.zarr
+wrote slide_field.geometry.zarr
 time 0.03 s
 ```
 
@@ -699,8 +699,9 @@ raster keeping its own pixel grid: the pixels are not resampled.
 
 To view geometry stores, `voxstrata serve <DIR>` lists those below `<DIR>` with the result stores:
 a directory named `geometry.zarr` or `<name>.geometry.zarr` (the default name of `voxstrata
-import`) whose root has the format `geometry/1`. The viewer opens them from the address `serve`
-prints. `scripts/examples/cube_trees.sh <out dir>` makes the five `Cube_quad` stores that way
+import`) whose root has the format `geometry/1`, as the two stores above. The viewer opens them
+from the address `serve` prints from its next release on (its release 0.1.0 opens result stores
+only). `scripts/examples/cube_trees.sh <out dir>` makes the five `Cube_quad` stores that way
 (`voxstrata serve <out dir>`).
 
 The import of the five `Cube_quad` sets, up to 800,008 nodes, is measured in

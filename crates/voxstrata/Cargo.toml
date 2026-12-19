@@ -18,8 +18,8 @@ mesh = { path = "../mesh" }
 mesher = { path = "../mesher" }
 petsc = { path = "../petsc" }
 serde_json = "1"
-# `voxstrata serve`: the result stores of a directory over HTTP (the feature `serve`, on by
-# default; a build without it has no HTTP stack).
+# `voxstrata serve`: the result stores and the geometry stores of a directory over HTTP (the
+# feature `serve`, on by default; a build without it has no HTTP stack).
 serve = { path = "../serve", optional = true }
 simulation = { path = "../simulation" }
 # The version and git commit of the build, as the voxel engine records them (`engine_record`).
