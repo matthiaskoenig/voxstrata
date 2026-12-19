@@ -7,8 +7,11 @@
 //! directory holding `result.zarr` for a result store ([`entry_path`]), the store directory
 //! itself for a geometry store.
 
+use std::collections::HashMap;
+use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use contracts::serve::{StoreEntry, StoreState};
@@ -91,7 +94,8 @@ pub(crate) struct Root {
     pub(crate) format: &'static str,
     /// The output times, as the root attributes hold them; none of a geometry store.
     times: Vec<Value>,
-    /// The root attributes (result/4), or those under `voxstrata` (result/5, geometry/1).
+    /// The root attributes (result/4), or those under `voxstrata` (result/5); null for a geometry
+    /// store, whose root says no more than its format and generation.
     attributes: Value,
     /// Whether the store's record says its run ended: `finished` in the group `run` (result/4),
     /// `provenance.run.ended_utc` (result/5).
@@ -155,27 +159,62 @@ impl Root {
     }
 
     /// The root of the geometry store in the store directory `<dir>/<store>`; `None` where its
-    /// `zarr.json` cannot be read or its `attributes.voxstrata.format` is not `geometry/1`.
+    /// `zarr.json` cannot be read or its `attributes.voxstrata.format` is not `geometry/1`. What
+    /// the root says (its format and generation) is read once per state of the file
+    /// ([`RootStat`]) and kept ([`MEMO`]): a store is never changed in place, and a root that is
+    /// changed or replaced has another state, so it is read again.
     fn read_geometry(dir: &Path, store: &str) -> Option<Root> {
         let file = inside_file(dir, &format!("{store}/zarr.json"))?;
-        let (root, bytes) = read_json_bytes(&file)?;
-        let meta = root.pointer("/attributes/voxstrata")?;
-        if meta.get("format")?.as_str()? != GEOMETRY_VERSION {
-            return None;
-        }
-        let modified = std::fs::metadata(&file).ok()?.modified().ok()?;
-        let nanos = modified
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let inode = std::fs::metadata(resolve_inside(dir, store)?).ok()?.ino();
-        let made = format!("{} {nanos}", hex(&Sha256::digest(&bytes)));
+        // `file` is resolved: its parent is the store directory, links resolved
+        let inode = std::fs::metadata(file.parent()?).ok()?.ino();
+        let stat = RootStat::of(&std::fs::metadata(&file).ok()?, inode);
+        let known = (MEMO.lock().expect("the lock of the roots").get(&file))
+            .filter(|memo| memo.stat == stat)
+            .map(|memo| memo.generation.clone());
+        let generation = match known {
+            Some(generation) => generation,
+            None => {
+                let (stat, generation) = read_geometry_root(&file, inode)?;
+                if let Some(stat) = stat {
+                    let mut memo = MEMO.lock().expect("the lock of the roots");
+                    if memo.len() >= MEMO_SIZE {
+                        memo.retain(|path, _| path.exists());
+                    }
+                    if memo.len() >= MEMO_SIZE {
+                        memo.clear();
+                    }
+                    let generation = generation.clone();
+                    memo.insert(file, Memo { stat, generation });
+                }
+                generation
+            }
+        }?;
         Some(Root {
             format: GEOMETRY_VERSION,
             times: Vec::new(),
-            attributes: meta.clone(),
+            attributes: Value::Null,
             ended: false,
-            generation: generation(GEOMETRY_VERSION, &made, inode),
+            generation,
         })
+    }
+
+    /// The root of the store in the store directory `<dir>/<store>` where [`list_stores`] lists
+    /// the store: [`Root::read`], and no directory on the way from `dir` to the store directory
+    /// is a symbolic link or other than a directory (the walk follows none), and a result/4 root
+    /// holds `written`. The server serves the files of no other store.
+    pub(crate) fn listed(dir: &Path, store: &str) -> Option<Root> {
+        let parts: Vec<&str> = store.split('/').collect();
+        let mut path = dir.to_path_buf();
+        for part in &parts[..parts.len() - 1] {
+            path.push(part);
+            if !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir()) {
+                return None;
+            }
+        }
+        let root = Root::read(dir, store)?;
+        let written = root.format != RESULT_VERSION || root.attributes.get("written").is_some();
+        let times = u32::try_from(root.times.len()).is_ok();
+        (written && times).then_some(root)
     }
 
     /// Whether the store's `written` is derived from its levels' ranges: a result/5 store whose
@@ -219,6 +258,79 @@ impl Root {
 fn generation(format: &str, made: &str, inode: u64) -> String {
     let digest = Sha256::digest(format!("{format}\n{made}\n{inode}").as_bytes());
     hex(&digest)[..12].to_owned()
+}
+
+/// The most roots of geometry stores kept ([`MEMO`]); past it the roots of directories gone are
+/// dropped, and all where none is.
+const MEMO_SIZE: usize = 4096;
+
+/// What the root `zarr.json` of each geometry store said when it was read, by the resolved path
+/// of the file ([`Root::read_geometry`]).
+static MEMO: LazyLock<Mutex<HashMap<PathBuf, Memo>>> = LazyLock::new(Mutex::default);
+
+/// What the root of a geometry store said: its generation, `None` where it is of no store of
+/// `geometry/1`; of the file in the state `stat`.
+struct Memo {
+    stat: RootStat,
+    generation: Option<String>,
+}
+
+/// The state of the root `zarr.json` of a geometry store: the device, inode, size, modification
+/// and change times (s and ns) of the file, and the inode of its store directory. A root
+/// written, replaced by a rename or touched changes its inode or its change time; a store
+/// directory made again most often keeps the inode of the one removed, which its root's times
+/// tell apart.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RootStat {
+    dev: u64,
+    ino: u64,
+    size: u64,
+    mtime: (i64, i64),
+    ctime: (i64, i64),
+    directory: u64,
+}
+
+impl RootStat {
+    /// The state of the file of the metadata `meta` in the directory of the inode `directory`.
+    fn of(meta: &std::fs::Metadata, directory: u64) -> RootStat {
+        RootStat {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            size: meta.size(),
+            mtime: (meta.mtime(), meta.mtime_nsec()),
+            ctime: (meta.ctime(), meta.ctime_nsec()),
+            directory,
+        }
+    }
+}
+
+/// Reads the root `zarr.json` `file` of a geometry store in the store directory of the inode
+/// `inode`, through one handle: its generation where it is of `geometry/1` (see
+/// [`list_stores`]), and the state it was read in, `None` where it changed while it was read
+/// (then it is not kept). `None` where it cannot be opened or read.
+fn read_geometry_root(file: &Path, inode: u64) -> Option<(Option<RootStat>, Option<String>)> {
+    #[cfg(test)]
+    tests::count_read(file);
+    let mut handle = std::fs::File::open(file).ok()?;
+    let before = handle.metadata().ok()?;
+    let mut bytes = Vec::with_capacity(usize::try_from(before.len()).unwrap_or(0));
+    handle.read_to_end(&mut bytes).ok()?;
+    let after = handle.metadata().ok()?;
+    let (before_stat, after_stat) = (RootStat::of(&before, inode), RootStat::of(&after, inode));
+    let stat = (before_stat == after_stat).then_some(before_stat);
+    let root: Option<Value> = serde_json::from_slice(&bytes).ok();
+    let format = root
+        .as_ref()
+        .and_then(|root| root.pointer("/attributes/voxstrata/format"))
+        .and_then(Value::as_str);
+    if format != Some(GEOMETRY_VERSION) {
+        return Some((stat, None));
+    }
+    let nanos = (before.modified().ok())
+        .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    let made = format!("{} {nanos}", hex(&Sha256::digest(&bytes)));
+    Some((stat, Some(generation(GEOMETRY_VERSION, &made, inode))))
 }
 
 /// `bytes` as lowercase hex digits.
@@ -432,15 +544,10 @@ fn inside_file(dir: &Path, rel: &str) -> Option<PathBuf> {
 /// parse is read again a few times: the writer of result/5 rewrote the metadata in place before
 /// it replaced it by a rename, and a read of a store written then can meet it half written.
 fn read_json(path: &Path) -> Option<Value> {
-    read_json_bytes(path).map(|(value, _)| value)
-}
-
-/// [`read_json`], with the bytes the JSON was read from.
-fn read_json_bytes(path: &Path) -> Option<(Value, Vec<u8>)> {
     for attempt in 0..3 {
         let bytes = std::fs::read(path).ok()?;
         if let Ok(value) = serde_json::from_slice(&bytes) {
-            return Some((value, bytes));
+            return Some(value);
         }
         if attempt < 2 {
             std::thread::sleep(Duration::from_millis(5));
@@ -450,8 +557,27 @@ fn read_json_bytes(path: &Path) -> Option<(Value, Vec<u8>)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// The reads of the root `zarr.json` of each geometry store, by its resolved path.
+    static READS: LazyLock<Mutex<HashMap<PathBuf, usize>>> = LazyLock::new(Mutex::default);
+
+    /// Counts a read of the root `file` of a geometry store.
+    pub(super) fn count_read(file: &Path) {
+        *(READS.lock().expect("the reads"))
+            .entry(file.to_path_buf())
+            .or_default() += 1;
+    }
+
+    /// The reads so far of the root `zarr.json` of the geometry store in `store`.
+    pub(crate) fn root_reads(store: &Path) -> usize {
+        let file = store.join("zarr.json").canonicalize().expect("the root");
+        (READS.lock().expect("the reads"))
+            .get(&file)
+            .copied()
+            .unwrap_or(0)
+    }
 
     /// A result/4 root holding `written` of three output times, in a new directory's `a`.
     fn store_claiming(written: u64) -> tempfile::TempDir {
@@ -592,5 +718,63 @@ mod tests {
         let after = list_stores(dir.path())[0].generation.clone();
         assert_eq!((before.len(), after.len()), (12, 12));
         assert_ne!(before, after);
+    }
+
+    #[test]
+    fn the_root_of_a_geometry_store_is_read_again_only_when_it_changed() {
+        let dir = tempfile::tempdir().expect("a directory");
+        geometry_of(dir.path(), "cube/geometry.zarr", "geometry/1");
+        let store = dir.path().join("cube/geometry.zarr");
+        let first = list_stores(dir.path())[0].generation.clone();
+        for _ in 0..10 {
+            let root = Root::listed(dir.path(), "cube/geometry.zarr").expect("the root");
+            assert_eq!(root.generation, first);
+            assert_eq!(list_stores(dir.path())[0].generation, first);
+        }
+        assert_eq!(root_reads(&store), 1);
+        // The root written again, its bytes the same: a new modification time, a new generation.
+        std::thread::sleep(Duration::from_millis(20));
+        let bytes = std::fs::read(store.join("zarr.json")).expect("the root");
+        std::fs::write(store.join("zarr.json"), bytes).expect("the root again");
+        let second = list_stores(dir.path())[0].generation.clone();
+        assert_ne!(second, first);
+        assert_eq!(root_reads(&store), 2);
+        assert_eq!(list_stores(dir.path())[0].generation, second);
+        assert_eq!(root_reads(&store), 2);
+        // Of another format now: no longer listed.
+        std::thread::sleep(Duration::from_millis(20));
+        geometry_of(dir.path(), "cube/geometry.zarr", "geometry/9");
+        assert_eq!(list_stores(dir.path()), []);
+        assert_eq!(root_reads(&store), 3);
+    }
+
+    #[test]
+    fn only_a_store_the_listing_lists_is_listed_for_its_files() {
+        let dir = tempfile::tempdir().expect("a directory");
+        geometry_of(dir.path(), "real/g.geometry.zarr", "geometry/1");
+        std::os::unix::fs::symlink(dir.path().join("real"), dir.path().join("link"))
+            .expect("the link");
+        geometry_of(dir.path(), "x/geometry.zarr", "geometry/9");
+        std::fs::create_dir_all(dir.path().join("y/geometry.zarr")).expect("y");
+        let fem = store_claiming(1);
+        let fem_dir = fem.path().join("a/result.zarr");
+        let mut root: Value =
+            serde_json::from_slice(&std::fs::read(fem_dir.join("zarr.json")).expect("the root"))
+                .expect("JSON");
+        root["attributes"]
+            .as_object_mut()
+            .expect("attributes")
+            .remove("written");
+        std::fs::write(fem_dir.join("zarr.json"), root.to_string()).expect("the root");
+        assert!(Root::listed(dir.path(), "real/g.geometry.zarr").is_some());
+        for store in ["link/g.geometry.zarr", "x/geometry.zarr", "y/geometry.zarr"] {
+            assert!(Root::listed(dir.path(), store).is_none(), "{store}");
+        }
+        assert!(Root::listed(fem.path(), "a/result.zarr").is_none());
+        let paths: Vec<String> = (list_stores(dir.path()).into_iter())
+            .map(|s| s.path)
+            .collect();
+        assert_eq!(paths, ["real/g.geometry.zarr"]);
+        assert_eq!(list_stores(fem.path()), []);
     }
 }

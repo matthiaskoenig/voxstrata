@@ -698,3 +698,42 @@ async fn a_geometry_store_with_a_name_to_encode_is_served() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(header(&headers, "cache-control"), IMMUTABLE);
 }
+
+#[tokio::test]
+async fn a_store_never_listed_is_never_served() {
+    let dir = temp_dir();
+    geometry_store(dir.path(), "real/m.geometry.zarr");
+    std::os::unix::fs::symlink(dir.path().join("real"), dir.path().join("link")).expect("the link");
+    // named as a geometry store: of another format, without a root
+    let other = geometry_store(dir.path(), "x/geometry.zarr");
+    let root = std::fs::read_to_string(other.join("zarr.json")).expect("the root");
+    write(
+        &other.join("zarr.json"),
+        root.replace("geometry/1", "geometry/9").as_bytes(),
+    );
+    write(
+        &dir.path().join(format!("y/geometry.zarr/{GEOMETRY_KEY}")),
+        GEOMETRY_CHUNK,
+    );
+    let router = router(dir.path());
+    let listed: Vec<_> = (serve::list_stores(dir.path()).into_iter())
+        .map(|s| s.path)
+        .collect();
+    assert_eq!(listed, ["real/m.geometry.zarr"]);
+    let (status, _, _) = get(
+        &router,
+        &format!("/stores/real/m.geometry.zarr/{GEOMETRY_KEY}"),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for store in ["link/m.geometry.zarr", "x/geometry.zarr", "y/geometry.zarr"] {
+        for uri in [
+            format!("/stores/{store}/{GEOMETRY_KEY}"),
+            format!("/stores/{store}/zarr.json"),
+        ] {
+            let (status, _, _) = get(&router, &uri, &[]).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+        }
+    }
+}

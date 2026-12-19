@@ -111,8 +111,8 @@ fn percent_decode(part: &str) -> Option<String> {
 }
 
 /// `GET /stores/<store>/<key>`: the file, or 404 for anything that is not a regular file of a
-/// store under the served directory. Every file is served `no-cache`: these URLs stay
-/// when a run makes the store again.
+/// store the listing lists under the served directory. Every file is served `no-cache`: these
+/// URLs stay when a run makes the store again.
 pub(crate) async fn store_file(
     State(app): State<Arc<App>>,
     uri: Uri,
@@ -159,7 +159,8 @@ enum Found {
 }
 
 /// The file of the path `raw` (as the URL gives it after `stores/`), under the store's
-/// generation `generation` where it is given (`/g/...`), else under `/stores/`. Under a
+/// generation `generation` where it is given (`/g/...`), else under `/stores/`; `None` (404) for
+/// a store the listing does not list ([`Root::listed`]): never listed, never served. Under a
 /// generation the store's metadata is read once before the file is opened (its generation and,
 /// where the key could be final, its output times written), and for a final file its generation
 /// once more after: a store made again between the two reads is answered as gone, so a file of
@@ -176,11 +177,11 @@ async fn file(app: &App, raw: &str, generation: Option<String>, headers: &Header
         let Some(path) = resolve_inside(&dir, &format!("{store}/{key}")) else {
             return Ok(None);
         };
+        let Some(root) = Root::listed(&dir, &store) else {
+            return Ok(None);
+        };
         let Some(generation) = generation else {
             return Ok(Some(Found::File(std::fs::File::open(&path)?, path, false)));
-        };
-        let Some(root) = Root::read(&dir, &store) else {
-            return Ok(None);
         };
         if root.generation != generation {
             return Ok(Some(Found::Gone(root.generation)));
@@ -500,5 +501,65 @@ mod tests {
         ] {
             assert_eq!(split(raw), None, "{raw}");
         }
+    }
+
+    /// The status and `Cache-Control` of `GET uri` of a server of `dir`, without a token.
+    async fn get(dir: &Path, uri: &str) -> (StatusCode, String) {
+        use tower::ServiceExt;
+        let config = crate::ServeConfig {
+            dir: dir.to_path_buf(),
+            bind: "127.0.0.1:8787".parse().expect("an address"),
+            token: None,
+            announce_token: false,
+            max_runs: 0,
+            cors: Vec::new(),
+            runner: PathBuf::from("voxstrata"),
+            watch: crate::Watch::default(),
+        };
+        let router = crate::router(Arc::new(config), Arc::new(crate::ServeState::default()));
+        let request = axum::http::Request::builder().uri(uri).body(Body::empty());
+        let response = (router.oneshot(request.expect("a request")).await).expect("an answer");
+        let cache = (response.headers().get(header::CACHE_CONTROL))
+            .map(|v| v.to_str().expect("text").to_owned())
+            .unwrap_or_default();
+        (response.status(), cache)
+    }
+
+    #[tokio::test]
+    async fn chunks_under_a_generation_read_the_root_once() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let store = dir.path().join("cube/geometry.zarr");
+        let root = serde_json::json!({
+            "zarr_format": 3,
+            "node_type": "group",
+            "attributes": {"voxstrata": {"format": "geometry/1"}},
+        });
+        std::fs::create_dir_all(store.join("c")).expect("the store");
+        std::fs::write(store.join("zarr.json"), root.to_string()).expect("the root");
+        for i in 0..20 {
+            std::fs::write(store.join(format!("c/{i}")), b"chunk").expect("a chunk");
+        }
+        let entry = crate::list_stores(dir.path()).remove(0);
+        for i in 0..20 {
+            let uri = format!("/{}/c/{i}", entry.href);
+            assert_eq!(
+                get(dir.path(), &uri).await,
+                (StatusCode::OK, IMMUTABLE.into())
+            );
+        }
+        assert_eq!(crate::stores::tests::root_reads(&store), 1);
+        // The root written again: its old generation is gone, the new one read once.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(store.join("zarr.json"), root.to_string()).expect("the root again");
+        let (status, _) = get(dir.path(), &format!("/{}/c/0", entry.href)).await;
+        assert_eq!(status, StatusCode::GONE);
+        let new = crate::list_stores(dir.path()).remove(0);
+        assert_ne!(new.generation, entry.generation);
+        let uri = format!("/{}/c/0", new.href);
+        assert_eq!(
+            get(dir.path(), &uri).await,
+            (StatusCode::OK, IMMUTABLE.into())
+        );
+        assert_eq!(crate::stores::tests::root_reads(&store), 2);
     }
 }
