@@ -62,18 +62,19 @@ jobs:
           wasi-sdk: 'true'
       - name: Key of the target directories
         # The native and wasi dependencies (their versions and scripts are in the native key), the
-        # locks, the toolchain, the Cargo configuration, the flags of build.sh, and this workflow
-        # (its environment, e.g. CARGO_PROFILE_DEV_DEBUG, and the commands of the build).
-        # packages.yml derives the same key again (a copy of this step; release.yml only calls
-        # packages.yml): the job contract restores this job's target directory under it when main
-        # has not saved its own yet (the key contract of packages.yml). A change here goes there
-        # too.
+        # toolchain, the Cargo configuration and the flags of build.sh, which change every
+        # artifact (the prefix), then the locks and this workflow (its environment, e.g.
+        # CARGO_PROFILE_DEV_DEBUG, and the commands of the build). packages.yml derives the same
+        # key again (a copy of this step; release.yml only calls packages.yml): the job contract
+        # restores this job's target directory under it when main has not saved its own yet (the
+        # key contract of packages.yml). A change here goes there too.
         id: target-key
-        run: >-
-          echo "key=target-wasm-${{ steps.deps.outputs.native-key }}-${{ hashFiles('Cargo.lock',
-          'crates/voxstrata-wasm/Cargo.lock', 'wasm/host/Cargo.lock', 'rust-toolchain.toml',
-          '.cargo/config.toml', 'scripts/wasm/build.sh', '.github/workflows/wasm.yml') }}"
-          >> "$GITHUB_OUTPUT"
+        run: |
+          prefix="target-wasm-${{ steps.deps.outputs.native-key }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'scripts/wasm/build.sh') }}-"
+          {
+            echo "prefix=$prefix"
+            echo "key=${prefix}${{ hashFiles('Cargo.lock', 'crates/voxstrata-wasm/Cargo.lock', 'wasm/host/Cargo.lock', '.github/workflows/wasm.yml') }}"
+          } >> "$GITHUB_OUTPUT"
       - name: Cache the Cargo registry
         # Saved by main only, as in the job check of rust.yml.
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -85,15 +86,24 @@ jobs:
         # The three workspaces (the native one, voxstrata-wasm and the wasmtime host) build into
         # nested target directories (target, target/wasm, target/wasm/host), which rust-cache
         # would clean with the packages of one workspace each, so the whole of target is cached
-        # as built, under the exact key of everything its artifacts depend on: no fallback to an
-        # older entry, whose stale artifacts would pile up from one key to the next (a new key
-        # builds once from scratch). Saved below, by main only, from the part lobule3d, which
-        # builds all of it.
+        # as built, under the key of everything its artifacts depend on. When a lock or this
+        # workflow changed (a version bump, a dependency update), main's newest entry of the same
+        # prefix (the dependencies, the toolchain, the Cargo configuration, build.sh): only what
+        # changed compiles, where a build from scratch takes some 20 min. Saved below, by main
+        # only, from the part lobule3d, which builds all of it.
         id: target-cache
         uses: actions/cache/restore@v5
         with:
           path: target
           key: ${{ steps.target-key.outputs.key }}
+          restore-keys: ${{ steps.target-key.outputs.prefix }}
+      - name: Size of the restored target directories
+        # The artifacts of an older entry which no longer serve (the crates of the old version)
+        # stay in it: scripts/ci/target_size.sh removes a target directory grown past 1.5 times its
+        # record of this job (target/.fresh-bytes-wasm, its size after a build from scratch), so
+        # that it is built from scratch once and they do not pile up.
+        if: steps.target-cache.outputs.cache-hit != 'true' && steps.target-cache.outputs.cache-matched-key != ''
+        run: scripts/ci/target_size.sh check target wasm
       - name: Build
         run: NATIVE_DEPS=native-${{ env.DEPS_MODE }} scripts/wasm/build.sh
       - name: Format and clippy
@@ -113,6 +123,12 @@ jobs:
       - name: Build the host's tests
         # All of them in both parts, so that the saved target directories hold them.
         run: CARGO_TARGET_DIR=target/wasm/host cargo test --manifest-path wasm/host/Cargo.toml --locked --no-run
+      - name: Record the size of the target directories
+        # Its size after this build, which the entries restored from it carry along (the step
+        # "Size of the restored target directories"), when the directory has no record of this
+        # job yet; kept when it is there.
+        if: github.ref == 'refs/heads/main' && matrix.part == 'lobule3d' && steps.target-cache.outputs.cache-hit != 'true'
+        run: scripts/ci/target_size.sh record target wasm
       - name: Save the target directories
         # After the last step which compiles (the build, Clippy and the host's tests all write
         # into target), whether or not the tests pass; by main only, on a new key.

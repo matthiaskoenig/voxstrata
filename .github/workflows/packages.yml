@@ -6,9 +6,10 @@ name: packages
 # against the schemas, the third-party notice of @voxstrata/wasm (scripts/licenses/notices.sh,
 # with cargo-about), both packages packed and tested (the type test, the packed wasm in Node,
 # the tests of the packing scripts on these stores), uploaded as the artifact `packages`, and the
-# release voxstrata as the artifact `voxstrata` (a tar), which the job canary of ci.yml runs.
-# Called by the job contract of ci.yml (every pull request and every push to main) and by
-# release.yml, which puts the same tarballs on the release and on npm.
+# release voxstrata as the artifact `voxstrata` (a tar), which the job canary of ci.yml and
+# showcase.yml run. Called by the job contract of ci.yml (every pull request and every push to
+# main), whose tarballs a release of a commit of main puts on the release and on npm
+# (release.yml), and by release.yml itself when that commit has no CI run with them.
 on:
   workflow_call:
 
@@ -81,16 +82,18 @@ jobs:
       - name: Keys of the target directories
         # The key of the whole target directory the job wasm saves on main, as the step "Key of
         # the target directories" of wasm.yml computes it, a copy of it (a change there goes here
-        # too), and the key of this job's own, which main saves (below): the wasm key's with
-        # packages.yml and the packing scripts in its hash in place of wasm.yml, for the release
-        # voxstrata and the debug builds of write-schemas and the golden test besides the browser
-        # build.
+        # too), and the key of this job's own, which main saves (below): the same prefix (the
+        # dependencies, the toolchain, the Cargo configuration, build.sh), then the locks with
+        # packages.yml and the packing scripts in place of wasm.yml, for the release voxstrata and
+        # the debug builds of write-schemas and the golden test besides the browser build.
         id: target-key
         run: |
-          native="${{ steps.deps.outputs.native-key }}"
+          native="${{ steps.deps.outputs.native-key }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'scripts/wasm/build.sh') }}-"
           {
-            echo "target=target-wasm-$native-${{ hashFiles('Cargo.lock', 'crates/voxstrata-wasm/Cargo.lock', 'wasm/host/Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'scripts/wasm/build.sh', '.github/workflows/wasm.yml') }}"
-            echo "contract=target-contract-$native-${{ hashFiles('Cargo.lock', 'crates/voxstrata-wasm/Cargo.lock', 'wasm/host/Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'scripts/wasm/build.sh', 'scripts/contract/*.sh', '.github/workflows/packages.yml') }}"
+            echo "target=target-wasm-${native}${{ hashFiles('Cargo.lock', 'crates/voxstrata-wasm/Cargo.lock', 'wasm/host/Cargo.lock', '.github/workflows/wasm.yml') }}"
+            echo "target-prefix=target-wasm-$native"
+            echo "contract=target-contract-${native}${{ hashFiles('Cargo.lock', 'crates/voxstrata-wasm/Cargo.lock', 'wasm/host/Cargo.lock', 'scripts/contract/*.sh', '.github/workflows/packages.yml') }}"
+            echo "contract-prefix=target-contract-$native"
           } >> "$GITHUB_OUTPUT"
       - name: Cache the Cargo registry
         # Saved by main only, as in ci.yml.
@@ -100,15 +103,28 @@ jobs:
           cache-targets: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Restore the target directories
-        # This job's own, under its exact key, when main has saved them (below); else
-        # those of wasm.yml under theirs, which hold the browser build. No older entry of
-        # either: its stale artifacts would pile up from one key to the next, as wasm.yml says.
+        # This job's own, under its exact key, when main has saved them (below); else those of
+        # wasm.yml under theirs, which hold the browser build; else, when a lock or a workflow
+        # changed (a version bump, a dependency update), main's newest entry of this job's prefix,
+        # then of wasm.yml's: only what changed compiles. The step after it bounds the artifacts
+        # of an older entry which no longer serve, as in wasm.yml.
         id: target-cache
         uses: actions/cache/restore@v5
         with:
           path: target
           key: ${{ steps.target-key.outputs.contract }}
-          restore-keys: ${{ steps.target-key.outputs.target }}
+          restore-keys: |
+            ${{ steps.target-key.outputs.target }}
+            ${{ steps.target-key.outputs.contract-prefix }}
+            ${{ steps.target-key.outputs.target-prefix }}
+      - name: Size of the restored target directories
+        # scripts/ci/target_size.sh: a target directory of an older entry grown past 1.5 times the
+        # record of this job (target/.fresh-bytes-contract) is removed and built from scratch, as
+        # in wasm.yml. An entry of wasm.yml carries only its record, of a smaller target: the
+        # size is then unknown, nothing is removed, and the step "Record" records it after the
+        # build.
+        if: steps.target-cache.outputs.cache-hit != 'true' && steps.target-cache.outputs.cache-matched-key != ''
+        run: scripts/ci/target_size.sh check target contract
       - name: Build voxstrata
         run: |
           . deps/install/native-check/env.sh
@@ -124,10 +140,15 @@ jobs:
         run: |
           . deps/install/native-check/env.sh
           scripts/contract/build.sh target/release/voxstrata target/contract
+      - name: Record the size of the target directories
+        # Its size after this build when it has no record of this job yet, as in wasm.yml; kept
+        # when it is there.
+        if: github.ref == 'refs/heads/main' && steps.target-cache.outputs.cache-hit != 'true'
+        run: scripts/ci/target_size.sh record target contract
       - name: Save the target directories
         # By main only (the job contract of ci.yml), on a new key, after the last step which
-        # compiles: pull requests then build incrementally. A tag's run (release.yml) restores
-        # main's and saves nothing.
+        # compiles: pull requests then build incrementally. A tag's run (release.yml, when it
+        # builds the packages itself) restores main's and saves nothing.
         if: github.ref == 'refs/heads/main' && steps.target-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
@@ -138,14 +159,18 @@ jobs:
           name: packages
           path: target/contract/packages/*.tgz
           if-no-files-found: error
-          retention-days: 7
+          # 30 days but on pull requests: a release of a commit of main publishes them
+          # (release.yml).
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}
       - name: Pack voxstrata
         # The release voxstrata of this job for the job canary of ci.yml, which runs its
-        # voxstrata serve: in a tar, which keeps the executable bit an artifact drops.
+        # voxstrata serve, and for showcase.yml, which runs the example studies of the showcase
+        # with it: in a tar, which keeps the executable bit an artifact drops.
         run: tar -cf "$RUNNER_TEMP/voxstrata.tar" -C target/release voxstrata
       - uses: actions/upload-artifact@v6
         with:
           name: voxstrata
           path: ${{ runner.temp }}/voxstrata.tar
           if-no-files-found: error
-          retention-days: 1
+          # 30 days but on pull requests, with the packages, whose golden stores it made.
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 30 }}

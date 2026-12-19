@@ -3,7 +3,7 @@
 Run: uvx pytest -q scripts/tests/test_showcase.py
 
 The script packs stand-ins for the stores of the three runs (a result.zarr with its root
-attributes and a chunk), as release.yml's job showcase runs it on the real ones.
+attributes and a chunk), as .github/workflows/showcase.yml runs it on the real ones.
 """
 
 import hashlib

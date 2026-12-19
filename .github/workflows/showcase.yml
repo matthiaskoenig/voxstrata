@@ -1,0 +1,114 @@
+name: showcase
+
+# The showcase of a release, voxstrata-showcase-<version>.tar (scripts/release/showcase.sh): the
+# stores of the cheap example studies, which the viewer's site shows, run by the release voxstrata
+# of the caller's job packages (packages.yml, its artifact voxstrata), so that no voxstrata is
+# built here: testdata/studies/lobules/viewer_example.study.json (the default lobule, 30 min, an
+# output every minute), testdata/studies/lobules3d/viewer_example.study.json (a 3D lobule of
+# 130,505 tetrahedra, 30 min, an output every 2 min, on 2 processes) and
+# testdata/studies/voxels/vessels_10_ged_trees_bile.study.json at 1000 um over its first 600 s.
+# Each store a tar in the archive, with a manifest.json naming its study, its format and its
+# sha256, LICENSE and LICENSE-DATA (the stores' CC BY-SA 4.0). The version is the workspace's
+# (versions.py version), the commit the run's. Uploaded as the artifact showcase.
+#
+# Called by the job showcase of ci.yml on every push to main (and a run by hand), whose artifact
+# a release of that commit publishes, and on the pull requests which change what it runs; and by
+# release.yml when the tag's commit has no CI run with its artifacts (docs/development.md,
+# Releases). The long runs (the vessel tree example, the voxel
+# engine's runs) stay prereleases of their own (example-<name>-<short sha>), which the viewer pins.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  # As the env of ci.yml: the key of its native dependencies.
+  DEPS_MODE: check
+
+jobs:
+  showcase:
+    name: showcase
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      MPI_PACKAGES: openmpi-bin libopenmpi-dev
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/apt-sources
+      - name: Install system packages
+        # Open MPI, which the release voxstrata of the job packages links.
+        run: |
+          # shellcheck disable=SC2086 # MPI_PACKAGES is a list of packages, one word each
+          sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y $MPI_PACKAGES
+      - name: Dependencies
+        # The native dependencies the release voxstrata of the job packages was built against,
+        # under the key of .github/actions/deps, which every workflow shares: that job has
+        # restored or saved them, so a miss fails.
+        uses: ./.github/actions/deps
+        with:
+          mode: ${{ env.DEPS_MODE }}
+          mpi-packages: ${{ env.MPI_PACKAGES }}
+          native: require
+      - name: The voxstrata of the job packages
+        uses: actions/download-artifact@v7
+        with:
+          name: voxstrata
+          path: ${{ runner.temp }}
+      - name: Unpack voxstrata
+        run: |
+          mkdir -p target/release
+          tar -xf "$RUNNER_TEMP/voxstrata.tar" -C target/release
+          . deps/install/native-check/env.sh
+          target/release/voxstrata --version
+      - name: Run the 2D example
+        # Open MPI's hwloc without its GL probe (the X server), as in ci.yml.
+        env:
+          HWLOC_COMPONENTS: -gl
+        run: |
+          . deps/install/native-check/env.sh
+          target/release/voxstrata run testdata/studies/lobules/viewer_example.study.json \
+            --out "$RUNNER_TEMP/runs/lobule-2d"
+      - name: Run the 3D example
+        # On 2 processes of 2 threads, the 4 CPUs of the runner, as the job example of docs.yml.
+        timeout-minutes: 20
+        env:
+          HWLOC_COMPONENTS: -gl
+        run: |
+          . deps/install/native-check/env.sh
+          mpiexec -n 2 --bind-to none target/release/voxstrata run \
+            testdata/studies/lobules3d/viewer_example.study.json \
+            --out "$RUNNER_TEMP/runs/lobule-3d" --threads 2
+      - name: Run the voxel example
+        # The voxel engine on testdata/studies/voxels/vessels_10_ged_trees_bile.study.json at
+        # 1000 um over its first 600 s (scripts/examples/voxel_example_study.py; 200,000 voxels,
+        # about 30 MB of store, 50 s), on the CPU, as the job example of docs.yml.
+        run: |
+          . deps/install/native-check/env.sh
+          dir="$RUNNER_TEMP/voxelstudy"
+          python3 scripts/examples/voxel_example_study.py "$dir"
+          target/release/voxstrata run "$dir/voxel.study.json" \
+            --out "$RUNNER_TEMP/runs/voxel-bile-1000um" --device cpu --threads 2
+      - name: Pack the showcase
+        # scripts/release/showcase.sh: each store (result.zarr of its run) as
+        # <name>.result.zarr.tar, as the example prereleases hold theirs, with fixed order, times
+        # and owners; manifest.json names the version and the commit, and per store its file,
+        # its sha256, its study and its format, and the license files: LICENSE (MIT,
+        # manifest.json) and LICENSE-DATA (the stores' CC BY-SA 4.0 with the models'
+        # attribution).
+        run: |
+          version="$(python3 scripts/release/versions.py version)"
+          scripts/release/showcase.sh "$version" "$GITHUB_SHA" "$RUNNER_TEMP/runs" .
+          archive="voxstrata-showcase-$version.tar"
+          ls -l "$archive"
+          echo "the showcase: $(du -b "$archive" | cut -f1) bytes" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: showcase
+          path: voxstrata-showcase-*.tar
+          if-no-files-found: error
+          # Kept 30 days but on pull requests: a release of a commit of main publishes it
+          # (release.yml).
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}

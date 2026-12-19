@@ -3,11 +3,15 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A run by hand on main builds main's head (the head of the branch it runs on), e.g. to make
+  # its artifacts again for its release after theirs expired (docs/development.md, Releases).
+  workflow_dispatch:
 
 # A newer push to a pull request cancels its running run; every push to main runs (a group of its
-# own per commit), so that main saves the caches of each of its states.
+# own per commit), so that main saves the caches of each of its states, and so does a run by hand
+# (a group of its own, which cancels no push's run).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || format('{0}-{1}', github.event_name, github.sha) }}
   cancel-in-progress: true
 
 # CI runs the fast tests (the nextest profile ci of .config/nextest.toml); the full suite, the
@@ -133,10 +137,64 @@ jobs:
     # The contract packages, @voxstrata/contract and @voxstrata/wasm (packages.yml,
     # scripts/contract/build.sh): the schemas current, the golden stores of the release voxstrata
     # against the schemas, both packages packed and tested, uploaded as the artifact packages.
-    # Beside the jobs check and wasm, on every pull request and every push to main, as release.yml
-    # makes them on a tag. Its target directory is cached under a key of its own, saved by main.
+    # Beside the jobs check and wasm, on every pull request and every push to main. A release of a
+    # commit of main publishes the tarballs of its run (release.yml), which main keeps 30 days.
+    # Its target directory is cached under a key of its own, saved by main.
     name: contract
     uses: ./.github/workflows/packages.yml
+
+  changes:
+    # Whether a pull request changes what the job showcase runs (output showcase, true or
+    # false): showcase.yml and the scripts and studies it runs, or what makes the voxstrata it
+    # runs with (packages.yml, the action deps, this workflow). Against the base of the merge
+    # commit the pull request is checked out as (its first parent); true off pull requests.
+    name: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      showcase: ${{ steps.diff.outputs.showcase }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Changed files
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT" != pull_request ]]; then
+            echo "showcase=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          paths=(
+            .github/workflows/showcase.yml .github/workflows/packages.yml .github/workflows/ci.yml
+            .github/actions scripts/release/showcase.sh scripts/release/showcase-LICENSE-DATA.in
+            scripts/release/versions.py scripts/licenses/attribution.py scripts/licenses/models.txt
+            scripts/examples/voxel_example_study.py
+            testdata/studies/lobules/viewer_example.study.json
+            testdata/studies/lobules3d/viewer_example.study.json
+            testdata/studies/voxels/vessels_10_ged_trees_bile.study.json
+          )
+          changed="$(git diff --name-only HEAD^1 HEAD -- "${paths[@]}")"
+          if [[ -n "$changed" ]]; then
+            printf 'the showcase runs, as the pull request changes:\n%s\n' "$changed"
+            echo "showcase=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "the pull request changes nothing the showcase runs: it is skipped"
+            echo "showcase=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  showcase:
+    # The showcase of a release (showcase.yml): the cheap example studies, run by the release
+    # voxstrata of the job contract (its artifact voxstrata), packed as the artifact showcase,
+    # which a release of this commit publishes with the artifact packages (release.yml). On
+    # pushes to main and runs by hand, and on the pull requests which change what it runs (the
+    # job changes); part of what a run must pass.
+    name: showcase
+    needs: [changes, contract]
+    if: needs.changes.outputs.showcase == 'true'
+    uses: ./.github/workflows/showcase.yml
 
   canary:
     # The viewer (matthiaskoenig/voxstrata-viewer) at its main, against this change: the packages of
