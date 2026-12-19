@@ -283,3 +283,44 @@ metadata, in one read.
 - [ ] **Step 7: The contract package for the viewer**: `scripts/contract/build.sh
   target/release/voxstrata /datam2/builds/voxstrata-cube-trees/contract` (without the browser
   build it skips `@voxstrata/wasm`), and the path of `voxstrata-contract-*.tgz` in the report.
+
+### Task 5: The terminals' design flows of the 2026 sets, and the canary's geometry store (added during execution)
+
+Found by the viewer's Task 4: every terminal's `flow` is NaN in the golden `geometry-cube-quad` and
+in all five cube stores. `read_flows` (`crates/geometry/src/import/vessel_files.rs`) knows the
+columns `flow_value_L_per_min_<k>` and `flow_value_<k>` of `T.arrow`; the sets regenerated in 2026
+(`testdata/vessels/Cube_quad_10` among them) name the design flows `flows_scaled_L_per_min_<k>`,
+so the reader skips them without a word and the store holds an array of NaN. And the canary job of
+`.github/workflows/ci.yml` copies the golden stores as they are, where `voxstrata serve` finds no
+geometry store (it lists `geometry.zarr` or `<name>.geometry.zarr` only), so the viewer's geometry
+serve test skips there.
+
+**Files:**
+- Modify: `crates/geometry/src/import/vessel_files.rs` (`read_flows`), `crates/geometry/src/import/vessels.rs`
+  (the terminal data), the docs of the vessel import (`docs/usage.md` or where the terminal data
+  are listed), `.github/workflows/ci.yml` (the canary copies `geometry-cube-quad` also as
+  `<dir>/geometry-cube-quad/geometry.zarr`)
+- Test: `crates/geometry/tests/` (the importer tests on `testdata/vessels/Cube_quad_10`), the
+  golden stores again
+
+**Interfaces:**
+- Produces: the terminals of a 2026 set carry the generator's design flows, named after the edges'
+  convention (`flows` and `flows_scaled` of the edges): a column `flows_scaled_L_per_min_<k>`
+  gives the datum `flow_scaled`, `flow_value*` gives `flow` as today; a terminal datum the set does
+  not state at all is not written (no array of NaN; a NaN for single terminals, such as a biliary
+  terminal without a flow, stays).
+
+- [ ] **Step 1: Failing tests**: importing `testdata/vessels/Cube_quad_10` gives terminal data with
+  finite design flows (the A terminals 0.12273912087084575 L/min, the P ones 0.031818003053745686 or
+  0.09090928145232771 as the columns state per species, in um^3/s), no datum of all NaN in any
+  group of the store, and the older column names still read (a unit test of `read_flows` with a
+  batch holding `flow_value_<k>`).
+- [ ] **Step 2: Run to see them fail.**
+- [ ] **Step 3: Implement**, and the canary's copy (the step that copies the golden stores, at
+  about line 249 of ci.yml).
+- [ ] **Step 4: Run** `cargo nextest run -p geometry -p contracts -p voxstrata -p serve`, the
+  golden stores and the ignored golden tests, `scripts/check.sh --fast`; `actionlint` (or the
+  repository's workflow lint) on ci.yml.
+- [ ] **Step 5: Commit**: `fix(import): the terminals' design flows of the 2026 vessel sets`, and
+  `ci: the canary serves the golden geometry store where serve finds it`.
+- [ ] **Step 6: The cube stores and the contract package again**, as Task 4's Steps 6 and 7.
