@@ -29,6 +29,18 @@ builder: mapping data to visual encodings, and setting up domains, fields and mo
 The application runs natively on Linux, macOS and Windows with access to all local resources and to
 remote compute (SSH, Slurm), and in the browser through wasm and web workers.
 
+It is one Rust/wgpu engine with three deployment modes (user, 2026-12-19):
+
+| Mode | Intended use |
+|---|---|
+| Browser/WASM | interactive visualization, teaching, sharing models, small and medium simulations |
+| Native desktop | large datasets, professional scientific workflows, intensive local simulations |
+| Native headless/HPC | large-scale batch simulations, GPU clusters, parameter sweeps |
+
+All three share the scientific data model, the WGSL shaders, the GPU compute kernels and the
+rendering infrastructure; they differ only in their shell (browser page, egui window, command
+line) and in their budgets.
+
 Why now: the voxel engine writes stores of 8 to 60 GB (1.6e9 voxels at 50 um are the goal), the
 cube-tree vessel sets reach 800k edges, the importer brings slides and MRI/CT into one um frame,
 and the TypeScript viewer has reached the point where its two engines, its browser-only reach and
@@ -70,7 +82,11 @@ its hand-written readers cost more than they give.
    headlessly, and test the UI through its accessibility tree.
 9. **A modern look and feel** from one design system (`voxstrata-ui`, below): consistent tokens,
    type, icons, motion and components in light and dark themes.
-10. **Replace the four tools** in stages (Milestones): voxstrata-viewer first, then the viewing parts
+10. **Headless/HPC as a first-class mode.** A display-free binary (`voxstrata-batch`, below) renders
+   documents, sweeps and running simulations to images, movies and derived arrays on cluster
+   nodes, one process per GPU, with the same renderer, kernels and documents as the desktop, and
+   with output that is deterministic for a given document, store and adapter class.
+11. **Replace the four tools** in stages (Milestones): voxstrata-viewer first, then the viewing parts
    of slideviz, then visfem; ParaView stays for exotic formats and the VTU output stays for it.
 
 ## Non-goals
@@ -250,7 +266,11 @@ voxstrata-pipeline    demand-driven filter graph (ParaViz-style): slice, clip, t
 voxstrata-doc         the document: sources, pipeline, layers and their visual mapping, views,
                       cameras, time, model-builder content (scene/1, study/1); JSON Schema; commands,
                       undo/redo, patches. The single source of truth for UI, URLs and agents.
-voxstrata-compute     backends: local process, SSH (system ssh via ControlMaster, russh fallback),
+voxstrata-kernels     WGSL compute kernels shared by every mode: pyramid downsampling (mean and max),
+                      per-brick min/max and occupancy, histograms, resampling, marching cubes,
+                      derived fields (calculator), reductions for totals and probes. Depends on
+                      `render` for the GPU context only; CPU fallbacks for the same results.
+voxstrata-compute     job backends (not GPU compute): local process, SSH (system ssh via ControlMaster, russh fallback),
                       Slurm (CLI over SSH; slurmrestd when offered), voxstrata serve (HTTP + SSE),
                       browser runs (voxstrata-wasm in a worker).
 voxstrata-ui          the design system on egui: tokens, light and dark themes, fonts, icons, the
@@ -258,11 +278,14 @@ voxstrata-ui          the design system on egui: tokens, light and dark themes, 
 voxstrata-studio      the egui application: docking, panels, inspector, pipeline browser and node
                       graph, timeline, plots, model builder, MCP server; native entry.
 voxstrata-studio-web  wasm entry, worker pool, service worker, postMessage API.
+voxstrata-batch       the headless/HPC binary: no window system, no egui; render, movie, sweep and
+                      in-situ commands over documents (Deployment modes).
 voxstrata-py          (later) Python bindings: headless render of a document to PNG/MP4, for
                       notebooks and figures.
 ```
 
-Dependency direction: `render` <- `data` <- `io`, `pipeline` <- `doc` <- `compute`, `studio`.
+Dependency direction: `render` <- `kernels`, `data` <- `io`, `pipeline` <- `doc` <- `compute`,
+`studio`, `batch`. `batch` never depends on `ui` or `studio`.
 `render` depends on nothing of ours; `data` depends on `render` only for the residency interfaces
 (or both on a tiny `voxstrata-render-types` if that reads cleaner; left to the builder).
 
@@ -435,11 +458,52 @@ written into exported PNG/MP4 metadata) and agents all go through it.
   resumable after the app restarts.
 - **Agent API:** `voxstrata-studio --mcp` serves MCP over stdio or HTTP with tools such as
   `get_document`, `apply_commands`, `open_source`, `snapshot(view, size)`, `probe`, `list_jobs`,
-  `submit_run`; a headless CLI renders a document (`studio render doc.json -o out.png`, `studio
-  movie doc.json -o out.mp4`); the web build exposes the same commands over `postMessage`.
+  `submit_run`; headless rendering is `voxstrata-batch` (Deployment modes); the web build exposes the same commands over `postMessage`.
   egui_kittest drives UI tests through the AccessKit tree, and eframe's `inspection` feature with
   egui_mcp (egui 0.35+) lets an agent see and operate the running app, so agents can build and
   verify UI features without a person looking.
+
+### Deployment modes
+
+One engine, three shells. The renderer, kernels, data model, readers, pipeline and document are the
+same code in every mode; the shell and the budgets differ.
+
+| | Browser/WASM | Native desktop | Native headless/HPC |
+|---|---|---|---|
+| Shell | `voxstrata-studio-web` (egui in a canvas, workers) | `voxstrata-studio` (eframe window) | `voxstrata-batch` (command line, no window system) |
+| GPU | WebGPU, one device per page | Vulkan, Metal, DX12 | Vulkan without a surface (NVIDIA, AMD, Intel); lavapipe on CPU-only nodes, flagged as slow |
+| Data | HTTP range reads, `voxstrata serve` | local disks, SSH/SFTP, HTTP | local and parallel file systems, object stores |
+| Simulation | voxstrata-wasm in a worker (small, medium) | `voxstrata run` as a local process | `voxstrata run` under Slurm, array jobs per sweep member |
+| Budgets | wasm heap about 1.5 GiB, WebGPU limits | per adapter class | per adapter class, all of the device's memory allowed |
+| Typical output | interactive views, shared links | interactive views, exports | PNG/EXR frames, MP4, derived Zarr arrays, JSON metrics |
+
+`voxstrata-batch` commands (the CLI of the earlier Agent API section moves here, and the desktop
+app calls the same library code for its exports):
+
+- `render doc.json -o out.png [--size WxH] [--time T]` and `movie doc.json -o out.mp4
+  [--times A:B] [--fps N]`: `Quality::Final`, waiting until every brick the frame needs is
+  resident, so frames are complete and repeatable. MP4 through an ffmpeg process when present;
+  numbered PNG frames otherwise.
+- `sweep sweep.json`: one document template, many stores (the members of a parameter sweep, as
+  voxstrata's set runs write them). It renders the same views of every member and writes a contact
+  sheet and per-member metrics (probes, totals) as JSON/CSV. A member is the unit of work, so
+  Slurm array jobs split a sweep across nodes and GPUs.
+- `follow doc.json --store run.zarr`: in-situ visualization of a running simulation. It renders
+  each new time as it is appended (the live tail the desktop uses), so long runs on a cluster
+  produce their movie while they run, without copying the store.
+- `--adapter N|name` selects the GPU; a node with several GPUs runs one process per GPU. `--json`
+  makes every command report progress and results as JSON lines for job scripts and agents.
+
+Packaging: a static-as-possible Linux binary plus an Apptainer image for clusters. M4 (remote
+compute) submits batch commands through the same SSH/Slurm backends as simulations, so a sweep
+is set up in the desktop app and rendered on the cluster.
+
+The GPU compute kernels (`voxstrata-kernels`) run in every mode. The desktop and the web use
+them for interactive filters; headless uses them for derived arrays and metrics in sweeps. Whether
+the simulator's own solvers (reaction-diffusion, per-voxel ODEs) move to WGSL kernels as well, so
+that browser, desktop and cluster runs share one GPU solver, is open: it is a decision for
+voxstrata, not for this design, and the kernel crate is kept free of rendering types so that it
+could host them.
 
 ### Look and feel (`voxstrata-ui`)
 
@@ -555,13 +619,16 @@ replaces.
   tiles; (e) wgpu rendering from a worker with OffscreenCanvas.
 - **M1. Voxel viewer parity:** result/5 volume, slices, iso, probe, time playback with prefetch,
   vessels, flow lines and arrows, totals plots, synced panels, desktop and web, live updates from
-  `voxstrata serve`.
+  `voxstrata serve`; `voxstrata-batch render` and `movie` with `Quality::Final`, tested headless in
+  CI on lavapipe.
 - **M2. FEM and geometry parity; retire voxstrata-viewer:** result/4 (triangles, tets, P1 and
   cell values), geometry/1 (cube trees, points, hull), slide underlay, browser runs, URL state.
 - **M3. Model builder:** scene/1 and study/1 editing on the data, validation, runs locally and in
   the browser, live attach.
-- **M4. Remote compute:** SSH hosts, Slurm submission and monitoring, remote stores through serve
-  tunnels, job persistence (call: right after the model builder, whose runs need the clusters).
+- **M4. Remote compute and HPC:** SSH hosts, Slurm submission and monitoring, remote stores through
+  serve tunnels, job persistence; `voxstrata-batch sweep` and `follow` as Slurm array jobs, the
+  Apptainer image, multi-GPU nodes (call: right after the model builder, whose runs need the
+  clusters).
 - **M5. Slides; retire the slideviz viewer:** OME-Zarr/OME-TIFF/SVS/NDPI, multichannel,
   registration overlays from slideviz sidecars, readouts (necrosis, zonation) as layers,
   annotations, serial sections in 3D.
@@ -640,6 +707,9 @@ The user decided:
 
 5. The look is the Graphite direction (Look and feel); the M0 look spike builds it in egui for
    review before M1.
+6. One Rust/wgpu engine with three deployment modes: browser/WASM, native desktop and native
+   headless/HPC (batch simulations, GPU clusters, parameter sweeps), sharing the data model, WGSL
+   shaders, GPU compute kernels and rendering infrastructure (Deployment modes).
 
 ## Research notes
 
