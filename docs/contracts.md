@@ -939,8 +939,8 @@ the generator's design flow, the columns `flow_value_L_per_min_<k>` or the older
 which the newer sets of 2026 state in place of `flow_value`: it is to `flow` what the edges'
 `flows_scaled` is to their `flows`) and `pressure_flow` (um^3/s, the flow of the generator's
 pressure solution through the segment ending at the terminal, from `pressure_flows_L_per_min` of the
-tree file). A datum the set states for no terminal is not written; a terminal without it, such as a
-biliary terminal without a flow, holds NaN.
+tree file). A datum the set states for no terminal, or as NaN for every one, is not written; a
+terminal without it, such as a biliary terminal without a flow, holds NaN.
 
 The `liver_parameters`, the per-tree scaling and the hull corners (`mesh.lo`, `mesh.hi`) of
 `build_info.toml` become the parameters of the source, each in its reference unit and named like the
