@@ -46,6 +46,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use anyhow::{Context, bail};
 use axum::extract::State;
 use axum::routing::get;
+use axum::serve::ListenerExt;
 use axum::{Json, Router};
 use contracts::serve::{SERVE_FORMAT, ServeInfo, ServeMessage, StoreEntry, StoreState};
 use contracts::{GEOMETRY_VERSION, RESULT_VERSION, RESULT_VOXEL_CONTRACT};
@@ -414,6 +415,14 @@ pub async fn serve_on(
     let config = Arc::new(config);
     let _watcher = watch(config.clone(), state.clone())?;
     let app = router(config, state.clone());
+    // An answer is written as its head, then its body: with Nagle's algorithm on the socket the
+    // body waits for the client's delayed acknowledgement of the head (40 ms on Linux) on every
+    // request of a kept-alive connection.
+    let listener = listener.tap_io(|tcp| {
+        if let Err(e) = tcp.set_nodelay(true) {
+            log::warn!("cannot set TCP_NODELAY on a connection: {e}");
+        }
+    });
     axum::serve(listener, app)
         .with_graceful_shutdown(async move {
             stop.await;

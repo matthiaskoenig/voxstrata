@@ -737,3 +737,48 @@ async fn a_store_never_listed_is_never_served() {
         }
     }
 }
+
+/// Requests one after another on a kept-alive connection, as a browser sends them, are each
+/// answered at once: a file's answer is written as its head and then its bytes, and where the
+/// socket keeps Nagle's algorithm (no `TCP_NODELAY`) the bytes wait for the client's delayed
+/// acknowledgement of the head, 40 ms on Linux, a stall in every request.
+#[tokio::test]
+async fn kept_alive_connections_answer_without_a_stall() {
+    let dir = temp_dir();
+    geometry_store(dir.path(), "cube/geometry.zarr");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a socket");
+    let address = listener.local_addr().expect("its address");
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let mut config = common::config(dir.path());
+    config.max_runs = 0;
+    let server = tokio::spawn(serve::serve_on(listener, config, async {
+        stopped.await.ok();
+    }));
+    // one connection, kept alive between the requests
+    let client = reqwest::Client::builder()
+        .pool_max_idle_per_host(1)
+        .build()
+        .expect("a client");
+    let url = format!("http://{address}/stores/cube/geometry.zarr/{GEOMETRY_KEY}");
+    let mut times = Vec::new();
+    for _ in 0..31 {
+        let start = std::time::Instant::now();
+        let response = (client.get(&url).header("range", "bytes=1-3").send())
+            .await
+            .expect("an answer");
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        let bytes = response.bytes().await.expect("the bytes");
+        assert_eq!(&bytes[..], &GEOMETRY_CHUNK[1..4]);
+        times.push(start.elapsed());
+    }
+    times.sort();
+    let median = times[times.len() / 2];
+    assert!(
+        median < std::time::Duration::from_millis(20),
+        "a request takes {median:?} (median), the stall of a delayed acknowledgement"
+    );
+    stop.send(()).expect("the server");
+    server.await.expect("the task").expect("the server");
+}
