@@ -388,7 +388,11 @@ option and is marked as interpolated.
 - Readers (call on crates; each behind a feature, each tested on golden data):
   - Zarr v3: `zarrs` natively; on the web a thin reader of our own (fetch with range requests,
     shard index first, then the inner chunk; `ruzstd`, `lz4_flex`, pure-Rust deflate), because
-    zarrs pulls C codecs and rayon. One codec registry shared by both.
+    zarrs pulls C codecs and rayon. One codec registry shared by both. M0 (spike c) built the web
+    reader: it cuts the same bricks as zarrs on the reference stores, keeps decoded chunks in an
+    LRU and lets one reader per chunk fetch it, and reads 130 bricks/s on Chrome's main thread
+    against 744 for zarrs on one native thread (ruzstd decodes 6x to 18x slower than libzstd), so
+    the web decodes in workers.
   - voxstrata contracts: the `voxstrata-contracts` serde types for metadata; arrays through the
     Zarr reader.
   - VTK: `vtkio` for legacy and XML; PVD and XDMF/HDF5 (HDF5 natively through `hdf5`; on the web
@@ -396,7 +400,9 @@ option and is marked as interpolated.
   - Slides: our own tiled-TIFF reader on the `tiff` crate (BigTIFF, SVS and NDPI quirks) with
     `zune-jpeg` and `hayro-jpeg2000` (pure Rust, so both targets); OpenSlide as an optional native
     backend for formats we lack; on the web, decoding of JPEG tiles may use the browser's
-    `createImageBitmap` in workers.
+    `createImageBitmap` in workers. M0 (spike d) measured one thread: zune-jpeg 169 MP/s natively
+    and 80 MP/s in V8 with wasm SIMD; hayro-jpeg2000 37 and 27 MP/s at 1:23, 1.4x to 1.7x the
+    Rust port of OpenJPEG, with the same pixels.
   - DICOM: `dicom-rs` (series assembly by position along the normal, rescale, multiframe); C-backed
     codecs (JPEG-LS, JPEG 2000 via OpenJPEG) natively, pure-Rust codecs on the web where they exist.
   - NIfTI (`nifti`), NRRD, MetaImage.
@@ -558,15 +564,21 @@ none of them matter for this app.
 
 ### Web build (`voxstrata-studio-web`)
 
-- eframe on WebGPU; the renderer on the main thread first (eframe's model). Moving the renderer
-  to a worker with an OffscreenCanvas is a later optimization, behind a spike, because wgpu's
-  worker support and Firefox's WebGPU-in-workers are unproven.
+- eframe on WebGPU for the UI; the renderer in a dedicated worker drawing into OffscreenCanvases,
+  from M1. M0 (spike e) ran voxstrata-render unchanged in a worker in Chrome: 60 fps, and no
+  dropped frame while the main thread blocked for 200 ms every 2 s, where the main-thread
+  renderer drops 12. Safari and Firefox are still to be checked; a main-thread fallback stays
+  until they are.
+- Built with wasm SIMD (simd128): the tile decoders run 38% to 55% faster with it.
 - IO and decoding in a pool of workers (one wasm instance each, transferable buffers; no
   SharedArrayBuffer required); with cross-origin isolation the pool may share memory and use
   wasm threads.
 - Hosted as static files (GitHub Pages and the institute's server behind Caddy, with COOP/COEP
   where we control headers); opens URLs, local folders (File System Access API) and
-  `voxstrata serve` instances (token in the URL fragment, as today).
+  `voxstrata serve` instances (token in the URL fragment, as today). Served from the same origin
+  as the stores where possible (by `voxstrata serve` itself, or behind one Caddy): a
+  cross-origin reader pays a CORS preflight per chunk URL, since `Range` and `Authorization` are
+  not safelisted headers.
 - Live browser runs: voxstrata-wasm in its own worker writes chunks into an in-memory store the
   viewer reads like any other (the BrowserRunSource design of 2026-12-17).
 
@@ -620,7 +632,8 @@ replaces.
 - **M1. Voxel viewer parity:** result/5 volume, slices, iso, probe, time playback with prefetch,
   vessels, flow lines and arrows, totals plots, synced panels, desktop and web, live updates from
   `voxstrata serve`; `voxstrata-batch render` and `movie` with `Quality::Final`, tested headless in
-  CI on lavapipe.
+  CI on lavapipe. On the web the renderer runs in a worker and decoding in a worker pool (M0
+  spikes c and e).
 - **M2. FEM and geometry parity; retire voxstrata-viewer:** result/4 (triangles, tets, P1 and
   cell values), geometry/1 (cube trees, points, hull), slide underlay, browser runs, URL state.
 - **M3. Model builder:** scene/1 and study/1 editing on the data, validation, runs locally and in
@@ -669,7 +682,11 @@ Calls made to answer the questions a builder raised; each is open to correction.
 3. **Parity checklists (call).** M0 freezes one checklist per retired tool from its own docs:
    voxstrata-viewer's `docs/` pages and its e2e tests, visfem's `docs/renderers.md`, the slideviz
    napari layers. A milestone retires a tool when every item passes, checked against golden images
-   of the old tool on the same data. M7 includes a converter of visfem datasets (d3plot, FEBio
+   of the old tool on the same data. Frozen 2026-12-20 in the Studio repository's `docs/parity/`:
+   `voxstrata-viewer.md` (177 items, sections tagged M1 for result/5 and M2 for result/4, slides,
+   URL state and browser runs), `slideviz.md` (66 items) and `visfem.md` (88 items). Items that
+   belong to a tool's server or command line rather than to viewing each get a decision when their
+   milestone comes: an equivalent in Studio or a recorded "not carried over". M7 includes a converter of visfem datasets (d3plot, FEBio
    through visfem's existing Python importers to VTU/PVD), written in the visfem repository.
 4. **Quantities on meshes (call).** For FEM, the float32 truth is the mesh's own values: probes
    locate the point by tet walk and interpolate the P1 field; the resampled bricks serve only the
@@ -681,15 +698,16 @@ Calls made to answer the questions a builder raised; each is open to correction.
    as background pipeline jobs with progress, never in the frame.
 6. **Web targets (call).** The performance table is a hard gate on native and a target on the web
    (Chrome on the reference machines); Safari is supported best-effort, Firefox where WebGPU is on.
-   If the web misses its targets by more than 2x with the renderer on the main thread, the worker
-   renderer (spike e) moves into the milestone that missed.
+   The worker renderer comes in M1 (spike e showed it keeps every frame while the main thread is
+   busy); the main-thread renderer stays as the fallback where a browser lacks WebGPU in workers.
 7. **Remote targets (call).** M4 is tested against the clusters `docs/slurm.md` already serves
    (site settings in `scripts/slurm/site.env`); voxstrata is installed there by the existing
    `scripts/slurm/setup.sh`, and Studio checks the remote version before submitting. `voxstrata
    serve` runs on the login node or inside the job, whichever the site allows, reached through the
    SSH tunnel.
-8. **Native C dependencies (call).** HDF5 (BSD-style) and OpenJPEG (BSD) are linked in the native
-   builds; OpenSlide (LGPL) is an optional, dynamically loaded backend that is off in the default
+8. **Native C dependencies (call).** HDF5 (BSD-style) is linked in the native builds; OpenJPEG
+   (BSD) only if hayro-jpeg2000 falls short on a format (M0 measured hayro ahead of the OpenJPEG
+   port); OpenSlide (LGPL) is an optional, dynamically loaded backend that is off in the default
    build, so distributed binaries carry no copyleft code.
 9. **CI (call).** GitHub-hosted runners for Linux, macOS and Windows builds and software-adapter
    tests; real-GPU performance runs nightly on a self-hosted runner on the workstation (its GPU).
