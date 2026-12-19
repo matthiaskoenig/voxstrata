@@ -1,6 +1,6 @@
 [package]
 name = "serve"
-description = "voxstrata serve: the result stores of a directory over HTTP, for viewers"
+description = "voxstrata serve: the result and geometry stores of a directory over HTTP"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

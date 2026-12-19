@@ -83,6 +83,7 @@ fn vessel_set(trees: Vec<RawTree>, terminals_um: &[(TreeId, [f64; 3])]) -> Vesse
                 at: mm(at),
                 pressure_pa: None,
                 flow_um3_per_s: None,
+                flow_scaled_um3_per_s: None,
                 pressure_flow_um3_per_s: None,
             })
             .collect(),

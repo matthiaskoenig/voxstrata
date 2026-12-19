@@ -20,6 +20,8 @@ PACKING_TESTS = [
     "scripts/tests/test_pack_contract.py",
     "scripts/tests/test_pack_wasm.py",
 ]
+# The golden geometry stores through zarr-python, which build.sh tests after the golden test.
+GEOMETRY_ZARR_TEST = "scripts/tests/test_geometry_zarr.py"
 
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "Test",
@@ -159,13 +161,15 @@ def test_the_steps_without_the_browser_build(repo):
         "cargo run --quiet --locked -p contracts --example write-schemas",
         f"golden.sh {binary(repo)} {golden}",
         "cargo test --quiet --locked -p contracts --test golden -- --ignored",
+        "uvx --with zarr>=3.1,<4 pytest -q -p no:cacheprovider " + GEOMETRY_ZARR_TEST,
         f"pack-contract.sh {golden} {out / 'packages'}",
         " ".join(["uvx pytest -q -p no:cacheprovider", *PACKING_TESTS]),
     ]
-    # The golden test and the packing scripts' tests get the golden stores; the tests need no
+    # The golden tests and the packing scripts' tests get the golden stores; the tests need no
     # browser build here.
     assert f"golden={golden} " in log[2]
-    assert f"golden={golden} require_wasm=0 " in log[4]
+    assert f"golden={golden} " in log[3]
+    assert f"golden={golden} require_wasm=0 " in log[5]
     # The tarball of an earlier run is gone; this run's is there.
     assert sorted(p.name for p in (out / "packages").iterdir()) == [
         "voxstrata-contract-0.0.0.tgz"
@@ -176,7 +180,7 @@ def test_a_required_browser_build_which_is_missing_fails(repo):
     result = build(repo, binary(repo), "out", VOXSTRATA_REQUIRE_WASM_BUILD="1")
     assert result.returncode == 1, result.stdout + result.stderr
     assert "VOXSTRATA_REQUIRE_WASM_BUILD=1 requires @voxstrata/wasm" in result.stderr
-    assert not any(c.startswith("uvx ") for c in calls(repo))
+    assert not any(c.startswith("uvx pytest ") for c in calls(repo))
 
 
 def test_the_steps_with_the_browser_build(repo):
@@ -191,6 +195,7 @@ def test_the_steps_with_the_browser_build(repo):
         "cargo",
         "golden.sh",
         "cargo",
+        "uvx",
         "pack-contract.sh",
         "notices.sh",
         "pack-wasm.sh",
@@ -198,13 +203,13 @@ def test_the_steps_with_the_browser_build(repo):
         "uvx",
     ]
     # The notice of the browser build, which pack-wasm.sh packs.
-    assert log[4].startswith("notices.sh target/wasm/LICENSE-THIRD-PARTY |")
+    assert log[5].startswith("notices.sh target/wasm/LICENSE-THIRD-PARTY |")
     assert (repo / "target" / "wasm" / "LICENSE-THIRD-PARTY").is_file()
     wasm_tgz = out / "packages" / "voxstrata-wasm-0.0.0.tgz"
-    assert log[6].startswith("node --test wasm/js/test/packed.test.mjs |")
-    assert log[6].endswith(f"tgz={wasm_tgz}")
+    assert log[7].startswith("node --test wasm/js/test/packed.test.mjs |")
+    assert log[7].endswith(f"tgz={wasm_tgz}")
     # The packing scripts' tests must find the whole build: a skip would fail them.
-    assert "require_wasm=1 " in log[7]
+    assert "require_wasm=1 " in log[8]
     assert sorted(p.name for p in (out / "packages").iterdir()) == [
         "voxstrata-contract-0.0.0.tgz",
         "voxstrata-wasm-0.0.0.tgz",

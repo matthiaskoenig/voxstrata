@@ -14,7 +14,7 @@ use contracts::model::{Columns, Source, SourceKind, SourceUnits, TransformSpec};
 use geometry::arrow::{floats, ints, pairs, read_batches, require};
 use geometry::import::vessel_set::VesselSet;
 use geometry::import::vessels::import;
-use geometry::units::PA_PER_MMHG;
+use geometry::units::{PA_PER_MMHG, UM3_PER_S_PER_L_PER_MIN};
 use geometry::{Geometry, GeometryError};
 
 mod common;
@@ -240,7 +240,7 @@ fn cube_quad_10_imports() {
     assert_eq!(&t.labels[..4], ["A", "P", "V", "B"]);
     for (name, unit) in [
         ("pressure", "Pa"),
-        ("flow", "um^3/s"),
+        ("flow_scaled", "um^3/s"),
         ("pressure_flow", "um^3/s"),
     ] {
         assert_eq!(t.data[name].unit, unit);
@@ -265,6 +265,78 @@ fn cube_quad_10_imports() {
             record.files.iter().any(|f| f.path.ends_with(file)),
             "{file}"
         );
+    }
+}
+
+#[test]
+fn the_terminals_carry_the_design_flows_of_a_2026_set() {
+    // Cube_quad_10 states the generator's design flows of the terminals scaled to the hull, as
+    // `flows_scaled_L_per_min_<k>` (the edges' `flows_scaled`), and no `flow_value_*`: the datum
+    // `flow_scaled`, one value per tree as the columns state it per species (the draining
+    // terminal's under `Outflow`), and none for a biliary terminal.
+    let g = import_fixture(CUBE10, Columns::Scaled);
+    let t = &g.points["trees.terminals"];
+    assert!(!t.data.contains_key("flow"), "the set states no flow_value");
+    let flows = &t.data["flow_scaled"];
+    assert_eq!(flows.unit, "um^3/s");
+    assert_eq!(flows.values.len(), t.points.len());
+    for (label, &flow) in t.labels.iter().zip(&flows.values) {
+        let l_per_min = match label.as_str() {
+            "A" => 0.031818003053745686,
+            "P" => 0.09090928145232771,
+            "V" => 0.12273912087084575,
+            _ => {
+                assert!(flow.is_nan(), "{label}: {flow}");
+                continue;
+            }
+        };
+        assert_eq!(flow, l_per_min * UM3_PER_S_PER_L_PER_MIN, "{label}");
+    }
+}
+
+#[test]
+fn the_terminals_of_an_older_set_carry_its_flow_values() {
+    // Rectangle_quad_10 states the design flows as `flow_value_L_per_min_<k>`: the datum `flow`,
+    // finite but for the biliary terminals, and no `flow_scaled`.
+    let g = import_fixture(RECTANGLE10, Columns::Scaled);
+    let t = &g.points["trees.terminals"];
+    assert!(
+        !t.data.contains_key("flow_scaled"),
+        "the set states no flows_scaled"
+    );
+    for (label, flow) in t.labels.iter().zip(&t.data["flow"].values) {
+        assert_eq!(flow.is_finite(), label != "B", "{label}: {flow}");
+    }
+}
+
+#[test]
+fn no_datum_of_the_store_is_all_nan() {
+    // A datum the set does not state at all is not written; a value one terminal or node lacks
+    // (a biliary terminal's flow, a node without a pressure) stays NaN.
+    let dir = test_dir();
+    let out = dir.path().join("cube.geometry.zarr");
+    for set in [CUBE10, RECTANGLE10] {
+        let g = import_fixture(set, Columns::Scaled);
+        if out.exists() {
+            fs::remove_dir_all(&out).unwrap();
+        }
+        geometry::store::write(&g, &out).unwrap();
+        let read = geometry::store::read(&out).unwrap();
+        let mut data = Vec::new();
+        for (id, graph) in &read.graphs {
+            data.extend((graph.node_data.iter()).map(|(n, d)| (format!("{id} nodes {n}"), d)));
+            data.extend((graph.edge_data.iter()).map(|(n, d)| (format!("{id} edges {n}"), d)));
+        }
+        for (id, points) in &read.points {
+            data.extend((points.data.iter()).map(|(n, d)| (format!("{id} {n}"), d)));
+        }
+        assert!(!data.is_empty());
+        for (name, datum) in data {
+            assert!(
+                datum.values.iter().any(|x| !x.is_nan()),
+                "{set}: {name} is NaN throughout"
+            );
+        }
     }
 }
 

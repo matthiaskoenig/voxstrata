@@ -930,15 +930,26 @@ and `flows_scaled_L_per_min` the edge data `flows_scaled` in um^3/s. A column wi
 is refused, except `ODE_groups` (dimensionless) and the older names `volumes` (litres) and
 `flows` (litres per minute), which sets generated before 2026 use and which are accepted as
 `volumes_L` and `flows_L_per_min`. The columns the graph itself is made of (ids, node lists,
-coordinates, predecessors and successors) are not data. The terminals of `T.arrow` become a point
-set with their pressure and flow data. The `liver_parameters`, the per-tree scaling and the hull
-corners (`mesh.lo`, `mesh.hi`) of `build_info.toml` become the parameters of the source, each in
-its reference unit and named like the columns, by its key without the unit suffixes:
-`pressures_mmHg.root_mmHg.A` is `pressures.root.A` in Pa, `outputs.A.scaling.p_root_mmHg` is
-`scaling.A.p_root` in Pa, `mesh.hi` is `hull.hi.x`, `hull.hi.y` and `hull.hi.z` in um. A name
-ending in `_fraction`, `_factor` or `_ratio` is dimensionless and keeps its name
-(`scaling.A.radius_factor`). A key that states no unit, a value that is not a finite number and
-two keys that are one name without their suffixes are refused, naming the keys and the file.
+coordinates, predecessors and successors) are not data.
+
+The terminals of `T.arrow` become the point set `<source>.terminals`, each labelled with its tree's
+letter, with the data `pressure` (Pa, at the node of its tree the terminal sits on), `flow` (um^3/s,
+the generator's design flow, the columns `flow_value_L_per_min_<k>` or the older `flow_value_<k>`),
+`flow_scaled` (um^3/s, the design flow scaled to the hull, the columns `flows_scaled_L_per_min_<k>`,
+which the newer sets of 2026 state in place of `flow_value`: it is to `flow` what the edges'
+`flows_scaled` is to their `flows`) and `pressure_flow` (um^3/s, the flow of the generator's
+pressure solution through the segment ending at the terminal, from `pressure_flows_L_per_min` of the
+tree file). A datum the set states for no terminal, or as NaN for every one, is not written; a
+terminal without it, such as a biliary terminal without a flow, holds NaN.
+
+The `liver_parameters`, the per-tree scaling and the hull corners (`mesh.lo`, `mesh.hi`) of
+`build_info.toml` become the parameters of the source, each in its reference unit and named like the
+columns, by its key without the unit suffixes: `pressures_mmHg.root_mmHg.A` is `pressures.root.A` in
+Pa, `outputs.A.scaling.p_root_mmHg` is `scaling.A.p_root` in Pa, `mesh.hi` is `hull.hi.x`,
+`hull.hi.y` and `hull.hi.z` in um. A name ending in `_fraction`, `_factor` or `_ratio` is
+dimensionless and keeps its name (`scaling.A.radius_factor`). A key that states no unit, a value
+that is not a finite number and two keys that are one name without their suffixes are refused,
+naming the keys and the file.
 
 ### The polygons source
 
@@ -1031,25 +1042,60 @@ The arrays:
 | `graphs/<source>.<tree>/edges/radius_um` | f64, `[E]`, the lumen radius |
 | `graphs/<source>.<tree>/nodes/<name>`, `.../edges/<name>` | f64, `[N]` or `[E]`, the data of the nodes and of the edges |
 | `points/<source>.terminals/position` and `.../<name>` | f64, `[P, 3]` and `[P]` |
+| `points/<source>.terminals/label` | u8 (u32 where the names number more than 256), `[P]`, the label of every point as a code: the index of its name in the array's attribute `label_names`, the names sorted, each once; `label` is no name of a datum |
 | `polygons/<id>/areas/points` | f64, `[P, 2]`, um, the vertices of every ring, ring after ring |
 | `polygons/<id>/areas/ring_ends` | u64, `[R]`, the end of every ring in `areas/points` |
 | `polygons/<id>/areas/ends` | u64, `[A]`, the end of every area in the rings (the first ring of an area is its outer boundary, the others its holes) |
 | `polygons/<id>/areas/value` | u32, `[A]`, the value of every area |
+| `polygons/<id>/areas/tag` | u8 or u32, `[A]`, the tag of every area as a code, as `label` above, the names in the array's attribute `tag_names` |
 | `polygons/<id>/edges/points` | f64, `[Q, 2]`, um, the vertices of every chain, chain after chain |
 | `polygons/<id>/edges/ends` | u64, `[C]`, the end of every chain in `edges/points` |
 | `polygons/<id>/edges/value` | u32, `[C]`, the value of every chain |
+| `polygons/<id>/edges/tag` | u8 or u32, `[C]`, the tag of every chain as a code, the names in `tag_names` |
 | `rasters/<id>/values` | f64, `[rows, cols]`, rows along y, NaN for no data, in the reference unit of the dimension of `value_unit` (the array's `units`) |
 
-The attributes of a graph group hold `source`, `tree` (A, P, V or B), `inflow` and the `root`
-node, those of a point group `source` and `labels`. The attributes of a polygon group hold
-`source`, `area_tags` and `edge_tags` (the tag of every area and of every chain, in the order of
-the arrays) and `meta`, the `meta` of the file verbatim (absent if the file has none). Those of a
-raster group hold `source`, `origin_um` (the centre of pixel (0, 0)), `spacing_um` (`[dx, dy]`,
-the size of a pixel) and `attributes`, the attributes of the source array verbatim; pixel (row i,
-column j) is centred at `origin_um + (j dx, i dy)`. Every array has the attribute `units`: `um`
-for positions and radii, the reference unit of its dimension for data. The groups `graphs`,
-`points`, `polygons` and `rasters` are always there, empty where a model has no source of the kind
-(a reader requires every group of the store).
+The attributes of a graph group hold `source`, `tree` (A, P, V or B), `inflow` and the `root` node,
+those of a point group `source`. The attributes of a polygon group hold `source` and `meta`, the
+`meta` of the file verbatim (absent if the file has none). A name per element, the label of a point
+and the tag of an area or chain, is an array of codes with the names in its attribute, not a list in
+the group's attributes, which the root lists. Those of a raster group hold `source`, `origin_um`
+(the centre of pixel (0, 0)), `spacing_um` (`[dx, dy]`, the size of a pixel) and `attributes`, the
+attributes of the source array verbatim; pixel (row i, column j) is centred at
+`origin_um + (j dx, i dy)`. Every array has the attribute `units`: `um` for positions and radii, the
+reference unit of its dimension for data, `1` for codes. The groups `graphs`, `points`, `polygons`
+and `rasters` are always there, empty where a model has no source of the kind (a reader requires
+every group of the store).
+
+The root `zarr.json` lists every group and array below the root in Zarr v3 inline consolidated
+metadata, the form zarr-python writes: `consolidated_metadata`, beside `attributes`, holds `kind`
+`inline`, `must_understand` `false` and `metadata`, the `zarr.json` document of each node by its
+path relative to the root (no leading `/`), in the order of the paths:
+
+```json
+{
+  "zarr_format": 3,
+  "node_type": "group",
+  "attributes": {"voxstrata": {"format": "geometry/1", "...": "..."}},
+  "consolidated_metadata": {
+    "must_understand": false,
+    "kind": "inline",
+    "metadata": {
+      "graphs": {"zarr_format": 3, "node_type": "group"},
+      "graphs/trees.A": {"zarr_format": 3, "node_type": "group", "attributes": {"source": "trees", "tree": "A", "inflow": true, "root": 0}},
+      "graphs/trees.A/edges": {"zarr_format": 3, "node_type": "group"},
+      "graphs/trees.A/edges/flows": {"zarr_format": 3, "node_type": "array", "shape": [21], "...": "...", "attributes": {"units": "um^3/s"}},
+      "...": "..."
+    }
+  }
+}
+```
+
+A reader that cannot list a directory, such as a browser reading the store over HTTP, takes the
+graphs, the point sets, the polygon sets, the rasters and the names of their data from the listing
+in one read (zarrita: `withConsolidatedMetadata(store, {format: 'v3'})`). The listing is written
+last, from the nodes as written, so it agrees with them; a store whose listing disagrees with its
+nodes (a node changed, added or removed after the write) or that has none is refused on read,
+naming the node.
 
 The store is deterministic: arrays are chunked in 65536 rows, sharded in 4096-row subchunks,
 compressed with zstd level 3 and a crc32c checksum; the values of a raster are stored in shards of
@@ -1895,18 +1941,25 @@ and whose cells had one field a phase.
 
 ## serve-1
 
-`voxstrata serve <dir>` serves the result stores under a directory over HTTP: every directory
-below `<dir>` that holds `result.zarr/zarr.json`, but `<dir>/.voxstrata-serve`, the server's own
-records. Its JSON bodies are `contracts::serve::ServeMessage` (`schemas/serve-1.schema.json`).
+`voxstrata serve <dir>` serves the stores under a directory over HTTP: every directory below
+`<dir>` that holds `result.zarr/zarr.json` (a result store), and every directory below `<dir>`
+named `geometry.zarr` or `<name>.geometry.zarr` (the name `voxstrata import` writes by default)
+whose `zarr.json` has `attributes.voxstrata.format` `geometry/1` (a geometry store), but
+`<dir>/.voxstrata-serve`, the server's own records. No directory of a store's name
+(`result.zarr`, `geometry.zarr`, `<name>.geometry.zarr`) is searched for stores, whether it holds
+a store or not: a store inside it is not listed, so a result store written below a
+`*.geometry.zarr` directory (`voxstrata run --out x.geometry.zarr/run`) is not listed either. A
+symbolic link to a directory is not followed. The files of a store the listing does not list are
+not served. Its JSON bodies are `contracts::serve::ServeMessage` (`schemas/serve-1.schema.json`).
 
 | Route | Answer |
 | --- | --- |
-| `GET /api` | `{"type": "info", "format": "serve-1", "voxstrata", "formats", "runs", "max_runs"}`: the version, the store formats it lists (`result/4`, `result/5`) and whether runs can be started through it |
-| `GET /api/stores` | `{"type": "stores", "stores": [...]}`: per store its `path` (the directory holding `result.zarr`, relative to `<dir>`), `format`, `written`, `times` (the number of output times), `state`, `generation` and `href` |
-| `GET /g/<generation>/stores/<path>/result.zarr/<key>` | the file, with `Range` (206 with `Content-Range`, 416 past its end), `ETag`, `Last-Modified` and `Cache-Control`; 410 Gone with `{"type": "error", "message"}` naming the store where `<generation>` is not its current one, 404 where there is no store at `<path>` |
-| `GET /stores/<path>/result.zarr/<key>` | the same file, always `Cache-Control: no-cache` |
+| `GET /api` | `{"type": "info", "format": "serve-1", "voxstrata", "formats", "runs", "max_runs"}`: the version, the store formats it lists (`result/4`, `result/5`, `geometry/1`) and whether runs can be started through it |
+| `GET /api/stores` | `{"type": "stores", "stores": [...]}`: per store its `path` (the directory holding `result.zarr` of a result store, the store directory itself of a geometry store, relative to `<dir>`), `format`, `written`, `times` (the number of output times), `state`, `generation` and `href`; a geometry store's entry has `format` `geometry/1`, `written` and `times` 0 and `state` `done` |
+| `GET /g/<generation>/stores/<store>/<key>` | the file of the store directory `<store>` (`<path>/result.zarr`, or a geometry store's `<path>`), with `Range` (206 with `Content-Range`, 416 past its end), `ETag`, `Last-Modified` and `Cache-Control`; 410 Gone with `{"type": "error", "message"}` naming the store where `<generation>` is not its current one, 404 where `<store>` is no store `GET /api/stores` lists |
+| `GET /stores/<store>/<key>` | the same file, always `Cache-Control: no-cache`; 404 where `<store>` is no store `GET /api/stores` lists |
 | `GET /api/events` | Server-Sent Events (`text/event-stream`, `data: <JSON>` per event, keep-alive comments between): a `store` event (a `StoreEntry`) per store and a `run` event (a `RunRecord`) per run at the connection, then one per change: a store gains an output time, appears, changes its generation or disappears (a last event with `state` `failed`, `written` as last seen), a run changes its state. A connection which falls behind is ended, and a viewer connects again and reads the current events. Writes coalesce: the watcher waits for 50 ms without a change (250 ms at most), so several output times written close together can arrive as one `store` event, `written` never falls within a generation and never exceeds `times` |
-| `POST /api/runs` | starts `voxstrata run <study> --out <out>`; body `{"type": "run_request", "study", "out"}` (`RunRequest`, both relative to `<dir>`, the output not existing yet) and optionally `"engine"` (`"fem"` or `"voxel"`, `--engine`), `"voxel_um"` (a number above 0, `--voxel-um`, with the engine `voxel` only) and `"threads"` (an integer from 1, `--threads`), passed after `--out` and formatted from the typed values; 201 with `{"type": "run", ...}` (`RunRecord`); 400 for a path outside `<dir>`, an output in a `result.zarr` or below a directory holding one, a bad body (a key the request does not name too) or options that are refused, 409 where `max_runs` runs are going, 415 for a body not sent as `Content-Type: application/json` |
+| `POST /api/runs` | starts `voxstrata run <study> --out <out>`; body `{"type": "run_request", "study", "out"}` (`RunRequest`, both relative to `<dir>`, the output not existing yet) and optionally `"engine"` (`"fem"` or `"voxel"`, `--engine`), `"voxel_um"` (a number above 0, `--voxel-um`, with the engine `voxel` only) and `"threads"` (an integer from 1, `--threads`), passed after `--out` and formatted from the typed values; 201 with `{"type": "run", ...}` (`RunRecord`); 400 for a path outside `<dir>`, an output in a store directory (`result.zarr`, a geometry store's) or below a directory holding a `result.zarr`, a bad body (a key the request does not name too) or options that are refused, 409 where `max_runs` runs are going, 415 for a body not sent as `Content-Type: application/json` |
 | `GET /api/runs`, `GET /api/runs/<id>` | `{"type": "runs", "runs": [...]}`, one `{"type": "run", ...}`; 404 for an unknown id |
 | `DELETE /api/runs/<id>` | stops the run (SIGTERM to its process group, SIGKILL after a grace time); 202 with its record, 409 where it is not going |
 
@@ -1963,21 +2016,32 @@ A store's `generation` is the first 12 hex digits of the SHA-256 of
 `<format>\n<start time of the run>\n<inode of result.zarr>`, the start time the attribute
 `started` of the group `run` (`result/4`) or `provenance.run.started_utc` (`result/5`), empty where
 the store holds none. A run into the same output directory replaces the earlier store whole, at the
-same keys, with another start time and most often another inode: its generation changes. `href` is
-`g/<generation>/stores/<path>/result.zarr`, relative to the server's root, each component of
-`<path>` percent-encoded where it needs to be. A viewer takes the files of a store under its
-`href`; once a file there answers 410, it lists the stores again for the new `href` and drops what
-it holds of the old one.
+same keys, with another start time and most often another inode: its generation changes. A
+geometry store has no run: in place of the start time its generation takes its root `zarr.json`,
+the SHA-256 of its bytes (lowercase hex) and its modification time (ns since the Unix epoch) with
+a space between, and in place of the inode of `result.zarr` that of the store directory. An
+import into a store directory removed before, whose inode the new one most often takes, writes
+the root again later, and the root of other sources differs too: its generation changes. The
+server reads a geometry store's root again only where the file's device, inode, size,
+modification or change time, or the inode of the store directory, differ from its last read.
+`href` is `g/<generation>/stores/<store>`, relative to the server's root, `<store>` the store
+directory (`<path>/result.zarr` of a result store, `<path>` of a geometry store), each component
+percent-encoded where it needs to be. A viewer takes the files of a store under its `href`; once a
+file there answers 410, it lists the stores again for the new `href` and drops what it holds of
+the old one.
 
 Under `href` a file is served `Cache-Control: public, max-age=31536000, immutable` where it is
-final: a chunk or shard of an output time below `written` that the writer never rewrites. Every
-other file, and every file under `/stores/`, is served `no-cache`, revalidated on each use with its
-`ETag` (a 304 when it is unchanged). The final keys, `t` the index of the output time:
+final: a chunk or shard of an output time below `written` that the writer never rewrites, and
+every file of a geometry store, which the importer writes whole before it renames it into
+place. Every other file, and every file under `/stores/`, is served `no-cache`, revalidated on
+each use with its `ETag` (a 304 when it is unchanged). The final keys, `t` the index of the
+output time:
 
 | Format | Final where `t < written` | Never final |
 | --- | --- | --- |
 | `result/4` | `fields/<id>/c/<t>/0`, `cells/<value>/c/<t>/0`, `raster/<field>/<level>/c/<t>/<row>/<col>` | every `zarr.json`; `extents/*` and `totals/*` (one chunk of all times, replaced at each output time); `run/`; the arrays without a time index |
 | `result/5` | `fields/<name>/<level>/c/<t>/<z>/<y>/<x>`; with `written` in the root also `vessels/<field>/c/<t>/<piece>` | every `zarr.json` (the root and each level's, replaced at each output time); `vessels/<field>` where `written` is derived (the lumen is written after the levels' ranges); the vessel pieces; `totals/*`; the images and arrays without a time index; `inputs/*` |
+| `geometry/1` | every key | none |
 
 `voxstrata run` writes the chunks of an output time before it raises `written` (result/4); the
 level's shards before its `range` and every job of an output time before it raises `written`

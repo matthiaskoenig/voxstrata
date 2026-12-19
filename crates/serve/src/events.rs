@@ -5,20 +5,22 @@
 //! The watcher keeps the stores of the served directory in [`ServeState`], as they were last
 //! read. `notify` watches directories one by one, not recursively, so that the chunk directories
 //! a run makes by the thousand take no watch (Linux allows a user `fs.inotify.max_user_watches`
-//! of them): every directory outside the stores' `result.zarr` (where new stores appear), each
+//! of them): every directory outside the store directories (where new stores appear), each
 //! `result.zarr` (whose root `zarr.json` the writer replaces by a rename), and for a result/5
 //! store without `written` in its root, which has it derived from its levels' ranges, the
 //! directories `fields`, `fields/<image>` and `fields/<image>/<level>` as well. The watches are
 //! added and removed as the directories and stores come and go ([`Watches`]); a watch that
 //! cannot be added (the limit reached) is warned of once, and that directory is left to the
-//! listing every few seconds. A change of any `zarr.json` under a store's `result.zarr` reads
-//! that store again, and an event goes out only where its entry differs from the last one. A
-//! change anywhere else outside the stores' files (a new directory, a directory removed or moved)
-//! lists the whole directory again, since the new directory may hold stores that were made
-//! before its watch began. A file that cannot be read
+//! listing every few seconds. A geometry store takes no watch of its own: it is written once,
+//! into a directory renamed into place, and never changed in place; its directory made, removed
+//! or moved (as its parent's watch reports) reads it again. A change of any `zarr.json` under a
+//! store's `result.zarr` reads that store again, and an event goes out only where its entry
+//! differs from the last one. A change anywhere else outside the stores' files (a new
+//! directory, a directory removed or moved) lists the whole directory again, since the new
+//! directory may hold stores that were made before its watch began. A file that cannot be read
 //! or parsed leaves the entry as it was: the writer replaces metadata by rename, so this is a
 //! file seen half-written by another writer, not a store gone. A store is gone only where its
-//! `result.zarr` directory is. Where `notify` cannot be started, or on request ([`Watch::Poll`]),
+//! store directory is. Where `notify` cannot be started, or on request ([`Watch::Poll`]),
 //! the directory is listed again every second instead; with `notify` it is listed again every
 //! few seconds as well, for a change the operating system did not report.
 
@@ -37,8 +39,11 @@ use notify::event::{CreateKind, ModifyKind, RemoveKind};
 use notify::{EventKind, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 
-use crate::stores::{Root, store_entry};
-use crate::{App, RESULT_STORE, STATE_DIR, ServeConfig, ServeState, list_stores, resolve_inside};
+use crate::stores::{Root, entry_path, store_directory, store_entry};
+use crate::{
+    App, RESULT_STORE, STATE_DIR, ServeConfig, ServeState, is_store_name, list_stores,
+    resolve_inside,
+};
 
 /// How the changes of the directory are found.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -172,9 +177,9 @@ impl Watches {
     }
 }
 
-/// The directories to watch of `dir`: `dir` and every directory below it outside the stores'
-/// `result.zarr` (no symbolic link, not the server's own directory), and those of each store
-/// ([`store_watches`]).
+/// The directories to watch of `dir`: `dir` and every directory below it outside the store
+/// directories (no symbolic link, not the server's own directory), and those of each result
+/// store ([`store_watches`]).
 fn wanted_watches(dir: &Path) -> BTreeSet<PathBuf> {
     let mut wanted = BTreeSet::from([dir.to_path_buf()]);
     let mut stack = vec![String::new()];
@@ -192,15 +197,15 @@ fn wanted_watches(dir: &Path) -> BTreeSet<PathBuf> {
             if rel.is_empty() && name == STATE_DIR {
                 continue;
             }
-            if name == RESULT_STORE {
-                wanted.extend(store_watches(dir, &rel));
-                continue;
-            }
             let path = if rel.is_empty() {
-                name
+                name.clone()
             } else {
                 format!("{rel}/{name}")
             };
+            if is_store_name(&name) {
+                wanted.extend(store_watches(dir, &path));
+                continue;
+            }
             wanted.insert(dir.join(&path));
             stack.push(path);
         }
@@ -208,16 +213,17 @@ fn wanted_watches(dir: &Path) -> BTreeSet<PathBuf> {
     wanted
 }
 
-/// The directories to watch of the store at `path` of `dir`: its `result.zarr`, and where it is a
-/// result/5 store without `written` in its root, `fields`, `fields/<image>` and their levels.
-fn store_watches(dir: &Path, path: &str) -> BTreeSet<PathBuf> {
-    let store = dir.join(path).join(RESULT_STORE);
+/// The directories to watch of the store directory `<dir>/<rel>`: for a `result.zarr`, itself,
+/// and where it is a result/5 store without `written` in its root, `fields`, `fields/<image>`
+/// and their levels; none for a geometry store.
+fn store_watches(dir: &Path, rel: &str) -> BTreeSet<PathBuf> {
+    let store = dir.join(rel);
     let mut wanted = BTreeSet::new();
-    if !store.is_dir() {
+    if rel.rsplit('/').next() != Some(RESULT_STORE) || !store.is_dir() {
         return wanted;
     }
     wanted.insert(store.clone());
-    if !Root::read(dir, path).is_some_and(|root| root.derives_written()) {
+    if !Root::read(dir, rel).is_some_and(|root| root.derives_written()) {
         return wanted;
     }
     let subdirectories = |dir: &Path| -> Vec<PathBuf> {
@@ -253,7 +259,7 @@ enum Work {
     /// kernel dropped its watch. Done before the rest of the work, which watches what is there
     /// now, a directory made again at the path too, whatever its inode.
     Forget(PathBuf),
-    /// Read the store at this path again.
+    /// Read the store in this store directory again.
     Store(String),
     /// List the whole directory again.
     Rescan,
@@ -341,8 +347,8 @@ fn start_notify(
 }
 
 /// The work a change of `path` asks for, `None` where it changes nothing a store entry holds:
-/// the files of a store other than its `zarr.json`, files written elsewhere, and the server's
-/// own directory.
+/// the files of a store other than its `zarr.json`, the files of a geometry store, files
+/// written elsewhere, and the server's own directory.
 fn classify(dir: &Path, path: &Path, kind: &EventKind) -> Option<Work> {
     let Ok(rel) = path.strip_prefix(dir) else {
         return Some(Work::Rescan);
@@ -351,7 +357,7 @@ fn classify(dir: &Path, path: &Path, kind: &EventKind) -> Option<Work> {
     if parts.first() == Some(&STATE_DIR) {
         return None;
     }
-    match parts.iter().position(|p| *p == RESULT_STORE) {
+    match parts.iter().position(|p| is_store_name(p)) {
         // A directory made, removed or moved elsewhere: perhaps a store with it. The writes of a
         // file there (a run's log) change no store.
         None => match kind {
@@ -360,7 +366,11 @@ fn classify(dir: &Path, path: &Path, kind: &EventKind) -> Option<Work> {
             | EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Metadata(_)) => None,
             _ => Some(Work::Rescan),
         },
-        Some(0) => None,
+        Some(0) if parts[0] == RESULT_STORE => None,
+        // A geometry store's directory made, removed or moved; nothing in it is watched.
+        Some(at) if parts[at] != RESULT_STORE => {
+            (at + 1 == parts.len()).then(|| Work::Store(parts.join("/")))
+        }
         Some(at) => {
             let rest = &parts[at + 1..];
             // The root or a level's metadata; or a directory of an image or a level made, which
@@ -369,7 +379,7 @@ fn classify(dir: &Path, path: &Path, kind: &EventKind) -> Option<Work> {
                 && rest.len() <= 3
                 && matches!(kind, EventKind::Create(_));
             if rest.is_empty() || rest.last() == Some(&"zarr.json") || level {
-                Some(Work::Store(parts[..at].join("/")))
+                Some(Work::Store(parts[..=at].join("/")))
             } else {
                 None
             }
@@ -437,48 +447,48 @@ fn read(dir: &Path, state: &ServeState, watches: &Mutex<Watches>, work: &BTreeSe
         return;
     }
     for item in work {
-        if let Work::Store(path) = item {
+        if let Work::Store(store) = item {
             if watching {
-                let store = dir.join(path).join(RESULT_STORE);
-                let wanted = store_watches(dir, path);
-                (watches.lock().expect("the lock of the watches")).update(&wanted, Some(&store));
+                let wanted = store_watches(dir, store);
+                (watches.lock().expect("the lock of the watches"))
+                    .update(&wanted, Some(&dir.join(store)));
             }
-            refresh(dir, state, path);
+            refresh(dir, state, store);
         }
     }
 }
 
-/// Reads the store at `path` again: its new entry, or its removal where its `result.zarr` is
-/// gone. An entry that cannot be read leaves the last one.
-pub(crate) fn refresh(dir: &Path, state: &ServeState, path: &str) {
-    match store_entry(dir, path) {
+/// Reads the store in the store directory `store` again: its new entry, or its removal where the
+/// directory is gone. An entry that cannot be read leaves the last one.
+pub(crate) fn refresh(dir: &Path, state: &ServeState, store: &str) {
+    match store_entry(dir, store) {
         Some(entry) => state.put(entry),
         None => {
-            if !has_store_directory(dir, path) {
-                state.remove(path);
+            if !has_store_directory(dir, store) {
+                state.remove(entry_path(store));
             }
         }
     }
 }
 
-/// Lists the directory again: every store found is put, every store known whose `result.zarr` is
-/// gone is removed.
+/// Lists the directory again: every store found is put, every store known whose store directory
+/// is gone is removed.
 fn rescan(dir: &Path, state: &ServeState) {
     let listed = list_stores(dir);
     let found: BTreeSet<String> = listed.iter().map(|e| e.path.clone()).collect();
     for entry in listed {
         state.put(entry);
     }
-    for path in state.paths() {
-        if !found.contains(&path) && !has_store_directory(dir, &path) {
+    for (path, store) in state.known() {
+        if !found.contains(&path) && !has_store_directory(dir, &store) {
             state.remove(&path);
         }
     }
 }
 
-/// Whether the store at `path` still has its `result.zarr` directory.
-fn has_store_directory(dir: &Path, path: &str) -> bool {
-    resolve_inside(dir, &format!("{path}/{RESULT_STORE}")).is_some_and(|p| p.is_dir())
+/// Whether the store directory `store` is still there.
+fn has_store_directory(dir: &Path, store: &str) -> bool {
+    resolve_inside(dir, store).is_some_and(|p| p.is_dir())
 }
 
 impl ServeState {
@@ -510,10 +520,12 @@ impl ServeState {
         }
     }
 
-    /// The paths of the stores known.
-    fn paths(&self) -> Vec<String> {
+    /// The stores known: the path of each entry, and its store directory.
+    fn known(&self) -> Vec<(String, String)> {
         let stores = self.stores.read().expect("the lock of the stores");
-        stores.keys().cloned().collect()
+        (stores.iter())
+            .map(|(path, entry)| (path.clone(), store_directory(entry)))
+            .collect()
     }
 
     /// The messages a connection starts with: one `store` event per store known, then one `run`
@@ -708,5 +720,25 @@ mod tests {
             classify(dir, Path::new("/d/out"), &renamed),
             Some(Work::Rescan)
         );
+    }
+
+    #[test]
+    fn a_change_of_a_store_reads_its_store_directory() {
+        let dir = Path::new("/d");
+        let folder = EventKind::Create(CreateKind::Folder);
+        let renamed = EventKind::Modify(ModifyKind::Name(notify::event::RenameMode::Any));
+        let store = |s: &str| Some(Work::Store(s.to_owned()));
+        let root = Path::new("/d/a/result.zarr/zarr.json");
+        assert_eq!(classify(dir, root, &renamed), store("a/result.zarr"));
+        let geometry = Path::new("/d/cube/geometry.zarr");
+        assert_eq!(
+            classify(dir, geometry, &renamed),
+            store("cube/geometry.zarr")
+        );
+        let top = Path::new("/d/m.geometry.zarr");
+        assert_eq!(classify(dir, top, &folder), store("m.geometry.zarr"));
+        let inside = Path::new("/d/cube/geometry.zarr/zarr.json");
+        assert_eq!(classify(dir, inside, &renamed), None);
+        assert_eq!(classify(dir, Path::new("/d/result.zarr"), &folder), None);
     }
 }

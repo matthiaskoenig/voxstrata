@@ -554,6 +554,17 @@ target directories and the Cargo caches only the newest of each kind stays (a ki
 its hashes), so that old entries do not push the current ones out of
 the 10 GB. `.github/workflows/docs.yml` builds these pages (below) on `main` and pull requests.
 
+`scripts/examples/cube_trees.sh <out dir>` makes the five cube vascular trees of the viewer's
+examples. It reads the sets `Cube_quad_<n>` (n of 10, 100, 1000, 10000 and 100000) of the lab's
+Julia tree generator from `$CUBE_TREES` (default `/data/koeniglab/vascular_trees/julia`, read
+only), imports each as a `geometry/1` store with `voxstrata import`, checks it with
+`scripts/examples/check_cube_tree.py` and packs it. The outputs in `<out dir>` are the models
+`models/cube_quad_<n>.model.json`, the stores `cube-quad-<n>/geometry.zarr` (which `voxstrata
+serve <out dir>` lists), one `cube-quad-<n>-<short sha>.geometry.zarr.tar` each (the same bytes
+for the same store) and `cube-trees-<short sha>.notes.md`. It refuses a dirty working tree.
+A maintainer makes the release (`example-cube-trees-<short sha>`, with the command the script
+prints) and the pins in the viewer's `showcase.lock.json`; the script publishes nothing.
+
 Before a pull request is merged, check on its CI run that `fixture_mesh_is_stable`
 (`crates/mesher/tests/mesher.rs`) and its 3D twin `straight_lobule_is_a_prism`
 (`crates/mesher/tests/volume.rs`, its tests `mmg` and `stuffing`) passed on both legs (the jobs

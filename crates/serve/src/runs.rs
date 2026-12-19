@@ -13,8 +13,9 @@
 //! `DELETE` sends SIGTERM to the process group and SIGKILL after [`KILL_AFTER`] where it still
 //! lives. The paths of a request are checked with [`resolve_inside`]: the study must be a file
 //! under the directory, the output a path that does not exist yet, both without `..`, absolute
-//! parts or a link out of the directory, and the output neither in a `result.zarr` nor below a
-//! directory holding one. While a run writes its store, the store is listed as
+//! parts or a link out of the directory, and the output neither in a store directory
+//! (`result.zarr`, `geometry.zarr`, `<name>.geometry.zarr`) nor below a directory holding a
+//! `result.zarr`. While a run writes its store, the store is listed as
 //! `running` ([`ServeState::set_writing`]).
 //!
 //! `run.json` holds the record and, while the run goes, its process: `"process": {"pid", "start"}`,
@@ -52,7 +53,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::events::refresh;
 use crate::stores::store_entry;
-use crate::{App, RESULT_STORE, STATE_DIR, ServeConfig, ServeState, resolve_inside};
+use crate::{App, RESULT_STORE, STATE_DIR, ServeConfig, ServeState, is_store_name, resolve_inside};
 
 /// How long a stopped run has to end after SIGTERM before it is killed.
 pub const KILL_AFTER: Duration = Duration::from_secs(10);
@@ -214,7 +215,7 @@ pub(crate) fn load_runs(config: &Arc<ServeConfig>, state: &Arc<ServeState>) {
                     record.state = RunState::Failed;
                     record.exit = None;
                     record.states.push(reached(RunState::Failed));
-                    generation = store_entry(dir, &record.out).map(|e| e.generation);
+                    generation = store_entry(dir, &result_store(&record.out)).map(|e| e.generation);
                     write_record(dir, &record, None, generation.as_deref());
                 }
             }
@@ -370,13 +371,11 @@ fn check<'a>(
     let out = resolve_inside(dir, &request.out)
         .filter(|p| !p.starts_with(&own))
         .ok_or_else(bad)?;
-    // No run writes into a store or below one: not in a `result.zarr`, nor in a directory that
-    // holds one (whose store would be listed with the new one inside it).
-    if request.out.split('/').any(|part| part == RESULT_STORE) {
-        return Err(format!(
-            "out {:?}: inside a store ({RESULT_STORE})",
-            request.out
-        ));
+    // No run writes into a store or below one: not in a store directory (`result.zarr`, a
+    // geometry store), nor in a directory that holds a `result.zarr` (whose store would be listed
+    // with the new one inside it).
+    if let Some(part) = request.out.split('/').find(|part| is_store_name(part)) {
+        return Err(format!("out {:?}: inside a store ({part})", request.out));
     }
     let mut above = request.out.as_str();
     while let Some((parent, _)) = above.rsplit_once('/') {
@@ -603,7 +602,7 @@ async fn supervise(app: Arc<App>, id: String, mut process: Followed) {
     };
     // The store is read as it ends before the run is said to end.
     app.state.set_writing(&out, false);
-    let left = store_entry(&app.config.dir, &out);
+    let left = store_entry(&app.config.dir, &result_store(&out));
     let state = if stopping {
         RunState::Stopped
     } else {
@@ -626,7 +625,7 @@ async fn supervise(app: Arc<App>, id: String, mut process: Followed) {
     }
     app.state
         .set_run_ended(&out, state == RunState::Done, generation.as_deref());
-    refresh(&app.config.dir, &app.state, &out);
+    refresh(&app.config.dir, &app.state, &result_store(&out));
     change(&app, &id, state, Some(exit.flatten()), None);
     app.state
         .runs
@@ -641,7 +640,7 @@ async fn supervise(app: Arc<App>, id: String, mut process: Followed) {
 /// listed as `running`).
 fn change(app: &App, id: &str, state: RunState, exit: Option<Option<i32>>, store: Option<&str>) {
     if let Some(store) = store {
-        refresh(&app.config.dir, &app.state, store);
+        refresh(&app.config.dir, &app.state, &result_store(store));
     }
     let tail = log_tail(
         &app.config
@@ -768,6 +767,11 @@ fn reached(state: RunState) -> RunStateAt {
         state,
         at: now_rfc3339(),
     }
+}
+
+/// The store directory of the store a run into `out` writes: `<out>/result.zarr`.
+fn result_store(out: &str) -> String {
+    format!("{out}/{RESULT_STORE}")
 }
 
 /// Now as the start of an id, `20261217T101500`.

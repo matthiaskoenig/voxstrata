@@ -7,24 +7,35 @@
 //!   `graphs/<id>/edges/radius_um` (f64, `[E]`) and one f64 array `[N]` or `[E]` for every datum
 //!   of the nodes and of the edges, beside them with the same name; the attributes of the group
 //!   `graphs/<id>` hold the source, the tree, the inflow and the root;
-//! - `points/<id>/position` (f64, `[P, 3]`) and one f64 array `[P]` for every datum; the
-//!   attributes of the group `points/<id>` hold the source and the labels;
+//! - `points/<id>/position` (f64, `[P, 3]`), `points/<id>/label` (the label of every point, a
+//!   code: u8, `[P]`, where the names number 256 or fewer, else u32) and one f64 array `[P]` for
+//!   every datum; the attributes of the group `points/<id>` hold the source, those of
+//!   `points/<id>/label` `label_names`, the names the codes index;
 //! - `polygons/<id>/areas/points` (f64, `[P, 2]`, the vertices of every ring, ring after ring),
 //!   `polygons/<id>/areas/ring_ends` (u64, `[R]`, the end of every ring in `areas/points`),
 //!   `polygons/<id>/areas/ends` (u64, `[A]`, the end of every area in the rings),
 //!   `polygons/<id>/areas/value` (u32, `[A]`), `polygons/<id>/edges/points` (f64, `[Q, 2]`),
 //!   `polygons/<id>/edges/ends` (u64, `[C]`, the end of every chain in `edges/points`) and
-//!   `polygons/<id>/edges/value` (u32, `[C]`); the attributes of the group `polygons/<id>` hold
-//!   the source, the tag of every area and of every chain, and the `meta` of the file;
+//!   `polygons/<id>/edges/value` (u32, `[C]`), and `polygons/<id>/areas/tag` (`[A]`) and
+//!   `polygons/<id>/edges/tag` (`[C]`), the tag of every area and of every chain as codes as
+//!   the labels of points are, with their names in the array's `tag_names`; the attributes of
+//!   the group `polygons/<id>` hold the source and the `meta` of the file;
 //! - `rasters/<id>/values` (f64, `[rows, cols]`, rows along y), with the unit of the values as
 //!   its `units`; the attributes of the group `rasters/<id>` hold the source, `origin_um` (the
 //!   centre of pixel (0, 0)), `spacing_um` (`[dx, dy]`) and the attributes of the source's array.
 //!
-//! Every array has the attribute `units`. Arrays are chunked in 65536 rows, sharded in chunks
-//! of 4096 rows, and the values of a raster in tiles of 1024 x 1024 pixels sharded in tiles of
-//! 256 x 256; zstd level 3 with a crc32c checksum of the shard index, the subchunks of a shard
-//! written in C order and no `_zarrs` attribute in the metadata: the same values give the same
-//! files, whatever the threads' order.
+//! Every array has the attribute `units` (`1` for the codes). Arrays are chunked in 65536 rows,
+//! sharded in chunks of 4096 rows, and the values of a raster in tiles of 1024 x 1024 pixels
+//! sharded in tiles of 256 x 256; zstd level 3 with a crc32c checksum of the shard index, the
+//! subchunks of a shard written in C order and no `_zarrs` attribute in the metadata: the same
+//! values give the same files, whatever the threads' order.
+//!
+//! The root lists every group and array below it in Zarr v3 inline consolidated metadata, as
+//! zarr-python writes it: `consolidated_metadata` beside the attributes, `{"kind": "inline",
+//! "must_understand": false, "metadata": {...}}`, `metadata` holding each node's `zarr.json` by
+//! its path relative to the root (no leading `/`), in the order of the paths. A reader that
+//! cannot list a directory (a browser over HTTP) finds the whole store in one read; [`read()`]
+//! refuses a store whose listing disagrees with its nodes.
 //!
 //! A store is written beside its target and renamed to it ([`write()`]): it appears complete or
 //! not at all, and a failed write leaves neither the target nor a part of it. Durability across
@@ -43,7 +54,8 @@ use zarrs::array::{
     Element, ElementOwned, FillValue, data_type,
 };
 use zarrs::filesystem::FilesystemStore;
-use zarrs::group::{Group, GroupBuilder};
+use zarrs::group::{Group, GroupBuilder, GroupMetadata};
+use zarrs::metadata::v3::{AdditionalFieldV3, AdditionalFieldsV3};
 use zarrs::storage::store::MemoryStore;
 use zarrs::storage::{ListableStorageTraits, ReadableStorageTraits};
 
@@ -62,6 +74,11 @@ const SHARD_TILE: u64 = 1_024;
 const SUBCHUNK_TILE: u64 = 256;
 /// The key of the root attributes.
 const ROOT_KEY: &str = "voxstrata";
+/// The field of the root metadata that lists every node below the root: Zarr v3 inline
+/// consolidated metadata.
+const LISTING_KEY: &str = "consolidated_metadata";
+/// The end of the key of the metadata of a node below the root.
+const META_SUFFIX: &str = "/zarr.json";
 
 type Storage = Arc<FilesystemStore>;
 /// The store a geometry is written into before its keys are written to files.
@@ -80,25 +97,31 @@ struct GraphAttrs {
     root: Option<u32>,
 }
 
-/// The attributes of the group of a point set.
+/// The attributes of the group of a point set; the labels of the points are the array `label`.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PointAttrs {
     source: String,
-    labels: Vec<String>,
 }
 
-/// The attributes of the group of a polygon set: the tags of its areas and chains, in their
-/// order, and the `meta` of its file.
+/// The attributes of the group of a polygon set: the `meta` of its file. The tags of its areas
+/// and chains are the arrays `areas/tag` and `edges/tag`.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PolygonAttrs {
     source: String,
-    area_tags: Vec<String>,
-    edge_tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     meta: Option<Value>,
 }
+
+/// The array of the labels of a point set, beside its positions.
+const LABEL: &str = "label";
+/// The attribute of the array of labels of a point set that names its codes.
+const LABEL_NAMES: &str = "label_names";
+/// The attribute of an array of tags of a polygon set that names its codes.
+const TAG_NAMES: &str = "tag_names";
+/// The most names whose codes are stored as u8.
+const U8_NAMES: usize = 256;
 
 /// The attributes of the group of a raster: its place in the frame and the attributes of the
 /// source's array.
@@ -155,11 +178,6 @@ pub fn write(g: &Geometry, dir: &Path) -> Result<(), GeometryError> {
         provenance: g.provenance.clone(),
     };
     let value = serde_json::to_value(&attrs).map_err(|e| invalid(format!("attributes: {e}")))?;
-    group(
-        &storage,
-        "/",
-        Map::from_iter([(ROOT_KEY.to_string(), value)]),
-    )?;
     group(&storage, "/graphs", Map::new())?;
     group(&storage, "/points", Map::new())?;
     group(&storage, "/polygons", Map::new())?;
@@ -177,7 +195,50 @@ pub fn write(g: &Geometry, dir: &Path) -> Result<(), GeometryError> {
     for (id, raster) in &g.rasters {
         write_raster(&storage, id, raster)?;
     }
+    // the root last, as it lists every node written before it; the listing is built here
+    // rather than by zarrs (`Node::consolidate_metadata`), whose map is a `HashMap`: its order,
+    // and so the bytes of the root, would change from one write to the next
+    let listing = AdditionalFieldV3::new(
+        Map::from_iter([
+            ("kind".to_string(), Value::String("inline".to_string())),
+            (
+                "metadata".to_string(),
+                Value::Object(nodes(&*storage, "/")?.into_iter().collect()),
+            ),
+        ]),
+        false,
+    );
+    GroupBuilder::new()
+        .attributes(Map::from_iter([(ROOT_KEY.to_string(), value)]))
+        .additional_fields(AdditionalFieldsV3::from([(
+            LISTING_KEY.to_string(),
+            listing,
+        )]))
+        .build(storage.clone(), "/")
+        .and_then(|g| g.store_metadata().map_err(Into::into))
+        .map_err(|e| store_error("/", e))?;
     publish(&storage, dir)
+}
+
+/// The metadata (`zarr.json`) of every node below the root of `storage`, by its path relative to
+/// the root, in the order of the paths: what the root lists.
+fn nodes<S: ?Sized + ReadableStorageTraits + ListableStorageTraits>(
+    storage: &S,
+    shown: &str,
+) -> Result<std::collections::BTreeMap<String, Value>, GeometryError> {
+    let mut nodes = std::collections::BTreeMap::new();
+    for key in storage.list().map_err(|e| store_error(shown, e))? {
+        let Some(node) = key.as_str().strip_suffix(META_SUFFIX) else {
+            continue;
+        };
+        let bytes = storage
+            .get(&key)
+            .map_err(|e| store_error(key.as_str(), e))?
+            .ok_or_else(|| store_error(key.as_str(), "key vanished from the store"))?;
+        let meta = serde_json::from_slice(&bytes).map_err(|e| store_error(key.as_str(), e))?;
+        nodes.insert(node.to_string(), meta);
+    }
+    Ok(nodes)
 }
 
 /// The number of the next temporary directory of this process, so two stores written at once
@@ -313,7 +374,53 @@ pub fn read(dir: &Path) -> Result<Geometry, GeometryError> {
         provenance: attrs.provenance,
     };
     check(&g)?;
+    check_listing(&storage, &root, &shown)?;
     Ok(g)
+}
+
+/// Refuses a store whose root does not list its nodes as they are: a node whose metadata differs
+/// from its listing, a node not listed, a listed node the store lacks, or no listing at all.
+/// Checked after the nodes are read, so a node refused by itself is refused with its own reason.
+fn check_listing(
+    storage: &Storage,
+    root: &Group<FilesystemStore>,
+    shown: &str,
+) -> Result<(), GeometryError> {
+    let listed = match root.metadata() {
+        GroupMetadata::V3(meta) => meta
+            .additional_fields
+            .get(LISTING_KEY)
+            .and_then(|f| f.as_value().get("metadata"))
+            .and_then(Value::as_object),
+        GroupMetadata::V2(_) => None,
+    }
+    .ok_or_else(|| {
+        invalid(format!(
+            "'{shown}' lists no nodes in its root ('{LISTING_KEY}' with 'metadata')"
+        ))
+    })?;
+    let nodes = nodes(&**storage, shown)?;
+    for (node, meta) in &nodes {
+        match listed.get(node) {
+            None => {
+                return Err(invalid(format!(
+                    "'{shown}': the node '{node}' is not listed in the root"
+                )));
+            }
+            Some(entry) if entry != meta => {
+                return Err(invalid(format!(
+                    "'{shown}': the node '{node}' differs from its listing in the root"
+                )));
+            }
+            Some(_) => {}
+        }
+    }
+    if let Some(node) = listed.keys().find(|k| !nodes.contains_key(k.as_str())) {
+        return Err(invalid(format!(
+            "'{shown}': the node '{node}' is listed in the root and not in the store"
+        )));
+    }
+    Ok(())
 }
 
 /// Refuses a target a store cannot be written to: a path that exists and is not a directory, or
@@ -384,7 +491,12 @@ fn check(g: &Geometry) -> Result<(), GeometryError> {
                 set.labels.len()
             )));
         }
-        check_data(&format!("point set '{id}'"), &set.data, n, &["position"])?;
+        check_data(
+            &format!("point set '{id}'"),
+            &set.data,
+            n,
+            &["position", LABEL],
+        )?;
     }
     for id in g.polygons.keys() {
         name(id, "polygon set id")?;
@@ -485,7 +597,7 @@ fn write_graph(storage: &Mem, id: &str, graph: &Graph) -> Result<(), GeometryErr
         &[graph.edges.len() as u64, 2],
         data_type::uint32(),
         FillValue::from(0u32),
-        "1",
+        units("1"),
         &edges,
     )?;
     write_column(
@@ -507,10 +619,15 @@ fn write_points(storage: &Mem, id: &str, set: &PointSet) -> Result<(), GeometryE
     let base = format!("/points/{id}");
     let attrs = PointAttrs {
         source: set.source.clone(),
-        labels: set.labels.clone(),
     };
     group(storage, &base, to_map(&attrs, &base)?)?;
     write_rows(storage, &format!("{base}/position"), &set.points, "um")?;
+    write_names(
+        storage,
+        &format!("{base}/{LABEL}"),
+        LABEL_NAMES,
+        &set.labels,
+    )?;
     for (key, d) in &set.data {
         write_column(storage, &format!("{base}/{key}"), &d.values, &d.unit)?;
     }
@@ -521,8 +638,6 @@ fn write_polygons(storage: &Mem, id: &str, set: &PolygonSet) -> Result<(), Geome
     let base = format!("/polygons/{id}");
     let attrs = PolygonAttrs {
         source: set.source.clone(),
-        area_tags: set.areas.iter().map(|a| a.tag.clone()).collect(),
-        edge_tags: set.edges.iter().map(|c| c.tag.clone()).collect(),
         meta: set.meta.clone(),
     };
     group(storage, &base, to_map(&attrs, &base)?)?;
@@ -538,13 +653,80 @@ fn write_polygons(storage: &Mem, id: &str, set: &PolygonSet) -> Result<(), Geome
     write_u64(storage, &format!("{base}/areas/ring_ends"), &ring_ends)?;
     write_u64(storage, &format!("{base}/areas/ends"), &area_ends)?;
     write_u32(storage, &format!("{base}/areas/value"), &area_values)?;
+    let area_tags: Vec<String> = set.areas.iter().map(|a| a.tag.clone()).collect();
+    write_names(storage, &format!("{base}/areas/tag"), TAG_NAMES, &area_tags)?;
 
     let points: Vec<[f64; 2]> = set.edges.iter().flat_map(|c| &c.points).copied().collect();
     let chain_ends = ends(set.edges.iter().map(|c| c.points.len()));
     let chain_values: Vec<u32> = set.edges.iter().map(|c| c.value).collect();
     write_points_2d(storage, &format!("{base}/edges/points"), &points)?;
     write_u64(storage, &format!("{base}/edges/ends"), &chain_ends)?;
-    write_u32(storage, &format!("{base}/edges/value"), &chain_values)
+    write_u32(storage, &format!("{base}/edges/value"), &chain_values)?;
+    let chain_tags: Vec<String> = set.edges.iter().map(|c| c.tag.clone()).collect();
+    write_names(
+        storage,
+        &format!("{base}/edges/tag"),
+        TAG_NAMES,
+        &chain_tags,
+    )
+}
+
+/// Writes the name of every element, `names`, as the array `path` of codes: the index of each
+/// name in the names sorted and each once, which the array's attribute `key` holds. The codes
+/// are u8 where the names number [`U8_NAMES`] or fewer, else u32: the names are not repeated
+/// per element in metadata, which the root lists ([`LISTING_KEY`]) and every reader parses.
+fn write_names(
+    storage: &Mem,
+    path: &str,
+    key: &str,
+    names: &[String],
+) -> Result<(), GeometryError> {
+    let vocabulary: Vec<&String> = names
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let code = |name: &String| {
+        vocabulary
+            .binary_search(&name)
+            .expect("a name of the names") as u32
+    };
+    let attributes = Map::from_iter([
+        ("units".to_string(), Value::String("1".to_string())),
+        (
+            key.to_string(),
+            Value::Array(
+                vocabulary
+                    .iter()
+                    .map(|n| Value::String((*n).clone()))
+                    .collect(),
+            ),
+        ),
+    ]);
+    let shape = [names.len() as u64];
+    if vocabulary.len() <= U8_NAMES {
+        let codes: Vec<u8> = names.iter().map(|n| code(n) as u8).collect();
+        write_array(
+            storage,
+            path,
+            &shape,
+            data_type::uint8(),
+            FillValue::from(0u8),
+            attributes,
+            &codes,
+        )
+    } else {
+        let codes: Vec<u32> = names.iter().map(code).collect();
+        write_array(
+            storage,
+            path,
+            &shape,
+            data_type::uint32(),
+            FillValue::from(0u32),
+            attributes,
+            &codes,
+        )
+    }
 }
 
 /// The end of every part in the concatenation of parts of the lengths `lengths`.
@@ -575,7 +757,7 @@ fn write_raster(storage: &Mem, id: &str, raster: &Raster) -> Result<(), Geometry
         vec![SUBCHUNK_TILE, SUBCHUNK_TILE],
         data_type::float64(),
         FillValue::from(f64::NAN),
-        &raster.unit,
+        units(&raster.unit),
         &raster.values,
     )
 }
@@ -588,7 +770,7 @@ fn write_points_2d(storage: &Mem, path: &str, points: &[[f64; 2]]) -> Result<(),
         &[points.len() as u64, 2],
         data_type::float64(),
         FillValue::from(f64::NAN),
-        "um",
+        units("um"),
         &flat,
     )
 }
@@ -600,7 +782,7 @@ fn write_u64(storage: &Mem, path: &str, values: &[u64]) -> Result<(), GeometryEr
         &[values.len() as u64],
         data_type::uint64(),
         FillValue::from(0u64),
-        "1",
+        units("1"),
         values,
     )
 }
@@ -612,7 +794,7 @@ fn write_u32(storage: &Mem, path: &str, values: &[u32]) -> Result<(), GeometryEr
         &[values.len() as u64],
         data_type::uint32(),
         FillValue::from(0u32),
-        "1",
+        units("1"),
         values,
     )
 }
@@ -621,7 +803,7 @@ fn write_rows(
     storage: &Mem,
     path: &str,
     rows: &[[f64; 3]],
-    units: &str,
+    unit: &str,
 ) -> Result<(), GeometryError> {
     let flat: Vec<f64> = rows.iter().flatten().copied().collect();
     write_array(
@@ -630,7 +812,7 @@ fn write_rows(
         &[rows.len() as u64, 3],
         data_type::float64(),
         FillValue::from(f64::NAN),
-        units,
+        units(unit),
         &flat,
     )
 }
@@ -639,7 +821,7 @@ fn write_column(
     storage: &Mem,
     path: &str,
     values: &[f64],
-    units: &str,
+    unit: &str,
 ) -> Result<(), GeometryError> {
     write_array(
         storage,
@@ -647,20 +829,25 @@ fn write_column(
         &[values.len() as u64],
         data_type::float64(),
         FillValue::from(f64::NAN),
-        units,
+        units(unit),
         values,
     )
 }
 
-/// Writes one array of shape `shape`, chunked in `SHARD_ROWS` rows with the codec chain of the
-/// module, its values in C order.
+/// The attributes of an array whose values are in `units`.
+fn units(units: &str) -> Map<String, Value> {
+    Map::from_iter([("units".to_string(), Value::String(units.to_string()))])
+}
+
+/// Writes one array of shape `shape` with the attributes `attributes`, chunked in `SHARD_ROWS`
+/// rows with the codec chain of the module, its values in C order.
 fn write_array<T: Element>(
     storage: &Mem,
     path: &str,
     shape: &[u64],
     dtype: DataType,
     fill: FillValue,
-    units: &str,
+    attributes: Map<String, Value>,
     values: &[T],
 ) -> Result<(), GeometryError> {
     let width: Vec<u64> = shape[1..].to_vec();
@@ -673,13 +860,13 @@ fn write_array<T: Element>(
         with_rows(SUBCHUNK_ROWS),
         dtype,
         fill,
-        units,
+        attributes,
         values,
     )
 }
 
-/// Writes one array of shape `shape` in chunks (shards) of `chunk` and subchunks of `subchunk`
-/// with the codec chain of the module, its values in C order.
+/// Writes one array of shape `shape` with the attributes `attributes` in chunks (shards) of
+/// `chunk` and subchunks of `subchunk` with the codec chain of the module, its values in C order.
 #[allow(clippy::too_many_arguments)]
 fn write_chunked<T: Element>(
     storage: &Mem,
@@ -689,7 +876,7 @@ fn write_chunked<T: Element>(
     subchunk: Vec<u64>,
     dtype: DataType,
     fill: FillValue,
-    units: &str,
+    attributes: Map<String, Value>,
     values: &[T],
 ) -> Result<(), GeometryError> {
     // the subchunks of a shard in C order: by default zarrs places them in the order their
@@ -701,10 +888,7 @@ fn write_chunked<T: Element>(
         .subchunk_shape(subchunk)
         .bytes_to_bytes_codecs(vec![Arc::new(ZstdCodec::new(3, false))])
         .codec_specific_options(order)
-        .attributes(Map::from_iter([(
-            "units".to_string(),
-            Value::String(units.to_string()),
-        )]))
+        .attributes(attributes)
         .build(storage.clone(), path)
         .map_err(|e| store_error(path, e))?;
     // without the attribute `_zarrs`, whose version would tie the bytes to the writer's build
@@ -793,16 +977,15 @@ fn read_points(storage: &Storage, id: &str) -> Result<PointSet, GeometryError> {
     let base = format!("/points/{id}");
     let attrs: PointAttrs = group_attrs(storage, &base)?;
     let points = read_rows(storage, &format!("{base}/position"), None)?;
-    if attrs.labels.len() != points.len() {
-        return Err(invalid(format!(
-            "point set '{id}' has {} points and {} labels",
-            points.len(),
-            attrs.labels.len()
-        )));
-    }
+    let labels = read_names(
+        storage,
+        &format!("{base}/{LABEL}"),
+        LABEL_NAMES,
+        points.len(),
+    )?;
     let mut data = std::collections::BTreeMap::new();
     for key in children(storage, &base, false)? {
-        if key != "position" {
+        if key != "position" && key != LABEL {
             let d = read_column_any(storage, &format!("{base}/{key}"), points.len())?;
             data.insert(key, d);
         }
@@ -810,7 +993,7 @@ fn read_points(storage: &Storage, id: &str) -> Result<PointSet, GeometryError> {
     Ok(PointSet {
         source: attrs.source,
         points,
-        labels: attrs.labels,
+        labels,
         data,
     })
 }
@@ -825,15 +1008,10 @@ fn read_polygons(storage: &Storage, id: &str) -> Result<PolygonSet, GeometryErro
     let areas_n = area_ends.len();
     let area_values: Vec<u32> =
         read_array(storage, &format!("{base}/areas/value"), None, Some(areas_n))?.0;
-    if attrs.area_tags.len() != areas_n {
-        return Err(invalid(format!(
-            "the group '{base}' has {areas_n} areas and {} area tags",
-            attrs.area_tags.len()
-        )));
-    }
+    let area_tags = read_names(storage, &format!("{base}/areas/tag"), TAG_NAMES, areas_n)?;
     let rings: Vec<Vec<[f64; 2]>> = parts(&ring_ends).map(|r| points[r].to_vec()).collect();
     let areas = parts(&area_ends)
-        .zip(attrs.area_tags)
+        .zip(area_tags)
         .zip(area_values)
         .map(|((r, tag), value)| AreaPolygon {
             tag,
@@ -852,14 +1030,9 @@ fn read_polygons(storage: &Storage, id: &str) -> Result<PolygonSet, GeometryErro
         Some(chains_n),
     )?
     .0;
-    if attrs.edge_tags.len() != chains_n {
-        return Err(invalid(format!(
-            "the group '{base}' has {chains_n} edge chains and {} edge tags",
-            attrs.edge_tags.len()
-        )));
-    }
+    let edge_tags = read_names(storage, &format!("{base}/edges/tag"), TAG_NAMES, chains_n)?;
     let edges = parts(&chain_ends)
-        .zip(attrs.edge_tags)
+        .zip(edge_tags)
         .zip(chain_values)
         .map(|((r, tag), value)| EdgeChain {
             tag,
@@ -873,6 +1046,49 @@ fn read_polygons(storage: &Storage, id: &str) -> Result<PolygonSet, GeometryErro
         edges,
         meta: attrs.meta,
     })
+}
+
+/// The name of every element of the array `path` of `len` codes ([`write_names`]): the names in
+/// its attribute `key`, the codes u8 or u32, with the units `1`. A code past the names is an
+/// error.
+fn read_names(
+    storage: &Storage,
+    path: &str,
+    key: &str,
+    len: usize,
+) -> Result<Vec<String>, GeometryError> {
+    let array = Array::open(storage.clone(), path).map_err(|e| store_error(path, e))?;
+    let names: Vec<String> = array
+        .attributes()
+        .get(key)
+        .and_then(|names| serde_json::from_value(names.clone()).ok())
+        .ok_or_else(|| {
+            invalid(format!(
+                "the array '{path}' has no attribute '{key}' of names"
+            ))
+        })?;
+    let (codes, unit): (Vec<u32>, String) = if array.data_type().fixed_size() == Some(1) {
+        let (codes, unit) = read_array::<u8>(storage, path, None, Some(len))?;
+        (codes.into_iter().map(u32::from).collect(), unit)
+    } else {
+        read_array::<u32>(storage, path, None, Some(len))?
+    };
+    if unit != "1" {
+        return Err(invalid(format!(
+            "the array '{path}' has the units '{unit}', not '1'"
+        )));
+    }
+    codes
+        .into_iter()
+        .map(|code| {
+            names.get(code as usize).cloned().ok_or_else(|| {
+                invalid(format!(
+                    "the array '{path}' holds the code {code}, past its {} names",
+                    names.len()
+                ))
+            })
+        })
+        .collect()
 }
 
 /// The ranges of the parts in a concatenation whose ends are `ends`.

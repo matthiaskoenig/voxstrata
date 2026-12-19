@@ -41,6 +41,7 @@ pub fn overlapping_wells() -> PerfusionProblem {
         at: mm(at),
         pressure_pa: None,
         flow_um3_per_s: None,
+        flow_scaled_um3_per_s: None,
         pressure_flow_um3_per_s: None,
     };
     let raw = VesselTrees {
@@ -133,6 +134,7 @@ pub fn crowded_wells() -> PerfusionProblem {
                 at: mm(around(i)),
                 pressure_pa: None,
                 flow_um3_per_s: None,
+                flow_scaled_um3_per_s: None,
                 pressure_flow_um3_per_s: None,
             });
             segments.push(segment(fork, around(i), 15.0));
@@ -202,6 +204,7 @@ pub fn venous_ball_feeding_tissue() -> PerfusionProblem {
         at: mm(at),
         pressure_pa: None,
         flow_um3_per_s: None,
+        flow_scaled_um3_per_s: None,
         pressure_flow_um3_per_s: None,
     };
     let raw = VesselTrees {

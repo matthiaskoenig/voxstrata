@@ -5,8 +5,8 @@ mod common;
 use axum::http::StatusCode;
 use clap::Parser;
 use common::{
-    entry, fem_started, fem_store, get, header, router, set_voxel_attribute, temp_dir,
-    voxel_started, voxel_store, write,
+    GEOMETRY_CHUNK, GEOMETRY_KEY, entry, fem_started, fem_store, geometry_store, get, header,
+    router, set_voxel_attribute, temp_dir, voxel_started, voxel_store, write,
 };
 use contracts::serve::{ServeMessage, StoreState};
 use serve::ServeArgs;
@@ -432,8 +432,7 @@ async fn info_names_the_formats() {
     let ServeMessage::Info(info) = common::message(&body) else {
         panic!("not an info");
     };
-    assert!(info.formats.iter().any(|f| f == "result/4"));
-    assert!(info.formats.iter().any(|f| f == "result/5"));
+    assert_eq!(info.formats, ["result/4", "result/5", "geometry/1"]);
     assert!(info.runs);
     assert_eq!(info.max_runs, 1);
 }
@@ -623,4 +622,163 @@ fn a_derived_written_is_that_of_the_coarsest_level() {
         level.to_string().as_bytes(),
     );
     assert_eq!(entry(dir.path(), "v").written, 2);
+}
+
+#[tokio::test]
+async fn a_file_of_a_geometry_store_is_immutable_under_its_generation() {
+    let dir = temp_dir();
+    let store = geometry_store(dir.path(), "cube/geometry.zarr");
+    let router = router(dir.path());
+    let href = entry(dir.path(), "cube/geometry.zarr").href;
+    let root = std::fs::read(store.join("zarr.json")).expect("the root");
+    for (key, bytes) in [
+        ("zarr.json", root.as_slice()),
+        (GEOMETRY_KEY, GEOMETRY_CHUNK),
+    ] {
+        let uri = format!("/{href}/{key}");
+        let (status, headers, body) = get(&router, &uri, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert_eq!(header(&headers, "cache-control"), IMMUTABLE, "{uri}");
+        assert_eq!(body, bytes, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn a_file_of_a_geometry_store_under_stores_is_no_cache() {
+    let dir = temp_dir();
+    geometry_store(dir.path(), "cube/geometry.zarr");
+    let router = router(dir.path());
+    for uri in [
+        "/stores/cube/geometry.zarr/zarr.json".to_owned(),
+        format!("/stores/cube/geometry.zarr/{GEOMETRY_KEY}"),
+    ] {
+        let (status, headers, _) = get(&router, &uri, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert_eq!(header(&headers, "cache-control"), "no-cache", "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn a_geometry_store_made_again_answers_gone_under_its_old_generation() {
+    let dir = temp_dir();
+    let path = "cube/geometry.zarr";
+    geometry_store(dir.path(), path);
+    let router = router(dir.path());
+    let old = entry(dir.path(), path);
+    // Imported again later: the same bytes, and most often the inode of the directory removed
+    // (the clock of the file times ticks every few ms).
+    std::fs::remove_dir_all(dir.path().join(path)).expect("the store");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    geometry_store(dir.path(), path);
+    let new = entry(dir.path(), path);
+    assert_ne!(new.generation, old.generation);
+    let uri = format!("/{}/zarr.json", old.href);
+    let (status, _, body) = get(&router, &uri, &[]).await;
+    assert_eq!(status, StatusCode::GONE, "{uri}");
+    let ServeMessage::Error { message } = common::message(&body) else {
+        panic!("{uri}: not an error");
+    };
+    assert!(message.contains(&format!("'{path}'")), "{message}");
+    assert!(message.contains(&new.generation), "{message}");
+    let (status, _, _) = get(&router, &format!("/{}/zarr.json", new.href), &[]).await;
+    assert_eq!(status, StatusCode::OK, "{}", new.href);
+}
+
+#[tokio::test]
+async fn a_geometry_store_with_a_name_to_encode_is_served() {
+    let dir = temp_dir();
+    geometry_store(dir.path(), "a b.geometry.zarr");
+    let router = router(dir.path());
+    let listed = entry(dir.path(), "a b.geometry.zarr");
+    assert_eq!(
+        listed.href,
+        format!("g/{}/stores/a%20b.geometry.zarr", listed.generation)
+    );
+    let (status, headers, _) = get(&router, &format!("/{}/zarr.json", listed.href), &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(header(&headers, "cache-control"), IMMUTABLE);
+}
+
+#[tokio::test]
+async fn a_store_never_listed_is_never_served() {
+    let dir = temp_dir();
+    geometry_store(dir.path(), "real/m.geometry.zarr");
+    std::os::unix::fs::symlink(dir.path().join("real"), dir.path().join("link")).expect("the link");
+    // named as a geometry store: of another format, without a root
+    let other = geometry_store(dir.path(), "x/geometry.zarr");
+    let root = std::fs::read_to_string(other.join("zarr.json")).expect("the root");
+    write(
+        &other.join("zarr.json"),
+        root.replace("geometry/1", "geometry/9").as_bytes(),
+    );
+    write(
+        &dir.path().join(format!("y/geometry.zarr/{GEOMETRY_KEY}")),
+        GEOMETRY_CHUNK,
+    );
+    let router = router(dir.path());
+    let listed: Vec<_> = (serve::list_stores(dir.path()).into_iter())
+        .map(|s| s.path)
+        .collect();
+    assert_eq!(listed, ["real/m.geometry.zarr"]);
+    let (status, _, _) = get(
+        &router,
+        &format!("/stores/real/m.geometry.zarr/{GEOMETRY_KEY}"),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for store in ["link/m.geometry.zarr", "x/geometry.zarr", "y/geometry.zarr"] {
+        for uri in [
+            format!("/stores/{store}/{GEOMETRY_KEY}"),
+            format!("/stores/{store}/zarr.json"),
+        ] {
+            let (status, _, _) = get(&router, &uri, &[]).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+        }
+    }
+}
+
+/// Requests one after another on a kept-alive connection, as a browser sends them, are each
+/// answered at once: a file's answer is written as its head and then its bytes, and where the
+/// socket keeps Nagle's algorithm (no `TCP_NODELAY`) the bytes wait for the client's delayed
+/// acknowledgement of the head, 40 ms on Linux, a stall in every request.
+#[tokio::test]
+async fn kept_alive_connections_answer_without_a_stall() {
+    let dir = temp_dir();
+    geometry_store(dir.path(), "cube/geometry.zarr");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a socket");
+    let address = listener.local_addr().expect("its address");
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let mut config = common::config(dir.path());
+    config.max_runs = 0;
+    let server = tokio::spawn(serve::serve_on(listener, config, async {
+        stopped.await.ok();
+    }));
+    // one connection, kept alive between the requests
+    let client = reqwest::Client::builder()
+        .pool_max_idle_per_host(1)
+        .build()
+        .expect("a client");
+    let url = format!("http://{address}/stores/cube/geometry.zarr/{GEOMETRY_KEY}");
+    let mut times = Vec::new();
+    for _ in 0..31 {
+        let start = std::time::Instant::now();
+        let response = (client.get(&url).header("range", "bytes=1-3").send())
+            .await
+            .expect("an answer");
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        let bytes = response.bytes().await.expect("the bytes");
+        assert_eq!(&bytes[..], &GEOMETRY_CHUNK[1..4]);
+        times.push(start.elapsed());
+    }
+    times.sort();
+    let median = times[times.len() / 2];
+    assert!(
+        median < std::time::Duration::from_millis(20),
+        "a request takes {median:?} (median), the stall of a delayed acknowledgement"
+    );
+    stop.send(()).expect("the server");
+    server.await.expect("the task").expect("the server");
 }

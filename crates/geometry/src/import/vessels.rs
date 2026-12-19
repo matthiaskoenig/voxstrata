@@ -6,7 +6,9 @@
 //! every other column of numbers as data on the nodes (`nodes_*`) or on the edges, converted to
 //! its reference unit and named by its base name (`nodes_pressures_mmHg` is the node data
 //! `pressures` in Pa, `flows_scaled_L_per_min` the edge data `flows_scaled` in um^3/s). The
-//! terminals of `T.arrow` become the point set `<source>.terminals`, and the build record's
+//! terminals of `T.arrow` become the point set `<source>.terminals` with the data `pressure`,
+//! `flow` (from `flow_value_*`), `flow_scaled` (from `flows_scaled_L_per_min_*`) and
+//! `pressure_flow`, each where the set states it ([`RawTerminal`]), and the build record's
 //! `liver_parameters`, per-tree `scaling` and hull corners the parameters `<source>`, in their
 //! reference units under their keys without the unit suffixes ([`BuildInfo::params`]).
 //!
@@ -15,6 +17,7 @@
 //! the engines build from the store are the ones they build from the files, bit for bit.
 //!
 //! [`BuildInfo::params`]: crate::import::vessel_set::BuildInfo::params
+//! [`RawTerminal`]: crate::import::vessel_files::RawTerminal
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -25,7 +28,8 @@ use contracts::model::{Source, SourceKind};
 
 use crate::arrow::{is_numeric, numbers, read_batches, require};
 use crate::import::vessel_files::{
-    Columns, RawSegment, TreeId, TreeRead, mismatch, radius_um, read_terminals, read_tree,
+    Columns, RawSegment, RawTerminal, TreeId, TreeRead, mismatch, radius_um, read_terminals,
+    read_tree,
 };
 use crate::import::vessel_set::VesselSet;
 use crate::units::{Unit, unit_from_column};
@@ -155,24 +159,22 @@ pub fn import(source: &Source, set: &VesselSet, into: &mut Geometry) -> Result<(
     let path = set.arrow_dir.join("T.arrow");
     let batches = read_batches(&path)?;
     let raw = read_terminals(&path, &batches, &pressures, &leaf_flows)?;
-    let terminal_data = |name: &str, unit: &str, value: fn(&_) -> Option<f64>| {
-        (
-            name.to_string(),
-            Data {
-                unit: unit.to_string(),
-                values: raw.iter().map(|t| value(t).unwrap_or(f64::NAN)).collect(),
-            },
-        )
+    let terminal_data = |name: &str, unit: &str, value: fn(&RawTerminal) -> Option<f64>| {
+        terminal_datum(&raw, name, unit, value)
     };
     let terminals = PointSet {
         source: id.clone(),
         points: raw.iter().map(|t| frame.place(t.at)).collect(),
         labels: raw.iter().map(|t| t.tree.letter().to_string()).collect(),
-        data: BTreeMap::from([
+        data: [
             terminal_data("pressure", "Pa", |t| t.pressure_pa),
             terminal_data("flow", "um^3/s", |t| t.flow_um3_per_s),
+            terminal_data("flow_scaled", "um^3/s", |t| t.flow_scaled_um3_per_s),
             terminal_data("pressure_flow", "um^3/s", |t| t.pressure_flow_um3_per_s),
-        ]),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
     };
 
     let params = set.build_info.as_ref().map(|(_, info)| Params {
@@ -370,4 +372,61 @@ fn data(
         }
     }
     Ok((node_data, edge_data))
+}
+
+/// The datum `name` in `unit` of the terminals `raw`: `value` of each, NaN where a terminal has
+/// none (a biliary terminal's flow). `None` where no terminal has a finite value: a datum the set
+/// states for no terminal, or as NaN throughout, is not written.
+fn terminal_datum(
+    raw: &[RawTerminal],
+    name: &str,
+    unit: &str,
+    value: fn(&RawTerminal) -> Option<f64>,
+) -> Option<(String, Data)> {
+    raw.iter()
+        .any(|t| value(t).is_some_and(f64::is_finite))
+        .then(|| {
+            (
+                name.to_string(),
+                Data {
+                    unit: unit.to_string(),
+                    values: raw.iter().map(|t| value(t).unwrap_or(f64::NAN)).collect(),
+                },
+            )
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A terminal of the tree `tree` with the design flow `flow`.
+    fn terminal(tree: TreeId, flow: Option<f64>) -> RawTerminal {
+        RawTerminal {
+            tree,
+            row: 0,
+            at: [0.0; 3],
+            pressure_pa: None,
+            flow_um3_per_s: flow,
+            flow_scaled_um3_per_s: None,
+            pressure_flow_um3_per_s: None,
+        }
+    }
+
+    #[test]
+    fn a_terminal_datum_of_no_finite_value_is_not_written() {
+        let flow = |t: &RawTerminal| t.flow_um3_per_s;
+        let absent = [terminal(TreeId::A, None), terminal(TreeId::B, None)];
+        assert_eq!(terminal_datum(&absent, "flow", "um^3/s", flow), None);
+        let nan = [
+            terminal(TreeId::A, Some(f64::NAN)),
+            terminal(TreeId::B, None),
+        ];
+        assert_eq!(terminal_datum(&nan, "flow", "um^3/s", flow), None);
+        let some = [terminal(TreeId::A, Some(2.0)), terminal(TreeId::B, None)];
+        let (name, datum) = terminal_datum(&some, "flow", "um^3/s", flow).expect("the datum");
+        assert_eq!((name.as_str(), datum.unit.as_str()), ("flow", "um^3/s"));
+        assert_eq!(datum.values[0], 2.0);
+        assert!(datum.values[1].is_nan());
+    }
 }

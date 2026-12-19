@@ -144,13 +144,20 @@ pub struct RawTerminal {
     /// states one. A terminal whose position is no node of its tree has none, and so has one whose
     /// tree carries no pressure column or leaves that node's entry as NaN.
     pub pressure_pa: Option<f64>,
-    /// The flow in um^3/s through the terminal, as `T.arrow` states it. The biliary terminal of a
-    /// unit has none.
+    /// The generator's design flow in um^3/s through the terminal, as `T.arrow` states it in
+    /// `flow_value_L_per_min_<k>` (`flow_value_<k>` in the older sets), where it does. The
+    /// biliary terminal of a unit has none.
     ///
-    /// These are the generator's design flows (in the sets of 2026 an equal flow per terminal of
-    /// a tree), not the flows its stored node pressures drive: those are
-    /// [`RawTerminal::pressure_flow_um3_per_s`].
+    /// These are the generator's design flows (an equal flow per terminal of a tree), not the
+    /// flows its stored node pressures drive: those are [`RawTerminal::pressure_flow_um3_per_s`].
     pub flow_um3_per_s: Option<f64>,
+    /// The generator's design flow in um^3/s through the terminal scaled to the hull, as `T.arrow`
+    /// states it in `flows_scaled_L_per_min_<k>`, where it does: the design flow times the
+    /// `flow_factor` of its tree in the build record, the terminal's counterpart of the edges'
+    /// `flows_scaled_L_per_min` as [`RawTerminal::flow_um3_per_s`] is of their `flows_L_per_min`.
+    /// The newer sets of 2026 (`testdata/vessels/Cube_quad_10` among them) state this one and no
+    /// `flow_value_*`. The biliary terminal of a unit has none.
+    pub flow_scaled_um3_per_s: Option<f64>,
     /// The flow in um^3/s through the segment ending at the terminal in the generator's own
     /// pressure solution, the tree file's `pressure_flows_L_per_min`: the flow its node
     /// pressures (`nodes_pressures_mmHg`, [`RawTerminal::pressure_pa`]) drive through its
@@ -437,7 +444,8 @@ pub fn read_terminals(
     }
 
     let rows = columns[0].0.len();
-    let flows = read_flows(path, batches, rows)?;
+    let flows = read_flows(path, batches, rows, &FLOW)?;
+    let flows_scaled = read_flows(path, batches, rows, &FLOW_SCALED)?;
     let mut terminals = Vec::with_capacity(rows * columns.len());
     for row in 0..rows {
         for (k, (at, trees)) in columns.iter().enumerate() {
@@ -465,6 +473,7 @@ pub fn read_terminals(
                     .and_then(|of_tree| of_tree.get(&node_key(at[row])))
                     .copied(),
                 flow_um3_per_s: flows[row].get(&tree).copied(),
+                flow_scaled_um3_per_s: flows_scaled[row].get(&tree).copied(),
                 pressure_flow_um3_per_s: (leaf_flows.get(&tree))
                     .and_then(|of_tree| of_tree.get(&node_key(at[row])))
                     .copied(),
@@ -474,28 +483,37 @@ pub fn read_terminals(
     Ok(terminals)
 }
 
-/// The three flows of each row of `T.arrow`, in um^3/s, by the tree each belongs to.
+/// The names of the columns of `T.arrow` with the generator's design flows, `<name>_<k>` for the
+/// flows `k` 1 to 3, the first present of each read: the sets regenerated in 2026 name the unit in
+/// the column, the older ones do not.
+const FLOW: [&str; 2] = ["flow_value_L_per_min", "flow_value"];
+
+/// The name of the columns of `T.arrow` with the design flows scaled to the hull,
+/// `flows_scaled_L_per_min_<k>`, which the newer sets of 2026 state in place of the columns of
+/// [`FLOW`].
+const FLOW_SCALED: [&str; 1] = ["flows_scaled_L_per_min"];
+
+/// The three flows of each row of `T.arrow` in the columns `names` (one of [`FLOW`] and
+/// [`FLOW_SCALED`]), in um^3/s, by the tree each belongs to.
 ///
 /// Which flow belongs to which tree is read from the row rather than assumed from the column
 /// number: the one whose `flow_id` is `Outflow` drains the unit, and the others are named after
-/// their species. A set that states no flows at all leaves every row empty.
+/// their species. A set that states none of these columns leaves every row empty.
 fn read_flows(
     path: &Path,
     batches: &[RecordBatch],
     rows: usize,
+    names: &[&str],
 ) -> Result<Vec<HashMap<TreeId, f64>>, ArrowReadError> {
     let mut flows = vec![HashMap::new(); rows];
     for k in 1..=3 {
-        // The sets regenerated in 2026 name the units in the column; the older ones do not.
-        let long = format!("flow_value_L_per_min_{k}");
-        let short = format!("flow_value_{k}");
-        let (values, name) = match column(batches, &long) {
-            Some(arrays) => (floats(&arrays, &long, path)?, long),
-            None => match column(batches, &short) {
-                Some(arrays) => (floats(&arrays, &short, path)?, short),
-                None => continue,
-            },
+        let found = (names.iter())
+            .map(|name| format!("{name}_{k}"))
+            .find_map(|name| column(batches, &name).map(|arrays| (arrays, name)));
+        let Some((arrays, name)) = found else {
+            continue;
         };
+        let values = floats(&arrays, &name, path)?;
         let species_name = format!("species_id_{k}");
         let flow_name = format!("flow_id_{k}");
         let species = strings(&require(batches, &species_name, path)?, &species_name, path)?;
@@ -530,5 +548,67 @@ pub fn mismatch(path: &Path, name: &str, got: usize, want: usize) -> ArrowReadEr
     ArrowReadError::Arrow {
         path: path.to_path_buf(),
         message: format!("{name} has {got} values where {want} are needed"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use ::arrow::array::{ArrayRef, Float64Array, StringArray};
+    use ::arrow::datatypes::{Field, Schema};
+
+    use super::*;
+
+    /// A `T.arrow` of two units with the flows of the older sets, `flow_value_<k>`: the draining
+    /// tree under `Outflow`, the inflows named after their species.
+    fn older_flows() -> Vec<RecordBatch> {
+        let mut fields = Vec::new();
+        let mut arrays: Vec<ArrayRef> = Vec::new();
+        for (k, species, id, value) in [
+            (1, "T_1", "Outflow", 0.48),
+            (2, "A_3_2", "Q_3_2", 0.096),
+            (3, "P_3_2", "Q_3_2", 0.384),
+        ] {
+            for (name, array) in [
+                (
+                    format!("species_id_{k}"),
+                    Arc::new(StringArray::from(vec![species; 2])) as ArrayRef,
+                ),
+                (
+                    format!("flow_id_{k}"),
+                    Arc::new(StringArray::from(vec![id; 2])),
+                ),
+                (
+                    format!("flow_value_{k}"),
+                    Arc::new(Float64Array::from(vec![value; 2])),
+                ),
+            ] {
+                fields.push(Field::new(name, array.data_type().clone(), true));
+                arrays.push(array);
+            }
+        }
+        vec![RecordBatch::try_new(Arc::new(Schema::new(fields)), arrays).unwrap()]
+    }
+
+    #[test]
+    fn the_older_flow_values_are_read_under_their_short_name() {
+        let flows = read_flows(Path::new("T.arrow"), &older_flows(), 2, &FLOW).unwrap();
+        for row in flows {
+            assert_eq!(
+                row,
+                HashMap::from([
+                    (TreeId::V, 0.48 * UM3_PER_S_PER_L_PER_MIN),
+                    (TreeId::A, 0.096 * UM3_PER_S_PER_L_PER_MIN),
+                    (TreeId::P, 0.384 * UM3_PER_S_PER_L_PER_MIN),
+                ])
+            );
+        }
+    }
+
+    #[test]
+    fn flows_a_set_does_not_state_leave_every_row_empty() {
+        let flows = read_flows(Path::new("T.arrow"), &older_flows(), 2, &FLOW_SCALED).unwrap();
+        assert!(flows.iter().all(HashMap::is_empty));
     }
 }

@@ -18,7 +18,7 @@ npm install --save-dev --save-exact @voxstrata/contract
 |---|---|
 | `@voxstrata/contract` | the types (below) and the format constants |
 | `@voxstrata/contract/schemas/<name>.schema.json` | the JSON schemas the types are generated from |
-| `@voxstrata/contract/golden/<case>/...` | the golden stores, each a run directory (`result.zarr` with its run record, and `summary.json`), but `geometry-cube-quad` and `geometry-slide-field`, each a `geometry/1` store itself (its root attribute `voxstrata`, `graphs/<id>`, `points/<id>`, `polygons/<id>`, `rasters/<id>`) |
+| `@voxstrata/contract/golden/<case>/...` | the golden stores, each a run directory (`result.zarr` with its run record, and `summary.json`), but `geometry-cube-quad` and `geometry-slide-field`, each a `geometry/1` store itself (its root attribute `voxstrata` and the listing of every node, its consolidated metadata, `graphs/<id>`, `points/<id>`, `polygons/<id>`, `rasters/<id>`) |
 | `@voxstrata/contract/manifest.json` | the voxstrata version and commit that wrote the golden stores, the sbmlsim-core version, the formats they hold, and per case its study (its model for the `geometry/1` cases), its formats and the sha256 of every file |
 
 The constants are the format strings, each typed as its literal:

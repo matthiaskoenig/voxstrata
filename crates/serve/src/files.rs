@@ -1,7 +1,7 @@
-//! The files of the stores (`GET /stores/<path>/result.zarr/<key>`, and under the store's
-//! generation `GET /g/<generation>/stores/<path>/result.zarr/<key>`): with `Range`, `ETag`,
-//! `Last-Modified` and `Cache-Control`, and nothing outside the served directory
-//! ([`resolve_inside`]).
+//! The files of the stores (`GET /stores/<store>/<key>`, and under the store's generation
+//! `GET /g/<generation>/stores/<store>/<key>`, `<store>` the store directory: `<path>/result.zarr`
+//! or a geometry store's): with `Range`, `ETag`, `Last-Modified` and `Cache-Control`, and nothing
+//! outside the served directory ([`resolve_inside`]).
 
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
@@ -18,8 +18,8 @@ use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 
-use crate::stores::Root;
-use crate::{App, RESULT_STORE, STATE_DIR, is_final};
+use crate::stores::{Root, entry_path};
+use crate::{App, RESULT_STORE, STATE_DIR, is_final, is_store_name};
 
 /// The `Cache-Control` of a final file.
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
@@ -72,10 +72,11 @@ fn is_plain(part: &str) -> bool {
     !part.is_empty() && part != "." && part != ".." && !part.contains(['\0', '\\'])
 }
 
-/// Splits the path of a file of a store, as the URL gives it after `/stores/`, into the store's
-/// path and the key under its `result.zarr`, each component percent-decoded: `None` where a
-/// component does not decode to a plain name ([`resolve_inside`]), there is no `result.zarr`
-/// after a store path or no key after it, or the store lies in the server's own directory.
+/// Splits the path of a file of a store, as the URL gives it after `/stores/`, into the store
+/// directory, up to the first component of a store's name ([`is_store_name`]), and the key under
+/// it, each component percent-decoded: `None` where a component does not decode to a plain name
+/// ([`resolve_inside`]), there is no component of a store's name or no key after it, a
+/// `result.zarr` comes first, or the store lies in the server's own directory.
 fn store_and_key(raw: &str) -> Option<(String, String)> {
     let parts: Vec<String> = (raw.split('/'))
         .map(percent_decode)
@@ -83,11 +84,11 @@ fn store_and_key(raw: &str) -> Option<(String, String)> {
     if !parts.iter().all(|p| is_plain(p) && !p.contains('/')) {
         return None;
     }
-    let at = parts.iter().position(|p| p == RESULT_STORE)?;
-    if at == 0 || at + 1 == parts.len() || parts[0] == STATE_DIR {
+    let at = parts.iter().position(|p| is_store_name(p))?;
+    if (at == 0 && parts[0] == RESULT_STORE) || at + 1 == parts.len() || parts[0] == STATE_DIR {
         return None;
     }
-    Some((parts[..at].join("/"), parts[at + 1..].join("/")))
+    Some((parts[..=at].join("/"), parts[at + 1..].join("/")))
 }
 
 /// The text of the percent-encoded `part`; `None` for an encoding that is not one or bytes that
@@ -109,9 +110,9 @@ fn percent_decode(part: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// `GET /stores/<path>/result.zarr/<key>`: the file, or 404 for anything that is not a regular
-/// file of a store under the served directory. Every file is served `no-cache`: these URLs stay
-/// when a run makes the store again.
+/// `GET /stores/<store>/<key>`: the file, or 404 for anything that is not a regular file of a
+/// store the listing lists under the served directory. Every file is served `no-cache`: these
+/// URLs stay when a run makes the store again.
 pub(crate) async fn store_file(
     State(app): State<Arc<App>>,
     uri: Uri,
@@ -123,7 +124,7 @@ pub(crate) async fn store_file(
     }
 }
 
-/// `GET /g/<generation>/stores/<path>/result.zarr/<key>`: the file as `/stores/...` serves it,
+/// `GET /g/<generation>/stores/<store>/<key>`: the file as `/stores/...` serves it,
 /// but a final one ([`is_final`]) `immutable`, since the URL names the store's generation
 /// ([`crate::stores::Root::generation`]); 410 Gone with an [`ServeMessage::Error`] naming the
 /// store and its generation where `<generation>` is not the store's current one, and 404 where
@@ -157,8 +158,9 @@ enum Found {
     Gone(String),
 }
 
-/// The file of the store path `raw` (as the URL gives it after `stores/`), under the store's
-/// generation `generation` where it is given (`/g/...`), else under `/stores/`. Under a
+/// The file of the path `raw` (as the URL gives it after `stores/`), under the store's
+/// generation `generation` where it is given (`/g/...`), else under `/stores/`; `None` (404) for
+/// a store the listing does not list ([`Root::listed`]): never listed, never served. Under a
 /// generation the store's metadata is read once before the file is opened (its generation and,
 /// where the key could be final, its output times written), and for a final file its generation
 /// once more after: a store made again between the two reads is answered as gone, so a file of
@@ -169,22 +171,22 @@ async fn file(app: &App, raw: &str, generation: Option<String>, headers: &Header
         return not_found();
     };
     let dir = app.config.dir.clone();
-    let shown = store.clone();
+    let shown = entry_path(&store).to_owned();
     let json = key_is_json(&key);
     let found = tokio::task::spawn_blocking(move || -> std::io::Result<Option<Found>> {
-        let Some(path) = resolve_inside(&dir, &format!("{store}/{RESULT_STORE}/{key}")) else {
+        let Some(path) = resolve_inside(&dir, &format!("{store}/{key}")) else {
+            return Ok(None);
+        };
+        let Some(root) = Root::listed(&dir, &store) else {
             return Ok(None);
         };
         let Some(generation) = generation else {
             return Ok(Some(Found::File(std::fs::File::open(&path)?, path, false)));
         };
-        let Some(root) = Root::read(&dir, &store) else {
-            return Ok(None);
-        };
         if root.generation != generation {
             return Ok(Some(Found::Gone(root.generation)));
         }
-        let fin = is_final_candidate(&key)
+        let fin = is_final_candidate(root.format, &key)
             && (root.written(&dir, &store)).is_some_and(|(written, recorded)| {
                 let written = u32::try_from(written).unwrap_or(u32::MAX);
                 is_final(root.format, &key, written, recorded)
@@ -239,12 +241,10 @@ fn gone(store: &str, current: &str) -> Response {
     (StatusCode::GONE, headers, Json(message)).into_response()
 }
 
-/// Whether `key` could be final in some format ([`is_final`] with every output time written in
-/// the root), so that the store's output times written are read only for those.
-fn is_final_candidate(key: &str) -> bool {
-    crate::FORMATS
-        .iter()
-        .any(|f| is_final(f, key, u32::MAX, true))
+/// Whether `key` could be final in a store of `format` ([`is_final`] with every output time
+/// written in the root), so that the store's output times written are read only for those.
+fn is_final_candidate(format: &str, key: &str) -> bool {
+    is_final(format, key, u32::MAX, true)
 }
 
 /// Whether the file `key` of a store is a Zarr metadata document.
@@ -466,15 +466,23 @@ mod tests {
     }
 
     #[test]
-    fn store_paths_split_at_result_zarr() {
+    fn store_paths_split_at_the_store_directory() {
         let split = |raw| store_and_key(raw);
         assert_eq!(
             split("b/c/result.zarr/fields/c/0/c/0/0/0/0"),
-            Some(("b/c".into(), "fields/c/0/c/0/0/0/0".into()))
+            Some(("b/c/result.zarr".into(), "fields/c/0/c/0/0/0/0".into()))
         );
         assert_eq!(
             split("a%20b/result.zarr/zarr.json"),
-            Some(("a b".into(), "zarr.json".into()))
+            Some(("a b/result.zarr".into(), "zarr.json".into()))
+        );
+        assert_eq!(
+            split("cube/geometry.zarr/zarr.json"),
+            Some(("cube/geometry.zarr".into(), "zarr.json".into()))
+        );
+        assert_eq!(
+            split("m.geometry.zarr/c/0"),
+            Some(("m.geometry.zarr".into(), "c/0".into()))
         );
         for raw in [
             "result.zarr/zarr.json",
@@ -486,8 +494,72 @@ mod tests {
             "a%2fb/result.zarr/zarr.json",
             "a/result.zarr/%zz",
             ".voxstrata-serve/runs/x/result.zarr/zarr.json",
+            "cube/geometry.zarr",
+            ".geometry.zarr/zarr.json",
+            ".voxstrata-serve/x.geometry.zarr/zarr.json",
+            "../m.geometry.zarr/zarr.json",
         ] {
             assert_eq!(split(raw), None, "{raw}");
         }
+    }
+
+    /// The status and `Cache-Control` of `GET uri` of a server of `dir`, without a token.
+    async fn get(dir: &Path, uri: &str) -> (StatusCode, String) {
+        use tower::ServiceExt;
+        let config = crate::ServeConfig {
+            dir: dir.to_path_buf(),
+            bind: "127.0.0.1:8787".parse().expect("an address"),
+            token: None,
+            announce_token: false,
+            max_runs: 0,
+            cors: Vec::new(),
+            runner: PathBuf::from("voxstrata"),
+            watch: crate::Watch::default(),
+        };
+        let router = crate::router(Arc::new(config), Arc::new(crate::ServeState::default()));
+        let request = axum::http::Request::builder().uri(uri).body(Body::empty());
+        let response = (router.oneshot(request.expect("a request")).await).expect("an answer");
+        let cache = (response.headers().get(header::CACHE_CONTROL))
+            .map(|v| v.to_str().expect("text").to_owned())
+            .unwrap_or_default();
+        (response.status(), cache)
+    }
+
+    #[tokio::test]
+    async fn chunks_under_a_generation_read_the_root_once() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let store = dir.path().join("cube/geometry.zarr");
+        let root = serde_json::json!({
+            "zarr_format": 3,
+            "node_type": "group",
+            "attributes": {"voxstrata": {"format": "geometry/1"}},
+        });
+        std::fs::create_dir_all(store.join("c")).expect("the store");
+        std::fs::write(store.join("zarr.json"), root.to_string()).expect("the root");
+        for i in 0..20 {
+            std::fs::write(store.join(format!("c/{i}")), b"chunk").expect("a chunk");
+        }
+        let entry = crate::list_stores(dir.path()).remove(0);
+        for i in 0..20 {
+            let uri = format!("/{}/c/{i}", entry.href);
+            assert_eq!(
+                get(dir.path(), &uri).await,
+                (StatusCode::OK, IMMUTABLE.into())
+            );
+        }
+        assert_eq!(crate::stores::tests::root_reads(&store), 1);
+        // The root written again: its old generation is gone, the new one read once.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(store.join("zarr.json"), root.to_string()).expect("the root again");
+        let (status, _) = get(dir.path(), &format!("/{}/c/0", entry.href)).await;
+        assert_eq!(status, StatusCode::GONE);
+        let new = crate::list_stores(dir.path()).remove(0);
+        assert_ne!(new.generation, entry.generation);
+        let uri = format!("/{}/c/0", new.href);
+        assert_eq!(
+            get(dir.path(), &uri).await,
+            (StatusCode::OK, IMMUTABLE.into())
+        );
+        assert_eq!(crate::stores::tests::root_reads(&store), 2);
     }
 }

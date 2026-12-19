@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::live::{CONNECT, Live, SECOND, rewrite_written};
-use common::{config, temp_dir, voxel_started, voxel_store, write};
+use common::{config, geometry_store, temp_dir, voxel_started, voxel_store, write};
 use contracts::serve::StoreState;
 
 /// The inotify watches of this process, as the kernel counts them (`inotify wd:` lines of the
@@ -51,6 +51,7 @@ async fn watched(live: &Live, dir: &Path) -> Vec<String> {
 /// watched, not the directories of the chunks, which a run makes by the thousand; a result/5
 /// store without `written` in its root has its level directories watched too. A store made
 /// again at its path is watched again, also where its directory has the inode of the old one.
+/// A geometry store, never changed in place, takes no watch.
 #[tokio::test]
 async fn the_watches_are_the_directories_that_tell_of_stores() {
     let dir = temp_dir();
@@ -119,4 +120,15 @@ async fn the_watches_are_the_directories_that_tell_of_stores() {
     levels.sort();
     assert_eq!(watched(&live, dir.path()).await, levels);
     drop(derived);
+
+    // A geometry store renamed into place: its parent is watched, nothing in it.
+    std::fs::create_dir(dir.path().join("cube")).unwrap();
+    let partial = geometry_store(dir.path(), ".cube.partial");
+    std::fs::rename(&partial, dir.path().join("cube/m.geometry.zarr")).unwrap();
+    live.store("cube/m.geometry.zarr", SECOND, |_| true)
+        .await
+        .expect("the geometry store");
+    levels.push("cube".to_owned());
+    levels.sort();
+    assert_eq!(watched(&live, dir.path()).await, levels);
 }

@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::live::{CONNECT, Live, SECOND, rewrite_written};
-use common::{config, fem_store, temp_dir, voxel_store, write};
+use common::{config, fem_store, geometry_store, temp_dir, voxel_store, write};
 use contracts::serve::{ServeMessage, StoreState};
 use serde_json::Value;
 use serve::{ServeConfig, Watch};
@@ -211,4 +211,57 @@ async fn a_directory_made_again_at_its_path_is_followed() {
     live.store("x/y/s", SECOND, |_| true)
         .await
         .expect("the new store within a second");
+}
+
+/// A geometry store written into a hidden directory and renamed into place, as `voxstrata import`
+/// writes one: announced once, within `within`.
+async fn announces_a_geometry_store(config: impl FnOnce(&Path) -> ServeConfig, within: Duration) {
+    let dir = temp_dir();
+    std::fs::create_dir(dir.path().join("cube")).unwrap();
+    let mut live = Live::connect(config(dir.path())).await;
+    assert!(live.next(Duration::from_millis(300)).await.is_none());
+    let partial = geometry_store(dir.path(), ".cube.partial");
+    std::fs::rename(&partial, dir.path().join("cube/geometry.zarr")).unwrap();
+    let e = live
+        .store("cube/geometry.zarr", within, |_| true)
+        .await
+        .expect("the geometry store in time");
+    assert_eq!(
+        (e.format.as_str(), e.written, e.times, e.state),
+        ("geometry/1", 0, 0, StoreState::Done)
+    );
+    assert_eq!(e, common::entry(dir.path(), "cube/geometry.zarr"));
+    assert!(
+        live.next(Duration::from_millis(600)).await.is_none(),
+        "one event of the store"
+    );
+}
+
+#[tokio::test]
+async fn a_geometry_store_renamed_into_place_is_announced() {
+    announces_a_geometry_store(config, SECOND).await;
+}
+
+#[tokio::test]
+async fn a_geometry_store_renamed_into_place_is_announced_by_polling() {
+    announces_a_geometry_store(polling, Duration::from_millis(2500)).await;
+}
+
+#[tokio::test]
+async fn a_removed_geometry_store_is_announced_as_failed() {
+    let dir = temp_dir();
+    let store = geometry_store(dir.path(), "cube/geometry.zarr");
+    let mut live = Live::connect(config(dir.path())).await;
+    let first = live
+        .store("cube/geometry.zarr", CONNECT, |_| true)
+        .await
+        .expect("a store");
+    std::fs::remove_dir_all(store).unwrap();
+    let e = live
+        .store("cube/geometry.zarr", SECOND, |e| {
+            e.state == StoreState::Failed
+        })
+        .await
+        .expect("a failed event within a second");
+    assert_eq!(e.generation, first.generation, "the store as last seen");
 }
