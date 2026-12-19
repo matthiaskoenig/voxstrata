@@ -7,7 +7,8 @@
 #    schemas/ from git's index (a stale schema fails, and so does a new one git does not track);
 # 2. the golden stores of the given voxstrata (scripts/contract/golden.sh) in <out dir>/golden;
 # 3. the golden stores against the schemas: the ignored tests of crates/contracts/tests/golden.rs
-#    (-- --ignored) with VOXSTRATA_GOLDEN_DIR=<out dir>/golden;
+#    (-- --ignored) with VOXSTRATA_GOLDEN_DIR=<out dir>/golden, and the golden geometry stores read
+#    by zarr-python through the listing of their root (scripts/tests/test_geometry_zarr.py);
 # 4. @voxstrata/contract (scripts/contract/pack-contract.sh, which builds the types from the
 #    schemas and compiles the type test against them) into <out dir>/packages;
 # 5. when the browser build of scripts/wasm/build.sh is there (target/wasm/artifacts.env; the
@@ -27,8 +28,8 @@
 # <out dir>/packages holds the tarballs afterwards, voxstrata-contract-<version>.tgz and (with the
 # browser build) voxstrata-wasm-<version>.tgz, and nothing else: a tarball of an earlier run is
 # removed first. VOXSTRATA_REQUIRE_COMMIT=1 (CI and the release) makes golden.sh and pack-wasm.sh
-# refuse a build without its git commit. Needs cargo, git, Node and npm, uvx (step 6), and with the
-# browser build Python 3.11 and cargo-about at the version notices.sh pins. The
+# refuse a build without its git commit. Needs cargo, git, Node and npm, uvx (steps 3 and 6), and
+# with the browser build Python 3.11 and cargo-about at the version notices.sh pins. The
 # steps run the repository's scripts relative to this one's directory (scripts/tests/
 # test_contract_build.py runs a copy with stand-ins).
 # Usage errors exit 2; a failed step exits with its status, after the name of the step.
@@ -77,6 +78,8 @@ step "schemas current" schemas_current
 step "golden stores" bash scripts/contract/golden.sh "$BIN" "$OUT/golden"
 step "golden stores against the schemas" env VOXSTRATA_GOLDEN_DIR="$OUT/golden" \
   cargo test --quiet --locked -p contracts --test golden -- --ignored
+step "golden geometry stores through zarr-python" env VOXSTRATA_GOLDEN_DIR="$OUT/golden" \
+  uvx --with 'zarr>=3.1,<4' pytest -q -p no:cacheprovider scripts/tests/test_geometry_zarr.py
 step "pack @voxstrata/contract (with the type test)" bash scripts/contract/pack-contract.sh \
   "$OUT/golden" "$OUT/packages"
 wasm_build=0

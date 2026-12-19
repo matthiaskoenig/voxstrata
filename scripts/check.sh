@@ -37,9 +37,9 @@
 #    type check and its Node tests;
 # 6. the contract packages, as the job contract of CI (.github/workflows/packages.yml): the release
 #    build of voxstrata and scripts/contract/build.sh into target/contract (schemas/ current, the
-#    golden stores against the schemas, @voxstrata/contract with its type test, with the browser
-#    build of 5 @voxstrata/wasm and its packed test in Node, the tests of the packing scripts on
-#    the golden stores); it needs Node and npm.
+#    golden stores against the schemas and through zarr-python, @voxstrata/contract with its type
+#    test, with the browser build of 5 @voxstrata/wasm and its packed test in Node, the tests of
+#    the packing scripts on the golden stores); it needs Node and npm.
 #
 # The viewer's checks are in its own repository (matthiaskoenig/voxstrata-viewer).
 #
