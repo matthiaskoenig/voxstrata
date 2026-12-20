@@ -66,7 +66,7 @@ jobs:
         # tests of the Python scripts (scripts/tests/test_notices.py).
         id: cargo-about
         run: echo "version=$(scripts/licenses/notices.sh --cargo-about-version)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-about@${{ steps.cargo-about.outputs.version }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -227,7 +227,7 @@ jobs:
         run: |
           # shellcheck disable=SC2086 # MPI_PACKAGES is a list of packages, one word each
           sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y $MPI_PACKAGES
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: Dependencies
@@ -240,7 +240,7 @@ jobs:
           mpi-packages: ${{ env.MPI_PACKAGES }}
           native: require
       - name: The voxstrata of this change
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: voxstrata
           path: ${{ runner.temp }}
@@ -258,7 +258,7 @@ jobs:
           path: voxstrata-viewer
           persist-credentials: false
       - name: The packages of this change
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: packages
           path: ${{ runner.temp }}/packages

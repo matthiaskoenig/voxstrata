@@ -46,7 +46,7 @@ jobs:
           sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y $MPI_PACKAGES pkg-config python3 cmake
       - name: Install Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           # npm's cache (~/.npm), which the `npm ci --prefer-offline` of the packing scripts and
@@ -62,7 +62,7 @@ jobs:
         # @voxstrata/wasm with it.
         id: cargo-about
         run: echo "version=$(scripts/licenses/notices.sh --cargo-about-version)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-about@${{ steps.cargo-about.outputs.version }}
       - name: Dependencies
@@ -109,7 +109,7 @@ jobs:
         # then of wasm.yml's: only what changed compiles. The step after it bounds the artifacts
         # of an older entry which no longer serve, as in wasm.yml.
         id: target-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: target
           key: ${{ steps.target-key.outputs.contract }}
@@ -150,11 +150,11 @@ jobs:
         # compiles: pull requests then build incrementally. A tag's run (release.yml, when it
         # builds the packages itself) restores main's and saves nothing.
         if: github.ref == 'refs/heads/main' && steps.target-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: target
           key: ${{ steps.target-key.outputs.contract }}
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: packages
           path: target/contract/packages/*.tgz
@@ -167,7 +167,7 @@ jobs:
         # voxstrata serve, and for showcase.yml, which runs the example studies of the showcase
         # with it: in a tar, which keeps the executable bit an artifact drops.
         run: tar -cf "$RUNNER_TEMP/voxstrata.tar" -C target/release voxstrata
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: voxstrata
           path: ${{ runner.temp }}/voxstrata.tar
