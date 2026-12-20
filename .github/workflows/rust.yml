@@ -47,7 +47,7 @@ jobs:
         run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y ${{ inputs.mpi-packages }} pkg-config python3 cmake
       - name: Install Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest
       - name: Dependencies
@@ -110,7 +110,7 @@ jobs:
           done < "$RUNNER_TEMP/executables"
           cargo nextest archive --workspace --locked --zstd-long --archive-file "$RUNNER_TEMP/nextest.tar.zst"
           ls -l "$RUNNER_TEMP/nextest.tar.zst"
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: nextest-${{ inputs.mpi }}
           path: ${{ runner.temp }}/nextest.tar.zst
@@ -164,7 +164,7 @@ jobs:
       - uses: ./.github/actions/apt-sources
       - name: Install system packages
         run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y ${{ inputs.mpi-packages }}
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest
       - name: Dependencies
@@ -175,7 +175,7 @@ jobs:
           mode: ${{ env.DEPS_MODE }}
           mpi-packages: ${{ inputs.mpi-packages }}
           native: require
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: nextest-${{ inputs.mpi }}
           path: ${{ runner.temp }}
