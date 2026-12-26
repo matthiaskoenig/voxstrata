@@ -26,7 +26,7 @@ fn lobules3d() -> PathBuf {
 const CAP_BYTES: u64 = 4 << 30;
 
 /// The memory of a browser which refuses to grow a wasm memory past 2 GiB, which the live demo's
-/// default slab fits (`SMALL_MEMORY_GIB` of `src/live/study.ts` of the viewer, voxstrata-viewer).
+/// default slab fits (the lobule demo of Voxstrata Studio, `scene=slab3d` of its link).
 const HALF_CAP_BYTES: u64 = 2 << 30;
 
 /// Holds the lock of the slabs' runs, which take up to 3.7 GiB of wasm memory each: one at a time
@@ -204,7 +204,7 @@ fn lobule_3d_runs_in_the_browser_build() {
     }
 }
 
-/// The study of the live demo (`demoStudy` of `src/live/study.ts` of voxstrata-viewer): its
+/// The study of the live demo (the lobule demo of Voxstrata Studio):
 /// `testdata/studies/live/demo.study.json`, which the page runs, to `end` (s) with the outputs
 /// `outputs`.
 fn demo_study(end: f64, outputs: &[f64]) -> Value {

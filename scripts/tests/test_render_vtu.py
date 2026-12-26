@@ -288,7 +288,7 @@ def test_cut_points_do_not_depend_on_the_numbering():
 
 
 def test_a_face_of_a_slab_within_a_millionth_of_the_extent_is_on_the_plane():
-    """A vertex within 1e-6 of the mesh's extent of the plane is on it, as in the viewer: the
+    """A vertex within 1e-6 of the mesh's extent of the plane is on it: the
     faces of a mesher's slab, whose coordinates differ in the last digits, are drawn whole."""
     points, tets = kuhn_cube(4)
     jitter = 3e-9 * np.where(np.arange(len(points)) % 2 == 0, 1.0, -1.0)

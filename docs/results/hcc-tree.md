@@ -29,7 +29,7 @@ are outside this example.
 The [vascular SBML model](https://github.com/matthiaskoenig/voxstrata-models/tree/feat/tree-hcc/src/voxstrata_models/hcc_vascular)
 and [study generator](https://github.com/matthiaskoenig/voxstrata-models/blob/feat/tree-hcc/src/voxstrata_models/studies/hcc_vascular.py)
 define the phase readouts and the same configurable tumor kinetics as the
-[browser example](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/hcc-demo/). One voxel
+[browser example](https://matthiaskoenig.github.io/voxstrata-studio/?scene=hcc). One voxel
 represents a tissue patch, rather than an individual biological cell. Grid changes alter patch noise
 and the distance advanced by a division; use the same grid for dose comparisons.
 
@@ -135,7 +135,10 @@ Its provenance is in `result.zarr/hcc-fluxes.json`; the native transport and bal
 records remain unchanged.
 No tumor kinetics are recomputed by the report scripts.
 
-To assemble the local comparison page after building the viewer in a checkout of its repository
+The comparison page (`scripts/examples/hcc_tree_viewer.html`) uses the element of the retired
+viewer, voxstrata-viewer, built from its archived repository; it is not converted to the
+`<voxstrata-studio>` element of Voxstrata Studio, which replaces the viewer. To assemble the page
+after building the viewer in a checkout of its repository
 beside this one, `../voxstrata-viewer` (`npm ci && npm run build` there):
 
 ```bash

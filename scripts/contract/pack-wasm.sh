@@ -72,8 +72,8 @@ INPUTS=(
   "live/slab.scene.json:$ROOT/testdata/studies/lobules3d/slab.scene.json"
   "live/demo.study.json:$ROOT/testdata/studies/live/demo.study.json"
   "live/spt_liver_cell.xml:$ROOT/testdata/models/spt_liver_cell.xml"
-  # The HCC study of the viewer's live mode, the files of its worker
-  # (src/live/hcc.worker.ts of voxstrata-viewer):
+  # The HCC study of the HCC demo, which Voxstrata Studio's web application runs from these
+  # files (matthiaskoenig/voxstrata-studio, its link's scene=hcc):
   # the continuous model in live/hcc/ and the exclusive one in live/hcc/exclusive/, each with
   # its study, its scene, its SBML and its composition.
   "live/hcc/4nM.study.json:$ROOT/testdata/studies/hcc_browser/4nM.study.json"

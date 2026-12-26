@@ -189,7 +189,9 @@ the current single-device solver's capacity.
 Create the viewer stores and scientific reports from the completed native runs, and the page
 which shows them in a directory outside this repository, `../hcc-pk-tree-review`, with the viewer
 built in a checkout of its repository beside this one, `../voxstrata-viewer` (`npm ci && npm run
-build` there):
+build` there). The page (`scripts/examples/hcc_roi_viewer.html`) uses the element of the retired
+viewer, voxstrata-viewer, built from its archived repository; it is not converted to the
+`<voxstrata-studio>` element of Voxstrata Studio, which replaces the viewer:
 
 ```bash
 page=../hcc-pk-tree-review

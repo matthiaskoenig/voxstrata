@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# The five cube vascular trees of the viewer's examples (matthiaskoenig/voxstrata-viewer): the
+# The five cube vascular trees, examples of geometry stores for Voxstrata Studio
+# (matthiaskoenig/voxstrata-studio): the
 # vessel sets Cube_quad_10, _100, _1000, _10000 and _100000 of the lab's Julia tree generator
 # (four trees each, A, B, P and V), imported by `voxstrata import` as `geometry/1` stores and
-# packed as the assets of a GitHub release which the viewer's site downloads. A new store means a
-# new release and new pins in showcase.lock.json of the viewer, both made by a maintainer with
-# what this script prints. The stores also serve locally: `voxstrata serve <out dir>`.
+# packed as the assets of a GitHub release. A new store means a new release, made by a maintainer
+# with what this script prints, and a new url and sha256 wherever a site pins the store. The stores also serve locally: `voxstrata serve <out dir>`.
 #
 # Usage: [CUBE_TREES=/data/koeniglab/vascular_trees/julia] scripts/examples/cube_trees.sh <out dir>
 #
@@ -19,7 +19,7 @@
 # 3. packs each store into <out dir>/cube-quad-<n>-<short sha>.geometry.zarr.tar, a tar which is
 #    the same bytes for the same store (names sorted, mtime 2026-12-02 00:00Z, owner and group 0,
 #    modes rw-rw-r-- and rwxrwxr-x), writes <out dir>/cube-trees-<short sha>.notes.md, and prints
-#    the release command and the five entries of the viewer's showcase.lock.json to pin.
+#    the release command and, per store, the url and sha256 to pin.
 #
 # The commit is the one checked out, which must be clean: the stores name it. The sets are read
 # only and the stores keep their absolute paths (the importer records them). Needs jq, a Rust
@@ -82,7 +82,7 @@ done
 
 NOTES="$OUT/cube-trees-$short.notes.md"
 {
-  echo "The cube vascular trees of the viewer's examples (matthiaskoenig/voxstrata-viewer), data"
+  echo "The cube vascular trees, examples for Voxstrata Studio (matthiaskoenig/voxstrata-studio), data"
   echo "only: the sets Cube_quad_<n> of the lab's Julia tree generator (n = ${SIZES[*]}), four trees"
   echo "each (A, B, P and V), as \`geometry/1\` stores of \`voxstrata import\` at commit $sha,"
   echo "packed by \`scripts/examples/cube_trees.sh\`:"
@@ -108,7 +108,7 @@ echo "== release (a maintainer)"
 echo "gh release create example-cube-trees-$short ${tars_q}--repo $REPO --target $sha --prerelease \\"
 echo "  --title 'Example stores: cube vascular trees ($short)' --notes-file $notes_q"
 echo
-echo "== the pins in showcase.lock.json of the viewer (matthiaskoenig/voxstrata-viewer)"
+echo "== the pins (name, url, sha256), for a site which serves the stores"
 printf '%s\n' "${entries[@]}"
 echo
 echo "== view them locally"

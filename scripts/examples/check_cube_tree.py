@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reject an incomplete or stale cube tree geometry store before it is packed for the viewer."""
+"""Reject an incomplete or stale cube tree geometry store before it is packed as an example."""
 
 import argparse
 import json
