@@ -2,7 +2,7 @@
 //! its API and followed through its events, and every file the server calls final checked
 //! against the bytes it had when it was first seen. The server and its runs are processes of the
 //! binary, as a user starts them; the test reads them over HTTP only, with the token the server
-//! made and printed in the viewer's URL.
+//! made and printed in Studio's link.
 #![cfg(feature = "serve")]
 
 mod common;
@@ -26,7 +26,7 @@ const LIMIT: Duration = Duration::from_secs(120);
 struct Server {
     child: Child,
     base: String,
-    /// The token the server made, from the viewer's URL it printed.
+    /// The token the server made, from Studio's link it printed.
     token: String,
 }
 
@@ -42,7 +42,7 @@ impl Drop for Server {
 
 impl Server {
     /// `voxstrata serve <dir> --bind 127.0.0.1:0`, once it has printed its address and the
-    /// viewer's URL with its token.
+    /// link of Studio with its token.
     fn start(dir: &Path) -> Server {
         let mut child = Command::new(env!("CARGO_BIN_EXE_voxstrata"))
             .arg("serve")
@@ -84,13 +84,13 @@ impl Server {
             .strip_prefix("listening on ")
             .unwrap_or_else(|| panic!("the first line is not `listening on <addr>`: {first:?}"));
         server.base = format!("http://{}", addr.trim());
-        let viewer = format!(
-            "viewer: https://matthiaskoenig.github.io/voxstrata-viewer/showcase/app/?store={}/#token=",
+        let studio = format!(
+            "studio: https://matthiaskoenig.github.io/voxstrata-studio/?server={}/#token=",
             server.base
         );
         let token = second
-            .strip_prefix(&viewer)
-            .unwrap_or_else(|| panic!("the second line is not `{viewer}<token>`: {second:?}"));
+            .strip_prefix(&studio)
+            .unwrap_or_else(|| panic!("the second line is not `{studio}<token>`: {second:?}"));
         server.token = token.trim().to_owned();
         assert_eq!(server.token.len(), 64, "{second:?}");
         server

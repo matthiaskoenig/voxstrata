@@ -491,22 +491,26 @@ fn a_server_has_a_token_unless_it_is_local_and_told_not_to() {
         "--no-token with --token"
     );
 
-    // The viewer's URL printed at the start: the address the browser reaches, the token in its
+    // Studio's link printed at the start: the address the browser reaches, the token in its
     // fragment.
-    let viewer = "https://matthiaskoenig.github.io/voxstrata-viewer/showcase/app/";
+    let studio = "https://matthiaskoenig.github.io/voxstrata-studio/";
     for (addr, token, url) in [
-        ("127.0.0.1:8787", None, "?store=http://127.0.0.1:8787/"),
+        ("127.0.0.1:8787", None, "?server=http://127.0.0.1:8787/"),
         (
             "0.0.0.0:41000",
             Some("ab12"),
-            "?store=http://127.0.0.1:41000/#token=ab12",
+            "?server=http://127.0.0.1:41000/#token=ab12",
         ),
-        ("[::]:8787", None, "?store=http://[::1]:8787/"),
-        ("[::1]:8787", Some("x"), "?store=http://[::1]:8787/#token=x"),
-        ("192.168.1.2:8787", None, "?store=http://192.168.1.2:8787/"),
+        ("[::]:8787", None, "?server=http://[::1]:8787/"),
+        (
+            "[::1]:8787",
+            Some("x"),
+            "?server=http://[::1]:8787/#token=x",
+        ),
+        ("192.168.1.2:8787", None, "?server=http://192.168.1.2:8787/"),
     ] {
         let addr = addr.parse().expect("an address");
-        assert_eq!(serve::viewer_url(addr, token), format!("{viewer}{url}"));
+        assert_eq!(serve::studio_url(addr, token), format!("{studio}{url}"));
     }
 }
 

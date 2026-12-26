@@ -95,7 +95,7 @@ fn cors_takes_origins_only() {
     let served = dir.path().to_str().unwrap();
     for bad in [
         "*",
-        "https://u.github.io/voxstrata-viewer/",
+        "https://u.github.io/voxstrata-studio/",
         "https://u.github.io/",
         "https://u.github.io/path",
         "u.github.io",
@@ -247,7 +247,7 @@ async fn a_foreign_host_is_refused_on_a_loopback_address() {
         let (status, _, _) = send(&router, Method::GET, "/api", &[("host", host)]).await;
         assert_eq!(status, StatusCode::OK, "{host}");
     }
-    // A server on another loopback address answers its own address too, as the viewer's URL it
+    // A server on another loopback address answers its own address too, as Studio's link it
     // prints names it.
     let other = open_on(dir.path(), "127.0.0.2:8787");
     for host in ["127.0.0.2", "127.0.0.2:8787", "localhost:8787"] {
