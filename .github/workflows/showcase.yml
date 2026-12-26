@@ -1,7 +1,7 @@
 name: showcase
 
 # The showcase of a release, voxstrata-showcase-<version>.tar (scripts/release/showcase.sh): the
-# stores of the cheap example studies, which the viewer's site shows, run by the release voxstrata
+# stores of the cheap example studies, which the site of Voxstrata Studio serves, run by the release voxstrata
 # of the caller's job packages (packages.yml, its artifact voxstrata), so that no voxstrata is
 # built here: testdata/studies/lobules/viewer_example.study.json (the default lobule, 30 min, an
 # output every minute), testdata/studies/lobules3d/viewer_example.study.json (a 3D lobule of
@@ -15,7 +15,7 @@ name: showcase
 # a release of that commit publishes, and on the pull requests which change what it runs; and by
 # release.yml when the tag's commit has no CI run with its artifacts (docs/development.md,
 # Releases). The long runs (the vessel tree example, the voxel
-# engine's runs) stay prereleases of their own (example-<name>-<short sha>), which the viewer pins.
+# engine's runs) stay prereleases of their own (example-<name>-<short sha>), which Studio's site pins.
 on:
   workflow_call:
 
