@@ -1,5 +1,5 @@
 """Tests of scripts/examples/check_cube_tree.py, the check of a cube tree geometry store before it
-is packed for the viewer.
+is packed as an example.
 
 Run: uvx --with numpy --with matplotlib --with 'zarr>=3.1,<4' pytest -q scripts/tests/test_check_cube_tree.py
 """

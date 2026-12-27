@@ -1342,8 +1342,9 @@ map and cannot be combined with `initial_states` or `neighborhoods`.
 The engine updates an exclusive healthy/sensitive/resistant/dead/cleared state,
 lineage and material transfers, coupled to three-dimensional fluid and solute
 transport. This is a separate model from the continuous fraction ODEs. The
-[browser example](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/hcc-demo/) describes
-the initialization choices and numerical scope. The ordinary native CLI rejects this option until
+[browser example](https://matthiaskoenig.github.io/voxstrata-studio/?scene=hcc) runs it, and
+[The HCC demo](https://github.com/matthiaskoenig/voxstrata-studio/blob/main/docs/url.md#the-hcc-demo)
+describes its initialization choices and inputs. The ordinary native CLI rejects this option until
 its adapter is implemented.
 
 ### Live API
@@ -1356,7 +1357,7 @@ it holds a cell per voxel: 2 GiB of memory and about 4 s an output step). Equal 
 the matched diffusion control.
 It rejects unsupported settings rather than approximating vessel networks or coupled
 uptake. See the [HCC browser
-simulation](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/hcc-demo/).
+simulation](https://matthiaskoenig.github.io/voxstrata-studio/?scene=hcc).
 
 For a grid above 64 voxels along an axis, `levels(id)` of a field or a cell output returns
 the coarse levels 1 to the coarsest of its image at the current output time, as the store of
@@ -1377,8 +1378,8 @@ and pressure/velocity change with material-volume transfers. `events()` returns
 the proposed and synchronously applied events since the preceding output;
 `balance()` returns cumulative fluid, solute and material-volume accounting.
 Exact lineage is exported separately from float32 preview images.
-`free()` releases the simulation. The HCC page wraps these arrays as a live `result/5`
-store for the standard voxel viewer.
+`free()` releases the simulation. Studio's HCC demo wraps these arrays as a live `result/5`
+store, which it draws as any other.
 
 The browser build exposes the same arrays for a running simulation of a 2D or a 3D scene, but the
 extents, which a caller takes from the rows it holds; the declarations are in
@@ -1564,7 +1565,7 @@ where a reader derives it from the levels' `range`, as the coarsest level's), an
 the record of the run (`Provenance`; the key is absent where the writer keeps none). `written` is
 new in voxstrata 0.2.0-rc.3 and optional, within `result/5`: a reader takes a store with it and
 one without. The readers of 0.2.0-rc.2 and before, `@voxstrata/contract@0.2.0-rc.2` and the
-viewer built on it among them, refuse a store that holds it (the attributes admit no key they do
+retired viewer built on it among them, refuse a store that holds it (the attributes admit no key they do
 not name), so a store written by rc.3 needs a reader of rc.3. Every `zarr.json` of the store is
 replaced whole by a rename, so a reader never meets one half written while the run writes. Units:
 length um, time s,
@@ -1662,9 +1663,9 @@ include `velocity_x`, `velocity_y` and `velocity_z` in um/s. In a bath they are 
 writes the superficial Darcy velocity and `pressure` in Pa at voxel centres. The optional
 time-dependent `flux.<id>.<axis>` images contain the signed components of total substance flux
 density through tissue. For example, `"voxel": {"fluxes":["lenvatinib"]}` requests all three
-components. With `voxel.images`, schedule the three components at the same times and levels. [Open
-the result in the
-viewer](https://matthiaskoenig.github.io/voxstrata-viewer/#open-a-voxel-result-and-show-vectors) to
+components. With `voxel.images`, schedule the three components at the same times and levels. Open
+the result in Studio with `p1.vectors=flux:<id>` in its link
+([A panel](https://github.com/matthiaskoenig/voxstrata-studio/blob/main/docs/url.md#a-panel)) to
 overlay the vectors on a field or cell fraction.
 
 For perfused tissue, `velocity_x`, `velocity_y` and `velocity_z`, the tissue's Darcy velocity along
@@ -1979,8 +1980,8 @@ last `store` event of a run comes before the `run` event that ends it.
 **Access.** Every route needs `Authorization: Bearer <token>` and answers 401 with
 `WWW-Authenticate: Bearer realm="voxstrata serve"` without it; the token is never read from a URL.
 The token is that of the file of `--token`, or one the server makes at its start (32 random bytes,
-64 hex digits) and prints in the viewer's address,
-`https://matthiaskoenig.github.io/voxstrata-viewer/showcase/app/?store=http://<addr>/#token=<token>`,
+64 hex digits) and prints in Studio's link to the server,
+`studio: https://matthiaskoenig.github.io/voxstrata-studio/?server=http://<addr>/#token=<token>`,
 the second line on stdout after `listening on <addr>`. `--no-token` goes without, on a loopback
 address only.
 With or without a token, on a loopback address a request whose `Host` is not `127.0.0.1`,
@@ -2050,7 +2051,7 @@ level's shards before its `range` and every job of an output time before it rais
 ## The packages
 
 Every release of voxstrata publishes the contracts to npm as two packages, for readers outside
-this repository (the viewer, other projects), and attaches the same tarballs with their sha256 to
+this repository (Studio, other projects), and attaches the same tarballs with their sha256 to
 its GitHub release:
 
 | Package | What | Built by |
@@ -2112,10 +2113,11 @@ if (root.attributes.voxstrata.contract !== RESULT_VOXEL) {
 }
 ```
 
-The viewer ([voxstrata-viewer](https://github.com/matthiaskoenig/voxstrata-viewer)) consumes them
-so: it pins both, reads every golden case with its readers in its tests, and runs the live demos on
-the pinned `@voxstrata/wasm`. The job `canary` of this repository's CI runs its tests against the
-packages of each change before a release ([CI](development.md#ci)).
+Studio ([voxstrata-studio](https://github.com/matthiaskoenig/voxstrata-studio)) takes the contracts
+as the crate `contracts` of a release's tag, which it pins, and the pinned `@voxstrata/wasm` of
+the same release, checked against its sha256, on which its web application runs the live demos.
+The job `canary` of this repository's CI runs the tests of its readers against the contracts of
+each change before a release ([CI](development.md#ci)).
 
 **Their CI.** The job `contract` of `ci.yml` (`.github/workflows/packages.yml`) builds them on
 every pull request and push to `main` as `scripts/contract/build.sh` does: `schemas/` current, the

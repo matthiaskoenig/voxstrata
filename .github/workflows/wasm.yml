@@ -4,8 +4,8 @@ name: wasm
 # libCEED and Mmg, the batched kernel of sbmlsim-core, and the wasmtime host whose tests compare
 # it with the native build (on the native dependencies of the Open MPI leg of the job check of
 # rust.yml, from the same cache, built here on a miss) and the JavaScript glue of wasm/js in Node.
-# The viewer's live pages, which run this build in Chromium, are tested in the viewer's repository
-# and by the job canary of ci.yml on the packages of the job contract. Called by the job wasm of
+# The demos of Voxstrata Studio's web application, which run this build in a browser, are tested
+# in Studio's repository, on the @voxstrata/wasm of a release (its cargo xtask web-e2e). Called by the job wasm of
 # ci.yml, beside the builds of the workspace (rust.yml). A workflow of its own so that the key of
 # its target directories hashes this file, not ci.yml: a change of the other jobs of ci.yml keeps
 # the cached build.

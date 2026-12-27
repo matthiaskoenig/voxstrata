@@ -10,7 +10,7 @@ output every 10 s, the images' times cut there, the MRI and the images at most a
 coarser of the two), and the paths of the mesh and the cell model absolute, so that the files may
 lie anywhere. Then `voxstrata run <out dir>/voxel.study.json --device cpu --threads 2` makes about
 30 MB of store in about 50 s on a CI runner. .github/workflows/showcase.yml (the job showcase of
-ci.yml) runs it; the viewer's voxel example (matthiaskoenig/voxstrata-viewer) shows its store.
+ci.yml) runs it; the voxel example of Studio's site (matthiaskoenig/voxstrata-studio) is its store.
 """
 
 import json

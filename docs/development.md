@@ -31,7 +31,7 @@ dependencies are in [Installation](installation.md).
 | `scripts/e2e/`, `scripts/bench/` | the end-to-end runs on real slides, and the benchmarks |
 | `spike/petsc-wasm/`, `spike/mmg/RESULT.md` | the spikes of milestone 0 (PETSc and libCEED from Rust in `wasm32-wasip1`) and milestone 4 (Mmg through `DMAdaptMetric`, natively and in `wasm32-wasip1`: its result; the code is in the history) |
 | `docs/` | these pages; `docs/superpowers/` holds the design documents and plans of the milestones, which are not part of the site |
-| `overrides/` | the theme's additions: the identity in the header and the head, and `redirect.html`, the template of the pages which moved to the viewer's site ([Moved pages](redirects.md)) |
+| `overrides/` | the theme's additions: the identity in the header and the head, and `redirect.html`, the template of the pages which moved to Voxstrata Studio ([Moved pages](redirects.md)) |
 
 ## Native CUDA build
 
@@ -116,7 +116,7 @@ Clippy, the full test suite, the doctests, the heavy quality sweeps of the meshe
 Clippy and its tests when its prerequisites are there (below), the contract packages as the job
 `contract` of CI builds them (the release build and `scripts/contract/build.sh` into
 `target/contract`, see [The packages](contracts.md#the-packages); it needs Node and npm). The
-viewer's checks are in [its repository](#the-viewer). Every step runs through
+checks of Voxstrata Studio are in [its repository](#voxstrata-studio). Every step runs through
 `run_sim` of `scripts/lib/proc.sh` (CPUs 0-9 at nice 10, a time limit, no process left behind);
 nextest runs on as many test threads as `PROC_CPUS` has CPUs (`TEST_THREADS` overrides it). The
 single commands:
@@ -373,8 +373,8 @@ cap (an `Error` naming it, then the next simulation runs), a trap (the simulatio
 another untouched) and an error which is not a trap. `slab_meshes_in_node` meshes the lobule demo's
 150 um slab in Node with the demo's study under a cap of 4 GiB: 63,974 tetrahedra, its tags, finite
 fields and cells at its second output time, and a memory past 2 GiB. The lobule demo, which runs the
-browser build in a page, is tested with the viewer, in its repository and in the job `canary` of CI
-on the browser build of each change ([The viewer](#the-viewer), [CI](#ci)).
+browser build in a page, is tested with Studio, in its repository, on the `@voxstrata/wasm` of a
+release ([Voxstrata Studio](#voxstrata-studio)).
 
 `wasm/js` is the npm package `@voxstrata/wasm`, which every release publishes at its version: the
 glue, `voxstrata.wasm`, sbmlsim-core's `compile.mjs`, `kernel.mjs`, `compiler.wasm` and
@@ -454,19 +454,22 @@ CARGO_TARGET_DIR=target/wasm cargo clippy --target wasm32-wasip1 \
   --manifest-path crates/voxstrata-wasm/Cargo.toml --release -- -D warnings
 ```
 
-## The viewer
+## Voxstrata Studio
 
-The viewer of results and the demos in the browser (the lobule demo and the HCC demo) are a project
-of their own, [matthiaskoenig/voxstrata-viewer](https://github.com/matthiaskoenig/voxstrata-viewer),
-with their own site,
-[matthiaskoenig.github.io/voxstrata-viewer](https://matthiaskoenig.github.io/voxstrata-viewer/).
-Their development, tests and CI are described there
-([Development](https://matthiaskoenig.github.io/voxstrata-viewer/development/)). The viewer uses
-this repository only through its two packages, `@voxstrata/contract` and `@voxstrata/wasm`, which it
-pins exactly ([The packages](contracts.md#the-packages)), and through `voxstrata serve`
-([Serving results](serve.md)). Nothing of voxstrata, its build, its tests or this site needs the
-viewer. The job `canary` of CI tests the viewer's `main` against the packages of each change
-before they are released ([CI](#ci)).
+The viewer of results, the model builder and the demos in the browser (the lobule demo and the HCC
+demo) are a project of their own, Voxstrata Studio,
+[matthiaskoenig/voxstrata-studio](https://github.com/matthiaskoenig/voxstrata-studio): one
+application in Rust, native and on the web
+([matthiaskoenig.github.io/voxstrata-studio](https://matthiaskoenig.github.io/voxstrata-studio/)).
+Its development, tests and CI are described there
+([its README](https://github.com/matthiaskoenig/voxstrata-studio#readme)). Studio uses this
+repository through the crates `contracts` and `lobules` of a release's tag, which its workspace
+pins, through the package `@voxstrata/wasm` of the same release
+([The packages](contracts.md#the-packages)), and through the commands `voxstrata run`,
+`voxstrata mesh` and `voxstrata serve` ([Serving results](serve.md)). Nothing of voxstrata, its
+build, its tests or this site needs Studio. The job `canary` of CI tests Studio's `main` against
+the contracts and the `voxstrata` of each change before they are released ([CI](#ci)). Studio
+replaces voxstrata-viewer, the web viewer in TypeScript, which is retired.
 
 ## CI
 
@@ -522,21 +525,27 @@ studies, by `git diff` against the base), the job `showcase` (the reusable workf
 `voxstrata` (no build of its own) and packs their stores with `scripts/release/showcase.sh` as the
 artifact `showcase`, kept 30 days on `main`, which a release of the commit publishes; a run passes
 only if it passes. Also after `contract`,
-the job `canary` tests the [viewer](#the-viewer)'s `main` against this change: it checks out
-`matthiaskoenig/voxstrata-viewer`, runs `npm ci` and installs the two tarballs of `packages` over
-the pinned packages (`npm install --no-save`), then runs the viewer's unit tests (`npm test`), its
-end-to-end tests of the live pages on this browser build, and its end-to-end tests of a server
-(`e2e/serve.spec.ts`) against the release `voxstrata serve` of this change, the artifact
-`voxstrata` of `contract` (no build of its own; a server which does not answer within 60 s fails
-the step), on a copy of the golden stores, with a token and `--cors` for the viewer's dev server
-(`VOXSTRATA_VIEWER_SERVE_URL` and `VOXSTRATA_VIEWER_SERVE_TOKEN`; the tests which need the controls
-of the viewer's replay server skip). Last, whatever the outcome of those, it downloads the vessel
-tree example the viewer pins (the entry `vessels-ged` of its `showcase.lock.json`), checks its
-sha256 and runs `scripts/examples/check_vessels_store.py` on it, which refuses a store of another
+the job `canary` tests [Studio](#voxstrata-studio)'s `main` against this change: it checks out
+`matthiaskoenig/voxstrata-studio`, puts the crates `contracts` and `lobules` of this change in
+place of those of the tag Studio pins (a `[patch]` in the runner's own Cargo configuration, so
+that the builds Studio's tests start themselves take it too; no file of Studio changes but its
+lock, which cargo writes), and runs the tests of the crates which read voxstrata's formats and
+documents and which run voxstrata: `voxstrata-data`, `voxstrata-io`, `voxstrata-doc`,
+`voxstrata-pipeline`, `voxstrata-compute` and `voxstrata-devhost` (the stand-ins the tests of
+`voxstrata-compute` start), their GPU paths on lavapipe, Mesa's Vulkan in software, without
+comparing pictures (`VOXSTRATA_GOLDEN=skip`). `VOXSTRATA_BIN` names the release `voxstrata` of
+this change, the artifact `voxstrata` of `contract` (no build of its own), so that the tests of
+`voxstrata-compute` which need the real program run with it: a study run, a mesh made, and
+`voxstrata serve` with a run started through it. Last, whatever the outcome of those, it reads the
+root and the run record of the vessel tree example from Studio's site
+(`examples/vessels-ged/result.zarr`) and runs `scripts/examples/check_vessels_store.py` on them,
+which refuses a store of another
 sbmlsim-core than the one of `Cargo.lock`: a bump of sbmlsim-core then asks for a new store of
-`scripts/examples/vessels_ged.sh` and a new pin. The job is `continue-on-error` and no required
-check names it: a failure is a warning that the next release breaks the viewer's `main`, or that
-its vessel tree example needs a new store, which the viewer then follows. The Cargo caches
+`scripts/examples/vessels_ged.sh` on Studio's site. The job is `continue-on-error` and no required
+check names it: a failure is a warning that the next release breaks Studio's `main`, or that
+the vessel tree example needs a new store, which Studio then follows. It does not run the browser
+build of this change in Studio: Studio's web application takes the `@voxstrata/wasm` of a release,
+and its checks in a browser (`cargo xtask web-e2e`) need a graphics card. The Cargo caches
 (rust-cache of the jobs, and the whole `target` of the jobs `wasm` and `contract` under a key of
 their dependencies, toolchain, Cargo configuration and `build.sh`, the prefix, then of their locks
 and their workflow) are saved by runs on `main` only, when their key is new; pull requests restore
@@ -554,8 +563,8 @@ target directories and the Cargo caches only the newest of each kind stays (a ki
 its hashes), so that old entries do not push the current ones out of
 the 10 GB. `.github/workflows/docs.yml` builds these pages (below) on `main` and pull requests.
 
-`scripts/examples/cube_trees.sh <out dir>` makes the five cube vascular trees of the viewer's
-examples. It reads the sets `Cube_quad_<n>` (n of 10, 100, 1000, 10000 and 100000) of the lab's
+`scripts/examples/cube_trees.sh <out dir>` makes the five cube vascular trees, examples of
+geometry stores for Studio. It reads the sets `Cube_quad_<n>` (n of 10, 100, 1000, 10000 and 100000) of the lab's
 Julia tree generator from `$CUBE_TREES` (default `/data/koeniglab/vascular_trees/julia`, read
 only), imports each as a `geometry/1` store with `voxstrata import`, checks it with
 `scripts/examples/check_cube_tree.py` and packs it. The outputs in `<out dir>` are the models
@@ -563,7 +572,8 @@ only), imports each as a `geometry/1` store with `voxstrata import`, checks it w
 serve <out dir>` lists), one `cube-quad-<n>-<short sha>.geometry.zarr.tar` each (the same bytes
 for the same store) and `cube-trees-<short sha>.notes.md`. It refuses a dirty working tree.
 A maintainer makes the release (`example-cube-trees-<short sha>`, with the command the script
-prints) and the pins in the viewer's `showcase.lock.json`; the script publishes nothing.
+prints); the script publishes nothing, and prints the url and sha256 of each store for a site
+which pins them.
 
 Before a pull request is merged, check on its CI run that `fixture_mesh_is_stable`
 (`crates/mesher/tests/mesher.rs`) and its 3D twin `straight_lobule_is_a_prism`
@@ -655,7 +665,7 @@ of `ci.yml` makes both packages on every push to `main` (the artifact `packages`
 
 The packages and the showcase are those of `ci.yml`'s jobs `contract` and `showcase`:
 [CI](#ci) has what they build and test; the showcase holds the cheap example studies, whose
-stores the viewer's site shows (the 2D lobule, the 3D lobule on 2 processes, the voxel engine's
+stores Studio's site serves (the 2D lobule, the 3D lobule on 2 processes, the voxel engine's
 bile study at 1000 um over 600 s of `scripts/examples/voxel_example_study.py`), each store
 (`result.zarr`) as `<name>.result.zarr.tar` in `voxstrata-showcase-<version>.tar`
 (`scripts/release/showcase.sh`), beside a `manifest.json` naming the version, the commit and per
@@ -738,9 +748,9 @@ and the change is reviewed, with `cut.sh`, which pushes the release commit to `m
 has passed on it, the tag; nobody pushes a release tag by hand. The owner confirms two kinds of
 release before they are cut: the first final release, `v0.2.0`, which puts the packages on `latest`
 for good; and any
-release which removes or renames a published package or release asset, such as the viewer's
-`v0.1.0`, its first release from its own repository, whose lobule bundle takes the place of the
-one on voxstrata's `v0.1.1`. The releases before the rename (`v0.1.0`, `v0.1.1` and the `example-*` prereleases)
+release which removes or renames a published package or release asset, such as `v0.1.0` of
+voxstrata-viewer (the web viewer, retired since), its first release from its own repository, whose
+lobule bundle took the place of the one on voxstrata's `v0.1.1`. The releases before the rename (`v0.1.0`, `v0.1.1` and the `example-*` prereleases)
 stay as they are and are not maintained.
 
 ## Benchmarks and end-to-end runs
@@ -894,8 +904,10 @@ figures of `docs/methods/voxel/*.svg`) for drawn figures, and the HTML of
 `docs/architecture.md` (`.vx-stack`, `.vx-stores`) for layers. Icons in the text are the theme's
 (`:lucide-play:`, `pymdownx.emoji`).
 
-The overview's picture, `docs/assets/overview/voxel-example.webp`, is a screenshot of the viewer's
-voxel example on its site (the address the picture links to, in Chromium at 1400 x 960, the
-viewer's area cut out), which this site links to and does not embed: nothing of this site needs
-the viewer. The pages which moved to the viewer's site are redirects (`overrides/redirect.html`,
-[Moved pages](redirects.md)).
+The overview's picture, `docs/assets/overview/voxel-example.webp`, is a screenshot of Voxstrata
+Studio on the voxel example of its site, the view of the link the picture leads to, in the light
+theme: the native application's window of 1400 x 820 points at two pixels a point
+(`voxstrata-studio '<the link's query>&theme=light' --screenshot <png> --size 1400x820`, the
+store that of the release's showcase, the PNG converted to WebP). This site links to Studio and
+does not embed it: nothing of this site needs Studio. The pages which moved to Studio are
+redirects (`overrides/redirect.html`, [Moved pages](redirects.md)).

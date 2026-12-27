@@ -1,4 +1,4 @@
 ---
 template: redirect.html
-redirect: https://matthiaskoenig.github.io/voxstrata-viewer/showcase/hcc/
+redirect: https://matthiaskoenig.github.io/voxstrata-studio/?scene=hcc
 ---

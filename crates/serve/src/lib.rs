@@ -24,7 +24,7 @@
 //!   the store directories.
 //!
 //! It binds to `127.0.0.1:8787` by default. Every request needs a token: the one of the file of
-//! `--token`, or one the server makes at its start and prints in the viewer's URL; only a server
+//! `--token`, or one the server makes at its start and prints in Studio's link; only a server
 //! on a loopback address may go without (`--no-token`, [`ServeArgs::config`]). Whatever the
 //! token, pages of other sites are kept out (`access`). The server's own records live in
 //! `<dir>/.voxstrata-serve`, which is never listed as a store. The simulator's run path never
@@ -86,10 +86,9 @@ pub const STATE_DIR: &str = ".voxstrata-serve";
 /// The address the server binds to by default.
 pub const DEFAULT_BIND: &str = "127.0.0.1:8787";
 
-/// The viewer's app page on its site, whose URL with the server's address the server prints at
-/// its start. The site's root forwards `?store=` and the fragment there too (the address a server
-/// of 0.2.0-rc.3 and before prints).
-pub const VIEWER: &str = "https://matthiaskoenig.github.io/voxstrata-viewer/showcase/app/";
+/// The page of Voxstrata Studio's web application (matthiaskoenig/voxstrata-studio), whose link
+/// with the server's address as its `server` the server prints at its start.
+pub const STUDIO: &str = "https://matthiaskoenig.github.io/voxstrata-studio/";
 
 /// What a server serves and how.
 #[derive(Debug, Clone, PartialEq)]
@@ -101,7 +100,7 @@ pub struct ServeConfig {
     /// The token every request must carry: read from the file of `--token`, or made at the
     /// start; `None` with `--no-token`.
     pub token: Option<String>,
-    /// Whether the token is printed at the start, in the viewer's URL: a token the server made.
+    /// Whether the token is printed at the start, in Studio's link: a token the server made.
     pub announce_token: bool,
     /// The most runs going at once; 0 turns run control off.
     pub max_runs: u32,
@@ -223,7 +222,7 @@ pub struct ServeArgs {
     #[arg(long, value_name = "ADDR", default_value = DEFAULT_BIND)]
     pub bind: SocketAddr,
     /// A file holding the token every request must carry, in the header Authorization: Bearer.
-    /// Without it the server makes a token at its start and prints the viewer's URL with it.
+    /// Without it the server makes a token at its start and prints Studio's link with it.
     #[arg(long, value_name = "FILE")]
     pub token: Option<PathBuf>,
     /// Serve without a token, on a loopback address only: every program and user of the machine
@@ -308,17 +307,17 @@ fn new_token() -> anyhow::Result<String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// The viewer's URL that opens the server listening on `addr` (an unspecified address taken as
+/// Studio's link that opens the server listening on `addr` (an unspecified address taken as
 /// the loopback one of its family), with `token` in its fragment where given (`#token=`, which a
 /// browser does not send).
-pub fn viewer_url(addr: SocketAddr, token: Option<&str>) -> String {
+pub fn studio_url(addr: SocketAddr, token: Option<&str>) -> String {
     let ip = match addr.ip() {
         std::net::IpAddr::V4(ip) if ip.is_unspecified() => std::net::Ipv4Addr::LOCALHOST.into(),
         std::net::IpAddr::V6(ip) if ip.is_unspecified() => std::net::Ipv6Addr::LOCALHOST.into(),
         ip => ip,
     };
     let mut url = format!(
-        "{VIEWER}?store=http://{}/",
+        "{STUDIO}?server=http://{}/",
         SocketAddr::new(ip, addr.port())
     );
     if let Some(token) = token {
@@ -387,8 +386,8 @@ async fn stores(State(app): State<Arc<App>>) -> Json<ServeMessage> {
 
 /// Serves `config` until the process is told to stop (Ctrl-C or SIGTERM). Once it listens it
 /// prints `listening on <addr>`, the address it is bound to (the port it was given where that was
-/// 0), as the first line on stdout, then `viewer: <url>`, the viewer's URL that opens it
-/// ([`viewer_url`]), with the token where the server made it.
+/// 0), as the first line on stdout, then `studio: <url>`, Studio's link that opens it
+/// ([`studio_url`]), with the token where the server made it.
 ///
 /// Errors: the address cannot be bound, and those of [`serve_on`].
 pub async fn serve(config: ServeConfig) -> anyhow::Result<()> {
@@ -398,7 +397,7 @@ pub async fn serve(config: ServeConfig) -> anyhow::Result<()> {
     let addr = listener.local_addr()?;
     println!("listening on {addr}");
     let token = config.token.as_deref().filter(|_| config.announce_token);
-    println!("viewer: {}", viewer_url(addr, token));
+    println!("studio: {}", studio_url(addr, token));
     serve_on(listener, config, stopped()).await
 }
 

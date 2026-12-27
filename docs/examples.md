@@ -17,7 +17,7 @@ polygons.
 | `lobules/spt_capacity.study.json`, `lobules/spt_intermediate.study.json`, `lobules/spt_flow.study.json` | `lobules/scene.json` | the batched SPT study with `f_metabolism` 1 (the model as published), 10 and 100: capacity-limited, intermediate and flow-limited uptake ([regimes](methods/regimes.md)) |
 | `lobules/ring1_spt.study.json`, `lobules/ring1_spt_batched.study.json` | `lobules/ring1.scene.json`: 7 ideal lobules, generated | the same on a ring of lobules |
 | `lobules/linear.study.json` | `lobules/scene.json` | the linear cell model on the generated lobule for 1 h: conservation, agreement across process counts, convergence in the split step |
-| `lobules3d/viewer_example.study.json` | `lobules3d/viewer.scene.json`: one 3D lobule, 300 um high, generated | `S` and `P` with the SPT cells for 30 min, the 3D example of the [viewer](https://matthiaskoenig.github.io/voxstrata-viewer/) |
+| `lobules3d/viewer_example.study.json` | `lobules3d/viewer.scene.json`: one 3D lobule, 300 um high, generated | `S` and `P` with the SPT cells for 30 min, the [3D example](https://matthiaskoenig.github.io/voxstrata-studio/?store=https://matthiaskoenig.github.io/voxstrata-studio/examples/lobule-3d/result.zarr&p1.view=3d) of Studio's site |
 | `lobules3d/spt_capacity.study.json`, `lobules3d/spt_flow.study.json` | `lobules3d/lobule.scene.json`: one 3D lobule, 600 um high | the regimes of `lobules/spt_capacity` and `lobules/spt_flow` in 3D, for 12 h and 3 h (24 h in 2D) |
 | `lobules3d/perfusion.study.json`, `lobules3d/perfusion_one.study.json` | `lobules3d/lobules7_h150.scene.json`: 7 3D lobules, 150 um high; `lobules3d/slab.scene.json`: one | Darcy perfusion and a tracer from the portal tracts for 60 s; the height cut from 600 um to fit 24 GB ([3D examples](results/2026-12-lobule-3d-examples.md#the-seven-lobules)) |
 | `slide_fields/<field>/spt.study.json`, `slide_fields/<field>/spt_batched.study.json` | `slide_fields/<field>/scene.json`: 500 um of a real slide, tagged polygons of slideviz, meshed by voxstrata | the SPT model on three real fields (control, 281 and 500 mg/kg), engine and batched path, with the slide's `zonation`, `cyp2e1` and `necrosis` maps |
@@ -172,8 +172,9 @@ which meet the goals of the coupling, with thin margins for `spt_intermediate` a
 back 0.99 %, Dice 0.991); 30 s for `spt_flow` meets them at their edge. The slide field SPT studies
 keep 30 s (not measured with the driven coupling), `cells_toy/spt.study.json` and
 `m3_real_slide/spt.study.json` 60 s. `viewer_example.study.json` is `spt_1h.study.json` for 30 min
-with an output every minute, the example of the
-[viewer](https://matthiaskoenig.github.io/voxstrata-viewer/#the-example).
+with an output every minute, the
+[2D example](https://matthiaskoenig.github.io/voxstrata-studio/?store=https://matthiaskoenig.github.io/voxstrata-studio/examples/lobule-2d/result.zarr)
+of Studio's site.
 
 ```bash
 target/debug/voxstrata mesh testdata/studies/lobules/scene.json --out mesh
@@ -192,7 +193,7 @@ central vein of 30 um and portal tracts of 25 um, `jitter` 0.1, walls of 20 um a
 `lobules7_h150.scene.json`, the seven lobules at the slab's height, was measured with the
 [3D examples](results/2026-12-lobule-3d-examples.md#the-seven-lobules), and the sixth,
 `slab_h75.scene.json`, is the default slab of the [lobule
-demo](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/lobule-demo/), at half the height,
+demo](https://matthiaskoenig.github.io/voxstrata-studio/?scene=slab3d), at half the height,
 whose run with the demo's two fields fits in 2 GiB of memory (the demo's other slab is
 `slab.scene.json`, about 3.6 GiB of the 4 GiB of the browser build):
 
@@ -223,13 +224,13 @@ whose run with the demo's two fields fits in 2 GiB of memory (the demo's other s
 | `lobule.scene.json` | 0, 600 um | 251,069 (48,168) | `spt_capacity`, `spt_flow` |
 | `lobules7.scene.json` | 1, 600 um | 1,810,594 (339,558) | none: about 49 GB |
 | `viewer.scene.json` | 0, 300 um | 130,505 (25,364) | `viewer_example` |
-| `slab.scene.json` | 0, 150 um | 63,974 (12,855) | `perfusion_one`; the [lobule demo](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/lobule-demo/)'s SPT study in the browser |
+| `slab.scene.json` | 0, 150 um | 63,974 (12,855) | `perfusion_one`; the [lobule demo](https://matthiaskoenig.github.io/voxstrata-studio/?scene=slab3d150)'s SPT study in the browser |
 | `lobules7_h150.scene.json` (measured with the examples) | 1, 150 um | 451,779 (88,618) | `perfusion` |
-| `slab_h75.scene.json` (the lobule demo's default slab) | 0, 75 um | 32,035 (6,813) | the [lobule demo](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/lobule-demo/)'s SPT study in the browser |
+| `slab_h75.scene.json` (the lobule demo's default slab) | 0, 75 um | 32,035 (6,813) | the [lobule demo](https://matthiaskoenig.github.io/voxstrata-studio/?scene=slab3d)'s SPT study in the browser |
 
 The studies are those of 2D on the 3D scenes, their end times cut to the caps of the examples (1
 h on 10 CPUs; `viewer_example` 20 min on the 4 CPUs of the release's runner, which runs it for
-the viewer's showcase, and a store of at most 200 MB), measured in
+the release's showcase, and a store of at most 200 MB), measured in
 [the native 3D examples](results/2026-12-lobule-3d-examples.md):
 
 - `viewer_example.study.json`: `lobules/viewer_example` (S and P with the SPT cells, 30 min) on
@@ -248,8 +249,8 @@ the viewer's showcase, and a store of at most 200 MB), measured in
   `lobules7.scene.json` would take about 49 GB, more than this machine gives a run, and a coarser
   interior saves only a few percent (the walls hold the tetrahedra).
 
-A 3D run writes `result.zarr` (opened by the
-[viewer](https://matthiaskoenig.github.io/voxstrata-viewer/) in 3D or on a slice), the VTU files of
+A 3D run writes `result.zarr` (opened by
+[Studio](https://matthiaskoenig.github.io/voxstrata-studio/) in 3D or on a slice), the VTU files of
 each output time and `summary.json`. On one process the solves of `refinements` 0 are LU
 factorizations of the whole mesh, several times slower in 3D than the algebraic multigrid of several
 processes, so the examples run under `mpiexec`:
@@ -398,15 +399,14 @@ throughout:
 
 ![The MRI signal SI of the tissue at t = 300 s, cut at y = 50 mm](examples/vessels-ged-si-300s.png)
 
-The run also writes `result.zarr`, the `result/4` store, which the
-[viewer](https://matthiaskoenig.github.io/voxstrata-viewer/) opens: in its [3D
-view](https://matthiaskoenig.github.io/voxstrata-viewer/#the-3d-view) the block turns, cut by a
-plane which moves through it with the terminals' walls tinted, or on the slice of that plane; the
-time bar plays the seven output times, and a click on the mesh pins a point and plots its value over
-time. The viewer's site carries the store of this run: [the viewer's page of the vessel tree
-example](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/vessels/) opens it on SI at 300
-s, the block cut across z through 12 of the terminal beads ([The vessel tree
-example](https://matthiaskoenig.github.io/voxstrata-viewer/#the-vessel-tree-example)). The published
+The run also writes `result.zarr`, the `result/4` store, which
+[Studio](https://matthiaskoenig.github.io/voxstrata-studio/) opens: in a 3D panel
+(`p1.view=3d`, [A panel](https://github.com/matthiaskoenig/voxstrata-studio/blob/main/docs/url.md#a-panel)) the block turns, cut by the plane of the slice, which moves
+through it, and a 2D panel shows the slice of that plane; the time bar plays the seven output
+times, and a pinned point plots its value over time. Studio's site carries the store of this run:
+[the vessel tree
+example](https://matthiaskoenig.github.io/voxstrata-studio/?store=https://matthiaskoenig.github.io/voxstrata-studio/examples/vessels-ged/result.zarr&p1.view=3d&p1.var=cells.SI&time=300)
+opens it in 3D on SI at 300 s. The published
 store (voxstrata 0.2.0-rc.2 at `624d00c69174`, sbmlsim-core 0.92.1) and the figures above (at
 `5cc006e87da3`, sbmlsim-core 0.80.0) differ in SI by at most 1.5e-3 relatively, from another
 partition of the 16 processes since voxstrata's own partitioner (#109), with the original study and

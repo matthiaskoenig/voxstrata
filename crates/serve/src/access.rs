@@ -1,5 +1,5 @@
-//! Who may ask: the bearer token, CORS for the viewer's site, and the checks that keep pages of
-//! other sites out whatever the token.
+//! Who may ask: the bearer token, CORS for the site of a viewer (Studio's), and the checks that
+//! keep pages of other sites out whatever the token.
 //!
 //! With a token, every route needs `Authorization: Bearer <token>`; the token is never read from
 //! the query. A CORS preflight passes without it, any other `OPTIONS` request needs it. The
@@ -130,7 +130,7 @@ pub(crate) fn protect(
         .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::OPTIONS])
         .allow_headers(ALLOWED_HEADERS)
         .expose_headers(EXPOSED_HEADERS)
-        // The viewer always sends the token, so every request is preflighted; let it be cached.
+        // A viewer always sends the token, so every request is preflighted; let it be cached.
         .max_age(Duration::from_secs(7200))
         // Chromium builds that still send the Private Network Access preflight.
         .allow_private_network(true);
