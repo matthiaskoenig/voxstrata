@@ -67,7 +67,7 @@ jobs:
         # tests of the Python scripts (scripts/tests/test_notices.py).
         id: cargo-about
         run: echo "version=$(scripts/licenses/notices.sh --cargo-about-version)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-about@${{ steps.cargo-about.outputs.version }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -244,7 +244,7 @@ jobs:
           mpi-packages: ${{ env.MPI_PACKAGES }}
           native: require
       - name: The voxstrata of this change
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: voxstrata
           path: ${{ runner.temp }}
