@@ -601,6 +601,30 @@ pub enum Precision {
     Double,
 }
 
+/// How a field is carried along the vessel trees of a voxels scene with `terminals: "trees"`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TreeTransport {
+    /// The implicit upwind sweep (default): every vessel piece, the part of a segment within a
+    /// voxel, is a cell of the transport's sweep with the tissue's cells, so a piece is a mixing
+    /// tank of the time step.
+    #[default]
+    Sweep,
+    /// Compartment equations: every vessel segment is one well-mixed compartment, `V du/dt =
+    /// sum of Q_in (c_in - u)` with the flows of the perfusion, integrated beside the sweep of
+    /// the tissue by an implicit method of order 5 (`crates/vascular`). The trees exchange with
+    /// the tissue at the pieces of their terminals, which stay cells of the sweep with their
+    /// wells: the amounts which leave a tree in a step enter the sweep in it, and the amounts
+    /// the sweep hands to a tree enter it. On the CPU.
+    Compartments,
+}
+
+impl TreeTransport {
+    fn is_sweep(&self) -> bool {
+        *self == Self::Sweep
+    }
+}
+
 /// How the transport samples the prescribed concentration of incoming blood.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -782,6 +806,11 @@ pub struct VoxelOptions {
     /// The precision of the states on a GPU, `single` (default) or `double`.
     #[serde(default)]
     pub precision: Precision,
+    /// How the fields are carried along the vessel trees, `sweep` (default) or `compartments`
+    /// ([`TreeTransport`]); `compartments` with a voxels scene with `terminals: "trees"` on the
+    /// CPU alone.
+    #[serde(default, skip_serializing_if = "TreeTransport::is_sweep")]
+    pub trees: TreeTransport,
     /// Sampling of tabulated inflows, default step_end.
     #[serde(default, skip_serializing_if = "InflowSampling::is_step_end")]
     pub inflow_sampling: InflowSampling,
@@ -796,6 +825,17 @@ pub struct VoxelOptions {
     /// `mri` is written.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<ImageOutput>,
+    /// The mantissa bits kept of each value of the float images of `fields/` (1 to 23 of the 23
+    /// of a single-precision float, rounded to nearest), so that the bytes compress: a relative
+    /// error of at most `2^-(bits + 1)` per value, the store's chunks then byte-shuffled before
+    /// zstd. Absent (default): the values as computed, exact, without the shuffle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 23))]
+    pub image_bits: Option<u32>,
+    /// The movie of the store ([`MovieOutput`]): images as 8 or 16 bit integers at movie times
+    /// of their own, denser than `time.outputs`, for playback. Absent (default): none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub movie: Option<MovieOutput>,
     /// The step in s of the time courses of the totals (amounts, inflow, outflow), must be > 0
     /// and give at most a million curve times over `time.end` ([`CURVE_TIMES_LIMIT`]); with
     /// cells a whole multiple of `cells.split_step`, so that no curve time cuts a split step.
@@ -838,6 +878,69 @@ pub struct ImageOutput {
     /// grid ([`level_dims`]).
     #[serde(default)]
     pub level: u32,
+}
+
+/// The most movie times of a study ([`MovieOutput::times`]).
+pub const MOVIE_TIMES_LIMIT: usize = 100_000;
+
+/// `voxel.movie`: images of the run written as unsigned integers at the movie times, the group
+/// `movie/` of the store. A value is stored on a linear scale between the least and the greatest
+/// finite value of its image at its time and level (the array's attribute `range`), 0 where the
+/// image has none, so an image costs a byte or two per voxel before compression and its error
+/// is at most half a step of the scale: `1/508` of the range with 8 bits, `1/131068` with 16.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MovieOutput {
+    /// The images, at least one, as those of [`ImageOutput::images`]. Absent: every image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1))]
+    pub images: Option<Vec<String>>,
+    /// The movie times as spans, at least one ([`MovieSpan`]): the first time is 0, each span
+    /// steps from the end of the one before it (0 for the first) to its `until`. Each movie
+    /// time is a time the run stops at anyway: a whole multiple of the curve step
+    /// (`voxel.curve_dt`, [`Study::curve_dt`]) or `time.end`.
+    #[schemars(length(min = 1))]
+    pub every: Vec<MovieSpan>,
+    /// The finest level written, to the coarsest: 0 (default, the voxel grid) up to the
+    /// coarsest level of the grid ([`level_dims`]).
+    #[serde(default)]
+    pub level: u32,
+    /// The bits of a stored value, 8 (default) or 16.
+    #[serde(default = "default_movie_bits")]
+    #[schemars(extend("enum" = [8, 16]))]
+    pub bits: u32,
+}
+
+/// The default of [`MovieOutput::bits`].
+fn default_movie_bits() -> u32 {
+    8
+}
+
+/// A span of movie times ([`MovieOutput::every`]): a time every `step` up to `until`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MovieSpan {
+    /// The end of the span in s, above the end of the span before it, at most `time.end`.
+    pub until: f64,
+    /// The step in s, > 0, a whole fraction of the span.
+    #[schemars(extend("exclusiveMinimum" = 0))]
+    pub step: f64,
+}
+
+impl MovieOutput {
+    /// The movie times in s, ascending from 0: per span of `every` its start plus each whole
+    /// multiple of its step, to its `until` (given exactly, not summed).
+    pub fn times(&self) -> Vec<f64> {
+        let mut times = vec![0.0];
+        let mut start = 0.0;
+        for span in &self.every {
+            let n = ((span.until - start) / span.step).round().max(1.0) as usize;
+            times.extend((1..n).map(|k| start + k as f64 * span.step));
+            times.push(span.until);
+            start = span.until;
+        }
+        times
+    }
 }
 
 /// A box of the voxel grid, a region of the totals' and the signals' time courses. A voxel
@@ -1215,6 +1318,14 @@ impl VoxelOptions {
                 )));
             }
         }
+        if let Some(bits) = self.image_bits
+            && !(1..=23).contains(&bits)
+        {
+            return Err(invalid(format!(
+                "voxel.image_bits must be 1 to 23, the mantissa bits kept of a \
+                 single-precision value, got {bits}"
+            )));
+        }
         self.validate_images(fields, time, cells)?;
         self.validate_observation(fields, cells)
     }
@@ -1266,34 +1377,125 @@ impl VoxelOptions {
                 }
             }
             for name in entry.images.iter().flatten() {
-                let made = if name == "mri" {
-                    self.mri.is_some()
-                } else if name == "ct" {
-                    self.ct.is_some()
-                } else if let Some(component) = name.strip_prefix("flux.") {
-                    component.rsplit_once('.').is_some_and(|(id, axis)| {
-                        matches!(axis, "x" | "y" | "z") && self.fluxes.iter().any(|f| f == id)
-                    })
-                } else if let Some(state) = name.strip_prefix("cells.") {
-                    cells.is_some() && !state.is_empty()
+                self.check_image_name(&at, name, fields, cells)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks that `name`, an image of the list `<at>.images`, is one the run makes: a field
+    /// id, `mri` with `voxel.mri`, `ct` with `voxel.ct`, a flux component, `cells.<state>` with
+    /// `cells`.
+    fn check_image_name(
+        &self,
+        at: &str,
+        name: &str,
+        fields: &[FieldSpec],
+        cells: Option<&CellsSpec>,
+    ) -> Result<(), ContractError> {
+        let made = if name == "mri" {
+            self.mri.is_some()
+        } else if name == "ct" {
+            self.ct.is_some()
+        } else if let Some(component) = name.strip_prefix("flux.") {
+            component.rsplit_once('.').is_some_and(|(id, axis)| {
+                matches!(axis, "x" | "y" | "z") && self.fluxes.iter().any(|f| f == id)
+            })
+        } else if let Some(state) = name.strip_prefix("cells.") {
+            cells.is_some() && !state.is_empty()
+        } else {
+            fields.iter().any(|f| f.id == name)
+        };
+        if !made {
+            let ids: Vec<&str> = fields.iter().map(|f| f.id.as_str()).collect();
+            return Err(invalid(format!(
+                "{at}.images: '{name}' is no image of the run, whose images are the \
+                 fields [{}]{}{}{}",
+                ids.join(", "),
+                if cells.is_some() {
+                    ", cells.<state> per species state the cells store"
                 } else {
-                    fields.iter().any(|f| f.id == *name)
-                };
-                if !made {
-                    let ids: Vec<&str> = fields.iter().map(|f| f.id.as_str()).collect();
-                    return Err(invalid(format!(
-                        "{at}.images: '{name}' is no image of the run, whose images are the \
-                         fields [{}]{}{}{}",
-                        ids.join(", "),
-                        if cells.is_some() {
-                            ", cells.<state> per species state the cells store"
-                        } else {
-                            ""
-                        },
-                        if self.mri.is_some() { ", mri" } else { "" },
-                        if self.ct.is_some() { ", ct" } else { "" },
-                    )));
-                }
+                    ""
+                },
+                if self.mri.is_some() { ", mri" } else { "" },
+                if self.ct.is_some() { ", ct" } else { "" },
+            )));
+        }
+        Ok(())
+    }
+
+    /// The checks of `movie` that need the study alone: its images as those of `images`, its
+    /// bits 8 or 16, and its spans: each `until` above the one before and at most `time.end`,
+    /// each step > 0 and a whole fraction of its span, at most [`MOVIE_TIMES_LIMIT`] times, and
+    /// each time a whole multiple of the curve step `curve_dt` or `time.end`.
+    fn validate_movie(
+        &self,
+        fields: &[FieldSpec],
+        time: &TimeSpec,
+        cells: Option<&CellsSpec>,
+        curve_dt: f64,
+    ) -> Result<(), ContractError> {
+        let Some(movie) = &self.movie else {
+            return Ok(());
+        };
+        if !matches!(movie.bits, 8 | 16) {
+            return Err(invalid(format!(
+                "voxel.movie.bits must be 8 or 16, got {}",
+                movie.bits
+            )));
+        }
+        if movie.images.as_ref().is_some_and(Vec::is_empty) {
+            return Err(invalid(
+                "voxel.movie.images must not be empty (leave it out for every image)".into(),
+            ));
+        }
+        for name in movie.images.iter().flatten() {
+            self.check_image_name("voxel.movie", name, fields, cells)?;
+        }
+        if movie.every.is_empty() {
+            return Err(invalid(
+                "voxel.movie.every must hold a span: {\"until\", \"step\"}".into(),
+            ));
+        }
+        let (mut start, mut count) = (0.0, 1usize);
+        for (k, span) in movie.every.iter().enumerate() {
+            let at = format!("voxel.movie.every[{k}]");
+            let MovieSpan { until, step } = *span;
+            if !(step.is_finite() && step > 0.0) {
+                return Err(invalid(format!(
+                    "{at}.step must be finite and > 0, got {step}"
+                )));
+            }
+            if !(until.is_finite() && until > start && until <= time.end) {
+                return Err(invalid(format!(
+                    "{at}.until must be above {start} (the end of the span before it) and at \
+                     most time.end {}, got {until}",
+                    time.end
+                )));
+            }
+            let steps = (until - start) / step;
+            if (steps - steps.round()).abs() > 1e-9 * steps.max(1.0) || steps.round() < 1.0 {
+                return Err(invalid(format!(
+                    "{at}.step {step} must be a whole fraction of its span from {start} to \
+                     {until}"
+                )));
+            }
+            count = count.saturating_add(steps.round() as usize);
+            if count > MOVIE_TIMES_LIMIT {
+                return Err(invalid(format!(
+                    "voxel.movie.every gives more than {MOVIE_TIMES_LIMIT} movie times"
+                )));
+            }
+            start = until;
+        }
+        for t in movie.times() {
+            let k = t / curve_dt;
+            if (k - k.round()).abs() > 1e-9 * k.max(1.0) && t != time.end {
+                return Err(invalid(format!(
+                    "voxel.movie.every: the movie time {t} is no whole multiple of the curve \
+                     step {curve_dt} (voxel.curve_dt, by default cells.split_step with cells) \
+                     and not time.end: the run stops at the curve times alone"
+                )));
             }
         }
         Ok(())
@@ -1591,6 +1793,15 @@ pub fn check_voxels(study: &Study, scene: &Scene) -> Result<(), ContractError> {
             ));
         }
     }
+    let compartments =
+        (study.voxel.as_ref()).is_some_and(|v| v.trees == TreeTransport::Compartments);
+    let trees =
+        matches!(&scene.mesh, MeshSource::Voxels(spec) if spec.terminals == VoxelTerminals::Trees);
+    if compartments && !trees {
+        return Err(invalid(
+            "voxel.trees \"compartments\" requires a voxels scene with terminals \"trees\"".into(),
+        ));
+    }
     if !matches!(scene.mesh, MeshSource::Avascular { .. })
         && study.voxel.as_ref().is_some_and(|v| !v.fluxes.is_empty())
     {
@@ -1703,6 +1914,15 @@ pub fn check_voxels(study: &Study, scene: &Scene) -> Result<(), ContractError> {
         // The default `curve_dt` against `time.end`; a `curve_dt` the study gives is checked as it
         // loads.
         check_curve_times(study.curve_dt(), study.time.end)?;
+    }
+    if let Some(voxel) = &study.voxel {
+        // After the curve step: the movie times are curve times.
+        voxel.validate_movie(
+            &study.fields,
+            &study.time,
+            study.cells.as_ref(),
+            study.curve_dt(),
+        )?;
     }
     Ok(())
 }
@@ -1860,6 +2080,19 @@ pub fn check_observation_grid(
                 dims[2]
             )));
         }
+    }
+    if let Some(movie) = &options.movie
+        && movie.level as usize >= levels
+    {
+        return Err(invalid(format!(
+            "voxel.movie.level {} is above the coarsest level {} of the grid ({} x {} x {} \
+             voxels, {levels} levels)",
+            movie.level,
+            levels - 1,
+            dims[0],
+            dims[1],
+            dims[2]
+        )));
     }
     if let Some(mri) = &options.mri
         && mri.level as usize >= levels

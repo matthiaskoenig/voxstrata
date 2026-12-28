@@ -684,7 +684,7 @@ pub fn mri_info(protocol: &MriProtocol, agents: &[ResolvedAgent], keys: &StudyKe
     let method = "S = M0 sin(a) (1 - E1) / (1 - cos(a) E1) exp(-TE R2*) with E1 = exp(-TR R1), \
                   of the rates R1 = 1/T1 + sum r1 v C and R2* = 1/T2* + sum r2* v C over each \
                   agent and compartment of the voxel: v the compartment's share of the voxel (the \
-                  blood phi t, the hepatocytes (1 - phi - beta) t, the bile beta t, the lumen of \
+                  blood phi t, the hepatocytes their share times t, the bile beta t, the lumen of \
                   a tree its share of the voxel's lumen) and C the agent's concentration there \
                   (the field's in the blood and the bile, the cell species' in the hepatocytes, \
                   in the lumen the storage-weighted mean of the voxel's group of vessel pieces). \
@@ -764,8 +764,8 @@ pub fn ct_info(protocol: &CtProtocol, agents: &[ResolvedAgent]) -> ImageInfo {
         agents_in(agents)
     );
     let method = "HU = hu0 + sum k v C over each agent and compartment of the voxel: v the \
-                  compartment's share of the voxel (the blood phi t, the hepatocytes (1 - phi - \
-                  beta) t, the lumen of a tree its share of the voxel's lumen) and C the agent's \
+                  compartment's share of the voxel (the blood phi t, the hepatocytes their share \
+                  times t, the lumen of a tree its share of the voxel's lumen) and C the agent's \
                   concentration there. Each coarse level is the plain mean of its block \
                   (docs/methods/voxel/observation.md)."
         .to_string();

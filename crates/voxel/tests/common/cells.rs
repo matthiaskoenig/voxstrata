@@ -67,10 +67,7 @@ pub fn step_cells(
 pub const POROSITY: f64 = 0.15;
 
 /// The shares of the tissue's phases of the study of set 10: its blood, no bile.
-pub const SHARES: PhaseShares = PhaseShares {
-    blood: POROSITY,
-    bile: 0.0,
-};
+pub const SHARES: PhaseShares = PhaseShares::filling(POROSITY, 0.0);
 
 /// The voxels of the tissue box along x, y and z: beads at `x = 0` and `x = 5`, 64 inner voxels.
 pub const BOX: [usize; 3] = [6, 4, 4];
@@ -135,10 +132,7 @@ pub const BILE: f64 = 0.005;
 
 /// The shares of the tissue's phases with a bile link: the blood of the study of set 10 and the
 /// bile [`BILE`].
-pub const BILE_SHARES: PhaseShares = PhaseShares {
-    blood: POROSITY,
-    bile: BILE,
-};
+pub const BILE_SHARES: PhaseShares = PhaseShares::filling(POROSITY, BILE);
 
 /// `problem` as the problem of the bile phase, its bile `fraction` [`BILE`] (the other keys their
 /// defaults), on the same tissue: a closed box's bile, whose field neither flows nor diffuses.

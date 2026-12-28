@@ -108,10 +108,7 @@ mod tests {
         assert_eq!(model.time_unit_s, 60.);
         let grid = Grid::new([[0.; 3], [50.; 3]], 50.).unwrap();
         assert_eq!(grid.voxel_volume_um3(), 125000.);
-        let shares = PhaseShares {
-            blood: 0.2,
-            bile: 0.,
-        };
+        let shares = PhaseShares::filling(0.2, 0.);
         let tissue = [0.625];
         // Vblood, Vli and Vvoxel are normalized to a 125000 um^3 voxel.
         let point: Vec<_> = model.point(shares, 0.625, 125000., &[1.]).take(3).collect();

@@ -101,6 +101,8 @@ impl VoxelRun {
         let options = study.voxel.context("missing voxel options")?;
         ensure!(
             options.images.is_empty()
+                && options.movie.is_none()
+                && options.image_bits.is_none()
                 && options.mri.is_none()
                 && options.ct.is_none()
                 && options.regions.is_empty()
@@ -426,7 +428,7 @@ impl VoxelRun {
         };
         let weight = source
             .weight()
-            .share(self.porosity, 0.0)
+            .share(self.porosity, 1.0 - self.porosity, 0.0)
             .map(|share| image_weight(share, 1.0));
         let bytes = self.array(&name)?;
         let dims = contracts::level_dims(self.dims);

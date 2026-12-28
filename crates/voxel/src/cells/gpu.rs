@@ -74,6 +74,7 @@ struct CellsArg {
     slots: u64,
     blood: f64,
     bile: f64,
+    cells: f64,
     volume: f64,
     span: f64,
     atol: f64,
@@ -86,8 +87,8 @@ struct CellsArg {
     mapped: u64,
 }
 
-// The kernels' `Cells` holds 13 fields of 8 bytes.
-const _: () = assert!(std::mem::size_of::<CellsArg>() == 13 * 8);
+// The kernels' `Cells` holds 14 fields of 8 bytes.
+const _: () = assert!(std::mem::size_of::<CellsArg>() == 14 * 8);
 
 // SAFETY: plain old data of the kernels' `Cells`, field for field.
 unsafe impl DeviceRepr for CellsArg {}
@@ -780,6 +781,7 @@ impl<R: CellsReal> GpuCells<R> {
             slots: self.flows.cells as u64,
             blood: self.shares.blood,
             bile: self.shares.bile,
+            cells: self.shares.cells,
             volume: self.volume,
             span,
             atol: self.model.integration_atol(self.shares),

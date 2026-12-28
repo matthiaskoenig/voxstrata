@@ -1430,6 +1430,75 @@
         }
       ]
     },
+    "MovieOutput": {
+      "additionalProperties": false,
+      "description": "`voxel.movie`: images of the run written as unsigned integers at the movie times, the group\n`movie/` of the store. A value is stored on a linear scale between the least and the greatest\nfinite value of its image at its time and level (the array's attribute `range`), 0 where the\nimage has none, so an image costs a byte or two per voxel before compression and its error\nis at most half a step of the scale: `1/508` of the range with 8 bits, `1/131068` with 16.",
+      "properties": {
+        "bits": {
+          "default": 8,
+          "description": "The bits of a stored value, 8 (default) or 16.",
+          "enum": [
+            8,
+            16
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "every": {
+          "description": "The movie times as spans, at least one ([`MovieSpan`]): the first time is 0, each span\nsteps from the end of the one before it (0 for the first) to its `until`. Each movie\ntime is a time the run stops at anyway: a whole multiple of the curve step\n(`voxel.curve_dt`, [`Study::curve_dt`]) or `time.end`.",
+          "items": {
+            "$ref": "#/$defs/MovieSpan"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "images": {
+          "description": "The images, at least one, as those of [`ImageOutput::images`]. Absent: every image.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "level": {
+          "default": 0,
+          "description": "The finest level written, to the coarsest: 0 (default, the voxel grid) up to the\ncoarsest level of the grid ([`level_dims`]).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "every"
+      ],
+      "type": "object"
+    },
+    "MovieSpan": {
+      "additionalProperties": false,
+      "description": "A span of movie times ([`MovieOutput::every`]): a time every `step` up to `until`.",
+      "properties": {
+        "step": {
+          "description": "The step in s, > 0, a whole fraction of the span.",
+          "exclusiveMinimum": 0,
+          "format": "double",
+          "type": "number"
+        },
+        "until": {
+          "description": "The end of the span in s, above the end of the span before it, at most `time.end`.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "until",
+        "step"
+      ],
+      "type": "object"
+    },
     "MriAgent": {
       "additionalProperties": false,
       "description": "A field as an MRI contrast agent. The field's phase decides its compartments: a field of the\nblood phase is in the blood, the lumen of the trees A, P and V and (a cells' field) the\ncells; a field of the bile phase in the bile and the lumen of the tree B.",
@@ -2308,6 +2377,21 @@
       ],
       "type": "object"
     },
+    "TreeTransport": {
+      "description": "How a field is carried along the vessel trees of a voxels scene with `terminals: \"trees\"`.",
+      "oneOf": [
+        {
+          "const": "sweep",
+          "description": "The implicit upwind sweep (default): every vessel piece, the part of a segment within a\nvoxel, is a cell of the transport's sweep with the tissue's cells, so a piece is a mixing\ntank of the time step.",
+          "type": "string"
+        },
+        {
+          "const": "compartments",
+          "description": "Compartment equations: every vessel segment is one well-mixed compartment, `V du/dt =\nsum of Q_in (c_in - u)` with the flows of the perfusion, integrated beside the sweep of\nthe tissue by an implicit method of order 5 (`crates/vascular`). The trees exchange with\nthe tissue at the pieces of their terminals, which stay cells of the sweep with their\nwells: the amounts which leave a tree in a step enter the sweep in it, and the amounts\nthe sweep hands to a tree enter it. On the CPU.",
+          "type": "string"
+        }
+      ]
+    },
     "Units": {
       "additionalProperties": false,
       "properties": {
@@ -2435,6 +2519,16 @@
           },
           "type": "array"
         },
+        "image_bits": {
+          "description": "The mantissa bits kept of each value of the float images of `fields/` (1 to 23 of the 23\nof a single-precision float, rounded to nearest), so that the bytes compress: a relative\nerror of at most `2^-(bits + 1)` per value, the store's chunks then byte-shuffled before\nzstd. Absent (default): the values as computed, exact, without the shuffle.",
+          "format": "uint32",
+          "maximum": 23,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "images": {
           "description": "The images of the store written at each output time and the finest level each is\nwritten from ([`ImageOutput`]): image `i` at output time `t` from the least `level` of\nthe entries that hold both, to the coarsest level; no entry holds them, not written at\n`t` (NaN, its ranges `null`). Empty (default): every image at every output time from\nlevel 0. `mri` and `ct` from at most `mri.level`, so the MRI volume is there wherever\n`mri` is written.",
           "items": {
@@ -2459,6 +2553,17 @@
             "$ref": "#/$defs/InitialState"
           },
           "type": "array"
+        },
+        "movie": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MovieOutput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The movie of the store ([`MovieOutput`]): images as 8 or 16 bit integers at movie times\nof their own, denser than `time.outputs`, for playback. Absent (default): none."
         },
         "mri": {
           "anyOf": [
@@ -2490,6 +2595,10 @@
           },
           "maxItems": 1000,
           "type": "array"
+        },
+        "trees": {
+          "$ref": "#/$defs/TreeTransport",
+          "description": "How the fields are carried along the vessel trees, `sweep` (default) or `compartments`\n([`TreeTransport`]); `compartments` with a voxels scene with `terminals: \"trees\"` on the\nCPU alone."
         },
         "voxel_um": {
           "description": "The edge in um of the voxels of a lobules scene's grid, finite and > 0: required with a\nlobules scene, refused with a voxels scene, which sets its edge in `mesh.voxel_um`\n([`check_voxels`]).",

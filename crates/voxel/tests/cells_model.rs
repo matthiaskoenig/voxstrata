@@ -270,10 +270,7 @@ fn compartments_are_shares_of_the_voxel_and_their_litres_are_physical() {
     // the voxel, `phi t V`, `(1 - phi - beta) t V` and `beta t V`.
     let (h, t) = (100.0f64, 0.8);
     let volume = h.powi(3);
-    let shares = PhaseShares {
-        blood: 0.15,
-        bile: 0.005,
-    };
+    let shares = PhaseShares::filling(0.15, 0.005);
     let (spec, dir) = bile_cells();
     let model = CellModel::load(&spec, &fields(), &dir).unwrap();
     let state = |id: &str| model.source.state_ids.iter().position(|s| s == id).unwrap();
@@ -294,10 +291,7 @@ fn compartments_are_shares_of_the_voxel_and_their_litres_are_physical() {
     // hepatocytes (the blood's), not by the bile's.
     assert_eq!(model.integration_atol(shares), 1e-9 * 0.15);
     assert_eq!(shares.least(), 0.15);
-    let thin_blood = PhaseShares {
-        blood: 0.9,
-        bile: 0.005,
-    };
+    let thin_blood = PhaseShares::filling(0.9, 0.005);
     assert_eq!(thin_blood.least(), 1.0 - 0.9 - 0.005);
     // A compartment of a fixed size is its litres in every voxel: the plain model's bile of 1 L
     // and lumen of 0.1 L, in units of a voxel of 100 um and of 20 um.

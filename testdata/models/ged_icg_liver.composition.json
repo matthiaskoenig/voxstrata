@@ -1,0 +1,52 @@
+{
+  "schema": "voxstrata.model-composition/1",
+  "id": "ged_icg_liver",
+  "name": "Gadoxetate and indocyanine green in the liver",
+  "notes": "# Gadoxetate and indocyanine green in the liver\n\nThe livers of the PBPK models of gadoxetate (`pkdb.gdeobdtpa_liver`) and of indocyanine green (`pkdb.icg_liver`) as the two members of one top model. They share the volumes of the liver, its transporters and the exchange between plasma and interstitium, which are joined; each substance keeps its own species and reactions. The phases are those of the typical liver: plasma, erythrocytes, interstitial fluid, hepatocytes and bile, the rest of the voxel the cells which are no hepatocytes. The models have no erythrocytes, so that phase has no compartment.",
+  "instances": [
+    {
+      "id": "ged",
+      "model": "pkdb.gdeobdtpa_liver"
+    },
+    {
+      "id": "icg",
+      "model": "pkdb.icg_liver"
+    }
+  ],
+  "auto_join": "equal",
+  "joins": [],
+  "phases": [
+    {
+      "id": "plasma",
+      "phase_key": "plasma",
+      "fraction": "f_voxel_ext",
+      "value": 0.058
+    },
+    {
+      "id": "erythrocyte",
+      "phase_key": "erythrocyte",
+      "value": 0.048
+    },
+    {
+      "id": "interstitial_fluid",
+      "phase_key": "interstitial_fluid",
+      "value": 0.049
+    },
+    {
+      "id": "hepatocyte",
+      "phase_key": "hepatocyte",
+      "value": 0.78
+    },
+    {
+      "id": "bile",
+      "phase_key": "bile",
+      "value": 0.004
+    }
+  ],
+  "mapping": {
+    "Vplasma": "plasma",
+    "Vinterstitial": "interstitial_fluid",
+    "Vcell": "hepatocyte",
+    "Vbile": "bile"
+  }
+}

@@ -246,6 +246,8 @@ pub struct AgentCompartment {
 struct CellsOf {
     /// The porosity `phi` of the fields of the blood phase they are linked to.
     porosity: f64,
+    /// The hepatocytes' share of the tissue ([`CellModel::shares`]).
+    share: f64,
     /// The images of their species states: the name, the place among the stored states and the
     /// weight.
     images: Vec<(String, usize, ImageWeight)>,
@@ -457,6 +459,7 @@ impl Observation {
                 let field = field_of(&format!("cells.species[{l}]"), &blood.field)?;
                 Some(CellsOf {
                     porosity: fields[field].porosity,
+                    share: model.shares(fields[field].porosity, bile_share).cells,
                     images: cell_images(model),
                     outputs: options
                         .cell_outputs
@@ -628,11 +631,15 @@ impl Observation {
     }
 
     /// The phases' shares of the tissue: the blood's that of the cells' fields (1 without cells),
-    /// the bile's `beta`.
+    /// the bile's `beta`, the hepatocytes' the cells'.
     fn shares(&self) -> PhaseShares {
-        PhaseShares {
-            blood: self.cells.as_ref().map_or(1.0, |c| c.porosity),
-            bile: self.bile_share,
+        match &self.cells {
+            Some(cells) => PhaseShares {
+                blood: cells.porosity,
+                bile: self.bile_share,
+                cells: cells.share,
+            },
+            None => PhaseShares::filling(1.0, self.bile_share),
         }
     }
 
@@ -861,7 +868,7 @@ impl Observation {
     ) -> Vec<Vec<f32>> {
         let dims = contracts::level_dims(self.grid.dims);
         let shares = self.shares();
-        let share = weight.share(shares.blood, shares.bile);
+        let share = weight.share(shares.blood, shares.cells, shares.bile);
         let weights: Option<Vec<f32>> = share.map(|share| {
             use rayon::prelude::*;
             (self.fractions.lumen_samples().par_iter())
@@ -1321,6 +1328,7 @@ mod tests {
             cells: Some(CellsOf {
                 outputs: Vec::new(),
                 porosity,
+                share: 1.0 - porosity,
                 images: Vec::new(),
             }),
             columns: Vec::new(),
@@ -1390,14 +1398,18 @@ mod tests {
         values[..6].copy_from_slice(&[1.0, 4.0, f32::NAN, 3.0, 3.0, 4.0]);
         let mut of = observation(lumen, 0.5);
         let blood = of.image_levels(values.clone(), ImageWeight::Blood, 1);
-        of.bile_share = 0.5;
+        let set_bile = |of: &mut Observation, bile: f64| {
+            of.bile_share = bile;
+            of.cells.as_mut().unwrap().share = 1.0 - 0.5 - bile;
+        };
+        set_bile(&mut of, 0.5);
         let bile = of.image_levels(values.clone(), ImageWeight::Bile, 1);
         assert_eq!(bile[0][..2], [2.0, 3.0]);
         let bits = |level: &[f32]| level.iter().map(|x| x.to_bits()).collect::<Vec<u32>>();
         assert_eq!(bits(&bile[0]), bits(&blood[0]));
         let cells = of.image_levels(values.clone(), ImageWeight::Cells, 1);
         assert!(cells[0].iter().all(|x| x.is_nan()));
-        of.bile_share = 0.25;
+        set_bile(&mut of, 0.25);
         let cells = of.image_levels(values, ImageWeight::Cells, 1);
         assert_eq!(bits(&cells[0][..2]), bits(&blood[0][..2]));
     }

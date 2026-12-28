@@ -680,10 +680,7 @@ fn a_kept_step_below_the_smallest_step_of_the_split_step_still_steps() {
 fn gadoxetate_models() -> [(&'static str, CellModel, PhaseShares); 2] {
     let (bile_spec, dir) = bile_cells();
     let variant = CellModel::load(&bile_spec, &common::cells::fields(), &dir).unwrap();
-    let with_bile = PhaseShares {
-        blood: POROSITY,
-        bile: 0.005,
-    };
+    let with_bile = PhaseShares::filling(POROSITY, 0.005);
     [
         ("plain", gadoxetate().0, SHARES),
         ("bile variant", variant, with_bile),
@@ -1414,10 +1411,7 @@ fn a_zonated_parameter_takes_its_table_at_each_voxel() {
             mapped[1][v]
         );
     }
-    let shares = PhaseShares {
-        blood: 0.15,
-        bile: 0.0,
-    };
+    let shares = PhaseShares::filling(0.15, 0.0);
     let point: Vec<f64> = model.point(shares, 1.0, 1e3, &[0.25, 0.75]).collect();
     let ids = &model.source.parameter_ids;
     let at = |id: &str| point[ids.iter().position(|p| p == id).unwrap()];

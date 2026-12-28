@@ -793,7 +793,7 @@ fn a_blood_image_on_the_device_averages_a_block_by_the_porosity_times_the_tissue
     let mut values = vec![0.0f32; 66];
     values[..6].copy_from_slice(&[1.0, 4.0, f32::NAN, 3.0, 3.0, 4.0]);
     let image = |weight: ImageWeight, blood: f64, bile: f64, first: usize| {
-        let shares = PhaseShares { blood, bile };
+        let shares = PhaseShares::filling(blood, bile);
         voxel::testing::device_image(&dev, &levels, &values, &tissue, weight, shares, first)
             .unwrap()
     };

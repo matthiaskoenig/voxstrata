@@ -1,0 +1,31 @@
+# Rectangle_quad_10000: 4 trees, 120012 edges, 10001 terminals
+set	dt_s	method	reltol	threads	seconds	steps	rejected	steps_per_dt	error
+Rectangle_quad_10000	1.2	radau	1e-4	1	10.208	4983	47	1.6	7.23e-7
+Rectangle_quad_10000	1.2	radau	1e-4	4	5.993	4983	47	1.6	7.23e-7
+Rectangle_quad_10000	1.2	radau	1e-6	1	21.499	11845	37	3.7	1.36e-8
+Rectangle_quad_10000	1.2	radau	1e-6	4	13.789	11845	37	3.7	1.36e-8
+Rectangle_quad_10000	1.2	radau	1e-8	1	32.421	23896	31	7.5	1.15e-10
+Rectangle_quad_10000	1.2	radau	1e-8	4	25.135	23896	31	7.5	1.15e-10
+Rectangle_quad_10000	1.2	cvodes	1e-4	1	48.532	33623	21	10.5	1.54e-5
+Rectangle_quad_10000	1.2	cvodes	1e-4	4	32.577	33623	21	10.5	1.54e-5
+Rectangle_quad_10000	1.2	cvodes	1e-6	1	95.595	84814	1225	26.5	4.63e-6
+Rectangle_quad_10000	1.2	cvodes	1e-6	4	63.974	84814	1225	26.5	4.63e-6
+Rectangle_quad_10000	1.2	cvodes	1e-8	1	165.095	187041	6607	58.5	4.48e-7
+Rectangle_quad_10000	1.2	cvodes	1e-8	4	149.287	187041	6607	58.5	4.48e-7
+Rectangle_quad_10000	0.25	radau	1e-4	1	35.238	17977	25	1.2	2.07e-7
+Rectangle_quad_10000	0.25	radau	1e-4	4	19.804	17977	25	1.2	2.07e-7
+Rectangle_quad_10000	0.25	radau	1e-6	1	44.868	29569	31	1.9	4.89e-9
+Rectangle_quad_10000	0.25	radau	1e-6	4	28.608	29569	31	1.9	4.89e-9
+Rectangle_quad_10000	0.25	radau	1e-8	1	83.086	55989	27	3.6	1.60e-10
+Rectangle_quad_10000	0.25	radau	1e-8	4	62.179	55989	27	3.6	1.60e-10
+Rectangle_quad_10000	0.25	cvodes	1e-4	1	87.540	77893	87	5.1	1.38e-5
+Rectangle_quad_10000	0.25	cvodes	1e-4	4	75.250	77893	87	5.1	1.38e-5
+Rectangle_quad_10000	0.25	cvodes	1e-6	1	248.797	185493	1818	12.1	1.09e-6
+Rectangle_quad_10000	0.25	cvodes	1e-6	4	145.272	185493	1818	12.1	1.09e-6
+Rectangle_quad_10000	0.25	cvodes	1e-8	1	344.180	392096	15444	25.5	7.47e-8
+Rectangle_quad_10000	0.25	cvodes	1e-8	4	402.348	392096	15444	25.5	7.47e-8
+Rectangle_quad_10000	splitting: 1.2 s against 0.25 s at the reference tolerance	1.78e-3
+
+real	41m54.017s
+user	52m12.006s
+sys	0m16.747s

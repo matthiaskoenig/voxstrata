@@ -74,6 +74,20 @@ For example, a volume of 0.1 times `Vvoxel` stays 0.1 internally. Its physical v
 phases. An explicit reference binding checks initial phase ratios against the tissue
 shares before multiplication by the tissue fraction.
 
+**Phases which do not fill the voxel.** Without the reference the hepatocytes are the rest of the
+tissue beside the blood and the bile, \(1 - \phi - \beta\). With the explicit binding
+`cells.volumes.voxel` the model states its phases as shares of its voxel, and they need not fill
+it: the blood's and the bile's share must be the transport's (the field's `porosity`,
+`bile.fraction`), and the hepatocytes' share \(\sigma\) is the model's, at most the rest. The
+hepatocytes of a voxel are then \(\sigma\, \theta\, H\), in the model's sizes, the amounts and
+means of the cells, the images weighted by the cells and the MRI and CT alike, on the CPU and in
+the CUDA kernels. What remains of the tissue, \(1 - \phi - \beta - \sigma\), is no compartment
+of the transport or of the cells: in a liver the erythrocytes and the cells which are no
+hepatocytes, and volumes of the model beside the phases such as an interstitium, which is a
+share of the whole voxel. A study whose model states the rest as its hepatocytes runs as before,
+and a share above the rest is refused at load, naming it. The integrator's absolute tolerance
+takes the lesser of \(\phi\) and \(\sigma\).
+
 **The start.** The engine starts every voxel from the model's start at its default sizes, a
 species at that concentration in its compartment of the voxel and any other state at that value.
 Apart from the reference scaling above, a start which read a compartment's size or an amount, directly or through other starts and

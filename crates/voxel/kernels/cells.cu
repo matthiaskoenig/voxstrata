@@ -33,7 +33,7 @@
 // `bile * tissue * volume` in the bile.
 //
 // The model's point parameters are its compartments in units of the voxel's volume (the CPU's
-// `CellModel::point`): the blood `blood t`, the hepatocytes `(1 - blood - bile) t`, the bile
+// `CellModel::point`): the blood `blood t`, the hepatocytes `cells t`, the bile
 // `bile t` (CELL_BILE), each fixed compartment its litres over the voxel's, `litres / (volume
 // CELL_LITRES_PER_UM3)`, then the study's parameters: a number CELL_PARAMETER[q], or where
 // CELL_PARAMETER_MAPPED[q] = m >= 0 (a table over the lobules' zonation) the slot's own value
@@ -103,6 +103,7 @@ struct Cells {
     u64 slots;              // the slots
     double blood;           // the blood's share of the tissue, the porosity of its fields
     double bile;            // the bile's share of the tissue, 0 without bile
+    double cells;           // the hepatocytes' share of the tissue: the rest, or the model's
     double volume;          // the volume of a voxel in um^3
     double span;            // the split step in the model's time, (t1 - t0) / time_unit_s
     double atol;            // the integrator's absolute tolerance, in units of the voxel's volume
@@ -116,7 +117,7 @@ struct Cells {
     const REAL* mapped;     // per mapped parameter and slot: its value in the slot's voxel; null
                             // without mapped parameters
 };
-static_assert(sizeof(Cells) == 13 * 8, "the Rust CellsArg");
+static_assert(sizeof(Cells) == 14 * 8, "the Rust CellsArg");
 
 // The units of the amount `x` mM um^3 at the scale `scale`, `rint(x scale)`, the word `overflow`
 // set where they are not within 2^62 in magnitude (`sweep.cu`'s `FIXED_RANGE`: the cells fed the
@@ -128,7 +129,7 @@ __device__ __forceinline__ long long cell_units(double x, double scale, u64* ove
 }
 
 // The size of the compartment of the stored state j in a cell of the tissue fraction t, in units
-// of the voxel's volume: the blood's `blood t`, the hepatocytes' `(1 - blood - bile) t`, the
+// of the voxel's volume: the blood's `blood t`, the hepatocytes' `cells t`, the
 // bile's `bile t`, a fixed compartment's litres over the voxel's, or 1 for a state which is no
 // species (the CPU's `cells::size`).
 __device__ __forceinline__ double cell_size(const Cells& a, int j, double t) {
@@ -136,7 +137,7 @@ __device__ __forceinline__ double cell_size(const Cells& a, int j, double t) {
         case 1:
             return a.blood * t;
         case 2:
-            return (1.0 - a.blood - a.bile) * t;
+            return a.cells * t;
         case 3:
             return CELL_FIXED[j] / (a.volume * CELL_LITRES_PER_UM3);
         case 4:
@@ -233,7 +234,7 @@ __device__ __forceinline__ Counted couple_cell(const Cells& a, u64 s, float t32)
     const double t = (double)t32;
     REAL p[CELL_P];
     p[0] = (REAL)(a.blood * t);
-    p[1] = (REAL)((1.0 - a.blood - a.bile) * t);
+    p[1] = (REAL)(a.cells * t);
     int next = 2;
     if (CELL_BILE) p[next++] = (REAL)(a.bile * t);
     for (int i = 0; i < CELL_RELATIVE_N; i++) {

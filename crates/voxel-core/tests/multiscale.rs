@@ -73,7 +73,7 @@ fn the_tags_of_a_block_are_ored_and_the_range_is_the_finite_extent() {
 #[test]
 fn an_image_is_weighed_by_the_volume_of_its_compartment() {
     use Compartment::*;
-    let weight = |source: ImageSource| source.weight().share(0.2, 0.05);
+    let weight = |source: ImageSource| source.weight().share(0.2, 0.75, 0.05);
     assert_eq!(weight(ImageSource::Field), Some(0.2));
     assert_eq!(weight(ImageSource::Cell(Blood)), Some(0.2));
     assert_eq!(weight(ImageSource::Cell(Cells)), Some(1.0 - 0.2 - 0.05));

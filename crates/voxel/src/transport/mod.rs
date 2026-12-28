@@ -54,6 +54,7 @@
 
 pub mod batch;
 pub(crate) mod batch_diffusion;
+pub(crate) mod compartments;
 pub(crate) mod device_plan;
 pub mod diffusion;
 pub(crate) mod diffusion_gpu;
@@ -408,6 +409,9 @@ enum Backend {
 /// are sums in double in a fixed order on either.
 #[derive(Debug)]
 pub struct Transport {
+    /// The trees as compartment equations beside the sweep, on the CPU
+    /// ([`Transport::with_compartments`]).
+    compartments: Option<Box<compartments::Compartments>>,
     /// The device's state.
     backend: Backend,
     /// The lanes: each field's id, constants and boundaries ([`Lane::boundaries`]), in the
@@ -459,6 +463,8 @@ pub(crate) struct CpuLane<'a> {
     pub(crate) plan: &'a PhasePlan,
     /// The lane's coefficients and boundary values.
     settings: &'a Lane,
+    /// The trees as compartments, where they are.
+    compartments: Option<&'a compartments::Compartments>,
 }
 
 impl CpuLane<'_> {
@@ -513,6 +519,17 @@ impl CpuLane<'_> {
     #[inline]
     pub(crate) fn value(&self, c: usize) -> f64 {
         self.rows[c * self.lanes + self.lane]
+    }
+
+    /// The concentration of the lane in the vessel piece `n` of the phase's graph in mM: that
+    /// of its cell, or of its compartment where the trees are compartments.
+    #[inline]
+    pub(crate) fn node(&self, n: usize) -> f64 {
+        let tissue = self.plan.tissue_cells;
+        match self.compartments {
+            Some(of) => of.node(n, self.lane, |node| self.value(tissue + node)),
+            None => self.value(tissue + n),
+        }
     }
 
     /// The storage of the cell `c` in um^3 for the lane's porosity ([`PhasePlan::storage`]).
@@ -728,6 +745,26 @@ impl Transport {
         Ok(Transport::on_cpu_with(plan, lanes, pool, state))
     }
 
+    /// [`Transport::new`] on the plan `plan` of the graph `cut` cut to the pieces of the
+    /// terminals, the rest of the trees compartment equations beside the sweep
+    /// ([`compartments`], [`contracts::TreeTransport::Compartments`]); `lanes` those of the
+    /// whole graph. Its nodes, amounts, boundaries and totals are those of the whole graph;
+    /// [`Transport::state`] and [`Transport::cells`] those of the plan.
+    ///
+    /// Errors: those of [`Transport::new`]; [`VoxelError::Solver`] where the flows of a tree
+    /// are no network of compartments.
+    pub(crate) fn with_compartments(
+        plan: Arc<PhasePlan>,
+        mut lanes: Lanes,
+        threads: usize,
+        cut: Arc<compartments::Cut>,
+    ) -> Result<Transport, VoxelError> {
+        let of = compartments::Compartments::new(cut, &plan, &mut lanes)?;
+        let mut transport = Transport::new(plan, lanes, threads)?;
+        transport.compartments = Some(Box::new(of));
+        Ok(transport)
+    }
+
     /// [`Transport::new`] with the trees in one chain with the tissue ([`PhasePlan::order`],
     /// the well links on it) whatever the plan's links: the reference the sweep with the trees
     /// apart equals bit for bit, for the tests ([`crate::testing::transport_in_one_chain`]).
@@ -793,6 +830,7 @@ impl Transport {
             pool.install(|| BatchSteps::new(&plan, &lanes).map(Box::new))
         };
         Transport {
+            compartments: None,
             dt: lanes.dt,
             depth: match state.is_apart() {
                 true => plan.trees_apart().map_or(0, |a| a.order().depth()),
@@ -923,6 +961,7 @@ impl Transport {
             (false, _) => 1,
         };
         Ok(Transport {
+            compartments: None,
             backend: Backend::Cuda {
                 state,
                 flows: flows.inner.clone(),
@@ -975,7 +1014,8 @@ impl Transport {
             )));
         }
         let (dt, start) = (self.dt, self.time);
-        let lanes = &self.lanes;
+        let lanes = &mut self.lanes;
+        let mut compartments = self.compartments.as_deref_mut();
         let (steps, longest) = (&mut self.steps, &mut self.longest);
         let mut count = |t: f64, h: f64, wait: &Wait<'_>| {
             *steps += 1;
@@ -993,7 +1033,13 @@ impl Transport {
             } => steps_to(start, t_end, dt, |t, h| {
                 let chunks = ball_chunks.as_mut();
                 let diffusion = diffusion.as_deref_mut();
+                if let Some(of) = compartments.as_deref_mut() {
+                    pool.install(|| of.before(lanes, t, h))?;
+                }
                 state.step(pool, plan, lanes, diffusion, chunks, t, h)?;
+                if let Some(of) = compartments.as_deref_mut() {
+                    pool.install(|| of.after(|k| state.totals(plan, k), t, h))?;
+                }
                 count(t, h, &|| Ok(()))
             })?,
             Backend::Cuda { state, .. } => {
@@ -1139,6 +1185,7 @@ impl Transport {
                 lane: k,
                 plan,
                 settings: self.lane(k),
+                compartments: self.compartments.as_deref(),
             }),
             Backend::Cuda { .. } => None,
         }
@@ -1355,7 +1402,16 @@ impl Transport {
     ///
     /// Where `k` is no lane of the batch.
     pub fn boundaries(&self, k: usize) -> &[Boundary] {
-        &self.lane(k).boundaries
+        match &self.compartments {
+            Some(of) => of.boundaries(self.lane_index(k)),
+            None => &self.lane(k).boundaries,
+        }
+    }
+
+    /// `k`, a lane of the batch.
+    fn lane_index(&self, k: usize) -> usize {
+        self.lane(k);
+        k
     }
 
     /// The concentration of each voxel's blood of lane `k` in mM ([`crate::Grid::index`]
@@ -1409,7 +1465,9 @@ impl Transport {
                 first,
                 pool.install(|| {
                     let values = voxel_values(state.lane_reader(k), plan);
-                    let share = ImageSource::Field.weight().share(porosity, 0.0);
+                    let share = ImageSource::Field
+                        .weight()
+                        .share(porosity, 1.0 - porosity, 0.0);
                     let share = share.expect("a field is weighed by its blood");
                     let weights: Vec<f32> = (plan.fractions.lumen_samples().par_iter())
                         .map(|&m| multiscale::image_weight(share, tissue_of(m)))
@@ -1434,9 +1492,13 @@ impl Transport {
         match &self.backend {
             Backend::Cpu { state, plan, .. } => {
                 let lanes = self.lanes.len();
-                Ok((state.rows()[plan.tissue_cells * lanes..].chunks(lanes))
-                    .map(|row| row[k] as f32)
-                    .collect())
+                let rows = &state.rows()[plan.tissue_cells * lanes..];
+                Ok(match &self.compartments {
+                    Some(of) => (0..of.nodes())
+                        .map(|n| of.node(n, k, |node| rows[node * lanes + k]) as f32)
+                        .collect(),
+                    None => rows.chunks(lanes).map(|row| row[k] as f32).collect(),
+                })
             }
             Backend::Cuda { state, .. } => state.nodes(),
         }
@@ -1525,6 +1587,10 @@ impl Transport {
                 pool, state, plan, ..
             } => pool.install(|| sweep::amounts(plan, porosity, state.lane_reader(k))),
             Backend::Cuda { state, .. } => state.amounts()?,
+        };
+        let lumen = match &self.compartments {
+            Some(of) => lumen + of.lumen(k),
+            None => lumen,
         };
         Ok(Amounts { tissue, lumen })
     }
@@ -1792,11 +1858,14 @@ impl Transport {
                 if let Some(diffusion) = diffusion {
                     diffusion.add_totals(k, &mut inflow, &mut outflow);
                 }
-                (
-                    inflow,
-                    outflow,
-                    sweep::continuity(&state.continuity_parts(k)),
-                )
+                let continuity = sweep::continuity(&state.continuity_parts(k));
+                match &self.compartments {
+                    Some(of) => {
+                        let (inflow, outflow) = of.totals(k, &inflow, &outflow);
+                        (inflow, outflow, continuity + of.continuity(k))
+                    }
+                    None => (inflow, outflow, continuity),
+                }
             }
             Backend::Cuda { state, .. } => state.totals()?,
         };

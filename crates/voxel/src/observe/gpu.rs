@@ -682,10 +682,7 @@ impl<'a> DeviceView<'a> {
             .flows
             .expect("the flows of a snapshot taking the curves");
         // A signal is plain: no share of the tissue weighs it.
-        let plain = PhaseShares {
-            blood: 0.0,
-            bile: 0.0,
-        };
+        let plain = PhaseShares::filling(0.0, 0.0);
         (flows.pyramid()).image(ImageWeight::Plain, plain, first, |level, chunk| {
             self.signal_level(mri, chunk, level)
         })
@@ -711,7 +708,7 @@ fn program(of: &Observation) -> Result<(String, String), VoxelError> {
     let mut c = String::from(
         "\n// The observation's constants (crates/voxel/src/observe/gpu.rs writes them).\n",
     );
-    let cells_porosity = of.cells.as_ref().map_or(0.0, |cells| cells.porosity);
+    let cells_share = of.cells.as_ref().map_or(0.0, |cells| cells.share);
     // Per field whether the region curves hold its amount in the cells, its first quantity, and
     // the terms of its amount in the cells in compressed rows.
     let (mut first, mut in_cells_start) = (vec![0i64], vec![0i64]);
@@ -734,10 +731,10 @@ fn program(of: &Observation) -> Result<(String, String), VoxelError> {
         c += &format!("constexpr int {name} = {value};\n");
     }
     c += &format!(
-        "constexpr double OBS_VOLUME = {};\nconstexpr double OBS_CELLS_POROSITY = {};\n\
+        "constexpr double OBS_VOLUME = {};\nconstexpr double OBS_CELLS = {};\n\
          constexpr double OBS_BILE = {};\n",
         number(of.grid.voxel_volume_um3())?,
-        number(cells_porosity)?,
+        number(cells_share)?,
         number(of.bile_share)?
     );
     c += &array(

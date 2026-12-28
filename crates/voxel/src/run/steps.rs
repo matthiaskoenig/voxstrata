@@ -206,6 +206,9 @@ pub(super) struct Steps<'a> {
     pub(super) refs: &'a [FieldRef],
     /// The images written at each output time and the level each is written from.
     pub(super) plan: &'a OutputPlan,
+    /// The images of the movie written at each movie time, each from the movie's level, with
+    /// `voxel.movie`.
+    pub(super) movie: Option<&'a OutputPlan>,
     /// `time.end`.
     pub(super) end: f64,
     /// The times the run stops at ([`super::transport::stops`]).
@@ -479,9 +482,11 @@ pub(super) fn steps(
             .map(|r| (&batches[r.batch].run.transport, r.lane))
             .collect();
         let of_cells = cells.as_ref().map(|cells| &cells.cells);
+        // The movie's plan and the index of its time, at a stop which is a movie time.
+        let movie_at = run.movie.zip(stop.movie);
         let observing = run
             .observation
-            .filter(|o| o.takes_curves() || stop.output.is_some());
+            .filter(|o| o.takes_curves() || stop.output.is_some() || movie_at.is_some());
         if let Some(observation) = observing {
             // The view of the states once for the curves and the images.
             let taking = Instant::now();
@@ -506,8 +511,43 @@ pub(super) fn steps(
                 volumes_time += making.elapsed().as_secs_f64() - writing;
                 images_output += writing;
             }
+            if let Some((plan, m)) = movie_at {
+                // The movie's images of the observation, as an output time's.
+                let (making, mut writing) = (Instant::now(), 0.0);
+                now.images(plan, m, &mut |image| {
+                    let submitting = Instant::now();
+                    writer.submit(OutputJob::Movie {
+                        name: image.name,
+                        time: m,
+                        levels: image.levels,
+                    })?;
+                    writing += submitting.elapsed().as_secs_f64();
+                    Ok(())
+                })?;
+                volumes_time += making.elapsed().as_secs_f64() - writing;
+                images_output += writing;
+            }
         }
         drop(lanes);
+        if let Some((plan, m)) = movie_at {
+            for batch in &mut batches {
+                let transport = &mut batch.run.transport;
+                let writing = Instant::now();
+                for spec in &batch.run.specs {
+                    let k = transport.lane_of(&spec.id).expect("its lane");
+                    if let Some(first) = plan.first(&spec.id, m) {
+                        writer.submit(OutputJob::Movie {
+                            name: spec.id.clone(),
+                            time: m,
+                            levels: transport.field_levels(k, first)?,
+                        })?;
+                    }
+                }
+                batch.output += writing.elapsed().as_secs_f64();
+            }
+            // The movie time done, after its last image.
+            writer.submit(OutputJob::MovieWritten { index: m })?;
+        }
         if let Some(i) = stop.output {
             for batch in &mut batches {
                 let transport = &mut batch.run.transport;

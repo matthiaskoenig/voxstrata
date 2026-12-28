@@ -490,6 +490,7 @@ fn the_tree_solve_on_the_segments_of_set_10_has_the_generators_node_pressures() 
         let mut node_of = |p: [f64; 3], graph: &mut VesselGraph| {
             *index.entry(key(p)).or_insert_with(|| {
                 graph.nodes.push(Node {
+                    segment: 0,
                     tree: tree.id,
                     voxel: Some(0),
                     centre_um: p.map(|x| x * 1000.0),
@@ -1000,6 +1001,7 @@ fn an_unreachable_tolerance_stops_on_stagnation() {
 /// A node of tree `tree` at `x_um` along x, a piece of 100 um of radius 10 um.
 fn node(tree: TreeId, x_um: f64) -> Node {
     Node {
+        segment: 0,
         tree,
         voxel: Some(0),
         centre_um: [x_um, 0.0, 0.0],

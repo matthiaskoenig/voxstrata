@@ -62,7 +62,8 @@ use contracts::{
 use rayon::prelude::*;
 use serde_json::{Map, Value, json};
 use vessels::TreeId;
-use zarrs::array::codec::{ShardingCodecOptions, SubchunkWriteOrder, ZstdCodec};
+use zarrs::array::BytesToBytesCodecTraits;
+use zarrs::array::codec::{ShardingCodecOptions, ShuffleCodec, SubchunkWriteOrder, ZstdCodec};
 use zarrs::array::{
     Array, ArrayBuilder, ArrayMetadata, ArrayMetadataOptions, ArraySubset, CodecOptions,
     CodecSpecificOptions, data_type,
@@ -274,6 +275,42 @@ struct Field {
     written: Vec<bool>,
 }
 
+/// What a store holds beyond its attributes' images ([`Store::create_with`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StoreOptions {
+    /// The mantissa bits kept of each value of the images of `fields/` (`voxel.image_bits`, 1 to
+    /// 23); `None`: the values as given.
+    pub image_bits: Option<u32>,
+    /// The movie, `movie/` of the store; `None`: none.
+    pub movie: Option<MovieSpec>,
+}
+
+/// The movie of a store ([`contracts::MovieOutput`]): its images as unsigned integers at its
+/// own times, from its level to the coarsest.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MovieSpec {
+    /// The movie times in s, ascending.
+    pub times: Vec<f64>,
+    /// The bits of a stored value, 8 or 16.
+    pub bits: u32,
+    /// The finest level written.
+    pub level: usize,
+    /// The images, each a name and its description.
+    pub images: Vec<(String, ImageInfo)>,
+}
+
+/// The name of the group of the movie, and of its attribute.
+pub const MOVIE: &str = "movie";
+
+/// The movie of a store as it is written: its images (their levels from the movie's level on),
+/// and the movie times done.
+#[derive(Debug)]
+struct Movie {
+    spec: MovieSpec,
+    images: Vec<Field>,
+    written: usize,
+}
+
 /// The writer of a `result/5` store ([`Store::create`]): its properties, tags, fields, vessels
 /// and totals are written by the calls of their names, and [`Store::finish`] checks that every
 /// property its attributes name has been, and its tags where they name some.
@@ -293,6 +330,10 @@ pub struct Store {
     /// lumen concentrations written.
     vessels: Option<Vessels>,
     totals_written: bool,
+    /// The mantissa bits kept of the values of `fields/`.
+    image_bits: Option<u32>,
+    /// The movie, where the store has one.
+    movie: Option<Movie>,
 }
 
 /// The vessels of a store once written: the number of pieces and the lumen concentrations of
@@ -330,7 +371,56 @@ impl Store {
         inputs: &[(&str, &[u8])],
         fields: &BTreeMap<String, ImageInfo>,
     ) -> Result<Store, VoxelError> {
+        Store::create_with(out, grid, meta, inputs, fields, &StoreOptions::default())
+    }
+
+    /// Makes the store as [`Store::create`] does, with `options`: the values of `fields/`
+    /// rounded to `image_bits` mantissa bits as they are written (each level array then holds
+    /// the attribute `mantissa_bits`, and its chunks are byte-shuffled before zstd, the codec
+    /// `numcodecs.shuffle`), and the group `movie/` of `movie` ([`MovieSpec`]): its attribute
+    /// `movie` (`times`, `written` 0, `bits`, `level`, `images`) and per image the group
+    /// `movie/<name>` with the image's description and the arrays of its levels from `level`
+    /// on, `uint8` or `uint16`, all 0 (no value), each with its range per movie time (`null`
+    /// until written).
+    ///
+    /// Errors: those of [`Store::create`]; [`VoxelError::Store`] for `image_bits` outside 1 to
+    /// 23, and for a movie of no time, of bits other than 8 and 16, of a level past the
+    /// coarsest, or of an image named twice.
+    pub fn create_with(
+        out: &Path,
+        grid: &Grid,
+        meta: &VoxelResultMeta,
+        inputs: &[(&str, &[u8])],
+        fields: &BTreeMap<String, ImageInfo>,
+        options: &StoreOptions,
+    ) -> Result<Store, VoxelError> {
         meta.check()?;
+        let bits = options.image_bits;
+        if bits.is_some_and(|b| !(1..=23).contains(&b)) {
+            return Err(VoxelError::Store(format!(
+                "the images keep {} mantissa bits, and a single-precision value has 1 to 23",
+                bits.unwrap_or(0)
+            )));
+        }
+        if let Some(movie) = &options.movie {
+            let levels = contracts::level_dims(grid.dims).len();
+            let twice = (movie.images.iter().enumerate())
+                .find(|(i, (name, _))| movie.images[..*i].iter().any(|(n, _)| n == name));
+            if movie.times.is_empty() || !matches!(movie.bits, 8 | 16) || movie.level >= levels {
+                return Err(VoxelError::Store(format!(
+                    "the movie of {} times, {} bits and level {} needs a time, 8 or 16 bits and \
+                     a level of the image's {levels}",
+                    movie.times.len(),
+                    movie.bits,
+                    movie.level
+                )));
+            }
+            if let Some((_, (name, _))) = twice {
+                return Err(VoxelError::Store(format!(
+                    "the movie names the image '{name}' twice"
+                )));
+            }
+        }
         if let Some(name) = meta.fields.iter().find(|f| !fields.contains_key(*f)) {
             return Err(VoxelError::Store(format!(
                 "the field '{name}' of the attributes has no description"
@@ -395,6 +485,8 @@ impl Store {
             domain_written: false,
             vessels: None,
             totals_written: false,
+            image_bits: bits,
+            movie: None,
         };
         store.write_root()?;
         if !inputs.is_empty() {
@@ -409,8 +501,14 @@ impl Store {
         store.group("/fields", Map::new())?;
         store.group("/properties", Map::new())?;
         for name in &meta.fields {
-            let image =
-                store.image::<f32>(&format!("/fields/{name}"), name, true, &fields[name])?;
+            let image = store.image::<f32>(
+                &format!("/fields/{name}"),
+                name,
+                Some(&meta.times),
+                &fields[name],
+                0,
+                bits.is_some(),
+            )?;
             let times = meta.times.len();
             let field = Field {
                 name: name.clone(),
@@ -423,7 +521,152 @@ impl Store {
         for f in 0..store.fields.len() {
             store.write_field_ranges(f)?;
         }
+        if let Some(spec) = &options.movie {
+            let mut images = Vec::new();
+            store.movie = Some(Movie {
+                spec: spec.clone(),
+                images: Vec::new(),
+                written: 0,
+            });
+            store.write_movie_root()?;
+            for (name, info) in &spec.images {
+                let path = format!("/{MOVIE}/{name}");
+                let (times, first) = (Some(spec.times.as_slice()), spec.level);
+                let image = match spec.bits {
+                    8 => store.image::<u8>(&path, name, times, info, first, true)?,
+                    _ => store.image::<u16>(&path, name, times, info, first, true)?,
+                };
+                images.push(Field {
+                    name: name.clone(),
+                    ranges: vec![vec![None; spec.times.len()]; image.levels.len()],
+                    written: vec![false; spec.times.len()],
+                    image,
+                });
+            }
+            for image in &mut images {
+                write_ranges(&store.dir, image, None)?;
+            }
+            store.movie.as_mut().expect("the movie").images = images;
+        }
         Ok(store)
+    }
+
+    /// Writes the image `name` of the movie at the movie time `time_index` from its levels
+    /// from the movie's level on, as [`Store::write_field_levels`] takes a field's: each value
+    /// on the linear scale of its level's range at the time, `1 + round((v - lo) / (hi - lo)
+    /// (2^bits - 2))`, 1 for a level of one value, and 0 where the level holds none (NaN); the
+    /// range is the level's attribute `range` at the time, so a reader makes
+    /// `lo + (q - 1) / (2^bits - 2) (hi - lo)` of a stored `q > 0`.
+    ///
+    /// Errors: [`VoxelError::Store`] for a store without a movie, an image the movie does not
+    /// name, a time index past the movie's times or written before, levels other than those
+    /// from the movie's level to the coarsest or a level not of a value per voxel, and where the
+    /// store cannot be written.
+    pub fn write_movie_levels(
+        &mut self,
+        name: &str,
+        time_index: usize,
+        levels: &[Vec<f32>],
+    ) -> Result<(), VoxelError> {
+        let path = format!("/{MOVIE}/{name}");
+        let Some(movie) = &mut self.movie else {
+            return Err(error(&path, "the store has no movie"));
+        };
+        let bits = movie.spec.bits;
+        let first = movie.spec.level;
+        let times = movie.spec.times.len();
+        let Some(image) = movie.images.iter_mut().find(|i| i.name == name) else {
+            return Err(error(&path, "the movie has no such image"));
+        };
+        if time_index >= times {
+            return Err(error(
+                &path,
+                format!("time index {time_index}, and the movie has {times} times"),
+            ));
+        }
+        if image.written[time_index] {
+            return Err(error(
+                &path,
+                format!("the time index {time_index} is written twice"),
+            ));
+        }
+        if levels.len() != image.image.levels.len() {
+            return Err(error(
+                &path,
+                format!(
+                    "{} levels, and the movie holds the {} from level {first}",
+                    levels.len(),
+                    image.image.levels.len()
+                ),
+            ));
+        }
+        for (k, level) in levels.iter().enumerate() {
+            let voxels: usize = image.image.dims[k].iter().product();
+            if level.len() != voxels {
+                return Err(error(
+                    &format!("{path}/{}", first + k),
+                    format!("{} values for {voxels} voxels", level.len()),
+                ));
+            }
+            let range = multiscale::range(level);
+            let [lo, hi] = range.unwrap_or([0.0, 0.0]);
+            let (array, dims) = (&image.image.levels[k], image.image.dims[k]);
+            let time = Some(time_index);
+            match bits {
+                8 => store_shards(array, dims, time, level, |v| {
+                    quantized(v, lo, hi, f32::from(u8::MAX)) as u8
+                }),
+                _ => store_shards(array, dims, time, level, |v| {
+                    quantized(v, lo, hi, f32::from(u16::MAX)) as u16
+                }),
+            }
+            .map_err(|e| error(&format!("{path}/{}", first + k), e))?;
+            image.ranges[k][time_index] = range;
+        }
+        image.written[time_index] = true;
+        write_ranges(&self.dir, image, None)
+    }
+
+    /// Raises `written` of the movie's attribute to `index + 1`: the movie time `index` is
+    /// done, every image of it written, as [`Store::write_written`] counts the output times.
+    ///
+    /// Errors: [`VoxelError::Store`] for a store without a movie, a movie time other than the
+    /// next one not written, and where the group cannot be written.
+    pub fn write_movie_written(&mut self, index: usize) -> Result<(), VoxelError> {
+        let shown = self.dir.display().to_string();
+        let Some(movie) = &mut self.movie else {
+            return Err(error(&shown, "the store has no movie"));
+        };
+        let (written, times) = (movie.written, movie.spec.times.len());
+        if index != written || index >= times {
+            return Err(error(
+                &shown,
+                format!(
+                    "the movie time {index} marked written, and {written} of {times} movie \
+                     times are (the times are written in turn)"
+                ),
+            ));
+        }
+        movie.written += 1;
+        self.write_movie_root()
+    }
+
+    /// Writes the group `movie` with its attribute `movie`.
+    fn write_movie_root(&self) -> Result<(), VoxelError> {
+        let movie = self.movie.as_ref().expect("a movie");
+        let names: Vec<&str> = movie.spec.images.iter().map(|(n, _)| n.as_str()).collect();
+        let mut attributes = Map::new();
+        attributes.insert(
+            MOVIE.into(),
+            json!({
+                "times": movie.spec.times,
+                "written": movie.written,
+                "bits": movie.spec.bits,
+                "level": movie.spec.level,
+                "images": names,
+            }),
+        );
+        self.group(&format!("/{MOVIE}"), attributes)
     }
 
     /// Writes the property `name` from its value per voxel `values` (in the order of
@@ -452,12 +695,12 @@ impl Store {
             return Err(error(&path, "the property is written twice"));
         }
         self.check_values(&path, values, weight)?;
-        let mut image = self.image::<f32>(&path, name, false, info)?;
+        let mut image = self.image::<f32>(&path, name, None, info, 0, false)?;
         let coarse = multiscale::coarse_levels(&image.dims, values, weight, 1);
         let levels: Vec<&[f32]> = (std::iter::once(values))
             .chain(coarse.iter().map(Vec::as_slice))
             .collect();
-        let ranges = store_levels(&image, None, 0, &levels, &path)?;
+        let ranges = store_levels(&image, None, 0, &levels, &path, None)?;
         for (array, range) in image.levels.iter_mut().zip(ranges) {
             array
                 .attributes_mut()
@@ -531,7 +774,7 @@ impl Store {
             .collect();
         // Each shard converted to the image's data type as it is copied out: no copy of a level.
         let mut image = if tags.len() <= 8 {
-            let image = self.image::<u8>(&path, TAGS, false, info)?;
+            let image = self.image::<u8>(&path, TAGS, None, info, 0, false)?;
             for (k, level) in levels.iter().enumerate() {
                 // At most 8 tags: the bits of a voxel fit a byte (checked above).
                 store_shards(&image.levels[k], image.dims[k], None, level, |b| {
@@ -541,7 +784,7 @@ impl Store {
             }
             image
         } else {
-            let image = self.image::<u16>(&path, TAGS, false, info)?;
+            let image = self.image::<u16>(&path, TAGS, None, info, 0, false)?;
             for (k, level) in levels.iter().enumerate() {
                 store_shards(&image.levels[k], image.dims[k], None, level, Into::into)
                     .map_err(|e| error(&format!("{path}/{k}"), e))?;
@@ -603,7 +846,7 @@ impl Store {
         let levels: Vec<&[u8]> = (std::iter::once(inside))
             .chain(coarse.iter().map(Vec::as_slice))
             .collect();
-        let mut image = self.image::<u8>(&path, DOMAIN, false, info)?;
+        let mut image = self.image::<u8>(&path, DOMAIN, None, info, 0, false)?;
         for (k, level) in levels.iter().enumerate() {
             store_shards(&image.levels[k], image.dims[k], None, level, |b| b)
                 .map_err(|e| error(&format!("{path}/{k}"), e))?;
@@ -708,7 +951,8 @@ impl Store {
             }
         }
         let levels: Vec<&[f32]> = levels.iter().map(Vec::as_slice).collect();
-        let ranges = store_levels(&field.image, Some(time_index), first, &levels, &path)?;
+        let bits = self.image_bits;
+        let ranges = store_levels(&field.image, Some(time_index), first, &levels, &path, bits)?;
         for (level, range) in ranges.into_iter().enumerate() {
             field.ranges[level][time_index] = range;
         }
@@ -946,6 +1190,16 @@ impl Store {
                 self.dir.display()
             )));
         }
+        if let Some(movie) = &self.movie
+            && movie.written != movie.spec.times.len()
+        {
+            return Err(VoxelError::Store(format!(
+                "{}: {} of the {} movie times are marked written as the run ends",
+                self.dir.display(),
+                movie.written,
+                movie.spec.times.len()
+            )));
+        }
         let Some(record) = &mut self.meta.provenance else {
             return Err(VoxelError::Store(format!(
                 "{}: the attributes hold no record of a run to finish",
@@ -1063,13 +1317,16 @@ impl Store {
         &self,
         path: &str,
         name: &str,
-        time: bool,
+        times: Option<&[f64]>,
         info: &ImageInfo,
+        first: usize,
+        shuffle: bool,
     ) -> Result<Image, VoxelError> {
+        let time = times.is_some();
         let dims = contracts::level_dims(self.grid.dims);
         let space = [("z", 2), ("y", 1), ("x", 0)];
         let mut axes = Vec::new();
-        let seconds = time_axis(&self.meta.times);
+        let seconds = times.and_then(time_axis);
         if time {
             // An axis of the output times' indices has no unit (OME-NGFF 0.5 makes it optional),
             // so a viewer does not show the indices as seconds.
@@ -1081,7 +1338,7 @@ impl Store {
         for (axis, _) in space {
             axes.push(json!({"name": axis, "type": "space", "unit": "micrometer"}));
         }
-        let datasets: Vec<Value> = (0..dims.len())
+        let datasets: Vec<Value> = (first..dims.len())
             .map(|k| {
                 let s = self.grid.voxel_um * f64::from(1u32 << k);
                 let mut scale = Vec::new();
@@ -1116,13 +1373,20 @@ impl Store {
         attributes.insert("voxstrata".into(), json!(info));
         self.group(path, attributes)?;
 
-        let times = self.meta.times.len() as u64;
+        let times = times.map_or(0, <[f64]>::len) as u64;
+        // The bytes of a value side by side before zstd where the values are rounded or wider
+        // than a byte: their high bytes repeat.
+        let mut codecs: Vec<Arc<dyn BytesToBytesCodecTraits>> = Vec::new();
+        if shuffle && size_of::<T>() > 1 {
+            codecs.push(Arc::new(ShuffleCodec::new(size_of::<T>())));
+        }
+        codecs.push(Arc::new(ZstdCodec::new(ZSTD_LEVEL, false)));
         // The chunks of a shard in C order: by default zarrs places them in the order their
         // encoding ends, which depends on the threads.
         let subchunks_in_order = CodecSpecificOptions::default().with_option(
             ShardingCodecOptions::default().with_subchunk_write_order(SubchunkWriteOrder::C),
         );
-        let levels = (dims.iter().enumerate())
+        let levels = (dims.iter().enumerate().skip(first))
             .map(|(k, &[nx, ny, nz])| {
                 let level = format!("{path}/{k}");
                 let mut shape = vec![nz as u64, ny as u64, nx as u64];
@@ -1138,7 +1402,7 @@ impl Store {
                 }
                 let array = T::builder(shape, shard)
                     .subchunk_shape(chunk)
-                    .bytes_to_bytes_codecs(vec![Arc::new(ZstdCodec::new(ZSTD_LEVEL, false))])
+                    .bytes_to_bytes_codecs(codecs.clone())
                     .dimension_names(Some(names))
                     .codec_specific_options(subchunks_in_order.clone())
                     .build(self.storage.clone(), &level)
@@ -1147,18 +1411,16 @@ impl Store {
                 Ok(array)
             })
             .collect::<Result<_, VoxelError>>()?;
-        Ok(Image { levels, dims })
+        Ok(Image {
+            levels,
+            dims: dims[first..].to_vec(),
+        })
     }
 
-    /// Writes the attribute `range` of each level of the field `f`: its range per output time.
+    /// Writes the attribute `range` of each level of the field `f`: its range per output time,
+    /// and `mantissa_bits` where the values are rounded.
     fn write_field_ranges(&mut self, f: usize) -> Result<(), VoxelError> {
-        let field = &mut self.fields[f];
-        for (array, ranges) in field.image.levels.iter_mut().zip(&field.ranges) {
-            let ranges: Vec<Value> = ranges.iter().map(|&r| range_json(r)).collect();
-            array.attributes_mut().insert("range".into(), json!(ranges));
-            store_metadata(&self.dir, array)?;
-        }
-        Ok(())
+        write_ranges(&self.dir, &mut self.fields[f], self.image_bits)
     }
 
     /// Writes the array `path` of the rows `values` of shape `shape` (`[n]` or `[n, m]`), f64 or
@@ -1234,6 +1496,47 @@ impl Element for u16 {
     }
 }
 
+/// Writes the attribute `range` of each level of `field`, its range per time (`null` where not
+/// written), and with `bits` the attribute `mantissa_bits`.
+fn write_ranges(dir: &Path, field: &mut Field, bits: Option<u32>) -> Result<(), VoxelError> {
+    for (array, ranges) in field.image.levels.iter_mut().zip(&field.ranges) {
+        let ranges: Vec<Value> = ranges.iter().map(|&r| range_json(r)).collect();
+        array.attributes_mut().insert("range".into(), json!(ranges));
+        if let Some(bits) = bits {
+            (array.attributes_mut()).insert("mantissa_bits".into(), json!(bits));
+        }
+        store_metadata(dir, array)?;
+    }
+    Ok(())
+}
+
+/// `v` with the `keep` highest of its 23 mantissa bits, rounded to nearest (a carry into the
+/// exponent is the next power of two); a value that is not finite, or would round to one, as it
+/// is.
+pub fn rounded(v: f32, keep: u32) -> f32 {
+    let drop = 23u32.saturating_sub(keep);
+    if drop == 0 || !v.is_finite() {
+        return v;
+    }
+    let bits = v.to_bits().wrapping_add(1 << (drop - 1)) & !((1 << drop) - 1);
+    let to = f32::from_bits(bits);
+    if to.is_finite() { to } else { v }
+}
+
+/// `v` on the linear scale of `[lo, hi]` with `max` the greatest stored value: 1 to `max`, 1
+/// for `hi == lo`, and 0 for a value that is not finite.
+fn quantized(v: f32, lo: f32, hi: f32, max: f32) -> f32 {
+    if !v.is_finite() {
+        0.0
+    } else if hi > lo {
+        // In double: the difference of two single values and its product keep their digits.
+        let at = (f64::from(v) - f64::from(lo)) / (f64::from(hi) - f64::from(lo));
+        (1.0 + (at * f64::from(max - 1.0)).round()).clamp(1.0, f64::from(max)) as f32
+    } else {
+        1.0
+    }
+}
+
 /// The options of the codecs: as many chunks at once as the rayon pool it is called in has
 /// threads; chunks of the fill value alone are not stored.
 fn codec_options() -> CodecOptions {
@@ -1305,11 +1608,15 @@ fn store_levels(
     first: usize,
     levels: &[&[f32]],
     path: &str,
+    bits: Option<u32>,
 ) -> Result<Vec<Option<[f32; 2]>>, VoxelError> {
     let mut ranges = vec![None; first];
+    let keep = bits.unwrap_or(23);
     for (k, level) in (first..).zip(levels) {
-        store_shards(&image.levels[k], image.dims[k], time, level, |v| v)
-            .map_err(|e| error(&format!("{path}/{k}"), e))?;
+        store_shards(&image.levels[k], image.dims[k], time, level, |v| {
+            rounded(v, keep)
+        })
+        .map_err(|e| error(&format!("{path}/{k}"), e))?;
         ranges.push(multiscale::range(level));
     }
     Ok(ranges)
