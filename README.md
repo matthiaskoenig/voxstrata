@@ -37,26 +37,26 @@ outputs in [Running a study](https://matthiaskoenig.github.io/voxstrata/usage/).
 
 ## Watching runs
 
-The viewer draws the stores in the browser with WebGPU, also while a run writes them. It is a
-project of its own, [voxstrata-viewer](https://github.com/matthiaskoenig/voxstrata-viewer), with
-its demos and examples on its site,
-<https://matthiaskoenig.github.io/voxstrata-viewer/>. `voxstrata serve` serves the stores under a
-directory to it, and can start and stop runs from it:
+[Voxstrata Studio](https://github.com/matthiaskoenig/voxstrata-studio) draws the stores, also while
+a run writes them. It is a project of its own, a native and a web application, the viewer and the
+model builder of voxstrata; the web application, with the demos which run in the browser, is at
+<https://matthiaskoenig.github.io/voxstrata-studio/> (WebGPU). `voxstrata serve` serves the stores
+under a directory to it, and can start and stop runs from it:
 
 ```bash
 target/release/voxstrata serve runs/ --cors https://matthiaskoenig.github.io
 # listening on 127.0.0.1:8787
-# viewer: https://matthiaskoenig.github.io/voxstrata-viewer/showcase/app/?store=http://127.0.0.1:8787/#token=3f9c...
+# studio: https://matthiaskoenig.github.io/voxstrata-studio/?server=http://127.0.0.1:8787/#token=3f9c...
 ```
 
-Open the second address in a browser with WebGPU: it lists the stores, and each opens in the
-viewer and shows every output time soon after it is written
+Open the second address in a browser with WebGPU: it lists the stores, and each opens in
+Studio and shows every output time soon after it is written
 ([Serving results](https://matthiaskoenig.github.io/voxstrata/serve/)).
 
 ## The packages
 
 Every release publishes the contracts and the browser build to npm, for readers outside this
-repository such as the viewer: `@voxstrata/contract` (the JSON schemas, their TypeScript types, the
+repository such as Studio: `@voxstrata/contract` (the JSON schemas, their TypeScript types, the
 format constants and golden stores written by the release) and `@voxstrata/wasm` (the browser
 build and its API for live runs)
 ([The packages](https://matthiaskoenig.github.io/voxstrata/contracts/#the-packages)).

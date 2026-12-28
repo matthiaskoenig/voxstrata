@@ -1,4 +1,4 @@
-"""Tests of scripts/examples/check_vessels_store.py, the check of the store of the viewer's vessel
+"""Tests of scripts/examples/check_vessels_store.py, the check of the store of Studio's vessel
 tree example.
 
 Run: uvx pytest -q scripts/tests/test_check_vessels_store.py
@@ -91,7 +91,7 @@ def test_a_store_of_another_sbmlsim_core_is_refused(tmp_path):
         f"stale vessel example: sbmlsim-core 0.0.1, expected {ENGINE}" in result.stderr
     )
     assert "scripts/examples/vessels_ged.sh" in result.stderr
-    assert "showcase.lock.json" in result.stderr
+    assert "Studio's repository" in result.stderr
 
 
 def test_a_store_without_its_commit_is_refused(tmp_path):

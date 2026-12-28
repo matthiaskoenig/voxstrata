@@ -273,7 +273,7 @@ written time), the necrosis by zone from `cells/necrosis` and `cells/position`. 
 
 ```bash
 uv run scripts/render_vtu.py spt_capacity png --field S --slice z=300
-# in a checkout of voxstrata-viewer (viewer/ of this repository then):
+# in a checkout of voxstrata-viewer, the web viewer retired since (viewer/ of this repository then):
 npx vite   # then ?result=<the store served with CORS, scripts/serve.ts>&vars=necrosis
 ```
 

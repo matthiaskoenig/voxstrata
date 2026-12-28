@@ -22,8 +22,8 @@ The reader handles what PETSc's VTK viewer writes: XML `UnstructuredGrid`, one p
 process, raw appended data with UInt64 headers, triangles (2D runs) or tetrahedra (3D runs).
 A 3D run is rendered on a plane: `--slice AXIS=POS` (AXIS one of x, y, z, POS in um, default
 `z` at mid-height of the mesh) cuts the tetrahedra (the fields are linear on each of them, so
-the cut is exact; a vertex within a millionth of the mesh's extent of the plane counts as on it,
-as in the viewer), and every picture is of that cut, in its in-plane coordinates (x, y for
+the cut is exact; a vertex within a millionth of the mesh's extent of the plane counts as on it),
+and every picture is of that cut, in its in-plane coordinates (x, y for
 z; y, z for x; x, z for y) and named after it (`<field>_<index>_z150.png`). `--slice` on a 2D
 run is refused. A plane outside the bounds of the mesh is an error naming them.
 """
@@ -118,9 +118,8 @@ def interpolate(weights: np.ndarray, data: np.ndarray) -> np.ndarray:
     return (1.0 - t) * data[a] + t * data[b]
 
 
-# A vertex within this share of the mesh's extent on the axis lies on the plane, as in the
-# viewer (src/slice/slice.ts `PLANE_TOL` of voxstrata-viewer): the faces of a mesher's slab, whose
-# coordinates differ in the last digits, are drawn as faces.
+# A vertex within this share of the mesh's extent on the axis lies on the plane: the faces of a
+# mesher's slab, whose coordinates differ in the last digits, are drawn as faces.
 PLANE_TOL = 1e-6
 
 

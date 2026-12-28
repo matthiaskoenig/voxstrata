@@ -129,12 +129,12 @@ The flows of the steady perfusion then drive the transport over every split step
 | Cell models and their coupling | [Cell models](cells.md) | coupling by Strang splitting on the CPU and on the GPU implemented (integrator from sbmlsim-core 0.74.0) |
 | The gadoxetate model: its variant, the compartments in litres, the bile phase | [The gadoxetate model](gadoxetate.md) | implemented: the model, its compartments, the bile solve with the calibrated permeability, the bile field, the cells coupled to both phases and their observation; the shipped study of the hepatobiliary phase |
 | MRI and CT signal, region curves, on the CPU and on the GPU | [Observation](observation.md) | implemented |
-| 3D viewer of the pyramids | [Result store](store.md#reading-the-pyramids) | planned |
+| 3D viewer of the pyramids | [Result store](store.md#reading-the-pyramids) | done, as [Voxstrata Studio](https://github.com/matthiaskoenig/voxstrata-studio), a project of its own |
 | 20 um windows, performance | - | planned |
 
 The work proceeds in stages: the engine (grid, trees, perfusion, transport, store), the GPU
 target of the cell models in sbmlsim-core, the coupling of the cell models with the observation
-operators (these three done), the 3D viewer, and last the 20 um windows of the liver and the
+operators (these three done), the 3D viewer (done, as Voxstrata Studio), and last the 20 um windows of the liver and the
 performance work.
 Numbers quoted on these pages as "set 10 measurements" come from runs of the release build of the engine on set 10, on a workstation
 (CPU, Intel Core i7-12700) or on a machine with an NVIDIA RTX 4090 and two AMD EPYC 7763 (GPU

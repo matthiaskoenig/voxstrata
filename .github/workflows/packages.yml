@@ -163,8 +163,8 @@ jobs:
           # (release.yml).
           retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}
       - name: Pack voxstrata
-        # The release voxstrata of this job for the job canary of ci.yml, which runs its
-        # voxstrata serve, and for showcase.yml, which runs the example studies of the showcase
+        # The release voxstrata of this job for the job canary of ci.yml, in which Studio's
+        # tests run it, and for showcase.yml, which runs the example studies of the showcase
         # with it: in a tar, which keeps the executable bit an artifact drops.
         run: tar -cf "$RUNNER_TEMP/voxstrata.tar" -C target/release voxstrata
       - uses: actions/upload-artifact@v6

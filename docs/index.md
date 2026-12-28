@@ -22,8 +22,8 @@ On CPUs, on GPUs and in the browser.</p>
 [![license](https://img.shields.io/github/license/matthiaskoenig/voxstrata)](about.md#license)
 { .vx-badges }
 
-[:lucide-play: Run it in your browser](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/lobule-demo/){ .md-button .md-button--primary }
-[:lucide-box: Open the viewer](https://matthiaskoenig.github.io/voxstrata-viewer/){ .md-button }
+[:lucide-play: Run it in your browser](https://matthiaskoenig.github.io/voxstrata-studio/?scene=lobule2d){ .md-button .md-button--primary }
+[:lucide-box: Open Studio](https://matthiaskoenig.github.io/voxstrata-studio/){ .md-button }
 [:lucide-rocket: Get started](installation.md){ .md-button }
 { .button-row }
 
@@ -32,19 +32,19 @@ On CPUs, on GPUs and in the browser.</p>
 </div>
 
 <figure class="vx-shot">
-  <a href="https://matthiaskoenig.github.io/voxstrata-viewer/showcase/voxel/?view=3d&amp;mode=volume&amp;vars=cells.ged&amp;vcolour=tree&amp;pins=33000,40000,10000;74000,62000,10000">
-    <img src="assets/overview/voxel-example.webp" width="1250" height="585"
-      alt="The viewer on a run of the voxel engine: gadoxetate taken up by the hepatocytes of a block of liver, the arterial, portal and venous trees through it, and the time courses at two pinned points">
+  <a href="https://matthiaskoenig.github.io/voxstrata-studio/?store=https://matthiaskoenig.github.io/voxstrata-studio/examples/voxel-bile-1000um/result.zarr&amp;p1.var=cells.ged&amp;p1.view=3d&amp;p1.mode=volume&amp;p1.vessels.colour=tree&amp;pins=33000,40000,10000;74000,62000,10000">
+    <img src="assets/overview/voxel-example.webp" width="1400" height="820"
+      alt="Voxstrata Studio on a run of the voxel engine: gadoxetate taken up by the hepatocytes of a block of liver, the arterial, portal and venous trees through it, and the time courses at two pinned points">
   </a>
   <figcaption>Gadoxetate, an MRI contrast agent, perfused for ten minutes through a block of liver
   of 100 x 100 x 20 mm by the arterial (red), portal (violet) and venous (blue) trees of vessel set
   10 (11 terminals a tree; the study <code>vessels_10_ged_trees_bile</code> on these trees), on
-  200,000 voxels of 1000 um: the colour is the agent the hepatocytes have taken up, and the plot on
-  the right its time course at two pinned points. The
-  <a href="https://matthiaskoenig.github.io/voxstrata-viewer/">viewer</a> draws the store in the
-  browser with WebGPU: <a href="https://matthiaskoenig.github.io/voxstrata-viewer/showcase/voxel/?view=3d&amp;mode=volume&amp;vars=cells.ged&amp;vcolour=tree&amp;pins=33000,40000,10000;74000,62000,10000">open
-  it there</a> to turn it, play the time and pin other points
-  (<a href="https://matthiaskoenig.github.io/voxstrata-viewer/#the-run-on-the-site">about this run</a>).</figcaption>
+  200,000 voxels of 1000 um: the colour is the agent the hepatocytes have taken up, and the plot
+  under it its time course at two pinned points.
+  <a href="https://matthiaskoenig.github.io/voxstrata-studio/">Voxstrata Studio</a> draws the
+  store, natively and in the browser with WebGPU: <a href="https://matthiaskoenig.github.io/voxstrata-studio/?store=https://matthiaskoenig.github.io/voxstrata-studio/examples/voxel-bile-1000um/result.zarr&amp;p1.var=cells.ged&amp;p1.view=3d&amp;p1.mode=volume&amp;p1.vessels.colour=tree&amp;pins=33000,40000,10000;74000,62000,10000">open
+  it there</a> to turn it, play the time and pin other points; "About this run" there shows the
+  record the run keeps of itself.</figcaption>
 </figure>
 
 ## What it is
@@ -87,9 +87,9 @@ fields and models are data of its [contracts](contracts.md).
     ---
 
     The same solver compiled to WebAssembly runs a lobule live on your computer, as the package
-    `@voxstrata/wasm`; the WebGPU
-    [viewer](https://matthiaskoenig.github.io/voxstrata-viewer/), a project of its own, streams
-    results of any size from their Zarr stores.
+    `@voxstrata/wasm`;
+    [Voxstrata Studio](https://matthiaskoenig.github.io/voxstrata-studio/), a project of its own,
+    streams results of any size from their Zarr stores, with WebGPU.
 
 </div>
 
@@ -97,22 +97,23 @@ fields and models are data of its [contracts](contracts.md).
 
 <div class="grid cards vx-explore" markdown>
 
--   :lucide-play:{ .lg .vx-icon } **[Lobule demo](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/lobule-demo/)**
+-   :lucide-play:{ .lg .vx-icon } **[Lobule demo](https://matthiaskoenig.github.io/voxstrata-studio/?scene=lobule2d)**
 
     ---
 
     voxstrata in your browser: a liver lobule meshed, perfused and simulated on your computer, in
     2D or as a 3D slab, every output time shown as it is computed.
 
--   :lucide-box:{ .lg .vx-icon } **[Viewer](https://matthiaskoenig.github.io/voxstrata-viewer/)**
+-   :lucide-box:{ .lg .vx-icon } **[Voxstrata Studio](https://matthiaskoenig.github.io/voxstrata-studio/)**
 
     ---
 
     Fields, cell values, vessel trees and MRI of stored runs: slices, volumes, iso-surfaces, pinned
-    points with their time courses, on the viewer's own site with its examples. Your own runs, also
-    while they run, through [`voxstrata serve`](#watching-runs).
+    points with their time courses, in the browser or as a native application, where studies
+    are built and run too. Your own runs, also while they run, through
+    [`voxstrata serve`](#watching-runs).
 
--   :lucide-activity:{ .lg .vx-icon } **[HCC in the browser](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/hcc-demo/)**
+-   :lucide-activity:{ .lg .vx-icon } **[HCC in the browser](https://matthiaskoenig.github.io/voxstrata-studio/?scene=hcc)**
 
     ---
 
@@ -155,7 +156,7 @@ flowchart LR
   run --> store[("result/4 or result/5<br/>Zarr v3")]
   run --> summary["summary.json<br/>balances, timings"]
   run --> vtu["VTU for ParaView"]
-  store --> viewer(["WebGPU viewer"])
+  store --> studio(["Voxstrata Studio"])
 ```
 
 The [architecture](architecture.md) page follows each step: what the scene and the study hold,
@@ -176,17 +177,17 @@ The requirements (Rust, MPI, wasi-sdk) and the other build modes are on
 
 ## Watching runs
 
-The [viewer](https://matthiaskoenig.github.io/voxstrata-viewer/) draws a store in the browser
-with WebGPU, also while a run writes it. `voxstrata serve` serves the stores under a directory to
+[Voxstrata Studio](https://matthiaskoenig.github.io/voxstrata-studio/) draws a store, natively or
+in the browser with WebGPU, also while a run writes it. `voxstrata serve` serves the stores under a directory to
 it, and starts and stops runs from it:
 
 ```bash
 target/release/voxstrata serve runs/ --cors https://matthiaskoenig.github.io
 # listening on 127.0.0.1:8787
-# viewer: https://matthiaskoenig.github.io/voxstrata-viewer/showcase/app/?store=http://127.0.0.1:8787/#token=3f9c...
+# studio: https://matthiaskoenig.github.io/voxstrata-studio/?server=http://127.0.0.1:8787/#token=3f9c...
 ```
 
-The second line is the viewer's page on the server, with the server's token in the fragment, which
-the browser keeps to itself. It lists the stores and the runs; a store opens in the viewer and
+The second line is Studio's page on the server, with the server's token in the fragment, which
+the browser keeps to itself. It lists the stores and the runs; a store opens in Studio and
 shows each output time soon after it is written. The options, the token, a server on another
 machine and the runs are on [Serving results](serve.md).

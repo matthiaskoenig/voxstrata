@@ -52,9 +52,8 @@ voxel engine, mapped to voxels of `UM` um ([Lobules on the voxel engine](#lobule
 5. At each output time (time 0 before any step) writes every field, and with cells the cells, as VTU
    files and into `result.zarr`; at the end, process 0 writes `summary.json`. A run on a 3D mesh
    writes the fields (and the cells) at each output time as VTU files of tetrahedra and into
-   `result.zarr` of dimension 3 (the tetrahedra and the tagged faces of the walls, which the
-   viewer shows on a slice: [3D
-   results](https://matthiaskoenig.github.io/voxstrata-viewer/#3d-results)) and, with perfusion,
+   `result.zarr` of dimension 3 (the tetrahedra and the tagged faces of the walls, which
+   Studio shows in 3D or on a slice: [A panel](https://github.com/matthiaskoenig/voxstrata-studio/blob/main/docs/url.md#a-panel)) and, with perfusion,
    `pressure.vtu` and `velocity.vtu` (vectors of three components); without perfusion the same
    without those two. Its `summary.json` has the units of a volume (mM*um^3 for amounts, um^3/s for
    flows, see [summary.json](contracts.md#summaryjson)). `result.raster` is refused with a 3D scene.
@@ -711,9 +710,8 @@ raster keeping its own pixel grid: the pixels are not resampled.
 
 To view geometry stores, `voxstrata serve <DIR>` lists those below `<DIR>` with the result stores:
 a directory named `geometry.zarr` or `<name>.geometry.zarr` (the default name of `voxstrata
-import`) whose root has the format `geometry/1`, as the two stores above. The viewer opens them
-from the address `serve` prints from its next release on (its release 0.1.0 opens result stores
-only). `scripts/examples/cube_trees.sh <out dir>` makes the five `Cube_quad` stores that way
+import`) whose root has the format `geometry/1`, as the two stores above. Studio opens them
+from the link `serve` prints. `scripts/examples/cube_trees.sh <out dir>` makes the five `Cube_quad` stores that way
 (`voxstrata serve <out dir>`).
 
 The import of the five `Cube_quad` sets, up to 800,008 nodes, is measured in
@@ -897,7 +895,7 @@ in the repository; the script regenerates them from a mesh or run directory.
 
 ## In the browser
 
-The [HCC demo](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/hcc-demo/) runs exclusive
+The [HCC demo](https://matthiaskoenig.github.io/voxstrata-studio/?scene=hcc) runs exclusive
 cellular states with SBML hazards, neighbor-dependent division, death, clearance and conservative
 fluid/drug transport. The continuous model remains available as a reference. Both run small
 avascular voxel grids through `createVoxelSimulation`, including ellipsoidal tumor initialization
@@ -911,8 +909,8 @@ sbmlsim-core's `compiler.wasm` and `mathlib.wasm` (`scripts/wasm/build.sh`; its 
 `kernel.mjs` beside the glue in `sbmlsim-core/`). The scene's mesh is generated (`lobules`, in 2D or
 3D, the tetrahedra of a 3D lobule bit for bit those of the native build) or given as the `mesh.json`
 of `voxstrata mesh`; the cells run on the batched path. The [lobule
-demo](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/lobule-demo/) is a page built on
-it. A 3D run needs memory: the demo's slab of 32,035 tetrahedra takes 1.8 GiB with two fields and
+demo](https://matthiaskoenig.github.io/voxstrata-studio/?scene=lobule2d) of Studio's web
+application is built on it. A 3D run needs memory: the demo's slab of 32,035 tetrahedra takes 1.8 GiB with two fields and
 the cells, its slab of 63,974 about 3.6 GiB, of the 4 GiB a wasm32 memory can have.
 
 ```js
@@ -966,9 +964,9 @@ const sim = await createSimulation({ ...inputs, pool }); // null: on this thread
 ```
 
 The results are bitwise those without a pool. A page served without the headers of isolation
-(COOP `same-origin`, COEP `require-corp`) can add them with a service worker of its own, as the
-demo does ([On all
-cores](https://matthiaskoenig.github.io/voxstrata-viewer/showcase/lobule-demo/#on-all-cores)).
+(COOP `same-origin`, COEP `require-corp`) can add them with a service worker of its own, as
+Studio's page does ([A run in the
+browser](https://github.com/matthiaskoenig/voxstrata-studio/blob/main/docs/url.md#a-run-in-the-browser)).
 
 ## Threads
 

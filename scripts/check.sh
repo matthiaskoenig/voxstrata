@@ -41,7 +41,8 @@
 #    test, with the browser build of 5 @voxstrata/wasm and its packed test in Node, the tests of
 #    the packing scripts on the golden stores); it needs Node and npm.
 #
-# The viewer's checks are in its own repository (matthiaskoenig/voxstrata-viewer).
+# The checks of Voxstrata Studio, the viewer and model builder, are in its own repository
+# (matthiaskoenig/voxstrata-studio).
 #
 # Usage: scripts/check.sh [--fast | --ci]
 #   --ci: only what the jobs lint, check and test of CI run, as they run it (1, the profile ci

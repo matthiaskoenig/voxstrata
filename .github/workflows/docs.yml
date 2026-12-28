@@ -19,8 +19,8 @@ concurrency:
 
 jobs:
   docs:
-    # The site of docs/ alone: the viewer and its demos are on the viewer's own site
-    # (matthiaskoenig/voxstrata-viewer), and the old pages here redirect there (docs/redirects.md).
+    # The site of docs/ alone: the viewer of results and the demos are Voxstrata Studio
+    # (matthiaskoenig/voxstrata-studio), and the old pages here redirect there (docs/redirects.md).
     name: docs
     runs-on: ubuntu-latest
     timeout-minutes: 10
