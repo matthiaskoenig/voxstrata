@@ -13,7 +13,7 @@
 //! voxel engine instead
 //! (`voxel::run::run`, `--device auto|cpu|cuda`), before and without PETSc, on one process: it
 //! writes `result/5` and the summary `voxel-summary/3`, and tells its progress on stderr
-//! ([`progress`]); its loading reports a mistake of the study. It takes no PETSc options,
+//! ([`voxel::cli::install`]). Loading reports study errors. It takes no PETSc options,
 //! `--no-vtu` or `--no-zarr`, and a study of the finite elements takes no `--device` (a study
 //! that does not load reports its own error first). `--engine fem|voxel` names the engine
 //! ([`engine_of`]): a lobule study of the finite elements runs on the voxel engine with
