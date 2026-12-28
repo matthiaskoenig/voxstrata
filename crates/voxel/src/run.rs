@@ -58,7 +58,7 @@ pub const SUMMARY_FILE: &str = "summary.json";
 /// ([`LobuleVoxels::outer_cut`]), the bit after them, named by the scene's `outer_tag`.
 const PROPERTIES: [&str; 3] = ["pressure", "lumen_fraction", "tissue_fraction"];
 
-/// The property of a lobule's zonation at each voxel ([`LobuleVoxels::zonation`]).
+/// The property of a lobule or sinusoid's zonation at each voxel ([`LobuleVoxels::zonation`]).
 pub const ZONATION: &str = "zonation";
 
 /// The properties of the tissue's Darcy velocity along x, y and z, um/s
@@ -472,6 +472,11 @@ fn run_solving_to(
             diffusing == crate::cuda::memory::Diffusing::VCycle
         })
         .count();
+    let channel = match &geometry {
+        RunScene::Avascular(g) => contracts::DarcyChannel::from_study(&study, g.dims, g.voxel_um)?,
+        _ => None,
+    };
+    let sinusoid = channel.filter(|c| c.uses_zonation(&study, dims));
     let host_run = HostRun {
         voxels,
         fields: study.fields.len(),
@@ -481,7 +486,7 @@ fn run_solving_to(
             || observe::observes(&options),
         bile: study.bile.is_some(),
         vcycle,
-        zonation: matches!(geometry, RunScene::Lobules { .. }),
+        zonation: matches!(geometry, RunScene::Lobules { .. }) || sinusoid.is_some(),
     };
     host::ensure_host_fits(&host_run, &on, host::available_host_memory())?;
     let pool = (ThreadPoolBuilder::new().num_threads(threads.count).build())
@@ -506,10 +511,6 @@ fn run_solving_to(
         RunScene::Vessels(spec) => Some(spec.path.as_path()),
         RunScene::Lobules { .. } | RunScene::Avascular(_) => None,
     };
-    let channel = match &geometry {
-        RunScene::Avascular(g) => contracts::DarcyChannel::from_study(&study, g.dims, g.voxel_um)?,
-        _ => None,
-    };
     let inputs = provenance::run_inputs(
         study_path,
         &study,
@@ -523,7 +524,17 @@ fn run_solving_to(
     let ran = pool.install(|| {
         // A lobule's zonation and outer cut, the parts of its voxels the run reads after the
         // assembly (the store's property and tags, the cells' map); the rest dropped with them.
-        let mut zonation: Option<Vec<f32>> = None;
+        // For a sinusoid only the flow axis varies, so the flat index is the
+        // axial index. Reverse it for a high-coordinate inlet.
+        let mut zonation = sinusoid.map(|c| {
+            let n = dims[c.axis];
+            (0..n)
+                .map(|i| {
+                    let upstream = if c.face_flow > 0.0 { i } else { n - 1 - i };
+                    ((upstream as f64 + 0.5) / n as f64) as f32
+                })
+                .collect::<Vec<_>>()
+        });
         let mut outer_cut: Option<(String, Vec<bool>)> = None;
         let mut lobule_lumen: Option<Vec<f32>> = None;
         let problem = match (&geometry, lobule.take()) {
@@ -952,7 +963,7 @@ fn run_solving_to(
             // it; NaN elsewhere.
             let cells = (zonation.par_iter().enumerate())
                 .map(|(v, &z)| {
-                    if problem.fractions.tissue(v) > 0.0 && problem.held_tag[v] == 0 {
+                    if !held(v) && problem.fractions.tissue(v) > 0.0 {
                         z
                     } else {
                         f32::NAN

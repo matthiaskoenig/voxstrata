@@ -2,7 +2,7 @@
   "$defs": {
     "AxialSpec": {
       "additionalProperties": false,
-      "description": "The axial extent of 3D lobules: a filled volume of height `height_um`, whose vessels are\ncurves through control points displaced by their own jitter at heights `spacing_um` apart\n(the mesh has no planes or layers).",
+      "description": "The axial extent of a slab or a space-filling stack of lobules.",
       "properties": {
         "height_um": {
           "default": 600.0,
@@ -10,6 +10,16 @@
           "exclusiveMinimum": 0,
           "format": "double",
           "type": "number"
+        },
+        "layers": {
+          "description": "Number of ABC-stacked layers of rhombic dodecahedra on the voxel engine. Omit for a\nslab. A stack requires nominal height (layers + 0.5) * sqrt(2) * lobule_radius_um.",
+          "format": "uint32",
+          "maximum": 8,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "spacing_um": {
           "default": 300.0,

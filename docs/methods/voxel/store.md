@@ -61,7 +61,8 @@ follow OME-Zarr 0.5, the next-generation file format of the Open Microscopy Envi
   also where a corner's vein reaches past the border; a vein's voxel of a partial top layer counts
   its part below the height); for a lobule `zonation`, its position from 0 at the portal field to 1
   at the central vein (NaN without tissue), the map of the cells' tables
-  ([Geometry](geometry.md#lobules)); then the velocities and, with the bile, its pressure and
+  ([Geometry](geometry.md#lobules)). A [1D sinusoid](cells.md) using a zonation table
+  supplies `zonation` at each voxel centre along flow. The store also holds the velocities and, with the bile, its pressure and
   velocities;
 - with beads and for a lobule, `tags` (axes `z, y, x`) is the image of the voxels' tags, a bit
   per tag, of `uint8` or `uint16` with fill value 0 ([Tags](#tags));

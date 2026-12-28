@@ -1284,6 +1284,63 @@ fn avascular_neighborhoods_refuse_invalid_signals() {
 }
 
 #[test]
+fn sinusoid_cell_tables_and_zarr_follow_the_pressure_gradient() {
+    let scratch = avascular_dir("sinusoid");
+    let dir = scratch.path();
+    let path = dir.join("study.json");
+    let out = dir.join("run");
+    let mut study = avascular_study(dir);
+    // Let f decay at its local rate k, so a table lookup is observable in the result.
+    let model = dir.join("model.xml");
+    let xml = std::fs::read_to_string(&model)
+        .unwrap()
+        .replace(
+            "<listOfParameters>",
+            r#"<listOfParameters><parameter id="k" value="1" constant="true"/>"#,
+        )
+        .replace(
+            "<minus/><ci>f</ci>",
+            "<minus/><apply><times/><ci>k</ci><ci>f</ci></apply>",
+        );
+    std::fs::write(&model, xml).unwrap();
+    study["voxel"] = json!({});
+    study["cells"]["parameters"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"k","value":{"map":"zonation","points":[[0,0],[1,1]]}}));
+    study["fields"][0]["advection"] = json!(true);
+    for (axis, d, reverse) in [("x", 0, false), ("y", 1, true), ("z", 2, false)] {
+        let mut dims = [1; 3];
+        dims[d] = 4;
+        let scene = json!({"version":"scene/1","dimension":3,"units":{"length":"um"},
+            "mesh":{"format":"avascular","bounds_um":[[0,0,0],dims],"voxel_um":1}});
+        std::fs::write(dir.join("scene.json"), scene.to_string()).unwrap();
+        let tags = [format!("{axis}_min"), format!("{axis}_max")];
+        let inlet = usize::from(reverse);
+        study["fields"][0]["boundaries"][0]["tag"] = json!(tags[inlet]);
+        study["perfusion"] = json!({"viscosity":1,"k_across":1,"boundaries":[
+            {"tag":tags[inlet],"pressure":2},{"tag":tags[1-inlet],"pressure":0}]});
+        std::fs::write(&path, study.to_string()).unwrap();
+        run(&path, &out, &RunOptions::new(DeviceChoice::Cpu, Some(1))).unwrap();
+        let store = Arc::new(FilesystemStore::new(out.join(RESULT_STORE)).unwrap());
+        let array = Array::open(store, "/properties/zonation/0").unwrap();
+        let z: Vec<f32> = array.retrieve_array_subset(&array.subset_all()).unwrap();
+        let fields = images(&out);
+        let f = &fields.iter().find(|(k, _)| k == "cells.f").unwrap().1;
+        for i in 0..4 {
+            let from_inlet = if reverse { 3 - i } else { i };
+            assert_eq!(z[i], (from_inlet as f32 + 0.5) / 4.0);
+            let expected = 0.7 * (-z[i]).exp();
+            assert!(
+                (f[4 + i] - expected).abs() < 0.001,
+                "{axis} at {i}: {} vs {expected}",
+                f[4 + i]
+            );
+        }
+    }
+}
+
+#[test]
 fn avascular_channel_uses_signed_darcy_upwind_and_books_both_faces() {
     let scratch = avascular_dir("channel");
     let dir = scratch.path();

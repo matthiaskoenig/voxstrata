@@ -33,7 +33,6 @@
 
 mod import_command;
 mod mesh_command;
-mod progress;
 pub mod run;
 
 use std::num::NonZeroUsize;
@@ -44,6 +43,7 @@ use std::time::Instant;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use contracts::{DeviceChoice, Study};
 use petsc::Petsc;
+use voxel::cli::{DeviceArg, install};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -315,24 +315,6 @@ enum EngineArg {
     Voxel,
 }
 
-/// The values of `--device`.
-#[derive(Debug, Clone, Copy, ValueEnum)]
-enum DeviceArg {
-    Auto,
-    Cpu,
-    Cuda,
-}
-
-impl From<DeviceArg> for DeviceChoice {
-    fn from(arg: DeviceArg) -> DeviceChoice {
-        match arg {
-            DeviceArg::Auto => DeviceChoice::Auto,
-            DeviceArg::Cpu => DeviceChoice::Cpu,
-            DeviceArg::Cuda => DeviceChoice::Cuda,
-        }
-    }
-}
-
 fn main() -> ExitCode {
     // The start of the run, for the phases of its summary.
     let started = Instant::now();
@@ -558,7 +540,7 @@ fn voxel_command(args: &RunArgs, map_at: Option<f64>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    progress::install();
+    install();
     // The command line for the run's record, which cuts its directories; an argument that is no
     // UTF-8 (a path, say) with each byte that is none replaced (U+FFFD).
     let command = (std::env::args_os())

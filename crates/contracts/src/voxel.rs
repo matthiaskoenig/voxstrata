@@ -32,6 +32,23 @@ pub struct DarcyChannel {
 }
 
 impl DarcyChannel {
+    /// A one-voxel-wide perfused sinusoid supplies an implicit cell map named
+    /// `zonation`. Its endpoints are the inlet and outlet faces. Only build
+    /// the map when requested, preserving existing uniform channel studies.
+    pub fn uses_zonation(&self, study: &Study, dims: [usize; 3]) -> bool {
+        self.face_flow != 0.0
+            && dims
+                .iter()
+                .enumerate()
+                .all(|(i, &n)| i == self.axis || n == 1)
+            && !study.voxel.as_ref().is_some_and(|v| v.exclusive.is_some())
+            && study
+                .cells
+                .iter()
+                .flat_map(|c| &c.parameters)
+                .any(|p| p.value.maps().is_some() || p.replace.is_some())
+    }
+
     /// Resolve and validate pressure and solute boundaries on an avascular grid.
     pub fn from_study(
         study: &Study,
@@ -1543,7 +1560,8 @@ pub(crate) fn format_name(mesh: &MeshSource) -> &'static str {
 /// ([`VoxelTerminals::inflow_tags`], `dirichlet` concentrations: the draining tree takes none,
 /// and a field of the bile phase none at all); the observation's regions and levels on the grid
 /// ([`check_observation_grid`]); cell parameters which are numbers (a voxel grid has no map to
-/// tabulate them over).
+/// tabulate them over). A perfused one-dimensional avascular channel accepts cell parameters
+/// over the map `zonation`, measured from the inlet to the outlet along the pressure gradient.
 pub fn check_voxels(study: &Study, scene: &Scene) -> Result<(), ContractError> {
     if study
         .voxel
@@ -1653,7 +1671,11 @@ pub fn check_voxels(study: &Study, scene: &Scene) -> Result<(), ContractError> {
                     }
                 }
             }
-            check_unmapped(study)?;
+            if channel.is_some_and(|c| c.uses_zonation(study, dims)) {
+                check_zonation(study, "zonation")?;
+            } else {
+                check_unmapped(study)?;
+            }
         }
         MeshSource::Lobules(spec) => {
             crate::check_voxel_lobules(study, spec)?;
@@ -1764,6 +1786,25 @@ fn check_voxel_grid(study: &Study, spec: &VoxelSpec) -> Result<(), ContractError
     Ok(())
 }
 
+/// A cell parameter and any replacement can read the same generated map.
+pub(crate) fn check_zonation(study: &Study, zonation: &str) -> Result<(), ContractError> {
+    for (i, p) in study.cells.iter().flat_map(|c| &c.parameters).enumerate() {
+        let mut maps: Vec<&str> = p.value.maps().into_iter().collect();
+        if let Some(r) = &p.replace {
+            maps.push(&r.map);
+            maps.extend(r.value.maps());
+        }
+        if let Some(map) = maps.into_iter().find(|m| *m != zonation) {
+            return Err(invalid(format!(
+                "cells.parameters[{i}] '{}': map '{map}': the voxel engine takes a number or a \
+                 table over the zonation map '{zonation}', at the centre of each voxel",
+                p.id
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn check_unmapped(study: &Study) -> Result<(), ContractError> {
     for (i, p) in study
         .cells
@@ -1774,7 +1815,7 @@ fn check_unmapped(study: &Study) -> Result<(), ContractError> {
         if !matches!(p.value, Coefficient::Constant(_)) || p.replace.is_some() {
             return Err(invalid(format!(
                 "cells.parameters[{i}] '{}': the voxel engine takes a number on a voxels scene, \
-                 which has no map (a lobules scene takes a table over its zonation)",
+                 which has no map (lobules and perfused 1D channels support zonation)",
                 p.id
             )));
         }
@@ -1943,8 +1984,8 @@ pub fn check_cells_precision(study: &Study, precision: Precision) -> Result<(), 
 /// `2 k time.dt` for an integer `k >= 1` (the cells run between two halves of whole transport
 /// steps), a curve step ([`Study::curve_dt`]) of a whole multiple of `split_step` (curve times cut
 /// no split step). The parameters depend on the scene: numbers on a voxel grid, tables over the
-/// zonation on lobules ([`check_voxels`]). The tolerances are positive numbers by
-/// [`Study::load`]; their bound in single precision depends on the device
+/// zonation on lobules or perfused 1D channels ([`check_voxels`]). The tolerances are positive
+/// numbers by [`Study::load`]; their bound in single precision depends on the device
 /// ([`check_cells_precision`]). [`check_voxels`] runs it.
 pub fn check_voxel_cells(study: &Study) -> Result<(), ContractError> {
     let Some(cells) = &study.cells else {
@@ -2336,6 +2377,11 @@ pub fn runs_on_voxels(study_path: &Path) -> bool {
 /// phase (`bile`, a field of the bile phase, `cells.volumes.bile`), and the options of the voxel
 /// engine mean nothing to them.
 pub fn check_fem(study: &Study, scene: &Scene) -> Result<(), ContractError> {
+    if matches!(&scene.mesh, MeshSource::Lobules(spec) if spec.axial().layers.is_some()) {
+        return Err(invalid(
+            "mesh.axial.layers requires the voxel engine".into(),
+        ));
+    }
     if let MeshSource::Avascular { .. } = scene.mesh {
         return Err(invalid(
             "mesh.format avascular requires the voxel engine".into(),

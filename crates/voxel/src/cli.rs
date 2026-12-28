@@ -2,6 +2,7 @@
 //! [`log::Level::Info`] and above (where it is, how long it has left), each prefixed `voxstrata: `
 //! as the command's other notes; its debug lines stay silent.
 
+use contracts::DeviceChoice;
 use log::{Level, LevelFilter, Log, Metadata, Record};
 
 /// The logger of a voxel run's progress.
@@ -26,8 +27,26 @@ static PROGRESS: Progress = Progress;
 
 /// Prints the voxel engine's lines of [`log::Level::Info`] and above on stderr from now on; a
 /// second call (or another logger set first) changes nothing.
-pub(crate) fn install() {
+pub fn install() {
     if log::set_logger(&PROGRESS).is_ok() {
         log::set_max_level(LevelFilter::Info);
+    }
+}
+
+/// The values of `--device`.
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum DeviceArg {
+    Auto,
+    Cpu,
+    Cuda,
+}
+
+impl From<DeviceArg> for DeviceChoice {
+    fn from(arg: DeviceArg) -> DeviceChoice {
+        match arg {
+            DeviceArg::Auto => DeviceChoice::Auto,
+            DeviceArg::Cpu => DeviceChoice::Cpu,
+            DeviceArg::Cuda => DeviceChoice::Cuda,
+        }
     }
 }

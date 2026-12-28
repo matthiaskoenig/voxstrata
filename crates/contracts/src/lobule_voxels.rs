@@ -95,22 +95,7 @@ pub fn check_voxel_lobules(study: &Study, spec: &LobuleSpec) -> Result<(), Contr
     for (n, inflow) in study.voxel.iter().flat_map(|v| &v.inflow).enumerate() {
         inflow_only(format!("voxel.inflow[{n}]: tag"), &inflow.tag)?;
     }
-    let zonation = &spec.zonation.map;
-    for (i, p) in study.cells.iter().flat_map(|c| &c.parameters).enumerate() {
-        let mut maps: Vec<&str> = p.value.maps().into_iter().collect();
-        if let Some(r) = &p.replace {
-            maps.push(&r.map);
-            maps.extend(r.value.maps());
-        }
-        if let Some(map) = maps.into_iter().find(|m| m != zonation) {
-            return Err(invalid(format!(
-                "cells.parameters[{i}] '{}': map '{map}': the voxel engine takes a number or a \
-                 table over the lobules' zonation map '{zonation}', at the centre of each voxel",
-                p.id
-            )));
-        }
-    }
-    Ok(())
+    crate::voxel::check_zonation(study, &spec.zonation.map)
 }
 
 /// Checks the perfusion of a lobules scene `spec` on the voxel engine: the pressures of the

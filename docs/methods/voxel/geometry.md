@@ -256,12 +256,46 @@ do not avoid each other): carving B takes 9.7 mm^3 more from the tissue.
 
 ## Lobules
 
-A scene of `format: "lobules"` has no vessel set: its geometry is that of the ideal lobules the
-finite elements mesh (`crates/lobules`, the same signed distances), voxelized once
-(`LobuleVoxels`).
+A scene of `format: "lobules"` supplies its vessels directly. Planar lobules and
+3D slabs use the same signed distances as the finite elements (`crates/lobules`).
+The voxel engine also accepts a packed stack via `mesh.axial.layers`.
+
+**Packed layers.** View the face-centred cubic lattice along its [111] axis.
+With zero jitter, each Voronoi cell is a rhombic dodecahedron. A horizontal cut at
+the site's height is a regular hexagon of circumradius R. Centres in one
+layer form a triangular lattice of spacing √3 R. Successive layers, separated
+by pitch P = √2 R, repeat the offsets A = (0, 0), B = (0, R) and
+C = (√3 R / 2, R / 2). Each layer contains 1 + 3 n (n + 1) sites for
+n rings. Each cell occupies (3 √3 / 2) R² P. The full height for N layers
+is (N + 0.5) P, including the two tapered caps. Its box covers the extrema
+of all the cells.
+
+Each site has six neighbours in its layer and three in each adjoining layer.
+Keep missing neighbours as ghost sites to bound the finite cluster. Half the
+distance to the nearest ghost site minus half the distance to the nearest
+retained site is positive inside. This preserves continuous tissue at shared
+faces. The vessel axes are vertical segments from −P/4 to P/4 relative to
+the layer centre, with rounded ends. Each lobule has a central outlet and
+shares portal inlets at coincident hexagon vertices. The same wall conditions
+and distance-based zonation apply throughout the stack.
+
+**Displaced layers.** For jitter J, move each site independently within a
+ball of radius J R. SplitMix64 uses the scene seed and integer lattice
+coordinates, including those of ghost sites. Changing the ring count leaves
+existing sites fixed. Recompute the Voronoi partition from these points, so
+adjacent cells still share one face. Include neighbours up to two lattice steps away
+(including distances √3 R, √6 R and 3 R). The original covering radius is √1.5 R. Even with displacement,
+sites that share a face were at most (2 √1.5 + 4 J) R apart before the move.
+At J ≤ 0.25 this is below the cutoff at √12 R.
+
+Each portal segment is centred on the circumcentre of the three displaced
+sites meeting at its original corner in that layer. The segments remain
+vertical and keep their original length. Displaced cells can have different
+volumes. Pad the regular box by 3 J R on every side before rounding to the
+voxel grid. Its lower z coordinate is −3 J R.
 
 **The grid.** It covers the box of the lobules from its lower corner (in 2D the box of the
-corners widened by the portal radius, in 3D that of the portal tubes in x and y), \(\lceil
+corners widened by the portal radius, for slabs that of the portal tubes in x and y), \(\lceil
 \text{extent} / h \rceil\) voxels per axis: unlike a voxels scene's, the box is rounded up to whole
 voxels. A 2D scene is one voxel thick, \(z \in [0, h]\), the geometry the same at every height
 and its amounts per unit thickness those over \(h\); a 3D slab of height \(H\) runs over \(z \in
@@ -280,7 +314,7 @@ central disc and six thirds of its portal discs (+0.03 %).
 vessel wall below 0, is held at that wall's pressure and concentration, as a bead holds its
 voxels ([beads mode](perfusion.md#beads-mode-the-finite-element-equivalent)): tag 1 in a portal
 vein (`corner.tag`, where the blood enters, an inflow) and tag 2 in a central vein (`centre.tag`,
-an outflow). In 3D the centre's height is taken within \([0, H]\), so a vein holds its column to
+an outflow). In a slab the centre's height is taken within \([0, H]\), so a vein holds its column to
 the top layer and the rounded cap of a tube holds nothing above \(H\).
 
 **Wall faces.** A face between a free voxel \(v\) (some tissue, not held) and a held voxel

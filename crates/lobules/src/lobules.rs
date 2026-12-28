@@ -121,6 +121,11 @@ fn wall_field(spec: &LobuleSpec, hole: &HoleSpec) -> SizeField {
 /// The checks of a spec which both [`Lobules::new`] and [`Lobules3d::new`](crate::Lobules3d::new)
 /// make (see [`Lobules::new`]).
 pub(crate) fn check_spec(spec: &LobuleSpec) -> Result<(), LobuleError> {
+    if spec.axial().layers.is_some() {
+        return Err(invalid(
+            "mesh.axial.layers requires the voxel engine".into(),
+        ));
+    }
     let radius = spec.lobule_radius_um;
     let (rc, rk) = (spec.centre.radius_um, spec.corner.radius_um);
     for (key, v) in [

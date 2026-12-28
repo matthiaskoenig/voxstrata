@@ -247,6 +247,18 @@ target/debug/voxstrata run testdata/studies/lobule_toy/study.json --out out
 
 ## The voxel engine
 
+For hosts without PETSc or MPI, build the standalone voxel command. It uses
+the same solver, device selection and result format as `voxstrata run`.
+
+```bash
+cargo build --locked --release -p voxel --features cli --bin voxstrata-voxel
+target/release/voxstrata-voxel run testdata/studies/voxels/vessels_10_ged_beads_10s.study.json \
+  --engine voxel --device cpu --threads 8 --out out
+```
+
+CPU runs with compiled cell models need a C compiler. CUDA runs need the
+NVIDIA driver and NVRTC.
+
 A study of a [`voxels` scene](contracts.md#mesh-sources) runs on the voxel engine
 ([The voxel simulator](methods/voxel/index.md)): on one process, without PETSc, which it neither
 initializes nor reads options of, on a CUDA GPU or on the CPU.

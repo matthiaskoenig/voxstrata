@@ -3555,6 +3555,7 @@ dependencies = [
 name = "voxel"
 version = "0.3.0-rc.1"
 dependencies = [
+ "clap",
  "contracts",
  "cudarc",
  "jsonschema",
@@ -3597,7 +3598,6 @@ dependencies = [
  "contracts",
  "geometry",
  "jsonschema",
- "log",
  "mesh",
  "mesher",
  "petsc",

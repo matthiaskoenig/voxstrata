@@ -90,6 +90,13 @@ model does not have, a state of the model (of a rate rule, say) and a parameter 
 rule sets (the rule would override the study's value at every point) are refused at load, naming
 the entry's key.
 
+**One-dimensional sinusoid.** A perfused `avascular` channel one voxel wide on both
+transverse axes accepts `cells.parameters` tables and replacements over the map
+`zonation`. For N voxels between the two pressure faces, the centre of voxel i has
+coordinate (i + 0.5) / N, counting from zero at the high-pressure inlet. Reversing
+flow reverses this coordinate. The pressures must differ. A run using the map writes
+it to `properties/zonation` in the Zarr store. A uniform channel needs no map.
+
 **Parameters per voxel.** On a lobules scene a parameter of `cells.parameters` may be a table over
 the lobules' zonation, and a `replace` may be over it too (`voxel::cells::CellParameterValue`).
 Each cell takes it at the zonation of its voxel, the lobules' relative position at the voxel's

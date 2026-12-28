@@ -37,6 +37,7 @@ pub fn spec3(
             map: "zonation".to_string(),
         },
         axial: Some(AxialSpec {
+            layers: None,
             height_um: height,
             spacing_um: spacing,
         }),
