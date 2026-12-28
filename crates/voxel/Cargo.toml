@@ -25,6 +25,9 @@ cudarc = { version = "0.19.10", default-features = false, features = ["std", "dr
 # The Arrow reader and the geometry of the trees, without the mesher's domain (the feature `mesh`),
 # which would bring in PETSc: the voxel engine is free of it.
 vessels = { path = "../vessels", default-features = false }
+# The vessel trees as compartment equations beside the sweep (`voxel.trees: "compartments"`):
+# their integrator, on the threads of the pool the caller runs it in.
+vascular = { path = "../vascular" }
 # The geometry of the ideal lobules, which a lobules scene is voxelized from, free of PETSc as
 # the mesher is not.
 lobules = { path = "../lobules" }

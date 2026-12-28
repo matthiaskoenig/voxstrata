@@ -111,6 +111,7 @@ impl DrivenGpu {
             slots: n as u64,
             blood: self.shares.blood,
             bile: 0.,
+            cells: self.shares.cells,
             volume: self.grid.voxel_volume_um3(),
             span: (end - t) / model.time_unit_s,
             atol: model.integration_atol(self.shares),

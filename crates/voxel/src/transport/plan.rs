@@ -102,6 +102,13 @@ impl InflowTable {
         }
     }
 
+    /// Makes the table the constant `c` mM, in place.
+    pub(crate) fn set_constant(&mut self, c: f64) {
+        self.sampling = InflowSampling::StepEnd;
+        self.points.clear();
+        self.points.push([0.0, c]);
+    }
+
     /// The largest concentration of the table in mM, the largest of its points' (a piecewise
     /// linear table takes no other).
     pub fn max(&self) -> f64 {
@@ -1705,6 +1712,7 @@ pub(crate) mod tests {
     pub(crate) fn plan(x: f64, e: f64) -> PhasePlan {
         let grid = Grid::new([[0.0; 3], [500.0, 100.0, 100.0]], 100.0).unwrap();
         let node = |voxel: u64| Node {
+            segment: 0,
             tree: TreeId::A,
             voxel: Some(voxel),
             centre_um: [0.0; 3],

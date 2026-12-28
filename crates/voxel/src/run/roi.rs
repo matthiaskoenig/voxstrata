@@ -22,7 +22,7 @@ use super::{
     RunOptions,
     exclusive::{self, ExclusiveRun},
 };
-use crate::cells::{CellInitial, CellModel, DrivenGpu, PhaseShares, coupling::HostIntegrator};
+use crate::cells::{CellInitial, CellModel, DrivenGpu, coupling::HostIntegrator};
 use crate::provenance::{self, images};
 use crate::store::Store;
 use crate::{CudaDevice, Fractions, Grid, VoxelError};
@@ -141,6 +141,8 @@ fn execute(
     if field.id != spec.field
         || !voxel.cell_outputs.is_empty()
         || !voxel.images.is_empty()
+        || voxel.movie.is_some()
+        || voxel.image_bits.is_some()
         || !voxel.regions.is_empty()
         || voxel.ct.is_some()
         || voxel.mri.is_some()
@@ -150,10 +152,6 @@ fn execute(
         ));
     }
     let porosity = contracts::voxel_field(field, None)?.porosity;
-    let shares = PhaseShares {
-        blood: porosity,
-        bile: 0.,
-    };
     let cells = study
         .cells
         .as_ref()
@@ -163,6 +161,7 @@ fn execute(
         &study.fields,
         path.parent().unwrap_or(Path::new("")),
     )?;
+    let shares = model.shares(porosity, 0.);
     crate::cells::check_shares(&model, shares)?;
     let clocks = exclusive::clocks(&model)?;
     if model.stored.len() != 6
@@ -210,6 +209,7 @@ fn execute(
         "/perfusion",
         "/voxel/inflow",
         "/voxel/inflow_sampling",
+        "/voxel/trees",
         "/time/dt",
     ] {
         if record.settings.pointer(key) != inputs.settings.pointer(key) {

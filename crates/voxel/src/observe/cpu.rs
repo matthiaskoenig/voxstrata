@@ -66,14 +66,13 @@ impl<'a> View<'a> {
         let groups = (fields.iter().zip(&of.fields))
             .map(|(lane, field)| {
                 let lumen = of.lumen(field.phase);
-                let tissue = lane.plan.tissue_cells;
                 (0..lumen.groups() as u32)
                     .into_par_iter()
                     .map(|g| {
                         let (mut amount, mut volume) = (0.0, 0.0);
                         for &n in lumen.group(g) {
                             let s = lumen.storage()[n as usize];
-                            amount += s * lane.value(tissue + n as usize);
+                            amount += s * lane.node(n as usize);
                             volume += s;
                         }
                         (amount, volume)
@@ -152,9 +151,10 @@ impl<'a> View<'a> {
                 return (terms, 2);
             }
             // Only an agent of a field of the blood the cells link has a cell species (the
-            // study's check): the hepatocytes' share is that of its field's porosity and the
-            // bile's.
-            let cells = (1.0 - p - of.bile_share) * t;
+            // study's check): the hepatocytes' share is the cells', without them the rest beside
+            // its field's porosity and the bile's.
+            let share = (of.cells.as_ref()).map_or(1.0 - p - of.bile_share, |cells| cells.share);
+            let cells = share * t;
             let in_cells = match (a.cell, self.cells.and_then(|cells| cells.stored(v as u64))) {
                 (Some(j), Some(y)) => y[j] / cells,
                 _ => 0.0,
@@ -225,8 +225,7 @@ impl<'a> View<'a> {
                 let of_cells = of.cells.as_ref().expect("the cells of the field");
                 let t = f64::from(of.fractions.tissue(vi));
                 x[q] = cell.map(|y| coupled(in_cells, y));
-                let share = 1.0 - of_cells.porosity - of.bile_share;
-                x[q + 1] = cell.map(|_| share * t * volume);
+                x[q + 1] = cell.map(|_| of_cells.share * t * volume);
                 q += 2;
             }
         }
@@ -253,7 +252,7 @@ impl<'a> View<'a> {
                 let (mut amount, mut volume) = (Neumaier::default(), Neumaier::default());
                 for &n in lumen.outside() {
                     let s = lumen.storage()[n as usize];
-                    amount.add(s * lane.value(lane.plan.tissue_cells + n as usize));
+                    amount.add(s * lane.node(n as usize));
                     volume.add(s);
                 }
                 [amount, volume]

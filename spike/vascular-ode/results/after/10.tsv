@@ -1,0 +1,27 @@
+# Rectangle_quad_10: 4 trees, 132 edges, 11 terminals
+set	dt_s	method	steps or reltol	threads	seconds	steps	rejected	steps_per_dt	error
+Rectangle_quad_10	1.2	radau	fixed 1	1	0.001	3200	0	1.00	6.30e-5
+Rectangle_quad_10	1.2	radau	fixed 1	4	0.002	3200	0	1.00	6.30e-5
+Rectangle_quad_10	1.2	radau	fixed 1	8	0.002	3200	0	1.00	6.30e-5
+Rectangle_quad_10	1.2	radau	fixed 2	1	0.002	6400	0	2.00	3.88e-6
+Rectangle_quad_10	1.2	radau	1e-4	1	0.018	17382	31	5.43	4.50e-8
+Rectangle_quad_10	1.2	radau	1e-6	1	0.028	36885	38	11.53	4.34e-9
+Rectangle_quad_10	1.2	radau	1e-6	8	0.031	36885	38	11.53	4.34e-9
+Rectangle_quad_10	1.2	radau	1e-8	1	0.068	96562	41	30.18	2.54e-11
+Rectangle_quad_10	1.2	cvodes	1e-4	1	0.049	42427	53	13.26	1.19e-5
+Rectangle_quad_10	1.2	cvodes	1e-6	1	0.129	101894	1461	31.84	5.53e-7
+Rectangle_quad_10	1.2	cvodes	1e-8	1	0.238	198012	6624	61.88	1.50e-8
+Rectangle_quad_10	1.2	cvodes	1e-10	1	0.401	364682	9339	113.96	3.72e-10
+Rectangle_quad_10	0.25	radau	fixed 1	1	0.005	15360	0	1.00	1.21e-5
+Rectangle_quad_10	0.25	radau	fixed 1	4	0.010	15360	0	1.00	1.21e-5
+Rectangle_quad_10	0.25	radau	fixed 1	8	0.011	15360	0	1.00	1.21e-5
+Rectangle_quad_10	0.25	radau	fixed 2	1	0.012	30720	0	2.00	5.72e-7
+Rectangle_quad_10	0.25	radau	1e-4	1	0.044	57942	21	3.77	2.94e-8
+Rectangle_quad_10	0.25	radau	1e-6	1	0.074	108496	31	7.06	5.47e-10
+Rectangle_quad_10	0.25	radau	1e-6	8	0.088	108496	31	7.06	5.47e-10
+Rectangle_quad_10	0.25	radau	1e-8	1	0.181	255895	33	16.66	2.04e-11
+Rectangle_quad_10	0.25	cvodes	1e-4	1	0.117	110310	278	7.18	1.60e-5
+Rectangle_quad_10	0.25	cvodes	1e-6	1	0.378	284209	2877	18.50	1.10e-6
+Rectangle_quad_10	0.25	cvodes	1e-8	1	0.616	595029	18953	38.74	2.73e-8
+Rectangle_quad_10	0.25	cvodes	1e-10	1	0.814	1101089	42199	71.69	2.97e-10
+Rectangle_quad_10	splitting: 1.2 s against 0.25 s at the reference tolerance	1.45e-3

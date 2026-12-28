@@ -451,6 +451,8 @@ field of `vessels_10_ged`, from an empty tissue, and a fixed step of 0.25 s, at 
 | `vessels_10_ged_beads.study.json`, `vessels_10_ged_beads_10s.study.json` | `vessels_10_ged_beads.scene.json`: the terminals as beads of 1200 um, the trees not simulated | gadoxetate carried through the tissue for 300 s (the second: its first 10 s), the transport alone |
 | `vessels_10_ged_trees.study.json` | `vessels_10_ged_trees.scene.json`: the trees as graphs of vessel pieces, the lumen carved, the terminals as wells of 4000 um | the same through the trees and the tissue, from the roots |
 | `vessels_10_ged_beads_cells.study.json`, `vessels_10_ged_trees_cells.study.json` | the scenes above | the transport with the liver model `gdeobdtpa_liver.xml` in every tissue voxel (split step 5 s, `rtol` 1e-4, single precision on a GPU), the MRI of the tissue at 3 T, and the curves of a periportal and a pericentral box |
+| `vessels_10_ged_trees_cells_compartments.study.json` | the trees scene | the cell study of the trees with `"voxel": {"trees": "compartments"}`: the vessel segments as compartment equations beside the sweep, on the CPU ([The trees as compartments](methods/voxel/compartments.md)) |
+| `vessels_10_ged_icg_trees_cells.study.json` | the trees scene | gadoxetate and an ICG bolus through the trees as compartments, their two liver models composed in one top model `ged_icg_liver.xml` in every tissue voxel, each excreted into the bile ([Gadoxetate and ICG through the trees](#gadoxetate-and-icg-through-the-trees)) |
 | `vessels_10_ged_trees_bile.study.json` | the trees scene | the hepatobiliary phase over 1800 s, to see how ged distributes in the tissue (between the blood, the hepatocytes and the bile) under a constant supply: the inflow of the cell studies, 0.5 mM at A's and P's roots throughout, not a bolus; the cell study of the trees with the bile phase at its defaults (the calibrated permeability, [The bile's permeability](methods/voxel/perfusion.md#the-biles-permeability)), the bile field `ged_bile`, the model's variant `gdeobdtpa_liver_bile.xml` linked to both fields (`ged_ext` to `ged`, `ged_bi` to `ged_bile`), the MRI of the agent in the blood, the cells and the bile, and an output every 10 s: `ged`, `ged_bile`, `cells.ged` and `mri` from level 1 at every output time, every image at full resolution at 0, 600, 1200 and 1800 s |
 
 ```bash
@@ -497,3 +499,79 @@ without the pass-through of the bile into the intestinal lumen (`GEDBIEX`, `ged_
 excreted gadoxetate stays in the bile, which the voxel engine's bile phase carries through the
 biliary tree out of the liver: the model of `vessels_10_ged_trees_bile.study.json` ([The
 gadoxetate model](methods/voxel/gadoxetate.md)).
+
+### Gadoxetate and ICG through the trees
+
+`vessels_10_ged_icg_trees_cells.study.json` sends gadoxetate and a bolus of indocyanine green
+through the trees of set 10 into the tissue, with the liver models of both in every tissue voxel
+and the trees as compartment equations ([The trees as compartments](methods/voxel/compartments.md)).
+Each is excreted into the bile, which the biliary tree drains. The scene, the perfusion and the
+regions are those of the gadoxetate cell study.
+
+**The model.** `testdata/models/ged_icg_liver.xml` is a top model of
+[voxstrata-models](https://github.com/matthiaskoenig/voxstrata-models): the composition
+`ged_icg_liver.composition.json` (kept beside the model) has the livers of the gadoxetate and of
+the ICG PBPK model of [pkdb_models](https://github.com/matthiaskoenig/pkdb_models) as its two
+members (`pkdb.gdeobdtpa_liver`, `pkdb.icg_liver`), joins what they share (the volumes, the liver
+volume `Vli`, the exchange `PS_vas`, the transporter activities) and maps the volumes onto the
+phases of the voxel, which size them. A model reaches the engine this way, through a top model:
+the composition, not an edit of the SBML, states the voxel. To write the model, in a checkout of
+voxstrata-models:
+
+```bash
+uv run python -m voxstrata_models.compose build docs/examples/ged_icg/ged_icg_liver.composition.json -o out
+```
+
+Each substance passes from the plasma into the interstitium, is taken up into the hepatocytes
+(gadoxetate by OATP1B1 and OATP1B3, ICG by OATP1B3), goes back by MRP3 and is excreted into the
+bile by MRP2. The plasma concentrations `Cpl_ged` and `Cpl_icg` are the fields `ged` and `icg`,
+the bile concentrations `Cbile_ged` and `Cbile_icg` the fields `ged_bile` and `icg_bile` of the
+bile phase.
+
+| Phase of the composition | Compartment | Share of the voxel | In the study |
+| --- | --- | --- | --- |
+| `plasma` | `Vplasma` | 0.058 | `porosity` of `ged` and `icg`, `cells.volumes.blood` |
+| `hepatocyte` | `Vcell` | 0.78 | `cells.volumes.cells` |
+| `bile` | `Vbile` | 0.004 | `bile.fraction`, `cells.volumes.bile` |
+| `interstitial_fluid` | `Vinterstitial` | 0.049 | a volume of the model, a share of the voxel |
+| `erythrocyte` | none | 0.048 | none |
+
+These are the shares of the liver template of voxstrata-models; the remaining 0.061 of the voxel
+are the cells which are no hepatocytes. The phases do not fill the voxel: the engine takes the
+blood's and the bile's share from the study and checks the model's against them, and the
+hepatocytes' share from the model (`cells.volumes.voxel`,
+[phases which do not fill the voxel](methods/voxel/cells.md#the-ode-per-voxel)). What follows a
+volume (`Vli`, `PS_vas`) follows it by an assignment rule, as voxstrata-models imports every PBPK
+liver, so it is that of the voxel the model is in.
+
+**The run.** Gadoxetate enters at 0.5 mM at both roots, as in the gadoxetate studies. The inflow
+of ICG is a table (`voxel.inflow`, sampled as the mean of each step): 0.02 mM from 2 s to 10 s,
+falling to 0.004 mM at 20 s and on to 0.001 mM at 300 s, an input chosen for the example and not
+a measured curve. The diffusion coefficient is that of the gadoxetate studies.
+
+```bash
+target/release/voxstrata run testdata/studies/voxels/vessels_10_ged_icg_trees_cells.study.json \
+  --out ged-icg-voxels --device cpu
+```
+
+Where what entered by 300 s is (4.52e14 mM um^3 of gadoxetate, 2.35e12 of ICG):
+
+| | Gadoxetate | ICG |
+| --- | --- | --- |
+| Left through the venous root | 68.7 % | 64.5 % |
+| Hepatocytes | 27.9 % | 27.2 % |
+| Bile of the tissue | 0.73 % | 6.2 % |
+| Left through the biliary root | 0.09 % | 1.1 % |
+| Lumen of the blood trees | 1.3 % | 0.5 % |
+| Blood of the tissue | 0.82 % | 0.28 % |
+| Interstitium | 0.40 % | 0.11 % |
+
+The blood of the periportal box follows the inflow (ICG 0.0199 mM at 10 s); in the pericentral
+box ICG peaks at 15 s at 0.0037 mM, a fifth of it, the rest taken up on the way through the
+tissue, and gadoxetate reaches 0.179 mM of the 0.5 mM by 300 s. The balances of both fields with
+the cells close to 1e-15. With the sweep in place of the
+compartments (`"trees": "sweep"`) the peaks of ICG are 1 to 2 % higher, and from 60 s on the
+amounts of both in the blood, the cells and the outflow are the same within 0.15 %, the lumen
+within 1.4 % and the bile within 0.7 %. The test
+`the_shipped_studies_run_with_compartments_and_close_their_balance` runs the study at 1000 um
+over its first 20 s.

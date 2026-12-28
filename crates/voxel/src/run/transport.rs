@@ -128,13 +128,17 @@ pub(super) struct Stop {
     pub(super) t: f64,
     /// The index of the output time, where it is one.
     pub(super) output: Option<usize>,
+    /// The index of the movie time, where it is one.
+    pub(super) movie: Option<usize>,
 }
 
 /// The times a run's transport stops at and takes its totals at, ascending from 0, each once:
 /// the output times `outputs` (ascending, the last `end`) and the curve times `k curve_dt` below
 /// `end` and `end` itself, merged. A curve time within `1e-9 curve_dt` of an output time is that
-/// time, so that rounding does not put a sliver of a step between them.
-pub(super) fn stops(outputs: &[f64], end: f64, curve_dt: f64) -> Vec<Stop> {
+/// time, so that rounding does not put a sliver of a step between them. The movie times `movie`
+/// (ascending) add no stop: each is the stop within `1e-9 curve_dt` of it, a curve time or an
+/// output time (the study's checks make it one), and a movie time without one marks none.
+pub(super) fn stops(outputs: &[f64], end: f64, curve_dt: f64, movie: &[f64]) -> Vec<Stop> {
     let near = 1e-9 * curve_dt;
     let curve = (0u64..)
         .map(|k| k as f64 * curve_dt)
@@ -147,17 +151,32 @@ pub(super) fn stops(outputs: &[f64], end: f64, curve_dt: f64) -> Vec<Stop> {
             stops.push(Stop {
                 t: o,
                 output: Some(i),
+                movie: None,
             });
         }
         match outputs.next_if(|&(_, o)| (o - t).abs() <= near) {
             Some((i, o)) => stops.push(Stop {
                 t: o,
                 output: Some(i),
+                movie: None,
             }),
-            None => stops.push(Stop { t, output: None }),
+            None => stops.push(Stop {
+                t,
+                output: None,
+                movie: None,
+            }),
         }
     }
-    stops.extend(outputs.map(|(i, t)| Stop { t, output: Some(i) }));
+    stops.extend(outputs.map(|(i, t)| Stop {
+        t,
+        output: Some(i),
+        movie: None,
+    }));
+    let mut movie = movie.iter().copied().enumerate().peekable();
+    for stop in &mut stops {
+        while movie.next_if(|&(_, m)| m < stop.t - near).is_some() {}
+        stop.movie = (movie.next_if(|&(_, m)| (m - stop.t).abs() <= near)).map(|(i, _)| i);
+    }
     stops
 }
 
@@ -1277,11 +1296,34 @@ mod tests {
     }
 
     #[test]
+    fn movie_times_mark_the_stops_they_are_and_add_none() {
+        let plain = stops(&[0.0, 1.5, 3.0], 3.0, 1.0, &[]);
+        let movie = stops(&[0.0, 1.5, 3.0], 3.0, 1.0, &[0.0, 1.0, 1.5, 2.5, 3.0]);
+        // the same stops: the movie time 2.5 is none of them and marks none
+        let times = |s: &[Stop]| s.iter().map(|s| (s.t, s.output)).collect::<Vec<_>>();
+        assert_eq!(times(&plain), times(&movie));
+        let marked: Vec<(f64, usize)> = (movie.iter())
+            .filter_map(|s| Some((s.t, s.movie?)))
+            .collect();
+        assert_eq!(marked, [(0.0, 0), (1.0, 1), (1.5, 2), (3.0, 4)]);
+        assert!(plain.iter().all(|s| s.movie.is_none()));
+        // a movie time a rounding away from a curve time is that curve time
+        let tenth = 0.1;
+        let near = stops(&[0.0, 0.5], 0.5, tenth, &[0.0, 3.0 * tenth, 0.5]);
+        let marked: Vec<usize> = near.iter().filter_map(|s| s.movie).collect();
+        assert_eq!(marked, [0, 1, 2]);
+    }
+
+    #[test]
     fn the_transport_stops_at_the_output_and_the_curve_times() {
-        let at = |t: f64, output: Option<usize>| Stop { t, output };
+        let at = |t: f64, output: Option<usize>| Stop {
+            t,
+            output,
+            movie: None,
+        };
         // An output time off the curve grid is a stop of its own, between two curve times.
         assert_eq!(
-            stops(&[0.0, 1.5, 3.0], 3.0, 1.0),
+            stops(&[0.0, 1.5, 3.0], 3.0, 1.0, &[]),
             [
                 at(0.0, Some(0)),
                 at(1.0, None),
@@ -1294,7 +1336,7 @@ mod tests {
         // the end, however short its interval; an output time after 0 alone.
         let tenth = 0.1;
         assert_eq!(
-            stops(&[0.3, 0.35], 0.35, tenth),
+            stops(&[0.3, 0.35], 0.35, tenth, &[]),
             [
                 at(0.0, None),
                 at(tenth, None),
@@ -1305,7 +1347,7 @@ mod tests {
         );
         // Several output times between two curve times.
         assert_eq!(
-            stops(&[0.0, 0.2, 0.4, 2.0], 2.0, 1.0),
+            stops(&[0.0, 0.2, 0.4, 2.0], 2.0, 1.0, &[]),
             [
                 at(0.0, Some(0)),
                 at(0.2, Some(1)),

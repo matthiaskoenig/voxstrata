@@ -316,6 +316,16 @@ pub(crate) fn link_flow_single(
 }
 
 impl Wells {
+    /// The wells with the node `node(n)` in place of each node `n`: those of a graph whose
+    /// nodes are numbered otherwise.
+    pub(crate) fn with_nodes(&self, node: impl Fn(u32) -> u32) -> Wells {
+        let mut wells = self.clone();
+        for well in &mut wells.wells {
+            well.node = node(well.node);
+        }
+        wells
+    }
+
     /// The wells of the terminals of `graph` on `grid` with the tissue fractions of `fractions`,
     /// the tissue's conductivity `sigma` in um^2/(s Pa), the balls' radius `ball_um` and the
     /// conductance of each terminal `terminal_g` of the trees that have one, by tree

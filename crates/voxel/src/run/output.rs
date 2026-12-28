@@ -56,6 +56,22 @@ pub enum OutputJob {
         /// The levels.
         levels: PendingLevels,
     },
+    /// The levels of an image of the movie at a movie time ([`Store::write_movie_levels`]), from
+    /// the movie's level on, once they have come.
+    Movie {
+        /// The image's name.
+        name: String,
+        /// The index of the movie time.
+        time: usize,
+        /// The levels.
+        levels: PendingLevels,
+    },
+    /// The movie time `index` done ([`Store::write_movie_written`]), submitted after its last
+    /// image as [`OutputJob::Written`] is after an output time's.
+    MovieWritten {
+        /// The index of the movie time.
+        index: usize,
+    },
     /// The vessel pieces of a graph with their flows ([`Store::write_vessels`]).
     Vessels {
         /// The graph.
@@ -108,7 +124,7 @@ impl OutputJob {
     /// Whether the job holds an output time's levels, which count against [`PINNED_BUFFERS`].
     fn holds_levels(&self) -> bool {
         match self {
-            OutputJob::Image { .. } => true,
+            OutputJob::Image { .. } | OutputJob::Movie { .. } => true,
             // A panicking job stands for levels, so that the run's third waits for the first.
             #[cfg(test)]
             OutputJob::Panic => true,
@@ -133,6 +149,7 @@ impl OutputJob {
                     + size_of_val(flows.as_slice())
             }
             OutputJob::Image { .. } | OutputJob::Written { .. } => 0,
+            OutputJob::Movie { .. } | OutputJob::MovieWritten { .. } => 0,
             #[cfg(test)]
             OutputJob::Panic | OutputJob::Gate { .. } => 0,
         };
@@ -162,6 +179,11 @@ impl OutputJob {
                 store.write_vessel_field(&name, time, &values)
             }
             OutputJob::Written { index } => store.write_written(index),
+            OutputJob::Movie { name, time, levels } => {
+                let levels = levels.wait()?;
+                store.write_movie_levels(&name, time, &levels)
+            }
+            OutputJob::MovieWritten { index } => store.write_movie_written(index),
             #[cfg(test)]
             OutputJob::Panic => panic!("a job that panics"),
             #[cfg(test)]

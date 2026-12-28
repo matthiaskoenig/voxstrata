@@ -242,7 +242,9 @@ pub struct CellModel {
     /// Whether the model's bile compartment `volumes.bile` is a point parameter, the third.
     pub bile: bool,
     /// With a whole voxel compartment, the initial phase sizes relative to its volume.
-    /// Only phases with initial assignments prescribe shares (blood, cells, bile).
+    /// Only phases with initial assignments prescribe shares (blood, cells, bile): the blood's
+    /// and the bile's are checked against the transport's, the cells' is the hepatocytes' share
+    /// of the tissue ([`CellModel::shares`]).
     pub voxel_shares: Option<[Option<f64>; 3]>,
     /// Whole voxel and any auxiliary volumes and extensive inputs, per litre of voxel.
     pub relative: Vec<f64>,
@@ -787,11 +789,22 @@ impl CellModel {
         (self.links.iter().enumerate()).filter(move |(_, l)| l.phase == phase)
     }
 
+    /// The shares of the tissue's phases where the blood's is `blood` and the bile's `bile`: the
+    /// hepatocytes' the one the model states of its whole voxel ([`CellModel::voxel_shares`], a
+    /// voxel which the phases need not fill), else the rest ([`PhaseShares::filling`]).
+    pub fn shares(&self, blood: f64, bile: f64) -> PhaseShares {
+        let filling = PhaseShares::filling(blood, bile);
+        match self.voxel_shares {
+            Some([_, Some(cells), _]) => PhaseShares { cells, ..filling },
+            _ => filling,
+        }
+    }
+
     /// The point parameters of a voxel of the tissue fraction `tissue` and the phases `shares`,
     /// `volume_um3` um^3 in all, the values of the mapped parameters `mapped` (one per mapped
     /// parameter, in their order: [`CellModel::mapped_at`] of the voxel's map), in double in the
     /// order of [`CudaSource::parameter_ids`]: the compartments in units of the voxel's volume,
-    /// the blood `phi t`, the hepatocytes `(1 - phi - beta) t`, the bile `beta t` (where the model
+    /// the blood `phi t`, the hepatocytes their share times `t`, the bile `beta t` (where the model
     /// has it), then the whole voxel (one) and any voxel-relative inputs, then each fixed
     /// compartment its litres over the voxel's, `litres / (h^3
     /// LITRES_PER_UM3)` (so a compartment of a fixed size is that size in litres in every voxel);

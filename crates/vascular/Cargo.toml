@@ -1,0 +1,16 @@
+[package]
+name = "vascular"
+description = "Transport of substances in vascular trees as 0D compartment ODEs: trees, terminal part and their coupling"
+version.workspace = true
+edition.workspace = true
+# The sources come from vascular_trees.jl (branch rust-solver, 0c9e4c3, rust/vascular_solver), under
+# MIT with the agreement of their author.
+license.workspace = true
+publish = false
+
+[dependencies]
+# the blocks of a tree and the trees of a time step on the threads of the pool of the caller
+rayon.workspace = true
+
+[dev-dependencies]
+rayon.workspace = true

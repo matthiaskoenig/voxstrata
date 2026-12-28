@@ -17,6 +17,7 @@ dependencies are in [Installation](installation.md).
 | `crates/cells` | cell models per element: the engine path and the batched path, natively (feature `native`); the batched kernel of sbmlsim-core in the browser build |
 | `crates/driven` | the arithmetic of the driven coupling of cells and transport (the drive, the secant with its guard, the acceptance), shared by the finite elements and the voxel engine; no dependencies |
 | `crates/simulation` | a study as a simulation in memory: setup, the coupled runs of fields and cells, stepped from output time to output time, the summary and the VTU outputs |
+| `crates/vascular` | transport of substances in vascular trees as compartment equations (one well-mixed compartment per vessel edge): the Radau IIA sweep in flow order, the trees and the terminals as one system or coupled by time steps, several substances, exact amounts, and a network of compartments with given flows; the voxel engine's trees with `voxel.trees: "compartments"` ([The trees as compartments](methods/voxel/compartments.md), [results](results/2026-12-28-vascular-ode.md)) |
 | `crates/voxstrata` | the command line: `voxstrata run` over `crates/simulation`, `voxstrata mesh` |
 | `crates/voxstrata-wasm` | the browser build: voxstrata in `wasm32-wasip1`, a reactor with a C ABI over its memory (not a member of the native workspace) |
 | `wasm/host` | a wasmtime host of the browser build and its agreement tests with the native build (a workspace of its own) |
@@ -253,6 +254,11 @@ release into empty blood, is generated from `spt_liver_cell.xml` and checked by
 uv run --no-project --with python-libsbml==5.20.4 python3 scripts/models/release_only_variant.py \
   testdata/models/spt_liver_cell.xml testdata/models/spt_release_only.xml
 ```
+
+The liver model of the combined gadoxetate and ICG study, `testdata/models/ged_icg_liver.xml`, is
+not generated here: it is the flat model of the composition `ged_icg_liver.composition.json`
+beside it, written by voxstrata-models
+([the study](examples.md#gadoxetate-and-icg-through-the-trees)).
 
 ## Lint
 

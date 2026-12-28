@@ -63,6 +63,9 @@ pub struct VesselGraph {
 pub struct Node {
     /// The tree the piece belongs to.
     pub tree: TreeId,
+    /// The segment the piece is a part of, by its index in the segments of its tree
+    /// ([`RawTree::segments`]).
+    pub segment: u32,
     /// The voxel the piece lies in, by its linear index in the whole grid ([`Grid::index`],
     /// 64-bit): that of its midpoint
     /// (for merged parts too), `None` where the midpoint lies outside the box. A midpoint on an
@@ -582,6 +585,7 @@ impl Builder<'_> {
                     .map_or(part.voxel, |ijk| Some(self.grid.index(ijk) as u64));
                 self.graph.nodes.push(Node {
                     tree: tree.id,
+                    segment: s as u32,
                     voxel,
                     centre_um,
                     start_um: at(part.t0),

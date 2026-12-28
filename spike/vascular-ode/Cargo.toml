@@ -1,0 +1,22 @@
+# The evaluation of the two integrators of the vascular trees (milestone 1 of the vascular ODE
+# plan): the Radau sweep of crates/vascular against CVODES of sbmlsim-engine on the same trees.
+# A workspace of its own: it takes sbmlsim-core at its latest release, ahead of the pin of the
+# simulator's workspace.
+[workspace]
+
+[package]
+name = "vascular-ode-spike"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+vascular = { path = "../../crates/vascular" }
+rayon = "1.12.0"
+arrow = { version = "60.2.0", default-features = false, features = ["ipc"] }
+sbmlsim-abi = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.108.2" }
+sbmlsim-engine = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.108.2" }
+
+[profile.release]
+debug = "line-tables-only"

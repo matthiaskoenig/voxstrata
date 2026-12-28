@@ -16,9 +16,10 @@
 //   beads);
 // - OBS_FIELD_CELLS[f], whether the region curves hold field f's amount in the cells (a field of
 //   the blood whose link closes its law), and OBS_FIELD_FIRST[f], its first quantity (4 per
-//   field, 6 with the cells); OBS_CELLS_POROSITY, the porosity of the fields of the blood the
-//   cells link; per field f the terms OBS_IN_CELLS_START[f] to OBS_IN_CELLS_START[f + 1] of its
-//   amount in the cells, OBS_IN_CELLS_J[i] (a stored state) and OBS_IN_CELLS_W[i] (its
+//   field, 6 with the cells); OBS_CELLS, the hepatocytes' share of the tissue (the rest beside
+//   the blood of the fields the cells link and the bile, or the share their model states); per
+//   field f the terms OBS_IN_CELLS_START[f] to OBS_IN_CELLS_START[f + 1] of its amount in the
+//   cells, OBS_IN_CELLS_J[i] (a stored state) and OBS_IN_CELLS_W[i] (its
 //   coefficient), its law's species in the hepatocytes;
 // - OBS_REGIONS, the regions (`all` first); OBS_BOX[6 r], region r's voxel indices from (x, y, z)
 //   to (x, y, z) exclusive; OBS_Q, the quantities summed per region;
@@ -31,7 +32,7 @@
 // A voxel holds per phase its share of the tissue (`porosity t` of a field, t its tissue fraction,
 // the bits of its slot's word in the phase's flows: the blood or the bile) and in the trees mode
 // its share of the phase's lumen (the concentration of its group of the phase's lumen map), and
-// its cells (`(1 - porosity - OBS_BILE) t`, where it holds a cell); a voxel without a slot holds
+// its cells (`OBS_CELLS t`, where it holds a cell); a voxel without a slot holds
 // no tissue (the transport's tissue cells are the voxels with tissue but the held ones), a held
 // voxel no signal (NaN). Each phase's lumen map is the host's (`observe::LumenMap`), as it is: the
 // voxels with lumen ascending with their share and their group (OBS_NONE where none), the voxels
@@ -265,7 +266,7 @@ __device__ __forceinline__ double agent_rate(const Observe& a, const Voxel& x, d
         sum = sum + k[3 * i] * (porosity * t) * own;
         sum = sum + k[3 * i + 1] * lumen * in_lumen;
         if (blood) {
-            const double cells = (1.0 - porosity - OBS_BILE) * t;
+            const double cells = OBS_CELLS * t;
             double in_cells = 0.0;
             if (cell[i] >= 0 && a.y != nullptr && slot != OBS_NONE) {
                 in_cells = (double)a.y[(u64)cell[i] * a.phase[0].slots + slot] / cells;
@@ -354,7 +355,7 @@ __device__ __forceinline__ void part_quantities(const Observe& a, u64 v, int p, 
                 sum += OBS_IN_CELLS_W[i] * (double)a.y[(u64)OBS_IN_CELLS_J[i] * b.slots + slot];
             }
             x[4] = sum;
-            x[5] = (1.0 - OBS_CELLS_POROSITY - OBS_BILE) * t * OBS_VOLUME;
+            x[5] = OBS_CELLS * t * OBS_VOLUME;
             present[4] = present[5] = true;
         }
         return;

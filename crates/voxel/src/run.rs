@@ -37,7 +37,7 @@ use crate::observe::{self, Observation};
 use crate::perfusion::{self, PerfusionSolution};
 use crate::problem::terminal_tree;
 use crate::provenance::{self, images};
-use crate::store::{OutputPlan, RESULT_STORE, Store, Total, TotalWords};
+use crate::store::{MovieSpec, OutputPlan, RESULT_STORE, Store, StoreOptions, Total, TotalWords};
 use crate::transport::batch::{Lanes, batches};
 use crate::transport::{DeviceFlows, PhasePlan, Transport};
 use crate::{CudaDevice, Device, Grid, PerfusionProblem, VesselGraph, VoxelError, host};
@@ -419,12 +419,38 @@ fn run_solving_to(
         contracts::level_dims(dims).len(),
         options.mri.as_ref().map(|m| m.level),
     )?;
+    // The movie's images at its own times, each from its level: the plan of one entry.
+    let movie_times = options.movie.as_ref().map(contracts::MovieOutput::times);
+    let movie_plan = match (&options.movie, &movie_times) {
+        (Some(movie), Some(times)) => {
+            let entry = contracts::ImageOutput {
+                images: movie.images.clone(),
+                times: None,
+                level: movie.level,
+            };
+            let of = contracts::VoxelOptions {
+                images: vec![entry],
+                ..contracts::VoxelOptions::default()
+            };
+            let levels = contracts::level_dims(dims).len();
+            let plan = OutputPlan::new(&of, times, &images, levels, None).map_err(|e| {
+                VoxelError::Contract(ContractError::Invalid(
+                    e.to_string().replace("voxel.images[0]", "voxel.movie"),
+                ))
+            })?;
+            Some(plan)
+        }
+        _ => None,
+    };
     let mut generated = generating.elapsed().as_secs_f64();
-    let cpu_only = avascular || !profiles.is_empty() || !options.cell_outputs.is_empty();
+    let compartments = options.trees == contracts::TreeTransport::Compartments;
+    let cpu_only =
+        avascular || !profiles.is_empty() || !options.cell_outputs.is_empty() || compartments;
     let on = match device {
         DeviceChoice::Cuda if cpu_only => {
             return Err(VoxelError::Contract(ContractError::Invalid(
-                "avascular scenes, voxel.initial_states and voxel.cell_outputs require the CPU"
+                "avascular scenes, voxel.initial_states, voxel.cell_outputs and voxel.trees \
+                 \"compartments\" require the CPU"
                     .into(),
             )));
         }
@@ -870,7 +896,19 @@ fn run_solving_to(
                 .collect(),
         };
         let described = descriptions(&context, cell_model.as_deref(), observation.as_ref());
-        let store = Store::create(out, &grid, &meta, &files, &described)?;
+        let store_options = StoreOptions {
+            image_bits: options.image_bits,
+            movie: movie_plan.as_ref().map(|plan| MovieSpec {
+                times: movie_times.clone().unwrap_or_default(),
+                bits: options.movie.as_ref().map_or(8, |m| m.bits),
+                level: options.movie.as_ref().map_or(0, |m| m.level as usize),
+                images: (meta.fields.iter())
+                    .filter(|name| plan.first(name, 0).is_some())
+                    .filter_map(|name| Some((name.clone(), described.get(name)?.clone())))
+                    .collect(),
+            }),
+        };
+        let store = Store::create_with(out, &grid, &meta, &files, &described, &store_options)?;
         on_store(&out.join(RESULT_STORE));
         let writer = Writer::new(store, writer_threads(&on, threads.count), queue)?;
         // Each property with its description, made from the perfusion and the bile it is solved
@@ -1039,7 +1077,21 @@ fn run_solving_to(
                 .collect();
         }
 
-        let stops = stops(&study.time.outputs, study.time.end, study.curve_dt());
+        let no_movie = Vec::new();
+        let movie_stops = movie_times.as_ref().unwrap_or(&no_movie);
+        let stops = stops(
+            &study.time.outputs,
+            study.time.end,
+            study.curve_dt(),
+            movie_stops,
+        );
+        if stops.iter().filter(|s| s.movie.is_some()).count() != movie_stops.len() {
+            return Err(VoxelError::Contract(ContractError::Invalid(format!(
+                "voxel.movie.every: a movie time is no time the run stops at, a whole multiple \
+                 of the curve step {} or an output time",
+                study.curve_dt()
+            ))));
+        }
         // The tags of the blood's totals: the terminal mode's of a voxels scene, a lobule's walls.
         let blood_tags: Vec<String> = match terminals {
             Some(terminals) => terminals.tags().map(String::from).into(),
@@ -1085,6 +1137,7 @@ fn run_solving_to(
             build: blood_build,
             last: last_of(Phase::Blood),
             plans: Vec::new(),
+            cut: None,
         };
         let mut bile = PhaseFlows {
             problem: bile_problem,
@@ -1093,6 +1146,7 @@ fn run_solving_to(
             build: bile_build,
             last: last_of(Phase::Bile),
             plans: Vec::new(),
+            cut: None,
         };
         for phase in [&mut blood, &mut bile] {
             if phase.last.is_none() {
@@ -1118,6 +1172,27 @@ fn run_solving_to(
             let last = phase.last == Some(b);
             // The build of the phase's flows on a CUDA device counts in its first batch's plan.
             let built = std::mem::take(&mut phase.build);
+            // The trees of an advected field as compartments: its plan is that of the graph cut
+            // to the pieces of the terminals. A field without advection moves nothing along a
+            // tree, and its plan is that of the whole graph.
+            let apart = compartments && spec.advection;
+            if apart && !phase.plans.iter().any(|(a, _)| *a) {
+                let problem = phase
+                    .problem
+                    .as_mut()
+                    .expect("held to its phase's last batch");
+                let flow = phase.solution.as_mut().expect("held on the CPU");
+                let mut cut = crate::transport::compartments::Cut::new(problem, flow)?;
+                let plan = cut.plan(problem, flow, true)?;
+                let (of, kept, interfaces) = cut.sizes();
+                log::info!(
+                    "voxel run: trees of the {} phase: {of} compartments, {kept} pieces and \
+                     {interfaces} interfaces in the sweep",
+                    spec.phase.name()
+                );
+                phase.plans.push((true, Arc::new(plan)));
+                phase.cut = Some(Arc::new(cut));
+            }
             let assembled = phase
                 .problem
                 .as_ref()
@@ -1158,10 +1233,14 @@ fn run_solving_to(
                             plan
                         }
                     };
+                    let cut = phase.cut.clone().filter(|_| apart);
                     if last {
                         phase.drop_all();
                     }
-                    Transport::new(plan, lanes, *threads)?
+                    match cut {
+                        Some(cut) => Transport::with_compartments(plan, lanes, *threads, cut)?,
+                        None => Transport::new(plan, lanes, *threads)?,
+                    }
                 }
                 Device::Cuda(_) => {
                     let on_flows = phase.flows.as_ref().expect("built for a phase with fields");
@@ -1229,6 +1308,7 @@ fn run_solving_to(
             fields: &study.fields,
             refs: &refs,
             plan: &plan,
+            movie: movie_plan.as_ref(),
             end: study.time.end,
             stops: &stops,
             blood_tags: &blood_tags,
@@ -1419,6 +1499,10 @@ struct PhaseFlows {
     /// The plans of the phase on the CPU built so far, each with its advection: the batches of
     /// one phase and advection share one ([`PhasePlan`]).
     plans: Vec<(bool, Arc<PhasePlan>)>,
+    /// The phase's graph cut to the pieces of its terminals, where the rest of its trees are
+    /// compartments ([`contracts::TreeTransport::Compartments`]): planned with the plan of the
+    /// phase's advected fields.
+    cut: Option<Arc<crate::transport::compartments::Cut>>,
 }
 
 impl PhaseFlows {
@@ -1426,6 +1510,7 @@ impl PhaseFlows {
     fn drop_all(&mut self) {
         (self.problem, self.solution, self.flows) = (None, None, None);
         self.plans.clear();
+        self.cut = None;
     }
 }
 

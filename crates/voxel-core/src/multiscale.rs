@@ -237,8 +237,9 @@ pub enum ImageWeight {
     /// By each voxel's blood volume `phi t` (`phi` the porosity of the cells' fields): a
     /// concentration in the blood.
     Blood,
-    /// By each voxel's cell volume `(1 - phi - beta) t` (`beta` the bile's share, 0 without the
-    /// study's `bile`): a concentration in the hepatocytes.
+    /// By each voxel's cell volume, the hepatocytes' share of the tissue times `t` (the rest
+    /// `1 - phi - beta`, `beta` the bile's share, 0 without the study's `bile`, or the share the
+    /// cell model states): a concentration in the hepatocytes.
     Cells,
     /// By each voxel's bile volume `beta t`: a concentration in the bile.
     Bile,
@@ -248,12 +249,12 @@ pub enum ImageWeight {
 
 impl ImageWeight {
     /// The share of the tissue of a voxel a coarse level weighs it by where the blood's share
-    /// is `blood` and the bile's `bile` (the hepatocytes' the rest, `1 - blood - bile`): `None`
-    /// for [`ImageWeight::Plain`].
-    pub fn share(self, blood: f64, bile: f64) -> Option<f64> {
+    /// is `blood`, the hepatocytes' `cells` and the bile's `bile`: `None` for
+    /// [`ImageWeight::Plain`].
+    pub fn share(self, blood: f64, cells: f64, bile: f64) -> Option<f64> {
         match self {
             ImageWeight::Blood => Some(blood),
-            ImageWeight::Cells => Some(1.0 - blood - bile),
+            ImageWeight::Cells => Some(cells),
             ImageWeight::Bile => Some(bile),
             ImageWeight::Plain => None,
         }

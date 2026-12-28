@@ -1,0 +1,32 @@
+set	threads	form	substances	dt_s	method	seconds	seconds_per_substance	steps	rejected	error	defect
+Rectangle_quad_1000	8	coupled end	1	1.200	Radau fixed 1	0.027	0.027	3200	0	2.06e-3	NaN
+Rectangle_quad_1000	8	coupled end	1	1.200	Exponential fixed 1	0.030	0.030	3200	0	2.06e-3	NaN
+Rectangle_quad_1000	8	coupled mean	1	1.200	Radau fixed 1	0.026	0.026	3200	0	2.79e-3	NaN
+Rectangle_quad_1000	8	coupled mean	1	1.200	Exponential fixed 1	0.023	0.023	3200	0	2.78e-3	NaN
+Rectangle_quad_1000	8	coupled end	1	0.250	Radau fixed 1	0.129	0.129	15360	0	4.18e-4	NaN
+Rectangle_quad_1000	8	coupled end	1	0.250	Exponential fixed 1	0.140	0.140	15360	0	4.17e-4	NaN
+Rectangle_quad_1000	8	coupled mean	1	0.250	Radau fixed 1	0.114	0.114	15360	0	5.58e-4	NaN
+Rectangle_quad_1000	8	coupled mean	1	0.250	Exponential fixed 1	0.121	0.121	15360	0	5.58e-4	NaN
+Rectangle_quad_1000	8	coupled end	1	0.250	Radau 1e-9	12.963	12.963	362551	32	4.18e-4	NaN
+Rectangle_quad_1000	8	system	1	12.000	Radau fixed 1	0.005	0.005	80	0	4.59e-6	-1.7e-14
+Rectangle_quad_1000	8	system	1	12.000	Exponential fixed 1	0.005	0.005	80	0	5.37e-5	-1.5e-6
+Rectangle_quad_1000	8	system	1	6.000	Radau fixed 1	0.009	0.009	160	0	1.97e-7	-1.6e-14
+Rectangle_quad_1000	8	system	1	6.000	Exponential fixed 1	0.009	0.009	160	0	3.87e-5	1.7e-6
+Rectangle_quad_1000	8	system	1	2.400	Radau fixed 1	0.022	0.022	400	0	4.10e-9	-1.2e-14
+Rectangle_quad_1000	8	system	1	2.400	Exponential fixed 1	0.023	0.023	400	0	3.03e-6	2.8e-6
+Rectangle_quad_1000	8	system	1	1.200	Radau fixed 1	0.045	0.045	800	0	2.39e-10	-1.6e-14
+Rectangle_quad_1000	8	system	1	1.200	Exponential fixed 1	0.044	0.044	800	0	3.61e-7	1.7e-6
+Rectangle_quad_1000	8	system	1	0.600	Radau fixed 1	0.087	0.087	1600	0	1.38e-11	-1.8e-14
+Rectangle_quad_1000	8	system	1	0.600	Exponential fixed 1	0.087	0.087	1600	0	1.80e-7	3.4e-7
+Rectangle_quad_1000	8	system	1	0.250	Radau fixed 1	0.205	0.205	3840	0	6.44e-13	-1.8e-14
+Rectangle_quad_1000	8	system	1	0.250	Exponential fixed 1	0.205	0.205	3840	0	9.52e-9	5.6e-8
+Rectangle_quad_1000	8	system	1	1.200	Radau 1e-4	0.106	0.106	911	13	2.39e-10	-1.7e-14
+Rectangle_quad_1000	8	system	1	1.200	Radau 1e-6	0.154	0.154	1204	14	2.39e-10	-1.4e-14
+Rectangle_quad_1000	8	system	1	1.200	Radau 1e-8	0.320	0.320	2192	13	1.38e-11	-1.7e-14
+Rectangle_quad_1000	8	system	1	120.000	Radau 1e-4	0.031	0.031	173	18	7.59e-7	-1.7e-14
+Rectangle_quad_1000	8	system	1	120.000	Radau 1e-6	0.090	0.090	528	19	3.25e-8	-1.7e-14
+Rectangle_quad_1000	8	system	1	120.000	Radau 1e-8	0.278	0.278	1639	18	9.38e-10	-1.5e-14
+Rectangle_quad_1000	8	system	2	1.200	Radau fixed 1	0.074	0.037	800	0	2.39e-10	-1.6e-14
+Rectangle_quad_1000	8	system	4	1.200	Radau fixed 1	0.104	0.026	800	0	2.39e-10	-1.6e-14
+Rectangle_quad_1000	8	system	8	1.200	Radau fixed 1	0.193	0.024	800	0	2.39e-10	-1.6e-14
+Rectangle_quad_1000	8	system	16	1.200	Radau fixed 1	0.341	0.021	800	0	2.39e-10	-1.6e-14

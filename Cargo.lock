@@ -3525,6 +3525,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vascular"
+version = "0.3.0-rc.1"
+dependencies = [
+ "rayon",
+]
+
+[[package]]
 name = "vcpkg"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3572,6 +3579,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "thiserror",
+ "vascular",
  "vessels",
  "voxel-core",
  "zarrs",

@@ -312,6 +312,55 @@ the chunks of a shard are placed in C order, and the store is the same byte for 
 of threads, and the same as a write of each level whole (the test
 `a_level_written_shard_by_shard_is_the_bytes_of_a_write_of_the_whole_level`).
 
+## Rounded values
+
+The float images compress badly as they are computed: the low mantissa bits of a simulated value
+are numerically noise, and zstd takes a level of 400 um of the gadoxetate and ICG study from
+12.5 MB to 10.3 MB, a factor of 1.2. Lossless codecs made for such data do little better on these
+images (measured on the same level: byte shuffle and zstd 1.7, pcodec 2.0, the predictor fpzip
+2.1, zfp reversible 1.9), so the space is saved by saying how many digits an image keeps.
+`voxel.image_bits` keeps that many of the 23 mantissa bits of each value of `fields/`, rounded to
+nearest, a relative error of at most \(2^{-(b+1)}\) per value. The rounded values are stored as
+the same `float32`, so every reader reads them; the bytes of a chunk are then shuffled (its first
+bytes of all values, then its second, the codec `numcodecs.shuffle`) before zstd, because the
+zeroed low bytes and the slowly changing high bytes compress side by side.
+
+| `image_bits` | relative error | 400 um, MB per image | factor |
+|---|---|---|---|
+| none | 0 | 10.3 | 1.2 |
+| 12 | 1.2e-4 | 3.6 | 3.5 |
+| 8 | 1.9e-3 | 2.4 | 5.3 |
+| 6 | 7.8e-3 | 1.4 | 9.2 |
+
+The totals are not rounded: they are sums of the states in double precision, not of the images.
+
+## The movie
+
+An image at every output time in full resolution is what an analysis reads, and too much for a
+time course one wants to play: 120 min of six images of a liver at 400 um every 5 s are 1440
+times 62 MB. `voxel.movie` writes the images a second time for playback, in the group `movie/`:
+at movie times of their own (`every`, spans of a step each, so that the first minutes of a bolus
+are dense and the slow hours after it are not), from a coarse level on, and as integers of 8 or
+16 bits. A value is stored on the linear scale between the least and the greatest value of its
+image at its time, so each time uses all of its steps whatever the concentration has become, and
+a reader makes the value again from the range the level holds for the time, to half a step: 0.2 %
+of the range with 8 bits, 0.0008 % with 16. The value 0 marks a voxel without a value. Measured
+on the study above at 400 um (12.5 MB of floats per image and time):
+
+| | MB per image and time | factor |
+|---|---|---|
+| float, as computed | 10.3 | 1.2 |
+| movie, 16 bits | 4.2 | 3.0 |
+| movie, 8 bits | 1.3 | 9.5 |
+
+The movie times are times the run stops at anyway, the curve times of the totals
+(`voxel.curve_dt`), so a movie changes no step of the transport and no number of the run. With
+cells the curve step is a whole multiple of the split step, which is then the densest movie.
+
+A video codec (H.265, AV1) compresses further, and loses what the store is for: it encodes
+pictures, slices in the colours of one choice, and neither the values nor the third dimension.
+The movie stays a volume of values a viewer slices, renders and reads off.
+
 ## Writing while the transport steps
 
 A run hands its store to a writer on a thread of its own, which writes what the run gives it in the

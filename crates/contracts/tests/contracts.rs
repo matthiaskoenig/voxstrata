@@ -2,10 +2,10 @@ use std::path::{Path, PathBuf};
 
 use contracts::{
     AxialSpec, Bile, Coefficient, Condition, ContractError, Inflow, MeshSource, MesherKind,
-    MesherUsed, MriProtocol, Phase, Polygons, Precision, ResultMeta, Scene, Study, Table,
-    TerminalKind, VesselSize, VesselSpec, VoxelOptions, VoxelSpec, VoxelTerminals, check_fem,
-    check_maps, check_voxels, grid_dims, isotropic_study, level_dims, lobule_voxel_study,
-    runs_on_voxels, voxel_field,
+    MesherUsed, MovieOutput, MriProtocol, Phase, Polygons, Precision, ResultMeta, Scene, Study,
+    Table, TerminalKind, VesselSize, VesselSpec, VoxelOptions, VoxelSpec, VoxelTerminals,
+    check_fem, check_maps, check_voxels, grid_dims, isotropic_study, level_dims,
+    lobule_voxel_study, runs_on_voxels, voxel_field,
 };
 
 fn data(name: &str) -> PathBuf {
@@ -4991,6 +4991,142 @@ fn the_bile_k_defaults_to_the_calibrated_value() {
     // A study's own value stays its own.
     let (study, _) = bile_study();
     assert_eq!(study.bile.unwrap().k, 1.0);
+}
+
+#[test]
+fn the_shipped_compartment_studies_are_checked() {
+    // The trees as compartment equations beside the sweep: the gadoxetate cell study with the
+    // key alone added, and the ICG bolus through the same trees.
+    use contracts::TreeTransport;
+    let (sweep, scene) = voxel_study("vessels_10_ged_trees_cells.study.json");
+    assert_eq!(sweep.voxel.as_ref().unwrap().trees, TreeTransport::Sweep);
+    let (mut study, _) = voxel_study("vessels_10_ged_trees_cells_compartments.study.json");
+    check_voxels(&study, &scene).unwrap();
+    let options = study.voxel.as_mut().unwrap();
+    assert_eq!(options.trees, TreeTransport::Compartments);
+    options.trees = TreeTransport::Sweep;
+    assert_eq!(study, sweep, "the cell study but for voxel.trees");
+    // the default is not written
+    let text = serde_json::to_string(&study).unwrap();
+    assert!(!text.contains("\"trees\":\"sweep\""), "{text}");
+
+    // gadoxetate and ICG with their liver models in one top model, each with its bile
+    let (both, both_scene) = voxel_study("vessels_10_ged_icg_trees_cells.study.json");
+    check_voxels(&both, &both_scene).unwrap();
+    assert_eq!(both.scene, sweep.scene);
+    assert_eq!(both.perfusion, sweep.perfusion);
+    let options = both.voxel.as_ref().unwrap();
+    assert_eq!(options.trees, TreeTransport::Compartments);
+    assert_eq!(options.inflow.len(), 2);
+    assert_eq!(options.inflow[0].points, options.inflow[1].points);
+    let cells = both.cells.as_ref().unwrap();
+    assert_eq!(cells.volumes.voxel.as_deref(), Some("Vvoxel"));
+    assert_eq!(cells.volumes.bile.as_deref(), Some("Vbile"));
+    assert_eq!(cells.species.len(), 4);
+
+    // compartments are those of the trees of a voxels scene
+    let (mut beads, beads_scene) = voxel_study("vessels_10_ged_beads_cells.study.json");
+    beads.voxel.as_mut().unwrap().trees = TreeTransport::Compartments;
+    let error = check_voxels(&beads, &beads_scene).unwrap_err().to_string();
+    assert!(
+        error.contains("voxel.trees \"compartments\" requires"),
+        "{error}"
+    );
+}
+
+/// `voxel.movie` and `voxel.image_bits`: the movie times of the spans, each a curve time, and
+/// what a study may not ask for.
+#[test]
+fn a_movie_is_spans_of_curve_times_of_images_of_the_run() {
+    let (base, scene) = voxel_study("vessels_10_ged_icg_trees_cells.study.json");
+    // the curve step is the split step, 5 s; the study ends at 300 s
+    assert_eq!(base.curve_dt(), 5.0);
+    let name = "vessels_10_ged_icg_trees_cells.study.json";
+    let with = |movie: serde_json::Value, bits: Option<u32>| {
+        let mut value = voxel_json(name);
+        value["voxel"]["movie"] = movie;
+        if let Some(bits) = bits {
+            value["voxel"]["image_bits"] = bits.into();
+        }
+        Study::from_value(value, &voxels_dir().join(name))
+            .and_then(|study| check_voxels(&study, &scene))
+    };
+    let spans = serde_json::json!([{"until": 20, "step": 5}, {"until": 60, "step": 20}, {"until": 300, "step": 120}]);
+    let movie: MovieOutput = serde_json::from_value(serde_json::json!({"every": spans})).unwrap();
+    assert_eq!((movie.bits, movie.level, &movie.images), (8, 0, &None));
+    assert_eq!(
+        movie.times(),
+        [0.0, 5.0, 10.0, 15.0, 20.0, 40.0, 60.0, 180.0, 300.0]
+    );
+    with(
+        serde_json::json!({"every": spans, "bits": 16, "level": 1, "images": ["icg", "cells.Cic_icg"]}),
+        Some(12),
+    )
+    .unwrap();
+    // the JSON keeps the movie and the bits, and a study without them names neither
+    let mut study = base.clone();
+    study.voxel.as_mut().unwrap().movie = Some(movie);
+    study.voxel.as_mut().unwrap().image_bits = Some(12);
+    let text = serde_json::to_string(&study).unwrap();
+    assert!(
+        text.contains("\"image_bits\":12") && text.contains("\"movie\":{"),
+        "{text}"
+    );
+    let text = serde_json::to_string(&base).unwrap();
+    assert!(
+        !text.contains("image_bits") && !text.contains("movie"),
+        "{text}"
+    );
+
+    for (movie, said) in [
+        (
+            serde_json::json!({"every": [{"until": 300, "step": 2}]}),
+            "is no whole multiple of the curve step 5",
+        ),
+        (
+            serde_json::json!({"every": [{"until": 300, "step": 7}]}),
+            "must be a whole fraction of its span",
+        ),
+        (
+            serde_json::json!({"every": [{"until": 400, "step": 5}]}),
+            "at most time.end 300",
+        ),
+        (
+            serde_json::json!({"every": [{"until": 60, "step": 5}, {"until": 60, "step": 5}]}),
+            "must be above 60",
+        ),
+        (
+            serde_json::json!({"every": [{"until": 60, "step": 0}]}),
+            "step must be finite and > 0",
+        ),
+        (serde_json::json!({"every": []}), "must hold a span"),
+        (
+            serde_json::json!({"every": spans, "bits": 12}),
+            "bits must be 8 or 16",
+        ),
+        (
+            serde_json::json!({"every": spans, "images": []}),
+            "must not be empty",
+        ),
+        (
+            serde_json::json!({"every": spans, "images": ["nope"]}),
+            "voxel.movie.images: 'nope' is no image",
+        ),
+        (
+            serde_json::json!({"every": spans, "level": 9}),
+            "voxel.movie.level 9 is above the coarsest level",
+        ),
+    ] {
+        let error = with(movie.clone(), None).unwrap_err().to_string();
+        assert!(error.contains(said), "{movie}: {error}");
+    }
+    let error = with(serde_json::json!({"every": spans}), Some(24))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("voxel.image_bits must be 1 to 23"),
+        "{error}"
+    );
 }
 
 #[test]

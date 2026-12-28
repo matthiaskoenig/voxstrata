@@ -16,7 +16,9 @@ use serde_json::{Value, json};
 use vessels::TreeId;
 use voxel::run::output::{OutputJob, Writer};
 use voxel::run::{DeviceChoice, RunOptions, run, run_with};
-use voxel::store::{OutputPlan, RESULT_STORE, Store, Total, multiscale};
+use voxel::store::{
+    MovieSpec, OutputPlan, RESULT_STORE, Store, StoreOptions, Total, multiscale, rounded,
+};
 use voxel::testing::{field_infos, image_info};
 use voxel::transport::PendingLevels;
 use voxel::{Edge, Grid, Node, VesselGraph, VoxelError};
@@ -619,6 +621,7 @@ fn vessels_hold_each_piece_with_its_tree_and_flow() {
     let out = scratch("vessels");
     let grid = grid([4, 4, 4]);
     let node = |tree, start_um: [f64; 3], end_um: [f64; 3], radius_um| Node {
+        segment: 0,
         tree,
         voxel: Some(0),
         centre_um: std::array::from_fn(|a| 0.5 * (start_um[a] + end_um[a])),
@@ -820,6 +823,7 @@ fn vessel_fields_hold_the_lumen_concentration_per_output_time() {
     let out = scratch("vessel-fields");
     let grid = grid([4, 4, 4]);
     let node = |start_um: [f64; 3]| Node {
+        segment: 0,
         tree: TreeId::A,
         voxel: Some(0),
         centre_um: start_um,
@@ -1673,4 +1677,321 @@ fn metadata_is_replaced_atomically() {
     }
     stop.store(true, Ordering::SeqCst);
     writer.join().unwrap();
+}
+
+/// A store of `grid` with the field `c` at the times 0 and 1 and `options`.
+fn create_with(out: &Path, grid: &Grid, options: &StoreOptions) -> Store {
+    let meta = meta(grid, &[0.0, 1.0], &["c"], &[]);
+    Store::create_with(out, grid, &meta, &[], &field_infos(&meta), options).unwrap()
+}
+
+#[test]
+fn rounded_values_keep_their_mantissa_bits_and_are_shuffled_before_zstd() {
+    let grid = grid([70, 9, 5]);
+    let values = per_voxel(&grid, |[i, j, k]| {
+        if i == 3 {
+            f32::NAN
+        } else {
+            0.1 + (i as f32).sin() * 1e-3 + j as f32 + 100.0 * k as f32
+        }
+    });
+    let out = scratch("rounded");
+    let options = StoreOptions {
+        image_bits: Some(8),
+        movie: None,
+    };
+    let mut store = create_with(&out, &grid, &options);
+    store.write_field("c", 0, &values, None, 0).unwrap();
+    let (_, stored): (_, Vec<f32>) = read(&out, "/fields/c/0");
+    for (&v, &r) in values.iter().zip(&stored) {
+        if v.is_nan() {
+            assert!(r.is_nan());
+            continue;
+        }
+        // nearest of the values of 8 mantissa bits: half a unit of the last bit kept
+        assert!(((r - v) / v).abs() <= 2f32.powi(-9), "{v} read as {r}");
+        assert_eq!(
+            r.to_bits() & ((1 << 15) - 1),
+            0,
+            "{r} keeps more than 8 bits"
+        );
+        assert_eq!(r, rounded(v, 8));
+    }
+    let array = zarr_json(&out, "fields/c/0");
+    assert_eq!(array["attributes"]["mantissa_bits"], 8);
+    let inner = &array["codecs"][0]["configuration"]["codecs"];
+    let names: Vec<&str> = (inner.as_array().unwrap().iter())
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["bytes", "numcodecs.shuffle", "zstd"]);
+    assert_eq!(inner[1]["configuration"]["elementsize"], 4);
+
+    // without the option: the values as given, the codecs as before
+    let plain = scratch("rounded-plain");
+    let mut store = create_with(&plain, &grid, &StoreOptions::default());
+    store.write_field("c", 0, &values, None, 0).unwrap();
+    let (_, exact): (_, Vec<f32>) = read(&plain, "/fields/c/0");
+    assert!((values.iter().zip(&exact)).all(|(a, b)| a.to_bits() == b.to_bits() || a.is_nan()));
+    let array = zarr_json(&plain, "fields/c/0");
+    assert!(array["attributes"].get("mantissa_bits").is_none());
+    assert_eq!(
+        array["codecs"][0]["configuration"]["codecs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn rounding_carries_into_the_exponent_and_leaves_what_is_not_finite() {
+    assert_eq!(rounded(1.0, 4), 1.0);
+    assert_eq!(rounded(1.03, 4), 1.0);
+    assert_eq!(rounded(1.04, 4), 1.0625);
+    assert_eq!(rounded(1.99, 4), 2.0);
+    assert_eq!(rounded(-1.99, 4), -2.0);
+    assert_eq!(rounded(0.3, 23), 0.3);
+    assert_eq!(rounded(0.0, 4), 0.0);
+    assert_eq!(rounded(f32::MAX, 4), f32::MAX);
+    assert!(rounded(f32::NAN, 4).is_nan());
+    assert_eq!(rounded(f32::INFINITY, 4), f32::INFINITY);
+}
+
+/// The movie of `bits` bits of the image `c` at `times` from `level`.
+fn movie(times: &[f64], bits: u32, level: usize) -> StoreOptions {
+    StoreOptions {
+        image_bits: None,
+        movie: Some(MovieSpec {
+            times: times.to_vec(),
+            bits,
+            level,
+            images: vec![("c".into(), image_info("c"))],
+        }),
+    }
+}
+
+#[test]
+fn a_movie_holds_its_images_as_integers_on_the_scale_of_their_range() {
+    let grid = grid([140, 70, 5]);
+    let times = [0.0, 0.5, 1.0, 3.0];
+    let dims = contracts::level_dims(grid.dims);
+    assert!(dims.len() >= 2);
+    for bits in [8u32, 16] {
+        let out = scratch(&format!("movie-{bits}"));
+        let mut store = create_with(&out, &grid, &movie(&times, bits, 1));
+        let root = zarr_json(&out, "movie");
+        assert_eq!(
+            root["attributes"]["movie"],
+            json!({"times": times, "written": 0, "bits": bits, "level": 1, "images": ["c"]})
+        );
+        // no array of a level below the movie's
+        assert!(!out.join(RESULT_STORE).join("movie/c/0").exists());
+        let group = zarr_json(&out, "movie/c");
+        let multiscale = &group["attributes"]["ome"]["multiscales"][0];
+        let paths: Vec<&str> = (multiscale["datasets"].as_array().unwrap().iter())
+            .map(|d| d["path"].as_str().unwrap())
+            .collect();
+        let expected: Vec<String> = (1..dims.len()).map(|k| k.to_string()).collect();
+        assert_eq!(paths, expected);
+        // the movie times are not uniform: an axis of their index, without a unit
+        assert_eq!(multiscale["axes"][0], json!({"name": "t", "type": "time"}));
+        assert_eq!(group["attributes"]["voxstrata"], json!(image_info("c")));
+
+        let max = f64::from((1u32 << bits) - 1);
+        for (t, scale) in [(0usize, 0.0f32), (1, 1.0), (2, 250.0)] {
+            // time 0: one value everywhere it has one
+            let values = per_voxel(&grid, |[i, j, k]| {
+                if i < 4 {
+                    f32::NAN
+                } else {
+                    2.0 + scale * ((i * 7 + j * 3 + k) % 97) as f32
+                }
+            });
+            let levels = multiscale::levels_from(&dims, values, None, 1);
+            store.write_movie_levels("c", t, &levels).unwrap();
+            store.write_movie_written(t).unwrap();
+            for (k, level) in (1..).zip(&levels) {
+                let path = format!("/movie/c/{k}");
+                let array = zarr_json(&out, &path[1..]);
+                assert_eq!(array["data_type"], format!("uint{bits}"));
+                assert_eq!(array["fill_value"], 0);
+                let [lo, hi] = multiscale::range(level).unwrap();
+                assert_eq!(
+                    array["attributes"]["range"][t],
+                    json!([f64::from(lo), f64::from(hi)])
+                );
+                assert_eq!(array["attributes"]["range"][3], Value::Null);
+                let stored: Vec<f64> = if bits == 8 {
+                    let (_, all): (_, Vec<u8>) = read(&out, &path);
+                    all.into_iter().map(f64::from).collect()
+                } else {
+                    let (_, all): (_, Vec<u16>) = read(&out, &path);
+                    all.into_iter().map(f64::from).collect()
+                };
+                let stored = &stored[t * level.len()..][..level.len()];
+                let step = f64::from(hi - lo) / (max - 1.0);
+                for (&v, &q) in level.iter().zip(stored) {
+                    if v.is_nan() {
+                        assert_eq!(q, 0.0);
+                        continue;
+                    }
+                    assert!((1.0..=max).contains(&q));
+                    let back = f64::from(lo) + (q - 1.0) * step;
+                    assert!(
+                        (back - f64::from(v)).abs() <= 0.5 * step * (1.0 + 1e-9),
+                        "level {k}: {v} stored as {q}, read as {back} (step {step})"
+                    );
+                }
+                if scale == 0.0 {
+                    assert!(stored.iter().all(|&q| q <= 1.0));
+                }
+            }
+        }
+        let root = zarr_json(&out, "movie");
+        assert_eq!(root["attributes"]["movie"]["written"], 3);
+        // 16 bits are shuffled, a byte is not
+        let inner = &zarr_json(&out, "movie/c/1")["codecs"][0]["configuration"]["codecs"];
+        let names: Vec<&str> = (inner.as_array().unwrap().iter())
+            .map(|c| c["name"].as_str().unwrap())
+            .collect();
+        if bits == 8 {
+            assert_eq!(names, ["bytes", "zstd"]);
+        } else {
+            assert_eq!(names, ["bytes", "numcodecs.shuffle", "zstd"]);
+        }
+    }
+}
+
+#[test]
+fn a_movie_refuses_what_it_does_not_hold() {
+    let grid = grid([140, 70, 5]);
+    let dims = contracts::level_dims(grid.dims);
+    let out = scratch("movie-refused");
+    let message = |e: VoxelError| e.to_string();
+    let meta = meta(&grid, &[0.0, 1.0], &["c"], &[]);
+    let make = |options: &StoreOptions| {
+        Store::create_with(&out, &grid, &meta, &[], &field_infos(&meta), options)
+    };
+    for (options, said) in [
+        (movie(&[], 8, 0), "needs a time"),
+        (movie(&[0.0], 12, 0), "8 or 16 bits"),
+        (movie(&[0.0], 8, dims.len()), "a level of the image's"),
+    ] {
+        let e = message(make(&options).unwrap_err());
+        assert!(e.contains(said), "{e}");
+    }
+    let twice = StoreOptions {
+        image_bits: None,
+        movie: Some(MovieSpec {
+            images: vec![("c".into(), image_info("c")), ("c".into(), image_info("c"))],
+            ..movie(&[0.0], 8, 0).movie.unwrap()
+        }),
+    };
+    assert!(message(make(&twice).unwrap_err()).contains("'c' twice"));
+    let bits = StoreOptions {
+        image_bits: Some(24),
+        movie: None,
+    };
+    assert!(message(make(&bits).unwrap_err()).contains("1 to 23"));
+
+    let mut plain = make(&StoreOptions::default()).unwrap();
+    let levels = multiscale::levels_from(&dims, vec![1.0; grid.len()], None, 0);
+    let e = message(plain.write_movie_levels("c", 0, &levels).unwrap_err());
+    assert!(e.contains("no movie"), "{e}");
+    assert!(message(plain.write_movie_written(0).unwrap_err()).contains("no movie"));
+
+    let mut store = make(&movie(&[0.0, 1.0], 8, 0)).unwrap();
+    for (name, time, from, said) in [
+        ("d", 0, 0, "no such image"),
+        ("c", 2, 0, "the movie has 2 times"),
+        ("c", 0, 1, "levels, and the movie holds"),
+    ] {
+        let e = message(
+            store
+                .write_movie_levels(name, time, &levels[from..])
+                .unwrap_err(),
+        );
+        assert!(e.contains(said), "{e}");
+    }
+    store.write_movie_levels("c", 0, &levels).unwrap();
+    let e = message(store.write_movie_levels("c", 0, &levels).unwrap_err());
+    assert!(e.contains("written twice"), "{e}");
+    let e = message(store.write_movie_written(1).unwrap_err());
+    assert!(e.contains("written in turn"), "{e}");
+}
+
+#[test]
+fn a_run_with_a_movie_writes_it_and_changes_no_number_of_the_run() {
+    // Set 10 trees at 1000 um over 30 s with the curve times every 5 s, once as it is and once
+    // with a movie at 0, 5, 10, 20 and 30 s and its float images rounded to 10 bits.
+    let dir = scratch("movie-run");
+    for run in ["plain", "movie"] {
+        std::fs::create_dir_all(dir.join(run)).unwrap();
+    }
+    let shorter = |study: &mut Value| {
+        study["time"]["end"] = json!(30.0);
+        study["time"]["outputs"] = json!([0.0, 15.0, 30.0]);
+        study["voxel"]["curve_dt"] = json!(5.0);
+    };
+    let plain = common::studies::shipped_study(&dir.join("plain"), "trees", 1000.0, shorter);
+    let with = common::studies::shipped_study(&dir.join("movie"), "trees", 1000.0, |study| {
+        shorter(study);
+        study["voxel"]["image_bits"] = json!(10);
+        study["voxel"]["movie"] = json!({
+            "every": [{"until": 10, "step": 5}, {"until": 30, "step": 10}],
+            "bits": 16,
+        });
+    });
+    let (out, movie) = (dir.join("plain/out"), dir.join("movie/out"));
+    let options = RunOptions::new(DeviceChoice::Cpu, Some(4));
+    run(&plain, &out, &options).unwrap();
+    run(&with, &movie, &options).unwrap();
+
+    // the totals, bit for bit: the movie times are stops of the run anyway
+    for name in [
+        "time",
+        "ged.amount.blood",
+        "ged.outflow.V_root",
+        "ged.residual",
+    ] {
+        let path = format!("/totals/{name}");
+        let (a, b) = (read::<f64>(&out, &path).1, read::<f64>(&movie, &path).1);
+        assert!(!a.is_empty());
+        assert!(
+            a.iter().zip(&b).all(|(a, b)| a.to_bits() == b.to_bits()),
+            "{name}"
+        );
+    }
+    assert!(!out.join(RESULT_STORE).join("movie").exists());
+    let attributes = zarr_json(&movie, "movie")["attributes"]["movie"].clone();
+    assert_eq!(
+        attributes,
+        json!({"times": [0.0, 5.0, 10.0, 20.0, 30.0], "written": 5, "bits": 16, "level": 0,
+               "images": ["ged"]})
+    );
+    // the float images: the plain run's, rounded
+    let (_, exact) = read::<f32>(&out, "/fields/ged/0");
+    let (shape, kept) = read::<f32>(&movie, "/fields/ged/0");
+    assert!(exact.iter().any(|v| v.is_finite() && *v > 0.0));
+    for (a, b) in exact.iter().zip(&kept) {
+        assert!(a.is_nan() && b.is_nan() || rounded(*a, 10) == *b, "{a} {b}");
+    }
+    // the movie at 30 s, its last time: the last output time's image to half a step
+    let voxels = (shape[1] * shape[2] * shape[3]) as usize;
+    let (_, stored) = read::<u16>(&movie, "/movie/ged/0");
+    let range = zarr_json(&movie, "movie/ged/0")["attributes"]["range"][4].clone();
+    let (lo, hi) = (range[0].as_f64().unwrap(), range[1].as_f64().unwrap());
+    assert!(hi > lo);
+    let step = (hi - lo) / 65534.0;
+    for (v, &q) in exact[2 * voxels..].iter().zip(&stored[4 * voxels..]) {
+        if v.is_nan() {
+            assert_eq!(q, 0);
+        } else {
+            let back = lo + (f64::from(q) - 1.0) * step;
+            assert!(
+                (back - f64::from(*v)).abs() <= 0.5 * step * (1.0 + 1e-9),
+                "{v} {back}"
+            );
+        }
+    }
 }

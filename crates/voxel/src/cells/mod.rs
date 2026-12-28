@@ -13,16 +13,17 @@
 //! the transports ([`DeviceCells`]), in double within 1e-10 of the CPU, for any number of links
 //! of the blood and the bile.
 //!
-//! The model's compartments are the voxel's phases in units of the voxel's volume `h^3`: the
-//! blood `phi t`, the hepatocytes `(1 - phi - beta) t` and the bile `beta t` of the tissue
-//! fraction `t` ([`PhaseShares`]), a compartment of a fixed size its litres over the voxel's
-//! (`h^3` [`LITRES_PER_UM3`]). Every rate of the model is homogeneous of degree 1 in its
-//! compartments' sizes and amounts ([`CellModel::load`] refuses another), so its concentrations
-//! are those of its compartments in litres, `phi t h^3 LITRES_PER_UM3` L and so on, and its
-//! amounts times `h^3 LITRES_PER_UM3` are mmol ([`physical`]). `cells.atol` is a concentration
-//! ([`CellModel::integration_atol`]), so the error control does not depend on the voxel's size.
-//! The study's parameters are numbers, or on lobules tables over the zonation which each cell
-//! takes at its voxel's zonation ([`CellParameterValue`]), computed once as the cells are made.
+//! The model's compartments are the voxel's phases in units of the voxel's volume `h^3`: the blood
+//! `phi t`, the hepatocytes `(1 - phi - beta) t` (or the lesser share a model states of its voxel)
+//! and the bile `beta t` of the tissue fraction `t` ([`PhaseShares`]), a compartment of a fixed
+//! size its litres over the voxel's (`h^3` [`LITRES_PER_UM3`]). Every rate of the model is
+//! homogeneous of degree 1 in its compartments' sizes and amounts ([`CellModel::load`] refuses
+//! another), so its concentrations are those of its compartments in litres, `phi t h^3
+//! LITRES_PER_UM3` L and so on, and its amounts times `h^3 LITRES_PER_UM3` are mmol ([`physical`]).
+//! `cells.atol` is a concentration ([`CellModel::integration_atol`]), so the error control does not
+//! depend on the voxel's size. The study's parameters are numbers, or on lobules tables over the
+//! zonation which each cell takes at its voxel's zonation ([`CellParameterValue`]), computed once
+//! as the cells are made.
 
 pub mod coupling;
 mod cpu;
@@ -203,10 +204,7 @@ impl Cells {
                 )));
             }
         }
-        let shares = PhaseShares {
-            blood: phi,
-            bile: bile_share,
-        };
+        let shares = model.shares(phi, bile_share);
         check_shares(&model, shares)?;
         let on_cpu: Vec<Option<(Arc<PhasePlan>, f64)>> = (0..links.len())
             .map(|l| {
@@ -573,30 +571,40 @@ pub(super) fn check_map<'a>(
 ///
 /// Errors: [`VoxelError::Contract`] naming the shares.
 pub(crate) fn check_shares(model: &CellModel, shares: PhaseShares) -> Result<(), VoxelError> {
-    let PhaseShares { blood, bile } = shares;
+    let PhaseShares { blood, bile, cells } = shares;
+    let rest = 1.0 - blood - bile;
     if !(bile.is_finite() && (0.0..1.0).contains(&bile)) {
         return Err(invalid(format!(
             "the bile's share of the tissue must be in [0, 1), got {bile}"
         )));
     }
-    if bile > 0.0 && shares.cells() <= 0.0 {
+    if bile > 0.0 && rest <= 0.0 {
         return Err(invalid(format!(
             "the blood's share {blood} and the bile's {bile} leave the hepatocytes no share of \
              the tissue: their sum must be below 1"
         )));
     }
     if let Some(expected) = model.voxel_shares {
-        let actual = [blood, shares.cells(), bile];
-        for (i, ratio) in expected.into_iter().enumerate() {
-            if let Some(share) = ratio
-                && (actual[i] - share).abs() > 1e-12 * share
+        // the blood's and the bile's are the transport's; the hepatocytes' is the model's
+        for (i, actual) in [(0, blood), (2, bile)] {
+            if let Some(share) = expected[i]
+                && (actual - share).abs() > 1e-12 * share
             {
                 return Err(invalid(format!(
                     "cells.volumes.voxel: the SBML initial share of '{}' is {share}, but the \
-                     transport gives {}. Check field porosity, bile fraction and cells.parameters",
-                    model.source.parameter_ids[i], actual[i]
+                     transport gives {actual}. Check field porosity, bile fraction and \
+                     cells.parameters",
+                    model.source.parameter_ids[i]
                 )));
             }
+        }
+        if expected[1].is_some() && cells > rest * (1.0 + 1e-12) {
+            return Err(invalid(format!(
+                "cells.volumes.voxel: the SBML initial share of '{}' is {cells}, but the blood \
+                 ({blood}) and the bile ({bile}) leave {rest} of the tissue. Check field \
+                 porosity, bile fraction and cells.parameters",
+                model.source.parameter_ids[1]
+            )));
         }
     }
     if model.bile && bile == 0.0 {
@@ -787,22 +795,36 @@ pub const LITRES_PER_UM3: f64 = 1e-15;
 
 /// The shares of a voxel's tissue its phases take: the blood `phi` (the porosity of the cells'
 /// field), the bile `beta` (`bile.fraction` of the study, 0 without its `bile`) and the
-/// hepatocytes the rest, `1 - phi - beta`.
+/// hepatocytes: the rest, `1 - phi - beta` ([`PhaseShares::filling`]), or the share a model
+/// states of a voxel which its phases do not fill ([`CellModel::shares`]), the rest of the tissue
+/// then no compartment of the model (the cells which are no hepatocytes, the erythrocytes).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PhaseShares {
     /// The blood's share `phi` of the tissue.
     pub blood: f64,
     /// The bile's share `beta` of the tissue, 0 without the study's `bile`.
     pub bile: f64,
+    /// The hepatocytes' share of the tissue, at most the rest `1 - phi - beta`.
+    pub cells: f64,
 }
 
 impl PhaseShares {
-    /// The hepatocytes' share of the tissue, `1 - phi - beta`.
-    pub fn cells(&self) -> f64 {
-        1.0 - self.blood - self.bile
+    /// The shares of phases which fill the tissue: the hepatocytes the rest beside the blood
+    /// `blood` and the bile `bile`, `1 - blood - bile`.
+    pub const fn filling(blood: f64, bile: f64) -> PhaseShares {
+        PhaseShares {
+            blood,
+            bile,
+            cells: 1.0 - blood - bile,
+        }
     }
 
-    /// The lesser share above 0 of the blood and the hepatocytes, `min(phi, 1 - phi - beta)`:
+    /// The hepatocytes' share of the tissue.
+    pub fn cells(&self) -> f64 {
+        self.cells
+    }
+
+    /// The lesser share above 0 of the blood and the hepatocytes:
     /// the factor which turns `cells.atol`, a concentration, into the integrator's absolute
     /// tolerance of an amount in units of the voxel's volume ([`CellModel::integration_atol`]);
     /// 1 where neither is above 0. The bile's share is left out: far below the others (0.005
@@ -826,11 +848,11 @@ pub fn fixed_size(litres: f64, volume_um3: f64) -> f64 {
 }
 
 /// The size of the compartment of the state `k` of `model` in a voxel of the tissue fraction
-/// `tissue` and the phases `shares`, `volume_um3` um^3 in all, in units of the voxel's volume
-/// (the model's sizes, [`CellModel::point`]): the blood's `phi t`, the hepatocytes' `(1 - phi -
-/// beta) t`, the bile's `beta t`, a fixed compartment its litres over the voxel's litres, or 1
-/// for a state which is no species. The value of a state over it is its concentration; times
-/// the voxel's litres ([`physical`]) it is the compartment's size in litres.
+/// `tissue` and the phases `shares`, `volume_um3` um^3 in all, in units of the voxel's volume (the
+/// model's sizes, [`CellModel::point`]): the blood's `phi t`, the hepatocytes' share times `t`
+/// ([`PhaseShares::cells`]), the bile's `beta t`, a fixed compartment its litres over the voxel's
+/// litres, or 1 for a state which is no species. The value of a state over it is its concentration;
+/// times the voxel's litres ([`physical`]) it is the compartment's size in litres.
 pub fn size(model: &CellModel, shares: PhaseShares, k: usize, tissue: f64, volume_um3: f64) -> f64 {
     match model.compartment[k] {
         CellCompartment::Blood => shares.blood * tissue,

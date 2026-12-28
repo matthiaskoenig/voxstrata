@@ -542,6 +542,7 @@ The options of the engine, `voxel`, all optional:
 | --- | --- |
 | `voxel_um` | the edge in um of the voxels of a `lobules` scene's grid, finite and > 0: required with a lobules scene, refused with a voxels scene, which sets it in `mesh.voxel_um` |
 | `precision` | the precision of the states and kernels on a GPU, `single` (default) or `double`; the CPU, the reference, always computes in double, and the sums of amounts and balances are double on both |
+| `trees` | how the fields are carried along the vessel trees of a voxels scene with `terminals: "trees"`: `sweep` (default), every vessel piece a cell of the implicit upwind sweep with the tissue, or `compartments`, every vessel segment a well-mixed compartment of an ODE system integrated beside the sweep and coupled to it at the pieces of the terminals; `compartments` runs on the CPU (refused with `--device cuda`) and with a trees scene alone. See [The trees as compartments](methods/voxel/compartments.md) |
 | `fluxes` | optional list of distinct field ids for avascular tissue. Writes `flux.<id>.x`, `flux.<id>.y` and `flux.<id>.z` at each output time in mM um/s |
 | `cell_outputs` | optional list of distinct dimensionless assignment-rule parameters to write as images on the CPU. See [Voxel volumes and outputs](#voxel-volumes-and-outputs) |
 | `initial_states` | optional list of spherical or ellipsoidal starts for dimensionless SBML states, one per id. See [Spatial cell starts](#spatial-cell-starts) |
@@ -549,6 +550,8 @@ The options of the engine, `voxel`, all optional:
 | `exclusive` | optional versioned exclusive HCC patch dynamics for the browser engine. See [Exclusive HCC](#exclusive-hcc) |
 | `inflow` | the inflow concentration of a field at an inflow tag over time, `[{"tag", "field", "points"}]`: at most one table per tag and field, the field one of the study's, `points` `[time s, concentration mM]` pairs, at least one, the times finite, >= 0 and strictly increasing, the concentrations finite and >= 0; piecewise linear between the points, constant before the first and after the last. Without a table the field's constant `dirichlet` boundary on the tag gives it |
 | `images` | the images of the result written at each output time and the level each is written from, `[{"images", "times", "level"}]`: `images` a list of at least one of the run's images (a field id, `mri` where `mri` is given, `ct` where `ct` is, `cells.<state>` with `cells`, the state one the cells store; absent, every image), `times` at least one output time, each one of `time.outputs`, strictly increasing (absent, every output time), `level` the finest level written (default 0, at most the coarsest level of the grid). Image `i` at output time `t` is written from the least `level` of the entries that hold both to the coarsest level; no entry holds them, it is not written at `t` (NaN, its ranges `null`). `mri` and `ct` from at most `mri.level`. Empty (default): every image at every output time from level 0 |
+| `image_bits` | the mantissa bits kept of each value of the float images of `fields/`, 1 to 23 (of the 23 of a single-precision value), rounded to nearest: a relative error of at most `2^-(bits + 1)` per value (1.2e-4 with 12 bits, 1.9e-3 with 8), for which the images take a third to a fifth of the space ([Rounded values](methods/voxel/store.md#rounded-values)); absent (default): the values as computed |
+| `movie` | the movie of the store, images as 8 or 16 bit integers at movie times of their own, for playback ([The movie](methods/voxel/store.md#the-movie)): `every`, the movie times as spans `{"until", "step"}` in s (the first time is 0; each span steps from the end of the one before it to its `until`, at most `time.end`, its `step` a whole fraction of it), each movie time a whole multiple of the curve step (`curve_dt`) or `time.end`, at most 100000; `images` (optional, as those of an entry of `images`; absent: every image); `level` (default 0), the finest level written, to the coarsest; `bits`, 8 (default) or 16. Absent (default): no movie |
 | `curve_dt` | the step in s of the time courses of the totals (amounts, inflow, outflow), finite and > 0, default 1 and with `cells` their `split_step`, giving at most a million curve times over `time.end` (the end among them; the error names the least step); with `cells` a whole multiple of `cells.split_step` (to 1e-9 relative), else curve times would cut the split steps and the cells run more often; the transport stops at each, the step before it shortened to it |
 | `regions` | boxes of the grid whose time courses a run reports besides the whole grid's (`all`, implicit): `[{"id", "min_um", "max_um"}]`; a voxel belongs to a region where its centre lies in `[min_um, max_um)` on every axis. The `id` is non-empty, not `all`, holds neither `/` nor `.` and is given once; `min_um < max_um` on every axis, finite, and the box holds a voxel centre of the grid. At most 1000 regions (`REGIONS_LIMIT`): on a CUDA device the box of each region and of `all` is a constant of the observation's program, 24 bytes each, within the 64 KiB of constant memory a program has beside the fields' and the agents' constants (about 100 bytes per field) |
 | `mri` | the MRI protocol of a spoiled gradient echo signal: `level` (the level of the result pyramid, default 0, at most the coarsest level of the grid; set 10 at 1000 um has levels 0 and 1 only), `field_t` (the field strength in T, one of 1.41, 1.5, 3, 4.7 and 7; required where an agent leaves out the r1 of its phase), `tr_s` (0.1), `te_s` (0.005), `t1_s` (0.55) and `t2s_s` (0.045) of the tissue without agent and `m0` (1), each finite and > 0, `flip_deg` in (0, 180) (80), and `agents`, `[{"field", "cell_species", "r1", "r2s"}]`. An agent's `field` is one of the study's, given to one agent of the protocol at most (two would add their terms); `cell_species` is the species of the cell model whose amount in the cells is the concentration there, required for each field of the blood phase `cells.species` couples, refused for every other field (a field of the bile phase included) and without `cells`; `r1` and `r2s` give each compartment of the field's phase in 1/(mM s): `blood`, `lumen` (of A, P and V) and `cells` for a field of the blood phase, `bile` and `lumen` (of B) for a field of the bile phase, each key of the other phase refused. Defaults, gadoxetate's for every agent (a study of another agent gives its own `r1.blood` and `r1.bile`): `r1.cells` 14.6 (the model's `r1_ged`), `r1.blood` gadoxetate's r1 in rat blood and `r1.bile` its r1 in rat bile, each at 37 C at `field_t`, from Ziemian et al. 2021 (NMR Biomed 34:e4401, doi:10.1002/nbm.4401, Table 2; blood: 7.5 at 1.41 T, 8.1 at 1.5 T, 6.4 at 3 T, 6.4 at 4.7 T, 6.2 at 7 T; bile: 5.6 at 1.41, 1.5 and 3 T, not measured at 4.7 T, where a field of the bile phase gives its own `r1.bile`, 4.3 at 7 T), `r1.lumen` the blood's or the bile's, and every `r2s` 0 (the model fixes T2*) |
@@ -586,7 +589,8 @@ checked with the study: the voxel engine couples any number of species per phase
 each species in one `species` link, at least one to a field of the blood phase; the fields of the
 blood phase it links share one `porosity` (the cells' blood compartment is one share of the tissue),
 below 1 (the cells hold the rest of the tissue, `1 - porosity`, with bile `1 - porosity -
-bile.fraction`); the species of a link to a field of the bile phase lives in `cells.volumes.bile`
+bile.fraction`, or the lesser share a model states of its voxel,
+[`cells.volumes.voxel`](#voxel-volumes-and-outputs)); the species of a link to a field of the bile phase lives in `cells.volumes.bile`
 (required with such a link, refused without the study's `bile`), no `areas` (a
 voxel grid has no area tags, every tissue voxel holds a cell), `parameters` which are numbers on a
 `voxels` scene (no table over a map, no `replace`; on a `lobules` scene tables over its zonation),
@@ -619,8 +623,14 @@ volumes, amounts and extensive rates by 1e-9 to recover litres, amounts and rate
 per physical voxel. Fractions, concentrations and their time derivatives stay unchanged.
 
 With an explicit binding, initial assignments such as `Vext = phi_ext * Vvoxel`
-and `Vli = (1 - phi_ext) * Vvoxel` must reproduce the transport shares after applying
-`cells.parameters`. Set `phi_ext` to the field porosity in this example. When the binding
+and `Vli = (1 - phi_ext) * Vvoxel` state the phases as shares of the voxel after applying
+`cells.parameters`. The share of `blood` must be the field porosity and the share of `bile`
+`bile.fraction`: set `phi_ext` to the field porosity in this example. The share of `cells` is
+the hepatocytes' share of the tissue. It may be below the rest `1 - porosity - bile.fraction`,
+where the phases of the model do not fill the voxel (a liver with 0.058 plasma, 0.78
+hepatocytes and 0.004 bile, the rest erythrocytes, interstitium and other cells); a share
+above the rest is refused. The amounts, means and images of the cells and the MRI and CT take
+this share ([Cells](methods/voxel/cells.md#the-ode-per-voxel)). When the binding
 is omitted, a compartment named `Vvoxel` is recognized automatically and the study's
 phase shares override the model defaults. Auxiliary volumes and extensive inputs may
 have initial assignments proportional to the whole voxel. Independent auxiliary
@@ -1667,6 +1677,26 @@ ceil(n_a / 64) * 64)` voxels along the axis `a` of `n_a` voxels of the level, so
 not padded to 256^3. Each level has the attribute `range`: of a property `[min, max]` of its finite
 values (`null` without one), of a field a list of those per output time, `null` for a time not
 written.
+
+With `voxel.image_bits` the values of `fields/` are rounded to that many mantissa bits as they are
+written, each level then holds the attribute `mantissa_bits`, and its chunks are byte-shuffled
+between `bytes` and `zstd` (the codec `numcodecs.shuffle` with `elementsize` 4). The ranges are
+those of the values before the rounding.
+
+With `voxel.movie` the store holds the group `movie/`, whose attribute `movie` is `times` (the
+movie times in s), `written` (the movie times done, counted as the root's `written` counts the
+output times), `bits` (8 or 16), `level` and `images` (the names). Each image is the group
+`movie/<name>`, a multiscale image as those of `fields/` with the same description (`voxstrata`)
+and the levels from `level` to the coarsest under their numbers (`movie/<name>/<k>`), of the
+shape `[movie times, z, y, x]`, `uint8` or `uint16` with the fill value 0, chunked and sharded as
+the fields (16 bit values byte-shuffled before zstd). A stored `q` is 0 where the image has no
+value and else `1 + round((v - lo) / (hi - lo) (2^bits - 2))`, with `[lo, hi]` the range of the
+level at the movie time, its attribute `range` (a list per movie time, `null` until written); a
+reader makes `v = lo + (q - 1) / (2^bits - 2) (hi - lo)`, to half a step of that scale: `(hi -
+lo) / 508` with 8 bits, `(hi - lo) / 131068` with 16. A level of one value stores 1. Among the
+movie times counted by `written` a range of `null` is an image without a finite value at that
+time (all 0). At a time which is both a movie time and an output time the movie's `written` is
+raised first, then the root's.
 
 The properties of a run: `pressure`, the steady pressure of the tissue (Pa, NaN in a voxel that
 holds no tissue or is closed off); `lumen_fraction` and `tissue_fraction`, the share of each voxel

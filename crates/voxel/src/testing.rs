@@ -593,10 +593,7 @@ pub fn device_cells_of(
     let first = (model.phase_links(contracts::Phase::Blood).next())
         .expect("the model links a field of the blood phase")
         .0;
-    let shares = crate::cells::PhaseShares {
-        blood: fields[first].0.porosity,
-        bile,
-    };
+    let shares = model.shares(fields[first].0.porosity, bile);
     let checked = crate::cells::DeviceCells::check(&model, &fields)?;
     crate::cells::DeviceCells::new(model, &fields, shares, map, checked)
 }
@@ -622,10 +619,7 @@ pub fn cpu_cells_of(
             (plan, t.lane_porosity(k))
         })
         .collect();
-    let shares = crate::cells::PhaseShares {
-        blood: lanes[0].1,
-        bile: 0.0,
-    };
+    let shares = model.shares(lanes[0].1, 0.0);
     crate::cells::CpuCells::new(model, lanes, shares, 1, map).map(|_| ())
 }
 
@@ -857,6 +851,26 @@ pub fn transport_in_one_chain(
     threads: usize,
 ) -> Result<Transport, VoxelError> {
     Transport::in_one_chain(plan, lanes, threads)
+}
+
+/// The transport of the batch of `lanes` (those of the whole graph of `problem`) on the CPU at
+/// time 0 on `threads` threads with the trees as compartment equations beside the sweep
+/// ([`contracts::TreeTransport::Compartments`]), as a run builds it: the plan of the graph cut
+/// to the pieces of the terminals, with advection. `problem` and `flow` are as before after it.
+///
+/// Errors: those of [`crate::transport::PhasePlan::new`] and [`Transport::new`];
+/// [`VoxelError::Contract`] for a problem with held voxels; [`VoxelError::Solver`] where the
+/// flows of a tree are no network of compartments.
+pub fn transport_with_compartments(
+    problem: &mut PerfusionProblem,
+    flow: &mut PerfusionSolution,
+    lanes: crate::transport::batch::Lanes,
+    threads: usize,
+) -> Result<Transport, VoxelError> {
+    use std::sync::Arc;
+    let mut cut = crate::transport::compartments::Cut::new(problem, flow)?;
+    let plan = cut.plan(problem, flow, true)?;
+    Transport::with_compartments(Arc::new(plan), lanes, threads, Arc::new(cut))
 }
 
 /// The order the CPU's sweep cut by `partition` ([`Transport::on_parts`]) sweeps the part `part`

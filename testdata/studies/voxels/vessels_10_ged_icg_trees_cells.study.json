@@ -1,0 +1,214 @@
+{
+  "version": "study/1",
+  "scene": "vessels_10_ged_trees.scene.json",
+  "fields": [
+    {
+      "id": "ged",
+      "diffusion": 300.0,
+      "decay": 0.0,
+      "source": 0.0,
+      "porosity": 0.058,
+      "advection": true,
+      "initial": 0.0,
+      "boundaries": [
+        {
+          "tag": "A_root",
+          "dirichlet": 0.5
+        },
+        {
+          "tag": "P_root",
+          "dirichlet": 0.5
+        }
+      ]
+    },
+    {
+      "id": "icg",
+      "diffusion": 300.0,
+      "decay": 0.0,
+      "source": 0.0,
+      "porosity": 0.058,
+      "advection": true,
+      "initial": 0.0,
+      "boundaries": []
+    },
+    {
+      "id": "ged_bile",
+      "phase": "bile",
+      "diffusion": 300.0,
+      "decay": 0.0,
+      "source": 0.0,
+      "advection": true,
+      "initial": 0.0
+    },
+    {
+      "id": "icg_bile",
+      "phase": "bile",
+      "diffusion": 300.0,
+      "decay": 0.0,
+      "source": 0.0,
+      "advection": true,
+      "initial": 0.0
+    }
+  ],
+  "perfusion": {
+    "viscosity": 0.0024,
+    "k_across": 2000.0,
+    "boundaries": [
+      {
+        "tag": "V_root",
+        "pressure": 540.4
+      }
+    ],
+    "terminal_conductance_total_um3_per_s_pa": {
+      "A": 77710000.0,
+      "P": 4467000000.0,
+      "V": 12750000000.0
+    }
+  },
+  "bile": {
+    "fraction": 0.004
+  },
+  "time": {
+    "end": 300.0,
+    "dt": 0.25,
+    "adaptive": false,
+    "outputs": [
+      0.0,
+      5.0,
+      10.0,
+      20.0,
+      30.0,
+      60.0,
+      120.0,
+      300.0
+    ]
+  },
+  "cells": {
+    "model": "../../models/ged_icg_liver.xml",
+    "solver": "batched",
+    "time_unit_s": 60.0,
+    "species": [
+      {
+        "species": "Cpl_ged",
+        "field": "ged"
+      },
+      {
+        "species": "Cpl_icg",
+        "field": "icg"
+      },
+      {
+        "species": "Cbile_ged",
+        "field": "ged_bile"
+      },
+      {
+        "species": "Cbile_icg",
+        "field": "icg_bile"
+      }
+    ],
+    "volumes": {
+      "blood": "Vplasma",
+      "cells": "Vcell",
+      "bile": "Vbile",
+      "voxel": "Vvoxel"
+    },
+    "parameters": [],
+    "split_step": 5.0,
+    "rtol": 0.0001,
+    "atol": 1e-09
+  },
+  "voxel": {
+    "precision": "single",
+    "trees": "compartments",
+    "inflow_sampling": "step_mean",
+    "inflow": [
+      {
+        "tag": "A_root",
+        "field": "icg",
+        "points": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            2.0,
+            0.02
+          ],
+          [
+            10.0,
+            0.02
+          ],
+          [
+            20.0,
+            0.004
+          ],
+          [
+            60.0,
+            0.002
+          ],
+          [
+            300.0,
+            0.001
+          ]
+        ]
+      },
+      {
+        "tag": "P_root",
+        "field": "icg",
+        "points": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            2.0,
+            0.02
+          ],
+          [
+            10.0,
+            0.02
+          ],
+          [
+            20.0,
+            0.004
+          ],
+          [
+            60.0,
+            0.002
+          ],
+          [
+            300.0,
+            0.001
+          ]
+        ]
+      }
+    ],
+    "regions": [
+      {
+        "id": "periportal",
+        "min_um": [
+          16000,
+          6000,
+          6000
+        ],
+        "max_um": [
+          24000,
+          14000,
+          14000
+        ]
+      },
+      {
+        "id": "pericentral",
+        "min_um": [
+          0,
+          32500,
+          8000
+        ],
+        "max_um": [
+          7000,
+          40500,
+          16000
+        ]
+      }
+    ]
+  }
+}

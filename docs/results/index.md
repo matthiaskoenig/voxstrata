@@ -172,6 +172,11 @@ Where the time goes, and the changes that made the runs faster.
 - **[Device transport, coarse solvers and quadrature](2026-12-performance-followup.md)**:
   current 3D and vessel controls, device AFC, incomplete coarse factorizations, lower-quadrature
   memory measurements, and the reusable model initializer.
+- **[The compartment equations of the vascular trees](2026-12-28-vascular-ode.md)**: the
+  Radau sweep of `crates/vascular` against CVODES, and its two rounds of rewriting: 18 times
+  faster on one core for the coupling by time steps, and the trees and terminals as one system
+  without the error of an exchange (set 10000, 16 min: 0.059 s at an error of 5e-6), with exact
+  amounts and several substances.
 - **[Our partitioner against PT-Scotch](2026-12-13-own-partitioner.md)**: our partitioner
   against PT-Scotch on the 2D and 3D lobules, the vessels and the polygons at 2 to 32 processes,
   in five rounds, from the coordinate bisection refined by FM to the multilevel bisection with
