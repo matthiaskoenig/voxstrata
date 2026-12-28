@@ -61,6 +61,70 @@ fn free(voxels: &LobuleVoxels, v: usize) -> bool {
 }
 
 #[test]
+fn packed_lobules_fill_the_fcc_primitive_volumes() {
+    let mut spec = flat();
+    let radius = 200.0;
+    let pitch = std::f64::consts::SQRT_2 * radius;
+    spec.rings = 1;
+    spec.lobule_radius_um = radius;
+    spec.axial = Some(contracts::AxialSpec {
+        layers: Some(3),
+        height_um: 3.5 * pitch,
+        ..Default::default()
+    });
+    let edge = 25.0;
+    let voxels = voxelize(&spec, 3, edge).unwrap();
+    assert_eq!(voxels.grid.dims, [49, 48, 40]);
+    // The primitive volume is the triangular lattice area times the axial pitch.
+    // Count both tissue and lumen, including shared portal segments exactly once.
+    let expected = 21.0 * 1.5 * 3.0_f64.sqrt() * radius.powi(2) * pitch;
+    let volume: f64 = (0..voxels.grid.len())
+        .map(|v| f64::from(voxels.fractions.tissue(v) + voxels.lumen[v]) * edge.powi(3))
+        .sum();
+    assert!(
+        (volume / expected - 1.0).abs() < 0.005,
+        "{volume} vs {expected}"
+    );
+    assert!(voxels.zonation.iter().all(|z| (0.0..=1.0).contains(z)));
+    assert!(voxels.held_tag.contains(&voxel::lobule::PORTAL_VEIN));
+    assert!(voxels.held_tag.contains(&voxel::lobule::CENTRAL_VEIN));
+    assert!(voxelize(&spec, 2, edge).is_err());
+    spec.axial.as_mut().unwrap().layers = Some(9);
+    assert!(voxelize(&spec, 3, edge).is_err());
+}
+
+#[test]
+fn displaced_stack_is_reproducible_across_threads() {
+    let mut spec = flat();
+    spec.rings = 1;
+    spec.jitter = 0.25;
+    spec.seed = 42;
+    spec.lobule_radius_um = 200.0;
+    spec.axial = Some(contracts::AxialSpec {
+        layers: Some(3),
+        height_um: 3.5 * std::f64::consts::SQRT_2 * spec.lobule_radius_um,
+        ..Default::default()
+    });
+    let single = voxelize(&spec, 3, 25.0).unwrap();
+    let parallel = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap()
+        .install(|| LobuleVoxels::new(&spec, 3, 25.0).unwrap());
+    assert_eq!(single.grid.dims, [61, 60, 52]);
+    assert_eq!(single.held_tag, parallel.held_tag);
+    assert_eq!(single.zonation, parallel.zonation);
+    assert_eq!(single.lumen, parallel.lumen);
+    assert!(single.zonation.iter().all(|z| (0.0..=1.0).contains(z)));
+    let layer = single.grid.dims[0] * single.grid.dims[1];
+    let last = single.grid.len() - layer;
+    assert!(
+        (0..layer)
+            .all(|v| single.fractions.tissue(v) == 0.0 && single.fractions.tissue(v + last) == 0.0)
+    );
+}
+
+#[test]
 fn the_2d_lobule_s_tissue_is_its_area_within_half_a_percent() {
     let voxels = voxelize(&flat(), 2, 5.0).unwrap();
     let h = voxels.grid.voxel_um;

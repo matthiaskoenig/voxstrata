@@ -872,7 +872,7 @@ fn bile_parameters(bile: &Bile, keys: &StudyKeys) -> Vec<Parameter> {
 /// The description of the property `name` of the run `run` (its study's perfusion and bile):
 /// `pressure` and `pressure_bile` (the Darcy solves), `velocity_x`, `_y`, `_z` and
 /// `velocity_bile_x`, `_y`, `_z` (their definition), `lumen_fraction` and `tissue_fraction` (how
-/// the vessel pieces or the lobules are rasterized, nothing with beads) and a lobule's
+/// the vessel pieces or the lobules are rasterized, nothing with beads) and a lobule or sinusoid's
 /// `zonation`; the image `tags/` has its own ([`tags_info`]).
 ///
 /// Errors: [`VoxelError::Store`] for a name of no property of a run's store, a property of the
@@ -1119,6 +1119,18 @@ pub fn property_info(name: &str, run: &RunContext) -> Result<ImageInfo, VoxelErr
             }
             .into(),
         ),
+        "zonation" if geometry == Geometry::Avascular && perfusion.is_some() => ImageInfo {
+            long_name: "Sinusoid zonation".into(),
+            units: String::new(),
+            kind: ImageKind::Property,
+            description: "Relative distance along the sinusoid at each voxel centre, from 0 at the inlet face to 1 at the outlet face. Cell parameter tables use this coordinate.".into(),
+            derivation: Derivation {
+                method: "For N voxels, (i + 0.5) / N with i counted from zero at the high-pressure end. Coarse levels average their blocks.".into(),
+                inputs: Vec::new(),
+                parameters: blood_parameters(perfusion.ok_or_else(||refused("no perfusion"))?, &[]),
+                level: None,
+            },
+        },
         "zonation" if geometry == Geometry::Lobules => ImageInfo {
             long_name: "Zonation".into(),
             units: String::new(),

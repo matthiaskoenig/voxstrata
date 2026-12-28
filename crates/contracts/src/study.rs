@@ -668,7 +668,19 @@ pub fn check_cells(study: &Study, scene: &Scene) -> Result<(), ContractError> {
             )));
         }
     }
-    let available: Vec<String> = scene.map_ids().into_iter().map(String::from).collect();
+    let mut available: Vec<String> = scene.map_ids().into_iter().map(String::from).collect();
+    if let crate::MeshSource::Avascular {
+        bounds_um,
+        voxel_um,
+    } = &scene.mesh
+    {
+        let dims = crate::grid_dims(*bounds_um, *voxel_um)?;
+        if crate::DarcyChannel::from_study(study, dims, *voxel_um)?
+            .is_some_and(|c| c.uses_zonation(study, dims))
+        {
+            available.push("zonation".into());
+        }
+    }
     for p in &cells.parameters {
         let mut named: Vec<&str> = p.value.maps().into_iter().collect();
         if let Some(r) = &p.replace {

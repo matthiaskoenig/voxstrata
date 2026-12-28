@@ -356,9 +356,7 @@ pub struct LobuleSpec {
     pub mesher: Option<MesherKind>,
 }
 
-/// The axial extent of 3D lobules: a filled volume of height `height_um`, whose vessels are
-/// curves through control points displaced by their own jitter at heights `spacing_um` apart
-/// (the mesh has no planes or layers).
+/// The axial extent of a slab or a space-filling stack of lobules.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AxialSpec {
@@ -371,6 +369,11 @@ pub struct AxialSpec {
     #[serde(default = "default_spacing")]
     #[schemars(extend("exclusiveMinimum" = 0))]
     pub spacing_um: f64,
+    /// Number of ABC-stacked layers of rhombic dodecahedra on the voxel engine. Omit for a
+    /// slab. A stack requires nominal height (layers + 0.5) * sqrt(2) * lobule_radius_um.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 8))]
+    pub layers: Option<u32>,
 }
 
 fn default_height() -> f64 {
@@ -386,6 +389,7 @@ impl Default for AxialSpec {
         AxialSpec {
             height_um: default_height(),
             spacing_um: default_spacing(),
+            layers: None,
         }
     }
 }
@@ -576,7 +580,8 @@ impl SizeField {
 }
 
 impl LobuleSpec {
-    pub(crate) fn validate(&self, map_ids: &[&str]) -> Result<(), ContractError> {
+    /// Check the geometry parameters and ensure the zonation ID is distinct from other maps.
+    pub fn validate(&self, map_ids: &[&str]) -> Result<(), ContractError> {
         let r = self.lobule_radius_um;
         if !(r.is_finite() && r > 0.0) {
             return Err(invalid(format!("lobule_radius_um must be > 0, got {r}")));
@@ -601,8 +606,20 @@ impl LobuleSpec {
                 )));
             }
         }
-        // The distance between a vein and its neighbours stays above (1 - 2 jitter) r / 2.
-        let gap = (1.0 - 2.0 * self.jitter) * r / 2.0;
+        // Packed centres are separated by sqrt(3) R before displacement. Their
+        // linear clearance bounds apply to the segment geometry of the stack.
+        let packed = self.axial().layers.is_some();
+        let gap = if packed {
+            r / 2.0
+        } else {
+            (1.0 - 2.0 * self.jitter) * r / 2.0
+        };
+        if packed
+            && (self.centre.radius_um + self.corner.radius_um >= gap
+                || 2.0 * self.corner.radius_um >= gap)
+        {
+            return Err(invalid("packed lobules require centre and corner radii together and two corner radii each below half the lobule radius".into()));
+        }
         if self.centre.radius_um + self.corner.radius_um >= gap {
             return Err(invalid(format!(
                 "centre.radius_um + corner.radius_um ({}) must be < (1 - 2 jitter) \
@@ -618,6 +635,17 @@ impl LobuleSpec {
             )));
         }
         if let Some(axial) = &self.axial {
+            if let Some(layers) = axial.layers {
+                if !(1..=8).contains(&layers) {
+                    return Err(invalid("mesh.axial.layers must be between 1 and 8".into()));
+                }
+                let height = (f64::from(layers) + 0.5) * std::f64::consts::SQRT_2 * r;
+                if !height.is_finite() || (axial.height_um - height).abs() > 1e-9 * height {
+                    return Err(invalid(format!(
+                        "mesh.axial.height_um must be {height} for {layers} packed layers at radius {r}"
+                    )));
+                }
+            }
             for (key, v) in [
                 ("height_um", axial.height_um),
                 ("spacing_um", axial.spacing_um),

@@ -133,7 +133,7 @@ lengths in um.
 | --- | --- |
 | `lobule_radius_um` | circumradius of the hexagonal lobule, > 0 (default 300) |
 | `rings` | rings of neighbouring lobules around the central one, at most 4 (default 0: one lobule; 4: 61 lobules) |
-| `jitter` | largest displacement of a vein as a fraction of `lobule_radius_um`, `0 <= jitter <= 0.25` (default 0) |
+| `jitter` | largest displacement of a vein (a lattice site for packed layers) as a fraction of `lobule_radius_um`, `0 <= jitter <= 0.25` (default 0) |
 | `seed` | seed of the displacements (default 0) |
 | `centre` | the central vein: `radius_um` (> 0, default 30) and `tag`, the edge tag of its wall |
 | `corner` | the portal veins at the corners: `radius_um` (> 0, default 25) and `tag` |
@@ -142,6 +142,7 @@ lengths in um.
 | `size` | `wall_um` (default 5) and `interior_um` (default 20), `0 < wall_um <= interior_um` |
 | `zonation` | `map`, the id of the generated zonation map (0 periportal to 1 pericentral) |
 | `axial` | scenes of dimension 3 only: `height_um` (> 0, default 600), the height of the filled volume, and `spacing_um` (> 0, default 300), the spacing of the control heights at which every vein is displaced by its own seeded jitter, the vessel axes being smooth curves through these points ([Meshing](methods/meshing.md#ideal-lobules)): the heights are `z_k = k H / m`, `k = 0..m`, with `m = max(1, round(height_um / spacing_um))` intervals, so they are `height_um / m` apart (not exactly `spacing_um`), a `spacing_um` above `height_um` gives one interval (the heights 0 and `height_um`), and more than 1000 intervals are refused by the generator, as are vessels whose axes bend with a radius of curvature below their radius plus `2 wall_um` (control heights not far apart compared with the jitter make the axes wander so tightly that the tubes fold); refused in 2D |
+| `axial.layers` | optional, 1 to 8. Selects ABC stacking of rhombic dodecahedra in 3D on the voxel engine. Requires nominal `height_um = (layers + 0.5) * sqrt(2) * lobule_radius_um`. The control spacing of a slab does not apply. |
 | `mesher` | the mesher: in 3D `mmg` (Mmg's level-set mode, the default) or `own` (voxstrata's own isosurface stuffing; [The mesher](methods/meshing.md#the-mesher)), and the environment variable `VOXSTRATA_MESHER` (`own` or `mmg`) over it; a 2D scene is always meshed by voxstrata's own Delaunay mesher, so `own` is accepted there and `mmg` refused |
 
 The tags (`outer_tag`, `area_tag`, `centre.tag`, `corner.tag`) and `zonation.map` have no
@@ -149,8 +150,9 @@ defaults; the four tags must differ and `zonation.map` must not be the id of an 
 A tag, here and in `polygons/1`, is not empty, holds no `/` (it names a node of a store: the
 tags of `result/4`'s mesh, a bit of the image `tags/` of `result/5`, the totals through it) and
 is none of the labels PETSc and voxstrata create on a mesh (`contracts::RESERVED_TAGS`).
-The veins must not touch even in the worst displacement: `centre.radius_um + corner.radius_um`
-and `2 corner.radius_um` are both below `(1 - 2 jitter) lobule_radius_um / 2`. The size field of
+For planar lobules and slabs, `centre.radius_um + corner.radius_um`
+and `2 corner.radius_um` are both below `(1 - 2 jitter) lobule_radius_um / 2`. Packed layers require
+both sums below `lobule_radius_um / 2`. The size field of
 the mesh is `wall_um` up to `2 wall_um` from the vein walls (the centre and corner tags), linear
 to `interior_um` at `10 interior_um`. Studies refer to the zonation map like to an entry of
 `maps`. It is computed, not read: the relative position `d_p / (d_p + d_c)` between the walls
@@ -172,7 +174,21 @@ elements (the P1 field of these values); its gradient is the elementwise gradien
 }
 ```
 
-The `polygons` source is 2D (`dimension` 2); the `lobules` source is meshed by process 0 of a run,
+A packed stack uses the Voronoi cells of a face-centred cubic lattice. Every
+layer contains the same number of lobules, set by `rings`. With zero jitter, through the centres
+the horizontal cut is hexagonal, with circumradius `lobule_radius_um`. Each
+successive layer shifts to the gaps of the previous layer. The layer pitch is
+`sqrt(2) * lobule_radius_um`. Lobules meet along permeable rhombic faces.
+With positive jitter the seed displaces each lattice site in three dimensions.
+Voronoi faces still meet exactly and shared portal inlets follow the displaced
+sites. The grid extends by `3 * jitter * lobule_radius_um` on each side in all
+three directions. Keep `height_um` at its nominal value.
+Central and shared portal sites have straight vessel segments with rounded ends.
+These segments carry the same pressure and concentration conditions as in the
+slab. Zonation uses the distances to the two vessel walls. Supply
+`voxel.voxel_um` in the study to run a stack.
+
+The `polygons` source is 2D (`dimension` 2); the `lobules` source without `axial.layers` is meshed by process 0 of a finite element run,
 in 2D or, with `dimension` 3, as a filled tetrahedral volume of height `axial.height_um` with
 wandering vessels (no extruded slice; [Lobules in 3D](methods/meshing.md#lobules-in-3d)). The
 zonation of a 3D scene is generated like the 2D one, from the 3D distances, and a scene of
@@ -284,6 +300,14 @@ are impermeable to both fluid and solutes. It runs on the CPU.
 - Equal pressures give a matched diffusion control. Keep `advection` true, with
   a concentration on one or both end faces. All voxels remain active, including
   those adjacent to a reservoir.
+
+For a **1D sinusoid**, make both transverse dimensions one voxel and use
+different pressures. A cell parameter such as
+`{"id":"position","value":{"map":"zonation","points":[[0,0],[1,1]]}}`
+samples distance along flow at each voxel centre. The map runs from 0 at the
+high-pressure inlet face to 1 at the outlet face. Reversing the pressures and
+moving the inlet concentration reverses the profile. See
+[Parameters per voxel](methods/voxel/cells.md) for the sampling rule.
 
 See [Pressure-driven channels](methods/voxel/transport.md#pressure-driven-channels)
 for the flow law, finite-volume step and convergence checks.
@@ -1651,7 +1675,8 @@ and, in 3D, at or below the slab's height, from the voxel's stratified samples, 
 outside the lobules, where a corner's vein reaches past the border too; there the tissue and the
 lumen fractions add up to less than 1); for lobules `zonation`, a voxel's position from 0 on the
 portal walls to 1 at the central vein (NaN in a voxel without a cell: no tissue, or held by a vein),
-the map of the cells' tables. Each coarse level of these is the plain mean. A 2D lobule's store is
+the map of the cells' tables. A 1D sinusoid using a cell parameter map stores
+`zonation` from its inlet to its outlet. Each coarse level of these is the plain mean. A 2D lobule's store is
 one voxel thick at every level; a lobule's has no `vessels`. In the beads mode and for lobules the
 store has the image `tags/` and the root its `tags`: the held boundary each voxel lies in, bit `k -
 1` for the `k`-th (the beads' `A_terminal`, `P_terminal`, `V_terminal`; a lobule's portal walls and

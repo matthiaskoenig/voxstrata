@@ -13,7 +13,7 @@
 //! voxel engine instead
 //! (`voxel::run::run`, `--device auto|cpu|cuda`), before and without PETSc, on one process: it
 //! writes `result/5` and the summary `voxel-summary/3`, and tells its progress on stderr
-//! ([`progress`]); its loading reports a mistake of the study. It takes no PETSc options,
+//! ([`voxel::cli::install`]). Loading reports study errors. It takes no PETSc options,
 //! `--no-vtu` or `--no-zarr`, and a study of the finite elements takes no `--device` (a study
 //! that does not load reports its own error first). `--engine fem|voxel` names the engine
 //! ([`engine_of`]): a lobule study of the finite elements runs on the voxel engine with
@@ -33,7 +33,6 @@
 
 mod import_command;
 mod mesh_command;
-mod progress;
 pub mod run;
 
 use std::num::NonZeroUsize;
@@ -44,6 +43,7 @@ use std::time::Instant;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use contracts::{DeviceChoice, Study};
 use petsc::Petsc;
+use voxel::cli::{DeviceArg, install};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -315,24 +315,6 @@ enum EngineArg {
     Voxel,
 }
 
-/// The values of `--device`.
-#[derive(Debug, Clone, Copy, ValueEnum)]
-enum DeviceArg {
-    Auto,
-    Cpu,
-    Cuda,
-}
-
-impl From<DeviceArg> for DeviceChoice {
-    fn from(arg: DeviceArg) -> DeviceChoice {
-        match arg {
-            DeviceArg::Auto => DeviceChoice::Auto,
-            DeviceArg::Cpu => DeviceChoice::Cpu,
-            DeviceArg::Cuda => DeviceChoice::Cuda,
-        }
-    }
-}
-
 fn main() -> ExitCode {
     // The start of the run, for the phases of its summary.
     let started = Instant::now();
@@ -558,7 +540,7 @@ fn voxel_command(args: &RunArgs, map_at: Option<f64>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    progress::install();
+    install();
     // The command line for the run's record, which cuts its directories; an argument that is no
     // UTF-8 (a path, say) with each byte that is none replaced (U+FFFD).
     let command = (std::env::args_os())

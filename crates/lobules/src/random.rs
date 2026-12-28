@@ -18,3 +18,16 @@ impl Random {
         (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
     }
 }
+
+/// A uniform displacement in a unit ball, keyed by signed lattice coordinates.
+/// The same site is displaced identically when a stack grows or a ghost becomes tissue.
+pub fn stack_offset(seed: u64, [x, y, k]: [i32; 3]) -> [f64; 3] {
+    let bits = |n: i32| u64::from(n as u16);
+    let mut random = Random(seed ^ bits(x) ^ (bits(y) << 16) ^ (bits(k) << 32));
+    loop {
+        let v = std::array::from_fn(|_| 2.0 * random.uniform() - 1.0);
+        if crate::vector::dot(v, v) <= 1.0 {
+            return v;
+        }
+    }
+}

@@ -44,9 +44,12 @@
 //! The voxels run one layer at a time on the threads of the rayon pool `new` is called in; the
 //! result is the same bit for bit on any number of them.
 
+mod stack;
+
 use contracts::{ContractError, LobuleSpec};
 use lobules::{Lobules, Lobules3d, Vessel};
 use rayon::prelude::*;
+use stack::Stack;
 
 use crate::fractions::{MARGIN_OVER_VOXEL, REACH_OVER_VOXEL, SAMPLES, SAMPLES_PER_AXIS};
 use crate::problem::WallFace;
@@ -103,6 +106,8 @@ pub struct LobuleVoxels {
 enum Geometry {
     /// 2D lobules, the same at every `z`.
     Flat(Lobules),
+    /// A finite cluster of rhombic dodecahedra with ABC stacking.
+    Stack(Stack),
     /// A 3D slab of lobules of the height `height` um.
     Slab {
         /// The lobules.
@@ -119,13 +124,14 @@ impl Geometry {
         match self {
             Geometry::Flat(lobules) => lobules.level_set([p[0], p[1]]),
             Geometry::Slab { lobules, .. } => lobules.level_set(p),
+            Geometry::Stack(stack) => stack.level_set(p),
         }
     }
 
     /// The point `p` with its `z` within the slab, `[0, H]`; as it is in 2D.
     fn within(&self, p: [f64; 3]) -> [f64; 3] {
         match self {
-            Geometry::Flat(_) => p,
+            Geometry::Flat(_) | Geometry::Stack(_) => p,
             Geometry::Slab { height, .. } => [p[0], p[1], p[2].clamp(0.0, *height)],
         }
     }
@@ -136,6 +142,7 @@ impl Geometry {
         match self {
             Geometry::Flat(lobules) => lobules.border_distance([p[0], p[1]]),
             Geometry::Slab { lobules, .. } => lobules.border_distance(p),
+            Geometry::Stack(stack) => stack.border(p),
         }
     }
 
@@ -153,6 +160,7 @@ impl Geometry {
         match self {
             Geometry::Flat(lobules) => lobules.vessel_distance([p[0], p[1]]),
             Geometry::Slab { lobules, .. } => lobules.vessel_distance(p),
+            Geometry::Stack(stack) => stack.vessel(p),
         }
     }
 
@@ -163,6 +171,7 @@ impl Geometry {
         match self {
             Geometry::Flat(lobules) => lobules.position([p[0], p[1]]),
             Geometry::Slab { lobules, .. } => lobules.position(p),
+            Geometry::Stack(stack) => stack.position(p),
         }
     }
 
@@ -171,6 +180,7 @@ impl Geometry {
         match self {
             Geometry::Flat(_) => f64::INFINITY,
             Geometry::Slab { height, .. } => *height,
+            Geometry::Stack(stack) => stack.top(),
         }
     }
 
@@ -183,14 +193,16 @@ impl Geometry {
                 [[lo[0], lo[1], 0.0], [hi[0], hi[1], h]]
             }
             Geometry::Slab { lobules, .. } => lobules.bounds(),
+            Geometry::Stack(stack) => stack.bounds(),
         }
     }
 
     /// Each vein with a point of it to name it by: the centre of a 2D vein, the point of a 3D
-    /// vein's axis at height 0.
+    /// vein's axis at height 0, or the centre of its segment for a stack.
     fn veins(&self) -> Vec<(Vessel, Vec<f64>)> {
         let mut veins = Vec::new();
         match self {
+            Geometry::Stack(stack) => return stack.veins(),
             Geometry::Flat(lobules) => {
                 for (c, at) in lobules.veins().iter().enumerate() {
                     veins.push((Vessel::Central(c), at.to_vec()));
@@ -243,13 +255,22 @@ fn geometry_and_grid(
             "the voxel edge must be finite and > 0, got {voxel_um} um"
         )));
     }
-    let geometry = match dimension {
-        2 => Geometry::Flat(Lobules::new(spec)?),
-        3 => Geometry::Slab {
+    let geometry = match (dimension, spec.axial().layers) {
+        (2, None) => Geometry::Flat(Lobules::new(spec)?),
+        (3, Some(layers)) => {
+            spec.validate(&[])?;
+            Geometry::Stack(Stack::new(spec, layers))
+        }
+        (2, Some(_)) => {
+            return Err(VoxelError::Contract(ContractError::Invalid(
+                "mesh.axial.layers requires dimension 3".into(),
+            )));
+        }
+        (3, None) => Geometry::Slab {
             lobules: Lobules3d::new(spec)?,
             height: spec.axial().height_um,
         },
-        other => {
+        (other, _) => {
             return Err(VoxelError::Contract(ContractError::Invalid(format!(
                 "lobules of dimension {other}: the voxel engine voxelizes lobules in 2D and 3D"
             ))));

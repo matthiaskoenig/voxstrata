@@ -26,6 +26,7 @@ pub use curve::{Curve, Nearest};
 pub use error::LobuleError;
 pub use lobules::Lobules;
 pub use lobules3d::{Lobules3d, MAX_WALL_OVER_RADIUS};
+pub use random::stack_offset;
 
 /// A vessel of [`Lobules`] or [`Lobules3d`]: a central vein (an index of [`Lobules::veins`] or
 /// [`Lobules3d::centrals`]) or a portal tract (of [`Lobules::corners`] or

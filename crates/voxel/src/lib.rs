@@ -12,6 +12,8 @@
 
 pub mod bile;
 pub mod cells;
+#[cfg(feature = "cli")]
+pub mod cli;
 pub mod clip;
 pub mod cuda;
 mod device;

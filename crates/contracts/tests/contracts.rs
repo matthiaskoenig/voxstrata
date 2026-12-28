@@ -2295,6 +2295,7 @@ fn lobules_3d_default_axial() {
     assert_eq!(
         spec.axial(),
         AxialSpec {
+            layers: None,
             height_um: 600.0,
             spacing_um: 300.0
         }
@@ -2306,6 +2307,7 @@ fn lobules_3d_default_axial() {
     assert_eq!(
         spec.axial(),
         AxialSpec {
+            layers: None,
             height_um: 150.0,
             spacing_um: 75.0
         }
@@ -2327,6 +2329,36 @@ fn lobules_3d_default_axial() {
     };
     assert_eq!(spec.axial().height_um, 600.0);
     assert_eq!(spec.axial().spacing_um, 100.0);
+}
+
+#[test]
+fn packed_lobules_allow_displaced_sites_and_require_the_voxel_engine() {
+    let source = data("scene-lobules-3d.json");
+    let mut value = json("scene-lobules-3d.json");
+    let mesh = &mut value["mesh"];
+    mesh["jitter"] = serde_json::json!(0.25);
+    mesh["axial"] =
+        serde_json::json!({"layers": 3, "height_um": 3.5 * std::f64::consts::SQRT_2 * 300.0});
+    let scene = Scene::from_value(value.clone(), &source).unwrap();
+    let study = Study::load(data("study-minimal.json")).unwrap();
+    assert!(
+        check_fem(&study, &scene)
+            .unwrap_err()
+            .to_string()
+            .contains("voxel engine")
+    );
+    for (path, bad, expected) in [
+        ("/mesh/axial/layers", serde_json::json!(0), "layers"),
+        ("/mesh/axial/layers", serde_json::json!(9), "layers"),
+        ("/mesh/axial/height_um", serde_json::json!(600), "height_um"),
+        ("/mesh/jitter", serde_json::json!(0.251), "jitter"),
+        ("/dimension", serde_json::json!(2), "dimension 3"),
+    ] {
+        let mut invalid = value.clone();
+        *invalid.pointer_mut(path).unwrap() = bad;
+        let reason = Scene::from_value(invalid, &source).unwrap_err().to_string();
+        assert!(reason.contains(expected), "{reason}");
+    }
 }
 
 #[test]
@@ -3634,6 +3666,7 @@ fn the_mapping_names_the_mesher_the_finite_elements_run() {
         panic!("not a lobules scene")
     };
     spec.axial = Some(AxialSpec {
+        layers: None,
         height_um: 20.0,
         spacing_um: 20.0,
     });
@@ -5802,6 +5835,44 @@ fn a_pre_voxstrata_voxel_meta_is_refused() {
 fn result_1_is_still_refused_as_before() {
     let e = result_meta("result-meta-bad-version.json").unwrap_err();
     assert_eq!(e, "result/1 is no longer read: rerun with this voxstrata");
+}
+
+#[test]
+fn sinusoid_zonation_needs_a_single_lane_and_nonzero_flow() {
+    use serde_json::json;
+    let scene = |width| {
+        Scene::from_value(
+            json!({"version":"scene/1","dimension":3,"units":{"length":"um"},
+            "mesh":{"format":"avascular","bounds_um":[[0,0,0],[8,width,1]],"voxel_um":1}}),
+            &data("scene.json"),
+        )
+        .unwrap()
+    };
+    let mut study = json!({
+        "version":"study/1","scene":"scene.json",
+        "fields":[{"id":"solute","diffusion":1,"porosity":0.2,"advection":true,
+            "boundaries":[{"tag":"x_min","dirichlet":1}]}],
+        "perfusion":{"viscosity":1,"k_across":1,
+            "boundaries":[{"tag":"x_min","pressure":1},{"tag":"x_max","pressure":0}]},
+        "time":{"dt":0.5,"end":10,"outputs":[0,10]},
+        "cells":{"model":"model.xml","time_unit_s":1,"split_step":1,
+            "species":[{"species":"S","field":"solute"}],"volumes":{"blood":"Vb","cells":"Vc"},
+            "parameters":[{"id":"position","value":{"map":"zonation","points":[[0,0],[1,1]]}}]}
+    });
+    let parsed = Study::from_value(study.clone(), &data("study.json")).unwrap();
+    contracts::check_cells(&parsed, &scene(1)).unwrap();
+    check_voxels(&parsed, &scene(1)).unwrap();
+    assert!(check_voxels(&parsed, &scene(2)).is_err());
+    let mut wrong = study.clone();
+    wrong["cells"]["parameters"][0]["value"]["map"] = json!("invalid");
+    assert!(
+        check_voxels_json(wrong, &scene(1))
+            .unwrap_err()
+            .to_string()
+            .contains("invalid")
+    );
+    study["perfusion"]["boundaries"][0]["pressure"] = json!(0);
+    assert!(check_voxels_json(study, &scene(1)).is_err());
 }
 
 #[test]
