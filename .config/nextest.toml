@@ -294,7 +294,15 @@ filter = """
                                 | test(=the_agreement_with_the_frozen_extracts_at_1000_um) \
                                 | test(=write_the_sweep_extracts_at_the_default_step) \
                                 | test(=write_the_tree_pde_extracts))) \
-| (binary_id(voxel::store) & test(=a_batched_run_writes_today_s_store)) \
+| (binary_id(voxel::store) & (test(=a_batched_run_writes_today_s_store) \
+                             | test(=a_run_with_a_movie_writes_it_and_changes_no_number_of_the_run))) \
+| (binary_id(voxel::compartments) & (test(=the_compartments_show_the_whole_graph_and_close_the_balance) \
+                                    | test(=the_compartments_keep_a_constant) \
+                                    | test(=the_lanes_of_a_batch_do_not_see_each_other) \
+                                    | test(=the_same_bits_on_one_thread_and_on_four))) \
+| (binary_id(vascular::solver) & (test(=fixed_steps_converge_to_the_adaptive_solution) \
+                                 | test(=the_threads_give_the_values_of_one_thread) \
+                                 | test(=the_threads_give_the_values_of_one_thread_of_the_system))) \
 """
 threads-required = 4
 
@@ -843,7 +851,15 @@ filter = """
                                    | test(=the_agreement_with_the_frozen_extracts_at_1000_um) \
                                    | test(=write_the_sweep_extracts_at_the_default_step) \
                                    | test(=write_the_tree_pde_extracts))) \
-   | (binary_id(voxel::store) & test(=a_batched_run_writes_today_s_store))) \
+   | (binary_id(voxel::store) & (test(=a_batched_run_writes_today_s_store) \
+                                | test(=a_run_with_a_movie_writes_it_and_changes_no_number_of_the_run))) \
+   | (binary_id(voxel::compartments) & (test(=the_compartments_show_the_whole_graph_and_close_the_balance) \
+                                       | test(=the_compartments_keep_a_constant) \
+                                       | test(=the_lanes_of_a_batch_do_not_see_each_other) \
+                                       | test(=the_same_bits_on_one_thread_and_on_four))) \
+   | (binary_id(vascular::solver) & (test(=fixed_steps_converge_to_the_adaptive_solution) \
+                                    | test(=the_threads_give_the_values_of_one_thread) \
+                                    | test(=the_threads_give_the_values_of_one_thread_of_the_system)))) \
 | (test(=parallel_on_3_processes) | test(=balanced_cells_match_unbalanced) \
    | (binary_id(cells::batched) & (test(=balance_evens_the_work) \
                                   | test(=process_without_points_counts_nothing) \

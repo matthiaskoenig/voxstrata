@@ -17,8 +17,9 @@
 // - OBS_FIELD_CELLS[f], whether the region curves hold field f's amount in the cells (a field of
 //   the blood whose link closes its law), and OBS_FIELD_FIRST[f], its first quantity (4 per
 //   field, 6 with the cells); OBS_CELLS, the hepatocytes' share of the tissue (the rest beside
-//   the blood of the fields the cells link and the bile, or the share their model states); per field f the terms OBS_IN_CELLS_START[f] to OBS_IN_CELLS_START[f + 1] of its
-//   amount in the cells, OBS_IN_CELLS_J[i] (a stored state) and OBS_IN_CELLS_W[i] (its
+//   the blood of the fields the cells link and the bile, or the share their model states); per
+//   field f the terms OBS_IN_CELLS_START[f] to OBS_IN_CELLS_START[f + 1] of its amount in the
+//   cells, OBS_IN_CELLS_J[i] (a stored state) and OBS_IN_CELLS_W[i] (its
 //   coefficient), its law's species in the hepatocytes;
 // - OBS_REGIONS, the regions (`all` first); OBS_BOX[6 r], region r's voxel indices from (x, y, z)
 //   to (x, y, z) exclusive; OBS_Q, the quantities summed per region;

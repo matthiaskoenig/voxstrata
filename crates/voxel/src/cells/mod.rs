@@ -13,16 +13,17 @@
 //! the transports ([`DeviceCells`]), in double within 1e-10 of the CPU, for any number of links
 //! of the blood and the bile.
 //!
-//! The model's compartments are the voxel's phases in units of the voxel's volume `h^3`: the
-//! blood `phi t`, the hepatocytes `(1 - phi - beta) t` (or the lesser share a model states of
-//! its voxel) and the bile `beta t` of the tissue fraction `t` ([`PhaseShares`]), a compartment of a fixed size its litres over the voxel's
-//! (`h^3` [`LITRES_PER_UM3`]). Every rate of the model is homogeneous of degree 1 in its
-//! compartments' sizes and amounts ([`CellModel::load`] refuses another), so its concentrations
-//! are those of its compartments in litres, `phi t h^3 LITRES_PER_UM3` L and so on, and its
-//! amounts times `h^3 LITRES_PER_UM3` are mmol ([`physical`]). `cells.atol` is a concentration
-//! ([`CellModel::integration_atol`]), so the error control does not depend on the voxel's size.
-//! The study's parameters are numbers, or on lobules tables over the zonation which each cell
-//! takes at its voxel's zonation ([`CellParameterValue`]), computed once as the cells are made.
+//! The model's compartments are the voxel's phases in units of the voxel's volume `h^3`: the blood
+//! `phi t`, the hepatocytes `(1 - phi - beta) t` (or the lesser share a model states of its voxel)
+//! and the bile `beta t` of the tissue fraction `t` ([`PhaseShares`]), a compartment of a fixed
+//! size its litres over the voxel's (`h^3` [`LITRES_PER_UM3`]). Every rate of the model is
+//! homogeneous of degree 1 in its compartments' sizes and amounts ([`CellModel::load`] refuses
+//! another), so its concentrations are those of its compartments in litres, `phi t h^3
+//! LITRES_PER_UM3` L and so on, and its amounts times `h^3 LITRES_PER_UM3` are mmol ([`physical`]).
+//! `cells.atol` is a concentration ([`CellModel::integration_atol`]), so the error control does not
+//! depend on the voxel's size. The study's parameters are numbers, or on lobules tables over the
+//! zonation which each cell takes at its voxel's zonation ([`CellParameterValue`]), computed once
+//! as the cells are made.
 
 pub mod coupling;
 mod cpu;
@@ -847,11 +848,11 @@ pub fn fixed_size(litres: f64, volume_um3: f64) -> f64 {
 }
 
 /// The size of the compartment of the state `k` of `model` in a voxel of the tissue fraction
-/// `tissue` and the phases `shares`, `volume_um3` um^3 in all, in units of the voxel's volume
-/// (the model's sizes, [`CellModel::point`]): the blood's `phi t`, the hepatocytes' share times
-/// `t` ([`PhaseShares::cells`]), the bile's `beta t`, a fixed compartment its litres over the voxel's litres, or 1
-/// for a state which is no species. The value of a state over it is its concentration; times
-/// the voxel's litres ([`physical`]) it is the compartment's size in litres.
+/// `tissue` and the phases `shares`, `volume_um3` um^3 in all, in units of the voxel's volume (the
+/// model's sizes, [`CellModel::point`]): the blood's `phi t`, the hepatocytes' share times `t`
+/// ([`PhaseShares::cells`]), the bile's `beta t`, a fixed compartment its litres over the voxel's
+/// litres, or 1 for a state which is no species. The value of a state over it is its concentration;
+/// times the voxel's litres ([`physical`]) it is the compartment's size in litres.
 pub fn size(model: &CellModel, shares: PhaseShares, k: usize, tissue: f64, volume_um3: f64) -> f64 {
     match model.compartment[k] {
         CellCompartment::Blood => shares.blood * tissue,

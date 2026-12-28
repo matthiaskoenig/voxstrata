@@ -5,7 +5,7 @@
 //! One sweep over the tree solves all stages exactly, without Newton iterations or a sparse
 //! factorization. The equations are linear with constant coefficients, so for a step `h` the
 //! solution of that system is a fixed operator of every edge, `U = m u0 + N g` with
-//! `m = (I + h d A)^-1 1` and `N = h (I + h d A)^-1 A` ([`Radau::operator`]): the operators are
+//! `m = (I + h d A)^-1 1` and `N = h (I + h d A)^-1 A` (`Radau::operator`): the operators are
 //! computed when the step changes and a sweep applies them, 12 products and no division per edge
 //! and substance. The substances share the operators: no equation couples two of them.
 //!

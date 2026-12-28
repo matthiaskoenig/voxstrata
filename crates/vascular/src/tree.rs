@@ -602,8 +602,8 @@ impl Order {
                 size[parent] += size[k];
             }
         }
-        // a subtree of at most `limit` edges below an edge of the trunk goes to a block; in the walk
-        // it is one range, and so is every run of such subtrees
+        // a subtree of at most `limit` edges below an edge of the trunk goes to a block; in the
+        // walk it is one range, and so is every run of such subtrees
         let limit = (states.len() / BLOCKS).max(MIN_BLOCK);
         let in_trunk = |k: usize| size[k] > limit;
         let mut rows: Vec<usize> = walk.iter().copied().filter(|&k| in_trunk(k)).collect();
