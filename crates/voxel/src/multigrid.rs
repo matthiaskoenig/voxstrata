@@ -221,6 +221,10 @@ pub trait Real:
 
     /// `values` rounded to the precision: themselves in double, no copy.
     fn of_vec(values: Vec<f64>) -> Vec<Self>;
+
+    /// The value where `keep`, else `+0`: its bits or none, without a branch, so that a loop
+    /// over the voxels that takes it of the unknowns is vectorised.
+    fn keep(self, keep: bool) -> Self;
 }
 
 impl Real for f64 {
@@ -237,6 +241,11 @@ impl Real for f64 {
     fn of_vec(values: Vec<f64>) -> Vec<f64> {
         values
     }
+
+    #[inline(always)]
+    fn keep(self, keep: bool) -> f64 {
+        f64::from_bits(self.to_bits() & u64::from(keep).wrapping_neg())
+    }
 }
 
 impl Real for f32 {
@@ -252,6 +261,11 @@ impl Real for f32 {
 
     fn of_vec(values: Vec<f64>) -> Vec<f32> {
         values.par_iter().map(|&x| x as f32).collect()
+    }
+
+    #[inline(always)]
+    fn keep(self, keep: bool) -> f32 {
+        f32::from_bits(self.to_bits() & u32::from(keep).wrapping_neg())
     }
 }
 

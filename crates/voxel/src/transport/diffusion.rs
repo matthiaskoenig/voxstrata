@@ -19,7 +19,7 @@
 //!
 //! The solve runs on the voxels of the grid, a voxel that is no tissue cell no unknown, every
 //! vector a value per voxel: the conjugate gradient from `u'` with its dot products the sums of
-//! [`crate::reduce`] in their brick shape (those of one pass together, [`grid_sums`]),
+//! [`crate::reduce`] in their brick shape (those of one pass together, [`RowSums`]),
 //! preconditioned by one V-cycle of the tissue multigrid of the system ([`Multigrid::of_operator`])
 //! where the step couples the cells, `kappa = dt max_c sum_f D_f / S_c` above [`KAPPA_VCYCLE`],
 //! else by the diagonal (Jacobi): the vessel sets' fields (kappa 0.088 or less at the shipped step)
@@ -63,9 +63,40 @@
 //! Every sum and every cell's operations run in a fixed order and every vector operation per
 //! voxel, so the results are the same bit for bit on any number of threads.
 //!
+//! # The passes
+//!
+//! A solve converges in a few iterations, so its cost is its passes over the vectors, and it is
+//! laid out to take few and to read little in each:
+//!
+//! - **Lanes together.** The lanes of a class's tile, which share the operator, are solved in the
+//!   same passes (`Diffusion::solve`): the vectors hold the grid's rows along x, each row its
+//!   values of each lane in turn (`Layout`), so that a pass reads a row's coefficients once for
+//!   all its lanes. Each lane keeps its own `alpha`, `beta`, norms, iterations and stop, takes of
+//!   a pass what its own solve asks for (an iteration, the check of its true residual, a restart)
+//!   and is written no more once it is done: the operations and the bits of the lane alone.
+//! - **Fused passes.** An iteration is three passes: `q = A p` with `p . q`; `x += alpha p`, `r -=
+//!   alpha q` with `r . r` and, by Jacobi, `r . z` of the new residual; `p = z + beta p`. The
+//!   start is two (the right-hand side and the iterate; the true residual with `r . r`, `b . b`
+//!   and by Jacobi the first direction and `r . z`), the check of the true residual one. Jacobi's
+//!   preconditioned residual `z = r / diag` is no vector: the passes that read it divide, the
+//!   same quotient each time. A row's operations run one after the other over the row, which the
+//!   cache holds, each the operation of the lane alone on each voxel.
+//! - **Rows.** The stencil runs over a row with the rows beside it (`stencil_row`), no index
+//!   taken apart per voxel: the row's two ends, which lack a neighbour along x, outside the loop
+//!   over its inside, and the rows beyond the grid along y and z rows of zeros, whose terms add
+//!   `+0` to a sum that is never `-0` (the bits of the sum without them). A voxel that is no
+//!   unknown takes its value's bits or none ([`Real::keep`]), not a branch, so the loops are
+//!   vectorised.
+//! - **Sums.** A pass adds its dot products row by row to the running sums of
+//!   [`crate::reduce::RowSums`], the brick shape's lanes side by side, and a row of bricks along
+//!   x is one task of the pool (`pass`), which takes its rows in the shape's order.
+//!
+//! The V-cycle preconditions a lane at a time (`Solver::precondition`): the multigrid takes a
+//! value per voxel, so the lane's residual is copied out for it.
+//!
 //! A transport's lanes take it through their batch's diffusion (`batch_diffusion::BatchSteps`):
-//! a class's lanes share one operator (`DiffusionOperator`), each lane solved in turn by the
-//! class's [`Diffusion`] and its solution applied in flux form by
+//! a class's lanes share one operator (`DiffusionOperator`), the lanes of a tile solved together
+//! by the class's [`Diffusion`] and each solution applied in flux form by
 //! `batch_diffusion::apply_flux_form`, which [`Diffusion::step`] takes too.
 
 use std::sync::Arc;
@@ -87,7 +118,7 @@ use crate::multigrid::{Multigrid, OperatorView, Real, diagonal_of, open_faces};
 type R32 = f32;
 use crate::partition::emulate::units;
 use crate::perfusion::BLOCK;
-use crate::reduce::{Accumulator, Neumaier, grid_sums};
+use crate::reduce::{Accumulator, BRICK, Neumaier, RowSums, Running, bricks};
 
 /// The factor `c` of the floor of the tolerance in double, `c eps (1 + 2 kappa)` relative to
 /// `||b||`: the true residual of the solution in double cannot fall far below `eps ||A|| ||x||`,
@@ -199,7 +230,8 @@ struct Fixed {
 }
 
 /// The conjugate gradient of a diffusion in the precision `R`: the operator's coefficients in
-/// it, the preconditioner and the vectors, each a value per voxel.
+/// it, the preconditioner and the vectors of the lanes it solves together, each a value per voxel
+/// and lane in the layout of the lanes ([`Layout`]).
 #[derive(Debug)]
 struct Solver<R: Real> {
     /// The conductance between each voxel and its neighbour along `+d`, 0 where either is no
@@ -211,18 +243,27 @@ struct Solver<R: Real> {
     volume: Vec<R>,
     /// The multigrid where the V-cycle preconditions, `None` for Jacobi.
     multigrid: Option<Box<Multigrid<R>>>,
+    /// The most lanes of a solve.
+    lanes: usize,
     /// The iterate.
     x: Vec<R>,
     /// The right-hand side.
     b: Vec<R>,
     /// The residual.
     r: Vec<R>,
-    /// The preconditioned residual.
-    z: Vec<R>,
     /// The direction.
     p: Vec<R>,
     /// The operator times the direction.
     q: Vec<R>,
+    /// The residual of the lane the V-cycle preconditions, a value per voxel (empty by Jacobi,
+    /// whose preconditioned residual `r / diag` is no vector: each pass that reads it divides).
+    lane_r: Vec<R>,
+    /// The preconditioned residual of that lane, a value per voxel (empty by Jacobi).
+    lane_z: Vec<R>,
+    /// A row of zeros: the neighbouring row of a row at an end of the grid.
+    zeros: Vec<R>,
+    /// The sums of a pass, [`SUMS`] per lane.
+    sums: RowSums,
 }
 
 /// The solver in the diffusion's precision.
@@ -551,7 +592,7 @@ impl Diffusion {
         let n = op.cell.len();
         let (precise, rtol, tissue, held_single) = match precision {
             Precision::Double => (
-                Precise::Double(Solver::new(Arc::clone(&op.face), n)),
+                Precise::Double(Solver::new(Arc::clone(&op.face), op.dims, 1)),
                 DIFFUSION_RTOL_DOUBLE,
                 Vec::new(),
                 Vec::new(),
@@ -579,7 +620,7 @@ impl Diffusion {
                     }
                 }
                 (
-                    Precise::Single(Solver::new(Arc::new(single), n), fixed),
+                    Precise::Single(Solver::new(Arc::new(single), op.dims, 1), fixed),
                     DIFFUSION_RTOL_SINGLE,
                     tissue,
                     held,
@@ -603,23 +644,24 @@ impl Diffusion {
     }
 
     /// The implicit diffusion in double of the operator `op`, of a lane of `field` (or of the
-    /// class of its lanes, which share it), at the step `dt` s: [`Diffusion::new`] of a lane whose
-    /// operator `op` is, the same bits. Built on the threads of the rayon pool it is called in.
+    /// class of its lanes, which share it), at the step `dt` s, solving up to `lanes` lanes
+    /// together ([`Diffusion::solve`]): [`Diffusion::new`] of a lane whose operator `op` is, the
+    /// same bits. Built on the threads of the rayon pool it is called in.
     ///
     /// Errors: [`VoxelError::Contract`] for a step that is not finite and positive.
     pub(crate) fn of_operator(
         op: Arc<DiffusionOperator>,
         field: &str,
         dt: f64,
+        lanes: usize,
     ) -> Result<Diffusion, VoxelError> {
         check_step(field, dt)?;
-        let n = op.cell.len();
         let mut diffusion = Diffusion {
             field: field.to_string(),
             dt: f64::NAN,
             rtol: DIFFUSION_RTOL_DOUBLE,
             kappa: f64::NAN,
-            precise: Precise::Double(Solver::new(Arc::clone(&op.face), n)),
+            precise: Precise::Double(Solver::new(Arc::clone(&op.face), op.dims, lanes)),
             op,
             held_single: Vec::new(),
             forced: None,
@@ -801,7 +843,7 @@ impl Diffusion {
     }
 
     /// Solves the step's system from the values `u` after the sweep, a value per tissue cell
-    /// ([`Diffusion::solve`]).
+    /// ([`Diffusion::solve`] of one lane).
     ///
     /// Errors: those of [`Diffusion::solve`].
     fn solve_cells(
@@ -809,63 +851,77 @@ impl Diffusion {
         u: &[f64],
         inflow_at_end: &[f64],
     ) -> Result<DiffusionStats, VoxelError> {
-        let op = Arc::clone(&self.op);
-        self.solve(&|v| u[op.cell[v] as usize], inflow_at_end)
+        let solved = self.solve(&Sources::one(u, inflow_at_end));
+        solved.map(|stats| stats[0]).map_err(|(_, e)| e)
     }
 
-    /// Solves the step's system in the diffusion's precision from the values after the sweep,
-    /// `value(v)` the value of the voxel `v`'s tissue cell (read at the tissue cells alone), and
-    /// `inflow_at_end` the inflow concentration of each boundary at the step's end: the solution
-    /// in its solver's `x`, a value per voxel ([`Diffusion::solution`] in double), 0 where the
-    /// voxel is no tissue cell. Runs on the threads of the rayon pool it is called in.
+    /// Solves the step's systems of the lanes of `source` together in the diffusion's precision,
+    /// each from its values after the sweep (read at the tissue cells) and its inflow
+    /// concentration of each boundary at the step's end, with the operations, the iterations and
+    /// the bits of the lane solved alone: the solutions in the solver's `x`
+    /// ([`Diffusion::solution_into`] in double), 0 where the voxel is no tissue cell. Returns what
+    /// each lane's solve took. Runs on the threads of the rayon pool it is called in.
     ///
-    /// Errors: [`VoxelError::Diffusion`] where it does not reach its tolerance.
+    /// Errors: the first lane of `source` that does not reach its tolerance, by its position in
+    /// it, with its [`VoxelError::Diffusion`] (naming the diffusion's field).
+    ///
+    /// # Panics
+    ///
+    /// Where `source` holds more lanes than the diffusion was built for.
     pub(crate) fn solve(
         &mut self,
-        value: &(dyn Fn(usize) -> f64 + Sync),
-        inflow_at_end: &[f64],
-    ) -> Result<DiffusionStats, VoxelError> {
+        source: &Sources<'_>,
+    ) -> Result<Vec<DiffusionStats>, (usize, VoxelError)> {
         let preconditioner = self.preconditioner();
         let grid = &*self.op;
-        let (solved, [iterations, restarts], residual) = match &mut self.precise {
+        let solves = match &mut self.precise {
             Precise::Double(solver) => {
                 let floor = DIFFUSION_RESIDUAL_FLOOR * f64::EPSILON * (1.0 + 2.0 * self.kappa);
                 let rtol = self.rtol.max(floor);
-                solver.solve(grid, value, inflow_at_end, rtol, true, self.restart_once)
+                solver.solve(grid, source, rtol, true, self.restart_once)
             }
-            Precise::Single(solver, _) => {
-                solver.solve(grid, value, inflow_at_end, self.rtol, false, false)
-            }
+            Precise::Single(solver, _) => solver.solve(grid, source, self.rtol, false, false),
         };
-        if !solved {
-            return Err(VoxelError::Diffusion {
+        if let Some((lane, failed)) = solves.iter().enumerate().find(|(_, s)| !s.solved) {
+            let error = VoxelError::Diffusion {
                 field: self.field.clone(),
                 time: f64::NAN,
                 kappa: self.kappa,
-                iterations,
-                residual,
-            });
+                iterations: failed.iterations,
+                residual: failed.residual,
+            };
+            return Err((lane, error));
         }
-        Ok(DiffusionStats {
-            iterations,
-            restarts,
-            residual,
-            preconditioner,
-            floored: 0,
-            floored_amount: 0.0,
-        })
+        Ok((solves.iter())
+            .map(|solve| DiffusionStats {
+                iterations: solve.iterations,
+                restarts: solve.restarts,
+                residual: solve.residual,
+                preconditioner,
+                floored: 0,
+                floored_amount: 0.0,
+            })
+            .collect())
     }
 
-    /// The solution of the last solve in double, a value per voxel ([`Diffusion::solve`]).
+    /// Writes the solutions of the last solve in double, of `lanes` lanes, to the lanes from
+    /// `first` on of the rows `rows`, `[voxel][stride]` ([`Diffusion::solve`]). Runs on the
+    /// threads of the rayon pool it is called in.
     ///
     /// # Panics
     ///
     /// Where the diffusion is one of single precision.
-    pub(crate) fn solution(&self) -> &[f64] {
+    pub(crate) fn solution_into(
+        &self,
+        lanes: usize,
+        rows: &mut [f64],
+        stride: usize,
+        first: usize,
+    ) {
         let Precise::Double(solver) = &self.precise else {
             panic!("the solution of a diffusion in double");
         };
-        &solver.x
+        solver.solution_into(self.op.dims, lanes, rows, stride, first);
     }
 
     /// Applies the solution in single precision: each face's flux in units of the fixed point,
@@ -920,209 +976,859 @@ impl Diffusion {
     }
 }
 
+/// The lanes a solve takes together ([`Diffusion::solve`]): `lanes` lanes from `first` on of the
+/// values after the sweep and of the inflow at the step's end.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Sources<'a> {
+    /// The values after the sweep, `[cell][stride]`, the tissue cells first.
+    pub(crate) values: &'a [f64],
+    /// The inflow concentration of each boundary at the step's end, `[boundary][stride]`.
+    pub(crate) inflow: &'a [f64],
+    /// The lanes of a row of the two.
+    pub(crate) stride: usize,
+    /// The first lane of the solve.
+    pub(crate) first: usize,
+    /// The lanes of the solve.
+    pub(crate) lanes: usize,
+}
+
+impl<'a> Sources<'a> {
+    /// One lane: the values `values` of the cells and the inflow `inflow` of the boundaries.
+    fn one(values: &'a [f64], inflow: &'a [f64]) -> Sources<'a> {
+        Sources {
+            values,
+            inflow,
+            stride: 1,
+            first: 0,
+            lanes: 1,
+        }
+    }
+}
+
+/// The layout of the vectors of a solve of `lanes` lanes on a grid of `dims` voxels: by the rows
+/// along x of the grid in the order of the voxels, a row holding its `nx` values of each lane in
+/// turn, so that one pass over the rows serves every lane, each loop over a row runs over
+/// neighbouring values of one lane, and a lane that is solved is skipped a row at a time. One
+/// lane's layout is the order of the voxels.
+#[derive(Debug, Clone, Copy)]
+struct Layout {
+    /// The voxels of the grid along x, y and z.
+    dims: [usize; 3],
+    /// The lanes.
+    lanes: usize,
+}
+
+impl Layout {
+    /// The values of a row: its lanes'.
+    fn row_len(self) -> usize {
+        self.dims[0] * self.lanes
+    }
+
+    /// The values of a vector.
+    fn len(self) -> usize {
+        self.dims.iter().product::<usize>() * self.lanes
+    }
+
+    /// The row `row` (`y + ny z`) of lane `lane` of the vector `v`.
+    fn lane<R>(self, v: &[R], row: usize, lane: usize) -> &[R] {
+        let nx = self.dims[0];
+        &v[(row * self.lanes + lane) * nx..][..nx]
+    }
+}
+
+/// A row along x of the grid.
+#[derive(Debug, Clone, Copy)]
+struct Row {
+    /// Its y.
+    y: usize,
+    /// Its z.
+    z: usize,
+}
+
+/// The parts of the vector `v` of `layout` of each row of bricks along x of the grid (the rows
+/// of bricks by y and then z, [`RowSums::brick_rows`]): per layer of voxels of the row of bricks
+/// its rows of that layer, which lie side by side in the vector.
+fn brick_rows_mut<R>(layout: Layout, v: &mut [R]) -> Vec<Vec<&mut [R]>> {
+    let [_, ny, _] = layout.dims;
+    let [_, by, bz] = bricks(layout.dims);
+    let mut parts: Vec<Vec<&mut [R]>> = (0..by * bz).map(|_| Vec::with_capacity(BRICK)).collect();
+    let row_len = layout.row_len();
+    for (z, layer) in v[..layout.len()].chunks_mut(ny * row_len).enumerate() {
+        for (j, rows) in layer.chunks_mut(BRICK * row_len).enumerate() {
+            parts[j + by * (z / BRICK)].push(rows);
+        }
+    }
+    parts
+}
+
+/// One pass over the rows of the grid on the threads of the rayon pool it is called in:
+/// `each(row, out, running)` with each row along x, its values of each vector of `out` (vectors
+/// of `layout`, the row's lanes in turn) and the running sums its values add to
+/// ([`Running::row`], `[component][x]`), whose sums over the grid `sums` holds after the pass
+/// ([`RowSums::totals`]). A row of bricks along x is one task, which takes its rows by z and then
+/// y, the order the sums of [`crate::reduce`] ask for; the rows of bricks are disjoint in every
+/// vector, so the tasks write them side by side.
+fn pass<R: Real, const W: usize>(
+    layout: Layout,
+    out: [&mut [R]; W],
+    sums: &mut RowSums,
+    each: impl Fn(Row, [&mut [R]; W], &mut [f64]) + Sync,
+) {
+    let [nx, ny, nz] = layout.dims;
+    let [_, by, bz] = bricks(layout.dims);
+    let components = sums.components();
+    let row_len = layout.row_len();
+    let mut parts = out.map(|v| brick_rows_mut(layout, v).into_iter());
+    let units: Vec<[Vec<&mut [R]>; W]> = (0..by * bz)
+        .map(|_| {
+            parts
+                .each_mut()
+                .map(|p| p.next().expect("a part per row of bricks"))
+        })
+        .collect();
+    (units.into_par_iter().zip(sums.brick_rows()))
+        .enumerate()
+        .for_each_init(
+            || Running::new(nx, components),
+            |running, (unit, (mut layers, partials))| {
+                running.clear();
+                let (j, k) = (unit % by, unit / by);
+                for (layer, z) in (BRICK * k..nz.min(BRICK * (k + 1))).enumerate() {
+                    let mut rows = layers.each_mut().map(|v| v[layer].chunks_mut(row_len));
+                    for y in BRICK * j..ny.min(BRICK * (j + 1)) {
+                        let out = rows
+                            .each_mut()
+                            .map(|r| r.next().expect("a row of the layer"));
+                        each(Row { y, z }, out, running.row(y));
+                    }
+                }
+                running.merge_into(partials);
+            },
+        );
+}
+
+/// The coefficients of the operator of a solve, read a row at a time.
+#[derive(Debug, Clone, Copy)]
+struct Coefficients<'a, R: Real> {
+    /// The voxels of the grid along x, y and z.
+    dims: [usize; 3],
+    /// [`Solver::face`].
+    face: &'a [Vec<R>; 3],
+    /// [`Solver::diag`].
+    diag: &'a [R],
+    /// [`DiffusionOperator::unknown`].
+    unknown: &'a [bool],
+    /// [`Solver::zeros`].
+    zeros: &'a [R],
+}
+
+/// The coefficients of the operator on `grid` of the faces' conductances `face` and the diagonal
+/// `diag`, `zeros` a row of zeros.
+fn coefficients<'a, R: Real>(
+    grid: &'a DiffusionOperator,
+    face: &'a [Vec<R>; 3],
+    diag: &'a [R],
+    zeros: &'a [R],
+) -> Coefficients<'a, R> {
+    Coefficients {
+        dims: grid.dims,
+        face,
+        diag,
+        unknown: &grid.unknown,
+        zeros,
+    }
+}
+
+/// The coefficients of a row's stencil ([`Coefficients::stencil`]).
+#[derive(Debug, Clone, Copy)]
+struct StencilRow<'a, R: Real> {
+    /// The conductance of each voxel towards `+x`.
+    x: &'a [R],
+    /// The conductances towards `-y` and `+y`, zeros where the grid ends there.
+    y: [&'a [R]; 2],
+    /// The conductances towards `-z` and `+z`, zeros where the grid ends there.
+    z: [&'a [R]; 2],
+    /// The diagonal.
+    diag: &'a [R],
+    /// Whether each voxel is an unknown.
+    unknown: &'a [bool],
+}
+
+/// A row of a lane of a vector with its four neighbouring rows ([`Coefficients::around`]).
+#[derive(Debug, Clone, Copy)]
+struct Around<'a, R: Real> {
+    /// The row.
+    row: &'a [R],
+    /// The rows at `-y` and `+y`, zeros where the grid ends there.
+    y: [&'a [R]; 2],
+    /// The rows at `-z` and `+z`, zeros where the grid ends there.
+    z: [&'a [R]; 2],
+}
+
+impl<'a, R: Real> Coefficients<'a, R> {
+    /// The index of the row `row`, `y + ny z`.
+    fn index(&self, row: Row) -> usize {
+        row.y + self.dims[1] * row.z
+    }
+
+    /// The row `row` of the coefficient `values`, a value per voxel.
+    fn row<T>(&self, values: &'a [T], row: Row) -> &'a [T] {
+        let nx = self.dims[0];
+        &values[self.index(row) * nx..][..nx]
+    }
+
+    /// Whether the row `row` has a row before it and one after it along y, and along z.
+    fn neighbours(&self, row: Row) -> [[bool; 2]; 2] {
+        let [_, ny, nz] = self.dims;
+        [[row.y > 0, row.y + 1 < ny], [row.z > 0, row.z + 1 < nz]]
+    }
+
+    /// The coefficients of the stencil of the row `row`. Where the grid ends along y or z the
+    /// conductances are a row of zeros, as the neighbouring row of [`Coefficients::around`] is,
+    /// so that the term adds `+0`, which changes no bit of a sum from 0 of such terms (it is
+    /// never `-0`): the bits of the sum without the term.
+    fn stencil(&self, row: Row) -> StencilRow<'a, R> {
+        let Row { y, z } = row;
+        let [has_y, has_z] = self.neighbours(row);
+        let of = |d: usize, has: bool, y: usize, z: usize| match has {
+            true => self.row(&self.face[d], Row { y, z }),
+            false => self.zeros,
+        };
+        StencilRow {
+            x: self.row(&self.face[0], row),
+            y: [
+                of(1, has_y[0], y.saturating_sub(1), z),
+                of(1, has_y[1], y, z),
+            ],
+            z: [
+                of(2, has_z[0], y, z.saturating_sub(1)),
+                of(2, has_z[1], y, z),
+            ],
+            diag: self.row(self.diag, row),
+            unknown: self.row(self.unknown, row),
+        }
+    }
+
+    /// The row `row` of lane `lane` of the vector `v` of `layout` and its neighbouring rows.
+    fn around(&self, layout: Layout, v: &'a [R], row: Row, lane: usize) -> Around<'a, R> {
+        let Row { y, z } = row;
+        let [has_y, has_z] = self.neighbours(row);
+        let of = |has: bool, y: usize, z: usize| match has {
+            true => layout.lane(v, self.index(Row { y, z }), lane),
+            false => self.zeros,
+        };
+        Around {
+            row: of(true, y, z),
+            y: [of(has_y[0], y.saturating_sub(1), z), of(has_y[1], y + 1, z)],
+            z: [of(has_z[0], y, z.saturating_sub(1)), of(has_z[1], y, z + 1)],
+        }
+    }
+}
+
+/// The terms of a row's stencil but those along x: the coefficients and the rows, each cut to
+/// the row's voxels.
+struct Terms<'a, R: Real> {
+    /// The conductances towards `-y`, `+y`, `-z` and `+z`.
+    face: [&'a [R]; 4],
+    /// The rows at `-y`, `+y`, `-z` and `+z`.
+    rows: [&'a [R]; 4],
+    /// The diagonal.
+    diag: &'a [R],
+    /// The row.
+    row: &'a [R],
+    /// Whether each voxel is an unknown.
+    unknown: &'a [bool],
+}
+
+impl<R: Real> Terms<'_, R> {
+    /// The value of the voxel `i` of the row: its diagonal times its value less `off`, the sum of
+    /// its terms along x, with its terms along y and z added in their order; 0 where it is no
+    /// unknown.
+    #[inline(always)]
+    fn at(&self, off: R, i: usize) -> R {
+        let mut off = off;
+        off += self.face[0][i] * self.rows[0][i];
+        off += self.face[1][i] * self.rows[1][i];
+        off += self.face[2][i] * self.rows[2][i];
+        off += self.face[3][i] * self.rows[3][i];
+        (self.diag[i] * self.row[i] - off).keep(self.unknown[i])
+    }
+}
+
+/// `out = A s` of a row: per voxel `diag s` less its neighbours' conductances times their values
+/// summed from 0 in the order `-x, +x, -y, +y, -z, +z`, 0 where the voxel is no unknown. The
+/// row's ends, which have no neighbour along x on one side, are taken outside the loop over its
+/// inside, which then holds no branch ([`Real::keep`]) and is vectorised.
+#[inline(never)]
+fn stencil_row<R: Real>(c: &StencilRow<'_, R>, s: &Around<'_, R>, out: &mut [R]) {
+    let nx = out.len();
+    let (fx, row) = (&c.x[..nx], &s.row[..nx]);
+    let terms = Terms {
+        face: [&c.y[0][..nx], &c.y[1][..nx], &c.z[0][..nx], &c.z[1][..nx]],
+        rows: [&s.y[0][..nx], &s.y[1][..nx], &s.z[0][..nx], &s.z[1][..nx]],
+        diag: &c.diag[..nx],
+        row,
+        unknown: &c.unknown[..nx],
+    };
+    if nx == 1 {
+        out[0] = terms.at(R::ZERO, 0);
+        return;
+    }
+    let mut off = R::ZERO;
+    off += fx[0] * row[1];
+    out[0] = terms.at(off, 0);
+    for i in 1..nx - 1 {
+        let mut off = R::ZERO;
+        off += fx[i - 1] * row[i - 1];
+        off += fx[i] * row[i + 1];
+        out[i] = terms.at(off, i);
+    }
+    let mut off = R::ZERO;
+    off += fx[nx - 2] * row[nx - 2];
+    out[nx - 1] = terms.at(off, nx - 1);
+}
+
+/// Adds the products `a b` of a row to the running sums `running`, each in double (exact of two
+/// floats), a zero where the voxel is no unknown: the bits of nothing added, since a running sum
+/// from 0 is never `-0`.
+fn dot_row<R: Real>(running: &mut [f64], unknown: &[bool], a: &[R], b: &[R]) {
+    for (((sum, &unknown), &a), &b) in running.iter_mut().zip(unknown).zip(a).zip(b) {
+        *sum += (a.wide() * b.wide()).keep(unknown);
+    }
+}
+
+/// The Jacobi preconditioned residual of a voxel, `r / diag`, 0 where it is no unknown.
+#[inline(always)]
+fn jacobi_of<R: Real>(unknown: bool, r: R, diag: R) -> R {
+    (r / diag).keep(unknown)
+}
+
+/// [`dot_row`] of the residual `r` of a row and its Jacobi preconditioned residual
+/// ([`jacobi_of`] over `diag`).
+fn dot_jacobi_row<R: Real>(running: &mut [f64], unknown: &[bool], r: &[R], diag: &[R]) {
+    for (((sum, &unknown), &r), &diag) in running.iter_mut().zip(unknown).zip(r).zip(diag) {
+        let z = jacobi_of(unknown, r, diag);
+        *sum += (r.wide() * z.wide()).keep(unknown);
+    }
+}
+
+/// `y += a x` of a row.
+fn axpy_row<R: Real>(a: R, x: &[R], y: &mut [R]) {
+    for (y, &x) in y.iter_mut().zip(x) {
+        *y += a * x;
+    }
+}
+
+/// The true residual of a row, `r = b - A x`, from `r = A x` ([`stencil_row`]).
+fn residual_row<R: Real>(b: &[R], r: &mut [R]) {
+    for (r, &b) in r.iter_mut().zip(b) {
+        *r = b - *r;
+    }
+}
+
+/// What a lane takes of a pass over the stencil ([`Solver::stencil`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Stencil {
+    /// Nothing: the lane is solved, or failed.
+    Idle,
+    /// `q = A p` and `p . q`.
+    Matvec,
+    /// The true residual `r = b - A x` and `r . r`.
+    Residual,
+}
+
+/// What a lane takes of a pass over the directions ([`Solver::directions`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Direction<R: Real> {
+    /// Nothing.
+    Idle,
+    /// `p = z + beta p`.
+    Step(R),
+    /// `p = z` and `r . z`: the conjugate gradient started anew from the residual.
+    Restart,
+}
+
+/// What a lane of the conjugate gradient does next.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Next {
+    /// An iteration.
+    Iterate,
+    /// The check of its true residual, the recurrence's being within the tolerance.
+    Verify,
+    /// Nothing: it converged, or failed.
+    Done(bool),
+}
+
+/// A lane of the conjugate gradient: its own scalars, iterations and stop.
+#[derive(Debug, Clone, Copy)]
+struct LaneCg {
+    /// What it does next.
+    next: Next,
+    /// `||b||`.
+    b_norm: f64,
+    /// The tolerance of `||r||`.
+    tolerance: f64,
+    /// `||r||`.
+    r_norm: f64,
+    /// `r . z`.
+    rz: f64,
+    /// Its iterations.
+    iterations: u32,
+    /// Its restarts.
+    restarts: u32,
+}
+
+/// What a lane's solve took ([`Solver::solve`]).
+#[derive(Debug, Clone, Copy)]
+struct LaneSolve {
+    /// Whether it converged.
+    solved: bool,
+    /// Its iterations.
+    iterations: u32,
+    /// Its restarts from the true residual.
+    restarts: u32,
+    /// Its residual relative to `||b||` (its absolute value where `b` is 0).
+    residual: f64,
+}
+
+/// The sums a lane takes of a pass at most: `r . r` or `p . q`, then `b . b` and `r . z`.
+const SUMS: usize = 3;
+
 impl<R: Real> Solver<R> {
-    /// The solver of the faces' conductances `face` on `n` voxels, its diagonal, storages and
-    /// preconditioner set by [`Solver::set`].
-    fn new(face: Arc<[Vec<R>; 3]>, n: usize) -> Solver<R> {
+    /// The solver of the faces' conductances `face` on a grid of `dims` voxels for `lanes` lanes
+    /// solved together, its diagonal, storages and preconditioner set by [`Solver::set`].
+    fn new(face: Arc<[Vec<R>; 3]>, dims: [usize; 3], lanes: usize) -> Solver<R> {
+        let n = dims.iter().product::<usize>() * lanes;
         Solver {
             face,
             diag: Vec::new(),
             volume: Vec::new(),
             multigrid: None,
+            lanes,
             x: vec![R::ZERO; n],
             b: vec![R::ZERO; n],
             r: vec![R::ZERO; n],
-            z: vec![R::ZERO; n],
             p: vec![R::ZERO; n],
             q: vec![R::ZERO; n],
+            lane_r: Vec::new(),
+            lane_z: Vec::new(),
+            zeros: vec![R::ZERO; dims[0]],
+            sums: RowSums::new(dims, SUMS * lanes),
         }
     }
 
     /// Drops the diagonal, the storages over the step and the multigrid of the step before.
     fn clear(&mut self) {
         (self.diag, self.volume, self.multigrid) = (Vec::new(), Vec::new(), None);
+        (self.lane_r, self.lane_z) = (Vec::new(), Vec::new());
     }
 
     /// Sets the diagonal `diag`, the storages over the step `volume` and the multigrid of the
     /// V-cycle (`None` for Jacobi) of a step, dropping those of the step before first.
     fn set(&mut self, diag: Vec<R>, volume: Vec<R>, multigrid: Option<Multigrid<R>>) {
+        let n = diag.len();
         (self.diag, self.volume) = (diag, volume);
         self.multigrid = multigrid.map(Box::new);
+        if self.multigrid.is_some() {
+            (self.lane_r, self.lane_z) = (vec![R::ZERO; n], vec![R::ZERO; n]);
+        }
     }
 
-    /// Solves the system of the values after the sweep (`value(v)` of each tissue cell's voxel
-    /// `v`) and the inflow `inflow_at_end` from `x = u'` to the tolerance `rtol`, the solution in
-    /// `x`; `verify` the stop of double precision on the true residual (restarting from it where
-    /// the recurrence's was below the tolerance and it is not, and with `restart_once` at the first
-    /// such stop whatever it is), else the stop of single precision on the recurrence's residual.
-    /// Returns whether it converged, its iterations and restarts and its residual relative to
-    /// `||b||`.
+    /// Solves the systems of the lanes of `source` together, each from `x = u'` of its values
+    /// after the sweep and its inflow to the tolerance `rtol`, the solutions in `x` in the layout
+    /// of the lanes ([`Layout`]); `verify` the stop of double precision on the true residual
+    /// (restarting from it where the recurrence's was below the tolerance and it is not, and with
+    /// `restart_once` at the first such stop whatever it is), else the stop of single precision on
+    /// the recurrence's residual. Each pass over the grid serves every lane that takes it, each
+    /// lane with its own scalars, iterations and stop: the operations and the bits of the lane
+    /// solved alone, and a lane that is done is no longer written. Returns of each lane whether
+    /// it converged, its iterations and restarts and its residual relative to `||b||`.
+    ///
+    /// A round is three passes at most: the stencil (`q = A p` with `p . q`, or the true residual
+    /// of a lane that checks it), the update (`x`, `r` and by Jacobi the sums `r . r` and `r . z`
+    /// of the new residual) and the directions (`p = z + beta p`); the start is two (the right-hand
+    /// side and the iterate; the residual with its norms and by Jacobi the first direction). The
+    /// V-cycle preconditions a lane at a time ([`Solver::precondition`]).
     fn solve(
         &mut self,
         grid: &DiffusionOperator,
-        value: &(dyn Fn(usize) -> f64 + Sync),
-        inflow_at_end: &[f64],
+        source: &Sources<'_>,
         rtol: f64,
         verify: bool,
         restart_once: bool,
-    ) -> (bool, [u32; 2], f64) {
-        self.load(grid, value, inflow_at_end);
-        self.true_residual(grid);
-        let [b2, r2] = dots(grid, [(&self.b, &self.b), (&self.r, &self.r)]);
-        let b_norm = b2.sqrt();
-        let tolerance = rtol * b_norm;
-        let relative = |r: f64| if b_norm > 0.0 { r / b_norm } else { r };
-        let mut r_norm = r2.sqrt();
-        let (mut iterations, mut restarts) = (0, 0);
-        if r_norm <= tolerance {
-            return (true, [iterations, restarts], relative(r_norm));
+    ) -> Vec<LaneSolve> {
+        assert!(
+            source.lanes <= self.lanes,
+            "the lanes the solver was built for"
+        );
+        let layout = Layout {
+            dims: grid.dims,
+            lanes: source.lanes,
+        };
+        let jacobi = self.multigrid.is_none();
+        self.load(grid, layout, source);
+        self.start(grid, layout);
+        let mut totals = self.sums.totals().to_vec();
+        let mut cg: Vec<LaneCg> = (0..layout.lanes)
+            .map(|l| {
+                let [r2, b2, rz] = [0, 1, 2].map(|c| totals[SUMS * l + c]);
+                let (b_norm, r_norm) = (b2.sqrt(), r2.sqrt());
+                let tolerance = rtol * b_norm;
+                LaneCg {
+                    next: match r_norm <= tolerance {
+                        true => Next::Done(true),
+                        false => Next::Iterate,
+                    },
+                    b_norm,
+                    tolerance,
+                    r_norm,
+                    rz,
+                    iterations: 0,
+                    restarts: 0,
+                }
+            })
+            .collect();
+        if !jacobi {
+            for (l, lane) in cg.iter_mut().enumerate() {
+                if lane.next == Next::Iterate {
+                    lane.rz = self.precondition(grid, layout, l, None);
+                }
+            }
         }
-        let mut rz = self.precondition(grid);
-        copy(&self.z, &mut self.p);
+        let mut stencil = vec![Stencil::Idle; layout.lanes];
+        let mut alpha: Vec<Option<f64>> = vec![None; layout.lanes];
+        let mut direction = vec![Direction::Idle; layout.lanes];
         loop {
-            if iterations == DIFFUSION_MAX_ITERATIONS {
-                return (false, [iterations, restarts], relative(r_norm));
-            }
-            iterations += 1;
-            matvec(grid, &self.face, &self.diag, &self.p, &mut self.q);
-            let [pq] = dots(grid, [(&self.p, &self.q)]);
-            if !(pq > 0.0 && rz.is_finite()) {
-                return (false, [iterations, restarts], relative(r_norm));
-            }
-            let alpha = rz / pq;
-            axpy(R::of(alpha), &self.p, &mut self.x);
-            axpy(R::of(-alpha), &self.q, &mut self.r);
-            let rz_next;
-            (r_norm, rz_next) = match self.multigrid {
-                // Jacobi: the residual's norm and its product with the preconditioned residual in
-                // one pass, the preconditioned residual made first.
-                None => {
-                    self.jacobi(grid);
-                    let [r2, rz] = dots(grid, [(&self.r, &self.r), (&self.r, &self.z)]);
-                    (r2.sqrt(), Some(rz))
-                }
-                Some(_) => (dots(grid, [(&self.r, &self.r)])[0].sqrt(), None),
-            };
-            if r_norm <= tolerance {
-                if !verify {
-                    return (true, [iterations, restarts], relative(r_norm));
-                }
-                // The recurrence's residual drifts from the true one: the true one decides, and
-                // where it is not within the tolerance the conjugate gradient restarts from it.
-                self.true_residual(grid);
-                r_norm = dots(grid, [(&self.r, &self.r)])[0].sqrt();
-                if r_norm <= tolerance && !(restart_once && restarts == 0) {
-                    return (true, [iterations, restarts], relative(r_norm));
-                }
-                restarts += 1;
-                rz = self.precondition(grid);
-                copy(&self.z, &mut self.p);
-                continue;
-            }
-            let rz_next = match rz_next {
-                Some(rz) => rz,
-                None => self.precondition(grid),
-            };
-            let beta = R::of(rz_next / rz);
-            rz = rz_next;
-            // p = z + beta p.
-            (self.p.par_chunks_mut(BLOCK))
-                .zip(self.z.par_chunks(BLOCK))
-                .for_each(|(p, z)| {
-                    for (p, &z) in p.iter_mut().zip(z) {
-                        *p = z + beta * *p;
+            for (lane, stencil) in cg.iter_mut().zip(&mut stencil) {
+                if lane.next == Next::Iterate {
+                    if lane.iterations == DIFFUSION_MAX_ITERATIONS {
+                        lane.next = Next::Done(false);
+                    } else {
+                        lane.iterations += 1;
                     }
-                });
+                }
+                *stencil = match lane.next {
+                    Next::Iterate => Stencil::Matvec,
+                    Next::Verify => Stencil::Residual,
+                    Next::Done(_) => Stencil::Idle,
+                };
+            }
+            if stencil.iter().all(|&s| s == Stencil::Idle) {
+                break;
+            }
+            self.stencil(grid, layout, &stencil);
+            totals.copy_from_slice(self.sums.totals());
+            for (l, lane) in cg.iter_mut().enumerate() {
+                (alpha[l], direction[l]) = (None, Direction::Idle);
+                match lane.next {
+                    Next::Iterate => {
+                        let pq = totals[SUMS * l];
+                        if pq > 0.0 && lane.rz.is_finite() {
+                            alpha[l] = Some(lane.rz / pq);
+                        } else {
+                            lane.next = Next::Done(false);
+                        }
+                    }
+                    // The recurrence's residual drifts from the true one: the true one decides,
+                    // and where it is not within the tolerance the conjugate gradient restarts
+                    // from it.
+                    Next::Verify => {
+                        lane.r_norm = totals[SUMS * l].sqrt();
+                        if lane.r_norm <= lane.tolerance && !(restart_once && lane.restarts == 0) {
+                            lane.next = Next::Done(true);
+                        } else {
+                            lane.restarts += 1;
+                            direction[l] = Direction::Restart;
+                            lane.next = Next::Iterate;
+                        }
+                    }
+                    Next::Done(_) => {}
+                }
+            }
+            if alpha.iter().any(Option::is_some) {
+                self.update(grid, layout, &alpha);
+                totals.copy_from_slice(self.sums.totals());
+                for (l, lane) in cg.iter_mut().enumerate() {
+                    if alpha[l].is_none() {
+                        continue;
+                    }
+                    lane.r_norm = totals[SUMS * l].sqrt();
+                    if lane.r_norm <= lane.tolerance {
+                        lane.next = match verify {
+                            true => Next::Verify,
+                            false => Next::Done(true),
+                        };
+                    } else if jacobi {
+                        let rz = totals[SUMS * l + 1];
+                        direction[l] = Direction::Step(R::of(rz / lane.rz));
+                        lane.rz = rz;
+                    } else {
+                        lane.rz = self.precondition(grid, layout, l, Some(lane.rz));
+                    }
+                }
+            }
+            if jacobi {
+                if direction.iter().any(|&d| d != Direction::Idle) {
+                    self.directions(grid, layout, &direction);
+                    totals.copy_from_slice(self.sums.totals());
+                    for (l, lane) in cg.iter_mut().enumerate() {
+                        if direction[l] == Direction::Restart {
+                            lane.rz = totals[SUMS * l];
+                        }
+                    }
+                }
+            } else {
+                for (l, lane) in cg.iter_mut().enumerate() {
+                    if direction[l] == Direction::Restart {
+                        lane.rz = self.precondition(grid, layout, l, None);
+                    }
+                }
+            }
         }
+        cg.iter()
+            .map(|lane| LaneSolve {
+                solved: lane.next == Next::Done(true),
+                iterations: lane.iterations,
+                restarts: lane.restarts,
+                residual: match lane.b_norm > 0.0 {
+                    true => lane.r_norm / lane.b_norm,
+                    false => lane.r_norm,
+                },
+            })
+            .collect()
     }
 
-    /// The right-hand side `b` and the first iterate `x` from the values after the sweep
-    /// (`value(v)` of each tissue cell's voxel `v`), in the precision: `x_v = u'_c` and `b_v =
-    /// (S_c / dt) u'_c` plus `D_f w_f` of each inflow held link of the cell in the order of its
-    /// row, 0 where the voxel is no cell.
-    fn load(
-        &mut self,
-        grid: &DiffusionOperator,
-        value: &(dyn Fn(usize) -> f64 + Sync),
-        inflow_at_end: &[f64],
-    ) {
+    /// The right-hand sides `b` and the first iterates `x` of the lanes of `source` from their
+    /// values after the sweep, in the precision: `x_v = u'_c` and `b_v = (S_c / dt) u'_c` plus
+    /// `D_f w_f` of each inflow held link of the cell in the order of its row, 0 where the voxel
+    /// is no cell.
+    fn load(&mut self, grid: &DiffusionOperator, layout: Layout, source: &Sources<'_>) {
+        let [nx, ny, _] = grid.dims;
         let volume = &self.volume;
-        (self
-            .x
-            .par_chunks_mut(BLOCK)
-            .zip(self.b.par_chunks_mut(BLOCK)))
-        .enumerate()
-        .for_each(|(k, (x, b))| {
-            for (i, (x, b)) in x.iter_mut().zip(b.iter_mut()).enumerate() {
-                let v = k * BLOCK + i;
+        let (x, b) = (&mut self.x[..], &mut self.b[..]);
+        pass(layout, [x, b], &mut self.sums, |row, [x, b], _| {
+            let first = (row.y + ny * row.z) * nx;
+            for i in 0..nx {
+                let v = first + i;
                 let c = grid.cell[v];
                 if c == NONE {
-                    (*x, *b) = (R::ZERO, R::ZERO);
+                    for l in 0..layout.lanes {
+                        (x[l * nx + i], b[l * nx + i]) = (R::ZERO, R::ZERO);
+                    }
                     continue;
                 }
                 let c = c as usize;
-                let uc = R::of(value(v));
-                *x = uc;
-                let mut rhs = volume[v] * uc;
-                let links = grid.link_offsets[c] as usize..grid.link_offsets[c + 1] as usize;
-                for link in &grid.links[links] {
-                    rhs += R::of(link.d) * R::of(inflow_at_end[link.boundary as usize]);
+                for l in 0..layout.lanes {
+                    let k = source.first + l;
+                    let uc = R::of(source.values[c * source.stride + k]);
+                    let mut rhs = volume[v] * uc;
+                    for link in grid.links_of(c) {
+                        let w = source.inflow[link.boundary as usize * source.stride + k];
+                        rhs += R::of(link.d) * R::of(w);
+                    }
+                    (x[l * nx + i], b[l * nx + i]) = (uc, rhs);
                 }
-                *b = rhs;
             }
         });
     }
 
-    /// The true residual `r = b - A x`.
-    fn true_residual(&mut self, grid: &DiffusionOperator) {
-        matvec(grid, &self.face, &self.diag, &self.x, &mut self.q);
-        (self.r.par_chunks_mut(BLOCK))
-            .zip(self.b.par_chunks(BLOCK).zip(self.q.par_chunks(BLOCK)))
-            .for_each(|(r, (b, q))| {
-                for ((r, &b), &q) in r.iter_mut().zip(b).zip(q) {
-                    *r = b - q;
+    /// The start of every lane in one pass: its true residual `r = b - A x` with the sums
+    /// `r . r` and `b . b`, and by Jacobi its first direction `p = z = r / diag` with `r . z`.
+    fn start(&mut self, grid: &DiffusionOperator, layout: Layout) {
+        let nx = grid.dims[0];
+        let jacobi = self.multigrid.is_none();
+        let (r, p) = (&mut self.r[..], &mut self.p[..]);
+        let (x, b) = (&self.x[..], &self.b[..]);
+        let of = coefficients(grid, &self.face, &self.diag, &self.zeros);
+        pass(layout, [r, p], &mut self.sums, |row, [r, p], running| {
+            let c = of.stencil(row);
+            let at = of.index(row);
+            for l in 0..layout.lanes {
+                let (r, p) = (&mut r[l * nx..][..nx], &mut p[l * nx..][..nx]);
+                let b = layout.lane(b, at, l);
+                stencil_row(&c, &of.around(layout, x, row, l), r);
+                residual_row(b, r);
+                let mut sums = running[SUMS * l * nx..][..SUMS * nx].chunks_mut(nx);
+                let mut sum = || sums.next().expect("a lane's sums");
+                dot_row(sum(), c.unknown, r, r);
+                dot_row(sum(), c.unknown, b, b);
+                if jacobi {
+                    for (((p, &unknown), &r), &diag) in
+                        p.iter_mut().zip(c.unknown).zip(&*r).zip(c.diag)
+                    {
+                        *p = jacobi_of(unknown, r, diag);
+                    }
+                    dot_jacobi_row(sum(), c.unknown, r, c.diag);
                 }
-            });
-    }
-
-    /// The preconditioned residual `z = M r`: the residual over the diagonal, or one V-cycle on
-    /// it from zero. Returns `r . z`.
-    fn precondition(&mut self, grid: &DiffusionOperator) -> f64 {
-        match &mut self.multigrid {
-            None => self.jacobi(grid),
-            Some(multigrid) => {
-                self.z.par_iter_mut().for_each(|z| *z = R::ZERO);
-                multigrid.vcycle(&self.r, &mut self.z);
             }
-        }
-        dots(grid, [(&self.r, &self.z)])[0]
+        });
     }
 
-    /// The residual over the diagonal, `z = r / diag`, 0 where the voxel is no unknown.
-    fn jacobi(&mut self, grid: &DiffusionOperator) {
-        let unknown = &grid.unknown;
-        (self.z.par_chunks_mut(BLOCK).enumerate())
-            .zip(self.r.par_chunks(BLOCK).zip(self.diag.par_chunks(BLOCK)))
-            .for_each(|((k, z), (r, diag))| {
-                for (i, ((z, &r), &diag)) in z.iter_mut().zip(r).zip(diag).enumerate() {
-                    *z = if unknown[k * BLOCK + i] {
-                        r / diag
-                    } else {
-                        R::ZERO
-                    };
+    /// The pass over the stencil of the lanes `ops`: `q = A p` with `p . q` of a lane that
+    /// iterates, the true residual `r = b - A x` with `r . r` of a lane that checks it.
+    fn stencil(&mut self, grid: &DiffusionOperator, layout: Layout, ops: &[Stencil]) {
+        let nx = grid.dims[0];
+        let (q, r) = (&mut self.q[..], &mut self.r[..]);
+        let (x, b, p) = (&self.x[..], &self.b[..], &self.p[..]);
+        let of = coefficients(grid, &self.face, &self.diag, &self.zeros);
+        pass(layout, [q, r], &mut self.sums, |row, [q, r], running| {
+            let c = of.stencil(row);
+            let at = of.index(row);
+            for (l, &op) in ops.iter().enumerate() {
+                let sum = &mut running[SUMS * l * nx..][..nx];
+                match op {
+                    Stencil::Idle => {}
+                    Stencil::Matvec => {
+                        let q = &mut q[l * nx..][..nx];
+                        let p = of.around(layout, p, row, l);
+                        stencil_row(&c, &p, q);
+                        dot_row(sum, c.unknown, p.row, q);
+                    }
+                    Stencil::Residual => {
+                        let r = &mut r[l * nx..][..nx];
+                        stencil_row(&c, &of.around(layout, x, row, l), r);
+                        residual_row(layout.lane(b, at, l), r);
+                        dot_row(sum, c.unknown, r, r);
+                    }
+                }
+            }
+        });
+    }
+
+    /// The pass of the update of the lanes with a step `alpha`: `x += alpha p`, `r -= alpha q`
+    /// and the sum `r . r` of the new residual, by Jacobi also its `r . z` with `z = r / diag`.
+    fn update(&mut self, grid: &DiffusionOperator, layout: Layout, alpha: &[Option<f64>]) {
+        let nx = grid.dims[0];
+        let jacobi = self.multigrid.is_none();
+        let (x, r) = (&mut self.x[..], &mut self.r[..]);
+        let (p, q) = (&self.p[..], &self.q[..]);
+        let (diag, unknown) = (&self.diag[..], &grid.unknown[..]);
+        let ny = grid.dims[1];
+        pass(layout, [x, r], &mut self.sums, |row, [x, r], running| {
+            let at = row.y + ny * row.z;
+            let (diag, unknown) = (&diag[at * nx..][..nx], &unknown[at * nx..][..nx]);
+            for (l, alpha) in alpha.iter().enumerate() {
+                let Some(alpha) = *alpha else {
+                    continue;
+                };
+                let (x, r) = (&mut x[l * nx..][..nx], &mut r[l * nx..][..nx]);
+                axpy_row(R::of(alpha), layout.lane(p, at, l), x);
+                axpy_row(R::of(-alpha), layout.lane(q, at, l), r);
+                let (rr, rz) = running[SUMS * l * nx..][..2 * nx].split_at_mut(nx);
+                dot_row(rr, unknown, r, r);
+                if jacobi {
+                    dot_jacobi_row(rz, unknown, r, diag);
+                }
+            }
+        });
+    }
+
+    /// The pass of the directions of the lanes `ops` by Jacobi, `z = r / diag`: `p = z + beta p`
+    /// of a lane that goes on, `p = z` with `r . z` of one that restarts.
+    fn directions(&mut self, grid: &DiffusionOperator, layout: Layout, ops: &[Direction<R>]) {
+        let [nx, ny, _] = grid.dims;
+        let r = &self.r[..];
+        let (diag, unknown) = (&self.diag[..], &grid.unknown[..]);
+        pass(
+            layout,
+            [&mut self.p[..]],
+            &mut self.sums,
+            |row, [p], running| {
+                let at = row.y + ny * row.z;
+                let (diag, unknown) = (&diag[at * nx..][..nx], &unknown[at * nx..][..nx]);
+                for (l, &op) in ops.iter().enumerate() {
+                    let p = &mut p[l * nx..][..nx];
+                    let r = layout.lane(r, at, l);
+                    let rows = p.iter_mut().zip(unknown).zip(r).zip(diag);
+                    match op {
+                        Direction::Idle => {}
+                        Direction::Step(beta) => {
+                            for (((p, &unknown), &r), &diag) in rows {
+                                *p = jacobi_of(unknown, r, diag) + beta * *p;
+                            }
+                        }
+                        Direction::Restart => {
+                            for (((p, &unknown), &r), &diag) in rows {
+                                *p = jacobi_of(unknown, r, diag);
+                            }
+                            dot_jacobi_row(&mut running[SUMS * l * nx..][..nx], unknown, r, diag);
+                        }
+                    }
+                }
+            },
+        );
+    }
+
+    /// Preconditions lane `lane` by one V-cycle on its residual from zero, `z = M r`, and sets
+    /// its direction: `p = z + beta p` with `beta = r . z` over `before`, the `r . z` before it,
+    /// or `p = z` where `before` is `None` (the start, a restart). The multigrid takes a value per
+    /// voxel, so the lane's residual is copied out for it. Returns `r . z`.
+    fn precondition(
+        &mut self,
+        grid: &DiffusionOperator,
+        layout: Layout,
+        lane: usize,
+        before: Option<f64>,
+    ) -> f64 {
+        let nx = grid.dims[0];
+        let multigrid = self.multigrid.as_mut().expect("the V-cycle's multigrid");
+        let r = &self.r[..];
+        (self.lane_r.par_chunks_mut(nx))
+            .zip(self.lane_z.par_chunks_mut(nx))
+            .enumerate()
+            .for_each(|(at, (lane_r, lane_z))| {
+                lane_r.copy_from_slice(layout.lane(r, at, lane));
+                lane_z.fill(R::ZERO);
+            });
+        multigrid.vcycle(&self.lane_r, &mut self.lane_z);
+        let z = &self.lane_z[..];
+        let (unknown, ny) = (&grid.unknown[..], grid.dims[1]);
+        pass::<R, 0>(layout, [], &mut self.sums, |row, [], running| {
+            let at = row.y + ny * row.z;
+            let unknown = &unknown[at * nx..][..nx];
+            let sum = &mut running[SUMS * lane * nx..][..nx];
+            dot_row(sum, unknown, layout.lane(r, at, lane), &z[at * nx..][..nx]);
+        });
+        let rz = self.sums.totals()[SUMS * lane];
+        let beta = before.map(|before| R::of(rz / before));
+        (self.p[..layout.len()].par_chunks_mut(layout.row_len()))
+            .zip(z.par_chunks(nx))
+            .for_each(|(p, z)| {
+                let p = &mut p[lane * nx..][..nx];
+                match beta {
+                    None => p.copy_from_slice(z),
+                    Some(beta) => {
+                        for (p, &z) in p.iter_mut().zip(z) {
+                            *p = z + beta * *p;
+                        }
+                    }
                 }
             });
+        rz
     }
-}
 
-/// The dot products of the pairs `pairs` over the unknowns of `grid` in one pass: each product
-/// in double (exact of two floats), each summed in the shape of [`crate::reduce`], the bits of
-/// its own [`crate::reduce::grid_sum`] of [`crate::reduce::Plain`].
-fn dots<R: Real, const N: usize>(grid: &DiffusionOperator, pairs: [(&[R], &[R]); N]) -> [f64; N] {
-    grid_sums::<N>(grid.dims, |v| {
-        let v = v as usize;
-        grid.unknown[v].then(|| pairs.map(|(a, b)| a[v].wide() * b[v].wide()))
-    })
+    /// Writes the solutions of the last solve of `lanes` lanes on the grid of `dims` voxels to
+    /// the lanes from `first` on of the rows `rows`, `[voxel][stride]`.
+    fn solution_into(
+        &self,
+        dims: [usize; 3],
+        lanes: usize,
+        rows: &mut [f64],
+        stride: usize,
+        first: usize,
+    ) {
+        let nx = dims[0];
+        let layout = Layout { dims, lanes };
+        let x = &self.x[..];
+        (rows.par_chunks_mut(nx * stride).enumerate()).for_each(|(at, rows)| {
+            for l in 0..lanes {
+                let x = layout.lane(x, at, l);
+                for (row, &x) in rows.chunks_mut(stride).zip(x) {
+                    row[first + l] = x.wide();
+                }
+            }
+        });
+    }
 }
 
 /// The sum of the conductances of the voxel `v`'s faces and held links of `op`.
@@ -1140,50 +1846,6 @@ fn diffusive_sum(op: &OperatorView, v: usize) -> f64 {
         }
     }
     sum + op.held[v]
-}
-
-/// `y = A x` of the faces' conductances `face` and the diagonal `diag` on `grid`: per voxel
-/// `diag_v x_v` less its neighbours' conductances times their values in the order `-x, +x, -y,
-/// +y, -z, +z`, in the precision `R`, 0 where the voxel is no unknown.
-fn matvec<R: Real>(grid: &DiffusionOperator, face: &[Vec<R>; 3], diag: &[R], x: &[R], y: &mut [R]) {
-    let [nx, ny, _] = grid.dims;
-    let stride = [1, nx, nx * ny];
-    (y.par_chunks_mut(BLOCK).enumerate()).for_each(|(k, y)| {
-        for (i, y) in y.iter_mut().enumerate() {
-            let v = k * BLOCK + i;
-            if !grid.unknown[v] {
-                *y = R::ZERO;
-                continue;
-            }
-            let ijk = [v % nx, v / nx % ny, v / (nx * ny)];
-            let mut off = R::ZERO;
-            for d in 0..3 {
-                if ijk[d] > 0 {
-                    off += face[d][v - stride[d]] * x[v - stride[d]];
-                }
-                if ijk[d] + 1 < grid.dims[d] {
-                    off += face[d][v] * x[v + stride[d]];
-                }
-            }
-            *y = diag[v] * x[v] - off;
-        }
-    });
-}
-
-/// `y += a x`.
-fn axpy<R: Real>(a: R, x: &[R], y: &mut [R]) {
-    (y.par_chunks_mut(BLOCK).zip(x.par_chunks(BLOCK))).for_each(|(y, x)| {
-        for (y, &x) in y.iter_mut().zip(x) {
-            *y += a * x;
-        }
-    });
-}
-
-/// `to = from`.
-fn copy<R: Real>(from: &[R], to: &mut [R]) {
-    (to.par_chunks_mut(BLOCK).zip(from.par_chunks(BLOCK))).for_each(|(to, from)| {
-        to.copy_from_slice(from);
-    });
 }
 
 /// What a step's solve took and the amount that entered through each held link

@@ -306,17 +306,18 @@ batch's lanes being ordered by class, each class is a range of consecutive lanes
 in **tiles** of at most KD of its lanes (`batch::tiles`; 16, or the batch limits' `diffusion_tile`
 of the tests). A method of the diffusion (`BatchDiffusion`) takes three calls: `prepare`, once per
 class and step length (the storages over the step, the diagonal, whatever it precomputes), `solve`,
-which takes a tile's lanes of the iterate (the rows `[voxel][K]`, a copy of the sweep's values at
-the tissue cells' voxels) from the sweep's values to the solution at the step's end in place, with
-the inflow of each boundary and lane at the step's end (`[boundary][K]`), and
+which takes a tile's lanes from the sweep's values (the cells' rows `[cell][K]`) to the solution at
+the step's end, written to the tile's lanes of the iterate (the rows `[voxel][K]`), with the inflow
+of each boundary and lane at the step's end (`[boundary][K]`), and
 `scratch_bytes_per_voxel_and_lane`, its scratch for the memory rule. No method writes an amount: the
 step applies each lane's solution in flux form as above (`apply_flux_form`), the same for every
 method, which keeps the balance whatever solved the system. The interface asks for no global
-reduction; the engine's method is still the conjugate gradient, each lane of a tile solved in turn
-by its class's single-field solve on its column of the iterate, so each lane keeps the bits and the
-iterations of its field alone, with tiles of any width
-(`the_batched_cg_equals_each_lane_alone_with_its_iterations`). A lane's tally names its class and
-the method. The tests put a method of fixed Jacobi sweeps, without a reduction, in its place
+reduction; the engine's method is still the conjugate gradient, the lanes of a tile solved together
+by their class's solve (the passes of the solve, below), so each lane keeps
+the bits and the iterations of its field alone, with tiles of any width
+(`the_batched_cg_equals_each_lane_alone_with_its_iterations`,
+`lanes_that_stop_at_different_iterations_keep_the_bits_of_each_alone`). A lane's tally names its
+class and the method. The tests put a method of fixed Jacobi sweeps, without a reduction, in its place
 (`testing::with_diffusion_method`), whose balance closes to rounding through the same application.
 
 In a full voxel \(\sum_f D_f / S_c = 6\, d / h^2\), and in the partial voxels at a vessel's wall
@@ -327,6 +328,43 @@ the SPT's 700 um^2/s at its 10 s step runs at about 1700 (by the V-cycle, 4 to 1
 explicit diffusion this replaces bounded the step at \(0.45\, \min_c S_c / \sum_f D_f\), 1.25 s at
 100 um and 2.7 ms at 5 um in the worst cell, which made the lobule scale unreachable; that bound
 and its check are gone, and a run takes any `time.dt`.
+
+**The passes of the solve.** At the vessel sets' diffusion numbers a solve converges in a few
+iterations, so its cost on the CPU is its passes over the vectors, each of which the memory bounds,
+and the solve is laid out to take few and to read little in each (`transport/diffusion.rs`):
+
+- *Lanes together.* The vectors of a tile hold the grid's rows along x, each row its values of
+  each lane in turn, so one pass serves every lane and reads a row's coefficients once for all of
+  them. Each lane keeps its own \(\alpha\), \(\beta\), norms, iterations and stop, takes of a pass
+  what its own solve asks for (an iteration, the check of its true residual, a restart) and is
+  written no more once it is done.
+- *Fused passes.* An iteration is three passes: \(q = A p\) with \(p \cdot q\); \(x \mathrel{+}=
+  \alpha p\), \(r \mathrel{-}= \alpha q\) with \(r \cdot r\) and, under Jacobi, \(r \cdot z\) of
+  the new residual; \(p = z + \beta p\). The start is two (the right-hand side and the iterate; the
+  true residual with its norms and, under Jacobi, the first direction), the check of the true
+  residual one. Jacobi's \(z = r / \mathrm{diag}\) is no vector: the passes that read it divide.
+- *Rows.* The stencil runs over a row with the rows beside it, without taking a voxel's index
+  apart: the row's two ends outside the loop over its inside, the rows beyond the grid rows of
+  zeros (their terms add \(+0\) to a sum that is never \(-0\)), and a voxel that is no unknown
+  keeps its value's bits or none without a branch, so the loops are vectorised.
+- *Sums.* A dot product is added row by row to the running sums of its row of bricks
+  (`reduce::RowSums`): a lane of a brick's sum is one x in the rows of one parity of y, so the
+  lanes of the bricks of a row lie side by side as one running sum per x and parity. A row of
+  bricks along x is one task of the thread pool, which takes its rows by z and then y, the
+  order of the brick's sum.
+
+None of it changes an operation or the order of a sum: each lane has the bits and the iterations
+of its field solved alone, a row at a time or a voxel at a time
+(`lanes_that_stop_at_different_iterations_keep_the_bits_of_each_alone`,
+`row_sums_are_the_brick_sums_of_their_components_bit_for_bit`). The V-cycle preconditions a lane
+at a time, its residual copied out to a value per voxel for the multigrid. Before, each lane was
+solved in turn in seven passes an iteration with the stencil and the sums a voxel at a time: a step
+of two still fields of one class on a block of 144^3 voxels (5 iterations, Jacobi) took 828 ms on
+4 threads and 583 ms on 16, and takes 430 ms and 246 ms
+(`measure_the_diffusion_of_two_lanes_of_a_class`, 2026-12-29, the least of 12 steps on a 12700
+that other runs shared). In a run of set 10 at 400 um with two fields each in blood and bile
+(3.1e6 voxels, 20 s, 3 iterations a step, 16 threads of the same machine) the solves took 47 to 48 s
+before and 15 to 18 s after, with the same results to the bit.
 
 **The splitting error.** Splitting the diffusion from the advection is first order in the step,
 as the upwind backward Euler itself, and its error is part of the time error measured below
@@ -754,7 +792,7 @@ and its kernels are the perfusion's multigrid's (`kernels/multigrid.cu`), generi
 they read.
 
 **The sums.** Every dot product is a plain sum in double of the products of two `REAL` values (exact
-for `float`), in the brick shape of `reduce::grid_sums`: a warp per brick of 16^3 voxels, lane \(j\)
+for `float`), in the brick shape of `reduce::RowSums`: a warp per brick of 16^3 voxels, lane \(j\)
 over the voxels \(j, j + 32, \ldots\) in ascending order, the lanes merged in order, the bricks
 combined in the fixed tree. The kernels fuse each vector update with the sums that follow it (the
 residual's norm and, under Jacobi, \(r \cdot z\) of the new residual in the pass that updates it).

@@ -5,9 +5,10 @@
 //! the sweep's values to the solution at the step's end, and the solution applied in flux form
 //! outside the method ([`apply_flux_form`]), the same for every method.
 //!
-//! The method of the engine is today's conjugate gradient ([`DiffusionMethod::Cg`]), each lane of
-//! a tile solved in turn by its class's single-field solve ([`super::Diffusion`]), so each lane
-//! keeps the bits and the iterations of its field alone. A test's method takes its place through
+//! The method of the engine is today's conjugate gradient ([`DiffusionMethod::Cg`]), the lanes of
+//! a tile solved together by their class's solve ([`super::Diffusion`]) in the same passes over
+//! the grid, each lane with its own scalars and stop, so each lane keeps the bits and the
+//! iterations of its field alone. A test's method takes its place through
 //! [`crate::testing::with_diffusion_method`] ([`TestDiffusion`]).
 
 use std::ops::Range;
@@ -18,7 +19,9 @@ use rayon::prelude::*;
 use super::batch::{
     DiffusionClass, DiffusionSet, Lane, Lanes, Tile, batch_limits, diffusion_set, tiles,
 };
-use super::diffusion::{Diffusion, DiffusionOperator, DiffusionTally, HeldLink, KAPPA_VCYCLE};
+use super::diffusion::{
+    Diffusion, DiffusionOperator, DiffusionTally, HeldLink, KAPPA_VCYCLE, Sources,
+};
 use super::plan::NONE;
 use super::{PhasePlan, Preconditioner, sweep};
 use crate::VoxelError;
@@ -34,8 +37,8 @@ pub(crate) const DIFFUSION_TILE: usize = 16;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiffusionMethod {
     /// The preconditioned conjugate gradient ([`super::Diffusion`]), by Jacobi or by a V-cycle of
-    /// the tissue multigrid by the class's diffusion number ([`KAPPA_VCYCLE`]), each lane of a
-    /// tile solved in turn.
+    /// the tissue multigrid by the class's diffusion number ([`KAPPA_VCYCLE`]), the lanes of a
+    /// tile solved together.
     Cg,
     /// Direct backward Euler line solves, combining axial advection and diffusion.
     DirectionalImplicit,
@@ -67,9 +70,9 @@ pub enum TestDiffusion {
 /// A method of the implicit diffusion of a batch's lanes on the CPU: it solves each step's
 /// system of a tile's lanes ([`Tile`]) from the sweep's values to the solution at the step's end.
 /// The iterate is the batch's rows `[voxel][stride]` (lane `k` of the voxel `v` at `v * stride +
-/// k`), read and written at the tissue cells' voxels alone; nothing of it is a global reduction
-/// the interface asks for, and no method writes an amount: the step applies the solution in flux
-/// form ([`apply_flux_form`]).
+/// k`), which the step reads at the tissue cells' voxels alone; nothing of it is a global
+/// reduction the interface asks for, and no method writes an amount: the step applies the solution
+/// in flux form ([`apply_flux_form`]).
 pub(crate) trait BatchDiffusion: Send + Sync {
     /// Takes the method's data of the class `class` to the step `dt` s (its storages over the
     /// step, its diagonal, whatever it precomputes): once per class and step length, before any
@@ -78,8 +81,9 @@ pub(crate) trait BatchDiffusion: Send + Sync {
     /// Errors: [`VoxelError::Contract`] for a step that is not finite and positive.
     fn prepare(&mut self, class: &DiffusionClass, dt: f64) -> Result<(), VoxelError>;
 
-    /// Solves the step of the lanes `tile` of `iterate`, the rows `[voxel][stride]`, in place:
-    /// from the sweep's values to the solution at the step's end; `inflow` the inflow
+    /// Solves the step of the lanes `tile`: from the sweep's values `values`, the rows
+    /// `[cell][stride]` with the tissue cells first, to the solution at the step's end, written to
+    /// the tile's lanes of `iterate`, the rows `[voxel][stride]`; `inflow` the inflow
     /// concentration of each boundary and lane at the step's end, `[boundary][stride]`.
     ///
     /// Errors: those of the method, naming the lane's field ([`VoxelError::Diffusion`] where the
@@ -87,6 +91,7 @@ pub(crate) trait BatchDiffusion: Send + Sync {
     fn solve(
         &mut self,
         tile: &Tile,
+        values: &[f64],
         iterate: &mut [f64],
         stride: usize,
         inflow: &[f64],
@@ -211,10 +216,10 @@ fn class_index(classes: &[Range<usize>], class: &DiffusionClass) -> usize {
     (classes.iter().position(|lanes| *lanes == class.lanes)).expect("a class of the method's batch")
 }
 
-/// Today's conjugate gradient behind the interface ([`DiffusionMethod::Cg`]): each class's
-/// single-field solve ([`Diffusion`] on the class's operator), each lane of a tile solved in turn
-/// on its column of the iterate, so that each lane takes the operations, the bits and the
-/// iterations of its field alone.
+/// Today's conjugate gradient behind the interface ([`DiffusionMethod::Cg`]): each class's solve
+/// ([`Diffusion`] on the class's operator), the lanes of a tile solved together in the same passes
+/// over the grid, each with its own scalars and stop, so that each lane takes the operations, the
+/// bits and the iterations of its field alone.
 pub(crate) struct Cg {
     /// Each class's operator.
     operators: Vec<Arc<DiffusionOperator>>,
@@ -222,33 +227,33 @@ pub(crate) struct Cg {
     classes: Vec<Range<usize>>,
     /// The field of each lane of the batch, which a solve's error names.
     fields: Vec<String>,
+    /// The lanes of a tile.
+    kd: usize,
     /// Each class's solve, built at its first step ([`BatchDiffusion::prepare`]).
     solves: Vec<Option<Diffusion>>,
     /// Whether each solve restarts once a step at its first convergence, for the tests of the
     /// restart ([`crate::testing::restart_the_diffusion_once_a_step`]).
     restart_once: bool,
-    /// The inflow of each boundary of the lane being solved (its column of the step's
-    /// `[boundary][K]`), kept from solve to solve so that no step allocates it.
-    lane_inflow: Vec<f64>,
 }
 
 impl Cg {
     /// The conjugate gradient of the classes of `set`, their operators `operators`, the batch's
-    /// lanes of the fields `fields`; with `restart_once` each step's solve restarts once at its
-    /// first convergence.
+    /// lanes of the fields `fields`, in tiles of `kd` lanes; with `restart_once` each step's solve
+    /// restarts once at its first convergence.
     pub(crate) fn new(
         set: &DiffusionSet,
         operators: &[Arc<DiffusionOperator>],
         fields: Vec<String>,
+        kd: usize,
         restart_once: bool,
     ) -> Cg {
         Cg {
             operators: operators.to_vec(),
             classes: set.classes.iter().map(|c| c.lanes.clone()).collect(),
             fields,
+            kd,
             solves: operators.iter().map(|_| None).collect(),
             restart_once,
-            lane_inflow: Vec::new(),
         }
     }
 }
@@ -260,7 +265,10 @@ impl BatchDiffusion for Cg {
             Some(solve) => solve.set_step(dt),
             None => {
                 let op = Arc::clone(&self.operators[i]);
-                let mut solve = Diffusion::of_operator(op, &self.fields[class.lanes.start], dt)?;
+                let field = &self.fields[class.lanes.start];
+                // The largest tile of the class.
+                let lanes = class.lanes.len().min(self.kd);
+                let mut solve = Diffusion::of_operator(op, field, dt, lanes)?;
                 solve.restart_once = self.restart_once;
                 self.solves[i] = Some(solve);
             }
@@ -271,44 +279,46 @@ impl BatchDiffusion for Cg {
     fn solve(
         &mut self,
         tile: &Tile,
+        values: &[f64],
         iterate: &mut [f64],
         stride: usize,
         inflow: &[f64],
     ) -> Result<TileStats, VoxelError> {
         let cg = (self.solves[tile.class].as_mut()).expect("a class prepared before its solve");
-        let mut stats = TileStats::default();
-        for k in tile.lanes.clone() {
-            sweep::column_into(inflow, stride, k, &mut self.lane_inflow);
-            let column = Column::lane(iterate, stride, k);
-            let solved = (cg.solve(&|v| column.at(v), &self.lane_inflow)).map_err(|e| match e {
-                VoxelError::Diffusion {
-                    time,
-                    kappa,
-                    iterations,
-                    residual,
-                    ..
-                } => VoxelError::Diffusion {
-                    field: self.fields[k].clone(),
-                    time,
-                    kappa,
-                    iterations,
-                    residual,
-                },
-                other => other,
-            })?;
-            (iterate.par_chunks_mut(stride))
-                .zip(cg.solution().par_iter())
-                .for_each(|(row, &x)| row[k] = x);
-            stats.iterations.push(solved.iterations);
-            stats.restarts.push(solved.restarts);
-        }
-        Ok(stats)
+        let source = Sources {
+            values,
+            inflow,
+            stride,
+            first: tile.lanes.start,
+            lanes: tile.lanes.len(),
+        };
+        let solved = cg.solve(&source).map_err(|(lane, e)| match e {
+            VoxelError::Diffusion {
+                time,
+                kappa,
+                iterations,
+                residual,
+                ..
+            } => VoxelError::Diffusion {
+                field: self.fields[tile.lanes.start + lane].clone(),
+                time,
+                kappa,
+                iterations,
+                residual,
+            },
+            other => other,
+        })?;
+        cg.solution_into(tile.lanes.len(), iterate, stride, tile.lanes.start);
+        Ok(TileStats {
+            iterations: solved.iter().map(|s| s.iterations).collect(),
+            restarts: solved.iter().map(|s| s.restarts).collect(),
+        })
     }
 
     fn scratch_bytes_per_voxel_and_lane(&self) -> f64 {
-        // The six vectors of the conjugate gradient in double, x, b, r, z, p and q, shared by the
-        // lanes of a class, which take their turns.
-        48.0
+        // The five vectors of the conjugate gradient in double, x, b, r, p and q, of each lane
+        // of a tile, which are solved together.
+        40.0
     }
 }
 
@@ -345,6 +355,7 @@ impl BatchDiffusion for FixedJacobi {
     fn solve(
         &mut self,
         tile: &Tile,
+        values: &[f64],
         iterate: &mut [f64],
         stride: usize,
         inflow: &[f64],
@@ -354,8 +365,13 @@ impl BatchDiffusion for FixedJacobi {
         let mut stats = TileStats::default();
         for k in tile.lanes.clone() {
             let w = sweep::column(inflow, stride, k);
-            let column = Column::lane(iterate, stride, k);
-            let start: Vec<f64> = (0..op.cell.len()).map(|v| column.at(v)).collect();
+            let column = Column::lane(values, stride, k);
+            let start: Vec<f64> = (op.cell.iter())
+                .map(|&c| match c {
+                    NONE => 0.0,
+                    c => column.at(c as usize),
+                })
+                .collect();
             let b: Vec<f64> = (0..op.cell.len())
                 .into_par_iter()
                 .map(|v| match op.cell[v] {
@@ -500,12 +516,13 @@ impl BatchSteps {
             }
         }
         let kappa = operators.iter().map(|op| op.kappa(lanes.dt)).collect();
-        let method = Box::new(Cg::new(&set, &operators, fields.clone(), false));
+        let kd = batch_limits().diffusion_tile.unwrap_or(DIFFUSION_TILE);
+        let method = Box::new(Cg::new(&set, &operators, fields.clone(), kd, false));
         let voxels = operators[0].cell.len();
         Some(BatchSteps {
             prepared: vec![f64::NAN; set.classes.len()],
             kappa,
-            kd: batch_limits().diffusion_tile.unwrap_or(DIFFUSION_TILE),
+            kd,
             iterate: vec![0.0; voxels * lanes.lanes.len()],
             books,
             boundary: plan.boundary_faces.iter().map(|f| f.boundary).collect(),
@@ -544,7 +561,13 @@ impl BatchSteps {
     /// Makes each step's conjugate gradient restart once at its first convergence, for the tests
     /// of the restart ([`crate::testing::restart_the_diffusion_once_a_step`]).
     pub(crate) fn restart_once_a_step(&mut self) {
-        let cg = Cg::new(&self.set, &self.operators, self.fields.clone(), true);
+        let cg = Cg::new(
+            &self.set,
+            &self.operators,
+            self.fields.clone(),
+            self.kd,
+            true,
+        );
         self.set_method(Box::new(cg));
     }
 
@@ -556,8 +579,8 @@ impl BatchSteps {
 
     /// The diffusion of the step of `h` s from `t` of the batch's lanes `lanes`, the rows `rows`
     /// (`[cell][K]`, the tissue cells first) holding their values after the sweep: each class
-    /// prepared at `h`, the set's lanes copied into the iterate at their voxels, each tile solved
-    /// by the method, then each lane's solution applied in flux form ([`apply_flux_form`]) into
+    /// prepared at `h`, each tile solved by the method from the rows into the iterate, then each
+    /// lane's solution applied in flux form ([`apply_flux_form`]) into
     /// `rows`, its held links' amounts added to its totals since time 0 and its iterations and
     /// floor to its book. A lane outside the set keeps its values. Runs on the threads of the
     /// rayon pool it is called in.
@@ -579,18 +602,10 @@ impl BatchSteps {
                 self.prepared[i] = h;
             }
         }
-        let cell = &self.operators[0].cell;
-        let values = &*rows;
-        (self.iterate.par_chunks_mut(k_lanes).enumerate()).for_each(|(v, row)| {
-            let c = cell[v] as usize;
-            if cell[v] != NONE {
-                row.copy_from_slice(&values[c * k_lanes..(c + 1) * k_lanes]);
-            }
-        });
         let tiles = tiles(&self.set, self.kd);
         let mut solved = Vec::with_capacity(tiles.len());
         for tile in &tiles {
-            let stats = self.method.solve(tile, &mut self.iterate, k_lanes, &inflow);
+            let stats = (self.method).solve(tile, rows, &mut self.iterate, k_lanes, &inflow);
             solved.push(stats.map_err(|e| e.at(t + h))?);
         }
         for (tile, stats) in tiles.iter().zip(solved) {
