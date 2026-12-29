@@ -3159,7 +3159,8 @@ fn the_voxel_summary_reports_the_step_and_the_depth() {
 /// A voxel run of the trees mode on a CUDA device names the way its sweep and its perfusion's
 /// solve came by the well links, in the summary (`well_links`, `table` on a card with room for the
 /// compact table, as set 10 at 1000 um has on any) and on the transport's and the perfusion's
-/// stdout lines; on the CPU it names none. On both its sweep takes the trees apart (no terminal
+/// stdout lines; on the CPU it names the way of its sweep (`table`, which any host holds for set
+/// 10 at 1000 um) and none for its solve. On both its sweep takes the trees apart (no terminal
 /// of set 10 drains against the phases), `order` in the summary and on the transport's line.
 /// Skipped where no CUDA device opens, unless `VOXSTRATA_REQUIRE_CUDA=1`.
 #[test]
@@ -3189,11 +3190,11 @@ fn a_voxel_run_on_cuda_names_the_way_to_the_well_links() {
         assert_eq!(batch["order"], "trees_apart", "{device}: {batch}");
         let line = line_of("transport of ged (");
         assert!(line.contains(" with the trees apart"), "{device}: {line}");
-        for (value, line) in [
-            (batch, line_of("transport of ged (")),
-            (&summary["perfusion"], line_of("perfusion: ")),
+        for (sweep, value, line) in [
+            (true, batch, line_of("transport of ged (")),
+            (false, &summary["perfusion"], line_of("perfusion: ")),
         ] {
-            if device == "cuda" {
+            if device == "cuda" || sweep {
                 assert_eq!(value["well_links"], "table", "{value}");
                 assert!(line.contains("(well links from their table)"), "{line}");
             } else {

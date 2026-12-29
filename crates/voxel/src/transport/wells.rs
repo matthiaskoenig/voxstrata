@@ -20,6 +20,7 @@
 
 use std::sync::Arc;
 
+use contracts::VoxelWellLinks;
 use rayon::prelude::*;
 
 use super::plan::NONE;
@@ -302,15 +303,17 @@ pub(crate) struct PlanWells {
     pub(crate) node_offsets: Vec<u32>,
     /// The wells of each node, in their order.
     pub(crate) node_wells: Vec<u32>,
-    /// The links with a flow, as the steps of the CPU's sweep read them.
-    pub(crate) table: WellTable,
+    /// The links with a flow, as the steps of the CPU's sweep read them; `None` where the steps
+    /// walk the balls for them ([`VoxelWellLinks::Bins`]), with the same bits.
+    pub(crate) table: Option<WellTable>,
 }
 
 impl PlanWells {
     /// The well links of `wells` with the voxels' tissue fractions of `fractions`, the cell of
     /// each voxel `voxel_cell` (the tissue cells the first `tissue_cells`, in the order of the
     /// voxels), `nodes` nodes, and, where advected, the pressures of the nodes and of the voxels
-    /// `pressures` (the perfusion's), with the table of the links with a flow ([`WellTable`]).
+    /// `pressures` (the perfusion's); with the table of the links with a flow ([`WellTable`])
+    /// where `links` takes it, else without, the steps walking the balls.
     pub(crate) fn new(
         wells: Arc<Wells>,
         fractions: &Fractions,
@@ -318,6 +321,7 @@ impl PlanWells {
         tissue_cells: usize,
         nodes: usize,
         pressures: Option<(&[f64], &Arc<[f64]>)>,
+        links: VoxelWellLinks,
     ) -> PlanWells {
         let voxel_of: Vec<u64> = (voxel_cell.par_iter().enumerate())
             .filter(|&(_, &c)| c != NONE)
@@ -344,9 +348,11 @@ impl PlanWells {
             voxel_of,
             node_offsets,
             node_wells,
-            table: WellTable::default(),
+            table: None,
         };
-        plan.table = WellTable::new(&plan, fractions, voxel_cell);
+        if links == VoxelWellLinks::Table {
+            plan.table = Some(WellTable::new(&plan, fractions, voxel_cell));
+        }
         plan
     }
 
@@ -515,14 +521,16 @@ impl PlanWells {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use contracts::Phase;
     use vessels::TreeId;
 
     use super::*;
     use crate::perfusion::PerfusionSolution;
     use crate::transport::PhasePlan;
-    use crate::transport::sweep::{Rows, Span, Whole, ball_in_flow, link_in_flow};
+    use crate::transport::sweep::{
+        InFlowSegment, Rows, Span, Whole, ball_in_flow, in_flow_segments, link_in_flow,
+    };
     use crate::wells::ball_sum;
     use crate::{Grid, Node, PerfusionProblem, Root, VesselGraph};
 
@@ -541,7 +549,7 @@ mod tests {
     /// every one (its two wells drain theirs), node 1 between them at the pressure of a fifth of
     /// the voxels (its links flow either way or not at all). No flow runs in a cycle: the voxels
     /// exchange with the nodes alone, and those feeding node 1 are not those it feeds.
-    fn plan() -> PhasePlan {
+    pub(crate) fn balls() -> (PerfusionProblem, PerfusionSolution) {
         let grid = Grid::new([[0.0; 3], [400.0, 300.0, 300.0]], 10.0).unwrap();
         let n = grid.len();
         let lumen = (0..n).map(|v| {
@@ -616,6 +624,12 @@ mod tests {
             volume_source: None,
             well_links: None,
         };
+        (problem, flow)
+    }
+
+    /// The plan of [`balls`], advected, with the table of its well links.
+    fn plan() -> PhasePlan {
+        let (problem, flow) = balls();
         PhasePlan::new(&problem, &flow, true).unwrap()
     }
 
@@ -645,7 +659,7 @@ mod tests {
     fn the_table_holds_the_links_with_a_flow_as_the_walks_of_the_balls_give_them() {
         let plan = plan();
         let wells = plan.wells.as_ref().unwrap();
-        let table = &wells.table;
+        let table = wells.table.as_ref().unwrap();
         // The side of the tissue: each cell's links from a node, in the order of the wells.
         let (mut into_cells, mut shared, mut still) = (0, 0, 0);
         for c in 0..plan.tissue_cells {
@@ -729,7 +743,7 @@ mod tests {
             pool.install(|| WellTable::new(wells, &plan.fractions, &plan.voxel_cell))
         };
         let one = on(1);
-        assert_eq!(one, wells.table);
+        assert_eq!(Some(&one), wells.table.as_ref());
         assert_eq!(on(4), one);
     }
 
@@ -805,5 +819,59 @@ mod tests {
             whole_differs,
             "the terms do not tell a row's segments from the row"
         );
+    }
+
+    #[test]
+    fn a_plan_without_the_table_walks_the_balls_for_the_same_links_and_bits() {
+        let (problem, flow) = balls();
+        let table = PhasePlan::new(&problem, &flow, true).unwrap();
+        let walk = PhasePlan::with_well_links(&problem, &flow, true, VoxelWellLinks::Bins).unwrap();
+        assert_eq!(table.well_links(), Some(VoxelWellLinks::Table));
+        assert_eq!(walk.well_links(), Some(VoxelWellLinks::Bins));
+        assert!(walk.wells.as_ref().unwrap().table.is_none());
+        assert_eq!(walk.well_table(), None);
+        // The walks of the plan's build do not depend on the table.
+        assert_eq!(walk.order.cells(), table.order.cells());
+        assert_eq!(bits(&walk.continuity), bits(&table.continuity));
+
+        let ahead = |c: usize, j: usize| scattered((2 * c + j) as u64 + 77);
+        let span = Span { first: 0, len: 2 };
+        let mut into_cells = 0;
+        for c in 0..table.tissue_cells {
+            let sums = |plan: &PhasePlan| {
+                let mut adv = [f64::NAN; 2];
+                let q = link_in_flow(plan, c, &ahead, &|x| x, &mut adv);
+                (q.to_bits(), bits(&adv))
+            };
+            assert_eq!(sums(&walk), sums(&table), "the in-flows of cell {c}");
+            into_cells += usize::from(sums(&table).0 != 0);
+        }
+        assert!(into_cells > 0, "no link flows into a tissue cell");
+        // A ball's segments, each with its sums, and the ball's sums in their shape.
+        let mut into_nodes = 0;
+        for w in 0..table.wells.as_ref().unwrap().wells.len() {
+            let segments = |plan: &PhasePlan| {
+                let mut segments = Vec::new();
+                let each = |s: InFlowSegment, adv: &[f64; 2]| {
+                    let sums = s.sums.map(f64::to_bits);
+                    segments.push((s.row, s.segment, s.voxel, s.k, sums, bits(adv)));
+                };
+                in_flow_segments(plan, w, |v| v % 3 != 0, |x| x, ahead, each);
+                segments
+            };
+            assert_eq!(
+                segments(&walk),
+                segments(&table),
+                "the segments of well {w}"
+            );
+            into_nodes += segments(&table).len();
+            let sums = |plan: &PhasePlan| {
+                let (mut rows, mut adv) = (Rows::default(), [f64::NAN; 2]);
+                let q = ball_in_flow(plan, w, span, &ahead, &|x| x, &mut rows, &Whole, &mut adv);
+                (q.to_bits(), bits(&adv))
+            };
+            assert_eq!(sums(&walk), sums(&table), "the in-flows of well {w}");
+        }
+        assert!(into_nodes > 0, "no link flows into a node");
     }
 }

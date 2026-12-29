@@ -30,13 +30,16 @@
 
 use contracts::{
     Condition, ContractError, FieldSpec, InflowSampling, Phase, Precision, VoxelField,
-    VoxelOptions, voxel_field,
+    VoxelOptions, VoxelWellLinks, voxel_field,
 };
 use rayon::prelude::*;
 use vessels::TreeId;
 
+use std::sync::OnceLock;
+
 use super::batch::Lane;
 use super::device_plan::Upwind;
+use super::fronts::{self, FrontTable};
 use super::order::{SweepOrder, TreesApart};
 pub(crate) use super::wells::{PlanWells, WellLink};
 use crate::perfusion::{PerfusionSolution, VolumeSource};
@@ -379,6 +382,9 @@ pub struct PhasePlan {
     /// a flow runs against it (a tissue cell draining into a node of an inflow tree, a node of a
     /// draining tree feeding a tissue cell) and the sweep keeps the trees in the chain.
     pub(crate) apart: Option<TreesApart>,
+    /// What the steps of the CPU's sweep read of the cells in the order of the one chain and of
+    /// the trees apart, each built by the first sweep that takes it ([`PhasePlan::front_table`]).
+    pub(crate) front_tables: [OnceLock<FrontTable>; 2],
 }
 
 /// The sizes of the plan of a field through a problem ([`PlanSizes::of`]), which neither the
@@ -726,6 +732,21 @@ impl PhasePlan {
         flow: &PerfusionSolution,
         advection: bool,
     ) -> Result<PhasePlan, VoxelError> {
+        PhasePlan::with_well_links(problem, flow, advection, VoxelWellLinks::Table)
+    }
+
+    /// [`PhasePlan::new`] whose CPU sweep comes by the well links of the trees mode the way
+    /// `well_links`: from the table of them built here (`WellTable`: the faster step, 12 bytes a
+    /// link), or walking the bins of the wells' balls at each step, as the plan's one-time sums
+    /// do either way. Both give the same bits ([`PhasePlan::well_links`]).
+    ///
+    /// Errors: those of [`PhasePlan::new`].
+    pub fn with_well_links(
+        problem: &PerfusionProblem,
+        flow: &PerfusionSolution,
+        advection: bool,
+        well_links: VoxelWellLinks,
+    ) -> Result<PhasePlan, VoxelError> {
         if advection {
             check_flow(problem, flow)?;
         }
@@ -773,6 +794,7 @@ impl PhasePlan {
                 tissue_cells,
                 nodes,
                 pressures,
+                well_links,
             ))
         };
         for (r, root) in problem.graph.roots.iter().enumerate() {
@@ -824,6 +846,7 @@ impl PhasePlan {
             continuity: Vec::new(),
             order: SweepOrder::empty(),
             apart: None,
+            front_tables: Default::default(),
         };
         plan.continuity = plan.net_outflows();
         // The order of a wavefront's cells, sorted once for the one chain and the trees apart.
@@ -1190,10 +1213,50 @@ impl PhasePlan {
         }
     }
 
+    /// What the steps of the CPU's sweep read of the cells in the order of the trees apart
+    /// (`apart`, [`PhasePlan::trees_apart`]) or of the one chain ([`PhasePlan::order`]): built
+    /// at its first call, on the threads of the rayon pool it is called in, and kept.
+    ///
+    /// # Panics
+    ///
+    /// With `apart` where the plan has no order with the trees apart.
+    pub(crate) fn front_table(&self, apart: bool) -> &FrontTable {
+        self.front_tables[usize::from(apart)].get_or_init(|| {
+            let order = match apart {
+                true => (self.apart.as_ref())
+                    .expect("the plan sweeps the trees apart")
+                    .order(),
+                false => &self.order,
+            };
+            let (cells, fronts) = (order.cells().to_vec(), order.offsets().to_vec());
+            assert_eq!(cells.len(), self.cells(), "the order holds every cell");
+            let table = FrontTable::new(self, cells, fronts, fronts::Upwind::Position);
+            log::debug!(
+                "transport: the sweep's table of {} cells in {} wavefronts takes {} bytes",
+                self.cells(),
+                table.depth(),
+                table.bytes()
+            );
+            table
+        })
+    }
+
     /// The bytes of the table of the well links with a flow that the steps of the CPU's sweep
-    /// read (`WellTable`) and the links it holds; `None` without wells.
+    /// read (`WellTable`) and the links it holds; `None` without wells or without the table
+    /// ([`PhasePlan::well_links`]).
     pub fn well_table(&self) -> Option<(u64, u64)> {
-        (self.wells.as_ref()).map(|wells| (wells.table.bytes(), wells.table.links()))
+        let table = self.wells.as_ref()?.table.as_ref()?;
+        Some((table.bytes(), table.links()))
+    }
+
+    /// The way the steps of the CPU's sweep come by the well links: from the plan's table of
+    /// them, or walking the bins of the wells' balls ([`PhasePlan::with_well_links`]); `None`
+    /// without wells.
+    pub fn well_links(&self) -> Option<VoxelWellLinks> {
+        (self.wells.as_ref()).map(|wells| match wells.table {
+            Some(_) => VoxelWellLinks::Table,
+            None => VoxelWellLinks::Bins,
+        })
     }
 
     /// The cell at the other end of the well link `link` of a cell that is its node (`node`) or

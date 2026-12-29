@@ -884,7 +884,7 @@ pub fn transport_with_compartments_in(
 ) -> Result<Transport, VoxelError> {
     use std::sync::Arc;
     let mut cut = crate::transport::compartments::Cut::new(problem, flow)?;
-    let plan = cut.plan(problem, flow, true)?;
+    let plan = cut.plan(problem, flow, true, contracts::VoxelWellLinks::Table)?;
     Transport::with_compartments(Arc::new(plan), lanes, Arc::clone(pool), Arc::new(cut))
 }
 

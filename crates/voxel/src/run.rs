@@ -186,8 +186,6 @@ const BILE_PROPERTIES: [&str; 4] = [
 /// ([`host::ensure_host_fits`]), before the vessel set is read;
 /// [`VoxelError::Contract`] for a field the voxel transport does not take, once the problem is
 /// assembled and before the perfusion is solved;
-/// [`VoxelError::Capacity`] on the CPU for a table of the well links of an advected field's plan
-/// that the host's memory does not hold ([`host::ensure_well_table_fits`]), before it is built;
 /// [`VoxelError::Diffusion`] where a field's implicit diffusion does not converge in a step;
 /// [`VoxelError::Memory`] on a CUDA device for a transport, with cells the transports and the
 /// cells, with regions, MRI or CT the observation, its free memory cannot hold, from their arrays
@@ -1185,16 +1183,16 @@ fn run_solving_to(
                     .as_mut()
                     .expect("held to its phase's last batch");
                 let flow = phase.solution.as_mut().expect("held on the CPU");
-                ensure_well_table_fits(problem)?;
+                let links = well_links_way(problem, &host_run, &on);
                 let mut cut = crate::transport::compartments::Cut::new(problem, flow)?;
-                let plan = cut.plan(problem, flow, true)?;
+                let plan = cut.plan(problem, flow, true, links)?;
                 let (of, kept, interfaces) = cut.sizes();
                 log::info!(
                     "voxel run: trees of the {} phase: {of} compartments, {kept} pieces and \
                      {interfaces} interfaces in the sweep",
                     spec.phase.name()
                 );
-                log_well_table(&plan, spec.phase);
+                log_well_links(&plan, spec.phase);
                 phase.plans.push((true, Arc::new(plan)));
                 phase.cut = Some(Arc::new(cut));
             }
@@ -1228,16 +1226,15 @@ fn run_solving_to(
                         Some((_, plan)) => Arc::clone(plan),
                         None => {
                             let flow = phase.solution.as_ref().expect("held on the CPU");
-                            if spec.advection {
-                                ensure_well_table_fits(assembled)?;
-                            }
-                            let mut plan = PhasePlan::new(assembled, flow, spec.advection)?;
+                            let links = well_links_way(assembled, &host_run, &on);
+                            let mut plan =
+                                PhasePlan::with_well_links(assembled, flow, spec.advection, links)?;
                             if let Some(c) = channel {
                                 plan.connect_channel(c)?;
                             } else if avascular {
                                 plan.immerse()?;
                             }
-                            log_well_table(&plan, spec.phase);
+                            log_well_links(&plan, spec.phase);
                             let plan = Arc::new(plan);
                             phase.plans.push((spec.advection, Arc::clone(&plan)));
                             plan
@@ -1569,24 +1566,32 @@ fn device_flows(
     Ok(built)
 }
 
-/// Checks that the table of the well links with a flow of a plan of advected fields through
-/// `problem` on the CPU fits the host's memory ([`host::ensure_well_table_fits`]), before the
-/// plan builds it.
-fn ensure_well_table_fits(problem: &PerfusionProblem) -> Result<(), VoxelError> {
+/// The way the CPU sweep of a plan through `problem` comes by its well links
+/// ([`host::well_links_way`]): from their table where the host's memory holds it beside the
+/// least the run `run` on `on` takes, else walking the bins of the wells' balls.
+fn well_links_way(problem: &PerfusionProblem, run: &HostRun, on: &Device) -> VoxelWellLinks {
     let links = problem.wells.sizes().links;
-    host::ensure_well_table_fits(links, host::available_host_memory())
+    let rest = host::host_bytes(run, on);
+    host::well_links_way(links, rest, host::available_host_memory())
 }
 
-/// Logs the table of the well links with a flow that the steps of the CPU's sweep of `plan` read
-/// ([`PhasePlan::well_table`]), its links and its bytes; nothing for a plan without wells.
-fn log_well_table(plan: &PhasePlan, phase: Phase) {
-    if let Some((bytes, links)) = plan.well_table() {
-        log::info!(
+/// Logs the way the steps of the CPU's sweep of `plan` come by the well links
+/// ([`PhasePlan::well_links`]) and, with their table ([`PhasePlan::well_table`]), its links and
+/// its bytes; nothing for a plan without wells.
+fn log_well_links(plan: &PhasePlan, phase: Phase) {
+    match (plan.well_links(), plan.well_table()) {
+        (Some(_), Some((bytes, links))) => log::info!(
             "voxel run: the {}'s sweep reads {links} well links with a flow from a table of \
              {bytes} bytes, {:.1} per voxel",
             phase.name(),
             bytes as f64 / plan.voxel_cell.len() as f64
-        );
+        ),
+        (Some(_), None) => log::info!(
+            "voxel run: the {}'s sweep walks the bins of the wells' balls for the well links at \
+             each step: the host's memory does not hold their table beside the run",
+            phase.name()
+        ),
+        (None, _) => {}
     }
 }
 

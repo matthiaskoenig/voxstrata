@@ -58,6 +58,7 @@ pub(crate) mod compartments;
 pub(crate) mod device_plan;
 pub mod diffusion;
 pub(crate) mod diffusion_gpu;
+pub(crate) mod fronts;
 pub(crate) mod gpu;
 pub mod order;
 pub(crate) mod parts;
@@ -1357,11 +1358,12 @@ impl Transport {
         }
     }
 
-    /// The way the sweep on a CUDA device comes by the well links ([`DeviceFlows::well_links`]);
-    /// `None` on the CPU and without wells.
+    /// The way the sweep comes by the well links: on the CPU its plan's
+    /// ([`PhasePlan::well_links`]), on a CUDA device its flows' ([`DeviceFlows::well_links`]);
+    /// `None` without wells.
     pub fn well_links(&self) -> Option<contracts::VoxelWellLinks> {
         match &self.backend {
-            Backend::Cpu { .. } => None,
+            Backend::Cpu { plan, .. } => plan.well_links(),
             Backend::Cuda { flows, .. } => flows.well_links(),
         }
     }
