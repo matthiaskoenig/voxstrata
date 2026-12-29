@@ -22,7 +22,6 @@ use contracts::{
     VoxelSummary, VoxelTerminals, VoxelTransportBatch, VoxelWellLinks, check_cells_precision,
     check_observation_grid, check_voxels, lobule_voxel_study,
 };
-use rayon::ThreadPoolBuilder;
 use rayon::prelude::*;
 use vessels::{TreeId, VesselTrees};
 
@@ -157,11 +156,13 @@ const BILE_PROPERTIES: [&str; 4] = [
 ///   the input files under `inputs/` ([`provenance::run_inputs`]), the command line of `options`
 ///   without its directories ([`provenance::command_line`]).
 ///
-/// Every step but the summary's file runs on a rayon pool of the run's threads, but the store's
-/// writing: from the properties on it runs on a thread of its own, its chunks compressed on a
-/// pool of as many threads on a CUDA device and a quarter of them on the CPU, while the run goes
-/// on ([`output::Writer`]), and on a CUDA device the levels of each output time are made on the
-/// device and copied from it while the transport steps on ([`Transport::field_levels`]). The
+/// Every step but the summary's file runs on one rayon pool of the run's threads, which the
+/// batches of the transport and the cells share on the CPU (`Transport::in_pool`,
+/// `Cells::in_pool`), but the store's writing: from the properties on it runs on a thread of
+/// its own, its chunks compressed on a pool of as many threads on a CUDA device and a quarter
+/// of them on the CPU, while the run goes on ([`output::Writer`]), and on a CUDA device the
+/// levels of each output time are made on the device and copied from it while the transport
+/// steps on ([`Transport::field_levels`]). The
 /// store (but its record's `run`, `runtimes` and `infrastructure`) and the numbers of the summary
 /// (but its timings) are the same on any number of threads, and on a CUDA device the same on
 /// every run of the same build.
@@ -517,8 +518,8 @@ fn run_solving_to(
         zonation: matches!(geometry, RunScene::Lobules { .. }) || sinusoid.is_some(),
     };
     host::ensure_host_fits(&host_run, &on, host::available_host_memory())?;
-    let pool = (ThreadPoolBuilder::new().num_threads(threads.count).build())
-        .map_err(|e| VoxelError::Solver(format!("a pool of {} threads: {e}", threads.count)))?;
+    // The one pool of the run: its batches and its cells on the CPU run in it.
+    let pool = crate::device::pool(threads.count)?;
     // The vessel set of a voxels scene, or the lobules of a lobules scene on their grid: a vein
     // no voxel of the grid holds is refused here, before the outputs of an earlier run go.
     let mut raw = None;
@@ -1221,7 +1222,8 @@ fn run_solving_to(
                 }
             }
             let transport = match &on {
-                Device::Cpu { threads } => {
+                Device::Cpu { .. } => {
+                    let pool = Arc::clone(&pool);
                     let plan = match phase.plans.iter().find(|(a, _)| *a == spec.advection) {
                         Some((_, plan)) => Arc::clone(plan),
                         None => {
@@ -1246,8 +1248,8 @@ fn run_solving_to(
                         phase.drop_all();
                     }
                     match cut {
-                        Some(cut) => Transport::with_compartments(plan, lanes, *threads, cut)?,
-                        None => Transport::new(plan, lanes, *threads)?,
+                        Some(cut) => Transport::with_compartments(plan, lanes, pool, cut)?,
+                        None => Transport::in_pool(plan, lanes, pool)?,
                     }
                 }
                 Device::Cuda(_) => {
@@ -1280,12 +1282,12 @@ fn run_solving_to(
                 // The initial identity map is installed as soon as the
                 // transport layout identifies voxels with tissue.
                 let initial = options.exclusive.as_ref().map(|_| vec![0f32; grid.len()]);
-                let mut cells = Cells::new(
+                let mut cells = Cells::in_pool(
                     Arc::clone(model),
                     &mut of_batches,
                     &links,
                     study.bile.as_ref().map_or(0.0, |b| b.fraction),
-                    threads.count,
+                    &pool,
                     on.precision_used(precision),
                     initial.as_deref().or(zonation.as_deref()),
                 )?;

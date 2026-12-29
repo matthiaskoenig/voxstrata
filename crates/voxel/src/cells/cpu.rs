@@ -53,7 +53,7 @@ pub struct CpuCells {
     /// phase.
     shares: PhaseShares,
     /// The pool the blocks run on.
-    pool: ThreadPool,
+    pool: Arc<ThreadPool>,
     /// The voxel of each cell, its position in the whole grid ([`crate::Grid::index`]).
     voxels: Vec<u64>,
     /// Per cell its step and then its stored states, a cell after the other.
@@ -487,7 +487,7 @@ impl CpuCells {
 
     /// The cells of the tissue cells of the linked fields `lanes`, each the plan of its phase and
     /// its porosity (one per link of `model`, in their order), with the cell model `model` and the
-    /// tissue's phases `shares`, on a pool of `threads` threads, each cell's stored states from
+    /// tissue's phases `shares`, on the rayon pool `pool`, each cell's stored states from
     /// [`CellModel::initial`] in its voxel, its step 0, its values of the mapped parameters at the
     /// value of `map` (one per voxel of the grid; `None` for a model without mapped parameters) in
     /// its voxel.
@@ -495,12 +495,12 @@ impl CpuCells {
     /// Errors: [`VoxelError::Contract`] for other than a field per link, for plans whose tissue
     /// cells are not the first's, and for a model with mapped parameters without a map or a map of
     /// another number of values than the grid's voxels; [`VoxelError::Cells`] where the host build
-    /// of the model fails; [`VoxelError::Solver`] where the pool cannot be built.
+    /// of the model fails.
     pub(crate) fn new(
         model: Arc<CellModel>,
         lanes: Vec<(Arc<PhasePlan>, f64)>,
         shares: PhaseShares,
-        threads: usize,
+        pool: Arc<ThreadPool>,
         map: Option<&[f32]>,
     ) -> Result<CpuCells, VoxelError> {
         if lanes.len() != model.links.len() {
@@ -528,8 +528,6 @@ impl CpuCells {
         // the cells' values.
         let map = super::check_map(&model, map, plan.voxel_cell.len())?;
         let integrator = HostIntegrator::new(&model)?;
-        let pool = (rayon::ThreadPoolBuilder::new().num_threads(threads).build())
-            .map_err(|e| VoxelError::Solver(format!("a pool of {threads} threads: {e}")))?;
         // The voxel of each cell, its 64-bit position in the whole grid.
         let mut voxels = vec![0u64; plan.tissue_cells];
         for (v, &c) in plan.voxel_cell.iter().enumerate() {

@@ -1609,6 +1609,22 @@ cells copied into a column of its own for their step and back (the same bits), a
 observation and the outputs read each field's lane of its batch (`FieldRef`: the batch and the
 lane).
 
+A run on the CPU has one pool of its threads, which its batches and its cells share
+(`Transport::in_pool`, `Cells::in_pool`; a transport or cells built alone have a pool of their
+own): the run steps in it, so a step runs on the threads it is called in and hands nothing to the
+threads of another pool. The batches step one after the other. Between two steps of the cells a
+batch reads and writes its own state alone (its values, its solver's, its trees' compartments; the
+plan of its phase is read only), so batches stepped side by side have the bits of the batches one
+after the other (`two_batches_side_by_side_in_one_pool_give_the_bits_of_one_after_the_other`), but
+they are no faster. On set 10 trees at 400 um with the bile phase and the cells (two batches of two
+lanes, the trees as compartments, 40 steps; measured on 2026-12-29 on a shared Intel Core
+i7-12700, 8 performance and 4 efficiency cores, three rounds) the transport takes 25.0 to 29.4 s
+on 16 threads with a pool per batch and 24.9 to 30.5 s in the one pool, and 27.1 to 28.5 s on 8
+threads: the sweep and the diffusion are bound by what the cores and the memory give, not by the
+threads which idle between their loops. The two batches side by side took 24.9 to 32.2 s in the
+one pool and 24.8 to 25.6 s in a pool of 8 threads each. The one pool spares the threads of the
+others (16 for the run and each batch and the cells before) and their handovers, not time.
+
 The transport stops at every output time and every curve time (every `voxel.curve_dt` from 0, and
 `time.end`; a curve time within \(10^{-9}\) curve steps of an output time is that time) and takes
 the totals at each. It advances from stop to stop in whole steps of `time.dt`, the rest before a

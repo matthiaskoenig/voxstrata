@@ -6,6 +6,7 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -669,6 +670,75 @@ fn a_bile_study_with_cells_balances_to_1e_12() {
         assert!(least >= 0.0, "{name}: {least}");
     }
     assert!(worst <= 1e-12, "{worst:e}");
+}
+
+/// Every file of the arrays of the store in `out` by its path there: the chunks' bytes and the
+/// arrays' metadata, without the root's, which holds the time of the run.
+fn store_bytes(out: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    fn walk(root: &Path, dir: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(root, &path, files);
+            } else if path.parent() != Some(root) {
+                let bytes = std::fs::read(&path).unwrap();
+                files.insert(path.strip_prefix(root).unwrap().to_path_buf(), bytes);
+            }
+        }
+    }
+    let (root, mut files) = (out.join(RESULT_STORE), BTreeMap::new());
+    walk(&root, &root, &mut files);
+    files
+}
+
+#[test]
+fn a_bile_study_with_cells_gives_the_same_store_on_one_thread_and_on_four() {
+    // The bile study with cells of the test above with the trees as compartments, 20 s: the
+    // blood's batch and the bile's, both linked to the cells, and the cells step in the one
+    // pool of the run, of one thread and of four. The stores are the same byte for byte: every
+    // image, every total, the lumen of the vessels; and so are the residuals of the summary.
+    let dir = dir("threads");
+    let (spec, study_dir) = two_links();
+    let model = study_dir.join(&spec.model).canonicalize().unwrap();
+    let study = bile_study(&dir, VOXEL_UM, 0.0, &[0.0, 10.0, 20.0], |study| {
+        let mut cells = cells_section();
+        cells["model"] = Value::from(model.display().to_string());
+        cells["species"] = serde_json::to_value(&spec.species).unwrap();
+        cells["volumes"]["bile"] = Value::from("Vbi");
+        cells["split_step"] = Value::from(5.0);
+        study["cells"] = cells;
+        study["voxel"] = json!({
+            "precision": "double",
+            "trees": "compartments",
+            "inflow": bolus("trees"),
+            "curve_dt": 10.0,
+        });
+    });
+    let on = |threads: usize| {
+        let out = dir.join(format!("run{threads}"));
+        let options = RunOptions::new(DeviceChoice::Cpu, Some(threads));
+        let summary = run(&study, &out, &options).unwrap();
+        assert_eq!(summary.threads.count, threads);
+        assert_eq!(
+            summary.transport_batches.len(),
+            2,
+            "the blood's and the bile's"
+        );
+        let residuals: Vec<u64> = (summary.transport.iter())
+            .map(|t| t.residual.to_bits())
+            .collect();
+        (store_bytes(&out), residuals)
+    };
+    let (one, four) = (on(1), on(THREADS));
+    assert!(one.0.len() > 10, "the store's files: {}", one.0.len());
+    assert_eq!(
+        one.0.keys().collect::<Vec<_>>(),
+        four.0.keys().collect::<Vec<_>>()
+    );
+    for (path, bytes) in &one.0 {
+        assert!(bytes == &four.0[path], "{} differs", path.display());
+    }
+    assert_eq!(one.1, four.1);
 }
 
 /// Set 10 beads at 1000 um with the SPT model of the lobule studies, S_ext linked to the field S

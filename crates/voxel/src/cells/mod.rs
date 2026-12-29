@@ -37,6 +37,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use contracts::{ContractError, Phase, Precision};
+use rayon::ThreadPool;
 
 use crate::VoxelError;
 use crate::transport::device_plan::FlowsIn;
@@ -171,6 +172,45 @@ impl Cells {
         precision: Precision,
         map: Option<&[f32]>,
     ) -> Result<Cells, VoxelError> {
+        // 0 threads are refused on the CPU alone, after the checks before it there.
+        let pool = || match threads {
+            0 => Err(invalid(
+                "the cells on the CPU need at least 1 thread, got 0 threads".into(),
+            )),
+            _ => crate::device::pool(threads),
+        };
+        Cells::on(model, transports, links, bile_share, &pool, precision, map)
+    }
+
+    /// [`Cells::new`] with the cells on the CPU on the rayon pool `pool`, which they share with
+    /// the batches of a run ([`Transport::in_pool`]): one pool of the run's threads.
+    ///
+    /// Errors: those of [`Cells::new`] but the pool's.
+    pub(crate) fn in_pool(
+        model: Arc<CellModel>,
+        transports: &mut [&mut Transport],
+        links: &[FieldRef],
+        bile_share: f64,
+        pool: &Arc<ThreadPool>,
+        precision: Precision,
+        map: Option<&[f32]>,
+    ) -> Result<Cells, VoxelError> {
+        let pool = || Ok(Arc::clone(pool));
+        Cells::on(model, transports, links, bile_share, &pool, precision, map)
+    }
+
+    /// [`Cells::new`], the cells on the CPU on the pool `pool` gives, asked once the checks
+    /// before it passed and not on a CUDA device.
+    #[allow(clippy::too_many_arguments)]
+    fn on(
+        model: Arc<CellModel>,
+        transports: &mut [&mut Transport],
+        links: &[FieldRef],
+        bile_share: f64,
+        pool: &dyn Fn() -> Result<Arc<ThreadPool>, VoxelError>,
+        precision: Precision,
+        map: Option<&[f32]>,
+    ) -> Result<Cells, VoxelError> {
         check_links(&model, transports, links)?;
         let voxels = transports[links[0].batch].voxels();
         let map = check_map(&model, map, voxels)?;
@@ -214,11 +254,7 @@ impl Cells {
             })
             .collect();
         if on_cpu.iter().all(Option::is_some) {
-            if threads == 0 {
-                return Err(invalid(
-                    "the cells on the CPU need at least 1 thread, got 0 threads".into(),
-                ));
-            }
+            let pool = pool()?;
             if precision != Precision::Double {
                 return Err(invalid(format!(
                     "the cells on the CPU run in double precision, as the transport, got \
@@ -226,7 +262,7 @@ impl Cells {
                 )));
             }
             let lanes = on_cpu.into_iter().flatten().collect();
-            let cells = CpuCells::new(model, lanes, shares, threads, map)?;
+            let cells = CpuCells::new(model, lanes, shares, pool, map)?;
             return Ok(Cells::Cpu(Box::new(cells)));
         }
         if on_cpu.iter().any(Option::is_some) {

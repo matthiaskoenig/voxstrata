@@ -620,7 +620,8 @@ pub fn cpu_cells_of(
         })
         .collect();
     let shares = model.shares(lanes[0].1, 0.0);
-    crate::cells::CpuCells::new(model, lanes, shares, 1, map).map(|_| ())
+    let pool = crate::device::pool(1)?;
+    crate::cells::CpuCells::new(model, lanes, shares, pool, map).map(|_| ())
 }
 
 /// On a CUDA device the value of the first tissue cell of `transport` set to NaN, its amount
@@ -867,10 +868,24 @@ pub fn transport_with_compartments(
     lanes: crate::transport::batch::Lanes,
     threads: usize,
 ) -> Result<Transport, VoxelError> {
+    let pool = crate::device::pool(threads)?;
+    transport_with_compartments_in(problem, flow, lanes, &pool)
+}
+
+/// [`transport_with_compartments`] on the rayon pool `pool`, as a run builds its batches: all
+/// on its one pool.
+///
+/// Errors: those of [`transport_with_compartments`] but the pool's.
+pub fn transport_with_compartments_in(
+    problem: &mut PerfusionProblem,
+    flow: &mut PerfusionSolution,
+    lanes: crate::transport::batch::Lanes,
+    pool: &std::sync::Arc<rayon::ThreadPool>,
+) -> Result<Transport, VoxelError> {
     use std::sync::Arc;
     let mut cut = crate::transport::compartments::Cut::new(problem, flow)?;
     let plan = cut.plan(problem, flow, true)?;
-    Transport::with_compartments(Arc::new(plan), lanes, threads, Arc::new(cut))
+    Transport::with_compartments(Arc::new(plan), lanes, Arc::clone(pool), Arc::new(cut))
 }
 
 /// The order the CPU's sweep cut by `partition` ([`Transport::on_parts`]) sweeps the part `part`
