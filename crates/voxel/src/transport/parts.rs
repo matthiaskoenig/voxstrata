@@ -61,10 +61,11 @@ use rayon::prelude::*;
 
 use super::PassStats;
 use super::batch::Lane;
+use super::fronts::{FrontTable, Upwind};
 use super::order::{Spatial, SweepOrder, TreesApart, tissue_parts};
 use super::pass_loop::{Buffers, PartSweep, step_on_rank};
 use super::plan::{NONE, PhasePlan};
-use super::sweep::{self, Every, InFlows, LinkSums, Span, Visit, by_width};
+use super::sweep::{self, Every, InFlows, LinkSums, Span, Stepped, Visit, by_width};
 use crate::VoxelError;
 use crate::partition::{Exchange, Gathered, HostExchange, Partition, on_ranks};
 use crate::reduce::{Accumulator, BRICK, Neumaier, brick_count, bricks, chunks};
@@ -386,55 +387,16 @@ impl Route {
     }
 }
 
-/// A part's cells in wavefronts: the wavefront `d` is `cells[offsets[d]..offsets[d + 1]]`.
-#[derive(Debug, Default)]
-struct Fronts {
-    /// The cells, wavefront after wavefront.
-    cells: Vec<u32>,
-    /// Where each wavefront starts in `cells`, and the end of the last.
-    offsets: Vec<usize>,
-}
-
-impl Fronts {
-    /// The cells of `order` that `keep` keeps, in its wavefronts, an empty one left out.
-    fn of(order: &SweepOrder, keep: impl Fn(usize) -> bool) -> Fronts {
-        let mut fronts = Fronts {
-            cells: Vec::new(),
-            offsets: vec![0],
-        };
-        for d in 0..order.depth() {
-            let before = fronts.cells.len();
-            let wavefront = order.wavefront(d).iter();
-            fronts
-                .cells
-                .extend(wavefront.filter(|&&c| keep(c as usize)));
-            if fronts.cells.len() > before {
-                fronts.offsets.push(fronts.cells.len());
-            }
-        }
-        fronts
-    }
-
-    /// The cells of the wavefronts `range` of `order`, an empty one left out.
-    fn of_range(order: &SweepOrder, range: std::ops::Range<usize>) -> Fronts {
-        let mut fronts = Fronts {
-            cells: Vec::new(),
-            offsets: vec![0],
-        };
-        for d in range {
-            let wavefront = order.wavefront(d);
-            if !wavefront.is_empty() {
-                fronts.cells.extend_from_slice(wavefront);
-                fronts.offsets.push(fronts.cells.len());
-            }
-        }
-        fronts
-    }
-
-    /// The wavefronts in their order.
-    fn iter(&self) -> impl Iterator<Item = &[u32]> {
-        (self.offsets.windows(2)).map(|w| &self.cells[w[0]..w[1]])
-    }
+/// What a part's sweeps read of the cells of `order` that `keep` keeps, in its wavefronts
+/// `range`, an empty one left out.
+fn fronts_of(
+    plan: &PhasePlan,
+    order: &SweepOrder,
+    range: std::ops::Range<usize>,
+    keep: impl Fn(usize) -> bool,
+) -> FrontTable {
+    let front = |d| (order.wavefront(d).iter().copied()).filter(|&c| keep(c as usize));
+    FrontTable::of_fronts(plan, range.map(front), Upwind::Cell)
 }
 
 /// The links of a part: the ball segments its own summed from their links, the others' as
@@ -498,12 +460,12 @@ pub(crate) struct CpuPart {
     cells: Vec<u32>,
     /// With the trees apart the wavefronts of the inflow trees' nodes, which each pass sweeps
     /// first; empty with the trees in the chain.
-    trees: Fronts,
+    trees: FrontTable,
     /// The wavefronts of its own tissue cells and (with the trees in the chain) the nodes that
     /// feed the tissue, which each pass sweeps.
-    fronts: Fronts,
+    fronts: FrontTable,
     /// The wavefronts of the nodes that feed no tissue, which the step's end sweeps.
-    venous_fronts: Fronts,
+    venous_fronts: FrontTable,
     /// The value of each cell and lane at the step's start in mM, `[cell][K]`: its own cells',
     /// the nodes' and the halo's.
     u: Vec<f64>,
@@ -561,7 +523,7 @@ impl CpuPart {
         let (trees, fronts, venous_fronts) = if shared.apart {
             let order = TreesApart::of_members(plan, |c| shared.holds(part, c), spatial)
                 .expect("the plan takes the trees apart, and so does each part");
-            let of = |range| Fronts::of_range(order.order(), range);
+            let of = |range| fronts_of(plan, order.order(), range, |_| true);
             (
                 of(order.inflow_fronts()),
                 of(order.tissue_fronts()),
@@ -571,9 +533,8 @@ impl CpuPart {
             let order =
                 SweepOrder::of_part_in_plan(plan, &shared.tissue_part, &spatial.cells, part);
             let venous = |c: usize| c >= tissue && shared.venous[c - tissue];
-            let fronts = Fronts::of(&order, |c| !venous(c));
-            let venous_fronts = Fronts::of(&order, venous);
-            (Fronts::default(), fronts, venous_fronts)
+            let of = |keep: &dyn Fn(usize) -> bool| fronts_of(plan, &order, 0..order.depth(), keep);
+            (of(&|_| false), of(&|c| !venous(c)), of(&venous))
         };
         let links = match shared.apart && plan.wells.is_some() {
             true => InFlows::new(tissue, lanes),
@@ -675,7 +636,7 @@ impl CpuPart {
 
     /// Sweeps the cells of `fronts` that `visit` takes as due with the values received, on the
     /// pool.
-    fn sweep_fronts(&self, fronts: &Fronts, visit: &impl Visit) {
+    fn sweep_fronts(&self, fronts: &FrontTable, visit: &impl Visit) {
         let segments = PartSegments {
             part: self.part,
             shared: &self.shared,
@@ -683,17 +644,22 @@ impl CpuPart {
             links: self.shared.apart.then_some(&self.links),
         };
         let Inflows { h, end } = &self.inflows;
+        let values = Stepped {
+            lanes: self.shared.lanes(),
+            old: &self.u,
+            new: &self.next,
+        };
         self.shared.pool.install(|| {
             sweep::sweep_fronts(
                 &self.shared.plan,
+                fronts,
+                0..fronts.depth(),
                 &self.shared.porosity,
-                &self.u,
-                &self.next,
+                &values,
                 *h,
                 end,
                 &segments,
                 visit,
-                fronts.iter(),
             );
         });
     }

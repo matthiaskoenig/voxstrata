@@ -1139,7 +1139,7 @@
               "type": "null"
             }
           ],
-          "description": "How the sweep on a CUDA device came by the well links of the trees mode: from their\ncompact table where the table holds the wells and the run with it leaves a tenth of the\ncard free or takes no more than with the bins, else walking the bins of the wells' balls,\nwith the same bits; `None` (`null`) on the CPU and without wells (the beads mode)."
+          "description": "How the sweep came by the well links of the trees mode, with the same bits either way.\nOn a CUDA device from their compact table where the table holds the wells and the run\nwith it leaves a tenth of the card free or takes no more than with the bins, else walking\nthe bins of the wells' balls. On the CPU from the table of the links with a flow where\nthe host's memory holds it beside the least the run takes, else walking the bins of the\nwells' balls at each step. `None` (`null`) without wells (the beads mode)."
         }
       },
       "required": [
@@ -1236,11 +1236,11 @@
       "type": "object"
     },
     "VoxelWellLinks": {
-      "description": "The way the sweep of a voxel run on a CUDA device came by the well links of the trees mode,\nthe links between the wells' nodes and the voxels of their balls; each link's flow is found\nfrom the pressures at each use, with the same bits either way.",
+      "description": "The way the sweep of a voxel run, or a solve on a CUDA device, came by the well links of the\ntrees mode, the links between the wells' nodes and the voxels of their balls; each link's\nflow follows from the pressures, with the same bits either way.",
       "oneOf": [
         {
           "const": "table",
-          "description": "Read from their compact table, a well and its voxel's samples per link: the faster step.",
+          "description": "Read from their table, built once: the faster step. A CUDA device's holds a well and its\nvoxel's samples per link, the CPU's the links with a flow and their flows.",
           "type": "string"
         },
         {

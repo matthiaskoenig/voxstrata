@@ -277,7 +277,8 @@ impl Cut {
     }
 
     /// The plan of the transport on the cut graph: `problem` and `flow` hold the cut's graph,
-    /// wells and flows along the graph while it is planned, and their own again after it.
+    /// wells and flows along the graph while it is planned, and their own again after it; its
+    /// sweep comes by the well links the way `links` ([`PhasePlan::with_well_links`]).
     ///
     /// Errors: those of [`PhasePlan::new`].
     pub(crate) fn plan(
@@ -285,9 +286,10 @@ impl Cut {
         problem: &mut PerfusionProblem,
         flow: &mut PerfusionSolution,
         advection: bool,
+        links: contracts::VoxelWellLinks,
     ) -> Result<PhasePlan, VoxelError> {
         self.swap(problem, flow);
-        let plan = PhasePlan::new(problem, flow, advection);
+        let plan = PhasePlan::with_well_links(problem, flow, advection, links);
         self.swap(problem, flow);
         plan
     }

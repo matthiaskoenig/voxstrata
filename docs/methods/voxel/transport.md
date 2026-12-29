@@ -1276,6 +1276,79 @@ shared machine, the results the same bytes as before on 16 and on 4 threads: set
 against 151), and its process held 6.1 GB against 3.3 GB; set 10 (1.2e5 and 4.1e4 links, tables of
 25 and 24 MB, their starts) took 42 s against 46 s.
 
+The table is taken where the host holds it: once a plan's links are counted, the run takes the
+table if its 12 bytes a link fit the memory the host has available beside the least the run
+takes (`host::well_links_way`; set 10000 trees at 100 um has 6.7e9 links of the blood, a table
+of 80 GB), and else builds the plan without it, whose steps walk the bins of the wells' balls
+as the plan's one-time sums do, with the same links, flows and order and so the same bits
+(`PhasePlan::with_well_links`; a test steps both ways side by side). The run logs the way it
+took and its summary names it (`transport_batches[].well_links`, `table` or `bins`), as it
+names a CUDA device's.
+
+**The sweep on the CPU: what a step reads, in the order it reads it.** The plan holds its faces
+for every reader: per cell a row of face indices, per face a record of both its cells, its flow,
+its diffusive weight and its kind, which the two cells it joins share, and the values by the
+cell. A step that walked them followed four indices per face in the order of the wavefronts
+(the cell, its row, the face, the upwind cell's value), each to a place of its own somewhere in
+arrays far larger than the caches, and read the faces that flow out of a cell only to skip them.
+The sweep's table (`transport/fronts.rs`, `FrontTable`) holds what a step reads and nothing
+else, by the position of each cell in the sweep's order:
+
+- per position its cell, the start of its faces with a flow into it and of its boundary faces
+  with one, what its storage follows from (a tissue cell's tissue fraction, a node's lumen) and
+  its out-flows \(q_{\text{out}}\), which do not depend on the step: 32 bytes;
+- per face with a flow into the cell the upwind cell, named by its position, and the flow, in the
+  order of the cell's row; per boundary face with one its boundary and the flow: 12 bytes each,
+  three faces per cell of a grid on average.
+
+The new values are written twice: by the cell, where the other stages of a step read them, and
+by the position, where the faces of the later wavefronts read them. The upwind cells of a
+wavefront lie in the wavefronts just before it, so the sums over the faces, on which every later
+wavefront waits, run along the table and along values written a moment ago; a cell's own value
+is one read and one write by the cell, which no other cell waits for. Each number of the table is
+the double the walk through the faces computes at that place, the out-flows by that very walk
+(`sweep::sums_in`, links first, the faces, a node's balls, the boundary faces, the volume
+source), so a step has the bits of the walk, which the tests keep as the reference
+(`a_step_over_the_table_has_the_bits_of_the_walk_through_the_faces`). A plan builds the table of
+the order its sweep takes at its first step, the parts of a partition each their own with the
+upwind cells named by the cell (a part's may lie across a cut).
+
+**The sweep on the CPU: one region for all the wavefronts.** A wavefront of set 10 at 400 um has
+some 1400 cells, the work of a few tens of microseconds on one thread, and a step has 2150 of
+them: a parallel region per wavefront spent most of its time waking and joining the pool, and
+on a machine with other work a step waited for whichever thread had lost its core. The sweep is
+now one region. The table cuts each wavefront into blocks of 64 cells; each thread takes the
+next blocks no thread has taken and sweeps each once every wavefront before it is swept, which
+the threads tell by a count of the blocks swept. A thread that would wait waits for about the
+time of a block and then sweeps the missing blocks of the earlier wavefronts itself: a block
+swept twice is computed twice from the same values (no step writes a value at the step's
+start) and written twice with the same bits, so no thread waits for one that is not running.
+Small wavefronts pass through one thread's task after the other, and as many threads sweep as
+the mean wavefront has blocks. Every such schedule gives the same bits, since a cell reads the
+new values of earlier wavefronts alone; the tests sweep on 1 to 4 threads against the
+walk, and hold one thread in the middle of a block until another has swept it.
+
+The tissue cells with a well link into them are found once for a sweep, and the pass before the
+tissue sums their in-flows alone (`sweep::linked_positions`): the others' are 0 at every step
+(the blood of set 10 has 1.2e5 links with a flow among 3.1e6 voxels at 400 um).
+
+Measured on 2026-12-29 on 16 threads of a shared machine, the bile study over 20 s, the results
+the same bytes as before at 400 um on 16 and on 4 threads, with the table of the well links and
+with the walks, and at 200 um on 16. With other work on the machine's 20 CPUs (a load of 36 to
+47) the tissue's wavefronts of set 10 trees at 400 um (3.1e6 voxels, 2154 wavefronts) took 36 ms
+of a step against 729 ms with a region per wavefront, the booking after the sweep 12 ms against
+24 (the new values are swapped with the old, not copied), and the two batches' steps 45 and 40 s
+against 100 and 99 s. At 200 um (25e6 voxels; a load of 13 to 26) the tissue's wavefronts took
+194 ms of a step against 855 ms and the booking 44 ms against 65, the batches' steps 93 and 77 s
+against 115 and 106 s (the pass before the tissue still summed every cell there, 67 ms). On a
+calmer machine (a load of 10 to 20) the steps of set 10 at 400 um took 25.5 and 21.2 s against
+26.2 and 25.7 s: the regions per wavefront cost most where the threads do not hold their cores,
+and the rest of a step (the diffusion, the stores) is not the sweep's. Set 10000 at 400 um, the
+bile's batch on the chain: 30.9 and 43.1 s of steps against 68.1 and 118.5 s before the tables
+of the well links and of the sweep. The process holds the tables and the second copy of the new
+values: 4.0 GB against 3.4 GB for set 10 at 400 um, 25.8 GB against 20.4 GB at 200 um (some 215
+bytes per voxel: two plans' tables and two batches' values).
+
 **Draining terminals: the chain, chosen before the run.** The order holds only where every flow
 runs from an earlier phase or the same one. Where a tissue voxel drains into an A or P terminal (the
 perfusion before the calibration drains 30.5 % of set 1000's links so, and set 10's frozen explicit

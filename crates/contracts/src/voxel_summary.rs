@@ -330,10 +330,12 @@ pub struct VoxelTransportBatch {
     /// How the sweep ordered the trees' nodes and the tissue, chosen before the run from the
     /// perfusion's well links; the same bits either way.
     pub order: VoxelSweepOrder,
-    /// How the sweep on a CUDA device came by the well links of the trees mode: from their
-    /// compact table where the table holds the wells and the run with it leaves a tenth of the
-    /// card free or takes no more than with the bins, else walking the bins of the wells' balls,
-    /// with the same bits; `None` (`null`) on the CPU and without wells (the beads mode).
+    /// How the sweep came by the well links of the trees mode, with the same bits either way.
+    /// On a CUDA device from their compact table where the table holds the wells and the run
+    /// with it leaves a tenth of the card free or takes no more than with the bins, else walking
+    /// the bins of the wells' balls. On the CPU from the table of the links with a flow where
+    /// the host's memory holds it beside the least the run takes, else walking the bins of the
+    /// wells' balls at each step. `None` (`null`) without wells (the beads mode).
     pub well_links: Option<VoxelWellLinks>,
     /// The passes of the steps of a sweep cut into the parts of a partition, each step's until
     /// no value received across a cut changed; `None` (`null`) for a sweep of the whole grid.
@@ -455,13 +457,14 @@ pub enum VoxelPreconditioner {
     None,
 }
 
-/// The way the sweep of a voxel run on a CUDA device came by the well links of the trees mode,
-/// the links between the wells' nodes and the voxels of their balls; each link's flow is found
-/// from the pressures at each use, with the same bits either way.
+/// The way the sweep of a voxel run, or a solve on a CUDA device, came by the well links of the
+/// trees mode, the links between the wells' nodes and the voxels of their balls; each link's
+/// flow follows from the pressures, with the same bits either way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum VoxelWellLinks {
-    /// Read from their compact table, a well and its voxel's samples per link: the faster step.
+    /// Read from their table, built once: the faster step. A CUDA device's holds a well and its
+    /// voxel's samples per link, the CPU's the links with a flow and their flows.
     Table,
     /// Found walking the bins of the wells' balls: fewer bytes per voxel, a slower step.
     Bins,
