@@ -10,9 +10,10 @@
 //! of the phase's graph, whose storage is their lumen `volume_um3`. The faces are the tissue faces
 //! between two free voxels and the edges of the graph, and the well links from a terminal node to
 //! each voxel of its ball are found from the wells' balls ([`PlanWells`]), their flows computed
-//! where they are used; the boundary faces are the held links (a held voxel to a free neighbour:
-//! a bead's, a lobule's wall face) and the roots of the trees. Held voxels are no cells: those
-//! of an inflow (an arterial or portal bead, a lobule's portal vein) hold the inflow
+//! from the pressures, those with a flow kept in a table for the steps of the CPU's sweep
+//! ([`super::wells::WellTable`]); the boundary faces are the held links (a held voxel to a free
+//! neighbour: a bead's, a lobule's wall face) and the roots of the trees. Held voxels are no
+//! cells: those of an inflow (an arterial or portal bead, a lobule's portal vein) hold the inflow
 //! concentration of its tag, those of an outflow (a venous bead, a central vein) absorb what
 //! reaches them.
 //!
@@ -304,8 +305,9 @@ pub(crate) fn wall_weight(t: f32, theta: f32) -> f64 {
 ///
 /// The cells are the free tissue voxels (not held and a tissue fraction above 0), in the order of
 /// the voxels, then the nodes of the graph in their order. The faces are the tissue faces and the
-/// edges; the well links of the trees mode are found from the wells' balls (`PlanWells`), none
-/// kept, and a cell's row runs over its faces, its well links, then its boundary faces.
+/// edges; the well links of the trees mode are found from the wells' balls (`PlanWells`), those
+/// with a flow kept in its table for the sweep's steps, and a cell's row runs over its faces, its
+/// well links, then its boundary faces.
 #[derive(Debug, Clone)]
 pub struct PhasePlan {
     /// The pressure faces of a homogeneous avascular box, when present.
@@ -760,16 +762,19 @@ impl PhasePlan {
                     .into(),
             ));
         }
-        let wells = (!problem.wells.is_empty()).then(|| {
+        let wells = if problem.wells.is_empty() {
+            None
+        } else {
             let pressures = advection.then_some((&flow.node_pa[..], &flow.tissue_pa));
-            PlanWells::new(
+            Some(PlanWells::new(
                 problem.wells.clone(),
+                &problem.fractions,
                 &voxel_cell,
                 tissue_cells,
                 nodes,
                 pressures,
-            )
-        });
+            ))
+        };
         for (r, root) in problem.graph.roots.iter().enumerate() {
             boundary_faces.push(BoundaryFace {
                 cell: node_cell(root.node),
@@ -1183,6 +1188,12 @@ impl PhasePlan {
         if let Some(wells) = &self.wells {
             wells.of_cell(c, &self.fractions, f);
         }
+    }
+
+    /// The bytes of the table of the well links with a flow that the steps of the CPU's sweep
+    /// read (`WellTable`) and the links it holds; `None` without wells.
+    pub fn well_table(&self) -> Option<(u64, u64)> {
+        (self.wells.as_ref()).map(|wells| (wells.table.bytes(), wells.table.links()))
     }
 
     /// The cell at the other end of the well link `link` of a cell that is its node (`node`) or

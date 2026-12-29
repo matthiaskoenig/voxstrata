@@ -1241,6 +1241,41 @@ trees at 400 um after 80 steps of 0.25 s by at most 5.6e-16 mM in double and 3.0
 2.4e-7 mM; the sweep's extracts at 1000 um (`testdata/voxels/sweep`) hold to their 1e-12, and only
 the hash of the trees' state at 1000 um was pinned again.
 
+**The well links on the CPU: a table, built once.** The links between the terminals' nodes and
+the voxels of their balls and their flows \(g\,(p_n - p_v)\) follow from what the plan holds for
+good (the balls, the tissue fractions, the pressures), so every step's walk of the balls gave the
+same links. The plan walks them once, when it is built, and keeps the links with a flow in flat
+arrays (`transport/wells.rs`, `WellTable`), each on the side of the cell it flows into, which is
+all a step sums:
+
+- the side of the tissue: per tissue cell the start of its links from a node (\(q > 0\)), and per
+  link the node's cell and \(q\), in the order of the wells: what the pass before the tissue and
+  the chain's tissue cells read (`sweep::link_in_flow`);
+- the side of the nodes: per well the start of the segments of its ball's rows with a link into
+  its node (\(q < 0\)), per segment its row, its place along \(x\) and the start of its links, and
+  per link the voxel's cell and \(-q\), in the order of the box's voxels: what the pass after the
+  tissue, the chain's nodes and the parts of a partition read (`sweep::in_flow_segments`), each
+  sum in the shape of every ball sum.
+
+A link has a flow one way or none, so it is on one side at most and takes 12 bytes (a 32-bit cell
+and its flow in double); a segment takes 16, a tissue cell and a well 8 each (the starts are
+64-bit, as every index that grows with the links). Each stored flow is the double the walk
+computes and the links keep the walk's order, so the sums have the same bits as before, on any
+number of threads: the table is built on the threads of the pool, the tissue cells in runs of
+4096 and the wells one by one, joined in their order. A plan of fields that are not advected has
+no flow and walks no ball. The walks stay for what a plan computes once (its continuity
+residuals, the order of the sweep, the cuts of a partition) and for the single precision
+emulation of a device. A CPU run logs the table's links and bytes with each plan. A CUDA device
+keeps its own table or walks the bins (**The wells** in [On the GPU](#on-the-gpu)).
+
+Measured on 2026-12-29 at 400 um (3.1e6 voxels), the bile study over 20 s on 16 threads of a
+shared machine, the results the same bytes as before on 16 and on 4 threads: set 10000 trees
+(1.2e8 links of the blood with a flow, 39 per voxel, and 4.1e7 of the bile; tables of 1.58 GB and
+0.60 GB, 507 and 192 bytes per voxel) took 102 s for its transport against 249 s with the walks
+(the blood's batch, the trees apart, 31 s of steps against 79; the bile's, on the chain, 53 s
+against 151), and its process held 6.1 GB against 3.3 GB; set 10 (1.2e5 and 4.1e4 links, tables of
+25 and 24 MB, their starts) took 42 s against 46 s.
+
 **Draining terminals: the chain, chosen before the run.** The order holds only where every flow
 runs from an earlier phase or the same one. Where a tissue voxel drains into an A or P terminal (the
 perfusion before the calibration drains 30.5 % of set 1000's links so, and set 10's frozen explicit

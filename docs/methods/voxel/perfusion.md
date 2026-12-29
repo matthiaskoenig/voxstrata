@@ -264,7 +264,9 @@ inside, 4 bytes, from which the link follows by the same operations ([Linear
 solver](solver.md#on-the-gpu)). The table is the solve's own, freed with it, not the one the
 transport's plan builds by slot, so that the cells of a wavefront read their rows side by side
 ([Transport](transport.md)): kept for the plan it would add 4.3 GB to the plan's peak on set 1000
-at 100 um for at most the 0.2 s in which the build of the transport's flows makes its own.
+at 100 um for at most the 0.2 s in which the build of the transport's flows makes its own. The CPU's
+transport keeps a list of its own, of the links with a flow and their flows, built once with its
+plan, so that its steps walk no ball ([Transport](transport.md#the-trees-and-the-chain)).
 
 **The sums over a ball.** Every sum over a ball's links has one shape: the flow from the
 voxels into a node (\(\sum_i g_{ni} p_i\), the solve's product with \(A_{nt}\)), the magnitude of

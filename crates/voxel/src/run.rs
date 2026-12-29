@@ -185,6 +185,8 @@ const BILE_PROPERTIES: [&str; 4] = [
 /// ([`host::ensure_host_fits`]), before the vessel set is read;
 /// [`VoxelError::Contract`] for a field the voxel transport does not take, once the problem is
 /// assembled and before the perfusion is solved;
+/// [`VoxelError::Capacity`] on the CPU for a table of the well links of an advected field's plan
+/// that the host's memory does not hold ([`host::ensure_well_table_fits`]), before it is built;
 /// [`VoxelError::Diffusion`] where a field's implicit diffusion does not converge in a step;
 /// [`VoxelError::Memory`] on a CUDA device for a transport, with cells the transports and the
 /// cells, with regions, MRI or CT the observation, its free memory cannot hold, from their arrays
@@ -1182,6 +1184,7 @@ fn run_solving_to(
                     .as_mut()
                     .expect("held to its phase's last batch");
                 let flow = phase.solution.as_mut().expect("held on the CPU");
+                ensure_well_table_fits(problem)?;
                 let mut cut = crate::transport::compartments::Cut::new(problem, flow)?;
                 let plan = cut.plan(problem, flow, true)?;
                 let (of, kept, interfaces) = cut.sizes();
@@ -1190,6 +1193,7 @@ fn run_solving_to(
                      {interfaces} interfaces in the sweep",
                     spec.phase.name()
                 );
+                log_well_table(&plan, spec.phase);
                 phase.plans.push((true, Arc::new(plan)));
                 phase.cut = Some(Arc::new(cut));
             }
@@ -1222,12 +1226,16 @@ fn run_solving_to(
                         Some((_, plan)) => Arc::clone(plan),
                         None => {
                             let flow = phase.solution.as_ref().expect("held on the CPU");
+                            if spec.advection {
+                                ensure_well_table_fits(assembled)?;
+                            }
                             let mut plan = PhasePlan::new(assembled, flow, spec.advection)?;
                             if let Some(c) = channel {
                                 plan.connect_channel(c)?;
                             } else if avascular {
                                 plan.immerse()?;
                             }
+                            log_well_table(&plan, spec.phase);
                             let plan = Arc::new(plan);
                             phase.plans.push((spec.advection, Arc::clone(&plan)));
                             plan
@@ -1557,6 +1565,27 @@ fn device_flows(
         per_voxel(given)
     );
     Ok(built)
+}
+
+/// Checks that the table of the well links with a flow of a plan of advected fields through
+/// `problem` on the CPU fits the host's memory ([`host::ensure_well_table_fits`]), before the
+/// plan builds it.
+fn ensure_well_table_fits(problem: &PerfusionProblem) -> Result<(), VoxelError> {
+    let links = problem.wells.sizes().links;
+    host::ensure_well_table_fits(links, host::available_host_memory())
+}
+
+/// Logs the table of the well links with a flow that the steps of the CPU's sweep of `plan` read
+/// ([`PhasePlan::well_table`]), its links and its bytes; nothing for a plan without wells.
+fn log_well_table(plan: &PhasePlan, phase: Phase) {
+    if let Some((bytes, links)) = plan.well_table() {
+        log::info!(
+            "voxel run: the {}'s sweep reads {links} well links with a flow from a table of \
+             {bytes} bytes, {:.1} per voxel",
+            phase.name(),
+            bytes as f64 / plan.voxel_cell.len() as f64
+        );
+    }
 }
 
 /// The threads of the store's writer of a run of `threads` threads on `on`: as many on a CUDA

@@ -47,6 +47,9 @@
 //! ([`links_before`]), sweeps the tissue starting from them, then sums each draining well's
 //! in-flows from its ball ([`balls_after`]) and sweeps the draining trees' nodes with them: the
 //! same operations in the same order as the one chain, so the same bits.
+//! Either way a step reads the well links with a flow and their flows from the plan's table
+//! ([`super::wells::WellTable`]), which keeps the order of the walks of the wells' balls, and
+//! walks no ball.
 //! In single precision a device carries the rounding of each new value as a remainder (R26),
 //! `(S_c + dt q_out) (u_c'' - u_c')` of its value `u_c''` in double, into the cell's next step; in
 //! double there is none.
@@ -435,8 +438,10 @@ pub(crate) fn tissue_links<const W: usize>(
 /// each lane's advected amounts `sum q u'` (into `adv`, a lane each) with `u'` the node's new
 /// value `ahead`, each from 0 in the order of the wells: the first sums of the cell's step (links
 /// first), which the sweep with the trees apart takes in a pass before the tissue, the nodes they
-/// come from swept by then ([`super::TreesApart`]). 0 without wells or links into the cell.
-#[inline(never)]
+/// come from swept by then ([`super::TreesApart`]). 0 without wells or links into the cell. The
+/// links are the plan's table's ([`super::wells::WellTable`]), those flowing into the cell with
+/// their flows as the walk of the wells' balls gives them, so no step walks a ball.
+#[inline]
 pub(crate) fn link_in_flow<const W: usize>(
     plan: &PhasePlan,
     c: usize,
@@ -446,16 +451,17 @@ pub(crate) fn link_in_flow<const W: usize>(
 ) -> f64 {
     *adv = [0.0; W];
     let mut q_in = 0.0;
-    plan.well_links_of(c, |link, _| {
-        if link.q > 0.0 {
-            let q = coefficient(link.q);
-            q_in += q;
-            let up = plan.other_cell(&link, false) as usize;
-            for (j, a) in adv.iter_mut().enumerate() {
-                *a += q * ahead(up, j);
-            }
+    let Some(wells) = &plan.wells else {
+        return q_in;
+    };
+    let (nodes, flows) = wells.table.links_into(c);
+    for (&up, &flow) in nodes.iter().zip(flows) {
+        let q = coefficient(flow);
+        q_in += q;
+        for (j, a) in adv.iter_mut().enumerate() {
+            *a += q * ahead(up as usize, j);
         }
-    });
+    }
     q_in
 }
 
@@ -645,7 +651,8 @@ pub(crate) fn boundary_sums<const W: usize>(
 /// chunk of `W`, `u'` the new value `ahead(cell, j)` of the link's voxel, given beside it, each
 /// from `-0.0` in the order of the voxels. A segment lies in one part of any partition (the cuts
 /// sit at multiples of its edge), and the voxels of a segment not its own are not read (the
-/// amounts beside it are no sums).
+/// amounts beside it are no sums). The segments and their links are the plan's table's
+/// ([`super::wells::WellTable`]), as the walk of the ball gives them.
 pub(crate) fn in_flow_segments<const W: usize>(
     plan: &PhasePlan,
     w: usize,
@@ -657,40 +664,28 @@ pub(crate) fn in_flow_segments<const W: usize>(
     let Some(wells) = &plan.wells else {
         return;
     };
-    let mut open: Option<InFlowSegment> = None;
-    let mut adv = [-0.0; W];
-    let mut k = 0;
-    wells.of_well_in_segments(w, &plan.fractions, |row, segment, link| {
-        if link.q >= 0.0 || link.q.is_nan() {
-            return;
-        }
-        let at = open.as_ref().map(|s| (s.row, s.segment));
-        if at != Some((row, segment)) {
-            if let Some(done) = open.take() {
-                each(done, &adv);
-                k += 1;
+    for (k, s) in wells.table.segments_of(w).enumerate() {
+        let voxel = wells.voxel_of[s.cells[0] as usize];
+        let mut adv = [-0.0; W];
+        let sums = own(voxel).then(|| {
+            let mut q = -0.0;
+            for (&up, &flow) in s.cells.iter().zip(s.flows) {
+                let flow = coefficient(flow);
+                q += flow;
+                for (j, a) in adv.iter_mut().enumerate() {
+                    *a += flow * ahead(up as usize, j);
+                }
             }
-            let mine = own(link.voxel);
-            adv = [-0.0; W];
-            open = Some(InFlowSegment {
-                row,
-                segment,
-                voxel: link.voxel,
-                k,
-                sums: mine.then_some(-0.0),
-            });
-        }
-        if let Some(q) = open.as_mut().and_then(|s| s.sums.as_mut()) {
-            let flow = coefficient(-link.q);
-            *q += flow;
-            let up = plan.other_cell(&link, true) as usize;
-            for (j, a) in adv.iter_mut().enumerate() {
-                *a += flow * ahead(up, j);
-            }
-        }
-    });
-    if let Some(done) = open {
-        each(done, &adv);
+            q
+        });
+        let segment = InFlowSegment {
+            row: s.row,
+            segment: s.segment,
+            voxel,
+            k,
+            sums,
+        };
+        each(segment, &adv);
     }
 }
 

@@ -15,7 +15,9 @@ pub enum VoxelError {
     #[error(transparent)]
     Lobules(#[from] lobules::LobuleError),
     /// A count past what the engine holds: past its 32-bit indices (the voxels of a card's slab
-    /// with its halo, the vessel pieces of the graph, the cells and faces of the transport).
+    /// with its halo, the vessel pieces of the graph, the cells and faces of the transport), or
+    /// past the host's memory (the bytes of the CPU sweep's table of the well links,
+    /// [`crate::host::ensure_well_table_fits`]).
     #[error("at least {count} {what}, more than the {limit} {within}")]
     Capacity {
         /// What is counted, naming the card whose slab holds it where the limit is a card's:

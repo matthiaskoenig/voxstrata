@@ -40,11 +40,15 @@ pub const ZONATION_BYTES: u64 = 4;
 
 /// The least host memory in bytes per voxel each phase of a run takes at its peak; the run
 /// takes the highest ([`HostPhases::bytes`]), since each phase drops what the next does not need.
-/// The well links of the trees mode take none that grows with them: the CPU's sweep finds them
-/// from the terminals' balls at each step, and a CUDA device's table of them is built on the
-/// host a batch of rows at a time and copied to the device batch by batch (the CUDA sweep's
-/// table of the well links), the host holding the links of one batch, of at most 2^21 rows or
-/// 128 wells whatever the threads (about 80 MB at set 1000's 3.35 links per voxel).
+/// The well links of the trees mode: the CPU's sweep keeps those with a flow in a table built
+/// with each plan (`transport::wells::WellTable`: 12 bytes a link, 16 a segment of the draining
+/// balls' rows and 8 a tissue cell, on set 10 at 400 um 8 bytes per voxel), which the figures
+/// leave out, as they leave out what a field adds beyond the least: they stay a lower bound,
+/// and the table is checked by itself once the links are counted ([`ensure_well_table_fits`]). A
+/// CUDA device's table of them is built on the host a batch of rows at a time and copied to the
+/// device batch by batch (the CUDA sweep's table of the well links), the host holding the links
+/// of one batch, of at most 2^21 rows or 128 wells whatever the threads (about 80 MB at set
+/// 1000's 3.35 links per voxel).
 ///
 /// The phases' figures are about 10 % below the lowest peaks measured: a run is refused only
 /// where it surely does not fit, and the margin covers the runs' spread between sets, modes and
@@ -402,9 +406,47 @@ pub fn ensure_host_fits(
     }
 }
 
+/// The bytes a link takes in the table of the well links with a flow that the CPU's sweep reads
+/// (`transport::wells::WellTable`): the 32-bit cell at its other end and its flow in double.
+pub const WELL_TABLE_LINK_BYTES: u64 = 12;
+
+/// Checks that the table of the well links with a flow of a plan of advected fields on the CPU
+/// fits the host memory `available` (from [`available_host_memory`]; `None` checks nothing), for
+/// the `links` well links of the plan's problem ([`crate::WellSizes::links`]): a perfusion
+/// leaves next to none of them without a flow (one between a node and a voxel at one pressure),
+/// so the table takes [`WELL_TABLE_LINK_BYTES`] for each, and its starts and segments on top.
+/// Set 10000 trees at 100 um has 6.7e9 links of the blood, a table of 80 GB.
+///
+/// Errors: [`VoxelError::Capacity`] naming the table's bytes and the links where they exceed
+/// `available`, before the table is built.
+pub fn ensure_well_table_fits(links: u64, available: Option<u64>) -> Result<(), VoxelError> {
+    let needed = links.saturating_mul(WELL_TABLE_LINK_BYTES);
+    match available {
+        Some(available) if needed > available => Err(VoxelError::Capacity {
+            what: format!("bytes of the CPU sweep's table of the {links} well links"),
+            count: needed,
+            limit: available,
+            within: "bytes the host has available",
+        }),
+        _ => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_table_of_the_well_links_beyond_the_host_memory_is_refused_naming_it() {
+        assert!(ensure_well_table_fits(1_000, Some(12_000)).is_ok());
+        assert!(ensure_well_table_fits(u64::MAX, None).is_ok());
+        let error = ensure_well_table_fits(1_000, Some(11_999)).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "at least 12000 bytes of the CPU sweep's table of the 1000 well links, more than \
+             the 11999 bytes the host has available"
+        );
+    }
 
     const CPU: Device = Device::Cpu { threads: 1 };
 
