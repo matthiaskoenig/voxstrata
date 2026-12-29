@@ -23,8 +23,8 @@ use common::fields::{pin_hash, six_fields, six_fields_still, six_options};
 use common::reference::{Case, DEFAULT_DT};
 use common::sweep::{channel_field, random_state, source_channel};
 use common::transport::{
-    Batch, D_SPT, balance, batch_at, block, cpu_transport, no_flow, on_one_thread, plan_at,
-    set_10_flow, set_10_flow_at, set_10_flow_on, still_field, storage_of,
+    Batch, D_SPT, balance, batch_at, block, block_of, cpu_transport, no_flow, on_one_thread,
+    plan_at, set_10_flow, set_10_flow_at, set_10_flow_on, still_field, storage_of,
 };
 
 /// The plan of the block of [`block`] of 32^3 voxels of 5 um for the SPT diffusion at the step
@@ -638,6 +638,48 @@ fn measure_the_step_with_and_without_the_diffusion() {
 }
 
 #[test]
+#[ignore = "a measurement: run with --run-ignored only, alone, on a release build"]
+fn measure_the_diffusion_of_two_lanes_of_a_class() {
+    // The wall time of a step of two still fields of one class (300 um^2/s, so the step is their
+    // diffusion: one tile of two lanes) on a block of 144^3 voxels of 400 um without flow, from
+    // random states at a step of 2 s (kappa 0.0225, Jacobi), on 4 and on 16 threads: the least and
+    // the median of 12 steps, and the iterations.
+    let problem = block(144, 400.0);
+    let flow = no_flow(&problem);
+    let fields: Vec<FieldSpec> = (0..2)
+        .map(|k| {
+            let mut field = still_field(300.0, 0.0, &[], 0.0);
+            field.id = format!("s{k}");
+            field
+        })
+        .collect();
+    let dt = 2.0;
+    for threads in [4, 16] {
+        let fields: Vec<&FieldSpec> = fields.iter().collect();
+        let batch = batch_at(&problem, &flow, &fields, &VoxelOptions::default(), dt);
+        let mut transport = Transport::new(batch.0, batch.1, threads).unwrap();
+        for k in 0..2 {
+            let values = random_state(transport.cells(), 3 + k as u64);
+            transport.set_state(k, &values).unwrap();
+        }
+        let mut ms: Vec<f64> = (1..=12)
+            .map(|n| {
+                let start = std::time::Instant::now();
+                transport.advance(f64::from(n) * dt).unwrap();
+                start.elapsed().as_secs_f64() * 1e3
+            })
+            .collect();
+        ms.sort_by(f64::total_cmp);
+        let tally = transport.diffusion(0).unwrap().unwrap();
+        eprintln!(
+            "{threads} threads: {:.1} ms a step at the least, {:.1} at the median; kappa {:.4}, \
+             {:.2} iterations a step",
+            ms[0], ms[6], tally.kappa, tally.mean_iterations
+        );
+    }
+}
+
+#[test]
 fn the_single_diffusion_is_bitwise_alike_on_one_and_four_threads() {
     // The single path, in float as a device runs it, on the pulse at kappa 1680 (the V-cycle) and
     // at kappa 0.0168 (Jacobi): the values, the iterations and the residual the same bits on one
@@ -906,6 +948,97 @@ fn the_batched_cg_equals_each_lane_alone_with_its_iterations() {
                     }
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn lanes_that_stop_at_different_iterations_keep_the_bits_of_each_alone() {
+    // Four fields of one class (one porosity and one diffusion coefficient, so one tile solved in
+    // the same passes) on a block of 37 x 21 x 18 voxels of 5 um, which ends inside a brick along
+    // every axis, without flow, from states that take different iterations: random values, a
+    // constant (which the start meets), a pulse in one voxel and a ramp. By Jacobi (kappa 0.36)
+    // and by the V-cycle (kappa 72), and with the conjugate gradient restarted once a step, where
+    // a lane checks its true residual and restarts while the others iterate: after each step
+    // every lane's values, boundary amounts and tally are the bits of its field alone, and the
+    // lanes of the tile differ in their iterations (three counts by Jacobi, by the V-cycle the
+    // constant's none and the others').
+    let problem = block_of([37, 21, 18], 5.0);
+    let flow = no_flow(&problem);
+    let fields: Vec<FieldSpec> = (0..4)
+        .map(|k| {
+            let text = format!(
+                r#"{{"id": "g{k}", "phase": "blood", "diffusion": 300.0, "porosity": 0.15,
+                    "advection": true, "initial": 0.0}}"#
+            );
+            serde_json::from_str(&text).unwrap()
+        })
+        .collect();
+    let state = |k: usize, n: usize| -> Vec<f64> {
+        match k {
+            0 => random_state(n, 7),
+            1 => vec![0.7; n],
+            2 => (0..n).map(|c| f64::from(u8::from(c == n / 3))).collect(),
+            _ => (0..n).map(|c| c as f64 / n as f64).collect(),
+        }
+    };
+    let steps: u32 = 3;
+    for (dt, preconditioner) in [
+        (0.005, Preconditioner::Jacobi),
+        (1.0, Preconditioner::VCycle),
+    ] {
+        for restart in [false, true] {
+            let run = |lanes: &[usize]| {
+                let fields: Vec<&FieldSpec> = lanes.iter().map(|&k| &fields[k]).collect();
+                let batch = batch_at(&problem, &flow, &fields, &VoxelOptions::default(), dt);
+                let mut transport = Transport::new(batch.0, batch.1, SIX_THREADS).unwrap();
+                if restart {
+                    voxel::testing::restart_the_diffusion_once_a_step(&mut transport);
+                }
+                for (lane, &k) in lanes.iter().enumerate() {
+                    let values = state(k, transport.cells());
+                    transport.set_state(lane, &values).unwrap();
+                }
+                (1..=steps)
+                    .map(|n| {
+                        transport.advance(f64::from(n) * dt).unwrap();
+                        (0..lanes.len())
+                            .map(|lane| {
+                                let tally = transport.diffusion(lane).unwrap();
+                                (lane_hash(&transport, lane), tally)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let together = run(&[0, 1, 2, 3]);
+            let mut iterations = Vec::new();
+            for k in 0..4 {
+                let alone = run(&[k]);
+                for (n, (together, alone)) in together.iter().zip(&alone).enumerate() {
+                    let at = format!("{dt} s, restart {restart}: g{k}, step {}", n + 1);
+                    let ((hash, tally), (alone_hash, alone_tally)) = (together[k], alone[0]);
+                    assert_eq!(hash, alone_hash, "{at}");
+                    assert_eq!(solves_of(tally), solves_of(alone_tally), "{at}");
+                    let tally = tally.unwrap();
+                    assert_eq!(tally.preconditioner, preconditioner, "{at}");
+                    assert_eq!(tally.class, 0, "{at}");
+                    let restarts = u64::from(restart && k != 1) * (n as u64 + 1);
+                    assert_eq!(tally.restarts, restarts, "{at}");
+                }
+                iterations.push(alone[alone.len() - 1][0].1.unwrap().max_iterations);
+            }
+            let hashes: Vec<u64> = together[together.len() - 1].iter().map(|l| l.0).collect();
+            eprintln!("{dt} s, restart {restart}: iterations {iterations:?}, hashes {hashes:x?}");
+            assert_eq!(iterations[1], 0, "the constant field takes no iteration");
+            let mut distinct = iterations.clone();
+            distinct.sort_unstable();
+            distinct.dedup();
+            let least = match preconditioner {
+                Preconditioner::Jacobi => 3,
+                _ => 2,
+            };
+            assert!(distinct.len() >= least, "{dt} s: iterations {iterations:?}");
         }
     }
 }

@@ -5,8 +5,8 @@ use std::cell::{Cell, RefCell};
 use rayon::ThreadPoolBuilder;
 use voxel::partition::{Axis, Partition};
 use voxel::reduce::{
-    Accumulator, BRICK, CHUNK, LANES, Neumaier, Plain, brick_of, brick_sum, brick_sums,
-    brick_voxels, bricks, chunk_sum, chunk_sums, chunks, grid_sum, grid_sums, list_sum,
+    Accumulator, BRICK, CHUNK, LANES, Neumaier, Plain, RowSums, Running, brick_count, brick_of,
+    brick_sum, brick_sums, brick_voxels, bricks, chunk_sum, chunk_sums, chunks, grid_sum, list_sum,
     tree_combine,
 };
 
@@ -461,20 +461,79 @@ fn a_brick_sum_of_a_brick_outside_the_grid_is_refused() {
     let _: Plain = brick_sum([5, 0, 5], 0, |_| Some(1.0));
 }
 
+/// The sums of `components` values per voxel of a grid of `dims` voxels taken row by row
+/// (`RowSums`), as a pass takes them: each row of bricks its rows by z and then y, a voxel without
+/// a value adding `absent` (nothing where it is `None`).
+fn row_sums(
+    dims: [usize; 3],
+    components: usize,
+    absent: Option<f64>,
+    value: impl Fn(u64, usize) -> Option<f64>,
+) -> Vec<f64> {
+    let [nx, ny, nz] = dims;
+    let [_, by, _] = bricks(dims);
+    let mut sums = RowSums::new(dims, components);
+    let mut running = Running::new(nx, components);
+    for (unit, partials) in sums.brick_rows().into_iter().enumerate() {
+        running.clear();
+        let (j, k) = (unit % by, unit / by);
+        for z in BRICK * k..nz.min(BRICK * (k + 1)) {
+            for y in BRICK * j..ny.min(BRICK * (j + 1)) {
+                let row = running.row(y);
+                for x in 0..nx {
+                    let v = (x + nx * (y + ny * z)) as u64;
+                    for c in 0..components {
+                        if let Some(x_c) = value(v, c).or(absent) {
+                            row[c * nx + x] += x_c;
+                        }
+                    }
+                }
+            }
+        }
+        running.merge_into(partials);
+    }
+    sums.totals().to_vec()
+}
+
 #[test]
-fn grid_sums_are_the_grid_sums_of_their_components_bit_for_bit() {
-    // Three sums in one pass on grids that end inside a brick: each the bits of its own
-    // `grid_sum` of plain sums, `None` adding to none.
-    for dims in [[37, 21, 18], [16, 16, 16], [70, 3, 1]] {
-        let value = |v: u64| random_value(v).map(|x| [x, x * x, -2.5 * x]);
-        let sums = on_threads(1, || grid_sums::<3>(dims, value));
-        for k in 0..3 {
-            let one = on_threads(1, || {
-                grid_sum::<Plain>(dims, |v| value(v).map(|x| x[k])).value()
-            });
-            assert_eq!(sums[k].to_bits(), one.to_bits(), "{dims:?}, sum {k}");
+fn row_sums_are_the_brick_sums_of_their_components_bit_for_bit() {
+    // Three sums taken row by row on grids that end inside a brick, thinner than a brick or of
+    // one brick: each the bits of the bricks' sums in their 32 lanes (`by_hand`, every 32nd voxel
+    // of the brick in ascending order, the lanes merged in order) combined in the fixed tree,
+    // and of `grid_sum`; whether a voxel without a value adds nothing, +0 or -0.
+    let value = |v: u64, c: usize| -> Option<f64> {
+        let x = random_value(v)?;
+        Some([x, x * x, -2.5 * x][c])
+    };
+    for dims in [
+        [37, 21, 18],
+        [16, 16, 16],
+        [70, 3, 1],
+        [1, 1, 1],
+        [5, 40, 33],
+        [33, 1, 50],
+    ] {
+        for absent in [None, Some(0.0), Some(-0.0)] {
+            let sums = row_sums(dims, 3, absent, value);
+            for (c, sum) in sums.iter().enumerate() {
+                let partials: Vec<Plain> = (0..brick_count(dims) as u64)
+                    .map(|brick| by_hand(dims, brick, |v| value(v, c)))
+                    .collect();
+                let reference = reference_tree(&partials).value();
+                let at = format!("{dims:?}, sum {c}, absent {absent:?}");
+                assert_eq!(sum.to_bits(), reference.to_bits(), "{at}");
+                let grid = on_threads(1, || grid_sum::<Plain>(dims, |v| value(v, c)).value());
+                assert_eq!(sum.to_bits(), grid.to_bits(), "{at}");
+            }
         }
     }
+}
+
+#[test]
+fn row_sums_of_a_grid_without_voxels_are_zero() {
+    let mut sums = RowSums::new([4, 0, 9], 2);
+    assert!(sums.brick_rows().is_empty());
+    assert_eq!(sums.totals(), [0.0, 0.0]);
 }
 
 #[test]
