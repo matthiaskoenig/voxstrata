@@ -1,7 +1,9 @@
 //! Where a solve of the engine runs, and in which precision.
 
+use std::sync::Arc;
+
 use contracts::{ContractError, Precision};
-use rayon::ThreadPoolBuilder;
+use rayon::{ThreadPool, ThreadPoolBuilder};
 
 use crate::VoxelError;
 use crate::cuda::CudaDevice;
@@ -41,15 +43,25 @@ impl Device {
         match *self {
             Device::Cuda(_) => Ok(f()),
             Device::Cpu { threads } => {
-                if threads == 0 {
-                    return Err(VoxelError::Contract(ContractError::Invalid(
-                        "a CPU device needs at least 1 thread, got 0 threads".into(),
-                    )));
-                }
-                let pool = (ThreadPoolBuilder::new().num_threads(threads).build())
-                    .map_err(|e| VoxelError::Solver(format!("a pool of {threads} threads: {e}")))?;
+                let pool = pool(threads)?;
                 Ok(pool.install(f))
             }
         }
     }
+}
+
+/// A rayon pool of `threads` threads: the one pool of a run, which its batches and its cells
+/// share, or the pool of a transport or of cells built alone.
+///
+/// Errors: [`VoxelError::Contract`] for 0 threads (which rayon would read as its default);
+/// [`VoxelError::Solver`] where the pool cannot be built.
+pub(crate) fn pool(threads: usize) -> Result<Arc<ThreadPool>, VoxelError> {
+    if threads == 0 {
+        return Err(VoxelError::Contract(ContractError::Invalid(
+            "a CPU device needs at least 1 thread, got 0 threads".into(),
+        )));
+    }
+    let pool = (ThreadPoolBuilder::new().num_threads(threads).build())
+        .map_err(|e| VoxelError::Solver(format!("a pool of {threads} threads: {e}")))?;
+    Ok(Arc::new(pool))
 }
