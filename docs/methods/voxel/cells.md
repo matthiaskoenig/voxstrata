@@ -321,7 +321,23 @@ either phase, the CPU's model for model: in double within 1e-10 of the CPU (the 
 beads at 1000 um, a decaying species in no law on set 10 trees at 1000 um).
 
 Bead voxels and voxels without tissue hold no cell. On the CPU the step is
-`voxel::cells::coupling::couple`, which the CUDA kernel repeats operation for operation. The stiff
+`voxel::cells::coupling::couple`, which the CUDA kernel repeats operation for operation. The cells
+of a run step in pieces on the threads of the pool, 16 pieces per thread whatever the number of
+cells, each piece block after block of 16 cells: the points of a block are made as `couple` makes
+a point, integrated in one call of the host build's loop over the points (which copies each point
+out of the arrays and keeps its own step control, so a point's bits do not depend on its block)
+and closed as `couple` closes a point. The fields are read and written in the rows of their
+batches, the working arrays are made once per thread, and what every voxel shares (the tolerances,
+the length of the step, the point parameters which are no phase, neighbourhood input or mapped
+value) is computed once, so a split step allocates nothing per cell and does no serial work over
+the cells. A cell's step does not depend on its piece, so the cells are the same bits on any number
+of threads. No cell is skipped: the integration from a state is a function of the point alone, but
+in a run no two cells hold the same point (the transport leaves every voxel its own
+concentrations), and nothing in a model says that a state stays where it is. The time of the
+step is the integration's: on set 10 with trees at 400 um (2.97e6 cells of the gadoxetate and ICG
+model, split steps of 5 s at rtol 1e-4) a cell takes about 40 step attempts per split step, some
+0.3 us of a core each, and the CPU time of the cells' steps is the same within 1 % for blocks of
+1 to 256 cells (measured on 2026-12-29 on 16 threads of a shared Intel Core i7-12700). The stiff
 uptake lives inside the implicit Rosenbrock step, which is why the driven coupling of the finite
 elements (an implicit sink of the cells inside the transport solve, [Cell
 models](../cells.md#driven-coupling)) is not needed here. Strang splitting is second order in

@@ -842,6 +842,65 @@ impl CellModel {
             }))
     }
 
+    /// The point parameters every voxel of `volume_um3` um^3 shares, each in its place of
+    /// [`CellModel::point`] with the operations of it, 0 in the places of those which a voxel
+    /// sets ([`CellModel::vary_point`]): the voxel-relative inputs, the compartments of a fixed
+    /// size and the study's constants, computed once for the cells of a run instead of in every
+    /// voxel.
+    pub(crate) fn shared_point(&self, volume_um3: f64) -> Vec<f64> {
+        let phases = 2 + usize::from(self.bile);
+        (std::iter::repeat_n(0.0, phases))
+            .chain(self.relative.iter().copied())
+            .chain((self.fixed.iter()).map(|&litres| fixed_size(litres, volume_um3)))
+            .chain(std::iter::repeat_n(0.0, self.neighborhood_inputs))
+            .chain(self.parameters.iter().map(|p| match p {
+                CellParameterValue::Constant(value) => *value,
+                CellParameterValue::Mapped { .. } => 0.0,
+            }))
+            .collect()
+    }
+
+    /// Sets the point parameters of `p` which a voxel of the tissue fraction `tissue` and the
+    /// phases `shares` does not share with the others, with the operations of
+    /// [`CellModel::point`]: its phases, its neighbourhood inputs and its values of the mapped
+    /// parameters, `mapped` as [`CellModel::point`] takes them. On [`CellModel::shared_point`],
+    /// `p` is then the voxel's point.
+    ///
+    /// # Panics
+    ///
+    /// Where `mapped` or `p` is not of the sizes of the model.
+    pub(crate) fn vary_point(
+        &self,
+        shares: PhaseShares,
+        tissue: f64,
+        mapped: &[f64],
+        p: &mut [f64],
+    ) {
+        assert_eq!(
+            mapped.len(),
+            self.input_count(),
+            "a value per spatial input"
+        );
+        assert_eq!(p.len(), self.source.parameter_ids.len(), "a point");
+        p[0] = shares.blood * tissue;
+        p[1] = shares.cells() * tissue;
+        if self.bile {
+            p[2] = shares.bile * tissue;
+        }
+        if mapped.is_empty() {
+            return;
+        }
+        let (neighbors, mapped) = mapped.split_at(self.neighborhood_inputs);
+        let first = p.len() - self.parameters.len();
+        p[first - neighbors.len()..first].copy_from_slice(neighbors);
+        let mut mapped = mapped.iter();
+        for (slot, parameter) in p[first..].iter_mut().zip(&self.parameters) {
+            if parameter.is_mapped() {
+                *slot = *mapped.next().expect("a mapped value");
+            }
+        }
+    }
+
     /// The ids of the study's parameters ([`CellModel::parameters`]), in their order: the last
     /// point parameters ([`CellModel::point`]).
     pub fn parameter_ids(&self) -> &[String] {
@@ -1737,6 +1796,59 @@ fn degree(expr: &Expr, read: &impl Fn(Symbol) -> Result<Degree, String>) -> Resu
                     }
                     Ok(Degree::Of(0.0))
                 }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use contracts::{Study, Table};
+
+    use super::*;
+
+    #[test]
+    fn the_shared_point_varied_per_voxel_is_the_point_of_each_voxel() {
+        // The model of gadoxetate and ICG with a bile compartment and no mapped parameter, and
+        // the tumour model with constants of the study and a parameter mapped per voxel: the
+        // values the voxels share once, then each voxel's own written over those of the voxel
+        // before, are the point of the voxel bit for bit.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/studies");
+        let volume = 400.0f64.powi(3);
+        let cases = [
+            ("voxels", "vessels_10_ged_icg_trees_cells.study.json", 0.004),
+            ("hcc_tree", "4nM.study.json", 0.0),
+        ];
+        for (dir, name, bile) in cases {
+            let dir = root.join(dir);
+            let (study, _) = Study::read(dir.join(name)).unwrap();
+            let mut spec = study.cells.unwrap();
+            if bile == 0.0 {
+                spec.parameters.push(CellParameter {
+                    id: "state_code".into(),
+                    value: Coefficient::Table(Table {
+                        map: "state_code".into(),
+                        points: vec![[0.0, 0.0], [4.0, 4.0]],
+                    }),
+                    replace: None,
+                });
+            }
+            let model = CellModel::load(&spec, &study.fields, &dir).unwrap();
+            assert_eq!(model.bile, bile > 0.0, "{name}");
+            assert_eq!(model.mapped_count(), usize::from(bile == 0.0), "{name}");
+            let shares = model.shares(0.15, bile);
+            let mut p = model.shared_point(volume);
+            assert_eq!(p.len(), model.source.parameter_ids.len(), "{name}");
+            assert!(p.iter().any(|&value| value != 0.0), "{name} shares none");
+            for (tissue, code) in [(1.0, 3.0), (0.625, 1.0), (0.015625, 2.0)] {
+                let mapped = vec![code; model.mapped_count()];
+                model.vary_point(shares, tissue, &mapped, &mut p);
+                let point: Vec<f64> = model.point(shares, tissue, volume, &mapped).collect();
+                assert_eq!(
+                    p.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                    point.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                    "{name} at the tissue fraction {tissue}: {p:?} against {point:?}"
+                );
             }
         }
     }

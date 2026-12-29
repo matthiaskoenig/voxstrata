@@ -8,8 +8,9 @@
 //! its stored states ([`CellModel::stored`]) and its step between split steps; its linked
 //! species are the voxel's amounts of the linked fields in their phases, the blood or the bile,
 //! which the transports of the fields hold. A split step of the cells ([`Cells::step`]) is
-//! [`coupling::couple`] in every tissue voxel: on the CPU in blocks of cells on a pool of
-//! threads, in double ([`CpuCells`]); on a CUDA device one thread per cell, in the precision of
+//! [`coupling::couple`] in every tissue voxel: on the CPU in pieces of the cells on a pool of
+//! threads, the cells of a piece in blocks which the integrator takes in one call, in double
+//! ([`CpuCells`]); on a CUDA device one thread per cell, in the precision of
 //! the transports ([`DeviceCells`]), in double within 1e-10 of the CPU, for any number of links
 //! of the blood and the bile.
 //!
@@ -39,10 +40,10 @@ use contracts::{ContractError, Phase, Precision};
 
 use crate::VoxelError;
 use crate::transport::device_plan::FlowsIn;
-use crate::transport::sweep::{column, set_column};
 use crate::transport::{DeviceBlood, FieldRef, PhasePlan, Transport};
 
 pub use cpu::CpuCells;
+use cpu::{RowLane, Rows};
 pub(crate) use cpu::{coupled, coupled_terms};
 pub use gpu::{DeviceCells, kernels_local_bytes};
 pub use model::{
@@ -270,9 +271,8 @@ impl Cells {
 
     /// The split step of every cell from `t0` s to `t1` s, exchanging with the fields of
     /// `transports`, the batches the cells were made for, each link's field at its place of `links`
-    /// (as [`Cells::new`] takes them; [`coupling::couple`] per tissue voxel); on the CPU in place
-    /// where each link's field is a batch of one lane of its own, else each linked lane's tissue
-    /// cells read into a column and written back after the cells' step, the same bits; on a CUDA
+    /// (as [`Cells::new`] takes them; [`coupling::couple`] per tissue voxel); on the CPU in place,
+    /// each link's field read and written in the rows of its batch at its lane; on a CUDA
     /// device after the steps of the transports queued, its counts read back.
     ///
     /// Errors: [`VoxelError::Contract`] for transports other than the cells' (a field at a place
@@ -308,42 +308,26 @@ impl Cells {
                         return Err(other_transport());
                     }
                 }
-                // Each link's field a batch of its own, of one lane: its tissue cells' rows are the
-                // field's values, which the cells step in place.
+                // The rows of each batch of a linked field once, which the cells step in place,
+                // each link's field by its batch's place among them and its lane.
                 let mut batches: Vec<usize> = links.iter().map(|r| r.batch).collect();
                 batches.sort_unstable();
                 batches.dedup();
-                let alone = batches.len() == links.len()
-                    && links.iter().all(|r| transports[r.batch].lanes() == 1);
-                if alone {
-                    let mut fields: Vec<Option<&mut [f64]>> = Vec::new();
-                    fields.resize_with(links.len(), || None);
-                    for (b, transport) in transports.iter_mut().enumerate() {
-                        if let Some(l) = links.iter().position(|r| r.batch == b) {
-                            let (rows, _) =
-                                transport.tissue_rows_mut().ok_or_else(other_transport)?;
-                            fields[l] = Some(rows);
-                        }
+                let fields: Vec<RowLane> = (links.iter())
+                    .map(|r| RowLane {
+                        rows: batches.binary_search(&r.batch).expect("a link's batch"),
+                        lane: r.lane,
+                    })
+                    .collect();
+                let mut rows = Vec::with_capacity(batches.len());
+                for (b, transport) in transports.iter_mut().enumerate() {
+                    if batches.binary_search(&b).is_ok() {
+                        let (values, lanes) =
+                            transport.tissue_rows_mut().ok_or_else(other_transport)?;
+                        rows.push(Rows { values, lanes });
                     }
-                    let fields = fields.into_iter().map(|f| f.expect("a batch per link"));
-                    return cells.step(fields.collect(), t0, t1);
                 }
-                // Else each linked lane's tissue cells as a column of its own, written back after
-                // the step (copies, the same bits).
-                let mut columns = Vec::with_capacity(links.len());
-                for r in links {
-                    let (rows, lanes) =
-                        (transports[r.batch].tissue_rows_mut()).ok_or_else(other_transport)?;
-                    columns.push(column(rows, lanes, r.lane));
-                }
-                let fields = columns.iter_mut().map(Vec::as_mut_slice).collect();
-                let stepped = cells.step(fields, t0, t1);
-                for (r, values) in links.iter().zip(&columns) {
-                    let (rows, lanes) =
-                        (transports[r.batch].tissue_rows_mut()).expect("a transport on the CPU");
-                    set_column(rows, lanes, r.lane, values);
-                }
-                stepped
+                cells.step(rows, &fields, t0, t1)
             }
             Cells::Cuda(cells) => {
                 let fields = (links.iter())
