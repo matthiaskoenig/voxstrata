@@ -95,7 +95,8 @@ type HostRodas3<R> =
 
 /// The integrator of a cell model on the host: the loop over the points of its CUDA source
 /// ([`sbmlsim_c::CudaSource::host_function`]) compiled with `REAL` `R`
-/// ([`CellModel::host_library`]), called for one point at a time.
+/// ([`CellModel::host_library`]), called for one point ([`HostIntegrator::integrate`]) or for the
+/// points of a block of cells at once ([`HostIntegrator::integrate_points`]).
 #[derive(Clone)]
 pub struct HostIntegrator<R: CellReal> {
     /// The library, which the function lives in.
@@ -159,7 +160,7 @@ impl<R: CellReal> HostIntegrator<R> {
     #[allow(clippy::too_many_arguments)]
     pub fn integrate(
         &self,
-        [t0, t1]: [R; 2],
+        span: [R; 2],
         y: &mut [R],
         p: &[R],
         h: &mut R,
@@ -167,31 +168,88 @@ impl<R: CellReal> HostIntegrator<R> {
         atol: R,
         max_steps: i32,
     ) -> Integrated {
-        assert_eq!(y.len(), self.states, "the states of a point");
-        assert_eq!(p.len(), self.parameters, "the parameters of a point");
-        let (mut status, mut steps) = (0i32, [0i32; 2]);
-        // SAFETY: the arrays of one point (`n = 1`), of the sizes of the source, checked above
+        let (mut status, mut steps) = ([0i32], [0i32; 2]);
+        let points = Points {
+            y,
+            p,
+            h: std::slice::from_mut(h),
+            status: &mut status,
+            steps: &mut steps,
+        };
+        self.integrate_points(span, points, rtol, atol, max_steps);
+        Integrated {
+            status: status[0],
+            accepted: steps[0] as u64,
+            rejected: steps[1] as u64,
+        }
+    }
+
+    /// Integrates each of the points `points` from `t0` to `t1` in the model's time as
+    /// [`HostIntegrator::integrate`] does it alone, in one call of the loop over the points: the
+    /// loop copies a point's states and parameters out of the arrays, integrates them with the
+    /// point's own step control and writes them back, so a point's result does not depend on the
+    /// points it is called with (the same bits as alone).
+    ///
+    /// # Panics
+    ///
+    /// Where the arrays of `points` are not of the sizes of the model for one number of points.
+    pub fn integrate_points(
+        &self,
+        [t0, t1]: [R; 2],
+        points: Points<'_, R>,
+        rtol: R,
+        atol: R,
+        max_steps: i32,
+    ) {
+        let Points {
+            y,
+            p,
+            h,
+            status,
+            steps,
+        } = points;
+        let n = h.len();
+        assert_eq!(y.len(), self.states * n, "the states of the points");
+        assert_eq!(p.len(), self.parameters * n, "the parameters of the points");
+        assert_eq!(status.len(), n, "a status per point");
+        assert_eq!(steps.len(), 2 * n, "two counts per point");
+        // The loop adds a point's step attempts to its counts.
+        steps.fill(0);
+        // SAFETY: the arrays of `n` points, of the sizes of the source, checked above; `n` a
+        // length of a slice, so within `i64`
         unsafe {
             (self.rodas3)(
-                1,
+                n as i64,
                 t0,
                 t1,
                 y.as_mut_ptr(),
                 p.as_ptr(),
-                h,
-                &mut status,
+                h.as_mut_ptr(),
+                status.as_mut_ptr(),
                 steps.as_mut_ptr(),
                 rtol,
                 atol,
                 max_steps,
             );
         }
-        Integrated {
-            status,
-            accepted: steps[0] as u64,
-            rejected: steps[1] as u64,
-        }
     }
+}
+
+/// The arrays of `n` points of a host build ([`HostIntegrator::integrate_points`]), each a
+/// structure of arrays over the points as the CUDA kernel takes them.
+#[derive(Debug)]
+pub struct Points<'a, R> {
+    /// The states, the state `k` of the point `i` at `y[k * n + i]`.
+    pub y: &'a mut [R],
+    /// The parameters, the parameter `k` of the point `i` at `p[k * n + i]`.
+    pub p: &'a [R],
+    /// Per point the step it starts with (0 for an estimate), then the step its next interval
+    /// starts with.
+    pub h: &'a mut [R],
+    /// Per point its status on return ([`Integrated::status`]).
+    pub status: &'a mut [i32],
+    /// Per point its accepted and its rejected step attempts on return.
+    pub steps: &'a mut [i32],
 }
 
 /// What the coupling of a voxel reads of the voxel.
@@ -236,9 +294,9 @@ pub struct CellState<'a, R> {
     pub h: &'a mut R,
 }
 
-/// The working arrays of [`couple`] for the cells of a model, which a block of cells allocates
-/// once: the parameters of a point, its states, the totals of the laws, the linked fields'
-/// amounts and the link of each state.
+/// The working arrays of [`couple`] for the cells of a model, made once for the cells it steps:
+/// the parameters of a point, its states, the totals of the laws, the linked fields' amounts
+/// before and after the step and the link of each state.
 #[derive(Debug, Clone)]
 pub struct CellScratch<R> {
     /// The parameters of the point.
@@ -249,6 +307,8 @@ pub struct CellScratch<R> {
     totals: Vec<f64>,
     /// The amount of each linked field in the voxel before the step, in mM um^3.
     amounts: Vec<f64>,
+    /// The amount of each linked field in the voxel after the step, in mM um^3.
+    after: Vec<f64>,
     /// Per state the link it is, by its place among [`CellModel::links`].
     link_of: Vec<Option<usize>>,
 }
@@ -256,19 +316,24 @@ pub struct CellScratch<R> {
 impl<R: CellReal> CellScratch<R> {
     /// The working arrays of the cells of `model`.
     pub fn new(model: &CellModel) -> CellScratch<R> {
-        let n = model.source.state_ids.len();
-        let mut link_of = vec![None; n];
-        for (l, link) in model.links.iter().enumerate() {
-            link_of[link.state] = Some(l);
-        }
         CellScratch {
             p: vec![R::default(); model.source.parameter_ids.len()],
-            y: vec![R::default(); n],
+            y: vec![R::default(); model.source.state_ids.len()],
             totals: vec![0.0; model.laws.len()],
             amounts: vec![0.0; model.links.len()],
-            link_of,
+            after: vec![0.0; model.links.len()],
+            link_of: link_of(model),
         }
     }
+}
+
+/// Per state of `model` the link it is, by its place among [`CellModel::links`].
+pub(super) fn link_of(model: &CellModel) -> Vec<Option<usize>> {
+    let mut link_of = vec![None; model.source.state_ids.len()];
+    for (l, link) in model.links.iter().enumerate() {
+        link_of[link.state] = Some(l);
+    }
+    link_of
 }
 
 /// The end of the coupled step of a voxel.
@@ -355,6 +420,7 @@ pub fn couple<R: CellReal>(
         y,
         totals,
         amounts,
+        after,
         link_of,
     } = scratch;
     let t = f64::from(voxel.tissue);
@@ -365,32 +431,20 @@ pub fn couple<R: CellReal>(
     }
     let atol = model.integration_atol(voxel.shares);
     for (l, (amount, link)) in amounts.iter_mut().zip(&cell.links).enumerate() {
-        *amount = storage(l) * (*link.u).into() + *link.register;
+        *amount = amount_of(storage(l), *link.u, *link.register);
     }
-    y.fill(R::default());
-    for (&k, &value) in model.stored.iter().zip(cell.stored.iter()) {
-        y[k] = value;
-    }
-    // Each linked term of T is its field's amount in double, not y[link]: in single, y[link] is
-    // A / volume rounded to `float`, which would move each voxel's total by that rounding every
-    // split step (about 6e-8 of the field's amount). In double the two are the same.
-    for (link, &amount) in model.links.iter().zip(amounts.iter()) {
-        y[link.state] = R::of(amount / voxel.volume);
-    }
-    for (law, slot) in model.laws.iter().zip(totals.iter_mut()) {
-        let mut total = 0.0;
-        for &(k, w) in &law.states {
-            total += w * match link_of[k] {
-                Some(l) => amounts[l] / voxel.volume,
-                None => y[k].into(),
-            };
-        }
-        *slot = total;
-    }
+    prepare(
+        model,
+        link_of,
+        voxel.volume,
+        amounts,
+        cell.stored,
+        y,
+        totals,
+    );
     let mut h = *cell.h;
-    let span = R::of((t1 - t0) / model.time_unit_s);
     let run = integrator.integrate(
-        [R::default(), span],
+        [R::default(), span(model, t0, t1)],
         y,
         p,
         &mut h,
@@ -407,6 +461,78 @@ pub fn couple<R: CellReal>(
     if run.status != 0 {
         return coupled;
     }
+    coupled.projection = close(model, voxel.volume, atol, totals, y, after);
+    for (l, (link, &amount)) in cell.links.into_iter().zip(after.iter()).enumerate() {
+        *link.u = concentration(amount, storage(l));
+        if R::PRECISION == Precision::Single {
+            *link.register = amount - storage(l) * (*link.u).into();
+        }
+    }
+    for (&k, value) in model.stored.iter().zip(cell.stored.iter_mut()) {
+        *value = y[k];
+    }
+    *cell.h = h;
+    coupled
+}
+
+/// The amount in mM um^3 of a linked field of the concentration `u` mM in a voxel of the storage
+/// `storage` um^3, with what its register holds (0 in double): `storage * u + register` in double.
+pub(super) fn amount_of<R: CellReal>(storage: f64, u: R, register: f64) -> f64 {
+    storage * u.into() + register
+}
+
+/// The length of the split step from `t0` s to `t1` s in the time of `model`, in `REAL`.
+pub(super) fn span<R: CellReal>(model: &CellModel, t0: f64, t1: f64) -> R {
+    R::of((t1 - t0) / model.time_unit_s)
+}
+
+/// The cell before its integration ([`couple`]): the states `y` of the point from the stored
+/// states `stored` and the linked fields' amounts `amounts` in a voxel of `volume` um^3, and the
+/// total of each law into `totals`; `link_of` the link of each state ([`link_of`]).
+pub(super) fn prepare<R: CellReal>(
+    model: &CellModel,
+    link_of: &[Option<usize>],
+    volume: f64,
+    amounts: &[f64],
+    stored: &[R],
+    y: &mut [R],
+    totals: &mut [f64],
+) {
+    y.fill(R::default());
+    for (&k, &value) in model.stored.iter().zip(stored.iter()) {
+        y[k] = value;
+    }
+    // Each linked term of T is its field's amount in double, not y[link]: in single, y[link] is
+    // A / volume rounded to `float`, which would move each voxel's total by that rounding every
+    // split step (about 6e-8 of the field's amount). In double the two are the same.
+    for (link, &amount) in model.links.iter().zip(amounts.iter()) {
+        y[link.state] = R::of(amount / volume);
+    }
+    for (law, slot) in model.laws.iter().zip(totals.iter_mut()) {
+        let mut total = 0.0;
+        for &(k, w) in &law.states {
+            total += w * match link_of[k] {
+                Some(l) => amounts[l] / volume,
+                None => y[k].into(),
+            };
+        }
+        *slot = total;
+    }
+}
+
+/// The cell after its integration ([`couple`]): the species of `y` below 0 to 0, each law
+/// projected onto its total of `totals`, and the amount of each linked field after the step into
+/// `after`, in mM um^3 in a voxel of `volume` um^3; the largest move of the projection
+/// ([`Coupled::projection`]) at the absolute tolerance `atol`.
+pub(super) fn close<R: CellReal>(
+    model: &CellModel,
+    volume: f64,
+    atol: f64,
+    totals: &[f64],
+    y: &mut [R],
+    after: &mut [f64],
+) -> f64 {
+    let mut projection = 0.0f64;
     for (value, &species) in y.iter_mut().zip(&model.species) {
         if species && *value < R::default() {
             *value = R::default();
@@ -431,16 +557,14 @@ pub fn couple<R: CellReal>(
             let weights: f64 = law.states.iter().map(|&(_, w)| w.abs()).sum();
             let least = atol * weights;
             let moved = (total - sum).abs() / total.max(least);
-            coupled.projection = coupled.projection.max(moved);
+            projection = projection.max(moved);
         }
     }
-    let mut links = cell.links;
     // The links that do not close their law (or are in none) take the model's species as it is:
     // not negative, its amount exact.
-    for (l, link) in links.iter_mut().enumerate() {
+    for (l, after) in after.iter_mut().enumerate() {
         if !model.closes(l) {
-            let after = voxel.volume * y[model.links[l].state].into();
-            write_back(after, storage(l), link);
+            *after = volume * y[model.links[l].state].into();
         }
     }
     // The closing link of each law what the law leaves for it.
@@ -457,32 +581,23 @@ pub fn couple<R: CellReal>(
                 rest += w * y[k].into();
             }
         }
-        let after = voxel.volume * (total - rest) / w_closing;
-        write_back(after, storage(c), &mut links[c]);
+        after[c] = volume * (total - rest) / w_closing;
     }
-    for (&k, value) in model.stored.iter().zip(cell.stored.iter_mut()) {
-        *value = y[k];
-    }
-    *cell.h = h;
-    coupled
+    projection
 }
 
-/// The amount `after` in mM um^3 written back to the field `link` of the storage `storage` um^3:
-/// its concentration `after / storage` in `REAL`, 0 where `after <= 0`; in single its register
-/// what the concentration leaves out of `after`.
-fn write_back<R: CellReal>(after: f64, storage: f64, link: &mut LinkState<'_, R>) {
-    *link.u = if after <= 0.0 {
+/// The concentration in `REAL` of the amount `after` in mM um^3 written back to a field of the
+/// storage `storage` um^3: `after / storage`, 0 where `after <= 0`.
+pub(super) fn concentration<R: CellReal>(after: f64, storage: f64) -> R {
+    if after <= 0.0 {
         R::default()
     } else {
         R::of(after / storage)
-    };
-    if R::PRECISION == Precision::Single {
-        *link.register = after - storage * (*link.u).into();
     }
 }
 
 /// The place of `phase` in the storages of a voxel ([`Voxel::storage`]): the blood 0, the bile 1.
-fn phase_index(phase: Phase) -> usize {
+pub(super) fn phase_index(phase: Phase) -> usize {
     match phase {
         Phase::Blood => 0,
         Phase::Bile => 1,

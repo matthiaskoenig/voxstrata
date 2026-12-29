@@ -1,6 +1,8 @@
 //! The cells on the CPU: the cell of each tissue cell of the transports of the linked fields,
-//! stepped in blocks of cells on a rayon pool, each cell by [`couple`] in double precision, the
-//! reference.
+//! stepped in pieces on a rayon pool, the cells of a piece in blocks which the integrator takes
+//! in one call, each cell as [`couple`] steps it in double precision, the reference.
+//!
+//! [`couple`]: super::coupling::couple
 
 use std::sync::Arc;
 
@@ -8,7 +10,9 @@ use contracts::Phase;
 use rayon::ThreadPool;
 use rayon::prelude::*;
 
-use super::coupling::{CellScratch, CellState, HostIntegrator, LinkState, Voxel, couple};
+use super::coupling::{
+    HostIntegrator, Points, amount_of, close, concentration, link_of, phase_index, prepare, span,
+};
 use super::neighborhood::NeighborhoodPlan;
 use super::{
     CellAmounts, CellInitial, CellModel, CellStats, EachState, PhaseShares, failure, size,
@@ -18,8 +22,18 @@ use crate::reduce::{Accumulator, Neumaier, grid_sum};
 use crate::transport::plan::NONE;
 use crate::transport::{PhasePlan, as_value};
 
-/// The cells of a block, the unit of work of the pool.
+/// The cells of a block, the points of one call of the integrator: their states and parameters
+/// stay in the first cache of a core. Measured on 2026-12-29 (set 10 with trees at 400 um, 2.97e6
+/// cells of the gadoxetate and ICG model, two split steps of 5 s on 16 threads of a shared Intel
+/// Core i7-12700): the CPU time of the cells' steps is 70.7, 70.5, 69.8, 70.3 and 71.2 s with
+/// blocks of 1, 4, 16, 64 and 256 cells, the same within the noise of the host, as the 69.2 s
+/// of a call and a set of working arrays per cell: the cells take about 40 step attempts each
+/// in a split step, some 0.3 us of a core per attempt, which is all of the time.
 const BLOCK: usize = 16;
+
+/// The pieces of the cells per thread of the pool ([`CpuCells::step`]): the cells differ in
+/// their step attempts, so a thread which ends its piece early takes another.
+const PIECES: usize = 16;
 
 /// The cells of the transports of the linked fields on the CPU ([`super::Cells::Cpu`]), in
 /// double precision.
@@ -47,6 +61,8 @@ pub struct CpuCells {
     neighborhoods: Vec<NeighborhoodPlan>,
     /// Per cell the frozen spatial inputs, empty for a model without spatial parameters.
     mapped: Vec<f64>,
+    /// The point parameters the cells share ([`CellModel::shared_point`]).
+    point: Vec<f64>,
     /// The links in no law ([`super::CellLink::law`]), by their places among the model's links:
     /// the fields whose exchange with the cells the cells book.
     unlawed: Vec<usize>,
@@ -60,17 +76,263 @@ pub struct CpuCells {
     stats: CellStats,
 }
 
-/// What a block of cells did in a split step.
+/// The rows `[cell][lanes]` of the tissue cells of a batch of fields, in mM
+/// ([`crate::transport::Transport::tissue_rows_mut`]), which the cells step in place.
+#[derive(Debug)]
+pub(crate) struct Rows<'a> {
+    /// The rows, a cell after the other.
+    pub(crate) values: &'a mut [f64],
+    /// The lanes of a row.
+    pub(crate) lanes: usize,
+}
+
+/// The field of a link among the rows a split step takes ([`CpuCells::step`]).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RowLane {
+    /// The rows of its batch, by their place among the step's.
+    pub(crate) rows: usize,
+    /// Its lane in a row.
+    pub(crate) lane: usize,
+}
+
+/// What a piece of the cells did in a split step.
 #[derive(Debug, Clone, Copy, Default)]
-struct Block {
+struct Stepped {
     /// The accepted step attempts.
     accepted: u64,
     /// The rejected step attempts.
     rejected: u64,
     /// The largest projection.
     projection: f64,
-    /// The first cell of the block which failed and its status.
+    /// The first cell of the piece which failed and its status.
     failure: Option<(usize, i32)>,
+}
+
+/// A piece of the cells, the unit of work of the pool: cells one after the other, whole blocks
+/// but the last piece's last.
+#[derive(Debug)]
+struct Piece<'a> {
+    /// Its first cell.
+    first: usize,
+    /// Per cell its step and then its stored states.
+    cells: &'a mut [f64],
+    /// Per batch of the linked fields the rows of its cells.
+    rows: Vec<&'a mut [f64]>,
+    /// Per link in no law what each of its cells gave the field.
+    exchange: Vec<&'a mut [f64]>,
+}
+
+/// What a split step of the cells reads, the same for every cell: computed once a step, not in
+/// every cell.
+struct Step<'a> {
+    /// The cell model.
+    model: &'a CellModel,
+    /// Its integrator.
+    integrator: &'a HostIntegrator<f64>,
+    /// The plan of the phase of each linked field ([`CpuCells::plans`]).
+    plans: &'a [Arc<PhasePlan>],
+    /// The porosity of each linked field.
+    porosity: &'a [f64],
+    /// The shares of the tissue's phases.
+    shares: PhaseShares,
+    /// The voxel of each cell.
+    voxels: &'a [u64],
+    /// Per cell the frozen spatial inputs ([`CpuCells::mapped`]).
+    mapped: &'a [f64],
+    /// The point parameters the cells share ([`CellModel::shared_point`]).
+    point: &'a [f64],
+    /// The links in no law, by their places among the model's links.
+    unlawed: &'a [usize],
+    /// Per link its field: the rows of its batch among a piece's and its lane.
+    fields: &'a [RowLane],
+    /// Per batch of the linked fields the lanes of its rows.
+    lanes: &'a [usize],
+    /// The first link of the blood phase and of the bile phase: the storage of a cell in a
+    /// field of each phase is that of the plan and the porosity of a linked field of the phase.
+    phase_link: [Option<usize>; 2],
+    /// The volume of a voxel in um^3.
+    volume: f64,
+    /// The integrator's absolute tolerance ([`CellModel::integration_atol`]).
+    atol: f64,
+    /// The length of the split step in the model's time.
+    span: f64,
+}
+
+/// The working arrays of a thread for the cells of a model, made once per thread and split step:
+/// those of a cell ([`couple`]'s) and the points of a block
+/// ([`HostIntegrator::integrate_points`]).
+///
+/// [`couple`]: super::coupling::couple
+struct Work {
+    /// Per state the link it is.
+    link_of: Vec<Option<usize>>,
+    /// The parameters of a cell's point: the shared ones stay, each cell sets its own.
+    p: Vec<f64>,
+    /// The states of a cell's point.
+    y: Vec<f64>,
+    /// The amount of each linked field in a cell's voxel before the step.
+    amounts: Vec<f64>,
+    /// The amount of each linked field in a cell's voxel after the step.
+    after: Vec<f64>,
+    /// Per cell of the block the total of each law.
+    totals: Vec<f64>,
+    /// Per cell of the block its storage in a field of the blood and of the bile.
+    storage: Vec<[f64; 2]>,
+    /// The states of the block's points, the state `k` of the cell `i` of `n` at `k * n + i`.
+    ys: Vec<f64>,
+    /// The parameters of the block's points, as the states.
+    ps: Vec<f64>,
+    /// Per cell of the block its step.
+    hs: Vec<f64>,
+    /// Per cell of the block the status of its integration.
+    status: Vec<i32>,
+    /// Per cell of the block its accepted and rejected step attempts.
+    steps: Vec<i32>,
+}
+
+impl Work {
+    /// The working arrays for the cells of `step`.
+    fn new(step: &Step<'_>) -> Work {
+        let model = step.model;
+        let (states, parameters) = (model.source.state_ids.len(), step.point.len());
+        Work {
+            link_of: link_of(model),
+            p: step.point.to_vec(),
+            y: vec![0.0; states],
+            amounts: vec![0.0; model.links.len()],
+            after: vec![0.0; model.links.len()],
+            totals: vec![0.0; model.laws.len() * BLOCK],
+            storage: vec![[0.0; 2]; BLOCK],
+            ys: vec![0.0; states * BLOCK],
+            ps: vec![0.0; parameters * BLOCK],
+            hs: vec![0.0; BLOCK],
+            status: vec![0; BLOCK],
+            steps: vec![0; 2 * BLOCK],
+        }
+    }
+}
+
+impl Step<'_> {
+    /// The storage in um^3 of the cell `c` in the field of the link `l`, from the link's plan
+    /// and porosity.
+    fn storage(&self, l: usize, c: usize) -> f64 {
+        self.plans[l].storage(c, self.porosity[l])
+    }
+
+    /// The place in the rows of its batch of the field of the link `l` in the cell `at` of a
+    /// piece.
+    fn place(&self, l: usize, at: usize) -> (usize, usize) {
+        let RowLane { rows, lane } = self.fields[l];
+        (rows, at * self.lanes[rows] + lane)
+    }
+
+    /// The step of the cells of `piece` with the working arrays `work`, block after block: each
+    /// cell of a block made a point as [`couple`] makes it (the same operations in the same
+    /// order), the block's points integrated in one call, each with its own step control
+    /// ([`HostIntegrator::integrate_points`]), and each cell closed as [`couple`] closes it. A
+    /// failing cell is left as it was, and the piece ends with its block.
+    ///
+    /// [`couple`]: super::coupling::couple
+    fn piece(&self, piece: Piece<'_>, work: &mut Work) -> Stepped {
+        let Piece {
+            first,
+            cells,
+            mut rows,
+            mut exchange,
+        } = piece;
+        let model = self.model;
+        let (width, laws) = (model.stored.len() + 1, model.laws.len());
+        let (states, parameters) = (work.y.len(), work.p.len());
+        let per_cell = model.input_count();
+        let plan = &self.plans[0];
+        let mut stepped = Stepped::default();
+        for (b, cells) in cells.chunks_mut(BLOCK * width).enumerate() {
+            let n = cells.len() / width;
+            for (i, cell) in cells.chunks(width).enumerate() {
+                let at = b * BLOCK + i;
+                let c = first + at;
+                let tissue = f64::from(plan.fractions.tissue(self.voxels[c] as usize));
+                let storage = self
+                    .phase_link
+                    .map(|l| l.map_or(0.0, |l| self.storage(l, c)));
+                work.storage[i] = storage;
+                let mapped = &self.mapped[c * per_cell..(c + 1) * per_cell];
+                model.vary_point(self.shares, tissue, mapped, &mut work.p);
+                for (l, (amount, link)) in work.amounts.iter_mut().zip(&model.links).enumerate() {
+                    let (r, k) = self.place(l, at);
+                    // The fields in double: no rounding for a register to keep.
+                    *amount = amount_of(storage[phase_index(link.phase)], rows[r][k], 0.0);
+                }
+                // The amount of each field in no law before the step.
+                for (e, &l) in exchange.iter_mut().zip(self.unlawed) {
+                    let (r, k) = self.place(l, at);
+                    e[at] = self.storage(l, c) * rows[r][k];
+                }
+                let totals = &mut work.totals[i * laws..(i + 1) * laws];
+                let (h, stored) = cell.split_first().expect("a cell's step");
+                let (link_of, amounts) = (&work.link_of, &work.amounts);
+                prepare(
+                    model,
+                    link_of,
+                    self.volume,
+                    amounts,
+                    stored,
+                    &mut work.y,
+                    totals,
+                );
+                for (k, &value) in work.y.iter().enumerate() {
+                    work.ys[k * n + i] = value;
+                }
+                for (k, &value) in work.p.iter().enumerate() {
+                    work.ps[k * n + i] = value;
+                }
+                work.hs[i] = *h;
+            }
+            let points = Points {
+                y: &mut work.ys[..states * n],
+                p: &work.ps[..parameters * n],
+                h: &mut work.hs[..n],
+                status: &mut work.status[..n],
+                steps: &mut work.steps[..2 * n],
+            };
+            let (rtol, atol, most) = (model.rtol, self.atol, model.max_steps);
+            (self.integrator).integrate_points([0.0, self.span], points, rtol, atol, most);
+            for (i, cell) in cells.chunks_mut(width).enumerate() {
+                let at = b * BLOCK + i;
+                let c = first + at;
+                stepped.accepted += work.steps[2 * i] as u64;
+                stepped.rejected += work.steps[2 * i + 1] as u64;
+                if work.status[i] != 0 {
+                    stepped.failure.get_or_insert((c, work.status[i]));
+                    continue;
+                }
+                for (k, value) in work.y.iter_mut().enumerate() {
+                    *value = work.ys[k * n + i];
+                }
+                let totals = &work.totals[i * laws..(i + 1) * laws];
+                let (volume, atol) = (self.volume, self.atol);
+                let moved = close(model, volume, atol, totals, &mut work.y, &mut work.after);
+                stepped.projection = stepped.projection.max(moved);
+                for (l, (&after, link)) in work.after.iter().zip(&model.links).enumerate() {
+                    let (r, k) = self.place(l, at);
+                    rows[r][k] = concentration(after, work.storage[i][phase_index(link.phase)]);
+                }
+                for (e, &l) in exchange.iter_mut().zip(self.unlawed) {
+                    let (r, k) = self.place(l, at);
+                    e[at] = self.storage(l, c) * rows[r][k] - e[at];
+                }
+                let (h, stored) = cell.split_first_mut().expect("a cell's step");
+                for (&k, value) in model.stored.iter().zip(stored) {
+                    *value = work.y[k];
+                }
+                *h = work.hs[i];
+            }
+            if stepped.failure.is_some() {
+                break;
+            }
+        }
+        stepped
+    }
 }
 
 impl CpuCells {
@@ -298,6 +560,7 @@ impl CpuCells {
             .map(|(l, _)| l)
             .collect();
         Ok(CpuCells {
+            point: model.shared_point(volume),
             exchange: vec![vec![0.0; voxels.len()]; unlawed.len()],
             exchanged: vec![Neumaier::default(); unlawed.len()],
             unlawed,
@@ -325,128 +588,99 @@ impl CpuCells {
         &self.plans[0]
     }
 
-    /// The step of every cell from `t0` s to `t1` s with the concentrations `fields` of the
-    /// tissue cells of the linked fields, one per link in their order ([`couple`]), the cells in
-    /// blocks on the pool, each block with its working arrays; for each link in no law the
-    /// amount each cell gave its field, `S u' - S u`, summed per fixed brick of the grid into
-    /// what the cells gave it since time 0 ([`CellAmounts::exchanged`]).
+    /// The step of every cell from `t0` s to `t1` s with the concentrations of the tissue cells
+    /// of the linked fields, the rows `rows` of their batches and the field of each link at its
+    /// place of `fields`, one per link in their order ([`couple`]): the cells cut into pieces of
+    /// whole blocks, some per thread of the pool, each piece stepped by a thread block after
+    /// block ([`Step::piece`]) with the working arrays of its thread, the fields read and
+    /// written in their rows. For each link in no law the amount each cell gave its field, its
+    /// amount after less that before, summed per fixed brick of the grid into what the cells
+    /// gave it since time 0 ([`CellAmounts::exchanged`]). A cell's step does not depend on the
+    /// pieces or the blocks, so the cells and the counts are the same bits on any number of
+    /// threads.
     ///
     /// Errors: [`VoxelError::CellStep`] naming the lowest failing voxel;
     /// [`VoxelError::Solver`] for a status the integrator does not define. After an error the
-    /// cells and the fields are partly stepped (the blocks before and beside the failing one
-    /// have stepped, a failing block up to its failing cell), so the run cannot continue from
-    /// them.
+    /// cells and the fields are partly stepped (the pieces before and beside the failing one
+    /// have stepped, a failing piece up to the block of its failing cell but that cell), so the
+    /// run cannot continue from them.
     ///
     /// # Panics
     ///
-    /// Where `fields` is not one per link.
+    /// Where `fields` is not one per link, or the rows are not those of the cells.
+    ///
+    /// [`couple`]: super::coupling::couple
     pub(crate) fn step(
         &mut self,
-        fields: Vec<&mut [f64]>,
+        rows: Vec<Rows<'_>>,
+        fields: &[RowLane],
         t0: f64,
         t1: f64,
     ) -> Result<(), VoxelError> {
-        assert_eq!(fields.len(), self.model.links.len(), "a field per link");
-        let width = self.model.stored.len() + 1;
-        let (model, integrator, plans, porosity, voxels, shares) = (
-            &self.model,
-            &self.integrator,
-            &self.plans,
-            &self.porosity,
-            &self.voxels,
-            self.shares,
+        let model = &*self.model;
+        assert_eq!(fields.len(), model.links.len(), "a field per link");
+        let count = self.voxels.len();
+        let lanes: Vec<usize> = rows.iter().map(|r| r.lanes).collect();
+        for (r, rows) in rows.iter().enumerate() {
+            assert_eq!(rows.values.len(), count * lanes[r], "a row per cell");
+        }
+        assert!(
+            (fields.iter()).all(|f| f.rows < lanes.len() && f.lane < lanes[f.rows]),
+            "a lane of the rows per link"
         );
-        let (mapped, per_cell) = (&self.mapped, model.input_count());
-        let plan = &plans[0];
-        // The storage of a cell in a field of each phase, from the plan and the porosity of a
-        // linked field of the phase.
+        let width = model.stored.len() + 1;
+        let plan = &self.plans[0];
         let of_phase = |phase: Phase| (model.phase_links(phase).next()).map(|(l, _)| l);
-        let (blood_link, bile_link) = (of_phase(Phase::Blood), of_phase(Phase::Bile));
-        let storage = |l: usize, c: usize| plans[l].storage(c, porosity[l]);
-        let volume = plan.grid.voxel_volume_um3();
-        let cells = &mut self.cells;
-        let unlawed = &self.unlawed;
-        // Per block of cells the block of each link's exchange in no law.
-        let mut exchange_chunks: Vec<_> = (self.exchange.iter_mut())
-            .map(|e| e.chunks_mut(BLOCK))
+        let step = Step {
+            model,
+            integrator: &self.integrator,
+            plans: &self.plans,
+            porosity: &self.porosity,
+            shares: self.shares,
+            voxels: &self.voxels,
+            mapped: &self.mapped,
+            point: &self.point,
+            unlawed: &self.unlawed,
+            fields,
+            lanes: &lanes,
+            phase_link: [of_phase(Phase::Blood), of_phase(Phase::Bile)],
+            volume: plan.grid.voxel_volume_um3(),
+            atol: model.integration_atol(self.shares),
+            span: span(model, t0, t1),
+        };
+        // The pieces: whole blocks, so many that a thread which ends early finds another, and
+        // their number that of the threads, not of the cells.
+        let pieces = self.pool.current_num_threads() * PIECES;
+        let piece = count.div_ceil(pieces).div_ceil(BLOCK).max(1) * BLOCK;
+        let mut rows: Vec<_> = (rows.into_iter())
+            .map(|r| r.values.chunks_mut(piece * r.lanes))
             .collect();
-        let exchange_blocks: Vec<Vec<&mut [f64]>> = (0..voxels.len().div_ceil(BLOCK))
-            .map(|_| {
-                (exchange_chunks.iter_mut())
-                    .map(|c| c.next().expect("a block of each exchange"))
-                    .collect()
+        let mut exchange: Vec<_> = (self.exchange.iter_mut())
+            .map(|e| e.chunks_mut(piece))
+            .collect();
+        let pieces: Vec<Piece<'_>> = (self.cells.chunks_mut(piece * width))
+            .enumerate()
+            .map(|(k, cells)| Piece {
+                first: k * piece,
+                cells,
+                rows: (rows.iter_mut())
+                    .map(|r| r.next().expect("a piece of each batch's rows"))
+                    .collect(),
+                exchange: (exchange.iter_mut())
+                    .map(|e| e.next().expect("a piece of each exchange"))
+                    .collect(),
             })
             .collect();
-        // Per block of cells the block of each field.
-        let mut chunks: Vec<_> = fields.into_iter().map(|u| u.chunks_mut(BLOCK)).collect();
-        let field_blocks: Vec<Vec<&mut [f64]>> = (0..voxels.len().div_ceil(BLOCK))
-            .map(|_| {
-                (chunks.iter_mut())
-                    .map(|c| c.next().expect("a block of each field"))
-                    .collect()
-            })
-            .collect();
-        let blocks: Vec<Block> = self.pool.install(|| {
-            (cells.par_chunks_mut(BLOCK * width))
-                .zip(field_blocks)
-                .zip(exchange_blocks)
-                .enumerate()
-                .map(|(b, ((cells, mut fields), mut exchange))| {
-                    let mut block = Block::default();
-                    let mut scratch = CellScratch::new(model);
-                    // The fields in double: no rounding for the registers to keep.
-                    let mut registers = vec![0.0; fields.len()];
-                    for (i, cell) in cells.chunks_mut(width).enumerate() {
-                        let c = b * BLOCK + i;
-                        let voxel = Voxel {
-                            tissue: plan.fractions.tissue(voxels[c] as usize),
-                            shares,
-                            volume,
-                            storage: [
-                                blood_link.map_or(0.0, |l| storage(l, c)),
-                                bile_link.map_or(0.0, |l| storage(l, c)),
-                            ],
-                            mapped: &mapped[c * per_cell..(c + 1) * per_cell],
-                        };
-                        let (h, stored) = cell.split_first_mut().expect("a cell's step");
-                        // The amount of each field in no law before the step.
-                        let held = |fields: &[&mut [f64]], k: usize| {
-                            let l = unlawed[k];
-                            storage(l, c) * fields[l][i]
-                        };
-                        for (k, e) in exchange.iter_mut().enumerate() {
-                            e[i] = held(&fields, k);
-                        }
-                        let links = (fields.iter_mut())
-                            .zip(registers.iter_mut())
-                            .map(|(u, register)| LinkState {
-                                u: &mut u[i],
-                                register,
-                            })
-                            .collect();
-                        let state = CellState { links, stored, h };
-                        let coupled = couple(model, integrator, t0, t1, voxel, state, &mut scratch);
-                        block.accepted += coupled.accepted;
-                        block.rejected += coupled.rejected;
-                        if coupled.status != 0 {
-                            block.failure = Some((c, coupled.status));
-                            break;
-                        }
-                        block.projection = block.projection.max(coupled.projection);
-                        for (k, e) in exchange.iter_mut().enumerate() {
-                            e[i] = held(&fields, k) - e[i];
-                        }
-                    }
-                    block
-                })
+        let stepped: Vec<Stepped> = self.pool.install(|| {
+            (pieces.into_par_iter())
+                .map_init(|| Work::new(&step), |work, piece| step.piece(piece, work))
                 .collect()
         });
-        if let Some((c, status)) = blocks.iter().filter_map(|b| b.failure).min() {
-            let voxel = plan.grid.ijk(voxels[c] as usize);
+        if let Some((c, status)) = stepped.iter().filter_map(|s| s.failure).min() {
+            let voxel = plan.grid.ijk(self.voxels[c] as usize);
             return Err(failure(model, voxel, t0, t1, status));
         }
         // What the cells gave each field in no law, per fixed brick of the grid.
-        let plan = &self.plans[0];
         let (dims, exchange) = (plan.dims, &self.exchange);
         let sums: Vec<Neumaier> = self.pool.install(|| {
             (exchange.iter())
@@ -463,10 +697,10 @@ impl CpuCells {
         }
         let stats = &mut self.stats;
         stats.split_steps += 1;
-        for block in &blocks {
-            stats.accepted += block.accepted;
-            stats.rejected += block.rejected;
-            stats.projection = stats.projection.max(block.projection);
+        for piece in &stepped {
+            stats.accepted += piece.accepted;
+            stats.rejected += piece.rejected;
+            stats.projection = stats.projection.max(piece.projection);
         }
         self.refresh_neighborhoods()
     }

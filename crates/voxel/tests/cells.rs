@@ -2,7 +2,8 @@
 //! every tissue voxel, coupled to the voxel's blood by Strang splitting. A closed voxel follows
 //! sbmlsim-core's engine; the step conserves each voxel's total; no state goes negative, a voxel
 //! without agent stays without it, voxels without tissue hold no cell; a failing cell model
-//! names its voxel; and the step is the same bit for bit on any number of threads. On the 2D
+//! names its voxel; the step is the same bit for bit on any number of threads, and each cell's as
+//! of the cell alone, whatever its block and its fields' rows. On the 2D
 //! lobule the cell parameters of tables over the zonation, and their replaces, take a value per
 //! voxel at its zonation.
 
@@ -13,16 +14,17 @@ use std::sync::Arc;
 use common::cells::{
     BILE, BILE_SHARES, CUBIC_FAILING, POROSITY, SHARES, VOXEL_UM, bile_cells, bile_of, cells_of,
     cubic_model, engine_states, fields, gadoxetate, inline_model, inner, links_of, size,
-    spt_model_with, step_cells, still_bile, still_field, tissue_box, tissue_fractions, two_links,
+    spt_fields, spt_model_with, step_cells, still_bile, still_field, tissue_box, tissue_fractions,
+    two_links,
 };
 use common::reference::Case;
 use common::sweep::random_state;
-use common::transport::{cpu_transport, field, plan_at, set_10_flow};
+use common::transport::{batch_at, cpu_transport, field, plan_at, set_10_flow};
 use contracts::{
     CellParameter, Coefficient, PERFUSION_RTOL, Precision, Replace, Table, VoxelOptions,
 };
 use voxel::cells::coupling::{
-    CellReal, CellScratch, CellState, HostIntegrator, LinkState, Voxel, couple,
+    CellReal, CellScratch, CellState, HostIntegrator, LinkState, Points, Voxel, couple,
 };
 use voxel::cells::{
     CELL_MAX_STEPS, CellCompartment, CellInitial, CellModel, CellParameterValue, Cells,
@@ -528,6 +530,218 @@ fn the_cell_step_is_bitwise_alike_on_one_and_four_threads() {
         bits
     };
     assert!(run(1) == run(4), "the cells differ on one and four threads");
+}
+
+#[test]
+fn the_points_of_a_block_integrate_bit_for_bit_as_each_alone() {
+    // 13 points of the SPT model, each of its own tissue fraction, blood and step to start with
+    // (an estimate for every third): the loop over the points of the host build in one call
+    // against a call per point. Each point keeps its own step control, so its states, its next
+    // step, its status and its step attempts are the same bits.
+    let model = spt_model();
+    let integrator = HostIntegrator::<f64>::new(&model).unwrap();
+    let volume = VOXEL_UM.powi(3);
+    let (n, states) = (13, model.source.state_ids.len());
+    let fractions = tissue_fractions();
+    let random = random_state(3 * n, 41);
+    let points: Vec<(Vec<f64>, Vec<f64>, f64)> = (0..n)
+        .map(|i| {
+            let tissue = fractions[5 * i] as f32;
+            let storage = POROSITY * f64::from(tissue) * volume;
+            let voxel = Voxel {
+                tissue,
+                shares: SHARES,
+                volume,
+                storage: [storage, 0.0],
+                mapped: &[],
+            };
+            let mut y = vec![0.0; states];
+            for (&k, value) in model.stored.iter().zip(started(&model, voxel)) {
+                y[k] = value;
+            }
+            y[model.links[0].state] = storage * 5.0 * random[i] / volume;
+            y[model.links[1].state] = storage * random[n + i] / volume;
+            let p = (model.point(SHARES, f64::from(tissue), volume, &[])).collect();
+            let h = if i % 3 == 0 {
+                0.0
+            } else {
+                1e-3 * random[2 * n + i]
+            };
+            (y, p, h)
+        })
+        .collect();
+    let parameters = points[0].1.len();
+    let span = [0.0, SPLIT / model.time_unit_s];
+    let atol = model.integration_atol(SHARES);
+    let (mut ys, mut ps) = (vec![0.0; states * n], vec![0.0; parameters * n]);
+    let mut hs = vec![0.0; n];
+    for (i, (y, p, h)) in points.iter().enumerate() {
+        for (k, &value) in y.iter().enumerate() {
+            ys[k * n + i] = value;
+        }
+        for (k, &value) in p.iter().enumerate() {
+            ps[k * n + i] = value;
+        }
+        hs[i] = *h;
+    }
+    // The counts are set, not added to what the arrays held.
+    let (mut status, mut steps) = (vec![7; n], vec![7; 2 * n]);
+    let block = Points {
+        y: &mut ys,
+        p: &ps,
+        h: &mut hs,
+        status: &mut status,
+        steps: &mut steps,
+    };
+    integrator.integrate_points(span, block, model.rtol, atol, model.max_steps);
+    let mut attempts = 0;
+    for (i, (mut y, p, mut h)) in points.into_iter().enumerate() {
+        let alone =
+            integrator.integrate(span, &mut y, &p, &mut h, model.rtol, atol, model.max_steps);
+        assert_eq!(alone.status, 0, "point {i}");
+        assert_eq!(
+            (status[i], steps[2 * i] as u64, steps[2 * i + 1] as u64),
+            (alone.status, alone.accepted, alone.rejected),
+            "point {i}"
+        );
+        assert_eq!(hs[i].to_bits(), h.to_bits(), "the step of point {i}");
+        for (k, value) in y.iter().enumerate() {
+            assert_eq!(
+                ys[k * n + i].to_bits(),
+                value.to_bits(),
+                "state {k} of point {i}"
+            );
+        }
+        attempts += alone.accepted + alone.rejected;
+    }
+    eprintln!("{n} points, {attempts} step attempts");
+    assert!(
+        attempts > 2 * n as u64,
+        "the points took no steps to compare"
+    );
+}
+
+#[test]
+fn the_cells_step_each_cell_bit_for_bit_as_couple_steps_it_alone() {
+    // The box of tissue with three voxels all lumen: 61 cells of the SPT model, on one thread 4
+    // pieces of blocks of 16, the last block of 13. Random S and P in the blood, two split steps
+    // (the second from the steps the first left), the two fields once each a batch of its own
+    // and once the two lanes of one batch, which the cells read and write in its rows. Each
+    // cell's fields, stored states and step attempts are those of `couple` on the cell alone,
+    // bit for bit: a cell's step does not depend on its block, its piece or its fields' rows.
+    let fractions = tissue_fractions();
+    let tissue = |i: usize| match i % 20 {
+        7 => 0.0,
+        _ => fractions[i],
+    };
+    let (problem, flow) = tissue_box(tissue);
+    let held: Vec<(usize, f64)> = (inner(&problem).into_iter().enumerate())
+        .filter(|&(i, _)| tissue(i) > 0.0)
+        .map(|(i, v)| (v, tissue(i)))
+        .collect();
+    let n = held.len();
+    assert_eq!(n, 61);
+    let model = Arc::new(spt_model());
+    let integrator = HostIntegrator::<f64>::new(&model).unwrap();
+    let mut scratch = CellScratch::new(&model);
+    let volume = VOXEL_UM.powi(3);
+    let specs = spt_fields(0.0, 0.0);
+    let options = VoxelOptions::default();
+    let random = random_state(2 * n, 43);
+    let start: [Vec<f64>; 2] = [
+        random[..n].iter().map(|r| 5.0 * r).collect(),
+        random[n..].to_vec(),
+    ];
+    for shared in [false, true] {
+        let (mut transports, links): (Vec<Transport>, Vec<FieldRef>) = if shared {
+            let batch = batch_at(&problem, &flow, &[&specs[0], &specs[1]], &options, SPLIT);
+            let links = (0..2).map(|lane| FieldRef { batch: 0, lane }).collect();
+            (vec![cpu_transport(batch, 1).unwrap()], links)
+        } else {
+            let alone = |spec| cpu_transport(plan_at(&problem, &flow, spec, &options, SPLIT), 1);
+            let links = (0..2).map(|batch| FieldRef { batch, lane: 0 }).collect();
+            (specs.iter().map(|s| alone(s).unwrap()).collect(), links)
+        };
+        for (r, values) in links.iter().zip(&start) {
+            transports[r.batch].set_state(r.lane, values).unwrap();
+        }
+        let mut transports: Vec<&mut Transport> = transports.iter_mut().collect();
+        let mut cells = Cells::new(
+            Arc::clone(&model),
+            &mut transports,
+            &links,
+            0.0,
+            1,
+            Precision::Double,
+            None,
+        )
+        .unwrap();
+        // Each cell alone: its fields, its stored states and its step.
+        let voxel_of = |t: f64| Voxel {
+            tissue: t as f32,
+            shares: SHARES,
+            volume,
+            storage: [POROSITY * f64::from(t as f32) * volume, 0.0],
+            mapped: &[],
+        };
+        let mut alone: Vec<([f64; 2], Vec<f64>, f64)> = (held.iter().enumerate())
+            .map(|(c, &(_, t))| {
+                let stored = started(&model, voxel_of(t));
+                ([start[0][c], start[1][c]], stored, 0.0)
+            })
+            .collect();
+        let (mut accepted, mut rejected) = (0, 0);
+        for step in 0..2 {
+            let (t0, t1) = (SPLIT * step as f64, SPLIT * (step + 1) as f64);
+            cells.step(&mut transports, &links, t0, t1).unwrap();
+            let fields: Vec<Vec<f64>> = (links.iter())
+                .map(|r| transports[r.batch].state(r.lane).unwrap())
+                .collect();
+            let stored = cells.stored().unwrap();
+            for (c, (&(v, t), (u, y, h))) in held.iter().zip(alone.iter_mut()).enumerate() {
+                let [u_s, u_p] = u;
+                let (mut r_s, mut r_p) = (0.0, 0.0);
+                let cell = CellState {
+                    links: vec![
+                        LinkState {
+                            u: u_s,
+                            register: &mut r_s,
+                        },
+                        LinkState {
+                            u: u_p,
+                            register: &mut r_p,
+                        },
+                    ],
+                    stored: y,
+                    h,
+                };
+                let coupled = couple(&model, &integrator, t0, t1, voxel_of(t), cell, &mut scratch);
+                assert_eq!(coupled.status, 0, "cell {c}");
+                accepted += coupled.accepted;
+                rejected += coupled.rejected;
+                for (l, u) in u.iter().enumerate() {
+                    assert_eq!(
+                        fields[l][c].to_bits(),
+                        u.to_bits(),
+                        "shared {shared}, step {step}: the field {l} of cell {c}"
+                    );
+                }
+                for (j, y) in y.iter().enumerate() {
+                    assert_eq!(
+                        stored[j][v].to_bits(),
+                        y.to_bits(),
+                        "shared {shared}, step {step}: the stored state {j} of cell {c}"
+                    );
+                }
+            }
+        }
+        let stats = cells.stats();
+        assert_eq!((stats.accepted, stats.rejected), (accepted, rejected));
+        assert!(
+            accepted > 2 * n as u64,
+            "the cells took no steps to compare"
+        );
+    }
 }
 
 /// A cell model of the chain `S -> P -> Q`, each of mass action, at 100 per min of the blood's
