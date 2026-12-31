@@ -34,7 +34,7 @@
 //
 // The dot products are plain sums in double of the products of two REAL values (exact for float)
 // in the brick shape of reduce.cuh (`brick_sums`, a warp per brick; `dif_tree`), the bits of the
-// CPU's `reduce::grid_sums`. Each face's flux is applied by both of its cells from the same
+// CPU's `reduce::RowSums`. Each face's flux is applied by both of its cells from the same
 // operands; in single each is rounded once to the field's fixed point (`units`), so the amounts
 // given and taken are integers and the balance stays exact (R2). Nothing is added by a float
 // atomic: every sum has a fixed order.
@@ -257,7 +257,7 @@ __device__ __forceinline__ void each_brick_cell(const Dif& d, F f) {
 // voxel's terms (and may write the voxel's own values), into `d.partial[n bricks + brick]` per
 // brick: a warp per brick, lane j over the voxels j, j + LANES, .. of the brick in ascending order,
 // each lane's sums from 0 merged in the order of the lanes (reduce.cuh's shape, `Plain` sums, the
-// CPU's `grid_sums`). The launch is of whole warps.
+// CPU's `RowSums`). The launch is of whole warps.
 template <int N, typename F>
 __device__ __forceinline__ void brick_sums(const Dif& d, F f) {
     const u64 thread = (u64)blockIdx.x * blockDim.x + threadIdx.x;

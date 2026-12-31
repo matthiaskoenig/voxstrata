@@ -44,9 +44,14 @@
 //!
 //! Where the plan takes the trees apart ([`super::TreesApart`]) a step sweeps the inflow trees'
 //! nodes, then sums each tissue cell's in-flows from its well links in a pass of their own
-//! ([`links_before`]), sweeps the tissue starting from them, then sums each draining well's
+//! ([`links_before_at`], a part's [`links_before`]), sweeps the tissue starting from them, then
+//! sums each draining well's
 //! in-flows from its ball ([`balls_after`]) and sweeps the draining trees' nodes with them: the
 //! same operations in the same order as the one chain, so the same bits.
+//! Either way a step reads the well links with a flow and their flows from the plan's table
+//! ([`super::wells::WellTable`]), which keeps the order of the walks of the wells' balls, and
+//! walks no ball; a plan built without the table ([`super::PhasePlan::with_well_links`], where
+//! the host does not hold it) walks the balls at each step for the same links, flows and bits.
 //! In single precision a device carries the rounding of each new value as a remainder (R26),
 //! `(S_c + dt q_out) (u_c'' - u_c')` of its value `u_c''` in double, into the cell's next step; in
 //! double there is none.
@@ -61,24 +66,38 @@
 //! compensation's amount is per brick and per chunk a compensated sum over the steps of the
 //! step's sum of `dt d_c u_c'`, the bricks then the chunks combined in the fixed tree.
 //!
-//! The cells of a wavefront run in blocks on the threads of the rayon pool, each reading the
-//! values at `t` and the new values of the earlier wavefronts and writing its own: no cell is
-//! written by two threads and no value depends on the threads. A block takes each part of its
-//! cells' rows over all its cells before the next: the tissue cells' well links
-//! ([`tissue_links`]), the faces ([`face_sums`]), the nodes' balls ([`ball_sums`]), then the
-//! boundary faces ([`boundary_sums`]) and the new values; each cell's sums still run in its row's
-//! order, as [`sums_in`] takes them for one cell.
+//! A sweep reads its cells from a table in the order of its wavefronts
+//! ([`super::fronts::FrontTable`]): by the position of each cell its faces with a flow into it
+//! (the upwind cell and the flow), its boundary faces with one, its storage and its out-flows
+//! `q_out`, each the `f64` the walk through the plan's faces computes ([`sums_in`]), so a step
+//! over the table has the bits of the walk. The sweep of the whole grid writes each new value
+//! twice, by the cell and by its position ([`InOrder`]): the faces read the upwind values by
+//! their positions, in the wavefronts just before the cell's, and no value by the cell stands
+//! between a cell and the next wavefront.
+//!
+//! The wavefronts of a sweep are one region of the rayon pool ([`sweep_fronts`]): the threads
+//! take the blocks of the table, runs of [`CELLS_PER_TASK`] cells of a wavefront, one after the
+//! other, and each block is swept once the wavefronts before its own are, by the thread that took
+//! it or by one that would else wait for it. Each cell reads the values at `t` and the new values
+//! of the earlier wavefronts and its thread writes its own: no value depends on the threads. A
+//! block takes each part of its cells' rows over all its cells before the next
+//! ([`sweep_block`]): the tissue cells' well links ([`link_in_flow`], or as the pass before the
+//! tissue summed them), the faces, the nodes' balls ([`ball_sums`]), then the boundary faces and
+//! the new values; each cell's sums still run in its row's order, as [`sums_in`] takes them for
+//! one cell.
 //!
 //! A part of a partition sweeps its cells with the same step ([`sweep_fronts`],
 //! [`super::parts`]): the new values of the cells of other parts upwind of its own stand where
 //! its own cells' do, as received, and a node's ball segments of other parts' voxels are their
 //! sums received ([`LinkSums::received`]).
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::ops::Range;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use rayon::prelude::*;
 
 use super::batch::Lane;
+use super::fronts::FrontTable;
 use super::plan::{BoundaryFace, PhasePlan};
 use crate::perfusion::BLOCK;
 use crate::reduce::{
@@ -87,11 +106,11 @@ use crate::reduce::{
 };
 use crate::wells::BallSum;
 
-/// The cells of a wavefront a thread of the pool takes at once: a wavefront of at most this many
-/// runs on the calling thread.
+/// The cells of a block of a wavefront, which a thread of the pool sweeps at once
+/// ([`super::fronts::FrontTable::blocks`]).
 pub(crate) const CELLS_PER_TASK: usize = 64;
 
-// The cells of a block that are due are the bits of a `u64` ([`sweep_fronts`]).
+// The cells of a block that are due are the bits of a `u64` ([`sweep_block`]).
 const _: () = assert!(CELLS_PER_TASK <= u64::BITS as usize);
 
 /// The in-flows of a list of cells or wells summed in a pass of their own, per lane of a batch:
@@ -135,10 +154,11 @@ pub(crate) struct Sweep {
     porosity: Vec<f64>,
     /// The concentration of each cell and lane in mM, `[cell][K]`.
     pub(crate) u: Vec<f64>,
-    /// The concentration of each cell and lane at the end of the step, the bits of an `f64`,
-    /// `[cell][K]`: the cells of a wavefront write theirs on the threads of the pool while the
-    /// later ones read them.
-    next: Vec<AtomicU64>,
+    /// The new values of a step by the cell, `[cell][K]`, which become the cells' at its end.
+    next: Vec<f64>,
+    /// The new values of a step in the order of the sweep, by each cell's position in the
+    /// sweep's table ([`super::PhasePlan::front_table`]), `[position][K]` ([`InOrder`]).
+    swept: Vec<f64>,
     /// The amount that entered through each boundary face since time 0 in mM um^3, per lane
     /// (`[face][K]`), a compensated sum over the steps.
     inflow: Vec<Neumaier>,
@@ -155,10 +175,14 @@ pub(crate) struct Sweep {
     /// Whether the sweep takes the trees apart from the tissue ([`Sweep::apart`]), else the one
     /// chain.
     apart: bool,
-    /// With the trees apart ([`super::PhasePlan::trees_apart`]) the in-flows of each tissue cell
-    /// from the nodes of its well links, summed in the pass before the tissue
-    /// ([`links_before`]); empty with the trees in the chain or without wells.
-    links: InFlows,
+    /// With the trees apart ([`super::PhasePlan::trees_apart`]) the advected amounts of each
+    /// tissue cell's in-flows from the nodes of its well links, summed in the pass before the
+    /// tissue ([`links_before_at`]), by the cell's position among the tissue's wavefronts,
+    /// `[position][K]`; empty with the trees in the chain or without wells.
+    links: Vec<f64>,
+    /// The positions among the tissue's wavefronts of the cells with a well link into them
+    /// ([`linked_positions`]), found at the first step with the trees apart.
+    linked: Option<Vec<u32>>,
     /// With the trees apart the in-flows of each well's node from its ball, those of the draining
     /// trees' wells summed in the pass after the tissue ([`balls_after`]); empty with the trees
     /// in the chain or without wells.
@@ -189,6 +213,13 @@ pub(crate) trait LinkSums: Sync {
         None
     }
 
+    /// The advected amounts of [`LinkSums::links`] of the tissue cell `c` for a sweep that has
+    /// it at the position `p` of its table ([`sweep_fronts`]), which reads no in-flows (its
+    /// table holds each cell's out-flows): as [`LinkSums::links`] holds them, or by the position.
+    fn links_at(&self, _p: usize, c: usize) -> Option<&[f64]> {
+        self.links(c).map(|(_, adv)| adv)
+    }
+
     /// The in-flows of the node of the well `w` from its ball summed in the pass after the tissue
     /// ([`ball_in_flow`]); `None` where the node sums them itself.
     fn ball(&self, _w: usize) -> Option<(f64, &[f64])> {
@@ -211,12 +242,17 @@ impl LinkSums for Whole {
 }
 
 /// The links of the sweep of the whole grid with the trees apart ([`super::TreesApart`]): the
-/// tissue cells' in-flows from their nodes summed in the pass before the tissue, by tissue cell,
-/// and the draining trees' nodes' in-flows from their balls in the pass after it, by well.
+/// tissue cells' advected in-flows from their nodes summed in the pass before the tissue, by the
+/// cell's position in the sweep's table, and the draining trees' nodes' in-flows from their
+/// balls in the pass after it, by well.
 pub(crate) struct Summed<'a> {
-    /// The sums of each tissue cell's in-flows from its nodes ([`link_in_flow`]); empty where
-    /// the plan has no wells.
-    pub(crate) links: &'a InFlows,
+    /// The advected amounts of each tissue cell's in-flows from its nodes ([`links_before_at`]),
+    /// `[position - first][K]`; empty where the plan has no wells.
+    pub(crate) links: &'a [f64],
+    /// The first position of the tissue's wavefronts.
+    pub(crate) first: usize,
+    /// The lanes, `K`.
+    pub(crate) lanes: usize,
     /// The sums of each well's in-flows from its ball into its node ([`ball_in_flow`]), those of
     /// the draining trees' wells alone summed.
     pub(crate) balls: &'a InFlows,
@@ -231,8 +267,10 @@ impl LinkSums for Summed<'_> {
         unreachable!("segment {k} of well {well}: the whole grid's are its own")
     }
 
-    fn links(&self, c: usize) -> Option<(f64, &[f64])> {
-        Some(self.links.get(c))
+    #[inline]
+    fn links_at(&self, p: usize, _: usize) -> Option<&[f64]> {
+        let at = (p - self.first) * self.lanes;
+        Some(&self.links[at..at + self.lanes])
     }
 
     fn ball(&self, w: usize) -> Option<(f64, &[f64])> {
@@ -397,7 +435,7 @@ pub(crate) fn sums_in<const W: usize>(
         &coefficient,
         rows,
         sums,
-        &mut partial,
+        &mut partial.q_in,
         adv,
     );
     boundary_sums(plan, c, &coefficient, &end, partial, adv)
@@ -435,8 +473,11 @@ pub(crate) fn tissue_links<const W: usize>(
 /// each lane's advected amounts `sum q u'` (into `adv`, a lane each) with `u'` the node's new
 /// value `ahead`, each from 0 in the order of the wells: the first sums of the cell's step (links
 /// first), which the sweep with the trees apart takes in a pass before the tissue, the nodes they
-/// come from swept by then ([`super::TreesApart`]). 0 without wells or links into the cell.
-#[inline(never)]
+/// come from swept by then ([`super::TreesApart`]). 0 without wells or links into the cell. The
+/// links are the plan's table's ([`super::wells::WellTable`]), those flowing into the cell with
+/// their flows as the walk of the wells' balls gives them, or, where the plan has no table, those
+/// of the walk ([`super::PhasePlan::well_links`]).
+#[inline]
 pub(crate) fn link_in_flow<const W: usize>(
     plan: &PhasePlan,
     c: usize,
@@ -446,16 +487,29 @@ pub(crate) fn link_in_flow<const W: usize>(
 ) -> f64 {
     *adv = [0.0; W];
     let mut q_in = 0.0;
-    plan.well_links_of(c, |link, _| {
-        if link.q > 0.0 {
-            let q = coefficient(link.q);
-            q_in += q;
-            let up = plan.other_cell(&link, false) as usize;
-            for (j, a) in adv.iter_mut().enumerate() {
-                *a += q * ahead(up, j);
+    let Some(wells) = &plan.wells else {
+        return q_in;
+    };
+    let mut add = |up: usize, flow: f64| {
+        let q = coefficient(flow);
+        q_in += q;
+        for (j, a) in adv.iter_mut().enumerate() {
+            *a += q * ahead(up, j);
+        }
+    };
+    match &wells.table {
+        Some(table) => {
+            let (nodes, flows) = table.links_into(c);
+            for (&up, &flow) in nodes.iter().zip(flows) {
+                add(up as usize, flow);
             }
         }
-    });
+        None => plan.well_links_of(c, |link, _| {
+            if link.q > 0.0 {
+                add(plan.other_cell(&link, false) as usize, link.q);
+            }
+        }),
+    }
     q_in
 }
 
@@ -509,7 +563,7 @@ pub(crate) fn face_sums<const W: usize>(
     }
 }
 
-/// Adds the in-flows of the node `c` from the balls of its wells to `partial` and their advected
+/// Adds the in-flows of the node `c` from the balls of its wells to `q_in` and their advected
 /// amounts to each lane's in `adv` (the chunk `span`), after its faces ([`sums_in`]): over its
 /// wells in their order, each well's as `sums` holds it ([`LinkSums::ball`]) or summed here
 /// ([`ball_in_flow`]); nothing for a tissue cell, whose links come first ([`tissue_links`]).
@@ -523,7 +577,7 @@ pub(crate) fn ball_sums<const W: usize>(
     coefficient: &impl Fn(f64) -> f64,
     rows: &mut Rows,
     sums: &impl LinkSums,
-    partial: &mut Partial,
+    q_in: &mut f64,
     adv: &mut [f64; W],
 ) {
     let Some(wells) = &plan.wells else {
@@ -542,7 +596,7 @@ pub(crate) fn ball_sums<const W: usize>(
             }
             None => ball_in_flow(plan, w, span, ahead, coefficient, rows, sums, &mut ball),
         };
-        partial.q_in += q;
+        *q_in += q;
         for (a, b) in adv.iter_mut().zip(ball) {
             *a += b;
         }
@@ -638,6 +692,10 @@ pub(crate) fn boundary_sums<const W: usize>(
     }
 }
 
+/// A segment the walk of a ball is at ([`in_flow_segments`]): its place, its in-flows so far
+/// and its advected amounts per lane of a chunk of `W`.
+type Open<const W: usize> = (InFlowSegment, (Option<f64>, [f64; W]));
+
 /// Calls `each` with each segment of the rows of the well `w`'s ball ([`crate::wells::segments`])
 /// with a link flowing into its node (`q < 0`), in the order of the box's voxels, and for a
 /// segment of the voxels `own` holds its sums over those links: its in-flows `q =
@@ -645,7 +703,9 @@ pub(crate) fn boundary_sums<const W: usize>(
 /// chunk of `W`, `u'` the new value `ahead(cell, j)` of the link's voxel, given beside it, each
 /// from `-0.0` in the order of the voxels. A segment lies in one part of any partition (the cuts
 /// sit at multiples of its edge), and the voxels of a segment not its own are not read (the
-/// amounts beside it are no sums).
+/// amounts beside it are no sums). The segments and their links are the plan's table's
+/// ([`super::wells::WellTable`]) or, where the plan has none, those of the walk of the ball
+/// ([`super::PhasePlan::well_links`]): the same links with the same flows in the same order.
 pub(crate) fn in_flow_segments<const W: usize>(
     plan: &PhasePlan,
     w: usize,
@@ -657,40 +717,67 @@ pub(crate) fn in_flow_segments<const W: usize>(
     let Some(wells) = &plan.wells else {
         return;
     };
-    let mut open: Option<InFlowSegment> = None;
-    let mut adv = [-0.0; W];
-    let mut k = 0;
-    wells.of_well_in_segments(w, &plan.fractions, |row, segment, link| {
-        if link.q >= 0.0 || link.q.is_nan() {
-            return;
-        }
-        let at = open.as_ref().map(|s| (s.row, s.segment));
-        if at != Some((row, segment)) {
-            if let Some(done) = open.take() {
-                each(done, &adv);
-                k += 1;
-            }
-            let mine = own(link.voxel);
-            adv = [-0.0; W];
-            open = Some(InFlowSegment {
-                row,
-                segment,
-                voxel: link.voxel,
-                k,
-                sums: mine.then_some(-0.0),
-            });
-        }
-        if let Some(q) = open.as_mut().and_then(|s| s.sums.as_mut()) {
-            let flow = coefficient(-link.q);
+    // The sums of a segment the sweep holds: its in-flows and its advected amounts, each from
+    // `-0.0`, and a link added to them.
+    let start = |mine: bool| (mine.then_some(-0.0), [-0.0; W]);
+    let add = |sums: &mut (Option<f64>, [f64; W]), up: usize, flow: f64| {
+        if let (Some(q), adv) = sums {
+            let flow = coefficient(flow);
             *q += flow;
-            let up = plan.other_cell(&link, true) as usize;
             for (j, a) in adv.iter_mut().enumerate() {
                 *a += flow * ahead(up, j);
             }
         }
-    });
-    if let Some(done) = open {
-        each(done, &adv);
+    };
+    let Some(table) = &wells.table else {
+        // The walk of the ball: a segment ends where the next one's first link is met.
+        let mut open: Option<Open<W>> = None;
+        let mut k = 0;
+        let mut close = |(segment, (q, adv)): Open<W>| {
+            each(InFlowSegment { sums: q, ..segment }, &adv);
+        };
+        wells.of_well_in_segments(w, &plan.fractions, |row, segment, link| {
+            // A flow of 0 or no number runs into no node.
+            if link.q >= 0.0 || link.q.is_nan() {
+                return;
+            }
+            if open.as_ref().map(|(s, _)| (s.row, s.segment)) != Some((row, segment)) {
+                if let Some(done) = open.take() {
+                    close(done);
+                    k += 1;
+                }
+                let at = InFlowSegment {
+                    row,
+                    segment,
+                    voxel: link.voxel,
+                    k,
+                    sums: None,
+                };
+                open = Some((at, start(own(link.voxel))));
+            }
+            if let Some((_, sums)) = &mut open {
+                add(sums, plan.other_cell(&link, true) as usize, -link.q);
+            }
+        });
+        if let Some(done) = open {
+            close(done);
+        }
+        return;
+    };
+    for (k, s) in table.segments_of(w).enumerate() {
+        let voxel = wells.voxel_of[s.cells[0] as usize];
+        let mut sums = start(own(voxel));
+        for (&up, &flow) in s.cells.iter().zip(s.flows) {
+            add(&mut sums, up as usize, flow);
+        }
+        let segment = InFlowSegment {
+            row: s.row,
+            segment: s.segment,
+            voxel,
+            k,
+            sums: sums.0,
+        };
+        each(segment, &sums.1);
     }
 }
 
@@ -799,135 +886,432 @@ impl Visit for Every {
     fn changed(&self, _: usize) {}
 }
 
-/// Sweeps the cells of `plan` in the wavefronts `fronts`, one after the other, for the lanes of
-/// the porosities `porosity` (`K`, a lane each), from the values `u` at the step's start
-/// (`[cell][K]`), writing each new value to `next` (`[cell][K]`): the step of `h` s with the
-/// boundaries' inflow `end` at its end (`[boundary][K]`), the links' sums from `sums`, of the
-/// cells `visit` takes as due. The cells of a wavefront run in blocks of [`CELLS_PER_TASK`] on
-/// the threads of the rayon pool it is called in, each block's lanes in chunks of [`width`].
+/// The values a sweep reads and writes ([`sweep_fronts`]), each of a lane of a cell: the cell's
+/// by its position in the sweep's table and by the cell, a face's upwind cell's as the table
+/// names it ([`Upwind`]). No step writes a value at the step's start, so a cell stepped twice has
+/// the same new value twice.
+pub(crate) trait Values: Sync {
+    /// The value at the step's start of lane `k` of the cell `c` at the position `p`.
+    fn old(&self, p: usize, c: usize, k: usize) -> f64;
+
+    /// The new value of lane `k` of the upwind cell `up` of a face, as the table names it.
+    fn upwind(&self, up: usize, k: usize) -> f64;
+
+    /// The new value of lane `k` of the cell `c`, which a well link reads.
+    fn ahead(&self, c: usize, k: usize) -> f64;
+
+    /// The new value of lane `k` of the cell `c` at the position `p` as it stands, before the
+    /// step writes it.
+    fn stands(&self, p: usize, c: usize, k: usize) -> f64;
+
+    /// Writes the new value `value` of lane `k` of the cell `c` at the position `p`.
+    fn write(&self, p: usize, c: usize, k: usize, value: f64);
+}
+
+/// The values of a sweep of the whole grid: the cells' values at the step's start, the new
+/// values by the cell, and the new values a second time in the order of the sweep, by each
+/// cell's position in the sweep's table, `[position][K]`, where the faces read them.
+///
+/// In the order of the sweep the upwind cells of a wavefront lie in the wavefronts just before
+/// it, a few thousand values written a moment ago, while in the order of the cells they are
+/// spread over the whole grid: the sums over the faces, on which every later wavefront waits,
+/// run along the new values as they run along the table. A cell's own value is one read and one
+/// write by the cell, places of their own which no other cell's step waits for.
+struct InOrder<'a> {
+    /// The lanes, `K`.
+    lanes: usize,
+    /// The values at the step's start, `[cell][K]`.
+    old: &'a [f64],
+    /// The new values by the cell, `[cell][K]`, the bits of an `f64` each.
+    cells: &'a [AtomicU64],
+    /// The new values by the position, `[position][K]`.
+    swept: &'a [AtomicU64],
+}
+
+impl Values for InOrder<'_> {
+    #[inline]
+    fn old(&self, _: usize, c: usize, k: usize) -> f64 {
+        self.old[c * self.lanes + k]
+    }
+
+    #[inline]
+    fn upwind(&self, up: usize, k: usize) -> f64 {
+        new_value(self.swept, self.lanes, up, k)
+    }
+
+    #[inline]
+    fn ahead(&self, c: usize, k: usize) -> f64 {
+        new_value(self.cells, self.lanes, c, k)
+    }
+
+    #[inline]
+    fn stands(&self, _: usize, c: usize, k: usize) -> f64 {
+        new_value(self.cells, self.lanes, c, k)
+    }
+
+    #[inline]
+    fn write(&self, p: usize, c: usize, k: usize, value: f64) {
+        let bits = value.to_bits();
+        self.swept[p * self.lanes + k].store(bits, Ordering::Relaxed);
+        self.cells[c * self.lanes + k].store(bits, Ordering::Relaxed);
+    }
+}
+
+/// The values of a sweep that steps from values it keeps (a part's, which sweeps a step in
+/// several passes): the values at the step's start `old` and the new values `new`, each by the
+/// cell, `[cell][K]`. A face's upwind cell may be none of the sweep's own (a cell across a cut,
+/// whose new value stands in `new` as received), so its table names the upwind cells by the cell
+/// ([`Upwind::Cell`]).
+pub(crate) struct Stepped<'a> {
+    /// The lanes, `K`.
+    pub(crate) lanes: usize,
+    /// The values at the step's start.
+    pub(crate) old: &'a [f64],
+    /// The new values, the bits of an `f64` each.
+    pub(crate) new: &'a [AtomicU64],
+}
+
+impl Values for Stepped<'_> {
+    #[inline]
+    fn old(&self, _: usize, c: usize, k: usize) -> f64 {
+        self.old[c * self.lanes + k]
+    }
+
+    #[inline]
+    fn upwind(&self, up: usize, k: usize) -> f64 {
+        new_value(self.new, self.lanes, up, k)
+    }
+
+    #[inline]
+    fn ahead(&self, c: usize, k: usize) -> f64 {
+        new_value(self.new, self.lanes, c, k)
+    }
+
+    #[inline]
+    fn stands(&self, _: usize, c: usize, k: usize) -> f64 {
+        new_value(self.new, self.lanes, c, k)
+    }
+
+    #[inline]
+    fn write(&self, _: usize, c: usize, k: usize, value: f64) {
+        self.new[c * self.lanes + k].store(value.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// What the threads of a sweep share of its progress ([`sweep_fronts`]), in the blocks of its
+/// table ([`FrontTable::blocks`]): how far the blocks are taken, which of them are swept and how
+/// many, the counts on a cache line each, since every thread writes both.
+#[derive(Debug)]
+struct Progress {
+    /// The first block of the sweep.
+    first: usize,
+    /// The first block no thread has taken.
+    taken: Padded<AtomicUsize>,
+    /// The blocks swept, each counted once. A block is swept only after every block of the
+    /// wavefronts before its own, so the count reaches the first block of a wavefront (from
+    /// `first`) exactly when all the wavefronts before it are swept.
+    count: Padded<AtomicUsize>,
+    /// Whether each block is swept, from `first`.
+    swept: Vec<AtomicBool>,
+}
+
+/// A value on a cache line of its own.
+#[derive(Debug, Default)]
+#[repr(align(128))]
+struct Padded<T>(T);
+
+/// The turns a thread of a sweep waits for the wavefronts before its block before it sweeps
+/// what is left of them itself: about the time of a block, which a thread that holds its core
+/// ends within.
+const SPINS: u32 = 128;
+
+impl Progress {
+    /// The progress of a sweep of the blocks `blocks`, none taken or swept.
+    fn new(blocks: &Range<usize>) -> Progress {
+        Progress {
+            first: blocks.start,
+            taken: Padded(AtomicUsize::new(blocks.start)),
+            count: Padded(AtomicUsize::new(0)),
+            swept: blocks.clone().map(|_| AtomicBool::new(false)).collect(),
+        }
+    }
+
+    /// Whether every block before `block` is swept, for `block` the first of a wavefront.
+    fn swept_before(&self, block: usize) -> bool {
+        self.count.0.load(Ordering::Acquire) >= block - self.first
+    }
+
+    /// Whether the block `block` is swept.
+    fn is_swept(&self, block: usize) -> bool {
+        self.swept[block - self.first].load(Ordering::Acquire)
+    }
+
+    /// Tells that the block `block` is swept, whichever threads swept it.
+    fn tell(&self, block: usize) {
+        if !self.swept[block - self.first].swap(true, Ordering::AcqRel) {
+            self.count.0.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+}
+
+/// The blocks a thread of a sweep takes at once of a wavefront of `len` cells swept by `threads`
+/// threads: about a quarter of a thread's share of it, so that the threads end a wavefront close
+/// together, at least one and at most 16.
+fn task_blocks(len: usize, threads: usize) -> usize {
+    (len / (4 * threads * CELLS_PER_TASK)).clamp(1, 16)
+}
+
+/// Sweeps the cells of `plan` of the wavefronts `fronts` of `table` ([`FrontTable`], the plan's
+/// cells in the order of a sweep), one wavefront after the other, for the lanes of the porosities
+/// `porosity` (`K`, a lane each) and the values `values`: the step of `h` s with the boundaries'
+/// inflow `end` at its end (`[boundary][K]`), the links' sums from `sums`, of the cells `visit`
+/// takes as due.
+///
+/// The sweep is one region of the rayon pool it is called in, whatever the number of its
+/// wavefronts, over the blocks of the table, the cells of a wavefront in runs of
+/// [`CELLS_PER_TASK`]. Each thread takes the next blocks no thread has taken ([`task_blocks`])
+/// and sweeps each of them once every wavefront before the block's is swept ([`Progress`]): it
+/// waits a moment for them and then sweeps their blocks that are not swept itself, so no thread
+/// waits for one that lost its core. Wavefronts of a few cells pass through one thread's task
+/// after the other without a region of their own, and as many threads sweep as the mean
+/// wavefront has blocks.
+///
+/// Every schedule gives the same bits: a cell's sums read the new values of cells of earlier
+/// wavefronts alone ([`super::SweepOrder`]), which are written before its block is swept, and
+/// its value at the step's start, which no step writes ([`Values`]). A block swept by two
+/// threads is computed twice from the same values, so both write the same bits; and a thread
+/// tells of the values of a block that changed before it writes any of them ([`sweep_block`]),
+/// so whichever thread writes a changed value, it is told of by the time its block is swept.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn sweep_fronts<'a, V: Visit>(
+pub(crate) fn sweep_fronts<V: Visit>(
     plan: &PhasePlan,
+    table: &FrontTable,
+    fronts: Range<usize>,
     porosity: &[f64],
-    u: &[f64],
-    next: &[AtomicU64],
+    values: &impl Values,
     h: f64,
     end: &[f64],
     sums: &impl LinkSums,
     visit: &V,
-    fronts: impl Iterator<Item = &'a [u32]>,
 ) {
     let lanes = porosity.len();
     by_width!(
         lanes,
-        sweep_fronts_in::<V>(plan, porosity, u, next, h, end, sums, visit, fronts)
+        sweep_fronts_in::<V>(plan, table, fronts, porosity, values, h, end, sums, visit)
     );
 }
 
 /// [`sweep_fronts`] with the lanes in chunks of `W`.
 #[allow(clippy::too_many_arguments)]
-fn sweep_fronts_in<'a, const W: usize, V: Visit>(
+fn sweep_fronts_in<const W: usize, V: Visit>(
     plan: &PhasePlan,
+    table: &FrontTable,
+    fronts: Range<usize>,
     porosity: &[f64],
-    u: &[f64],
-    next: &[AtomicU64],
+    values: &impl Values,
     h: f64,
     end: &[f64],
     sums: &impl LinkSums,
     visit: &V,
-    fronts: impl Iterator<Item = &'a [u32]>,
+) {
+    let blocks = table.blocks(fronts.clone());
+    if blocks.is_empty() {
+        return;
+    }
+    let progress = Progress::new(&blocks);
+    let threads = (rayon::current_num_threads().min(blocks.len() / fronts.len())).max(1);
+    let work = || {
+        let mut scratch = Scratch::default();
+        let mut sweep = |block: usize, positions: Range<usize>| {
+            sweep_block::<W, V>(
+                plan,
+                table,
+                positions,
+                porosity,
+                values,
+                h,
+                end,
+                sums,
+                visit,
+                &mut scratch,
+            );
+            progress.tell(block);
+        };
+        // Every block before it is swept.
+        let mut floor = blocks.start;
+        let mut taken = progress.taken.0.load(Ordering::Relaxed);
+        while taken < blocks.end {
+            // The task's length follows from the wavefront it starts in; it may run on into the
+            // next ones.
+            let len = task_blocks(table.front_of(taken).positions.len(), threads);
+            let to = (taken + len).min(blocks.end);
+            let took = (progress.taken.0).compare_exchange_weak(
+                taken,
+                to,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            );
+            if let Err(now) = took {
+                taken = now;
+                continue;
+            }
+            for block in taken..to {
+                let front = table.front_of(block);
+                if floor < front.first {
+                    // The wavefronts before the block's: swept by now, or in a moment by the
+                    // threads that took their blocks, or else here, in their order.
+                    let mut turns = 0;
+                    while !progress.swept_before(front.first) && turns < SPINS {
+                        turns += 1;
+                        std::hint::spin_loop();
+                    }
+                    if !progress.swept_before(front.first) {
+                        for before in floor..front.first {
+                            if !progress.is_swept(before) {
+                                sweep(before, table.front_of(before).block(before));
+                            }
+                        }
+                    }
+                    floor = front.first;
+                }
+                sweep(block, front.block(block));
+            }
+            taken = progress.taken.0.load(Ordering::Relaxed);
+        }
+    };
+    if threads <= 1 {
+        work();
+    } else {
+        rayon::scope(|scope| {
+            for _ in 1..threads {
+                scope.spawn(|_| work());
+            }
+            work();
+        });
+    }
+}
+
+/// What a thread of a sweep keeps from block to block ([`sweep_block`]).
+#[derive(Debug, Default)]
+struct Scratch {
+    /// The sums of a node's ball.
+    rows: Rows,
+    /// The new values of a block, `[cell of the block][K]`.
+    new: Vec<f64>,
+}
+
+/// The step of the cells of the positions `positions` of `table`, a block of it: cells of one
+/// wavefront, at most [`CELLS_PER_TASK`] ([`sweep_fronts`]), with the lanes in chunks of `W`.
+///
+/// Each part of the cells' sums is taken over the whole block before the next: the tissue cells'
+/// well links (none in the beads mode, or summed before), the faces, the nodes' balls, then the
+/// boundary faces and the new values. The cells of a wavefront read no new value of one another,
+/// so each cell's sums run in the order of its row, the bits of [`sums_in`]. Each loop stays
+/// small and its own: the faces' loop, the hot one, runs along the table's arrays and is not
+/// shaped by the well links' code around it. A cell's out-flows are the table's, so the parts sum
+/// its advected amounts alone. Which cells are due is taken once and holds for every part.
+///
+/// The new values of the block are written last, all of them, after `visit` is told of the cells
+/// whose values change: a value that changed is told of before it is written, whichever threads
+/// sweep the block ([`sweep_fronts`]).
+#[allow(clippy::too_many_arguments)]
+fn sweep_block<const W: usize, V: Visit>(
+    plan: &PhasePlan,
+    table: &FrontTable,
+    positions: Range<usize>,
+    porosity: &[f64],
+    values: &impl Values,
+    h: f64,
+    end: &[f64],
+    sums: &impl LinkSums,
+    visit: &V,
+    scratch: &mut Scratch,
 ) {
     let lanes = porosity.len();
-    for cells in fronts {
-        let run = |rows: &mut Rows, cells: &[u32]| {
-            // Each part of the cells' sums ([`sums_in`]) over the whole block before the next:
-            // the tissue cells' links (none in the beads mode or summed before), the faces, the
-            // nodes' balls, then the boundary faces and the new values. The cells of a wavefront
-            // read no new value of one another (a cell's upwind cells lie in earlier wavefronts,
-            // [`super::SweepOrder`]), so each cell's sums run in their order, the bits of
-            // [`sums_in`]. Each loop stays small and its own: the faces' loop, the hot one, is no
-            // longer shaped by the well links' code around it, which took the CPU sweep 3 to 7 %
-            // slower on set 10 at 400 um. Which cells are due is taken once, before any new value
-            // of the block is written, and holds for every part. A cell's operator is read once
-            // in each part for the `W` lanes of a chunk, their terms in a fixed array each.
-            let mut due = 0u64;
-            for (i, &c) in cells.iter().enumerate() {
-                if visit.due(c as usize) {
-                    due |= 1 << i;
-                }
-            }
-            let is_due = |i: usize| due & (1 << i) != 0;
-            let mut changed = 0u64;
-            for span in Span::chunks::<W>(lanes) {
-                let mut partials = [Partial::default(); CELLS_PER_TASK];
-                let partials = &mut partials[..cells.len()];
-                let mut links = [0.0f64; CELLS_PER_TASK];
-                let links = &mut links[..cells.len()];
-                let mut advs = [[0.0f64; W]; CELLS_PER_TASK];
-                let advs = &mut advs[..cells.len()];
-                let ahead = |c: usize, j: usize| span.padded(j, |k| new_value(next, lanes, c, k));
-                let end = |b: usize, j: usize| span.padded(j, |k| end[b * lanes + k]);
-                let coefficient = |x: f64| x;
-                if plan.wells.is_some() {
-                    let rest = links.iter_mut().zip(advs.iter_mut());
-                    for (i, (&c, (link, adv))) in cells.iter().zip(rest).enumerate() {
-                        if is_due(i) {
-                            let c = c as usize;
-                            *link = tissue_links(plan, c, span, &ahead, &coefficient, sums, adv);
+    let cells = table.cells(positions.clone());
+    let Scratch { rows, new } = scratch;
+    new.resize(CELLS_PER_TASK * lanes, 0.0);
+    let mut due = 0u64;
+    for (i, &c) in cells.iter().enumerate() {
+        if visit.due(c as usize) {
+            due |= 1 << i;
+        }
+    }
+    let is_due = |i: usize| due & (1 << i) != 0;
+    for span in Span::chunks::<W>(lanes) {
+        let mut advs = [[0.0f64; W]; CELLS_PER_TASK];
+        let advs = &mut advs[..cells.len()];
+        let ahead = |c: usize, j: usize| span.padded(j, |k| values.ahead(c, k));
+        let coefficient = |x: f64| x;
+        if plan.wells.is_some() {
+            let rest = cells.iter().zip(advs.iter_mut());
+            for (i, (p, (&c, adv))) in positions.clone().zip(rest).enumerate() {
+                let c = c as usize;
+                // A node's links are its ball's.
+                if is_due(i) && c < plan.tissue_cells {
+                    match sums.links_at(p, c) {
+                        Some(summed) => *adv = span.read(summed),
+                        None => {
+                            link_in_flow(plan, c, &ahead, &coefficient, adv);
                         }
                     }
                 }
-                let rest = partials.iter_mut().zip(links.iter().zip(advs.iter_mut()));
-                for (i, (&c, (partial, (&link, adv)))) in cells.iter().zip(rest).enumerate() {
-                    if is_due(i) {
-                        *partial = face_sums(plan, c as usize, link, adv, &ahead, &coefficient);
-                    }
-                }
-                if plan.wells.is_some() {
-                    let rest = partials.iter_mut().zip(advs.iter_mut());
-                    for (i, (&c, (partial, adv))) in cells.iter().zip(rest).enumerate() {
-                        if is_due(i) {
-                            let c = c as usize;
-                            let (a, s) = (&ahead, sums);
-                            ball_sums(plan, c, span, a, &coefficient, rows, s, partial, adv);
-                        }
-                    }
-                }
-                let rest = partials.iter().zip(advs.iter_mut());
-                for (i, (&c, (&partial, adv))) in cells.iter().zip(rest).enumerate() {
-                    if !is_due(i) {
-                        continue;
-                    }
-                    let c = c as usize;
-                    let q_out = boundary_sums(plan, c, &coefficient, &end, partial, adv);
-                    let storage = plan.cell_storage(c);
-                    let at = c * lanes + span.first;
-                    for (j, &a) in adv.iter().enumerate().take(span.len) {
-                        let (uc, slot, p) = (u[at + j], &next[at + j], porosity[span.first + j]);
-                        let s = Sums { q_out, adv: a };
-                        let value = update(uc, storage.of(p), s, h).to_bits();
-                        // A cell's new value is written by the one thread computing it.
-                        if V::TRACKS && slot.load(Ordering::Relaxed) != value {
-                            changed |= 1 << i;
-                        }
-                        slot.store(value, Ordering::Relaxed);
+            }
+        }
+        for (i, (p, adv)) in positions.clone().zip(advs.iter_mut()).enumerate() {
+            if is_due(i) {
+                let (ups, flows) = table.faces(p);
+                for (&up, &q) in ups.iter().zip(flows) {
+                    for (j, a) in adv.iter_mut().enumerate() {
+                        *a += q * span.padded(j, |k| values.upwind(up as usize, k));
                     }
                 }
             }
-            if V::TRACKS {
-                for (i, &c) in cells.iter().enumerate() {
-                    if changed & (1 << i) != 0 {
-                        visit.changed(c as usize);
-                    }
+        }
+        if plan.wells.is_some() {
+            for (i, (&c, adv)) in cells.iter().zip(advs.iter_mut()).enumerate() {
+                // A tissue cell has no ball.
+                if is_due(i) && c as usize >= plan.tissue_cells {
+                    let (c, mut q) = (c as usize, 0.0);
+                    ball_sums(plan, c, span, &ahead, &coefficient, rows, sums, &mut q, adv);
                 }
             }
-        };
-        if cells.len() <= CELLS_PER_TASK {
-            run(&mut Rows::default(), cells);
-        } else {
-            cells
-                .par_chunks(CELLS_PER_TASK)
-                .for_each_init(Rows::default, run);
+        }
+        let rest = cells.iter().zip(advs.iter_mut().zip(new.chunks_mut(lanes)));
+        for (i, (p, (&c, (adv, new)))) in positions.clone().zip(rest).enumerate() {
+            if !is_due(i) {
+                continue;
+            }
+            let (bounds, flows) = table.bounds(p);
+            for (&b, &q) in bounds.iter().zip(flows) {
+                for (j, a) in adv.iter_mut().enumerate() {
+                    *a += q * span.padded(j, |k| end[b as usize * lanes + k]);
+                }
+            }
+            let c = c as usize;
+            let (storage, q_out) = (table.storage(p, c), table.q_out(p));
+            for (j, &a) in adv.iter().enumerate().take(span.len) {
+                let k = span.first + j;
+                let s = Sums { q_out, adv: a };
+                new[k] = update(values.old(p, c, k), storage.of(porosity[k]), s, h);
+            }
+        }
+    }
+    let rest = cells.iter().zip(new.chunks(lanes));
+    if V::TRACKS {
+        for (i, (p, (&c, new))) in positions.clone().zip(rest.clone()).enumerate() {
+            let c = c as usize;
+            let differs = |(k, x): (usize, &f64)| values.stands(p, c, k).to_bits() != x.to_bits();
+            if is_due(i) && new.iter().enumerate().any(differs) {
+                visit.changed(c);
+            }
+        }
+    }
+    for (i, (p, (&c, new))) in positions.zip(rest).enumerate() {
+        if is_due(i) {
+            for (k, &value) in new.iter().enumerate() {
+                values.write(p, c as usize, k, value);
+            }
         }
     }
 }
@@ -959,6 +1343,88 @@ fn links_before_in<const W: usize>(
             if due(c) {
                 let ahead = |u: usize, k: usize| new_value(next, lanes, u, k);
                 link_in_flow_row::<W>(plan, c, &ahead, row);
+            }
+        }
+    });
+}
+
+// The bits of an `f64` are an `AtomicU64`'s in place ([`bits_of`]).
+const _: () = assert!(align_of::<AtomicU64>() == align_of::<f64>());
+
+/// The values `values` as the bits of each, which the threads of a sweep read and write side by
+/// side for as long as the values are borrowed.
+fn bits_of(values: &mut [f64]) -> &[AtomicU64] {
+    let bits = std::ptr::from_mut(values) as *const [AtomicU64];
+    // SAFETY: an `AtomicU64` has the size and the bit validity of a `u64`, so of an `f64`, and
+    // its alignment (asserted above); the values are borrowed exclusively for the lifetime of
+    // the result, so they are read and written through the atomics alone.
+    unsafe { &*bits }
+}
+
+/// Which of the positions `positions` of `table`, tissue cells of `plan`, have a well link with
+/// a flow into the cell ([`link_in_flow`]), counted from the first of `positions`, ascending: the
+/// cells the pass before the tissue sums ([`links_before_at`]), found once for a sweep. The
+/// others' in-flows from the links are 0 at every step.
+fn linked_positions(plan: &PhasePlan, table: &FrontTable, positions: Range<usize>) -> Vec<u32> {
+    let cells = table.cells(positions);
+    let linked = |&(_, &c): &(usize, &u32)| {
+        link_in_flow::<1>(plan, c as usize, &|_, _| 0.0, &|x| x, &mut [0.0]) > 0.0
+    };
+    let of_run = |(run, cells): (usize, &[u32])| -> Vec<u32> {
+        let at = cells.iter().enumerate().filter(linked);
+        // A position is below the count of the cells, which a `u32` holds.
+        at.map(|(i, _)| (run * BLOCK + i) as u32).collect()
+    };
+    let runs: Vec<Vec<u32>> = cells.par_chunks(BLOCK).enumerate().map(of_run).collect();
+    runs.concat()
+}
+
+/// The pass before the tissue of a sweep of the whole grid with the trees apart: the advected
+/// amounts of the in-flows of the tissue cells with a well link into them, at the positions
+/// `linked` of `positions` of `table` ([`linked_positions`]), from the nodes of their links
+/// ([`link_in_flow`]) into `links` (`[position][K]` of `lanes` lanes, from the first of
+/// `positions`; the rows of the other positions stay the 0 they are), `ahead(cell, lane)` the
+/// nodes' new values (the inflow trees', swept by then), on the threads of the rayon pool.
+fn links_before_at(
+    plan: &PhasePlan,
+    table: &FrontTable,
+    positions: Range<usize>,
+    linked: &[u32],
+    ahead: &(impl Fn(usize, usize) -> f64 + Sync),
+    lanes: usize,
+    links: &mut [f64],
+) {
+    assert_eq!(links.len(), positions.len() * lanes, "a row per position");
+    by_width!(
+        lanes,
+        links_before_at_in(plan, table, positions, linked, ahead, lanes, links)
+    );
+}
+
+/// [`links_before_at`] with the lanes in chunks of `W`.
+fn links_before_at_in<const W: usize>(
+    plan: &PhasePlan,
+    table: &FrontTable,
+    positions: Range<usize>,
+    linked: &[u32],
+    ahead: &(impl Fn(usize, usize) -> f64 + Sync),
+    lanes: usize,
+    links: &mut [f64],
+) {
+    let cells = table.cells(positions);
+    // Each position is one thread's: the rows are written side by side.
+    let rows = bits_of(links);
+    linked.par_chunks(BLOCK).for_each(|run| {
+        for &p in run {
+            let (p, c) = (p as usize, cells[p as usize] as usize);
+            for span in Span::chunks::<W>(lanes) {
+                let ahead = |u: usize, j: usize| span.padded(j, |k| ahead(u, k));
+                let mut adv = [0.0; W];
+                link_in_flow(plan, c, &ahead, &|x| x, &mut adv);
+                let row = &rows[p * lanes + span.first..][..span.len];
+                for (bits, a) in row.iter().zip(adv) {
+                    bits.store(a.to_bits(), Ordering::Relaxed);
+                }
             }
         }
     });
@@ -1122,6 +1588,8 @@ pub(crate) fn step_inflows(lanes: &[Lane], t: f64, h: f64) -> Vec<f64> {
 }
 
 mod channel;
+#[cfg(test)]
+pub(crate) mod tests;
 
 impl Sweep {
     /// The state of `plan` for `lanes`, each at its initial concentration, its sweep the one
@@ -1132,13 +1600,15 @@ impl Sweep {
         Sweep {
             porosity: lanes.iter().map(|lane| lane.porosity).collect(),
             u: (0..cells).flat_map(|_| initial.iter().copied()).collect(),
-            next: (0..cells * k).map(|_| AtomicU64::new(0)).collect(),
+            next: vec![0.0; cells * k],
+            swept: vec![0.0; cells * k],
             inflow: vec![Neumaier::default(); faces * k],
             outflow: vec![Neumaier::default(); faces * k],
             continuity: vec![Neumaier::default(); (grid_bricks(plan) + chunks(nodes(plan))) * k],
             face_order: plan.boundary_order(),
             apart: false,
-            links: InFlows::default(),
+            links: Vec::new(),
+            linked: None,
             balls: InFlows::default(),
             draining: Vec::new(),
         }
@@ -1160,7 +1630,7 @@ impl Sweep {
         sweep.apart = true;
         if let Some(wells) = &plan.wells {
             let n = wells.wells.wells().len();
-            sweep.links = InFlows::new(plan.tissue_cells, lanes.len());
+            sweep.links = vec![0.0; plan.tissue_cells * lanes.len()];
             sweep.balls = InFlows::new(n, lanes.len());
             sweep.draining = (wells.wells.wells().iter())
                 .map(|well| {
@@ -1179,45 +1649,70 @@ impl Sweep {
     /// One step from `t` by `h` s of `plan` for `lanes` (the sweep's): the sweep over the
     /// wavefronts, then the boundary faces' amounts and the compensation's, and the new values.
     /// With the trees apart ([`Sweep::apart`]) the inflow trees' nodes first, the pass before the
-    /// tissue ([`links_before`]), the tissue without its links, the pass after it
+    /// tissue ([`links_before_at`]), the tissue without its links, the pass after it
     /// ([`balls_after`]) and the draining trees' nodes; else the plan's one chain
     /// ([`super::PhasePlan::order`]), the links on it, its cells' lanes in their loop: the
     /// chain of the studies whose terminals drain against the trees apart, which uncalibrated
     /// perfusions and set 10's frozen references run. The two give the same bits.
     pub(crate) fn step(&mut self, plan: &PhasePlan, lanes: &[Lane], t: f64, h: f64) {
         let end = step_inflows(lanes, t, h);
-        let (porosity, u, next) = (&self.porosity, &self.u, &self.next);
-        match plan.trees_apart().filter(|_| self.apart) {
+        let apart = plan.trees_apart().filter(|_| self.apart);
+        let table = plan.front_table(apart.is_some());
+        let (porosity, k) = (&self.porosity, self.porosity.len());
+        let cells = bits_of(&mut self.next);
+        let values = InOrder {
+            lanes: k,
+            old: &self.u,
+            cells,
+            swept: bits_of(&mut self.swept),
+        };
+        let sweep = |fronts: Range<usize>, sums: &Summed| {
+            sweep_fronts(
+                plan, table, fronts, porosity, &values, h, &end, sums, &Every,
+            );
+        };
+        match apart {
             Some(order) => {
-                let fronts = |r| order.fronts(r);
-                let inflow = fronts(order.inflow_fronts());
-                sweep_fronts(plan, porosity, u, next, h, &end, &Whole, &Every, inflow);
+                let fronts = order.inflow_fronts();
+                sweep_fronts(
+                    plan, table, fronts, porosity, &values, h, &end, &Whole, &Every,
+                );
+                let tissue = table.positions(order.tissue_fronts());
                 if !self.links.is_empty() {
-                    links_before(plan, next, |_| true, &mut self.links);
+                    let ahead = |c: usize, k: usize| values.ahead(c, k);
+                    let linked = (self.linked)
+                        .get_or_insert_with(|| linked_positions(plan, table, tissue.clone()));
+                    let links = &mut self.links;
+                    links_before_at(plan, table, tissue.clone(), linked, &ahead, k, links);
                 }
                 let summed = Summed {
                     links: &self.links,
+                    first: tissue.start,
+                    lanes: k,
                     balls: &self.balls,
                 };
-                let tissue = fronts(order.tissue_fronts());
-                sweep_fronts(plan, porosity, u, next, h, &end, &summed, &Every, tissue);
+                sweep(order.tissue_fronts(), &summed);
                 let draining = &self.draining;
                 if !self.balls.is_empty() {
-                    balls_after(plan, next, |w| draining[w], &mut self.balls);
+                    balls_after(plan, cells, |w| draining[w], &mut self.balls);
                 }
                 let summed = Summed {
                     links: &self.links,
+                    first: tissue.start,
+                    lanes: k,
                     balls: &self.balls,
                 };
-                let draining = fronts(order.draining_fronts());
-                sweep_fronts(plan, porosity, u, next, h, &end, &summed, &Every, draining);
+                sweep(order.draining_fronts(), &summed);
             }
             None => {
-                let order = &plan.order;
-                let fronts = (0..order.depth()).map(|d| order.wavefront(d));
-                sweep_fronts(plan, porosity, u, next, h, &end, &Whole, &Every, fronts);
+                let fronts = 0..table.depth();
+                sweep_fronts(
+                    plan, table, fronts, porosity, &values, h, &end, &Whole, &Every,
+                );
             }
         }
+        // Every cell is swept: the new values are the cells'.
+        std::mem::swap(&mut self.u, &mut self.next);
         self.book(plan, h, &end);
     }
 
@@ -1231,8 +1726,8 @@ impl Sweep {
     /// `sum_c h d_c u_c'` of each brick of the grid and each chunk of the nodes merged into its
     /// sum over the steps; then the new values become the cells'.
     fn book(&mut self, plan: &PhasePlan, h: f64, end: &[f64]) {
-        let (lanes, next) = (self.lanes(), &self.next);
-        let new = |c: usize, k: usize| f64::from_bits(next[c * lanes + k].load(Ordering::Relaxed));
+        let (lanes, u) = (self.lanes(), &self.u);
+        let new = |c: usize, k: usize| u[c * lanes + k];
         (plan.boundary_faces.par_chunks(BLOCK))
             .zip(self.inflow.par_chunks_mut(BLOCK * lanes))
             .zip(self.outflow.par_chunks_mut(BLOCK * lanes))
@@ -1259,9 +1754,6 @@ impl Sweep {
                 total.merge(sum);
             }
         });
-        (self.u.par_iter_mut())
-            .zip(next.par_iter())
-            .for_each(|(u, next)| *u = f64::from_bits(next.load(Ordering::Relaxed)));
     }
 
     /// The compensation's amount of lane `k` of each brick of the grid's tissue cells, then of

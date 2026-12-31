@@ -58,6 +58,7 @@ pub(crate) mod compartments;
 pub(crate) mod device_plan;
 pub mod diffusion;
 pub(crate) mod diffusion_gpu;
+pub(crate) mod fronts;
 pub(crate) mod gpu;
 pub mod order;
 pub(crate) mod parts;
@@ -699,23 +700,6 @@ pub(crate) fn check_batch(plan: &PhasePlan, lanes: &Lanes) -> Result<(), VoxelEr
     Ok(())
 }
 
-/// Checks the batch of `lanes` over `plan` for a transport on the CPU ([`check_batch`]), and the
-/// rayon pool of `threads` threads it runs on, which checks the sinks.
-///
-/// Errors: those of [`check_batch`]; [`VoxelError::Contract`] for 0 threads;
-/// [`VoxelError::Solver`] where the pool cannot be built.
-fn cpu_pool(plan: &PhasePlan, lanes: &Lanes, threads: usize) -> Result<ThreadPool, VoxelError> {
-    if threads == 0 {
-        return Err(invalid(
-            "a CPU device needs at least 1 thread, got 0 threads".into(),
-        ));
-    }
-    let pool = (rayon::ThreadPoolBuilder::new().num_threads(threads).build())
-        .map_err(|e| VoxelError::Solver(format!("a pool of {threads} threads: {e}")))?;
-    pool.install(|| check_batch(plan, lanes))?;
-    Ok(pool)
-}
-
 impl Transport {
     /// The transport of the batch of `lanes` over `plan`, the plan of their phase, on the CPU at
     /// time 0 on a rayon pool of `threads` threads, every cell of each lane at its field's
@@ -736,7 +720,22 @@ impl Transport {
         lanes: Lanes,
         threads: usize,
     ) -> Result<Transport, VoxelError> {
-        let pool = cpu_pool(&plan, &lanes, threads)?;
+        Transport::in_pool(plan, lanes, crate::device::pool(threads)?)
+    }
+
+    /// [`Transport::new`] on the rayon pool `pool`, which the transport shares with the other
+    /// batches and the cells of a run: one pool of the run's threads, in which the run steps
+    /// (its steps call into the pool they run in), so no step hands its work to the threads of
+    /// another pool and waits for them. Its results are those of a pool of its own, bit for
+    /// bit.
+    ///
+    /// Errors: those of [`Transport::new`] but the pool's.
+    pub(crate) fn in_pool(
+        plan: Arc<PhasePlan>,
+        lanes: Lanes,
+        pool: Arc<ThreadPool>,
+    ) -> Result<Transport, VoxelError> {
+        pool.install(|| check_batch(&plan, &lanes))?;
         let sweep = match plan.trees_apart() {
             Some(_) => pool.install(|| sweep::Sweep::apart(&plan, &lanes.lanes)),
             None => sweep::Sweep::new(&plan, &lanes.lanes),
@@ -756,11 +755,11 @@ impl Transport {
     pub(crate) fn with_compartments(
         plan: Arc<PhasePlan>,
         mut lanes: Lanes,
-        threads: usize,
+        pool: Arc<ThreadPool>,
         cut: Arc<compartments::Cut>,
     ) -> Result<Transport, VoxelError> {
         let of = compartments::Compartments::new(cut, &plan, &mut lanes)?;
-        let mut transport = Transport::new(plan, lanes, threads)?;
+        let mut transport = Transport::in_pool(plan, lanes, pool)?;
         transport.compartments = Some(Box::new(of));
         Ok(transport)
     }
@@ -775,7 +774,8 @@ impl Transport {
         lanes: Lanes,
         threads: usize,
     ) -> Result<Transport, VoxelError> {
-        let pool = cpu_pool(&plan, &lanes, threads)?;
+        let pool = crate::device::pool(threads)?;
+        pool.install(|| check_batch(&plan, &lanes))?;
         let state = CpuState::Whole(Box::new(sweep::Sweep::new(&plan, &lanes.lanes)));
         Ok(Transport::on_cpu_with(plan, lanes, pool, state))
     }
@@ -809,7 +809,8 @@ impl Transport {
                 plan.dims
             )));
         }
-        let pool = Arc::new(cpu_pool(&plan, &lanes, threads)?);
+        let pool = crate::device::pool(threads)?;
+        pool.install(|| check_batch(&plan, &lanes))?;
         let parts = pool.install(|| parts::Parts::new(&plan, &lanes.lanes, partition, &pool));
         let state = CpuState::Parts(Box::new(parts));
         Ok(Transport::on_cpu_with(plan, lanes, pool, state))
@@ -820,10 +821,9 @@ impl Transport {
     fn on_cpu_with(
         plan: Arc<PhasePlan>,
         lanes: Lanes,
-        pool: impl Into<Arc<ThreadPool>>,
+        pool: Arc<ThreadPool>,
         state: CpuState,
     ) -> Transport {
-        let pool = pool.into();
         let diffusion = if plan.channel.is_some() {
             None
         } else {
@@ -1358,11 +1358,12 @@ impl Transport {
         }
     }
 
-    /// The way the sweep on a CUDA device comes by the well links ([`DeviceFlows::well_links`]);
-    /// `None` on the CPU and without wells.
+    /// The way the sweep comes by the well links: on the CPU its plan's
+    /// ([`PhasePlan::well_links`]), on a CUDA device its flows' ([`DeviceFlows::well_links`]);
+    /// `None` without wells.
     pub fn well_links(&self) -> Option<contracts::VoxelWellLinks> {
         match &self.backend {
-            Backend::Cpu { .. } => None,
+            Backend::Cpu { plan, .. } => plan.well_links(),
             Backend::Cuda { flows, .. } => flows.well_links(),
         }
     }

@@ -266,6 +266,11 @@ impl SweepOrder {
         &self.cells
     }
 
+    /// Where each wavefront starts in [`SweepOrder::cells`], and the end of the last.
+    pub(crate) fn offsets(&self) -> &[usize] {
+        &self.offsets
+    }
+
     /// The depth of the cell `c`: the length of the longest upwind path into it; `u32::MAX` for a
     /// cell of another part ([`SweepOrder::of_part`]).
     ///

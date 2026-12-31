@@ -329,11 +329,11 @@ one batch of them all, on a GPU a batch per field) with its fields, phase, coupl
 trees apart` where the sweep takes the inflow trees' nodes first, the tissue, then the draining
 trees' nodes, on the CPU and on a GPU alike, and `in one chain` where it takes them in one chain
 with the tissue, the fallback for a perfusion with draining terminals ([The trees and the
-chain](methods/voxel/transport.md#the-trees-and-the-chain)); on a GPU in the trees mode with the
-way the sweep came by the well links, `(well links from their table)` wherever the run with their
-compact table leaves a tenth of the card free or takes no more than with the bins, else `(well
-links from the bins)`, walking the bins of the wells' balls at each use, fewer bytes and a slower
-step), and a line per field with its implicit diffusion (the diffusion number, its class in the
+chain](methods/voxel/transport.md#the-trees-and-the-chain)); in the trees mode with the way the
+sweep came by the well links, `(well links from their table)` wherever the table fits (on a GPU
+the run with the compact table leaves a tenth of the card free or takes no more than with the
+bins; on the CPU the host's memory holds the table beside the run), else `(well links from the
+bins)`, walking the bins of the wells' balls at each use, fewer bytes and a slower step), and a line per field with its implicit diffusion (the diffusion number, its class in the
 batch, the method and its preconditioner, the iterations of a step at most and their mean), the
 Courant number of the step (which the sweep allows at any value) and the balance residual, here of
 the shipped trees study (`vessels_10_ged_trees.study.json`) on the CPU:

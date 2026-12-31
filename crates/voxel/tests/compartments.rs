@@ -12,7 +12,7 @@ use contracts::{FieldSpec, VoxelOptions};
 use serde_json::{Value, json};
 use voxel::run::{DeviceChoice, RunOptions, run};
 use voxel::store::RESULT_STORE;
-use voxel::testing::transport_with_compartments;
+use voxel::testing::{transport_with_compartments, transport_with_compartments_in};
 use voxel::transport::Transport;
 use voxel::transport::batch::Lanes;
 use zarrs::array::Array;
@@ -177,6 +177,53 @@ fn the_same_bits_on_one_thread_and_on_four() {
         )
     };
     assert_eq!(run(1), run(4));
+}
+
+#[test]
+fn two_batches_side_by_side_in_one_pool_give_the_bits_of_one_after_the_other() {
+    // The batches of a run share its pool. A run steps them one after the other (side by side
+    // they were no faster on the CPU, docs/methods/voxel/transport.md), but nothing in a batch
+    // needs it: a step reads and writes its own transport alone, so two batches which advance
+    // in the pool at once have the bits of the batches one after the other.
+    let ged = field(0.0, true, &INFLOWS, 0.5);
+    let mut icg = field(0.0, true, &INFLOWS, 0.02);
+    icg.id = "icg".into();
+    let pool = Arc::new(
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(THREADS)
+            .build()
+            .unwrap(),
+    );
+    let batch = |fields: &[&FieldSpec]| {
+        let (mut problem, mut flow, _) = set_10_flow_on("trees", 1000.0, THREADS);
+        let lanes = Lanes::of(&problem, fields, &VoxelOptions::default(), 0.25).unwrap();
+        transport_with_compartments_in(&mut problem, &mut flow, lanes, &pool).unwrap()
+    };
+    let bits = |transport: &Transport| {
+        (0..transport.lanes())
+            .map(|k| {
+                let totals = transport.boundary(k).unwrap();
+                (
+                    transport.nodes(k).unwrap(),
+                    transport.state(k).unwrap(),
+                    (totals.inflow, totals.outflow, totals.continuity),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let pair = || (batch(&[&ged, &icg]), batch(&[&icg]));
+    let (mut a, mut b) = pair();
+    pool.install(|| {
+        a.advance(5.0).unwrap();
+        b.advance(5.0).unwrap();
+    });
+    let (mut c, mut d) = pair();
+    pool.install(|| {
+        let (c, d) = rayon::join(|| c.advance(5.0), || d.advance(5.0));
+        c.and(d).unwrap();
+    });
+    assert_eq!(bits(&a), bits(&c));
+    assert_eq!(bits(&b), bits(&d));
 }
 
 /// The total `name` of the store in `out`.

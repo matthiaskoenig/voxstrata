@@ -306,17 +306,18 @@ batch's lanes being ordered by class, each class is a range of consecutive lanes
 in **tiles** of at most KD of its lanes (`batch::tiles`; 16, or the batch limits' `diffusion_tile`
 of the tests). A method of the diffusion (`BatchDiffusion`) takes three calls: `prepare`, once per
 class and step length (the storages over the step, the diagonal, whatever it precomputes), `solve`,
-which takes a tile's lanes of the iterate (the rows `[voxel][K]`, a copy of the sweep's values at
-the tissue cells' voxels) from the sweep's values to the solution at the step's end in place, with
-the inflow of each boundary and lane at the step's end (`[boundary][K]`), and
+which takes a tile's lanes from the sweep's values (the cells' rows `[cell][K]`) to the solution at
+the step's end, written to the tile's lanes of the iterate (the rows `[voxel][K]`), with the inflow
+of each boundary and lane at the step's end (`[boundary][K]`), and
 `scratch_bytes_per_voxel_and_lane`, its scratch for the memory rule. No method writes an amount: the
 step applies each lane's solution in flux form as above (`apply_flux_form`), the same for every
 method, which keeps the balance whatever solved the system. The interface asks for no global
-reduction; the engine's method is still the conjugate gradient, each lane of a tile solved in turn
-by its class's single-field solve on its column of the iterate, so each lane keeps the bits and the
-iterations of its field alone, with tiles of any width
-(`the_batched_cg_equals_each_lane_alone_with_its_iterations`). A lane's tally names its class and
-the method. The tests put a method of fixed Jacobi sweeps, without a reduction, in its place
+reduction; the engine's method is still the conjugate gradient, the lanes of a tile solved together
+by their class's solve (the passes of the solve, below), so each lane keeps
+the bits and the iterations of its field alone, with tiles of any width
+(`the_batched_cg_equals_each_lane_alone_with_its_iterations`,
+`lanes_that_stop_at_different_iterations_keep_the_bits_of_each_alone`). A lane's tally names its
+class and the method. The tests put a method of fixed Jacobi sweeps, without a reduction, in its place
 (`testing::with_diffusion_method`), whose balance closes to rounding through the same application.
 
 In a full voxel \(\sum_f D_f / S_c = 6\, d / h^2\), and in the partial voxels at a vessel's wall
@@ -327,6 +328,43 @@ the SPT's 700 um^2/s at its 10 s step runs at about 1700 (by the V-cycle, 4 to 1
 explicit diffusion this replaces bounded the step at \(0.45\, \min_c S_c / \sum_f D_f\), 1.25 s at
 100 um and 2.7 ms at 5 um in the worst cell, which made the lobule scale unreachable; that bound
 and its check are gone, and a run takes any `time.dt`.
+
+**The passes of the solve.** At the vessel sets' diffusion numbers a solve converges in a few
+iterations, so its cost on the CPU is its passes over the vectors, each of which the memory bounds,
+and the solve is laid out to take few and to read little in each (`transport/diffusion.rs`):
+
+- *Lanes together.* The vectors of a tile hold the grid's rows along x, each row its values of
+  each lane in turn, so one pass serves every lane and reads a row's coefficients once for all of
+  them. Each lane keeps its own \(\alpha\), \(\beta\), norms, iterations and stop, takes of a pass
+  what its own solve asks for (an iteration, the check of its true residual, a restart) and is
+  written no more once it is done.
+- *Fused passes.* An iteration is three passes: \(q = A p\) with \(p \cdot q\); \(x \mathrel{+}=
+  \alpha p\), \(r \mathrel{-}= \alpha q\) with \(r \cdot r\) and, under Jacobi, \(r \cdot z\) of
+  the new residual; \(p = z + \beta p\). The start is two (the right-hand side and the iterate; the
+  true residual with its norms and, under Jacobi, the first direction), the check of the true
+  residual one. Jacobi's \(z = r / \mathrm{diag}\) is no vector: the passes that read it divide.
+- *Rows.* The stencil runs over a row with the rows beside it, without taking a voxel's index
+  apart: the row's two ends outside the loop over its inside, the rows beyond the grid rows of
+  zeros (their terms add \(+0\) to a sum that is never \(-0\)), and a voxel that is no unknown
+  keeps its value's bits or none without a branch, so the loops are vectorised.
+- *Sums.* A dot product is added row by row to the running sums of its row of bricks
+  (`reduce::RowSums`): a lane of a brick's sum is one x in the rows of one parity of y, so the
+  lanes of the bricks of a row lie side by side as one running sum per x and parity. A row of
+  bricks along x is one task of the thread pool, which takes its rows by z and then y, the
+  order of the brick's sum.
+
+None of it changes an operation or the order of a sum: each lane has the bits and the iterations
+of its field solved alone, a row at a time or a voxel at a time
+(`lanes_that_stop_at_different_iterations_keep_the_bits_of_each_alone`,
+`row_sums_are_the_brick_sums_of_their_components_bit_for_bit`). The V-cycle preconditions a lane
+at a time, its residual copied out to a value per voxel for the multigrid. Before, each lane was
+solved in turn in seven passes an iteration with the stencil and the sums a voxel at a time: a step
+of two still fields of one class on a block of 144^3 voxels (5 iterations, Jacobi) took 828 ms on
+4 threads and 583 ms on 16, and takes 430 ms and 246 ms
+(`measure_the_diffusion_of_two_lanes_of_a_class`, 2026-12-29, the least of 12 steps on a 12700
+that other runs shared). In a run of set 10 at 400 um with two fields each in blood and bile
+(3.1e6 voxels, 20 s, 3 iterations a step, 16 threads of the same machine) the solves took 47 to 48 s
+before and 15 to 18 s after, with the same results to the bit.
 
 **The splitting error.** Splitting the diffusion from the advection is first order in the step,
 as the upwind backward Euler itself, and its error is part of the time error measured below
@@ -754,7 +792,7 @@ and its kernels are the perfusion's multigrid's (`kernels/multigrid.cu`), generi
 they read.
 
 **The sums.** Every dot product is a plain sum in double of the products of two `REAL` values (exact
-for `float`), in the brick shape of `reduce::grid_sums`: a warp per brick of 16^3 voxels, lane \(j\)
+for `float`), in the brick shape of `reduce::RowSums`: a warp per brick of 16^3 voxels, lane \(j\)
 over the voxels \(j, j + 32, \ldots\) in ascending order, the lanes merged in order, the bricks
 combined in the fixed tree. The kernels fuse each vector update with the sums that follow it (the
 residual's norm and, under Jacobi, \(r \cdot z\) of the new residual in the pass that updates it).
@@ -1241,6 +1279,114 @@ trees at 400 um after 80 steps of 0.25 s by at most 5.6e-16 mM in double and 3.0
 2.4e-7 mM; the sweep's extracts at 1000 um (`testdata/voxels/sweep`) hold to their 1e-12, and only
 the hash of the trees' state at 1000 um was pinned again.
 
+**The well links on the CPU: a table, built once.** The links between the terminals' nodes and
+the voxels of their balls and their flows \(g\,(p_n - p_v)\) follow from what the plan holds for
+good (the balls, the tissue fractions, the pressures), so every step's walk of the balls gave the
+same links. The plan walks them once, when it is built, and keeps the links with a flow in flat
+arrays (`transport/wells.rs`, `WellTable`), each on the side of the cell it flows into, which is
+all a step sums:
+
+- the side of the tissue: per tissue cell the start of its links from a node (\(q > 0\)), and per
+  link the node's cell and \(q\), in the order of the wells: what the pass before the tissue and
+  the chain's tissue cells read (`sweep::link_in_flow`);
+- the side of the nodes: per well the start of the segments of its ball's rows with a link into
+  its node (\(q < 0\)), per segment its row, its place along \(x\) and the start of its links, and
+  per link the voxel's cell and \(-q\), in the order of the box's voxels: what the pass after the
+  tissue, the chain's nodes and the parts of a partition read (`sweep::in_flow_segments`), each
+  sum in the shape of every ball sum.
+
+A link has a flow one way or none, so it is on one side at most and takes 12 bytes (a 32-bit cell
+and its flow in double); a segment takes 16, a tissue cell and a well 8 each (the starts are
+64-bit, as every index that grows with the links). Each stored flow is the double the walk
+computes and the links keep the walk's order, so the sums have the same bits as before, on any
+number of threads: the table is built on the threads of the pool, the tissue cells in runs of
+4096 and the wells one by one, joined in their order. A plan of fields that are not advected has
+no flow and walks no ball. The walks stay for what a plan computes once (its continuity
+residuals, the order of the sweep, the cuts of a partition) and for the single precision
+emulation of a device. A CPU run logs the table's links and bytes with each plan. A CUDA device
+keeps its own table or walks the bins (**The wells** in [On the GPU](#on-the-gpu)).
+
+Measured on 2026-12-29 at 400 um (3.1e6 voxels), the bile study over 20 s on 16 threads of a
+shared machine, the results the same bytes as before on 16 and on 4 threads: set 10000 trees
+(1.2e8 links of the blood with a flow, 39 per voxel, and 4.1e7 of the bile; tables of 1.58 GB and
+0.60 GB, 507 and 192 bytes per voxel) took 102 s for its transport against 249 s with the walks
+(the blood's batch, the trees apart, 31 s of steps against 79; the bile's, on the chain, 53 s
+against 151), and its process held 6.1 GB against 3.3 GB; set 10 (1.2e5 and 4.1e4 links, tables of
+25 and 24 MB, their starts) took 42 s against 46 s.
+
+The table is taken where the host holds it: once a plan's links are counted, the run takes the
+table if its 12 bytes a link fit the memory the host has available beside the least the run
+takes (`host::well_links_way`; set 10000 trees at 100 um has 6.7e9 links of the blood, a table
+of 80 GB), and else builds the plan without it, whose steps walk the bins of the wells' balls
+as the plan's one-time sums do, with the same links, flows and order and so the same bits
+(`PhasePlan::with_well_links`; a test steps both ways side by side). The run logs the way it
+took and its summary names it (`transport_batches[].well_links`, `table` or `bins`), as it
+names a CUDA device's.
+
+**The sweep on the CPU: what a step reads, in the order it reads it.** The plan holds its faces
+for every reader: per cell a row of face indices, per face a record of both its cells, its flow,
+its diffusive weight and its kind, which the two cells it joins share, and the values by the
+cell. A step that walked them followed four indices per face in the order of the wavefronts
+(the cell, its row, the face, the upwind cell's value), each to a place of its own somewhere in
+arrays far larger than the caches, and read the faces that flow out of a cell only to skip them.
+The sweep's table (`transport/fronts.rs`, `FrontTable`) holds what a step reads and nothing
+else, by the position of each cell in the sweep's order:
+
+- per position its cell, the start of its faces with a flow into it and of its boundary faces
+  with one, what its storage follows from (a tissue cell's tissue fraction, a node's lumen) and
+  its out-flows \(q_{\text{out}}\), which do not depend on the step: 32 bytes;
+- per face with a flow into the cell the upwind cell, named by its position, and the flow, in the
+  order of the cell's row; per boundary face with one its boundary and the flow: 12 bytes each,
+  three faces per cell of a grid on average.
+
+The new values are written twice: by the cell, where the other stages of a step read them, and
+by the position, where the faces of the later wavefronts read them. The upwind cells of a
+wavefront lie in the wavefronts just before it, so the sums over the faces, on which every later
+wavefront waits, run along the table and along values written a moment ago; a cell's own value
+is one read and one write by the cell, which no other cell waits for. Each number of the table is
+the double the walk through the faces computes at that place, the out-flows by that very walk
+(`sweep::sums_in`, links first, the faces, a node's balls, the boundary faces, the volume
+source), so a step has the bits of the walk, which the tests keep as the reference
+(`a_step_over_the_table_has_the_bits_of_the_walk_through_the_faces`). A plan builds the table of
+the order its sweep takes at its first step, the parts of a partition each their own with the
+upwind cells named by the cell (a part's may lie across a cut).
+
+**The sweep on the CPU: one region for all the wavefronts.** A wavefront of set 10 at 400 um has
+some 1400 cells, the work of a few tens of microseconds on one thread, and a step has 2150 of
+them: a parallel region per wavefront spent most of its time waking and joining the pool, and
+on a machine with other work a step waited for whichever thread had lost its core. The sweep is
+now one region. The table cuts each wavefront into blocks of 64 cells; each thread takes the
+next blocks no thread has taken and sweeps each once every wavefront before it is swept, which
+the threads tell by a count of the blocks swept. A thread that would wait waits for about the
+time of a block and then sweeps the missing blocks of the earlier wavefronts itself: a block
+swept twice is computed twice from the same values (no step writes a value at the step's
+start) and written twice with the same bits, so no thread waits for one that is not running.
+Small wavefronts pass through one thread's task after the other, and as many threads sweep as
+the mean wavefront has blocks. Every such schedule gives the same bits, since a cell reads the
+new values of earlier wavefronts alone; the tests sweep on 1 to 4 threads against the
+walk, and hold one thread in the middle of a block until another has swept it.
+
+The tissue cells with a well link into them are found once for a sweep, and the pass before the
+tissue sums their in-flows alone (`sweep::linked_positions`): the others' are 0 at every step
+(the blood of set 10 has 1.2e5 links with a flow among 3.1e6 voxels at 400 um).
+
+Measured on 2026-12-29 on 16 threads of a shared machine, the bile study over 20 s, the results
+the same bytes as before at 400 um on 16 and on 4 threads, with the table of the well links and
+with the walks, and at 200 um on 16. With other work on the machine's 20 CPUs (a load of 36 to
+47) the tissue's wavefronts of set 10 trees at 400 um (3.1e6 voxels, 2154 wavefronts) took 36 ms
+of a step against 729 ms with a region per wavefront, the booking after the sweep 12 ms against
+24 (the new values are swapped with the old, not copied), and the two batches' steps 45 and 40 s
+against 100 and 99 s. At 200 um (25e6 voxels; a load of 13 to 26) the tissue's wavefronts took
+194 ms of a step against 855 ms and the booking 44 ms against 65, the batches' steps 93 and 77 s
+against 115 and 106 s (the pass before the tissue still summed every cell there, 67 ms). On a
+calmer machine (a load of 10 to 20) the steps of set 10 at 400 um took 25.5 and 21.2 s against
+26.2 and 25.7 s: the regions per wavefront cost most where the threads do not hold their cores,
+and the rest of a step (the diffusion, the stores) is not the sweep's. Set 10000 at 400 um, the
+bile's batch on the chain: 30.9 and 43.1 s of steps against 68.1 and 118.5 s before the tables
+of the well links and of the sweep. The process holds the tables and the second copy of the new
+values: 4.0 GB against 3.4 GB for set 10 at 400 um, 25.8 GB against 20.4 GB at 200 um (some 215
+bytes per voxel: two plans' tables and two batches' values).
+
 **Draining terminals: the chain, chosen before the run.** The order holds only where every flow
 runs from an earlier phase or the same one. Where a tissue voxel drains into an A or P terminal (the
 perfusion before the calibration drains 30.5 % of set 1000's links so, and set 10's frozen explicit
@@ -1573,6 +1719,22 @@ every such field; on a GPU, until the device's sweep takes lanes, a batch holds 
 cells copied into a column of its own for their step and back (the same bits), and the
 observation and the outputs read each field's lane of its batch (`FieldRef`: the batch and the
 lane).
+
+A run on the CPU has one pool of its threads, which its batches and its cells share
+(`Transport::in_pool`, `Cells::in_pool`; a transport or cells built alone have a pool of their
+own): the run steps in it, so a step runs on the threads it is called in and hands nothing to the
+threads of another pool. The batches step one after the other. Between two steps of the cells a
+batch reads and writes its own state alone (its values, its solver's, its trees' compartments; the
+plan of its phase is read only), so batches stepped side by side have the bits of the batches one
+after the other (`two_batches_side_by_side_in_one_pool_give_the_bits_of_one_after_the_other`), but
+they are no faster. On set 10 trees at 400 um with the bile phase and the cells (two batches of two
+lanes, the trees as compartments, 40 steps; measured on 2026-12-29 on a shared Intel Core
+i7-12700, 8 performance and 4 efficiency cores, three rounds) the transport takes 25.0 to 29.4 s
+on 16 threads with a pool per batch and 24.9 to 30.5 s in the one pool, and 27.1 to 28.5 s on 8
+threads: the sweep and the diffusion are bound by what the cores and the memory give, not by the
+threads which idle between their loops. The two batches side by side took 24.9 to 32.2 s in the
+one pool and 24.8 to 25.6 s in a pool of 8 threads each. The one pool spares the threads of the
+others (16 for the run and each batch and the cells before) and their handovers, not time.
 
 The transport stops at every output time and every curve time (every `voxel.curve_dt` from 0, and
 `time.end`; a curve time within \(10^{-9}\) curve steps of an output time is that time) and takes

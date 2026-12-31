@@ -9,6 +9,10 @@
 //! are combined in a fixed tree ([`tree_combine`]). No step depends on how the voxels are split
 //! over threads, slabs or devices, so the sum does not either.
 //!
+//! A pass that takes several sums of every voxel (the dot products of the implicit diffusion)
+//! adds them row by row in the same shape ([`RowSums`]): a lane of a brick is one x in the rows
+//! of one parity of y.
+//!
 //! A list that is not cut by a partition (the nodes of the trees, which every card holds) is
 //! summed in the same shape ([`list_sum`]): per chunk of [`CHUNK`] items, as many as a brick's
 //! voxels, lane `j` adding the items `j, j + 32, ..` of the chunk, the lanes merged in order and
@@ -26,6 +30,9 @@ const _: () = assert!(BRICK == partition::ALIGN);
 
 /// The lanes a brick's voxels are dealt to.
 pub const LANES: usize = 32;
+
+// A lane is one x of the rows of one parity of y ([`RowSums`]).
+const _: () = assert!(LANES == 2 * BRICK);
 
 /// The voxels of a brick.
 const BRICK_VOXELS: usize = BRICK * BRICK * BRICK;
@@ -285,39 +292,142 @@ pub fn grid_sum<A: Accumulator>(dims: [usize; 3], value: impl Fn(u64) -> Option<
     tree_combine(&partials)
 }
 
-/// `N` sums over the voxels of a grid of `dims` voxels in one pass: each component the bits of
-/// [`grid_sum`] of [`Plain`] of that component of `value` (each brick's lanes and the fixed tree
-/// alike), `None` adding nothing to any.
-pub fn grid_sums<const N: usize>(
+/// Several sums over the voxels of a grid of `dims` voxels taken row by row, each the bits of
+/// [`grid_sum`] of [`Plain`] of its values: a pass over the rows along x of the grid adds each
+/// row's values to the running sums of its row of bricks ([`Running`]), which become the bricks'
+/// sums ([`Running::merge_into`]), and the bricks' sums are combined in the fixed tree
+/// ([`RowSums::totals`]). The bricks' sums are kept from pass to pass, so that no pass allocates
+/// them.
+///
+/// A brick's lane `j` holds the voxels of the in-brick positions `j, j + 32, ..`: those of one x
+/// (`j % 16`) in the rows of one parity of y (`j / 16`), by z and then y. So a row adds its value
+/// at `x` to the running sum of `x` of its parity, the rows of a brick taken by z and then y, and
+/// a brick's sum merges its 32 running sums in the order of the lanes.
+#[derive(Debug)]
+pub struct RowSums {
+    /// The voxels of the grid along x, y and z.
     dims: [usize; 3],
-    value: impl Fn(u64) -> Option<[f64; N]> + Sync,
-) -> [f64; N] {
-    let [bx, by, bz] = bricks(dims);
-    let partials: Vec<[Plain; N]> = (0..(bx as u64 * by as u64 * bz as u64))
-        .into_par_iter()
-        .map(|brick| {
-            let (mut total, mut sum) = ([Plain::default(); N], [Plain::default(); N]);
-            brick_shape(dims, brick, |step| match step {
-                Shape::At(global) => {
-                    if let Some(x) = value(global) {
-                        for (s, x) in sum.iter_mut().zip(x) {
-                            s.add(x);
-                        }
+    /// The sums.
+    components: usize,
+    /// The sums of each brick, `[brick][component]`.
+    partials: Vec<f64>,
+    /// The sums over the grid.
+    totals: Vec<f64>,
+}
+
+impl RowSums {
+    /// `components` sums over a grid of `dims` voxels.
+    pub fn new(dims: [usize; 3], components: usize) -> RowSums {
+        RowSums {
+            dims,
+            components,
+            partials: vec![0.0; brick_count(dims) * components],
+            totals: vec![0.0; components],
+        }
+    }
+
+    /// The sums.
+    pub fn components(&self) -> usize {
+        self.components
+    }
+
+    /// The sums of the bricks of each row of bricks along x, `[brick][component]`, the rows by y
+    /// and then z: what [`Running::merge_into`] sets of each row of bricks in a pass.
+    pub fn brick_rows(&mut self) -> Vec<&mut [f64]> {
+        let [bx, by, bz] = bricks(self.dims);
+        let mut rest = &mut self.partials[..];
+        (0..by * bz)
+            .map(|_| {
+                let (row, after) = std::mem::take(&mut rest).split_at_mut(bx * self.components);
+                rest = after;
+                row
+            })
+            .collect()
+    }
+
+    /// The sums over the grid of the bricks' sums of a pass ([`RowSums::brick_rows`]), combined
+    /// as [`tree_combine`] combines them; 0 for a grid without voxels. The bricks' sums are
+    /// spent: the next pass sets them anew.
+    pub fn totals(&mut self) -> &[f64] {
+        let c = self.components;
+        let n = brick_count(self.dims);
+        let mut stride = 1;
+        while stride < n {
+            for i in (0..n - stride).step_by(2 * stride) {
+                let (left, right) = self.partials.split_at_mut((i + stride) * c);
+                for (sum, &other) in left[i * c..(i + 1) * c].iter_mut().zip(&right[..c]) {
+                    *sum += other;
+                }
+            }
+            stride *= 2;
+        }
+        match n {
+            0 => self.totals.fill(0.0),
+            _ => self.totals.copy_from_slice(&self.partials[..c]),
+        }
+        &self.totals
+    }
+}
+
+/// The running sums of a row of bricks along x of [`RowSums`]: per parity of y and per sum one
+/// running sum for each x of the grid, the lanes of the row's bricks side by side.
+#[derive(Debug)]
+pub struct Running {
+    /// The voxels of the grid along x.
+    nx: usize,
+    /// The sums.
+    components: usize,
+    /// The running sums, `[parity of y][component][x]`.
+    sums: Vec<f64>,
+}
+
+impl Running {
+    /// The running sums of `components` sums of a row of bricks of a grid of `nx` voxels along x,
+    /// all 0.
+    pub fn new(nx: usize, components: usize) -> Running {
+        Running {
+            nx,
+            components,
+            sums: vec![0.0; 2 * components * nx],
+        }
+    }
+
+    /// Sets every running sum to 0, for the next row of bricks.
+    pub fn clear(&mut self) {
+        self.sums.fill(0.0);
+    }
+
+    /// The running sums the row `y` of the grid adds to, `[component][x]`: the row adds the value
+    /// of its voxel at `x` of the sum `c` to `c nx + x`, nothing (or a zero) where the voxel has
+    /// none. The rows of a row of bricks add in the order of z and then y.
+    pub fn row(&mut self, y: usize) -> &mut [f64] {
+        let width = self.components * self.nx;
+        &mut self.sums[(y % 2) * width..][..width]
+    }
+
+    /// Sets `partials`, the sums of the bricks of the row of bricks `[brick][component]`
+    /// ([`RowSums::brick_rows`]), from the running sums: each brick's the sum of its 32 lanes in
+    /// their order from 0, lane `j` the running sum of the brick's x `j % 16` of the parity
+    /// `j / 16`. A lane outside the grid adds nothing, as its 0 would.
+    pub fn merge_into(&self, partials: &mut [f64]) {
+        let (nx, c) = (self.nx, self.components);
+        if c == 0 {
+            return;
+        }
+        for (brick, sums) in partials.chunks_mut(c).enumerate() {
+            for (component, sum) in sums.iter_mut().enumerate() {
+                let mut total = Plain::default();
+                for lane in 0..LANES {
+                    let x = brick * BRICK + lane % BRICK;
+                    if x < nx {
+                        let parity = lane / BRICK;
+                        total.merge(Plain(self.sums[(parity * c + component) * nx + x]));
                     }
                 }
-                Shape::End => {
-                    for (t, s) in total.iter_mut().zip(&mut sum) {
-                        t.merge(std::mem::take(s));
-                    }
-                }
-            });
-            total
-        })
-        .collect();
-    std::array::from_fn(|k| {
-        let component: Vec<Plain> = partials.iter().map(|p| p[k]).collect();
-        tree_combine(&component).value()
-    })
+                *sum = total.0;
+            }
+        }
+    }
 }
 
 /// The chunks of [`CHUNK`] items of a list of `len` items, the last one cut short.

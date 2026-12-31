@@ -1919,11 +1919,12 @@ and whose cells had one field a phase.
   portal terminal and no venous terminal's ball feeds tissue, and with beads), else `chain`, the
   trees in one chain with the tissue and the well links on it (the fallback for a perfusion with
   such draining terminals, chosen as the plan is built), the same values either way; the way its
-  sweep on a CUDA device came by the well links of the trees mode, `well_links`: `table`, their
-  compact table, where the table holds the wells (fewer than 2^24) and the run with it leaves a
-  tenth of the card free or takes no more than with the bins, else `bins`, walking the bins of the
-  wells' balls at each use (fewer bytes per voxel, a slower step), the same bits either way; `null`
-  on the CPU and with beads; the `passes` of a sweep cut into parts (`min`, `mean`, `max` of a
+  sweep came by the well links of the trees mode, `well_links`: `table`, their table (on a CUDA
+  device the compact one, where it holds the wells, fewer than 2^24, and the run with it leaves a
+  tenth of the card free or takes no more than with the bins; on the CPU the table of the links
+  with a flow, where the host's memory holds it beside the least the run takes), else `bins`,
+  walking the bins of the wells' balls at each use (fewer bytes per voxel, a slower step), the
+  same bits either way; `null` with beads; the `passes` of a sweep cut into parts (`min`, `mean`, `max` of a
   step; `null` for a sweep of the whole grid); and its `timings` in s, every field's together:
   `plan` (the finite volumes, the order of the sweep, the transport on its device; the first batch
   of a phase plans the phase, on the CPU its finite volumes, which the batches of the phase and
